@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Win12 Shell - Mockup desktop, Start, dan flyout</title>
+<script src="icons/icons.js"></script>
+<style>
+:root {
+  --accent: #0078D4;
+  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+}
+[data-theme="dark"] {
+  --wall: url("../wallpapers/win12-night.png");
+  --ink: #F2F3FA; --ink-2: rgba(232, 235, 250, .72); --ink-3: rgba(232, 235, 250, .54);
+  --surface: rgba(18, 22, 50, .80); --surface-hi: rgba(21, 26, 58, .90); --dock: rgba(16, 19, 44, .84);
+  --line: rgba(255, 255, 255, .09); --line-hi: rgba(255, 255, 255, .07);
+  --chip: rgba(255, 255, 255, .06); --chip-hover: rgba(255, 255, 255, .11); --field: rgba(255, 255, 255, .07);
+  --track: rgba(255, 255, 255, .14);
+  --shadow: 0 18px 44px rgba(2, 4, 20, .46), 0 2px 8px rgba(2, 4, 20, .30);
+  --accent-ink: #62B5F6; --accent-soft: rgba(0, 120, 212, .20); --accent-line: rgba(98, 181, 246, .55);
+  --glow: rgba(0, 120, 212, .30);
+  --well-top: #2C3254; --well-bot: #1D2140; --icon-shadow: rgba(2, 4, 20, .45);
+}
+[data-theme="light"] {
+  --wall: url("../wallpapers/win12-purple.png");
+  --ink: #17182A; --ink-2: rgba(23, 24, 42, .70); --ink-3: rgba(23, 24, 42, .54);
+  --surface: rgba(251, 250, 254, .84); --surface-hi: rgba(252, 251, 255, .93); --dock: rgba(252, 251, 255, .86);
+  --line: rgba(40, 24, 96, .10); --line-hi: rgba(255, 255, 255, .85);
+  --chip: rgba(40, 24, 96, .05); --chip-hover: rgba(40, 24, 96, .09); --field: rgba(40, 24, 96, .05);
+  --track: rgba(40, 24, 96, .13);
+  --shadow: 0 18px 44px rgba(72, 40, 140, .15), 0 2px 8px rgba(72, 40, 140, .08);
+  --accent-ink: #0063B8; --accent-soft: rgba(0, 120, 212, .10); --accent-line: rgba(0, 120, 212, .45);
+  --glow: rgba(0, 120, 212, .16);
+  --well-top: #FFFFFF; --well-bot: #EEF0F7; --icon-shadow: rgba(60, 30, 120, .20);
+}
+
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #0B0D1E; overflow: hidden; }
+body { font-family: var(--ui); color: var(--ink); -webkit-font-smoothing: antialiased; font-size: 13px; }
+::selection { background: rgba(0, 120, 212, .45); color: var(--ink); }
+button, input { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+svg { display: block; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+h2, h3 { font-size: 14px; font-weight: 600; }
+
+.screen { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; transform-origin: 0 0; overflow: hidden;
+  background: var(--wall) center / cover no-repeat; }
+
+/* Surface: mostly solid acrylic, thin hairline, one soft shadow. Glass is a hint, not the subject. */
+.panel { position: absolute; background: var(--surface); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(18px) saturate(115%); backdrop-filter: blur(18px) saturate(115%);
+  box-shadow: var(--shadow), inset 0 1px 0 var(--line-hi); }
+.sq { -webkit-mask: var(--squircle) center / 100% 100% no-repeat; mask: var(--squircle) center / 100% 100% no-repeat; }
+.link { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 8px 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); background: var(--chip); }
+.link:hover { background: var(--chip-hover); color: var(--ink); }
+.link svg { width: 14px; height: 14px; }
+.row-h { display: flex; align-items: center; justify-content: space-between; height: 26px; margin-bottom: 10px; }
+
+/* Desktop objects: visible only on the bare desktop */
+.desk { transition: opacity .2s var(--ease), transform .25s var(--ease); }
+.screen:not([data-state="desktop"]) .desk { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+
+.clock { left: 24px; top: 22px; padding: 13px 24px 15px 22px; border-radius: 22px; }
+.clock .time { display: flex; align-items: baseline; gap: 7px; font-family: var(--display); }
+.clock .hm { font-size: 40px; line-height: 44px; font-weight: 600; letter-spacing: -0.02em; }
+.clock .tz { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.clock .date { margin-top: 2px; font-size: 14px; color: var(--ink-2); }
+
+.media { right: 24px; top: 22px; width: 392px; height: 84px; border-radius: 22px;
+  display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 14px; padding: 0 14px; }
+.media .art { width: 56px; height: 56px; }
+.media .title { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media .sub { font-size: 12.5px; color: var(--ink-2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media .meta { min-width: 0; }
+.prog { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11.5px; color: var(--ink-3); }
+.prog .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.prog .bar i { display: block; height: 100%; width: 48%; border-radius: 2px; background: var(--accent-ink); }
+.ctl { display: flex; align-items: center; gap: 2px; }
+.ctl button { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; }
+.ctl button:hover { background: var(--chip-hover); }
+.ctl button svg { width: 18px; height: 18px; }
+.ctl .play { width: 38px; height: 38px; background: var(--accent); color: #fff; box-shadow: 0 3px 8px var(--icon-shadow); }
+.ctl .play:hover { background: #1A86DC; }
+
+.card { border-radius: 20px; padding: 14px 16px; width: 300px; }
+.sys { right: 24px; top: 122px; }
+.cal { left: 24px; top: 318px; }
+.card .row-h { height: 20px; }
+.gauges { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; }
+.gauge { position: relative; width: 64px; text-align: center; }
+.gauge svg { width: 60px; height: 60px; margin: 0 auto; transform: rotate(-90deg); }
+.gauge .v { position: absolute; left: 0; right: 0; top: 0; height: 60px; display: grid; place-items: center; font-size: 15px; font-weight: 600; }
+.gauge .l { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.cal .nav { display: flex; gap: 2px; }
+.cal .nav button { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-2); }
+.cal .nav button:hover { background: var(--chip-hover); color: var(--ink); }
+.cal .nav svg { width: 14px; height: 14px; }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; font-size: 12.5px; }
+.grid .wd { font-size: 11.5px; color: var(--ink-3); height: 20px; }
+.grid span { height: 24px; display: grid; place-items: center; }
+.grid .today { width: 24px; margin: 0 auto; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 600; }
+
+/* Dock */
+.dock-wrap { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; justify-content: center; }
+.dock-glow { position: absolute; left: 50%; bottom: -24px; width: 900px; height: 120px; transform: translateX(-50%);
+  background: radial-gradient(closest-side, var(--glow), transparent); filter: blur(10px); pointer-events: none; }
+.dock { position: relative; height: 64px; padding: 0 10px; border-radius: 32px; display: flex; align-items: center; gap: 4px; background: var(--dock); }
+.dock .rimlight { position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; transition: opacity .3s var(--ease);
+  background: radial-gradient(130px 50px at var(--hx, 50%) 0, rgba(255, 255, 255, .9), rgba(130, 196, 255, .5) 42%, transparent 78%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.dock.lit .rimlight { opacity: 1; }
+.sep { width: 1px; height: 30px; background: var(--line); margin: 0 8px; flex: none; }
+.sysb { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; transition: background .2s var(--ease); }
+.sysb:hover, .sysb.on { background: var(--chip-hover); }
+.sysb svg { width: 21px; height: 21px; }
+.sysb.win svg { width: 24px; height: 24px; }
+.apps { display: flex; align-items: center; gap: 4px; height: 100%; }
+.app { position: relative; width: 46px; height: 64px; display: grid; place-items: center; }
+.app::before { content: ""; position: absolute; left: 1px; right: 1px; top: 10px; bottom: 10px; border-radius: 12px; transition: background .2s var(--ease); }
+.app:hover::before { background: var(--chip-hover); }
+.tile { position: relative; transform-origin: 50% 85%; transition: transform .22s var(--ease); }
+.well { position: relative; }
+.well img { display: block; width: 100%; height: 100%; }
+.run { position: absolute; bottom: 4px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent-ink); }
+.tip { position: absolute; bottom: 72px; left: 50%; transform: translate(-50%, 4px); padding: 5px 10px; border-radius: 9px; background: var(--surface-hi);
+  border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 12px; font-weight: 600; white-space: nowrap; opacity: 0; pointer-events: none;
+  transition: opacity .18s var(--ease), transform .18s var(--ease); }
+.app:hover .tip { opacity: 1; transform: translate(-50%, 0); }
+.tray { display: flex; align-items: center; gap: 2px; }
+.tb { height: 42px; min-width: 36px; padding: 0 9px; border-radius: 13px; display: flex; align-items: center; justify-content: center; gap: 7px; transition: background .2s var(--ease); }
+.tb:hover, .tb.on { background: var(--chip-hover); }
+.tb svg { width: 18px; height: 18px; }
+.tb .pc { font-size: 12.5px; }
+.tb.clk { flex-direction: column; align-items: flex-end; gap: 0; padding: 0 10px; line-height: 1.25; }
+.tb.clk span:first-child { font-size: 12.5px; font-weight: 600; }
+.tb.clk span:last-child { font-size: 11.5px; color: var(--ink-2); }
+.tb.bell { position: relative; }
+.tb.bell::after { content: ""; position: absolute; top: 11px; right: 10px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ink); }
+
+/* Overlays: Start and tray flyouts */
+.ovl { background: var(--surface-hi); border-radius: 24px; opacity: 0; visibility: hidden; pointer-events: none;
+  transform: translateY(10px) scale(.985); transform-origin: 50% 100%;
+  transition: opacity .16s var(--ease), transform .26s var(--ease), visibility 0s .26s; }
+.screen[data-state="start"] .start, .screen[data-state="qs"] .qs, .screen[data-state="wifi"] .wifi, .screen[data-state="batt"] .batt {
+  opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .16s var(--ease), transform .26s var(--ease); }
+.fly { bottom: 90px; padding: 18px; }
+
+/* Start */
+.start { left: 250px; top: 92px; width: 780px; height: 618px; display: grid; grid-template-rows: auto 1fr auto; }
+.search { margin: 22px 22px 0; height: 44px; border-radius: 22px; background: var(--field); border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+.search svg { width: 18px; height: 18px; color: var(--ink-2); }
+.search input { flex: 1; height: 100%; font-size: 14px; outline: none; }
+.search input::placeholder { color: var(--ink-3); }
+.start-body { display: grid; grid-template-columns: 1fr 272px; gap: 22px; padding: 20px 22px 0; min-height: 0; }
+.pins { display: grid; grid-template-columns: repeat(6, 1fr); row-gap: 4px; margin: 0 -6px 16px; }
+.pin { height: 74px; border-radius: 12px; display: grid; justify-items: center; align-content: center; gap: 7px; padding: 0 4px; }
+.pin:hover { background: var(--chip-hover); }
+.pin span { font-size: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.recent { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0 -8px; }
+.rec { display: grid; grid-template-columns: 32px 1fr; align-items: center; gap: 10px; height: 52px; padding: 0 8px; border-radius: 12px; text-align: left; }
+.rec:hover { background: var(--chip-hover); }
+.rec img { width: 32px; height: 32px; }
+.rec b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec small { display: block; font-size: 12px; color: var(--ink-2); margin-top: 1px; }
+.start-foot { margin-top: 12px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 10px 22px 10px 18px; }
+.me { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px 0 6px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+.me:hover { background: var(--chip-hover); }
+.avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 600;
+  background: linear-gradient(150deg, #5AB8FF, #0078D4 60%, #0B4C9E); }
+.icon-btn { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; }
+.icon-btn:hover { background: var(--chip-hover); }
+.icon-btn svg { width: 19px; height: 19px; }
+
+/* Phone panel inside Start */
+.phone { background: var(--chip); border: 1px solid var(--line); border-radius: 18px; padding: 14px 14px 12px; display: flex; flex-direction: column; min-height: 0; }
+.ph-head { display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: center; }
+.ph-line svg { width: 12px; height: 12px; color: var(--accent-ink); margin: 0 -1px 0 -2px; }
+.ph-name { font-size: 15px; font-weight: 600; }
+.ph-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.ph-line i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-ink); }
+.ph-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; }
+.stat { background: var(--chip); border-radius: 12px; padding: 7px 10px 8px; }
+.stat b { display: flex; align-items: center; gap: 4px; font-size: 15px; font-weight: 600; }
+.stat b svg { width: 14px; height: 14px; color: var(--accent-ink); }
+.stat small { display: block; font-size: 11.5px; color: var(--ink-2); margin-top: 1px; }
+.ph-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.ph-actions button { height: 48px; border-radius: 12px; background: var(--chip); display: grid; justify-items: center; align-content: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
+.ph-actions button:hover { background: var(--chip-hover); color: var(--ink); }
+.ph-actions svg { width: 18px; height: 18px; color: var(--ink); }
+.tl { margin-top: 10px; }
+.tl h3 { font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
+.tl-item { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 9px; height: 37px; }
+.tl-item > span:nth-child(2) { min-width: 0; }
+.tl-ic { width: 28px; height: 28px; border-radius: 8px; background: var(--chip); display: grid; place-items: center; }
+.tl-ic svg { width: 15px; height: 15px; }
+.tl-item b { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-item small { display: block; font-size: 11.5px; color: var(--ink-2); }
+.tl-item time { font-size: 11.5px; color: var(--ink-3); }
+
+/* Flyout parts */
+.fly-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.fly-h h2 { font-size: 15px; }
+.sw { position: relative; width: 40px; height: 22px; border-radius: 11px; background: var(--track); transition: background .2s var(--ease); flex: none; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--ink-2); transition: transform .22s var(--ease), background .2s; }
+.sw[aria-checked="true"] { background: var(--accent); }
+.sw[aria-checked="true"]::after { transform: translateX(18px); background: #fff; }
+.qs { width: 384px; }
+/* Tile area scrolls; three rows plus a peek of the fourth say "there is more". */
+.qscroll { height: 268px; overflow-y: auto; margin-right: -10px; padding-right: 10px; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); }
+.qscroll.end { -webkit-mask-image: none; mask-image: none; }
+.qscroll::-webkit-scrollbar { width: 6px; }
+.qscroll::-webkit-scrollbar-thumb { background: var(--track); border-radius: 3px; }
+.qscroll::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.qt { position: relative; min-width: 0; height: 72px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); display: grid; justify-items: center; align-content: center; gap: 3px; padding: 0 8px; text-align: center; }
+.qt:hover { background: var(--chip-hover); }
+.qt svg { width: 19px; height: 19px; margin-bottom: 2px; }
+.qt b, .qt small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qt b { font-size: 12px; font-weight: 600; }
+.qt small { font-size: 11px; color: var(--ink-2); }
+.qt .go { position: absolute; top: 8px; right: 8px; width: 12px; height: 12px; margin: 0; color: var(--ink-3); }
+.qt[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: #fff; }
+.qt[aria-pressed="true"] small, .qt[aria-pressed="true"] .go { color: rgba(255, 255, 255, .82); }
+.hr { height: 1px; background: var(--line); margin: 16px 0; }
+.sl { display: grid; grid-template-columns: 22px 1fr 38px; align-items: center; gap: 12px; height: 36px; }
+.sl svg { width: 19px; height: 19px; }
+.sl output { font-size: 12.5px; color: var(--ink-2); text-align: right; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; background: transparent; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent-ink) var(--v), var(--track) var(--v)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 1px 3px var(--icon-shadow); }
+.sel { margin-top: 10px; width: 100%; height: 52px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); display: grid; grid-template-columns: 22px 1fr 16px; align-items: center; gap: 12px; padding: 0 14px; text-align: left; }
+.sel:hover { background: var(--chip-hover); }
+.sel svg { width: 19px; height: 19px; }
+.sel small { display: block; font-size: 11.5px; color: var(--ink-2); }
+.sel b { display: block; font-size: 13px; font-weight: 600; }
+
+.wifi { width: 380px; }
+.wifi .fly-h > div { display: flex; align-items: center; gap: 10px; }
+.wifi .fly-h svg { width: 20px; height: 20px; }
+.net { display: grid; grid-template-columns: 22px 1fr 20px; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 10px; border-radius: 12px; text-align: left; }
+.net:hover { background: var(--chip-hover); }
+.net svg { width: 19px; height: 19px; }
+.net .lock { width: 15px; height: 15px; color: var(--ink-2); }
+.net.cur { height: 60px; background: var(--accent-soft); border: 1px solid var(--accent-line); margin-bottom: 12px; }
+.net.cur b { display: block; font-size: 14px; font-weight: 600; }
+.net.cur small { display: block; font-size: 12px; color: var(--ink-2); margin-top: 1px; }
+.net .ok { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.net .ok svg { width: 13px; height: 13px; }
+.lbl { font-size: 12.5px; color: var(--ink-2); margin: 0 0 4px 2px; }
+.btn2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.btn2 button { height: 40px; border-radius: 12px; background: var(--chip); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12.5px; }
+.btn2 button:hover { background: var(--chip-hover); }
+.btn2 svg { width: 17px; height: 17px; }
+
+.batt { width: 400px; }
+.b-head { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 14px; }
+.b-head .pct { font-family: var(--display); font-size: 32px; line-height: 36px; font-weight: 600; letter-spacing: -0.02em; }
+.b-head .st { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); }
+.b-head .st svg { width: 13px; height: 13px; color: var(--accent-ink); }
+.kv { display: flex; justify-content: space-between; align-items: center; height: 36px; margin-top: 8px; font-size: 13px; }
+.kv span:first-child { color: var(--ink-2); }
+.kv b { font-weight: 600; }
+.saver { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); }
+.saver svg { width: 19px; height: 19px; }
+.saver b { display: block; font-size: 13px; font-weight: 600; }
+.saver small { display: block; font-size: 11.5px; color: var(--ink-2); margin-top: 1px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mode { height: 64px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); display: grid; justify-items: center; align-content: center; gap: 5px; font-size: 12px; }
+.mode:hover { background: var(--chip-hover); }
+.mode svg { width: 19px; height: 19px; }
+.mode[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent-line); font-weight: 600; }
+.mode[aria-checked="true"] svg { color: var(--accent-ink); }
+.sec-h { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 0 8px; }
+.sec-h h3 { font-size: 13px; }
+.sec-h small { font-size: 12px; color: var(--ink-3); }
+.chart { display: grid; grid-template-columns: 30px 1fr; gap: 6px; }
+.chart .y { display: flex; flex-direction: column; justify-content: space-between; height: 70px; font-size: 10.5px; color: var(--ink-3); text-align: right; }
+.bars { height: 70px; display: flex; align-items: flex-end; gap: 3px; border-bottom: 1px solid var(--line); }
+.bars i { flex: 1; border-radius: 3px 3px 1px 1px; background: var(--accent-ink); opacity: .55; }
+.bars i.c { opacity: 1; }
+.x { display: flex; justify-content: space-between; margin: 5px 0 0 36px; font-size: 10.5px; color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 20 20"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="7.5" width="12" height="12" rx="3.2"/><path d="M8.5 4.5h8a3 3 0 0 1 3 3v8"/></symbol>
+  <symbol id="i-chev-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 14.5 5-5 5 5"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 9.5 5 5 5-5"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 9.6a12.2 12.2 0 0 1 17 0"/><path d="M6.4 12.7a7.9 7.9 0 0 1 11.2 0"/><path d="M9.3 15.7a3.8 3.8 0 0 1 5.4 0"/><circle cx="12" cy="18.7" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-wifi2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 9.6a12.2 12.2 0 0 1 17 0" stroke-opacity=".3"/><path d="M6.4 12.7a7.9 7.9 0 0 1 11.2 0"/><path d="M9.3 15.7a3.8 3.8 0 0 1 5.4 0"/><circle cx="12" cy="18.7" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-wifi1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.5 9.6a12.2 12.2 0 0 1 17 0" stroke-opacity=".3"/><path d="M6.4 12.7a7.9 7.9 0 0 1 11.2 0" stroke-opacity=".3"/><path d="M9.3 15.7a3.8 3.8 0 0 1 5.4 0"/><circle cx="12" cy="18.7" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6"/><path d="M17.7 6.7a7.6 7.6 0 0 1 0 10.6"/></symbol>
+  <symbol id="i-bat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="7.2" width="17" height="9.6" rx="3"/><rect x="20.3" y="10.2" width="1.8" height="3.6" rx=".9" fill="currentColor" stroke="none"/><rect x="4.4" y="9.1" width="11.6" height="5.8" rx="1.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6.2 16.2v-5a5.8 5.8 0 0 1 11.6 0v5l1.6 2H4.6z"/><path d="M10 20.4a2.1 2.1 0 0 0 4 0"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5.5" width="2.2" height="13" rx="1.1"/><path d="M18.6 6.4v11.2a1 1 0 0 1-1.55.83L9.2 13.2a1.45 1.45 0 0 1 0-2.4l7.85-5.23a1 1 0 0 1 1.55.83z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="currentColor"><rect x="16.8" y="5.5" width="2.2" height="13" rx="1.1"/><path d="M5.4 6.4v11.2a1 1 0 0 0 1.55.83l7.85-5.23a1.45 1.45 0 0 0 0-2.4L6.95 5.57A1 1 0 0 0 5.4 6.4z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="3.8" height="14" rx="1.4"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1.1 1.1 0 0 0 1.7.92l9.6-6.4a1.1 1.1 0 0 0 0-1.84l-9.6-6.4A1.1 1.1 0 0 0 8 5.6z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M20.5 3.5 3.8 10.2l6.6 2.9 3 6.9z"/><path d="m10.4 13.1 4.2-4.2"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5.5" y="5" width="13" height="15.5" rx="2.6"/><rect x="9" y="3" width="6" height="4" rx="1.4"/><path d="M9 12h6M9 15.5h4" stroke-linecap="round"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8.6" y="3.5" width="6.8" height="17" rx="1.8"/><path d="M5.2 8.5a6.5 6.5 0 0 0 0 7"/><path d="M18.8 8.5a6.5 6.5 0 0 1 0 7"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12.5" rx="3"/><circle cx="12" cy="13.2" r="3.4"/><path d="M8.6 7 10 4.8h4L15.4 7"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5V6.5A2.5 2.5 0 0 1 6.5 4h2M15.5 4h2A2.5 2.5 0 0 1 20 6.5v2M20 15.5v2a2.5 2.5 0 0 1-2.5 2.5h-2M8.5 20h-2A2.5 2.5 0 0 1 4 17.5v-2M7.5 12h9"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="6.8" y="3" width="10.4" height="18" rx="2.4"/><path d="M10.6 9.4v5.2l4.2-2.6z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M7 3.5h6.5l4 4V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M13.5 3.5v4h4"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.6"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4.5 3.5 3 3-2.5L20 17"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="currentColor"><path d="M13.4 2.5 5.6 13.4h5.3L9.9 21.5l8.5-11.4h-5.4z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3.5V11"/><path d="M7.2 6.4a7.4 7.4 0 1 0 9.6 0"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 2.8c.8 0 1.4.7 1.4 1.5v5.2l7 4.1v2l-7-2.1v4.2l2 1.5v1.6L12 20l-3.4.8v-1.6l2-1.5v-4.2l-7 2.1v-2l7-4.1V4.3c0-.8.6-1.5 1.4-1.5z"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7.5 10 9-5 4.5v-18l5 4.5-10 9"/></symbol>
+  <symbol id="i-hotspot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="M8.3 6.4a5.2 5.2 0 0 0 0 7.2M15.7 6.4a5.2 5.2 0 0 1 0 7.2M5.6 3.8a8.9 8.9 0 0 0 0 12.4M18.4 3.8a8.9 8.9 0 0 1 0 12.4M12 12.5V21"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M19.5 14.8A7.8 7.8 0 0 1 9.2 4.5a7.8 7.8 0 1 0 10.3 10.3z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="3.8"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4.5 16.5v-4a7.5 7.5 0 0 1 15 0v4"/><path d="M4.5 14h2.3a1 1 0 0 1 1 1v4.2a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1zM19.5 14h-2.3a1 1 0 0 0-1 1v4.2a1 1 0 0 0 1 1h1.3a1 1 0 0 0 1-1z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2.4"/><path d="M8.6 10.5V8a3.4 3.4 0 0 1 6.8 0v2.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 12.5 3.6 3.6 7.4-7.6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 19.5C5 11 10.5 5 19.5 4.5 20 13.5 14 19 5.5 19.5z"/><path d="M5.5 19.5 13 12"/></symbol>
+  <symbol id="i-balance" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 20h8M5 7.5h14"/><path d="m5 7.5-2.6 6a2.8 2.8 0 0 0 5.2 0zM19 7.5l-2.6 6a2.8 2.8 0 0 0 5.2 0z"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.8 15.6 8.4 10.2C10.6 5.6 14.5 3.4 20.4 3.6c.2 5.9-2 9.8-6.6 12z"/><path d="M8.4 10.2H5l-2 2.6 4.1.9M13.8 15.6V19l-2.6 2-.9-4.1"/><circle cx="15.6" cy="8.4" r="1.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"></symbol>
+  <symbol id="i-night" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4.6"/><path d="M12 7.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor" stroke="none"/><path d="M12 2.8v1.8M12 19.4v1.8M2.8 12h1.8M19.4 12h1.8M5.5 5.5l1.3 1.3M17.2 17.2l1.3 1.3M5.5 18.5l1.3-1.3M17.2 6.8l1.3-1.3"/></symbol>
+  <symbol id="i-project" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="4.5" width="13" height="9.5" rx="2"/><path d="M8.2 17.5h6.3M11.3 14v3.5"/><path d="M18.5 8.5h.7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-1.7"/></symbol>
+  <symbol id="i-castscr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5.5"/><path d="M3 12.6a6.4 6.4 0 0 1 6.4 6.4M3 16a3 3 0 0 1 3 3"/><circle cx="3.4" cy="19" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-dnd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8.6 5.9A5.8 5.8 0 0 1 17.8 11v4.2M6.2 9.6v6.6l-1.6 2h12.6"/><path d="M10 20.4a2.1 2.1 0 0 0 4 0M4 4l16 16"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3.5M9 20.5h6"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8.5h13.5L15 5M19 15.5H5.5L9 19"/></symbol>
+  <symbol id="i-loc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-cc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5.5" width="18" height="13" rx="2.6"/><path d="M10.6 10.3a2.3 2.3 0 1 0 0 3.4M16.8 10.3a2.3 2.3 0 1 0 0 3.4"/></symbol>
+  <symbol id="i-a11y" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4.8" r="1.7"/><path d="M5 8.6 12 10l7-1.4M12 10v4.6l-3.2 6M12 14.6l3.2 6"/></symbol>
+</defs></svg>
+
+<main class="screen" id="screen" data-state="desktop" aria-label="Desktop Win12">
+
+  <section class="panel desk clock" aria-label="Jam">
+    <div class="time num"><span class="hm">21.41</span><span class="tz">WIB</span></div>
+    <div class="date">Kamis, 5 November 2026</div>
+  </section>
+
+  <section class="panel desk media" aria-label="Media">
+    <div class="art sq">
+      <svg viewBox="0 0 56 56" width="56" height="56" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A1E5C"/><stop offset=".55" stop-color="#5B3C9E"/><stop offset="1" stop-color="#E9866A"/></linearGradient>
+          <linearGradient id="rib" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9FB4FF" stop-opacity="0"/><stop offset=".5" stop-color="#C9D4FF"/><stop offset="1" stop-color="#9FB4FF" stop-opacity=".2"/></linearGradient>
+        </defs>
+        <rect width="56" height="56" fill="url(#sky)"/>
+        <circle cx="38" cy="20" r="7" fill="#FFE2C4" opacity=".9"/>
+        <path d="M-4 44 C 14 30, 30 52, 60 34" fill="none" stroke="url(#rib)" stroke-width="2.4"/>
+        <path d="M0 56 L0 47 C 12 43, 20 49, 30 46 S 48 41, 56 44 L56 56 Z" fill="#141640" opacity=".85"/>
+      </svg>
+    </div>
+    <div class="meta">
+      <div class="title">Night Drive</div>
+      <div class="sub">Lumen Hall &middot; Spotify</div>
+      <div class="prog num"><span>2.12</span><div class="bar"><i></i></div><span>4.36</span></div>
+    </div>
+    <div class="ctl">
+      <button aria-label="Sebelumnya"><svg><use href="#i-prev"/></svg></button>
+      <button class="play" aria-label="Jeda" id="playBtn"><svg><use href="#i-pause"/></svg></button>
+      <button aria-label="Berikutnya"><svg><use href="#i-next"/></svg></button>
+    </div>
+  </section>
+
+  <section class="panel desk card sys" aria-label="Sistem">
+    <div class="row-h"><h2>Sistem</h2></div>
+    <div class="gauges" id="gauges"></div>
+  </section>
+
+  <section class="panel desk card cal" aria-label="Kalender">
+    <div class="row-h"><h2>November 2026</h2>
+      <div class="nav"><button aria-label="Bulan sebelumnya"><svg><use href="#i-left"/></svg></button><button aria-label="Bulan berikutnya"><svg><use href="#i-right"/></svg></button></div>
+    </div>
+    <div class="grid num" id="calgrid"></div>
+  </section>
+
+  <!-- Start -->
+  <section class="panel ovl start" aria-label="Start" id="start">
+    <label class="search"><svg><use href="#i-search"/></svg><input type="text" placeholder="Cari aplikasi, file, dan pengaturan" aria-label="Cari"></label>
+    <div class="start-body">
+      <div>
+        <div class="row-h"><h2>Disematkan</h2><button class="link">Semua aplikasi<svg><use href="#i-right"/></svg></button></div>
+        <div class="pins" id="pins"></div>
+        <div class="row-h"><h2>Terbaru</h2><button class="link">Lainnya<svg><use href="#i-right"/></svg></button></div>
+        <div class="recent" id="recent"></div>
+      </div>
+      <aside class="phone" aria-label="Ponsel">
+        <div class="row-h"><h2>Ponsel</h2><button class="link">Buka NectarLink<svg><use href="#i-right"/></svg></button></div>
+        <div class="ph-head">
+          <svg viewBox="0 0 40 72" width="36" height="65" aria-hidden="true">
+            <defs><linearGradient id="pbat" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#0078D4"/><stop offset="1" stop-color="#62B5F6"/></linearGradient></defs>
+            <rect x="1" y="1" width="38" height="70" rx="8" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.6"/>
+            <rect x="4.5" y="4.5" width="31" height="63" rx="5" fill="currentColor" fill-opacity=".07"/>
+            <rect x="4.5" y="18.4" width="31" height="49.1" rx="5" fill="url(#pbat)"/>
+            <path d="M21.6 34 15.8 42.6h4l-.8 6.4 6.2-8.8h-4.1z" fill="#fff"/>
+            <rect x="15.5" y="7.5" width="9" height="2.2" rx="1.1" fill="currentColor" fill-opacity=".5"/>
+          </svg>
+          <div>
+            <div class="ph-name">Galaxy A35</div>
+            <div class="ph-line"><i></i>Terhubung &middot; Jaringan lokal</div>
+            <div class="ph-line"><svg><use href="#i-bolt"/></svg>Mengisi daya</div>
+          </div>
+        </div>
+        <div class="ph-stats num">
+          <div class="stat"><b>78%</b><small>Baterai</small></div>
+          <div class="stat"><b>4G</b><small>Sinyal kuat</small></div>
+          <div class="stat"><b><svg style="width:15px;height:15px;color:inherit"><use href="#i-wifi"/></svg>Kuat</b><small>Wi&#8209;Fi HP</small></div>
+        </div>
+        <div class="ph-actions">
+          <button><svg><use href="#i-send"/></svg>Kirim file</button>
+          <button><svg><use href="#i-clip"/></svg>Papan klip</button>
+          <button><svg><use href="#i-ring"/></svg>Dering</button>
+          <button><svg><use href="#i-cam"/></svg>Foto</button>
+          <button><svg><use href="#i-scan"/></svg>Pindai</button>
+          <button><svg><use href="#i-cast"/></svg>Putar di HP</button>
+        </div>
+        <div class="tl">
+          <h3>Linimasa</h3>
+          <div class="tl-item"><span class="tl-ic"><svg><use href="#i-clip"/></svg></span><span><b>Rapat jam 10 di ruang 3</b><small>Papan klip dari HP</small></span><time>5 mnt</time></div>
+          <div class="tl-item"><span class="tl-ic"><svg><use href="#i-file"/></svg></span><span><b>catatan.txt</b><small>Diterima</small></span><time>12 mnt</time></div>
+          <div class="tl-item"><span class="tl-ic"><svg><use href="#i-photo"/></svg></span><span><b>IMG_2041.jpg</b><small>Foto disimpan</small></span><time>1 jam</time></div>
+        </div>
+      </aside>
+    </div>
+    <div class="start-foot">
+      <button class="me"><span class="avatar">A</span>andro</button>
+      <button class="icon-btn" aria-label="Daya"><svg><use href="#i-power"/></svg></button>
+    </div>
+  </section>
+
+  <!-- Quick settings -->
+  <section class="panel ovl fly qs" aria-label="Pengaturan Cepat" id="qs">
+    <div class="fly-h"><h2>Pengaturan Cepat</h2><button class="icon-btn" aria-label="Semua pengaturan"><svg><use href="#i-gear"/></svg></button></div>
+    <div class="qscroll" id="qscroll"><div class="tiles">
+      <button class="qt" aria-pressed="true"><svg><use href="#i-wifi"/></svg><b>Wi&#8209;Fi</b><small>RumahKita_5G</small></button>
+      <button class="qt" aria-pressed="true"><svg><use href="#i-bt"/></svg><b>Bluetooth</b><small>Aktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-plane"/></svg><b>Mode pesawat</b><small>Nonaktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-hotspot"/></svg><b>Hotspot seluler</b><small>Nonaktif</small></button>
+      <button class="qt" aria-pressed="true"><svg><use href="#i-moon"/></svg><b>Mode gelap</b><small>Aktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-night"/></svg><b>Lampu malam</b><small>Nonaktif</small></button>
+      <button class="qt" data-go><svg class="go"><use href="#i-right"/></svg><svg><use href="#i-project"/></svg><b>Proyeksikan</b><small>Layar PC saja</small></button>
+      <button class="qt" data-go><svg class="go"><use href="#i-right"/></svg><svg><use href="#i-castscr"/></svg><b>Transmisikan</b><small>Tidak terhubung</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-leaf"/></svg><b>Hemat energi</b><small>Nonaktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-dnd"/></svg><b>Jangan ganggu</b><small>Nonaktif</small></button>
+      <button class="qt" aria-pressed="true"><svg><use href="#i-mic"/></svg><b>Mikrofon</b><small>Aktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-share"/></svg><b>Berbagi sekitar</b><small>Nonaktif</small></button>
+      <button class="qt" aria-pressed="true"><svg><use href="#i-loc"/></svg><b>Lokasi</b><small>Aktif</small></button>
+      <button class="qt" aria-pressed="false"><svg><use href="#i-cc"/></svg><b>Teks langsung</b><small>Nonaktif</small></button>
+      <button class="qt" data-go><svg class="go"><use href="#i-right"/></svg><svg><use href="#i-a11y"/></svg><b>Aksesibilitas</b><small>Buka</small></button>
+    </div></div>
+    <div class="hr"></div>
+    <label class="sl"><svg><use href="#i-vol"/></svg><input type="range" min="0" max="100" value="76" aria-label="Volume"><output class="num">76%</output></label>
+    <label class="sl"><svg><use href="#i-sun"/></svg><input type="range" min="0" max="100" value="62" aria-label="Kecerahan"><output class="num">62%</output></label>
+    <button class="sel"><svg><use href="#i-head"/></svg><span><small>Keluaran audio</small><b>Speaker (Realtek Audio)</b></span><svg style="width:16px;height:16px"><use href="#i-chev-down"/></svg></button>
+  </section>
+
+  <!-- Wi-Fi -->
+  <section class="panel ovl fly wifi" aria-label="Wi-Fi" id="wifi">
+    <div class="fly-h"><div><svg><use href="#i-wifi"/></svg><h2>Wi&#8209;Fi</h2></div><button class="sw" role="switch" aria-checked="true" aria-label="Wi-Fi"></button></div>
+    <button class="net cur"><svg><use href="#i-wifi"/></svg><span><b>RumahKita_5G</b><small>Terhubung, aman</small></span><span class="ok"><svg><use href="#i-check"/></svg></span></button>
+    <div class="lbl">Jaringan tersedia</div>
+    <button class="net"><svg><use href="#i-wifi"/></svg><span>MyOffice</span><svg class="lock"><use href="#i-lock"/></svg></button>
+    <button class="net"><svg><use href="#i-wifi2"/></svg><span>Kost Anggrek</span><svg class="lock"><use href="#i-lock"/></svg></button>
+    <button class="net"><svg><use href="#i-wifi2"/></svg><span>CafeSenja_WiFi</span><span></span></button>
+    <button class="net"><svg><use href="#i-wifi1"/></svg><span>IndiHome_2.4G</span><svg class="lock"><use href="#i-lock"/></svg></button>
+    <div class="btn2"><button><svg><use href="#i-gear"/></svg>Pengaturan jaringan</button><button><svg><use href="#i-plane"/></svg>Mode pesawat</button></div>
+  </section>
+
+  <!-- Battery -->
+  <section class="panel ovl fly batt" aria-label="Baterai" id="batt">
+    <div class="b-head">
+      <svg viewBox="0 0 64 32" width="64" height="32" aria-hidden="true">
+        <defs><linearGradient id="lbat" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0078D4"/><stop offset="1" stop-color="#62B5F6"/></linearGradient></defs>
+        <rect x="1" y="1" width="56" height="30" rx="8" fill="none" stroke="currentColor" stroke-opacity=".55" stroke-width="2"/>
+        <rect x="58.5" y="10" width="4" height="12" rx="2" fill="currentColor" fill-opacity=".55"/>
+        <rect x="5" y="5" width="41.3" height="22" rx="4.5" fill="url(#lbat)"/>
+        <path d="M30.5 7.5 22.8 17.6h5.4l-1.2 7 7.8-10.3h-5.5z" fill="#fff"/>
+      </svg>
+      <div><div class="pct num">86%</div><div class="st"><svg><use href="#i-bolt"/></svg>Mengisi daya &middot; adaptor tersambung</div></div>
+      <button class="icon-btn" aria-label="Opsi lain" style="align-self:start"><svg><use href="#i-more"/></svg></button>
+    </div>
+    <div class="kv"><span>Perkiraan penuh</span><b class="num">&plusmn; 24 menit</b></div>
+    <div class="saver" style="margin-top:6px"><svg><use href="#i-leaf"/></svg><span><b>Penghemat baterai</b><small>Aktif otomatis di 20%</small></span><button class="sw" role="switch" aria-checked="false" aria-label="Penghemat baterai"></button></div>
+    <div class="sec-h"><h3>Mode daya</h3></div>
+    <div class="modes" role="radiogroup" aria-label="Mode daya">
+      <button class="mode" role="radio" aria-checked="false"><svg><use href="#i-leaf"/></svg>Efisiensi</button>
+      <button class="mode" role="radio" aria-checked="true"><svg><use href="#i-balance"/></svg>Seimbang</button>
+      <button class="mode" role="radio" aria-checked="false"><svg><use href="#i-rocket"/></svg>Performa</button>
+    </div>
+    <div class="sec-h"><h3>Riwayat baterai</h3><small>24 jam terakhir</small></div>
+    <div class="chart"><div class="y num"><span>100</span><span>50</span><span>0</span></div><div class="bars" id="bars"></div></div>
+    <div class="x num"><span>21.00</span><span>03.00</span><span>09.00</span><span>15.00</span><span>21.00</span></div>
+  </section>
+
+  <div class="dock-wrap">
+    <div class="dock-glow"></div>
+    <nav class="dock panel" id="dock" aria-label="Dok" style="position:relative">
+      <button class="sysb win" id="startBtn" aria-label="Start">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <defs><linearGradient id="wl" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5ED0FF"/><stop offset=".55" stop-color="#1C8FE8"/><stop offset="1" stop-color="#0063C6"/></linearGradient></defs>
+          <g fill="url(#wl)"><rect x="2.5" y="2.5" width="9.2" height="9.2" rx=".8"/><rect x="12.3" y="2.5" width="9.2" height="9.2" rx=".8"/><rect x="2.5" y="12.3" width="9.2" height="9.2" rx=".8"/><rect x="12.3" y="12.3" width="9.2" height="9.2" rx=".8"/></g>
+        </svg>
+      </button>
+      <button class="sysb" aria-label="Cari"><svg><use href="#i-search"/></svg></button>
+      <button class="sysb" aria-label="Tampilan Tugas"><svg><use href="#i-tasks"/></svg></button>
+      <span class="sep"></span>
+      <div class="apps" id="apps"></div>
+      <span class="sep"></span>
+      <div class="tray">
+        <button class="tb" aria-label="Tampilkan ikon tersembunyi"><svg><use href="#i-chev-up"/></svg></button>
+        <button class="tb" data-open="wifi" aria-label="Wi-Fi"><svg><use href="#i-wifi"/></svg></button>
+        <button class="tb" data-open="qs" aria-label="Volume dan pengaturan cepat"><svg><use href="#i-vol"/></svg></button>
+        <button class="tb" data-open="batt" aria-label="Baterai 86%"><svg><use href="#i-bat"/></svg><span class="pc num">86%</span></button>
+        <button class="tb bell" aria-label="Notifikasi, 2 baru"><svg><use href="#i-bell"/></svg></button>
+        <button class="tb clk num" aria-label="Jam"><span>21.41 WIB</span><span>Kam, 5 Nov</span></button>
+      </div>
+      <span class="rimlight"></span>
+    </nav>
+  </div>
+</main>
+
+<script>
+// Squircle (superellipse n=5) mask shared by every app icon and artwork.
+(function () {
+  const n = 5, N = 160, p = [];
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+    p.push((50 + 50 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n)).toFixed(2) + " " + (50 + 50 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n)).toFixed(2));
+  }
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M${p.join(" L")} Z'/></svg>`;
+  document.documentElement.style.setProperty("--squircle", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+  // Gear outline (8 teeth), authored here once.
+  const T = 8, R = 9.3, r = 7.2, pts = [];
+  for (let k = 0; k < T; k++) {
+    const a = k * 2 * Math.PI / T, w1 = Math.PI / T * .42, w2 = Math.PI / T * .72;
+    for (const [rad, ang] of [[r, a - w2], [R, a - w1], [R, a + w1], [r, a + w2]]) pts.push((12 + rad * Math.cos(ang)).toFixed(2) + " " + (12 + rad * Math.sin(ang)).toFixed(2));
+  }
+  document.getElementById("i-gear").innerHTML = `<path d="M${pts.join(" L")} Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/>`;
+})();
+
+// App icons: the real Windows icons at 256 px (tools/extract-icons.ps1), drawn as-is: no mask, no plate.
+const NAMES = { files: "Files", brave: "Brave", spotify: "Spotify", whatsapp: "WhatsApp", discord: "Discord", vscode: "VS Code",
+  terminal: "Terminal", roblox: "Roblox", nectarlink: "NectarLink", settings: "Pengaturan", steam: "Steam", telegram: "Telegram",
+  obsidian: "Obsidian", calculator: "Kalkulator", notepad: "Notepad", photos: "Foto", store: "Store", word: "Word", excel: "Excel" };
+// Files (the shell's own file panel) wears the File Explorer icon.
+function makeWell(k, size) {
+  const well = document.createElement("div");
+  well.className = "well"; well.style.width = well.style.height = size + "px";
+  const img = new Image(); img.src = `icons/${k === "files" ? "explorer" : k}.png`; img.alt = "";
+  well.appendChild(img); return well;
+}
+
+const DOCK = [["files"], ["brave", 1], ["spotify", 1], ["whatsapp", 1], ["vscode"], ["terminal"], ["roblox"], ["nectarlink", 1], ["settings"]];
+const appsEl = document.getElementById("apps");
+for (const [k, run] of DOCK) {
+  const b = document.createElement("button"); b.className = "app"; b.setAttribute("aria-label", NAMES[k]);
+  const tile = document.createElement("div"); tile.className = "tile"; tile.appendChild(makeWell(k, 34)); b.appendChild(tile);
+  if (run) { const r = document.createElement("span"); r.className = "run"; b.appendChild(r); }
+  const tip = document.createElement("span"); tip.className = "tip"; tip.textContent = NAMES[k]; b.appendChild(tip);
+  appsEl.appendChild(b);
+}
+const PINS = ["files", "brave", "spotify", "whatsapp", "discord", "vscode", "terminal", "roblox", "nectarlink", "settings", "steam",
+  "telegram", "obsidian", "calculator", "notepad", "photos", "store", "word"];
+const pinsEl = document.getElementById("pins");
+for (const k of PINS) {
+  const b = document.createElement("button"); b.className = "pin"; b.setAttribute("aria-label", NAMES[k]);
+  const t = document.createElement("div"); t.className = "tile"; t.appendChild(makeWell(k, 36)); b.appendChild(t);
+  const s = document.createElement("span"); s.textContent = NAMES[k]; b.appendChild(s); pinsEl.appendChild(b);
+}
+const REC = [["ft-txt", "catatan.txt", "12 menit lalu"], ["ft-pdf", "Laporan-Proyek.pdf", "1 jam lalu"],
+  ["ft-png", "desain-banner.png", "Kemarin 17.24"], ["ft-xlsx", "Anggaran.xlsx", "Kemarin 14.08"]];
+document.getElementById("recent").innerHTML = REC.map(([ic, n, t]) =>
+  `<button class="rec"><img src="icons/${ic}.png" alt=""><span><b>${n}</b><small class="num">${t}</small></span></button>`).join("");
+
+// Desktop widgets (sample values).
+const G = [["CPU", 12], ["RAM", 41], ["GPU", 6]], R = 29, C = 2 * Math.PI * R;
+document.getElementById("gauges").innerHTML = G.map(([l, v]) => `
+  <div class="gauge"><svg viewBox="0 0 70 70" aria-hidden="true">
+    <circle cx="35" cy="35" r="${R}" fill="none" stroke="var(--track)" stroke-width="5"/>
+    <circle cx="35" cy="35" r="${R}" fill="none" stroke="var(--accent-ink)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(C * v / 100).toFixed(1)} ${C.toFixed(1)}"/></svg>
+    <div class="v num">${v}%</div><div class="l">${l}</div></div>`).join("");
+document.getElementById("calgrid").innerHTML = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].map(d => `<span class="wd">${d}</span>`).join("") +
+  Array.from({ length: 30 }, (_, i) => `<span${i + 1 === 5 ? ' class="today" aria-current="date"' : ""}>${i + 1}</span>`).join("");
+const HIST = [92, 90, 89, 88, 87, 86, 85, 84, 83, 75, 67, 60, 54, 48, 43, 39, 35, 32, 44, 56, 66, 74, 81, 86];
+document.getElementById("bars").innerHTML = HIST.map((v, i) => `<i class="${i >= 18 ? "c" : ""}" style="height:${v}%"></i>`).join("");
+
+// Controls that work in the mockup.
+for (const r of document.querySelectorAll('input[type="range"]')) {
+  const sync = () => { r.style.setProperty("--v", r.value + "%"); r.nextElementSibling.textContent = r.value + "%"; };
+  r.addEventListener("input", sync); sync();
+}
+document.addEventListener("click", e => {
+  const sw = e.target.closest(".sw"); if (sw) sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") !== "true");
+  const qt = e.target.closest(".qt"); if (qt && qt.hasAttribute("aria-pressed")) qt.setAttribute("aria-pressed", qt.getAttribute("aria-pressed") !== "true");
+  const md = e.target.closest(".mode"); if (md) for (const m of md.parentElement.children) m.setAttribute("aria-checked", m === md);
+});
+const qsc = document.getElementById("qscroll");
+qsc.addEventListener("scroll", () => qsc.classList.toggle("end", qsc.scrollTop + qsc.clientHeight >= qsc.scrollHeight - 2));
+document.getElementById("playBtn").addEventListener("click", e => {
+  const b = e.currentTarget, playing = b.getAttribute("aria-label") === "Jeda";
+  b.setAttribute("aria-label", playing ? "Putar" : "Jeda"); b.querySelector("use").setAttribute("href", playing ? "#i-play" : "#i-pause");
+});
+
+// Dock: light travels along the rim under the cursor; icons lift a little. No work at idle.
+const dock = document.getElementById("dock"), tiles = [...dock.querySelectorAll(".app")];
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+dock.addEventListener("mousemove", e => {
+  const r = dock.getBoundingClientRect(), k = r.width / dock.offsetWidth || 1;
+  dock.style.setProperty("--hx", ((e.clientX - r.left) / k) + "px"); dock.classList.add("lit");
+  if (reduce) return;
+  for (const t of tiles) {
+    const b = t.getBoundingClientRect(), d = Math.abs(e.clientX - (b.left + b.width / 2)) / k;
+    const f = Math.max(0, 1 - d / 110), s = 1 + 0.12 * f * f;
+    t.firstChild.style.transform = `translateY(${-(s - 1) * 30}px) scale(${s})`;
+  }
+});
+dock.addEventListener("mouseleave", () => { dock.classList.remove("lit"); for (const t of tiles) t.firstChild.style.transform = ""; });
+
+// States: desktop | start | qs | wifi | batt. Desktop objects hide whenever Start or a flyout is open.
+const screenEl = document.getElementById("screen");
+function scale() { return screenEl.getBoundingClientRect().width / 1280; }
+function setState(st, anchor) {
+  if (screenEl.dataset.state === st) st = "desktop";
+  screenEl.dataset.state = st;
+  document.querySelectorAll(".tb, #startBtn").forEach(b => b.classList.remove("on"));
+  if (st === "start") document.getElementById("startBtn").classList.add("on");
+  if (anchor) {
+    anchor.classList.add("on");
+    const fly = document.getElementById(st), sr = screenEl.getBoundingClientRect(), ar = anchor.getBoundingClientRect(), k = scale();
+    const cx = (ar.left - sr.left + ar.width / 2) / k, w = fly.offsetWidth;
+    fly.style.left = Math.max(24, Math.min(1280 - 24 - w, cx - w / 2)) + "px";
+  }
+}
+document.getElementById("startBtn").addEventListener("click", () => setState("start"));
+document.querySelectorAll("[data-open]").forEach(b => b.addEventListener("click", () => setState(b.dataset.open, b)));
+screenEl.addEventListener("click", e => { if (e.target === screenEl) setState("desktop"); });
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") { if (e.key === "Escape") setState("desktop"); return; }
+  if (e.key === "Escape") setState("desktop");
+  if (e.key === "s" || e.key === "S") setState("start");
+  if (e.key === "t" || e.key === "T") { const h = document.documentElement; h.dataset.theme = h.dataset.theme === "light" ? "dark" : "light"; }
+});
+
+// Fit the 1280x800 logical screen into any window. URL: ?theme=light&state=start|qs|wifi|batt
+function fit() {
+  const s = Math.min(innerWidth / 1280, innerHeight / 800);
+  screenEl.style.transform = `translate(${(innerWidth - 1280 * s) / 2}px, ${(innerHeight - 800 * s) / 2}px) scale(${s})`;
+}
+addEventListener("resize", fit); fit();
+const q = new URLSearchParams(location.search);
+if (q.get("theme") === "light") document.documentElement.dataset.theme = "light";
+const st0 = q.get("state");
+if (st0 && st0 !== "desktop") requestAnimationFrame(() => {
+  setState(st0, document.querySelector(`[data-open="${st0}"]`));
+  if (q.get("qs") === "end") { qsc.scrollTop = qsc.scrollHeight; qsc.dispatchEvent(new Event("scroll")); }
+});
+</script>
+</body>
+</html>
