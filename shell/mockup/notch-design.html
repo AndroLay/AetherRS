@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Win12 Shell - Desain Notch "Pulau" (untuk diskusi)</title>
+<style>
+  :root {
+    --bg: #0d1030; --veil: rgba(18,22,50,.72); --panel: rgba(21,26,58,.86);
+    --text: #f2f3fa; --sub: rgba(232,235,250,.72); --sub2: rgba(232,235,250,.54);
+    --chip: rgba(255,255,255,.06); --chip2: rgba(255,255,255,.11); --line: rgba(255,255,255,.09);
+    --accent: #0078d4; --accentInk: #62b5f6; --accentSoft: rgba(0,120,212,.20);
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #070918; color: var(--text); }
+  h1 { font: 600 20px "Segoe UI Variable Display", "Segoe UI"; margin: 28px 32px 4px; }
+  p.lead { margin: 0 32px 20px; color: var(--sub); font-size: 13px; max-width: 900px; line-height: 1.5; }
+  .stage { position: relative; margin: 0 32px 22px; height: 300px; border-radius: 14px; overflow: hidden;
+           background: radial-gradient(1200px 500px at 70% -10%, #3b2fd0 0%, transparent 60%),
+                       radial-gradient(900px 400px at 0% 120%, #5a2bb8 0%, transparent 55%), var(--bg); }
+  .stage .cap { position: absolute; left: 16px; bottom: 12px; font-size: 12px; color: var(--sub); }
+  .stage .cap b { color: var(--text); }
+  .glass { background: var(--veil); backdrop-filter: blur(28px) saturate(1.2); border: 1px solid rgba(255,255,255,.12);
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 40px rgba(2,4,20,.45); }
+  .notch { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); border-radius: 18px;
+           display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  /* 1. diam */
+  .s1 { height: 34px; }
+  .s1 .t { font: 600 13px "Segoe UI Variable Text"; }
+  .eq { display: flex; gap: 2px; align-items: flex-end; height: 12px; }
+  .eq i { width: 3px; border-radius: 2px; background: var(--accentInk); display: block; }
+  .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--accentInk); }
+  /* 2. intip */
+  .s2 { height: 52px; width: 400px; padding: 0 8px 0 8px; }
+  .art { width: 36px; height: 36px; border-radius: 9px; background: linear-gradient(135deg,#1db954,#0b6b31); flex: none; }
+  .meta { flex: 1; min-width: 0; }
+  .meta .a { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta .b { font-size: 11.5px; color: var(--sub); }
+  .ctl { display: flex; gap: 4px; }
+  .ctl span { width: 30px; height: 30px; border-radius: 15px; display: grid; place-items: center; font-size: 13px; }
+  .ctl span.pp { background: var(--chip2); }
+  .hud { height: 44px; width: 300px; }
+  .bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); position: relative; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
+  /* 3. terbuka */
+  .s3 { top: 10px; width: 640px; height: 268px; flex-direction: column; align-items: stretch; padding: 12px; gap: 10px; border-radius: 22px; }
+  .tabs { display: flex; gap: 6px; align-items: center; }
+  .tab { height: 30px; padding: 0 12px; border-radius: 15px; font-size: 12.5px; display: flex; align-items: center; gap: 6px; color: var(--sub); }
+  .tab.on { background: var(--chip2); color: var(--text); font-weight: 600; }
+  .tabs .sp { flex: 1; }
+  .tabs .clock { font: 600 13px "Segoe UI Variable Text"; } .tabs .date { font-size: 12px; color: var(--sub); margin-left: 6px; }
+  .grid { flex: 1; display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; }
+  .card { background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 12px; min-width: 0; }
+  .card h4 { margin: 0 0 8px; font-size: 12px; color: var(--sub); font-weight: 600; letter-spacing: .2px; }
+  .media { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; }
+  .media .art { width: 64px; height: 64px; border-radius: 12px; }
+  .prog { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--sub); }
+  .prog .bar { height: 3px; }
+  .media .ctl { grid-column: 1 / -1; justify-content: center; gap: 10px; }
+  .media .ctl span { width: 34px; height: 34px; border-radius: 17px; }
+  .media .ctl span.pp { width: 40px; height: 40px; border-radius: 20px; background: var(--text); color: #12163a; }
+  .timer { display: grid; place-items: center; gap: 6px; }
+  .ring { width: 92px; height: 92px; border-radius: 50%; display: grid; place-items: center;
+          background: conic-gradient(var(--accent) 0 62%, rgba(255,255,255,.10) 62% 100%); }
+  .ring div { width: 80px; height: 80px; border-radius: 50%; background: #1a1f48; display: grid; place-items: center; font: 600 18px "Segoe UI Variable Display"; }
+  .chips { display: flex; gap: 6px; } .chips span { font-size: 11.5px; padding: 4px 10px; border-radius: 12px; background: var(--chip2); }
+  .chips span.on { background: var(--accentSoft); color: var(--accentInk); outline: 1px solid rgba(98,181,246,.5); }
+  .sys .row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 7px 0; }
+  .sys .row b { width: 34px; color: var(--sub); font-weight: 600; } .sys .row em { font-style: normal; width: 34px; text-align: right; }
+  .sys .bar { height: 5px; } .sys .stat { margin-top: 10px; display: flex; gap: 10px; font-size: 12px; color: var(--sub); }
+  .note { display: flex; gap: 8px; align-items: center; height: 34px; border-radius: 12px; background: var(--chip); border: 1px solid var(--line); padding: 0 12px; font-size: 12.5px; color: var(--sub2); }
+  .note kbd { margin-left: auto; font: 11px "Segoe UI"; color: var(--sub); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  section.spec { margin: 0 32px 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1100px; }
+  section.spec div { background: #10143a; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; font-size: 13px; line-height: 1.55; color: var(--sub); }
+  section.spec h3 { margin: 0 0 6px; font-size: 14px; color: var(--text); }
+  section.spec ol, section.spec ul { margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<h1>Notch "Pulau" untuk Win12 Shell (tahap 1, untuk diskusi)</h1>
+<p class="lead">Terinspirasi konsep notch interaktif, dibuat dengan gaya Win12 sendiri: kaca Mica indigo, aksen #0078D4,
+Segoe UI Variable, sudut 18 dip. Native C++/Direct2D dalam proses shell yang sama (tanpa WebView, tanpa jaringan, tanpa akun).
+Menggantikan pil Jam dan pil Media di atas layar. Widget Sistem dan Kalender tetap di desktop.</p>
+
+<div class="stage">
+  <div class="notch glass s1"><span class="t">17.30</span><span class="eq"><i style="height:6px"></i><i style="height:12px"></i><i style="height:8px"></i></span><span class="dot" title="ada notifikasi/timer"></span></div>
+  <div class="cap"><b>1 · Diam</b> (34 dip) — jam; ekualiser kecil bila musik berputar; titik aksen bila timer berjalan. Klik tembus di luar pil.</div>
+</div>
+
+<div class="stage">
+  <div class="notch glass s2"><div class="art"></div><div class="meta"><div class="a">Judul lagu yang sedang diputar</div><div class="b">Artis · Spotify</div></div><div class="ctl"><span>⏮</span><span class="pp">⏸</span><span>⏭</span></div></div>
+  <div class="notch glass hud" style="top:76px"><span>🔊</span><div class="bar"><i style="width:64%"></i></div><span style="font-size:12px;color:var(--sub)">64%</span></div>
+  <div class="cap"><b>2 · Intip</b> — saat kursor di atas pil (150 ms) atau lagu berganti: kartu media mini. <b>HUD</b> — saat volume/kecerahan berubah, bilah tampil 1,5 detik di notch.</div>
+</div>
+
+<div class="stage" style="height:330px">
+  <div class="notch glass s3">
+    <div class="tabs"><span class="tab on">⌂ Beranda</span><span class="tab">⏱ Timer</span><span class="tab">✎ Catatan</span><span class="sp"></span><span class="clock">17.30 WITA</span><span class="date">Jum, 6 Nov</span></div>
+    <div class="grid">
+      <div class="card media"><div class="art"></div><div class="meta"><div class="a">Judul lagu yang sedang diputar</div><div class="b">Artis · Spotify</div></div>
+        <div class="prog"><span>1:24</span><div class="bar"><i style="width:38%"></i></div><span>3:41</span></div>
+        <div class="ctl"><span>⏮</span><span class="pp">⏸</span><span>⏭</span></div></div>
+      <div class="card timer"><h4 style="justify-self:start">Fokus (Pomodoro)</h4><div class="ring"><div>15:32</div></div><div class="chips"><span class="on">25 m</span><span>5 m</span><span>Jeda</span></div></div>
+      <div class="card sys"><h4>Sistem</h4>
+        <div class="row"><b>CPU</b><div class="bar"><i style="width:18%"></i></div><em>18%</em></div>
+        <div class="row"><b>RAM</b><div class="bar"><i style="width:47%"></i></div><em>47%</em></div>
+        <div class="row"><b>GPU</b><div class="bar"><i style="width:6%"></i></div><em>6%</em></div>
+        <div class="stat"><span>📶 Wi-Fi</span><span>🔋 99%</span></div></div>
+    </div>
+    <div class="note">✎ Catatan cepat… <kbd>Enter</kbd></div>
+  </div>
+  <div class="cap"><b>3 · Terbuka</b> — klik pil atau Alt+N. Esc / klik di luar menutup. Tab Timer dan Catatan memperluas kartu yang sama.</div>
+</div>
+
+<section class="spec">
+  <div><h3>Modul tahap 1 (pilihan Anda: inti lokal)</h3><ul>
+    <li>Jam + tanggal (dari pil Jam lama)</li><li>Media: sampul, judul, progres, kontrol (GSMTC yang sudah ada)</li>
+    <li>HUD volume/kecerahan di notch</li><li>Timer &amp; Pomodoro (25/5, notifikasi suara sistem)</li>
+    <li>Statistik sistem (memakai sampel widget Sistem yang sudah ada)</li><li>Status Wi-Fi / baterai</li>
+    <li>Catatan cepat (satu baris → disimpan ke <code>notes.txt</code> di folder shell)</li></ul></div>
+  <div><h3>Ringan &amp; native</h3><ul>
+    <li>Satu jendela berlapis, digambar hanya saat keadaan berubah; animasi 180 ms berbasis waktu</li>
+    <li>Diam: tanpa timer tambahan (detak menit jam yang ada); timer Pomodoro hanya saat berjalan</li>
+    <li>Pil Jam + Media dihapus → jumlah jendela berkurang</li>
+    <li>Alt+N lewat RegisterHotKey (bukan kait keyboard)</li><li>Tanpa jaringan, tanpa WebView, tanpa akun</li></ul></div>
+  <div><h3>Yang perlu diputuskan</h3><ol>
+    <li>HUD volume: tampil di notch <i>sebagai tambahan</i> OSD Windows, atau juga menyembunyikan OSD bawaan (cara tidak resmi)?</li>
+    <li>Pemicu buka: klik saja, atau juga hover lama (600 ms)?</li>
+    <li>Alt+N sebagai pintasan — setuju, atau kombinasi lain?</li>
+    <li>Posisi: tepat di tengah atas (menempel tepi) atau mengambang 10 dip dari atas seperti pil sekarang?</li></ol></div>
+  <div><h3>Tahap berikutnya (bukan sekarang)</h3><ul>
+    <li>Cuaca (Open-Meteo) dan kalender iCal — butuh jaringan dan lokasi</li><li>AI chat/terjemah — butuh API key</li>
+    <li>File shelf (seret file ke notch)</li></ul></div>
+</section>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Win12 Shell - aplikasi tersemat di taskbar.
+# Satu entri per baris: AUMID aplikasi (lihat Get-StartApps), path .exe, atau path .lnk.
+[left]
+[right]
+Microsoft.Windows.Explorer
+[start]
+%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk
+%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Word.lnk
+%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Excel.lnk
+%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\PowerPoint.lnk
+Microsoft.WindowsStore_8wekyb3d8bbwe!App
+Microsoft.Windows.Photos_8wekyb3d8bbwe!App
+windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel
+Microsoft.MicrosoftSolitaireCollection_8wekyb3d8bbwe!App
+SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify
+Microsoft.Todos_8wekyb3d8bbwe!App
+7EE7776C.LinkedInforWindows_w1wdnht996qgy!App
+Microsoft.WindowsCalculator_8wekyb3d8bbwe!App
+Microsoft.WindowsAlarms_8wekyb3d8bbwe!App
+Microsoft.WindowsNotepad_8wekyb3d8bbwe!App
+Microsoft.Paint_8wekyb3d8bbwe!App
+Microsoft.ZuneVideo_8wekyb3d8bbwe!Microsoft.ZuneVideo
+Microsoft.ScreenSketch_8wekyb3d8bbwe!App
+%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\OneNote.lnk
+Microsoft.Windows.Explorer
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\HoYoPlay\HoYoPlay.lnk
