@@ -1,16 +1,14 @@
 //! Jendela AetherRS Settings: navigasi + pencarian di kiri, kartu pengaturan berkelompok di kanan,
 //! digambar Direct2D/DirectWrite. Perubahan langsung disimpan ke settings.ini lalu shell diminta memuat ulang.
 
+use super::canvas::{Canvas, Font};
 use super::model::{self, Item, Kind, Page, Store};
-use crate::wide::{pcw, to_wide_z};
 use std::cell::RefCell;
-use windows::core::{w, Interface, BOOL, PCWSTR};
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F, D2D_SIZE_U};
-use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Dwm::{DwmGetColorizationColor, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, MonitorFromRect, MONITOR_DEFAULTTONULL, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, MonitorFromRect, FW_NORMAL, FW_SEMIBOLD, HDC, MONITOR_DEFAULTTONULL, PAINTSTRUCT};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
@@ -68,14 +66,14 @@ struct Pal {
 }
 
 struct Fonts {
-    title: IDWriteTextFormat,
-    h: IDWriteTextFormat,
-    body: IDWriteTextFormat,
-    small: IDWriteTextFormat,
-    group: IDWriteTextFormat,
-    icon: IDWriteTextFormat,
-    icon_s: IDWriteTextFormat,
-    center: IDWriteTextFormat,
+    title: Font,
+    h: Font,
+    body: Font,
+    small: Font,
+    group: Font,
+    icon: Font,
+    icon_s: Font,
+    center: Font,
 }
 
 struct App {
@@ -103,10 +101,8 @@ struct App {
     dark: bool,
     scale: f32,
     pal: Pal,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
-    rt: Option<ID2D1HwndRenderTarget>,
-    br: Option<ID2D1SolidColorBrush>,
+    /// Kanvas piksel; dibuang saat jendela diminimalkan agar RAM kembali kecil.
+    cv: Option<Canvas>,
     fonts: Fonts,
     hits: RefCell<Vec<(Hit, D2D_RECT_F)>>,
 }
@@ -207,34 +203,19 @@ fn want_dark(store: &Store) -> bool {
     }
 }
 
-fn make_format(dw: &IDWriteFactory, family: &str, size: f32, weight: DWRITE_FONT_WEIGHT, center: bool) -> windows::core::Result<IDWriteTextFormat> {
-    let fam = to_wide_z(family);
-    let loc = to_wide_z("id-id");
-    // SAFETY: string NUL-terminated hidup selama pemanggilan.
-    unsafe {
-        let f = dw.CreateTextFormat(pcw(&fam), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, pcw(&loc))?;
-        f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        f.SetTextAlignment(if center { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING })?;
-        let tr = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
-        let ell = dw.CreateEllipsisTrimmingSign(&f).ok();
-        let _ = f.SetTrimming(&tr, ell.as_ref());
-        Ok(f)
+fn make_fonts(scale: f32) -> Fonts {
+    let (ui, disp, ic) = ("Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe Fluent Icons");
+    let (n, sb) = (FW_NORMAL.0 as i32, FW_SEMIBOLD.0 as i32);
+    Fonts {
+        title: Font::new(disp, 28.0, sb, false, scale),
+        h: Font::new(disp, 15.0, sb, false, scale),
+        body: Font::new(ui, 14.0, n, false, scale),
+        small: Font::new(ui, 12.0, n, false, scale),
+        group: Font::new(ui, 14.0, sb, false, scale),
+        icon: Font::new(ic, 16.0, n, true, scale),
+        icon_s: Font::new(ic, 12.0, n, true, scale),
+        center: Font::new(ui, 13.0, n, true, scale),
     }
-}
-
-fn make_fonts(dw: &IDWriteFactory) -> windows::core::Result<Fonts> {
-    let ui = "Segoe UI Variable Text";
-    Ok(Fonts {
-        title: make_format(dw, "Segoe UI Variable Display", 28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
-        h: make_format(dw, "Segoe UI Variable Display", 15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
-        body: make_format(dw, ui, 14.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
-        small: make_format(dw, ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
-        group: make_format(dw, ui, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
-        icon: make_format(dw, "Segoe Fluent Icons", 16.0, DWRITE_FONT_WEIGHT_NORMAL, true)?,
-        icon_s: make_format(dw, "Segoe Fluent Icons", 12.0, DWRITE_FONT_WEIGHT_NORMAL, true)?,
-        center: make_format(dw, ui, 13.0, DWRITE_FONT_WEIGHT_NORMAL, true)?,
-    })
 }
 
 fn apply_frame(h: HWND, dark: bool) {
@@ -306,28 +287,17 @@ impl App {
         self.scroll_to = 0.0;
     }
 
-    fn ensure_rt(&mut self) {
-        if self.rt.is_some() {
-            return;
-        }
+    /// Pastikan kanvas sesuai ukuran klien.
+    fn ensure_canvas(&mut self) {
         let mut rc = RECT::default();
         // SAFETY: handle jendela valid selama App hidup.
         unsafe {
             let _ = GetClientRect(self.h, &mut rc);
         }
-        let props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-            hwnd: self.h,
-            pixelSize: D2D_SIZE_U { width: rc.right.max(1) as u32, height: rc.bottom.max(1) as u32 },
-            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-        };
-        // SAFETY: properti valid; target dibuat untuk jendela ini.
-        unsafe {
-            if let Ok(rt) = self.d2d.CreateHwndRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES::default(), &props) {
-                rt.SetDpi(96.0 * self.scale, 96.0 * self.scale);
-                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-                self.br = rt.CreateSolidColorBrush(&self.pal.text, None).ok();
-                self.rt = Some(rt);
-            }
+        let ok = self.cv.as_ref().is_some_and(|c| c.w == rc.right.max(1) && c.h == rc.bottom.max(1));
+        if !ok {
+            self.cv = None;
+            self.cv = Canvas::new(rc.right, rc.bottom, self.scale);
         }
     }
 
@@ -401,8 +371,6 @@ impl App {
             self.dark = dark;
             self.pal = palette(dark);
             apply_frame(self.h, dark);
-            self.br = None;
-            self.rt = None;
         }
     }
 
@@ -673,89 +641,56 @@ impl App {
 // ---------------------------------------------------------------- menggambar
 
 impl App {
-    fn brush(&self, c: D2D1_COLOR_F) -> Option<(ID2D1HwndRenderTarget, ID2D1Brush)> {
-        let (Some(rt), Some(br)) = (&self.rt, &self.br) else { return None };
-        // SAFETY: kuas hidup selama target hidup.
-        unsafe { br.SetColor(&c) };
-        Some((rt.clone(), br.cast().ok()?))
-    }
-
     fn fill(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F) {
-        let Some((rt, b)) = self.brush(c) else { return };
-        // SAFETY: dipanggil di antara BeginDraw/EndDraw.
-        unsafe {
-            if rad > 0.0 {
-                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b);
-            } else {
-                rt.FillRectangle(&r, &b);
-            }
+        if let Some(cv) = &self.cv {
+            cv.fill(r, rad, c);
         }
     }
 
     fn stroke(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F, w: f32) {
-        let Some((rt, b)) = self.brush(c) else { return };
-        // SAFETY: lihat `fill`.
-        unsafe { rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b, w, None) };
+        if let Some(cv) = &self.cv {
+            cv.stroke(r, rad, c, w);
+        }
     }
 
     fn circle(&self, cx: f32, cy: f32, rad: f32, c: D2D1_COLOR_F) {
-        let Some((rt, b)) = self.brush(c) else { return };
-        let e = D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: cx, Y: cy }, radiusX: rad, radiusY: rad };
-        // SAFETY: lihat `fill`.
-        unsafe { rt.FillEllipse(&e, &b) };
+        if let Some(cv) = &self.cv {
+            cv.circle(cx, cy, rad, c);
+        }
     }
 
     fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: D2D1_COLOR_F, w: f32) {
-        let Some((rt, b)) = self.brush(c) else { return };
-        // SAFETY: lihat `fill`.
-        unsafe {
-            rt.DrawLine(windows_numerics::Vector2 { X: x0, Y: y0 }, windows_numerics::Vector2 { X: x1, Y: y1 }, &b, w, None);
+        if let Some(cv) = &self.cv {
+            cv.line(x0, y0, x1, y1, c, w);
         }
     }
 
-    fn text(&self, s: &str, f: &IDWriteTextFormat, r: D2D_RECT_F, c: D2D1_COLOR_F) {
-        let Some((rt, b)) = self.brush(c) else { return };
-        let u: Vec<u16> = s.encode_utf16().collect();
-        // SAFETY: lihat `fill`.
-        unsafe { rt.DrawText(&u, f, &r, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL) };
+    fn text(&self, s: &str, f: &Font, r: D2D_RECT_F, c: D2D1_COLOR_F) {
+        if let Some(cv) = &self.cv {
+            cv.text(s, f, r, c);
+        }
     }
 
-    fn text_w(&self, s: &str, f: &IDWriteTextFormat) -> f32 {
-        let u: Vec<u16> = s.encode_utf16().collect();
-        // SAFETY: format dan string valid.
-        unsafe {
-            if let Ok(l) = self.dw.CreateTextLayout(&u, f, 2000.0, 100.0) {
-                let mut m = DWRITE_TEXT_METRICS::default();
-                if l.GetMetrics(&mut m).is_ok() {
-                    return m.widthIncludingTrailingWhitespace;
-                }
-            }
-        }
-        s.chars().count() as f32 * 7.0
+    fn text_w(&self, s: &str, f: &Font) -> f32 {
+        self.cv.as_ref().map_or(s.chars().count() as f32 * 7.0, |cv| cv.text_w(s, f))
     }
 
     fn push_hit(&self, h: Hit, r: D2D_RECT_F) {
         self.hits.borrow_mut().push((h, r));
     }
 
-    fn paint(&mut self) {
-        self.ensure_rt();
-        let Some(rt) = self.rt.clone() else { return };
+    fn paint(&mut self, to: HDC) {
+        self.ensure_canvas();
         let (w, h) = self.size();
-        let p = self.pal;
         self.hits.borrow_mut().clear();
-        // SAFETY: BeginDraw/EndDraw berpasangan pada target yang sama.
-        unsafe {
-            rt.BeginDraw();
-            rt.Clear(Some(&p.bg));
-        }
+        let Some(cv) = &self.cv else { return };
+        cv.set_clip(None);
+        cv.clear(self.pal.bg);
         self.draw_nav(h);
         self.draw_content(w, h);
         self.draw_status(w, h);
-        // SAFETY: lihat BeginDraw di atas.
-        if unsafe { rt.EndDraw(None, None) }.is_err() {
-            self.rt = None;
-            self.br = None;
+        if let Some(cv) = &self.cv {
+            cv.blit(to);
         }
     }
 
@@ -831,10 +766,8 @@ impl App {
         self.text(&title, &self.fonts.title, rf(x0, 22.0, x1, 62.0), p.text);
         self.text(&sub, &self.fonts.body, rf(x0, 64.0, x1, 88.0), p.sub);
 
-        let Some(rt) = self.rt.clone() else { return };
-        let clip = rf(x0 - 4.0, CONTENT_TOP - 6.0, w, h);
-        // SAFETY: klip berpasangan push/pop.
-        unsafe { rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        let Some(cv) = &self.cv else { return };
+        cv.set_clip(Some(rf(x0 - 4.0, CONTENT_TOP - 6.0, w, h)));
         for (e, entry) in self.entries.iter().enumerate() {
             let y = CONTENT_TOP + self.tops[e] - self.scroll;
             if y > h || y + ROW_H < CONTENT_TOP - 8.0 {
@@ -846,8 +779,7 @@ impl App {
                 Entry::Reset => self.draw_reset(x0, x1, y),
             }
         }
-        // SAFETY: pasangan PushAxisAlignedClip di atas.
-        unsafe { rt.PopAxisAlignedClip() };
+        cv.set_clip(None);
 
         // Scrollbar tipis bila isi lebih tinggi dari tampilan.
         let ms = self.max_scroll();
@@ -1047,18 +979,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     match m {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(h, &mut ps);
-            with_app(|a| a.paint());
+            let dc = BeginPaint(h, &mut ps);
+            with_app(|a| a.paint(dc));
             let _ = EndPaint(h, &ps);
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
             with_app(|a| {
-                if let Some(rt) = &a.rt {
-                    let w = (lp.0 & 0xFFFF) as u32;
-                    let hh = ((lp.0 >> 16) & 0xFFFF) as u32;
-                    let _ = rt.Resize(&D2D_SIZE_U { width: w.max(1), height: hh.max(1) });
+                if wp.0 as u32 == SIZE_MINIMIZED {
+                    // Diminimalkan: lepas buffer piksel; dibuat ulang saat tampil lagi.
+                    a.cv = None;
                 }
                 let ms = a.max_scroll();
                 a.scroll = a.scroll.clamp(0.0, ms);
@@ -1071,8 +1002,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let dpi = (wp.0 & 0xFFFF) as f32;
             with_app(|a| {
                 a.scale = dpi / 96.0;
-                a.rt = None;
-                a.br = None;
+                a.cv = None;
+                a.fonts = make_fonts(a.scale);
             });
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1188,8 +1119,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 a.dark = want_dark(&a.store);
                 a.pal = palette(a.dark);
                 apply_frame(a.h, a.dark);
-                a.rt = None;
-                a.br = None;
             });
             redraw(h);
             LRESULT(0)
@@ -1270,9 +1199,6 @@ pub fn run() -> i32 {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let Ok(d2d) = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) else { return 1 };
-        let Ok(dw) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else { return 1 };
-        let Ok(fonts) = make_fonts(&dw) else { return 1 };
         let Ok(h) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
@@ -1290,6 +1216,7 @@ pub fn run() -> i32 {
             return 1;
         };
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        let fonts = make_fonts(scale);
         let store = Store::new();
         let dark = want_dark(&store);
         let pages = model::pages();
@@ -1320,10 +1247,7 @@ pub fn run() -> i32 {
                 dark,
                 scale,
                 pal: palette(dark),
-                d2d,
-                dw,
-                rt: None,
-                br: None,
+                cv: None,
                 fonts,
                 hits: RefCell::new(Vec::new()),
             };
@@ -1350,3 +1274,4 @@ pub fn run() -> i32 {
         0
     }
 }
+
