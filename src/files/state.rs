@@ -151,6 +151,8 @@ pub struct FmWin {
     pub chev_rects: Vec<(i32, windows::Win32::Foundation::RECT)>,
     /// Tampilan terbagi (split.rs): id tab kiri dan kanan, (-1, -1) bila mati.
     pub split: (i32, i32),
+    /// Operasi berkas ala Dolphin (ops.rs): ganti nama massal, ukuran pilihan.
+    pub ops: crate::files::ops::OpsState,
 }
 
 // ---- win12files.cpp:74 (g_wins) ----
