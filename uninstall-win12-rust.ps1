@@ -66,6 +66,31 @@ foreach ($name in @('Win12Shell', 'Win12Boot')) {
     }
 }
 
+# 3b. Restore Windows notification banners that AetherRS redirected to the notch.
+#     The shell keeps the original ShowBanner value per app in BannerBackup (2 = value did not exist).
+$bannerBackup = 'HKCU:\Software\Win12Shell\BannerBackup'
+$notifSettings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings'
+if (Test-Path -LiteralPath $bannerBackup) {
+    $bk = Get-Item -LiteralPath $bannerBackup
+    foreach ($app in $bk.GetValueNames()) {
+        if (-not $app -or $app.Contains('\')) { continue }
+        $orig = [int]$bk.GetValue($app)
+        $appKey = Join-Path $notifSettings $app
+        Log-Step "Restoring notification banner for $app (original: $(if ($orig -eq 2) { 'unset' } else { $orig }))"
+        if (-not $DryRun) {
+            if ($orig -eq 2) {
+                if (Test-Path -LiteralPath $appKey) {
+                    Remove-ItemProperty -LiteralPath $appKey -Name ShowBanner -ErrorAction SilentlyContinue
+                }
+            } else {
+                if (-not (Test-Path -LiteralPath $appKey)) { New-Item -Path $appKey -Force | Out-Null }
+                Set-ItemProperty -LiteralPath $appKey -Name ShowBanner -Value $orig -Type DWord
+            }
+            Remove-ItemProperty -LiteralPath $bannerBackup -Name $app -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # 4. Remove scheduled tasks owned by AetherRS (if present).
 foreach ($taskName in @('Win12Shell', 'Andro-Penjaga-Sumber-Daya')) {
     $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
