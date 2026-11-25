@@ -264,6 +264,8 @@ pub static MSG: crate::sync::AtomicHandle<HWND> = crate::sync::AtomicHandle::nul
 pub static TIP: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static WM_SHELLHOOK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 pub static WM_TASKBARCREATED: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+/// Pesan terdaftar "AetherRS.SettingsChanged" dari aethersettings.exe: muat ulang settings.ini.
+pub static WM_AETHER_SETTINGS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 pub static DPI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(96));
 pub static DIR: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static INI: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
