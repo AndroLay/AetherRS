@@ -741,6 +741,10 @@ pub fn shell_key(vk: i32) {
     match vk {
         0x45 => open_folder_window(""), // 'E'
         0x52 => {
+            // Win+R: mode Jalankan di Start (riwayat + Tab). Dialog Run bawaan hanya cadangan.
+            if super::run_mode::run_mode_open() {
+                return;
+            }
             // Sama seperti C: CreateThread(RunDlgThread), thread sendiri, handle langsung ditutup.
             let res = unsafe {
                 windows::Win32::System::Threading::CreateThread(

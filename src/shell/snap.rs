@@ -260,6 +260,88 @@ fn snap_place(w: HWND, state: i32) {
     }
 }
 
+/// Hitung grid untuk `n` jendela: kolom = ceil(sqrt(n)), baris = ceil(n / kolom).
+/// Baris terakhir yang kurang terisi dibagi rata selebar layar agar tidak ada lubang.
+/// Hasil: fraksi area kerja (kiri, atas, kanan, bawah) per jendela, urut kiri-atas ke kanan-bawah.
+fn grid_fracs(n: usize) -> Vec<[f32; 4]> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let cols = (n as f32).sqrt().ceil() as usize;
+    let rows = n.div_ceil(cols);
+    let mut out = Vec::with_capacity(n);
+    for r in 0..rows {
+        let in_row = if r + 1 == rows { n - cols * (rows - 1) } else { cols };
+        let (t, b) = (r as f32 / rows as f32, (r + 1) as f32 / rows as f32);
+        for c in 0..in_row {
+            out.push([c as f32 / in_row as f32, t, (c + 1) as f32 / in_row as f32, b]);
+        }
+    }
+    out
+}
+
+/// Tata semua jendela (Win+Alt+T): jendela tugas yang terlihat di monitor jendela depan disusun berdampingan
+/// dalam grid (maks. 16). Jendela terdepan mendapat petak kiri atas. Petak dicatat sebagai area snap sehingga
+/// jendela yang ditata ikut terbaca sebagai grup snap di Alt+Tab.
+pub fn tile_all_windows() {
+    let fg = unsafe { GetForegroundWindow() };
+    let mon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) };
+    // Urutan Z dari depan ke belakang.
+    let mut wins: Vec<HWND> = Vec::new();
+    let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    while !h.0.is_null() && wins.len() < 16 {
+        let ok = unsafe { IsWindowVisible(h) }.as_bool()
+            && !is_iconic(h)
+            && is_task_window(h)
+            && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) } == mon;
+        if ok {
+            wins.push(h);
+        }
+        h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
+    }
+    if wins.is_empty() {
+        return;
+    }
+    let fracs = grid_fracs(wins.len());
+    let gap = tile_margin().max(0) as f32;
+    for (&w, f) in wins.iter().zip(fracs.iter()) {
+        if is_zoomed(w) {
+            unsafe {
+                let _ = ShowWindow(w, SW_RESTORE);
+            }
+        }
+        let Some((work, wr, fr)) = monitor_and_frame(w) else { continue };
+        let saved = snap_with(w, |sl| sl.state);
+        if saved == W12SN_RESTORED {
+            snap_with(w, |sl| {
+                sl.restore = wr;
+                sl.has_restore = true;
+            });
+        }
+        let ww = (work.right - work.left) as f32;
+        let hh = (work.bottom - work.top) as f32;
+        // Bingkai terlihat yang diinginkan, dengan setengah celah di tiap sisi dalam dan celah penuh di tepi layar.
+        let half = gap / 2.0;
+        let edge = |v: f32, lo: bool| if (lo && v <= 0.0) || (!lo && v >= 1.0) { gap } else { half };
+        let l = work.left as f32 + ww * f[0] + edge(f[0], true);
+        let t = work.top as f32 + hh * f[1] + edge(f[1], true);
+        let r = work.left as f32 + ww * f[2] - edge(f[2], false);
+        let b = work.top as f32 + hh * f[3] - edge(f[3], false);
+        // Tambahkan bingkai tak terlihat supaya bingkai yang tampak pas di petaknya.
+        let (il, it) = (fr.left - wr.left, fr.top - wr.top);
+        let (ir, ib) = (wr.right - fr.right, wr.bottom - fr.bottom);
+        let x = l as i32 - il;
+        let y = t as i32 - it;
+        let cx = (r - l) as i32 + il + ir;
+        let cy = (b - t) as i32 + it + ib;
+        unsafe {
+            let _ = SetWindowPos(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        snap_set(w, saved, Some(*f));
+    }
+    log(&format!("tata jendela: {} jendela disusun dalam grid", wins.len()));
+}
+
 /// Win+panah (mode shell): ← → ↑ ↓ mengubah keadaan jendela depan menurut tabel `w12_snap_next` (`SnapKey`).
 pub fn snap_key(vk: i32) {
     let w = unsafe { GetForegroundWindow() };

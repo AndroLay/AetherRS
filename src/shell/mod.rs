@@ -26,6 +26,7 @@ pub mod cliphist_ui;
 pub mod emoji_data;
 pub mod emoji_ui;
 pub mod snap;
+pub mod run_mode;
 pub mod winx;
 pub mod overlay;
 pub mod tasks_ui;

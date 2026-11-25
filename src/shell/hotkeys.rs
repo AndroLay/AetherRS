@@ -1370,6 +1370,7 @@ const HK_INFO: i32 = 18;
 const HK_SHOT_WIN: i32 = 19; // Alt+PrtScn: tangkapan jendela aktif
 const HK_CLIP: i32 = 20; // Win+V: panel riwayat clipboard (cliphist_ui)
 const HK_EMOJI: i32 = 21; // Win+. dan Win+;: panel emoji (emoji_ui)
+const HK_TILEALL: i32 = 22; // Win+Alt+T: tata semua jendela dalam grid (snap.rs)
 
 const HK_ID0: i32 = 0x5700;
 const HK_MAXN: usize = 96;
@@ -1488,6 +1489,7 @@ fn hk_build() -> Vec<HkSlot> {
     // Ditaruh di akhir agar indeks (id WM_HOTKEY) pintasan lama tidak bergeser.
     hk_add(&mut t, 0, VK_SNAPSHOT.0 as u32, HK_SHOT, 0, 0, "");
     hk_add(&mut t, am, VK_SNAPSHOT.0 as u32, HK_SHOT_WIN, 0, 0, "");
+    hk_add(&mut t, wm | am, b'T' as u32, HK_TILEALL, 0, 0, ""); // tata semua jendela dalam grid
     t
 }
 
@@ -1637,6 +1639,9 @@ pub fn hotkey_run(id: i32) -> bool {
         }
         HK_SNAPMENU => {
             snap_layout_menu();
+        }
+        HK_TILEALL => {
+            super::snap::tile_all_windows();
         }
         HK_SNAPLAYOUT => {
             // SAFETY: GetForegroundWindow tidak punya prasyarat.
