@@ -1065,6 +1065,7 @@ fn st_run_command(rest: &str) {
         (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
             && (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0
     };
+    super::run_mode::run_history_push(rest);
     // Seluruh string sudah disalin ke Vec sebelum panel ditutup (cw).
     panel_close();
     if !admin && SHELL_MODE.get() {

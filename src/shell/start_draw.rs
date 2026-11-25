@@ -69,6 +69,7 @@ pub fn start_char(ch: u16) {
     if ch < 32 || ch == 127 {
         return;
     }
+    super::run_mode::run_mode_typed();
     let len = {
         let mut q = ST_QUERY.borrow_mut();
         w12_start_query_insert_char(&mut q[..], ST_Q_LEN.get(), ST_QUERY_ALL.get(), ch)
@@ -276,6 +277,10 @@ pub fn start_key(vk: i32) -> bool {
             all_scroll_to(scroll);
             return true;
         }
+    }
+    // Mode Jalankan (`>`): Tab melengkapi jalur, panah atas/bawah menelusuri riwayat.
+    if ST_POWER.get() == 0 && super::run_mode::run_mode_key(vk) {
+        return true;
     }
     if ST_Q_LEN.get() == 0 || ST_POWER.get() != 0 {
         return false;
