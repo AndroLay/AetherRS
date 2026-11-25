@@ -499,6 +499,58 @@ unsafe fn window_exe_basename(h: HWND) -> Option<String> {
     Some(base.to_ascii_lowercase())
 }
 
+const OPENWITH_DUMMY_CLASS: &str = "Open With Dummy Window Class For Interim Dialog";
+
+static LAST_OPENWITH_DUMMY: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+
+/// OpenWith.exe (Windows 11) first creates a minimized, zero-size "Pick an application" owner window
+/// whose restore rect is (0,0,0,0). The real "How do you want to open this file?" dialog is centered on
+/// that owner, so it lands centered on (0,0) and only its bottom-right part shows at the top-left corner.
+/// Without Explorer's taskbar nobody activates it either. Move the owner's restore rect to the center of
+/// the work area and activate it once so the real dialog appears centered and in front.
+unsafe fn fix_openwith_owner(h: HWND) -> bool {
+    if h.0.is_null() || class_of(h) != OPENWITH_DUMMY_CLASS {
+        return false;
+    }
+    let mon = MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+        return true;
+    }
+    let work = mi.rcWork;
+    let mut wp = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    if GetWindowPlacement(h, &mut wp).is_err() {
+        return true;
+    }
+    // rcNormalPosition uses workspace coordinates (relative to the primary work area).
+    // A minimized owner at -32000 resolves to the primary monitor, so its work area is the origin.
+    let cx = (work.right - work.left) / 2;
+    let cy = (work.bottom - work.top) / 2;
+    let n = wp.rcNormalPosition;
+    let already = (n.left - cx).abs() <= 2 && (n.top - cy).abs() <= 2;
+    if !already {
+        let iconic = IsIconic(h).as_bool();
+        wp.rcNormalPosition = RECT { left: cx, top: cy, right: cx + 1, bottom: cy + 1 };
+        wp.showCmd = if iconic { SW_SHOWMINNOACTIVE.0 as u32 } else { SW_SHOWNOACTIVATE.0 as u32 };
+        let _ = SetWindowPlacement(h, &wp);
+        crate::log::log(&format!(
+            "recenter: openwith owner ({},{},{},{}) -> ({cx},{cy}) iconic={iconic}",
+            n.left, n.top, n.right, n.bottom
+        ));
+    }
+    if LAST_OPENWITH_DUMMY.get() != h {
+        LAST_OPENWITH_DUMMY.set(h);
+        crate::shell::core_c3::activate_window(h);
+    }
+    true
+}
+
 /// Center Windows system picker dialogs (e.g. OpenWith "Just once / Always / Set default")
 /// that fall back to the top-left corner when Explorer's taskbar is hidden or absent.
 pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
@@ -508,6 +560,9 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     let root = GetAncestor(h, GA_ROOT);
     let h = if !root.0.is_null() { root } else { h };
     if is_our_window(h) {
+        return;
+    }
+    if fix_openwith_owner(h) {
         return;
     }
     let now = GetTickCount();
@@ -564,10 +619,12 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     if !offscreen_or_corner {
         return;
     }
-    let Some(exe) = window_exe_basename(h) else {
-        return;
-    };
-    if !matches!(exe.as_str(), "openwith.exe" | "pickerhost.exe" | "credentialuibroker.exe") {
+    let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
+    let owned_by_openwith = !owner.0.is_null() && class_of(owner) == OPENWITH_DUMMY_CLASS;
+    let exe = window_exe_basename(h).unwrap_or_default();
+    if !owned_by_openwith
+        && !matches!(exe.as_str(), "openwith.exe" | "pickerhost.exe" | "credentialuibroker.exe")
+    {
         return;
     }
     let nx = work.left + (ww - w) / 2;
