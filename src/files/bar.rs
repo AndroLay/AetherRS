@@ -312,7 +312,7 @@ thread_local! {
 }
 
 /// Alamat parsing tab (jalur berkas atau shell:::{..}); None bila tab belum punya lokasi.
-fn fm_tab_path(w: &FmWin, index: i32) -> Option<String> {
+pub(crate) fn fm_tab_path(w: &FmWin, index: i32) -> Option<String> {
     use windows::Win32::UI::Shell::{SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
     let t = w.tab.get(usize::try_from(index).ok()?)?;
     if t.cur.is_null() {
@@ -328,7 +328,7 @@ fn fm_tab_path(w: &FmWin, index: i32) -> Option<String> {
 }
 
 /// Tab baru yang langsung membuka `path`.
-fn fm_new_tab_at(w: &mut FmWin, path: &str) {
+pub(crate) fn fm_new_tab_at(w: &mut FmWin, path: &str) {
     let before = w.tabs.n;
     fm_new_tab(w);
     if w.tabs.n > before {
@@ -418,6 +418,7 @@ pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
     if index < 0 || index >= n {
         return;
     }
+    crate::files::split::on_close(w, index);
     if let Some(p) = fm_tab_path(w, index) {
         CLOSED_TABS.with(|c| {
             let mut c = c.borrow_mut();

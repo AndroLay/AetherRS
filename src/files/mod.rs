@@ -9,6 +9,8 @@ pub mod frame;
 pub mod model;
 pub mod search_ui;
 pub mod state;
+pub(crate) mod filter;
+pub(crate) mod split;
 pub mod term;
 pub mod thumbs;
 pub mod viewstate;

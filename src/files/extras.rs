@@ -273,7 +273,9 @@ static PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
 static PANE_DETAILS: AtomicBool = AtomicBool::new(false);
 
 #[windows::core::implement(IExplorerPaneVisibility)]
-struct FmPanes;
+struct FmPanes {
+    site: crate::files::filter::FilterText,
+}
 
 impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
     fn GetPaneState(&self, ep: *const GUID) -> windows::core::Result<u32> {
@@ -288,7 +290,11 @@ impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
                 }
             }
         }
-        let on = if ep == EP_PreviewPane {
+        let on = if ep == windows::Win32::UI::Shell::EP_NavPane {
+            // Panel kedua tampilan terbagi: satu pohon navigasi saja (di panel kiri), seperti Dolphin.
+            // Dipaksa (bukan DONTCARE) agar pohon muncul lagi setelah tampilan terbagi ditutup.
+            Some(!self.site.no_nav.load(Ordering::Relaxed))
+        } else if ep == EP_PreviewPane {
             Some(PANE_PREVIEW.load(Ordering::Relaxed))
         } else if ep == EP_DetailsPane {
             Some(PANE_DETAILS.load(Ordering::Relaxed))
@@ -320,6 +326,7 @@ const SID_EXPLORER_PANE_VISIBILITY: GUID = GUID::from_u128(0xe07010ec_bc17_44c0_
 #[windows::core::implement(IServiceProvider)]
 struct FmSite {
     vis: IExplorerPaneVisibility,
+    filter: crate::files::filter::FilterText,
 }
 
 impl IServiceProvider_Impl for FmSite_Impl {
@@ -336,9 +343,9 @@ impl IServiceProvider_Impl for FmSite_Impl {
 }
 
 /// Pasang situs panel ke IExplorerBrowser (sebelum Initialize).
-pub(crate) fn panes_attach(eb: &IExplorerBrowser) {
-    let vis: IExplorerPaneVisibility = FmPanes.into();
-    let site: IServiceProvider = FmSite { vis }.into();
+pub(crate) fn panes_attach(eb: &IExplorerBrowser, filter: crate::files::filter::FilterText) {
+    let vis: IExplorerPaneVisibility = FmPanes { site: filter.clone() }.into();
+    let site: IServiceProvider = FmSite { vis, filter }.into();
     if let Ok(ows) = eb.cast::<IObjectWithSite>() {
         let _ = unsafe { ows.SetSite(&site) };
     }

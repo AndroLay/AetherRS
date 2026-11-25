@@ -1304,5 +1304,6 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.term_top }, p.status);
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.split_top + 1 }, p.line);
     }
+    crate::files::split::paint(w, dc, COLORREF(p.layer), COLORREF(p.line), w.accent);
     fonts_free(&f);
 }
