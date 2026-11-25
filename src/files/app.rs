@@ -243,9 +243,17 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     }
     let body = fm_body_rect(w);
     let active = w.tabs.active;
+    // Tampilan terbagi (F3): pasangan tab tampil berdampingan.
+    let pair = crate::files::split::visible_pair(w);
+    let (lr, rr, _) = crate::files::split::pane_rects(w, body);
     for (i, t) in w.tab.iter_mut().enumerate() {
         if let Some(eb) = &t.eb {
-            let r = if i as i32 == active { body } else { rect0() };
+            let r = match pair {
+                Some((l, _)) if i == l => lr,
+                Some((_, r)) if i == r => rr,
+                _ if i as i32 == active => body,
+                _ => rect0(),
+            };
             let _ = unsafe { eb.SetRect(None, r) };
         }
     }
@@ -328,8 +336,20 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
         if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
             if let Some(pos) = tab_pos(w, self.id) {
                 let t = &mut w.tab[pos];
+                // Filter ala Dolphin berlaku untuk folder ini saja: pindah folder = filter dihapus.
+                if crate::files::filter::active(t)
+                    && (t.cur.is_null() || !unsafe { windows::Win32::UI::Shell::ILIsEqual(t.cur, pidlfolder) }.as_bool())
+                {
+                    crate::files::filter::clear_silent(t);
+                    if pos as i32 == w.tabs.active {
+                        let e = crate::wide::to_wide_z("");
+                        let _ = unsafe { SetWindowTextW(w.search, crate::wide::pcw(&e)) };
+                    }
+                }
+                let t = &mut w.tab[pos];
                 crate::files::viewstate::save(t);
-                let saved = crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k));
+                let saved = crate::files::filter::take_keep(&t.filter)
+                    .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
                 let mode = saved
                     .as_deref()
                     .and_then(crate::files::viewstate::saved_mode)
@@ -407,6 +427,7 @@ pub(crate) fn fm_tab_empty() -> FmTab {
         vs_pending: None,
         fill_w: -1,
         fill_extra: 0,
+        filter: crate::files::filter::new_text(),
     }
 }
 
@@ -422,7 +443,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         Err(_) => return false,
     };
     // Situs panel Pratinjau/Detail dipasang sebelum Initialize (IExplorerPaneVisibility).
-    crate::files::extras::panes_attach(&eb);
+    crate::files::extras::panes_attach(&eb, w.tab[pos].filter.clone());
     let body = fm_body_rect(w);
     // FVM_AUTO: folder memilih tampilan bawaan jenisnya (This PC = ubin drive, Gambar = ikon), seperti Explorer.
     // Dulu FVM_DETAILS dipaksakan untuk semua folder (2026-11-19).

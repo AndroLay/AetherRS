@@ -196,6 +196,10 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
     if !has_eb {
         return;
     }
+    // Pencarian mendalam menggantikan filter langsung (tampilan hasil dibuat baru).
+    if let Some(t) = fm_active(w) {
+        crate::files::filter::clear_silent(t);
+    }
     let mut job = Box::new(FmSearchJob {
         hwnd: w.h,
         gen: 0,

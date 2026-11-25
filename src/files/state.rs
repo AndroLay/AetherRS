@@ -71,6 +71,8 @@ pub struct FmTab {
     /// Kolom Nama yang dilebarkan agar kolom Detail mengisi lebar tampilan: lebar terakhir yang dipasang dan tambahannya.
     pub fill_w: i32,
     pub fill_extra: i32,
+    /// Teks filter ala Dolphin (filter.rs), dibagi dengan situs ExplorerBrowser tab ini.
+    pub filter: crate::files::filter::FilterText,
 }
 
 // ---- win12files.cpp:52-54 ----
@@ -147,6 +149,8 @@ pub struct FmWin {
     pub split_drag: bool,
     /// Chevron breadcrumb (indeks segmen, kotak) untuk dropdown subfolder.
     pub chev_rects: Vec<(i32, windows::Win32::Foundation::RECT)>,
+    /// Tampilan terbagi (split.rs): id tab kiri dan kanan, (-1, -1) bila mati.
+    pub split: (i32, i32),
 }
 
 // ---- win12files.cpp:74 (g_wins) ----

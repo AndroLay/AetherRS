@@ -91,6 +91,7 @@ fn fm_win_new() -> Box<FmWin> {
         term_on: false,
         term_h: crate::files::state::FM_TERMH_DIP,
         split_drag: false,
+        split: (-1, -1),
         chev_rects: Vec::new(),
     })
 }
@@ -306,7 +307,7 @@ fn key_down(vk: u16) -> bool {
 }
 
 /// Teks sebuah jendela (edit), dipotong di NUL pertama.
-fn fm_window_text(h: HWND) -> String {
+pub(crate) fn fm_window_text(h: HWND) -> String {
     let mut buf = [0u16; 1024];
     // SAFETY: buf hidup selama pemanggilan; GetWindowTextW menulis paling banyak buf.len() unit.
     let n = unsafe { GetWindowTextW(h, &mut buf) };
@@ -364,6 +365,22 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     if vk == 0xC0 && ctrl && !alt && !shift {
         crate::files::extras::term_focus_toggle(w);
+        return true;
+    }
+    // Fitur Dolphin: F3 tampilan terbagi, Shift+F5/F6 salin/pindah ke panel lain, Ctrl+I filter.
+    if vk == 0x72 && plain && !in_edit {
+        crate::files::split::toggle(w);
+        return true;
+    }
+    if (vk == 0x74 || vk == 0x75) && shift && !ctrl && !alt && !in_edit {
+        crate::files::split::transfer(w, vk == 0x75);
+        return true;
+    }
+    if vk == 'I' as u32 && ctrl && !shift && !alt {
+        // SAFETY: kotak cari milik jendela ini.
+        unsafe {
+            let _ = SetFocus(Some(w.search));
+        }
         return true;
     }
     // Alt+P panel pratinjau, Alt+Shift+P panel detail (Explorer).
@@ -488,6 +505,7 @@ fn fm_run_loop() {
             if msg.message == WM_QUIT {
                 return;
             }
+            crate::files::split::route_mouse(&msg);
             if fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
                 continue;
             }

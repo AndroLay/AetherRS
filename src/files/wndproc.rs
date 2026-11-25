@@ -252,6 +252,15 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
         }
         return LRESULT(0);
     }
+    if wp.0 == crate::files::filter::FM_TIMER_FILTER {
+        match fm_win_of(h) {
+            Some(w) => crate::files::filter::on_timer(w),
+            None => {
+                let _ = unsafe { KillTimer(Some(h), crate::files::filter::FM_TIMER_FILTER) };
+            }
+        }
+        return LRESULT(0);
+    }
     if wp.0 == FM_TIMER_SEL {
         if let Some(w) = fm_win_of(h) {
             fm_refresh_selection(w);
@@ -286,6 +295,11 @@ fn on_command(h: HWND, wp: WPARAM) {
     let Some(w) = fm_win_of(h) else {
         return;
     };
+    if id == 102 && code == 0x0300 {
+        // EN_CHANGE kotak cari: filter langsung ala Dolphin.
+        crate::files::filter::on_edit_change(h);
+        return;
+    }
     if id == 101 && code == EN_KILLFOCUS {
         crate::files::chrome::addr_edit(w, false);
     } else if id == 102 && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
