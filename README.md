@@ -66,6 +66,9 @@ Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHo
 - Dedicated settings app for the shell, separate from Windows Settings: appearance, dock, notch, input, search/run, files, and background-host control.
 - Changes are written to `settings.ini` and applied live: the shell reloads on the registered `AetherRS.SettingsChanged` message (no restart).
 - Opened from the dock context menu (**AetherRS Settings**); `--page=<id>` jumps to a page (`appearance`, `dock`, `notch`, `input`, `search`, `files`, `system`).
+- Grouped pages; settings that depend on another one are dimmed with the reason shown. A dot marks values changed from the default, and each page has a two-step **Restore defaults**.
+- Type anywhere to search all settings (`Ctrl+F`, `Esc` clears). Keyboard: arrows/Tab move focus, `Space`/`Enter` toggle, `←/→` change options, `Ctrl+Tab`/`Ctrl+PgUp/PgDn` switch pages.
+- Follows the AetherRS theme and the Windows accent color, remembers its window position and last page, and is single-instance (a second launch with `--page` is forwarded to the open window).
 
 ### AetherRS Files (`win12files.exe`)
 - Built on `IExplorerBrowser` so Windows context menus, OneDrive icons, thumbnails, and third-party shell extensions continue to work natively.
