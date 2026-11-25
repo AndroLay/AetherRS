@@ -91,6 +91,54 @@ pub fn set_mode(m: i32) {
     base_update(true); // core_c4.rs:236
 }
 
+/// AetherRS Settings menyimpan `settings.ini` lalu mengirim `AetherRS.SettingsChanged`: muat ulang dan terapkan
+/// tanpa restart shell. Hanya bagian yang berubah yang dibangun ulang (mode bilah, ukuran ikon, tema).
+pub fn settings_reload() {
+    let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
+    load_settings();
+    super::notch::notch_cfg_reset();
+    super::notif_worker::apply_settings();
+    if MODE.get() != old_mode {
+        set_mode(MODE.get());
+    }
+    if SMALL.get() != old_small {
+        reload_icons();
+    }
+    if THEME_PREF.get() != old_theme {
+        load_theme();
+    }
+    load_accent_colors();
+    GLOW_DIRTY.set(true);
+    relayout();
+    app_bar_set_pos();
+    invalidate_pills(true, true);
+    base_update(true);
+    super::notch::notch_invalidate();
+    log("settings: settings.ini dimuat ulang dari AetherRS Settings");
+}
+
+/// Buka AetherRS Settings (aethersettings.exe di folder shell); bila belum terpasang, Settings Windows bagian taskbar.
+pub fn open_aether_settings(page: Option<&str>) {
+    let exe = format!("{}\\aethersettings.exe", DIR.borrow());
+    if std::path::Path::new(&exe).is_file() {
+        let f = to_wide_z(&exe);
+        let p = page.map(to_wide_z);
+        // SAFETY: string NUL-terminated hidup selama pemanggilan.
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                w!("open"),
+                pcw(&f),
+                p.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    } else {
+        shell_open("ms-settings:taskbar");
+    }
+}
+
 // ---------------------------------------------------------------- autostart (menu "Start with Windows")
 // Sumber kebenaran: win12-startup.ps1 (shortcut Startup atau tugas "\Win12 Shell" saat masuk). Shell hanya membaca
 // keadaannya saat menu dibuka. PORT: shell tidak lagi menulis autostart (tanpa PowerShell dari Rust).
@@ -301,7 +349,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let _ = unsafe { AppendMenuW(m, auto_flags, CMD_AUTOSTART as usize, auto_text) };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
-    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("Taskbar settings")) };
+    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS Settings")) };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     if SHELL_MODE.get() {
         let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_SWITCH as usize, w!("Beralih ke Windows biasa")) };
@@ -344,7 +392,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
                 ShellExecuteW(None, PCWSTR::null(), w!("taskmgr.exe"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
             };
         }
-        CMD_TBSETTINGS => shell_open("ms-settings:taskbar"),
+        CMD_TBSETTINGS => open_aether_settings(Some("--page=dock")),
         CMD_SWITCH => {
             if SHELL_MODE.get() {
                 shell_switch_to_windows(None);

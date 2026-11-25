@@ -933,6 +933,12 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         return shell_hook_msg(wp, lp);
     }
 
+    let set_msg = WM_AETHER_SETTINGS.get();
+    if set_msg != 0 && m == set_msg {
+        settings_reload();
+        return LRESULT(1);
+    }
+
     let tbc_msg = WM_TASKBARCREATED.get();
     if tbc_msg != 0 && m == tbc_msg {
         // explorer dimulai ulang (C++ 4962-4974)
@@ -1504,6 +1510,7 @@ pub fn w_win_main() -> i32 {
     create_formats();
     WM_SHELLHOOK.set(unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) });
     WM_TASKBARCREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+    WM_AETHER_SETTINGS.set(unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) });
 
     // C++ 5175-5204: kelas jendela. Kursor mengikuti C++: kelas Msg tanpa kursor (wc = {}), kelas lain dengan panah.
     // PORT: kelas "Win12ShellPill" didaftar di create_pill (idempoten), bukan di sini.

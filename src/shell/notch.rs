@@ -709,6 +709,12 @@ fn nt_tick() {
     }
 }
 
+/// Lupakan salinan notchnotif/notchonly agar dibaca ulang dari settings.ini (AetherRS Settings).
+pub fn notch_cfg_reset() {
+    NT_CFG_NOTIF.set(-1);
+    NT_CFG_ONLY.set(-1);
+}
+
 // Gambar ulang; bila ukuran isi berubah (mis. ekualiser muncul), pulau beranimasi ke ukuran baru.
 pub fn notch_invalidate() {
     let wnd = NT_WND.get();

@@ -62,6 +62,11 @@ Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHo
 - **Synced lyrics** (`lyrics.rs`) fetched asynchronously from LRCLIB and displayed in real time on the media island.
 - Clean volume, brightness, power, and battery alerts without duplicate Windows OSD popups.
 
+### AetherRS Settings (`aethersettings.exe`)
+- Dedicated settings app for the shell, separate from Windows Settings: appearance, dock, notch, input, search/run, files, and background-host control.
+- Changes are written to `settings.ini` and applied live: the shell reloads on the registered `AetherRS.SettingsChanged` message (no restart).
+- Opened from the dock context menu (**AetherRS Settings**); `--page=<id>` jumps to a page (`appearance`, `dock`, `notch`, `input`, `search`, `files`, `system`).
+
 ### AetherRS Files (`win12files.exe`)
 - Built on `IExplorerBrowser` so Windows context menus, OneDrive icons, thumbnails, and third-party shell extensions continue to work natively.
 - Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, per-folder view-state persistence, live folder change watcher, and background indexed search.
@@ -136,7 +141,9 @@ tests/          14 in-memory parity and logic test suites (never mutate live OS 
 | `Win+A` / `Win+N` | Open Quick Settings / Calendar & Notifications |
 | `Win+V` / `Win+.` | Open Clipboard History / Emoji Picker |
 | `Win+D` / `Win+X` | Show Desktop / Power User menu |
+| `Win+R` | Run mode in Start (`>`): `Up`/`Down` history, `Tab` path completion, `Ctrl+Shift+Enter` as admin |
 | `Win+Arrow` | Snap active window |
+| `Win+Alt+T` | Tile all visible windows on the active monitor into a grid |
 | `Win+Shift+S` | Area screenshot tool |
 | `Alt+Tab` | DWM live-thumbnail task switcher |
 | `F4` / `Ctrl+\`` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |

@@ -33,6 +33,8 @@ $bootPath  = Join-Path $dir 'win12boot.exe'
 $newBoot   = Join-Path $src 'win12boot.exe'
 $filesPath = Join-Path $dir 'win12files.exe'
 $newFiles  = Join-Path $src 'win12files.exe'
+$setPath   = Join-Path $dir 'aethersettings.exe'
+$newSet    = Join-Path $src 'aethersettings.exe'
 $ourKey    = 'HKCU:\Software\Win12Shell'
 $stage     = 'awal'
 # Mode shell penuh: win12boot.exe adalah shell login dan menjalankan "win12shell.exe --shell".
@@ -86,7 +88,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "cargo build --release gagal. Lihat $cargoLog" }
         }
         finally { Pop-Location }
-        foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe')) {
+        foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe')) {
             Copy-Item (Join-Path $proj "target\release\$n") (Join-Path $src $n) -Force
         }
         $warn = @(Select-String -Path $cargoLog -Pattern '^warning' -ErrorAction SilentlyContinue).Count
@@ -94,7 +96,7 @@ try {
     }
     # Sumber kebenaran adalah target\release. Salinan TEMP selalu diambil ulang dari sana, agar build lama
     # di TEMP tidak pernah ikut terpasang (sebelumnya -SkipBuild memakai TEMP apa adanya).
-    foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe')) {
+    foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe')) {
         $fromTarget = Join-Path $proj "target\release\$n"
         if (Test-Path $fromTarget) { Copy-Item $fromTarget (Join-Path $src $n) -Force }
     }
@@ -204,6 +206,18 @@ try {
         if ((Get-FileHash $filesPath -Algorithm SHA256).Hash -ne $hashFiles) { throw 'salinan win12files.exe tidak cocok dengan build.' }
         'win12files.exe terpasang.'
     }
+    # aethersettings.exe (AetherRS Settings) opsional; bisa sedang terbuka, jadi diganti nama dulu.
+    if (Test-Path $newSet) {
+        $hashSet = (Get-FileHash $newSet -Algorithm SHA256).Hash
+        if (-not (Test-Path $setPath) -or (Get-FileHash $setPath -Algorithm SHA256).Hash -ne $hashSet) {
+            if (Test-Path $setPath) {
+                Move-Item $setPath (Join-Path $dir "aethersettings-before-deploy-rust-${ts}.exe") -Force
+            }
+            Copy-Item $newSet $setPath -Force
+            if ((Get-FileHash $setPath -Algorithm SHA256).Hash -ne $hashSet) { throw 'salinan aethersettings.exe tidak cocok dengan build.' }
+            'aethersettings.exe terpasang.'
+        }
+    }
     if (-not (Test-Path $bootPath) -or (Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) {
         if (Test-Path $bootPath) {
             # win12boot.exe yang sedang berjalan tidak bisa ditimpa, tetapi bisa diganti nama; versi baru berlaku login berikutnya.
@@ -216,7 +230,7 @@ try {
 
     # 5b. Rotasi cadangan lama (simpan $KeepBackups terbaru per binary; file yang masih dipakai proses dilewati).
     if ($KeepBackups -gt 0) {
-        foreach ($pfx in @('win12shell-before-deploy-rust-*.exe', 'win12files-before-deploy-rust-*.exe', 'win12boot-before-deploy-rust-*.exe')) {
+        foreach ($pfx in @('win12shell-before-deploy-rust-*.exe', 'win12files-before-deploy-rust-*.exe', 'win12boot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe')) {
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -Skip $KeepBackups |

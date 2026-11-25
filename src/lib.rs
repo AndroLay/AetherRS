@@ -31,3 +31,4 @@ pub mod shell;
 
 // Aplikasi berkas (win12files).
 pub mod files;
+pub mod aether_settings;
