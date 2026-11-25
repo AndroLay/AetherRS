@@ -301,6 +301,7 @@ fn on_command(h: HWND, wp: WPARAM) {
         return;
     }
     if id == 101 && code == EN_KILLFOCUS {
+        crate::files::ops::rename_cancel(w);
         crate::files::chrome::addr_edit(w, false);
     } else if id == 102 && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
         unsafe {
@@ -399,6 +400,14 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         MSG_SEARCH_DONE => Some(on_search_done(h, lp)),
+        crate::files::ops::MSG_SELSIZE => {
+            match fm_win_of(h) {
+                Some(w) => crate::files::ops::on_msg(w, wp, lp),
+                // Jendela sudah hilang: bebaskan muatan pesan.
+                None => crate::files::ops::drop_msg(lp),
+            }
+            Some(LRESULT(0))
+        }
         // Menu "Baru" asli: ikon dan isi submenu dari IContextMenu3 selama menu terbuka.
         0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::extras::menu_msg(msg, wp, lp),
         crate::files::term::WM_FM_TERM_CWD => {

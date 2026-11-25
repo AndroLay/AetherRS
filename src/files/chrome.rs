@@ -1202,6 +1202,10 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let mut s = format!("{} item", w.n_items.max(0));
     if w.n_sel > 0 {
         s.push_str(&format!("     {} item dipilih", w.n_sel));
+        if let Some(sz) = crate::files::ops::sel_label(w) {
+            s.push_str("  ·  ");
+            s.push_str(&sz);
+        }
     }
     let k = w.status.iter().position(|&c| c == 0).unwrap_or(w.status.len());
     if k > 0 {

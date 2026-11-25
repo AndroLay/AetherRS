@@ -92,6 +92,7 @@ fn fm_win_new() -> Box<FmWin> {
         term_h: crate::files::state::FM_TERMH_DIP,
         split_drag: false,
         split: (-1, -1),
+        ops: Default::default(),
         chev_rects: Vec::new(),
     })
 }
@@ -300,6 +301,14 @@ fn fm_translate_view(t: &FmTab, msg: &MSG) -> bool {
     hr == S_OK
 }
 
+/// Jendela kelas EDIT (kotak teks).
+fn is_edit_class(h: HWND) -> bool {
+    let mut buf = [0u16; 16];
+    // SAFETY: buf lokal; GetClassNameW menulis paling banyak buf.len() unit.
+    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(h, &mut buf) }.max(0) as usize;
+    String::from_utf16_lossy(&buf[..n.min(buf.len())]).eq_ignore_ascii_case("Edit")
+}
+
 /// Tombol vk sedang ditekan (bit tinggi GetKeyState).
 fn key_down(vk: u16) -> bool {
     // SAFETY: GetKeyState aman dipanggil dari thread UI.
@@ -331,6 +340,8 @@ fn fm_handle_key(msg: &MSG) -> bool {
     let in_addr = msg.hwnd == w.addr;
     let in_search = msg.hwnd == w.search;
     let in_edit = in_addr || in_search;
+    // Kotak teks lain (ganti nama langsung di tampilan, dialog): pintasan berkas tidak berlaku.
+    let in_text = in_edit || is_edit_class(msg.hwnd);
     let (ctrl, shift, alt) = (key_down(VK_CONTROL.0), key_down(VK_SHIFT.0), key_down(VK_MENU.0));
     let plain = !ctrl && !shift && !alt;
 
@@ -368,12 +379,24 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     // Fitur Dolphin: F3 tampilan terbagi, Shift+F5/F6 salin/pindah ke panel lain, Ctrl+I filter.
-    if vk == 0x72 && plain && !in_edit {
+    if vk == 0x72 && plain && !in_text {
         crate::files::split::toggle(w);
         return true;
     }
-    if (vk == 0x74 || vk == 0x75) && shift && !ctrl && !alt && !in_edit {
+    if (vk == 0x74 || vk == 0x75) && shift && !ctrl && !alt && !in_text {
         crate::files::split::transfer(w, vk == 0x75);
+        return true;
+    }
+    // Ctrl+D duplikat (Dolphin), F2 dengan banyak item = ganti nama massal.
+    if vk == 'D' as u32 && ctrl && !shift && !alt && !in_text {
+        crate::files::ops::duplicate(w);
+        return true;
+    }
+    if vk == 'A' as u32 && ctrl && !alt && !in_text {
+        crate::files::ops::select_all(w, shift);
+        return true;
+    }
+    if vk == 0x71 && plain && !in_text && crate::files::ops::rename_begin(w) {
         return true;
     }
     if vk == 'I' as u32 && ctrl && !shift && !alt {
@@ -399,6 +422,15 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
 
+    if in_addr && vk == VK_RETURN.0 as u32 && crate::files::ops::rename_pending(w) {
+        let text = fm_window_text(w.addr);
+        crate::files::ops::rename_apply(w, &text);
+        fm_refresh_chrome(w);
+        if let Some(t) = fm_active(w) {
+            fm_focus_view(t);
+        }
+        return true;
+    }
     if in_addr && vk == VK_RETURN.0 as u32 {
         let text = fm_window_text(w.addr);
         // Lokasi dulu; bila bukan lokasi, jalankan sebagai perintah (cmd, alacritty, ...) seperti Explorer.
@@ -410,6 +442,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if in_addr && vk == VK_ESCAPE.0 as u32 {
+        crate::files::ops::rename_cancel(w);
         fm_refresh_chrome(w);
         if let Some(t) = fm_active(w) {
             fm_focus_view(t);

@@ -152,6 +152,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         w.details = details;
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }
+    crate::files::ops::sel_changed(w);
 }
 
 /// FmHistRecord (w12fm_bar.inc:163).

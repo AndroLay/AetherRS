@@ -1,0 +1,341 @@
+//! Operasi berkas ala Dolphin (2026-11-26):
+//! - Ctrl+D: duplikat pilihan di folder yang sama ("nama - Salinan.ext").
+//! - F2 dengan banyak item: ganti nama massal lewat kotak alamat (pola `#` = nomor urut berisi nol).
+//! - Ukuran total pilihan (termasuk isi folder) di bilah status, dihitung di thread latar.
+//!
+//! Semua perubahan berkas lewat IFileOperation, jadi ada dialog progres/konflik Windows dan bisa di-undo (Ctrl+Z).
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use windows::core::{Interface, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+use windows::Win32::UI::Shell::{
+    FileOperation, IFileOperation, IFolderView2, IShellItem, IShellItemArray, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR,
+    FOF_RENAMEONCOLLISION, SIGDN_FILESYSPATH, SVGIO_FLAG_VIEWORDER, SVGIO_SELECTION, _SVGIO,
+};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, SetWindowTextW, WM_APP};
+use windows::Win32::UI::Controls::EM_SETSEL;
+
+use crate::files::app::{fm_active, fm_current_view, fm_status};
+use crate::files::state::FmWin;
+
+/// Hasil hitung ukuran pilihan: WPARAM = generasi, LPARAM = Box<SizeMsg>.
+pub(crate) const MSG_SELSIZE: u32 = WM_APP + 0x50;
+
+/// Keadaan operasi per jendela.
+#[derive(Default)]
+pub struct OpsState {
+    /// Item yang menunggu ganti nama massal (kotak alamat sedang dipakai sebagai isian pola).
+    rename: Option<Vec<PathBuf>>,
+    /// Sidik jari pilihan terakhir (agar ukuran tidak dihitung ulang tanpa perubahan).
+    sel_key: u64,
+    /// (byte, selesai?) untuk pilihan saat ini.
+    pub sel_size: Option<(u64, bool)>,
+}
+
+struct SizeMsg {
+    bytes: u64,
+    done: bool,
+}
+
+static GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Pilihan tampilan aktif dalam urutan tampilan.
+fn selection(w: &mut FmWin) -> Option<IShellItemArray> {
+    let fv = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())?;
+    // SAFETY: tampilan aktif milik thread UI.
+    unsafe { fv.Items::<IShellItemArray>(_SVGIO(SVGIO_SELECTION.0 | SVGIO_FLAG_VIEWORDER.0)) }.ok()
+}
+
+fn fs_path(it: &IShellItem) -> Option<PathBuf> {
+    // SAFETY: string hasil GetDisplayName dibebaskan dengan CoTaskMemFree.
+    unsafe {
+        let p = it.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.filter(|s| !s.is_empty()).map(PathBuf::from)
+    }
+}
+
+/// Jalur sistem berkas semua item pilihan (item non-berkas seperti This PC dilewati).
+fn selection_paths(w: &mut FmWin) -> Vec<PathBuf> {
+    let Some(arr) = selection(w) else { return Vec::new() };
+    // SAFETY: larik milik thread UI.
+    let n = unsafe { arr.GetCount() }.unwrap_or(0);
+    (0..n).filter_map(|i| unsafe { arr.GetItemAt(i) }.ok()).filter_map(|it| fs_path(&it)).collect()
+}
+
+fn item_of(p: &Path) -> Option<IShellItem> {
+    // SAFETY: jalur absolut; tanpa konteks bind.
+    unsafe { windows::Win32::UI::Shell::SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None) }.ok()
+}
+
+/// (nama dasar, ".ext") — folder tidak dipisah ekstensinya.
+fn split_name(p: &Path) -> (String, String) {
+    let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if p.is_dir() {
+        return (name, String::new());
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
+        _ => (name, String::new()),
+    }
+}
+
+fn file_op(owner: HWND, flags: u32) -> windows::core::Result<IFileOperation> {
+    // SAFETY: COM STA di thread UI.
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOwnerWindow(owner)?;
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | windows::Win32::UI::Shell::FILEOPERATION_FLAGS(flags))?;
+        Ok(op)
+    }
+}
+
+/// Ctrl+D: salinan tiap item pilihan di sebelahnya.
+pub(crate) fn duplicate(w: &mut FmWin) {
+    let paths = selection_paths(w);
+    if paths.is_empty() {
+        fm_status(w, "Pilih berkas atau folder untuk diduplikat", true);
+        return;
+    }
+    let res = (|| -> windows::core::Result<()> {
+        let op = file_op(w.h, FOF_RENAMEONCOLLISION.0)?;
+        for p in &paths {
+            let (Some(dir), Some(item)) = (p.parent(), item_of(p)) else { continue };
+            let Some(dest) = item_of(dir) else { continue };
+            let (stem, ext) = split_name(p);
+            let mut name = format!("{stem} - Salinan{ext}");
+            let mut k = 2;
+            while dir.join(&name).exists() {
+                name = format!("{stem} - Salinan ({k}){ext}");
+                k += 1;
+            }
+            // SAFETY: item dan folder tujuan valid; nama disalin oleh IFileOperation.
+            unsafe { op.CopyItem(&item, &dest, &HSTRING::from(name.as_str()), None)? };
+        }
+        // SAFETY: operasi milik thread UI.
+        unsafe { op.PerformOperations() }
+    })();
+    if let Some(t) = fm_active(w) {
+        crate::files::app::fm_focus_view(t);
+    }
+    match res {
+        Ok(()) => fm_status(w, &format!("{} item diduplikat", paths.len()), false),
+        Err(e) => fm_status(w, &format!("Gagal menduplikat: {}", e.message()), true),
+    }
+}
+
+/// F2 saat lebih dari satu item terpilih: buka isian pola di kotak alamat. `false` = biarkan F2 biasa.
+pub(crate) fn rename_begin(w: &mut FmWin) -> bool {
+    if w.n_sel < 2 {
+        return false;
+    }
+    let paths = selection_paths(w);
+    if paths.len() < 2 {
+        return false;
+    }
+    let digits = paths.len().to_string().len();
+    let pattern = format!("{} {}", split_name(&paths[0]).0, "#".repeat(digits));
+    let n = paths.len();
+    w.ops.rename = Some(paths);
+    crate::files::chrome::addr_edit(w, true);
+    let t = crate::wide::to_wide_z(&pattern);
+    // SAFETY: kotak alamat milik jendela ini.
+    unsafe {
+        let _ = SetWindowTextW(w.addr, crate::wide::pcw(&t));
+        let _ = SendMessageW(w.addr, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+    fm_status(w, &format!("Ganti nama {n} item · # = nomor urut · Enter terapkan · Esc batal"), false);
+    true
+}
+
+pub(crate) fn rename_pending(w: &FmWin) -> bool {
+    w.ops.rename.is_some()
+}
+
+/// Esc / kotak alamat kehilangan fokus.
+pub(crate) fn rename_cancel(w: &mut FmWin) {
+    if w.ops.rename.take().is_some() {
+        fm_status(w, "", false);
+    }
+}
+
+/// Nama ke-`i` (mulai 1) dari pola: deret `#` diganti nomor berisi nol; tanpa `#` nomor ditambahkan di akhir.
+pub(crate) fn expand(pattern: &str, i: usize) -> String {
+    let Some(start) = pattern.find('#') else { return format!("{pattern} {i}") };
+    let len = pattern[start..].chars().take_while(|&c| c == '#').count();
+    format!("{}{:0len$}{}", &pattern[..start], i, &pattern[start + len..])
+}
+
+/// Enter di kotak alamat saat ganti nama massal.
+pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
+    let Some(paths) = w.ops.rename.take() else { return };
+    let pattern = pattern.trim();
+    if pattern.is_empty() || pattern.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        fm_status(w, "Pola nama tidak valid", true);
+        return;
+    }
+    let res = (|| -> windows::core::Result<()> {
+        let op = file_op(w.h, 0)?;
+        for (i, p) in paths.iter().enumerate() {
+            let Some(item) = item_of(p) else { continue };
+            let name = format!("{}{}", expand(pattern, i + 1), split_name(p).1);
+            // SAFETY: item valid; nama disalin oleh IFileOperation.
+            unsafe { op.RenameItem(&item, &HSTRING::from(name.as_str()), None)? };
+        }
+        // SAFETY: operasi milik thread UI.
+        unsafe { op.PerformOperations() }
+    })();
+    match res {
+        Ok(()) => fm_status(w, &format!("{} item diganti nama", paths.len()), false),
+        Err(e) => fm_status(w, &format!("Gagal mengganti nama: {}", e.message()), true),
+    }
+}
+
+/// Ctrl+A pilih semua; Ctrl+Shift+A balik pilihan (Dolphin).
+pub(crate) fn select_all(w: &mut FmWin, invert: bool) {
+    use windows::Win32::UI::Shell::{IFolderView, SVGIO_ALLVIEW, SVSI_DESELECT, SVSI_SELECT};
+    let Some(fv) = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok()) else {
+        return;
+    };
+    let fv1: IFolderView = fv.clone().into();
+    // SAFETY: tampilan aktif milik thread UI.
+    unsafe {
+        let n = fv1.ItemCount(SVGIO_ALLVIEW).unwrap_or(0).max(0) as usize;
+        let mut sel = vec![false; n];
+        if invert {
+            let mut i = -1;
+            while let Ok(k) = fv.GetSelectedItem(i + 1) {
+                if k < 0 || k as usize >= n || k <= i {
+                    break;
+                }
+                sel[k as usize] = true;
+                i = k;
+            }
+        }
+        for (i, s) in sel.iter().enumerate() {
+            let on = !*s;
+            let _ = fv1.SelectItem(i as i32, if on { SVSI_SELECT.0 as u32 } else { SVSI_DESELECT.0 as u32 });
+        }
+    }
+}
+
+// ---- ukuran pilihan ----
+
+/// Dipanggil setelah status pilihan disegarkan: hitung ulang ukuran bila pilihan berubah.
+pub(crate) fn sel_changed(w: &mut FmWin) {
+    let paths = if w.n_sel > 0 { selection_paths(w) } else { Vec::new() };
+    let mut hs = DefaultHasher::new();
+    paths.hash(&mut hs);
+    let key = hs.finish();
+    if key == w.ops.sel_key {
+        return;
+    }
+    w.ops.sel_key = key;
+    w.ops.sel_size = None;
+    let gen = GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    if paths.is_empty() {
+        return;
+    }
+    let h = w.h.0 as isize;
+    std::thread::spawn(move || measure(h, gen, paths));
+}
+
+fn post(h: isize, gen: u64, bytes: u64, done: bool) {
+    let m = Box::into_raw(Box::new(SizeMsg { bytes, done }));
+    // SAFETY: penerima (on_msg) mengambil alih Box; bila gagal dikirim, Box dibebaskan di sini.
+    unsafe {
+        if PostMessageW(Some(HWND(h as *mut _)), MSG_SELSIZE, WPARAM(gen as usize), LPARAM(m as isize)).is_err() {
+            drop(Box::from_raw(m));
+        }
+    }
+}
+
+/// Thread latar: jumlahkan ukuran berkas; tautan simbolik/junction tidak diikuti. Berhenti bila pilihan berganti.
+fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
+    let mut total = 0u64;
+    let mut stack: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => stack.push(p),
+            Ok(m) => total += m.len(),
+            Err(_) => {}
+        }
+    }
+    let mut last = Instant::now();
+    while let Some(dir) = stack.pop() {
+        if GEN.load(Ordering::Relaxed) != gen {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if let Ok(m) = e.metadata() {
+                total += m.len();
+            }
+        }
+        if last.elapsed() > Duration::from_millis(400) {
+            last = Instant::now();
+            post(h, gen, total, false);
+        }
+    }
+    post(h, gen, total, true);
+}
+
+/// MSG_SELSIZE di jendela frame.
+pub(crate) fn on_msg(w: &mut FmWin, wp: WPARAM, lp: LPARAM) {
+    if lp.0 == 0 {
+        return;
+    }
+    // SAFETY: pengirim (post) menyerahkan Box<SizeMsg>.
+    let m = unsafe { Box::from_raw(lp.0 as *mut SizeMsg) };
+    if wp.0 as u64 != GEN.load(Ordering::Relaxed) {
+        return;
+    }
+    w.ops.sel_size = Some((m.bytes, m.done));
+    // SAFETY: jendela milik thread ini.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
+    }
+}
+
+/// MSG_SELSIZE tanpa jendela: bebaskan muatan.
+pub(crate) fn drop_msg(lp: LPARAM) {
+    if lp.0 != 0 {
+        // SAFETY: muatan Box<SizeMsg> dari `post`.
+        drop(unsafe { Box::from_raw(lp.0 as *mut SizeMsg) });
+    }
+}
+
+/// "12,4 MB" (satuan 1024, seperti Explorer).
+pub(crate) fn fmt_size(b: u64) -> String {
+    const U: [&str; 5] = ["byte", "KB", "MB", "GB", "TB"];
+    if b < 1024 {
+        return format!("{b} byte");
+    }
+    let mut v = b as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    let s = if v < 10.0 { format!("{v:.2}") } else if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+    format!("{} {}", s.replace('.', ","), U[i])
+}
+
+/// Teks tambahan bilah status untuk pilihan.
+pub(crate) fn sel_label(w: &FmWin) -> Option<String> {
+    let (b, done) = w.ops.sel_size?;
+    Some(if done { fmt_size(b) } else { format!("{}…", fmt_size(b)) })
+}
