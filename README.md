@@ -74,6 +74,7 @@ Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHo
 - Built on `IExplorerBrowser` so Windows context menus, OneDrive icons, thumbnails, and third-party shell extensions continue to work natively.
 - Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, per-folder view-state persistence, live folder change watcher, and background indexed search.
 - **Embedded ConPTY terminal (`F4`)** with bidirectional working-directory sync (OSC 7 / OSC 9;9) — switching folders in the file manager follows in the shell and vice versa.
+- **Dolphin-style workflow:** split view (`F3`, `Tab` switches pane, `Shift+F5`/`Shift+F6` copy/move to the other pane), live filter while typing in the search box (substring or `*.md` glob, `Ctrl+I`), duplicate (`Ctrl+D`), batch rename with a `#` pattern (`F2` on several items), invert selection (`Ctrl+Shift+A`), hidden files toggle (`Ctrl+H` / `Alt+.`), Quick access pinning (`Ctrl+B`), check-box selection mode (`Ctrl+Shift+Space`), and a status bar with selection size (folders included, computed in the background), free disk space, and an icon zoom slider. File operations go through `IFileOperation`, so they are undoable with `Ctrl+Z`.
 
 ### Game & Anti-Cheat Awareness
 - Detects fullscreen games (`GAME_FS`) and bypasses non-essential keyboard hook logic and periodic `WH_KEYBOARD_LL` re-installation while gaming outside `--shell` mode.

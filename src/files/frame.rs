@@ -393,6 +393,14 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     // Ctrl+B sematkan ke Akses cepat (Places), Ctrl+Shift+Spasi mode seleksi kotak centang.
+    // Tab = pindah panel di tampilan terbagi; Ctrl+H / Alt+. = berkas tersembunyi (Dolphin).
+    if vk == 0x09 && plain && !in_text && crate::files::split::switch_pane(w) {
+        return true;
+    }
+    if ((vk == 'H' as u32 && ctrl && !shift && !alt) || (vk == 0xBE && alt && !ctrl && !shift)) && !in_text {
+        crate::files::ops::toggle_hidden(w);
+        return true;
+    }
     if vk == 'B' as u32 && ctrl && !shift && !alt && !in_text {
         crate::files::ops::toggle_pin(w);
         return true;

@@ -165,6 +165,22 @@ pub(crate) fn route_mouse(msg: &MSG) {
     }
 }
 
+/// Tab di tampilan terbagi: pindah ke panel lain (Dolphin). `false` = tidak terbagi, Tab biasa.
+pub(crate) fn switch_pane(w: &mut FmWin) -> bool {
+    let Some((lp, rp)) = visible_pair(w) else { return false };
+    w.tabs.active = if w.tabs.active as usize == lp { rp } else { lp } as i32;
+    crate::files::app::fm_refresh_chrome(w);
+    crate::files::bar::fm_apply_sort(w);
+    if let Some(t) = fm_active(w) {
+        crate::files::app::fm_focus_view(t);
+    }
+    // SAFETY: jendela milik thread ini.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
+    }
+    true
+}
+
 /// Shift+F5 (salin) / Shift+F6 (pindah): pilihan panel aktif ke folder panel lain.
 pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     let Some((lp, rp)) = visible_pair(w) else {
@@ -188,7 +204,7 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     };
     // SAFETY: COM di thread UI (STA); dialog progres milik jendela ini.
     let res = unsafe {
-        (|| -> windows::core::Result<()> {
+        (|| -> windows::core::Result<bool> {
             let dest: IShellItem = SHCreateItemFromIDList(dest_pidl)?;
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
             op.SetOwnerWindow(w.h)?;
@@ -198,12 +214,18 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
             } else {
                 op.CopyItems(&sel, &dest)?;
             }
-            op.PerformOperations()
+            op.PerformOperations()?;
+            Ok(op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false))
         })()
     };
+    // Dialog progres/konflik mengambil fokus: kembalikan ke tampilan agar panah/Shift+F5 berikutnya bekerja.
+    if let Some(t) = fm_active(w) {
+        crate::files::app::fm_focus_view(t);
+    }
     let verb = if mv { "dipindahkan" } else { "disalin" };
     match res {
-        Ok(()) => fm_status(w, &format!("{n} item {verb} ke panel lain"), false),
+        Ok(true) => fm_status(w, "Dibatalkan", false),
+        Ok(false) => fm_status(w, &format!("{n} item {verb} ke panel lain"), false),
         Err(e) => fm_status(w, &format!("Gagal: {}", e.message()), true),
     }
 }

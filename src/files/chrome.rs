@@ -1201,7 +1201,7 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     }
 }
 
-fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32) {
+fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free: Option<String>) {
     if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
         return;
     }
@@ -1225,6 +1225,12 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32) {
         if let Some(sz) = crate::files::ops::sel_label(w) {
             s.push_str("  ·  ");
             s.push_str(&sz);
+        }
+    }
+    if w.n_sel <= 0 {
+        if let Some(fr) = free {
+            s.push_str("     ");
+            s.push_str(&fr);
         }
     }
     let k = w.status.iter().position(|&c| c == 0).unwrap_or(w.status.len());
@@ -1334,7 +1340,8 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         let _ = DeleteDC(mem);
     }
     let zoom = crate::files::viewopts::zoom_pos(w);
-    paint_status(w, dc, &g, &p, &f, zoom);
+    let free = crate::files::ops::free_label(w);
+    paint_status(w, dc, &g, &p, &f, zoom, free);
     // Pembatas panel terminal: latar status + garis tipis di atas (seperti tepi panel Explorer).
     if g.term_top > g.split_top {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.term_top }, p.status);

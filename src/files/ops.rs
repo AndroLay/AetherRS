@@ -36,6 +36,8 @@ pub struct OpsState {
     sel_key: u64,
     /// (byte, selesai?) untuk pilihan saat ini.
     pub sel_size: Option<(u64, bool)>,
+    /// (folder, waktu, teks) ruang kosong drive terakhir.
+    free: Option<(String, Instant, Option<String>)>,
 }
 
 struct SizeMsg {
@@ -334,6 +336,46 @@ pub(crate) fn select_all(w: &mut FmWin, invert: bool) {
             let _ = fv1.SelectItem(i as i32, if on { SVSI_SELECT.0 as u32 } else { SVSI_DESELECT.0 as u32 });
         }
     }
+}
+
+/// Ctrl+H: tampilkan/sembunyikan berkas tersembunyi (pengaturan Windows yang sama dengan Explorer
+/// Tampilan > Tampilkan > Item tersembunyi), lalu segarkan semua tab.
+pub(crate) fn toggle_hidden(w: &mut FmWin) {
+    use windows::Win32::UI::Shell::{SHGetSetSettings, SHELLSTATEA, SSF_SHOWALLOBJECTS};
+    let mut ss = SHELLSTATEA::default();
+    // SAFETY: struktur lokal; hanya bit fShowAllObjects (bit 0) yang dibaca/ditulis.
+    let on = unsafe {
+        SHGetSetSettings(Some(&mut ss), SSF_SHOWALLOBJECTS, false);
+        let on = ss._bitfield1 & 1 == 0;
+        ss._bitfield1 = (ss._bitfield1 & !1) | on as i32;
+        SHGetSetSettings(Some(&mut ss), SSF_SHOWALLOBJECTS, true);
+        on
+    };
+    for t in w.tab.iter() {
+        if let Some(sv) = fm_current_view(t) {
+            // SAFETY: tampilan milik thread UI.
+            let _ = unsafe { sv.Refresh() };
+        }
+    }
+    fm_status(w, if on { "Berkas tersembunyi ditampilkan · Ctrl+H sembunyikan" } else { "Berkas tersembunyi disembunyikan" }, false);
+}
+
+/// Ruang kosong drive folder aktif ("120 GB bebas"), di-cache per folder selama 5 detik.
+pub(crate) fn free_label(w: &mut FmWin) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path = crate::files::bar::fm_tab_path(w, w.tabs.active)?;
+    if let Some((p, at, s)) = &w.ops.free {
+        if *p == path && at.elapsed() < Duration::from_secs(5) {
+            return s.clone();
+        }
+    }
+    let mut free = 0u64;
+    let is_fs = path.len() >= 2 && (path.as_bytes()[1] == b':' || path.starts_with("\\\\"));
+    // SAFETY: jalur NUL-terminated lokal.
+    let ok = is_fs && unsafe { GetDiskFreeSpaceExW(&HSTRING::from(path.as_str()), Some(&mut free), None, None) }.is_ok();
+    let s = ok.then(|| format!("{} bebas", fmt_size(free)));
+    w.ops.free = Some((path, Instant::now(), s.clone()));
+    s
 }
 
 // ---- ukuran pilihan ----
