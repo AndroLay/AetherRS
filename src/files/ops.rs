@@ -30,12 +30,14 @@ pub(crate) const MSG_SELSIZE: u32 = WM_APP + 0x50;
 /// Keadaan operasi per jendela.
 #[derive(Default)]
 pub struct OpsState {
-    /// Item yang menunggu ganti nama massal (kotak alamat sedang dipakai sebagai isian pola).
-    rename: Option<Vec<PathBuf>>,
+    /// Isian di kotak alamat yang sedang menunggu Enter (ganti nama massal / tag).
+    prompt: Option<Prompt>,
     /// Sidik jari pilihan terakhir (agar ukuran tidak dihitung ulang tanpa perubahan).
     sel_key: u64,
-    /// (byte, selesai?) untuk pilihan saat ini.
-    pub sel_size: Option<(u64, bool)>,
+    /// (byte, selesai?, berkas, folder) untuk pilihan saat ini.
+    pub sel_size: Option<(u64, bool, u64, u64)>,
+    /// Rating/tag berkas tunggal yang dipilih (props.rs).
+    meta: Option<String>,
     /// (folder, waktu, teks) ruang kosong drive terakhir.
     free: Option<(String, Instant, Option<String>)>,
 }
@@ -43,6 +45,14 @@ pub struct OpsState {
 struct SizeMsg {
     bytes: u64,
     done: bool,
+    files: u64,
+    dirs: u64,
+}
+
+/// Isian kotak alamat yang menunggu Enter.
+pub(crate) enum Prompt {
+    Rename(Vec<PathBuf>),
+    Tags(Vec<PathBuf>),
 }
 
 static GEN: AtomicU64 = AtomicU64::new(0);
@@ -62,6 +72,11 @@ fn fs_path(it: &IShellItem) -> Option<PathBuf> {
         CoTaskMemFree(Some(p.0 as *const _));
         s.filter(|s| !s.is_empty()).map(PathBuf::from)
     }
+}
+
+/// Jalur sistem berkas pilihan (dipakai props.rs / services.rs).
+pub(crate) fn selected(w: &mut FmWin) -> Vec<PathBuf> {
+    selection_paths(w)
 }
 
 /// Jalur sistem berkas semua item pilihan (item non-berkas seperti This PC dilewati).
@@ -145,25 +160,30 @@ pub(crate) fn rename_begin(w: &mut FmWin) -> bool {
     let digits = paths.len().to_string().len();
     let pattern = format!("{} {}", split_name(&paths[0]).0, "#".repeat(digits));
     let n = paths.len();
-    w.ops.rename = Some(paths);
+    prompt_begin(w, Prompt::Rename(paths), &pattern);
+    fm_status(w, &format!("Ganti nama {n} item · # = nomor urut · Enter terapkan · Esc batal"), false);
+    true
+}
+
+/// Pakai kotak alamat sebagai isian `text` (terpilih semua) untuk `p`.
+pub(crate) fn prompt_begin(w: &mut FmWin, p: Prompt, text: &str) {
+    w.ops.prompt = Some(p);
     crate::files::chrome::addr_edit(w, true);
-    let t = crate::wide::to_wide_z(&pattern);
+    let t = crate::wide::to_wide_z(text);
     // SAFETY: kotak alamat milik jendela ini.
     unsafe {
         let _ = SetWindowTextW(w.addr, crate::wide::pcw(&t));
         let _ = SendMessageW(w.addr, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
     }
-    fm_status(w, &format!("Ganti nama {n} item · # = nomor urut · Enter terapkan · Esc batal"), false);
-    true
 }
 
 pub(crate) fn rename_pending(w: &FmWin) -> bool {
-    w.ops.rename.is_some()
+    w.ops.prompt.is_some()
 }
 
 /// Esc / kotak alamat kehilangan fokus.
 pub(crate) fn rename_cancel(w: &mut FmWin) {
-    if w.ops.rename.take().is_some() {
+    if w.ops.prompt.take().is_some() {
         fm_status(w, "", false);
     }
 }
@@ -177,7 +197,11 @@ pub(crate) fn expand(pattern: &str, i: usize) -> String {
 
 /// Enter di kotak alamat saat ganti nama massal.
 pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
-    let Some(paths) = w.ops.rename.take() else { return };
+    let paths = match w.ops.prompt.take() {
+        Some(Prompt::Rename(p)) => p,
+        Some(Prompt::Tags(p)) => return crate::files::props::tags_apply(w, p, pattern),
+        None => return,
+    };
     let pattern = pattern.trim();
     if pattern.is_empty() || pattern.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
         fm_status(w, "Pola nama tidak valid", true);
@@ -391,6 +415,7 @@ pub(crate) fn sel_changed(w: &mut FmWin) {
     }
     w.ops.sel_key = key;
     w.ops.sel_size = None;
+    w.ops.meta = if paths.len() == 1 { crate::files::props::meta_label(&paths[0]) } else { None };
     let gen = GEN.fetch_add(1, Ordering::Relaxed) + 1;
     if paths.is_empty() {
         return;
@@ -399,8 +424,8 @@ pub(crate) fn sel_changed(w: &mut FmWin) {
     std::thread::spawn(move || measure(h, gen, paths));
 }
 
-fn post(h: isize, gen: u64, bytes: u64, done: bool) {
-    let m = Box::into_raw(Box::new(SizeMsg { bytes, done }));
+fn post(h: isize, gen: u64, bytes: u64, done: bool, files: u64, dirs: u64) {
+    let m = Box::into_raw(Box::new(SizeMsg { bytes, done, files, dirs }));
     // SAFETY: penerima (on_msg) mengambil alih Box; bila gagal dikirim, Box dibebaskan di sini.
     unsafe {
         if PostMessageW(Some(HWND(h as *mut _)), MSG_SELSIZE, WPARAM(gen as usize), LPARAM(m as isize)).is_err() {
@@ -412,10 +437,15 @@ fn post(h: isize, gen: u64, bytes: u64, done: bool) {
 /// Thread latar: jumlahkan ukuran berkas; tautan simbolik/junction tidak diikuti. Berhenti bila pilihan berganti.
 fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
     let mut total = 0u64;
+    let (mut files, mut dirs) = (0u64, 0u64);
     let mut stack: Vec<PathBuf> = Vec::new();
+    let mut any_dir = false;
     for p in paths {
         match std::fs::symlink_metadata(&p) {
-            Ok(m) if m.is_dir() => stack.push(p),
+            Ok(m) if m.is_dir() => {
+                any_dir = true;
+                stack.push(p);
+            }
             Ok(m) => total += m.len(),
             Err(_) => {}
         }
@@ -432,17 +462,21 @@ fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
                 continue;
             }
             if ft.is_dir() {
+                dirs += 1;
                 stack.push(e.path());
             } else if let Ok(m) = e.metadata() {
+                files += 1;
                 total += m.len();
             }
         }
         if last.elapsed() > Duration::from_millis(400) {
             last = Instant::now();
-            post(h, gen, total, false);
+            post(h, gen, total, false, files, dirs);
         }
     }
-    post(h, gen, total, true);
+    // Ringkasan isi hanya bermakna bila ada folder yang dipilih.
+    let (f, d) = if any_dir { (files, dirs) } else { (u64::MAX, 0) };
+    post(h, gen, total, true, f, d);
 }
 
 /// MSG_SELSIZE di jendela frame.
@@ -455,7 +489,7 @@ pub(crate) fn on_msg(w: &mut FmWin, wp: WPARAM, lp: LPARAM) {
     if wp.0 as u64 != GEN.load(Ordering::Relaxed) {
         return;
     }
-    w.ops.sel_size = Some((m.bytes, m.done));
+    w.ops.sel_size = Some((m.bytes, m.done, m.files, m.dirs));
     // SAFETY: jendela milik thread ini.
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
@@ -488,6 +522,22 @@ pub(crate) fn fmt_size(b: u64) -> String {
 
 /// Teks tambahan bilah status untuk pilihan.
 pub(crate) fn sel_label(w: &FmWin) -> Option<String> {
-    let (b, done) = w.ops.sel_size?;
-    Some(if done { fmt_size(b) } else { format!("{}…", fmt_size(b)) })
+    let meta = w.ops.meta.clone();
+    let Some((b, done, files, dirs)) = w.ops.sel_size else { return meta };
+    let mut s = if done { fmt_size(b) } else { format!("{}…", fmt_size(b)) };
+    // Ringkasan isi folder (Dolphin: panel informasi): berkas dan subfolder di dalam pilihan.
+    if done && files != u64::MAX {
+        s.push_str(&format!("  ·  isi: {files} berkas, {dirs} folder"));
+    }
+    if let Some(m) = meta {
+        s.push_str("  ·  ");
+        s.push_str(&m);
+    }
+    Some(s)
+}
+
+/// Paksa baca ulang rating/tag pilihan (setelah props.rs menulis).
+pub(crate) fn meta_invalidate(w: &mut FmWin) {
+    w.ops.sel_key = 0;
+    sel_changed(w);
 }

@@ -351,10 +351,15 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 crate::files::viewstate::save(t);
                 let saved = crate::files::filter::take_keep(&t.filter)
                     .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
-                let mode = saved
-                    .as_deref()
-                    .and_then(crate::files::viewstate::saved_mode)
-                    .unwrap_or(crate::files::viewstate::FVM_AUTO_U32);
+                let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
+                    // Tampilan rata (flat.rs): folder pencarian memilih mode Konten bila dibiarkan otomatis.
+                    FVM_DETAILS.0 as u32
+                } else {
+                    saved
+                        .as_deref()
+                        .and_then(crate::files::viewstate::saved_mode)
+                        .unwrap_or(crate::files::viewstate::FVM_AUTO_U32)
+                };
                 t.vs_pending = saved;
                 if let Some(eb) = t.eb.as_ref() {
                     let fs = FOLDERSETTINGS {
@@ -393,7 +398,11 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
 
     fn OnNavigationComplete(&self, pidlfolder: *const ITEMIDLIST) -> windows::core::Result<()> {
         if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
+            let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
             fm_tab_navigated(w, self.id, pidlfolder);
+            if flat {
+                fm_status(w, "Tampilan rata: semua isi folder dan subfoldernya · Esc kembali", false);
+            }
         }
         Ok(())
     }

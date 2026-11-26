@@ -401,6 +401,33 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::ops::toggle_hidden(w);
         return true;
     }
+    // Rating Ctrl+Shift+0..5, tag Ctrl+Shift+K, tampilan rata Ctrl+Shift+F, menu layanan Ctrl+Shift+L.
+    if ctrl && shift && !alt && !in_text && (0x30..=0x35).contains(&vk) {
+        crate::files::props::set_rating(w, vk - 0x30);
+        return true;
+    }
+    if vk == 'K' as u32 && ctrl && shift && !alt && !in_text {
+        crate::files::props::tags_begin(w);
+        return true;
+    }
+    if vk == 'F' as u32 && ctrl && shift && !alt && !in_text {
+        crate::files::flat::start(w);
+        return true;
+    }
+    if vk == 'L' as u32 && ctrl && shift && !alt && !in_text {
+        crate::files::services::menu_at_cursor(w);
+        return true;
+    }
+    // Esc di tampilan hasil (tampilan rata / pencarian): kembali ke folder.
+    if vk == VK_ESCAPE.0 as u32 && plain && !in_text {
+        if crate::files::flat::leave(w) {
+            return true;
+        }
+        if fm_active(w).is_some_and(|t| t.searching) {
+            fm_search_cancel(w);
+            return true;
+        }
+    }
     if vk == 'B' as u32 && ctrl && !shift && !alt && !in_text {
         crate::files::ops::toggle_pin(w);
         return true;
