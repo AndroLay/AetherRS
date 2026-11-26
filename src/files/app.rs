@@ -1,5 +1,5 @@
-//! Port win12files.cpp (helper jendela, tata letak, tab, navigasi). Status: ditulis, belum diuji runtime; WinMain, WndProc, dan loop pesan (FmRunLoop, FmHandleKey, FmTranslateView) ada di frame.rs dan wndproc.rs.
-//! Catatan: MulDiv dan helper string lstrcpynW/lstrcatW diganti fungsi lokal agar tidak memerlukan fitur crate tambahan.
+//! Port of win12files.cpp (window helpers, layout, tabs, navigation). WinMain, WndProc, and the message loop (FmRunLoop, FmHandleKey, FmTranslateView) live in frame.rs and wndproc.rs.
+//! Note: MulDiv and the lstrcpynW/lstrcatW string helpers are replaced by local functions to avoid extra crate features.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -67,7 +67,7 @@ use crate::files::search_ui::{
 
 // ---- util (win12files.cpp:121-154; pengganti MulDiv, lstrcpynW, lstrcatW) ----
 
-/// Pengganti MulDiv(a, b, c) dengan pembulatan sama untuk nilai positif. Tidak memerlukan fitur WindowsProgramming.
+/// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 fn mul_div(a: i32, b: i32, c: i32) -> i32 {
     if c == 0 {
         return -1;
@@ -78,12 +78,12 @@ fn mul_div(a: i32, b: i32, c: i32) -> i32 {
     r as i32
 }
 
-/// Px(dip, dpi) dari C: skala DIP ke piksel.
+/// Px(dip, dpi) from C: scale DIP to pixels.
 pub(crate) fn px(dip: i32, dpi: i32) -> i32 {
     mul_div(dip, dpi, 96)
 }
 
-/// DpiOf(h): 96 bila 0.
+/// DpiOf(h): 96 when 0.
 pub(crate) fn dpi_of(h: HWND) -> i32 {
     let d = unsafe { GetDpiForWindow(h) } as i32;
     if d == 0 { 96 } else { d }
@@ -94,17 +94,17 @@ fn rect0() -> RECT {
     RECT { left: 0, top: 0, right: 0, bottom: 0 }
 }
 
-/// Teks wide dengan NUL di akhir (untuk Win32).
+/// Wide text with a trailing NUL (for Win32).
 pub(crate) fn wide_z(s: &str) -> Vec<u16> {
     crate::wide::to_wide_z(s)
 }
 
-/// Panjang string wide sampai NUL (tanpa NUL).
+/// Length of a wide string up to NUL (without the NUL).
 fn wlen(s: &[u16]) -> usize {
     s.iter().position(|&c| c == 0).unwrap_or(s.len())
 }
 
-/// Pengganti lstrcpynW: salin paling banyak dst.len()-1 karakter lalu akhiri NUL.
+/// Replacement for lstrcpynW: copy at most dst.len()-1 characters, then terminate with NUL.
 fn copy_wide(dst: &mut [u16], src: &[u16]) {
     if dst.is_empty() {
         return;
@@ -114,7 +114,7 @@ fn copy_wide(dst: &mut [u16], src: &[u16]) {
     dst[n] = 0;
 }
 
-/// Pengganti lstrcatW dengan batas dst.len().
+/// Replacement for lstrcatW bounded by dst.len().
 fn cat_wide(dst: &mut [u16], src: &[u16]) {
     let start = wlen(dst);
     if start >= dst.len().saturating_sub(1) {
@@ -126,9 +126,9 @@ fn cat_wide(dst: &mut [u16], src: &[u16]) {
     dst[start + n] = 0;
 }
 
-/// Salin string wide NUL-terminated dari pointer Win32 ke Vec (tanpa NUL).
+/// Copy a NUL-terminated wide string from a Win32 pointer into a Vec (without the NUL).
 ///
-/// SAFETY: pemanggil menjamin `p` null atau menunjuk ke string wide yang diakhiri NUL dan masih valid.
+/// SAFETY: the caller guarantees `p` is null or points to a valid NUL-terminated wide string.
 unsafe fn pwstr_vec(p: *const u16) -> Vec<u16> {
     let mut v = Vec::new();
     if p.is_null() {
@@ -146,36 +146,36 @@ unsafe fn pwstr_vec(p: *const u16) -> Vec<u16> {
     v
 }
 
-/// Bebaskan PIDL dengan CoTaskMemFree bila tidak null (pengganti CoTaskMemFree bersyarat di C).
+/// Free a PIDL with CoTaskMemFree when not null (replaces the conditional CoTaskMemFree in C).
 pub(crate) fn free_pidl(p: *mut ITEMIDLIST) {
     if !p.is_null() {
         unsafe { CoTaskMemFree(Some(p as *const c_void)) };
     }
 }
 
-// ---- akses jendela (win12files.cpp:121-154) ----
+// ---- window access (win12files.cpp:121-154) ----
 
-/// FmWinOf(h): cari FmWin dari slot WINS. Borrow RefCell dilepas sebelum pointer dipakai.
+/// FmWinOf(h): find the FmWin in the WINS slots. The RefCell borrow is released before the pointer is used.
 ///
-/// Catatan aliasing: pemanggil yang sudah memegang `&mut FmWin` tidak boleh memanggil ini untuk
-/// jendela yang sama selama callback berjalan. Lihat laporan (risiko aliasing).
+/// Aliasing note: a caller already holding `&mut FmWin` must not call this for
+/// the same window while a callback runs.
 pub(crate) fn fm_win_of(h: HWND) -> Option<&'static mut FmWin> {
     let found = {
         let slots = WINS.borrow();
         slots.iter().copied().find(|&p| !p.is_null() && unsafe { (*p).h } == h)
     };
-    // SAFETY: pointer berasal dari Box::into_raw di fm_open dan dilepas di WM_NCDESTROY.
+    // SAFETY: the pointer comes from Box::into_raw in fm_open and is released in WM_NCDESTROY.
     found.map(|p| unsafe { &mut *p })
 }
 
 /// Pengganti pola inline `t->eb->GetCurrentView(IID_PPV_ARGS(&sv))` (win12files.cpp:291, 468, 496, 506).
-/// Bukan fungsi C tersendiri; dipakai untuk memilih item setelah navigasi (/select,).
+/// Not a separate C function; used to select an item after navigation (/select,).
 pub(crate) fn fm_current_view(t: &FmTab) -> Option<IShellView> {
     let eb = t.eb.as_ref()?;
     unsafe { eb.GetCurrentView::<IShellView>() }.ok()
 }
 
-/// FmActive: tab aktif bila ada.
+/// FmActive: the active tab, if any.
 pub(crate) fn fm_active(w: &mut FmWin) -> Option<&mut FmTab> {
     if w.tabs.n <= 0 || w.tabs.active < 0 {
         return None;
@@ -184,13 +184,13 @@ pub(crate) fn fm_active(w: &mut FmWin) -> Option<&mut FmTab> {
     w.tab.get_mut(i)
 }
 
-/// Posisi tab dengan id tertentu (pengganti pencarian id di C).
+/// Position of the tab with a given id (replaces the id search in C).
 fn tab_pos(w: &FmWin, id: i32) -> Option<usize> {
     let n = w.tabs.n.max(0) as usize;
     (0..n.min(W12FM_MAXTABS)).find(|&i| w.tabs.id[i] == id)
 }
 
-/// FmPos (win12files.cpp:124-129): indeks tab dengan id tertentu, -1 bila tidak ada.
+/// FmPos (win12files.cpp:124-129): index of the tab with a given id, -1 when missing.
 pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     match tab_pos(w, tab_id) {
         Some(i) => i as i32,
@@ -198,14 +198,14 @@ pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     }
 }
 
-/// FmStatus (win12files.cpp:127-134): teks bilah status dan flag error.
+/// FmStatus (win12files.cpp:127-134): status bar text and error flag.
 pub(crate) fn fm_status(w: &mut FmWin, text: &str, error: bool) {
     copy_wide(&mut w.status, &crate::wide::to_wide(text));
     w.status_error = error;
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// FmFocus (win12files.cpp:136-140): pulihkan bila minimize, lalu jadikan depan.
+/// FmFocus (win12files.cpp:136-140): restore when minimized, then bring to front.
 pub(crate) fn fm_focus(w: &FmWin) {
     unsafe {
         if IsIconic(w.h).0 != 0 {
@@ -215,25 +215,25 @@ pub(crate) fn fm_focus(w: &FmWin) {
     }
 }
 
-/// FmFocusView (win12files.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) pada tampilan tab aktif.
+/// FmFocusView (win12files.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
-        // SVUIA_STATUS berbasis i32; UIActivate menerima u32 (nilai 2 sama).
+        // SVUIA_STATUS is i32-based; UIActivate takes u32 (value 2 is the same).
         let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
     }
 }
 
 // ---- tata letak (win12files.cpp:157-194) ----
 
-/// FmBodyRect (win12files.cpp:157-164): area isi tab di bawah bilah.
-/// Sejak 2026-11-18: di antara bilah atas dan bilah status bawah (chrome::body_rect).
+/// FmBodyRect (win12files.cpp:157-164): tab content area below the bar.
+/// Since 2026-11-18: between the top bar and the bottom status bar (chrome::body_rect).
 fn fm_body_rect(w: &FmWin) -> RECT {
     crate::files::chrome::body_rect(w)
 }
 
-/// FmLayout (win12files.cpp:167-194): tata letak kotak alamat, pencarian, dan area tab.
+/// FmLayout (win12files.cpp:167-194): layout of the address box, search box, and tab area.
 pub(crate) fn fm_layout(w: &mut FmWin) {
-    // Kotak EDIT diletakkan di dalam kotak bulat yang digambar chrome.rs.
+    // The EDIT boxes sit inside the rounded boxes drawn by chrome.rs.
     let g = crate::files::chrome::geo(w);
     let ar = crate::files::chrome::edit_rect(&g, &crate::files::chrome::addr_box(&g), 8);
     let sr = crate::files::chrome::edit_rect(&g, &crate::files::chrome::search_box(&g), 34);
@@ -243,7 +243,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     }
     let body = fm_body_rect(w);
     let active = w.tabs.active;
-    // Tampilan terbagi (F3): pasangan tab tampil berdampingan.
+    // Split view (Ctrl+Shift+S): the tab pair is shown side by side.
     let pair = crate::files::split::visible_pair(w);
     let (lr, rr, _) = crate::files::split::pane_rects(w, body);
     for (i, t) in w.tab.iter_mut().enumerate() {
@@ -258,13 +258,13 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
         }
     }
     crate::files::extras::term_layout(w);
-    // kolom Detail menyesuaikan lebar baru (ditunda agar tidak berulang selama seret ubah ukuran)
+    // Details columns adapt to the new width (deferred so it does not repeat while dragging a resize)
     crate::files::viewstate::fill_soon(w.h);
 }
 
-// ---- judul, alamat, dan ikon (win12files.cpp:197-222) ----
+// ---- title, address, and icon (win12files.cpp:197-222) ----
 
-/// FmRefreshChrome: alamat (edit), ikon kecil, dan judul jendela mengikuti tab aktif.
+/// FmRefreshChrome: address (edit), small icon, and window title follow the active tab.
 pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
     let h = w.h;
     let (cur, title) = match fm_active(w) {
@@ -272,15 +272,15 @@ pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
         None => return,
     };
     if !cur.is_null() {
-        // Alamat: SIGDN_DESKTOPABSOLUTEEDITING, lalu bebaskan memori Shell.
+        // Address: SIGDN_DESKTOPABSOLUTEEDITING, then free the Shell memory.
         if let Ok(name) = unsafe { SHGetNameFromIDList(cur, SIGDN_DESKTOPABSOLUTEEDITING) } {
             let mut b = unsafe { pwstr_vec(name.0) };
             b.push(0);
             let _ = unsafe { SetWindowTextW(w.addr, crate::wide::pcw(&b)) };
             unsafe { CoTaskMemFree(Some(name.0 as *const c_void)) };
         }
-        // Ikon kecil folder: WM_SETICON mengembalikan ikon lama yang harus di-DestroyIcon.
-        let mut sfi: SHFILEINFOW = unsafe { zeroed() }; // SAFETY: struct C POD; nol adalah nilai valid.
+        // Small folder icon: WM_SETICON returns the old icon, which must be DestroyIcon'd.
+        let mut sfi: SHFILEINFOW = unsafe { zeroed() }; // SAFETY: C POD struct; zero is a valid value.
         let flags = SHGFI_FLAGS(SHGFI_PIDL.0 | SHGFI_ICON.0 | SHGFI_SMALLICON.0);
         unsafe {
             SHGetFileInfoW(
@@ -303,14 +303,14 @@ pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
             let _ = unsafe { DestroyIcon(HICON(prev.0 as *mut c_void)) };
         }
     }
-    // Judul: "AetherRS Files", atau "<judul tab> - AetherRS Files".
+    // Title: "File Explorer", or "<tab title> - File Explorer" (like Windows Explorer).
     let mut buf = [0u16; 256];
-    copy_wide(&mut buf, &wide_z("AetherRS Files"));
+    copy_wide(&mut buf, &wide_z("File Explorer"));
     if title[0] != 0 {
         let mut t = [0u16; 128];
         copy_wide(&mut t, &title);
         copy_wide(&mut buf, &t);
-        cat_wide(&mut buf, &wide_z(" - AetherRS Files"));
+        cat_wide(&mut buf, &wide_z(" - File Explorer"));
     }
     let _ = unsafe { SetWindowTextW(h, crate::wide::pcw(&buf)) };
     fm_update_cue(w);
@@ -320,9 +320,9 @@ pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
-// ---- IExplorerBrowserEvents (callback navigasi dan tampilan per tab) ----
+// ---- IExplorerBrowserEvents (per-tab navigation and view callbacks) ----
 
-/// Penerima event satu tab. Menyimpan HWND sebagai isize dan id tab (bukan pointer ke FmWin).
+/// Event receiver for one tab. Stores the HWND as isize and the tab id (not a pointer to FmWin).
 #[windows::core::implement(IExplorerBrowserEvents)]
 struct FmEvents {
     hwnd: isize,
@@ -331,12 +331,12 @@ struct FmEvents {
 
 impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
     fn OnNavigationPending(&self, pidlfolder: *const ITEMIDLIST) -> windows::core::Result<()> {
-        // Tampilan per folder: simpan folder yang ditinggalkan, siapkan mode folder tujuan (tersimpan atau bawaan
-        // jenis folder) sebelum tampilan barunya dibuat.
+        // Per-folder views: save the folder being left, prepare the destination folder's mode (saved or its folder
+        // type's default) before its new view is created.
         if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
             if let Some(pos) = tab_pos(w, self.id) {
                 let t = &mut w.tab[pos];
-                // Filter ala Dolphin berlaku untuk folder ini saja: pindah folder = filter dihapus.
+                // The Dolphin-style filter applies to this folder only: changing folders clears the filter.
                 if crate::files::filter::active(t)
                     && (t.cur.is_null() || !unsafe { windows::Win32::UI::Shell::ILIsEqual(t.cur, pidlfolder) }.as_bool())
                 {
@@ -352,7 +352,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 let saved = crate::files::filter::take_keep(&t.filter)
                     .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
                 let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
-                    // Tampilan rata (flat.rs): folder pencarian memilih mode Konten bila dibiarkan otomatis.
+                    // Flat view (flat.rs): the search folder picks Content mode when left automatic.
                     FVM_DETAILS.0 as u32
                 } else {
                     saved
@@ -382,15 +382,15 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     }
                 }
             }
-            // FOLDERSETTINGS.fFlags diabaikan IExplorerBrowser untuk header; pasang langsung di tampilan
-            // agar header kolom hanya muncul di Detail (seperti Explorer).
+            // FOLDERSETTINGS.fFlags is ignored by IExplorerBrowser for the header; set it directly on the view
+            // so column headers only appear in Details (like Explorer).
             if let Ok(fv2) = sv.cast::<windows::Win32::UI::Shell::IFolderView2>() {
                 let f = crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32;
                 let _ = unsafe { fv2.SetCurrentFolderFlags(f, f) };
-                // Mode seleksi kotak centang (Ctrl+Shift+Spasi / AetherRS Settings).
+                // Check box selection mode (Ctrl+Shift+Space / AetherRS Settings).
                 crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
-            // thumbs.rs (gambar mini sendiri) nonaktif: butuh FVO_VISTALAYOUT yang dicabut (2026-11-19).
+            // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed (2026-11-19).
             let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
         }
         Ok(())
@@ -401,7 +401,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
             let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
             fm_tab_navigated(w, self.id, pidlfolder);
             if flat {
-                fm_status(w, "Tampilan rata: semua isi folder dan subfoldernya · Esc kembali", false);
+                fm_status(w, "Flat view: everything in the folder and its subfolders · Esc to go back", false);
             }
         }
         Ok(())
@@ -417,12 +417,12 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
 
 // ---- tab (win12files.cpp: FmTabInit, FmTabDestroy, FmBrowse, FmNavigateTo) ----
 
-/// Tab kosong (belum ada IExplorerBrowser). Kolom POD dinolkan, lalu kolom khusus diatur.
+/// Empty tab (no IExplorerBrowser yet). POD fields are zeroed, then special fields are set.
 pub(crate) fn fm_tab_empty() -> FmTab {
-    // SAFETY: W12Hist dan W12FmSort adalah POD (angka tanpa pointer); nilai nol valid.
+    // SAFETY: W12Hist and W12FmSort are POD (numbers without pointers); zero is valid.
     let mut hist: W12Hist = unsafe { zeroed() };
     hist.cur = -1;
-    // SAFETY: lihat di atas.
+    // SAFETY: see above.
     let mut sort: W12FmSort = unsafe { zeroed() };
     sort.col = -1;
     FmTab {
@@ -446,7 +446,7 @@ pub(crate) fn fm_tab_empty() -> FmTab {
     }
 }
 
-/// FmTabInit: buat IExplorerBrowser untuk tab pada posisi `pos`, lalu pasang event-nya.
+/// FmTabInit: create the IExplorerBrowser for the tab at position `pos`, then attach its events.
 pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     if pos >= W12FM_MAXTABS {
         return false;
@@ -457,18 +457,18 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         Ok(e) => e,
         Err(_) => return false,
     };
-    // Situs panel Pratinjau/Detail dipasang sebelum Initialize (IExplorerPaneVisibility).
+    // The Preview/Details pane site is set before Initialize (IExplorerPaneVisibility).
     crate::files::extras::panes_attach(&eb, w.tab[pos].filter.clone());
     let body = fm_body_rect(w);
-    // FVM_AUTO: folder memilih tampilan bawaan jenisnya (This PC = ubin drive, Gambar = ikon), seperti Explorer.
-    // Dulu FVM_DETAILS dipaksakan untuk semua folder (2026-11-19).
+    // FVM_AUTO: the folder picks its type's default view (This PC = drive tiles, Pictures = icons), like Explorer.
+    // FVM_DETAILS used to be forced for every folder (2026-11-19).
     let fs = FOLDERSETTINGS {
         ViewMode: crate::files::viewstate::FVM_AUTO_U32,
-        // Header kolom hanya di tampilan Detail, seperti Explorer (dulu ikut muncul di tampilan ikon).
+        // Column headers only in the Details view, like Explorer (they used to show in icon views too).
         fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32,
     };
-    // 2026-11-19: FVO_VISTALAYOUT (SysListView32, untuk thumbs.rs) dicoba lalu dicabut: pengguna menilai tampilannya
-    // jelek. Tampilan kembali DirectUI ItemsView bawaan Windows 11.
+    // 2026-11-19: FVO_VISTALAYOUT (SysListView32, for thumbs.rs) was tried and then removed: the user found it
+    // ugly. The view is back to the built-in Windows 11 DirectUI ItemsView.
     if unsafe { eb.Initialize(w.h, &body, Some(&fs as *const FOLDERSETTINGS)) }.is_err() {
         return false;
     }
@@ -483,7 +483,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         id,
     }
     .into();
-    // windows 0.61: Advise(psink) mengembalikan cookie sebagai Result<u32> (pdwCookie menjadi nilai kembali).
+    // windows 0.61: Advise(psink) returns the cookie as Result<u32> (pdwCookie becomes the return value).
     let cookie: u32 = unsafe { eb.Advise(&events) }.unwrap_or(0);
     let t = &mut w.tab[pos];
     t.eb = Some(eb);
@@ -491,16 +491,16 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     true
 }
 
-/// FmTabDestroy: Unadvise dan Destroy IExplorerBrowser, bebaskan PIDL, lalu kosongkan tab.
+/// FmTabDestroy: Unadvise and Destroy the IExplorerBrowser, free the PIDL, then clear the tab.
 pub(crate) fn fm_tab_destroy(t: &mut FmTab) {
-    crate::files::viewstate::save(t); // tampilan folder terakhir tab ini
+    crate::files::viewstate::save(t); // this tab's last folder view
     if let Some(eb) = t.eb.take() {
         if t.cookie != 0 {
             let _ = unsafe { eb.Unadvise(t.cookie) };
         }
         let _ = unsafe { eb.Destroy() };
         crate::files::extras::panes_detach(&eb);
-        // eb dilepas di akhir blok (drop = pengganti Release).
+        // eb is released at the end of the block (drop replaces Release).
     }
     free_pidl(t.cur);
     free_pidl(t.pending);
@@ -511,7 +511,7 @@ pub(crate) fn fm_tab_destroy(t: &mut FmTab) {
     *t = fm_tab_empty();
 }
 
-/// FmBrowse: arahkan tab ke PIDL (BrowseToIDList). False bila tab belum punya eb atau Windows menolak.
+/// FmBrowse: point the tab at a PIDL (BrowseToIDList). False when the tab has no eb yet or Windows refuses.
 pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
     t.hist_pending = false;
     let Some(eb) = t.eb.clone() else {
@@ -520,7 +520,7 @@ pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
     unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE).is_ok() }
 }
 
-/// Dipanggil dari OnNavigationComplete: sinkronkan PIDL, riwayat, judul, dan item pilihan tab.
+/// Called from OnNavigationComplete: sync the tab's PIDL, history, title, and selected item.
 fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
     let Some(pos) = tab_pos(w, id) else {
         return;
@@ -538,7 +538,7 @@ fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
         } else {
             fm_hist_record(t, pidl);
         }
-        // Judul tab: nama tampilan folder (SIGDN_NORMALDISPLAY).
+        // Tab title: the folder display name (SIGDN_NORMALDISPLAY).
         t.title = [0u16; 128];
         if let Ok(name) = unsafe { SHGetNameFromIDList(pidl, SIGDN_NORMALDISPLAY) } {
             let mut b = unsafe { pwstr_vec(name.0) };
@@ -546,7 +546,7 @@ fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
             copy_wide(&mut t.title, &b);
             unsafe { CoTaskMemFree(Some(name.0 as *const c_void)) };
         }
-        // Ikon kecil tab dan breadcrumb: indeks image list sistem (image list milik sistem).
+        // Small tab and breadcrumb icon: system image list index (the image list belongs to the system).
         let mut sfi: SHFILEINFOW = unsafe { zeroed() }; // SAFETY: struct C POD; nol valid.
         let flags = SHGFI_FLAGS(SHGFI_PIDL.0 | SHGFI_SYSICONINDEX.0 | SHGFI_SMALLICON.0);
         let himl = unsafe {
@@ -562,7 +562,7 @@ fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
             t.icon = sfi.iIcon;
             w_himl = himl as isize;
         }
-        // Item yang dipilih setelah naik ke induk (/select,).
+        // Item selected after going up to the parent (/select,).
         if !t.pending.is_null() {
             if let Some(sv) = fm_current_view(t) {
                 let flags = (SVSI_SELECT.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
@@ -575,8 +575,8 @@ fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
     if w_himl != 0 {
         w.himl = w_himl;
     }
-    // Keadaan awal folder ini (sesudah keadaan tersimpan diterapkan): disimpan saat pergi hanya bila berubah.
-    // Urutan tidak lagi dipaksakan per tab (fm_apply_sort): tiap folder memakai urutannya sendiri.
+    // This folder's initial state (after the saved state is applied): saved on leaving only if it changed.
+    // The sort order is no longer forced per tab (fm_apply_sort): each folder uses its own order.
     {
         let t = &mut w.tab[pos];
         t.vs_init = fm_current_view(t).and_then(|sv| crate::files::viewstate::capture(&sv)).unwrap_or_default();
@@ -591,7 +591,7 @@ fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
     }
 }
 
-/// Dipanggil dari OnNavigationFailed: pulihkan indeks riwayat bila navigasi riwayat gagal, lalu lapor ke bilah status.
+/// Called from OnNavigationFailed: restore the history index if a history navigation failed, then report in the status bar.
 pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
     let Some(pos) = tab_pos(w, id) else {
         return;
@@ -607,17 +607,17 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
         t.pending = null_mut();
     }
     if active {
-        fm_status(w, "Windows tidak dapat membuka lokasi itu", true);
+        fm_status(w, "Windows can't access that location", true);
     }
 }
 
-/// FmNavigateTo: terjemahkan teks alamat ke PIDL lalu buka di tab aktif.
-/// `select` = pilih item terakhir setelah naik ke induk (/select,).
+/// FmNavigateTo: translate the address text into a PIDL, then open it in the active tab.
+/// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
-    // C: ExpandEnvironmentStringsW(norm, expanded, 1024) sebelum SHParseDisplayName (win12files.cpp:328).
-    // Hasil kosong (gagal) membuat parse di bawah gagal, sama seperti C.
+    // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (win12files.cpp:328).
+    // An empty result (failure) makes the parse below fail, same as C.
     let mut expanded = [0u16; FM_SEARCH_PATH];
     let _ = unsafe {
         windows::Win32::System::Environment::ExpandEnvironmentStringsW(
@@ -638,7 +638,7 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
         .is_ok()
     };
     if !parsed || pidl.is_null() {
-        fm_status(w, &format!("Windows tidak dapat menemukan '{}'", shown), true);
+        fm_status(w, &format!("Windows can't find '{}'", shown), true);
         return false;
     }
     if let Some(t) = fm_active(w) {
@@ -646,7 +646,7 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
         t.pending = null_mut();
     }
     let ok = if select {
-        // /select,: buka induk, lalu pilih item terakhir setelah navigasi selesai.
+        // /select,: open the parent, then select the last item after navigation completes.
         let parent = unsafe { ILClone(pidl) };
         let _ = unsafe { ILRemoveLastID(Some(parent)) };
         let child = unsafe { ILClone(ILFindLastID(pidl)) };
@@ -674,15 +674,15 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
             free_pidl(t.pending);
             t.pending = null_mut();
         }
-        fm_status(w, "Windows tidak dapat membuka lokasi itu", true);
+        fm_status(w, "Windows can't access that location", true);
         return false;
     }
     fm_status(w, "", false);
     true
 }
 
-/// Seperti bilah alamat Explorer: teks yang bukan lokasi dijalankan sebagai perintah (mis. `cmd`, `alacritty`,
-/// `notepad a.txt`) dengan folder aktif sebagai direktori kerja. Nama dicari Windows lewat PATH dan App Paths.
+/// Like the Explorer address bar: text that is not a location runs as a command (e.g. `cmd`, `alacritty`,
+/// `notepad a.txt`) with the active folder as the working directory. Windows finds the name via PATH and App Paths.
 pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
     use windows::Win32::UI::Shell::{
         SHGetPathFromIDListW, ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
@@ -702,7 +702,7 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
             None => (t.to_string(), String::new()),
         }
     };
-    // Direktori kerja: folder aktif bila folder sistem berkas (bukan Ini PC, Beranda, dll.).
+    // Working directory: the active folder when it is a file system folder (not This PC, Home, etc.).
     let mut dir = [0u16; 260];
     let has_dir = match fm_active(w) {
         Some(tab) if !tab.cur.is_null() => unsafe { SHGetPathFromIDListW(tab.cur, &mut dir) }.as_bool(),
@@ -725,15 +725,15 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
     let ok = unsafe { ShellExecuteExW(&mut sei) }.is_ok();
     if ok {
         fm_status(w, "", false);
-        // Kembalikan alamat ke folder aktif (teks perintah dibuang, seperti Explorer).
+        // Reset the address to the active folder (the command text is discarded, like Explorer).
         fm_refresh_chrome(w);
     } else {
-        fm_status(w, &format!("Windows tidak dapat menemukan '{}'", t), true);
+        fm_status(w, &format!("Windows can't find '{}'", t), true);
     }
     ok
 }
 
-/// FmNavigate: buka teks alamat tanpa pemilihan item.
+/// FmNavigate: open address text without selecting an item.
 pub(crate) fn fm_navigate(w: &mut FmWin, text: &str) -> bool {
     fm_navigate_to(w, text, false)
 }

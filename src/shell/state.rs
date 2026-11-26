@@ -52,6 +52,13 @@ pub const WM_W12_VOLKEY: u32 = WM_APP + 28;
 pub const WM_W12_LYRIC: u32 = WM_APP + 29;
 /// Pemberitahuan shell dari folder Start Menu/AppsFolder (start.rs `st_idx_register_notify`, 2026-11-24).
 pub const WM_W12_STARTNOTIFY: u32 = WM_APP + 30;
+/// UWP host events (uwp_host.rs): WPARAM = event, LPARAM = event data.
+pub const WM_W12_UWPHOST: u32 = WM_APP + 31;
+/// "Open this target" request from another AetherRS program; LPARAM = Box<String> (receiver frees it).
+pub const WM_W12_OPEN: u32 = WM_APP + 32;
+/// Desktop slideshow worker finished (slideshow.rs): WPARAM = 1 when the image changed, LPARAM = next step in ms
+/// (0 = slideshow off).
+pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;

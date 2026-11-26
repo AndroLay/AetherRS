@@ -1,4 +1,4 @@
-//! Port tests\w12fm_logic_test.cpp (157 baris): tes logika murni Win12 Files, in-memory (tanpa registry, file, atau proses).
+//! Port tests\w12fm_logic_test.cpp (157 baris): tes logika murni File Explorer, in-memory (tanpa registry, file, atau proses).
 //! Status: lengkap. 10 #[test] setara TestXxx di C++ (baris 8-141); main (143-157) diganti harness cargo test.
 
 use w12::fm_logic::*;
@@ -48,7 +48,7 @@ fn test_accel() {
     let mut n = -1;
     check!(w12_fm_accel(W12FK_LEFT, false, false, true, false, Some(&mut n)) == W12FA_BACK);
     check!(w12_fm_accel(W12FK_BACK, false, false, false, true, Some(&mut n)) == W12FA_NONE
-        && w12_fm_accel(W12FK_BACK, false, false, false, false, Some(&mut n)) == W12FA_UP);
+        && w12_fm_accel(W12FK_BACK, false, false, false, false, Some(&mut n)) == W12FA_BACK);
     check!(w12_fm_accel(b'N' as u32, true, true, false, false, Some(&mut n)) == W12FA_NEW_FOLDER
         && w12_fm_accel(b'N' as u32, true, false, false, false, Some(&mut n)) == W12FA_NEW_WINDOW);
     check!(w12_fm_accel(b'3' as u32, true, false, false, false, Some(&mut n)) == W12FA_TAB_N && n == 2);

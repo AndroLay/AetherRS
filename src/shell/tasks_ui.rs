@@ -38,20 +38,23 @@ struct WallJob {
     virt: RECT,
     mon: [RECT; 8],
     path: String,
+    /// A live wallpaper app draws behind the desktop (wallapps.rs): no picture, alpha 1/255 so clicks still land.
+    see_through: bool,
 }
 
-/// ID menu klik kanan desktop: "Ganti wallpaper..." dan awal ID submenu gaya.
+/// Desktop context menu ids: "Choose wallpaper...", the first fit item, and "Next desktop background".
 pub const DW_PICK: i32 = 40;
 pub const DW_STYLE: i32 = 41;
+pub const DW_NEXT: i32 = 47;
 
-/// Pilihan gaya di submenu (C++ `kWallStyles`).
+/// Fit choices in the submenu, in Windows' order (C++ `kWallStyles`). -1 = tile.
 const WALL_STYLES: [(i32, &str); 6] = [
-    (10, "Isi"),
-    (6, "Paskan"),
-    (2, "Rentangkan"),
-    (0, "Tengah"),
-    (-1, "Ubin"),
-    (22, "Bentang (semua layar)"),
+    (10, "Fill"),
+    (6, "Fit"),
+    (2, "Stretch"),
+    (-1, "Tile"),
+    (0, "Center"),
+    (22, "Span (all displays)"),
 ];
 
 /// Seperti `_wtoi`: angka di depan string (spasi awal dilewati), 0 bila tidak ada.
@@ -96,7 +99,9 @@ fn desk_wall_style() -> i32 {
 
 /// Mengisi `j`: path, gaya, warna latar, layar virtual, dan daftar monitor.
 fn desk_wall_read(j: &mut WallJob) {
-    let mut path = reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default();
+    // AetherRS slideshow picture first (Windows' slideshow stops without Explorer: slideshow.rs).
+    let mut path = super::slideshow::slideshow_current()
+        .unwrap_or_else(|| reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default());
     if path.is_empty() {
         let mut buf = [0u16; MAX_PATH as usize];
         let ok = unsafe {
@@ -120,6 +125,7 @@ fn desk_wall_read(j: &mut WallJob) {
         }
     }
     j.path = path;
+    j.see_through = super::wallapps::wallapps_active();
     j.style = desk_wall_style();
 
     let c = reg::get_string(COLORS_KEY, "Background").unwrap_or_default();
@@ -312,6 +318,15 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
     let stride = vw * 4;
     let base = bits as *mut u8;
 
+    if job.see_through {
+        // Premultiplied black at alpha 1: the live wallpaper below shows, the desktop still takes clicks.
+        let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
+        px.fill(0x0100_0000);
+        unsafe {
+            let _ = GdiFlush();
+        }
+        return Some(bmp);
+    }
     // Latar dulu, lalu gambar, lalu alpha penuh.
     {
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
@@ -370,6 +385,7 @@ pub fn desk_wall_load() {
         virt: ZERO_RECT,
         mon: [ZERO_RECT; 8],
         path: String::new(),
+        see_through: false,
     });
     desk_wall_read(&mut job);
     // InterlockedIncrement mengembalikan nilai baru = nilai lama + 1.
@@ -427,6 +443,8 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+        // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
+        super::uwp_host::uwp_host_desk_painted();
     }
     if !b.0.is_null() {
         unsafe {
@@ -471,10 +489,14 @@ unsafe fn pwstr_to_string(p: PWSTR) -> String {
     String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n))
 }
 
-/// Menambah item wallpaper ke menu klik kanan desktop. Submenu gaya diberi centang pada gaya aktif.
+/// Wallpaper items on the desktop context menu. The active fit is checked; "Next desktop background" shows
+/// while the slideshow runs (as in Windows).
 pub fn desk_wall_menu_add(m: HMENU) {
     unsafe {
-        let _ = AppendMenuW(m, MF_STRING, DW_PICK as usize, w!("Ganti wallpaper..."));
+        if super::slideshow::slideshow_current().is_some() {
+            let _ = AppendMenuW(m, MF_STRING, DW_NEXT as usize, w!("Next desktop background"));
+        }
+        let _ = AppendMenuW(m, MF_STRING, DW_PICK as usize, w!("Choose wallpaper..."));
     }
     let cur = desk_wall_style();
     if let Ok(sub) = unsafe { CreatePopupMenu() } {
@@ -486,13 +508,17 @@ pub fn desk_wall_menu_add(m: HMENU) {
             }
         }
         unsafe {
-            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Posisi wallpaper"));
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Wallpaper fit"));
         }
     }
 }
 
-/// Menangani perintah menu wallpaper. Mengembalikan true bila `c` milik wallpaper.
+/// Handles a wallpaper menu command. Returns true when `c` is a wallpaper command.
 pub fn desk_wall_cmd(c: i32) -> bool {
+    if c == DW_NEXT {
+        super::slideshow::slideshow_next();
+        return true;
+    }
     if c == DW_PICK {
         let dlg: IFileOpenDialog = match unsafe {
             CoCreateInstance(&FileOpenDialog, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
@@ -501,13 +527,13 @@ pub fn desk_wall_cmd(c: i32) -> bool {
             Err(_) => return true,
         };
         let filt = [COMDLG_FILTERSPEC {
-            pszName: w!("Gambar"),
+            pszName: w!("Images"),
             pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.jxr;*.heic;*.webp;*.avif"),
         }];
         let mut picked: Option<String> = None;
         unsafe {
             let _ = dlg.SetFileTypes(&filt);
-            let _ = dlg.SetTitle(w!("Pilih wallpaper"));
+            let _ = dlg.SetTitle(w!("Choose a wallpaper"));
             // PORT: IFileDialog::Show menerima Option<HWND> di binding windows 0.61.
             if dlg.Show(Some(DESK.get())).is_ok() {
                 if let Ok(si) = dlg.GetResult() {
@@ -519,6 +545,8 @@ pub fn desk_wall_cmd(c: i32) -> bool {
             }
         }
         if let Some(path) = picked {
+            // One picture replaces a slideshow, solid color, or Spotlight, as Windows does.
+            super::slideshow::slideshow_choose_picture();
             desk_wall_set(Some(&path), -100);
         }
         trim_soon();

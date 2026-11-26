@@ -1762,6 +1762,141 @@ fn zoom_refit_apply(old: RECT, new: RECT, list: &[ZoomRefit]) {
     }
 }
 
+/// A restored (not maximized) app window on the primary monitor, recorded before the work area changes:
+/// window rect and visible frame (the window rect also holds the invisible resize borders).
+struct FlowFit {
+    h: HWND,
+    rc: RECT,
+    frame: RECT,
+}
+
+/// Visible frame of `h` (DWM extended frame bounds), or `rc` when DWM cannot tell.
+fn visible_frame(h: HWND, rc: RECT) -> RECT {
+    let mut f = RECT::default();
+    // SAFETY: f lives for the call and the size matches.
+    let ok = unsafe {
+        windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+            h,
+            windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut f as *mut RECT as *mut std::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+    }
+    .is_ok();
+    if ok && f.right > f.left && f.bottom > f.top {
+        f
+    } else {
+        rc
+    }
+}
+
+/// `EnumWindows` callback: visible, restored app windows with a frame (caption or sizing border) on the primary
+/// monitor. Maximized windows go through `zoom_refit_*`; tool windows, frameless popups, child windows,
+/// cloaked windows (other virtual desktops) and AetherRS's own windows are left alone.
+unsafe extern "system" fn flow_fit_enum(h: HWND, lp: LPARAM) -> BOOL {
+    let list = &mut *(lp.0 as *mut Vec<FlowFit>);
+    if is_our_window(h) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
+        return BOOL(1);
+    }
+    let style = GetWindowLongW(h, GWL_STYLE) as u32;
+    let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+    let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0;
+    if style & WS_CHILD.0 != 0 || ex & WS_EX_TOOLWINDOW.0 != 0 || !framed {
+        return BOOL(1);
+    }
+    let mut cloaked: u32 = 0;
+    let cl = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+        std::mem::size_of::<u32>() as u32,
+    );
+    if cl.is_ok() && cloaked != 0 {
+        return BOOL(1);
+    }
+    let origin = POINT { x: 0, y: 0 };
+    if MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) {
+        return BOOL(1);
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(h, &mut rc).is_ok() {
+        list.push(FlowFit { h, rc, frame: visible_frame(h, rc) });
+    }
+    BOOL(1)
+}
+
+/// Keep restored windows placed relative to the work area after it changed from `old` to `new` (taskbar mode,
+/// button size, ...). Only windows that were fully inside the old area count (a window the user put partly
+/// under the bar or off screen stays). Their edges on an edge or the middle line of the old area follow the
+/// new area, so halves, quarters and windows flush with the bar stay flush (no overlap, no gap); a window
+/// that would then still run outside the new area moves in, and shrinks only if it is larger than the area.
+fn flow_fit_apply(old: RECT, new: RECT, list: &[FlowFit]) {
+    const TOL: i32 = 2;
+    if old.right <= old.left || old.bottom <= old.top || new.right <= new.left || new.bottom <= new.top {
+        return;
+    }
+    let near = |a: i32, b: i32| (a - b).abs() <= TOL;
+    let map = |v: i32, o0: i32, o1: i32, n0: i32, n1: i32| -> i32 {
+        if near(v, o0) {
+            n0
+        } else if near(v, o1) {
+            n1
+        } else if near(v, (o0 + o1) / 2) {
+            (n0 + n1) / 2
+        } else {
+            v
+        }
+    };
+    for z in list {
+        let mut cur = RECT::default();
+        // Moved or resized since it was recorded: the user's placement wins.
+        if unsafe { GetWindowRect(z.h, &mut cur) }.is_err() || cur != z.rc || unsafe { IsZoomed(z.h) }.as_bool() {
+            continue;
+        }
+        let f = z.frame;
+        let inside = f.left >= old.left - TOL
+            && f.top >= old.top - TOL
+            && f.right <= old.right + TOL
+            && f.bottom <= old.bottom + TOL;
+        if !inside {
+            continue;
+        }
+        let mut nf = RECT {
+            left: map(f.left, old.left, old.right, new.left, new.right),
+            top: map(f.top, old.top, old.bottom, new.top, new.bottom),
+            right: map(f.right, old.left, old.right, new.left, new.right),
+            bottom: map(f.bottom, old.top, old.bottom, new.top, new.bottom),
+        };
+        if nf.right - nf.left < 80 || nf.bottom - nf.top < 60 {
+            continue;
+        }
+        let w = (nf.right - nf.left).min(new.right - new.left);
+        let h = (nf.bottom - nf.top).min(new.bottom - new.top);
+        let left = nf.left.clamp(new.left, new.right - w);
+        let top = nf.top.clamp(new.top, new.bottom - h);
+        nf = RECT { left, top, right: left + w, bottom: top + h };
+        if nf == f {
+            continue;
+        }
+        // Window rect = new visible frame plus the same invisible borders.
+        let l = nf.left - (f.left - z.rc.left);
+        let t = nf.top - (f.top - z.rc.top);
+        let r = nf.right + (z.rc.right - f.right);
+        let b = nf.bottom + (z.rc.bottom - f.bottom);
+        let _ = unsafe {
+            SetWindowPos(
+                z.h,
+                None,
+                l,
+                t,
+                r - l,
+                b - t,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            )
+        };
+    }
+}
+
 /// Rect AppBar terakhir yang dikirim (SETPOS ulang dengan rect sama dilewati agar ABN_POSCHANGED tidak berantai).
 static AB_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 /// (awal jendela waktu, jumlah perubahan, jeda sampai) untuk pengaman loop area kerja.
@@ -1809,10 +1944,12 @@ pub(crate) fn shell_work_area(reserve: bool) {
     // Catat jendela maksimal SEBELUM area berubah: Windows kadang sudah menggesernya saat area mengecil,
     // jadi rect lama harus diambil dari sini, bukan dari GetWindowRect sesudahnya.
     let mut zoomed: Vec<ZoomRefit> = Vec::new();
+    let mut flow: Vec<FlowFit> = Vec::new();
     if got {
         let _ = unsafe {
             EnumWindows(Some(zoom_refit_enum), LPARAM(&mut zoomed as *mut Vec<ZoomRefit> as isize))
         };
+        let _ = unsafe { EnumWindows(Some(flow_fit_enum), LPARAM(&mut flow as *mut Vec<FlowFit> as isize)) };
     }
     let set_ok = unsafe {
         SystemParametersInfoW(
@@ -1826,11 +1963,14 @@ pub(crate) fn shell_work_area(reserve: bool) {
     if got && set_ok && !zoomed.is_empty() {
         zoom_refit_apply(cur, r, &zoomed);
     }
+    if got && set_ok && !flow.is_empty() {
+        flow_fit_apply(cur, r, &flow);
+    }
 }
 
 /// Sumber: `AppBarSetPos` (win12shell.cpp:3298).
 pub(crate) fn app_bar_set_pos() {
-    if SHELL_MODE.get() {
+    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
         return;
     }
@@ -1869,9 +2009,25 @@ pub(crate) fn app_bar_set_pos() {
     ));
 }
 
+/// The UWP host's hidden Explorer has left: the AppBar registration with it is gone, and shell mode
+/// reserves the work area itself again.
+pub fn app_bar_after_explorer() {
+    AB_REG.set(false);
+    AB_LAST_RC.set(RECT::default());
+    WA_GUARD.set((0, 0, 0));
+    shell_work_area(true);
+}
+
+/// The UWP host's hidden Explorer is ready: register the AetherRS bar with it from scratch.
+pub fn app_bar_register_new_explorer() {
+    AB_REG.set(false);
+    AB_LAST_RC.set(RECT::default());
+    app_bar_register();
+}
+
 /// Sumber: `AppBarRegister` (win12shell.cpp:3314).
 pub fn app_bar_register() {
-    if SHELL_MODE.get() {
+    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
         return;
     }
@@ -1892,7 +2048,7 @@ pub fn app_bar_register() {
 
 /// Sumber: `AppBarRemove` (win12shell.cpp:3327).
 pub fn app_bar_remove() {
-    if SHELL_MODE.get() {
+    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(false);
         return;
     }

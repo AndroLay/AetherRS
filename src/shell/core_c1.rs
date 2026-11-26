@@ -324,6 +324,10 @@ pub fn load_settings() {
     FILES_OWN.set(ini_int("files", "own", 1) != 0);
     // Hanya dibaca (tidak ditulis SaveSettings): tanpa kunci di settings.ini keduanya aktif.
     GLASS.set(ini_int("shell", "glass", 1) != 0);
+    // Background: slideshow/Spotlight pictures also become the Windows wallpaper; live wallpaper apps.
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    super::slideshow::WALL_SYNC.store(ini_int("shell", "wallsync", 1) != 0, relaxed);
+    super::wallapps::WALLPAPER_APPS.store(ini_int("shell", "wallpaperapps", 1) != 0, relaxed);
     DESK_LAYER.set(ini_int("shell", "desklayer", 1) != 0);
     NOTCH_ON.set(ini_int("shell", "notch", 1) != 0);
     // Default 1: HUD notch (media, volume, baterai, pesan) juga tampil saat Explorer masih berjalan.
@@ -448,6 +452,21 @@ pub fn windows_uses_light() -> bool {
     )
     .unwrap_or(1)
         != 0
+}
+
+/// Windows "Transparency effects" (Settings > Personalization > Colors). On when unreadable.
+pub fn windows_transparency() -> bool {
+    reg::get_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "EnableTransparency",
+    )
+    .unwrap_or(1)
+        != 0
+}
+
+/// Glass on the dock and panels: `[shell] glass` and Windows' Transparency effects (off = solid, as in Windows).
+pub fn glass_wanted() -> bool {
+    GLASS.get() && windows_transparency()
 }
 
 /// `WindowsAccentColor()` (`win12shell.cpp:194`): AccentColorMenu, lalu DWM\AccentColor, lalu 0xFFD47800.
@@ -1305,7 +1324,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
                 a.launch = copy_wide(&wf, 600);
                 a.icon_name = copy_wide(&wf, 600);
                 a.exe = copy_wide(&wf, MAX_PATH);
-                a.name = copy_wide("AetherRS Files", 128);
+                a.name = copy_wide("File Explorer", 128);
             } else if a.exe.is_empty() {
                 a.exe = copy_wide(&format!("{}\\explorer.exe", windows_directory()), MAX_PATH);
             }
@@ -1345,7 +1364,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
             a.aumid = copy_wide("Microsoft.Windows.Explorer", 256);
             a.launch = copy_wide(&wf, 600);
             a.exe = lower(&wf);
-            a.name = copy_wide("AetherRS Files", 128);
+            a.name = copy_wide("File Explorer", 128);
         }
     }
     Some(a)

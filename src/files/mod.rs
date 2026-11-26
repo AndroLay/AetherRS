@@ -1,5 +1,5 @@
-//! Aplikasi berkas win12files. Sumber: win12files.cpp, w12files.cpp/.h, w12fm_bar.inc, w12fm_search.inc.
-//! Submodul: state (global), model (logika berkas), app (tata letak, tab, navigasi), bar (w12fm_bar.inc), search_ui (w12fm_search.inc), frame (siklus jendela dan pompa pesan), wndproc (FmWndProc, FmMsgProc).
+//! The win12files file manager app. Sources: win12files.cpp, w12files.cpp/.h, w12fm_bar.inc, w12fm_search.inc.
+//! Submodules: state (globals), model (file logic), app (layout, tabs, navigation), bar (w12fm_bar.inc), search_ui (w12fm_search.inc), frame (window lifecycle and message pump), wndproc (FmWndProc, FmMsgProc).
 
 pub mod app;
 pub mod bar;

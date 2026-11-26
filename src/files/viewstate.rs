@@ -1,11 +1,11 @@
-//! Tampilan per folder (2026-11-19, permintaan pengguna) dan kolom Detail yang mengisi lebar tampilan.
+//! Per-folder views (2026-11-19, user request) and Details columns that fill the view width.
 //!
-//! Seperti Explorer/Dolphin, tiap folder mengingat mode tampilan, ukuran ikon, urutan, dan pengelompokan.
-//! Disimpan di `HKCU\Software\Win12Shell\Files\Views`, nama nilai = jalur parsing folder (huruf kecil).
-//! Folder yang belum pernah diubah memakai bawaan jenis foldernya (FVM_AUTO), jadi This PC tampil sebagai ubin
-//! drive dengan bilah kapasitas dan folder Gambar sebagai ikon, sama seperti Explorer.
+//! Like Explorer/Dolphin, each folder remembers its view mode, icon size, sort order, and grouping.
+//! Stored in `HKCU\Software\Win12Shell\Files\Views`, value name = folder parsing path (lowercase).
+//! Folders never changed use their folder type's default (FVM_AUTO), so This PC shows drive
+//! tiles with capacity bars and the Pictures folder shows icons, just like Explorer.
 //!
-//! Format nilai: `v1|<mode>|<ukuran>|g:<fmtid hex>,<pid>,<naik 0/1>|s:<fmtid>,<pid>,<arah>;...`
+//! Value format: `v1|<mode>|<size>|g:<fmtid hex>,<pid>,<ascending 0/1>|s:<fmtid>,<pid>,<direction>;...`
 
 use windows::core::{Interface, GUID, PWSTR};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY, RECT};
@@ -21,19 +21,19 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SM_CXVSCROLL};
 use crate::files::state::FmTab;
 
 const VIEWS_KEY: &str = r"Software\Win12Shell\Files\Views";
-/// Timer jendela: isi ulang lebar kolom sesaat setelah navigasi (DefView kadang memasang lebar belakangan).
+/// Window timer: refill the column width shortly after navigation (DefView sometimes sets widths late).
 pub(crate) const FM_TIMER_FILL: usize = 8;
-/// FVM_AUTO (-1): biarkan folder memilih tampilan bawaan jenisnya.
+/// FVM_AUTO (-1): let the folder pick its type's default view.
 pub(crate) const FVM_AUTO_U32: u32 = 0xFFFF_FFFF;
-/// FWF_NOHEADERINALLVIEWS: header kolom hanya di Detail.
+/// FWF_NOHEADERINALLVIEWS: column headers only in Details.
 pub(crate) const FWF_NOHEADERINALLVIEWS_U32: u32 = 0x1000_0000;
 
-/// Kunci folder: jalur parsing (C:\..., ::{CLSID} untuk This PC, dst.), huruf kecil.
+/// Folder key: parsing path (C:\..., ::{CLSID} for This PC, etc.), lowercase.
 pub(crate) fn key_of_pidl(pidl: *const ITEMIDLIST) -> Option<String> {
     if pidl.is_null() {
         return None;
     }
-    // SAFETY: pidl valid selama pemanggilan; string hasil dibebaskan dengan CoTaskMemFree.
+    // SAFETY: pidl valid during the call; the resulting string is freed with CoTaskMemFree.
     unsafe {
         let p: PWSTR = SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
         let s = p.to_string().ok();
@@ -44,7 +44,7 @@ pub(crate) fn key_of_pidl(pidl: *const ITEMIDLIST) -> Option<String> {
 
 fn key_of_view(sv: &IShellView) -> Option<String> {
     let fv: IFolderView2 = sv.cast().ok()?;
-    // SAFETY: GetCurFolder mengembalikan PIDL milik pemanggil (dibebaskan di bawah).
+    // SAFETY: GetCurFolder returns a caller-owned PIDL (freed below).
     unsafe {
         let pf: IPersistFolder2 = fv.GetFolder().ok()?;
         let pidl = pf.GetCurFolder().ok()?;
@@ -63,24 +63,24 @@ fn pk_parse(s: &str) -> Option<PROPERTYKEY> {
     Some(PROPERTYKEY { fmtid: GUID::from_u128(u128::from_str_radix(g, 16).ok()?), pid: p.parse().ok()? })
 }
 
-/// Keadaan tampilan sekarang sebagai teks (None bila tampilan belum siap).
+/// Current view state as text (None when the view is not ready).
 pub(crate) fn capture(sv: &IShellView) -> Option<String> {
     let fv: IFolderView2 = sv.cast().ok()?;
     let mut vm = FOLDERVIEWMODE(0);
     let mut size = 0i32;
-    // SAFETY: keluaran ke variabel lokal.
+    // SAFETY: output into a local variable.
     unsafe { fv.GetViewModeAndIconSize(&mut vm, &mut size) }.ok()?;
     let mut out = format!("v1|{}|{}", vm.0, size);
     let mut gk = PROPERTYKEY::default();
     let mut asc = windows::core::BOOL(1);
-    // SAFETY: keluaran ke variabel lokal.
+    // SAFETY: output into a local variable.
     if unsafe { fv.GetGroupBy(&mut gk, Some(&mut asc)) }.is_ok() && gk.fmtid != GUID::zeroed() {
         out.push_str(&format!("|g:{},{}", pk_str(&gk), asc.0 != 0));
     }
     let n = unsafe { fv.GetSortColumnCount() }.unwrap_or(0).clamp(0, 4) as usize;
     if n > 0 {
         let mut cols = vec![SORTCOLUMN::default(); n];
-        // SAFETY: buffer berukuran n sesuai GetSortColumnCount.
+        // SAFETY: buffer of size n as returned by GetSortColumnCount.
         if unsafe { fv.GetSortColumns(&mut cols) }.is_ok() {
             let s: Vec<String> = cols.iter().map(|c| format!("{},{}", pk_str(&c.propkey), c.direction.0)).collect();
             out.push_str(&format!("|s:{}", s.join(";")));
@@ -89,7 +89,7 @@ pub(crate) fn capture(sv: &IShellView) -> Option<String> {
     Some(out)
 }
 
-/// Mode tampilan dari teks tersimpan (untuk SetFolderSettings sebelum tampilan baru dibuat).
+/// View mode from the saved text (for SetFolderSettings before the new view is created).
 pub(crate) fn saved_mode(s: &str) -> Option<u32> {
     let mut it = s.split('|');
     if it.next()? != "v1" {
@@ -98,7 +98,7 @@ pub(crate) fn saved_mode(s: &str) -> Option<u32> {
     it.next()?.parse::<i32>().ok().map(|v| v as u32)
 }
 
-/// Terapkan keadaan tersimpan ke tampilan.
+/// Apply the saved state to the view.
 pub(crate) fn apply(sv: &IShellView, s: &str) {
     let Ok(fv) = sv.cast::<IFolderView2>() else { return };
     let parts: Vec<&str> = s.split('|').collect();
@@ -106,7 +106,7 @@ pub(crate) fn apply(sv: &IShellView, s: &str) {
         return;
     }
     let (Ok(vm), Ok(size)) = (parts[1].parse::<i32>(), parts[2].parse::<i32>()) else { return };
-    // SAFETY: nilai yang sebelumnya dibaca dari DefView sendiri.
+    // SAFETY: values previously read from DefView itself.
     let _ = unsafe { fv.SetViewModeAndIconSize(FOLDERVIEWMODE(vm), size) };
     for p in &parts[3..] {
         if let Some(g) = p.strip_prefix("g:") {
@@ -130,12 +130,12 @@ pub(crate) fn apply(sv: &IShellView, s: &str) {
     }
 }
 
-/// Keadaan tersimpan untuk folder `key`.
+/// Saved state for folder `key`.
 pub(crate) fn load(key: &str) -> Option<String> {
     crate::reg::get_string(VIEWS_KEY, key).filter(|s| s.starts_with("v1|"))
 }
 
-/// Simpan keadaan tampilan tab bila berubah sejak folder dibuka (dipanggil sebelum pergi / tab ditutup).
+/// Save the tab's view state if it changed since the folder opened (called before leaving / closing the tab).
 pub(crate) fn save(t: &FmTab) {
     let Some(sv) = crate::files::app::fm_current_view(t) else { return };
     let (Some(key), Some(cur)) = (key_of_view(&sv), capture(&sv)) else { return };
@@ -145,8 +145,8 @@ pub(crate) fn save(t: &FmTab) {
     let _ = crate::reg::set_string(VIEWS_KEY, &key, &cur);
 }
 
-/// Kolom Detail mengisi lebar tampilan seperti Dolphin: sisa ruang ditambahkan ke kolom Nama.
-/// Bila pengguna mengubah lebar Nama sendiri, lebar itu jadi dasar baru; saat jendela mengecil, tambahan dikurangi lagi.
+/// Details columns fill the view width like Dolphin: the remaining space is added to the Name column.
+/// If the user resizes Name, that width becomes the new base; when the window shrinks, the extra is reduced again.
 pub(crate) fn fill_columns(t: &mut FmTab) {
     let Some(sv) = crate::files::app::fm_current_view(t) else { return };
     let Ok(fv) = sv.cast::<IFolderView2>() else { return };
@@ -167,7 +167,7 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
     }
     let width_of = |k: &PROPERTYKEY| -> i32 {
         let mut ci = CM_COLUMNINFO { cbSize: size_of::<CM_COLUMNINFO>() as u32, dwMask: CM_MASK_WIDTH.0 as u32, ..Default::default() };
-        // SAFETY: ci berukuran benar; hanya lebar yang diminta.
+        // SAFETY: ci has the right size; only the width is requested.
         if unsafe { cm.GetColumnInfo(k, &mut ci) }.is_ok() {
             ci.uWidth as i32
         } else {
@@ -180,7 +180,7 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(hv, &mut rc) };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hv) }.max(96);
-    // ruang batang gulir tegak + sedikit sela agar batang gulir mendatar tidak muncul
+    // room for the vertical scrollbar + a small gap so the horizontal scrollbar does not appear
     let avail = rc.right - rc.left - unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) } - (8 * dpi as i32 / 96);
     if avail <= 0 {
         return;
@@ -197,14 +197,14 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
             uWidth: want.max(0) as u32,
             ..Default::default()
         };
-        // SAFETY: ci berukuran benar; hanya lebar yang diubah.
+        // SAFETY: ci has the right size; only the width is changed.
         let _ = unsafe { cm.SetColumnInfo(&keys[0], &mut ci) };
     }
 }
 
-/// Jadwalkan pengisian kolom sesaat lagi (setelah navigasi, ubah ukuran, atau ganti mode).
+/// Schedule the column fill shortly (after navigation, resize, or mode change).
 pub(crate) fn fill_soon(h: HWND) {
-    // SAFETY: timer pada jendela frame milik thread ini.
+    // SAFETY: timer on the frame window owned by this thread.
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(h), FM_TIMER_FILL, 120, None);
     }

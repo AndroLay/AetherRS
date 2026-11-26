@@ -1,14 +1,14 @@
-//! Pantau folder aktif tiap jendela dan perbarui tampilan saat isinya berubah (2026-11-19).
+//! Watch each window's active folder and update the view when its contents change (2026-11-19).
 //!
-//! Di mode shell tanpa explorer.exe, DefView tidak menerima pemberitahuan perubahan (SHChangeNotify), jadi berkas
-//! yang dihapus/dibuat baru terlihat setelah F5. Tiap jendela memegang satu handle FindFirstChangeNotificationW
-//! (bukan ReadDirectoryChangesW, lihat kebocoran IRP 2026-11-13) untuk folder tab aktif; loop pesan menunggunya
-//! bersama pesan. Sinyal -> timer debounce -> isi folder dibandingkan dengan potret terakhir (nama + ukuran) ->
-//! hanya item yang berubah dimasukkan/dikeluarkan lewat IShellFolderView::AddObject/RemoveObject.
-//! Tidak ada muat ulang penuh: gambar mini yang sudah jadi, gulir, dan pilihan tetap; memori hanya potret nama.
+//! In shell mode without explorer.exe, DefView receives no change notifications (SHChangeNotify), so deleted/new
+//! files only appeared after F5. Each window holds one FindFirstChangeNotificationW handle
+//! (not ReadDirectoryChangesW, see the IRP leak of 2026-11-13) for the active tab's folder; the message loop waits on it
+//! together with messages. Signal -> debounce timer -> folder contents compared with the last snapshot (name + size) ->
+//! only changed items are inserted/removed via IShellFolderView::AddObject/RemoveObject.
+//! No full reload: finished thumbnails, scroll position, and selection stay; memory holds only the name snapshot.
 //!
-//! Versi pertama memakai IShellView::Refresh dan juga memantau atribut; OneDrive terus mengubah atribut berkas
-//! sehingga tampilan dimuat ulang berulang dan gambar mini tidak pernah selesai.
+//! The first version used IShellView::Refresh and also watched attributes; OneDrive keeps changing file attributes
+//! so the view reloaded repeatedly and thumbnails never finished.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,20 +33,20 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, IsChild, KillTimer,
 use crate::files::state::{FmWin, WINS};
 use crate::sync::SyncCell;
 
-/// Timer jendela: perbarui tampilan sesaat setelah perubahan terakhir.
+/// Window timer: update the view shortly after the last change.
 pub(crate) const FM_TIMER_WATCH: usize = 9;
 const DEBOUNCE_MS: u32 = 300;
-/// Di atas ini potret tidak disimpan (hemat memori); perubahan memakai Refresh penuh.
+/// Above this, no snapshot is kept (saves memory); changes use a full Refresh.
 const MAX_SNAP: usize = 20_000;
-/// Perubahan sebanyak ini sekaligus (salin/hapus massal) lebih cepat dengan Refresh penuh.
+/// This many changes at once (bulk copy/delete) are faster with a full Refresh.
 const MAX_INCR: usize = 300;
 
-/// Nama huruf kecil -> (nama asli, ukuran).
+/// Lowercase name -> (original name, size).
 type Snap = HashMap<String, (String, u64)>;
 
 struct Watch {
     h: HWND,
-    /// PIDL tab aktif saat handle dibuat (penanda murah: berubah tiap navigasi/ganti tab).
+    /// Active tab PIDL when the handle was created (cheap marker: changes on every navigation/tab switch).
     pidl: *const ITEMIDLIST,
     ev: HANDLE,
     dir: String,
@@ -57,12 +57,12 @@ static WATCHES: SyncCell<RefCell<Vec<Watch>>> = SyncCell::new(RefCell::new(Vec::
 
 fn close(ev: HANDLE) {
     if !ev.is_invalid() && !ev.0.is_null() {
-        // SAFETY: handle dari FindFirstChangeNotificationW milik modul ini.
+        // SAFETY: handle from FindFirstChangeNotificationW owned by this module.
         let _ = unsafe { FindCloseChangeNotification(ev) };
     }
 }
 
-/// Isi folder tanpa berkas tersembunyi/sistem (yang juga disembunyikan tampilan bawaan). None bila terlalu besar.
+/// Folder contents without hidden/system files (which the built-in view also hides). None when too large.
 fn list(dir: &str) -> Option<Snap> {
     const HIDDEN_SYSTEM: u32 = 0x2 | 0x4;
     let mut m = Snap::new();
@@ -85,30 +85,30 @@ fn open(pidl: *const ITEMIDLIST) -> (HANDLE, String) {
         return (HANDLE::default(), String::new());
     }
     let mut buf = [0u16; 260];
-    // SAFETY: buffer MAX_PATH; pidl valid selama tab hidup.
+    // SAFETY: MAX_PATH buffer; pidl valid while the tab lives.
     if !unsafe { SHGetPathFromIDListW(pidl, &mut buf) }.as_bool() || buf[0] == 0 {
-        return (HANDLE::default(), String::new()); // folder virtual (This PC, Beranda, dst.): biarkan DefView
+        return (HANDLE::default(), String::new()); // virtual folder (This PC, Home, etc.): leave it to DefView
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let dir = String::from_utf16_lossy(&buf[..n]);
-    // Nama dan ukuran saja; atribut sengaja tidak (OneDrive terus mengubahnya).
+    // Name and size only; attributes deliberately not (OneDrive keeps changing them).
     let filter = FILE_NOTIFY_CHANGE(FILE_NOTIFY_CHANGE_FILE_NAME.0 | FILE_NOTIFY_CHANGE_DIR_NAME.0 | FILE_NOTIFY_CHANGE_SIZE.0);
-    // SAFETY: buf berakhir NUL.
+    // SAFETY: buf is NUL-terminated.
     match unsafe { FindFirstChangeNotificationW(PCWSTR(buf.as_ptr()), false, filter) } {
         Ok(h) if !h.is_invalid() => (h, dir),
         _ => (HANDLE::default(), String::new()),
     }
 }
 
-/// Selaraskan daftar pantauan dengan folder tab aktif tiap jendela. Murah bila tidak ada yang berubah.
-/// Mengembalikan handle yang perlu ditunggu loop pesan.
+/// Sync the watch list with each window's active tab folder. Cheap when nothing changed.
+/// Returns the handles the message loop must wait on.
 pub(crate) fn sync() -> Vec<HANDLE> {
     let mut want: Vec<(HWND, *const ITEMIDLIST)> = Vec::new();
     for &p in WINS.borrow().iter() {
         if p.is_null() {
             continue;
         }
-        // SAFETY: penunjuk FmWin hidup selama terdaftar di WINS (dilepas di WM_NCDESTROY).
+        // SAFETY: the FmWin pointer lives while registered in WINS (removed in WM_NCDESTROY).
         let w: &FmWin = unsafe { &*p };
         let a = w.tabs.active;
         if a >= 0 && (a as usize) < w.tab.len() {
@@ -126,7 +126,7 @@ pub(crate) fn sync() -> Vec<HANDLE> {
     for (h, p) in want {
         if !ws.iter().any(|x| x.h == h) {
             let (ev, dir) = open(p);
-            // Potret diambil saat folder dibuka: perubahan sesudahnya dibandingkan dengan ini.
+            // Snapshot taken when the folder opens: later changes are compared against it.
             let snap = if ev.0.is_null() { None } else { list(&dir) };
             ws.push(Watch { h, pidl: p, ev, dir, snap });
         }
@@ -134,11 +134,11 @@ pub(crate) fn sync() -> Vec<HANDLE> {
     ws.iter().filter(|x| !x.ev.0.is_null() && !x.ev.is_invalid()).map(|x| x.ev).collect()
 }
 
-/// Handle `ev` berbunyi: pasang lagi dan jadwalkan pembaruan jendela pemiliknya.
+/// Handle `ev` fired: re-arm it and schedule an update of its owner window.
 pub(crate) fn fired(ev: HANDLE) {
     let ws = WATCHES.borrow();
     if let Some(x) = ws.iter().find(|x| x.ev == ev) {
-        // SAFETY: handle valid milik modul ini; timer pada jendela frame thread ini.
+        // SAFETY: valid handle owned by this module; timer on this thread's frame window.
         unsafe {
             let _ = FindNextChangeNotification(ev);
             let _ = SetTimer(Some(x.h), FM_TIMER_WATCH, DEBOUNCE_MS, None);
@@ -146,7 +146,7 @@ pub(crate) fn fired(ev: HANDLE) {
     }
 }
 
-/// Nama parsing item (relatif terhadap folder) dalam huruf kecil.
+/// Item parsing name (relative to the folder) in lowercase.
 unsafe fn child_name(sf: &IShellFolder, pidl: *const ITEMIDLIST) -> Option<String> {
     let mut sr = STRRET::default();
     sf.GetDisplayNameOf(pidl, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FORPARSING.0), &mut sr).ok()?;
@@ -157,18 +157,18 @@ unsafe fn child_name(sf: &IShellFolder, pidl: *const ITEMIDLIST) -> Option<Strin
     s.map(|s| s.to_lowercase())
 }
 
-/// Timer berbunyi: masukkan/keluarkan item yang berubah, kecuali pengguna sedang mengganti nama.
+/// Timer fired: insert/remove changed items, unless the user is renaming.
 pub(crate) fn on_timer(w: &mut FmWin) {
-    // SAFETY: timer milik jendela ini.
+    // SAFETY: timer owned by this window.
     let _ = unsafe { KillTimer(Some(w.h), FM_TIMER_WATCH) };
-    // Dengan explorer.exe berjalan DefView sudah memperbarui sendiri; jangan dobel.
+    // With explorer.exe running, DefView already updates itself; do not double up.
     if crate::files::frame::explorer_process_running() {
         return;
     }
     let h = w.h;
     let Some(t) = crate::files::app::fm_active(w) else { return };
     let Some(sv) = crate::files::app::fm_current_view(t) else { return };
-    // SAFETY: GetWindow/GetFocus hanya membaca keadaan jendela.
+    // SAFETY: GetWindow/GetFocus only read window state.
     unsafe {
         if let Ok(hv) = sv.GetWindow() {
             let f = GetFocus();
@@ -190,7 +190,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
         let _ = unsafe { sv.Refresh() };
         return;
     };
-    // Ukuran berubah = keluarkan lalu masukkan lagi (gambar mini dan ukuran diperbarui).
+    // Size changed = remove then insert again (thumbnail and size are refreshed).
     let removed: Vec<&String> = old
         .iter()
         .filter(|(k, (_, sz))| new.get(*k).is_none_or(|(_, s2)| s2 != sz))
@@ -213,12 +213,12 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     crate::files::viewstate::fill_soon(h);
 }
 
-/// Keluarkan `removed` (nama huruf kecil) dan masukkan `added` (nama asli) ke tampilan. False bila antarmuka tidak ada.
+/// Remove `removed` (lowercase names) and insert `added` (original names) into the view. False when the interface is missing.
 unsafe fn apply_incr(sv: &windows::Win32::UI::Shell::IShellView, removed: &[&String], added: &[&String]) -> bool {
     let (Ok(sfv), Ok(fv)) = (sv.cast::<IShellFolderView>(), sv.cast::<IFolderView>()) else { return false };
     let Ok(sf) = fv.GetFolder::<IShellFolder>() else { return false };
     if !removed.is_empty() {
-        // Kumpulkan dulu PIDL yang cocok (indeks bergeser setelah RemoveObject), lalu keluarkan.
+        // Collect matching PIDLs first (indexes shift after RemoveObject), then remove.
         let n = fv.ItemCount(SVGIO_ALLVIEW).unwrap_or(0);
         let mut kill: Vec<*mut ITEMIDLIST> = Vec::new();
         for i in 0..n {
@@ -242,7 +242,7 @@ unsafe fn apply_incr(sv: &windows::Win32::UI::Shell::IShellView, removed: &[&Str
             && !pidl.is_null()
         {
             let _ = sfv.AddObject(pidl);
-            // DefView menyalin PIDL (ILClone, seperti CDefView ReactOS); salinan kita dibebaskan.
+            // DefView copies the PIDL (ILClone, like ReactOS CDefView); our copy is freed.
             CoTaskMemFree(Some(pidl as *const _));
         }
     }

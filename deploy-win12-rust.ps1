@@ -35,6 +35,8 @@ $filesPath = Join-Path $dir 'win12files.exe'
 $newFiles  = Join-Path $src 'win12files.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
+# AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
+$appExes   = @('aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe')
 $ourKey    = 'HKCU:\Software\Win12Shell'
 $stage     = 'awal'
 # Mode shell penuh: win12boot.exe adalah shell login dan menjalankan "win12shell.exe --shell".
@@ -88,7 +90,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "cargo build --release gagal. Lihat $cargoLog" }
         }
         finally { Pop-Location }
-        foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe')) {
+        foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe') + $appExes) {
             Copy-Item (Join-Path $proj "target\release\$n") (Join-Path $src $n) -Force
         }
         $warn = @(Select-String -Path $cargoLog -Pattern '^warning' -ErrorAction SilentlyContinue).Count
@@ -96,7 +98,7 @@ try {
     }
     # Sumber kebenaran adalah target\release. Salinan TEMP selalu diambil ulang dari sana, agar build lama
     # di TEMP tidak pernah ikut terpasang (sebelumnya -SkipBuild memakai TEMP apa adanya).
-    foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe')) {
+    foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe') + $appExes) {
         $fromTarget = Join-Path $proj "target\release\$n"
         if (Test-Path $fromTarget) { Copy-Item $fromTarget (Join-Path $src $n) -Force }
     }
@@ -197,7 +199,7 @@ try {
     Copy-Item $newShell $shellPath -Force
     if ((Get-FileHash $shellPath -Algorithm SHA256).Hash -ne $hashShell) { throw 'salinan win12shell.exe tidak cocok dengan build.' }
     'win12shell.exe terpasang dan cocok dengan build.'
-    # win12files.exe bisa sedang berjalan: diganti nama dulu; versi baru berlaku saat Win12 Files dibuka lagi.
+    # win12files.exe bisa sedang berjalan: diganti nama dulu; versi baru berlaku saat File Explorer dibuka lagi.
     if (-not (Test-Path $filesPath) -or (Get-FileHash $filesPath -Algorithm SHA256).Hash -ne $hashFiles) {
         if (Test-Path $filesPath) {
             Move-Item $filesPath (Join-Path $dir "win12files-before-deploy-rust-${ts}.exe") -Force
@@ -218,6 +220,22 @@ try {
             'aethersettings.exe terpasang.'
         }
     }
+    # AetherRS apps (Task Manager, Photos, ...) are optional and may be open, so each is renamed first.
+    foreach ($app in $appExes) {
+        $newApp = Join-Path $src $app
+        $appPath = Join-Path $dir $app
+        if (-not (Test-Path $newApp)) { continue }
+        $hashApp = (Get-FileHash $newApp -Algorithm SHA256).Hash
+        if (-not (Test-Path $appPath) -or (Get-FileHash $appPath -Algorithm SHA256).Hash -ne $hashApp) {
+            if (Test-Path $appPath) {
+                $base = [System.IO.Path]::GetFileNameWithoutExtension($app)
+                Move-Item $appPath (Join-Path $dir "$base-before-deploy-rust-${ts}.exe") -Force
+            }
+            Copy-Item $newApp $appPath -Force
+            if ((Get-FileHash $appPath -Algorithm SHA256).Hash -ne $hashApp) { throw "$app copy does not match the build." }
+            "$app installed."
+        }
+    }
     if (-not (Test-Path $bootPath) -or (Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) {
         if (Test-Path $bootPath) {
             # win12boot.exe yang sedang berjalan tidak bisa ditimpa, tetapi bisa diganti nama; versi baru berlaku login berikutnya.
@@ -228,9 +246,54 @@ try {
         if ($shellMode) { 'win12boot.exe baru terpasang; berlaku mulai login berikutnya.' } else { 'win12boot.exe terpasang.' }
     }
 
+    # 5a. Startup entry name: startup lists can show the Run value name, so the old "Win12Shell" becomes
+    #     "AetherRS" (same command and value type; its on/off state in StartupApproved moves with it).
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $oldRun = (Get-ItemProperty -LiteralPath $runKey -Name 'Win12Shell' -ErrorAction SilentlyContinue).Win12Shell
+    if ($oldRun -and $oldRun -match 'win12boot\.exe') {
+        $kind = (Get-Item -LiteralPath $runKey).GetValueKind('Win12Shell')
+        New-ItemProperty -LiteralPath $runKey -Name 'AetherRS' -Value $oldRun -PropertyType $kind -Force | Out-Null
+        Remove-ItemProperty -LiteralPath $runKey -Name 'Win12Shell'
+        $approvedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+        $state = (Get-ItemProperty -LiteralPath $approvedKey -Name 'Win12Shell' -ErrorAction SilentlyContinue).Win12Shell
+        if ($state) {
+            New-ItemProperty -LiteralPath $approvedKey -Name 'AetherRS' -Value ([byte[]]$state) -PropertyType Binary -Force | Out-Null
+            Remove-ItemProperty -LiteralPath $approvedKey -Name 'Win12Shell'
+        }
+        'Startup entry renamed: Win12Shell -> AetherRS.'
+    }
+
+    # 5a2. Start menu folder "AetherRS": AetherRS Settings and the on/off switches as apps, so Start search and
+    #      the app list find them. Replaces the "Win12 Shell" folder made by earlier versions.
+    $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    $menuDir = Join-Path $programs 'AetherRS'
+    if (-not (Test-Path -LiteralPath $menuDir)) { New-Item -ItemType Directory -Path $menuDir | Out-Null }
+    $wsh = New-Object -ComObject WScript.Shell
+    foreach ($s in @(
+            @{ Name = 'AetherRS Settings'; Exe = $setPath; Args = ''; Desc = 'Settings for the AetherRS shell' },
+            @{ Name = 'AetherRS On'; Exe = $bootPath; Args = '--switch'; Desc = 'Switch to the full AetherRS shell' },
+            @{ Name = 'AetherRS Off'; Exe = $shellPath; Args = '--exit'; Desc = 'Close AetherRS and return to Windows Explorer' }
+        )) {
+        if (-not (Test-Path -LiteralPath $s.Exe)) { continue }
+        $lnk = $wsh.CreateShortcut((Join-Path $menuDir ($s.Name + '.lnk')))
+        $lnk.TargetPath = $s.Exe
+        $lnk.Arguments = $s.Args
+        $lnk.WorkingDirectory = $dir
+        $lnk.IconLocation = "$($s.Exe),0"
+        $lnk.Description = $s.Desc
+        $lnk.Save()
+    }
+    $oldMenu = Join-Path $programs 'Win12 Shell'
+    if (Test-Path -LiteralPath $oldMenu) {
+        foreach ($n in @('Win12 On.lnk', 'Win12 Off.lnk')) {
+            Remove-Item -LiteralPath (Join-Path $oldMenu $n) -ErrorAction SilentlyContinue
+        }
+        if (-not (Get-ChildItem -LiteralPath $oldMenu -Force)) { Remove-Item -LiteralPath $oldMenu }
+    }
+
     # 5b. Rotasi cadangan lama (simpan $KeepBackups terbaru per binary; file yang masih dipakai proses dilewati).
     if ($KeepBackups -gt 0) {
-        foreach ($pfx in @('win12shell-before-deploy-rust-*.exe', 'win12files-before-deploy-rust-*.exe', 'win12boot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe')) {
+        foreach ($pfx in @('win12shell-before-deploy-rust-*.exe', 'win12files-before-deploy-rust-*.exe', 'win12boot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe')) {
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -Skip $KeepBackups |

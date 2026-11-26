@@ -1,0 +1,550 @@
+//! AetherRS Photos: the picture viewer that replaces the Windows Photos viewer.
+//! `aetherphotos.exe [file]` opens a picture and browses the other pictures in its folder.
+//!
+//! - `img`: WIC decoding on a worker thread and the folder list;
+//! - `gfx`: Direct2D target and the painter;
+//! - `actions`: file actions (delete, copy, background, open with, info);
+//! - `win`: window procedure, commands, keyboard and mouse.
+
+mod actions;
+mod gfx;
+mod img;
+mod win;
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, KillTimer, SetTimer, SetWindowTextW};
+
+use gfx::{inside, rect, BAR, INFO_W};
+use img::Decoded;
+
+pub use win::run;
+
+pub(crate) const T_SLIDE: usize = 1;
+pub(crate) const T_FADE: usize = 2;
+pub(crate) const T_BAR: usize = 3;
+pub(crate) const T_TOAST: usize = 4;
+pub(crate) const T_TIP: usize = 5;
+pub(crate) const T_LOAD: usize = 6;
+const SLIDE_MS: u32 = 4000;
+const MAX_ZOOM: f32 = 32.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hit {
+    ZoomOut,
+    ZoomPct,
+    ZoomIn,
+    Fit,
+    Rotate,
+    Delete,
+    Info,
+    More,
+    Slideshow,
+    Full,
+    Prev,
+    Next,
+    InfoClose,
+    Open,
+}
+
+pub struct View {
+    pub h: HWND,
+    pub scale: f32,
+    pub dark: bool,
+    pub gfx: gfx::Gfx,
+    pub list: Vec<String>,
+    pub idx: usize,
+    cache: Vec<Rc<Decoded>>,
+    pub cur: Option<Rc<Decoded>>,
+    pub bmp: Option<ID2D1Bitmap>,
+    /// Screen pixels per source pixel.
+    pub zoom: f32,
+    pub fit: bool,
+    /// Offset of the picture center from the viewport center, in pixels.
+    pub pan: (f32, f32),
+    /// Extra clockwise quarter turns chosen by the user (view only).
+    pub rot: u32,
+    pub info: bool,
+    pub info_rows: Vec<(String, String)>,
+    pub full: bool,
+    pub slideshow: bool,
+    /// Full screen was entered by the slideshow (left again when it stops).
+    pub full_by_show: bool,
+    pub hot: Option<Hit>,
+    pub pressed: Option<Hit>,
+    /// Mouse start (x, y) and pan at the start of a drag.
+    pub drag: Option<(i32, i32, f32, f32)>,
+    pub mouse: (i32, i32),
+    pub bar_until: Option<Instant>,
+    pub fade: f32,
+    toast: Option<(String, Instant)>,
+    pub tip: Option<(Hit, Instant)>,
+    pub hits: Vec<(D2D_RECT_F, Hit)>,
+    opened_at: Instant,
+}
+
+impl View {
+    pub fn new(h: HWND, scale: f32, dark: bool, gfx: gfx::Gfx) -> View {
+        View {
+            h,
+            scale,
+            dark,
+            gfx,
+            list: Vec::new(),
+            idx: 0,
+            cache: Vec::new(),
+            cur: None,
+            bmp: None,
+            zoom: 1.0,
+            fit: true,
+            pan: (0.0, 0.0),
+            rot: 0,
+            info: crate::reg::our_dword("PhotosInfo") != 0,
+            info_rows: Vec::new(),
+            full: false,
+            slideshow: false,
+            full_by_show: false,
+            hot: None,
+            pressed: None,
+            drag: None,
+            mouse: (-1, -1),
+            bar_until: None,
+            fade: 1.0,
+            toast: None,
+            tip: None,
+            hits: Vec::new(),
+            opened_at: Instant::now(),
+        }
+    }
+
+    pub fn redraw(&self) {
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = InvalidateRect(Some(self.h), None, false);
+        }
+    }
+
+    fn timer(&self, id: usize, ms: u32) {
+        // SAFETY: timer on a window owned by this thread.
+        unsafe {
+            let _ = SetTimer(Some(self.h), id, ms, None);
+        }
+    }
+
+    pub fn kill(&self, id: usize) {
+        // SAFETY: timer on a window owned by this thread.
+        unsafe {
+            let _ = KillTimer(Some(self.h), id);
+        }
+    }
+
+    pub fn client(&self) -> (f32, f32) {
+        let mut r = RECT::default();
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = GetClientRect(self.h, &mut r);
+        }
+        (r.right as f32, r.bottom as f32)
+    }
+
+    /// Where the picture is shown (the toolbar floats over it in full screen).
+    pub fn area(&self) -> D2D_RECT_F {
+        let (w, h) = self.client();
+        let top = if self.full { 0.0 } else { BAR * self.scale };
+        let right = if self.info && !self.slideshow { w - INFO_W * self.scale } else { w };
+        rect(0.0, top, right.max(1.0), h.max(top + 1.0))
+    }
+
+    pub fn gfx_dw(&self) -> IDWriteFactory {
+        self.gfx.dw().clone()
+    }
+
+    pub fn path(&self) -> Option<&str> {
+        self.list.get(self.idx).map(|s| s.as_str())
+    }
+
+    /// The decoded current picture, when it decoded without error.
+    pub fn shown(&self) -> Option<&Rc<Decoded>> {
+        self.cur.as_ref().filter(|d| d.err.is_none() && d.w > 0)
+    }
+
+    /// Total (quarter turns clockwise, mirrored) from the EXIF orientation plus the user's rotation.
+    /// The mirror is applied first, then the rotation.
+    pub fn turns(&self) -> (u32, bool) {
+        let o = self.cur.as_ref().map_or(1, |d| d.orient);
+        let (q, flip) = match o {
+            2 => (0, true),
+            3 => (2, false),
+            4 => (2, true),
+            5 => (3, true),
+            6 => (1, false),
+            7 => (1, true),
+            8 => (3, false),
+            _ => (0, false),
+        };
+        ((q + self.rot) % 4, flip)
+    }
+
+    /// Displayed size of the picture in source pixels (after rotation).
+    pub fn disp(&self) -> Option<(f32, f32)> {
+        let d = self.shown()?;
+        let (w, h) = (d.src_w as f32, d.src_h as f32);
+        Some(if self.turns().0 % 2 == 1 { (h, w) } else { (w, h) })
+    }
+
+    pub fn fit_zoom(&self) -> f32 {
+        let Some((dw, dh)) = self.disp() else { return 1.0 };
+        let a = self.area();
+        ((a.right - a.left) / dw).min((a.bottom - a.top) / dh).min(1.0).max(0.0001)
+    }
+
+    fn min_zoom(&self) -> f32 {
+        self.fit_zoom().min(1.0) / 4.0
+    }
+
+    /// Apply "fit to window" and keep the picture inside the viewport.
+    pub fn layout_zoom(&mut self) {
+        if self.fit {
+            self.zoom = self.fit_zoom();
+            self.pan = (0.0, 0.0);
+            return;
+        }
+        let Some((dw, dh)) = self.disp() else { return };
+        let a = self.area();
+        let lim = |size: f32, view: f32, p: f32| {
+            let over = (size - view) / 2.0;
+            if over <= 0.0 { 0.0 } else { p.clamp(-over, over) }
+        };
+        self.pan.0 = lim(dw * self.zoom, a.right - a.left, self.pan.0);
+        self.pan.1 = lim(dh * self.zoom, a.bottom - a.top, self.pan.1);
+    }
+
+    /// The picture is larger than the viewport (it can be dragged).
+    pub fn pannable(&self) -> bool {
+        let Some((dw, dh)) = self.disp() else { return false };
+        let a = self.area();
+        dw * self.zoom > a.right - a.left + 0.5 || dh * self.zoom > a.bottom - a.top + 0.5
+    }
+
+    /// Zoom to `z`, keeping the picture point under (x, y) in place.
+    pub fn zoom_at(&mut self, z: f32, x: f32, y: f32) {
+        if self.shown().is_none() {
+            return;
+        }
+        let fit = self.fit_zoom();
+        let z = z.clamp(self.min_zoom(), MAX_ZOOM);
+        let a = self.area();
+        let (cx, cy) = ((a.left + a.right) / 2.0 + self.pan.0, (a.top + a.bottom) / 2.0 + self.pan.1);
+        let (qx, qy) = ((x - cx) / self.zoom, (y - cy) / self.zoom);
+        self.pan = (x - qx * z - (a.left + a.right) / 2.0, y - qy * z - (a.top + a.bottom) / 2.0);
+        self.zoom = z;
+        self.fit = (z - fit).abs() < 0.0005;
+        self.layout_zoom();
+        self.redraw();
+    }
+
+    pub fn zoom_step(&mut self, factor: f32, at: Option<(f32, f32)>) {
+        let a = self.area();
+        let (x, y) = at.unwrap_or(((a.left + a.right) / 2.0, (a.top + a.bottom) / 2.0));
+        let z = self.zoom * factor;
+        // Snap to "fit" and 100% when stepping across them.
+        let fit = self.fit_zoom();
+        let snap = |from: f32, to: f32, mark: f32| (from < mark && to > mark) || (from > mark && to < mark);
+        let z = if snap(self.zoom, z, fit) { fit } else if snap(self.zoom, z, 1.0) { 1.0 } else { z };
+        self.zoom_at(z, x, y);
+    }
+
+    pub fn set_fit(&mut self) {
+        self.fit = true;
+        self.layout_zoom();
+        self.redraw();
+    }
+
+    pub fn enabled(&self, hit: Hit) -> bool {
+        match hit {
+            Hit::ZoomOut | Hit::ZoomIn | Hit::ZoomPct | Hit::Fit | Hit::Rotate => self.shown().is_some(),
+            Hit::Delete | Hit::Info | Hit::More | Hit::Slideshow => !self.list.is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| inside(r, x, y)).map(|(_, h)| *h)
+    }
+
+    pub fn bar_visible(&self) -> bool {
+        !self.full || self.bar_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// Show the floating toolbar for a moment (full screen).
+    pub fn poke_bar(&mut self) {
+        if self.full {
+            let was = self.bar_visible();
+            self.bar_until = Some(Instant::now() + Duration::from_millis(2500));
+            self.timer(T_BAR, 500);
+            if !was {
+                self.redraw();
+            }
+        }
+    }
+
+    pub fn say(&mut self, s: impl Into<String>) {
+        self.toast = Some((s.into(), Instant::now() + Duration::from_millis(2200)));
+        self.timer(T_TOAST, 2300);
+        self.redraw();
+    }
+
+    pub fn toast_text(&self) -> Option<String> {
+        self.toast.as_ref().filter(|t| Instant::now() < t.1).map(|t| t.0.clone())
+    }
+
+    pub fn loading_shown(&self) -> bool {
+        self.cur.is_none() && !self.list.is_empty() && self.opened_at.elapsed() >= Duration::from_millis(150)
+    }
+
+    /// Hovered button and its rectangle, once the pointer rested on it for half a second.
+    pub fn tip_target(&self) -> Option<(Hit, D2D_RECT_F)> {
+        let (hit, at) = self.tip?;
+        if self.hot != Some(hit) || self.pressed.is_some() || at.elapsed() < Duration::from_millis(500) {
+            return None;
+        }
+        self.hits.iter().find(|(_, x)| *x == hit).map(|(r, _)| (hit, *r))
+    }
+
+    pub fn tip_label(&self, hit: Hit) -> String {
+        match hit {
+            Hit::ZoomOut => "Zoom out (Ctrl+minus)",
+            Hit::ZoomIn => "Zoom in (Ctrl+plus)",
+            Hit::ZoomPct => "Fit to window (Ctrl+0)",
+            Hit::Fit => {
+                if self.fit {
+                    "View actual size (Ctrl+1)"
+                } else {
+                    "Fit to window (Ctrl+0)"
+                }
+            }
+            Hit::Rotate => "Rotate (Ctrl+R)",
+            Hit::Delete => "Delete (Delete)",
+            Hit::Info => "File information (Alt+Enter)",
+            Hit::More => "See more",
+            Hit::Slideshow => {
+                if self.slideshow {
+                    "Stop slideshow (F5)"
+                } else {
+                    "Start slideshow (F5)"
+                }
+            }
+            Hit::Full => {
+                if self.full {
+                    "Exit full screen (F11)"
+                } else {
+                    "Full screen (F11)"
+                }
+            }
+            Hit::Prev => "Previous (Left arrow)",
+            Hit::Next => "Next (Right arrow)",
+            Hit::InfoClose => "Close",
+            Hit::Open => "",
+        }
+        .to_string()
+    }
+
+    /// Open `path` (a picture or a folder) and list its folder.
+    pub fn open(&mut self, path: &str) {
+        let p = std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string());
+        let file = if std::path::Path::new(&p).is_dir() {
+            let probe = format!("{}\\*", p.trim_end_matches('\\'));
+            let (list, _) = img::folder_images(&probe);
+            match list.into_iter().find(|s| !s.ends_with('*')) {
+                Some(f) => f,
+                None => {
+                    self.say("There are no pictures in this folder");
+                    return;
+                }
+            }
+        } else {
+            p
+        };
+        let (list, idx) = img::folder_images(&file);
+        self.list = list;
+        self.cache.clear();
+        self.go(idx);
+    }
+
+    /// Show picture `i` of the folder list.
+    pub fn go(&mut self, i: usize) {
+        if self.list.is_empty() {
+            self.cur = None;
+            self.bmp = None;
+            self.title();
+            self.redraw();
+            return;
+        }
+        let i = i.min(self.list.len() - 1);
+        let same = self.cur.as_ref().is_some_and(|c| Some(c.path.as_str()) == self.list.get(i).map(|s| s.as_str()));
+        self.idx = i;
+        if !same {
+            let path = self.list[i].clone();
+            self.cur = self.cache.iter().find(|c| c.path == path).cloned();
+            self.bmp = None;
+            self.fit = true;
+            self.pan = (0.0, 0.0);
+            self.rot = 0;
+            self.opened_at = Instant::now();
+            if self.slideshow {
+                self.start_fade();
+            }
+        }
+        self.trim_cache();
+        let mut want = Vec::new();
+        for j in [Some(i), i.checked_add(1), i.checked_sub(1)].into_iter().flatten() {
+            if let Some(p) = self.list.get(j) {
+                if !self.cache.iter().any(|c| c.path == *p) {
+                    want.push(p.clone());
+                }
+            }
+        }
+        if self.slideshow && i + 1 >= self.list.len() && !self.list.is_empty() && !self.cache.iter().any(|c| c.path == self.list[0]) {
+            want.push(self.list[0].clone());
+        }
+        img::request(self.h, want);
+        if self.cur.is_none() {
+            self.timer(T_LOAD, 160);
+        }
+        self.title();
+        self.refresh_info();
+        self.layout_zoom();
+        self.redraw();
+    }
+
+    fn trim_cache(&mut self) {
+        let keep: Vec<&String> = [self.idx.checked_sub(1), Some(self.idx), self.idx.checked_add(1), Some(0)]
+            .into_iter()
+            .flatten()
+            .filter_map(|j| self.list.get(j))
+            .collect();
+        self.cache.retain(|c| keep.contains(&&c.path));
+    }
+
+    pub fn decoded(&mut self, d: Decoded) {
+        if !self.list.iter().any(|p| *p == d.path) {
+            return;
+        }
+        let d = Rc::new(d);
+        self.cache.retain(|c| c.path != d.path);
+        self.cache.push(d.clone());
+        if self.path() == Some(d.path.as_str()) && self.cur.is_none() {
+            self.cur = Some(d);
+            self.bmp = None;
+            self.kill(T_LOAD);
+            if self.slideshow {
+                self.start_fade();
+            }
+            self.fit = true;
+            self.layout_zoom();
+            self.refresh_info();
+            self.redraw();
+        }
+        self.trim_cache();
+    }
+
+    fn title(&self) {
+        let t = match self.path() {
+            Some(p) => format!("{} - Photos", img::name_of(p)),
+            None => "Photos".to_string(),
+        };
+        let wz = windows::core::HSTRING::from(t);
+        // SAFETY: window owned by this thread; the string lives for the call.
+        unsafe {
+            let _ = SetWindowTextW(self.h, &wz);
+        }
+    }
+
+    pub fn refresh_info(&mut self) {
+        if !self.info {
+            return;
+        }
+        let dims = self.disp().map(|(w, h)| (w as u32, h as u32));
+        self.info_rows = match self.path() {
+            Some(p) => actions::file_info(p, dims),
+            None => Vec::new(),
+        };
+    }
+
+    pub fn toggle_info(&mut self) {
+        self.info = !self.info;
+        let _ = crate::reg::set_our_dword("PhotosInfo", self.info as u32);
+        self.refresh_info();
+        self.layout_zoom();
+        self.redraw();
+    }
+
+    pub fn rotate(&mut self) {
+        if self.shown().is_some() {
+            self.rot = (self.rot + 1) % 4;
+            self.fit = true;
+            self.layout_zoom();
+            self.refresh_info();
+            self.redraw();
+        }
+    }
+
+    pub fn step(&mut self, forward: bool) {
+        if self.list.is_empty() {
+            return;
+        }
+        let n = self.list.len();
+        let i = if forward {
+            if self.idx + 1 < n { self.idx + 1 } else if self.slideshow { 0 } else { return }
+        } else if self.idx > 0 {
+            self.idx - 1
+        } else {
+            return;
+        };
+        self.go(i);
+    }
+
+    /// The file was deleted: drop it from the list and show its neighbor.
+    pub fn removed(&mut self, path: &str) {
+        let Some(i) = self.list.iter().position(|p| p == path) else { return };
+        self.list.remove(i);
+        self.cache.retain(|c| c.path != path);
+        if self.cur.as_ref().is_some_and(|c| c.path == path) {
+            self.cur = None;
+            self.bmp = None;
+        }
+        if self.list.is_empty() {
+            self.idx = 0;
+            self.go(0);
+        } else {
+            self.go(i.min(self.list.len() - 1));
+        }
+    }
+
+    pub fn start_fade(&mut self) {
+        self.fade = 0.0;
+        self.timer(T_FADE, 16);
+    }
+
+    pub fn fade_tick(&mut self) {
+        self.fade = (self.fade + 0.08).min(1.0);
+        if self.fade >= 1.0 {
+            self.kill(T_FADE);
+        }
+        self.redraw();
+    }
+
+    pub fn slide_timer(&self, on: bool) {
+        if on {
+            self.timer(T_SLIDE, SLIDE_MS);
+        } else {
+            self.kill(T_SLIDE);
+        }
+    }
+}

@@ -1,5 +1,5 @@
-//! Port win12files.cpp:385-421 (FmOpen), 424-515 (FmCommand, FmTranslateView), 621-749 (FmOpenFromCommandLine, FmHandleKey, FmRunLoop, wWinMain).
-//! Status: belum diuji runtime (jendela, COM, pintasan, instance kedua); hanya cargo check. GetCommandLineW lewat crate windows (Win32_System_Environment aktif).
+//! Port of win12files.cpp:385-421 (FmOpen), 424-515 (FmCommand, FmTranslateView), 621-749 (FmOpenFromCommandLine, FmHandleKey, FmRunLoop, wWinMain).
+//! GetCommandLineW comes from the windows crate (Win32_System_Environment enabled).
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -48,10 +48,10 @@ use crate::files::state::{CLASS_FRAME, CLASS_MSG, COPY_TAG, FmHit, FmTab, FmWin,
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
 use crate::wide::{from_wide, pcw, to_wide, to_wide_z};
 
-// win12files.cpp:621-639. GetCommandLineW dipanggil lewat crate windows (fitur Win32_System_Environment aktif di Cargo.toml).
+// win12files.cpp:621-639. GetCommandLineW is called through the windows crate (Win32_System_Environment feature enabled in Cargo.toml).
 
-/// Nilai awal FmWin (pengganti ZeroMemory + inisialisasi di C++). Dikemas Box lalu dipasang lewat into_raw.
-/// Ukuran awal jendela dalam piksel untuk DPI sistem (1100x720 DIP).
+/// Initial FmWin value (replaces ZeroMemory + initialization in C++). Boxed, then installed via into_raw.
+/// Initial window size in pixels for the system DPI (1100x720 DIP).
 fn px_sys(dip: i32) -> i32 {
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as i32;
     let dpi = if dpi > 0 { dpi } else { 96 };
@@ -97,12 +97,12 @@ fn fm_win_new() -> Box<FmWin> {
     })
 }
 
-/// Jumlah jendela hidup (slot non-null di WINS).
+/// Number of live windows (non-null slots in WINS).
 pub(crate) fn fm_count() -> usize {
     WINS.borrow().iter().filter(|p| !p.is_null()).count()
 }
 
-/// Ambil kepemilikan FmWin yang HWND-nya cocok (dipakai WM_NCDESTROY). Slot dikosongkan lebih dulu.
+/// Take ownership of the FmWin whose HWND matches (used by WM_NCDESTROY). The slot is cleared first.
 pub(crate) fn fm_take_by_hwnd(h: HWND) -> Option<Box<FmWin>> {
     let found: Option<(usize, *mut FmWin)> = {
         let ws = WINS.borrow();
@@ -111,7 +111,7 @@ pub(crate) fn fm_take_by_hwnd(h: HWND) -> Option<Box<FmWin>> {
             if p.is_null() {
                 continue;
             }
-            // SAFETY: p berasal dari Box::into_raw dan hidup selama slotnya terisi.
+            // SAFETY: p comes from Box::into_raw and lives while its slot is filled.
             if unsafe { (*p).h } == h {
                 hit = Some((i, p));
                 break;
@@ -121,12 +121,12 @@ pub(crate) fn fm_take_by_hwnd(h: HWND) -> Option<Box<FmWin>> {
     };
     let (i, p) = found?;
     WINS.borrow_mut()[i] = null_mut();
-    // SAFETY: slot sudah dikosongkan, jadi kepemilikan p hanya ada di sini.
+    // SAFETY: the slot is already cleared, so p is owned only here.
     Some(unsafe { Box::from_raw(p) })
 }
 
-/// Kosongkan slot bila masih berisi p, lalu lepas Box-nya. Dipakai jalur gagal CreateWindowExW.
-/// Pointer hanya dibandingkan, tidak di-dereference, sehingga aman bila WM_NCDESTROY sudah melepasnya.
+/// Clear the slot if it still holds p, then release its Box. Used by the CreateWindowExW failure path.
+/// The pointer is only compared, never dereferenced, so it is safe if WM_NCDESTROY already released it.
 fn fm_release_slot(slot: usize, p: *mut FmWin) {
     let owned = {
         let mut ws = WINS.borrow_mut();
@@ -138,21 +138,21 @@ fn fm_release_slot(slot: usize, p: *mut FmWin) {
         }
     };
     if owned {
-        // SAFETY: p berasal dari Box::into_raw dan slotnya sudah dikosongkan.
+        // SAFETY: p comes from Box::into_raw and its slot is already cleared.
         drop(unsafe { Box::from_raw(p) });
     }
 }
 
-/// Instance modul untuk CreateWindowExW (setara GetModuleHandleW(nullptr)).
+/// Module instance for CreateWindowExW (equivalent of GetModuleHandleW(nullptr)).
 pub(crate) fn fm_hinstance() -> HINSTANCE {
-    // SAFETY: nama null berarti modul utama proses.
+    // SAFETY: a null name means the process's main module.
     match unsafe { GetModuleHandleW(PCWSTR::null()) } {
         Ok(m) => HINSTANCE(m.0),
         Err(_) => HINSTANCE(null_mut()),
     }
 }
 
-/// FmOpen (win12files.cpp:385-421). Jendela penuh: pakai jendela pertama. Mengembalikan HWND, atau None bila gagal.
+/// FmOpen (win12files.cpp:385-421). Full window: use the first window. Returns the HWND, or None on failure.
 pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     let empty = path.map_or(true, |s| s.is_empty());
     let free = WINS.borrow().iter().position(|p| p.is_null());
@@ -163,7 +163,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             if w0.is_null() {
                 return None;
             }
-            // SAFETY: slot 0 terisi (jendela penuh) dan pointernya berasal dari Box::into_raw.
+            // SAFETY: slot 0 is filled (full window) and its pointer comes from Box::into_raw.
             let w = unsafe { &mut *w0 };
             if !empty {
                 if let Some(s) = path {
@@ -177,9 +177,9 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     let p: *mut FmWin = Box::into_raw(fm_win_new());
     WINS.borrow_mut()[slot] = p;
     let cls = to_wide_z(CLASS_FRAME);
-    let title = to_wide_z("AetherRS Files");
+    let title = to_wide_z("File Explorer");
     let inst = fm_hinstance();
-    // SAFETY: buffer UTF-16 lokal hidup selama panggilan; lpCreateParams = p (dibaca WM_NCCREATE).
+    // SAFETY: local UTF-16 buffers live for the call; lpCreateParams = p (read by WM_NCCREATE).
     let created = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -203,11 +203,11 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             return None;
         }
     };
-    // SAFETY: h valid dan WM_NCDESTROY belum terjadi, jadi p masih hidup.
+    // SAFETY: h is valid and WM_NCDESTROY has not happened, so p is still alive.
     let w = unsafe { &mut *p };
     let id = w12_tabs_add(&mut w.tabs, false);
     if id < 0 || !fm_tab_init(w, 0) {
-        // DestroyWindow memicu WM_NCDESTROY yang melepas p. Setelah ini w tidak boleh dipakai.
+        // DestroyWindow triggers WM_NCDESTROY, which releases p. w must not be used after this.
         let _ = unsafe { DestroyWindow(h) };
         return None;
     }
@@ -224,7 +224,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     Some(h)
 }
 
-/// FmNewWindow (win12files.cpp:485-489): buka jendela baru, lalu arahkan tab pertamanya ke folder tab aktif.
+/// FmNewWindow (win12files.cpp:485-489): open a new window, then point its first tab at the active tab's folder.
 fn fm_new_window(w: &mut FmWin) {
     let cur = match fm_active(w) {
         Some(t) => t.cur,
@@ -244,7 +244,7 @@ fn fm_new_window(w: &mut FmWin) {
     }
 }
 
-/// FmCommand (win12files.cpp:424-490): jalankan satu aksi akselerator pada jendela w.
+/// FmCommand (win12files.cpp:424-490): run one accelerator action on window w.
 pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
     match cmd {
         W12FA_BACK => fm_hist_go(w, -1),
@@ -271,11 +271,11 @@ pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
         W12FA_UP => fm_nav_up(w),
         W12FA_REFRESH => fm_nav_refresh(w),
         W12FA_FOCUS_ADDRESS => {
-            // Kotak alamat masuk mode ketik (EDIT tampil di atas breadcrumb, teks terpilih).
+            // The address box enters typing mode (EDIT shown over the breadcrumb, text selected).
             crate::files::chrome::addr_edit(w, true);
         }
         W12FA_FOCUS_SEARCH => {
-            // SAFETY: w.search adalah edit yang dibuat WM_CREATE; dipanggil dari thread UI.
+            // SAFETY: w.search is the edit created in WM_CREATE; called from the UI thread.
             unsafe {
                 let _ = SetFocus(Some(w.search));
             }
@@ -285,8 +285,8 @@ pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
     }
 }
 
-/// FmTranslateView (win12files.cpp:503-515): teruskan pesan ke IInputObject tampilan aktif.
-/// Mengembalikan true hanya bila TranslateAcceleratorIO menjawab S_OK (S_FALSE dianggap belum ditangani).
+/// FmTranslateView (win12files.cpp:503-515): forward the message to the active view's IInputObject.
+/// Returns true only when TranslateAcceleratorIO answers S_OK (S_FALSE counts as not handled).
 fn fm_translate_view(t: &FmTab, msg: &MSG) -> bool {
     let sv = match fm_current_view(t) {
         Some(sv) => sv,
@@ -296,41 +296,41 @@ fn fm_translate_view(t: &FmTab, msg: &MSG) -> bool {
         Ok(io) => io,
         Err(_) => return false,
     };
-    // SAFETY: io hidup selama pemanggilan; TranslateAcceleratorIO hanya membaca msg.
+    // SAFETY: io lives for the call; TranslateAcceleratorIO only reads msg.
     let hr = unsafe { (io.vtable().TranslateAcceleratorIO)(io.as_raw(), msg as *const MSG) };
     hr == S_OK
 }
 
-/// Jendela kelas EDIT (kotak teks).
+/// Window of class EDIT (text box).
 fn is_edit_class(h: HWND) -> bool {
     let mut buf = [0u16; 16];
-    // SAFETY: buf lokal; GetClassNameW menulis paling banyak buf.len() unit.
+    // SAFETY: local buf; GetClassNameW writes at most buf.len() units.
     let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(h, &mut buf) }.max(0) as usize;
     String::from_utf16_lossy(&buf[..n.min(buf.len())]).eq_ignore_ascii_case("Edit")
 }
 
-/// Tombol vk sedang ditekan (bit tinggi GetKeyState).
+/// Key vk is down (high bit of GetKeyState).
 fn key_down(vk: u16) -> bool {
-    // SAFETY: GetKeyState aman dipanggil dari thread UI.
+    // SAFETY: GetKeyState is safe to call from the UI thread.
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
-/// Teks sebuah jendela (edit), dipotong di NUL pertama.
+/// Text of a window (edit), cut at the first NUL.
 pub(crate) fn fm_window_text(h: HWND) -> String {
     let mut buf = [0u16; 1024];
-    // SAFETY: buf hidup selama pemanggilan; GetWindowTextW menulis paling banyak buf.len() unit.
+    // SAFETY: buf lives for the call; GetWindowTextW writes at most buf.len() units.
     let n = unsafe { GetWindowTextW(h, &mut buf) };
     let n = (n.max(0) as usize).min(buf.len());
     from_wide(&buf[..n])
 }
 
-/// FmHandleKey (win12files.cpp:656-692): pintasan dan kotak alamat dicegat sebelum DispatchMessage.
-/// Mengembalikan true bila pesan sudah ditangani sehingga tidak perlu diterjemahkan atau didispatch.
+/// FmHandleKey (win12files.cpp:656-692): shortcuts and the address box are intercepted before DispatchMessage.
+/// Returns true when the message is handled, so it needs no translation or dispatch.
 fn fm_handle_key(msg: &MSG) -> bool {
     if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
         return false;
     }
-    // SAFETY: GetAncestor hanya membaca HWND dari pesan yang sedang diproses.
+    // SAFETY: GetAncestor only reads the HWND of the message being processed.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
     let w = match fm_win_of(root) {
         Some(w) => w,
@@ -340,14 +340,15 @@ fn fm_handle_key(msg: &MSG) -> bool {
     let in_addr = msg.hwnd == w.addr;
     let in_search = msg.hwnd == w.search;
     let in_edit = in_addr || in_search;
-    // Kotak teks lain (ganti nama langsung di tampilan, dialog): pintasan berkas tidak berlaku.
+    // Other text boxes (in-place rename in the view, dialogs): file shortcuts do not apply.
     let in_text = in_edit || is_edit_class(msg.hwnd);
     let (ctrl, shift, alt) = (key_down(VK_CONTROL.0), key_down(VK_SHIFT.0), key_down(VK_MENU.0));
     let plain = !ctrl && !shift && !alt;
 
-    // Panel terminal F4: semua tombol untuk shell, kecuali F4 (sembunyikan), Ctrl+` (pindah fokus), Alt+F4 (tutup jendela).
+    // Terminal panel: every key goes to the shell, except Ctrl+Shift+` (hide), Ctrl+` (switch focus),
+    // Alt+F4 (close the window).
     if !w.term.0.is_null() && msg.hwnd == w.term {
-        if vk == 0x73 && plain {
+        if vk == 0xC0 && ctrl && shift && !alt {
             crate::files::extras::term_toggle(w);
             return true;
         }
@@ -356,7 +357,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
             return true;
         }
         if vk == 0x73 && alt {
-            // SAFETY: memposting perintah tutup ke jendela frame milik proses ini.
+            // SAFETY: posts a close command to this process's frame window.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                     Some(w.h),
@@ -369,17 +370,23 @@ fn fm_handle_key(msg: &MSG) -> bool {
         }
         return false;
     }
-    // Sejak 2026-11-19: F4 = panel terminal (seperti Dolphin). Alamat tetap lewat Alt+D / Ctrl+L.
-    if vk == 0x73 && plain {
+    // Explorer shortcuts take precedence (2026-11-26): F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
+    // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
+    // split view Ctrl+Shift+S, duplicate Ctrl+Shift+D, rating Alt+0..5.
+    if vk == 0xC0 && ctrl && shift && !alt {
         crate::files::extras::term_toggle(w);
+        return true;
+    }
+    if vk == 0x7A && plain {
+        crate::files::viewopts::toggle_fullscreen(w);
         return true;
     }
     if vk == 0xC0 && ctrl && !alt && !shift {
         crate::files::extras::term_focus_toggle(w);
         return true;
     }
-    // Fitur Dolphin: F3 tampilan terbagi, Shift+F5/F6 salin/pindah ke panel lain, Ctrl+I filter.
-    if vk == 0x72 && plain && !in_text {
+    // Dolphin features: Ctrl+Shift+S split view, Shift+F5/F6 copy/move to the other pane, Ctrl+I filter.
+    if vk == 'S' as u32 && ctrl && shift && !alt && !in_text {
         crate::files::split::toggle(w);
         return true;
     }
@@ -387,13 +394,13 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::split::transfer(w, vk == 0x75);
         return true;
     }
-    // Ctrl+D duplikat (Dolphin), F2 dengan banyak item = ganti nama massal.
-    if vk == 'D' as u32 && ctrl && !shift && !alt && !in_text {
+    // Ctrl+Shift+D duplicate (Dolphin), F2 with several items = batch rename.
+    if vk == 'D' as u32 && ctrl && shift && !alt && !in_text {
         crate::files::ops::duplicate(w);
         return true;
     }
-    // Ctrl+B sematkan ke Akses cepat (Places), Ctrl+Shift+Spasi mode seleksi kotak centang.
-    // Tab = pindah panel di tampilan terbagi; Ctrl+H / Alt+. = berkas tersembunyi (Dolphin).
+    // Ctrl+B pin to Quick access (Places), Ctrl+Shift+Space check box selection mode.
+    // Tab = switch pane in split view; Ctrl+H / Alt+. = hidden files (Dolphin).
     if vk == 0x09 && plain && !in_text && crate::files::split::switch_pane(w) {
         return true;
     }
@@ -401,8 +408,8 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::ops::toggle_hidden(w);
         return true;
     }
-    // Rating Ctrl+Shift+0..5, tag Ctrl+Shift+K, tampilan rata Ctrl+Shift+F, menu layanan Ctrl+Shift+L.
-    if ctrl && shift && !alt && !in_text && (0x30..=0x35).contains(&vk) {
+    // Rating Alt+0..5, tags Ctrl+Shift+K, flat view Ctrl+Shift+F, service menu Ctrl+Shift+L.
+    if alt && !ctrl && !shift && !in_text && (0x30..=0x35).contains(&vk) {
         crate::files::props::set_rating(w, vk - 0x30);
         return true;
     }
@@ -418,7 +425,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::services::menu_at_cursor(w);
         return true;
     }
-    // Esc di tampilan hasil (tampilan rata / pencarian): kembali ke folder.
+    // Esc in a result view (flat view / search): back to the folder.
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text {
         if crate::files::flat::leave(w) {
             return true;
@@ -444,7 +451,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == 'I' as u32 && ctrl && !shift && !alt {
-        // SAFETY: kotak cari milik jendela ini.
+        // SAFETY: search box owned by this window.
         unsafe {
             let _ = SetFocus(Some(w.search));
         }
@@ -455,12 +462,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::extras::pane_toggle(w, shift);
         return true;
     }
-    // Ctrl+Shift+T: buka ulang tab yang ditutup (seperti peramban).
+    // Ctrl+Shift+T: reopen a closed tab (like a browser).
     if vk == 'T' as u32 && ctrl && shift && !alt {
         crate::files::bar::fm_reopen_closed_tab(w);
         return true;
     }
-    // Ctrl+Shift+C: salin jalur (Explorer "Salin sebagai jalur").
+    // Ctrl+Shift+C: copy the path (Explorer "Copy as path").
     if vk == 'C' as u32 && ctrl && shift && !alt && !in_edit {
         crate::files::extras::copy_path(w);
         return true;
@@ -477,7 +484,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     if in_addr && vk == VK_RETURN.0 as u32 {
         let text = fm_window_text(w.addr);
-        // Lokasi dulu; bila bukan lokasi, jalankan sebagai perintah (cmd, alacritty, ...) seperti Explorer.
+        // Location first; if it is not a location, run it as a command (cmd, alacritty, ...) like Explorer.
         if fm_navigate_to(w, &text, false) || crate::files::app::fm_address_run(w, &text) {
             if let Some(t) = fm_active(w) {
                 fm_focus_view(t);
@@ -528,8 +535,8 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
 }
 
-/// Tombol samping mouse (XBUTTON1 = Kembali, XBUTTON2 = Maju) di mana pun dalam jendela, seperti Explorer.
-/// Ditangani di pompa pesan karena pesan masuk ke jendela anak (DefView, pohon navigasi) yang tidak meneruskannya.
+/// Mouse side buttons (XBUTTON1 = Back, XBUTTON2 = Forward) anywhere in the window, like Explorer.
+/// Handled in the message pump because the messages go to child windows (DefView, navigation tree) that do not forward them.
 fn fm_handle_xbutton(msg: &MSG) -> bool {
     const WM_XBUTTONDOWN: u32 = 0x020B;
     const WM_XBUTTONUP: u32 = 0x020C;
@@ -541,7 +548,7 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
     if !matches!(m, WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK | WM_NCXBUTTONDOWN | WM_NCXBUTTONUP | WM_NCXBUTTONDBLCLK) {
         return false;
     }
-    // SAFETY: GetAncestor hanya membaca HWND dari pesan yang sedang diproses.
+    // SAFETY: GetAncestor only reads the HWND of the message being processed.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
     let Some(w) = fm_win_of(root) else {
         return false;
@@ -556,20 +563,20 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
     true
 }
 
-/// FmRunLoop (win12files.cpp:694-702): pompa pesan utama. Berhenti bila GetMessageW mengembalikan nilai <= 0.
+/// FmRunLoop (win12files.cpp:694-702): the main message pump. Stops when GetMessageW returns <= 0.
 fn fm_run_loop() {
-    // SAFETY: MSG adalah struct POD; dinolkan sebelum dipakai GetMessageW.
+    // SAFETY: MSG is a POD struct; zeroed before GetMessageW uses it.
     use windows::Win32::UI::WindowsAndMessaging::{
         MsgWaitForMultipleObjectsEx, PeekMessageW, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
     };
     let mut msg: MSG = unsafe { zeroed() };
-    // Selain pesan, tunggu juga handle pantau folder (watch.rs) agar penghapusan/pembuatan berkas langsung tampil.
+    // Besides messages, also wait on the folder watch handles (watch.rs) so deleted/created files show up immediately.
     loop {
         let hs = crate::files::watch::sync();
-        // SAFETY: hs hidup selama pemanggilan; tanpa batas waktu (INFINITE).
+        // SAFETY: hs lives for the call; no timeout (INFINITE).
         let r = unsafe { MsgWaitForMultipleObjectsEx(Some(&hs), u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         if r.0 == u32::MAX {
-            // WAIT_FAILED (handle tidak sah): jangan berputar memakan CPU; tunggu pesan berikutnya saja.
+            // WAIT_FAILED (invalid handle): do not spin the CPU; just wait for the next message.
             let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::WaitMessage() };
         }
         let i = r.0 as usize;
@@ -577,7 +584,7 @@ fn fm_run_loop() {
             crate::files::watch::fired(hs[i]);
             continue;
         }
-        // SAFETY: msg adalah buffer lokal yang hidup selama pemanggilan.
+        // SAFETY: msg is a local buffer that lives for the call.
         while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
             if msg.message == WM_QUIT {
                 return;
@@ -586,7 +593,7 @@ fn fm_run_loop() {
             if fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
                 continue;
             }
-            // SAFETY: msg berisi pesan yang baru diambil PeekMessageW.
+            // SAFETY: msg holds the message just taken by PeekMessageW.
             unsafe {
                 let _ = TranslateMessage(&msg);
                 let _ = DispatchMessageW(&msg);
@@ -595,7 +602,7 @@ fn fm_run_loop() {
     }
 }
 
-/// FmOpenFromCommandLine (win12files.cpp:621-627): parse "[/select,]<jalur>" lalu buka jendela. Tanpa jalur = Beranda.
+/// FmOpenFromCommandLine (win12files.cpp:621-627): parse "[/select,]<path>" then open a window. No path = Home.
 pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
     let mut buf = [0u16; 1024];
     let mut sel = false;
@@ -604,15 +611,15 @@ pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
     fm_open(path.as_deref(), sel).is_some()
 }
 
-/// Apakah proses `explorer.exe` sedang berjalan (snapshot proses).
-/// PORT: Win12 mendaftarkan kelas `Shell_TrayWnd` sendiri (core_c3.rs, core_c4b.rs), jadi jendela itu tidak bisa dipakai sebagai penanda Explorer.
+/// Whether the `explorer.exe` process is running (process snapshot).
+/// PORT: Win12 registers its own `Shell_TrayWnd` class (core_c3.rs, core_c4b.rs), so that window cannot serve as an Explorer marker.
 pub(crate) fn explorer_process_running() -> bool {
     process_running("explorer.exe")
 }
 
-/// Apakah proses bernama `exe` (tanpa membedakan huruf besar/kecil) sedang berjalan.
+/// Whether a process named `exe` (case-insensitive) is running.
 pub(crate) fn process_running(exe: &str) -> bool {
-    // SAFETY: snapshot proses dibuat, dibaca, lalu ditutup dalam fungsi ini.
+    // SAFETY: the process snapshot is created, read, and closed in this function.
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return false;
     };
@@ -631,16 +638,16 @@ pub(crate) fn process_running(exe: &str) -> bool {
     found
 }
 
-/// FmFallbackExplorer (win12files.cpp:631-639): browser gagal diinisialisasi, jalur dibuka lewat explorer.exe.
-/// PORT: hanya memanggil explorer.exe bila Explorer sudah berjalan; jika tidak, tidak menyalakan Explorer (shell Win12 tanpa Explorer).
+/// FmFallbackExplorer (win12files.cpp:631-639): the browser failed to initialize, the path is opened via explorer.exe.
+/// PORT: only calls explorer.exe when Explorer is already running; otherwise it does not start Explorer (the Win12 shell runs without Explorer).
 fn fm_fallback_explorer(cmd: &str) {
     if !explorer_process_running() {
-        // Shell Win12 tanpa Explorer: cadangan tidak bisa dipakai. Beri tahu pengguna, jangan gagal diam-diam.
+        // The Win12 shell runs without Explorer: the fallback cannot be used. Tell the user, do not fail silently.
         let text = to_wide_z(
-            "AetherRS Files tidak dapat membuka lokasi itu. File Explorer Windows sedang tidak berjalan, jadi cadangannya tidak dipakai.",
+            "File Explorer can't open that location. The built-in Windows File Explorer is not running, so its fallback is not used.",
         );
-        let caption = to_wide_z("AetherRS Files");
-        // SAFETY: text dan caption berakhir NUL dan hidup selama pemanggilan.
+        let caption = to_wide_z("File Explorer");
+        // SAFETY: text and caption are NUL-terminated and live for the call.
         let _ = unsafe {
             MessageBoxW(None, pcw(&text), pcw(&caption), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST)
         };
@@ -657,38 +664,38 @@ fn fm_fallback_explorer(cmd: &str) {
     let file = to_wide_z("explorer.exe");
     let args_z = to_wide_z(&args);
     let args_ptr = if args.is_empty() { PCWSTR::null() } else { pcw(&args_z) };
-    // SAFETY: semua buffer UTF-16 (ber-NUL) hidup sampai ShellExecuteW selesai.
+    // SAFETY: all UTF-16 buffers (NUL-terminated) live until ShellExecuteW finishes.
     unsafe {
         let _ = ShellExecuteW(None, pcw(&verb), pcw(&file), args_ptr, PCWSTR::null(), SW_SHOWNORMAL);
     }
 }
 
-/// Unit UTF-16 baris perintah proses ini (GetCommandLineW), termasuk NUL terakhir.
+/// UTF-16 units of this process's command line (GetCommandLineW), including the final NUL.
 fn command_line_units() -> &'static [u16] {
-    // SAFETY: GetCommandLineW mengembalikan buffer proses yang hidup selama proses berjalan.
+    // SAFETY: GetCommandLineW returns a process buffer that lives as long as the process.
     let p = unsafe { windows::Win32::System::Environment::GetCommandLineW() }.0;
     if p.is_null() {
         return &[0u16];
     }
     let mut n = 0usize;
     loop {
-        // SAFETY: string baris perintah diakhiri NUL; pembacaan berhenti di NUL pertama.
+        // SAFETY: the command line string is NUL-terminated; reading stops at the first NUL.
         let c = unsafe { *p.add(n) };
         if c == 0 {
             break;
         }
         n += 1;
     }
-    // SAFETY: n+1 unit (termasuk NUL) berada di dalam buffer yang sama.
+    // SAFETY: n+1 units (including the NUL) lie within the same buffer.
     unsafe { from_raw_parts(p, n + 1) }
 }
 
-/// wWinMain (win12files.cpp:704-749): titik masuk file manager. Mengembalikan kode keluar proses.
+/// wWinMain (win12files.cpp:704-749): the file manager entry point. Returns the process exit code.
 pub fn fm_main() -> i32 {
-    // SAFETY: dipanggil sekali di awal proses, sebelum jendela apa pun dibuat.
+    // SAFETY: called once at process start, before any window is created.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // Satu grup dengan File Explorer di taskbar (Win12 dan Windows): ID aplikasi sama dengan Explorer.
+        // One taskbar group with File Explorer (Win12 and Windows): same app ID as Explorer.
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!(
             "Microsoft.Windows.Explorer"
         ));
@@ -698,7 +705,7 @@ pub fn fm_main() -> i32 {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_WIN95_CLASSES,
     };
-    // SAFETY: icc hidup selama pemanggilan.
+    // SAFETY: icc lives for the call.
     unsafe {
         let _ = InitCommonControlsEx(&icc);
     }
@@ -708,16 +715,16 @@ pub fn fm_main() -> i32 {
     let mutex_name = to_wide_z(MUTEX_NAME);
     let empty = to_wide_z("");
 
-    // SAFETY: mutex_name hidup sampai akhir fungsi.
+    // SAFETY: mutex_name lives until the end of the function.
     let created = unsafe { CreateMutexW(None, false, pcw(&mutex_name)) };
-    // SAFETY: GetLastError dibaca segera setelah CreateMutexW, tanpa panggilan API lain di antaranya.
+    // SAFETY: GetLastError is read right after CreateMutexW, with no other API call in between.
     let already = created.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let mutex: Option<HANDLE> = created.ok();
 
     if already {
-        // Instance kedua: kirim baris perintah (termasuk NUL) ke instance pertama lalu keluar.
+        // Second instance: send the command line (including the NUL) to the first instance, then exit.
         let units = command_line_units();
-        // SAFETY: msg_cls hidup selama pemanggilan.
+        // SAFETY: msg_cls lives for the call.
         let other = unsafe { FindWindowExW(Some(HWND_MESSAGE), None, pcw(&msg_cls), PCWSTR::null()) }
             .ok()
             .filter(|h| !h.0.is_null());
@@ -727,7 +734,7 @@ pub fn fm_main() -> i32 {
                 cbData: (units.len() * size_of::<u16>()) as u32,
                 lpData: units.as_ptr() as *mut c_void,
             };
-            // SAFETY: cds dan units hidup selama SendMessageW (sinkron) berjalan.
+            // SAFETY: cds and units live while SendMessageW (synchronous) runs.
             unsafe {
                 let _ = SendMessageW(
                     target,
@@ -738,7 +745,7 @@ pub fn fm_main() -> i32 {
             }
         }
         if let Some(h) = mutex {
-            // SAFETY: h adalah handle mutex yang dibuat di atas.
+            // SAFETY: h is the mutex handle created above.
             unsafe {
                 let _ = CloseHandle(h);
             }
@@ -746,38 +753,38 @@ pub fn fm_main() -> i32 {
         return 0;
     }
 
-    // SAFETY: OleInitialize dipasangkan dengan OleUninitialize di akhir fungsi.
+    // SAFETY: OleInitialize is paired with OleUninitialize at the end of the function.
     unsafe {
         let _ = OleInitialize(None);
     }
     let inst = fm_hinstance();
 
-    // SAFETY: WNDCLASSEXW adalah struct POD; nol berarti None/null untuk setiap pointer dan handle.
+    // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.
     let mut fc: WNDCLASSEXW = unsafe { zeroed() };
     fc.cbSize = size_of::<WNDCLASSEXW>() as u32;
     fc.style = CS_DBLCLKS;
     fc.lpfnWndProc = Some(fm_wnd_proc);
     fc.hInstance = inst;
-    // SAFETY: IDC_ARROW adalah kursor sistem; LoadCursorW tidak memakai buffer milik kita.
+    // SAFETY: IDC_ARROW is a system cursor; LoadCursorW does not use our buffers.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         fc.hCursor = cur;
     }
     fc.hbrBackground = HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void);
     fc.lpszClassName = pcw(&frame_cls);
 
-    // SAFETY: WNDCLASSEXW adalah struct POD; nol berarti None/null untuk setiap pointer dan handle.
+    // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.
     let mut mc: WNDCLASSEXW = unsafe { zeroed() };
     mc.cbSize = size_of::<WNDCLASSEXW>() as u32;
     mc.lpfnWndProc = Some(fm_msg_proc);
     mc.hInstance = inst;
     mc.lpszClassName = pcw(&msg_cls);
 
-    // SAFETY: kedua struct dan buffer nama kelas hidup selama pemanggilan.
+    // SAFETY: both structs and the class name buffer live for the call.
     unsafe {
         let _ = RegisterClassExW(&fc);
         let _ = RegisterClassExW(&mc);
     }
-    // SAFETY: nama kelas pesan sudah didaftarkan; buffer hidup selama pemanggilan.
+    // SAFETY: the message class name is already registered; the buffer lives for the call.
     let msg_wnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -807,17 +814,17 @@ pub fn fm_main() -> i32 {
     fm_search_shutdown();
 
     if let Some(h) = msg_wnd {
-        // SAFETY: h adalah jendela pesan yang dibuat di atas.
+        // SAFETY: h is the message window created above.
         unsafe {
             let _ = DestroyWindow(h);
         }
     }
-    // SAFETY: pasangan dari OleInitialize di atas.
+    // SAFETY: pairs with the OleInitialize above.
     unsafe {
         OleUninitialize();
     }
     if let Some(h) = mutex {
-        // SAFETY: h adalah handle mutex yang dibuat di atas.
+        // SAFETY: h is the mutex handle created above.
         unsafe {
             let _ = CloseHandle(h);
         }

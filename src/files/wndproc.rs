@@ -1,5 +1,5 @@
-//! Port win12files.cpp:518-618 (FmWndProc) dan 642-653 (FmMsgProc). Status: belum diuji runtime; hanya cargo check.
-//! Pola: tiap cabang menghasilkan Option<LRESULT>; None berarti DefWindowProcW. Body fn sudah unsafe (edisi 2021).
+//! Port of win12files.cpp:518-618 (FmWndProc) and 642-653 (FmMsgProc).
+//! Pattern: each branch returns Option<LRESULT>; None means DefWindowProcW. The fn bodies are already unsafe (edition 2021).
 
 use std::ffi::c_void;
 use std::mem::zeroed;
@@ -30,12 +30,12 @@ use crate::files::search_ui::{fm_search_discard, fm_search_done};
 use crate::files::state::{FmWin, COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_SEARCH_DONE};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
-/// Membuat child EDIT (id 101 = alamat, 102 = pencarian). None bila gagal.
+/// Create a child EDIT (id 101 = address, 102 = search). None on failure.
 fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
     let cls = to_wide_z("EDIT");
     let empty = to_wide_z("");
     let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-    // SAFETY: buffer UTF-16 lokal hidup selama panggilan; parent berasal dari sistem.
+    // SAFETY: the local UTF-16 buffer lives for the call; parent comes from the system.
     let created = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -58,7 +58,7 @@ fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
     }
 }
 
-/// WM_CREATE (win12files.cpp:541-566): dua EDIT, font default, lalu isi bilah.
+/// WM_CREATE (win12files.cpp:541-566): two EDITs, the default font, then fill the bar.
 fn on_create(h: HWND) -> LRESULT {
     if fm_win_of(h).is_none() {
         return LRESULT(-1);
@@ -74,24 +74,24 @@ fn on_create(h: HWND) -> LRESULT {
         w.addr = addr;
         w.search = search;
     }
-    // Segoe UI 9 pt seperti Explorer; dihapus di WM_NCDESTROY.
+    // Segoe UI 9 pt like Explorer; deleted in WM_NCDESTROY.
     let font = crate::files::chrome::ui_font(dpi_of(h));
     if let Some(w) = fm_win_of(h) {
         w.font = font;
     }
-    // SAFETY: addr dan search baru dibuat di atas dan masih valid.
+    // SAFETY: addr and search were just created above and are still valid.
     unsafe {
         let _ = SendMessageW(addr, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
         let _ = SendMessageW(search, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
     }
-    // Kotak alamat mulai sebagai breadcrumb; EDIT tampil saat diklik atau Ctrl+L.
+    // The address box starts as a breadcrumb; the EDIT appears on click or Ctrl+L.
     unsafe {
         let _ = ShowWindow(addr, SW_HIDE);
     }
     if let Some(w) = fm_win_of(h) {
         fm_init_bar(w);
     }
-    // Tab di bilah judul: hitung ulang area non-klien lalu perluas bingkai DWM.
+    // Tabs in the title bar: recompute the non-client area, then extend the DWM frame.
     unsafe {
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
@@ -99,7 +99,7 @@ fn on_create(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
-/// WM_SIZE: atur ulang tata letak, lalu invalidasi area bilah atas.
+/// WM_SIZE: redo the layout, then invalidate the top bar area.
 fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     match fm_win_of(h) {
         Some(w) => fm_layout(w),
@@ -107,19 +107,19 @@ fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     }
     let _ = lp;
     crate::files::chrome::extend_frame(h);
-    // Bilah atas dan bilah status ikut berubah; anak jendela dikecualikan (WS_CLIPCHILDREN).
+    // The top bar and status bar change too; child windows are excluded (WS_CLIPCHILDREN).
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
     }
     LRESULT(0)
 }
 
-/// WM_DPICHANGED: pakai persegi yang disarankan sistem (lParam).
+/// WM_DPICHANGED: use the rectangle suggested by the system (lParam).
 fn on_dpi_changed(h: HWND, lp: LPARAM) -> LRESULT {
     if lp.0 != 0 {
-        // SAFETY: sistem memberi RECT yang valid untuk lParam WM_DPICHANGED.
+        // SAFETY: the system passes a valid RECT in lParam of WM_DPICHANGED.
         let sr = unsafe { *(lp.0 as *const RECT) };
-        // SAFETY: h adalah jendela frame yang sedang diproses.
+        // SAFETY: h is the frame window being processed.
         unsafe {
             let _ = SetWindowPos(
                 h,
@@ -147,22 +147,22 @@ fn on_dpi_changed(h: HWND, lp: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
-/// WM_PAINT: BeginPaint, FmPaint bila jendela ada, lalu EndPaint.
+/// WM_PAINT: BeginPaint, FmPaint when the window exists, then EndPaint.
 fn on_paint(h: HWND) -> LRESULT {
     let mut ps: PAINTSTRUCT = unsafe { zeroed() };
-    // SAFETY: ps hidup selama panggilan; h adalah jendela frame.
+    // SAFETY: ps lives for the call; h is the frame window.
     let dc = unsafe { BeginPaint(h, &mut ps) };
     if let Some(w) = fm_win_of(h) {
         fm_paint(w, dc);
     }
-    // SAFETY: pasangan BeginPaint/EndPaint untuk h.
+    // SAFETY: BeginPaint/EndPaint pair for h.
     unsafe {
         let _ = EndPaint(h, &ps);
     }
     LRESULT(0)
 }
 
-/// WM_CTLCOLOREDIT: warna teks dan latar kotak edit. None bila kuas belum ada (C++ break ke DefWindowProc).
+/// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet (C++ breaks to DefWindowProc).
 fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
     let w = fm_win_of(h)?;
     if w.edit_brush.0.is_null() {
@@ -171,7 +171,7 @@ fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
     let hdc = HDC(wp.0 as *mut c_void);
     let text = fm_rgb(w.pal.text);
     let panel = fm_rgb(crate::files::chrome::box_color(w.dark));
-    // SAFETY: wp berisi HDC yang diberikan sistem untuk WM_CTLCOLOREDIT.
+    // SAFETY: wp holds the HDC given by the system for WM_CTLCOLOREDIT.
     unsafe {
         let _ = SetTextColor(hdc, text);
         let _ = SetBkColor(hdc, panel);
@@ -179,9 +179,9 @@ fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
     Some(LRESULT(w.edit_brush.0 as isize))
 }
 
-/// WM_DESTROY: hentikan timer, lepas semua tab, lalu lepas ikon kecil yang dipasang.
+/// WM_DESTROY: stop timers, release all tabs, then release the small icon that was set.
 fn on_destroy(h: HWND) -> LRESULT {
-    // SAFETY: h adalah jendela frame yang sedang dihancurkan.
+    // SAFETY: h is the frame window being destroyed.
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
     }
@@ -191,10 +191,10 @@ fn on_destroy(h: HWND) -> LRESULT {
             fm_tab_destroy(t);
         }
     }
-    // SAFETY: WM_SETICON dengan ICON_SMALL hanya mengembalikan ikon lama.
+    // SAFETY: WM_SETICON with ICON_SMALL only returns the old icon.
     let icon = unsafe { SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0))) };
     if icon.0 != 0 {
-        // SAFETY: ikon ini dibuat oleh pemanggil dan belum dilepas.
+        // SAFETY: this icon was created by the caller and not released yet.
         unsafe {
             let _ = DestroyIcon(HICON(icon.0 as *mut c_void));
         }
@@ -202,17 +202,17 @@ fn on_destroy(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
-/// WM_NCDESTROY: lepas FmWin dan kuas edit. Bila jendela terakhir, keluar dari loop pesan.
+/// WM_NCDESTROY: release FmWin and the edit brush. If this is the last window, exit the message loop.
 fn on_nc_destroy(h: HWND) -> Option<LRESULT> {
     if let Some(boxed) = fm_take_by_hwnd(h) {
         if !boxed.font.0.is_null() {
-            // SAFETY: font dibuat on_create/on_dpi_changed dan hanya dilepas di sini.
+            // SAFETY: the font is created in on_create/on_dpi_changed and only released here.
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(boxed.font.0));
             }
         }
         if !boxed.edit_brush.0.is_null() {
-            // SAFETY: kuas dibuat oleh FmInitBar dan hanya dilepas di sini.
+            // SAFETY: the brush is created by FmInitBar and only released here.
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(boxed.edit_brush.0));
             }
@@ -220,7 +220,7 @@ fn on_nc_destroy(h: HWND) -> Option<LRESULT> {
         drop(boxed);
     }
     if fm_count() == 0 {
-        // SAFETY: PostQuitMessage aman dipanggil dari window proc.
+        // SAFETY: PostQuitMessage is safe to call from a window proc.
         unsafe {
             PostQuitMessage(0);
         }
@@ -228,7 +228,7 @@ fn on_nc_destroy(h: HWND) -> Option<LRESULT> {
     None
 }
 
-/// WM_TIMER: segarkan pilihan bila timer pilihan (FM_TIMER_SEL) berbunyi.
+/// WM_TIMER: refresh the selection when the selection timer (FM_TIMER_SEL) fires.
 fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
     if wp.0 == FM_TIMER_TRIM {
         let _ = unsafe { KillTimer(Some(h), FM_TIMER_TRIM) };
@@ -269,12 +269,12 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
     LRESULT(0)
 }
 
-/// MSG_SEARCH_DONE: hasil pencarian dari thread pencari. Tanpa jendela, hasilnya dibuang.
+/// MSG_SEARCH_DONE: search results from the search thread. Without a window, the results are discarded.
 fn on_search_done(h: HWND, lp: LPARAM) -> LRESULT {
     match fm_win_of(h) {
-        // SAFETY: lp adalah hasil pencarian yang dikirim thread pencari untuk jendela ini.
+        // SAFETY: lp is the search result sent by the search thread for this window.
         Some(w) => unsafe { fm_search_done(w, lp) },
-        // SAFETY: lp tetap milik kita dan harus dibebaskan bila jendela sudah tidak ada.
+        // SAFETY: lp is still ours and must be freed if the window no longer exists.
         None => unsafe { fm_search_discard(lp) },
     }
     LRESULT(0)
@@ -282,13 +282,13 @@ fn on_search_done(h: HWND, lp: LPARAM) -> LRESULT {
 
 const FM_TIMER_TRIM: usize = 7;
 
-/// Lepas working set proses win12files (SetProcessWorkingSetSize -1,-1 = EmptyWorkingSet).
+/// Release the win12files process working set (SetProcessWorkingSetSize -1,-1 = EmptyWorkingSet).
 fn fm_trim() {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
-/// WM_COMMAND dari kotak EDIT: alamat kehilangan fokus = kembali ke breadcrumb; fokus pencarian = garis aksen.
+/// WM_COMMAND from the EDIT boxes: address loses focus = back to the breadcrumb; search focus = accent line.
 fn on_command(h: HWND, wp: WPARAM) {
     let id = (wp.0 & 0xFFFF) as u32;
     let code = ((wp.0 >> 16) & 0xFFFF) as u32;
@@ -296,7 +296,7 @@ fn on_command(h: HWND, wp: WPARAM) {
         return;
     };
     if id == 102 && code == 0x0300 {
-        // EN_CHANGE kotak cari: filter langsung ala Dolphin.
+        // Search box EN_CHANGE: Dolphin-style instant filter.
         crate::files::filter::on_edit_change(h);
         return;
     }
@@ -312,8 +312,8 @@ fn on_command(h: HWND, wp: WPARAM) {
 
 /// Window proc frame file manager (FmWndProc, win12files.cpp:518-618).
 pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // Tombol jendela (min/maks/tutup) digambar dan diuji DWM di area bingkai yang diperluas.
-    // Klik tombol jendela ditangani sendiri (DwmDefWindowProc tidak selalu mengenalinya, lihat caption_button_at).
+    // Window buttons (min/max/close) are drawn and hit-tested by DWM in the extended frame area.
+    // Window button clicks are handled here (DwmDefWindowProc does not always recognize them, see caption_button_at).
     if matches!(msg, 0x00A1..=0x00A3) {
         // WM_NCLBUTTONDOWN / WM_NCLBUTTONUP / WM_NCLBUTTONDBLCLK
         if let Some(r) = crate::files::chrome::nc_caption_button(h, msg, wp) {
@@ -321,7 +321,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
     }
     match msg {
-        // WM_NCMOUSEMOVE: sorot tombol di bawah kursor; WM_NCMOUSELEAVE dilacak (TME_NONCLIENT).
+        // WM_NCMOUSEMOVE: highlight the button under the cursor; WM_NCMOUSELEAVE is tracked (TME_NONCLIENT).
         0x00A0 => {
             crate::files::chrome::cap_set_hot(h, wp.0 as u32);
             let mut tme = windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
@@ -333,13 +333,13 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             };
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::TrackMouseEvent(&mut tme);
         }
-        // WM_NCMOUSELEAVE, atau kursor masuk ke area klien.
+        // WM_NCMOUSELEAVE, or the cursor entered the client area.
         0x02A2 | 0x0200 => crate::files::chrome::cap_set_hot(h, 0),
         WM_TIMER if wp.0 == crate::files::chrome::FM_TIMER_CAP => {
             crate::files::chrome::cap_tick(h);
             return LRESULT(0);
         }
-        // WM_ACTIVATE / WM_NCACTIVATE: glyph meredup saat jendela tidak aktif.
+        // WM_ACTIVATE / WM_NCACTIVATE: glyphs dim while the window is inactive.
         0x0006 | 0x0086 => crate::files::chrome::cap_refresh(h),
         WM_NCDESTROY => crate::files::chrome::cap_forget(h),
         _ => {}
@@ -360,7 +360,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             None
         }
         WM_NCCREATE => {
-            // lpCreateParams = FmWin* yang dipasang FmOpen sebelum CreateWindowExW.
+            // lpCreateParams = the FmWin* set by FmOpen before CreateWindowExW.
             let cs = lp.0 as *const CREATESTRUCTW;
             if !cs.is_null() {
                 let p = (*cs).lpCreateParams as *mut FmWin;
@@ -375,13 +375,13 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_DESTROY => Some(on_destroy(h)),
         WM_SIZE => {
             if wp.0 == 1 {
-                // SIZE_MINIMIZED: lepas working set (halaman kembali dimuat saat dipakai lagi).
+                // SIZE_MINIMIZED: release the working set (pages load again when used).
                 fm_trim();
             }
             Some(on_size(h, lp))
         }
         WM_ACTIVATEAPP => {
-            // Tidak aktif 30 dtk -> working set dilepas; aktif lagi -> batalkan.
+            // Inactive for 30 s -> working set released; active again -> cancel.
             if wp.0 == 0 {
                 let _ = SetTimer(Some(h), FM_TIMER_TRIM, 30_000, None);
             } else {
@@ -403,16 +403,16 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         crate::files::ops::MSG_SELSIZE => {
             match fm_win_of(h) {
                 Some(w) => crate::files::ops::on_msg(w, wp, lp),
-                // Jendela sudah hilang: bebaskan muatan pesan.
+                // The window is gone: free the message payload.
                 None => crate::files::ops::drop_msg(lp),
             }
             Some(LRESULT(0))
         }
-        // Menu "Baru" asli: ikon dan isi submenu dari IContextMenu3 selama menu terbuka.
+        // Native "New" menu: icons and submenu contents from IContextMenu3 while the menu is open.
         0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::extras::menu_msg(msg, wp, lp),
         crate::files::term::WM_FM_TERM_CWD => {
             if lp.0 != 0 {
-                // SAFETY: pengirim (term.rs osc_done) menyerahkan Box<String> lewat LPARAM.
+                // SAFETY: the sender (term.rs osc_done) hands over a Box<String> via LPARAM.
                 let path: String = *unsafe { Box::from_raw(lp.0 as *mut String) };
                 if let Some(w) = fm_win_of(h) {
                     crate::files::extras::term_cwd(w, &path);
@@ -426,7 +426,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             Some(LRESULT(0))
         }
-        // Tombol browser keyboard/mouse (WM_APPCOMMAND): Kembali, Maju, Segarkan, Cari, Beranda.
+        // Keyboard/mouse browser buttons (WM_APPCOMMAND): Back, Forward, Refresh, Search, Home.
         0x0319 => {
             let cmd = ((lp.0 as usize >> 16) & 0x0FFF) as u32;
             match fm_win_of(h) {
@@ -456,7 +456,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 None => None,
             }
         }
-        // Kursor ubah ukuran di atas pembatas panel terminal.
+        // Resize cursor over the terminal panel splitter.
         0x0020 => {
             let hit_client = (lp.0 & 0xFFFF) as u32 == 1;
             match fm_win_of(h) {
@@ -491,19 +491,19 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
-/// Isi WM_COPYDATA dari instance kedua (win12files.cpp:642-653 dan 621-627).
+/// WM_COPYDATA contents from a second instance (win12files.cpp:642-653 and 621-627).
 fn on_copy_data(lp: LPARAM) -> LRESULT {
     let cds = lp.0 as *const COPYDATASTRUCT;
     if cds.is_null() {
         return LRESULT(0);
     }
-    // SAFETY: sistem memberi COPYDATASTRUCT yang valid selama panggilan WM_COPYDATA ini.
+    // SAFETY: the system passes a valid COPYDATASTRUCT for the duration of this WM_COPYDATA.
     let c = unsafe { &*cds };
     if c.dwData != COPY_TAG || c.lpData.is_null() || (c.cbData as usize) < 2 {
         return LRESULT(0);
     }
     let chars = (c.cbData as usize) / 2;
-    // SAFETY: lpData berisi cbData byte; chars = cbData/2 unit UTF-16 di dalamnya.
+    // SAFETY: lpData holds cbData bytes; chars = cbData/2 UTF-16 units inside it.
     let units = unsafe { from_raw_parts(c.lpData as *const u16, chars) };
     if units[chars - 1] == 0 {
         let text = from_wide(units);
@@ -512,7 +512,7 @@ fn on_copy_data(lp: LPARAM) -> LRESULT {
     LRESULT(1)
 }
 
-/// Window proc jendela pesan tersembunyi (FmMsgProc, win12files.cpp:642-653).
+/// Window proc of the hidden message window (FmMsgProc, win12files.cpp:642-653).
 pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         return on_copy_data(lp);

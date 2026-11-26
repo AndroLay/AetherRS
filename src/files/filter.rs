@@ -1,11 +1,11 @@
-//! Bilah filter ala Dolphin (2026-11-26): mengetik di kotak cari langsung menyaring isi folder aktif
-//! (tanpa indeks, tanpa pindah folder). Enter tetap menjalankan pencarian mendalam (search_ui.rs).
+//! Dolphin-style filter bar (2026-11-26): typing in the search box filters the active folder immediately
+//! (no index, no folder change). Enter still runs a deep search (search_ui.rs).
 //!
-//! Cara kerja: filter dipasang lewat IFolderFilterSite::SetFilter lalu
-//! tampilan dienumerasi ulang; IFolderFilter::ShouldShow menyaring tiap item. Tidak ada mode dialog berkas dan
-//! folder tidak dimuat ulang. IFolderFilterSite didapat dari ExplorerBrowser (IShellView-nya tidak mendukung QI ini).
-//! (ICommDlgBrowser::IncludeObject dicoba lebih dulu 2026-11-26: diminta DefView
-//! tetapi tidak pernah dipanggil oleh ItemsView Windows 11.)
+//! How it works: the filter is set via IFolderFilterSite::SetFilter and then
+//! the view is re-enumerated; IFolderFilter::ShouldShow filters each item. No file dialog mode and
+//! the folder is not reloaded. IFolderFilterSite comes from ExplorerBrowser (its IShellView does not support this QI).
+//! (ICommDlgBrowser::IncludeObject was tried first on 2026-11-26: requested by DefView
+//! but never called by the Windows 11 ItemsView.)
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -23,15 +23,15 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::files::app::{fm_active, fm_current_view, fm_status};
 use crate::files::state::{FmTab, FmWin};
 
-/// Keadaan situs per tab yang dibagi dengan objek situs ExplorerBrowser: teks filter dan
-/// "sembunyikan pohon navigasi" (panel kedua tampilan terbagi, split.rs).
+/// Per-tab site state shared with the ExplorerBrowser site object: the filter text and
+/// "hide the navigation tree" (second pane of the split view, split.rs).
 pub struct SiteState {
     text: Mutex<String>,
     pub no_nav: AtomicBool,
-    /// Tab sedang menampilkan tampilan rata (flat.rs) / navigasi ke sana sedang berjalan.
+    /// The tab is showing the flat view (flat.rs) / navigation to it is in progress.
     pub flat: AtomicBool,
     pub flat_pending: AtomicBool,
-    /// Keadaan tampilan yang dipertahankan saat folder yang sama dimuat ulang (reload).
+    /// View state kept when the same folder is reloaded (reload).
     keep: Mutex<Option<String>>,
 }
 
@@ -78,15 +78,15 @@ impl IFolderFilter_Impl for FmFilter_Impl {
     }
 
     fn GetEnumFlags(&self, _: Ref<'_, IShellFolder>, _: *const ITEMIDLIST, _: *mut HWND, _: *mut u32) -> Result<()> {
-        // Flag enumerasi bawaan tampilan (ikut pengaturan berkas tersembunyi).
+        // The view's default enumeration flags (follow the hidden files setting).
         Ok(())
     }
 }
 
-/// Nama tampilan dan nama berkas (dengan ekstensi) item anak `pidl`.
+/// Display name and file name (with extension) of child item `pidl`.
 fn item_names(sf: &IShellFolder, pidl: *const ITEMIDLIST) -> Vec<String> {
     let mut out = Vec::new();
-    // SAFETY: sf hidup selama panggilan; STRRET diubah lalu dibebaskan StrRetToStrW/CoTaskMemFree.
+    // SAFETY: sf lives during the call; STRRET is converted then freed by StrRetToStrW/CoTaskMemFree.
     unsafe {
         for flags in [SHGDN_INFOLDER, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FORPARSING.0)] {
             let mut sr = STRRET::default();
@@ -105,7 +105,7 @@ fn item_names(sf: &IShellFolder, pidl: *const ITEMIDLIST) -> Vec<String> {
     out
 }
 
-/// Cocokkan pola (huruf kecil): tanpa `*`/`?` = mengandung; dengan wildcard = glob penuh, seperti Dolphin.
+/// Match a pattern (lowercase): without `*`/`?` = contains; with wildcards = full glob, like Dolphin.
 pub(crate) fn matches(pat: &str, name: &str) -> bool {
     if !pat.contains(['*', '?']) {
         return name.contains(pat);
@@ -135,9 +135,9 @@ pub(crate) fn matches(pat: &str, name: &str) -> bool {
     pi == p.len()
 }
 
-/// Muat ulang folder tab tanpa menambah riwayat (tampilan baru menanyakan ulang status panel).
+/// Reload the tab's folder without adding history (the new view asks for the pane state again).
 pub(crate) fn reload(t: &mut FmTab) {
-    // Mode tampilan, ukuran ikon, urutan tetap sama setelah dimuat ulang.
+    // View mode, icon size, and sort order stay the same after the reload.
     let state = fm_current_view(t).and_then(|sv| crate::files::viewstate::capture(&sv));
     if let Ok(mut k) = t.filter.keep.lock() {
         *k = state;
@@ -145,29 +145,29 @@ pub(crate) fn reload(t: &mut FmTab) {
     if let (Some(eb), false) = (t.eb.clone(), t.cur.is_null()) {
         t.hist_from = t.hist.cur;
         t.hist_pending = true;
-        // SAFETY: cur adalah PIDL absolut milik tab.
+        // SAFETY: cur is the tab's absolute PIDL.
         if unsafe { eb.BrowseToIDList(t.cur, SBSP_ABSOLUTE) }.is_err() {
             t.hist_pending = false;
         }
     }
 }
 
-/// Keadaan tampilan titipan `reload` (sekali pakai, dibaca OnNavigationPending).
+/// View state handed over by `reload` (one-shot, read by OnNavigationPending).
 pub(crate) fn take_keep(f: &FilterText) -> Option<String> {
     f.keep.lock().ok().and_then(|mut k| k.take())
 }
 
-/// EN_CHANGE kotak cari: tunda sebentar agar tidak memuat ulang di tiap ketukan.
+/// Search box EN_CHANGE: delay briefly so it does not reload on every keystroke.
 pub(crate) fn on_edit_change(h: HWND) {
-    // SAFETY: timer milik jendela frame.
+    // SAFETY: timer owned by the frame window.
     unsafe {
         let _ = SetTimer(Some(h), FM_TIMER_FILTER, 160, None);
     }
 }
 
-/// Timer filter: terapkan teks kotak cari ke tab aktif.
+/// Filter timer: apply the search box text to the active tab.
 pub(crate) fn on_timer(w: &mut FmWin) {
-    // SAFETY: timer milik jendela frame.
+    // SAFETY: timer owned by the frame window.
     unsafe {
         let _ = KillTimer(Some(w.h), FM_TIMER_FILTER);
     }
@@ -175,11 +175,11 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     apply(w, &text);
 }
 
-/// Terapkan `text` sebagai filter tab aktif.
+/// Apply `text` as the active tab's filter.
 pub(crate) fn apply(w: &mut FmWin, text: &str) {
     let Some(t) = fm_active(w) else { return };
     if t.searching {
-        return; // hasil pencarian mendalam tidak disaring ulang
+        return; // deep search results are not filtered again
     }
     let old = get(&t.filter);
     if old == text {
@@ -187,14 +187,14 @@ pub(crate) fn apply(w: &mut FmWin, text: &str) {
     }
     set(&t.filter, text);
     install(t);
-    let msg = if text.is_empty() { String::new() } else { format!("Filter: \"{text}\" · Enter = cari di subfolder · Esc = hapus") };
+    let msg = if text.is_empty() { String::new() } else { format!("Filter: \"{text}\" · Enter = search subfolders · Esc = clear") };
     fm_status(w, &msg, false);
 }
 
-/// Pasang/lepas filter di ExplorerBrowser tab (IFolderFilterSite) lalu enumerasi ulang tampilan aktif.
+/// Set/remove the filter on the tab's ExplorerBrowser (IFolderFilterSite), then re-enumerate the active view.
 fn install(t: &FmTab) {
     let Some(eb) = t.eb.as_ref() else { return };
-    // SAFETY: ExplorerBrowser milik tab; objek filter dipegang browser sampai diganti/dilepas.
+    // SAFETY: ExplorerBrowser owned by the tab; the filter object is held by the browser until replaced/removed.
     unsafe {
         if let Ok(site) = eb.cast::<IFolderFilterSite>() {
             if get(&t.filter).is_empty() {
@@ -210,7 +210,7 @@ fn install(t: &FmTab) {
     }
 }
 
-/// Hapus filter tanpa memuat ulang (dipakai sebelum navigasi/pencarian yang memang membuat tampilan baru).
+/// Clear the filter without reloading (used before navigation/searches that create a new view anyway).
 pub(crate) fn clear_silent(t: &FmTab) {
     set(&t.filter, "");
 }

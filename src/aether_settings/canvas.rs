@@ -1,7 +1,7 @@
-//! Kanvas ringan untuk AetherRS Settings: satu DIB 32-bit + rasterizer anti-alias sendiri untuk
-//! persegi membulat/lingkaran, teks lewat GDI ClearType. Sengaja tanpa Direct2D/WARP agar RAM
-//! proses tetap kecil (D2D software membuat thread pekerja + buffer per inti).
-//! Semua koordinat masukan dalam DIP; dikalikan `scale` di sini.
+//! Lightweight canvas for AetherRS Settings: one 32-bit DIB + a custom anti-aliased rasterizer for
+//! rounded rectangles/circles, text via GDI ClearType. Deliberately without Direct2D/WARP so process
+//! RAM stays small (software D2D creates worker threads + per-core buffers).
+//! All input coordinates are in DIP; multiplied by `scale` here.
 
 use crate::wide::to_wide_z;
 use std::cell::Cell;
@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::*;
 pub type Color = D2D1_COLOR_F;
 pub type Rect = D2D_RECT_F;
 
-/// Font GDI; `center` = rata tengah horizontal.
+/// GDI font; `center` = horizontally centered.
 pub struct Font {
     h: HFONT,
     center: bool,
@@ -22,7 +22,7 @@ pub struct Font {
 impl Font {
     pub fn new(face: &str, size: f32, weight: i32, center: bool, scale: f32) -> Font {
         let f = to_wide_z(face);
-        // SAFETY: nama font NUL-terminated hidup selama pemanggilan.
+        // SAFETY: NUL-terminated font name lives for the duration of the call.
         let h = unsafe {
             CreateFontW(
                 -((size * scale).round() as i32),
@@ -47,7 +47,7 @@ impl Font {
 
 impl Drop for Font {
     fn drop(&mut self) {
-        // SAFETY: font milik struktur ini dan tidak sedang terpilih di DC mana pun setelah dipakai.
+        // SAFETY: the font belongs to this struct and is not selected into any DC after use.
         unsafe {
             let _ = DeleteObject(self.h.into());
         }
@@ -85,7 +85,7 @@ impl Canvas {
             },
             ..Default::default()
         };
-        // SAFETY: DC memori + DIB section milik kanvas; dilepas di Drop.
+        // SAFETY: memory DC + DIB section owned by the canvas; released in Drop.
         unsafe {
             let dc = CreateCompatibleDC(None);
             if dc.is_invalid() {
@@ -106,7 +106,7 @@ impl Canvas {
         v * self.scale
     }
 
-    /// Batasi gambar berikutnya ke `r` (DIP); `None` = seluruh kanvas.
+    /// Clip subsequent drawing to `r` (DIP); `None` = whole canvas.
     pub fn set_clip(&self, r: Option<Rect>) {
         let c = match r {
             Some(r) => (
@@ -118,7 +118,7 @@ impl Canvas {
             None => (0, 0, self.w, self.h),
         };
         self.clip.set(c);
-        // SAFETY: DC milik kanvas.
+        // SAFETY: DC owned by the canvas.
         unsafe {
             SelectClipRgn(self.dc, None);
             if r.is_some() {
@@ -129,7 +129,7 @@ impl Canvas {
 
     pub fn clear(&self, c: Color) {
         let v = (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
-        // SAFETY: bits menunjuk w*h piksel milik DIB.
+        // SAFETY: bits points to the DIB's w*h pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
         px.fill(v);
     }
@@ -141,12 +141,12 @@ impl Canvas {
             return;
         }
         if a >= 1.0 {
-            // Jalur cepat: piksel tertutup penuh, tanpa membaca tujuan.
-            // SAFETY: indeks sudah dibatasi klip.
+            // Fast path: fully covered pixel, no destination read.
+            // SAFETY: index already limited by the clip.
             unsafe { *self.bits.add(i) = (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b) };
             return;
         }
-        // SAFETY: indeks sudah dibatasi klip (di dalam w*h).
+        // SAFETY: index already limited by the clip (inside w*h).
         unsafe {
             let p = self.bits.add(i);
             let d = *p;
@@ -158,7 +158,7 @@ impl Canvas {
         }
     }
 
-    /// Isi (stroke = None) atau garis tepi (stroke = Some(lebar)) persegi membulat, anti-alias.
+    /// Fill (stroke = None) or outline (stroke = Some(width)) an anti-aliased rounded rectangle.
     fn rrect(&self, r: Rect, rad: f32, c: Color, stroke: Option<f32>) {
         let (l, t, rr, b) = (self.px(r.left), self.px(r.top), self.px(r.right), self.px(r.bottom));
         if rr <= l || b <= t {
@@ -174,7 +174,7 @@ impl Canvas {
         let x1 = ((rr + pad).ceil() as i32).min(cr);
         let y0 = ((t - pad).floor() as i32).max(ct);
         let y1 = ((b + pad).ceil() as i32).min(cb);
-        // Pita tengah tanpa sudut: piksel di dalamnya penuh (isi) atau kosong (garis tepi).
+        // Middle band without corners: pixels inside are fully filled (fill) or empty (outline).
         let inner = rad.max(sw.unwrap_or(0.0)) + 1.0;
         let solid = (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
         for y in y0..y1 {
@@ -190,9 +190,9 @@ impl Canvas {
                 if band && pxx > l + inner && pxx < rr - inner {
                     if sw.is_none() {
                         if c.a >= 1.0 {
-                            // Isi rentang tengah baris sekaligus.
+                            // Fill the row's middle span at once.
                             let end = ((rr - inner).ceil() as i32).min(x1);
-                            // SAFETY: rentang [x, end) di dalam klip dan baris ini.
+                            // SAFETY: span [x, end) lies inside the clip and this row.
                             let span = unsafe { std::slice::from_raw_parts_mut(self.bits.add(row + x as usize), (end - x) as usize) };
                             span.fill(solid);
                             skip_to = end;
@@ -229,14 +229,14 @@ impl Canvas {
         self.rrect(Rect { left: cx - rad, top: cy - rad, right: cx + rad, bottom: cy + rad }, rad, c, None);
     }
 
-    /// Garis lurus horizontal/vertikal (satu-satunya yang dipakai UI).
+    /// Straight horizontal/vertical line (the only kind the UI uses).
     pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, w: f32) {
         let h = w / 2.0;
         let r = Rect { left: x0.min(x1) - if x0 == x1 { h } else { 0.0 }, top: y0.min(y1) - if y0 == y1 { h } else { 0.0 }, right: x0.max(x1) + if x0 == x1 { h } else { 0.0 }, bottom: y0.max(y1) + if y0 == y1 { h } else { 0.0 } };
         self.rrect(r, 0.0, c, None);
     }
 
-    /// Teks satu baris, rata tengah vertikal, terpotong "…" bila tidak muat. Alfa warna diabaikan.
+    /// Single-line text, vertically centered, truncated with "…" when it does not fit. Color alpha is ignored.
     pub fn text(&self, s: &str, f: &Font, r: Rect, c: Color) {
         let mut u: Vec<u16> = s.encode_utf16().collect();
         if u.is_empty() {
@@ -252,7 +252,7 @@ impl Canvas {
         if f.center {
             fmt |= DT_CENTER;
         }
-        // SAFETY: DC dan font valid; buffer teks lokal.
+        // SAFETY: valid DC and font; local text buffer.
         unsafe {
             let old = SelectObject(self.dc, f.h.into());
             SetTextColor(self.dc, COLORREF(c8(c.r) | (c8(c.g) << 8) | (c8(c.b) << 16)));
@@ -261,11 +261,11 @@ impl Canvas {
         }
     }
 
-    /// Lebar teks dalam DIP.
+    /// Text width in DIP.
     pub fn text_w(&self, s: &str, f: &Font) -> f32 {
         let u: Vec<u16> = s.encode_utf16().collect();
         let mut sz = SIZE::default();
-        // SAFETY: DC dan font valid.
+        // SAFETY: valid DC and font.
         unsafe {
             let old = SelectObject(self.dc, f.h.into());
             let _ = GetTextExtentPoint32W(self.dc, &u, &mut sz);
@@ -274,9 +274,69 @@ impl Canvas {
         sz.cx as f32 / self.scale
     }
 
-    /// Salin kanvas ke DC jendela.
+    /// Icon (HICON) of `size` DIP at (x, y); icon alpha is blended by GDI.
+    pub fn icon(&self, h: windows::Win32::UI::WindowsAndMessaging::HICON, x: f32, y: f32, size: f32) {
+        let s = self.px(size).round() as i32;
+        // SAFETY: DC owned by the canvas; the icon belongs to the caller and is only read.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
+                self.dc,
+                self.px(x).round() as i32,
+                self.px(y).round() as i32,
+                h,
+                s,
+                s,
+                0,
+                None,
+                windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
+            );
+        }
+    }
+
+    /// Area chart: `vals` in 0..1 spread evenly from left to right across `r` (DIP), filled with `fill`, then
+    /// a top line `w` DIP thick in color `line`. Computed per pixel column (linear interpolation).
+    pub fn area(&self, r: Rect, vals: &[f32], fill: Color, line: Color, w: f32) {
+        if vals.len() < 2 {
+            return;
+        }
+        let (l, t, rr, b) = (self.px(r.left), self.px(r.top), self.px(r.right), self.px(r.bottom));
+        let (cl, ct, cr, cb) = self.clip.get();
+        let x0 = (l.floor() as i32).max(cl);
+        let x1 = (rr.ceil() as i32).min(cr);
+        let lw = self.px(w).max(1.0);
+        let n = (vals.len() - 1) as f32;
+        let mut prev_y: Option<f32> = None;
+        for x in x0..x1 {
+            let fx = ((x as f32 + 0.5 - l) / (rr - l)).clamp(0.0, 1.0) * n;
+            let i = (fx.floor() as usize).min(vals.len() - 2);
+            let f = fx - i as f32;
+            let v = (vals[i] * (1.0 - f) + vals[i + 1] * f).clamp(0.0, 1.0);
+            let y = b - v * (b - t);
+            // Fill below the line (with an anti-aliased top edge).
+            let ys = (y.floor() as i32).max(ct);
+            let ye = (b.ceil() as i32).min(cb);
+            for yy in ys..ye {
+                let cov = ((yy as f32 + 1.0) - y).clamp(0.0, 1.0);
+                self.blend((yy * self.w + x) as usize, fill, cov);
+            }
+            // Line: vertical span between the previous and current point so steep slopes stay connected.
+            let (top_y, bot_y) = match prev_y {
+                Some(p) => (p.min(y) - lw / 2.0, p.max(y) + lw / 2.0),
+                None => (y - lw / 2.0, y + lw / 2.0),
+            };
+            prev_y = Some(y);
+            let ls = (top_y.floor() as i32).max(ct);
+            let le = (bot_y.ceil() as i32).min(cb);
+            for yy in ls..le {
+                let cov = ((yy as f32 + 1.0).min(bot_y) - (yy as f32).max(top_y)).clamp(0.0, 1.0);
+                self.blend((yy * self.w + x) as usize, line, cov);
+            }
+        }
+    }
+
+    /// Copy the canvas to the window DC.
     pub fn blit(&self, to: HDC) {
-        // SAFETY: kedua DC valid selama WM_PAINT.
+        // SAFETY: both DCs are valid during WM_PAINT.
         unsafe {
             let _ = BitBlt(to, 0, 0, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
         }
@@ -285,7 +345,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: objek milik kanvas; bitmap dilepas dari DC sebelum dihapus.
+        // SAFETY: objects owned by the canvas; the bitmap is deselected from the DC before deletion.
         unsafe {
             SelectObject(self.dc, self.old);
             let _ = DeleteObject(self.bmp.into());

@@ -9,6 +9,7 @@ pub mod sync;
 pub mod wide;
 pub mod log;
 pub mod reg;
+pub mod shell_ipc;
 
 // Modul logika murni (tanpa Win32 UI); punya tes paritas di `tests/`.
 pub mod query;
@@ -32,3 +33,13 @@ pub mod shell;
 // Aplikasi berkas (win12files).
 pub mod files;
 pub mod aether_settings;
+
+// Pengganti aplikasi sistem Windows (versi AetherRS).
+pub mod taskmgr;
+pub mod photos;
+/// Media Player (`aethermedia.exe`).
+pub mod media;
+/// Window chrome shared by the AetherRS apps.
+pub mod app_frame;
+/// Switches, routing, and file-handler registration for the AetherRS apps.
+pub mod apps;

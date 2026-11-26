@@ -1,0 +1,1027 @@
+//! AetherRS Task Manager window: state, window procedure, input, and the sampling timer.
+//! Drawing lives in `draw.rs`, table contents and actions in `rows.rs`.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use windows::core::{w, BOOL, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::model::Model;
+use super::{startup, svc};
+use crate::aether_settings::canvas::{Canvas, Font};
+use crate::aether_settings::ui::{accent, rgb};
+
+pub(super) const CLASS: PCWSTR = w!("AetherRSTaskManager");
+pub(super) const NAV_W: f32 = 48.0;
+pub(super) const NAV_WIDE: f32 = 220.0;
+/// Height of the custom-drawn title bar (icon, name, search box, window buttons).
+pub(super) const TITLE_H: f32 = 48.0;
+pub(super) const ROW_H: f32 = 32.0;
+pub(super) const HEAD_H: f32 = 52.0;
+const T_SAMPLE: usize = 1;
+const T_STATUS: usize = 2;
+const ID_SEARCH: usize = 100;
+const ID_RUN: usize = 101;
+const REG_SPEED: &str = "TaskMgrSpeed";
+const REG_PAGE: &str = "TaskMgrPage";
+const REG_TOP: &str = "TaskMgrTop";
+const REG_RECT: &str = "TaskMgrWindow";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub(super) enum Page {
+    Procs,
+    Perf,
+    Startup,
+    Users,
+    Details,
+    Services,
+    Settings,
+}
+
+pub(super) const PAGES: [(Page, &str, char, &str); 7] = [
+    (Page::Procs, "Processes", '\u{E71D}', "procs"),
+    (Page::Perf, "Performance", '\u{E9D9}', "perf"),
+    (Page::Startup, "Startup apps", '\u{E7B5}', "startup"),
+    (Page::Users, "Users", '\u{E716}', "users"),
+    (Page::Details, "Details", '\u{E8FD}', "details"),
+    (Page::Services, "Services", '\u{E912}', "services"),
+    (Page::Settings, "Settings", '\u{E713}', "settings"),
+];
+
+pub(super) fn page_index(p: Page) -> usize {
+    PAGES.iter().position(|x| x.0 == p).unwrap_or(0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Btn {
+    RunTask,
+    EndTask,
+    Efficiency,
+    Enable,
+    Disable,
+    SvcStart,
+    SvcStop,
+    SvcRestart,
+    Admin,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Hit {
+    Nav(usize),
+    NavToggle,
+    Search,
+    Btn(Btn),
+    Head(usize),
+    Row(String),
+    Expand(String),
+    PerfItem(usize),
+    PerCore,
+    Opt(usize, usize),
+    RunOk,
+    RunCancel,
+    RunAdmin,
+    Min,
+    Max,
+    Close,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Pal {
+    pub bg: D2D1_COLOR_F,
+    pub nav_sel: D2D1_COLOR_F,
+    pub card: D2D1_COLOR_F,
+    pub hot: D2D1_COLOR_F,
+    pub sel: D2D1_COLOR_F,
+    pub field: D2D1_COLOR_F,
+    pub text: D2D1_COLOR_F,
+    pub sub: D2D1_COLOR_F,
+    pub faint: D2D1_COLOR_F,
+    pub line: D2D1_COLOR_F,
+    pub accent: D2D1_COLOR_F,
+    pub on_accent: D2D1_COLOR_F,
+    pub ok: D2D1_COLOR_F,
+    pub bad: D2D1_COLOR_F,
+    /// Cell heat color (CPU/Memory/... columns): blended by value.
+    pub heat: D2D1_COLOR_F,
+}
+
+pub(super) fn palette(dark: bool) -> Pal {
+    let a = accent(dark);
+    if dark {
+        Pal {
+            bg: rgb(32, 32, 32),
+            nav_sel: rgb(45, 45, 45),
+            card: rgb(43, 43, 43),
+            hot: rgb(45, 45, 45),
+            sel: rgb(55, 55, 55),
+            field: rgb(29, 29, 29),
+            text: rgb(255, 255, 255),
+            sub: rgb(200, 200, 200),
+            faint: rgb(140, 140, 140),
+            line: rgb(60, 60, 60),
+            accent: a,
+            on_accent: rgb(0, 0, 0),
+            ok: rgb(108, 203, 95),
+            bad: rgb(255, 153, 164),
+            heat: rgb(170, 120, 20),
+        }
+    } else {
+        Pal {
+            bg: rgb(243, 243, 243),
+            nav_sel: rgb(234, 234, 234),
+            card: rgb(251, 251, 251),
+            hot: rgb(240, 240, 240),
+            sel: rgb(229, 229, 229),
+            field: rgb(255, 255, 255),
+            text: rgb(26, 26, 26),
+            sub: rgb(96, 96, 96),
+            faint: rgb(150, 150, 150),
+            line: rgb(225, 225, 225),
+            accent: a,
+            on_accent: rgb(255, 255, 255),
+            ok: rgb(15, 123, 15),
+            bad: rgb(196, 43, 28),
+            heat: rgb(255, 200, 60),
+        }
+    }
+}
+
+pub(super) struct Fonts {
+    pub title: Font,
+    pub h: Font,
+    pub body: Font,
+    pub small: Font,
+    pub semi: Font,
+    pub big: Font,
+    pub icon: Font,
+    pub icon_s: Font,
+    /// Window button glyphs (10 DIP like Windows 11).
+    pub cap: Font,
+}
+
+fn make_fonts(scale: f32) -> Fonts {
+    let (ui, disp, ic) = ("Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe Fluent Icons");
+    let (n, sb) = (FW_NORMAL.0 as i32, FW_SEMIBOLD.0 as i32);
+    Fonts {
+        title: Font::new(disp, 20.0, sb, false, scale),
+        h: Font::new(disp, 15.0, sb, false, scale),
+        body: Font::new(ui, 13.0, n, false, scale),
+        small: Font::new(ui, 12.0, n, false, scale),
+        semi: Font::new(ui, 13.0, sb, false, scale),
+        big: Font::new(disp, 26.0, sb, false, scale),
+        icon: Font::new(ic, 16.0, n, true, scale),
+        icon_s: Font::new(ic, 12.0, n, true, scale),
+        cap: Font::new(ic, 10.0, n, true, scale),
+    }
+}
+
+pub(super) struct App {
+    pub h: HWND,
+    pub search: HWND,
+    pub run_edit: HWND,
+    edit_font: HFONT,
+    field_brush: HBRUSH,
+    pub scale: f32,
+    pub dark: bool,
+    pub pal: Pal,
+    pub fonts: Fonts,
+    pub cv: Option<Canvas>,
+    pub m: Model,
+    pub page: Page,
+    pub nav_wide: bool,
+    pub filter: String,
+    pub sel: [String; 7],
+    pub scroll: [f32; 7],
+    pub sort: [(usize, bool); 7],
+    pub expanded: HashSet<String>,
+    pub perf_sel: usize,
+    pub per_core: bool,
+    pub startup: Vec<startup::Entry>,
+    pub services: Vec<svc::Service>,
+    svc_at: Option<Instant>,
+    pub sessions: Vec<(u32, String, bool)>,
+    pub hits: RefCell<Vec<(Hit, D2D_RECT_F)>>,
+    /// Order of visible row ids (for arrow navigation) and the table area height.
+    pub order: RefCell<Vec<String>>,
+    /// (table area height, content height) in DIP, for scroll limits.
+    pub table_h: std::cell::Cell<(f32, f32)>,
+    pub hot: Option<Hit>,
+    pub status: String,
+    pub status_ok: bool,
+    pub speed: u32,
+    pub admin: bool,
+    pub eff: HashSet<u32>,
+    pub run_open: bool,
+    pub run_admin: bool,
+    pub top: bool,
+    pub icons: RefCell<HashMap<String, HICON>>,
+    pub app_icon: HICON,
+    pub active: bool,
+    pub search_focused: bool,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+pub(super) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn want_dark() -> bool {
+    let st = crate::aether_settings::model::Store::new();
+    match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "light" => false,
+        "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
+        _ => true,
+    }
+}
+
+fn apply_frame(h: HWND, dark: bool) {
+    let d = BOOL(dark as i32);
+    let mica: i32 = 2;
+    // SAFETY: DWM attributes with pointers to local values.
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
+        let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const i32 as _, 4);
+    }
+}
+
+fn colorref(c: D2D1_COLOR_F) -> COLORREF {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    COLORREF(b(c.r) | (b(c.g) << 8) | (b(c.b) << 16))
+}
+
+pub(super) fn redraw(h: HWND) {
+    // SAFETY: valid window handle.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+impl App {
+    pub fn set_status(&mut self, s: impl Into<String>, ok: bool) {
+        self.status = s.into();
+        self.status_ok = ok;
+        // SAFETY: timer on a window owned by this thread.
+        unsafe {
+            let _ = SetTimer(Some(self.h), T_STATUS, 6000, None);
+        }
+    }
+
+    pub fn report(&mut self, r: Result<(), String>, ok_msg: &str) {
+        match r {
+            Ok(()) => self.set_status(ok_msg, true),
+            Err(e) => self.set_status(e, false),
+        }
+    }
+
+    pub fn size(&self) -> (f32, f32) {
+        let mut r = RECT::default();
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = GetClientRect(self.h, &mut r);
+        }
+        (r.right as f32 / self.scale, r.bottom as f32 / self.scale)
+    }
+
+    /// Search box centered in the title bar (like Windows 11 Task Manager).
+    pub fn search_rect(&self) -> D2D_RECT_F {
+        let (w, _) = self.size();
+        let sw = (w * 0.4).clamp(180.0, 480.0).min(w - 2.0 * 170.0).max(120.0);
+        let l = ((w - sw) / 2.0).max(170.0);
+        D2D_RECT_F { left: l, top: 8.0, right: l + sw, bottom: TITLE_H - 8.0 }
+    }
+
+    pub fn search_visible(&self) -> bool {
+        !self.run_open && !matches!(self.page, Page::Perf | Page::Settings)
+    }
+
+    pub fn zoomed(&self) -> bool {
+        // SAFETY: window owned by this thread.
+        unsafe { IsZoomed(self.h).as_bool() }
+    }
+
+    pub fn nav_w(&self) -> f32 {
+        if self.nav_wide { NAV_WIDE } else { NAV_W }
+    }
+
+    fn ensure_canvas(&mut self) {
+        let mut r = RECT::default();
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = GetClientRect(self.h, &mut r);
+        }
+        let ok = self.cv.as_ref().is_some_and(|c| c.w == r.right.max(1) && c.h == r.bottom.max(1));
+        if !ok {
+            self.cv = Canvas::new(r.right, r.bottom, self.scale);
+        }
+    }
+
+    pub fn paint_to(&mut self, dc: HDC) {
+        self.ensure_canvas();
+        self.layout_children();
+        self.draw();
+        if let Some(cv) = &self.cv {
+            cv.blit(dc);
+        }
+    }
+
+    /// The search box (top) and the "Run new task" box (dialog) follow the layout.
+    fn layout_children(&self) {
+        let (w, h) = self.size();
+        let s = self.scale;
+        let sr = self.search_rect();
+        let show_search = self.search_visible();
+        // SAFETY: child windows owned by this thread.
+        unsafe {
+            let _ = SetWindowPos(
+                self.search,
+                None,
+                ((sr.left + 38.0) * s) as i32,
+                ((sr.top + 7.0) * s) as i32,
+                ((sr.right - sr.left - 46.0) * s) as i32,
+                (20.0 * s) as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(self.search, if show_search { SW_SHOW } else { SW_HIDE });
+            let (dw, dh) = (440.0f32, 200.0f32);
+            let (dx, dy) = ((w - dw) / 2.0, (h - dh) / 2.0);
+            let _ = SetWindowPos(
+                self.run_edit,
+                None,
+                ((dx + 32.0) * s) as i32,
+                ((dy + 86.0) * s) as i32,
+                ((dw - 64.0) * s) as i32,
+                (20.0 * s) as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(self.run_edit, if self.run_open { SW_SHOW } else { SW_HIDE });
+        }
+    }
+
+    pub fn set_page(&mut self, p: Page) {
+        self.page = p;
+        self.hot = None;
+        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_PAGE, PAGES[page_index(p)].3);
+        self.refresh_lists(true);
+        redraw(self.h);
+    }
+
+    /// Startup/service/session lists are re-read when their page opens (services also every 5 s for svchost names).
+    pub fn refresh_lists(&mut self, force: bool) {
+        if self.page == Page::Startup && (force || self.startup.is_empty()) {
+            self.startup = startup::list();
+        }
+        let stale = self.svc_at.is_none_or(|t| t.elapsed().as_secs() >= 5);
+        if stale || (force && self.page == Page::Services) {
+            self.services = svc::list();
+            self.svc_at = Some(Instant::now());
+            let mut map: HashMap<u32, Vec<String>> = HashMap::new();
+            for s in self.services.iter().filter(|s| s.pid != 0) {
+                map.entry(s.pid).or_default().push(s.display.clone());
+            }
+            self.m.svc_by_pid = map;
+        }
+        if self.page == Page::Users {
+            self.sessions = super::users::sessions();
+        }
+    }
+
+    pub fn tick(&mut self) {
+        self.refresh_lists(false);
+        self.m.sample();
+        redraw(self.h);
+    }
+
+    pub fn set_speed(&mut self, ms: u32) {
+        self.speed = ms;
+        let _ = crate::reg::set_our_dword(REG_SPEED, if ms == 0 { 1 } else { ms });
+        // SAFETY: timer on a window owned by this thread.
+        unsafe {
+            let _ = KillTimer(Some(self.h), T_SAMPLE);
+            if ms > 0 {
+                let _ = SetTimer(Some(self.h), T_SAMPLE, ms, None);
+            }
+        }
+    }
+
+    pub fn set_top(&mut self, on: bool) {
+        self.top = on;
+        let _ = crate::reg::set_our_dword(REG_TOP, on as u32);
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = SetWindowPos(self.h, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        }
+    }
+
+    pub fn open_run(&mut self, on: bool) {
+        self.run_open = on;
+        self.layout_children();
+        // SAFETY: edit box owned by this window.
+        unsafe {
+            if on {
+                let e = crate::wide::to_wide_z("");
+                let _ = SetWindowTextW(self.run_edit, crate::wide::pcw(&e));
+                let _ = SetFocus(Some(self.run_edit));
+            } else {
+                let _ = SetFocus(Some(self.h));
+            }
+        }
+        redraw(self.h);
+    }
+
+    pub fn run_submit(&mut self) {
+        let text = window_text(self.run_edit);
+        let r = super::actions::run_task(&text, self.run_admin);
+        if r.is_ok() {
+            self.open_run(false);
+        }
+        self.report(r, "Task started");
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        let hits = self.hits.borrow();
+        // Topmost is drawn last.
+        hits.iter().rev().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|(h, _)| h.clone())
+    }
+
+    pub fn icon_for(&self, path: Option<&str>) -> HICON {
+        let key = path.unwrap_or("").to_ascii_lowercase();
+        // This Task Manager itself: same icon as the title bar (the exe embeds no icon).
+        if key.ends_with("\\aethertaskmgr.exe") && !self.app_icon.is_invalid() {
+            return self.app_icon;
+        }
+        if let Some(h) = self.icons.borrow().get(&key) {
+            return *h;
+        }
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+        use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES};
+        let mut fi = SHFILEINFOW::default();
+        let (p, flags, attr) = match path {
+            Some(p) if !p.is_empty() => (crate::wide::to_wide_z(p), SHGFI_ICON | SHGFI_LARGEICON, Default::default()),
+            _ => (crate::wide::to_wide_z(".exe"), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL),
+        };
+        // SAFETY: local output struct; icons are destroyed when the app closes.
+        unsafe {
+            SHGetFileInfoW(PCWSTR(p.as_ptr()), attr, Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, flags);
+        }
+        let h = fi.hIcon;
+        if h.is_invalid() && path.is_some() {
+            let d = self.icon_for(None);
+            self.icons.borrow_mut().insert(key, d);
+            return d;
+        }
+        self.icons.borrow_mut().insert(key, h);
+        h
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // SAFETY: GDI objects/icons owned by this app.
+        unsafe {
+            let mut seen = HashSet::new();
+            for h in self.icons.borrow().values() {
+                if !h.is_invalid() && seen.insert(h.0 as usize) {
+                    let _ = DestroyIcon(*h);
+                }
+            }
+            let _ = DeleteObject(self.edit_font.into());
+            let _ = DeleteObject(self.field_brush.into());
+        }
+    }
+}
+
+pub(super) fn window_text(h: HWND) -> String {
+    // SAFETY: buffer lokal.
+    unsafe {
+        let n = GetWindowTextLengthW(h);
+        let mut buf = vec![0u16; n.max(0) as usize + 1];
+        let k = GetWindowTextW(h, &mut buf);
+        String::from_utf16_lossy(&buf[..k.max(0) as usize])
+    }
+}
+
+fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
+    let x = (lp.0 & 0xFFFF) as i16 as f32;
+    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+    (x / scale, y / scale)
+}
+
+fn save_window(h: HWND) {
+    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: struktur lokal.
+    if unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() {
+        let r = wp.rcNormalPosition;
+        let max = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
+        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_RECT, &format!("{},{},{},{},{}", r.left, r.top, r.right, r.bottom, max));
+    }
+}
+
+fn restore_window(h: HWND) -> bool {
+    let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, REG_RECT) else { return false };
+    let v: Vec<i32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if v.len() != 5 || v[2] - v[0] < 400 || v[3] - v[1] < 300 {
+        return false;
+    }
+    let r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
+    // SAFETY: local rect; window owned by this process.
+    unsafe {
+        if MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null() {
+            return false;
+        }
+        let wp = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: if v[4] != 0 { SW_SHOWMAXIMIZED.0 as u32 } else { SW_SHOWNORMAL.0 as u32 },
+            rcNormalPosition: r,
+            ..Default::default()
+        };
+        SetWindowPlacement(h, &wp).is_ok()
+    }
+}
+
+/// System top frame thickness (for the top resize area and the offset when maximized).
+fn frame_y(h: HWND) -> i32 {
+    // SAFETY: metrik sistem saja.
+    unsafe {
+        let dpi = GetDpiForWindow(h).max(96);
+        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match m {
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            // Client area extends to the top edge; when maximized, shift by the frame so nothing is clipped.
+            let p = lp.0 as *mut NCCALCSIZE_PARAMS;
+            let top = (*p).rgrc[0].top;
+            let r = DefWindowProcW(h, m, wp, lp);
+            (*p).rgrc[0].top = top;
+            if IsZoomed(h).as_bool() {
+                (*p).rgrc[0].top += frame_y(h);
+            }
+            r
+        }
+        WM_NCHITTEST => {
+            let r = DefWindowProcW(h, m, wp, lp);
+            if r.0 != HTCLIENT as isize {
+                return r;
+            }
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = ScreenToClient(h, &mut pt);
+            if !IsZoomed(h).as_bool() && pt.y < frame_y(h) {
+                return LRESULT(HTTOP as isize);
+            }
+            let ht = with_app(|a| {
+                let (x, y) = (pt.x as f32 / a.scale, pt.y as f32 / a.scale);
+                if y >= TITLE_H {
+                    return HTCLIENT;
+                }
+                match a.hit(x, y) {
+                    // Maximize: HTMAXBUTTON so Windows 11 Snap Layouts appear on hover.
+                    Some(Hit::Max) => HTMAXBUTTON,
+                    Some(_) => HTCLIENT,
+                    None => HTCAPTION,
+                }
+            })
+            .unwrap_or(HTCLIENT);
+            LRESULT(ht as isize)
+        }
+        WM_NCMOUSEMOVE => {
+            let on_max = wp.0 as u32 == HTMAXBUTTON;
+            let changed = with_app(|a| {
+                let want = on_max.then_some(Hit::Max);
+                let c = a.hot != want;
+                a.hot = want;
+                c
+            })
+            .unwrap_or(false);
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: h, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            if changed {
+                redraw(h);
+            }
+            DefWindowProcW(h, m, wp, lp)
+        }
+        0x02A2 => {
+            // WM_NCMOUSELEAVE
+            with_app(|a| {
+                if a.hot == Some(Hit::Max) {
+                    a.hot = None;
+                }
+            });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTMAXBUTTON => LRESULT(0),
+        WM_NCLBUTTONUP if wp.0 as u32 == HTMAXBUTTON => {
+            let _ = ShowWindow(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let hit = with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                a.hit(x, y)
+            })
+            .flatten();
+            match hit {
+                Some(Hit::Min) => {
+                    let _ = ShowWindow(h, SW_MINIMIZE);
+                }
+                Some(Hit::Close) => {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            with_app(|a| a.active = (wp.0 & 0xFFFF) != 0);
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            with_app(|a| a.paint_to(dc));
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_SIZE => {
+            with_app(|a| {
+                if wp.0 as u32 == SIZE_MINIMIZED {
+                    a.cv = None;
+                }
+                let (w, _) = a.size();
+                if w > 0.0 && w < 900.0 {
+                    a.nav_wide = false;
+                }
+            });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp.0 & 0xFFFF) as f32;
+            with_app(|a| {
+                a.scale = dpi / 96.0;
+                a.cv = None;
+                a.fonts = make_fonts(a.scale);
+            });
+            let r = &*(lp.0 as *const RECT);
+            let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_CTLCOLOREDIT => {
+            let dc = HDC(wp.0 as _);
+            let r = with_app(|a| {
+                SetTextColor(dc, colorref(a.pal.text));
+                SetBkColor(dc, colorref(a.pal.field));
+                a.field_brush
+            });
+            LRESULT(r.map_or(0, |b| b.0 as isize))
+        }
+        WM_COMMAND => {
+            let id = wp.0 & 0xFFFF;
+            let code = (wp.0 >> 16) as u32;
+            if id == ID_SEARCH && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
+                with_app(|a| a.search_focused = code == EN_SETFOCUS);
+                redraw(h);
+            }
+            if id == ID_SEARCH && code == EN_CHANGE {
+                with_app(|a| {
+                    a.filter = window_text(a.search);
+                    let i = page_index(a.page);
+                    a.scroll[i] = 0.0;
+                });
+                redraw(h);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let changed = with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                let hot = a.hit(x, y);
+                let c = hot != a.hot;
+                a.hot = hot;
+                c
+            })
+            .unwrap_or(false);
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            if changed {
+                redraw(h);
+            }
+            LRESULT(0)
+        }
+        0x02A3 => {
+            with_app(|a| a.hot = None);
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let dbl = m == WM_LBUTTONDBLCLK;
+            let _ = SetFocus(Some(h));
+            with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                a.click(x, y, dbl);
+            });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let pos = with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                if let Some(Hit::Row(id)) = a.hit(x, y) {
+                    let i = page_index(a.page);
+                    a.sel[i] = id;
+                }
+                (x, y)
+            });
+            redraw(h);
+            if pos.is_some() {
+                let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+                let _ = ClientToScreen(h, &mut pt);
+                super::rows::context_menu(h, pt);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
+            with_app(|a| a.scroll_by(-delta / 120.0 * 3.0 * ROW_H));
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if with_app(|a| a.key(wp.0 as u16)).unwrap_or(false) {
+                redraw(h);
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, m, wp, lp)
+        }
+        WM_TIMER => {
+            match wp.0 {
+                T_SAMPLE => {
+                    with_app(|a| a.tick());
+                }
+                T_STATUS => {
+                    let _ = KillTimer(Some(h), T_STATUS);
+                    with_app(|a| a.status.clear());
+                    redraw(h);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            with_app(|a| {
+                a.dark = want_dark();
+                a.pal = palette(a.dark);
+                apply_frame(a.h, a.dark);
+                let _ = DeleteObject(a.field_brush.into());
+                a.field_brush = CreateSolidBrush(colorref(a.pal.field));
+            });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let mi = &mut *(lp.0 as *mut MINMAXINFO);
+            let s = GetDpiForWindow(h).max(96) as i32;
+            mi.ptMinTrackSize.x = 640 * s / 96;
+            mi.ptMinTrackSize.y = 420 * s / 96;
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            save_window(h);
+            let _ = DestroyWindow(h);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, m, wp, lp),
+    }
+}
+
+/// Edit box subclass: Enter/Esc/arrows are forwarded to the main window.
+unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let prev = GetWindowLongPtrW(h, GWLP_USERDATA);
+    if m == WM_KEYDOWN {
+        let vk = wp.0 as u16;
+        let id = GetDlgCtrlID(h) as usize;
+        if id == ID_RUN && vk == VK_RETURN.0 {
+            with_app(|a| a.run_submit());
+            return LRESULT(0);
+        }
+        if vk == VK_ESCAPE.0 || (id == ID_SEARCH && (vk == VK_DOWN.0 || vk == VK_UP.0 || vk == VK_RETURN.0)) {
+            let parent = GetParent(h).unwrap_or_default();
+            let handled = with_app(|a| {
+                if id == ID_RUN {
+                    a.open_run(false);
+                    return true;
+                }
+                if vk == VK_ESCAPE.0 && !a.filter.is_empty() {
+                    let e = crate::wide::to_wide_z("");
+                    let _ = SetWindowTextW(a.search, crate::wide::pcw(&e));
+                    return true;
+                }
+                let _ = SetFocus(Some(a.h));
+                a.key(vk)
+            })
+            .unwrap_or(false);
+            redraw(parent);
+            if handled {
+                return LRESULT(0);
+            }
+        }
+    }
+    if m == WM_CHAR && (wp.0 == 13 || wp.0 == 27) {
+        return LRESULT(0);
+    }
+    // SAFETY: the original procedure was stored when the subclass was installed.
+    CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, m, wp, lp)
+}
+
+fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
+    // SAFETY: child window of the main window; the subclass stores the original procedure in GWLP_USERDATA.
+    unsafe {
+        let e = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("EDIT"),
+            PCWSTR::null(),
+            WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            0,
+            0,
+            10,
+            10,
+            Some(parent),
+            Some(HMENU(id as _)),
+            GetModuleHandleW(None).ok().map(|m| m.into()),
+            None,
+        )
+        .unwrap_or_default();
+        let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        let c = crate::wide::to_wide_z(cue);
+        let _ = SendMessageW(e, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(c.as_ptr() as isize)));
+        let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as isize);
+        SetWindowLongPtrW(e, GWLP_USERDATA, old);
+        e
+    }
+}
+
+/// Entry point. `--page=<id>` opens a specific page (procs, perf, startup, users, details, services, settings).
+pub fn run() -> i32 {
+    let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
+    // SAFETY: standard Win32 process and window initialization.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        if let Ok(prev) = FindWindowW(CLASS, PCWSTR::null()) {
+            if !prev.0.is_null() {
+                if IsIconic(prev).as_bool() {
+                    let _ = ShowWindow(prev, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(prev);
+                return 0;
+            }
+        }
+        let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
+        // Icon from the Windows Task Manager (read at runtime, not copied into this exe).
+        let mut big = HICON::default();
+        let mut small = HICON::default();
+        let sys = format!("{}\\System32\\Taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+        let sysw = crate::wide::to_wide_z(&sys);
+        ExtractIconExW(PCWSTR(sysw.as_ptr()), 0, Some(&mut big), Some(&mut small), 1);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinst.into(),
+            hIcon: big,
+            hIconSm: small,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let admin = super::actions::is_admin();
+        let title = if admin { w!("Task Manager (Administrator)") } else { w!("Task Manager") };
+        let Ok(h) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            title,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        ) else {
+            return 1;
+        };
+        let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        // The system title bar is removed (WM_NCCALCSIZE); borders and shadow still come from DWM.
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let dark = want_dark();
+        let pal = palette(dark);
+        apply_frame(h, dark);
+        let face = crate::wide::to_wide_z("Segoe UI Variable Text");
+        let edit_font = CreateFontW(-((13.0 * scale) as i32), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, PCWSTR(face.as_ptr()));
+        let search = make_edit(h, ID_SEARCH, "Type a name, publisher, or PID to search", edit_font);
+        let run_edit = make_edit(h, ID_RUN, "Program, folder, document, or Internet resource", edit_font);
+        let wanted = want.or_else(|| crate::reg::get_string(crate::reg::OUR_KEY, REG_PAGE));
+        let page = wanted.and_then(|id| PAGES.iter().find(|p| p.3.eq_ignore_ascii_case(id.trim())).map(|p| p.0)).unwrap_or(Page::Procs);
+        let speed = match crate::reg::our_dword(REG_SPEED) {
+            0 => 1000,
+            1 => 0,
+            v => v.clamp(250, 10_000),
+        };
+        let top = crate::reg::our_dword(REG_TOP) != 0;
+        APP.with(|a| {
+            let mut app = App {
+                h,
+                search,
+                run_edit,
+                edit_font,
+                field_brush: CreateSolidBrush(colorref(pal.field)),
+                scale,
+                dark,
+                pal,
+                fonts: make_fonts(scale),
+                cv: None,
+                m: Model::new(),
+                page,
+                nav_wide: false,
+                filter: String::new(),
+                sel: Default::default(),
+                scroll: [0.0; 7],
+                sort: [(0, false), (0, false), (0, false), (0, false), (0, false), (0, false), (0, false)],
+                expanded: HashSet::new(),
+                perf_sel: 0,
+                per_core: false,
+                startup: Vec::new(),
+                services: Vec::new(),
+                svc_at: None,
+                sessions: Vec::new(),
+                hits: RefCell::new(Vec::new()),
+                order: RefCell::new(Vec::new()),
+                table_h: std::cell::Cell::new((0.0, 0.0)),
+                hot: None,
+                status: String::new(),
+                status_ok: true,
+                speed,
+                admin,
+                eff: HashSet::new(),
+                run_open: false,
+                run_admin: false,
+                top,
+                icons: RefCell::new(HashMap::new()),
+                app_icon: small,
+                active: true,
+                search_focused: false,
+            };
+            app.refresh_lists(true);
+            *a.borrow_mut() = Some(app);
+        });
+        if speed > 0 {
+            let _ = SetTimer(Some(h), T_SAMPLE, speed, None);
+        }
+        if !restore_window(h) {
+            let (ww, wh) = ((1000.0 * scale) as i32, (680.0 * scale) as i32);
+            let mut work = RECT::default();
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
+            let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
+            let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
+            let _ = ShowWindow(h, SW_SHOWNORMAL);
+        }
+        if top {
+            with_app(|a| a.set_top(true));
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        APP.with(|a| a.borrow_mut().take());
+        let _ = DestroyIcon(big);
+        let _ = DestroyIcon(small);
+        0
+    }
+}

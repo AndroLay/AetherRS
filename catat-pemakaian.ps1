@@ -67,7 +67,8 @@ $exe = foreach ($f in @((Join-Path $dirCpp 'win12shell.exe'), (Join-Path $dirRus
     }
 }
 
-$run = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Win12Shell -ErrorAction SilentlyContinue).Win12Shell
+$runProps = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+$run = if ($runProps.AetherRS) { $runProps.AetherRS } else { $runProps.Win12Shell }
 $winlogonShell = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name Shell -ErrorAction SilentlyContinue).Shell
 $startup = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Startup')) -Filter 'Win12*' -ErrorAction SilentlyContinue).Name
 $tugas = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*Win12*' }).TaskName
@@ -80,7 +81,7 @@ if ($baris) { $teks.Add(($baris | Format-List | Out-String).TrimEnd()) } else { 
 $teks.Add('--- Berkas exe ---')
 foreach ($e in $exe) { $teks.Add($e) }
 $teks.Add('--- Autostart ---')
-$teks.Add('Run Win12Shell   : ' + $(if ($run) { $run } else { '(tidak ada)' }))
+$teks.Add('Run AetherRS     : ' + $(if ($run) { $run } else { '(tidak ada)' }))
 $teks.Add('Winlogon Shell   : ' + $(if ($winlogonShell) { $winlogonShell } else { '(tidak ada)' }))
 $teks.Add('Pintasan Startup : ' + $(if ($startup) { $startup -join ', ' } else { '(tidak ada)' }))
 $teks.Add('Tugas terjadwal  : ' + $(if ($tugas) { $tugas -join ', ' } else { '(tidak ada)' }))

@@ -39,3 +39,6 @@ pub mod usb;
 pub mod nl_ui;
 pub mod diag_ui;
 pub mod stophosts_ui;
+pub mod uwp_host;
+pub mod slideshow;
+pub mod wallapps;

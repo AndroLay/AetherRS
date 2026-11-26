@@ -1,0 +1,321 @@
+//! Photos image loading: WIC decoding on a worker thread, EXIF orientation, and the folder list.
+//!
+//! The UI thread asks for a list of paths (current picture first, then neighbors to prefetch). The worker
+//! decodes them one by one into premultiplied BGRA and posts each result back as `WM_DECODED`.
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+
+use windows::core::{w, Interface, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, GENERIC_READ, HWND, LPARAM, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_COMPONENTNOTFOUND, WINCODEC_ERR_UNKNOWNIMAGEFORMAT, WPARAM};
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, INVALID_FILE_ATTRIBUTES};
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt32WithDefault, PROPVARIANT};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::UI::Shell::StrCmpLogicalW;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+/// Posted to the viewer window with `LPARAM` = `Box<Decoded>` raw pointer.
+pub const WM_DECODED: u32 = WM_APP + 1;
+
+/// Largest side the GPU accepts; set by the UI thread after the render target exists.
+pub static MAX_SIDE: AtomicU32 = AtomicU32::new(16384);
+/// Pictures with more pixels than this are scaled down while decoding (200 MB of BGRA).
+const MAX_PIXELS: u64 = 50_000_000;
+
+/// Used when WIC cannot list its decoders.
+const FALLBACK_EXTS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "rle", "gif", "tif", "tiff", "ico", "jxr", "wdp", "hdp", "webp",
+    "heic", "heif", "avif", "dds", "dng",
+];
+
+pub struct Decoded {
+    pub path: String,
+    /// Size of `px` (may be smaller than the source for huge pictures).
+    pub w: u32,
+    pub h: u32,
+    /// Size of the source picture.
+    pub src_w: u32,
+    pub src_h: u32,
+    /// EXIF orientation, 1..=8.
+    pub orient: u32,
+    pub frames: u32,
+    /// Premultiplied BGRA, stride `w * 4`.
+    pub px: Vec<u8>,
+    pub err: Option<String>,
+}
+
+impl Decoded {
+    /// Bytes held by the pixel buffer (for the cache budget).
+    pub fn bytes(&self) -> usize {
+        self.px.len()
+    }
+}
+
+struct Req {
+    hwnd: isize,
+    path: String,
+}
+
+struct Queue {
+    list: Mutex<VecDeque<Req>>,
+    cv: Condvar,
+}
+
+static QUEUE: OnceLock<Queue> = OnceLock::new();
+
+fn queue() -> &'static Queue {
+    let mut fresh = false;
+    let q = QUEUE.get_or_init(|| {
+        fresh = true;
+        Queue { list: Mutex::new(VecDeque::new()), cv: Condvar::new() }
+    });
+    if fresh {
+        std::thread::spawn(worker);
+    }
+    q
+}
+
+/// Replace the pending work with `paths` (decoded in order).
+pub fn request(hwnd: HWND, paths: Vec<String>) {
+    let q = queue();
+    if let Ok(mut l) = q.list.lock() {
+        l.clear();
+        l.extend(paths.into_iter().map(|path| Req { hwnd: hwnd.0 as isize, path }));
+        q.cv.notify_one();
+    }
+}
+
+fn worker() {
+    // SAFETY: COM is initialized once for this worker thread.
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // SAFETY: in-process WIC factory, used only on this thread.
+    let wic: Option<IWICImagingFactory> = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok();
+    let q = queue();
+    loop {
+        let req = {
+            let Ok(mut l) = q.list.lock() else { return };
+            while l.is_empty() {
+                l = match q.cv.wait(l) {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+            }
+            match l.pop_front() {
+                Some(r) => r,
+                None => continue,
+            }
+        };
+        let d = match &wic {
+            Some(f) => decode(f, &req.path),
+            None => failed(&req.path, "Windows Imaging Component is not available.".into()),
+        };
+        let p = Box::into_raw(Box::new(d));
+        // SAFETY: if the window is gone the result is freed here instead.
+        unsafe {
+            if PostMessageW(Some(HWND(req.hwnd as *mut _)), WM_DECODED, WPARAM(0), LPARAM(p as isize)).is_err() {
+                drop(Box::from_raw(p));
+            }
+        }
+    }
+}
+
+fn failed(path: &str, err: String) -> Decoded {
+    Decoded { path: path.to_string(), w: 0, h: 0, src_w: 0, src_h: 0, orient: 1, frames: 0, px: Vec::new(), err: Some(err) }
+}
+
+fn decode(f: &IWICImagingFactory, path: &str) -> Decoded {
+    let mut d = failed(path, String::new());
+    d.err = None;
+    // SAFETY: WIC objects are created and used on this thread only.
+    if let Err(e) = unsafe { decode_into(f, path, &mut d) } {
+        d.px = Vec::new();
+        d.err = Some(explain(&e, path));
+    }
+    d
+}
+
+unsafe fn decode_into(f: &IWICImagingFactory, path: &str, d: &mut Decoded) -> windows::core::Result<()> {
+    unsafe {
+        let dec = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        d.frames = dec.GetFrameCount().unwrap_or(1);
+        let frame = dec.GetFrame(0)?;
+        let (mut sw, mut sh) = (0u32, 0u32);
+        frame.GetSize(&mut sw, &mut sh)?;
+        if sw == 0 || sh == 0 {
+            return Err(windows::core::Error::new(WINCODEC_ERR_BADIMAGE, "empty picture"));
+        }
+        d.src_w = sw;
+        d.src_h = sh;
+        d.orient = if self_oriented(path) { 1 } else { orientation(&frame) };
+        let side = MAX_SIDE.load(Ordering::Relaxed).max(1024) as f64;
+        let mut k = (side / sw.max(sh) as f64).min(1.0);
+        let px = sw as f64 * sh as f64 * k * k;
+        if px > MAX_PIXELS as f64 {
+            k *= (MAX_PIXELS as f64 / px).sqrt();
+        }
+        let src: IWICBitmapSource = if k < 1.0 {
+            let (w, h) = (((sw as f64 * k) as u32).max(1), ((sh as f64 * k) as u32).max(1));
+            let sc = f.CreateBitmapScaler()?;
+            sc.Initialize(&frame, w, h, WICBitmapInterpolationModeHighQualityCubic)?;
+            sc.cast()?
+        } else {
+            frame.cast()?
+        };
+        let cv = f.CreateFormatConverter()?;
+        cv.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        cv.GetSize(&mut w, &mut h)?;
+        let size = w as usize * h as usize * 4;
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(size).map_err(|_| windows::core::Error::from(E_OUTOFMEMORY))?;
+        buf.resize(size, 0);
+        cv.CopyPixels(std::ptr::null(), w * 4, &mut buf)?;
+        d.w = w;
+        d.h = h;
+        d.px = buf;
+        Ok(())
+    }
+}
+
+/// HEIF/AVIF decoders already apply the container's rotation; their EXIF tag must not be applied twice.
+fn self_oriented(path: &str) -> bool {
+    matches!(ext_of(path).as_str(), "heic" | "heif" | "hif" | "avif")
+}
+
+unsafe fn orientation(frame: &IWICBitmapFrameDecode) -> u32 {
+    unsafe {
+        let Ok(q) = frame.GetMetadataQueryReader() else { return 1 };
+        for name in [w!("System.Photo.Orientation"), w!("/app1/ifd/{ushort=274}"), w!("/ifd/{ushort=274}")] {
+            let mut pv = PROPVARIANT::default();
+            if q.GetMetadataByName(name, &mut pv).is_ok() {
+                let v = PropVariantToUInt32WithDefault(&pv, 1);
+                let _ = PropVariantClear(&mut pv);
+                if (1..=8).contains(&v) {
+                    return v;
+                }
+            }
+        }
+        1
+    }
+}
+
+fn explain(e: &windows::core::Error, path: &str) -> String {
+    const NOT_FOUND: [u32; 2] = [0x8007_0002, 0x8007_0003];
+    /// Types Windows always decodes: when they fail, the file itself is the problem.
+    const BUILT_IN: &[&str] = &["jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "gif", "tif", "tiff", "ico", "jxr", "wdp"];
+    let code = e.code().0 as u32;
+    if code == WINCODEC_ERR_COMPONENTNOTFOUND.0 as u32 || code == WINCODEC_ERR_UNKNOWNIMAGEFORMAT.0 as u32 || code == WINCODEC_ERR_BADIMAGE.0 as u32 {
+        if BUILT_IN.contains(&ext_of(path).as_str()) {
+            "The file is damaged or isn't really a picture.".into()
+        } else {
+            "This file type isn't supported. You may need an image extension from the Microsoft Store.".into()
+        }
+    } else if NOT_FOUND.contains(&code) {
+        "The file can't be found. It may have been moved or deleted.".into()
+    } else if code == 0x8007_0005 {
+        "Access to this file was denied.".into()
+    } else if code == E_OUTOFMEMORY.0 as u32 {
+        "There isn't enough memory to open this picture.".into()
+    } else {
+        let m = e.message();
+        if m.trim().is_empty() { format!("This file can't be opened (0x{code:08X}).") } else { m.trim().to_string() }
+    }
+}
+
+pub fn ext_of(path: &str) -> String {
+    Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// File extensions (lowercase, without dot) that the installed WIC decoders can open.
+pub fn image_exts() -> &'static [String] {
+    static EXTS: OnceLock<Vec<String>> = OnceLock::new();
+    EXTS.get_or_init(|| {
+        let mut v: Vec<String> = FALLBACK_EXTS.iter().map(|s| s.to_string()).collect();
+        // SAFETY: a local WIC factory and enumerator; buffers are sized by the reported length.
+        unsafe {
+            if let Ok(f) = CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) {
+                if let Ok(en) = f.CreateComponentEnumerator(WICDecoder.0 as u32, WICComponentEnumerateDefault.0 as u32) {
+                    loop {
+                        let mut one = [None];
+                        let mut got = 0u32;
+                        if en.Next(&mut one, Some(&mut got)).is_err() || got == 0 {
+                            break;
+                        }
+                        let Some(info) = one[0].take().and_then(|u| u.cast::<IWICBitmapCodecInfo>().ok()) else { continue };
+                        let mut need = 0u32;
+                        let _ = info.GetFileExtensions(&mut [], &mut need);
+                        if need == 0 || need > 4096 {
+                            continue;
+                        }
+                        let mut buf = vec![0u16; need as usize];
+                        if info.GetFileExtensions(&mut buf, &mut need).is_ok() {
+                            let s = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+                            for e in s.split(',') {
+                                let e = e.trim().trim_start_matches('.').to_ascii_lowercase();
+                                if !e.is_empty() && !v.contains(&e) {
+                                    v.push(e);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v
+    })
+}
+
+pub fn is_image(path: &str) -> bool {
+    let e = ext_of(path);
+    !e.is_empty() && image_exts().iter().any(|x| *x == e)
+}
+
+/// Pictures in the folder of `file`, in Explorer name order, and the index of `file` in that list.
+pub fn folder_images(file: &str) -> (Vec<String>, usize) {
+    let p = Path::new(file);
+    let mut list: Vec<String> = Vec::new();
+    if let Some(dir) = p.parent() {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let s = e.path().to_string_lossy().into_owned();
+                if is_image(&s) && !hidden(&s) {
+                    list.push(s);
+                }
+            }
+        }
+    }
+    list.sort_by(|a, b| logical_cmp(name_of(a), name_of(b)));
+    let idx = match list.iter().position(|s| s.eq_ignore_ascii_case(file)) {
+        Some(i) => i,
+        None => {
+            let at = list.iter().position(|s| logical_cmp(name_of(s), name_of(file)).is_gt()).unwrap_or(list.len());
+            list.insert(at, file.to_string());
+            at
+        }
+    };
+    (list, idx)
+}
+
+pub fn name_of(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn hidden(path: &str) -> bool {
+    // SAFETY: NUL-terminated local path.
+    let a = unsafe { GetFileAttributesW(&HSTRING::from(path)) };
+    a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0)) != 0
+}
+
+/// Explorer's natural order ("img2" before "img10").
+pub fn logical_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (wa, wb) = (HSTRING::from(a), HSTRING::from(b));
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    let r = unsafe { StrCmpLogicalW(PCWSTR(wa.as_ptr()), PCWSTR(wb.as_ptr())) };
+    r.cmp(&0)
+}

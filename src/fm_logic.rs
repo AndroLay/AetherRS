@@ -1,4 +1,4 @@
-//! Port w12fm_logic.h (318 baris): logika murni Win12 Files (tab, pintasan, alamat, argumen, riwayat, geometri, palet, urutan, cakupan).
+//! Port w12fm_logic.h (318 baris): logika murni File Explorer (tab, pintasan, alamat, argumen, riwayat, geometri, palet, urutan, cakupan).
 //! Status: lengkap, tanpa Win32 dan tanpa registry. Tes: tests/fm_logic.rs (port tests\w12fm_logic_test.cpp, 157 baris).
 
 /// Jumlah tab maksimum per jendela (C: W12FM_MAXTABS). usize karena dipakai sebagai panjang array.
@@ -177,7 +177,7 @@ pub fn w12_tabs_move(t: &mut W12Tabs, from: i32, to: i32) {
     }
 }
 
-/// Memetakan tombol ke perintah Win12 Files. Modifier harus tepat. Backspace naik folder hanya bila fokus tidak di kotak edit.
+/// Memetakan tombol ke perintah File Explorer. Modifier harus tepat. Backspace kembali hanya bila fokus tidak di kotak edit.
 /// tab_n: 0..8 untuk Ctrl+1..8, -1 untuk Ctrl+9 (tab terakhir). Selain tabel: W12FA_NONE (diteruskan ke DefView).
 pub fn w12_fm_accel(vk: u32, ctrl: bool, shift: bool, alt: bool, focus_in_edit: bool, tab_n: Option<&mut i32>) -> i32 {
     let none = !ctrl && !shift && !alt;
@@ -201,7 +201,8 @@ pub fn w12_fm_accel(vk: u32, ctrl: bool, shift: bool, alt: bool, focus_in_edit: 
     }
     if none {
         if vk == W12FK_BACK {
-            return if focus_in_edit { W12FA_NONE } else { W12FA_UP };
+            // Explorer Windows 7+ : Backspace = folder sebelumnya (Kembali), bukan naik.
+            return if focus_in_edit { W12FA_NONE } else { W12FA_BACK };
         }
         if vk == W12FK_F5 {
             return W12FA_REFRESH;
