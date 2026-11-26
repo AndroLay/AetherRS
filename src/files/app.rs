@@ -344,6 +344,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     if pos as i32 == w.tabs.active {
                         let e = crate::wide::to_wide_z("");
                         let _ = unsafe { SetWindowTextW(w.search, crate::wide::pcw(&e)) };
+                        fm_status(w, "", false);
                     }
                 }
                 let t = &mut w.tab[pos];
