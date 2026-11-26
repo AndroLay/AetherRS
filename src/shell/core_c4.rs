@@ -432,7 +432,7 @@ pub fn is_new_app_window(h: HWND) -> bool {
     if is_system_flyout(&cls) {
         return false;
     }
-    !matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+    !matches!(cls.as_str(), "Progman" | "AetherRSDesktop" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
 /// `PillsHideFor` (C++ 4188): sembunyikan pil atas saat jendela app baru muncul, lalu masa tenang 2,5 dtk.

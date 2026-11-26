@@ -1,10 +1,10 @@
-//! Tampilan terbagi ala Dolphin (2026-11-26): F3 membagi jendela menjadi dua panel berdampingan.
+//! Dolphin-style split view (2026-11-26): F3 splits the window into two side-by-side panes.
 //!
-//! Model: dua tab berpasangan (`FmWin::split` = id tab kiri dan kanan). Selama tab aktif salah satu dari
-//! pasangan itu, keduanya tampil berdampingan; panel aktif ditandai garis aksen di atasnya dan mengendalikan
-//! alamat, breadcrumb, riwayat, dan bilah perintah. Klik di panel lain menjadikannya aktif.
-//! Shift+F5 / Shift+F6 menyalin / memindahkan pilihan ke folder panel lain (IFileOperation, dialog progres
-//! Windows). Seret-lepas antarpanel memakai drag-drop OLE bawaan DefView.
+//! Model: two paired tabs (`FmWin::split` = left and right tab ids). While the active tab is one of
+//! the pair, both are shown side by side; the active pane is marked by an accent line above it and drives
+//! the address, breadcrumb, history, and command bar. Clicking in the other pane makes it active.
+//! Shift+F5 / Shift+F6 copy / move the selection to the other pane's folder (IFileOperation, the Windows progress
+//! dialog). Drag and drop between panes uses DefView's built-in OLE drag-drop.
 
 use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -35,7 +35,7 @@ fn active_id(w: &FmWin) -> i32 {
     w.tabs.id[w.tabs.active as usize]
 }
 
-/// Posisi tab (kiri, kanan) bila tampilan terbagi sedang terlihat (tab aktif bagian dari pasangan).
+/// Tab positions (left, right) when the split view is visible (the active tab is part of the pair).
 pub(crate) fn visible_pair(w: &FmWin) -> Option<(usize, usize)> {
     let (a, b) = w.split;
     if a < 0 || b < 0 {
@@ -48,7 +48,7 @@ pub(crate) fn visible_pair(w: &FmWin) -> Option<(usize, usize)> {
     Some((pos_of(w, a)?, pos_of(w, b)?))
 }
 
-/// Kotak panel kiri dan kanan di dalam `body`, serta tinggi garis penanda di atasnya.
+/// Left and right pane boxes inside `body`, plus the height of the marker line above them.
 pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT, i32) {
     let dpi = dpi_of(w.h);
     let gap = px(6, dpi);
@@ -59,15 +59,15 @@ pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT, i32) {
     (l, r, strip)
 }
 
-/// F3: buka atau tutup tampilan terbagi.
+/// Ctrl+Shift+S: open or close the split view.
 pub(crate) fn toggle(w: &mut FmWin) {
     if let Some((lp, rp)) = visible_pair(w) {
-        // Panel kanan (tanpa pohon navigasi) yang ditutup. Bila panel kanan sedang aktif, panel kiri pindah ke
-        // foldernya, jadi hasilnya sama dengan Dolphin (panel aktif yang tersisa) tanpa memuat ulang panel.
-        // Folder sama di kedua panel: tidak perlu navigasi (tampilan panel kiri tetap utuh).
+        // Close the right pane (without the navigation tree). If the right pane is active, the left pane moves to
+        // its folder, so the result matches Dolphin (the remaining active pane) without reloading a pane.
+        // Same folder in both panes: no navigation needed (the left pane view stays intact).
         let same = !w.tab[lp].cur.is_null()
             && !w.tab[rp].cur.is_null()
-            // SAFETY: keduanya PIDL absolut milik tab.
+            // SAFETY: both are absolute PIDLs owned by the tabs.
             && unsafe { windows::Win32::UI::Shell::ILIsEqual(w.tab[lp].cur, w.tab[rp].cur) }.as_bool();
         let right_active = w.tabs.active as usize == rp && !same;
         let path = if right_active { crate::files::bar::fm_tab_path(w, rp as i32) } else { None };
@@ -87,18 +87,18 @@ pub(crate) fn toggle(w: &mut FmWin) {
     }
     let left = active_id(w);
     let path = crate::files::bar::fm_tab_path(w, w.tabs.active);
-    // Tab baru di akhir (sama seperti Ctrl+T), tanpa pohon navigasi sejak awal: status panel ditanyakan saat
-    // navigasi pertama, jadi panel tidak perlu dimuat ulang.
+    // New tab at the end (same as Ctrl+T), without a navigation tree from the start: the pane state is queried on
+    // the first navigation, so the pane does not need a reload.
     let id = crate::fm_logic::w12_tabs_add(&mut w.tabs, false);
     if id < 0 {
-        fm_status(w, "Jumlah tab sudah maksimum", true);
+        fm_status(w, "Maximum number of tabs reached", true);
         return;
     }
     let pos = w.tabs.active as usize;
     if !crate::files::app::fm_tab_init(w, pos) {
         w.tab[pos] = crate::files::app::fm_tab_empty();
         let _ = crate::fm_logic::w12_tabs_close(&mut w.tabs, pos as i32);
-        fm_status(w, "Panel kedua tidak dapat dibuat", true);
+        fm_status(w, "Could not create the second pane", true);
         crate::files::bar::fm_activate_tab(w);
         return;
     }
@@ -109,10 +109,10 @@ pub(crate) fn toggle(w: &mut FmWin) {
         crate::files::bar::fm_navigate_home(w);
     }
     crate::files::bar::fm_activate_tab(w);
-    fm_status(w, "Tampilan terbagi · F3 tutup · Shift+F5 salin / Shift+F6 pindah ke panel lain", false);
+    fm_status(w, "Split view · Ctrl+Shift+S to close · Shift+F5 copy / Shift+F6 move to the other pane", false);
 }
 
-/// Dipanggil sebelum tab `index` ditutup: pasangan bubar bila salah satunya ditutup.
+/// Called before tab `index` closes: the pair dissolves when either one is closed.
 pub(crate) fn on_close(w: &mut FmWin, index: i32) {
     if index < 0 || index >= w.tabs.n {
         return;
@@ -127,7 +127,7 @@ pub(crate) fn on_close(w: &mut FmWin, index: i32) {
     }
 }
 
-/// Tab yang tadinya panel kedua kembali punya pohon navigasi.
+/// The tab that was the second pane gets its navigation tree back.
 fn restore_nav(t: &mut crate::files::state::FmTab) {
     use std::sync::atomic::Ordering;
     if t.filter.no_nav.swap(false, Ordering::Relaxed) {
@@ -137,17 +137,17 @@ fn restore_nav(t: &mut crate::files::state::FmTab) {
 
 fn pane_hwnd(w: &FmWin, pos: usize) -> Option<HWND> {
     let eb = w.tab.get(pos)?.eb.as_ref()?;
-    // SAFETY: IOleWindow milik ExplorerBrowser tab.
+    // SAFETY: IOleWindow owned by the tab's ExplorerBrowser.
     unsafe { eb.cast::<IOleWindow>().ok()?.GetWindow().ok() }
 }
 
-/// Pompa pesan: tombol mouse di panel yang tidak aktif menjadikannya aktif (pesan tetap diteruskan).
+/// Message pump: a mouse button in the inactive pane makes it active (the message is still forwarded).
 pub(crate) fn route_mouse(msg: &MSG) {
     // WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN
     if !matches!(msg.message, 0x0201 | 0x0204 | 0x0207) {
         return;
     }
-    // SAFETY: GetAncestor/IsChild hanya membaca hubungan jendela.
+    // SAFETY: GetAncestor/IsChild only read window relationships.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
     let Some(w) = fm_win_of(root) else { return };
     let Some((lp, rp)) = visible_pair(w) else { return };
@@ -165,7 +165,7 @@ pub(crate) fn route_mouse(msg: &MSG) {
     }
 }
 
-/// Tab di tampilan terbagi: pindah ke panel lain (Dolphin). `false` = tidak terbagi, Tab biasa.
+/// Tab key in split view: switch to the other pane (Dolphin). `false` = not split, normal Tab.
 pub(crate) fn switch_pane(w: &mut FmWin) -> bool {
     let Some((lp, rp)) = visible_pair(w) else { return false };
     w.tabs.active = if w.tabs.active as usize == lp { rp } else { lp } as i32;
@@ -174,17 +174,17 @@ pub(crate) fn switch_pane(w: &mut FmWin) -> bool {
     if let Some(t) = fm_active(w) {
         crate::files::app::fm_focus_view(t);
     }
-    // SAFETY: jendela milik thread ini.
+    // SAFETY: window owned by this thread.
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
     }
     true
 }
 
-/// Shift+F5 (salin) / Shift+F6 (pindah): pilihan panel aktif ke folder panel lain.
+/// Shift+F5 (copy) / Shift+F6 (move): the active pane's selection to the other pane's folder.
 pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     let Some((lp, rp)) = visible_pair(w) else {
-        fm_status(w, "Buka tampilan terbagi (F3) dulu", true);
+        fm_status(w, "Open the split view (Ctrl+Shift+S) first", true);
         return;
     };
     let other = if w.tabs.active as usize == lp { rp } else { lp };
@@ -195,14 +195,14 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     let sel: Option<IShellItemArray> = fm_active(w)
         .and_then(|t| fm_current_view(t))
         .and_then(|sv| sv.cast::<IFolderView2>().ok())
-        // SAFETY: tampilan aktif; GetSelection(false) = hanya item yang dipilih.
+        // SAFETY: active view; GetSelection(false) = selected items only.
         .and_then(|fv| unsafe { fv.GetSelection(false) }.ok());
     let n = sel.as_ref().and_then(|a| unsafe { a.GetCount() }.ok()).unwrap_or(0);
     let Some(sel) = sel.filter(|_| n > 0) else {
-        fm_status(w, "Pilih berkas atau folder dulu", true);
+        fm_status(w, "Select files or folders first", true);
         return;
     };
-    // SAFETY: COM di thread UI (STA); dialog progres milik jendela ini.
+    // SAFETY: COM on the UI thread (STA); the progress dialog is owned by this window.
     let res = unsafe {
         (|| -> windows::core::Result<bool> {
             let dest: IShellItem = SHCreateItemFromIDList(dest_pidl)?;
@@ -218,25 +218,25 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
             Ok(op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false))
         })()
     };
-    // Dialog progres/konflik mengambil fokus: kembalikan ke tampilan agar panah/Shift+F5 berikutnya bekerja.
+    // The progress/conflict dialog takes focus: return it to the view so the next arrow/Shift+F5 works.
     if let Some(t) = fm_active(w) {
         crate::files::app::fm_focus_view(t);
     }
-    let verb = if mv { "dipindahkan" } else { "disalin" };
+    let verb = if mv { "moved" } else { "copied" };
     match res {
-        Ok(true) => fm_status(w, "Dibatalkan", false),
-        Ok(false) => fm_status(w, &format!("{n} item {verb} ke panel lain"), false),
-        Err(e) => fm_status(w, &format!("Gagal: {}", e.message()), true),
+        Ok(true) => fm_status(w, "Canceled", false),
+        Ok(false) => fm_status(w, &format!("{n} item(s) {verb} to the other pane"), false),
+        Err(e) => fm_status(w, &format!("Failed: {}", e.message()), true),
     }
 }
 
-/// Gambar celah antarpanel dan garis aksen di atas panel aktif.
+/// Draw the gap between panes and the accent line above the active pane.
 pub(crate) fn paint(w: &FmWin, dc: HDC, bg: COLORREF, line: COLORREF, accent: COLORREF) {
     let Some((lp, _)) = visible_pair(w) else { return };
     let body = crate::files::chrome::body_rect(w);
     let (l, r, strip) = pane_rects(w, body);
     let fill = |rc: RECT, c: COLORREF| {
-        // SAFETY: kuas sementara dihapus setelah dipakai.
+        // SAFETY: temporary brush deleted after use.
         unsafe {
             let b = CreateSolidBrush(c);
             FillRect(dc, &rc, b);

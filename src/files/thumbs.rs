@@ -1,13 +1,13 @@
-//! Gambar mini sendiri (Rust + WIC) untuk berkas gambar yang tidak bisa dibuatkan gambar mini oleh Windows
-//! (2026-11-19, permintaan pengguna).
+//! Custom thumbnails (Rust + WIC) for image files Windows cannot create thumbnails for
+//! (2026-11-19, user request).
 //!
-//! Latar: folder Gambar ada di sync root OneDrive; Windows meminta gambar mini ke penyedia OneDrive
-//! ({021E4F06-...}), yang gagal (WTS_E_FAILEDEXTRACTION) bila OneDrive.exe tidak berjalan.
+//! Background: the Pictures folder lives in the OneDrive sync root; Windows asks the OneDrive provider for thumbnails
+//! ({021E4F06-...}), which fails (WTS_E_FAILEDEXTRACTION) when OneDrive.exe is not running.
 //!
-//! Cara kerja: tampilan memakai FVO_VISTALAYOUT (SysListView32, bukan DirectUI ItemsView) supaya custom draw bisa
-//! dipakai. SHELLDLL_DefView di-subclass; pada CDDS_ITEMPOSTPAINT, untuk berkas gambar ber-reparse-point (OneDrive)
-//! saat OneDrive mati, kotak ikon ditimpa gambar mini buatan sendiri. Gambar mini dibuat di satu thread latar
-//! (WIC, skala Fant, PBGRA) lalu dikirim sebagai HBITMAP; cache di thread UI dibatasi CACHE_BYTES (LRU).
+//! How it works: the view uses FVO_VISTALAYOUT (SysListView32, not the DirectUI ItemsView) so custom draw can
+//! be used. SHELLDLL_DefView is subclassed; on CDDS_ITEMPOSTPAINT, for reparse-point (OneDrive) image files
+//! while OneDrive is not running, the icon box is overdrawn with our own thumbnail. Thumbnails are made on one background
+//! thread (WIC, Fant scaling, PBGRA) and sent as an HBITMAP; the UI-thread cache is limited to CACHE_BYTES (LRU).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -83,16 +83,16 @@ static QUEUE: OnceLock<(Mutex<Vec<Req>>, Condvar)> = OnceLock::new();
 
 fn ready_msg() -> u32 {
     static M: OnceLock<u32> = OnceLock::new();
-    // SAFETY: nama pesan berakhir NUL.
+    // SAFETY: the message name is NUL-terminated.
     *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("W12FilesThumbReady")) })
 }
 
 fn now_ms() -> u64 {
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
 
-/// OneDrive.exe berjalan? Hasil disimpan 3 detik (snapshot proses tidak murah).
+/// Is OneDrive.exe running? The result is cached for 3 seconds (process snapshots are not cheap).
 fn onedrive_running() -> bool {
     let mut c = ONEDRIVE.borrow_mut();
     let t = now_ms();
@@ -103,9 +103,9 @@ fn onedrive_running() -> bool {
     c.1
 }
 
-/// Pasang di tampilan baru (dipanggil dari OnViewCreated). Hanya folder sistem berkas.
+/// Attach to a new view (called from OnViewCreated). File system folders only.
 pub(crate) fn attach(sv: &IShellView) {
-    // SAFETY: semua antarmuka dari tampilan yang hidup; PIDL dibebaskan.
+    // SAFETY: all interfaces come from the live view; PIDLs are freed.
     unsafe {
         let Ok(hwnd) = sv.GetWindow() else { return };
         let Ok(fv) = sv.cast::<IFolderView>() else { return };
@@ -158,7 +158,7 @@ unsafe extern "system" fn subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: 
     DefSubclassProc(h, m, wp, lp)
 }
 
-/// Jalur lengkap item ke-`i` tampilan `h`.
+/// Full path of item `i` in view `h`.
 unsafe fn item_path(h: HWND, i: i32) -> Option<String> {
     let views = VIEWS.borrow();
     let v = views.iter().find(|v| v.hwnd == h)?;
@@ -176,14 +176,14 @@ unsafe fn item_path(h: HWND, i: i32) -> Option<String> {
     out
 }
 
-/// Perlu gambar mini sendiri? Berkas gambar, placeholder/reparse OneDrive, dan OneDrive tidak berjalan.
+/// Need our own thumbnail? An image file, an OneDrive placeholder/reparse point, and OneDrive not running.
 fn needs_own(path: &str) -> bool {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if !EXTS.contains(&ext.as_str()) {
         return false;
     }
     let wz = crate::wide::to_wide_z(path);
-    // SAFETY: wz berakhir NUL.
+    // SAFETY: wz is NUL-terminated.
     let a = unsafe { GetFileAttributesW(PCWSTR(wz.as_ptr())) };
     a != u32::MAX && a & 0x400 != 0 && a & 0x10 == 0 && !onedrive_running()
 }
@@ -228,8 +228,8 @@ unsafe fn draw_item(h: HWND, lv: HWND, hdc: HDC, i: i32) {
     }
 }
 
-/// Tutup ikon generik dengan warna latar kotak (diambil dari sudutnya, jadi sorotan pilihan ikut), lalu gambar
-/// mini di tengah bawah seperti Explorer.
+/// Cover the generic icon with the box background color (taken from its corner, so the selection highlight carries over), then draw
+/// the thumbnail centered at the bottom like Explorer.
 unsafe fn paint(hdc: HDC, rc: &RECT, bmp: HBITMAP, w: i32, h: i32) {
     let bg = GetPixel(hdc, rc.left + 1, rc.top + 1);
     let br = CreateSolidBrush(bg);
@@ -259,10 +259,10 @@ fn on_ready(h: HWND, r: Res) {
     };
     if let Some(Entry::Ready { bmp, w, h, .. }) = c.0.insert(r.key, e) {
         c.1 = c.1.saturating_sub((w * h * 4) as usize);
-        // SAFETY: bitmap lama milik cache.
+        // SAFETY: the old bitmap belongs to the cache.
         let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
     }
-    // LRU: buang yang paling lama tidak dipakai sampai di bawah batas.
+    // LRU: evict the least recently used until under the limit.
     while c.1 > CACHE_BYTES {
         let oldest = c
             .0
@@ -272,7 +272,7 @@ fn on_ready(h: HWND, r: Res) {
         let Some((k, _)) = oldest else { break };
         if let Some(Entry::Ready { bmp, w, h, .. }) = c.0.remove(&k) {
             c.1 = c.1.saturating_sub((w * h * 4) as usize);
-            // SAFETY: bitmap milik cache.
+            // SAFETY: bitmap owned by the cache.
             let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
         }
     }
@@ -280,7 +280,7 @@ fn on_ready(h: HWND, r: Res) {
         c.0.retain(|_, e| matches!(e, Entry::Ready { .. }));
     }
     drop(c);
-    // SAFETY: jendela daftar anak tampilan ini.
+    // SAFETY: list window that is a child of this view.
     unsafe {
         if let Ok(lv) = FindWindowExW(Some(h), None, w!("SysListView32"), PCWSTR::null()) {
             let _ = InvalidateRect(Some(lv), None, false);
@@ -295,7 +295,7 @@ fn enqueue(r: Req) {
     });
     if let Ok(mut v) = q.0.lock() {
         if v.len() >= QUEUE_MAX {
-            v.remove(0); // tertua dibuang; dijadwal ulang saat item itu dilukis lagi (Pending > 4 dtk)
+            v.remove(0); // the oldest is dropped; rescheduled when that item is painted again (Pending > 4 s)
         }
         v.push(r);
         q.1.notify_one();
@@ -303,7 +303,7 @@ fn enqueue(r: Req) {
 }
 
 fn worker() {
-    // SAFETY: inisialisasi COM thread ini sekali.
+    // SAFETY: initialize COM on this thread once.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let wic: Option<IWICImagingFactory> = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok();
     let Some((m, cv)) = QUEUE.get() else { return };
@@ -316,11 +316,11 @@ fn worker() {
                     Err(_) => return,
                 };
             }
-            v.pop().unwrap() // terbaru dulu: item yang sedang terlihat setelah gulir cepat
+            v.pop().unwrap() // newest first: items visible after fast scrolling
         };
         let (bmp, w, h) = wic.as_ref().and_then(|f| make(f, &req.path, req.size)).unwrap_or((0, 0, 0));
         let res = Box::into_raw(Box::new(Res { key: req.key, bmp, w, h }));
-        // SAFETY: hwnd tampilan; bila gagal kirim, sumber daya dibebaskan di sini.
+        // SAFETY: view hwnd; if sending fails, resources are freed here.
         unsafe {
             if PostMessageW(Some(HWND(req.hwnd as *mut c_void)), ready_msg(), WPARAM(0), LPARAM(res as isize)).is_err() {
                 let r = Box::from_raw(res);
@@ -332,10 +332,10 @@ fn worker() {
     }
 }
 
-/// Dekode `path` dan skalakan agar muat dalam kotak `size` (tanpa diperbesar). Hasil: HBITMAP PBGRA atas-ke-bawah.
+/// Decode `path` and scale it to fit in a `size` box (never enlarged). Result: a top-down PBGRA HBITMAP.
 fn make(f: &IWICImagingFactory, path: &str, size: i32) -> Option<(isize, i32, i32)> {
     let wz = crate::wide::to_wide_z(path);
-    // SAFETY: antarmuka WIC dipakai di thread ini saja; buffer DIB berukuran w*h*4.
+    // SAFETY: WIC interfaces are used on this thread only; the DIB buffer is w*h*4 bytes.
     unsafe {
         let dec = f.CreateDecoderFromFilename(PCWSTR(wz.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
         let frame = dec.GetFrame(0).ok()?;

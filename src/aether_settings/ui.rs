@@ -1,5 +1,5 @@
-//! Jendela AetherRS Settings: navigasi + pencarian di kiri, kartu pengaturan berkelompok di kanan,
-//! digambar Direct2D/DirectWrite. Perubahan langsung disimpan ke settings.ini lalu shell diminta memuat ulang.
+//! AetherRS Settings window: navigation + search on the left, grouped settings cards on the right,
+//! drawn with Direct2D/DirectWrite. Changes are saved to settings.ini immediately and the shell is asked to reload.
 
 use super::canvas::{Canvas, Font};
 use super::model::{self, Item, Kind, Page, Store};
@@ -27,7 +27,7 @@ const T_STATUS: usize = 1;
 const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
 const T_ARM: usize = 4;
-const COPY_PAGE: usize = 0x5047; // 'PG': --page dari instans kedua
+const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
 
@@ -40,7 +40,7 @@ enum Hit {
     Reset,
 }
 
-/// Satu baris tampilan: subjudul, kartu pengaturan (halaman, item), atau tombol reset halaman.
+/// One display row: subheading, settings card (page, item), or the page reset button.
 #[derive(Clone, PartialEq)]
 enum Entry {
     Head(String),
@@ -82,9 +82,9 @@ struct App {
     pages: Vec<Page>,
     page: usize,
     search: String,
-    /// Kotak cari sedang menerima ketikan.
+    /// The search box is receiving typing.
     caret_on: bool,
-    /// Fase kedip kursor teks.
+    /// Text cursor blink phase.
     caret_vis: bool,
     entries: Vec<Entry>,
     tops: Vec<f32>,
@@ -101,9 +101,11 @@ struct App {
     dark: bool,
     scale: f32,
     pal: Pal,
-    /// Kanvas piksel; dibuang saat jendela diminimalkan agar RAM kembali kecil.
+    /// Pixel canvas; dropped while minimized so RAM usage stays small.
     cv: Option<Canvas>,
     fonts: Fonts,
+    /// AetherRS logo for the navigation header: (pixel size, icon loaded at that size).
+    logo: std::cell::Cell<(i32, HICON)>,
     hits: RefCell<Vec<(Hit, D2D_RECT_F)>>,
 }
 
@@ -111,7 +113,7 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
+pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
@@ -127,11 +129,11 @@ fn inside(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-/// Warna aksen seperti Windows 11: Light2 untuk tema gelap, Dark1 untuk tema terang (AccentPalette).
-fn accent(dark: bool) -> D2D1_COLOR_F {
+/// Accent color like Windows 11: Light2 for the dark theme, Dark1 for the light theme (AccentPalette).
+pub(crate) fn accent(dark: bool) -> D2D1_COLOR_F {
     let mut buf = [0u8; 32];
     let mut n = buf.len() as u32;
-    // SAFETY: buffer lokal 32 byte, panjang dikirim lewat n.
+    // SAFETY: local 32-byte buffer, length passed via n.
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -194,7 +196,7 @@ fn palette(dark: bool) -> Pal {
     }
 }
 
-/// Tema aplikasi mengikuti tema AetherRS (`[shell] theme`).
+/// The app theme follows the AetherRS theme (`[shell] theme`).
 fn want_dark(store: &Store) -> bool {
     match store.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
@@ -221,14 +223,14 @@ fn make_fonts(scale: f32) -> Fonts {
 fn apply_frame(h: HWND, dark: bool) {
     let d = BOOL(dark as i32);
     let mica: i32 = 2; // DWMSBT_MAINWINDOW
-    // SAFETY: atribut DWM dengan pointer ke nilai lokal.
+    // SAFETY: DWM attributes with pointers to local values.
     unsafe {
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const i32 as _, 4);
     }
 }
 
-// ---------------------------------------------------------------- keadaan dan alur
+// ---------------------------------------------------------------- state and flow
 
 impl App {
     fn item(&self, p: usize, i: usize) -> &Item {
@@ -239,7 +241,7 @@ impl App {
         !self.search.trim().is_empty()
     }
 
-    /// Bangun ulang daftar baris untuk halaman aktif atau hasil pencarian.
+    /// Rebuild the row list for the active page or the search results.
     fn rebuild(&mut self) {
         let mut out = Vec::new();
         let mut last = String::new();
@@ -287,10 +289,10 @@ impl App {
         self.scroll_to = 0.0;
     }
 
-    /// Pastikan kanvas sesuai ukuran klien.
+    /// Make sure the canvas matches the client size.
     fn ensure_canvas(&mut self) {
         let mut rc = RECT::default();
-        // SAFETY: handle jendela valid selama App hidup.
+        // SAFETY: the window handle is valid while App lives.
         unsafe {
             let _ = GetClientRect(self.h, &mut rc);
         }
@@ -301,10 +303,10 @@ impl App {
         }
     }
 
-    /// Ukuran klien dalam DIP.
+    /// Client size in DIP.
     fn size(&self) -> (f32, f32) {
         let mut rc = RECT::default();
-        // SAFETY: handle jendela valid.
+        // SAFETY: valid window handle.
         unsafe {
             let _ = GetClientRect(self.h, &mut rc);
         }
@@ -321,13 +323,13 @@ impl App {
 
     fn scroll_by(&mut self, d: f32) {
         self.scroll_to = (self.scroll_to + d).clamp(0.0, self.max_scroll());
-        // SAFETY: timer milik jendela ini.
+        // SAFETY: timer owned by this window.
         unsafe {
             let _ = SetTimer(Some(self.h), T_ANIM, 15, None);
         }
     }
 
-    /// Satu langkah animasi gulir. Mengembalikan false bila sudah sampai.
+    /// One scroll animation step. Returns false when finished.
     fn anim_step(&mut self) -> bool {
         let d = self.scroll_to - self.scroll;
         if d.abs() < 0.5 {
@@ -355,16 +357,16 @@ impl App {
     fn set_status(&mut self, s: String, ok: bool) {
         self.status = s;
         self.status_ok = ok;
-        // SAFETY: timer milik jendela ini.
+        // SAFETY: timer owned by this window.
         unsafe {
             let _ = SetTimer(Some(self.h), T_STATUS, 4000, None);
         }
     }
 
-    /// Setelah menulis settings.ini: beri tahu shell dan perbarui tema aplikasi bila perlu.
+    /// After writing settings.ini: notify the shell and update the app theme if needed.
     fn changed(&mut self, what: &str) {
         self.shell_ok = model::notify_shell();
-        let msg = if self.shell_ok { format!("{what} · diterapkan") } else { format!("{what} · tersimpan, berlaku saat AetherRS berjalan") };
+        let msg = if self.shell_ok { format!("{what} · applied") } else { format!("{what} · saved, takes effect when AetherRS is running") };
         self.set_status(msg, true);
         let dark = want_dark(&self.store);
         if dark != self.dark {
@@ -374,7 +376,7 @@ impl App {
         }
     }
 
-    /// Alasan baris terkunci, mis. "Hanya berlaku saat Notch aktif".
+    /// Why a row is locked, e.g. "Only applies when Notch is on".
     fn req_reason(&self, it: &Item) -> String {
         let Some(r) = it.req else { return String::new() };
         let dep = self.pages.iter().flat_map(|p| p.items.iter()).find(|d| d.sec == r.sec && d.key == r.key);
@@ -382,22 +384,22 @@ impl App {
             Some(d) => match &d.kind {
                 Kind::Choice { opts, .. } => {
                     let label = opts.iter().find(|(v, _)| *v == r.want).map_or(r.want, |(_, l)| *l);
-                    format!("Hanya berlaku saat {}: {}", d.title, label)
+                    format!("Only applies when {}: {}", d.title, label)
                 }
-                _ => format!("Hanya berlaku saat {} {}", d.title, if r.want == "1" { "aktif" } else { "nonaktif" }),
+                _ => format!("Only applies when {} is {}", d.title, if r.want == "1" { "on" } else { "off" }),
             },
-            None => "Tidak tersedia".into(),
+            None => "Not available".into(),
         }
     }
 
-    /// Aktifkan baris entri `e` (sakelar dibalik, aksi dijalankan). `opt` = opsi pilihan yang diklik.
+    /// Activate entry `e` (toggle flipped, action run). `opt` = the clicked choice option.
     fn activate(&mut self, e: usize, opt: Option<usize>) {
         let (p, i) = match self.entries.get(e) {
             Some(Entry::Row(p, i)) => (*p, *i),
             Some(Entry::Reset) => return self.reset(),
             _ => return,
         };
-        // Ok(Some(teks)) = tersimpan; Ok(None) = tidak berubah; Err((teks, ok)) = status saja.
+        // Ok(Some(text)) = saved; Ok(None) = unchanged; Err((text, ok)) = status only.
         let res: Result<Option<String>, (String, bool)> = {
             let it = self.item(p, i);
             let title = it.title;
@@ -408,9 +410,12 @@ impl App {
                     Kind::Toggle { .. } | Kind::ListMember { .. } => {
                         let on = !self.store.toggle(it);
                         if self.store.set_toggle(it, on) {
-                            Ok(Some(format!("{title} {}", if on { "aktif" } else { "nonaktif" })))
+                            if it.sec == "apps" {
+                                crate::apps::sync();
+                            }
+                            Ok(Some(format!("{title} {}", if on { "on" } else { "off" })))
                         } else {
-                            Err((format!("Gagal menulis {}", self.store.ini.display()), false))
+                            Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
                     Kind::Choice { opts, .. } => {
@@ -421,7 +426,7 @@ impl App {
                         } else if self.store.set_choice(it, next) {
                             Ok(Some(format!("{title}: {}", opts[next].1)))
                         } else {
-                            Err((format!("Gagal menulis {}", self.store.ini.display()), false))
+                            Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
                     Kind::Action(a) => Err((model::run_action(*a), true)),
@@ -435,19 +440,19 @@ impl App {
         }
     }
 
-    /// Kembalikan halaman ke bawaan: klik pertama meminta konfirmasi, klik kedua (≤ 4 dtk) menjalankan.
+    /// Reset the page to defaults: the first click asks for confirmation, the second click (<= 4 s) runs it.
     fn reset(&mut self) {
         let pg = &self.pages[self.page];
         let title = pg.title;
         let custom = pg.items.iter().filter(|it| self.store.is_custom(it)).count();
         if custom == 0 {
             self.reset_armed = false;
-            self.set_status(format!("{title} sudah memakai pengaturan bawaan"), true);
+            self.set_status(format!("{title} already uses the default settings"), true);
             return;
         }
         if !self.reset_armed {
             self.reset_armed = true;
-            // SAFETY: timer milik jendela ini.
+            // SAFETY: timer owned by this window.
             unsafe {
                 let _ = SetTimer(Some(self.h), T_ARM, 4000, None);
             }
@@ -455,7 +460,10 @@ impl App {
         }
         self.reset_armed = false;
         let n = self.store.reset_page(&self.pages[self.page]);
-        self.changed(&format!("{n} pengaturan {title} dikembalikan ke bawaan"));
+        if self.pages[self.page].id == "apps" {
+            crate::apps::sync();
+        }
+        self.changed(&format!("{n} {title} setting(s) reset to default"));
     }
 
     fn step_choice(&mut self, e: usize, delta: i32) {
@@ -472,7 +480,7 @@ impl App {
         matches!(self.entries.get(e), Some(Entry::Row(..)) | Some(Entry::Reset))
     }
 
-    /// Pindahkan fokus ke entri berikutnya/sebelumnya yang bisa difokus.
+    /// Move focus to the next/previous focusable entry.
     fn move_focus(&mut self, down: bool) {
         let n = self.entries.len();
         if n == 0 {
@@ -499,7 +507,7 @@ impl App {
         }
     }
 
-    /// Gulir agar entri `e` terlihat.
+    /// Scroll so entry `e` is visible.
     fn reveal(&mut self, e: usize) {
         let top = self.tops[e];
         let bottom = top + ROW_H;
@@ -522,13 +530,13 @@ impl App {
         }
     }
 
-    /// Spasi masuk ke kotak cari hanya bila sedang mengetik kueri.
+    /// Space goes to the search box only while typing a query.
     fn space_types(&self) -> bool {
         self.caret_on && self.searching()
     }
 
     fn key(&mut self, vk: u16) -> bool {
-        // SAFETY: GetKeyState tanpa efek samping.
+        // SAFETY: GetKeyState has no side effects.
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         let np = self.pages.len();
@@ -578,7 +586,7 @@ impl App {
                 } else if self.caret_on {
                     self.caret_on = false;
                 } else {
-                    // SAFETY: jendela milik thread ini.
+                    // SAFETY: window owned by this thread.
                     unsafe {
                         let _ = PostMessageW(Some(self.h), WM_CLOSE, WPARAM(0), LPARAM(0));
                     }
@@ -596,7 +604,7 @@ impl App {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
-        // Opsi pilihan didaftarkan setelah barisnya, jadi dicari dari belakang.
+        // Choice options are registered after their row, so search from the end.
         self.hits.borrow().iter().rev().find(|(_, r)| inside(r, x, y)).map(|(h, _)| *h)
     }
 
@@ -628,7 +636,7 @@ impl App {
         }
     }
 
-    /// Kursor tangan hanya di elemen yang bisa diklik.
+    /// Hand cursor only over clickable elements.
     fn hot_clickable(&self) -> bool {
         match self.hot {
             Some(Hit::Row(e)) => matches!(self.entries.get(e), Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. }) && self.store.req_ok(self.item(*p, *i))),
@@ -638,7 +646,7 @@ impl App {
     }
 }
 
-// ---------------------------------------------------------------- menggambar
+// ---------------------------------------------------------------- drawing
 
 impl App {
     fn fill(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F) {
@@ -694,14 +702,46 @@ impl App {
         }
     }
 
+    /// The AetherRS logo at `dip` size for the current DPI, loaded from the exe's icon resource at that exact
+    /// pixel size (sharp at every scale) and kept until the scale changes.
+    fn logo_icon(&self, dip: f32) -> HICON {
+        let px = (dip * self.scale).round() as i32;
+        let (have, icon) = self.logo.get();
+        if have == px && !icon.0.is_null() {
+            return icon;
+        }
+        // SAFETY: the old icon was loaded below and is not used after this; the new one comes from our own
+        // module's resource 1.
+        let new = unsafe {
+            if !icon.0.is_null() {
+                let _ = DestroyIcon(icon);
+            }
+            let Ok(hinst) = GetModuleHandleW(None) else {
+                self.logo.set((0, HICON::default()));
+                return HICON::default();
+            };
+            LoadImageW(Some(hinst.into()), PCWSTR(1 as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)
+                .map(|h| HICON(h.0))
+                .unwrap_or_default()
+        };
+        self.logo.set((px, new));
+        new
+    }
+
     fn draw_nav(&self, h: f32) {
         let p = self.pal;
-        // Logo kecil: persegi membulat beraksen dengan huruf A.
-        self.fill(rf(24.0, 22.0, 46.0, 44.0), 6.0, p.accent);
-        self.text("A", &self.fonts.center, rf(24.0, 22.0, 46.0, 44.0), p.on_accent);
+        // AetherRS logo (app icon resource 1); the accent "A" square only if it cannot be loaded.
+        let logo = self.logo_icon(22.0);
+        match (&self.cv, logo.0.is_null()) {
+            (Some(cv), false) => cv.icon(logo, 24.0, 22.0, 22.0),
+            _ => {
+                self.fill(rf(24.0, 22.0, 46.0, 44.0), 6.0, p.accent);
+                self.text("A", &self.fonts.center, rf(24.0, 22.0, 46.0, 44.0), p.on_accent);
+            }
+        }
         self.text("AetherRS Settings", &self.fonts.h, rf(56.0, 20.0, NAV_W, 46.0), p.text);
 
-        // Kotak cari.
+        // Search box.
         let sr = rf(16.0, 62.0, NAV_W - 16.0, 96.0);
         let s_hot = self.hot == Some(Hit::Search);
         self.fill(sr, 6.0, p.field);
@@ -712,7 +752,7 @@ impl App {
         self.text("\u{E721}", &self.fonts.icon_s, rf(sr.right - 34.0, sr.top, sr.right - 8.0, sr.bottom), p.sub);
         let tx = rf(sr.left + 12.0, sr.top, sr.right - 36.0, sr.bottom);
         if self.search.is_empty() {
-            self.text("Cari pengaturan", &self.fonts.body, tx, p.faint);
+            self.text("Find a setting", &self.fonts.body, tx, p.faint);
         } else {
             self.text(&self.search, &self.fonts.body, tx, p.text);
         }
@@ -722,7 +762,7 @@ impl App {
         }
         self.push_hit(Hit::Search, sr);
 
-        // Halaman.
+        // Pages.
         let mut y = 112.0;
         for (i, pg) in self.pages.iter().enumerate() {
             let r = rf(12.0, y, NAV_W - 12.0, y + 40.0);
@@ -740,10 +780,10 @@ impl App {
             y += 44.0;
         }
 
-        // Status shell di bawah navigasi.
+        // Shell status below the navigation.
         let fy = h - 40.0;
         self.circle(30.0, fy + 12.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
-        let s = if self.shell_ok { "AetherRS berjalan" } else { "AetherRS tidak berjalan" };
+        let s = if self.shell_ok { "AetherRS is running" } else { "AetherRS is not running" };
         self.text(s, &self.fonts.small, rf(42.0, fy, NAV_W - 16.0, fy + 24.0), p.sub);
     }
 
@@ -754,11 +794,11 @@ impl App {
         let (title, sub) = if self.searching() {
             let n = self.entries.iter().filter(|e| matches!(e, Entry::Row(..))).count();
             let sub = if n == 0 {
-                format!("Tidak ada pengaturan yang cocok dengan \"{}\"", self.search.trim())
+                format!("No settings match \"{}\"", self.search.trim())
             } else {
-                format!("{n} pengaturan cocok dengan \"{}\" · Esc untuk kembali", self.search.trim())
+                format!("{n} setting(s) match \"{}\" · Esc to go back", self.search.trim())
             };
-            ("Hasil pencarian".to_string(), sub)
+            ("Search results".to_string(), sub)
         } else {
             let pg = &self.pages[self.page];
             (pg.title.to_string(), pg.subtitle.to_string())
@@ -781,7 +821,7 @@ impl App {
         }
         cv.set_clip(None);
 
-        // Scrollbar tipis bila isi lebih tinggi dari tampilan.
+        // Thin scrollbar when the content is taller than the view.
         let ms = self.max_scroll();
         if ms > 0.0 {
             let vh = self.view_h();
@@ -805,7 +845,7 @@ impl App {
         }
         self.push_hit(Hit::Row(e), r);
 
-        // Penanda "diubah dari bawaan".
+        // "Changed from default" marker.
         if enabled && self.store.is_custom(it) {
             self.circle(x0 + 10.0, y + 24.0, 3.0, p.accent);
         }
@@ -821,7 +861,7 @@ impl App {
         self.text(it.title, &self.fonts.body, rf(x0 + 20.0, ty, tx1, ty + 22.0), tc);
         self.text(&desc, &self.fonts.small, rf(x0 + 20.0, ty + 22.0, tx1, ty + 42.0), dc);
         if self.searching() {
-            // Lokasi baris pada hasil pencarian.
+            // Row location in search results.
             let loc = format!("{} › {}", self.pages[pi].title, if it.group.is_empty() { self.pages[pi].subtitle } else { it.group });
             self.text(&loc, &self.fonts.small, rf(x0 + 20.0, ty + 40.0, tx1, ty + 58.0), alpha(p.accent, 0.9));
         }
@@ -842,7 +882,7 @@ impl App {
                     self.stroke(rf(tr.left + 0.5, tr.top + 0.5, tr.right - 0.5, tr.bottom - 0.5), th / 2.0, if enabled { p.sub } else { p.faint }, 1.0);
                     self.circle(tr.left + 10.0, cy, if hot { 6.0 } else { 5.0 }, if enabled { p.sub } else { p.faint });
                 }
-                let label = if on { "Aktif" } else { "Nonaktif" };
+                let label = if on { "On" } else { "Off" };
                 self.text(label, &self.fonts.body, rf(right - tw - 90.0, cy - 11.0, right - tw - 12.0, cy + 11.0), tc);
             }
             Kind::Choice { opts, .. } => {
@@ -872,8 +912,8 @@ impl App {
             }
             Kind::Action(a) => {
                 let (label, glyph) = match a {
-                    model::Act::ClearRunHistory => ("Hapus", '\u{E74D}'),
-                    _ => ("Buka", '\u{E8A7}'),
+                    model::Act::ClearRunHistory => ("Clear", '\u{E74D}'),
+                    _ => ("Open", '\u{E8A7}'),
                 };
                 let br = rf(right - 112.0, cy - 16.0, right, cy + 16.0);
                 self.fill(br, 6.0, if hot { p.nav_sel } else { p.field });
@@ -886,7 +926,7 @@ impl App {
 
     fn draw_reset(&self, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
-        let label = if self.reset_armed { "Klik lagi untuk mengembalikan halaman ini ke bawaan" } else { "Kembalikan halaman ini ke bawaan" };
+        let label = if self.reset_armed { "Click again to reset this page to defaults" } else { "Reset this page to defaults" };
         let wtxt = self.text_w(label, &self.fonts.body) + 48.0;
         let r = rf(x0, y + 14.0, (x0 + wtxt).min(x1), y + 46.0);
         let hot = self.hot == Some(Hit::Reset);
@@ -903,7 +943,7 @@ impl App {
         self.push_hit(Hit::Reset, r);
     }
 
-    /// Pil status di pojok kanan bawah.
+    /// Status pill in the bottom right corner.
     fn draw_status(&self, w: f32, h: f32) {
         if self.status.is_empty() {
             return;
@@ -920,15 +960,15 @@ impl App {
     }
 }
 
-// ---------------------------------------------------------------- jendela
+// ---------------------------------------------------------------- window
 
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    // try_borrow_mut: ShellExecute bisa memompa pesan saat App sedang dipinjam; pesan itu dilewati.
+    // try_borrow_mut: ShellExecute can pump messages while App is borrowed; those messages are skipped.
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
 fn redraw(h: HWND) {
-    // SAFETY: handle jendela valid.
+    // SAFETY: valid window handle.
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
     }
@@ -940,7 +980,7 @@ fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
     (x / scale, y / scale)
 }
 
-/// Simpan posisi jendela dan halaman terakhir.
+/// Save the window position and the last page.
 fn save_window(h: HWND, page: &str) {
     let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     // SAFETY: struktur lokal.
@@ -952,7 +992,7 @@ fn save_window(h: HWND, page: &str) {
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_PAGE, page);
 }
 
-/// Pulihkan posisi tersimpan bila masih berada di sebuah monitor. Mengembalikan false bila tidak ada.
+/// Restore the saved position if it is still on a monitor. Returns false when there is none.
 fn restore_window(h: HWND) -> bool {
     let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, REG_RECT) else { return false };
     let v: Vec<i32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -960,7 +1000,7 @@ fn restore_window(h: HWND) -> bool {
         return false;
     }
     let r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
-    // SAFETY: rect lokal; jendela milik proses ini.
+    // SAFETY: local rect; window owned by this process.
     unsafe {
         if MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null() {
             return false;
@@ -988,7 +1028,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_SIZE => {
             with_app(|a| {
                 if wp.0 as u32 == SIZE_MINIMIZED {
-                    // Diminimalkan: lepas buffer piksel; dibuat ulang saat tampil lagi.
+                    // Minimized: release the pixel buffer; recreated when shown again.
                     a.cv = None;
                 }
                 let ms = a.max_scroll();
@@ -1059,7 +1099,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             DefWindowProcW(h, m, wp, lp)
         }
         WM_CHAR => {
-            // Ketik di mana saja untuk mencari (karakter kontrol ditangani WM_KEYDOWN).
+            // Type anywhere to search (control characters are handled by WM_KEYDOWN).
             let c = char::from_u32(wp.0 as u32).unwrap_or('\0');
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let space_ok = c != ' ' || with_app(|a| a.space_types()).unwrap_or(false);
@@ -1081,7 +1121,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     }
                 }
                 T_CARET => {
-                    // Hanya gambar ulang bila kursor teks memang tampil.
+                    // Only redraw when the text cursor is actually visible.
                     if !with_app(|a| {
                         a.caret_vis = !a.caret_vis;
                         a.caret_on
@@ -1126,7 +1166,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_ACTIVATE => {
             let active = (wp.0 & 0xFFFF) != 0;
             with_app(|a| {
-                // Kembali ke jendela: baca ulang status shell.
+                // Back to the window: re-read the shell status.
                 a.shell_ok = model::shell_running();
                 if !active {
                     a.caret_on = false;
@@ -1157,9 +1197,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     }
 }
 
-/// Kirim `--page` ke instans yang sudah terbuka lalu aktifkan jendelanya.
+/// Send `--page` to the already open instance, then activate its window.
 fn forward_to(prev: HWND, page: Option<&str>) {
-    // SAFETY: data COPYDATA hidup selama SendMessageW.
+    // SAFETY: COPYDATA data lives for the duration of SendMessageW.
     unsafe {
         if let Some(id) = page {
             let u: Vec<u16> = id.encode_utf16().collect();
@@ -1173,10 +1213,10 @@ fn forward_to(prev: HWND, page: Option<&str>) {
     }
 }
 
-/// Titik masuk. `--page=<id>` membuka halaman tertentu (appearance, dock, notch, input, search, files, system).
+/// Entry point. `--page=<id>` opens a specific page (appearance, dock, notch, input, search, files, system).
 pub fn run() -> i32 {
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
-    // SAFETY: inisialisasi proses dan jendela standar Win32.
+    // SAFETY: standard Win32 process and window initialization.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if let Ok(prev) = FindWindowW(CLASS, PCWSTR::null()) {
@@ -1186,14 +1226,20 @@ pub fn run() -> i32 {
             }
         }
         let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
-        let icon = LoadIconW(Some(hinst.into()), PCWSTR(1 as _)).unwrap_or_default();
+        // AetherRS logo, each size loaded from the icon resource so the title bar and taskbar stay sharp.
+        let load = |m: SYSTEM_METRICS_INDEX| {
+            let s = GetSystemMetrics(m);
+            LoadImageW(Some(hinst.into()), PCWSTR(1 as _), IMAGE_ICON, s, s, LR_DEFAULTCOLOR)
+                .map(|h| HICON(h.0))
+                .unwrap_or_default()
+        };
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst.into(),
-            hIcon: icon,
-            hIconSm: icon,
+            hIcon: load(SM_CXICON),
+            hIconSm: load(SM_CXSMICON),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()
@@ -1250,13 +1296,14 @@ pub fn run() -> i32 {
                 cv: None,
                 fonts,
                 hits: RefCell::new(Vec::new()),
+                logo: std::cell::Cell::new((0, HICON::default())),
             };
             app.rebuild();
             *a.borrow_mut() = Some(app);
         });
         let _ = SetTimer(Some(h), T_CARET, 530, None);
         if !restore_window(h) {
-            // Ukuran awal 1080x740 DIP di tengah area kerja.
+            // Initial size 1080x740 DIP centered in the work area.
             let (ww, wh) = ((1080.0 * scale) as i32, (740.0 * scale) as i32);
             let mut work = RECT::default();
             let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));

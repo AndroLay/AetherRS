@@ -822,6 +822,8 @@ pub fn pills_to_desk(desk: Option<HWND>) {
     DESK_Z_DIRTY.set(false);
     let desk: HWND = match desk {
         Some(d) if !d.0.is_null() => d,
+        // Our own desktop first: while the UWP host runs, Explorer's "Progman" sits below it.
+        _ if !DESK.get().0.is_null() => DESK.get(),
         _ => unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default(),
     };
     let mut after = HWND_BOTTOM;
@@ -1564,6 +1566,12 @@ fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
 /// `MicaResolveWallpaperPath` (C++ 2059-2069): wallpaper aktif; bila berkas tidak ada, pakai salinan
 /// `TranscodedWallpaper` di `%APPDATA%` (Slideshow/Spotlight).
 pub(crate) fn mica_resolve_wallpaper_path() -> String {
+    // AetherRS slideshow picture first, so the glass matches the desktop (slideshow.rs).
+    if let Some(p) = super::slideshow::slideshow_current() {
+        if p.encode_utf16().count() < MICA_PATH_MAX {
+            return p;
+        }
+    }
     let mut buf = [0u16; MICA_PATH_MAX];
     // SAFETY: buf berukuran MICA_PATH_MAX; uiparam = kapasitas dalam karakter (C++ 2063).
     unsafe {
@@ -1576,6 +1584,13 @@ pub(crate) fn mica_resolve_wallpaper_path() -> String {
     }
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let path = String::from_utf16_lossy(&buf[..len]);
+    // Solid color background: Windows clears the path; the old TranscodedWallpaper copy must not show.
+    if path.is_empty()
+        && crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType")
+            == Some(1)
+    {
+        return path;
+    }
     let missing = path.is_empty() || {
         let w = to_wide_z(&path);
         // SAFETY: w berakhir NUL.
@@ -1792,8 +1807,8 @@ pub fn mica_load() -> bool {
         blue += ((p[0] as u32 + b as u32 * inv + 127) / 255) as u64;
     }
     WALLPAPER_TINT.set(w12_average_rgb(red, green, blue, (tw * th) as u32));
-    if !GLASS.get() {
-        return false; // C++ 2158
+    if !super::core_c1::glass_wanted() {
+        return false; // C++ 2158; also off with Windows' Transparency effects
     }
     for p in px.chunks_exact_mut(4) {
         p[3] = 255; // kaca selalu padat; transparansi diatur lapisan warna di atasnya (C++ 2159)
@@ -1896,7 +1911,7 @@ fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
 /// `MicaCaptureFullscreen` (C++ 2166–2235): ambil wallpaper dari layar penuh sebagai kaca.
 /// `true` bila kaca diganti. Dipanggil saat mode layar penuh aktif.
 pub fn mica_capture_fullscreen() -> bool {
-    if !GLASS.get() {
+    if !super::core_c1::glass_wanted() {
         return false; // C++ 2168
     }
     let Some(wic) = WIC.borrow().as_ref().cloned() else {

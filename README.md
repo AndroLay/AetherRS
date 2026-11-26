@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/aetherrs-256.png" width="128" alt="AetherRS logo"></p>
+
 <h1 align="center">AetherRS</h1>
 
 <p align="center">
@@ -43,7 +45,7 @@ Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHo
 | --- | --- |
 | Heavy shell footprint & bloated taskbar | Native Win32 + Direct2D/DirectWrite shell; all 5 release binaries total **2.96 MB** |
 | No live top-edge media/status hub | Interactive **Notch** with GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
-| Slow File Explorer without an integrated terminal | **AetherRS Files** (`win12files.exe`): `IExplorerBrowser` compatibility (keeps native context menus & shell extensions) + tabs, breadcrumbs, folder watcher, and an embedded **F4 ConPTY terminal** |
+| Slow File Explorer without an integrated terminal | **File Explorer** (`win12files.exe`): `IExplorerBrowser` compatibility (keeps native context menus & shell extensions) + tabs, breadcrumbs, folder watcher, and an embedded **F4 ConPTY terminal** |
 | Aggressive background apps competing for RAM/GPU | **Resource Governor** (`win12gov.exe`): non-admin EcoQoS, memory, and GPU priority control with a game & anti-cheat allowlist |
 | Risky shell replacements that lock users out | **Reversible by design**: `win12boot` falls back to `explorer.exe` automatically on crash loops, plus `uninstall-win12-rust.ps1 -DryRun` |
 
@@ -70,12 +72,14 @@ Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHo
 - Type anywhere to search all settings (`Ctrl+F`, `Esc` clears). Keyboard: arrows/Tab move focus, `Space`/`Enter` toggle, `←/→` change options, `Ctrl+Tab`/`Ctrl+PgUp/PgDn` switch pages.
 - Follows the AetherRS theme and the Windows accent color, remembers its window position and last page, and is single-instance (a second launch with `--page` is forwarded to the open window).
 
-### AetherRS Files (`win12files.exe`)
+### File Explorer (`win12files.exe`)
+
+Shown as **File Explorer** in Start, Win+X, the taskbar and the window title. AetherRS Settings > File > *File Explorer yang dipakai* chooses between this enhanced File Explorer (default) and the stock Windows File Explorer (`[files] own=1/0` in `settings.ini`).
 - Built on `IExplorerBrowser` so Windows context menus, OneDrive icons, thumbnails, and third-party shell extensions continue to work natively.
 - Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, per-folder view-state persistence, live folder change watcher, and background indexed search.
-- **Embedded ConPTY terminal (`F4`)** with bidirectional working-directory sync (OSC 7 / OSC 9;9) — switching folders in the file manager follows in the shell and vice versa.
-- **Dolphin-style workflow:** split view (`F3`, `Tab` switches pane, `Shift+F5`/`Shift+F6` copy/move to the other pane), live filter while typing in the search box (substring or `*.md` glob, `Ctrl+I`), duplicate (`Ctrl+D`), batch rename with a `#` pattern (`F2` on several items), invert selection (`Ctrl+Shift+A`), hidden files toggle (`Ctrl+H` / `Alt+.`), Quick access pinning (`Ctrl+B`), check-box selection mode (`Ctrl+Shift+Space`), and a status bar with selection size (folders included, computed in the background), free disk space, and an icon zoom slider. File operations go through `IFileOperation`, so they are undoable with `Ctrl+Z`.
-- **Metadata, services and flat view:** star rating (`Ctrl+Shift+0`..`5`) and tags (`Ctrl+Shift+K`, separated by `;`) written to the Windows property store (only for file types that support them, e.g. JPEG/Office; plain text does not), shown in the status bar together with a folder summary (`isi: N berkas, M folder`); a custom service menu (`Ctrl+Shift+L` or `⋯ > Layanan`) defined in `settings.ini` as `[services]` `Name=command` lines with `%F` (all selected), `%f` (first selected) and `%d` (current folder); and a flat view (`Ctrl+Shift+F`, `Esc` to return) listing everything in the folder and its subfolders with a folder column. An expandable in-place tree like Dolphin's is not possible with the native Windows item view, so the flat view stands in for it.
+- **Embedded ConPTY terminal (``Ctrl+Shift+` ``, focus with ``Ctrl+` ``)** with bidirectional working-directory sync (OSC 7 / OSC 9;9) — switching folders in the file manager follows in the shell and vice versa.
+- **Dolphin-style workflow:** split view (`Ctrl+Shift+S`, `Tab` switches pane, `Shift+F5`/`Shift+F6` copy/move to the other pane), live filter while typing in the search box (substring or `*.md` glob, `Ctrl+I`), duplicate (`Ctrl+Shift+D`), batch rename with a `#` pattern (`F2` on several items), invert selection (`Ctrl+Shift+A`), hidden files toggle (`Ctrl+H` / `Alt+.`), Quick access pinning (`Ctrl+B`), check-box selection mode (`Ctrl+Shift+Space`), and a status bar with selection size (folders included, computed in the background), free disk space, and an icon zoom slider. File operations go through `IFileOperation`, so they are undoable with `Ctrl+Z`. Explorer shortcuts take precedence over Dolphin ones: `F3`/`Ctrl+F`/`Ctrl+E` search, `F4`/`Alt+D`/`Ctrl+L` address bar, `Ctrl+D` delete, `Backspace` back, `F11` full screen.
+- **Metadata, services and flat view:** star rating (`Alt+0`..`5`) and tags (`Ctrl+Shift+K`, separated by `;`) written to the Windows property store (only for file types that support them, e.g. JPEG/Office; plain text does not), shown in the status bar together with a folder summary (`isi: N berkas, M folder`); a custom service menu (`Ctrl+Shift+L` or `⋯ > Layanan`) defined in `settings.ini` as `[services]` `Name=command` lines with `%F` (all selected), `%f` (first selected) and `%d` (current folder); and a flat view (`Ctrl+Shift+F`, `Esc` to return) listing everything in the folder and its subfolders with a folder column. An expandable in-place tree like Dolphin's is not possible with the native Windows item view, so the flat view stands in for it.
 
 ### Game & Anti-Cheat Awareness
 - Detects fullscreen games (`GAME_FS`) and bypasses non-essential keyboard hook logic and periodic `WH_KEYBOARD_LL` re-installation while gaming outside `--shell` mode.
@@ -128,7 +132,7 @@ flowchart TB
 src/
   bin/          Entry points for the 5 binaries (win12shell, win12files, win12boot, win12gov, win12guard)
   shell/        Direct2D/Win32/WinRT shell UI, dock, notch, Start, flyouts, overlays, and workers
-  files/        AetherRS Files UI, custom chrome, IExplorerBrowser host, ConPTY terminal, and watcher
+  files/        File Explorer UI, custom chrome, IExplorerBrowser host, ConPTY terminal, and watcher
   *.rs          Pure logic modules (query, search, nl_json, ui_logic, fm_logic, tasks_logic, stophosts, sync, reg, log)
 tests/          14 in-memory parity and logic test suites (never mutate live OS state)
 .github/        GitHub Actions CI (PowerShell AST syntax check, cargo check, cargo test)
@@ -142,7 +146,7 @@ tests/          14 in-memory parity and logic test suites (never mutate live OS 
 | --- | --- |
 | `Win` / `Ctrl+Esc` | Toggle AetherRS Start menu |
 | `Win+S` | Open Start menu focused on search |
-| `Win+E` | Open AetherRS Files (`win12files.exe`) |
+| `Win+E` | Open File Explorer (enhanced `win12files.exe`, or stock Explorer if `[files] own=0`) |
 | `Win+A` / `Win+N` | Open Quick Settings / Calendar & Notifications |
 | `Win+V` / `Win+.` | Open Clipboard History / Emoji Picker |
 | `Win+D` / `Win+X` | Show Desktop / Power User menu |
@@ -151,7 +155,7 @@ tests/          14 in-memory parity and logic test suites (never mutate live OS 
 | `Win+Alt+T` | Tile all visible windows on the active monitor into a grid |
 | `Win+Shift+S` | Area screenshot tool |
 | `Alt+Tab` | DWM live-thumbnail task switcher |
-| `F4` / `Ctrl+\`` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |
+| `Ctrl+Shift+\`` / `Ctrl+\`` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |
 
 ---
 

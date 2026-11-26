@@ -1075,7 +1075,7 @@ const ID_VIEW_SHOW: i32 = 63;
 const ID_PASTE: i32 = 65;
 const ID_PASTE_LINK: i32 = 66;
 
-/// Menu klik kanan latar desktop: Tampilan, Segarkan, Tempel, Baru, wallpaper, Personalisasi, dll.
+/// Desktop background context menu: View, Refresh, Paste, New, wallpaper, Personalize, and more.
 pub fn desk_background_menu(pt: POINT) {
     let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
     let size = desk_icon_size();
@@ -1084,18 +1084,18 @@ pub fn desk_background_menu(pt: POINT) {
     // SAFETY: semua menu valid; submenu dimiliki hm dan ikut dilepas DestroyMenu(hm).
     unsafe {
         if let Ok(view) = CreatePopupMenu() {
-            let _ = AppendMenuW(view, chk(size == 96), ID_VIEW_LARGE as usize, w!("Ikon besar"));
-            let _ = AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Ikon sedang"));
-            let _ = AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Ikon kecil"));
+            let _ = AppendMenuW(view, chk(size == 96), ID_VIEW_LARGE as usize, w!("Large icons"));
+            let _ = AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Medium icons"));
+            let _ = AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Small icons"));
             let _ = AppendMenuW(view, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Tampilkan ikon desktop"));
-            let _ = AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("Tampilan"));
+            let _ = AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Show desktop icons"));
+            let _ = AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("View"));
         }
-        let _ = AppendMenuW(hm, MF_STRING, 4, w!("Segarkan"));
+        let _ = AppendMenuW(hm, MF_STRING, 4, w!("Refresh"));
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
         let pf = if can_paste() { MF_STRING } else { MF_STRING | MF_GRAYED };
-        let _ = AppendMenuW(hm, pf, ID_PASTE as usize, w!("Tempel"));
-        let _ = AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Tempel pintasan"));
+        let _ = AppendMenuW(hm, pf, ID_PASTE as usize, w!("Paste"));
+        let _ = AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Paste shortcut"));
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
     }
     let nm = new_menu();
@@ -1112,11 +1112,11 @@ pub fn desk_background_menu(pt: POINT) {
     // SAFETY: hm valid.
     unsafe {
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(hm, MF_STRING, 5, w!("Kosongkan Tempat Sampah"));
-        let _ = AppendMenuW(hm, MF_STRING, 1, w!("Personalisasi"));
-        let _ = AppendMenuW(hm, MF_STRING, 2, w!("Pengaturan layar"));
+        let _ = AppendMenuW(hm, MF_STRING, 5, w!("Empty Recycle Bin"));
+        let _ = AppendMenuW(hm, MF_STRING, 1, w!("Personalize"));
+        let _ = AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(hm, MF_STRING, 3, w!("Menu AetherRS"));
+        let _ = AppendMenuW(hm, MF_STRING, 3, w!("AetherRS menu"));
     }
     let c = track_shell_menu(hm, pt, nm.clone());
     let _ = unsafe { DestroyMenu(hm) };

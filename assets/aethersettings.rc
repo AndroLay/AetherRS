@@ -1,5 +1,5 @@
-// Sumber daya aethersettings.exe: ikon aplikasi (ID 1, dimuat ui::run) dan manifest.
-1 ICON "aethersettings.ico"
+// aethersettings.exe resources: app icon = the AetherRS logo (ID 1, loaded by ui::run) and manifest.
+1 ICON "logo/aetherrs.ico"
 1 24 "aethersettings.manifest"
 
 1 VERSIONINFO

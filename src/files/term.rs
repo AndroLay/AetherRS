@@ -1,8 +1,8 @@
-//! Panel terminal F4 win12files (2026-11-19, permintaan pengguna: "seperti Dolphin"). Bukan fitur File Explorer.
-//! Shell asli (pwsh / powershell / cmd, atau `[files] terminal=` di settings.ini) dijalankan lewat ConPTY; keluarannya
-//! diurai emulator VT ringan di sini lalu digambar dengan GDI (Cascadia Mono, warna mengikuti tema terang/gelap).
-//! Folder panel ikut folder aktif (cd otomatis saat shell sedang menganggur). Satu sesi per jendela; F4 menyembunyikan
-//! tanpa menutup sesi; `exit` di shell menutup panel.
+//! win12files F4 terminal panel (2026-11-19, user request: "like Dolphin"). Not a File Explorer feature.
+//! A real shell (pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
+//! is parsed by a lightweight VT emulator here and drawn with GDI (Cascadia Mono, colors follow the light/dark theme).
+//! The panel folder follows the active folder (automatic cd while the shell is idle). One session per window; F4 hides
+//! without closing the session; `exit` in the shell closes the panel.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -46,13 +46,13 @@ use crate::wide::{pcw, to_wide_z};
 const CLASS: &str = "Win12FilesTerm";
 const WM_TERM_DATA: u32 = WM_APP + 0x40;
 const WM_TERM_EXIT: u32 = WM_APP + 0x41;
-/// Diposting ke jendela frame saat shell keluar (`exit`): frame menyembunyikan panel.
+/// Posted to the frame window when the shell exits (`exit`): the frame hides the panel.
 pub(crate) const WM_FM_TERM_CLOSED: u32 = WM_APP + 0x42;
-/// Folder shell berubah (cd, z, Set-Location): LPARAM = Box<String> mentah, penerima wajib Box::from_raw.
+/// Shell folder changed (cd, z, Set-Location): LPARAM = raw Box<String>, the receiver must Box::from_raw.
 pub(crate) const WM_FM_TERM_CWD: u32 = WM_APP + 0x43;
 const SCROLLBACK: usize = 3000;
 
-// ---- warna ----
+// ---- colors ----
 
 const C_DEF: u32 = 0x0200_0000;
 const C_IDX: u32 = 0x0100_0000;
@@ -68,7 +68,7 @@ struct Theme {
 
 fn theme(dark: bool) -> Theme {
     if dark {
-        // Campbell (Windows Terminal) di atas latar isi Explorer gelap.
+        // Campbell (Windows Terminal) on top of the dark Explorer content background.
         Theme {
             fg: 0xCCCCCC,
             bg: 0x191919,
@@ -112,7 +112,7 @@ fn idx256(i: u32, th: &Theme) -> u32 {
     (g << 16) | (g << 8) | g
 }
 
-// ---- layar ----
+// ---- screen ----
 
 const F_BOLD: u8 = 1;
 const F_INV: u8 = 2;
@@ -194,7 +194,7 @@ struct Term {
     skip_char: bool,
     hi_sur: u16,
     last_cd: String,
-    /// Folder terakhir yang dilaporkan shell lewat OSC 9;9 / OSC 7 (prompt).
+    /// Last folder reported by the shell via OSC 9;9 / OSC 7 (prompt).
     cwd_rep: String,
 }
 
@@ -203,8 +203,8 @@ fn with_term<R>(h: HWND, f: impl FnOnce(&mut Term) -> R) -> Option<R> {
     if p.is_null() {
         return None;
     }
-    // SAFETY: pointer Box<RefCell<Term>> dipasang term_open dan dilepas di WM_NCDESTROY (sebelum with_term).
-    // try_borrow_mut mencegah aliasing &mut bila pesan Win32 masuk ulang (re-entrancy).
+    // SAFETY: the Box<RefCell<Term>> pointer is set by term_open and released in WM_NCDESTROY (before with_term).
+    // try_borrow_mut prevents &mut aliasing when Win32 messages re-enter.
     let cell = unsafe { &*p };
     let mut guard = cell.try_borrow_mut().ok()?;
     Some(f(&mut guard))
@@ -235,7 +235,7 @@ impl Term {
             return;
         }
         let mut cells = vec![BLANK; cols * rows];
-        // Pertahankan baris bawah (dekat kursor) bila tinggi berkurang.
+        // Keep the bottom lines (near the cursor) when the height shrinks.
         let shift = if self.y >= rows { self.y + 1 - rows } else { 0 };
         for y in 0..rows.min(self.rows.saturating_sub(shift)) {
             for x in 0..cols.min(self.cols) {
@@ -261,7 +261,7 @@ impl Term {
         }
     }
 
-    // ---- operasi layar ----
+    // ---- screen operations ----
 
     fn scroll_up(&mut self, n: usize) {
         let (t, b) = (self.top, self.bot);
@@ -459,7 +459,7 @@ impl Term {
                     } else {
                         let sbk = std::mem::take(&mut self.sb);
                         let alt = self.alt.take();
-                        // Hapus baris di tengah tidak masuk riwayat gulir.
+                        // Deleting lines in the middle does not enter the scrollback.
                         self.alt = Some(Saved { cells: Vec::new(), x: 0, y: 0 });
                         self.scroll_up(n.min(self.bot - self.y + 1));
                         self.alt = alt;
@@ -637,7 +637,7 @@ impl Term {
                 0x1B => self.st = St::OscEsc,
                 _ => {
                     if self.osc.len() < 1024 {
-                        // simpan UTF-8 utuh (jalur bisa berisi huruf non-ASCII)
+                        // keep complete UTF-8 (paths may contain non-ASCII letters)
                         let mut b = [0u8; 4];
                         let s = char::from_u32(c).unwrap_or('?').encode_utf8(&mut b);
                         self.osc.extend_from_slice(s.as_bytes());
@@ -653,15 +653,15 @@ impl Term {
         }
     }
 
-    /// OSC selesai. Folder kerja shell: `9;9;"C:\path"` (Windows Terminal) atau `7;file://host/C:/path`.
-    /// Folder baru dikirim ke jendela File Explorer agar ikut pindah (2026-11-19, permintaan pengguna).
+    /// OSC finished. Shell working folder: `9;9;"C:\path"` (Windows Terminal) or `7;file://host/C:/path`.
+    /// The new folder is sent to the File Explorer window so it follows along (2026-11-19, user request).
     fn osc_done(&mut self) {
         let s = String::from_utf8_lossy(&self.osc).into_owned();
         self.osc.clear();
         let path = if let Some(p) = s.strip_prefix("9;9;") {
             p.trim().trim_matches('"').to_string()
         } else if let Some(u) = s.strip_prefix("7;file://") {
-            // buang host, dekode %XX, ubah / ke \
+            // drop the host, decode %XX, turn / into \
             let rest = u.find('/').map(|i| &u[i..]).unwrap_or("");
             let dec = pct_decode(rest);
             let dec = dec.strip_prefix('/').filter(|d| d.as_bytes().get(1) == Some(&b':')).unwrap_or(&dec);
@@ -673,10 +673,10 @@ impl Term {
             return;
         }
         self.cwd_rep = path.clone();
-        // folder ini sekarang sudah "diketahui" terminal: File Explorer yang pindah ke sini tidak mengetik cd balik
+        // this folder is now "known" to the terminal: File Explorer moving here does not type a cd back
         self.last_cd = path.clone();
         let raw = Box::into_raw(Box::new(path));
-        // SAFETY: kepemilikan pindah ke penerima; bila gagal dikirim, dibebaskan di sini.
+        // SAFETY: ownership moves to the receiver; if sending fails, it is freed here.
         unsafe {
             if PostMessageW(Some(self.frame), WM_FM_TERM_CWD, WPARAM(0), LPARAM(raw as isize)).is_err() {
                 drop(Box::from_raw(raw));
@@ -715,7 +715,7 @@ impl Term {
         }
     }
 
-    // ---- teks terlihat dan pilihan ----
+    // ---- visible text and selection ----
 
     fn line_abs(&self, abs: usize) -> Option<&[Cell]> {
         if abs < self.sb.len() {
@@ -781,7 +781,7 @@ impl Term {
     }
 }
 
-// ---- jendela ----
+// ---- window ----
 
 fn ensure_class() {
     use std::sync::Once;
@@ -796,7 +796,7 @@ fn ensure_class() {
             lpszClassName: pcw(&cls),
             ..Default::default()
         };
-        // Nama kelas harus hidup selama proses: dibocorkan sekali.
+        // The class name must live for the whole process: leaked once.
         std::mem::forget(cls);
         unsafe {
             RegisterClassW(&wc);
@@ -829,7 +829,7 @@ fn make_font(dpi: i32) -> HFONT {
     mk("Cascadia Mono")
 }
 
-/// Perintah shell: `[files] terminal=` di settings.ini, lalu pwsh, lalu Windows PowerShell.
+/// Shell command: `[files] terminal=` in settings.ini, then pwsh, then Windows PowerShell.
 fn shell_command() -> String {
     let ini = std::env::current_exe()
         .ok()
@@ -859,7 +859,7 @@ fn shell_command() -> String {
     "powershell.exe -NoLogo".to_string()
 }
 
-/// Dekode %XX dalam URL file:// (UTF-8).
+/// Decode %XX in a file:// URL (UTF-8).
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -878,7 +878,7 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Base64 standar (untuk -EncodedCommand PowerShell).
+/// Standard Base64 (for PowerShell -EncodedCommand).
 fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -894,8 +894,8 @@ fn b64(data: &[u8]) -> String {
     out
 }
 
-/// Kait prompt PowerShell (dijalankan setelah profil, jadi prompt dari profil/zoxide/oh-my-posh tetap dipakai):
-/// setiap prompt diawali OSC 9;9 berisi folder sistem berkas aktif, seperti saran Windows Terminal.
+/// PowerShell prompt hook (runs after the profile, so prompts from the profile/zoxide/oh-my-posh still work):
+/// every prompt starts with OSC 9;9 containing the active file system folder, as Windows Terminal recommends.
 const PS_HOOK: &str = r#"$global:__w12Prompt = $function:prompt
 function global:prompt {
   $o = ''
@@ -905,7 +905,7 @@ function global:prompt {
   "$o$p"
 }"#;
 
-/// Tambahkan pelapor folder ke perintah shell bila aman (tidak menimpa -Command/-File atau /k milik pengguna).
+/// Add the folder reporter to the shell command when safe (does not override the user's -Command/-File or /k).
 fn with_cwd_report(cmd: String) -> String {
     let l = cmd.to_ascii_lowercase();
     match kind_of(&cmd) {
@@ -929,7 +929,7 @@ fn kind_of(cmd: &str) -> u8 {
     }
 }
 
-/// Buat panel terminal (anak `frame`) dan jalankan shell di `cwd`. None bila ConPTY/proses gagal.
+/// Create the terminal panel (child of `frame`) and run the shell in `cwd`. None when ConPTY/the process fails.
 pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
     ensure_class();
     let cls = to_wide_z(CLASS);
@@ -1087,7 +1087,7 @@ fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
             ClosePseudoConsole(hpc);
             let _ = CloseHandle(in_w);
             let _ = CloseHandle(out_r);
-            crate::log::log(&format!("win12files terminal: gagal menjalankan {}", cmd));
+            crate::log::log(&format!("win12files terminal: failed to run {}", cmd));
             return false;
         }
         let _ = CloseHandle(pi.hThread);
@@ -1097,11 +1097,11 @@ fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
         let hwnd = t.hwnd.0 as isize;
         let out = out_r.0 as isize;
         std::thread::spawn(move || reader(hwnd, out));
-        // ConPTY tidak menutup pipa keluaran saat shell keluar: tunggu prosesnya (thread ini pemilik handle proses).
+        // ConPTY does not close the output pipe when the shell exits: wait for the process (this thread owns the process handle).
         let ph = pi.hProcess.0 as isize;
         std::thread::spawn(move || {
             let h = HANDLE(ph as *mut c_void);
-            // (closure ini mewarisi blok unsafe fungsi spawn)
+            // (this closure inherits the unsafe block of the spawn function)
             let _ = windows::Win32::System::Threading::WaitForSingleObject(h, windows::Win32::System::Threading::INFINITE);
             let _ = CloseHandle(h);
             let _ = PostMessageW(Some(HWND(hwnd as *mut c_void)), WM_TERM_EXIT, WPARAM(0), LPARAM(0));
@@ -1110,7 +1110,7 @@ fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
     }
 }
 
-/// Thread baca keluaran ConPTY: potongan dikirim ke jendela panel. Pemilik handle baca.
+/// ConPTY output reader thread: chunks are sent to the panel window. Owns the read handle.
 fn reader(hwnd: isize, out: isize) {
     let h = HANDLE(out as *mut c_void);
     let hw = HWND(hwnd as *mut c_void);
@@ -1124,7 +1124,7 @@ fn reader(hwnd: isize, out: isize) {
         let data = Box::new(buf[..n as usize].to_vec());
         let p = Box::into_raw(data);
         if unsafe { PostMessageW(Some(hw), WM_TERM_DATA, WPARAM(0), LPARAM(p as isize)) }.is_err() {
-            // SAFETY: pesan gagal diposting, kepemilikan kembali ke sini.
+            // SAFETY: the message could not be posted, ownership returns here.
             drop(unsafe { Box::from_raw(p) });
             break;
         }
@@ -1135,14 +1135,14 @@ fn reader(hwnd: isize, out: isize) {
     }
 }
 
-/// Fokus ke panel.
+/// Focus the panel.
 pub(crate) fn term_focus(h: HWND) {
     unsafe {
         let _ = SetFocus(Some(h));
     }
 }
 
-/// Shell sedang menganggur (tidak punya proses anak), jadi aman mengetikkan cd.
+/// The shell is idle (has no child processes), so typing cd is safe.
 fn shell_idle(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -1170,7 +1170,7 @@ fn shell_idle(pid: u32) -> bool {
     }
 }
 
-/// Ikuti folder aktif: ketik perintah cd bila folder berubah dan shell menganggur (seperti Dolphin).
+/// Follow the active folder: type a cd command when the folder changes and the shell is idle (like Dolphin).
 pub(crate) fn term_sync(h: HWND, path: &str) {
     let _ = with_term(h, |t| {
         if path.is_empty() || path.eq_ignore_ascii_case(&t.last_cd) || !shell_idle(t.pid) {
@@ -1187,7 +1187,7 @@ pub(crate) fn term_sync(h: HWND, path: &str) {
     });
 }
 
-/// Ganti tema (terang/gelap) panel.
+/// Switch the panel theme (light/dark).
 pub(crate) fn term_set_dark(h: HWND, dark: bool) {
     let _ = with_term(h, |t| {
         t.dark = dark;
@@ -1197,7 +1197,7 @@ pub(crate) fn term_set_dark(h: HWND, dark: bool) {
     });
 }
 
-// ---- gambar ----
+// ---- drawing ----
 
 fn resolve(c: u32, fg: bool, bold: bool, th: &Theme) -> u32 {
     if c & C_DEF != 0 {
@@ -1427,7 +1427,7 @@ fn invalidate(h: HWND) {
 }
 
 unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // Tangani WM_NCDESTROY sebelum meminjam RefCell agar Box::from_raw tidak membebaskan data saat borrow hidup.
+    // Handle WM_NCDESTROY before borrowing the RefCell so Box::from_raw does not free data while a borrow lives.
     if m == WM_NCDESTROY {
         let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut std::cell::RefCell<Term>;
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
@@ -1571,7 +1571,7 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            // Seperti Windows Terminal: ada pilihan = salin, tanpa pilihan = tempel.
+            // Like Windows Terminal: with a selection = copy, without a selection = paste.
             if !copy_sel(t) {
                 paste(t);
             }

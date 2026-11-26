@@ -1,7 +1,7 @@
-//! Model AetherRS Settings: skema halaman, baca/tulis `settings.ini` milik shell, dan sinyal muat ulang.
+//! AetherRS Settings model: page schema, reading/writing the shell's `settings.ini`, and the reload signal.
 //!
-//! Aplikasi ini hanya menyentuh berkas konfigurasi AetherRS (`settings.ini` di folder shell dan kunci
-//! `HKCU\Software\Win12Shell`). Pengaturan Windows (ms-settings) tidak pernah diubah dari sini.
+//! This app only touches AetherRS configuration files (`settings.ini` in the shell folder and the
+//! `HKCU\Software\Win12Shell` key). Windows settings (ms-settings) are never changed from here.
 
 use crate::wide::{from_wide, pcw, to_wide_z};
 use std::path::{Path, PathBuf};
@@ -21,15 +21,15 @@ extern "system" {
     fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
 }
 
-/// Jenis kontrol satu baris pengaturan.
+/// Control type of one settings row.
 pub enum Kind {
     /// Sakelar 0/1.
     Toggle { def: bool },
-    /// Pilihan satu dari beberapa nilai (nilai disimpan, label ditampilkan).
+    /// Choose one of several values (the value is stored, the label is shown).
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
-    /// Keanggotaan nama di daftar berkoma (mis. stopHosts).
+    /// Membership of a name in a comma-separated list (e.g. stopHosts).
     ListMember { item: &'static str },
-    /// Tombol aksi.
+    /// Action button.
     Action(Act),
 }
 
@@ -39,9 +39,11 @@ pub enum Act {
     OpenInstallFolder,
     OpenLog,
     OpenWindowsSettings,
+    /// Settings > Default apps for the AetherRS app with this `[apps]` key.
+    DefaultApps(&'static str),
 }
 
-/// Syarat aktif: baris hanya bisa diubah bila `[sec] key` bernilai `want` (bawaan `def` bila kunci tidak ada).
+/// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
 #[derive(Clone, Copy)]
 pub struct Req {
     pub sec: &'static str,
@@ -56,7 +58,7 @@ pub struct Item {
     pub title: &'static str,
     pub desc: &'static str,
     pub kind: Kind,
-    /// Subjudul kelompok; baris dengan grup sama yang berurutan tampil di bawah satu subjudul.
+    /// Group subheading; consecutive rows with the same group appear under one subheading.
     pub group: &'static str,
     pub req: Option<Req>,
 }
@@ -72,7 +74,7 @@ impl Item {
         self
     }
 
-    /// Kunci yang bisa dikembalikan ke bawaan (sakelar dan pilihan).
+    /// Keys that can be reset to default (toggles and choices).
     pub fn resettable(&self) -> bool {
         matches!(self.kind, Kind::Toggle { .. } | Kind::Choice { .. })
     }
@@ -103,48 +105,64 @@ fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
     item("shell", "stopHosts", title, desc, Kind::ListMember { item: name })
 }
 
-const FS_OPTS: &[(&str, &str)] = &[("0", "Sembunyi"), ("1", "Status"), ("2", "Semua")];
+const FS_OPTS: &[(&str, &str)] = &[("0", "Hide"), ("1", "Status"), ("2", "All")];
 
-/// Seluruh halaman. Urutan menentukan navigasi kiri.
+/// All pages. The order defines the left navigation.
 pub fn pages() -> Vec<Page> {
     let notch = |i: Item| i.req("shell", "notch", "1", "1");
     vec![
         Page {
             id: "appearance",
             icon: '\u{E790}',
-            title: "Tampilan",
-            subtitle: "Tema, kaca, dan ukuran ikon AetherRS",
+            title: "Appearance",
+            subtitle: "Theme, glass, background, and AetherRS icon size",
             items: vec![
-                item("shell", "theme", "Tema", "Warna dok, Start, panel, notch, dan aplikasi ini", Kind::Choice {
+                item("shell", "theme", "Theme", "Colors of the dock, Start, panels, notch, and this app", Kind::Choice {
                     def: "dark",
-                    opts: &[("dark", "Gelap"), ("light", "Terang"), ("system", "Ikuti Windows")],
+                    opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Follow Windows")],
                 })
-                .g("Warna"),
-                t("shell", "glass", "Efek kaca", "Latar Mica/kaca di dok dan panel", true).g("Efek"),
-                t("shell", "small", "Ikon kecil", "Dok dan pil lebih ringkas", false).g("Efek"),
+                .g("Colors"),
+                t("shell", "glass", "Glass effect", "Mica/glass background on the dock and panels (also off while Windows Transparency effects is off)", true).g("Effects"),
+                t("shell", "small", "Small icons", "More compact dock and pills", false).g("Effects"),
+                t(
+                    "shell",
+                    "wallsync",
+                    "Update the Windows wallpaper",
+                    "Each slideshow or Spotlight picture AetherRS shows also becomes the Windows wallpaper",
+                    true,
+                )
+                .g("Background"),
+                t(
+                    "shell",
+                    "wallpaperapps",
+                    "Live wallpaper apps",
+                    "Let Wallpaper Engine, Lively, and similar apps draw behind the desktop icons",
+                    true,
+                )
+                .g("Background"),
             ],
         },
         Page {
             id: "dock",
             icon: '\u{E75B}',
-            title: "Dok & bilah",
-            subtitle: "Gaya bilah bawah dan isinya",
+            title: "Dock & taskbar",
+            subtitle: "Bottom bar style and contents",
             items: vec![
-                item("shell", "mode", "Gaya bilah", "Bentuk bilah aplikasi di bawah layar", Kind::Choice {
+                item("shell", "mode", "Bar style", "Shape of the app bar at the bottom of the screen", Kind::Choice {
                     def: "1",
-                    opts: &[("0", "Tersegmen"), ("1", "Dok"), ("2", "Klasik")],
+                    opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic")],
                 })
-                .g("Bilah"),
-                t("shell", "search", "Tombol cari", "Tampilkan tombol pencarian di bilah", true).g("Bilah"),
-                t("shell", "trayclock", "Jam di tray", "Jam dan tanggal di pojok kanan bilah", true).g("Bilah"),
-                t("shell", "dockrun", "Pisahkan aplikasi berjalan", "Aplikasi yang tidak disematkan dipisah garis", true)
-                    .g("Aplikasi berjalan")
+                .g("Bar"),
+                t("shell", "search", "Search button", "Show the search button on the bar", true).g("Bar"),
+                t("shell", "trayclock", "Tray clock", "Time and date in the right corner of the bar", true).g("Bar"),
+                t("shell", "dockrun", "Separate running apps", "Unpinned apps are separated by a divider", true)
+                    .g("Running apps")
                     .req("shell", "mode", "1", "1"),
-                t("shell", "segrun", "Pil aplikasi berjalan", "Aplikasi yang tidak disematkan mendapat pil sendiri", true)
-                    .g("Aplikasi berjalan")
+                t("shell", "segrun", "Running app pills", "Unpinned apps get their own pill", true)
+                    .g("Running apps")
                     .req("shell", "mode", "0", "1"),
-                t("shell", "widgets", "Widget desktop", "Widget jam, cuaca, dan media di desktop", true).g("Desktop"),
-                t("shell", "desklayer", "Widget di bawah jendela", "Widget berada di lapisan desktop, tidak menutupi aplikasi", true)
+                t("shell", "widgets", "Desktop widgets", "Clock, weather, and media widgets on the desktop", true).g("Desktop"),
+                t("shell", "desklayer", "Widgets below windows", "Widgets stay on the desktop layer and never cover apps", true)
                     .g("Desktop")
                     .req("shell", "widgets", "1", "1"),
             ],
@@ -153,43 +171,43 @@ pub fn pages() -> Vec<Page> {
             id: "notch",
             icon: '\u{E8BD}',
             title: "Notch",
-            subtitle: "Pulau media, HUD, lirik, dan notifikasi di tepi atas",
+            subtitle: "Media island, HUD, lyrics, and notifications at the top edge",
             items: vec![
-                t("shell", "notch", "Notch", "Aktifkan notch di tengah atas layar", true).g("Umum"),
-                notch(t("shell", "notchhud", "HUD sistem", "Volume, kecerahan, baterai, dan pesan tampil di notch", true)).g("Umum"),
-                notch(t("shell", "notchalways", "Garis notch selalu terlihat", "Tidak bersembunyi otomatis", false)).g("Umum"),
-                notch(t("shell", "notchlive", "Pulau media menetap", "Media tetap terlihat, bukan hanya mengintip saat lagu berganti", false)).g("Media"),
-                notch(t("shell", "notchcompact", "Pulau ringkas", "Sembunyikan judul lagu di pulau media", false)).g("Media"),
-                notch(t("shell", "notchlyrics", "Lirik tersinkron", "Ambil lirik dari LRCLIB saat musik diputar", true)).g("Media"),
-                notch(t("shell", "notchmedtemp", "Media sementara", "Pulau media hanya muncul sebentar", false)).g("Media"),
-                notch(t("shell", "notchnotif", "Notifikasi di notch", "Tampilkan notifikasi aplikasi di notch", true)).g("Notifikasi"),
-                t("shell", "notchonly", "Hanya notch", "Sembunyikan banner notifikasi Windows (dipulihkan saat dimatikan)", false)
-                    .g("Notifikasi")
+                t("shell", "notch", "Notch", "Enable the notch at the top center of the screen", true).g("General"),
+                notch(t("shell", "notchhud", "System HUD", "Volume, brightness, battery, and messages appear in the notch", true)).g("General"),
+                notch(t("shell", "notchalways", "Always show the notch line", "Do not auto-hide", false)).g("General"),
+                notch(t("shell", "notchlive", "Persistent media island", "Media stays visible instead of only peeking when the track changes", false)).g("Media"),
+                notch(t("shell", "notchcompact", "Compact island", "Hide the track title in the media island", false)).g("Media"),
+                notch(t("shell", "notchlyrics", "Synced lyrics", "Fetch lyrics from LRCLIB while music plays", true)).g("Media"),
+                notch(t("shell", "notchmedtemp", "Temporary media", "The media island only appears briefly", false)).g("Media"),
+                notch(t("shell", "notchnotif", "Notifications in the notch", "Show app notifications in the notch", true)).g("Notifications"),
+                t("shell", "notchonly", "Notch only", "Hide Windows notification banners (restored when turned off)", false)
+                    .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),
-                notch(item("shell", "notchfsvideo", "Saat video layar penuh", "Sembunyi total, hanya status, atau juga media", Kind::Choice { def: "1", opts: FS_OPTS }))
-                    .g("Layar penuh"),
-                notch(item("shell", "notchfsgame", "Saat game layar penuh", "Sembunyi total, hanya status, atau juga media", Kind::Choice { def: "1", opts: FS_OPTS }))
-                    .g("Layar penuh"),
+                notch(item("shell", "notchfsvideo", "During full-screen video", "Hide completely, status only, or media too", Kind::Choice { def: "1", opts: FS_OPTS }))
+                    .g("Full screen"),
+                notch(item("shell", "notchfsgame", "During full-screen games", "Hide completely, status only, or media too", Kind::Choice { def: "1", opts: FS_OPTS }))
+                    .g("Full screen"),
             ],
         },
         Page {
             id: "input",
             icon: '\u{E765}',
-            title: "Input & pintasan",
-            subtitle: "Tombol Windows, gestur, dan deteksi game",
+            title: "Input & shortcuts",
+            subtitle: "Windows key, gestures, and game detection",
             items: vec![
-                t("shell", "winkey", "Tombol Windows", "Tombol Windows membuka Start AetherRS", true).g("Keyboard"),
-                t("gestures", "enabled", "Gestur touchpad", "Gestur tiga/empat jari untuk Task View dan desktop", true).g("Touchpad"),
-                t("shell", "gamehook", "Mode game", "Kurangi gangguan saat game berjalan", true).g("Game"),
+                t("shell", "winkey", "Windows key", "The Windows key opens AetherRS Start", true).g("Keyboard"),
+                t("gestures", "enabled", "Touchpad gestures", "Three/four-finger gestures for Task View and the desktop", true).g("Touchpad"),
+                t("shell", "gamehook", "Game mode", "Reduce distractions while a game is running", true).g("Games"),
             ],
         },
         Page {
             id: "search",
             icon: '\u{E721}',
-            title: "Cari & Jalankan",
-            subtitle: "Pencarian Start dan mode Jalankan (Win+R)",
+            title: "Search & Run",
+            subtitle: "Start search and Run mode (Win+R)",
             items: vec![
-                item("search", "web", "Mesin pencari web", "Dipakai baris \"Cari di web\" di Start", Kind::Choice {
+                item("search", "web", "Web search engine", "Used by the \"Search the web\" row in Start", Kind::Choice {
                     def: "https://www.google.com/search?q=",
                     opts: &[
                         ("https://www.google.com/search?q=", "Google"),
@@ -199,62 +217,106 @@ pub fn pages() -> Vec<Page> {
                     ],
                 })
                 .g("Web"),
-                act(Act::ClearRunHistory, "Hapus riwayat Jalankan", "Kosongkan riwayat perintah Win+R (panah atas/bawah)").g("Jalankan"),
+                act(Act::ClearRunHistory, "Clear Run history", "Clear the Win+R command history (up/down arrows)").g("Run"),
             ],
         },
         Page {
             id: "files",
             icon: '\u{E8B7}',
-            title: "File",
-            subtitle: "AetherRS Files sebagai pengganti File Explorer",
+            title: "File Explorer",
+            subtitle: "The File Explorer used for folders, Win+E, Start, and Win+X",
             items: vec![
-                t("files", "own", "Buka folder di AetherRS Files", "Folder, Win+E, dan pintasan folder memakai AetherRS Files", true).g("File manager"),
-                item("files", "terminal", "Terminal bawaan (F4)", "Shell yang dijalankan di panel terminal", Kind::Choice {
+                item("files", "own", "File Explorer to use", "Folders, Win+E, Start, Win+X, and folder shortcuts", Kind::Choice {
+                    def: "1",
+                    opts: &[("1", "Enhanced File Explorer (tabs, terminal, Dolphin features)"), ("0", "Windows File Explorer")],
+                })
+                .g("File manager"),
+                item("files", "terminal", "Built-in terminal (Ctrl+Shift+`)", "Shell that runs in the terminal panel", Kind::Choice {
                     def: "",
-                    opts: &[("", "Otomatis"), ("pwsh", "PowerShell 7"), ("powershell", "Windows PowerShell"), ("cmd", "CMD")],
+                    opts: &[("", "Automatic"), ("pwsh", "PowerShell 7"), ("powershell", "Windows PowerShell"), ("cmd", "CMD")],
                 })
                 .g("File manager")
                 .req("files", "own", "1", "1"),
-                t("files", "checkboxes", "Kotak centang pilihan", "Pilih item dengan kotak centang, seperti mode seleksi Dolphin (Ctrl+Shift+Spasi)", false)
+                t("files", "checkboxes", "Item check boxes", "Select items with check boxes, like Dolphin's selection mode (Ctrl+Shift+Space)", false)
                     .g("File manager")
                     .req("files", "own", "1", "1"),
             ],
         },
         Page {
+            id: "apps",
+            icon: '\u{E71D}',
+            title: "Apps",
+            subtitle: "AetherRS versions of Windows apps. Turn one off to use the Windows app again",
+            items: vec![
+                t(
+                    "apps",
+                    "photos",
+                    "Photos",
+                    "Pictures you open from AetherRS open in AetherRS Photos. It is also offered in Open with and Default apps",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "media",
+                    "Media Player",
+                    "Music and videos you open from AetherRS play in AetherRS Media Player. It also controls media keys and the lock screen while it plays",
+                    true,
+                )
+                .g("AetherRS apps"),
+                act(Act::DefaultApps("photos"), "Default apps for Photos", "Choose AetherRS Photos as the default for picture files in Windows Settings")
+                    .g("Defaults"),
+                act(
+                    Act::DefaultApps("media"),
+                    "Default apps for Media Player",
+                    "Choose AetherRS Media Player as the default for music and video files in Windows Settings",
+                )
+                .g("Defaults"),
+            ],
+        },
+        Page {
             id: "system",
             icon: '\u{E770}',
-            title: "Sistem",
-            subtitle: "Proses latar Windows yang dihentikan dan berkas AetherRS",
+            title: "System",
+            subtitle: "Windows apps, background processes that are stopped, and AetherRS files",
             items: vec![
-                stop("SearchHost.exe", "Hentikan SearchHost", "Pencarian Windows (diganti pencarian AetherRS)").g("Proses latar Windows"),
-                stop("StartMenuExperienceHost.exe", "Hentikan Start Windows", "Start bawaan (diganti Start AetherRS)").g("Proses latar Windows"),
-                stop("ShellExperienceHost.exe", "Hentikan ShellExperienceHost", "Panel bawaan Windows (jam, notifikasi)").g("Proses latar Windows"),
-                stop("ShellHost.exe", "Hentikan ShellHost", "Quick Settings bawaan Windows").g("Proses latar Windows"),
-                stop("CrossDeviceResume.exe", "Hentikan CrossDeviceResume", "Lanjutkan dari ponsel").g("Proses latar Windows"),
-                stop("AppActions.exe", "Hentikan AppActions", "Aksi aplikasi Windows").g("Proses latar Windows"),
-                stop("SDXHelper.exe", "Hentikan SDXHelper", "Pembantu Office").g("Proses latar Windows"),
-                stop("SpotifyLauncher.exe", "Hentikan SpotifyLauncher", "Peluncur latar Spotify").g("Proses latar Windows"),
-                act(Act::OpenInstallFolder, "Folder instalasi", "Buka folder tempat AetherRS terpasang").g("Berkas & diagnosis"),
-                act(Act::OpenLog, "Log shell", "Buka boot.log untuk diagnosis").g("Berkas & diagnosis"),
-                act(Act::OpenWindowsSettings, "Pengaturan Windows", "Buka Settings bawaan Windows (terpisah dari AetherRS)").g("Berkas & diagnosis"),
+                t(
+                    "shell",
+                    "uwphost",
+                    "Open Windows apps seamlessly",
+                    "Settings, Camera, Calculator, and other built-in Windows apps open in full shell mode. Explorer runs hidden only while one is open",
+                    true,
+                )
+                .g("Windows apps"),
+                stop("SearchHost.exe", "Stop SearchHost", "Windows Search (replaced by AetherRS search)").g("Windows background processes"),
+                stop("StartMenuExperienceHost.exe", "Stop Windows Start", "Built-in Start (replaced by AetherRS Start)").g("Windows background processes"),
+                stop("ShellExperienceHost.exe", "Stop ShellExperienceHost", "Built-in Windows panels (clock, notifications)").g("Windows background processes"),
+                stop("ShellHost.exe", "Stop ShellHost", "Built-in Windows Quick Settings").g("Windows background processes"),
+                stop("CrossDeviceResume.exe", "Stop CrossDeviceResume", "Resume from your phone").g("Windows background processes"),
+                stop("AppActions.exe", "Stop AppActions", "Windows app actions").g("Windows background processes"),
+                stop("SDXHelper.exe", "Stop SDXHelper", "Office helper").g("Windows background processes"),
+                stop("SpotifyLauncher.exe", "Stop SpotifyLauncher", "Spotify background launcher").g("Windows background processes"),
+                act(Act::OpenInstallFolder, "Install folder", "Open the folder where AetherRS is installed").g("Files & diagnostics"),
+                act(Act::OpenLog, "Shell log", "Open boot.log for diagnostics").g("Files & diagnostics"),
+                act(Act::OpenWindowsSettings, "Windows Settings", "Open the built-in Windows Settings (separate from AetherRS)").g("Files & diagnostics"),
             ],
         },
     ]
 }
 
-/// Ringkas teks untuk pencarian: huruf kecil, tanpa tanda baca.
+/// Normalize text for search: lowercase, no punctuation.
 fn norm(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' }).collect()
 }
 
-/// Cocokkan kueri ke judul, deskripsi, grup, atau judul halaman. Semua kata kueri harus ada.
+/// Match the query against the title, description, group, or page title. Every query word must be present.
 pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
     let hay = norm(&format!("{} {} {} {}", it.title, it.desc, it.group, page.title));
     norm(query).split_whitespace().all(|w| hay.contains(w))
 }
 
-/// Lokasi berkas AetherRS: folder exe bila berisi settings.ini atau win12shell.exe; selain itu folder
-/// win12shell.exe yang sedang berjalan; terakhir folder exe.
+/// AetherRS file location: the exe folder when it contains settings.ini or win12shell.exe; otherwise the folder
+/// of the running win12shell.exe; finally the exe folder.
 pub fn install_dir() -> PathBuf {
     let own = crate::log::exe_dir();
     if own.join("settings.ini").is_file() || own.join("win12shell.exe").is_file() {
@@ -264,7 +326,7 @@ pub fn install_dir() -> PathBuf {
 }
 
 fn running_shell_dir() -> Option<PathBuf> {
-    // SAFETY: snapshot dan handle proses ditutup; buffer lokal.
+    // SAFETY: snapshot and process handles are closed; local buffer.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -294,7 +356,7 @@ fn running_shell_dir() -> Option<PathBuf> {
     }
 }
 
-/// Akses settings.ini.
+/// settings.ini access.
 pub struct Store {
     pub ini: PathBuf,
 }
@@ -308,7 +370,7 @@ impl Store {
         let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
         let marker = to_wide_z("\u{1}");
         let mut buf = vec![0u16; 2048];
-        // SAFETY: semua string NUL-terminated; buffer berukuran sesuai n.
+        // SAFETY: all strings are NUL-terminated; buffer sized to n.
         let n = unsafe { GetPrivateProfileStringW(s.as_ptr(), k.as_ptr(), marker.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
         let v = String::from_utf16_lossy(&buf[..n as usize]);
         (v != "\u{1}").then_some(v)
@@ -317,16 +379,16 @@ impl Store {
     pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
         let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
         let v = val.map(to_wide_z);
-        // SAFETY: string NUL-terminated; nilai null menghapus kunci.
+        // SAFETY: NUL-terminated strings; a null value deletes the key.
         unsafe { WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ref().map_or(std::ptr::null(), |x| x.as_ptr()), f.as_ptr()) != 0 }
     }
 
-    /// Apakah syarat baris terpenuhi (tanpa syarat = selalu).
+    /// Whether the row's condition is met (no condition = always).
     pub fn req_ok(&self, it: &Item) -> bool {
         let Some(r) = it.req else { return true };
         let v = self.get(r.sec, r.key).unwrap_or_else(|| r.def.to_string());
         let v = v.trim();
-        // Nilai sakelar: angka bukan nol dianggap "1".
+        // Toggle values: any non-zero number counts as "1".
         if r.want == "1" || r.want == "0" {
             if let Ok(n) = v.parse::<i32>() {
                 return (n != 0) == (r.want == "1");
@@ -370,7 +432,7 @@ impl Store {
         }
     }
 
-    /// Indeks opsi aktif untuk `Choice` (nilai tak dikenal = bawaan).
+    /// Index of the active option for `Choice` (unknown value = default).
     pub fn choice(&self, it: &Item) -> usize {
         let Kind::Choice { def, opts } = &it.kind else { return 0 };
         let cur = self.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
@@ -383,11 +445,11 @@ impl Store {
     pub fn set_choice(&self, it: &Item, idx: usize) -> bool {
         let Kind::Choice { opts, .. } = &it.kind else { return false };
         let Some((v, _)) = opts.get(idx) else { return false };
-        // Nilai kosong = hapus kunci agar shell memakai perilaku otomatisnya.
+        // Empty value = delete the key so the shell uses its automatic behavior.
         self.set(it.sec, it.key, (!v.is_empty()).then_some(*v))
     }
 
-    /// Apakah nilai baris berbeda dari bawaannya.
+    /// Whether the row's value differs from its default.
     pub fn is_custom(&self, it: &Item) -> bool {
         match &it.kind {
             Kind::Toggle { def } => self.toggle(it) != *def,
@@ -396,7 +458,7 @@ impl Store {
         }
     }
 
-    /// Kembalikan semua sakelar dan pilihan halaman ke bawaan. Mengembalikan jumlah yang berubah.
+    /// Reset all toggles and choices on a page to default. Returns how many changed.
     pub fn reset_page(&self, page: &Page) -> usize {
         let mut n = 0;
         for it in page.items.iter().filter(|i| i.resettable()) {
@@ -413,9 +475,9 @@ impl Store {
     }
 }
 
-/// Jendela pesan shell (kelas `Win12ShellMsg`), bila shell berjalan.
+/// The shell's message window (class `Win12ShellMsg`), if the shell is running.
 fn shell_window() -> Option<HWND> {
-    // SAFETY: hanya mencari jendela berdasarkan nama kelas.
+    // SAFETY: only looks up a window by class name.
     unsafe {
         let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("Win12ShellMsg"), PCWSTR::null()).unwrap_or_default();
         if !h.0.is_null() {
@@ -430,50 +492,62 @@ pub fn shell_running() -> bool {
     shell_window().is_some()
 }
 
-/// Minta shell yang berjalan memuat ulang settings.ini. Mengembalikan false bila shell tidak ditemukan.
+/// Ask the running shell to reload settings.ini. Returns false when the shell is not found.
 pub fn notify_shell() -> bool {
     let Some(h) = shell_window() else { return false };
-    // SAFETY: nama pesan statis; PostMessageW tidak menunggu.
+    // SAFETY: static message name; PostMessageW does not wait.
     unsafe {
         let msg = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
         msg != 0 && PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)).is_ok()
     }
 }
 
-/// Jalankan aksi tombol. Mengembalikan pesan status untuk ditampilkan.
+/// Run a button action. Returns a status message to display.
 pub fn run_action(a: Act) -> String {
     let dir = install_dir();
     match a {
         Act::ClearRunHistory => {
             if crate::reg::delete_value(crate::reg::OUR_KEY, "RunHistory") {
-                "Riwayat Jalankan dihapus".into()
+                "Run history cleared".into()
             } else {
-                "Riwayat Jalankan sudah kosong".into()
+                "Run history is already empty".into()
             }
         }
         Act::OpenInstallFolder => {
             open(&dir.to_string_lossy());
-            "Folder instalasi dibuka".into()
+            "Install folder opened".into()
         }
         Act::OpenLog => {
             let log = dir.join("boot.log");
             if log.is_file() {
                 open(&log.to_string_lossy());
-                "boot.log dibuka".into()
+                "boot.log opened".into()
             } else {
-                "boot.log tidak ditemukan".into()
+                "boot.log not found".into()
             }
         }
+        Act::DefaultApps(key) => {
+            crate::apps::sync();
+            let app = crate::apps::APPS.iter().copied().find(|a| a.key == key).unwrap_or(&crate::apps::PHOTOS);
+            let uri = crate::apps::default_apps_uri(app);
+            if !crate::shell_ipc::ask_shell_open(&uri) {
+                open(&uri);
+            }
+            "Default apps opened".into()
+        }
         Act::OpenWindowsSettings => {
-            open("ms-settings:");
-            "Settings Windows dibuka".into()
+            // In full shell mode only the shell can open the Settings app (through its UWP host).
+            if !crate::shell_ipc::ask_shell_open("ms-settings:") {
+                open("ms-settings:");
+            }
+            "Windows Settings opened".into()
         }
     }
 }
 
 fn open(target: &str) {
     let f = to_wide_z(target);
-    // SAFETY: string NUL-terminated hidup selama pemanggilan.
+    // SAFETY: NUL-terminated strings live for the duration of the call.
     unsafe {
         let _ = windows::Win32::UI::Shell::ShellExecuteW(
             None::<HWND>,

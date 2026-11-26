@@ -1,14 +1,14 @@
-//! Menu layanan kustom ala "service menu" Dolphin (2026-11-26).
+//! Custom service menu like Dolphin's "service menus" (2026-11-26).
 //!
-//! Didefinisikan di settings.ini (folder exe), satu baris per layanan:
+//! Defined in settings.ini (exe folder), one line per service:
 //! ```ini
 //! [services]
-//! Buka dengan Notepad=notepad.exe %f
-//! Command Prompt di sini=cmd.exe /k cd /d %d
+//! Open with Notepad=notepad.exe %f
+//! Command Prompt here=cmd.exe /k cd /d %d
 //! ```
-//! `%F` = semua item terpilih, `%f` = item pertama, `%d` = folder saat ini (semuanya sudah diberi kutip).
-//! Baris berawalan `;` diabaikan. Muncul di menu ⋯ > Layanan dan lewat Ctrl+Shift+L.
-//! Bila bagian `[services]` kosong, dua contoh bawaan dipakai; "Atur layanan..." menuliskannya ke settings.ini.
+//! `%F` = all selected items, `%f` = the first item, `%d` = the current folder (all already quoted).
+//! Lines starting with `;` are ignored. Shown in the ⋯ menu > Services and via Ctrl+Shift+L.
+//! When the `[services]` section is empty, two built-in examples are used; "Edit services..." writes them to settings.ini.
 
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -21,8 +21,8 @@ use crate::files::app::fm_status;
 use crate::files::state::FmWin;
 
 const DEFAULTS: [(&str, &str); 2] =
-    [("Buka dengan Notepad", "notepad.exe %f"), ("Command Prompt di sini", "cmd.exe /k cd /d %d")];
-/// Indeks perintah "Atur layanan..." (relatif terhadap basis id menu).
+    [("Open with Notepad", "notepad.exe %f"), ("Command Prompt here", "cmd.exe /k cd /d %d")];
+/// Index of the "Edit services..." command (relative to the menu id base).
 const EDIT: usize = 39;
 
 #[link(name = "kernel32")]
@@ -38,12 +38,12 @@ fn ini() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("settings.ini"))
 }
 
-/// (nama, perintah) dari `[services]`, atau contoh bawaan bila kosong.
+/// (name, command) from `[services]`, or the built-in examples when empty.
 fn load() -> Vec<(String, String)> {
     let f = crate::wide::to_wide_z(&ini().to_string_lossy());
     let s = crate::wide::to_wide_z("services");
     let mut buf = vec![0u16; 16 * 1024];
-    // SAFETY: buf cukup besar; fungsi menulis paling banyak buf.len() unit.
+    // SAFETY: buf is large enough; the function writes at most buf.len() units.
     let n = unsafe { GetPrivateProfileSectionW(s.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) } as usize;
     let mut out: Vec<(String, String)> = buf[..n.min(buf.len())]
         .split(|&c| c == 0)
@@ -62,7 +62,7 @@ fn load() -> Vec<(String, String)> {
 fn add(menu: HMENU, id: usize, label: &str, enabled: bool) {
     let t = crate::wide::to_wide_z(label);
     let f = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
-    // SAFETY: label NUL-terminated lokal; menu milik pemanggil.
+    // SAFETY: local NUL-terminated label; menu owned by the caller.
     let _ = unsafe { AppendMenuW(menu, f, id, crate::wide::pcw(&t)) };
 }
 
@@ -70,25 +70,25 @@ fn fill(menu: HMENU, base: usize) {
     for (i, (name, _)) in load().iter().enumerate() {
         add(menu, base + i, name, true);
     }
-    // SAFETY: menu milik pemanggil.
+    // SAFETY: menu owned by the caller.
     let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    add(menu, base + EDIT, "Atur layanan...", true);
+    add(menu, base + EDIT, "Edit services...", true);
 }
 
-/// Submenu "Layanan" untuk menu ⋯ (id base..base+39).
+/// "Services" submenu for the ⋯ menu (ids base..base+39).
 pub(crate) fn append_submenu(menu: HMENU, base: usize) {
-    // SAFETY: submenu dimiliki menu induk setelah AppendMenuW (dihancurkan bersamanya).
+    // SAFETY: the submenu is owned by the parent menu after AppendMenuW (destroyed with it).
     unsafe {
         let Ok(sub) = CreatePopupMenu() else { return };
         fill(sub, base);
-        let t = crate::wide::to_wide_z("Layanan\tCtrl+Shift+L");
+        let t = crate::wide::to_wide_z("Services\tCtrl+Shift+L");
         let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, crate::wide::pcw(&t));
     }
 }
 
-/// Ctrl+Shift+L: menu layanan di posisi kursor.
+/// Ctrl+Shift+L: services menu at the cursor position.
 pub(crate) fn menu_at_cursor(w: &mut FmWin) {
-    // SAFETY: menu sementara milik fungsi ini.
+    // SAFETY: temporary menu owned by this function.
     let id = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         fill(menu, 1);
@@ -107,7 +107,7 @@ fn quote(p: &str) -> String {
     format!("\"{}\"", p.trim_end_matches('\\'))
 }
 
-/// Ganti `%F`, `%f`, `%d`.
+/// Replace `%F`, `%f`, `%d`.
 pub(crate) fn expand(cmd: &str, sel: &[String], dir: &str) -> String {
     let all = sel.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
     let first = sel.first().map(|s| quote(s)).unwrap_or_default();
@@ -115,7 +115,7 @@ pub(crate) fn expand(cmd: &str, sel: &[String], dir: &str) -> String {
     cmd.replace("%F", &all).replace("%f", &first).replace("%d", &d)
 }
 
-/// Pisahkan program dan argumen (program boleh berkutip).
+/// Split the program and arguments (the program may be quoted).
 fn split_cmd(cmd: &str) -> (String, String) {
     let c = cmd.trim();
     if let Some(rest) = c.strip_prefix('"') {
@@ -142,11 +142,11 @@ fn shell_exec(owner: HWND, file: &str, params: &str, dir: &str) -> bool {
         nShow: 1,
         ..Default::default()
     };
-    // SAFETY: string hidup selama pemanggilan.
+    // SAFETY: strings live for the duration of the call.
     unsafe { ShellExecuteExW(&mut sei) }.is_ok()
 }
 
-/// Jalankan layanan ke-`i` (atau "Atur layanan...").
+/// Run service `i` (or "Edit services...").
 pub(crate) fn run(w: &mut FmWin, i: usize) {
     if i == EDIT {
         edit(w);
@@ -159,38 +159,38 @@ pub(crate) fn run(w: &mut FmWin, i: usize) {
         .filter(|p| p.len() >= 2 && (p.as_bytes()[1] == b':' || p.starts_with("\\\\")))
         .unwrap_or_default();
     if (cmd.contains("%F") || cmd.contains("%f")) && sel.is_empty() {
-        fm_status(w, &format!("\"{name}\" butuh item yang dipilih"), true);
+        fm_status(w, &format!("\"{name}\" needs a selected item"), true);
         return;
     }
     let (prog, args) = split_cmd(&expand(&cmd, &sel, &dir));
     if shell_exec(w.h, &prog, &args, &dir) {
-        fm_status(w, &format!("Menjalankan \"{name}\""), false);
+        fm_status(w, &format!("Running \"{name}\""), false);
     } else {
-        fm_status(w, &format!("\"{name}\" gagal dijalankan: {prog}"), true);
+        fm_status(w, &format!("\"{name}\" failed to run: {prog}"), true);
     }
 }
 
-/// "Atur layanan...": tulis contoh bawaan bila bagian kosong, lalu buka settings.ini di Notepad.
+/// "Edit services...": write the built-in examples if the section is empty, then open settings.ini in Notepad.
 fn edit(w: &mut FmWin) {
     let path = ini();
     let f = crate::wide::to_wide_z(&path.to_string_lossy());
     let s = crate::wide::to_wide_z("services");
     let mut buf = vec![0u16; 4];
-    // SAFETY: buf kecil cukup untuk mendeteksi bagian kosong.
+    // SAFETY: a small buf is enough to detect an empty section.
     let n = unsafe { GetPrivateProfileSectionW(s.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
     if n == 0 {
         let help = (
             "; Petunjuk",
-            "Nama=perintah  (%F semua item terpilih, %f item pertama, %d folder saat ini; sudah dikutip)",
+            "Name=command  (%F all selected items, %f first item, %d current folder; already quoted)",
         );
         for (k, v) in std::iter::once(help).chain(DEFAULTS.iter().copied()) {
             let (k, v) = (crate::wide::to_wide_z(k), crate::wide::to_wide_z(v));
-            // SAFETY: string NUL-terminated lokal (WritePrivateProfileString menjaga encoding berkas).
+            // SAFETY: local NUL-terminated strings (WritePrivateProfileString keeps the file encoding).
             unsafe {
                 let _ = WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ptr(), f.as_ptr());
             }
         }
     }
     let ok = shell_exec(w.h, "notepad.exe", &quote(&path.to_string_lossy()), "");
-    fm_status(w, if ok { "Ubah bagian [services] lalu simpan; menu langsung memakai isi barunya" } else { "settings.ini tidak dapat dibuka" }, !ok);
+    fm_status(w, if ok { "Edit the [services] section and save; the menu uses the new contents right away" } else { "Could not open settings.ini" }, !ok);
 }

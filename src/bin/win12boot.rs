@@ -445,6 +445,12 @@ fn start_explorer(why: &str) {
         return;
     }
     restore_hidden_windows();
+    // The AetherRS UWP host can leave its hidden Explorer as the shell (switch to regular Windows). A second
+    // explorer.exe would only open a File Explorer window.
+    if explorer_is_shell() {
+        log(&format!("Explorer is already the shell; not started again ({why})"));
+        return;
+    }
     // Diagnosis (2026-11-15, Explorer hidup tanpa taskbar): catat keadaan jendela shell sebelum Explorer dijalankan.
     let shell_w = unsafe { GetShellWindow() };
     let sw = if shell_w.0.is_null() {

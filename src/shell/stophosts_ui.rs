@@ -98,6 +98,10 @@ fn stop_kill(pid: u32) -> bool {
 
 /// `StopHostsTick()`: dipanggil dari handler T_STATUS tiap 10 dtk; tanpa efek di luar mode shell.
 pub fn stop_hosts_tick() {
+    // The UWP host's hidden Explorer restarts these hosts; stopping them would only make it loop.
+    if super::uwp_host::uwp_host_explorer_up() {
+        return;
+    }
     if !SHELL_MODE.get() {
         return;
     }

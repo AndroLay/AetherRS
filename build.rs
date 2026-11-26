@@ -1,8 +1,8 @@
-//! Build script: menautkan manifest Win12Shell (DPI PerMonitorV2, Common Controls v6, supportedOS)
-//! ke bin `win12shell` lewat windres. Sumber: `win12shell.rc` di proyek C++ hanya memuat manifest
-//! (RT_MANIFEST, ID 1) dan tidak punya ikon.
-//! `assets/aethersettings.rc` (ikon + manifest + versi) ditautkan ke bin `aethersettings`.
-//! Link arg dipasang per-bin (`rustc-link-arg-bin`), sehingga bin lain tidak terpengaruh.
+//! Build script: links the Win12Shell manifest (DPI PerMonitorV2, Common Controls v6, supportedOS)
+//! into the `win12shell` bin via windres. Source: `win12shell.rc` from the C++ project only holds the manifest
+//! (RT_MANIFEST, ID 1) and has no icon.
+//! `assets/aethersettings.rc` (icon + manifest + version) is linked into the `aethersettings` bin.
+//! Link args are set per bin (`rustc-link-arg-bin`), so other bins are unaffected.
 
 use std::env;
 use std::path::PathBuf;
@@ -12,40 +12,93 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=win12shell.rc");
     println!("cargo:rerun-if-changed=win12shell.manifest");
-    for f in ["aethersettings.rc", "aethersettings.manifest", "aethersettings.ico"] {
+    for f in ["aethersettings.rc", "aethersettings.manifest", "aethersettings.ico", "aethertaskmgr.rc", "aethertaskmgr.manifest", "aetherphotos.rc", "aetherphotos.manifest", "aethermedia.rc", "aethermedia.manifest"] {
         println!("cargo:rerun-if-changed=assets/{f}");
     }
+    println!("cargo:rerun-if-changed=assets/logo/aetherrs.ico");
 
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR tidak ada"));
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR tidak ada"));
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is not set"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is not set"));
     let obj = out_dir.join("win12shell_res.o");
 
-    // Bisa diganti lewat env WINDRES bila windres tidak ada di PATH.
+    // Can be overridden with the WINDRES env var when windres is not on PATH.
     let windres = env::var("WINDRES").unwrap_or_else(|_| "windres".to_string());
 
-    // Dijalankan dari folder proyek agar `1 24 "win12shell.manifest"` ter-resolve.
+    // Run from the project folder so `1 24 "win12shell.manifest"` resolves.
     let status = Command::new(&windres)
         .current_dir(&manifest_dir)
         .args(["-O", "coff", "-i", "win12shell.rc", "-o"])
         .arg(&obj)
         .status()
-        .unwrap_or_else(|e| panic!("gagal menjalankan {windres}: {e} (pasang MinGW/msys64 atau set env WINDRES)"));
+        .unwrap_or_else(|e| panic!("failed to run {windres}: {e} (install MinGW/msys64 or set the WINDRES env var)"));
     if !status.success() {
-        panic!("windres gagal memproses win12shell.rc (status: {status})");
+        panic!("windres failed to process win12shell.rc (status: {status})");
     }
 
     println!("cargo:rustc-link-arg-bin=win12shell={}", obj.display());
 
-    // AetherRS Settings: dijalankan dari assets/ agar path ikon dan manifest relatif ter-resolve.
+    // AetherRS Settings: run from assets/ so relative icon and manifest paths resolve.
     let obj2 = out_dir.join("aethersettings_res.o");
     let status = Command::new(&windres)
         .current_dir(manifest_dir.join("assets"))
         .args(["-O", "coff", "-i", "aethersettings.rc", "-o"])
         .arg(&obj2)
         .status()
-        .unwrap_or_else(|e| panic!("gagal menjalankan {windres}: {e}"));
+        .unwrap_or_else(|e| panic!("failed to run {windres}: {e}"));
     if !status.success() {
-        panic!("windres gagal memproses assets/aethersettings.rc (status: {status})");
+        panic!("windres failed to process assets/aethersettings.rc (status: {status})");
     }
     println!("cargo:rustc-link-arg-bin=aethersettings={}", obj2.display());
+
+    // AetherRS replacements for Windows apps: each has its own manifest + version resource.
+    for bin in ["aethertaskmgr", "aetherphotos", "aethermedia"] {
+        let obj = out_dir.join(format!("{bin}_res.o"));
+        let rc = format!("{bin}.rc");
+        let status = Command::new(&windres)
+            .current_dir(manifest_dir.join("assets"))
+            .args(["-O", "coff", "-i", &rc, "-o"])
+            .arg(&obj)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to run {windres}: {e}"));
+        if !status.success() {
+            panic!("windres failed to process assets/{rc} (status: {status})");
+        }
+        println!("cargo:rustc-link-arg-bin={bin}={}", obj.display());
+    }
+
+    // Version info (FileDescription) for bins without their own .rc, so Task Manager (Windows or
+    // AetherRS) shows the proper name instead of the internal exe name "win12...".
+    for (bin, desc) in [
+        ("win12shell", "AetherRS Shell"),
+        ("win12files", "File Explorer"),
+        // Shown in Windows "Startup apps" (Run entry), where the user expects just "AetherRS".
+        ("win12boot", "AetherRS"),
+        ("win12guard", "AetherRS Guard"),
+        ("win12gov", "AetherRS Governor"),
+    ] {
+        let rc = out_dir.join(format!("{bin}_ver.rc"));
+        // AetherRS's own programs get the AetherRS logo; File Explorer keeps the Windows-style icon.
+        let icon = if bin == "win12files" {
+            String::new()
+        } else {
+            let ico = manifest_dir.join("assets").join("logo").join("aetherrs.ico");
+            format!("1 ICON \"{}\"\n", ico.display().to_string().replace('\\', "/"))
+        };
+        let text = icon + &format!(
+            "1 VERSIONINFO\nFILEVERSION 1,0,0,0\nPRODUCTVERSION 1,0,0,0\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"FileDescription\", \"{desc}\"\n      VALUE \"ProductName\", \"AetherRS\"\n      VALUE \"CompanyName\", \"AetherRS\"\n      VALUE \"FileVersion\", \"1.0.0.0\"\n      VALUE \"ProductVersion\", \"1.0.0.0\"\n      VALUE \"OriginalFilename\", \"{bin}.exe\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n"
+        );
+        std::fs::write(&rc, text).expect("failed to write the version rc");
+        let o = out_dir.join(format!("{bin}_ver.o"));
+        let status = Command::new(&windres)
+            .args(["-O", "coff", "-i"])
+            .arg(&rc)
+            .arg("-o")
+            .arg(&o)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to run {windres}: {e}"));
+        if !status.success() {
+            panic!("windres failed to process the version for {bin} (status: {status})");
+        }
+        println!("cargo:rustc-link-arg-bin={bin}={}", o.display());
+    }
 }

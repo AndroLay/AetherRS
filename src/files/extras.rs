@@ -1,11 +1,11 @@
-//! Tambahan win12files 2026-11-19 (permintaan pengguna: "sempurnakan, mirip 100% Explorer, tambah fitur yang tidak
-//! dimiliki Windows"):
-//! - Menu "Baru" asli Windows (CLSID_NewMenu: Folder, Pintasan, Dokumen Teks, ...), lengkap dengan ikon dan mode ganti nama.
-//! - Dropdown subfolder dari chevron breadcrumb (seperti Explorer).
-//! - Panel Pratinjau (Alt+P) dan panel Detail (Alt+Shift+P) lewat IExplorerPaneVisibility.
-//! - Menu "Lainnya" yang diperluas (pilih semua/batal/balik, salin jalur, buka di Terminal, opsi folder).
-//! - Item tersembunyi dan ekstensi nama file dari menu Tampilan (pengaturan Explorer yang sama).
-//! - Panel terminal F4 (term.rs; bukan fitur Explorer) dan pembatas yang bisa diseret.
+//! win12files additions 2026-11-19 (user request: "polish it, 100% like Explorer, add features Windows
+//! does not have"):
+//! - The native Windows "New" menu (CLSID_NewMenu: Folder, Shortcut, Text Document, ...), with icons and rename mode.
+//! - Subfolder dropdown from the breadcrumb chevrons (like Explorer).
+//! - Preview pane (Alt+P) and Details pane (Alt+Shift+P) via IExplorerPaneVisibility.
+//! - Extended "See more" menu (select all/none/invert, copy path, open in Terminal, folder options).
+//! - Hidden items and file name extensions from the View menu (the same Explorer settings).
+//! - F4 terminal panel (term.rs; not an Explorer feature) with a draggable splitter.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -46,13 +46,13 @@ use crate::files::state::{FmWin, FM_TERMH_DIP};
 use crate::files::{chrome, term};
 use crate::wide::{pcw, to_wide_z};
 
-// ---- meneruskan pesan menu ke IContextMenu2/3 (ikon dan isi submenu "Baru") ----
+// ---- forwarding menu messages to IContextMenu2/3 (icons and "New" submenu contents) ----
 
 thread_local! {
     static ACTIVE_MENU: RefCell<Option<IContextMenu>> = const { RefCell::new(None) };
 }
 
-/// Dipanggil wndproc untuk WM_INITMENUPOPUP/DRAWITEM/MEASUREITEM/MENUCHAR selama menu shell terbuka.
+/// Called by wndproc for WM_INITMENUPOPUP/DRAWITEM/MEASUREITEM/MENUCHAR while a shell menu is open.
 pub(crate) fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if !matches!(m, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
         return None;
@@ -91,9 +91,9 @@ fn screen_pt(h: HWND, x: i32, y: i32) -> POINT {
     pt
 }
 
-// ---- menu "Baru" ----
+// ---- "New" menu ----
 
-/// Menu "Baru" seperti Explorer: isi dari CLSID_NewMenu (ShellNew di registri). Cadangan: buat folder baru.
+/// "New" menu like Explorer: contents from CLSID_NewMenu (ShellNew in the registry). Fallback: create a new folder.
 pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     let Some(t) = fm_active(w) else { return };
     let cur = t.cur;
@@ -110,7 +110,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     if let Ok(init) = cm.cast::<IShellExtInit>() {
         let _ = unsafe { init.Initialize(Some(cur as *const ITEMIDLIST), None::<&IDataObject>, None) };
     }
-    // Situs = tampilan folder: item baru langsung dipilih dan masuk mode ganti nama, seperti Explorer.
+    // Site = the folder view: the new item is selected right away and enters rename mode, like Explorer.
     let site = cm.cast::<IObjectWithSite>().ok();
     if let (Some(s), Some(v)) = (site.as_ref(), view.as_ref()) {
         let _ = unsafe { s.SetSite(v) };
@@ -137,7 +137,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
         if id > 0 {
             done = invoke(&cm, (id - 1) as u32, w.h);
             if !done {
-                fm_status(w, "Item baru tidak dapat dibuat", true);
+                fm_status(w, "The new item could not be created", true);
             }
         } else {
             done = true;
@@ -154,7 +154,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
 
 // ---- dropdown chevron breadcrumb ----
 
-/// PIDL segmen breadcrumb `k` (-1 = akar Desktop). Pemanggil membebaskan dengan free_pidl.
+/// PIDL of breadcrumb segment `k` (-1 = Desktop root). The caller frees it with free_pidl.
 fn crumb_pidl(w: &mut FmWin, k: i32) -> *mut ITEMIDLIST {
     let n = w.crumbs.len() as i32;
     let Some(t) = fm_active(w) else { return std::ptr::null_mut() };
@@ -191,7 +191,7 @@ fn item_icon(it: &IShellItem, px: i32) -> HBITMAP {
     }
 }
 
-/// Klik chevron setelah segmen `k`: daftar subfolder segmen itu (maks. 64), pilih untuk membuka.
+/// Click on the chevron after segment `k`: list that segment's subfolders (max. 64), pick one to open.
 pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
     let parent = crumb_pidl(w, k);
     if parent.is_null() {
@@ -213,7 +213,7 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
         let Some(c) = one[0].take() else { break };
         let mask = SFGAO_FOLDER | SFGAO_HIDDEN | SFGAO_STREAM;
         let a = unsafe { c.GetAttributes(mask) }.unwrap_or_default();
-        // Folder saja; berkas zip (folder + stream) dan item tersembunyi dilewati, seperti dropdown Explorer.
+        // Folders only; zip files (folder + stream) and hidden items are skipped, like the Explorer dropdown.
         if a.0 & SFGAO_FOLDER.0 == 0 || a.0 & SFGAO_STREAM.0 != 0 || a.0 & SFGAO_HIDDEN.0 != 0 {
             continue;
         }
@@ -225,7 +225,7 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
     if kids.is_empty() {
         return;
     }
-    // Folder biasa diurutkan seperti Explorer (tanpa beda huruf besar/kecil); akar Desktop mempertahankan urutan shell.
+    // Normal folders are sorted like Explorer (case-insensitive); the Desktop root keeps the shell order.
     if k >= 0 {
         kids.sort_by_key(|(n, _)| String::from_utf16_lossy(n).to_lowercase());
     }
@@ -280,27 +280,27 @@ struct FmPanes {
 impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
     fn GetPaneState(&self, ep: *const GUID) -> windows::core::Result<u32> {
         let ep = unsafe { ep.as_ref() }.copied().unwrap_or_default();
-        // Catat sekali per GUID: memastikan panel mana yang benar-benar ditanyakan DefView (2026-11-19, status dobel).
+        // Log once per GUID: confirms which panes DefView actually asks about (2026-11-19, duplicate status).
         {
             static SEEN: std::sync::Mutex<Vec<u128>> = std::sync::Mutex::new(Vec::new());
             if let Ok(mut s) = SEEN.lock() {
                 if !s.contains(&ep.to_u128()) && s.len() < 32 {
                     s.push(ep.to_u128());
-                    crate::log::log(&format!("files: panel ditanya {{{:?}}}", ep));
+                    crate::log::log(&format!("files: pane queried {{{:?}}}", ep));
                 }
             }
         }
         let on = if ep == windows::Win32::UI::Shell::EP_NavPane {
-            // Panel kedua tampilan terbagi: satu pohon navigasi saja (di panel kiri), seperti Dolphin.
-            // Dipaksa (bukan DONTCARE) agar pohon muncul lagi setelah tampilan terbagi ditutup.
+            // Second pane of the split view: only one navigation tree (in the left pane), like Dolphin.
+            // Forced (not DONTCARE) so the tree comes back after the split view closes.
             Some(!self.site.no_nav.load(Ordering::Relaxed))
         } else if ep == EP_PreviewPane {
             Some(PANE_PREVIEW.load(Ordering::Relaxed))
         } else if ep == EP_DetailsPane {
             Some(PANE_DETAILS.load(Ordering::Relaxed))
         } else if ep == EP_STATUS_BAR || ep == EP_COMMANDS || ep == EP_COMMANDS_ORGANIZE || ep == EP_COMMANDS_VIEW {
-            // Bilah status sendiri sudah menampilkan "N item, M dipilih"; bilah bawaan membuatnya dobel.
-            // Bilah perintah lama (Organise / Include in library / New folder) menggandakan bilah alat sendiri.
+            // Our status bar already shows "N items, M selected"; the built-in bar would duplicate it.
+            // The old command bar (Organise / Include in library / New folder) duplicates our own toolbar.
             Some(false)
         } else {
             None
@@ -315,12 +315,12 @@ impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
 
 /// EP_StatusBar (shlguid.h).
 const EP_STATUS_BAR: GUID = GUID::from_u128(0x65bcde4f_4f07_4f27_83a7_1afca4df7ddd);
-/// EP_Commands, EP_Commands_Organize, EP_Commands_View (shlguid.h): bilah perintah gaya Windows 7.
+/// EP_Commands, EP_Commands_Organize, EP_Commands_View (shlguid.h): Windows 7 style command bar.
 const EP_COMMANDS: GUID = GUID::from_u128(0xd9745868_ca5f_4a76_91cd_f5a129fbb076);
 const EP_COMMANDS_ORGANIZE: GUID = GUID::from_u128(0x72e81700_e3ec_4660_bf24_3c3b7b648806);
 const EP_COMMANDS_VIEW: GUID = GUID::from_u128(0x21f7c32d_eeaa_439b_bb51_37b96fd6a943);
 
-/// SID_ExplorerPaneVisibility (shlguid.h); tidak ada di crate windows.
+/// SID_ExplorerPaneVisibility (shlguid.h); not in the windows crate.
 const SID_EXPLORER_PANE_VISIBILITY: GUID = GUID::from_u128(0xe07010ec_bc17_44c0_97b0_46c7c95b9edc);
 
 #[windows::core::implement(IServiceProvider)]
@@ -342,7 +342,7 @@ impl IServiceProvider_Impl for FmSite_Impl {
     }
 }
 
-/// Pasang situs panel ke IExplorerBrowser (sebelum Initialize).
+/// Attach the pane site to the IExplorerBrowser (before Initialize).
 pub(crate) fn panes_attach(eb: &IExplorerBrowser, filter: crate::files::filter::FilterText) {
     let vis: IExplorerPaneVisibility = FmPanes { site: filter.clone() }.into();
     let site: IServiceProvider = FmSite { vis, filter }.into();
@@ -351,7 +351,7 @@ pub(crate) fn panes_attach(eb: &IExplorerBrowser, filter: crate::files::filter::
     }
 }
 
-/// Lepas situs (sebelum Destroy) agar objek situs ikut dilepas.
+/// Detach the site (before Destroy) so the site object is released too.
 pub(crate) fn panes_detach(eb: &IExplorerBrowser) {
     if let Ok(ows) = eb.cast::<IObjectWithSite>() {
         let _ = unsafe { ows.SetSite(None::<&windows::core::IUnknown>) };
@@ -366,7 +366,7 @@ pub(crate) fn pane_on(details: bool) -> bool {
     }
 }
 
-/// Alt+P / Alt+Shift+P: panel pratinjau dan detail saling menggantikan, seperti Explorer.
+/// Alt+P / Alt+Shift+P: the preview and details panes replace each other, like Explorer.
 pub(crate) fn pane_toggle(w: &mut FmWin, details: bool) {
     let (me, other) = if details { (&PANE_DETAILS, &PANE_PREVIEW) } else { (&PANE_PREVIEW, &PANE_DETAILS) };
     let on = !me.load(Ordering::Relaxed);
@@ -375,7 +375,7 @@ pub(crate) fn pane_toggle(w: &mut FmWin, details: bool) {
         other.store(false, Ordering::Relaxed);
     }
     pane_settings_save();
-    // ExplorerBrowser membaca status panel saat navigasi: muat ulang folder aktif tanpa menambah riwayat.
+    // ExplorerBrowser reads the pane state during navigation: reload the active folder without adding history.
     if let Some(t) = fm_active(w) {
         if let (Some(eb), false) = (t.eb.clone(), t.cur.is_null()) {
             t.hist_from = t.hist.cur;
@@ -389,7 +389,7 @@ pub(crate) fn pane_toggle(w: &mut FmWin, details: bool) {
 
 const PANE_KEY: &str = "Software\\Win12Shell\\Files";
 
-/// Muat status panel tersimpan (HKCU\Software\Win12Shell\Files: Preview, Details).
+/// Load the saved pane state (HKCU\Software\Win12Shell\Files: Preview, Details).
 pub(crate) fn pane_settings_load() {
     PANE_PREVIEW.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Preview").unwrap_or(0) == 1, Ordering::Relaxed);
     PANE_DETAILS.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Details").unwrap_or(0) == 1, Ordering::Relaxed);
@@ -439,11 +439,11 @@ fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
     Some(u32::from_le_bytes(buf))
 }
 
-// ---- item tersembunyi / ekstensi nama file (pengaturan Explorer yang sama) ----
+// ---- hidden items / file name extensions (the same Explorer settings) ----
 
 const ADV_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
 
-/// Pengaturan Explorer\Advanced: (nama nilai, nilai saat aktif, nilai saat mati, bawaan).
+/// Explorer\Advanced settings: (value name, value when on, value when off, default).
 pub(crate) const ADV_HIDDEN: usize = 0;
 pub(crate) const ADV_EXT: usize = 1;
 pub(crate) const ADV_CHECK: usize = 2;
@@ -451,7 +451,7 @@ pub(crate) const ADV_COMPACT: usize = 3;
 const ADV: [(&str, u32, u32, u32); 4] =
     [("Hidden", 1, 2, 2), ("HideFileExt", 0, 1, 1), ("AutoCheckSelect", 1, 0, 0), ("UseCompactMode", 1, 0, 0)];
 
-/// Bit SHELLSTATE untuk pengaturan yang punya SSF_*: (mask, bitfield 1 atau 2, bit). Ringkas (UseCompactMode) tidak punya.
+/// SHELLSTATE bits for settings that have an SSF_*: (mask, bitfield 1 or 2, bit). Compact (UseCompactMode) has none.
 fn adv_ssf(which: usize) -> Option<(SSF_MASK, bool, i32)> {
     match which {
         ADV_HIDDEN => Some((SSF_SHOWALLOBJECTS, true, 1 << 0)),
@@ -472,8 +472,8 @@ pub(crate) fn adv_on(which: usize) -> bool {
     reg_dword(HKEY_CURRENT_USER, ADV_KEY, name).unwrap_or(def) == on
 }
 
-/// Ubah pengaturan tampilan Explorer (item tersembunyi, ekstensi, kotak centang, ringkas) seperti menu Tampilan Explorer.
-/// Yang punya SSF_* lewat SHGetSetSettings (registri + cache shell + siaran, sama seperti Explorer).
+/// Change Explorer view settings (hidden items, extensions, check boxes, compact) like Explorer's View menu.
+/// Those with an SSF_* go through SHGetSetSettings (registry + shell cache + broadcast, same as Explorer).
 pub(crate) fn toggle_adv(w: &mut FmWin, which: usize) {
     let which = which.min(ADV.len() - 1);
     if let Some((mask, first, bit)) = adv_ssf(which) {
@@ -495,13 +495,13 @@ pub(crate) fn toggle_adv(w: &mut FmWin, which: usize) {
     let key = to_wide_z(ADV_KEY);
     let mut hk = HKEY::default();
     if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&key), None, KEY_SET_VALUE, &mut hk) }.is_err() {
-        fm_status(w, "Pengaturan tidak dapat diubah", true);
+        fm_status(w, "The setting could not be changed", true);
         return;
     }
     let n = to_wide_z(name);
     let _ = unsafe { RegSetValueExW(hk, pcw(&n), None, REG_DWORD, Some(&val.to_le_bytes())) };
     let _ = unsafe { RegCloseKey(hk) };
-    // Explorer menyiarkan "ShellState"; tampilan folder (juga milik win12files) membaca ulang pengaturan.
+    // Explorer broadcasts "ShellState"; folder views (win12files' too) re-read the settings.
     let s = to_wide_z("ShellState");
     unsafe {
         let _ = SendMessageTimeoutW(
@@ -519,7 +519,7 @@ pub(crate) fn toggle_adv(w: &mut FmWin, which: usize) {
     }
 }
 
-// ---- menu "Lainnya" ----
+// ---- "See more" menu ----
 
 fn folder_view(w: &mut FmWin) -> Option<IFolderView2> {
     fm_active(w).and_then(|t| fm_current_view(t)).and_then(|v| v.cast::<IFolderView2>().ok())
@@ -533,7 +533,7 @@ fn select_all(w: &mut FmWin, mode: u8) {
             0 => SVSI_SELECT.0,
             1 => SVSI_DESELECT.0,
             _ => {
-                // Balik: cek status pilihan per item (PIDL anak relatif dari IFolderView::Item).
+                // Invert: check the selection state per item (child PIDL relative to IFolderView::Item).
                 let sel = match unsafe { fv.Item(i) } {
                     Ok(p) => {
                         let s = unsafe { fv.GetSelectionState(p) }.unwrap_or(0);
@@ -554,7 +554,7 @@ fn select_all(w: &mut FmWin, mode: u8) {
     crate::files::bar::fm_refresh_selection(w);
 }
 
-/// Jalur folder aktif (sistem berkas); kosong bila bukan folder berkas (Beranda, This PC).
+/// Path of the active folder (file system); empty when it is not a file folder (Home, This PC).
 pub(crate) fn cur_path(w: &mut FmWin) -> String {
     let Some(t) = fm_active(w) else { return String::new() };
     if t.cur.is_null() {
@@ -569,7 +569,8 @@ pub(crate) fn cur_path(w: &mut FmWin) -> String {
     }
 }
 
-fn clip_set(h: HWND, s: &str) -> bool {
+/// Put `s` on the clipboard as Unicode text.
+pub(crate) fn clip_set(h: HWND, s: &str) -> bool {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     unsafe {
@@ -591,7 +592,7 @@ fn clip_set(h: HWND, s: &str) -> bool {
     }
 }
 
-/// Ctrl+Shift+C: salin jalur item terpilih (berkutip, satu per baris) atau folder aktif, seperti "Salin sebagai jalur".
+/// Ctrl+Shift+C: copy the paths of the selected items (quoted, one per line) or the active folder, like "Copy as path".
 pub(crate) fn copy_path(w: &mut FmWin) {
     let mut out: Vec<String> = Vec::new();
     if let Some(fv) = folder_view(w) {
@@ -615,16 +616,16 @@ pub(crate) fn copy_path(w: &mut FmWin) {
         }
     }
     if out.is_empty() {
-        fm_status(w, "Lokasi ini tidak punya jalur berkas", true);
+        fm_status(w, "This location has no file path", true);
         return;
     }
     let n = out.len();
     if clip_set(w.h, &out.join("\r\n")) {
-        fm_status(w, &if n == 1 { "Jalur disalin".to_string() } else { format!("{} jalur disalin", n) }, false);
+        fm_status(w, &if n == 1 { "Path copied".to_string() } else { format!("{} paths copied", n) }, false);
     }
 }
 
-/// "Buka di Terminal": Windows Terminal bila ada, selain itu PowerShell, di folder aktif.
+/// "Open in Terminal": Windows Terminal when available, otherwise PowerShell, in the active folder.
 pub(crate) fn open_external_terminal(w: &mut FmWin) {
     let dir = cur_path(w);
     let dirw = to_wide_z(&dir);
@@ -640,7 +641,7 @@ pub(crate) fn open_external_terminal(w: &mut FmWin) {
     let none = to_wide_z("-NoLogo");
     let r = unsafe { ShellExecuteW(Some(w.h), pcw(&open), pcw(&ps), pcw(&none), dir_p, SW_SHOWNORMAL) };
     if (r.0 as isize) <= 32 {
-        fm_status(w, "Terminal tidak dapat dibuka", true);
+        fm_status(w, "The terminal could not be opened", true);
     }
 }
 
@@ -669,9 +670,9 @@ fn sep(menu: HMENU) {
     let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-// ---- perintah kontekstual Explorer (2026-11-24): Batalkan, Bagikan, ZIP, Ekstrak, latar, putar ----
+// ---- Explorer contextual commands (2026-11-24): Undo, Share, ZIP, Extract, background, rotate ----
 
-/// Jalur berkas item terpilih (tanpa kutip). Item tanpa jalur (virtual) dilewati.
+/// File paths of the selected items (unquoted). Items without a path (virtual) are skipped.
 fn selected_paths(w: &mut FmWin) -> Vec<String> {
     let mut out = Vec::new();
     let Some(fv) = folder_view(w) else { return out };
@@ -695,12 +696,12 @@ fn ext_of(p: &str) -> String {
 
 const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "jfif", "webp"];
 
-/// Batalkan (Ctrl+Z) lewat perintah DefView "Batalkan" (SFVIDM_EDIT_UNDO), sama dengan menu Edit Explorer lama.
+/// Undo (Ctrl+Z) via the DefView "Undo" command (SFVIDM_EDIT_UNDO), same as the old Explorer Edit menu.
 fn undo(w: &mut FmWin) {
     use windows::Win32::System::Ole::IOleWindow;
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else { return };
     let Ok(h) = sv.cast::<IOleWindow>().and_then(|o| unsafe { o.GetWindow() }) else { return };
-    // SAFETY: h jendela DefView milik proses ini.
+    // SAFETY: h is a DefView window owned by this process.
     unsafe {
         windows::Win32::UI::WindowsAndMessaging::SendMessageW(
             h,
@@ -711,8 +712,8 @@ fn undo(w: &mut FmWin) {
     }
 }
 
-/// Kompres ke ZIP seperti Explorer: buat .zip kosong di folder aktif, lalu jatuhkan pilihan ke folder terkompresi
-/// (penangan ZIP bawaan Windows menyalin dengan dialog progresnya sendiri).
+/// Compress to ZIP like Explorer: create an empty .zip in the active folder, then drop the selection onto the compressed folder
+/// (the built-in Windows ZIP handler copies with its own progress dialog).
 fn compress_zip(w: &mut FmWin) {
     use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_COPY};
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
@@ -720,7 +721,7 @@ fn compress_zip(w: &mut FmWin) {
     let dir = cur_path(w);
     let paths = selected_paths(w);
     if dir.is_empty() || paths.is_empty() {
-        fm_status(w, "Pilih berkas atau folder di folder biasa terlebih dahulu", true);
+        fm_status(w, "Select files or folders in a normal folder first", true);
         return;
     }
     let base = if paths.len() == 1 {
@@ -735,11 +736,11 @@ fn compress_zip(w: &mut FmWin) {
         zip = std::path::Path::new(&dir).join(format!("{base} ({k}).zip"));
         k += 1;
     }
-    // Arsip ZIP kosong = rekaman akhir direktori saja.
+    // Empty ZIP archive = only the end of central directory record.
     let mut empty = vec![0x50u8, 0x4B, 0x05, 0x06];
     empty.resize(22, 0);
     if std::fs::write(&zip, &empty).is_err() {
-        fm_status(w, "Berkas ZIP tidak dapat dibuat di sini", true);
+        fm_status(w, "A ZIP file cannot be created here", true);
         return;
     }
     let zip_s = zip.to_string_lossy().into_owned();
@@ -761,14 +762,14 @@ fn compress_zip(w: &mut FmWin) {
     })()
     .is_some();
     if ok {
-        fm_status(w, &format!("Mengompres ke {}", zip.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()), false);
+        fm_status(w, &format!("Compressing to {}", zip.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()), false);
     } else {
         let _ = std::fs::remove_file(&zip);
-        fm_status(w, "Kompres ZIP gagal", true);
+        fm_status(w, "ZIP compression failed", true);
     }
 }
 
-/// Menu "Lainnya" (⋯) seperti Explorer Windows 11, ditambah perintah terminal dan jalur.
+/// "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
 pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
     let has_sel = w.has_sel;
@@ -777,45 +778,48 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     let all_ext = |set: &[&str]| !sel.is_empty() && sel.iter().all(|p| set.contains(&ext_of(p).as_str()));
     let zips = all_ext(&["zip"]);
     let images = all_ext(&IMAGE_EXTS);
-    add(menu, 20, "Batalkan\tCtrl+Z", false, true);
+    add(menu, 20, "Undo\tCtrl+Z", false, true);
     sep(menu);
-    add(menu, 21, "Bagikan", false, has_sel);
-    add(menu, 22, "Kompres ke berkas ZIP", false, fs && !sel.is_empty());
-    add(menu, 23, "Ekstrak semua...", false, zips && sel.len() == 1);
+    add(menu, 21, "Share", false, has_sel);
+    add(menu, 22, "Compress to ZIP file", false, fs && !sel.is_empty());
+    add(menu, 23, "Extract all...", false, zips && sel.len() == 1);
     if images {
-        add(menu, 24, "Atur sebagai latar belakang", false, sel.len() == 1);
-        add(menu, 25, "Putar ke kanan", false, true);
-        add(menu, 26, "Putar ke kiri", false, true);
+        add(menu, 24, "Set as desktop background", false, sel.len() == 1);
+        add(menu, 25, "Rotate right", false, true);
+        add(menu, 26, "Rotate left", false, true);
     }
     sep(menu);
-    add(menu, 1, "Sematkan / lepas dari Akses cepat\tCtrl+B", false, true);
-    // Rating, tag, layanan, tampilan rata (Dolphin).
+    add(menu, 1, "Pin / unpin from Quick access\tCtrl+B", false, true);
+    // Rating, tags, services, flat view (Dolphin).
     let rate = unsafe { CreatePopupMenu() }.ok();
     if let Some(rm) = rate {
         for s in 0..=5usize {
-            let label = if s == 0 { "Hapus rating\tCtrl+Shift+0".to_string() } else { format!("{}\tCtrl+Shift+{s}", "★".repeat(s)) };
+            let label = if s == 0 { "Clear rating\tAlt+0".to_string() } else { format!("{}\tAlt+{s}", "★".repeat(s)) };
             add(rm, 40 + s, &label, false, has_sel);
         }
         let t = to_wide_z("Rating");
         let _ = unsafe { AppendMenuW(menu, windows::Win32::UI::WindowsAndMessaging::MF_POPUP, rm.0 as usize, pcw(&t)) };
     }
-    add(menu, 46, "Tag...\tCtrl+Shift+K", false, has_sel);
+    add(menu, 46, "Tags...\tCtrl+Shift+K", false, has_sel);
     crate::files::services::append_submenu(menu, 60);
-    add(menu, 47, "Tampilan rata (semua subfolder)\tCtrl+Shift+F", false, fs);
+    add(menu, 47, "Flat view (all subfolders)\tCtrl+Shift+F", false, fs);
+    add(menu, 48, "Split view\tCtrl+Shift+S", crate::files::split::visible_pair(w).is_some(), true);
+    add(menu, 49, "Duplicate here\tCtrl+Shift+D", false, fs && has_sel);
+    add(menu, 50, "Full screen\tF11", w.ops.full.is_some(), true);
     sep(menu);
-    add(menu, 2, "Pilih semua\tCtrl+A", false, true);
-    add(menu, 3, "Kosongkan pilihan", false, has_sel);
-    add(menu, 4, "Balikkan pilihan", false, true);
+    add(menu, 2, "Select all\tCtrl+A", false, true);
+    add(menu, 3, "Select none", false, has_sel);
+    add(menu, 4, "Invert selection", false, true);
     sep(menu);
-    add(menu, 5, "Salin jalur\tCtrl+Shift+C", false, true);
-    add(menu, 6, "Buka di Terminal", false, fs);
-    add(menu, 7, "Panel terminal\tF4", w.term_on, true);
+    add(menu, 5, "Copy path\tCtrl+Shift+C", false, true);
+    add(menu, 6, "Open in Terminal", false, fs);
+    add(menu, 7, "Terminal panel\tCtrl+Shift+`", w.term_on, true);
     sep(menu);
-    add(menu, 8, "Panel pratinjau\tAlt+P", pane_on(false), true);
-    add(menu, 9, "Panel detail\tAlt+Shift+P", pane_on(true), true);
+    add(menu, 8, "Preview pane\tAlt+P", pane_on(false), true);
+    add(menu, 9, "Details pane\tAlt+Shift+P", pane_on(true), true);
     sep(menu);
-    add(menu, 10, "Properti\tAlt+Enter", false, true);
-    add(menu, 11, "Opsi", false, true);
+    add(menu, 10, "Properties\tAlt+Enter", false, true);
+    add(menu, 11, "Options", false, true);
     let pt = screen_pt(w.h, anchor.right, anchor.bottom);
     let id = unsafe {
         TrackPopupMenu(
@@ -835,6 +839,9 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         40..=45 => crate::files::props::set_rating(w, (id - 40) as u32),
         46 => crate::files::props::tags_begin(w),
         47 => crate::files::flat::start(w),
+        48 => crate::files::split::toggle(w),
+        49 => crate::files::ops::duplicate(w),
+        50 => crate::files::viewopts::toggle_fullscreen(w),
         60..=99 => crate::files::services::run(w, (id - 60) as usize),
         2 => select_all(w, 0),
         3 => select_all(w, 1),
@@ -860,9 +867,9 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     }
 }
 
-// ---- panel terminal F4 ----
+// ---- panel terminal ----
 
-/// F4: tampilkan/sembunyikan panel terminal (sesi tetap hidup saat disembunyikan, seperti Dolphin).
+/// Ctrl+Shift+`: show/hide the terminal panel (the session stays alive while hidden, like Dolphin).
 pub(crate) fn term_toggle(w: &mut FmWin) {
     if w.term.0.is_null() {
         let mut dir = cur_path(w);
@@ -872,7 +879,7 @@ pub(crate) fn term_toggle(w: &mut FmWin) {
         match term::term_open(w.h, &dir, w.dark) {
             Some(h) => w.term = h,
             None => {
-                fm_status(w, "Terminal tidak dapat dijalankan", true);
+                fm_status(w, "The terminal could not be started", true);
                 return;
             }
         }
@@ -892,7 +899,7 @@ pub(crate) fn term_toggle(w: &mut FmWin) {
     }
 }
 
-/// Shell di panel keluar (`exit`): tutup panel.
+/// The shell in the panel exited (`exit`): close the panel.
 pub(crate) fn term_closed(w: &mut FmWin, h: HWND) {
     if w.term != h || w.term.0.is_null() {
         return;
@@ -914,7 +921,7 @@ pub(crate) fn term_closed(w: &mut FmWin, h: HWND) {
     }
 }
 
-/// Folder aktif berubah: panel terminal ikut pindah (bila shell sedang menganggur).
+/// The active folder changed: the terminal panel follows (when the shell is idle).
 pub(crate) fn term_follow(w: &mut FmWin) {
     if w.term.0.is_null() || !w.term_on {
         return;
@@ -925,8 +932,8 @@ pub(crate) fn term_follow(w: &mut FmWin) {
     }
 }
 
-/// Shell di panel terminal pindah folder (cd, z, Set-Location): File Explorer ikut pindah (2026-11-19).
-/// Fokus tetap di terminal agar pengguna bisa terus mengetik.
+/// The terminal panel shell changed folders (cd, z, Set-Location): File Explorer follows (2026-11-19).
+/// Focus stays in the terminal so the user can keep typing.
 pub(crate) fn term_cwd(w: &mut FmWin, path: &str) {
     if w.term.0.is_null() || !w.term_on {
         return;
@@ -950,7 +957,7 @@ pub(crate) fn term_cwd(w: &mut FmWin, path: &str) {
     }
 }
 
-/// Posisikan panel terminal (dipanggil fm_layout).
+/// Position the terminal panel (called by fm_layout).
 pub(crate) fn term_layout(w: &FmWin) {
     if w.term.0.is_null() {
         return;
@@ -966,7 +973,7 @@ pub(crate) fn term_layout(w: &FmWin) {
     }
 }
 
-/// Seret pembatas: tinggi panel = jarak kursor ke bilah status (DIP), dibatasi di chrome::geo.
+/// Splitter drag: panel height = distance from the cursor to the status bar (DIP), limited in chrome::geo.
 pub(crate) fn split_drag(w: &mut FmWin, y: i32) {
     let g = chrome::geo(w);
     let dpi = g.dpi.max(96);
@@ -983,13 +990,13 @@ pub(crate) fn split_drag(w: &mut FmWin, y: i32) {
     }
 }
 
-/// Tinggi bawaan panel (klik ganda pembatas).
+/// Default panel height (double-click the splitter).
 pub(crate) fn split_reset(w: &mut FmWin) {
     w.term_h = FM_TERMH_DIP;
     fm_layout(w);
 }
 
-/// Fokus ke panel terminal bila tampil (Ctrl+` dari tampilan folder).
+/// Focus the terminal panel when visible (Ctrl+` from the folder view).
 pub(crate) fn term_has_focus(w: &FmWin) -> bool {
     !w.term.0.is_null() && unsafe { GetFocus() } == w.term
 }

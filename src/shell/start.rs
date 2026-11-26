@@ -348,10 +348,10 @@ fn st_idx_enumerate() -> Vec<StIdxEntry> {
             if name.is_empty() || id.is_empty() {
                 continue;
             }
-            // "File Explorer" dibuka sebagai Win12 Explorer (shell_open_with); kata lama tetap bisa dicari.
+            // "File Explorer" dibuka sebagai File Explorer yang diubah (shell_open_with) bila [files] own=1; kata lama (Win12 Explorer, AetherRS Files) tetap bisa dicari.
             let explorer = id.eq_ignore_ascii_case("Microsoft.Windows.Explorer");
-            let name = if explorer { "Win12 Explorer".to_string() } else { name };
-            let search = if explorer { format!("{name} File Explorer") } else { name.clone() };
+            let name = if explorer { "File Explorer".to_string() } else { name };
+            let search = if explorer { format!("{name} Win12 Explorer AetherRS Files") } else { name.clone() };
             let Some(fields) = w12_search_build_fields(&search) else {
                 continue;
             };
@@ -359,7 +359,86 @@ fn st_idx_enumerate() -> Vec<StIdxEntry> {
             out.push(StIdxEntry { name, id, fields, exe });
         }
     }
+    st_idx_add_start_menu(&mut out);
     out
+}
+
+/// Launch/parsing target of an index entry: `shell:AppsFolder\<id>`, or the shortcut path itself for entries
+/// found by `st_idx_add_start_menu`.
+pub fn st_idx_target(id: &str) -> String {
+    let b = id.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        id.to_string()
+    } else {
+        format!("shell:AppsFolder\\{id}")
+    }
+}
+
+/// Shell display name of a file (localized via desktop.ini, e.g. "LiveCaptions.lnk" -> "Live captions").
+/// Runs on the COM-initialized index thread.
+fn st_shell_display_name(path: &str) -> Option<String> {
+    let w = to_wide_z(path);
+    // SAFETY: w is NUL-terminated and lives for the call; the COM wrapper releases the item.
+    let item: IShellItem = unsafe {
+        windows::Win32::UI::Shell::SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None::<&IBindCtx>)
+    }
+    .ok()?;
+    // SAFETY: the returned PWSTR is freed by st_take_pwstr.
+    let name = st_take_pwstr(unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) }.ok()?);
+    (!name.is_empty()).then_some(name)
+}
+
+/// Shortcuts in the Start menu folders that shell:AppsFolder does not list yet. Windows refreshes that list
+/// in a scan run by Explorer, so in full shell mode a newly installed app (or AetherRS Settings) would stay
+/// missing from Start. Like Windows, uninstallers and the Startup folder are left out. Matched by display
+/// name; the entry id is the .lnk path.
+fn st_idx_add_start_menu(out: &mut Vec<StIdxEntry>) {
+    let mut known: std::collections::HashSet<String> = out.iter().map(|e| e.name.to_lowercase()).collect();
+    let roots = [("APPDATA", r"Microsoft\Windows\Start Menu\Programs"), ("ProgramData", r"Microsoft\Windows\Start Menu\Programs")];
+    for (var, sub) in roots {
+        let Ok(base) = std::env::var(var) else {
+            continue;
+        };
+        let mut stack = vec![(std::path::Path::new(&base).join(sub), 0u32)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for ent in rd.flatten() {
+                if out.len() >= ST_APP_INDEX_MAX as usize {
+                    return;
+                }
+                let path = ent.path();
+                let Ok(ft) = ent.file_type() else {
+                    continue;
+                };
+                if ft.is_dir() {
+                    let startup = depth == 0 && ent.file_name().eq_ignore_ascii_case("Startup");
+                    if depth < 4 && !startup {
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
+                }
+                let is_lnk = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
+                let (Some(stem), Some(full)) = (path.file_stem().and_then(|s| s.to_str()), path.to_str()) else {
+                    continue;
+                };
+                let lower = stem.to_lowercase();
+                // Most shortcuts are already listed under their file name: no display-name lookup for those.
+                if !is_lnk || lower.is_empty() || lower.contains("uninstall") || known.contains(&lower) {
+                    continue;
+                }
+                let name = st_shell_display_name(full).unwrap_or_else(|| stem.to_string());
+                if !known.insert(name.to_lowercase()) {
+                    continue;
+                }
+                let Some(fields) = w12_search_build_fields(&name) else {
+                    continue;
+                };
+                out.push(StIdxEntry { name, id: full.to_string(), fields, exe: String::new() });
+            }
+        }
+    }
 }
 
 /// Thread latar indeks (`StIdxThread` :154-205): enumerasi, lalu kirim `StIdxBuild` ke jendela utama lewat WM_W12_APPIDX.
@@ -648,7 +727,7 @@ pub fn st_all_app_parsing_name(index: i32) -> Option<String> {
     if r.kind == 0 {
         let idx = ST_IDX.borrow();
         let e = idx.get(r.reference as usize)?;
-        return Some(format!("shell:AppsFolder\\{}", e.id));
+        return Some(st_idx_target(&e.id));
     }
     let apps = APPS.borrow();
     let a = apps.get(r.reference as usize)?;
@@ -1164,7 +1243,7 @@ pub fn st_open_hit(k: i32) {
         _ => {
             let id = ST_IDX.borrow().get(h.reference as usize).map(|e| e.id.clone());
             if let Some(id) = id {
-                pan_uri(&st_clip_units(&format!("shell:AppsFolder\\{id}"), 599));
+                pan_uri(&st_clip_units(&st_idx_target(&id), 599));
             }
         }
     }
@@ -1271,7 +1350,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
             if id.is_empty() {
                 None
             } else {
-                Some(format!("shell:AppsFolder\\{id}"))
+                Some(st_idx_target(&id))
             }
         }
         ST_HIT_APP_LIST => {
@@ -1503,7 +1582,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                 if let Some(e) = list.get_mut(h.reference as usize) {
                     if !e.icon_tried {
                         e.icon_tried = true;
-                        let name = format!("shell:AppsFolder\\{}", e.id);
+                        let name = st_idx_target(&e.id);
                         // Ikon dari exe di disk dulu (selalu terkini); bila tidak ada, jalur shell lama.
                         e.icon.src = st_exe_icon(&e.exe, px).or_else(|| icon_from_parsing_name(&name, px));
                     }

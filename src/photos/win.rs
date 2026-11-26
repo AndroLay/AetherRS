@@ -1,0 +1,711 @@
+//! Photos window: process start, window procedure, commands, menus, keyboard, mouse, and full screen.
+//!
+//! The view lives in a thread-local `RefCell`. Anything that can run a modal loop (dialogs, menus, shell
+//! calls that broadcast messages) runs *outside* the borrow, so re-entrant messages still find the view.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient, ValidateRect};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, SHGetStockIconInfo, HDROP, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO, SIID_IMAGEFILES};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::actions;
+use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
+use super::img::{Decoded, WM_DECODED};
+use super::{gfx, Hit, View, T_BAR, T_FADE, T_LOAD, T_SLIDE, T_TIP, T_TOAST};
+
+const CLASS: PCWSTR = w!("AetherRSPhotos");
+const REG_RECT: &str = "PhotosWindow";
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+// Commands (toolbar, menus, and keys all end up here).
+const C_OPEN: u32 = 1;
+const C_COPY: u32 = 2;
+const C_COPY_PATH: u32 = 3;
+const C_BACKGROUND: u32 = 4;
+const C_SHOW_FOLDER: u32 = 5;
+const C_OPEN_WITH: u32 = 6;
+const C_EDIT: u32 = 7;
+const C_PRINT: u32 = 8;
+const C_ROTATE: u32 = 9;
+const C_DELETE: u32 = 10;
+const C_INFO: u32 = 11;
+const C_SLIDESHOW: u32 = 12;
+const C_FULL: u32 = 13;
+const C_FIT: u32 = 14;
+const C_ACTUAL: u32 = 15;
+const C_ZOOM_IN: u32 = 16;
+const C_ZOOM_OUT: u32 = 17;
+const C_PREV: u32 = 18;
+const C_NEXT: u32 = 19;
+const C_FIRST: u32 = 20;
+const C_LAST: u32 = 21;
+const C_MORE: u32 = 22;
+const C_ESC: u32 = 23;
+const C_CLOSE: u32 = 24;
+const C_FIT_TOGGLE: u32 = 25;
+
+thread_local! {
+    static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+    static SAVED: RefCell<Option<app_frame::Saved>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut View) -> R) -> Option<R> {
+    VIEW.with(|v| v.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn retheme(h: HWND) {
+    let dark = want_dark();
+    apply_frame(h, dark, true);
+    menu_theme(dark);
+    with(|v| {
+        v.dark = dark;
+        v.redraw();
+    });
+}
+
+fn save_window(h: HWND) {
+    let normal = SAVED.with(|s| s.borrow().map(|x| x.wp));
+    app_frame::save_window(h, REG_RECT, normal);
+}
+
+fn restore_window(h: HWND) -> bool {
+    app_frame::restore_window(h, REG_RECT)
+}
+
+/// Enter or leave full screen (covers the monitor, no frame).
+fn set_full(h: HWND, on: bool) {
+    let is_full = with(|v| v.full).unwrap_or(false);
+    if on == is_full {
+        return;
+    }
+    if on {
+        with(|v| v.full = true);
+        let saved = app_frame::enter_full(h);
+        SAVED.with(|s| *s.borrow_mut() = Some(saved));
+        with(|v| v.poke_bar());
+    } else {
+        with(|v| {
+            v.full = false;
+            v.bar_until = None;
+            v.kill(T_BAR);
+        });
+        if let Some(saved) = SAVED.with(|s| s.borrow_mut().take()) {
+            app_frame::leave_full(h, saved);
+        }
+    }
+    with(|v| {
+        v.layout_zoom();
+        v.redraw();
+    });
+}
+
+fn set_slideshow(h: HWND, on: bool) {
+    let Some((now, full, any)) = with(|v| (v.slideshow, v.full, !v.list.is_empty())) else { return };
+    if on == now || (on && !any) {
+        return;
+    }
+    if on {
+        if !full {
+            set_full(h, true);
+        }
+        with(|v| {
+            v.full_by_show = !full;
+            v.slideshow = true;
+            v.bar_until = None;
+            v.slide_timer(true);
+            v.layout_zoom();
+            v.redraw();
+        });
+    } else {
+        let back = with(|v| {
+            v.slideshow = false;
+            v.slide_timer(false);
+            v.fade = 1.0;
+            v.kill(T_FADE);
+            std::mem::take(&mut v.full_by_show)
+        })
+        .unwrap_or(false);
+        if back {
+            set_full(h, false);
+        }
+        with(|v| {
+            v.layout_zoom();
+            v.redraw();
+        });
+    }
+}
+
+fn hit_cmd(hit: Hit) -> u32 {
+    match hit {
+        Hit::ZoomOut => C_ZOOM_OUT,
+        Hit::ZoomPct => C_FIT,
+        Hit::ZoomIn => C_ZOOM_IN,
+        Hit::Fit => C_FIT_TOGGLE,
+        Hit::Rotate => C_ROTATE,
+        Hit::Delete => C_DELETE,
+        Hit::Info | Hit::InfoClose => C_INFO,
+        Hit::More => C_MORE,
+        Hit::Slideshow => C_SLIDESHOW,
+        Hit::Full => C_FULL,
+        Hit::Prev => C_PREV,
+        Hit::Next => C_NEXT,
+        Hit::Open => C_OPEN,
+    }
+}
+
+/// Current path and decoded picture (cloned so actions run without holding the view).
+fn current() -> Option<(String, Option<Rc<Decoded>>)> {
+    with(|v| v.path().map(|p| (p.to_string(), v.shown().cloned()))).flatten()
+}
+
+fn say(s: &str) {
+    with(|v| v.say(s));
+}
+
+fn command(h: HWND, id: u32, at: Option<POINT>) {
+    match id {
+        C_OPEN => {
+            if let Some(p) = actions::open_dialog(h) {
+                with(|v| v.open(&p));
+            }
+        }
+        C_COPY => {
+            if let Some((p, d)) = current() {
+                say(if actions::copy(&p, d.as_deref()) { "Copied" } else { "Couldn't copy" });
+            }
+        }
+        C_COPY_PATH => {
+            if let Some((p, _)) = current() {
+                if actions::copy_path(h, &p) {
+                    say("Path copied");
+                }
+            }
+        }
+        C_BACKGROUND => {
+            if let Some((p, d)) = current() {
+                match actions::set_background(&p, d.as_deref()) {
+                    Ok(()) => say("Set as desktop background"),
+                    Err(e) => say(&e),
+                }
+            }
+        }
+        C_SHOW_FOLDER => {
+            if let Some((p, _)) = current() {
+                actions::show_in_folder(&p);
+            }
+        }
+        C_OPEN_WITH => {
+            if let Some((p, _)) = current() {
+                actions::open_with(h, &p);
+            }
+        }
+        C_EDIT | C_PRINT => {
+            if let Some((p, _)) = current() {
+                let verb = if id == C_EDIT { "edit" } else { "print" };
+                if !actions::verb(h, verb, &p) {
+                    say(if id == C_EDIT { "No app is set up to edit this picture" } else { "This picture can't be printed" });
+                }
+            }
+        }
+        C_DELETE => {
+            let Some((p, _)) = current() else { return };
+            if !actions::confirm_delete(h, super::img::name_of(&p)) {
+                return;
+            }
+            match actions::delete(h, &p) {
+                Ok(true) => {
+                    with(|v| v.removed(&p));
+                }
+                Ok(false) => {}
+                Err(e) => say(&e),
+            }
+        }
+        C_SLIDESHOW => {
+            let on = with(|v| v.slideshow).unwrap_or(false);
+            set_slideshow(h, !on);
+        }
+        C_FULL => {
+            if with(|v| v.slideshow).unwrap_or(false) {
+                set_slideshow(h, false);
+            }
+            let on = with(|v| v.full).unwrap_or(false);
+            set_full(h, !on);
+        }
+        C_ESC => {
+            let (show, full) = with(|v| (v.slideshow, v.full)).unwrap_or((false, false));
+            if show {
+                set_slideshow(h, false);
+            } else if full {
+                set_full(h, false);
+            }
+        }
+        C_MORE => {
+            let pt = at.unwrap_or_default();
+            menu(h, pt, true);
+        }
+        C_CLOSE => {
+            // SAFETY: posting to our own window.
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        _ => {
+            with(|v| match id {
+                C_ROTATE => v.rotate(),
+                C_INFO => v.toggle_info(),
+                C_FIT => v.set_fit(),
+                C_ACTUAL => {
+                    let a = v.area();
+                    v.zoom_at(1.0, (a.left + a.right) / 2.0, (a.top + a.bottom) / 2.0);
+                }
+                C_FIT_TOGGLE => {
+                    if v.fit {
+                        let a = v.area();
+                        v.zoom_at(1.0, (a.left + a.right) / 2.0, (a.top + a.bottom) / 2.0);
+                    } else {
+                        v.set_fit();
+                    }
+                }
+                C_ZOOM_IN => v.zoom_step(1.25, None),
+                C_ZOOM_OUT => v.zoom_step(0.8, None),
+                C_PREV => v.step(false),
+                C_NEXT => v.step(true),
+                C_FIRST => v.go(0),
+                C_LAST => {
+                    let n = v.list.len();
+                    v.go(n.saturating_sub(1));
+                }
+                _ => {}
+            });
+        }
+    }
+}
+
+/// Context menu (right click) or the "See more" menu, at screen point `pt`.
+fn menu(h: HWND, pt: POINT, more: bool) {
+    let Some((has, shown, full, show)) = with(|v| (!v.list.is_empty(), v.shown().is_some(), v.full, v.slideshow)) else { return };
+    // SAFETY: menu created, shown modally, and destroyed here; no view borrow is held.
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let add = |id: u32, text: &str, on: bool| {
+            let t = HSTRING::from(text);
+            let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id as usize, &t);
+        };
+        let sep = || {
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        if more {
+            add(C_OPEN, "Open...\tCtrl+O", true);
+            sep();
+        }
+        add(C_COPY, "Copy\tCtrl+C", has);
+        add(C_COPY_PATH, "Copy as path\tCtrl+Shift+C", has);
+        sep();
+        add(C_BACKGROUND, "Set as desktop background\tCtrl+B", shown);
+        add(C_SHOW_FOLDER, "Show in folder", has);
+        add(C_OPEN_WITH, "Open with...", has);
+        add(C_EDIT, "Edit\tCtrl+E", has);
+        add(C_PRINT, "Print\tCtrl+P", has);
+        sep();
+        add(C_ROTATE, "Rotate\tCtrl+R", shown);
+        add(C_DELETE, "Delete\tDelete", has);
+        add(C_INFO, "File information\tAlt+Enter", has);
+        if more {
+            sep();
+            add(C_SLIDESHOW, if show { "Stop slideshow\tF5" } else { "Start slideshow\tF5" }, has);
+            add(C_FULL, if full { "Exit full screen\tF11" } else { "Full screen\tF11" }, true);
+        }
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | if more { TPM_RIGHTALIGN } else { TPM_LEFTALIGN };
+        let id = TrackPopupMenu(m, flags, pt.x, pt.y, None, h, None);
+        let _ = DestroyMenu(m);
+        if id.0 > 0 {
+            command(h, id.0 as u32, None);
+        }
+    }
+}
+
+fn mouse_xy(lp: LPARAM) -> (i32, i32) {
+    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
+}
+
+fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
+    let k = VIRTUAL_KEY(vk);
+    Some(match k {
+        VK_LEFT | VK_PRIOR | VK_BROWSER_BACK => C_PREV,
+        VK_RIGHT | VK_NEXT | VK_BROWSER_FORWARD => C_NEXT,
+        VK_HOME => C_FIRST,
+        VK_END => C_LAST,
+        VK_DELETE => C_DELETE,
+        VK_F11 => C_FULL,
+        VK_F5 => C_SLIDESHOW,
+        VK_ESCAPE => C_ESC,
+        VK_ADD | VK_OEM_PLUS => C_ZOOM_IN,
+        VK_SUBTRACT | VK_OEM_MINUS => C_ZOOM_OUT,
+        _ if !ctrl => return None,
+        VK_0 | VK_NUMPAD0 => C_FIT,
+        VK_1 | VK_NUMPAD1 => C_ACTUAL,
+        VK_R => C_ROTATE,
+        VK_C => {
+            if shift {
+                C_COPY_PATH
+            } else {
+                C_COPY
+            }
+        }
+        VK_O => C_OPEN,
+        VK_P => C_PRINT,
+        VK_E => C_EDIT,
+        VK_B => C_BACKGROUND,
+        VK_I => C_INFO,
+        VK_W => C_CLOSE,
+        _ => return None,
+    })
+}
+
+fn held(k: VIRTUAL_KEY) -> bool {
+    // SAFETY: reads this thread's keyboard state.
+    unsafe { GetKeyState(k.0 as i32) < 0 }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY (whole function): messages for a window owned by this thread.
+    unsafe {
+        match m {
+            WM_PAINT => {
+                with(gfx::paint);
+                let _ = ValidateRect(Some(h), None);
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_SIZE => {
+                let (w, ht) = ((lp.0 & 0xFFFF) as u32, ((lp.0 >> 16) & 0xFFFF) as u32);
+                with(|v| {
+                    v.gfx.resize(w, ht);
+                    v.layout_zoom();
+                    v.redraw();
+                });
+            }
+            WM_DPICHANGED => {
+                let dpi = (wp.0 & 0xFFFF) as f32;
+                with(|v| v.scale = dpi.max(96.0) / 96.0);
+                let r = &*(lp.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                return LRESULT(0);
+            }
+            WM_GETMINMAXINFO => {
+                let mi = &mut *(lp.0 as *mut MINMAXINFO);
+                let s = GetDpiForWindow(h).max(96) as i32;
+                mi.ptMinTrackSize = POINT { x: 500 * s / 96, y: 360 * s / 96 };
+                return LRESULT(0);
+            }
+            x if x == WM_DECODED => {
+                let d = Box::from_raw(lp.0 as *mut Decoded);
+                with(|v| v.decoded(*d));
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = mouse_xy(lp);
+                let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                let _ = TrackMouseEvent(&mut tme);
+                with(|v| {
+                    let a = v.area();
+                    let was_in = gfx::inside(&a, v.mouse.0 as f32, v.mouse.1 as f32);
+                    let moved = v.mouse != (x, y);
+                    v.mouse = (x, y);
+                    if let Some((sx, sy, px, py)) = v.drag {
+                        v.pan = (px + (x - sx) as f32, py + (y - sy) as f32);
+                        v.layout_zoom();
+                        v.redraw();
+                        return;
+                    }
+                    let hot = v.hit_at(x as f32, y as f32);
+                    if hot != v.hot {
+                        v.hot = hot;
+                        v.tip = hot.map(|t| (t, Instant::now()));
+                        if hot.is_some() {
+                            v.kill(T_TIP);
+                            let _ = SetTimer(Some(h), T_TIP, 520, None);
+                        }
+                        v.redraw();
+                    }
+                    if was_in != gfx::inside(&a, x as f32, y as f32) {
+                        v.redraw();
+                    }
+                    if moved {
+                        v.poke_bar();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|v| {
+                    v.mouse = (-1, -1);
+                    v.hot = None;
+                    v.tip = None;
+                    v.redraw();
+                });
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = mouse_xy(lp);
+                let _ = SetFocus(Some(h));
+                with(|v| {
+                    if let Some(hit) = v.hit_at(x as f32, y as f32) {
+                        v.pressed = Some(hit);
+                        v.tip = None;
+                        SetCapture(h);
+                        v.redraw();
+                    } else if gfx::inside(&v.area(), x as f32, y as f32) && v.pannable() {
+                        v.drag = Some((x, y, v.pan.0, v.pan.1));
+                        SetCapture(h);
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = mouse_xy(lp);
+                let _ = ReleaseCapture();
+                let click = with(|v| {
+                    let was = v.pressed.take();
+                    v.drag = None;
+                    v.redraw();
+                    let now = v.hit_at(x as f32, y as f32);
+                    let r = v.hits.iter().find(|(_, x)| Some(*x) == was).map(|(r, _)| *r);
+                    match (was, now) {
+                        (Some(a), Some(b)) if a == b => Some((a, r)),
+                        _ => None,
+                    }
+                })
+                .flatten();
+                if let Some((hit, r)) = click {
+                    let at = r.map(|r| {
+                        let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
+                        let _ = ClientToScreen(h, &mut p);
+                        p
+                    });
+                    command(h, hit_cmd(hit), at);
+                }
+            }
+            WM_LBUTTONDBLCLK => {
+                let (x, y) = mouse_xy(lp);
+                with(|v| {
+                    if v.hit_at(x as f32, y as f32).is_some() || !gfx::inside(&v.area(), x as f32, y as f32) {
+                        return;
+                    }
+                    if v.fit {
+                        let target = if (v.fit_zoom() - 1.0).abs() < 0.01 { 2.0 } else { 1.0 };
+                        v.zoom_at(target, x as f32, y as f32);
+                    } else {
+                        v.set_fit();
+                    }
+                });
+            }
+            WM_RBUTTONUP => {
+                let mut pt = POINT { x: mouse_xy(lp).0, y: mouse_xy(lp).1 };
+                let _ = ClientToScreen(h, &mut pt);
+                menu(h, pt, false);
+                return LRESULT(0);
+            }
+            WM_CONTEXTMENU => {
+                // Shift+F10 / menu key: open at the picture center.
+                if lp.0 == -1 {
+                    if let Some(a) = with(|v| v.area()) {
+                        let mut pt = POINT { x: ((a.left + a.right) / 2.0) as i32, y: ((a.top + a.bottom) / 2.0) as i32 };
+                        let _ = ClientToScreen(h, &mut pt);
+                        menu(h, pt, false);
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
+                let mut pt = POINT { x: mouse_xy(lp).0, y: mouse_xy(lp).1 };
+                let _ = ScreenToClient(h, &mut pt);
+                with(|v| {
+                    let f = 1.2f32.powf(delta / 120.0);
+                    v.zoom_step(f, Some((pt.x as f32, pt.y as f32)));
+                });
+                return LRESULT(0);
+            }
+            WM_XBUTTONUP => {
+                let back = ((wp.0 >> 16) & 0xFFFF) as u16 == 1;
+                command(h, if back { C_PREV } else { C_NEXT }, None);
+                return LRESULT(1);
+            }
+            WM_SETCURSOR => {
+                if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+                    let c = with(|v| {
+                        if v.full && !v.bar_visible() && v.drag.is_none() {
+                            return Some(None);
+                        }
+                        let (x, y) = (v.mouse.0 as f32, v.mouse.1 as f32);
+                        let pan = v.drag.is_some() || (v.hit_at(x, y).is_none() && gfx::inside(&v.area(), x, y) && v.pannable());
+                        Some(Some(if pan { IDC_HAND } else { IDC_ARROW }))
+                    })
+                    .flatten();
+                    if let Some(c) = c {
+                        SetCursor(c.and_then(|id| LoadCursorW(None, id).ok()));
+                        return LRESULT(1);
+                    }
+                }
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let vk = wp.0 as u16;
+                if m == WM_SYSKEYDOWN {
+                    if VIRTUAL_KEY(vk) == VK_RETURN {
+                        command(h, C_INFO, None);
+                        return LRESULT(0);
+                    }
+                } else if let Some(c) = key_cmd(vk, held(VK_CONTROL), held(VK_SHIFT)) {
+                    command(h, c, None);
+                    return LRESULT(0);
+                }
+            }
+            WM_SYSCHAR if wp.0 == 13 => return LRESULT(0),
+            WM_TIMER => {
+                match wp.0 {
+                    T_SLIDE => {
+                        with(|v| v.step(true));
+                    }
+                    T_FADE => {
+                        with(|v| v.fade_tick());
+                    }
+                    T_BAR => {
+                        with(|v| {
+                            let over_bar = v.mouse.1 >= 0 && (v.mouse.1 as f32) < gfx::BAR * v.scale && !v.slideshow;
+                            if over_bar {
+                                v.bar_until = Some(Instant::now() + std::time::Duration::from_millis(1500));
+                            } else if !v.bar_visible() {
+                                v.bar_until = None;
+                                v.kill(T_BAR);
+                                v.redraw();
+                            }
+                        });
+                    }
+                    T_TOAST | T_TIP | T_LOAD => {
+                        let _ = KillTimer(Some(h), wp.0);
+                        with(|v| v.redraw());
+                    }
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            WM_DROPFILES => {
+                let drop = HDROP(wp.0 as *mut _);
+                let mut buf = [0u16; 1024];
+                let n = DragQueryFileW(drop, 0, Some(&mut buf)) as usize;
+                DragFinish(drop);
+                if n > 0 {
+                    let p = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+                    with(|v| v.open(&p));
+                }
+                return LRESULT(0);
+            }
+            WM_SETTINGCHANGE => {
+                let s = if lp.0 != 0 { PCWSTR(lp.0 as *const u16).to_string().unwrap_or_default() } else { String::new() };
+                if s == "ImmersiveColorSet" {
+                    retheme(h);
+                }
+            }
+            WM_CLOSE => {
+                save_window(h);
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                return LRESULT(0);
+            }
+            _ => {
+                if m == settings_msg() {
+                    retheme(h);
+                    return LRESULT(0);
+                }
+            }
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+}
+
+fn settings_msg() -> u32 {
+    thread_local! { static ID: u32 = app_frame::settings_msg(); }
+    ID.with(|x| *x)
+}
+
+pub fn run() -> i32 {
+    let arg = std::env::args().skip(1).find(|a| !a.starts_with('-') && !a.starts_with('/') || std::path::Path::new(a).exists());
+    // SAFETY: standard Win32 process and window initialization on the UI thread.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = OleInitialize(None);
+        let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
+        let mut big = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        let mut small = big;
+        let _ = SHGetStockIconInfo(SIID_IMAGEFILES, SHGSI_ICON | SHGSI_LARGEICON, &mut big);
+        let _ = SHGetStockIconInfo(SIID_IMAGEFILES, SHGSI_ICON | SHGSI_SMALLICON, &mut small);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinst.into(),
+            hIcon: big.hIcon,
+            hIconSm: small.hIcon,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let Some(gfx) = gfx::Gfx::new() else { return 1 };
+        let Ok(h) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            w!("Photos"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        ) else {
+            return 1;
+        };
+        let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        let dark = want_dark();
+        apply_frame(h, dark, true);
+        menu_theme(dark);
+        VIEW.with(|v| *v.borrow_mut() = Some(View::new(h, scale, dark, gfx)));
+        DragAcceptFiles(h, true);
+        if !restore_window(h) {
+            let (ww, wh) = ((1100.0 * scale) as i32, (740.0 * scale) as i32);
+            let mut work = RECT::default();
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
+            let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
+            let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
+            let _ = ShowWindow(h, SW_SHOWNORMAL);
+        }
+        if let Some(p) = arg {
+            with(|v| v.open(&p));
+        } else {
+            with(|v| v.go(0));
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        VIEW.with(|v| v.borrow_mut().take());
+        let _ = DestroyIcon(big.hIcon);
+        let _ = DestroyIcon(small.hIcon);
+        0
+    }
+}

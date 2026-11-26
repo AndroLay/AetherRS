@@ -1075,6 +1075,40 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
         }
+        WM_W12_UWPHOST => {
+            super::uwp_host::uwp_host_on_message(wp, lp);
+            return LRESULT(0);
+        }
+        WM_W12_SLIDESHOW => {
+            super::slideshow::slideshow_on_message(wp, lp);
+            return LRESULT(0);
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA if lp.0 != 0 => {
+            // "Open this target" from another AetherRS program (crate::shell_ipc). Handled after the sender
+            // returns (posted to ourselves), so a slow ShellExecute never blocks it.
+            let cds = &*(lp.0 as usize as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
+            if cds.dwData == crate::shell_ipc::OPEN_TAG && cds.cbData >= 4 && !cds.lpData.is_null() {
+                let n = (cds.cbData / 2) as usize;
+                let target = from_wide(std::slice::from_raw_parts(cds.lpData as *const u16, n));
+                if !target.trim().is_empty() {
+                    let raw = Box::into_raw(Box::new(target));
+                    if PostMessageW(Some(h), WM_W12_OPEN, WPARAM(0), LPARAM(raw as isize)).is_err() {
+                        drop(Box::from_raw(raw));
+                    }
+                    return LRESULT(1);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_W12_OPEN => {
+            if lp.0 != 0 {
+                // SAFETY: lp comes from Box::into_raw in the WM_COPYDATA handler above.
+                let target: String = *Box::from_raw(lp.0 as usize as *mut String);
+                log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
+                shell_open(&target);
+            }
+            return LRESULT(0);
+        }
         WM_W12_NEEDEXP => {
             // DEVIASI: C++ mengirim wchar_t*; Rust mengirim Box<String> mentah (hotkeys.rs:164-169).
             // Penerima WAJIB mengambil alih kepemilikan dengan Box::from_raw.
@@ -1166,6 +1200,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             // Personalization tidak selalu mengirim SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
+                super::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
             }
             if s == "ImmersiveColorSet" {
@@ -1173,6 +1208,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     load_theme(); // tema gelap/terang ikut Windows
                 } else {
                     load_accent_colors(); // aksen tetap mengikuti Windows walau tema dikunci
+                    // Transparency effects is announced the same way; load_theme above already reloads the glass.
+                    mica_reload_wallpaper_if_changed(true, false);
                 }
                 GLOW_DIRTY.set(true);
                 invalidate_pills(true, true);
@@ -1214,6 +1251,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_WALLCHG => {
             // pasang ulang dulu, lalu muat ulang
             wall_watch_arm();
+            super::slideshow::slideshow_refresh();
             mica_reload_wallpaper_if_changed(false, true);
             return LRESULT(0);
         }
@@ -1397,6 +1435,12 @@ pub fn w_win_main() -> i32 {
             return 0;
         }
     }
+    // --open <target>: the running shell opens target the way Start does (in shell mode, Windows apps open
+    // through the UWP host). Exit code 0 = handed over, 1 = the shell is not running.
+    if let Some(i) = cmd_str.find("--open ") {
+        let target = cmd_str[i + 7..].trim().trim_matches('"').to_string();
+        return if crate::shell_ipc::ask_shell_open(&target) { 0 } else { 1 };
+    }
     // C++ 5118-5122: --peek.
     if has("--peek") {
         let w = find_msg_window();
@@ -1498,6 +1542,8 @@ pub fn w_win_main() -> i32 {
 
     // C++ 5166-5171: pengaturan, tema, dan format.
     load_settings();
+    // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
+    std::thread::spawn(crate::apps::sync);
     if shell_mode {
         NOTCH_HUD.set(true);
     }

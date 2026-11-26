@@ -95,7 +95,20 @@ pub fn set_mode(m: i32) {
 /// tanpa restart shell. Hanya bagian yang berubah yang dibangun ulang (mode bilah, ukuran ikon, tema).
 pub fn settings_reload() {
     let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
+    let old_glass = GLASS.get();
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let old_sync = super::slideshow::WALL_SYNC.load(relaxed);
+    let old_apps = super::wallapps::WALLPAPER_APPS.load(relaxed);
     load_settings();
+    if GLASS.get() != old_glass {
+        mica_reload_wallpaper_if_changed(true, false);
+    }
+    if super::slideshow::WALL_SYNC.load(relaxed) && !old_sync {
+        super::slideshow::slideshow_refresh(); // brings the Windows wallpaper up to date
+    }
+    if super::wallapps::WALLPAPER_APPS.load(relaxed) != old_apps {
+        super::wallapps::wallapps_settings_changed();
+    }
     super::notch::notch_cfg_reset();
     super::notif_worker::apply_settings();
     if MODE.get() != old_mode {
@@ -413,9 +426,13 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
 // Jendela desktop berkelas "Progman" agar kode lapisan desktop (PillsToDesk, deteksi desktop aktif) bekerja sama
 // seperti dengan Explorer. Wallpaper digambar lewat PaintDesktop; jendela selalu paling bawah.
 
-/// `DeskFit()`: rentangkan jendela desktop ke seluruh layar virtual, di paling bawah.
+/// `DeskFit()`: stretch the desktop window over the whole virtual screen, at the bottom.
 pub fn desk_fit() {
-    let d = DESK.get();
+    desk_fit_window(DESK.get());
+}
+
+/// Stretch desktop window `d` over the whole virtual screen, at the bottom (desk_fit for any desktop window).
+fn desk_fit_window(d: HWND) {
     if d.0.is_null() {
         return;
     }
@@ -436,6 +453,10 @@ pub fn desk_menu(pt: POINT) {
 
 /// `DeskProc`: WNDPROC jendela desktop "Progman" Win12.
 pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // 0x052C from live wallpaper apps (Wallpaper Engine, Lively): layers behind the icons.
+    if let Some(r) = super::wallapps::wallapps_on_message(h, m) {
+        return r;
+    }
     // Ikon desktop: mouse, keyboard, menu shell, ganti nama, pemberitahuan perubahan.
     if let Some(r) = super::desk_icons::desk_icons_on_message(h, m, wp, lp) {
         return r;
@@ -464,11 +485,22 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         WM_WINDOWPOSCHANGING => {
             // tidak pernah naik di atas jendela lain
             let p = lp.0 as *mut WINDOWPOS;
-            unsafe {
-                (*p).hwndInsertAfter = HWND_BOTTOM;
-                (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
+            // With a live wallpaper app the desktop stays right above its layer (wallapps.rs).
+            match super::wallapps::wallapps_desk_z(h) {
+                Some(None) => unsafe { (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 | SWP_NOZORDER.0) },
+                Some(Some(above)) => unsafe {
+                    (*p).hwndInsertAfter = above;
+                    (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
+                },
+                None => unsafe {
+                    (*p).hwndInsertAfter = HWND_BOTTOM;
+                    (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
+                },
             }
             return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGED => {
+            super::wallapps::wallapps_keep_below(h);
         }
         WM_SETTINGCHANGE => {
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize {
@@ -493,27 +525,40 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
 
 // ---------------------------------------------------------------- mode shell: mulai/hentikan (TIDAK DIPANGGIL, aturan T09)
 
-/// `ShellModeStart()`: jendela "Progman" sebagai shell, lalu tugas dan pintasan ikut jalan.
-/// Dipanggil dari core_c4b (`shell_mode` saat startup, sekali). C++ 5248.
-pub fn shell_mode_start() {
-    // SAFETY: WNDCLASSEXW adalah struct POD; nol berarti None/null untuk setiap pointer dan handle.
+/// Window class of the desktop while it is the shell window ("Progman", like Explorer's desktop).
+const DESK_CLASS_SHELL: PCWSTR = w!("Progman");
+/// Window class of the interim desktop while the UWP host lends the shell-window slot to a hidden Explorer
+/// (uwp_host.rs). Same window procedure and look; a different class so Explorer still creates its own desktop.
+const DESK_CLASS_INTERIM: PCWSTR = w!("AetherRSDesktop");
+/// Name of `DESK_CLASS_INTERIM`, for class-name checks ("is this the desktop?").
+pub const DESK_INTERIM_CLASS_NAME: &str = "AetherRSDesktop";
+
+/// Register desktop window class `class` (desk_proc). Already registered: ignored (as in C).
+fn desk_register(class: PCWSTR) {
+    // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.
     let mut wc: WNDCLASSEXW = unsafe { zeroed() };
     wc.cbSize = size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(desk_proc);
     wc.hInstance = HI.get();
-    // SAFETY: IDC_ARROW adalah kursor sistem.
+    // SAFETY: IDC_ARROW is a system cursor.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         wc.hCursor = cur;
     }
-    // CS_DBLCLKS: klik ganda terkirim sebagai WM_LBUTTONDBLCLK (ikon desktop, desk_icons.rs).
+    // CS_DBLCLKS: double clicks arrive as WM_LBUTTONDBLCLK (desktop icons, desk_icons.rs).
     wc.style = CS_DBLCLKS;
-    wc.lpszClassName = w!("Progman");
-    // Gagal bila kelas sudah terdaftar: diabaikan (sama seperti C).
+    wc.lpszClassName = class;
     let _ = unsafe { RegisterClassExW(&wc) };
+}
+
+/// Create and show a desktop window over the virtual screen, at the bottom. `shell_class` true = "Progman"
+/// (to become the shell window), false = the interim class. Null on failure.
+pub fn desk_create(shell_class: bool) -> HWND {
+    let class = if shell_class { DESK_CLASS_SHELL } else { DESK_CLASS_INTERIM };
+    desk_register(class);
     let desk = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-            w!("Progman"),
+            class,
             w!("Program Manager"),
             WS_POPUP | WS_CLIPCHILDREN,
             0,
@@ -527,28 +572,102 @@ pub fn shell_mode_start() {
         )
     }
     .unwrap_or_default();
-    DESK.set(desk);
     if !desk.0.is_null() {
-        desk_fit();
-        // SAFETY: desk adalah jendela yang baru dibuat di atas.
+        desk_fit_window(desk);
+        // SAFETY: desk is the window just created above.
         let _ = unsafe { ShowWindow(desk, SW_SHOWNA) };
     }
-    // SetShellWindow dan SetTaskmanWindow tidak ada di crate windows: diambil dari user32 seperti di C.
+    desk
+}
+
+/// Make `desk` the shell window (SetShellWindow) and the AetherRS message window the taskman window
+/// (SetTaskmanWindow). Neither is in the windows crate, so both come from user32 as in C.
+/// true when GetShellWindow returns `desk` afterwards.
+pub fn desk_make_shell(desk: HWND) -> bool {
     if let Ok(u) = unsafe { GetModuleHandleW(w!("user32.dll")) } {
         if let Some(f) = unsafe { GetProcAddress(u, PCSTR::from_raw(b"SetShellWindow\0".as_ptr())) } {
             if !desk.0.is_null() {
-                // SAFETY: SetShellWindow dari user32 menerima satu HWND dan mengembalikan BOOL.
+                // SAFETY: user32 SetShellWindow takes one HWND and returns BOOL.
                 let set_shell: unsafe extern "system" fn(HWND) -> BOOL = unsafe { std::mem::transmute(f) };
                 let _ = unsafe { set_shell(desk) };
             }
         }
         if let Some(f) = unsafe { GetProcAddress(u, PCSTR::from_raw(b"SetTaskmanWindow\0".as_ptr())) } {
-            // SAFETY: SetTaskmanWindow dari user32 menerima satu HWND dan mengembalikan BOOL.
+            // SAFETY: user32 SetTaskmanWindow takes one HWND and returns BOOL.
             let set_taskman: unsafe extern "system" fn(HWND) -> BOOL = unsafe { std::mem::transmute(f) };
             let _ = unsafe { set_taskman(MSG.get()) };
         }
     }
-    // Tanpa Explorer, jendela yang diminimalkan menumpuk sebagai bilah kecil: sembunyikan (ARW_HIDE).
+    // SAFETY: GetShellWindow has no parameters.
+    !desk.0.is_null() && unsafe { GetShellWindow() } == desk
+}
+
+/// Free the taskman slot (SetTaskmanWindow(NULL)) before a hidden Explorer starts. Explorer cannot claim it
+/// while AetherRS holds it, and then its immersive shell never finishes app activation (UWP windows stay
+/// cloaked, TWinUI 0x80040900). `desk_make_shell` claims it again on retake.
+pub fn release_taskman() {
+    if let Ok(u) = unsafe { GetModuleHandleW(w!("user32.dll")) } {
+        if let Some(f) = unsafe { GetProcAddress(u, PCSTR::from_raw(b"SetTaskmanWindow\0".as_ptr())) } {
+            // SAFETY: user32 SetTaskmanWindow takes one HWND and returns BOOL.
+            let set_taskman: unsafe extern "system" fn(HWND) -> BOOL = unsafe { std::mem::transmute(f) };
+            let _ = unsafe { set_taskman(HWND::default()) };
+        }
+    }
+}
+
+/// Move the AetherRS desktop (icons, wallpaper) to a new desktop window and return the old one (may be null).
+/// The caller destroys the old window once the new one shows its wallpaper (desk_wall_apply -> uwp_host), so
+/// the desktop never flashes. None when the new window cannot be created (the old one stays in use).
+pub fn desk_move_to_new(shell_class: bool) -> Option<HWND> {
+    let new = desk_create(shell_class);
+    if new.0.is_null() {
+        return None;
+    }
+    let old = DESK.get();
+    // The drop target and change notifications are registered on the old window: release them first.
+    super::desk_icons::desk_icons_clear();
+    DESK.set(new);
+    super::desk_icons::desk_icons_reload();
+    desk_wall_load();
+    DESK_Z_DIRTY.set(true);
+    Some(old)
+}
+
+/// Move the AetherRS desktop (icons, wallpaper) back to an existing desktop window, e.g. the shell window
+/// after a live wallpaper ends (wallapps.rs). The caller destroys the window it leaves.
+pub fn desk_move_to(win: HWND) {
+    super::desk_icons::desk_icons_clear();
+    DESK.set(win);
+    super::desk_icons::desk_icons_reload();
+    desk_wall_load();
+    DESK_Z_DIRTY.set(true);
+}
+
+/// `ShellModeStart()`: the "Progman" window becomes the shell, then tasks and shortcuts start.
+/// Called once from core_c4b (`shell_mode` at startup). C++ 5248.
+pub fn shell_mode_start() {
+    // A previous UWP host session that did not finish (crash, deploy) left Explorer's taskbar settings changed.
+    super::uwp_host::uwp_host_recover();
+    let desk = desk_create(true);
+    DESK.set(desk);
+    desk_make_shell(desk);
+    arrange_hide_minimized();
+    // Explorer runs Windows' background slideshow; without it AetherRS runs it for its own desktop.
+    super::slideshow::slideshow_start();
+    shell_work_area(true); // pub(crate) in core_c3.rs
+    // Desktop icons after the work area is set: the layout uses SPI_GETWORKAREA (desk_icons.rs).
+    super::desk_icons::desk_icons_reload();
+    tasks_start();
+    hotkeys_start(); // Win shortcuts that Explorer normally handles, also while an admin window has focus
+    // SAFETY: GetShellWindow has no parameters.
+    if unsafe { GetShellWindow() } != desk {
+        // Without this line a SetShellWindow failure is invisible from outside.
+        log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
+    }
+}
+
+/// Without Explorer, minimized windows stack up as small bars: hide them instead (ARW_HIDE).
+pub fn arrange_hide_minimized() {
     let mut mm: MINIMIZEDMETRICS = unsafe { zeroed() };
     mm.cbSize = size_of::<MINIMIZEDMETRICS>() as u32;
     // SAFETY: mm hidup selama pemanggilan; ukuran diteruskan sesuai cbSize.
@@ -572,26 +691,18 @@ pub fn shell_mode_start() {
             )
         };
     }
-    shell_work_area(true); // pub(crate) di core_c3.rs:1523
-    // Ikon desktop setelah area kerja diatur: tata letak memakai SPI_GETWORKAREA (desk_icons.rs).
-    super::desk_icons::desk_icons_reload();
-    tasks_start();
-    hotkeys_start(); // pintasan Win yang biasanya ditangani Explorer, juga saat jendela admin fokus
-    // SAFETY: GetShellWindow tanpa parameter.
-    if unsafe { GetShellWindow() } != desk {
-        // Tanpa catatan ini, kegagalan SetShellWindow tidak terlihat dari luar.
-        log("shell: GetShellWindow bukan jendela desktop Win12 (SetShellWindow gagal)");
-    }
 }
 
-/// `ShellModeStop()`: kebalikan `shell_mode_start`. Dipanggil dari core_c4b saat keluar (C++ 4873).
+/// `ShellModeStop()`: the reverse of `shell_mode_start`. Called from core_c4b on exit (C++ 4873).
 pub fn shell_mode_stop() {
+    super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
+    super::uwp_host::uwp_host_on_exit();
     hotkeys_stop();
     tasks_stop();
     super::desk_icons::desk_icons_clear();
     let desk = DESK.get();
     if !desk.0.is_null() {
-        // SAFETY: desk adalah jendela milik kita.
+        // SAFETY: desk is our own window.
         let _ = unsafe { DestroyWindow(desk) };
         DESK.set(HWND::default());
     }
@@ -1255,9 +1366,12 @@ pub fn update_foreground(force: bool) {
     let cls: String = if ada_fg { window_class(fg) } else { String::new() };
     // Desktop aktif (klik desktop, Win+D): pastikan widget tetap tepat di atas desktop, termasuk bila Windows
     // menaikkan jendela desktop ke atas jendela lain saat "tampilkan desktop".
-    let desk_cls = cls == "Progman" || cls == "WorkerW";
+    let desk_cls = cls == "Progman" || cls == "WorkerW" || cls == DESK_INTERIM_CLASS_NAME;
     if ada_fg && DESK_LAYER.get() && desk_cls {
-        pills_to_desk(Some(fg));
+        // Our own desktop window when there is one: while the UWP host runs, Explorer's desktop (which can
+        // also get focus) lies below it, and widgets stacked on Explorer's would end up hidden.
+        let d = DESK.get();
+        pills_to_desk(Some(if d.0.is_null() { fg } else { d }));
     }
     if ada_fg && is_system_flyout(&cls) {
         // Start, Search, Quick Settings, Task View: pil atas disembunyikan selama terbuka.

@@ -56,7 +56,7 @@ if (Test-Path -LiteralPath $assocScript) {
 
 # 3. Remove HKCU Run autostart entries owned by AetherRS.
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-foreach ($name in @('Win12Shell', 'Win12Boot')) {
+foreach ($name in @('AetherRS', 'Win12Shell', 'Win12Boot')) {
     $val = (Get-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue).$name
     if ($val) {
         Log-Step "Removing HKCU Run\$name ($val)"
@@ -65,6 +65,50 @@ foreach ($name in @('Win12Shell', 'Win12Boot')) {
         }
     }
 }
+
+# 3a. Remove the Start menu shortcuts made by deploy-win12-rust.ps1 (and the older "Win12 Shell" folder).
+$programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+foreach ($folder in @('AetherRS', 'Win12 Shell')) {
+    $p = Join-Path $programs $folder
+    if (Test-Path -LiteralPath $p) {
+        Log-Step "Removing Start menu folder $folder"
+        if (-not $DryRun) {
+            Get-ChildItem -LiteralPath $p -Filter '*.lnk' | Where-Object { $_.BaseName -match '^(AetherRS|Win12) ' } |
+                Remove-Item -ErrorAction SilentlyContinue
+            if (-not (Get-ChildItem -LiteralPath $p -Force)) { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+# 3a2. Remove the file-handler registration of the AetherRS apps (Photos, Media Player): ProgIDs, Open with entries,
+#      Default apps capabilities. Files whose default was an AetherRS app go back to asking Windows.
+$classes = 'HKCU:\Software\Classes'
+foreach ($k in @('AetherRS.Photos.Image', 'Applications\aetherphotos.exe', 'AetherRS.MediaPlayer.Audio', 'AetherRS.MediaPlayer.Video', 'Applications\aethermedia.exe')) {
+    if (Test-Path -LiteralPath "$classes\$k") {
+        Log-Step "Removing file handler $k"
+        if (-not $DryRun) { Remove-Item -LiteralPath "$classes\$k" -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+Get-ChildItem -LiteralPath $classes -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like '.*' } | ForEach-Object {
+    $owp = Join-Path $_.PSPath 'OpenWithProgids'
+    $props = Get-ItemProperty -LiteralPath $owp -ErrorAction SilentlyContinue
+    if ($props) {
+        foreach ($n in @($props.PSObject.Properties.Name | Where-Object { $_ -like 'AetherRS.*' })) {
+            if (-not $DryRun) { Remove-ItemProperty -LiteralPath $owp -Name $n -ErrorAction SilentlyContinue }
+        }
+    }
+}
+$regApps = 'HKCU:\Software\RegisteredApplications'
+foreach ($n in @('AetherRS Photos', 'AetherRS Media Player')) {
+    if ((Get-ItemProperty -LiteralPath $regApps -Name $n -ErrorAction SilentlyContinue).$n) {
+        Log-Step "Removing Default apps entry $n"
+        if (-not $DryRun) { Remove-ItemProperty -LiteralPath $regApps -Name $n -ErrorAction SilentlyContinue }
+    }
+}
+if (Test-Path -LiteralPath 'HKCU:\Software\AetherRS') {
+    if (-not $DryRun) { Remove-Item -LiteralPath 'HKCU:\Software\AetherRS' -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if (-not $DryRun) { Remove-ItemProperty -LiteralPath 'HKCU:\Software\Win12Shell' -Name 'AppsRegistered' -ErrorAction SilentlyContinue }
 
 # 3b. Restore Windows notification banners that AetherRS redirected to the notch.
 #     The shell keeps the original ShowBanner value per app in BannerBackup (2 = value did not exist).

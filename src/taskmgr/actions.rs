@@ -1,0 +1,190 @@
+//! Process actions: end task / process tree, efficiency mode, priority, open file location,
+//! properties, run new task, and restart as administrator.
+
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::{
+    GetPriorityClass, OpenProcess, SetPriorityClass, SetProcessInformation, TerminateProcess, ProcessPowerThrottling,
+    IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
+};
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SW_SHOWNORMAL, WM_CLOSE};
+
+/// Action result for the status message.
+pub type Res = Result<(), String>;
+
+fn err_text(e: windows::core::Error) -> String {
+    if e.code().0 as u32 == 0x8007_0005 {
+        "Access denied. Run Task Manager as administrator to change this process.".into()
+    } else {
+        e.message().to_string()
+    }
+}
+
+pub fn terminate(pid: u32) -> Res {
+    if pid <= 4 {
+        return Err("System processes cannot be ended".into());
+    }
+    // SAFETY: the handle is closed before returning.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(err_text)?;
+        let r = TerminateProcess(h, 1).map_err(err_text);
+        let _ = CloseHandle(h);
+        r
+    }
+}
+
+/// End a process together with all its descendants (children first).
+pub fn terminate_tree(pid: u32, procs: &[(u32, u32, i64)]) -> Res {
+    fn collect(pid: u32, procs: &[(u32, u32, i64)], out: &mut Vec<u32>) {
+        let me = procs.iter().find(|p| p.0 == pid).map(|p| p.2).unwrap_or(0);
+        for p in procs.iter().filter(|p| p.1 == pid && p.0 != pid && p.2 >= me) {
+            if !out.contains(&p.0) {
+                collect(p.0, procs, out);
+            }
+        }
+        out.push(pid);
+    }
+    let mut all = Vec::new();
+    collect(pid, procs, &mut all);
+    let mut first_err = None;
+    for p in all {
+        if let Err(e) = terminate(p) {
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+/// "End task" for apps: ask its windows to close first (data saved), force when `force`.
+pub fn close_windows(pid: u32) -> bool {
+    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+        // SAFETY: lp points to the caller's (pid, count).
+        let st = &mut *(lp.0 as *mut (u32, u32));
+        let mut p = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut p));
+        if p == st.0 && IsWindowVisible(h).as_bool() {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            st.1 += 1;
+        }
+        true.into()
+    }
+    let mut st = (pid, 0u32);
+    // SAFETY: the callback only uses st during enumeration.
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut st as *mut _ as isize));
+    }
+    st.1 > 0
+}
+
+/// Efficiency mode (Windows 11): execution throttling + low priority. `on = false` restores normal.
+pub fn efficiency(pid: u32, on: bool) -> Res {
+    // SAFETY: the handle is closed before returning; local struct.
+    unsafe {
+        let h = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(err_text)?;
+        let st = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+        };
+        let r1 = SetProcessInformation(h, ProcessPowerThrottling, &st as *const _ as _, std::mem::size_of_val(&st) as u32);
+        let r2 = SetPriorityClass(h, if on { IDLE_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS });
+        let _ = CloseHandle(h);
+        r1.map_err(err_text)?;
+        r2.map_err(err_text)
+    }
+}
+
+/// Current priority class (0 when unreadable).
+pub fn priority(pid: u32) -> u32 {
+    // SAFETY: the handle is closed before returning.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let p = GetPriorityClass(h);
+        let _ = CloseHandle(h);
+        p
+    }
+}
+
+pub fn set_priority(pid: u32, class: u32) -> Res {
+    // SAFETY: the handle is closed before returning.
+    unsafe {
+        let h = OpenProcess(PROCESS_SET_INFORMATION, false, pid).map_err(err_text)?;
+        let r = SetPriorityClass(h, PROCESS_CREATION_FLAGS(class)).map_err(err_text);
+        let _ = CloseHandle(h);
+        r
+    }
+}
+
+fn exec(verb: PCWSTR, file: &str, params: &str, mask_idlist: bool) -> Res {
+    let f = HSTRING::from(file);
+    let p = HSTRING::from(params);
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | if mask_idlist { SEE_MASK_INVOKEIDLIST } else { Default::default() },
+        lpVerb: verb,
+        lpFile: PCWSTR(f.as_ptr()),
+        lpParameters: if params.is_empty() { PCWSTR::null() } else { PCWSTR(p.as_ptr()) },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: strings live for the duration of the call.
+    unsafe { ShellExecuteExW(&mut sei) }.map_err(|e| e.message().to_string())
+}
+
+/// Open the file's folder with the file selected (via the active File Explorer).
+pub fn open_location(path: &str) -> Res {
+    exec(PCWSTR::null(), "explorer.exe", &format!("/select,\"{path}\""), false)
+}
+
+pub fn properties(path: &str) -> Res {
+    exec(w!("properties"), path, "", true)
+}
+
+/// Run a new task; `admin` = request administrator rights (UAC).
+pub fn run_task(cmd: &str, admin: bool) -> Res {
+    let c = cmd.trim();
+    if c.is_empty() {
+        return Err("Type the name of a program, folder, document, or Internet resource".into());
+    }
+    let (file, args) = if let Some(rest) = c.strip_prefix('"') {
+        match rest.find('"') {
+            Some(i) => (rest[..i].to_string(), rest[i + 1..].trim().to_string()),
+            None => (rest.to_string(), String::new()),
+        }
+    } else if std::path::Path::new(c).exists() {
+        (c.to_string(), String::new())
+    } else {
+        match c.split_once(' ') {
+            Some((a, b)) => (a.to_string(), b.trim().to_string()),
+            None => (c.to_string(), String::new()),
+        }
+    };
+    exec(if admin { w!("runas") } else { PCWSTR::null() }, &file, &args, false)
+}
+
+/// Restart this app as administrator; true on success (the caller then closes itself).
+pub fn relaunch_admin(page: &str) -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    exec(w!("runas"), &me.to_string_lossy(), &format!("--page={page}"), false).is_ok()
+}
+
+/// Is this process running with administrator rights?
+pub fn is_admin() -> bool {
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: own process token, closed before returning.
+    unsafe {
+        let mut t = Default::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_err() {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION::default();
+        let mut n = 0u32;
+        let ok = GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), std::mem::size_of_val(&e) as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok && e.TokenIsElevated != 0
+    }
+}

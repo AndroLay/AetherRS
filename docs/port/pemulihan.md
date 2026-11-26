@@ -49,7 +49,7 @@ Urutan: coba langkah paling ringan dulu. Setiap langkah perlu dicoba sekali oleh
 | Mode game: kait dilepas saat fullscreen | `[shell] gamehook=0`; hapus barisnya untuk kembali ke default |
 | Governor `win12gov` | Task Scheduler -> `Andro-Penjaga-Sumber-Daya` -> Nonaktifkan |
 | Win12 di startup | Task Manager -> Aplikasi startup -> `Win12Shell` -> Nonaktifkan |
-| Mode shell otomatis saat sign-in (sejak 2026-11-18) | Kembalikan entri Run ke nilai cadangan: `Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' Win12Shell (Get-ItemProperty 'HKCU:\Software\Win12Shell').RunBackup`. Win12 lalu berjalan berdampingan dengan Explorer lagi |
+| Mode shell otomatis saat sign-in (sejak 2026-11-18) | Kembalikan entri Run ke nilai cadangan: `Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' AetherRS (Get-ItemProperty 'HKCU:\Software\Win12Shell').RunBackup`. Win12 lalu berjalan berdampingan dengan Explorer lagi |
 
 ## F. Uji langkah (diisi pengguna)
 

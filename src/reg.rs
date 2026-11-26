@@ -9,7 +9,8 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
 };
 
 use crate::wide::{pcw, to_wide_z};
@@ -96,6 +97,47 @@ pub fn set_string(subkey: &str, name: &str, value: &str) -> bool {
             REG_SZ.0,
             Some(data.as_ptr() as *const c_void),
             (data.len() * 2) as u32,
+        )
+    };
+    rc == ERROR_SUCCESS
+}
+
+/// Read a binary value (REG_BINARY, at most 4 KB) from HKCU. `None` when missing or not binary.
+pub fn get_binary(subkey: &str, name: &str) -> Option<Vec<u8>> {
+    let sub = to_wide_z(subkey);
+    let nm = to_wide_z(name);
+    let mut buf = vec![0u8; 4096];
+    let mut cb: u32 = buf.len() as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            pcw(&sub),
+            pcw(&nm),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut cb),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    buf.truncate((cb as usize).min(4096));
+    Some(buf)
+}
+
+/// Write a binary value (REG_BINARY) to HKCU; the key is created when missing.
+pub fn set_binary(subkey: &str, name: &str, data: &[u8]) -> bool {
+    let sub = to_wide_z(subkey);
+    let nm = to_wide_z(name);
+    let rc = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            pcw(&sub),
+            pcw(&nm),
+            REG_BINARY.0,
+            Some(data.as_ptr() as *const c_void),
+            data.len() as u32,
         )
     };
     rc == ERROR_SUCCESS

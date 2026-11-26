@@ -1,6 +1,6 @@
-//! Global aplikasi berkas (hanya deklarasi). Sumber: win12files.cpp:23-74, w12fm_bar.inc:7-23, w12fm_search.inc:6-28.
-//! Status: lengkap untuk deklarasi. Fungsi ada di app.rs, bar.rs, search_ui.rs. Tipe fm_logic dari P3, W12FxView dari model.rs.
-//! Nama di file ini dipakai F2 dan F3. Jangan diganti tanpa koordinasi.
+//! File app globals (declarations only). Sources: win12files.cpp:23-74, w12fm_bar.inc:7-23, w12fm_search.inc:6-28.
+//! Functions live in app.rs, bar.rs, search_ui.rs. fm_logic types from P3, W12FxView from model.rs.
+//! Names in this file are used by F2 and F3. Do not rename without coordination.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -17,7 +17,7 @@ use crate::sync::SyncCell;
 
 // ---- win12files.cpp:23-28 ----
 
-/// kClassFrame. Pakai dengan to_wide_z saat memanggil Win32.
+/// kClassFrame. Use with to_wide_z when calling Win32.
 pub const CLASS_FRAME: &str = "Win12Files";
 /// kClassMsg.
 pub const CLASS_MSG: &str = "Win12FilesMsg";
@@ -25,18 +25,18 @@ pub const CLASS_MSG: &str = "Win12FilesMsg";
 pub const MUTEX_NAME: &str = "Win12FilesSingleInstance";
 /// kHomeAddress.
 pub const HOME_ADDRESS: &str = "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
-/// kCopyTag (ULONG_PTR, dipetakan ke usize).
+/// kCopyTag (ULONG_PTR, mapped to usize).
 pub const COPY_TAG: usize = 0x5731_4631;
 
 pub const FM_MAX_WINDOWS: usize = 16;
 pub const FM_TABH_DIP: i32 = 40;
 pub const FM_NAVH_DIP: i32 = 48;
 pub const FM_CMDH_DIP: i32 = 48;
-/// Tinggi bilah status bawah (chrome.rs).
+/// Height of the bottom status bar (chrome.rs).
 pub const FM_STATH_DIP: i32 = 26;
 pub const FM_HISTMAX: usize = 50;
 
-// Alias PIDL. Tidak ada di crate windows 0.61.3 (shtypes.h). Tipe dasarnya ITEMIDLIST.
+// PIDL alias. Not in the windows 0.61.3 crate (shtypes.h). Its base type is ITEMIDLIST.
 #[allow(non_camel_case_types)]
 pub type PIDLIST_ABSOLUTE = *mut ITEMIDLIST;
 #[allow(non_camel_case_types)]
@@ -46,32 +46,32 @@ pub type LPITEMIDLIST = *mut ITEMIDLIST;
 
 // ---- win12files.cpp:37-49 ----
 
-/// Satu tab = satu IExplorerBrowser. `eb` memegang referensi COM. Drop melepasnya (pengganti Release).
+/// One tab = one IExplorerBrowser. `eb` holds the COM reference. Drop releases it (replaces Release).
 pub struct FmTab {
     pub eb: Option<IExplorerBrowser>,
     pub cookie: u32,
     pub title: [u16; 128],
-    /// Folder aktif (CoTaskMemAlloc).
+    /// Active folder (CoTaskMemAlloc).
     pub cur: PIDLIST_ABSOLUTE,
-    /// Item yang dipilih setelah navigasi ke induk (/select,).
+    /// Item selected after navigating to the parent (/select,).
     pub pending: LPITEMIDLIST,
     pub hist: W12Hist,
     pub hpidl: [PIDLIST_ABSOLUTE; FM_HISTMAX],
     pub hist_pending: bool,
     pub hist_from: i32,
     pub sort: W12FmSort,
-    /// Isi tab sekarang hasil pencarian (cur tetap folder asal).
+    /// The tab currently shows search results (cur stays the original folder).
     pub searching: bool,
-    /// Indeks ikon kecil di image list sistem (-1 bila belum ada).
+    /// Small icon index in the system image list (-1 when not set yet).
     pub icon: i32,
-    /// Keadaan tampilan folder saat dibuka (viewstate.rs); disimpan saat pergi hanya bila berubah.
+    /// Folder view state when opened (viewstate.rs); saved on leaving only if it changed.
     pub vs_init: String,
-    /// Keadaan tersimpan untuk folder tujuan, diterapkan di OnViewCreated.
+    /// Saved state for the destination folder, applied in OnViewCreated.
     pub vs_pending: Option<String>,
-    /// Kolom Nama yang dilebarkan agar kolom Detail mengisi lebar tampilan: lebar terakhir yang dipasang dan tambahannya.
+    /// Name column widened so the Details columns fill the view width: last width set and the extra added.
     pub fill_w: i32,
     pub fill_extra: i32,
-    /// Teks filter ala Dolphin (filter.rs), dibagi dengan situs ExplorerBrowser tab ini.
+    /// Dolphin-style filter text (filter.rs), shared with this tab's ExplorerBrowser site.
     pub filter: crate::files::filter::FilterText,
 }
 
@@ -83,14 +83,14 @@ pub const FM_HIT_TABCLOSE: i32 = 2;
 pub const FM_HIT_PLUS: i32 = 3;
 pub const FM_HIT_NAV: i32 = 4;
 pub const FM_HIT_CMD: i32 = 5;
-/// Segmen breadcrumb, kotak alamat kosong (masuk mode ketik), tombol tampilan di bilah status.
+/// Breadcrumb segments, empty address area (enters typing mode), view buttons in the status bar.
 pub const FM_HIT_CRUMB: i32 = 6;
 pub const FM_HIT_ADDR: i32 = 7;
 pub const FM_HIT_VIEWBTN: i32 = 8;
 pub const FM_HIT_SPLIT: i32 = 9;
 pub const FM_HIT_TERMBTN: i32 = 10;
 pub const FM_HIT_CHEV: i32 = 11;
-/// Slider zoom ukuran ikon di bilah status (viewopts.rs).
+/// Icon size zoom slider in the status bar (viewopts.rs).
 pub const FM_HIT_ZOOM: i32 = 12;
 pub const FM_TERMH_DIP: i32 = 220;
 
@@ -110,92 +110,92 @@ pub struct FmWin {
     pub tab: [FmTab; W12FM_MAXTABS],
     pub status: [u16; 256],
     pub status_error: bool,
-    /// Tooltip bilah.
+    /// Bar tooltip.
     pub tip: HWND,
-    /// Warna tema aktif.
+    /// Active theme colors.
     pub pal: W12FmPalette,
     pub dark: bool,
     pub accent: COLORREF,
-    /// Latar kotak edit.
+    /// Edit box background.
     pub edit_brush: HBRUSH,
-    /// Sorotan kursor dan tombol yang ditekan.
+    /// Cursor highlight and pressed button.
     pub hot: FmHit,
     pub press: FmHit,
-    /// Tab sedang diseret.
+    /// A tab is being dragged.
     pub dragging: bool,
     pub drag_tab: i32,
-    /// TrackMouseEvent(TME_LEAVE) aktif.
+    /// TrackMouseEvent(TME_LEAVE) is active.
     pub tracking: bool,
-    /// Ada item terpilih di tampilan aktif.
+    /// The active view has selected items.
     pub has_sel: bool,
-    /// Nomor pencarian terakhir. Hasil dengan nomor lain dibuang.
+    /// Last search number. Results with another number are discarded.
     pub search_gen: u32,
-    /// Font UI kotak edit (Segoe UI 9 pt), dihapus saat jendela hancur.
+    /// Edit box UI font (Segoe UI 9 pt), deleted when the window is destroyed.
     pub font: HFONT,
-    /// Image list ikon kecil sistem (milik sistem, tidak dihancurkan).
+    /// System small icon image list (owned by the system, never destroyed).
     pub himl: isize,
-    /// Kotak alamat sedang dalam mode ketik (EDIT tampil, breadcrumb disembunyikan).
+    /// The address box is in typing mode (EDIT shown, breadcrumb hidden).
     pub editing: bool,
-    /// Segmen breadcrumb folder aktif (akar ke folder) dan kotaknya saat digambar.
+    /// Breadcrumb segments of the active folder (root to folder) and their boxes when drawn.
     pub crumbs: Vec<Vec<u16>>,
     pub crumb_rects: Vec<(i32, windows::Win32::Foundation::RECT)>,
-    /// Jumlah item, item terpilih, dan mode Detail untuk bilah status.
+    /// Item count, selected items, and Details mode for the status bar.
     pub n_items: i32,
     pub n_sel: i32,
     pub details: bool,
-    /// Panel terminal F4 (null bila belum dibuka), tampil atau tidak, tinggi dalam DIP.
+    /// F4 terminal panel (null when not opened yet), visible or not, height in DIP.
     pub term: HWND,
     pub term_on: bool,
     pub term_h: i32,
-    /// Sedang menyeret pembatas panel terminal.
+    /// The terminal panel splitter is being dragged.
     pub split_drag: bool,
-    /// Chevron breadcrumb (indeks segmen, kotak) untuk dropdown subfolder.
+    /// Breadcrumb chevrons (segment index, box) for the subfolder dropdown.
     pub chev_rects: Vec<(i32, windows::Win32::Foundation::RECT)>,
-    /// Tampilan terbagi (split.rs): id tab kiri dan kanan, (-1, -1) bila mati.
+    /// Split view (split.rs): left and right tab ids, (-1, -1) when off.
     pub split: (i32, i32),
-    /// Operasi berkas ala Dolphin (ops.rs): ganti nama massal, ukuran pilihan.
+    /// Dolphin-style file operations (ops.rs): batch rename, selection size.
     pub ops: crate::files::ops::OpsState,
 }
 
 // ---- win12files.cpp:74 (g_wins) ----
 
-/// Pointer FmWin hasil Box::into_raw. Null = slot kosong. Array memakai RefCell, bukan Cell.
+/// FmWin pointer from Box::into_raw. Null = empty slot. The array uses RefCell, not Cell.
 pub static WINS: SyncCell<RefCell<[*mut FmWin; FM_MAX_WINDOWS]>> =
     SyncCell::new(RefCell::new([std::ptr::null_mut(); FM_MAX_WINDOWS]));
 
 // ---- w12fm_bar.inc:7-23 ----
 
-/// FM_TIMER_SEL: id timer sinkronisasi status pilihan (300 ms). Tipe usize sesuai nIDEvent.
+/// FM_TIMER_SEL: selection status sync timer id (300 ms). usize type to match nIDEvent.
 pub const FM_TIMER_SEL: usize = 1;
-/// FM_TOOL_ID: id alat tooltip (satu alat untuk seluruh klien). Tipe usize sesuai TTTOOLINFOW.uId.
+/// FM_TOOL_ID: tooltip tool id (one tool for the whole client). usize type to match TTTOOLINFOW.uId.
 pub const FM_TOOL_ID: usize = 1;
 
 pub const CMD_DIP: [i32; W12FC_COUNT] = [96, 64, 64, 64, 88, 64, 88, 96];
 pub const CMD_LABEL: [&str; W12FC_COUNT] = [
-    "Baru folder",
-    "Potong",
-    "Salin",
-    "Tempel",
-    "Ganti nama",
-    "Hapus",
-    "Urutkan",
-    "Tampilan",
+    "New",
+    "Cut",
+    "Copy",
+    "Paste",
+    "Rename",
+    "Delete",
+    "Sort",
+    "View",
 ];
 pub const CMD_TIP: [&str; W12FC_COUNT] = [
-    "Buat folder baru",
-    "Potong (Ctrl+X)",
-    "Salin (Ctrl+C)",
-    "Tempel (Ctrl+V)",
-    "Ganti nama (F2)",
-    "Hapus (Del)",
-    "Urutkan menurut kolom",
-    "Ubah tampilan",
+    "Create a new folder",
+    "Cut (Ctrl+X)",
+    "Copy (Ctrl+C)",
+    "Paste (Ctrl+V)",
+    "Rename (F2)",
+    "Delete (Del)",
+    "Sort by column",
+    "Change the view",
 ];
-pub const NAV_TIP: [&str; 4] = ["Kembali", "Maju", "Naik ke folder induk", "Segarkan"];
-pub const SORT_LABEL: [&str; 4] = ["Nama", "Tanggal diubah", "Ukuran", "Jenis"];
-pub const VIEW_LABEL: [&str; 5] = ["Detail", "Daftar", "Ikon sedang", "Ikon besar", "Ubin"];
+pub const NAV_TIP: [&str; 4] = ["Back", "Forward", "Up to parent folder", "Refresh"];
+pub const SORT_LABEL: [&str; 4] = ["Name", "Date modified", "Size", "Type"];
+pub const VIEW_LABEL: [&str; 5] = ["Details", "List", "Medium icons", "Large icons", "Tiles"];
 
-/// Geometri bilah dalam piksel untuk DPI jendela saat ini (selaras dengan FmLayout).
+/// Bar geometry in pixels for the window's current DPI (in sync with FmLayout).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct FmGeo {
     pub tab_h: i32,
@@ -212,17 +212,17 @@ pub struct FmGeo {
 
 // ---- w12fm_search.inc:6-12 ----
 
-/// kMsgSearchDone: WM_APP + 0x31. Hasil pencarian selesai dikirim ke thread UI.
+/// kMsgSearchDone: WM_APP + 0x31. Finished search results are sent to the UI thread.
 pub const MSG_SEARCH_DONE: u32 = WM_APP + 0x31;
 pub const FM_SEARCH_SCAN: usize = 4000;
 pub const FM_SEARCH_MAX: usize = 500;
 pub const FM_SEARCH_QUERY: usize = 256;
 pub const FM_SEARCH_PATH: usize = 1024;
 
-/// g_fxCs. Pengganti CRITICAL_SECTION (fitur Win32_System_Kernel kini aktif di Cargo.toml; tetap memakai Mutex std).
-/// Semua akses ke FX_VIEW, FX_OPEN, dan FX_PATH wajib di bawah `FX_CS.lock()`.
+/// g_fxCs. Replaces CRITICAL_SECTION (the Win32_System_Kernel feature is now enabled in Cargo.toml; still uses std Mutex).
+/// All access to FX_VIEW, FX_OPEN, and FX_PATH must happen under `FX_CS.lock()`.
 pub static FX_CS: Mutex<()> = Mutex::new(());
-/// g_fxView. Nol-inisialisasi sama dengan global C++.
+/// g_fxView. Zero initialization, same as the C++ global.
 pub static FX_VIEW: SyncCell<RefCell<W12FxView>> = SyncCell::new(RefCell::new(W12FxView {
     file: HANDLE(std::ptr::null_mut()),
     map: HANDLE(std::ptr::null_mut()),
@@ -238,24 +238,24 @@ pub static FX_PATH: SyncCell<RefCell<[u16; MAX_PATH as usize]>> =
 
 // ---- w12fm_search.inc:14-28 ----
 
-/// FmSearchJob: diserahkan ke thread pekerja.
+/// FmSearchJob: handed to the worker thread.
 #[derive(Clone, Copy)]
 pub struct FmSearchJob {
     pub hwnd: HWND,
     pub gen: u32,
     pub tab_id: i32,
-    /// Teks kueri.
+    /// Query text.
     pub query: [u16; FM_SEARCH_QUERY],
-    /// Jalur folder tab saat Enter ditekan. Kosong = tanpa filter.
+    /// Tab folder path when Enter was pressed. Empty = no filter.
     pub folder: [u16; MAX_PATH as usize],
 }
 
-/// FmSearchResult: hasil yang dikirim sebagai PIDL. Setiap entri CoTaskMemAlloc.
-/// Penyimpangan: field `n` (C) dihapus. Jumlahnya sama dengan `pidl.len()`.
+/// FmSearchResult: results sent as PIDLs. Each entry is CoTaskMemAlloc'd.
+/// Deviation: the C field `n` is removed. The count equals `pidl.len()`.
 pub struct FmSearchResult {
     pub gen: u32,
     pub tab_id: i32,
     pub indexed: bool,
-    /// Daftar PIDL hasil (C: array calloc FM_SEARCH_MAX, n = jumlah terisi).
+    /// Result PIDL list (C: calloc'd array of FM_SEARCH_MAX, n = filled count).
     pub pidl: Vec<PCIDLIST_ABSOLUTE>,
 }

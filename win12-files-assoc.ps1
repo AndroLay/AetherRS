@@ -1,4 +1,4 @@
-﻿# Win12 Files: asosiasi folder ke win12files.exe (build Rust, install\win12files.exe). Hanya HKCU; tidak menyentuh cabang mesin.
+﻿# File Explorer: asosiasi folder ke win12files.exe (build Rust, install\win12files.exe). Hanya HKCU; tidak menyentuh cabang mesin.
 # Salinan untuk repo Rust (2026-11-18) dari Pictures\win12-shell\win12-files-assoc.ps1; satu-satunya beda: lokasi exe.
 # Tujuan: folder yang dibuka aplikasi lain lewat ShellExecute (mis. tautan folder, 'Buka folder') masuk ke win12files,
 # bukan explorer.exe, sehingga di mode shell Explorer tidak ikut menyala. Panggilan langsung ke explorer.exe tidak tertangkap.

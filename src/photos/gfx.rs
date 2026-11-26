@@ -1,0 +1,522 @@
+//! Photos drawing: Direct2D window target, DirectWrite text, and the painter for the viewer.
+//! Everything is drawn in physical pixels (the target runs at 96 DPI); layout sizes are DIP * scale.
+
+use windows::core::{w, Interface, PCWSTR};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows_numerics::{Matrix3x2, Vector2};
+
+use super::img::MAX_SIDE;
+use super::{Hit, View};
+
+pub const BAR: f32 = 48.0;
+pub const INFO_W: f32 = 320.0;
+const BTN: f32 = 40.0;
+const D2DERR_RECREATE_TARGET: i32 = 0x8899_000Cu32 as i32;
+
+#[derive(Clone)]
+pub struct Fmts {
+    text: IDWriteTextFormat,
+    dim: IDWriteTextFormat,
+    center: IDWriteTextFormat,
+    title: IDWriteTextFormat,
+    wrap: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
+    big: IDWriteTextFormat,
+}
+
+pub struct Gfx {
+    factory: ID2D1Factory,
+    dw: IDWriteFactory,
+    pub rt: Option<ID2D1HwndRenderTarget>,
+    dc: Option<ID2D1DeviceContext>,
+    fmts: Option<Fmts>,
+    fmt_scale: f32,
+}
+
+fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r, g, b, a }
+}
+
+fn gray(v: f32) -> D2D1_COLOR_F {
+    rgba(v, v, v, 1.0)
+}
+
+pub fn rect(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
+    D2D_RECT_F { left: l, top: t, right: r, bottom: b }
+}
+
+pub fn inside(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+struct Pal {
+    bar: D2D1_COLOR_F,
+    canvas: D2D1_COLOR_F,
+    text: D2D1_COLOR_F,
+    dim: D2D1_COLOR_F,
+    hover: D2D1_COLOR_F,
+    press: D2D1_COLOR_F,
+    line: D2D1_COLOR_F,
+    float: D2D1_COLOR_F,
+}
+
+fn pal(dark: bool) -> Pal {
+    if dark {
+        Pal {
+            bar: gray(0.125),
+            canvas: gray(0.098),
+            text: gray(1.0),
+            dim: gray(0.72),
+            hover: rgba(1.0, 1.0, 1.0, 0.08),
+            press: rgba(1.0, 1.0, 1.0, 0.05),
+            line: rgba(1.0, 1.0, 1.0, 0.09),
+            float: rgba(0.17, 0.17, 0.17, 0.92),
+        }
+    } else {
+        Pal {
+            bar: gray(0.953),
+            canvas: gray(0.976),
+            text: gray(0.1),
+            dim: gray(0.38),
+            hover: rgba(0.0, 0.0, 0.0, 0.06),
+            press: rgba(0.0, 0.0, 0.0, 0.04),
+            line: rgba(0.0, 0.0, 0.0, 0.08),
+            float: rgba(0.99, 0.99, 0.99, 0.94),
+        }
+    }
+}
+
+fn format(dw: &IDWriteFactory, face: PCWSTR, size: f32, weight: DWRITE_FONT_WEIGHT, center: bool, wrap: bool) -> windows::core::Result<IDWriteTextFormat> {
+    // SAFETY: plain DirectWrite factory calls with static strings.
+    unsafe {
+        let f = dw.CreateTextFormat(face, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+        f.SetTextAlignment(if center { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING })?;
+        if !wrap {
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let sign = dw.CreateEllipsisTrimmingSign(&f)?;
+            let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+            f.SetTrimming(&t, &sign)?;
+        } else {
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        }
+        Ok(f)
+    }
+}
+
+impl Gfx {
+    pub fn new() -> Option<Gfx> {
+        // SAFETY: single-threaded factories used on the UI thread.
+        unsafe {
+            let factory = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let dw = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            Some(Gfx { factory, dw, rt: None, dc: None, fmts: None, fmt_scale: 0.0 })
+        }
+    }
+
+    fn make_fmts(&self, s: f32) -> windows::core::Result<Fmts> {
+        let ui = w!("Segoe UI Variable Text");
+        let icons = w!("Segoe Fluent Icons");
+        Ok(Fmts {
+            text: format(&self.dw, ui, 14.0 * s, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,
+            dim: format(&self.dw, ui, 12.0 * s, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,
+            center: format(&self.dw, ui, 14.0 * s, DWRITE_FONT_WEIGHT_NORMAL, true, false)?,
+            title: format(&self.dw, w!("Segoe UI Variable Display"), 20.0 * s, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, false)?,
+            wrap: format(&self.dw, ui, 14.0 * s, DWRITE_FONT_WEIGHT_NORMAL, false, true)?,
+            icon: format(&self.dw, icons, 16.0 * s, DWRITE_FONT_WEIGHT_NORMAL, true, false)?,
+            big: format(&self.dw, icons, 48.0 * s, DWRITE_FONT_WEIGHT_NORMAL, true, false)?,
+        })
+    }
+
+    /// Create the window target and text formats when missing. Returns false when Direct2D is unusable.
+    pub fn ensure(&mut self, h: HWND, scale: f32) -> bool {
+        if self.fmts.is_none() || self.fmt_scale != scale {
+            self.fmts = self.make_fmts(scale).ok();
+            self.fmt_scale = scale;
+        }
+        if self.rt.is_none() {
+            let mut rc = RECT::default();
+            // SAFETY: window owned by this thread; the property structs live for the call.
+            unsafe {
+                let _ = GetClientRect(h, &mut rc);
+                let props = D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                    hwnd: h,
+                    pixelSize: D2D_SIZE_U { width: rc.right.max(1) as u32, height: rc.bottom.max(1) as u32 },
+                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                };
+                if let Ok(rt) = self.factory.CreateHwndRenderTarget(&props, &hp) {
+                    MAX_SIDE.store(rt.GetMaximumBitmapSize().clamp(2048, 16384), std::sync::atomic::Ordering::Relaxed);
+                    self.dc = rt.cast::<ID2D1DeviceContext>().ok();
+                    self.rt = Some(rt);
+                }
+            }
+        }
+        self.rt.is_some() && self.fmts.is_some()
+    }
+
+    pub fn resize(&self, w: u32, h: u32) {
+        if let Some(rt) = &self.rt {
+            // SAFETY: valid target owned by this thread.
+            let _ = unsafe { rt.Resize(&D2D_SIZE_U { width: w.max(1), height: h.max(1) }) };
+        }
+    }
+
+    pub fn lost(&mut self) {
+        self.rt = None;
+        self.dc = None;
+    }
+
+    /// Text width in pixels for the given format kind (0 = body, 1 = small).
+    pub fn text_w(&self, s: &str, small: bool) -> f32 {
+        let Some(f) = &self.fmts else { return 0.0 };
+        let u: Vec<u16> = s.encode_utf16().collect();
+        // SAFETY: local text layout; metrics written to a local struct.
+        unsafe {
+            let Ok(l) = self.dw.CreateTextLayout(&u, if small { &f.dim } else { &f.text }, 10_000.0, 100.0) else { return 0.0 };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if l.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+        }
+    }
+
+    /// Upload decoded pixels to the GPU.
+    pub fn bitmap(&self, px: &[u8], w: u32, h: u32) -> Option<ID2D1Bitmap> {
+        let rt = self.rt.as_ref()?;
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        // SAFETY: `px` holds h rows of w*4 bytes and lives for the call (the bitmap copies it).
+        unsafe { rt.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as *const _), w * 4, &props) }.ok()
+    }
+}
+
+/// Painter for one frame: one brush, recolored per call.
+struct P<'a> {
+    rt: &'a ID2D1RenderTarget,
+    f: &'a Fmts,
+    br: ID2D1SolidColorBrush,
+}
+
+impl P<'_> {
+    fn fill(&self, r: D2D_RECT_F, rad: f32, c: D2D1_COLOR_F) {
+        // SAFETY: valid target during BeginDraw/EndDraw.
+        unsafe {
+            self.br.SetColor(&c);
+            if rad > 0.0 {
+                self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &self.br);
+            } else {
+                self.rt.FillRectangle(&r, &self.br);
+            }
+        }
+    }
+
+    fn text(&self, s: &str, f: &IDWriteTextFormat, r: D2D_RECT_F, c: D2D1_COLOR_F) {
+        if s.is_empty() || r.right <= r.left {
+            return;
+        }
+        let u: Vec<u16> = s.encode_utf16().collect();
+        // SAFETY: valid target during drawing; local text buffer.
+        unsafe {
+            self.br.SetColor(&c);
+            self.rt.DrawText(&u, f, &r, &self.br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+
+    fn glyph(&self, g: char, r: D2D_RECT_F, c: D2D1_COLOR_F) {
+        self.text(&g.to_string(), &self.f.icon, r, c);
+    }
+}
+
+/// Paint the whole window. Records hit rectangles in `v.hits`.
+pub fn paint(v: &mut View) {
+    if !v.gfx.ensure(v.h, v.scale) {
+        return;
+    }
+    let s = v.scale;
+    let (cw, ch) = v.client();
+    let pl = pal(v.dark);
+    let shell = v.full;
+    v.hits.clear();
+    if v.bmp.is_none() {
+        if let Some(d) = v.cur.clone() {
+            if !d.px.is_empty() {
+                v.bmp = v.gfx.bitmap(&d.px, d.w, d.h);
+            }
+        }
+    }
+    let Some(rtw) = v.gfx.rt.clone() else { return };
+    let rt: &ID2D1RenderTarget = &rtw;
+    let Some(fm) = v.gfx.fmts.clone() else { return };
+    let f = &fm;
+    // SAFETY: drawing on the UI thread between BeginDraw and EndDraw.
+    let Ok(br) = (unsafe { rt.CreateSolidColorBrush(&pl.text, None) }) else { return };
+    let p = P { rt, f, br };
+    unsafe {
+        rt.BeginDraw();
+        rt.SetTransform(&Matrix3x2::identity());
+        rt.Clear(Some(&if shell { gray(0.0) } else { pl.canvas }));
+    }
+    let area = v.area();
+    v.layout_zoom();
+
+    // Picture.
+    if let (Some(bmp), Some(d)) = (v.bmp.clone(), v.cur.clone()) {
+        let (q, flip) = v.turns();
+        let fl = if flip { -1.0 } else { 1.0 };
+        let z = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
+        let (a, b, c, e) = match q {
+            0 => (fl, 0.0, 0.0, 1.0),
+            1 => (0.0, -1.0, fl, 0.0),
+            2 => (-fl, 0.0, 0.0, -1.0),
+            _ => (0.0, 1.0, -fl, 0.0),
+        };
+        let cx = (area.left + area.right) / 2.0 + v.pan.0;
+        let cy = (area.top + area.bottom) / 2.0 + v.pan.1;
+        let m = Matrix3x2 { M11: a * z, M12: c * z, M21: b * z, M22: e * z, M31: cx.round(), M32: cy.round() };
+        let (hw, hh) = (d.w as f32 / 2.0, d.h as f32 / 2.0);
+        let dest = rect(-hw, -hh, hw, hh);
+        let eff = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
+        // SAFETY: drawing between BeginDraw/EndDraw; clip popped below.
+        unsafe {
+            rt.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.SetTransform(&m);
+            if let Some(dc) = &v.gfx.dc {
+                let mode = if eff < 0.999 {
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+                } else if eff < 3.0 && (eff - 1.0).abs() > 0.001 {
+                    D2D1_INTERPOLATION_MODE_LINEAR
+                } else {
+                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                };
+                dc.DrawBitmap(&bmp, Some(&dest), v.fade, mode, None, None);
+            } else {
+                rt.DrawBitmap(&bmp, Some(&dest), v.fade, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+            rt.SetTransform(&Matrix3x2::identity());
+            rt.PopAxisAlignedClip();
+        }
+    } else if let Some(err) = v.cur.as_ref().and_then(|d| d.err.clone()) {
+        let cy = (area.top + area.bottom) / 2.0;
+        p.text("\u{E783}", &f.big, rect(area.left, cy - 90.0 * s, area.right, cy - 20.0 * s), pl.dim);
+        p.text("This file can't be shown", &f.center, rect(area.left, cy - 10.0 * s, area.right, cy + 14.0 * s), pl.text);
+        p.text(&err, &f.center, rect(area.left + 24.0 * s, cy + 16.0 * s, area.right - 24.0 * s, cy + 40.0 * s), pl.dim);
+    } else if v.list.is_empty() {
+        let cy = (area.top + area.bottom) / 2.0;
+        p.text("\u{E91B}", &f.big, rect(area.left, cy - 100.0 * s, area.right, cy - 30.0 * s), pl.dim);
+        p.text("Open a picture to see it here", &f.center, rect(area.left, cy - 20.0 * s, area.right, cy + 4.0 * s), pl.text);
+        let bw = 120.0 * s;
+        let mx = (area.left + area.right) / 2.0;
+        let b = rect(mx - bw / 2.0, cy + 20.0 * s, mx + bw / 2.0, cy + 52.0 * s);
+        let acc = crate::aether_settings::ui::accent(v.dark);
+        let hot = v.hot == Some(Hit::Open);
+        p.fill(b, 4.0 * s, if hot { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc });
+        p.text("Open file", &f.center, b, if v.dark { gray(0.0) } else { gray(1.0) });
+        v.hits.push((b, Hit::Open));
+    } else if v.loading_shown() {
+        let cy = (area.top + area.bottom) / 2.0;
+        p.text("Loading\u{2026}", &f.center, rect(area.left, cy - 12.0 * s, area.right, cy + 12.0 * s), pl.dim);
+    }
+
+    // Previous / next arrows while the pointer is over the picture.
+    let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
+    if v.list.len() > 1 && !v.slideshow && inside(&area, mx, my) && v.drag.is_none() {
+        let bw = 40.0 * s;
+        let bh = 40.0 * s;
+        let cy = (area.top + area.bottom) / 2.0;
+        if v.idx > 0 {
+            let r = rect(area.left + 12.0 * s, cy - bh / 2.0, area.left + 12.0 * s + bw, cy + bh / 2.0);
+            arrow(&p, &pl, v, r, Hit::Prev, '\u{E76B}', s);
+        }
+        if v.idx + 1 < v.list.len() {
+            let r = rect(area.right - 12.0 * s - bw, cy - bh / 2.0, area.right - 12.0 * s, cy + bh / 2.0);
+            arrow(&p, &pl, v, r, Hit::Next, '\u{E76C}', s);
+        }
+    }
+
+    // Toolbar (hidden in full screen until the pointer moves).
+    if v.bar_visible() {
+        let bar = rect(0.0, 0.0, cw, BAR * s);
+        p.fill(bar, 0.0, if shell { pl.float } else { pl.bar });
+        if !shell {
+            p.fill(rect(0.0, BAR * s - 1.0, cw, BAR * s), 0.0, pl.line);
+        }
+        toolbar(&p, &pl, v, cw);
+    }
+
+    // File information panel.
+    if v.info && !v.slideshow {
+        info_panel(&p, &pl, v, cw, ch);
+    }
+
+    // Short notice ("Copied") near the bottom.
+    if let Some(t) = v.toast_text() {
+        let tw = v.gfx.text_w(&t, false) + 32.0 * s;
+        let mx = (area.left + area.right) / 2.0;
+        let r = rect(mx - tw / 2.0, area.bottom - 64.0 * s, mx + tw / 2.0, area.bottom - 28.0 * s);
+        p.fill(r, 6.0 * s, pl.float);
+        p.text(&t, &f.center, r, pl.text);
+    }
+
+    // Tooltip for the hovered button.
+    if let Some((hit, at)) = v.tip_target() {
+        let t = v.tip_label(hit);
+        if !t.is_empty() {
+            let tw = v.gfx.text_w(&t, true) + 18.0 * s;
+            let th = 28.0 * s;
+            let mut l = (at.left + at.right) / 2.0 - tw / 2.0;
+            l = l.clamp(4.0 * s, (cw - tw - 4.0 * s).max(4.0 * s));
+            let top = if at.bottom + th + 6.0 * s < ch { at.bottom + 6.0 * s } else { at.top - th - 6.0 * s };
+            let r = rect(l, top, l + tw, top + th);
+            p.fill(r, 4.0 * s, pl.float);
+            p.text(&t, &f.dim, rect(r.left + 9.0 * s, r.top, r.right, r.bottom), pl.text);
+        }
+    }
+
+    // SAFETY: end of the frame begun above.
+    let res = unsafe { rt.EndDraw(None, None) };
+    if let Err(e) = res {
+        if e.code().0 == D2DERR_RECREATE_TARGET {
+            v.gfx.lost();
+            v.bmp = None;
+        }
+    }
+}
+
+fn arrow(p: &P, pl: &Pal, v: &mut View, r: D2D_RECT_F, hit: Hit, g: char, s: f32) {
+    let hot = v.hot == Some(hit);
+    p.fill(r, 6.0 * s, pl.float);
+    if hot {
+        p.fill(r, 6.0 * s, pl.hover);
+    }
+    p.glyph(g, r, pl.text);
+    v.hits.push((r, hit));
+}
+
+fn button(p: &P, pl: &Pal, v: &mut View, r: D2D_RECT_F, hit: Hit, g: char, on: bool) {
+    let s = v.scale;
+    if v.pressed == Some(hit) && v.hot == Some(hit) {
+        p.fill(r, 4.0 * s, pl.press);
+    } else if v.hot == Some(hit) || on {
+        p.fill(r, 4.0 * s, pl.hover);
+    }
+    let enabled = v.enabled(hit);
+    p.glyph(g, r, if enabled { pl.text } else { pl.dim });
+    if enabled {
+        v.hits.push((r, hit));
+    }
+}
+
+fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
+    let s = v.scale;
+    let (top, bot) = (4.0 * s, (BAR - 4.0) * s);
+    let bw = BTN * s;
+    let gap = 2.0 * s;
+    let zw = 60.0 * s;
+    let sep = 13.0 * s;
+    let center_w = bw * 7.0 + zw + gap * 8.0 + sep;
+    let right_w = bw * 2.0 + gap;
+    let mut x = ((cw - center_w) / 2.0).max(16.0 * s + 160.0 * s);
+    if x + center_w > cw - right_w - 16.0 * s {
+        x = (cw - right_w - 16.0 * s - center_w).max(8.0 * s);
+    }
+    let left_end = x - 16.0 * s;
+
+    // File name and position in the folder.
+    if !v.list.is_empty() {
+        let name = super::img::name_of(&v.list[v.idx]).to_string();
+        let count = format!("{} of {}", v.idx + 1, v.list.len());
+        let cnt_w = v.gfx.text_w(&count, true) + 12.0 * s;
+        let room = left_end - 16.0 * s;
+        let name_w = v.gfx.text_w(&name, false).min((room - cnt_w).max(0.0));
+        p.text(&name, &p.f.text, rect(16.0 * s, 0.0, 16.0 * s + name_w, BAR * s), pl.text);
+        if room - name_w > cnt_w * 0.6 {
+            p.text(&count, &p.f.dim, rect(16.0 * s + name_w + 12.0 * s, 0.0, left_end, BAR * s), pl.dim);
+        }
+    }
+
+    let slot = |x: &mut f32, w: f32| {
+        let r = rect(*x, top, *x + w, bot);
+        *x += w + gap;
+        r
+    };
+    button(p, pl, v, slot(&mut x, bw), Hit::ZoomOut, '\u{E71F}', false);
+    // Zoom percentage (click: fit to window).
+    let r = slot(&mut x, zw);
+    if v.hot == Some(Hit::ZoomPct) && v.enabled(Hit::ZoomPct) {
+        p.fill(r, 4.0 * s, pl.hover);
+    }
+    let pct = if v.shown().is_some() { format!("{}%", (v.zoom * 100.0).round() as i32) } else { String::new() };
+    p.text(&pct, &p.f.center, r, pl.text);
+    if v.enabled(Hit::ZoomPct) {
+        v.hits.push((r, Hit::ZoomPct));
+    }
+    button(p, pl, v, slot(&mut x, bw), Hit::ZoomIn, '\u{E8A3}', false);
+    p.fill(rect(x + sep / 2.0 - 0.5 * s, 14.0 * s, x + sep / 2.0 + 0.5 * s, (BAR - 14.0) * s), 0.0, pl.line);
+    x += sep;
+    button(p, pl, v, slot(&mut x, bw), Hit::Fit, '\u{E9A6}', false);
+    button(p, pl, v, slot(&mut x, bw), Hit::Rotate, '\u{E7AD}', false);
+    button(p, pl, v, slot(&mut x, bw), Hit::Delete, '\u{E74D}', false);
+    let info_on = v.info;
+    button(p, pl, v, slot(&mut x, bw), Hit::Info, '\u{E946}', info_on);
+    button(p, pl, v, slot(&mut x, bw), Hit::More, '\u{E712}', false);
+
+    x = cw - right_w - 8.0 * s;
+    let (slide_on, full_on) = (v.slideshow, v.full);
+    button(p, pl, v, slot(&mut x, bw), Hit::Slideshow, '\u{E786}', slide_on);
+    button(p, pl, v, slot(&mut x, bw), Hit::Full, if full_on { '\u{E73F}' } else { '\u{E740}' }, false);
+}
+
+fn info_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
+    let s = v.scale;
+    let top = if v.full { 0.0 } else { BAR * s };
+    let l = cw - INFO_W * s;
+    p.fill(rect(l, top, cw, ch), 0.0, if v.full { pl.float } else { pl.bar });
+    p.fill(rect(l, top, l + 1.0, ch), 0.0, pl.line);
+    p.text("File information", &p.f.title, rect(l + 20.0 * s, top + 12.0 * s, cw - 56.0 * s, top + 52.0 * s), pl.text);
+    let close = rect(cw - 48.0 * s, top + 12.0 * s, cw - 8.0 * s, top + 52.0 * s);
+    button(p, pl, v, close, Hit::InfoClose, '\u{E711}', false);
+    let mut y = top + 68.0 * s;
+    let tw = (INFO_W - 40.0) * s;
+    let rows = v.info_rows.clone();
+    for (label, val) in rows {
+        if y > ch - 20.0 * s {
+            break;
+        }
+        p.text(&label, &p.f.dim, rect(l + 20.0 * s, y, l + 20.0 * s + tw, y + 18.0 * s), pl.dim);
+        y += 20.0 * s;
+        let u: Vec<u16> = val.encode_utf16().collect();
+        // SAFETY: local text layout drawn during the frame.
+        let hgt = unsafe {
+            match v.gfx_dw().CreateTextLayout(&u, &p.f.wrap, tw, 200.0 * s) {
+                Ok(layout) => {
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    let _ = layout.GetMetrics(&mut m);
+                    p.br.SetColor(&pl.text);
+                    p.rt.DrawTextLayout(Vector2 { X: l + 20.0 * s, Y: y }, &layout, &p.br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    m.height.min(200.0 * s)
+                }
+                Err(_) => 20.0 * s,
+            }
+        };
+        y += hgt + 14.0 * s;
+    }
+}
+
+impl Gfx {
+    pub fn dw(&self) -> &IDWriteFactory {
+        &self.dw
+    }
+}

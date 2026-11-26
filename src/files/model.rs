@@ -1,6 +1,6 @@
-//! Logika indeks berkas F1. Sumber: w12files.cpp:1-535, w12files.h:1-38.
-//! Status: lengkap (semua fungsi w12files.cpp:1-535 diport, tanpa todo!()). Build, open, close, path, search diisi; tes lulus pada run terakhir (sebelum port bar.rs; belum dijalankan ulang).
-//! Penyimpangan: cancel memakai AtomicI32; pointer nullable memakai Option; nama fungsi memakai prefiks w12_.
+//! F1 file index logic. Sources: w12files.cpp:1-535, w12files.h:1-38.
+//! Complete (every function of w12files.cpp:1-535 ported, no todo!()). Build, open, close, path, search implemented.
+//! Deviations: cancel uses AtomicI32; nullable pointers use Option; function names use the w12_ prefix.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -60,7 +60,7 @@ const COLON: u16 = b':' as u16;
 const TILDE: u16 = b'~' as u16;
 const DOLLAR: u16 = b'$' as u16;
 
-// ---- struktur file indeks (pack 4, sama dengan C) ----
+// ---- index file structures (pack 4, same as C) ----
 
 /// Header file indeks: 32 byte.
 #[repr(C, packed(4))]
@@ -75,7 +75,7 @@ pub struct W12FxHeader {
     pub reserved: u32,
 }
 
-/// Satu entri indeks: 24 byte.
+/// One index entry: 24 bytes.
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
 pub struct W12FxEntry {
@@ -90,7 +90,7 @@ pub struct W12FxEntry {
 const _: () = assert!(std::mem::size_of::<W12FxHeader>() == 32);
 const _: () = assert!(std::mem::size_of::<W12FxEntry>() == 24);
 
-/// Tampilan file indeks yang dipetakan. Tanpa Drop: tutup dengan w12_fx_close.
+/// Mapped index file view. No Drop: close with w12_fx_close.
 pub struct W12FxView {
     pub file: HANDLE,
     pub map: HANDLE,
@@ -114,7 +114,7 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-/// Ubah ke UTF-16 lalu potong pada NUL pertama (perilaku wchar_t* di C).
+/// Convert to UTF-16 then cut at the first NUL (wchar_t* behavior in C).
 fn wide_c(s: &str) -> Vec<u16> {
     let mut w = utf16(s);
     if let Some(p) = w.iter().position(|&c| c == 0) {
@@ -123,7 +123,7 @@ fn wide_c(s: &str) -> Vec<u16> {
     w
 }
 
-/// SameText di sumber: panjang sama dan CompareStringOrdinal (abaikan huruf) == CSTR_EQUAL.
+/// SameText in the source: same length and CompareStringOrdinal (ignore case) == CSTR_EQUAL.
 fn same_text(a: &[u16], b: &[u16]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -138,7 +138,7 @@ fn is_dot_name(name: &[u16]) -> bool {
     matches!(name, [DOT] | [DOT, DOT])
 }
 
-/// W12FileSkipEntry (w12files.cpp:27-41) untuk nama UTF-16.
+/// W12FileSkipEntry (w12files.cpp:27-41) for a UTF-16 name.
 fn skip_entry_w(name: &[u16], attrs: u32, reparse_tag: u32, is_dir: bool) -> bool {
     if name.is_empty() || is_dot_name(name) {
         return true;
@@ -158,7 +158,7 @@ fn skip_entry_w(name: &[u16], attrs: u32, reparse_tag: u32, is_dir: bool) -> boo
     name.len() >= 4 && same_text(&name[name.len() - 4..], &utf16(".tmp"))
 }
 
-/// W12FileSkipEntry: apakah entri dilewati saat pemindaian.
+/// W12FileSkipEntry: whether an entry is skipped while scanning.
 pub fn w12_file_skip_entry(name: Option<&str>, attrs: u32, reparse_tag: u32, is_dir: bool) -> bool {
     let w = match name {
         Some(s) => wide_c(s),
@@ -191,7 +191,7 @@ pub fn w12_fx_rank_bonus(mtime: u64, now: u64, flags: u32) -> i32 {
     }
 }
 
-/// DedupeLen (w12files.cpp:55-60): panjang tanpa '\' di ujung, minimal 1.
+/// DedupeLen (w12files.cpp:55-60): length without a trailing '\', at least 1.
 fn dedupe_len(w: &[u16]) -> usize {
     let mut n = w.len();
     while n > 1 && w[n - 1] == BACKSLASH {
@@ -208,7 +208,7 @@ fn within_root(p: &[u16], pn: usize, q: &[u16], qn: usize) -> bool {
     pn == qn || p[qn] == BACKSLASH
 }
 
-/// Inti W12FxDedupeRoots (w12files.cpp:69-87): true = akar dipertahankan.
+/// Core of W12FxDedupeRoots (w12files.cpp:69-87): true = keep the root.
 fn dedupe_alive(w: &[Vec<u16>]) -> Vec<bool> {
     let n = w.len();
     let mut alive: Vec<bool> = w.iter().map(|r| !r.is_empty()).collect();
@@ -231,7 +231,7 @@ fn dedupe_alive(w: &[Vec<u16>]) -> Vec<bool> {
     alive
 }
 
-/// W12FxDedupeRoots: buang akar kosong dan akar yang berada di dalam akar lain. Urutan dipertahankan.
+/// W12FxDedupeRoots: drop empty roots and roots inside other roots. Order is preserved.
 pub fn w12_fx_dedupe_roots(roots: &mut Vec<String>) -> usize {
     let wide: Vec<Vec<u16>> = roots.iter().map(|s| wide_c(s)).collect();
     let alive = dedupe_alive(&wide);
@@ -244,7 +244,7 @@ pub fn w12_fx_dedupe_roots(roots: &mut Vec<String>) -> usize {
     roots.len()
 }
 
-/// W12FxShortParent (w12files.cpp:89-108): induk relatif terhadap profil; kosong bila tidak cocok.
+/// W12FxShortParent (w12files.cpp:89-108): parent relative to the profile; empty when it does not match.
 pub fn w12_fx_short_parent(full_path: Option<&str>, profile: Option<&str>, out: &mut [u16]) {
     if out.is_empty() {
         return;
@@ -286,7 +286,7 @@ pub fn w12_fx_short_parent(full_path: Option<&str>, profile: Option<&str>, out: 
     out[len] = 0;
 }
 
-// ---- FX: indeks berkas (port w12files.cpp:131-534) ----
+// ---- FX: file index (port of w12files.cpp:131-534) ----
 
 const ATTR_DIRECTORY: u32 = 0x10;
 const FX_HDR_BYTES: usize = 32;
@@ -297,7 +297,7 @@ const FX_WRITE_CHUNK: usize = 1 << 20;
 const FX_STAR: u16 = b'*' as u16;
 const FX_LNK: [u16; 4] = [b'.' as u16, b'l' as u16, b'n' as u16, b'k' as u16];
 
-/// Kode hasil internal (FX_OK, FX_FAIL, FX_FULL, FX_CANCEL di C).
+/// Internal result codes (FX_OK, FX_FAIL, FX_FULL, FX_CANCEL in C).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FxRc {
     Ok,
@@ -306,13 +306,13 @@ enum FxRc {
     Cancel,
 }
 
-/// Folder yang menunggu dipindai (antrean BFS).
+/// Folders waiting to be scanned (BFS queue).
 struct FxDirItem {
     entry: u32,
     path: Vec<u16>,
 }
 
-/// Keadaan pembangunan indeks (padanan FxBuilder di C).
+/// Index build state (equivalent of FxBuilder in C).
 struct FxBuilder {
     entries: Vec<W12FxEntry>,
     pool: Vec<u16>,
@@ -332,7 +332,7 @@ impl FxBuilder {
         }
     }
 
-    /// FxAddEntry (w12files.cpp:131-170): nama + NUL, lalu salinan huruf kecil + NUL.
+    /// FxAddEntry (w12files.cpp:131-170): name + NUL, then a lowercase copy + NUL.
     fn add_entry(&mut self, parent: u32, name: &[u16], flags: u16, mtime: u64) -> (FxRc, u32) {
         if self.entries.len() >= FX_MAX_ENTRIES {
             return (FxRc::Full, 0);
@@ -352,7 +352,7 @@ impl FxBuilder {
         self.pool.extend_from_slice(name);
         self.pool.push(0);
         if nl > 0 {
-            // SAFETY: CharLowerBuffW hanya membaca dan menulis di dalam batas slice.
+            // SAFETY: CharLowerBuffW only reads and writes within the slice bounds.
             let _ = unsafe { CharLowerBuffW(&mut self.pool[lower..lower + nl]) };
         }
         let idx = self.entries.len() as u32;
@@ -368,18 +368,18 @@ impl FxBuilder {
     }
 }
 
-/// Kondisi batal: nilai bukan nol pada `cancel` (padanan `cancel && *cancel` di C).
+/// Cancel condition: a non-zero value in `cancel` (equivalent of `cancel && *cancel` in C).
 fn fx_cancelled(cancel: Option<&AtomicI32>) -> bool {
     cancel.is_some_and(|c| c.load(Ordering::Relaxed) != 0)
 }
 
-/// Baca u32 little-endian pada offset `at`; None bila di luar batas.
+/// Read a little-endian u32 at offset `at`; None when out of bounds.
 fn rd_u32(b: &[u8], at: usize) -> Option<u32> {
     let s: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
     Some(u32::from_le_bytes(s))
 }
 
-/// Baca u16 little-endian pada offset `at`; None bila di luar batas.
+/// Read a little-endian u16 at offset `at`; None when out of bounds.
 fn rd_u16(b: &[u8], at: usize) -> Option<u16> {
     let s: [u8; 2] = b.get(at..at + 2)?.try_into().ok()?;
     Some(u16::from_le_bytes(s))
@@ -390,7 +390,7 @@ fn fx_filetime(low: u32, high: u32) -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
-/// Waktu sekarang dalam satuan FILETIME (setara GetSystemTimeAsFileTime).
+/// The current time in FILETIME units (equivalent of GetSystemTimeAsFileTime).
 fn fx_now_filetime() -> u64 {
     let ticks = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -399,23 +399,23 @@ fn fx_now_filetime() -> u64 {
     ticks + 116_444_736_000_000_000
 }
 
-/// Unit sampai NUL pertama (setara wcslen pada buffer WIN32_FIND_DATAW).
+/// Units up to the first NUL (equivalent of wcslen on a WIN32_FIND_DATAW buffer).
 fn fx_name_units(buf: &[u16]) -> &[u16] {
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     &buf[..n]
 }
 
-/// Nama berakhiran ".lnk" tanpa membedakan huruf, dan lebih dari 4 unit (w12files.cpp:284-285).
+/// Name ending in ".lnk" case-insensitively, and longer than 4 units (w12files.cpp:284-285).
 fn fx_ends_lnk(name: &[u16]) -> bool {
     let nl = name.len();
     if nl <= 4 {
         return false;
     }
-    // SAFETY: kedua slice berisi tepat 4 unit.
+    // SAFETY: both slices hold exactly 4 units.
     unsafe { CompareStringOrdinal(&name[nl - 4..], &FX_LNK, true) == CSTR_EQUAL }
 }
 
-/// FxDirPrefix (w12files.cpp:194-208): awalan `\\?\` (atau `\\?\UNC\` untuk UNC), lalu folder, diakhiri `\`.
+/// FxDirPrefix (w12files.cpp:194-208): the `\\?\` prefix (or `\\?\UNC\` for UNC), then the folder, ending with `\`.
 fn fx_dir_prefix(dir: &[u16]) -> Vec<u16> {
     let (mut out, skip) = if dir.len() >= 2 && dir[0] == BACKSLASH && dir[1] == BACKSLASH {
         (utf16("\\\\?\\UNC\\"), 2)
@@ -429,7 +429,7 @@ fn fx_dir_prefix(dir: &[u16]) -> Vec<u16> {
     out
 }
 
-/// FxTrimLen (w12files.cpp:211-218): buang `\` di akhir (sisakan minimal 1 unit); "X:\" tetap 3 unit.
+/// FxTrimLen (w12files.cpp:211-218): drop a trailing `\` (keep at least 1 unit); "X:\" stays 3 units.
 fn fx_trim_len(s: &[u16]) -> usize {
     let n = s.len();
     let mut t = n;
@@ -442,7 +442,7 @@ fn fx_trim_len(s: &[u16]) -> usize {
     t
 }
 
-/// FxChainLen (w12files.cpp:221-226): jumlah entri dari `idx` sampai akar (ikut dihitung), berhenti di 65.
+/// FxChainLen (w12files.cpp:221-226): number of entries from `idx` up to the root (inclusive), stops at 65.
 fn fx_chain_len(entries: &[W12FxEntry], idx: u32) -> usize {
     let mut n: usize = 0;
     let mut i = idx;
@@ -456,7 +456,7 @@ fn fx_chain_len(entries: &[W12FxEntry], idx: u32) -> usize {
     n
 }
 
-/// Validasi seluruh pemetaan berkas indeks (w12files.cpp:439-452). `b` berisi seluruh berkas.
+/// Validate the whole index file mapping (w12files.cpp:439-452). `b` holds the whole file.
 fn fx_validate(b: &[u8]) -> bool {
     let (Some(magic), Some(version), Some(count), Some(chars)) =
         (rd_u32(b, 0), rd_u32(b, 4), rd_u32(b, 8), rd_u32(b, 12))
@@ -501,7 +501,7 @@ fn fx_validate(b: &[u8]) -> bool {
     true
 }
 
-/// Keadaan tampilan kosong (setara W12FxView yang direset di C).
+/// Empty view state (equivalent of a reset W12FxView in C).
 fn fx_view_null() -> W12FxView {
     W12FxView {
         file: HANDLE(std::ptr::null_mut()),
@@ -512,9 +512,9 @@ fn fx_view_null() -> W12FxView {
     }
 }
 
-/// FindFirstFileExW (FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH; w12files.cpp:237-240). None bila gagal.
+/// FindFirstFileExW (FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH; w12files.cpp:237-240). None on failure.
 fn fx_find_first(pat: &[u16], data: &mut WIN32_FIND_DATAW) -> Option<HANDLE> {
-    // SAFETY: pat berakhir NUL dan hidup selama panggilan; data adalah buffer WIN32_FIND_DATAW yang valid.
+    // SAFETY: pat is NUL-terminated and lives for the call; data is a valid WIN32_FIND_DATAW buffer.
     unsafe {
         FindFirstFileExW(
             PCWSTR(pat.as_ptr()),
@@ -528,34 +528,34 @@ fn fx_find_first(pat: &[u16], data: &mut WIN32_FIND_DATAW) -> Option<HANDLE> {
     }
 }
 
-/// FindNextFileW. false bila tidak ada entri lagi atau gagal.
+/// FindNextFileW. false when there are no more entries or on failure.
 fn fx_find_next(h: HANDLE, data: &mut WIN32_FIND_DATAW) -> bool {
-    // SAFETY: h adalah handle pencarian dari fx_find_first; data adalah buffer yang valid.
+    // SAFETY: h is a search handle from fx_find_first; data is a valid buffer.
     unsafe { FindNextFileW(h, data).is_ok() }
 }
 
-/// FindClose untuk handle pencarian.
+/// FindClose for a search handle.
 fn fx_find_close(h: HANDLE) {
-    // SAFETY: h adalah handle pencarian yang belum ditutup.
+    // SAFETY: h is a search handle that has not been closed.
     unsafe {
         let _ = FindClose(h);
     }
 }
 
-/// CloseHandle bila handle tidak null.
+/// CloseHandle when the handle is not null.
 fn fx_close_handle(h: HANDLE) {
     if h.0.is_null() {
         return;
     }
-    // SAFETY: h dibuka oleh pemanggil dan belum ditutup.
+    // SAFETY: h was opened by the caller and not closed yet.
     unsafe {
         let _ = CloseHandle(h);
     }
 }
 
-/// UnmapViewOfFile untuk alamat dasar hasil MapViewOfFile.
+/// UnmapViewOfFile for a base address returned by MapViewOfFile.
 fn fx_unmap(base: *const u8) {
-    // SAFETY: base berasal dari MapViewOfFile dan belum di-unmap.
+    // SAFETY: base comes from MapViewOfFile and has not been unmapped.
     unsafe {
         let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
             Value: base as *mut c_void,
@@ -563,12 +563,12 @@ fn fx_unmap(base: *const u8) {
     }
 }
 
-/// FxScanDir (w12files.cpp:229-267): memindai satu folder, menambah entri, dan mengantrikan subfolder.
+/// FxScanDir (w12files.cpp:229-267): scan one folder, add entries, and queue subfolders.
 fn fx_scan_dir(b: &mut FxBuilder, dir: &FxDirItem, cancel: Option<&AtomicI32>) -> FxRc {
     let mut pat = fx_dir_prefix(&dir.path);
     pat.push(FX_STAR);
     pat.push(0);
-    // SAFETY: WIN32_FIND_DATAW adalah struct POD tanpa invarian; seluruh bit nol valid.
+    // SAFETY: WIN32_FIND_DATAW is a POD struct without invariants; all-zero bits are valid.
     let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let Some(h) = fx_find_first(&pat, &mut data) else {
         b.stats.skipped += 1;
@@ -637,7 +637,7 @@ fn fx_scan_dir(b: &mut FxBuilder, dir: &FxDirItem, cancel: Option<&AtomicI32>) -
     rc
 }
 
-/// FxScanRecent (w12files.cpp:270-293): memindai `*.lnk` di folder Recent sebagai entri RECENT di bawah akar.
+/// FxScanRecent (w12files.cpp:270-293): scan `*.lnk` in the Recent folder as RECENT entries under the root.
 fn fx_scan_recent(
     b: &mut FxBuilder,
     root_idx: u32,
@@ -648,7 +648,7 @@ fn fx_scan_recent(
     pat.push(FX_STAR);
     pat.extend_from_slice(&FX_LNK);
     pat.push(0);
-    // SAFETY: WIN32_FIND_DATAW adalah struct POD; seluruh bit nol valid.
+    // SAFETY: WIN32_FIND_DATAW is a POD struct; all-zero bits are valid.
     let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let Some(h) = fx_find_first(&pat, &mut data) else {
         return FxRc::Ok;
@@ -688,7 +688,7 @@ fn fx_scan_recent(
     rc
 }
 
-/// FxRunQueue (w12files.cpp:296-306): memproses antrean folder secara FIFO sampai kosong atau gagal.
+/// FxRunQueue (w12files.cpp:296-306): process the folder queue FIFO until empty or failed.
 fn fx_run_queue(b: &mut FxBuilder, cancel: Option<&AtomicI32>) -> FxRc {
     while let Some(item) = b.queue.pop_front() {
         let rc = fx_scan_dir(b, &item, cancel);
@@ -699,7 +699,7 @@ fn fx_run_queue(b: &mut FxBuilder, cancel: Option<&AtomicI32>) -> FxRc {
     FxRc::Ok
 }
 
-/// FxBuildCore (w12files.cpp:309-345): mengisi `b` dari akar, folder Recent, lalu antrean folder.
+/// FxBuildCore (w12files.cpp:309-345): fill `b` from the roots, the Recent folder, then the folder queue.
 fn fx_build_core(
     b: &mut FxBuilder,
     roots: &mut Vec<String>,
@@ -761,7 +761,7 @@ fn fx_build_core(
     rc
 }
 
-/// Pembungkus W12FxBuild (w12files.cpp:385-406): membangun lalu menyimpan indeks ke `out_path`.
+/// W12FxBuild wrapper (w12files.cpp:385-406): build, then save the index to `out_path`.
 fn fx_build_impl(
     b: &mut FxBuilder,
     roots: &mut Vec<String>,
@@ -782,14 +782,14 @@ fn fx_build_impl(
     }
 }
 
-/// Menulis `bytes` ke berkas dalam potongan 1 MB (w12files.cpp:348-360).
+/// Write `bytes` to the file in 1 MB chunks (w12files.cpp:348-360).
 fn fx_write_all(file: &mut std::fs::File, bytes: &[u8]) -> bool {
     bytes
         .chunks(FX_WRITE_CHUNK)
         .all(|c| file.write_all(c).is_ok())
 }
 
-/// FxSave (w12files.cpp:363-382): menulis header, entri, lalu pool. Bila gagal, berkas dihapus.
+/// FxSave (w12files.cpp:363-382): write the header, entries, then the pool. On failure the file is deleted.
 fn fx_save(b: &FxBuilder, out_path: &str) -> bool {
     let mut file = match OpenOptions::new()
         .write(true)
@@ -849,7 +849,7 @@ fn fx_save(b: &FxBuilder, out_path: &str) -> bool {
     true
 }
 
-/// W12FxBuild (w12files.cpp:385-406): membangun indeks dari akar-akar lalu menyimpannya ke `out_path`.
+/// W12FxBuild (w12files.cpp:385-406): build the index from the roots, then save it to `out_path`.
 pub fn w12_fx_build(
     roots: &[Option<&str>],
     recent_dir: Option<&str>,
@@ -871,7 +871,7 @@ pub fn w12_fx_build(
     ok
 }
 
-/// W12FxOpen (w12files.cpp:409-465): membuka dan memetakan indeks baca-saja, lalu memvalidasinya.
+/// W12FxOpen (w12files.cpp:409-465): open and map the index read-only, then validate it.
 pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
     *v = fx_view_null();
     if path.is_empty() {
@@ -879,7 +879,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
     }
     let mut wpath = wide_c(path);
     wpath.push(0);
-    // SAFETY: wpath berakhir NUL dan hidup selama panggilan.
+    // SAFETY: wpath is NUL-terminated and lives for the call.
     let file = match unsafe {
         CreateFileW(
             PCWSTR(wpath.as_ptr()),
@@ -895,13 +895,13 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
         Err(_) => return false,
     };
     let mut size: i64 = 0;
-    // SAFETY: file adalah handle yang valid; size adalah tujuan i64 yang valid.
+    // SAFETY: file is a valid handle; size is a valid i64 destination.
     let size_ok = unsafe { GetFileSizeEx(file, &mut size).is_ok() };
     if !size_ok || !(FX_OPEN_MIN_BYTES..=FX_OPEN_MAX_BYTES).contains(&size) {
         fx_close_handle(file);
         return false;
     }
-    // SAFETY: file valid; pemetaan baca-saja tanpa nama dan tanpa ukuran eksplisit.
+    // SAFETY: file is valid; read-only mapping without a name or explicit size.
     let map = match unsafe { CreateFileMappingW(file, None, PAGE_READONLY, 0, 0, PCWSTR::null()) } {
         Ok(h) => h,
         Err(_) => {
@@ -909,7 +909,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
             return false;
         }
     };
-    // SAFETY: map adalah pemetaan yang valid; akses baca penuh.
+    // SAFETY: map is a valid mapping; full read access.
     let view = unsafe { MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) };
     let base = view.Value as *const u8;
     if base.is_null() {
@@ -918,7 +918,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
         return false;
     }
     let len = size as usize;
-    // SAFETY: base memetakan tepat `len` byte baca-saja; slice dipakai sebelum fx_unmap atau sebelum view disimpan.
+    // SAFETY: base maps exactly `len` read-only bytes; the slice is used before fx_unmap or before the view is stored.
     let bytes: &[u8] = unsafe { std::slice::from_raw_parts(base, len) };
     let count = match rd_u32(bytes, 8) {
         Some(c) if fx_validate(bytes) => c as usize,
@@ -929,7 +929,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
             return false;
         }
     };
-    // SAFETY: fx_validate memastikan ukuran berkas = header + count*entri + pool, jadi offset ini berada di dalam pemetaan.
+    // SAFETY: fx_validate ensures file size = header + count*entries + pool, so these offsets lie inside the mapping.
     let (entries, pool) = unsafe {
         (
             base.add(FX_HDR_BYTES).cast::<W12FxEntry>(),
@@ -944,7 +944,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
     true
 }
 
-/// W12FxClose (w12files.cpp:467-478): melepas pemetaan dan handle, lalu mengosongkan tampilan.
+/// W12FxClose (w12files.cpp:467-478): release the mapping and handles, then clear the view.
 pub fn w12_fx_close(v: &mut W12FxView) {
     if !v.h.is_null() {
         fx_unmap(v.h.cast::<u8>());
@@ -954,13 +954,13 @@ pub fn w12_fx_close(v: &mut W12FxView) {
     *v = fx_view_null();
 }
 
-/// W12FxPath (w12files.cpp:481-509): menyusun path lengkap entri `idx` dari akar ke daun ke `out`.
-/// Mengembalikan panjang dalam unit tanpa NUL; 0 bila gagal atau `out` tidak muat.
+/// W12FxPath (w12files.cpp:481-509): build the full path of entry `idx` from root to leaf into `out`.
+/// Returns the length in units without NUL; 0 on failure or when `out` is too small.
 pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
     if v.h.is_null() || v.e.is_null() || v.pool.is_null() || out.is_empty() {
         return 0;
     }
-    // SAFETY: v.h/e/pool menunjuk ke pemetaan hidup yang divalidasi oleh w12_fx_open.
+    // SAFETY: v.h/e/pool point into the live mapping validated by w12_fx_open.
     let count = unsafe { (*v.h).count } as usize;
     if idx as usize >= count {
         return 0;
@@ -975,7 +975,7 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
         }
         chain[depth] = cur;
         depth += 1;
-        // SAFETY: cur < count; induk selalu lebih kecil dari anak (divalidasi saat open).
+        // SAFETY: cur < count; the parent is always smaller than the child (validated on open).
         let parent = unsafe { (*v.e.add(cur as usize)).parent };
         if parent == W12FX_NO_PARENT {
             break;
@@ -985,7 +985,7 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
     let mut pos = 0usize;
     for k in (0..depth).rev() {
         let i = chain[k] as usize;
-        // SAFETY: i < count; field dibaca sebagai salinan nilai.
+        // SAFETY: i < count; fields are read as value copies.
         let (name_len, name_off, flags) = unsafe {
             let p = v.e.add(i);
             ((*p).name_len as usize, (*p).name as usize, (*p).flags)
@@ -1002,7 +1002,7 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
             out[pos] = BACKSLASH;
             pos += 1;
         }
-        // SAFETY: name_off + name_len berada di dalam pool (divalidasi oleh fx_validate); nama asli, bukan lower (w12files.cpp:500).
+        // SAFETY: name_off + name_len lie inside the pool (validated by fx_validate); the original name, not lower (w12files.cpp:500).
         let name = unsafe { std::slice::from_raw_parts(v.pool.add(name_off), name_len) };
         out[pos..pos + name_len].copy_from_slice(name);
         pos += name_len;
@@ -1015,17 +1015,17 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
     i32::try_from(pos).unwrap_or(0)
 }
 
-/// W12FxSearch (w12files.cpp:512-534): mencari entri yang cocok dengan `q` dan menyimpan hasil teratas ke `out`.
-/// Mengembalikan jumlah hit yang terkumpul; `out[..n]` sudah diurutkan.
+/// W12FxSearch (w12files.cpp:512-534): find entries matching `q` and store the top results in `out`.
+/// Returns the number of hits collected; `out[..n]` is already sorted.
 pub fn w12_fx_search(v: &W12FxView, q: &W12SearchQuery, now: u64, out: &mut [W12SearchHit]) -> i32 {
     if v.h.is_null() || v.e.is_null() || v.pool.is_null() || out.is_empty() || q.length <= 0 {
         return 0;
     }
-    // SAFETY: v.h valid (diset oleh w12_fx_open).
+    // SAFETY: v.h is valid (set by w12_fx_open).
     let count = unsafe { (*v.h).count } as usize;
     let mut found: i32 = 0;
     for i in 0..count {
-        // SAFETY: i < count; entri dan pool berada di dalam pemetaan.
+        // SAFETY: i < count; the entry and pool lie inside the mapping.
         let (flags, name_len, lower, mtime) = unsafe {
             let p = v.e.add(i);
             ((*p).flags, (*p).name_len as usize, (*p).lower as usize, (*p).mtime)
@@ -1033,7 +1033,7 @@ pub fn w12_fx_search(v: &W12FxView, q: &W12SearchQuery, now: u64, out: &mut [W12
         if (u32::from(flags) & W12FX_ROOT) != 0 {
             continue;
         }
-        // SAFETY: lower + name_len berada di dalam pool.
+        // SAFETY: lower + name_len lie inside the pool.
         let name = unsafe { std::slice::from_raw_parts(v.pool.add(lower), name_len) };
         let mut mpos: i32 = -1;
         let mut mlen: i32 = 0;

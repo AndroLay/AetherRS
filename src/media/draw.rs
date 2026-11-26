@@ -1,0 +1,478 @@
+//! Media Player drawing: the video frame or album art, the control bar, the play queue, messages, and tooltips.
+
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+
+use super::meta::{self, clock};
+use super::render::{rect, rgba, Pen};
+use super::{Hit, Player, Repeat, BAR, QUEUE_W, ROW};
+
+const D2DERR_RECREATE_TARGET: i32 = 0x8899_000Cu32 as i32;
+
+fn gray(v: f32) -> D2D1_COLOR_F {
+    rgba(v, v, v, 1.0)
+}
+
+struct Pal {
+    bg: D2D1_COLOR_F,
+    bar: D2D1_COLOR_F,
+    text: D2D1_COLOR_F,
+    dim: D2D1_COLOR_F,
+    off: D2D1_COLOR_F,
+    hover: D2D1_COLOR_F,
+    press: D2D1_COLOR_F,
+    line: D2D1_COLOR_F,
+    panel: D2D1_COLOR_F,
+    tile: D2D1_COLOR_F,
+    track: D2D1_COLOR_F,
+    ring: D2D1_COLOR_F,
+    float: D2D1_COLOR_F,
+}
+
+fn pal(dark: bool) -> Pal {
+    if dark {
+        Pal {
+            bg: gray(0.125),
+            bar: gray(0.16),
+            text: gray(1.0),
+            dim: gray(0.72),
+            off: gray(0.42),
+            hover: rgba(1.0, 1.0, 1.0, 0.08),
+            press: rgba(1.0, 1.0, 1.0, 0.05),
+            line: rgba(1.0, 1.0, 1.0, 0.08),
+            panel: gray(0.17),
+            tile: gray(0.2),
+            track: rgba(1.0, 1.0, 1.0, 0.32),
+            ring: gray(0.27),
+            float: rgba(0.17, 0.17, 0.17, 0.95),
+        }
+    } else {
+        Pal {
+            bg: gray(0.953),
+            bar: gray(0.985),
+            text: gray(0.1),
+            dim: gray(0.38),
+            off: gray(0.65),
+            hover: rgba(0.0, 0.0, 0.0, 0.06),
+            press: rgba(0.0, 0.0, 0.0, 0.04),
+            line: rgba(0.0, 0.0, 0.0, 0.08),
+            panel: gray(0.975),
+            tile: gray(0.9),
+            track: rgba(0.0, 0.0, 0.0, 0.3),
+            ring: gray(1.0),
+            float: rgba(0.99, 0.99, 0.99, 0.96),
+        }
+    }
+}
+
+/// Letterboxed video rectangle inside the client area.
+fn video_rect(v: (u32, u32), w: f32, h: f32) -> RECT {
+    if v.0 == 0 || v.1 == 0 {
+        return RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+    }
+    let k = (w / v.0 as f32).min(h / v.1 as f32);
+    let (vw, vh) = (v.0 as f32 * k, v.1 as f32 * k);
+    let l = ((w - vw) / 2.0).round();
+    let t = ((h - vh) / 2.0).round();
+    RECT { left: l as i32, top: t as i32, right: (l + vw.round()) as i32, bottom: (t + vh.round()) as i32 }
+}
+
+pub fn tip_label(p: &Player, h: Hit) -> Option<String> {
+    Some(match h {
+        Hit::Shuffle => format!("Shuffle: {} (Ctrl+H)", if p.shuffle { "on" } else { "off" }),
+        Hit::Prev => "Previous (Ctrl+B)".into(),
+        Hit::Play => if p.playing { "Pause (Ctrl+P)".into() } else { "Play (Ctrl+P)".into() },
+        Hit::Next => "Next (Ctrl+F)".into(),
+        Hit::Repeat => match p.repeat {
+            Repeat::Off => "Repeat: off (Ctrl+T)".into(),
+            Repeat::All => "Repeat: all (Ctrl+T)".into(),
+            Repeat::One => "Repeat: one (Ctrl+T)".into(),
+        },
+        Hit::Mute => if p.muted { "Unmute (M)".into() } else { "Mute (M)".into() },
+        Hit::Volume => format!("Volume {}", (p.volume * 100.0).round()),
+        Hit::Queue => "Play queue (Ctrl+Q)".into(),
+        Hit::Full => if p.full { "Exit full screen (F11)".into() } else { "Full screen (F11)".into() },
+        Hit::More => "More options".into(),
+        _ => return None,
+    })
+}
+
+fn button(p: &mut Player, pen: &Pen, pl: &Pal, r: D2D_RECT_F, hit: Hit, g: char, color: D2D1_COLOR_F, enabled: bool) {
+    let s = p.scale;
+    if enabled && p.hot == Some(hit) {
+        pen.fill(r, 4.0 * s, if p.pressed == Some(hit) { pl.press } else { pl.hover });
+    }
+    pen.glyph(g, &pen.f.icon, r, if enabled { color } else { pl.off });
+    if enabled {
+        p.hits.push((r, hit));
+    }
+}
+
+fn volume_glyph(p: &Player) -> char {
+    if p.muted {
+        '\u{E74F}'
+    } else if p.volume <= 0.0 {
+        '\u{E992}'
+    } else if p.volume < 0.34 {
+        '\u{E993}'
+    } else if p.volume < 0.67 {
+        '\u{E994}'
+    } else {
+        '\u{E995}'
+    }
+}
+
+/// A slider: track, filled part, and thumb. Returns the track rectangle.
+fn slider(p: &Player, pen: &Pen, pl: &Pal, l: f32, r: f32, cy: f32, frac: f64, hot: bool, acc: D2D1_COLOR_F) -> D2D_RECT_F {
+    let s = p.scale;
+    let track = rect(l, cy - 2.0 * s, r.max(l + 1.0), cy + 2.0 * s);
+    pen.fill(track, 2.0 * s, pl.track);
+    let x = l + (track.right - l) * frac.clamp(0.0, 1.0) as f32;
+    pen.fill(rect(l, track.top, x, track.bottom), 2.0 * s, acc);
+    pen.circle(x, cy, 9.0 * s, pl.ring);
+    pen.circle(x, cy, if hot { 6.0 * s } else { 5.0 * s }, acc);
+    track
+}
+
+fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: bool) {
+    let s = p.scale;
+    let top = h - BAR * s;
+    if video {
+        pen.vgrad(rect(0.0, top - 48.0 * s, w, h), rgba(0.0, 0.0, 0.0, 0.0), rgba(0.0, 0.0, 0.0, 0.78));
+    } else {
+        pen.fill(rect(0.0, top, w, h), 0.0, pl.bar);
+        pen.fill(rect(0.0, top, w, top + 1.0), 0.0, pl.line);
+    }
+    let acc = crate::aether_settings::ui::accent(dark);
+    let on_acc = if dark { gray(0.0) } else { gray(1.0) };
+    let has = !p.queue.is_empty();
+    let dur = p.duration();
+    let t = match p.drag {
+        Some((Hit::Seek, fr)) => fr * dur,
+        _ => p.time(),
+    };
+
+    // Seek row: elapsed, slider, length.
+    let sy = top + 26.0 * s;
+    let tw = 64.0 * s;
+    let (left_t, right_t) = (clock(t), if dur > 0.0 { clock(dur) } else { "0:00".into() });
+    pen.text(&left_t, &pen.f.small, rect(20.0 * s, sy - 10.0 * s, 20.0 * s + tw, sy + 10.0 * s), pl.dim);
+    let rw = p.gpu.text_w(&right_t, &pen.f.small);
+    pen.text(&right_t, &pen.f.small, rect(w - 20.0 * s - rw, sy - 10.0 * s, w - 20.0 * s + 2.0, sy + 10.0 * s), pl.dim);
+    let seek_hot = p.hot == Some(Hit::Seek) || matches!(p.drag, Some((Hit::Seek, _)));
+    let frac = if dur > 0.0 { t / dur } else { 0.0 };
+    p.seek_track = slider(p, pen, pl, 20.0 * s + tw, w - 20.0 * s - tw, sy, frac, seek_hot && dur > 0.0, acc);
+    if dur > 0.0 {
+        let tr = p.seek_track;
+        p.hits.push((rect(tr.left - 8.0 * s, sy - 12.0 * s, tr.right + 8.0 * s, sy + 12.0 * s), Hit::Seek));
+    }
+
+    // Transport buttons, centered.
+    let cy = top + 70.0 * s;
+    let (bw, pw, gap) = (40.0 * s, 48.0 * s, 8.0 * s);
+    let total = 4.0 * bw + pw + 4.0 * gap;
+    let mut x = (w - total) / 2.0;
+    let group_l = x;
+    let sq = |x: f32, size: f32| rect(x, cy - size / 2.0, x + size, cy + size / 2.0);
+    let shuffle_c = if p.shuffle { acc } else { pl.text };
+    button(p, pen, pl, sq(x, bw), Hit::Shuffle, '\u{E8B1}', shuffle_c, true);
+    if p.shuffle {
+        pen.circle(x + bw / 2.0, cy + 15.0 * s, 2.0 * s, acc);
+    }
+    x += bw + gap;
+    button(p, pen, pl, sq(x, bw), Hit::Prev, '\u{E892}', pl.text, has);
+    x += bw + gap;
+    let pr = sq(x, pw);
+    let hot = p.hot == Some(Hit::Play);
+    let k = if hot { 0.9 } else { 1.0 };
+    pen.circle(x + pw / 2.0, cy, pw / 2.0, if has { rgba(acc.r * k, acc.g * k, acc.b * k, 1.0) } else { pl.off });
+    pen.glyph(if p.playing { '\u{E769}' } else { '\u{E768}' }, &pen.f.icon_big, pr, on_acc);
+    if has {
+        p.hits.push((pr, Hit::Play));
+    }
+    x += pw + gap;
+    button(p, pen, pl, sq(x, bw), Hit::Next, '\u{E893}', pl.text, has);
+    x += bw + gap;
+    let (rg, rc) = match p.repeat {
+        Repeat::Off => ('\u{E8EE}', pl.text),
+        Repeat::All => ('\u{E8EE}', acc),
+        Repeat::One => ('\u{E8ED}', acc),
+    };
+    button(p, pen, pl, sq(x, bw), Hit::Repeat, rg, rc, true);
+    if p.repeat != Repeat::Off {
+        pen.circle(x + bw / 2.0, cy + 15.0 * s, 2.0 * s, acc);
+    }
+    let group_r = x + bw;
+
+    // Right side: volume, queue, full screen, more.
+    let mut rx = w - 16.0 * s - bw;
+    button(p, pen, pl, sq(rx, bw), Hit::More, '\u{E712}', pl.text, true);
+    rx -= bw + 4.0 * s;
+    button(p, pen, pl, sq(rx, bw), Hit::Full, if p.full { '\u{E73F}' } else { '\u{E740}' }, pl.text, true);
+    rx -= bw + 4.0 * s;
+    if p.queue_open {
+        pen.fill(sq(rx, bw), 4.0 * s, pl.hover);
+    }
+    button(p, pen, pl, sq(rx, bw), Hit::Queue, '\u{E8FD}', if p.queue_open { acc } else { pl.text }, true);
+    let vol_w = 96.0 * s;
+    let room = rx - group_r;
+    if room > vol_w + bw + 40.0 * s {
+        let vr = rx - 12.0 * s;
+        let vl = vr - vol_w;
+        let vhot = p.hot == Some(Hit::Volume) || matches!(p.drag, Some((Hit::Volume, _)));
+        let vf = match p.drag {
+            Some((Hit::Volume, f)) => f,
+            _ if p.muted => 0.0,
+            _ => p.volume,
+        };
+        p.vol_track = slider(p, pen, pl, vl, vr, cy, vf, vhot, acc);
+        p.hits.push((rect(vl - 8.0 * s, cy - 14.0 * s, vr + 8.0 * s, cy + 14.0 * s), Hit::Volume));
+        rx = vl - 12.0 * s - bw;
+    } else {
+        rx -= bw + 4.0 * s;
+        p.vol_track = D2D_RECT_F::default();
+    }
+    let vg = volume_glyph(p);
+    button(p, pen, pl, sq(rx, bw), Hit::Mute, vg, pl.text, true);
+
+    // Left side: art and what is playing.
+    let lx = 16.0 * s;
+    let left_max = group_l - 24.0 * s;
+    if has && left_max - lx > 140.0 * s {
+        let a = rect(lx, cy - 24.0 * s, lx + 48.0 * s, cy + 24.0 * s);
+        match &p.art {
+            Some(b) => pen.image(b, a, true),
+            None => {
+                pen.fill(a, 4.0 * s, pl.tile);
+                pen.glyph(if p.has_video { '\u{E714}' } else { '\u{E8D6}' }, &pen.f.icon, a, pl.dim);
+            }
+        }
+        if let Some(path) = p.current().map(str::to_string) {
+            let tags = p.tags.get(&path).clone();
+            let tl = lx + 60.0 * s;
+            let line2 = tags.line2();
+            if line2.is_empty() {
+                pen.text(&tags.title, &pen.f.title, rect(tl, cy - 12.0 * s, left_max, cy + 12.0 * s), pl.text);
+            } else {
+                pen.text(&tags.title, &pen.f.title, rect(tl, cy - 21.0 * s, left_max, cy + 1.0 * s), pl.text);
+                pen.text(&line2, &pen.f.small, rect(tl, cy + 1.0 * s, left_max, cy + 20.0 * s), pl.dim);
+            }
+        }
+    }
+}
+
+fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, dark: bool) {
+    let s = p.scale;
+    let cy = (area.top + area.bottom) / 2.0;
+    pen.glyph('\u{E8D6}', &pen.f.icon_huge, rect(area.left, cy - 170.0 * s, area.right, cy - 50.0 * s), pl.off);
+    pen.text("Nothing is playing", &pen.f.big_title, rect(area.left, cy - 44.0 * s, area.right, cy - 4.0 * s), pl.text);
+    pen.text("Open music or videos, or drop them here.", &pen.f.center, rect(area.left, cy, area.right, cy + 24.0 * s), pl.dim);
+    let bw = 132.0 * s;
+    let mx = (area.left + area.right) / 2.0;
+    let b1 = rect(mx - bw - 6.0 * s, cy + 44.0 * s, mx - 6.0 * s, cy + 76.0 * s);
+    let b2 = rect(mx + 6.0 * s, cy + 44.0 * s, mx + bw + 6.0 * s, cy + 76.0 * s);
+    let acc = crate::aether_settings::ui::accent(dark);
+    let k = if p.hot == Some(Hit::OpenFile) { 0.9 } else { 1.0 };
+    pen.fill(b1, 4.0 * s, rgba(acc.r * k, acc.g * k, acc.b * k, 1.0));
+    pen.text("Open file(s)", &pen.f.center, b1, if dark { gray(0.0) } else { gray(1.0) });
+    pen.fill(b2, 4.0 * s, if p.hot == Some(Hit::OpenFolder) { pl.tile } else { pl.panel });
+    pen.fill(rect(b2.left, b2.bottom - 1.0, b2.right, b2.bottom), 0.0, pl.line);
+    pen.text("Open folder", &pen.f.center, b2, pl.text);
+    p.hits.push((b1, Hit::OpenFile));
+    p.hits.push((b2, Hit::OpenFolder));
+}
+
+fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
+    let s = p.scale;
+    let Some(path) = p.current().map(str::to_string) else { return };
+    let tags = p.tags.get(&path).clone();
+    let (aw, ah) = (area.right - area.left, area.bottom - area.top);
+    let side = (aw * 0.6).min(ah - 150.0 * s).min(320.0 * s);
+    let cx = (area.left + area.right) / 2.0;
+    if side < 80.0 * s {
+        let cy = (area.top + area.bottom) / 2.0;
+        pen.text(&tags.title, &pen.f.big_title, rect(area.left + 24.0 * s, cy - 30.0 * s, area.right - 24.0 * s, cy + 10.0 * s), pl.text);
+        pen.text(&tags.line2(), &pen.f.center, rect(area.left + 24.0 * s, cy + 10.0 * s, area.right - 24.0 * s, cy + 34.0 * s), pl.dim);
+        return;
+    }
+    let total = side + 24.0 * s + 40.0 * s + 26.0 * s;
+    let top = area.top + (ah - total) / 2.0;
+    let a = rect(cx - side / 2.0, top, cx + side / 2.0, top + side);
+    match &p.art {
+        Some(b) => pen.image(b, a, true),
+        None => {
+            pen.fill(a, 8.0 * s, pl.tile);
+            pen.glyph('\u{E8D6}', &pen.f.icon_huge, a, pl.dim);
+        }
+    }
+    let ty = a.bottom + 24.0 * s;
+    pen.text(&tags.title, &pen.f.big_title, rect(area.left + 24.0 * s, ty, area.right - 24.0 * s, ty + 40.0 * s), pl.text);
+    pen.text(&tags.line2(), &pen.f.center, rect(area.left + 24.0 * s, ty + 40.0 * s, area.right - 24.0 * s, ty + 64.0 * s), pl.dim);
+}
+
+fn error(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, msg: &str) {
+    let s = p.scale;
+    let cy = (area.top + area.bottom) / 2.0;
+    let name = p.current().map(meta::name_of).unwrap_or("").to_string();
+    pen.glyph('\u{E783}', &pen.f.icon_huge, rect(area.left, cy - 150.0 * s, area.right, cy - 40.0 * s), pl.off);
+    pen.text(&name, &pen.f.big_title, rect(area.left + 24.0 * s, cy - 36.0 * s, area.right - 24.0 * s, cy + 4.0 * s), pl.text);
+    let w = (area.right - area.left - 48.0 * s).min(520.0 * s);
+    let mx = (area.left + area.right) / 2.0;
+    pen.text(msg, &pen.f.wrap, rect(mx - w / 2.0, cy + 12.0 * s, mx + w / 2.0, cy + 90.0 * s), pl.dim);
+}
+
+fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: bool) {
+    let s = p.scale;
+    let qx = w - QUEUE_W * s;
+    let qr = rect(qx, 0.0, w, bottom);
+    p.queue_rect = qr;
+    pen.fill(qr, 0.0, pl.panel);
+    pen.fill(rect(qx, 0.0, qx + 1.0, bottom), 0.0, pl.line);
+    pen.text("Play queue", &pen.f.title, rect(qx + 20.0 * s, 14.0 * s, w - 90.0 * s, 36.0 * s), pl.text);
+    let n = p.queue.len();
+    let count = if n == 1 { "1 item".to_string() } else { format!("{n} items") };
+    pen.text(&count, &pen.f.small, rect(qx + 20.0 * s, 34.0 * s, w - 90.0 * s, 52.0 * s), pl.dim);
+    if n > 0 {
+        let cb = rect(w - 16.0 * s - 64.0 * s, 16.0 * s, w - 16.0 * s, 48.0 * s);
+        if p.hot == Some(Hit::QueueClear) {
+            pen.fill(cb, 4.0 * s, pl.hover);
+        }
+        pen.text("Clear", &pen.f.center, cb, pl.text);
+        p.hits.push((cb, Hit::QueueClear));
+    }
+    let list = rect(qx, 64.0 * s, w, bottom);
+    p.hits.push((qr, Hit::Content));
+    if n == 0 {
+        pen.text("The queue is empty.", &pen.f.center, rect(qx, list.top + 20.0 * s, w, list.top + 44.0 * s), pl.dim);
+        return;
+    }
+    let acc = crate::aether_settings::ui::accent(dark);
+    let rh = ROW * s;
+    let first = ((p.queue_scroll / rh).floor() as usize).min(n);
+    let visible = ((list.bottom - list.top) / rh).ceil() as usize + 1;
+    pen.clip(list);
+    for i in first..(first + visible).min(n) {
+        let y = list.top + i as f32 * rh - p.queue_scroll;
+        let r = rect(qx + 8.0 * s, y + 2.0 * s, w - 8.0 * s, y + rh - 2.0 * s);
+        let cur = i == p.pos;
+        if cur {
+            pen.fill(r, 4.0 * s, rgba(acc.r, acc.g, acc.b, 0.16));
+            pen.fill(rect(r.left, r.top + 16.0 * s, r.left + 3.0 * s, r.bottom - 16.0 * s), 1.5 * s, acc);
+        } else if p.hot == Some(Hit::Row(i)) {
+            pen.fill(r, 4.0 * s, pl.hover);
+        }
+        let path = p.queue[i].clone();
+        let tags = p.tags.get(&path).clone();
+        let dur = if tags.duration > 0.0 { clock(tags.duration) } else { String::new() };
+        let dw = p.gpu.text_w(&dur, &pen.f.small);
+        let tr = r.right - 12.0 * s - dw - 12.0 * s;
+        let line2 = tags.line2();
+        let color = if cur { acc } else { pl.text };
+        if line2.is_empty() {
+            pen.text(&tags.title, &pen.f.text, rect(r.left + 14.0 * s, y, tr, y + rh), color);
+        } else {
+            pen.text(&tags.title, &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, tr, y + 30.0 * s), color);
+            pen.text(&line2, &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, tr, y + 48.0 * s), pl.dim);
+        }
+        pen.text(&dur, &pen.f.small, rect(r.right - 12.0 * s - dw, y, r.right, y + rh), pl.dim);
+        let vis = rect(r.left, r.top.max(list.top), r.right, r.bottom.min(list.bottom));
+        if vis.bottom > vis.top {
+            p.hits.push((vis, Hit::Row(i)));
+        }
+    }
+    pen.unclip();
+}
+
+fn float_label(p: &Player, pen: &Pen, pl: &Pal, text: &str, cx: f32, bottom: f32, w: f32) {
+    let s = p.scale;
+    let tw = p.gpu.text_w(text, &pen.f.small) + 20.0 * s;
+    let l = (cx - tw / 2.0).clamp(4.0 * s, (w - tw - 4.0 * s).max(4.0 * s));
+    let r = rect(l, bottom - 28.0 * s, l + tw, bottom);
+    pen.fill(r, 4.0 * s, pl.float);
+    pen.text(text, &pen.f.small, rect(r.left + 10.0 * s, r.top, r.right, r.bottom), pl.text);
+}
+
+pub fn paint(p: &mut Player) {
+    let s = p.scale;
+    p.gpu.ensure_fmts(s);
+    let Some(tex) = p.gpu.begin() else { return };
+    let (Some(f), Some(br)) = (p.gpu.fmts.clone(), p.gpu.brush.clone()) else { return };
+    let dc = p.gpu.dc.clone();
+    let (w, h) = p.client();
+    let video = p.video_mode();
+    let dark = p.dark || video;
+    let pl = pal(dark);
+    p.hits.clear();
+    if video {
+        // SAFETY: drawing on the back buffer of this frame.
+        unsafe {
+            dc.BeginDraw();
+            dc.Clear(Some(&gray(0.0)));
+            let _ = dc.EndDraw(None, None);
+        }
+        if let Some(e) = &p.eng {
+            e.transfer(&tex, video_rect(p.vsize, w, h));
+        }
+    }
+    // SAFETY: drawing on the back buffer of this frame.
+    unsafe {
+        dc.BeginDraw();
+        if !video {
+            dc.Clear(Some(&pl.bg));
+        }
+    }
+    let pen = Pen { dc: &dc, br: &br, f: &f };
+    let bar_on = p.bar_visible();
+    let bar_top = h - BAR * s;
+    let qw = if p.queue_open { QUEUE_W * s } else { 0.0 };
+    let area = rect(0.0, 0.0, (w - qw).max(0.0), if video { h } else { bar_top });
+    p.hits.push((area, Hit::Content));
+    if p.queue.is_empty() {
+        empty(p, &pen, &pl, area, dark);
+    } else if let Some(msg) = p.err.clone() {
+        error(p, &pen, &pl, area, &msg);
+    } else if !video {
+        now_playing(p, &pen, &pl, area);
+    } else if bar_on {
+        if let Some(path) = p.current().map(str::to_string) {
+            let title = p.tags.get(&path).title.clone();
+            pen.vgrad(rect(0.0, 0.0, w, 72.0 * s), rgba(0.0, 0.0, 0.0, 0.6), rgba(0.0, 0.0, 0.0, 0.0));
+            pen.text(&title, &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
+        }
+    }
+    if p.queue_open {
+        queue_panel(p, &pen, &pl, w, if video && !bar_on { h } else { bar_top }, dark);
+    }
+    if bar_on {
+        bar(p, &pen, &pl, w, h, video, dark);
+    }
+    if let (Some(Hit::Seek), None) = (p.hot, p.drag) {
+        let d = p.duration();
+        let tr = p.seek_track;
+        if d > 0.0 {
+            let t = Player::frac(&tr, p.mouse.0) * d;
+            float_label(p, &pen, &pl, &clock(t), p.mouse.0, tr.top - 12.0 * s, w);
+        }
+    } else if let Some(hit) = p.tip.filter(|t| Some(*t) == p.hot && p.drag.is_none()) {
+        if let (Some(label), Some(r)) = (tip_label(p, hit), p.hits.iter().rev().find(|(_, x)| *x == hit).map(|(r, _)| *r)) {
+            float_label(p, &pen, &pl, &label, (r.left + r.right) / 2.0, r.top - 8.0 * s, w);
+        }
+    }
+    if let Some(t) = p.toast.clone() {
+        let tw = p.gpu.text_w(&t, &f.text) + 32.0 * s;
+        let cx = area.right / 2.0;
+        let r = rect(cx - tw / 2.0, 24.0 * s, cx + tw / 2.0, 64.0 * s);
+        pen.fill(r, 6.0 * s, pl.float);
+        pen.text(&t, &f.center, r, pl.text);
+    }
+    // SAFETY: ends the frame begun above.
+    let done = unsafe { dc.EndDraw(None, None) };
+    if let Err(e) = done {
+        if e.code().0 == D2DERR_RECREATE_TARGET {
+            p.gpu.lost();
+            p.redraw();
+            return;
+        }
+    }
+    p.gpu.present();
+}

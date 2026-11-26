@@ -1,7 +1,7 @@
-//! Bingkai win12files bergaya File Explorer Windows 11 (2026-11-18, keputusan pengguna "tetap win12files, dimiripkan").
-//! Isi: tab di bilah judul (DwmExtendFrameIntoClientArea + WM_NCCALCSIZE), baris alamat breadcrumb dengan tombol
-//! navigasi ikon, baris perintah ikon + label, bilah status (jumlah item, pilihan, tombol tampilan).
-//! Menggantikan geometri, uji titik, dan fungsi gambar lama di bar.rs. Isi folder tetap IExplorerBrowser asli.
+//! win12files frame styled like Windows 11 File Explorer (2026-11-18, user decision "keep win12files, make it look alike").
+//! Contents: tabs in the title bar (DwmExtendFrameIntoClientArea + WM_NCCALCSIZE), a breadcrumb address row with icon
+//! navigation buttons, a command row with icons + labels, and a status bar (item count, selection, view buttons).
+//! Replaces the old geometry, hit testing, and drawing functions in bar.rs. The folder contents remain the real IExplorerBrowser.
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -40,33 +40,33 @@ use crate::files::state::{
 use crate::fm_logic::w12_fm_cmd_enabled;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
-// ---- perintah bilah (indeks 0..7 = W12FC_*, 8 = Lainnya) ----
+// ---- bar commands (index 0..7 = W12FC_*, 8 = See more) ----
 
-/// Jumlah tombol baris perintah: 8 kode W12FC_* ditambah "Lainnya".
+/// Number of command row buttons: 8 W12FC_* codes plus "See more".
 pub(crate) const CMD_N: usize = 9;
 pub(crate) const CMD_MORE: i32 = 8;
 const CMD_W_DIP: [i32; CMD_N] = [84, 40, 40, 40, 40, 40, 104, 110, 40];
 const CMD_GLYPH: [&str; CMD_N] = [
     "\u{E710}", "\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E8CB}", "\u{E80A}", "\u{E712}",
 ];
-const CMD_TEXT: [&str; CMD_N] = ["Baru", "", "", "", "", "", "Urutkan", "Tampilan", ""];
+const CMD_TEXT: [&str; CMD_N] = ["New", "", "", "", "", "", "Sort", "View", ""];
 const CMD_CARET: [bool; CMD_N] = [false, false, false, false, false, false, true, true, false];
 pub(crate) const CMD_TIP2: [&str; CMD_N] = [
-    "Folder baru (Ctrl+Shift+N)",
-    "Potong (Ctrl+X)",
-    "Salin (Ctrl+C)",
-    "Tempel (Ctrl+V)",
-    "Ganti nama (F2)",
-    "Hapus (Del)",
-    "Urutkan",
-    "Tampilan",
-    "Lainnya",
+    "New folder (Ctrl+Shift+N)",
+    "Cut (Ctrl+X)",
+    "Copy (Ctrl+C)",
+    "Paste (Ctrl+V)",
+    "Rename (F2)",
+    "Delete (Del)",
+    "Sort",
+    "View",
+    "See more",
 ];
-/// Garis pemisah sesudah tombol ini (Baru | edit | urut-tampilan | Lainnya).
+/// Separator after this button (New | edit | sort-view | See more).
 const CMD_SEP_AFTER: [bool; CMD_N] = [true, false, false, false, false, true, false, true, false];
 const NAV_GLYPH: [&str; 4] = ["\u{E72B}", "\u{E72A}", "\u{E74A}", "\u{E72C}"];
 const VIEW_GLYPH: [&str; 2] = ["\u{E8FD}", "\u{E80A}"];
-pub(crate) const VIEW_TIP: [&str; 2] = ["Detail", "Ikon besar"];
+pub(crate) const VIEW_TIP: [&str; 2] = ["Details", "Large icons"];
 const ICON_FACE: &str = "Segoe Fluent Icons";
 
 // ---- palet ----
@@ -87,7 +87,7 @@ pub(crate) struct Pal {
     pub status: u32,
 }
 
-/// Warna mendekati File Explorer Windows 11 (terang/gelap). 0xRRGGBB.
+/// Colors close to Windows 11 File Explorer (light/dark). 0xRRGGBB.
 pub(crate) fn pal(dark: bool) -> Pal {
     if dark {
         Pal {
@@ -122,12 +122,12 @@ pub(crate) fn pal(dark: bool) -> Pal {
     }
 }
 
-/// Latar kotak alamat/pencarian (dipakai WM_CTLCOLOREDIT).
+/// Address/search box background (used by WM_CTLCOLOREDIT).
 pub(crate) fn box_color(dark: bool) -> u32 {
     pal(dark).box_fill
 }
 
-/// Warna lebar bilah judul (DWMWA_CAPTION_COLOR) agar area tombol jendela menyatu dengan baris tab.
+/// Title bar color (DWMWA_CAPTION_COLOR) so the window button area blends with the tab row.
 pub(crate) fn caption_color(dark: bool) -> u32 {
     pal(dark).tabrow
 }
@@ -155,7 +155,7 @@ fn inside(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-/// Font GDI ClearType dari ukuran poin.
+/// ClearType GDI font from a point size.
 pub(crate) fn font(dpi: i32, pt: i32, face: &str) -> HFONT {
     let name = to_wide_z(face);
     unsafe {
@@ -178,7 +178,7 @@ pub(crate) fn font(dpi: i32, pt: i32, face: &str) -> HFONT {
     }
 }
 
-/// Font UI kotak edit (Segoe UI 9 pt, seperti Explorer).
+/// Edit box UI font (Segoe UI 9 pt, like Explorer).
 pub(crate) fn ui_font(dpi: i32) -> HFONT {
     font(dpi, 9, "Segoe UI")
 }
@@ -194,7 +194,7 @@ fn fill(dc: HDC, r: &RECT, c: u32) {
     }
 }
 
-/// Persegi bersudut bulat tanpa garis tepi.
+/// Rounded rectangle without an outline.
 fn round_fill(dc: HDC, r: &RECT, radius: i32, c: u32) {
     if r.right <= r.left || r.bottom <= r.top {
         return;
@@ -258,17 +258,17 @@ pub(crate) struct Geo {
     pub bar_h: i32,
     pub stat_top: i32,
     pub stat_h: i32,
-    /// Pembatas dan panel terminal F4 (sama dengan stat_top bila panel tidak tampil).
+    /// Splitter and F4 terminal panel (same as stat_top when the panel is hidden).
     pub split_top: i32,
     pub term_top: i32,
     pub x0: i32,
     pub tab_w: i32,
     pub plus_w: i32,
-    /// Tepi kiri tombol jendela (min/maks/tutup) dalam koordinat klien.
+    /// Left edge of the window buttons (min/max/close) in client coordinates.
     pub cap_x: i32,
 }
 
-/// Tepi kiri tombol jendela dari DWM; cadangan 138 DIP.
+/// Left edge of the window buttons from DWM; fallback 138 DIP.
 fn caption_left(h: HWND, cw: i32, dpi: i32) -> i32 {
     let mut b = RECT::default();
     let ok = unsafe {
@@ -339,7 +339,7 @@ pub(crate) fn geo(w: &FmWin) -> Geo {
     }
 }
 
-/// Area isi (IExplorerBrowser): di antara bilah atas dan bilah status.
+/// Content area (IExplorerBrowser): between the top bar and the status bar.
 pub(crate) fn body_rect(w: &FmWin) -> RECT {
     let g = geo(w);
     RECT { left: 0, top: g.bar_h.min(g.ch), right: g.cw, bottom: g.split_top.max(g.bar_h.min(g.ch)) }
@@ -391,7 +391,7 @@ pub(crate) fn addr_box(g: &Geo) -> RECT {
     RECT { left, top: t, right, bottom: b }
 }
 
-/// Kotak kontrol EDIT di dalam kotak alamat atau pencarian (teks rata tengah vertikal).
+/// EDIT control box inside the address or search box (text vertically centered).
 pub(crate) fn edit_rect(g: &Geo, boxr: &RECT, right_pad_dip: i32) -> RECT {
     let h = px(20, g.dpi);
     let top = (boxr.top + boxr.bottom - h) / 2;
@@ -415,7 +415,7 @@ fn cmd_rect_g(g: &Geo, c: usize) -> RECT {
     RECT { left, top: t, right: left + px(CMD_W_DIP[c], g.dpi), bottom: b }
 }
 
-/// Kotak tombol perintah ke-c (untuk posisi menu popup).
+/// Box of command button c (for popup menu placement).
 pub(crate) fn cmd_rect(w: &FmWin, c: usize) -> RECT {
     cmd_rect_g(&geo(w), c.min(CMD_N - 1))
 }
@@ -428,7 +428,7 @@ fn view_btn_rect(g: &Geo, i: i32) -> RECT {
     RECT { left: right - bw, top, right, bottom: top + bh }
 }
 
-/// Tombol panel terminal (F4) di bilah status, kiri tombol tampilan.
+/// Terminal panel button (Ctrl+Shift+`) in the status bar, left of the view buttons.
 fn term_btn_rect(g: &Geo) -> RECT {
     let v = view_btn_rect(g, 0);
     let bw = v.right - v.left;
@@ -436,14 +436,14 @@ fn term_btn_rect(g: &Geo) -> RECT {
     RECT { left: right - bw, top: v.top, right, bottom: v.bottom }
 }
 
-/// Slider zoom (ukuran ikon) di bilah status, kiri tombol terminal.
+/// Zoom slider (icon size) in the status bar, left of the terminal button.
 fn zoom_rect(g: &Geo) -> RECT {
     let t = term_btn_rect(g);
     let right = t.left - px(12, g.dpi);
     RECT { left: right - px(110, g.dpi), top: t.top, right, bottom: t.bottom }
 }
 
-/// Posisi slider 0..1 di bawah x.
+/// Slider position 0..1 under x.
 pub(crate) fn zoom_t_at(w: &FmWin, x: i32) -> f32 {
     let g = geo(w);
     let r = zoom_rect(&g);
@@ -535,7 +535,7 @@ pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
     hit
 }
 
-/// Slot tab di bawah x pada baris tab (untuk seret); -1 di luar.
+/// Tab slot under x in the tab row (for dragging); -1 outside.
 pub(crate) fn slot_at_x(w: &FmWin, x: i32, y: i32) -> i32 {
     let g = geo(w);
     if y < 0 || y >= g.tab_h || g.tab_w <= 0 || x < g.x0 {
@@ -556,11 +556,11 @@ pub(crate) fn update_tip(w: &FmWin, hit: FmHit) {
     let s: &str = match hit.kind {
         FM_HIT_NAV => NAV_TIP[hit.index.clamp(0, 3) as usize],
         FM_HIT_CMD => CMD_TIP2[hit.index.clamp(0, CMD_N as i32 - 1) as usize],
-        FM_HIT_PLUS => "Tab baru (Ctrl+T)",
-        FM_HIT_TABCLOSE => "Tutup tab (Ctrl+W)",
+        FM_HIT_PLUS => "New tab (Ctrl+T)",
+        FM_HIT_TABCLOSE => "Close tab (Ctrl+W)",
         FM_HIT_VIEWBTN => VIEW_TIP[hit.index.clamp(0, 1) as usize],
-        FM_HIT_TERMBTN => "Terminal (F4)",
-        FM_HIT_ZOOM => "Ukuran ikon (seret, atau Ctrl+scroll)",
+        FM_HIT_TERMBTN => "Terminal (Ctrl+Shift+`)",
+        FM_HIT_ZOOM => "Icon size (drag, or Ctrl+scroll)",
         _ => "",
     };
     let mut buf = to_wide_z(s);
@@ -587,14 +587,14 @@ pub(crate) fn set_hot(w: &mut FmWin, hit: FmHit) {
     }
 }
 
-// ---- bingkai jendela (tab di bilah judul) ----
+// ---- window frame (tabs in the title bar) ----
 
 fn frame_y(h: HWND) -> i32 {
     let dpi = dpi_of(h) as u32;
     unsafe { GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) }
 }
 
-/// WM_NCCALCSIZE: buang bilah judul bawaan; tepi kiri/kanan/bawah tetap dari sistem.
+/// WM_NCCALCSIZE: remove the built-in title bar; the left/right/bottom borders stay from the system.
 pub(crate) unsafe fn nc_calcsize(h: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if wp.0 == 0 || lp.0 == 0 {
         return None;
@@ -609,23 +609,23 @@ pub(crate) unsafe fn nc_calcsize(h: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRES
     Some(r)
 }
 
-/// Tombol jendela pada titik layar (sx, sy): HTMINBUTTON / HTMAXBUTTON / HTCLOSE, dari batas tombol DWM.
-/// 2026-11-24: DwmDefWindowProc mengembalikan HTCAPTION di atas tombol (terukur saat jendela dimaksimalkan),
-/// jadi klik tombol tidak berefek. Batas dibagi tiga sama lebar (min, maks, tutup), seperti Windows Terminal.
+/// Window button at screen point (sx, sy): HTMINBUTTON / HTMAXBUTTON / HTCLOSE, from the DWM button bounds.
+/// 2026-11-24: DwmDefWindowProc returns HTCAPTION over the buttons (measured while maximized),
+/// so button clicks had no effect. The bounds are split into three equal widths (min, max, close), like Windows Terminal.
 pub(crate) fn caption_button_at(h: HWND, sx: i32, sy: i32) -> Option<u32> {
     let rects = cap_rects(h)?;
     let mut pt = POINT { x: sx, y: sy };
     let _ = unsafe { ScreenToClient(h, &mut pt) };
-    // y negatif (tepi atas layar saat dimaksimalkan, atau bingkai atas) tetap mengenai tombol.
+    // Negative y (top screen edge while maximized, or the top frame) still hits the buttons.
     let i = rects.iter().position(|r| pt.x >= r.left && pt.x < r.right && pt.y < r.bottom)?;
     Some([HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i])
 }
 
-// ---- tombol jendela yang digambar sendiri (2026-11-24) ----
-// Tombol DWM tidak menerima hover/tekan (DwmDefWindowProc tidak mengenalinya), jadi tombol digambar sendiri
-// bergaya Windows 11: lebar dari batas tombol DWM, setinggi baris tab, sorotan memudar ~100 ms.
+// ---- custom-drawn window buttons (2026-11-24) ----
+// DWM buttons get no hover/press (DwmDefWindowProc does not recognize them), so the buttons are drawn here
+// in Windows 11 style: width from the DWM button bounds, as tall as the tab row, highlight fades in ~100 ms.
 
-/// Timer animasi pudar tombol jendela.
+/// Window button fade animation timer.
 pub(crate) const FM_TIMER_CAP: usize = 0xCA9;
 
 struct CapAnim {
@@ -649,7 +649,7 @@ fn ht_index(ht: u32) -> Option<usize> {
     }
 }
 
-/// Kotak tombol min/maks/tutup dalam koordinat klien.
+/// Min/max/close button boxes in client coordinates.
 fn cap_rects(h: HWND) -> Option<[RECT; 3]> {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
@@ -690,7 +690,7 @@ fn cap_with<R>(h: HWND, f: impl FnOnce(&mut CapAnim) -> R) -> R {
     })
 }
 
-/// Tombol di bawah kursor berubah (0 = tidak ada): mulai animasi pudar.
+/// The button under the cursor changed (0 = none): start the fade animation.
 pub(crate) fn cap_set_hot(h: HWND, ht: u32) {
     let ht = if ht_index(ht).is_some() { ht } else { 0 };
     let changed = cap_with(h, |c| {
@@ -712,7 +712,7 @@ pub(crate) fn cap_set_hot(h: HWND, ht: u32) {
     }
 }
 
-/// Langkah animasi: sorotan menuju 1 (tombol aktif) atau 0 (lainnya). Timer berhenti bila selesai.
+/// Animation step: highlight goes toward 1 (active button) or 0 (others). The timer stops when done.
 pub(crate) fn cap_tick(h: HWND) {
     let done = cap_with(h, |c| {
         let now = std::time::Instant::now();
@@ -754,7 +754,7 @@ fn blend(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Gambar tiga tombol jendela pada DIB bilah atas.
+/// Draw the three window buttons on the top bar DIB.
 fn paint_caption(h: HWND, dc: HDC, dark: bool, p: &Pal, f: &Fonts) {
     let Some(rects) = cap_rects(h) else { return };
     let (hot, press, a) = cap_with(h, |c| (c.hot, c.press, c.a));
@@ -784,11 +784,11 @@ fn paint_caption(h: HWND, dc: HDC, dark: bool, p: &Pal, f: &Fonts) {
     }
 }
 
-/// WM_NCLBUTTONDOWN/UP/DBLCLK: perintah dijalankan saat tombol dilepas di tombol yang sama. None = bukan tombol.
+/// WM_NCLBUTTONDOWN/UP/DBLCLK: the command runs when released over the same button. None = not a button.
 pub(crate) unsafe fn nc_caption_button(h: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
     let ht = wp.0 as u32;
     if msg == WM_NCLBUTTONUP {
-        // Tekanan selalu dilepas, juga bila tombol mouse dilepas di luar tombol.
+        // The press is always released, also when the mouse button is released outside the button.
         let pressed = cap_with(h, |c| std::mem::replace(&mut c.press, 0));
         if pressed != 0 {
             cap_invalidate(h);
@@ -818,7 +818,7 @@ pub(crate) unsafe fn nc_caption_button(h: HWND, msg: u32, wp: WPARAM) -> Option<
     Some(LRESULT(0))
 }
 
-/// WM_NCHITTEST (setelah DwmDefWindowProc menangani tombol jendela): tepi atas, area kosong baris tab = judul.
+/// WM_NCHITTEST (after DwmDefWindowProc handles the window buttons): top edge, empty tab row area = caption.
 pub(crate) unsafe fn nc_hittest(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let sx = (lp.0 & 0xFFFF) as u16 as i16 as i32;
     let sy = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
@@ -854,7 +854,7 @@ pub(crate) unsafe fn nc_hittest(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
     LRESULT(HTCLIENT as isize)
 }
 
-/// Perluas bingkai DWM setinggi baris tab agar tombol jendela tampil di sana.
+/// Extend the DWM frame by the tab row height so the window buttons appear there.
 pub(crate) fn extend_frame(h: HWND) {
     let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: px(FM_TABH_DIP, dpi_of(h)), cyBottomHeight: 0 };
     let _ = unsafe { DwmExtendFrameIntoClientArea(h, &m) };
@@ -862,7 +862,7 @@ pub(crate) fn extend_frame(h: HWND) {
 
 // ---- breadcrumb ----
 
-/// Susun ulang segmen breadcrumb dari PIDL tab aktif (akar Desktop tidak ikut, kecuali folder itu sendiri Desktop).
+/// Rebuild the breadcrumb segments from the active tab's PIDL (the Desktop root is left out, unless the folder is the Desktop itself).
 pub(crate) fn crumbs_refresh(w: &mut FmWin) {
     w.crumbs.clear();
     w.crumb_rects.clear();
@@ -886,7 +886,7 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
             Ok(n) => {
                 let mut v = Vec::new();
                 let mut i = 0usize;
-                // SAFETY: n adalah PWSTR berakhir NUL dari Shell.
+                // SAFETY: n is a NUL-terminated PWSTR from the Shell.
                 unsafe {
                     while *n.0.add(i) != 0 {
                         v.push(*n.0.add(i));
@@ -898,7 +898,7 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
             }
             Err(_) => names.push(Vec::new()),
         }
-        // SAFETY: p adalah PIDL valid hasil ILClone.
+        // SAFETY: p is a valid PIDL from ILClone.
         if unsafe { (*p).mkid.cb } == 0 {
             break;
         }
@@ -914,7 +914,7 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
     w.crumbs = names;
 }
 
-/// Klik segmen breadcrumb `idx`: naik ke leluhur yang sesuai.
+/// Click on breadcrumb segment `idx`: go up to the matching ancestor.
 pub(crate) fn crumb_go(w: &mut FmWin, idx: i32) {
     let n = w.crumbs.len() as i32;
     if idx < 0 || idx >= n - 1 {
@@ -947,7 +947,7 @@ pub(crate) fn crumb_go(w: &mut FmWin, idx: i32) {
     free_pidl(p);
 }
 
-/// Tampilkan atau sembunyikan kotak edit alamat (mode ketik) di atas breadcrumb.
+/// Show or hide the address edit box (typing mode) on top of the breadcrumb.
 pub(crate) fn addr_edit(w: &mut FmWin, on: bool) {
     if w.addr.0.is_null() {
         return;
@@ -969,7 +969,7 @@ pub(crate) fn addr_edit(w: &mut FmWin, on: bool) {
     }
 }
 
-// ---- gambar ----
+// ---- drawing ----
 
 struct Fonts {
     ui: HFONT,
@@ -1019,7 +1019,7 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         let active = i == w.tabs.active;
         let hot = is_hot(i);
         if active {
-            // Sudut atas bulat; bagian bawah menyatu dengan baris alamat (digambar sesudahnya).
+            // Rounded top corners; the bottom merges with the address row (drawn afterwards).
             let rr = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom + px(8, g.dpi) };
             round_fill(dc, &rr, px(8, g.dpi), p.layer);
         } else if hot {
@@ -1046,7 +1046,7 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             let t = &w.tab[i as usize].title;
             let k = t.iter().position(|&c| c == 0).unwrap_or(t.len());
             if k == 0 {
-                to_wide("Tab baru")
+                to_wide("New tab")
             } else {
                 t[..k].to_vec()
             }
@@ -1135,14 +1135,14 @@ fn paint_addr(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         w.crumb_rects.push((k as i32, sr));
         x = right;
     }
-    // Chevron penutup: subfolder dari folder aktif.
+    // Trailing chevron: subfolders of the active folder.
     let last = w.crumbs.len() as i32 - 1;
     if last >= 0 && x + chev <= ab.right - px(4, g.dpi) {
         paint_chev(w, dc, g, p, f, last, RECT { left: x, top: inner_top, right: x + chev, bottom: inner_bot });
     }
 }
 
-/// Chevron breadcrumb yang bisa diklik (dropdown subfolder segmen `k`; -1 = akar).
+/// Clickable breadcrumb chevrons (subfolder dropdown of segment `k`; -1 = root).
 fn paint_chev(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, k: i32, r: RECT) {
     let hot = w.hot.kind == FM_HIT_CHEV && w.hot.index == k;
     let pressed = w.press.kind == FM_HIT_CHEV && w.press.index == k;
@@ -1215,13 +1215,13 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
         return;
     }
     let old = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
-    // Gambar dengan koordinat lokal (y dikurangi stat_top).
+    // Draw with local coordinates (y minus stat_top).
     let mut lg = *g;
     lg.stat_top = 0;
     fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.stat_h }, p.status);
-    let mut s = format!("{} item", w.n_items.max(0));
+    let mut s = format!("{} items", w.n_items.max(0));
     if w.n_sel > 0 {
-        s.push_str(&format!("     {} item dipilih", w.n_sel));
+        s.push_str(&format!("     {} selected", w.n_sel));
         if let Some(sz) = crate::files::ops::sel_label(w) {
             s.push_str("  ·  ");
             s.push_str(&sz);
@@ -1261,7 +1261,7 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
             round_fill(mem, &r, px(4, g.dpi), p.hover);
         }
         text(mem, &r, "\u{E756}", p.text, f.small, DT_CENTER | DT_VCENTER);
-        // Slider zoom: jalur tipis, bagian terisi warna aksen, kenop bulat.
+        // Zoom slider: thin track, accent-filled part, round knob.
         let z = zoom_rect(&lg);
         let pad = px(6, g.dpi);
         let cy = (z.top + z.bottom) / 2;
@@ -1283,7 +1283,7 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
     }
 }
 
-/// Gambar bilah atas lewat DIB 32-bit (alpha 0 di bawah tombol jendela, 255 di tempat lain) lalu bilah status.
+/// Draw the top bar through a 32-bit DIB (alpha 0 under the window buttons, 255 elsewhere), then the status bar.
 pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     let g = geo(w);
     if g.cw <= 0 || g.bar_h <= 0 {
@@ -1325,10 +1325,10 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     fill(mem, &RECT { left: 0, top: g.cmd_top, right: g.cw, bottom: g.cmd_top + 1 }, p.line);
     paint_cmd(w, mem, &g, &p, &f);
     fill(mem, &RECT { left: 0, top: g.bar_h - 1, right: g.cw, bottom: g.bar_h }, p.line);
-    // Tombol jendela digambar sendiri (menutupi tombol DWM di bawahnya).
+    // Window buttons drawn here (covering the DWM buttons below).
     paint_caption(w.h, mem, w.dark, &p, &f);
-    // Alpha: GDI menulis alpha 0; seluruh bilah dibuat buram.
-    // SAFETY: bits menunjuk cw*bar_h piksel 32-bit milik DIB yang masih dipilih di mem.
+    // Alpha: GDI writes alpha 0; the whole bar is made opaque.
+    // SAFETY: bits points to the DIB's cw*bar_h 32-bit pixels, still selected into mem.
     unsafe {
         let px_all = std::slice::from_raw_parts_mut(bits as *mut u32, (g.cw * g.bar_h) as usize);
         for v in px_all.iter_mut() {
@@ -1342,7 +1342,7 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     let zoom = crate::files::viewopts::zoom_pos(w);
     let free = crate::files::ops::free_label(w);
     paint_status(w, dc, &g, &p, &f, zoom, free);
-    // Pembatas panel terminal: latar status + garis tipis di atas (seperti tepi panel Explorer).
+    // Terminal panel splitter: status background + a thin line on top (like the Explorer pane edge).
     if g.term_top > g.split_top {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.term_top }, p.status);
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.split_top + 1 }, p.line);

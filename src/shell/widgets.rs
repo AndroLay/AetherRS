@@ -952,7 +952,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
     let t2 = to_wide_z("Perkecil\tCtrl+Roda ke bawah");
     let t3 = to_wide_z("Ukuran normal");
     let t4 = to_wide_z("Kembalikan posisi");
-    let t5 = to_wide_z("Menu Win12 Shell");
+    let t5 = to_wide_z("Menu AetherRS");
     let m = match unsafe { CreatePopupMenu() } {
         Ok(m) => m,
         Err(_) => return,
