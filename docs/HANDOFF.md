@@ -61,9 +61,8 @@ installer.** Don't start tests or the installer before the apps are done.
 
 ## Git state
 
-Branch `master`. **A large amount of work is uncommitted**: Photos, Media Player, Task Manager, `src/apps.rs`,
-`src/app_frame.rs`, the Settings "Apps" page, the UWP host, slideshow and wallpaper work, and more. Run
-`git status` to see it. Leave it uncommitted until the user asks.
+Branch `master`. Everything up to Media Player v1 is committed **locally only** (commit `8a772d2`, not pushed).
+Don't push, and don't commit new work, until the user asks.
 
 ## App plumbing (how every AetherRS app is wired)
 
