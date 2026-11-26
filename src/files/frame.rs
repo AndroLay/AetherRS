@@ -392,6 +392,15 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::ops::duplicate(w);
         return true;
     }
+    // Ctrl+B sematkan ke Akses cepat (Places), Ctrl+Shift+Spasi mode seleksi kotak centang.
+    if vk == 'B' as u32 && ctrl && !shift && !alt && !in_text {
+        crate::files::ops::toggle_pin(w);
+        return true;
+    }
+    if vk == 0x20 && ctrl && shift && !alt && !in_text {
+        crate::files::viewopts::toggle_checks(w);
+        return true;
+    }
     if vk == 'A' as u32 && ctrl && !alt && !in_text {
         crate::files::ops::select_all(w, shift);
         return true;

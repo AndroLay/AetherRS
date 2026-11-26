@@ -356,7 +356,10 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     .unwrap_or(crate::files::viewstate::FVM_AUTO_U32);
                 t.vs_pending = saved;
                 if let Some(eb) = t.eb.as_ref() {
-                    let fs = FOLDERSETTINGS { ViewMode: mode, fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32 };
+                    let fs = FOLDERSETTINGS {
+                        ViewMode: mode,
+                        fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32 | crate::files::viewopts::checks_flag(),
+                    };
                     let _ = unsafe { eb.SetFolderSettings(&fs) };
                 }
             }
@@ -378,6 +381,8 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
             if let Ok(fv2) = sv.cast::<windows::Win32::UI::Shell::IFolderView2>() {
                 let f = crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32;
                 let _ = unsafe { fv2.SetCurrentFolderFlags(f, f) };
+                // Mode seleksi kotak centang (Ctrl+Shift+Spasi / AetherRS Settings).
+                crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
             // thumbs.rs (gambar mini sendiri) nonaktif: butuh FVO_VISTALAYOUT yang dicabut (2026-11-19).
             let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };

@@ -90,6 +90,8 @@ pub const FM_HIT_VIEWBTN: i32 = 8;
 pub const FM_HIT_SPLIT: i32 = 9;
 pub const FM_HIT_TERMBTN: i32 = 10;
 pub const FM_HIT_CHEV: i32 = 11;
+/// Slider zoom ukuran ikon di bilah status (viewopts.rs).
+pub const FM_HIT_ZOOM: i32 = 12;
 pub const FM_TERMH_DIP: i32 = 220;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

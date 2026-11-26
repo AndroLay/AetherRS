@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::files::app::{fm_active, fm_browse, fm_win_of, free_pidl};
 use crate::files::state::{
     FmHit, FmWin, FM_CMDH_DIP, FM_HIT_ADDR, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_PLUS,
-    FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
+    FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_HIT_ZOOM, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
 };
 use crate::fm_logic::w12_fm_cmd_enabled;
 use crate::wide::{pcw, to_wide, to_wide_z};
@@ -436,6 +436,21 @@ fn term_btn_rect(g: &Geo) -> RECT {
     RECT { left: right - bw, top: v.top, right, bottom: v.bottom }
 }
 
+/// Slider zoom (ukuran ikon) di bilah status, kiri tombol terminal.
+fn zoom_rect(g: &Geo) -> RECT {
+    let t = term_btn_rect(g);
+    let right = t.left - px(12, g.dpi);
+    RECT { left: right - px(110, g.dpi), top: t.top, right, bottom: t.bottom }
+}
+
+/// Posisi slider 0..1 di bawah x.
+pub(crate) fn zoom_t_at(w: &FmWin, x: i32) -> f32 {
+    let g = geo(w);
+    let r = zoom_rect(&g);
+    let pad = px(6, g.dpi);
+    ((x - r.left - pad) as f32 / (r.right - r.left - 2 * pad).max(1) as f32).clamp(0.0, 1.0)
+}
+
 // ---- uji titik ----
 
 pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
@@ -505,6 +520,10 @@ pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
             hit.kind = FM_HIT_TERMBTN;
             return hit;
         }
+        if inside(&zoom_rect(&g), x, y) {
+            hit.kind = FM_HIT_ZOOM;
+            return hit;
+        }
         for i in 0..2 {
             if inside(&view_btn_rect(&g, i), x, y) {
                 hit.kind = FM_HIT_VIEWBTN;
@@ -541,6 +560,7 @@ pub(crate) fn update_tip(w: &FmWin, hit: FmHit) {
         FM_HIT_TABCLOSE => "Tutup tab (Ctrl+W)",
         FM_HIT_VIEWBTN => VIEW_TIP[hit.index.clamp(0, 1) as usize],
         FM_HIT_TERMBTN => "Terminal (F4)",
+        FM_HIT_ZOOM => "Ukuran ikon (seret, atau Ctrl+scroll)",
         _ => "",
     };
     let mut buf = to_wide_z(s);
@@ -1181,7 +1201,7 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     }
 }
 
-fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
+fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32) {
     if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
         return;
     }
@@ -1212,7 +1232,7 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         s.push_str("     ");
         s.push_str(&String::from_utf16_lossy(&w.status[..k]));
     }
-    let tr = RECT { left: px(12, g.dpi), top: 0, right: term_btn_rect(&lg).left - px(8, g.dpi), bottom: g.stat_h };
+    let tr = RECT { left: px(12, g.dpi), top: 0, right: zoom_rect(&lg).left - px(8, g.dpi), bottom: g.stat_h };
     let tc = if w.status_error && k > 0 { 0xD13438 } else { p.text };
     text(mem, &tr, &s, tc, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     for i in 0..2 {
@@ -1235,6 +1255,17 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             round_fill(mem, &r, px(4, g.dpi), p.hover);
         }
         text(mem, &r, "\u{E756}", p.text, f.small, DT_CENTER | DT_VCENTER);
+        // Slider zoom: jalur tipis, bagian terisi warna aksen, kenop bulat.
+        let z = zoom_rect(&lg);
+        let pad = px(6, g.dpi);
+        let cy = (z.top + z.bottom) / 2;
+        let th = px(2, g.dpi).max(2);
+        let (x0, x1) = (z.left + pad, z.right - pad);
+        let kx = x0 + ((x1 - x0) as f32 * zoom.clamp(0.0, 1.0)).round() as i32;
+        round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: x1, bottom: cy - th / 2 + th }, th, p.sep);
+        round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: kx.max(x0 + th), bottom: cy - th / 2 + th }, th, w.accent.0);
+        let kr = if w.hot.kind == FM_HIT_ZOOM || w.press.kind == FM_HIT_ZOOM { px(7, g.dpi) } else { px(6, g.dpi) };
+        round_fill(mem, &RECT { left: kx - kr, top: cy - kr, right: kx + kr, bottom: cy + kr }, kr, w.accent.0);
         let x = (r.right + view_btn_rect(&lg, 0).left) / 2;
         vline(mem, x, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
     }
@@ -1302,7 +1333,8 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         let _ = DeleteObject(HGDIOBJ(dib.0));
         let _ = DeleteDC(mem);
     }
-    paint_status(w, dc, &g, &p, &f);
+    let zoom = crate::files::viewopts::zoom_pos(w);
+    paint_status(w, dc, &g, &p, &f, zoom);
     // Pembatas panel terminal: latar status + garis tipis di atas (seperti tepi panel Explorer).
     if g.term_top > g.split_top {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.term_top }, p.status);

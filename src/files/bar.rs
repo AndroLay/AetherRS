@@ -46,7 +46,7 @@ use crate::files::app::{
     fm_tab_destroy, fm_tab_empty, fm_tab_init, fm_tab_navigation_failed, free_pidl,
 };
 use crate::files::state::{
-    FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN,
+    FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM,
     FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
     VIEW_LABEL,
 };
@@ -770,6 +770,10 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
             if w.press.kind == FM_HIT_SPLIT {
                 crate::files::extras::split_drag(w, y);
             }
+            if w.press.kind == FM_HIT_ZOOM {
+                let t = chrome::zoom_t_at(w, x);
+                crate::files::viewopts::zoom_set(w, t);
+            }
             if w.press.kind == FM_HIT_TAB {
                 // Seret: tukar posisi tab dengan slot di bawah kursor.
                 let slot = chrome::slot_at_x(w, x, y);
@@ -791,6 +795,10 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
         WM_LBUTTONDOWN => {
             let hit = chrome::hit_test(w, x, y);
             fm_press_hit(w, hit);
+            if hit.kind == FM_HIT_ZOOM {
+                let t = chrome::zoom_t_at(w, x);
+                crate::files::viewopts::zoom_set(w, t);
+            }
         }
         WM_LBUTTONDBLCLK => {
             // Klik kedua datang sebagai pesan ini (CS_DBLCLKS).
