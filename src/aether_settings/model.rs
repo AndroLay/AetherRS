@@ -215,6 +215,9 @@ pub fn pages() -> Vec<Page> {
                 })
                 .g("File manager")
                 .req("files", "own", "1", "1"),
+                t("files", "checkboxes", "Kotak centang pilihan", "Pilih item dengan kotak centang, seperti mode seleksi Dolphin (Ctrl+Shift+Spasi)", false)
+                    .g("File manager")
+                    .req("files", "own", "1", "1"),
             ],
         },
         Page {

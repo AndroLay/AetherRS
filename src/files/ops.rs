@@ -198,6 +198,116 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
     }
 }
 
+/// Jalankan kata kerja shell (`pintohome`, ...) pada `target`; false bila kata kerja tidak tersedia.
+fn invoke_verb(owner: HWND, target: &str, verb: &str) -> bool {
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    let (f, v) = (HSTRING::from(target), HSTRING::from(verb));
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        hwnd: owner,
+        lpVerb: windows::core::PCWSTR(v.as_ptr()),
+        lpFile: windows::core::PCWSTR(f.as_ptr()),
+        nShow: 1,
+        ..Default::default()
+    };
+    // SAFETY: string hidup selama pemanggilan.
+    unsafe { ShellExecuteExW(&mut sei) }.is_ok()
+}
+
+/// Folder tersemat di Akses cepat (`System.Home.IsPinned`), sebagai jalur parsing tanpa `\` akhir.
+fn pinned_folders() -> Vec<String> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
+    use windows::Win32::UI::Shell::{
+        IEnumIDList, IShellFolder, IShellItem2, SHCreateItemWithParent, BHID_SFObject, SHCONTF_FOLDERS, SHGDN_FORPARSING,
+    };
+    let mut out = Vec::new();
+    // SAFETY: COM STA di thread UI; PIDL anak dibebaskan dengan CoTaskMemFree, STRRET lewat StrRetToStrW.
+    unsafe {
+        let mut key = PROPERTYKEY::default();
+        if PSGetPropertyKeyFromName(&HSTRING::from("System.Home.IsPinned"), &mut key).is_err() {
+            return out;
+        }
+        let Ok(qa) = windows::Win32::UI::Shell::SHCreateItemFromParsingName::<_, _, IShellItem>(
+            &HSTRING::from("shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}"),
+            None,
+        ) else {
+            return out;
+        };
+        // Hanya folder: enumerasi bawaan Akses cepat Windows 11 berisi berkas terbaru.
+        let Ok(sf) = qa.BindToHandler::<_, IShellFolder>(None, &BHID_SFObject) else { return out };
+        let mut en: Option<IEnumIDList> = None;
+        if sf.EnumObjects(HWND::default(), SHCONTF_FOLDERS.0 as u32, &mut en).is_err() {
+            return out;
+        }
+        let Some(en) = en else { return out };
+        loop {
+            let mut it = [std::ptr::null_mut()];
+            let mut got = 0u32;
+            if en.Next(&mut it, Some(&mut got)).is_err() || got == 0 || it[0].is_null() {
+                break;
+            }
+            let pinned = SHCreateItemWithParent::<_, IShellItem2>(None, &sf, it[0])
+                .and_then(|i| i.GetBool(&key))
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            let mut sr = windows::Win32::UI::Shell::Common::STRRET::default();
+            if pinned && sf.GetDisplayNameOf(it[0], SHGDN_FORPARSING, &mut sr).is_ok() {
+                let mut p = windows::core::PWSTR::null();
+                if windows::Win32::UI::Shell::StrRetToStrW(&mut sr, Some(it[0]), &mut p).is_ok() && !p.is_null() {
+                    out.push(p.to_string().unwrap_or_default().trim_end_matches('\\').to_string());
+                    CoTaskMemFree(Some(p.0 as *const _));
+                }
+            }
+            CoTaskMemFree(Some(it[0] as *const _));
+        }
+    }
+    out
+}
+
+fn is_pinned(list: &[String], t: &str) -> bool {
+    list.iter().any(|q| q.eq_ignore_ascii_case(t.trim_end_matches('\\')))
+}
+
+/// Ctrl+B: sematkan folder ke Akses cepat (tampil di pohon navigasi, seperti Places Dolphin), atau lepas bila
+/// sudah tersemat. Sasaran: folder yang dipilih, atau folder saat ini bila tidak ada folder terpilih.
+pub(crate) fn toggle_pin(w: &mut FmWin) {
+    let mut targets: Vec<String> =
+        selection_paths(w).into_iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).collect();
+    if targets.is_empty() {
+        if let Some(p) = crate::files::bar::fm_tab_path(w, w.tabs.active) {
+            targets.push(p);
+        }
+    }
+    let before = pinned_folders();
+    for t in &targets {
+        // Windows 11 tidak mengenal `unpinfromhome` lewat ShellExecute dan `pintohome` di sana bolak-balik;
+        // keadaan akhir dibaca ulang di bawah, jadi pesan selalu sesuai kenyataan.
+        if !(is_pinned(&before, t) && invoke_verb(w.h, t, "unpinfromhome")) {
+            let _ = invoke_verb(w.h, t, "pintohome");
+        }
+    }
+    let after = pinned_folders();
+    let (mut pinned, mut unpinned) = (0, 0);
+    for t in &targets {
+        match (is_pinned(&before, t), is_pinned(&after, t)) {
+            (false, true) => pinned += 1,
+            (true, false) => unpinned += 1,
+            _ => {}
+        }
+    }
+    let msg = match (pinned, unpinned) {
+        (0, 0) => {
+            fm_status(w, "Folder ini tidak dapat disematkan ke Akses cepat", true);
+            return;
+        }
+        (p, 0) => format!("{p} folder disematkan ke Akses cepat · Ctrl+B lagi untuk melepas"),
+        (0, u) => format!("{u} folder dilepas dari Akses cepat"),
+        (p, u) => format!("{p} folder disematkan, {u} dilepas"),
+    };
+    fm_status(w, &msg, false);
+}
 /// Ctrl+A pilih semua; Ctrl+Shift+A balik pilihan (Dolphin).
 pub(crate) fn select_all(w: &mut FmWin, invert: bool) {
     use windows::Win32::UI::Shell::{IFolderView, SVGIO_ALLVIEW, SVSI_DESELECT, SVSI_SELECT};
