@@ -28,6 +28,9 @@ use crate::files::state::{FmTab, FmWin};
 pub struct SiteState {
     text: Mutex<String>,
     pub no_nav: AtomicBool,
+    /// Tab sedang menampilkan tampilan rata (flat.rs) / navigasi ke sana sedang berjalan.
+    pub flat: AtomicBool,
+    pub flat_pending: AtomicBool,
     /// Keadaan tampilan yang dipertahankan saat folder yang sama dimuat ulang (reload).
     keep: Mutex<Option<String>>,
 }
@@ -37,7 +40,11 @@ pub type FilterText = Arc<SiteState>;
 pub(crate) const FM_TIMER_FILTER: usize = 0xF17;
 
 pub(crate) fn new_text() -> FilterText {
-    Arc::new(SiteState { text: Mutex::new(String::new()), no_nav: AtomicBool::new(false), keep: Mutex::new(None) })
+    Arc::new(SiteState { text: Mutex::new(String::new()), no_nav: AtomicBool::new(false),
+        flat: AtomicBool::new(false),
+        flat_pending: AtomicBool::new(false),
+        keep: Mutex::new(None),
+    })
 }
 
 fn get(f: &FilterText) -> String {

@@ -788,7 +788,20 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         add(menu, 26, "Putar ke kiri", false, true);
     }
     sep(menu);
-    add(menu, 1, "Sematkan ke Akses cepat", false, has_sel);
+    add(menu, 1, "Sematkan / lepas dari Akses cepat\tCtrl+B", false, true);
+    // Rating, tag, layanan, tampilan rata (Dolphin).
+    let rate = unsafe { CreatePopupMenu() }.ok();
+    if let Some(rm) = rate {
+        for s in 0..=5usize {
+            let label = if s == 0 { "Hapus rating\tCtrl+Shift+0".to_string() } else { format!("{}\tCtrl+Shift+{s}", "★".repeat(s)) };
+            add(rm, 40 + s, &label, false, has_sel);
+        }
+        let t = to_wide_z("Rating");
+        let _ = unsafe { AppendMenuW(menu, windows::Win32::UI::WindowsAndMessaging::MF_POPUP, rm.0 as usize, pcw(&t)) };
+    }
+    add(menu, 46, "Tag...\tCtrl+Shift+K", false, has_sel);
+    crate::files::services::append_submenu(menu, 60);
+    add(menu, 47, "Tampilan rata (semua subfolder)\tCtrl+Shift+F", false, fs);
     sep(menu);
     add(menu, 2, "Pilih semua\tCtrl+A", false, true);
     add(menu, 3, "Kosongkan pilihan", false, has_sel);
@@ -818,7 +831,11 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     .0;
     let _ = unsafe { DestroyMenu(menu) };
     match id {
-        1 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("pintohome")),
+        1 => crate::files::ops::toggle_pin(w),
+        40..=45 => crate::files::props::set_rating(w, (id - 40) as u32),
+        46 => crate::files::props::tags_begin(w),
+        47 => crate::files::flat::start(w),
+        60..=99 => crate::files::services::run(w, (id - 60) as usize),
         2 => select_all(w, 0),
         3 => select_all(w, 1),
         4 => select_all(w, 2),
