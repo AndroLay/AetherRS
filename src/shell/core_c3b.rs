@@ -345,38 +345,15 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
             w!("Clock on taskbar"),
         )
     };
-    // Mode shell: autostart diatur lewat skrip saja. Aktif hanya bila bukan mode shell dan skrip ada.
-    let as_shell = shell_mode_configured();
-    let auto_on = as_shell || autostart_on();
-    // PORT: item hanya menampilkan keadaan; shell tidak menjalankan PowerShell. Ubah lewat aether-startup.ps1 manual.
-    let auto_flags = menu_flags(
-        menu_flags(MF_STRING, MF_CHECKED, auto_on),
-        MF_GRAYED,
-        true,
-    );
-    let auto_text = if as_shell {
-        w!("Start with Windows (AetherRS is the shell)")
-    } else {
-        w!("Start with Windows")
-    };
-    let _ = unsafe { AppendMenuW(m, auto_flags, CMD_AUTOSTART as usize, auto_text) };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
-    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS Settings")) };
-    let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-    if SHELL_MODE.get() {
-        let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_SWITCH as usize, w!("Beralih ke Windows biasa")) };
-    } else if boot_exe_path().is_some() {
-        let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_SWITCH as usize, w!("Beralih ke AetherRS penuh")) };
-    }
-    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_EXIT as usize, w!("Exit AetherRS")) };
+    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
     let mb = *MENU_BMP.borrow();
     set_item_bitmap(m, CMD_SMALL as u32, false, mb[0]);
     set_item_bitmap(m, CMD_SEARCH as u32, false, mb[1]);
     set_item_bitmap(m, 2, true, mb[2]);
     set_item_bitmap(m, CMD_TASKMGR as u32, false, mb[3]);
     set_item_bitmap(m, CMD_TBSETTINGS as u32, false, mb[4]);
-    set_item_bitmap(m, CMD_EXIT as u32, false, mb[5]);
     let cmd = track_menu(m, owner, pt, from_top);
     let _ = unsafe { DestroyMenu(m) };
     match cmd {
@@ -403,19 +380,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }
-        CMD_TBSETTINGS => open_aether_settings(Some("--page=dock")),
-        CMD_SWITCH => {
-            if SHELL_MODE.get() {
-                shell_switch_to_windows(None);
-            } else {
-                normal_switch_to_shell();
-            }
-        }
-        CMD_EXIT => {
-            let _ = unsafe { PostMessageW(Some(MSG.get()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-        }
-        // PORT: C++ aethershell.cpp:3524 `AutostartSet(!autoOn)` dihapus. Item CMD_AUTOSTART abu-abu, jadi tidak
-        // bisa diklik, dan shell tidak menjalankan PowerShell sehingga tidak ada penulisan HKCU Winlogon\Shell.
+        CMD_TBSETTINGS => open_aether_settings(Some("--page=home")),
         _ => {}
     }
 }

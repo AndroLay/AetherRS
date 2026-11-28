@@ -110,7 +110,8 @@ pub fn stop_hosts_tick() {
         let mut st = STOP_ST.get();
         w12_stop_reset(&mut st);
         STOP_ST.set(st);
-        let raw = to_wide_z(&ini_string("shell", "stopHosts", "", 256));
+        const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
+        let raw = to_wide_z(&ini_string("shell", "stopHosts", DEFAULT_STOP_HOSTS, 256));
         let mut idx = [0i32; W12STOP_COUNT];
         let mut rej = 0i32;
         let n = w12_stop_parse(&raw, &mut idx, Some(&mut rej));

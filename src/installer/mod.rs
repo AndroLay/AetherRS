@@ -589,7 +589,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     Ok(m) => {
                                         if !st.dry_run {
                                             if st.enable_startup {
-                                                let cmd = crate::aether_settings::model::startup_command_for(&st.dst_dir, false);
+                                                let cmd = crate::aether_settings::model::startup_command_for(&st.dst_dir, true);
                                                 let _ = crate::reg::set_string(
                                                     r"Software\Microsoft\Windows\CurrentVersion\Run",
                                                     "AetherRS",
@@ -686,7 +686,7 @@ pub fn run() -> i32 {
         } else {
             let r = perform_install(&src_dir, &dst_dir, dry_run);
             if r.is_ok() && !dry_run && enable_startup {
-                let cmd = crate::aether_settings::model::startup_command_for(&dst_dir, false);
+                let cmd = crate::aether_settings::model::startup_command_for(&dst_dir, true);
                 let _ = crate::reg::set_string(
                     r"Software\Microsoft\Windows\CurrentVersion\Run",
                     "AetherRS",

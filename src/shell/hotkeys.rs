@@ -617,9 +617,9 @@ pub fn hk_need_explorer(target: String) {
         shell_display_name(&target).unwrap_or_else(|| target.clone())
     };
     let text = to_wide_z(&format!(
-        "{name} adalah app Windows modern (UWP) yang hanya bisa dibuka saat Explorer berjalan.\n\n\
-         Beralih ke Windows biasa sekarang? Jendela app yang terbuka tetap ada, dan {name} dibuka setelah Explorer siap.\n\n\
-         Kembali ke AetherRS penuh nanti: Start > AetherRS penuh, atau klik kanan dok > Beralih ke AetherRS penuh."
+        "{name} is a modern Windows (UWP) app that requires Explorer to open.\n\n\
+         Switch back to regular Windows now? Open app windows stay open, and {name} will open once Windows is ready.\n\n\
+         To start AetherRS again later, open the AetherRS app and click Start on the Home page."
     ));
     let caption = to_wide_z("AetherRS");
     // SAFETY: text and caption are NUL-terminated and live for the call.
@@ -691,9 +691,9 @@ pub fn normal_switch_to_shell() {
         return;
     };
     let text = to_wide_z(
-        "Explorer akan ditutup dan AetherRS menjadi shell penuh sampai Anda beralih kembali.\n\n\
-         Jendela File Explorer yang terbuka ikut tertutup; jendela app lain tetap terbuka.\n\
-         Kembali ke Windows biasa: Win+X > Beralih ke Windows biasa.\n\nLanjutkan?",
+        "Windows Explorer will stop and AetherRS will replace the desktop shell for much lower RAM usage.\n\n\
+         Open File Explorer windows will close; all other app windows stay open.\n\
+         To restore regular Windows 11 anytime, open the AetherRS app and click Stop on the Home page.\n\nContinue?",
     );
     let caption = to_wide_z("AetherRS");
     // SAFETY: text and caption are NUL-terminated and live for the call.

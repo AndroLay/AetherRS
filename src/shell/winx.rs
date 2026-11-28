@@ -223,8 +223,6 @@ pub fn winx_menu(owner: Option<HWND>) {
     // MF_POPUP: id berisi handle submenu daya.
     winx_item(m, MF_POPUP, pw.0 as usize, "Shut down or sign out");
     winx_item(m, MF_STRING, WX_DESKTOP as usize, "Desktop");
-    winx_sep(m);
-    winx_item(m, MF_STRING, WX_SWITCH as usize, "Switch to regular Windows");
     let cmd = track_menu(m, owner, winx_anchor(), false);
     // SAFETY: m masih handle menu yang valid; dihancurkan sekali di sini.
     let _ = unsafe { DestroyMenu(m) };
