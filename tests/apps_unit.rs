@@ -332,17 +332,37 @@ interval=10
 
 #[test]
 fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
-    use w12::aether_settings::model::{pages, startup_command_for, Act, Kind};
+    use w12::aether_settings::model::{
+        pages, startup_command_for, AppMod, Kind, LiveSwitch, ModuleId, ModuleMode, ALL_APP_MODS,
+    };
 
     let all = pages();
-    // Home is the default landing page with Start/Stop All & Startup controls
+    // Home is the default landing page with unified single On/Off switches + SmartModule selectors
     let home = all.first().expect("home page is first");
     assert_eq!(home.id, "home");
-    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::StartShell))));
-    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::StopAllAether))));
-    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::EnableStartup))));
-    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::DisableStartup))));
-    assert!(home.items.iter().any(|i| i.sec == "shell" && i.key == "startup_full" && matches!(i.kind, Kind::Toggle { def: true })));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Shell))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::LiveToggle(LiveSwitch::Startup))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::SmartPreset)));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Files))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::App(AppMod::TaskMgr)))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::LiveToggle(LiveSwitch::Governor))));
+
+    // Verify ModuleMode INI parsing defaults to Replace (AetherRS only) for maximum RAM savings
+    assert_eq!(ModuleMode::from_ini(None), ModuleMode::Replace);
+    assert_eq!(ModuleMode::from_ini(Some("replace")), ModuleMode::Replace);
+    assert_eq!(ModuleMode::from_ini(Some("sidebyside")), ModuleMode::SideBySide);
+    assert_eq!(ModuleMode::Replace.as_index(), 0);
+    assert_eq!(ModuleMode::SideBySide.as_index(), 1);
+
+    // Every single built-in app on the Apps page must expose the unified SmartModule control
+    let apps = all.iter().find(|p| p.id == "apps").expect("apps page exists");
+    for &m in ALL_APP_MODS {
+        assert!(
+            apps.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::App(x)) if x == m)),
+            "missing SmartModule row for {:?}",
+            m
+        );
+    }
 
     assert!(w12::shell::start::is_hidden_start_entry("AetherRS On"));
     assert!(w12::shell::start::is_hidden_start_entry("AetherRS Off"));
@@ -356,10 +376,11 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert_eq!(startup_command_for(dir, true), r#""C:\AetherRS\aetherboot.exe" --switch --login"#);
 
     let perf = all.iter().find(|p| p.id == "performance").expect("performance page exists");
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(true)))));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(false)))));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ToggleTaskMgr))));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::LaunchTarget("aethertaskmgr.exe")))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartPreset)));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Shell))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Files))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::App(AppMod::TaskMgr)))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::LiveToggle(LiveSwitch::Governor))));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "profile"));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "eco_qos"));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "mem_priority"));

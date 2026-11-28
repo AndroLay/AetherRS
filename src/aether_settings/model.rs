@@ -5,7 +5,7 @@
 
 use crate::wide::{from_wide, pcw, to_wide_z};
 use std::path::{Path, PathBuf};
-use windows::core::{w, PCWSTR};
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -13,12 +13,194 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, PostMessageW, RegisterWindowMessageW, HWND_MESSAGE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, FindWindowExW, FindWindowW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
+    HWND_MESSAGE, WM_CLOSE,
+};
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GetPrivateProfileStringW(app: *const u16, key: *const u16, def: *const u16, out: *mut u16, n: u32, file: *const u16) -> u32;
     fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
+}
+
+/// Live single On/Off switch backed by real Windows/process state (never split into separate Enable/Disable buttons).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LiveSwitch {
+    /// Register or remove per-user Windows sign-in startup (`HKCU\...\Run\AetherRS`).
+    Startup,
+    /// Start or stop the silent background Resource Governor (`aethergov.exe`).
+    Governor,
+}
+
+/// How an enabled AetherRS module coexists with its built-in Windows counterpart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModuleMode {
+    /// Replace & stop/suppress the built-in Windows counterpart for maximum RAM savings.
+    Replace,
+    /// Run alongside the built-in Windows counterpart without closing it.
+    SideBySide,
+}
+
+impl ModuleMode {
+    pub fn as_index(self) -> usize {
+        match self {
+            ModuleMode::Replace => 0,
+            ModuleMode::SideBySide => 1,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        if i == 1 { ModuleMode::SideBySide } else { ModuleMode::Replace }
+    }
+
+    pub fn as_ini(self) -> &'static str {
+        match self {
+            ModuleMode::Replace => "replace",
+            ModuleMode::SideBySide => "sidebyside",
+        }
+    }
+
+    pub fn from_ini(s: Option<&str>) -> Self {
+        match s.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("sidebyside") => ModuleMode::SideBySide,
+            _ => ModuleMode::Replace,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ModuleMode::Replace => "AetherRS only",
+            ModuleMode::SideBySide => "Side by Side",
+        }
+    }
+}
+
+/// Built-in AetherRS replacement app with smart bidirectional Windows counterpart handling.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AppMod {
+    Photos,
+    Media,
+    TaskMgr,
+    Cleanup,
+    Notepad,
+    Calc,
+    Clock,
+    Snip,
+    Paint,
+    VolMixer,
+    Copy,
+    Admin,
+    Search,
+    Camera,
+}
+
+pub const ALL_APP_MODS: &[AppMod] = &[
+    AppMod::Photos,
+    AppMod::Media,
+    AppMod::TaskMgr,
+    AppMod::Cleanup,
+    AppMod::Notepad,
+    AppMod::Calc,
+    AppMod::Clock,
+    AppMod::Snip,
+    AppMod::Paint,
+    AppMod::VolMixer,
+    AppMod::Copy,
+    AppMod::Admin,
+    AppMod::Search,
+    AppMod::Camera,
+];
+
+impl AppMod {
+    pub fn key(self) -> &'static str {
+        match self {
+            AppMod::Photos => "photos",
+            AppMod::Media => "media",
+            AppMod::TaskMgr => "taskmgr",
+            AppMod::Cleanup => "cleanup",
+            AppMod::Notepad => "notepad",
+            AppMod::Calc => "calc",
+            AppMod::Clock => "clock",
+            AppMod::Snip => "snip",
+            AppMod::Paint => "paint",
+            AppMod::VolMixer => "volmixer",
+            AppMod::Copy => "copy",
+            AppMod::Admin => "admin",
+            AppMod::Search => "search",
+            AppMod::Camera => "camera",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AppMod::Photos => "Photos",
+            AppMod::Media => "Media Player",
+            AppMod::TaskMgr => "Task Manager",
+            AppMod::Cleanup => "Disk Cleanup",
+            AppMod::Notepad => "Notepad",
+            AppMod::Calc => "Calculator",
+            AppMod::Clock => "Clock",
+            AppMod::Snip => "Snipping Tool",
+            AppMod::Paint => "Paint",
+            AppMod::VolMixer => "Volume Mixer",
+            AppMod::Copy => "Copy Progress",
+            AppMod::Admin => "System Tools",
+            AppMod::Search => "Fast File Search",
+            AppMod::Camera => "Camera",
+        }
+    }
+
+    pub fn aether_exe(self) -> &'static str {
+        match self {
+            AppMod::Photos => "aetherphotos.exe",
+            AppMod::Media => "aethermedia.exe",
+            AppMod::TaskMgr => "aethertaskmgr.exe",
+            AppMod::Cleanup => "aethercleanup.exe",
+            AppMod::Notepad => "aethernotepad.exe",
+            AppMod::Calc => "aethercalc.exe",
+            AppMod::Clock => "aetherclock.exe",
+            AppMod::Snip => "aethersnip.exe",
+            AppMod::Paint => "aetherpaint.exe",
+            AppMod::VolMixer => "aethervolmixer.exe",
+            AppMod::Copy => "aethercopy.exe",
+            AppMod::Admin => "aetheradmin.exe",
+            AppMod::Search => "aethersearch.exe",
+            AppMod::Camera => "aethercam.exe",
+        }
+    }
+
+    /// Stock Windows counterparts to close gracefully when switching this app to `AetherRS only`.
+    pub fn win_exes(self) -> &'static [&'static str] {
+        match self {
+            AppMod::Photos => &["Photos.exe", "Microsoft.Photos.exe"],
+            AppMod::Media => &["Microsoft.Media.Player.exe", "Music.UI.exe", "Video.UI.exe"],
+            AppMod::TaskMgr => &["Taskmgr.exe"],
+            AppMod::Cleanup => &["cleanmgr.exe"],
+            AppMod::Notepad => &["Notepad.exe"],
+            AppMod::Calc => &["CalculatorApp.exe"],
+            AppMod::Clock => &["Time.exe"],
+            AppMod::Snip => &["SnippingTool.exe", "ScreenClippingHost.exe"],
+            AppMod::Paint => &["mspaint.exe"],
+            AppMod::VolMixer => &["SndVol.exe"],
+            AppMod::Copy => &[],
+            AppMod::Admin => &["mmc.exe", "regedit.exe"],
+            AppMod::Search => &["SearchHost.exe"],
+            AppMod::Camera => &["WindowsCamera.exe"],
+        }
+    }
+}
+
+/// A smart AetherRS module with a left-hand `[ AetherRS only | Side by Side ]` selector
+/// and a right-hand unified `On / Off` switch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModuleId {
+    /// AetherRS desktop shell vs Windows Explorer shell (`explorer.exe` + Windows hosts).
+    Shell,
+    /// AetherRS File Explorer (`aetherfiles.exe`) vs Windows File Explorer (`CabinetWClass`).
+    Files,
+    /// Any built-in AetherRS replacement app vs its built-in Windows counterpart.
+    App(AppMod),
 }
 
 /// Control type of one settings row.
@@ -29,6 +211,12 @@ pub enum Kind {
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
     /// Membership of a name in a comma-separated list (e.g. stopHosts).
     ListMember { item: &'static str },
+    /// Unified single On/Off switch backed by live runtime/registry state.
+    LiveToggle(LiveSwitch),
+    /// Unified smart module: `[ AetherRS only | Side by Side ]` on the left + `On / Off` switch on the right.
+    SmartModule(ModuleId),
+    /// 1-click Smart RAM Preset bar (`Max RAM Saver` | `Side by Side` | `Windows 11 Only`).
+    SmartPreset,
     /// Action button.
     Action(Act),
 }
@@ -53,26 +241,10 @@ pub enum Act {
     ShowPowerStatus,
     /// Switch active Windows power plan ("balanced", "high", or "saver").
     SetPowerPlan(&'static str),
-    /// Start AetherRS shell cleanly (side-by-side with Explorer).
-    StartShell,
-    /// Gracefully stop all related AetherRS processes (except this window) and ensure Explorer desktop stays active.
-    StopAllAether,
-    /// Enable AetherRS startup at Windows sign-in (`HKCU\...\Run\AetherRS`).
-    EnableStartup,
-    /// Disable AetherRS startup at Windows sign-in (remove `HKCU\...\Run\AetherRS`).
-    DisableStartup,
     /// Show live RAM usage, Explorer status, Task Manager routing, and Resource Governor state.
     ShowSystemMode,
-    /// Keep Windows Explorer active (`true`) or disable Explorer into Full Shell mode (`false`).
-    ExplorerMode(bool),
-    /// Quick toggle between AetherRS File Explorer and Windows File Explorer (`[files] own`).
-    ToggleFileExplorer,
-    /// Quick toggle between AetherRS Task Manager and Windows Task Manager (`[apps] taskmgr`).
-    ToggleTaskMgr,
     /// Run one Resource Governor optimization pass now (`aethergov.exe apply`).
     GovApplyNow,
-    /// Start or stop the background Resource Governor daemon (`aethergov.exe run --tersembunyi`).
-    GovToggleDaemon,
     /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`aethergov.exe restore`).
     GovRestore,
 }
@@ -108,9 +280,14 @@ impl Item {
         self
     }
 
-    /// Keys that can be reset to default (toggles and choices).
+    /// Keys that can be reset to default (toggles, choices, and app/file smart modules).
     pub fn resettable(&self) -> bool {
-        matches!(self.kind, Kind::Toggle { .. } | Kind::Choice { .. })
+        matches!(
+            self.kind,
+            Kind::Toggle { .. }
+                | Kind::Choice { .. }
+                | Kind::SmartModule(ModuleId::Files | ModuleId::App(_))
+        )
     }
 }
 
@@ -146,6 +323,19 @@ fn act(a: Act, title: &'static str, desc: &'static str) -> Item {
     item("", "", title, desc, Kind::Action(a))
 }
 
+fn live(sw: LiveSwitch, title: &'static str, desc: &'static str) -> Item {
+    item("", "", title, desc, Kind::LiveToggle(sw))
+}
+
+fn smart(m: ModuleId, title: &'static str, desc: &'static str) -> Item {
+    let (sec, key) = match m {
+        ModuleId::Shell => ("shell", "shell_mode"),
+        ModuleId::Files => ("files", "own"),
+        ModuleId::App(a) => ("apps", a.key()),
+    };
+    item(sec, key, title, desc, Kind::SmartModule(m))
+}
+
 fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
     item("shell", "stopHosts", title, desc, Kind::ListMember { item: name })
 }
@@ -160,46 +350,52 @@ pub fn pages() -> Vec<Page> {
             id: "home",
             icon: '\u{E80F}',
             title: "Home",
-            subtitle: "Start or stop AetherRS cleanly, manage Windows sign-in startup, and check live status",
+            subtitle: "One-switch On/Off control, smart Windows replacement vs Side by Side, and maximum RAM savings",
             items: vec![
-                act(
-                    Act::StartShell,
-                    "Start AetherRS",
-                    "Replace Windows Explorer with AetherRS Full Shell and stop extra Windows background hosts for much lower RAM usage",
+                smart(
+                    ModuleId::Shell,
+                    "AetherRS Desktop Shell",
+                    "AetherRS only stops Explorer & background hosts (max RAM savings); Off restores Windows 11 first",
                 )
                 .g("AetherRS Control"),
-                act(
-                    Act::StopAllAether,
-                    "Stop AetherRS (all related processes)",
-                    "Restore normal Windows 11 desktop & taskbar first, then cleanly stop all running AetherRS processes",
+                live(
+                    LiveSwitch::Startup,
+                    "Start with Windows",
+                    "Run AetherRS automatically at Windows sign-in using your selected Shell mode above",
+                )
+                .g("AetherRS Control"),
+                item(
+                    "",
+                    "",
+                    "Smart RAM Preset",
+                    "One-click mode for Shell, File Explorer, and all apps: max RAM savings, Side by Side, or Windows 11 only",
+                    Kind::SmartPreset,
                 )
                 .g("AetherRS Control"),
                 act(
                     Act::ShowSystemMode,
                     "Check live status",
-                    "Inspect AetherRS shell state, Windows startup setting, Explorer mode, Task Manager, RAM usage, and Governor",
+                    "Inspect live RAM usage, Explorer mode, startup status, active apps, and Resource Governor",
                 )
                 .g("AetherRS Control"),
-                act(
-                    Act::EnableStartup,
-                    "Enable startup at Windows sign-in",
-                    "Register AetherRS to start automatically when you sign in to Windows (per-user HKCU Run)",
+                smart(
+                    ModuleId::Files,
+                    "File Explorer",
+                    "AetherRS only closes Windows Explorer windows to save RAM; Off closes AetherRS Files",
                 )
-                .g("Startup"),
-                act(
-                    Act::DisableStartup,
-                    "Disable startup at Windows sign-in",
-                    "Remove AetherRS from Windows sign-in startup so it only runs when you start it from this app",
+                .g("Core Modules"),
+                smart(
+                    ModuleId::App(AppMod::TaskMgr),
+                    "Task Manager",
+                    "AetherRS only replaces Taskmgr.exe for lower RAM; Side by Side keeps both usable",
                 )
-                .g("Startup"),
-                t(
-                    "shell",
-                    "startup_full",
-                    "Use Full Shell mode at sign-in",
-                    "When startup is enabled, replace Windows Explorer with lightweight AetherRS Full Shell at sign-in",
-                    true,
+                .g("Core Modules"),
+                live(
+                    LiveSwitch::Governor,
+                    "Resource Governor (RAM optimizer)",
+                    "Automatically trim idle background apps via EcoQoS & working-set optimization",
                 )
-                .g("Startup"),
+                .g("Core Modules"),
                 act(
                     Act::LaunchTarget("aetherfiles.exe"),
                     "Open AetherRS File Explorer",
@@ -328,12 +524,13 @@ pub fn pages() -> Vec<Page> {
             id: "files",
             icon: '\u{E8B7}',
             title: "File Explorer",
-            subtitle: "The File Explorer used for folders, Win+E, Start, and Win+X",
+            subtitle: "Smart switch between AetherRS File Explorer and Windows File Explorer (replace or side-by-side)",
             items: vec![
-                item("files", "own", "File Explorer to use", "Folders, Win+E, Start, Win+X, and folder shortcuts", Kind::Choice {
-                    def: "1",
-                    opts: &[("1", "Enhanced File Explorer (tabs, terminal, Dolphin features)"), ("0", "Windows File Explorer")],
-                })
+                smart(
+                    ModuleId::Files,
+                    "AetherRS File Explorer",
+                    "AetherRS only replaces Win+E & closes Windows Explorer folders; Side by Side keeps both; Off closes AetherRS Files",
+                )
                 .g("File manager"),
                 item("files", "terminal", "Built-in terminal (Ctrl+Shift+`)", "Shell that runs in the terminal panel", Kind::Choice {
                     def: "",
@@ -350,118 +547,90 @@ pub fn pages() -> Vec<Page> {
             id: "apps",
             icon: '\u{E71D}',
             title: "Apps",
-            subtitle: "AetherRS versions of Windows apps. Turn one off to use the Windows app again",
+            subtitle: "Turn each lightweight AetherRS app On/Off and pick AetherRS only (stops Windows app for RAM) or Side by Side",
             items: vec![
-                t(
-                    "apps",
-                    "photos",
+                smart(
+                    ModuleId::App(AppMod::Photos),
                     "Photos",
-                    "Pictures you open from AetherRS open in AetherRS Photos. It is also offered in Open with and Default apps",
-                    true,
+                    "Fast D2D image viewer (~10 MB vs ~200 MB Windows Photos)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "media",
+                smart(
+                    ModuleId::App(AppMod::Media),
                     "Media Player",
-                    "Music and videos you open from AetherRS play in AetherRS Media Player. It also controls media keys and the lock screen while it plays",
-                    true,
+                    "Lightweight music & video player (~12 MB vs ~150 MB Windows Media Player)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "taskmgr",
+                smart(
+                    ModuleId::App(AppMod::TaskMgr),
                     "Task Manager",
-                    "Route Ctrl+Shift+Esc, Win+X, taskbar menu, notch, and Startup apps to AetherRS Task Manager",
-                    true,
+                    "Ctrl+Shift+Esc, Win+X, dock & startup monitor (~12 MB vs ~60 MB Taskmgr)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "cleanup",
+                smart(
+                    ModuleId::App(AppMod::Cleanup),
                     "Disk Cleanup & Storage",
-                    "Route Disk Cleanup (cleanmgr) and Storage settings to AetherRS Disk Cleanup",
-                    true,
+                    "Clean temporary files, caches & inspect storage usage",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "notepad",
+                smart(
+                    ModuleId::App(AppMod::Notepad),
                     "Notepad",
-                    "Open text, config, and code files from AetherRS in multi-tab AetherRS Notepad",
-                    true,
+                    "Multi-tab native text & code editor (~6 MB vs ~70 MB WinUI Notepad)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "calc",
+                smart(
+                    ModuleId::App(AppMod::Calc),
                     "Calculator",
-                    "Route Calculator launches (calc.exe / Start) to AetherRS Calculator",
-                    true,
+                    "Standard, Scientific, Programmer & unit converter (~5 MB vs ~55 MB Windows Calc)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "clock",
+                smart(
+                    ModuleId::App(AppMod::Clock),
                     "Clock",
-                    "Route Clock & Alarms launches to AetherRS Clock (Focus, Timer, Alarms, Stopwatch, World Clock)",
-                    true,
+                    "Focus, Timer, Alarms, Stopwatch & World Clock (~5 MB vs ~50 MB Windows Clock)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "snip",
+                smart(
+                    ModuleId::App(AppMod::Snip),
                     "Snipping Tool",
-                    "Route Snipping Tool launches to AetherRS Snipping Tool editor",
-                    true,
+                    "Instant screenshot & annotation editor (~8 MB vs ~85 MB Windows Snipping Tool)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "paint",
+                smart(
+                    ModuleId::App(AppMod::Paint),
                     "Paint",
-                    "Route Paint (mspaint) launches to AetherRS Paint",
-                    true,
+                    "Fast raster image editor (~9 MB vs ~80 MB Windows Paint)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "volmixer",
+                smart(
+                    ModuleId::App(AppMod::VolMixer),
                     "Volume Mixer",
-                    "Route Volume Mixer (sndvol / apps-volume) to AetherRS Volume Mixer",
-                    true,
+                    "Master & per-app audio sliders via Core Audio",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "copy",
+                smart(
+                    ModuleId::App(AppMod::Copy),
                     "Copy / Move Progress Dialog",
-                    "Use AetherRS Copy/Move dialog with real-time throughput graph for File Explorer paste operations",
-                    true,
+                    "Real-time throughput graph for File Explorer transfers",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "admin",
+                smart(
+                    ModuleId::App(AppMod::Admin),
                     "System & MMC Tools",
-                    "Route Services, Event Viewer, Registry Editor, Device Manager, and Disk Management to AetherRS System Tools",
-                    true,
+                    "Services, Event Viewer, Registry, Device Manager & Disk Management",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "search",
+                smart(
+                    ModuleId::App(AppMod::Search),
                     "Fast File Search",
-                    "Use AetherRS Fast File Search for instant indexed disk-wide filename search",
-                    true,
+                    "Indexed disk-wide search (AetherRS only also stops heavy SearchHost.exe)",
                 )
                 .g("AetherRS apps"),
-                t(
-                    "apps",
-                    "camera",
+                smart(
+                    ModuleId::App(AppMod::Camera),
                     "Camera",
-                    "Route Windows Camera launches to AetherRS Camera",
-                    true,
+                    "Lightweight Media Foundation webcam & photo capture (~12 MB vs ~90 MB)",
                 )
                 .g("AetherRS apps"),
                 act(Act::DefaultApps("photos"), "Default apps for Photos", "Choose AetherRS Photos as the default for picture files in Windows Settings")
@@ -484,44 +653,46 @@ pub fn pages() -> Vec<Page> {
             id: "performance",
             icon: '\u{E9D9}',
             title: "Performance & RAM",
-            subtitle: "Explorer mode (active or disabled), AetherRS Task Manager, and RAM Resource Governor",
+            subtitle: "Smart RAM presets, Shell & Explorer replacement, and background Resource Governor",
             items: vec![
+                item(
+                    "",
+                    "",
+                    "Smart RAM Preset",
+                    "Switch all modules together: Max RAM Saver (replace Windows), Side by Side, or Windows 11 Only",
+                    Kind::SmartPreset,
+                )
+                .g("Explorer & Shell Mode"),
                 act(
                     Act::ShowSystemMode,
                     "Live RAM, Explorer & Task Manager status",
-                    "Check current memory usage, Explorer shell mode, Task Manager routing, and Resource Governor state",
+                    "Check current memory usage, Explorer shell mode, active modules, and Resource Governor state",
                 )
                 .g("Explorer & Shell Mode"),
-                act(
-                    Act::ExplorerMode(true),
-                    "Keep Windows Explorer active",
-                    "Run AetherRS side-by-side with Windows Explorer (restarts Explorer or exits Full Shell mode safely)",
+                smart(
+                    ModuleId::Shell,
+                    "AetherRS Desktop Shell",
+                    "AetherRS only stops Explorer & Windows hosts (~250-450 MB saved); Off restores Windows 11 first",
                 )
                 .g("Explorer & Shell Mode"),
-                act(
-                    Act::ExplorerMode(false),
-                    "Disable Windows Explorer (Full Shell mode)",
-                    "Switch to Full Shell mode via aetherboot to stop Explorer taskbar and save RAM (reversible anytime)",
+                smart(
+                    ModuleId::Files,
+                    "AetherRS File Explorer",
+                    "AetherRS only closes Windows Explorer windows; Side by Side keeps both; Off closes AetherRS Files",
                 )
                 .g("Explorer & Shell Mode"),
-                act(
-                    Act::ToggleFileExplorer,
-                    "Switch File Explorer (AetherRS / Windows)",
-                    "Toggle between AetherRS File Explorer and stock Windows File Explorer for Win+E and folder opens",
+                smart(
+                    ModuleId::App(AppMod::TaskMgr),
+                    "AetherRS Task Manager",
+                    "AetherRS only replaces Taskmgr.exe; Side by Side keeps both; Off closes AetherRS Task Manager",
                 )
                 .g("Explorer & Shell Mode"),
-                act(
-                    Act::LaunchTarget("aethertaskmgr.exe"),
-                    "Open AetherRS Task Manager",
-                    "Launch AetherRS Task Manager to monitor CPU, RAM, GPU, disk, network, processes, and startup apps",
+                live(
+                    LiveSwitch::Governor,
+                    "Resource Governor",
+                    "Run silent background RAM & EcoQoS optimizer (Off stops it and restores normal Windows priorities)",
                 )
-                .g("Task Manager"),
-                act(
-                    Act::ToggleTaskMgr,
-                    "Switch Task Manager (AetherRS / Windows)",
-                    "Toggle Ctrl+Shift+Esc, Win+X, notch, and dock routing between AetherRS Task Manager and Windows Task Manager",
-                )
-                .g("Task Manager"),
+                .g("RAM & Resource Governor"),
                 choice(
                     "governor",
                     "profile",
@@ -573,12 +744,6 @@ pub fn pages() -> Vec<Page> {
                     Act::GovApplyNow,
                     "Optimize background RAM now",
                     "Run one immediate Resource Governor pass on inactive background processes",
-                )
-                .g("RAM & Resource Governor"),
-                act(
-                    Act::GovToggleDaemon,
-                    "Start / Stop Resource Governor",
-                    "Start the silent background Resource Governor, or stop it and restore normal process priorities",
                 )
                 .g("RAM & Resource Governor"),
                 act(
@@ -809,11 +974,15 @@ impl Store {
         match &it.kind {
             Kind::Toggle { def } => self.toggle(it) != *def,
             Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
+            Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
+                let (on, mode) = module_state(self, *m);
+                !on || mode != ModuleMode::Replace
+            }
             _ => false,
         }
     }
 
-    /// Reset all toggles and choices on a page to default. Returns how many changed.
+    /// Reset all toggles, choices, and app/file smart modules on a page to default. Returns how many changed.
     pub fn reset_page(&self, page: &Page) -> usize {
         let mut n = 0;
         for it in page.items.iter().filter(|i| i.resettable()) {
@@ -821,6 +990,13 @@ impl Store {
                 let ok = match &it.kind {
                     Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
                     Kind::Choice { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
+                    Kind::SmartModule(ModuleId::Files) => {
+                        self.set("files", "own", Some("1")) && self.set("files", "mode", Some("replace"))
+                    }
+                    Kind::SmartModule(ModuleId::App(a)) => {
+                        let mk = format!("{}_mode", a.key());
+                        self.set("apps", a.key(), Some("1")) && self.set("apps", &mk, Some("replace"))
+                    }
                     _ => false,
                 };
                 n += ok as usize;
@@ -915,17 +1091,382 @@ pub fn run_action(a: Act) -> String {
         Act::ToggleRadio(kind) => toggle_radio(kind),
         Act::ShowPowerStatus => query_power_status(),
         Act::SetPowerPlan(plan) => set_power_plan(plan),
-        Act::StartShell => start_aether_shell(&dir),
-        Act::StopAllAether => stop_all_aether_safely(&dir),
-        Act::EnableStartup => set_startup_enabled(true, &dir),
-        Act::DisableStartup => set_startup_enabled(false, &dir),
         Act::ShowSystemMode => query_system_mode(&dir),
-        Act::ExplorerMode(keep_active) => set_explorer_mode(keep_active, &dir),
-        Act::ToggleFileExplorer => toggle_ini_flag("files", "own", true, "File Explorer", "AetherRS File Explorer", "Windows File Explorer", false),
-        Act::ToggleTaskMgr => toggle_ini_flag("apps", "taskmgr", true, "Task Manager", "AetherRS Task Manager", "Windows Task Manager", true),
         Act::GovApplyNow => gov_apply_now(&dir),
-        Act::GovToggleDaemon => gov_toggle_daemon(&dir),
         Act::GovRestore => gov_restore_now(&dir),
+    }
+}
+
+const DEFAULT_STOP_HOSTS: &str =
+    "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
+
+/// Live state of a unified single On/Off switch.
+pub fn live_switch_state(sw: LiveSwitch) -> bool {
+    match sw {
+        LiveSwitch::Startup => startup_enabled(),
+        LiveSwitch::Governor => is_process_running("aethergov.exe"),
+    }
+}
+
+/// Apply a unified single On/Off switch and return a concise user status string.
+pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
+    let dir = install_dir();
+    match sw {
+        LiveSwitch::Startup => set_startup_enabled(on, &dir),
+        LiveSwitch::Governor => set_governor_running(on, &dir),
+    }
+}
+
+/// Live `(enabled, mode)` state of a smart module (`AetherRS only` vs `Side by Side` + `On/Off`).
+pub fn module_state(store: &Store, m: ModuleId) -> (bool, ModuleMode) {
+    match m {
+        ModuleId::Shell => {
+            let running = shell_running() || is_process_running("aethershell.exe");
+            let saved = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
+            let mode = if running {
+                if !is_explorer_shell() {
+                    ModuleMode::Replace
+                } else {
+                    ModuleMode::SideBySide
+                }
+            } else {
+                saved
+            };
+            (running, mode)
+        }
+        ModuleId::Files => {
+            let on = store
+                .get("files", "own")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|n| n != 0)
+                .unwrap_or(true);
+            let mode = ModuleMode::from_ini(store.get("files", "mode").as_deref());
+            (on, mode)
+        }
+        ModuleId::App(a) => {
+            let on = store
+                .get("apps", a.key())
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|n| n != 0)
+                .unwrap_or(true);
+            let mode = ModuleMode::from_ini(store.get("apps", &format!("{}_mode", a.key())).as_deref());
+            (on, mode)
+        }
+    }
+}
+
+/// Toggle a smart module On or Off with smart bidirectional counterpart cleanup for lower RAM usage.
+pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
+    let dir = install_dir();
+    match m {
+        ModuleId::Shell => {
+            if on {
+                let mode = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
+                match mode {
+                    ModuleMode::Replace => start_aether_shell(&dir),
+                    ModuleMode::SideBySide => start_aether_side_by_side(&dir),
+                }
+            } else {
+                stop_all_aether_safely(&dir)
+            }
+        }
+        ModuleId::Files => {
+            let _ = store.set("files", "own", Some(if on { "1" } else { "0" }));
+            let _ = notify_shell();
+            if on {
+                let mode = ModuleMode::from_ini(store.get("files", "mode").as_deref());
+                if mode == ModuleMode::Replace {
+                    let closed = close_cabinet_windows();
+                    if closed > 0 {
+                        format!("File Explorer On (AetherRS only) · closed {closed} Windows Explorer window(s)")
+                    } else {
+                        "File Explorer On (AetherRS only — replaces Windows Explorer)".into()
+                    }
+                } else {
+                    "File Explorer On (Side by Side with Windows Explorer)".into()
+                }
+            } else {
+                let closed = close_windows_for_exe("aetherfiles.exe");
+                if closed > 0 {
+                    "File Explorer Off · switched to Windows Explorer & closed AetherRS Files".into()
+                } else {
+                    "File Explorer Off · using Windows File Explorer".into()
+                }
+            }
+        }
+        ModuleId::App(a) => {
+            let _ = store.set("apps", a.key(), Some(if on { "1" } else { "0" }));
+            crate::apps::sync();
+            let _ = notify_shell();
+            if on {
+                let mode = ModuleMode::from_ini(store.get("apps", &format!("{}_mode", a.key())).as_deref());
+                if mode == ModuleMode::Replace {
+                    let closed = stop_windows_counterparts(a);
+                    if closed > 0 {
+                        format!("{} On (AetherRS only) · closed Windows counterpart to save RAM", a.label())
+                    } else {
+                        format!("{} On (AetherRS only — replaces Windows app)", a.label())
+                    }
+                } else {
+                    format!("{} On (Side by Side with Windows app)", a.label())
+                }
+            } else {
+                let closed = close_windows_for_exe(a.aether_exe());
+                if closed > 0 {
+                    format!("{} Off · switched to Windows app & closed AetherRS process", a.label())
+                } else {
+                    format!("{} Off · using built-in Windows app", a.label())
+                }
+            }
+        }
+    }
+}
+
+/// Switch a smart module between `AetherRS only` (replace & stop Windows counterpart) and `Side by Side`.
+pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
+    let dir = install_dir();
+    match m {
+        ModuleId::Shell => {
+            let full = mode == ModuleMode::Replace;
+            let _ = store.set("shell", "shell_mode", Some(mode.as_ini()));
+            let _ = store.set("shell", "startup_full", Some(if full { "1" } else { "0" }));
+            sync_startup_if_enabled();
+            let running = shell_running() || is_process_running("aethershell.exe");
+            if running {
+                if full {
+                    start_aether_shell(&dir)
+                } else {
+                    start_aether_side_by_side(&dir)
+                }
+            } else {
+                format!("Shell mode set to {} — turn switch On to start", mode.label())
+            }
+        }
+        ModuleId::Files => {
+            let _ = store.set("files", "mode", Some(mode.as_ini()));
+            let (on, _) = module_state(store, ModuleId::Files);
+            let _ = notify_shell();
+            if on && mode == ModuleMode::Replace {
+                let closed = close_cabinet_windows();
+                if closed > 0 {
+                    return format!("File Explorer: AetherRS only · closed {closed} Windows Explorer window(s)");
+                }
+            }
+            if on {
+                format!("File Explorer: {}", mode.label())
+            } else {
+                format!("File Explorer mode: {} (turn switch On to activate)", mode.label())
+            }
+        }
+        ModuleId::App(a) => {
+            let mk = format!("{}_mode", a.key());
+            let _ = store.set("apps", &mk, Some(mode.as_ini()));
+            let (on, _) = module_state(store, ModuleId::App(a));
+            crate::apps::sync();
+            let _ = notify_shell();
+            if on && mode == ModuleMode::Replace {
+                let closed = stop_windows_counterparts(a);
+                if closed > 0 {
+                    return format!("{}: AetherRS only · closed Windows counterpart to save RAM", a.label());
+                }
+            }
+            if on {
+                format!("{}: {}", a.label(), mode.label())
+            } else {
+                format!("{} mode: {} (turn switch On to activate)", a.label(), mode.label())
+            }
+        }
+    }
+}
+
+/// Active index of the 1-click Smart RAM Preset bar (`0` = Max RAM Saver, `1` = Side by Side, `2` = Windows 11 Only).
+pub fn smart_preset_state(store: &Store) -> usize {
+    let (shell_on, shell_mode) = module_state(store, ModuleId::Shell);
+    let (files_on, files_mode) = module_state(store, ModuleId::Files);
+    if !shell_on && !files_on {
+        return 2;
+    }
+    if shell_mode == ModuleMode::SideBySide || (files_on && files_mode == ModuleMode::SideBySide) {
+        return 1;
+    }
+    0
+}
+
+/// Apply one of the 3 beginner-friendly Smart RAM Presets (`0` Max RAM Saver, `1` Side by Side, `2` Windows 11 Only).
+pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
+    let dir = install_dir();
+    match idx {
+        0 => {
+            let _ = store.set("shell", "shell_mode", Some("replace"));
+            let _ = store.set("shell", "startup_full", Some("1"));
+            let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
+            let _ = store.set("files", "own", Some("1"));
+            let _ = store.set("files", "mode", Some("replace"));
+            let _ = store.set("governor", "profile", Some("aggressive"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("1"));
+                let _ = store.set("apps", &format!("{}_mode", a.key()), Some("replace"));
+                let _ = stop_windows_counterparts(a);
+            }
+            let _ = close_cabinet_windows();
+            crate::apps::sync();
+            sync_startup_if_enabled();
+            let _ = set_governor_running(true, &dir);
+            let _ = start_aether_shell(&dir);
+            "Max RAM Saver applied · AetherRS replaces Explorer, background hosts & built-in apps".into()
+        }
+        1 => {
+            let _ = store.set("shell", "shell_mode", Some("sidebyside"));
+            let _ = store.set("shell", "startup_full", Some("0"));
+            let _ = store.set("files", "own", Some("1"));
+            let _ = store.set("files", "mode", Some("sidebyside"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("1"));
+                let _ = store.set("apps", &format!("{}_mode", a.key()), Some("sidebyside"));
+            }
+            crate::apps::sync();
+            sync_startup_if_enabled();
+            let _ = start_aether_side_by_side(&dir);
+            "Side by Side applied · AetherRS runs alongside Windows Explorer & built-in apps".into()
+        }
+        _ => {
+            let (stopped, _) = stop_all_aether_processes(&dir, true);
+            let _ = store.set("files", "own", Some("0"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("0"));
+            }
+            crate::apps::sync();
+            format!("Windows 11 Only applied · restored Windows 11 desktop first & stopped {stopped} process(es)")
+        }
+    }
+}
+
+/// Gracefully close stock Windows File Explorer folder windows (`CabinetWClass`) without killing the desktop shell.
+fn close_cabinet_windows() -> usize {
+    let cls = to_wide_z("CabinetWClass");
+    let mut after: Option<HWND> = None;
+    let mut closed = 0usize;
+    for _ in 0..32 {
+        let h = unsafe { FindWindowExW(None, after, pcw(&cls), PCWSTR::null()) }.unwrap_or_default();
+        if h.0.is_null() {
+            break;
+        }
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        closed += 1;
+        after = Some(h);
+    }
+    closed
+}
+
+/// Gracefully post `WM_CLOSE` to top-level windows belonging to `exe_name` so unsaved documents are never lost.
+fn close_windows_for_exe(exe_name: &str) -> usize {
+    let mut pids: Vec<u32> = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                        pids.push(pe.th32ProcessID);
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    if pids.is_empty() {
+        return 0;
+    }
+    struct Ctx {
+        pids: Vec<u32>,
+        closed: usize,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && ctx.pids.contains(&pid) {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            ctx.closed += 1;
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { pids, closed: 0 };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.closed
+}
+
+fn stop_windows_counterparts(a: AppMod) -> usize {
+    let mut n = 0usize;
+    for &exe in a.win_exes() {
+        if exe.eq_ignore_ascii_case("SearchHost.exe") {
+            n += terminate_by_name(exe);
+        } else {
+            n += close_windows_for_exe(exe);
+        }
+    }
+    n
+}
+
+fn start_aether_side_by_side(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // If currently in Full Shell mode (Explorer stopped), restore Windows 11 Explorer FIRST,
+    // then run aethershell.exe alongside Explorer.
+    if !explorer_taskbar_ready() {
+        let _ = crate::reg::set_our_dword("StopRequested", 1);
+        let shell_exe = dir.join("aethershell.exe");
+        if is_process_running("aethershell.exe") && shell_exe.is_file() {
+            if let Ok(mut c) = std::process::Command::new(&shell_exe)
+                .arg("--exit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                let _ = c.wait();
+            }
+            for _ in 0..25 {
+                if !is_process_running("aethershell.exe") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        if !explorer_taskbar_ready() {
+            let exp_path = std::env::var("SystemRoot")
+                .map(|r| PathBuf::from(r).join("explorer.exe"))
+                .ok()
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+            let _ = std::process::Command::new(&exp_path).spawn();
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if explorer_taskbar_ready() {
+                    break;
+                }
+            }
+        }
+        let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+    }
+
+    if shell_running() || is_process_running("aethershell.exe") {
+        return "AetherRS is already running Side by Side with Windows Explorer".into();
+    }
+    let shell_exe = dir.join("aethershell.exe");
+    if !shell_exe.is_file() {
+        return format!("aethershell.exe not found in {}", dir.display());
+    }
+    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+        Ok(_) => "AetherRS started Side by Side with Windows Explorer".into(),
+        Err(_) => "Could not launch aethershell.exe".into(),
     }
 }
 
@@ -941,7 +1482,7 @@ pub fn startup_command_for(dir: &Path, full_shell: bool) -> String {
     }
 }
 
-/// Sync the existing `Run\AetherRS` startup entry when the user flips `[shell] startup_full`.
+/// Sync the existing `Run\AetherRS` startup entry when the user changes Shell mode.
 pub fn sync_startup_if_enabled() {
     if crate::reg::get_string(RUN_KEY, RUN_VAL).is_some() {
         let dir = install_dir();
@@ -956,16 +1497,12 @@ fn startup_enabled() -> bool {
 fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     if !enable {
         if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
-            return "Startup disabled — AetherRS will only run when you start it here".into();
+            return "Start with Windows: Off — AetherRS only runs when you turn it on here".into();
         }
-        return "Startup is already disabled".into();
+        return "Start with Windows is already Off".into();
     }
     let store = Store::new();
-    let full = store
-        .get("shell", "startup_full")
-        .and_then(|v| v.trim().parse::<i32>().ok())
-        .map(|n| n != 0)
-        .unwrap_or(true);
+    let full = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref()) == ModuleMode::Replace;
     let exe = dir.join(if full { "aetherboot.exe" } else { "aethershell.exe" });
     if !exe.is_file() {
         return format!("{} not found in {}", exe.file_name().and_then(|n| n.to_str()).unwrap_or("AetherRS"), dir.display());
@@ -973,9 +1510,9 @@ fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     let cmd = startup_command_for(dir, full);
     if crate::reg::set_string(RUN_KEY, RUN_VAL, &cmd) {
         if full {
-            "Startup enabled (Full Shell mode at Windows sign-in)".into()
+            "Start with Windows: On (AetherRS only / Full Shell mode)".into()
         } else {
-            "Startup enabled (side-by-side mode at Windows sign-in)".into()
+            "Start with Windows: On (Side by Side mode)".into()
         }
     } else {
         "Could not update Windows sign-in startup entry".into()
@@ -985,7 +1522,6 @@ fn set_startup_enabled(enable: bool, dir: &Path) -> String {
 fn start_aether_shell(dir: &Path) -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
 
     if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
         return "AetherRS Full Shell is already running".into();
@@ -1308,63 +1844,34 @@ fn query_system_mode(dir: &Path) -> String {
     format!("RAM: {ram} | Explorer: {exp} | Startup: {st_lbl} | Files: {fe} | TaskMgr: {tm} | Governor: {gov}")
 }
 
-fn toggle_ini_flag(
-    sec: &str,
-    key: &str,
-    default_on: bool,
-    what: &str,
-    on_label: &str,
-    off_label: &str,
-    sync_apps: bool,
-) -> String {
+fn set_governor_running(enable: bool, dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("aethergov.exe");
+    if !gov.is_file() {
+        return "aethergov.exe not found in install folder".into();
+    }
+    if !enable {
+        let _ = terminate_by_name("aethergov.exe");
+        let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
+        return "Resource Governor: Off · normal Windows process priorities restored".into();
+    }
     let store = Store::new();
-    let cur = store
-        .get(sec, key)
-        .and_then(|v| v.trim().parse::<i32>().ok())
-        .map(|n| n != 0)
-        .unwrap_or(default_on);
-    let next = !cur;
-    if !store.set(sec, key, Some(if next { "1" } else { "0" })) {
-        return format!("Could not update {what} in settings.ini");
+    if store.get("governor", "profile").is_some_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        let _ = store.set("governor", "profile", Some("balanced"));
     }
-    if sync_apps {
-        crate::apps::sync();
+    if is_process_running("aethergov.exe") {
+        return "Resource Governor is already running".into();
     }
-    let _ = notify_shell();
-    format!("{what} switched to {}", if next { on_label } else { off_label })
-}
-
-fn set_explorer_mode(keep_active: bool, dir: &Path) -> String {
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
-    if keep_active {
-        if is_explorer_shell() {
-            return "Windows Explorer is already active (side-by-side mode)".into();
-        }
-        if crate::shell_ipc::ask_shell_open("aether:switch-explorer") {
-            return "Switching back to Windows Explorer (side-by-side mode)...".into();
-        }
-        let _ = std::process::Command::new("explorer.exe").spawn();
-        return "Started Windows Explorer (explorer.exe)".into();
+    match std::process::Command::new(&gov)
+        .args(["run", "--tersembunyi"])
+        .current_dir(dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(_) => "Resource Governor: On (background RAM & EcoQoS optimizer active)".into(),
+        Err(_) => "Could not start aethergov.exe".into(),
     }
-    if !is_explorer_shell() {
-        return "Windows Explorer is already disabled (Full Shell mode active)".into();
-    }
-    let boot = dir.join("aetherboot.exe");
-    if !boot.is_file() {
-        return "aetherboot.exe not found in install folder".into();
-    }
-    let text = to_wide_z(
-        "Disable Windows Explorer and switch to AetherRS Full Shell mode?\n\n\
-         Open File Explorer windows will close; all other app windows stay open.\n\
-         You can restore Windows 11 desktop anytime from AetherRS > Home > Stop.",
-    );
-    let caption = to_wide_z("AetherRS — Full Shell Mode");
-    let r = unsafe { MessageBoxW(None, pcw(&text), pcw(&caption), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) };
-    if r != IDYES {
-        return "Cancelled — Windows Explorer remains active".into();
-    }
-    let _ = std::process::Command::new(&boot).arg("--switch").current_dir(dir).spawn();
-    "Switching to Full Shell mode (disabling Windows Explorer)...".into()
 }
 
 fn gov_apply_now(dir: &Path) -> String {
@@ -1395,33 +1902,6 @@ fn gov_restore_now(dir: &Path) -> String {
         "Restored normal EcoQoS, RAM, and GPU priorities for all user processes".into()
     } else {
         "Could not run aethergov.exe restore".into()
-    }
-}
-
-fn gov_toggle_daemon(dir: &Path) -> String {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let gov = dir.join("aethergov.exe");
-    if !gov.is_file() {
-        return "aethergov.exe not found in install folder".into();
-    }
-    if is_process_running("aethergov.exe") {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "aethergov.exe", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
-        "Resource Governor stopped and process priorities restored".into()
-    } else {
-        match std::process::Command::new(&gov)
-            .args(["run", "--tersembunyi"])
-            .current_dir(dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-        {
-            Ok(_) => "Resource Governor started in background".into(),
-            Err(_) => "Could not start aethergov.exe".into(),
-        }
     }
 }
 
