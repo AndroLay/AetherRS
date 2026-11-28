@@ -269,28 +269,33 @@ try {
     # 5a2. Start menu folder "AetherRS": AetherRS Settings and the on/off switches.
     $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
     $menuDir = Join-Path $programs 'AetherRS'
-    if (-not (Test-Path -LiteralPath $menuDir)) { New-Item -ItemType Directory -Path $menuDir | Out-Null }
-    $wsh = New-Object -ComObject WScript.Shell
-    foreach ($s in @(
-            @{ Name = 'AetherRS Settings'; Exe = $setPath; Args = ''; Desc = 'Settings for the AetherRS shell' },
-            @{ Name = 'AetherRS On'; Exe = $bootPath; Args = '--switch'; Desc = 'Switch to the full AetherRS shell' },
-            @{ Name = 'AetherRS Off'; Exe = $shellPath; Args = '--exit'; Desc = 'Close AetherRS and return to Windows Explorer' }
-        )) {
-        if (-not (Test-Path -LiteralPath $s.Exe)) { continue }
-        $lnk = $wsh.CreateShortcut((Join-Path $menuDir ($s.Name + '.lnk')))
-        $lnk.TargetPath = $s.Exe
-        $lnk.Arguments = $s.Args
-        $lnk.WorkingDirectory = $dir
-        $lnk.IconLocation = "$($s.Exe),0"
-        $lnk.Description = $s.Desc
-        $lnk.Save()
-    }
-    $oldMenu = Join-Path $programs 'AetherRS'
-    if (Test-Path -LiteralPath $oldMenu) {
-        foreach ($n in @('AetherRS On.lnk', 'AetherRS Off.lnk')) {
-            Remove-Item -LiteralPath (Join-Path $oldMenu $n) -ErrorAction SilentlyContinue
+    try {
+        if (-not (Test-Path -LiteralPath $menuDir)) { New-Item -ItemType Directory -Path $menuDir -Force | Out-Null }
+        $wsh = New-Object -ComObject WScript.Shell
+        foreach ($s in @(
+                @{ Name = 'AetherRS Settings'; Exe = $setPath; Args = ''; Desc = 'Settings for the AetherRS shell' },
+                @{ Name = 'AetherRS On'; Exe = $bootPath; Args = '--switch'; Desc = 'Switch to the full AetherRS shell' },
+                @{ Name = 'AetherRS Off'; Exe = $shellPath; Args = '--exit'; Desc = 'Close AetherRS and return to Windows Explorer' }
+            )) {
+            if (-not (Test-Path -LiteralPath $s.Exe)) { continue }
+            $lnkPath = Join-Path $menuDir ($s.Name + '.lnk')
+            try {
+                if (Test-Path -LiteralPath $lnkPath) {
+                    Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
+                }
+                $lnk = $wsh.CreateShortcut($lnkPath)
+                $lnk.TargetPath = $s.Exe
+                $lnk.Arguments = $s.Args
+                $lnk.WorkingDirectory = $dir
+                $lnk.IconLocation = "$($s.Exe),0"
+                $lnk.Description = $s.Desc
+                $lnk.Save()
+            } catch {
+                "Warning: skipped Start Menu shortcut '$($s.Name)' ($($_.Exception.Message))."
+            }
         }
-        if (-not (Get-ChildItem -LiteralPath $oldMenu -Force)) { Remove-Item -LiteralPath $oldMenu }
+    } catch {
+        "Warning: skipped Start Menu shortcuts ($($_.Exception.Message))."
     }
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).
