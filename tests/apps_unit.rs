@@ -1,0 +1,224 @@
+//! Unit tests for pure logic across AetherRS apps (Calculator, Disk Cleanup, System Tools, Apps registry metadata).
+
+use std::path::PathBuf;
+use w12::admin::data::{list_devices, list_registry, list_services, list_volumes, RegRoot};
+use w12::apps::{default_apps_uri, ALL_APPS, APPS, PHOTOS};
+use w12::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
+use w12::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
+
+#[test]
+fn calc_standard_arithmetic_and_div_zero() {
+    let mut e = CalcEngine::new();
+    for ch in "123".chars() {
+        e.input_digit(ch);
+    }
+    e.apply_op(Op::Add);
+    for ch in "456".chars() {
+        e.input_digit(ch);
+    }
+    e.equals();
+    assert_eq!(e.display, "579");
+
+    e.apply_op(Op::Div);
+    e.input_digit('0');
+    e.equals();
+    assert!(e.error.is_some());
+}
+
+#[test]
+fn calc_scientific_and_programmer_and_converter() {
+    let mut e = CalcEngine::new();
+    e.mode = Mode::Scientific;
+    e.input_digit('5');
+    e.unary("fact");
+    assert_eq!(e.display, "120");
+
+    e.clear_all();
+    e.mode = Mode::Programmer;
+    e.radix = Radix::Hex;
+    e.input_digit('F');
+    e.input_digit('F');
+    assert_eq!(e.prog_val, 255);
+    assert_eq!(e.fmt_radix(e.prog_val, Radix::Bin), "11111111");
+
+    e.clear_all();
+    e.mode = Mode::Converter;
+    e.conv_kind = ConvKind::Temperature;
+    e.conv_from = 0; // C
+    e.conv_to = 1; // F
+    for ch in "100".chars() {
+        e.input_digit(ch);
+    }
+    assert!((e.convert_result() - 212.0).abs() < 1e-6);
+
+    assert_eq!(fmt_with_commas("1234567.89"), "1,234,567.89");
+    assert_eq!(fmt_num(2.5), "2.5");
+}
+
+#[test]
+fn cleanup_sandbox_scan_dry_run_and_clean() {
+    assert_eq!(fmt_bytes(0), "0 B");
+    assert_eq!(fmt_bytes(2048), "2.0 KB");
+    assert_eq!(fmt_bytes(5 * 1024 * 1024), "5.0 MB");
+
+    let sb: PathBuf = std::env::temp_dir().join(format!("aetherrs_unit_sb_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sb);
+    std::fs::create_dir_all(sb.join("Temp")).unwrap();
+    std::fs::create_dir_all(sb.join("Cache")).unwrap();
+    std::fs::create_dir_all(sb.join("Logs")).unwrap();
+    std::fs::write(sb.join("Temp").join("a.tmp"), vec![b'x'; 1024]).unwrap();
+    std::fs::write(sb.join("Cache").join("b.db"), vec![b'y'; 2048]).unwrap();
+    std::fs::write(sb.join("Logs").join("c.log"), vec![b'z'; 512]).unwrap();
+
+    let cats = scan_categories("C:\\", Some(&sb));
+    assert_eq!(cats.len(), 3);
+    assert_eq!(cats[0].bytes, 1024);
+    assert_eq!(cats[1].bytes, 2048);
+    assert_eq!(cats[2].bytes, 512);
+    assert!(cats[0].checked && cats[1].checked && !cats[2].checked);
+
+    // Dry run must NOT delete files.
+    let dry = clean_selected(&cats, true);
+    assert_eq!(dry.freed_bytes, 3072);
+    assert_eq!(dry.deleted_files, 2);
+    assert!(sb.join("Temp").join("a.tmp").is_file());
+
+    // Real clean inside isolated temp sandbox deletes only checked categories.
+    let real = clean_selected(&cats, false);
+    assert_eq!(real.freed_bytes, 3072);
+    assert!(!sb.join("Temp").join("a.tmp").exists());
+    assert!(!sb.join("Cache").join("b.db").exists());
+    assert!(sb.join("Logs").join("c.log").is_file());
+
+    let _ = std::fs::remove_dir_all(&sb);
+}
+
+#[test]
+fn admin_live_queries_and_app_table_invariants() {
+    assert!(!list_volumes().is_empty());
+    assert!(!list_services().is_empty());
+    assert!(!list_devices().is_empty());
+    let (subs, vals) = list_registry(RegRoot::Hklm, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    assert!(!subs.is_empty() || !vals.is_empty());
+
+    let mut keys = std::collections::HashSet::new();
+    for a in ALL_APPS {
+        assert!(keys.insert(a.key), "duplicate app key {}", a.key);
+        assert!(a.exe.ends_with(".exe"));
+    }
+    assert!(APPS.len() >= 3);
+    assert!(default_apps_uri(&PHOTOS).contains("AetherRS%20Photos"));
+}
+
+#[test]
+fn photos_rotate_and_flip_bgra() {
+    // 2x1 image: left pixel = R(10), right pixel = R(20)
+    let px = vec![1, 2, 10, 255, 3, 4, 20, 255];
+    let (r90, w90, h90) = w12::photos::transform_bgra(&px, 2, 1, 1, false);
+    assert_eq!((w90, h90), (1, 2));
+    assert_eq!(&r90[0..4], &[1, 2, 10, 255]);
+    assert_eq!(&r90[4..8], &[3, 4, 20, 255]);
+
+    let (flipped, wf, hf) = w12::photos::transform_bgra(&px, 2, 1, 0, true);
+    assert_eq!((wf, hf), (2, 1));
+    assert_eq!(&flipped[0..4], &[3, 4, 20, 255]);
+    assert_eq!(&flipped[4..8], &[1, 2, 10, 255]);
+}
+
+#[test]
+fn media_subtitles_and_m3u_playlists() {
+    use w12::media::extras::{active_subtitle, parse_m3u_str, parse_subtitles};
+
+    let srt = "1\r\n00:00:01,500 --> 00:00:04,000\r\n<i>Hello</i> world\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\nSecond line\r\n";
+    let cues = parse_subtitles(srt);
+    assert_eq!(cues.len(), 2);
+    assert_eq!(active_subtitle(&cues, 2.0), Some("Hello world"));
+    assert_eq!(active_subtitle(&cues, 4.5), None);
+    assert_eq!(active_subtitle(&cues, 6.0), Some("Second line"));
+
+    let vtt = "WEBVTT\n\n00:02.000 --> 00:05.500\nWebVTT cue\n";
+    let vc = parse_subtitles(vtt);
+    assert_eq!(vc.len(), 1);
+    assert_eq!(active_subtitle(&vc, 3.0), Some("WebVTT cue"));
+
+    let m3u = "#EXTM3U\n#EXTINF:123,Song\ntrack1.mp3\nhttps://example.com/stream.mp3\n";
+    let base = std::path::Path::new(r"C:\Music");
+    let items = parse_m3u_str(m3u, base);
+    assert_eq!(items.len(), 2);
+    assert!(items[0].ends_with("track1.mp3"));
+    assert_eq!(items[1], "https://example.com/stream.mp3");
+}
+
+#[test]
+fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
+    use w12::fastsearch::filter_query_matches;
+    use w12::installer::{pack_bundle, read_embedded_bundle};
+
+    assert!(filter_query_matches("main.rs", "c:\\proj\\src", "*.rs proj"));
+    assert!(!filter_query_matches("main.txt", "c:\\proj\\src", "*.rs"));
+    assert!(filter_query_matches("cargo.toml", "c:\\proj", "toml"));
+
+    let sb = std::env::temp_dir().join(format!("aetherrs_pkg_unit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sb);
+    std::fs::create_dir_all(&sb).unwrap();
+    let stub = sb.join("aethersetup.exe");
+    let out = sb.join("AetherRS-Setup.exe");
+    std::fs::write(&stub, b"MZ_FAKE_STUB_HEADER_12345").unwrap();
+    std::fs::write(sb.join("win12shell.exe"), b"SHELL_PAYLOAD").unwrap();
+    std::fs::write(sb.join("aethercalc.exe"), b"CALC_PAYLOAD_DATA").unwrap();
+
+    let count = pack_bundle(&stub, &sb, &out).unwrap();
+    assert_eq!(count, 2);
+    let meta = read_embedded_bundle(&out).expect("bundle trailer must parse");
+    assert_eq!(meta.stub_size, 25);
+    assert_eq!(meta.entries.len(), 2);
+    assert_eq!(meta.entries[0].name, "win12shell.exe");
+    assert_eq!(meta.entries[0].size, 13);
+    assert_eq!(meta.entries[1].name, "aethercalc.exe");
+    assert_eq!(meta.entries[1].size, 17);
+
+    // Repacking from an already-packed exe must strip the old trailer cleanly.
+    let out2 = sb.join("AetherRS-Setup-repack.exe");
+    let count2 = pack_bundle(&out, &sb, &out2).unwrap();
+    assert_eq!(count2, 2);
+    assert_eq!(std::fs::metadata(&out).unwrap().len(), std::fs::metadata(&out2).unwrap().len());
+
+    let _ = std::fs::remove_dir_all(&sb);
+}
+
+#[test]
+fn explorer_address_bar_word_boundaries() {
+    use w12::fm_logic::{w12_edit_next_word, w12_edit_prev_word};
+
+    let path: Vec<u16> = r"C:\Users\andro\Pictures\win12-shell-rust".encode_utf16().collect();
+    // Ctrl+Backspace / Ctrl+Left stepping back segment by segment:
+    let p1 = w12_edit_prev_word(&path, path.len());
+    assert_eq!(String::from_utf16_lossy(&path[..p1]), r"C:\Users\andro\Pictures\win12-shell-");
+    let p2 = w12_edit_prev_word(&path, p1);
+    assert_eq!(String::from_utf16_lossy(&path[..p2]), r"C:\Users\andro\Pictures\win12-");
+    let p3 = w12_edit_prev_word(&path, p2);
+    assert_eq!(String::from_utf16_lossy(&path[..p3]), r"C:\Users\andro\Pictures\");
+    let p4 = w12_edit_prev_word(&path, p3);
+    assert_eq!(String::from_utf16_lossy(&path[..p4]), r"C:\Users\andro\");
+    let p5 = w12_edit_prev_word(&path, p4);
+    assert_eq!(String::from_utf16_lossy(&path[..p5]), r"C:\Users\");
+    let p6 = w12_edit_prev_word(&path, p5);
+    assert_eq!(String::from_utf16_lossy(&path[..p6]), r"C:\");
+    let p7 = w12_edit_prev_word(&path, p6);
+    assert_eq!(p7, 0);
+
+    // Ctrl+Delete / Ctrl+Right stepping forward segment by segment:
+    let n1 = w12_edit_next_word(&path, 0);
+    assert_eq!(String::from_utf16_lossy(&path[n1..]), r"Users\andro\Pictures\win12-shell-rust");
+    let n2 = w12_edit_next_word(&path, n1);
+    assert_eq!(String::from_utf16_lossy(&path[n2..]), r"andro\Pictures\win12-shell-rust");
+    let n3 = w12_edit_next_word(&path, n2);
+    assert_eq!(String::from_utf16_lossy(&path[n3..]), r"Pictures\win12-shell-rust");
+
+    // Plain words with spaces (search box):
+    let words: Vec<u16> = "hello   world".encode_utf16().collect();
+    assert_eq!(w12_edit_prev_word(&words, words.len()), 8);
+    assert_eq!(w12_edit_prev_word(&words, 8), 0);
+    assert_eq!(w12_edit_next_word(&words, 0), 8);
+    assert_eq!(w12_edit_next_word(&words, 8), words.len());
+}

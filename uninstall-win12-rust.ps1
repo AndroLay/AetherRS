@@ -80,10 +80,10 @@ foreach ($folder in @('AetherRS', 'Win12 Shell')) {
     }
 }
 
-# 3a2. Remove the file-handler registration of the AetherRS apps (Photos, Media Player): ProgIDs, Open with entries,
+# 3a2. Remove the file-handler registration of the AetherRS apps (Photos, Media Player, Notepad): ProgIDs, Open with entries,
 #      Default apps capabilities. Files whose default was an AetherRS app go back to asking Windows.
 $classes = 'HKCU:\Software\Classes'
-foreach ($k in @('AetherRS.Photos.Image', 'Applications\aetherphotos.exe', 'AetherRS.MediaPlayer.Audio', 'AetherRS.MediaPlayer.Video', 'Applications\aethermedia.exe')) {
+foreach ($k in @('AetherRS.Photos.Image', 'Applications\aetherphotos.exe', 'AetherRS.MediaPlayer.Audio', 'AetherRS.MediaPlayer.Video', 'Applications\aethermedia.exe', 'AetherRS.Notepad.Text', 'Applications\aethernotepad.exe')) {
     if (Test-Path -LiteralPath "$classes\$k") {
         Log-Step "Removing file handler $k"
         if (-not $DryRun) { Remove-Item -LiteralPath "$classes\$k" -Recurse -Force -ErrorAction SilentlyContinue }
@@ -99,7 +99,7 @@ Get-ChildItem -LiteralPath $classes -ErrorAction SilentlyContinue | Where-Object
     }
 }
 $regApps = 'HKCU:\Software\RegisteredApplications'
-foreach ($n in @('AetherRS Photos', 'AetherRS Media Player')) {
+foreach ($n in @('AetherRS Photos', 'AetherRS Media Player', 'AetherRS Notepad')) {
     if ((Get-ItemProperty -LiteralPath $regApps -Name $n -ErrorAction SilentlyContinue).$n) {
         Log-Step "Removing Default apps entry $n"
         if (-not $DryRun) { Remove-ItemProperty -LiteralPath $regApps -Name $n -ErrorAction SilentlyContinue }
