@@ -1,0 +1,61 @@
+AetherRS — Third-Party Software Notices
+=======================================
+
+AetherRS is an independent software project copyright (c) 2026 AndroLay.
+Its release binaries statically link the following open-source Rust crates,
+used in accordance with their respective MIT / Apache-2.0 licenses:
+
+1. Microsoft `windows-rs` crates
+   - `windows` (0.61.x)
+   - `windows-core` (0.61.x)
+   - `windows-numerics` (0.2.x)
+   - `windows-collections`, `windows-future`, `windows-implement`,
+     `windows-interface`, `windows-link`, `windows-result`,
+     `windows-strings`, `windows-threading`
+   Copyright (c) Microsoft Corporation.
+   Licensed under either the MIT License or the Apache License, Version 2.0.
+   Repository: https://github.com/microsoft/windows-rs
+
+2. Rust Build-Time Procedural Macro Crates (compile-time only)
+   - `proc-macro2`, `quote`, `syn`, `unicode-ident`
+   Licensed under either the MIT License or the Apache License, Version 2.0.
+
+MIT License Summary
+-------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Apache License 2.0 Summary
+--------------------------
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use these files except in compliance with the License. You may obtain a copy
+of the License at http://www.apache.org/licenses/LICENSE-2.0.
+
+External Public Services (Optional Runtime Feature)
+---------------------------------------------------
+- LRCLIB (https://lrclib.net): Used optionally by the media notch to fetch
+  time-synced song lyrics with a standard `User-Agent: AetherRS/0.1` header.
+
+Trademarks & Non-Affiliation
+----------------------------
+AetherRS is an independent project and is not affiliated with, endorsed by,
+or sponsored by Microsoft Corporation. Windows, File Explorer, Task Manager,
+and Microsoft Store are trademarks or registered trademarks of Microsoft
+Corporation. All icons and visual assets in `assets/` are original AetherRS
+artwork generated programmatically by `assets/logo/gen-logo.ps1` and
+`scripts/gen-icons.ps1`.

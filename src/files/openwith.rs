@@ -1,6 +1,7 @@
-//! Accurate Windows "Open with" handler enumeration (SHAssocEnumHandlers), menu icon loading
-//! (Win32 icons + WIC UWP PNG logos), and a centered Win11 Mica "Open with" dialog with
-//! "Always" and "Just once" actions.
+//! Accurate Windows "Open with" handler enumeration (`SHAssocEnumHandlers` + installed app
+//! discovery), menu icon loading (Win32 icons + WIC UWP PNG logos), and an aesthetic,
+//! centered Win11 Mica "Open with" picker with live search, smooth draggable scrolling,
+//! and "Always" / "Just once" actions.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -27,11 +28,16 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_INPROC_SERVER,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+};
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
+    EnableWindow, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_BACK, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR,
+    VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
@@ -39,7 +45,6 @@ use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHLoadIndirectString, ShellExecuteW, ASSOC_FILTER_NONE, SHFILEINFOW,
     SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
@@ -50,14 +55,15 @@ use crate::wide::{from_wide, pcw, to_wide_z};
 pub const OW_CMD_FIRST: u32 = 0x6000;
 pub const OW_CMD_CHOOSE: u32 = 0x7F00;
 
-/// One registered application that can open a file type.
+/// One registered or discovered application that can open a file type.
 pub struct AssocApp {
     pub ui_name: String,
     pub raw_name: String,
     pub icon_path: String,
     pub icon_idx: i32,
     pub recommended: bool,
-    pub handler: IAssocHandler,
+    pub subtitle: String,
+    pub handler: Option<IAssocHandler>,
 }
 
 fn take_cotask_pwstr(p: PWSTR) -> String {
@@ -77,23 +83,39 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
     s
 }
 
-/// Enumerate all applications Windows knows can open `file_path`, split cleanly into
-/// Recommended apps first (in Windows order) followed by Other apps (alphabetical), deduplicated.
-pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
-    let ext = match file_path.extension().and_then(|e| e.to_str()) {
-        Some(e) if !e.is_empty() => format!(".{e}"),
-        // Extensionless files: fall back to .txt so text editors and general apps are offered.
-        _ => ".txt".to_string(),
+/// Returns `true` if Windows currently has a default association registered for `file_path`'s extension.
+pub fn has_default_assoc(file_path: &Path) -> bool {
+    let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
+        return false;
     };
-    let ext_w = to_wide_z(&ext);
+    if matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1"
+    ) {
+        return true;
+    }
+    default_app_name(&format!(".{ext}")).is_some()
+}
+
+fn clean_subtitle(raw: &str, recommended: bool) -> String {
+    let base = Path::new(raw.trim().trim_matches('"'))
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if !base.is_empty() && base.to_ascii_lowercase().ends_with(".exe") {
+        base.to_string()
+    } else if recommended {
+        "Recommended app".into()
+    } else {
+        "Installed app".into()
+    }
+}
+
+fn enum_sh_assoc(ext: &str, mark_recommended: bool, rec: &mut Vec<AssocApp>, other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
+    let ext_w = to_wide_z(ext);
     let Ok(en) = (unsafe { SHAssocEnumHandlers(pcw(&ext_w), ASSOC_FILTER_NONE) }) else {
-        return Vec::new();
+        return;
     };
-
-    let mut rec: Vec<AssocApp> = Vec::new();
-    let mut other: Vec<AssocApp> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-
     for _ in 0..128 {
         let mut slot: [Option<IAssocHandler>; 1] = [None];
         let mut got = 0u32;
@@ -105,7 +127,7 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
         if ui_name.trim().is_empty() {
             continue;
         }
-        let key = ui_name.to_ascii_lowercase();
+        let key = ui_name.trim().to_ascii_lowercase();
         let raw_name = unsafe { h.GetName() }.map(take_cotask_pwstr).unwrap_or_default();
         let (icon_path, icon_idx) = {
             let mut p = PWSTR::null();
@@ -116,17 +138,24 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
                 (String::new(), 0)
             }
         };
-        let recommended = unsafe { h.IsRecommended() } == S_OK;
-        let app = AssocApp { ui_name, raw_name, icon_path, icon_idx, recommended, handler: h };
-        if let Some(pos) = seen.iter().position(|k| *k == key) {
-            // If we already saw a non-recommended copy and now find a recommended one, promote it.
+        let is_rec = mark_recommended && (unsafe { h.IsRecommended() } == S_OK);
+        let subtitle = clean_subtitle(&raw_name, is_rec);
+        let app = AssocApp {
+            ui_name: ui_name.trim().to_string(),
+            raw_name,
+            icon_path,
+            icon_idx,
+            recommended: is_rec,
+            subtitle,
+            handler: Some(h),
+        };
+        if seen.iter().any(|k| *k == key) {
             if app.recommended {
                 if let Some(oi) = other.iter().position(|a| a.ui_name.eq_ignore_ascii_case(&app.ui_name)) {
                     other.remove(oi);
                     rec.push(app);
                 }
             }
-            let _ = pos;
             continue;
         }
         seen.push(key);
@@ -136,10 +165,231 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
             other.push(app);
         }
     }
+}
+
+fn reg_read_default_str(hkey: HKEY) -> Option<String> {
+    let mut ty = REG_VALUE_TYPE(0);
+    let mut sz = 0u32;
+    let r = unsafe { RegQueryValueExW(hkey, PCWSTR::null(), None, Some(&mut ty), None, Some(&mut sz)) };
+    if r.is_err() || sz < 2 || (ty != REG_SZ && ty != REG_EXPAND_SZ) {
+        return None;
+    }
+    let mut buf = vec![0u16; (sz as usize / 2) + 2];
+    let r = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR::null(),
+            None,
+            Some(&mut ty),
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut sz),
+        )
+    };
+    if r.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let raw = String::from_utf16_lossy(&buf[..len]).trim().trim_matches('"').to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.contains('%') {
+        let mut out = vec![0u16; 1024];
+        let src = to_wide_z(&raw);
+        let n = unsafe {
+            windows::Win32::System::Environment::ExpandEnvironmentStringsW(pcw(&src), Some(&mut out))
+        } as usize;
+        if n > 1 && n <= out.len() {
+            return Some(String::from_utf16_lossy(&out[..n - 1]).trim().trim_matches('"').to_string());
+        }
+    }
+    Some(raw)
+}
+
+fn friendly_name_for_exe(exe_path: &Path) -> String {
+    let stem = exe_path.file_stem().and_then(|s| s.to_str()).unwrap_or("App");
+    let lower = stem.to_ascii_lowercase();
+    match lower.as_str() {
+        "aethernotepad" => "AetherRS Notepad".into(),
+        "aetherphotos" => "AetherRS Photos".into(),
+        "aethermedia" => "AetherRS Media Player".into(),
+        "aetherpaint" => "AetherRS Paint".into(),
+        "aethersnip" => "AetherRS Snipping Tool".into(),
+        "code" => "Visual Studio Code".into(),
+        "cursor" => "Cursor".into(),
+        "notepad++" => "Notepad++".into(),
+        "chrome" => "Google Chrome".into(),
+        "msedge" => "Microsoft Edge".into(),
+        "firefox" => "Mozilla Firefox".into(),
+        "brave" => "Brave Browser".into(),
+        "vlc" => "VLC media player".into(),
+        "7zfm" => "7-Zip File Manager".into(),
+        "winrar" => "WinRAR".into(),
+        "mspaint" => "Paint".into(),
+        "notepad" => "Notepad".into(),
+        "wordpad" => "WordPad".into(),
+        "winword" => "Microsoft Word".into(),
+        "excel" => "Microsoft Excel".into(),
+        "powerpnt" => "Microsoft PowerPoint".into(),
+        "acrord32" | "acrobat" => "Adobe Acrobat".into(),
+        "sublime_text" => "Sublime Text".into(),
+        "devenv" => "Visual Studio".into(),
+        _ => {
+            let mut chars = stem.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "App".into(),
+            }
+        }
+    }
+}
+
+fn skip_helper_exe(stem_low: &str) -> bool {
+    matches!(
+        stem_low,
+        "cmd" | "powershell" | "pwsh" | "conhost" | "regedit" | "taskmgr" | "mmc"
+            | "rundll32" | "msiexec" | "setup" | "unins000" | "uninstall" | "update"
+            | "updater" | "crashhandler" | "win12shell" | "win12boot" | "win12gov"
+            | "win12guard" | "win12files" | "aethersetup" | "aethercopy" | "aethersettings"
+            | "aethertaskmgr" | "aethervolmixer" | "aetheradmin" | "aethercleanup"
+            | "aethersearch" | "aethercam" | "aethercalc" | "aetherclock" | "explorer"
+            | "iexplore" | "wmplayer" | "write" | "pbrush" | "cmmgr32" | "table30"
+    ) || stem_low.contains("uninst")
+        || stem_low.contains("helper")
+        || stem_low.contains("daemon")
+        || stem_low.contains("service")
+}
+
+/// Add AetherRS native file-capable apps + registered desktop App Paths so the Open With picker
+/// always offers a comprehensive, selectable, scrollable list of real installed apps.
+fn append_installed_apps(other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
+    let dir = crate::log::exe_dir();
+    let aether_apps = [
+        ("AetherRS Notepad", "aethernotepad.exe"),
+        ("AetherRS Photos", "aetherphotos.exe"),
+        ("AetherRS Media Player", "aethermedia.exe"),
+        ("AetherRS Paint", "aetherpaint.exe"),
+        ("AetherRS Snipping Tool", "aethersnip.exe"),
+    ];
+    for (ui, exe) in aether_apps {
+        let key = ui.to_ascii_lowercase();
+        let p = dir.join(exe);
+        if p.is_file() && !seen.iter().any(|k| *k == key) {
+            seen.push(key);
+            let ps = p.to_string_lossy().into_owned();
+            other.push(AssocApp {
+                ui_name: ui.into(),
+                raw_name: ps.clone(),
+                icon_path: ps,
+                icon_idx: 0,
+                recommended: false,
+                subtitle: exe.into(),
+                handler: None,
+            });
+        }
+    }
+
+    let subkey = to_wide_z(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut hparent = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, pcw(&subkey), Some(0), KEY_READ, &mut hparent) }.is_err() {
+            continue;
+        }
+        for idx in 0..256u32 {
+            let mut name_buf = [0u16; 260];
+            let mut name_len = name_buf.len() as u32;
+            let er = unsafe {
+                RegEnumKeyExW(
+                    hparent,
+                    idx,
+                    Some(PWSTR(name_buf.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            };
+            if er.is_err() {
+                break;
+            }
+            let kname = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            if !kname.to_ascii_lowercase().ends_with(".exe") {
+                continue;
+            }
+            let stem_low = Path::new(&kname)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if stem_low.is_empty() || skip_helper_exe(&stem_low) {
+                continue;
+            }
+            let kw = to_wide_z(&kname);
+            let mut hsub = HKEY::default();
+            if unsafe { RegOpenKeyExW(hparent, pcw(&kw), Some(0), KEY_READ, &mut hsub) }.is_err() {
+                continue;
+            }
+            let path_opt = reg_read_default_str(hsub);
+            let _ = unsafe { RegCloseKey(hsub) };
+            let Some(exe_str) = path_opt else { continue };
+            let exe_p = Path::new(&exe_str);
+            if !exe_p.is_file() {
+                continue;
+            }
+            let ui_name = friendly_name_for_exe(exe_p);
+            let key = ui_name.to_ascii_lowercase();
+            if seen.iter().any(|k| *k == key) {
+                continue;
+            }
+            seen.push(key);
+            other.push(AssocApp {
+                ui_name,
+                raw_name: exe_str.clone(),
+                icon_path: exe_str,
+                icon_idx: 0,
+                recommended: false,
+                subtitle: kname,
+                handler: None,
+            });
+        }
+        let _ = unsafe { RegCloseKey(hparent) };
+    }
+}
+
+/// Enumerate all applications Windows knows can open `file_path`, split cleanly into
+/// Recommended apps first (in Windows order) followed by Other apps (alphabetical), deduplicated,
+/// supplemented with installed desktop apps so the picker is never empty.
+pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
+    let ext = match file_path.extension().and_then(|e| e.to_str()) {
+        Some(e) if !e.is_empty() => format!(".{e}"),
+        // Extensionless files: fall back to .txt so text editors and general apps are offered.
+        _ => ".txt".to_string(),
+    };
+
+    let mut rec: Vec<AssocApp> = Vec::new();
+    let mut other: Vec<AssocApp> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    enum_sh_assoc(&ext, true, &mut rec, &mut other, &mut seen);
+    // If Windows returned few handlers for an uncommon/unknown extension, also include text/general handlers.
+    if rec.len() + other.len() < 8 && !ext.eq_ignore_ascii_case(".txt") {
+        enum_sh_assoc(".txt", false, &mut rec, &mut other, &mut seen);
+    }
+    append_installed_apps(&mut other, &mut seen);
 
     other.sort_by(|a, b| a.ui_name.to_ascii_lowercase().cmp(&b.ui_name.to_ascii_lowercase()));
     rec.extend(other);
     rec
+}
+
+/// Pure helper: filter apps by case-insensitive query matching `ui_name` or `subtitle`.
+pub fn matches_app_filter(ui_name: &str, subtitle: &str, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    ui_name.to_ascii_lowercase().contains(&q) || subtitle.to_ascii_lowercase().contains(&q)
 }
 
 /// Expand a Windows PRI / indirect resource string (`@{PackageFullName?ms-resource://...}`)
@@ -199,7 +449,6 @@ fn resolve_image_path(path: &str) -> Option<PathBuf> {
             return Some(cand);
         }
     }
-    // Scan directory for any file starting with `stem.` and ending with `.ext`.
     if let Ok(rd) = std::fs::read_dir(dir) {
         let prefix = format!("{}.", stem.to_ascii_lowercase());
         for ent in rd.flatten() {
@@ -314,7 +563,6 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
         let _ = DrawIconEx(dc, 0, 0, icon, size, size, 0, None, DI_NORMAL);
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
-        // Fix legacy icons that leave alpha = 0 on non-black pixels.
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, n);
         let has_alpha = px.iter().any(|&p| (p >> 24) != 0);
         if !has_alpha {
@@ -328,9 +576,30 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
     Some(bmp)
 }
 
+/// Load a file's shell icon at 32px for the dialog header.
+fn load_file_hicon(file_path: &Path) -> Option<HICON> {
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_else(|| ".txt".into());
+    let w = to_wide_z(&ext);
+    let mut sfi = SHFILEINFOW::default();
+    let r = unsafe {
+        SHGetFileInfoW(
+            pcw(&w),
+            windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_USEFILEATTRIBUTES,
+        )
+    };
+    (r != 0 && !sfi.hIcon.is_invalid()).then_some(sfi.hIcon)
+}
+
 /// Extract an HICON for an `AssocApp` at `size` px (supports both Win32 EXE/DLL icons and UWP PNG logos).
 pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
-    // 1. Check if icon_path points to a PNG/JPG UWP package logo.
     if let Some(img) = resolve_image_path(&app.icon_path) {
         let ext = img.extension().and_then(|e| e.to_str()).unwrap_or("");
         if ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("bmp") {
@@ -343,7 +612,6 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
             }
         }
     }
-    // 2. Try ExtractIconExW on icon_path + icon_idx.
     let src = if !app.icon_path.is_empty() { &app.icon_path } else { &app.raw_name };
     let clean = src.trim().trim_matches('"');
     if !clean.is_empty() {
@@ -363,7 +631,6 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
         if n > 0 && !picked.is_invalid() {
             return Some(picked);
         }
-        // Fallback: try the other slot or SHGetFileInfoW on the executable path.
         let mut sfi = SHFILEINFOW::default();
         let flags = SHGFI_ICON | if size < 24 { SHGFI_SMALLICON } else { Default::default() };
         let r = unsafe {
@@ -379,7 +646,6 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
             return Some(sfi.hIcon);
         }
     }
-    // 3. Fallback: try raw_name if different from icon_path.
     let raw = app.raw_name.trim().trim_matches('"');
     if !raw.is_empty() && raw != clean && Path::new(raw).is_file() {
         let w = to_wide_z(raw);
@@ -398,7 +664,6 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
             return Some(sfi.hIcon);
         }
     }
-    // 4. Generic app icon fallback.
     let mut sfi = SHFILEINFOW::default();
     let exe_w = to_wide_z(".exe");
     let flags = SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | if size < 24 { SHGFI_SMALLICON } else { Default::default() };
@@ -447,7 +712,6 @@ impl OpenWithMenu {
 }
 
 fn append_app_item(menu: HMENU, id: u32, app: &AssocApp, icon_px: i32, bitmaps: &mut Vec<HBITMAP>) {
-    // Escape '&' so app names like "A & B" do not turn into underline accelerators.
     let label = app.ui_name.replace('&', "&&");
     let w = to_wide_z(&label);
     let _ = unsafe { AppendMenuW(menu, MF_STRING, id as usize, pcw(&w)) };
@@ -463,8 +727,7 @@ fn append_app_item(menu: HMENU, id: u32, app: &AssocApp, icon_px: i32, bitmaps: 
     }
 }
 
-/// Build an accurate "Open with" submenu containing all recommended apps, other installed apps
-/// (inline when recommended count is small, plus a "More apps" submenu when there are many),
+/// Build an accurate "Open with" submenu containing all recommended apps, other installed apps,
 /// and "Choose another app..." which opens our centered Win11 Mica picker dialog.
 pub fn build_submenu(file_path: &Path, icon_px: i32) -> Option<OpenWithMenu> {
     let handlers = enumerate_handlers(file_path);
@@ -475,13 +738,10 @@ pub fn build_submenu(file_path: &Path, icon_px: i32) -> Option<OpenWithMenu> {
     let rec_count = handlers.iter().filter(|a| a.recommended).count();
     let other_count = handlers.len().saturating_sub(rec_count);
 
-    // 1. Recommended apps directly in the submenu (matching Windows' top list).
     for (i, app) in handlers.iter().enumerate().take(rec_count.min(14)) {
         append_app_item(menu, OW_CMD_FIRST + i as u32, app, icon_px, &mut bitmaps);
     }
 
-    // 2. Other apps: if there are few recommended apps (e.g. .toml, .rs, .md), show up to 6
-    // directly so the user sees useful apps right away, and place any overflow into "More apps".
     if other_count > 0 {
         let inline_other = if rec_count <= 2 { other_count.min(6) } else { 0 };
         if inline_other > 0 {
@@ -550,25 +810,49 @@ pub fn data_object_for_path(path: &Path) -> Option<IDataObject> {
 
 /// Invoke `app` on `file_path` (tries `IAssocHandler::Invoke` first, then direct exe launch).
 pub fn invoke_handler(owner: HWND, app: &AssocApp, data_obj: Option<&IDataObject>, file_path: &Path) -> bool {
-    let owned_do;
-    let pdo = match data_obj {
-        Some(d) => Some(d),
-        None => {
-            owned_do = data_object_for_path(file_path);
-            owned_do.as_ref()
-        }
-    };
-    if let Some(d) = pdo {
-        if unsafe { app.handler.Invoke(d) }.is_ok() {
-            return true;
+    if let Some(ref handler) = app.handler {
+        let owned_do;
+        let pdo = match data_obj {
+            Some(d) => Some(d),
+            None => {
+                owned_do = data_object_for_path(file_path);
+                owned_do.as_ref()
+            }
+        };
+        if let Some(d) = pdo {
+            if unsafe { handler.Invoke(d) }.is_ok() {
+                return true;
+            }
         }
     }
     let raw = app.raw_name.trim().trim_matches('"');
     if !raw.is_empty() && Path::new(raw).is_file() && launch_exe_with_file(owner, raw, file_path) {
         return true;
     }
-    // Fallback for AetherRS shell mode if a pure UWP app needs the UWP host.
     crate::shell_ipc::ask_shell_open(&file_path.to_string_lossy())
+}
+
+/// Register a per-user HKCU `Applications\<exe>` + `OpenWithProgids` entry for a direct desktop EXE
+/// when the user picks "Always" on a supplemental app without an `IAssocHandler`.
+fn register_user_exe_default(exe_path: &str, ui_name: &str, file_path: &Path) {
+    let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
+        return;
+    };
+    let Some(exe_name) = Path::new(exe_path).file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let progid = format!("AetherRS.Custom.{}", ext.to_ascii_lowercase());
+    let cmd = format!("\"{exe_path}\" \"%1\"");
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\Applications\{exe_name}"), "FriendlyAppName", ui_name);
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\Applications\{exe_name}\shell\open\command"), "", &cmd);
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\{progid}"), "", ui_name);
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\{progid}\DefaultIcon"), "", &format!("{exe_path},0"));
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\{progid}\shell\open\command"), "", &cmd);
+    let _ = crate::reg::set_string(&format!(r"Software\Classes\.{ext}\OpenWithProgids"), &progid, "");
+    // Only set HKCU default if no stronger UserChoice already owns the extension.
+    if default_app_name(&format!(".{ext}")).is_none() {
+        let _ = crate::reg::set_string(&format!(r"Software\Classes\.{ext}"), "", &progid);
+    }
 }
 
 /// Set `app` as default handler (when Windows permits `MakeDefault`) and invoke it on `file_path`.
@@ -578,8 +862,15 @@ pub fn make_default_and_invoke(
     data_obj: Option<&IDataObject>,
     file_path: &Path,
 ) -> bool {
-    let desc = to_wide_z(&app.ui_name);
-    let _ = unsafe { app.handler.MakeDefault(pcw(&desc)) };
+    if let Some(ref handler) = app.handler {
+        let desc = to_wide_z(&app.ui_name);
+        let _ = unsafe { handler.MakeDefault(pcw(&desc)) };
+    } else {
+        let raw = app.raw_name.trim().trim_matches('"');
+        if !raw.is_empty() && Path::new(raw).is_file() {
+            register_user_exe_default(raw, &app.ui_name, file_path);
+        }
+    }
     invoke_handler(owner, app, data_obj, file_path)
 }
 
@@ -590,8 +881,8 @@ fn browse_exe_and_open(owner: HWND, file_path: &Path) -> bool {
     }) else {
         return false;
     };
-    let title = to_wide_z("Open with...");
-    let f_name = to_wide_z("Programs (*.exe)");
+    let title = to_wide_z("Choose an app on your PC");
+    let f_name = to_wide_z("Applications (*.exe)");
     let f_spec = to_wide_z("*.exe");
     let filters = [COMDLG_FILTERSPEC { pszName: pcw(&f_name), pszSpec: pcw(&f_spec) }];
     unsafe {
@@ -611,18 +902,19 @@ fn browse_exe_and_open(owner: HWND, file_path: &Path) -> bool {
 }
 
 // ============================================================================
-// Centered Win11 Mica "Open with" dialog ("Always" / "Just once")
+// Centered Aesthetic Win11 Mica "Open with" dialog ("Always" / "Just once")
 // ============================================================================
 
 const DLG_CLASS: &str = "AetherRSOpenWithDlg";
-/// Command bar height (DIP).
-const FOOTER_H: f32 = 64.0;
+const HEADER_H: f32 = 114.0;
+const FOOTER_H: f32 = 84.0;
 
 struct RowEntry {
-    /// None = section header; Some(idx) = index into `apps`.
+    /// None = section header or utility link; Some(idx) = index into `apps`.
     app_idx: Option<usize>,
     label: String,
-    /// Link rows after the apps: 5 = Browse apps in the Microsoft Store, 2 = Choose an app on your PC.
+    sub: String,
+    /// Link rows after apps: 2 = Choose an app on your PC, 5 = Browse apps in the Microsoft Store.
     action: i32,
 }
 
@@ -630,16 +922,20 @@ struct DlgState {
     hwnd: HWND,
     owner: HWND,
     file_path: PathBuf,
+    file_name: String,
     ext_label: String,
+    file_icon: Option<HICON>,
     apps: Vec<AssocApp>,
-    /// The current default app for the file type, listed first under "Default app".
     default_idx: Option<usize>,
     icons: Vec<Option<HICON>>,
     data_obj: Option<IDataObject>,
+    filter: String,
     rows: Vec<RowEntry>,
-    selected: Option<usize>, // index into `apps`
+    selected: Option<usize>,
     hover_row: Option<usize>,
-    hover_btn: i32, // 0=none, 3=always, 4=once
+    hover_btn: i32, // 0=none, 1=close, 3=always, 4=once, 6=clear_search
+    hover_sb: bool,
+    drag_sb: Option<(f32, f32)>, // (start_y_dip, start_scroll)
     scroll: f32,
     dark: bool,
     accent: Color,
@@ -652,6 +948,9 @@ struct DlgState {
 
 impl Drop for DlgState {
     fn drop(&mut self) {
+        if let Some(h) = self.file_icon.take() {
+            let _ = unsafe { DestroyIcon(h) };
+        }
         for ic in self.icons.drain(..) {
             if let Some(h) = ic {
                 let _ = unsafe { DestroyIcon(h) };
@@ -686,6 +985,9 @@ impl DlgState {
             if Some(i) == self.default_idx {
                 continue;
             }
+            if !matches_app_filter(&a.ui_name, &a.subtitle, &self.filter) {
+                continue;
+            }
             if a.recommended {
                 rec.push(i);
             } else {
@@ -693,27 +995,54 @@ impl DlgState {
             }
         }
         self.rows.clear();
-        let header = |label: &str| RowEntry { app_idx: None, label: label.into(), action: 0 };
-        let app_row = |i: usize, apps: &[AssocApp]| RowEntry { app_idx: Some(i), label: apps[i].ui_name.clone(), action: 0 };
+        let header = |label: String| RowEntry { app_idx: None, label, sub: String::new(), action: 0 };
+        let app_row = |i: usize, apps: &[AssocApp], tag: Option<&str>| RowEntry {
+            app_idx: Some(i),
+            label: apps[i].ui_name.clone(),
+            sub: tag.map(|s| s.to_string()).unwrap_or_else(|| apps[i].subtitle.clone()),
+            action: 0,
+        };
+
         if let Some(d) = self.default_idx {
-            self.rows.push(header("Default app"));
-            self.rows.push(app_row(d, &self.apps));
+            if matches_app_filter(&self.apps[d].ui_name, &self.apps[d].subtitle, &self.filter) {
+                self.rows.push(header("Default app".into()));
+                self.rows.push(app_row(d, &self.apps, Some("Current default")));
+            }
         }
         if !rec.is_empty() {
-            self.rows.push(header("Suggested apps"));
+            let lbl = if self.ext_label.is_empty() {
+                format!("Suggested apps ({})", rec.len())
+            } else {
+                format!("Suggested for {} ({})", self.ext_label, rec.len())
+            };
+            self.rows.push(header(lbl));
             for i in rec {
-                self.rows.push(app_row(i, &self.apps));
+                self.rows.push(app_row(i, &self.apps, None));
             }
         }
         if !oth.is_empty() {
-            self.rows.push(header("More options"));
+            self.rows.push(header(format!("More apps on your PC ({})", oth.len())));
             for i in oth {
-                self.rows.push(app_row(i, &self.apps));
+                self.rows.push(app_row(i, &self.apps, None));
             }
         }
-        self.rows.push(RowEntry { app_idx: None, label: "Browse apps in the Microsoft Store".into(), action: 5 });
-        self.rows.push(RowEntry { app_idx: None, label: "Choose an app on your PC".into(), action: 2 });
-        // Keep selection valid; otherwise pick the default app, or the first one listed.
+        if self.rows.is_empty() {
+            self.rows.push(header(format!("No apps match \"{}\"", self.filter.trim())));
+        }
+        self.rows.push(header("Other ways to open".into()));
+        self.rows.push(RowEntry {
+            app_idx: None,
+            label: "Choose an app on your PC...".into(),
+            sub: "Browse for any executable (.exe)".into(),
+            action: 2,
+        });
+        self.rows.push(RowEntry {
+            app_idx: None,
+            label: "Browse apps in the Microsoft Store".into(),
+            sub: "Find compatible apps in Store".into(),
+            action: 5,
+        });
+
         let sel_ok = self.selected.is_some_and(|s| self.rows.iter().any(|r| r.app_idx == Some(s)));
         if !sel_ok {
             self.selected = self.rows.iter().find_map(|r| r.app_idx);
@@ -721,32 +1050,61 @@ impl DlgState {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
-    /// Scrolling list between the title and the command bar (full width; rows are inset 12 DIP).
+    fn close_rect(&self) -> Rect {
+        Rect { left: self.w_dip - 42.0, top: 14.0, right: self.w_dip - 14.0, bottom: 42.0 }
+    }
+
+    fn search_rect(&self) -> Rect {
+        Rect { left: 20.0, top: 68.0, right: self.w_dip - 20.0, bottom: 102.0 }
+    }
+
+    fn clear_search_rect(&self) -> Rect {
+        let sr = self.search_rect();
+        Rect { left: sr.right - 28.0, top: sr.top + 4.0, right: sr.right - 4.0, bottom: sr.bottom - 4.0 }
+    }
+
     fn list_rect(&self) -> Rect {
-        Rect { left: 0.0, top: 61.0, right: self.w_dip, bottom: self.h_dip - FOOTER_H }
+        Rect { left: 0.0, top: HEADER_H, right: self.w_dip, bottom: self.h_dip - FOOTER_H }
+    }
+
+    fn scrollbar_track_rect(&self) -> Rect {
+        let lr = self.list_rect();
+        Rect { left: self.w_dip - 14.0, top: lr.top + 6.0, right: self.w_dip - 2.0, bottom: lr.bottom - 6.0 }
+    }
+
+    fn scrollbar_thumb_rect(&self) -> Option<Rect> {
+        let max_s = self.max_scroll();
+        if max_s <= 0.0 {
+            return None;
+        }
+        let tr = self.scrollbar_track_rect();
+        let vh = (tr.bottom - tr.top).max(1.0);
+        let total = self.content_height().max(vh);
+        let th = (vh * (vh / total)).clamp(32.0, vh);
+        let ty = tr.top + (self.scroll / max_s) * (vh - th);
+        let w = if self.hover_sb || self.drag_sb.is_some() { 6.0 } else { 4.0 };
+        Some(Rect { left: self.w_dip - 5.0 - w, top: ty, right: self.w_dip - 5.0, bottom: ty + th })
     }
 
     fn footer_rects(&self) -> (Rect, Rect) {
-        let (pad, gap) = (24.0, 8.0);
+        let (pad, gap) = (20.0, 10.0);
         let btn_w = (self.w_dip - pad * 2.0 - gap) / 2.0;
-        let top = self.h_dip - FOOTER_H + 16.0;
-        let bot = top + 32.0;
+        let top = self.h_dip - 50.0;
+        let bot = top + 36.0;
         let always = Rect { left: pad, top, right: pad + btn_w, bottom: bot };
         let once = Rect { left: pad + btn_w + gap, top, right: self.w_dip - pad, bottom: bot };
         (always, once)
     }
 
-    /// Section headers are 46 DIP; app rows 52 DIP plus a 4 DIP gap; the Choose link 44 DIP.
     fn row_height(r: &RowEntry) -> f32 {
         match (r.app_idx, r.action) {
-            (Some(_), _) | (None, 5) => 56.0,
-            (None, 2) => 48.0,
-            _ => 46.0,
+            (Some(_), _) | (None, 2) | (None, 5) => 60.0,
+            _ => 34.0,
         }
     }
 
     fn content_height(&self) -> f32 {
-        self.rows.iter().map(Self::row_height).sum()
+        self.rows.iter().map(Self::row_height).sum::<f32>() + 10.0
     }
 
     fn max_scroll(&self) -> f32 {
@@ -758,7 +1116,7 @@ impl DlgState {
         let Some(sel) = self.selected else { return };
         let lr = self.list_rect();
         let vh = lr.bottom - lr.top;
-        let mut y = 0.0;
+        let mut y = 4.0;
         for r in &self.rows {
             let h = Self::row_height(r);
             if r.app_idx == Some(sel) {
@@ -787,10 +1145,10 @@ impl DlgState {
 
     fn hit_test_row(&self, x: f32, y: f32) -> Option<usize> {
         let lr = self.list_rect();
-        if x < lr.left || x > lr.right || y < lr.top || y > lr.bottom {
+        if x < 12.0 || x > self.w_dip - 16.0 || y < lr.top || y > lr.bottom {
             return None;
         }
-        let mut ry = lr.top - self.scroll;
+        let mut ry = lr.top + 4.0 - self.scroll;
         for (i, r) in self.rows.iter().enumerate() {
             let h = Self::row_height(r);
             if y >= ry && y < ry + h {
@@ -803,6 +1161,12 @@ impl DlgState {
 
     fn hit_test_btn(&self, x: f32, y: f32) -> i32 {
         let in_r = |r: Rect| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        if in_r(self.close_rect()) {
+            return 1;
+        }
+        if !self.filter.is_empty() && in_r(self.clear_search_rect()) {
+            return 6;
+        }
         let (always, once) = self.footer_rects();
         if in_r(always) {
             3
@@ -813,139 +1177,201 @@ impl DlgState {
         }
     }
 
-    /// Layout and colors follow the Windows 11 app picker (a WinUI ContentDialog): title, grouped list of
-    /// 52 DIP app rows with 32 DIP icons, and a command bar with two equal standard buttons.
     fn paint(&self, hdc: HDC) {
         let pw = (self.w_dip * self.scale).round() as i32;
         let ph = (self.h_dip * self.scale).round() as i32;
         let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
-        let dark = self.dark;
-        let (body_bg, foot_bg) = if dark { (c_rgba(43, 43, 43, 1.0), c_rgba(32, 32, 32, 1.0)) } else { (c_rgba(251, 251, 251, 1.0), c_rgba(243, 243, 243, 1.0)) };
-        c.clear(body_bg);
-        let text = if dark { c_rgba(255, 255, 255, 1.0) } else { c_rgba(26, 26, 26, 1.0) };
-        let sub = if dark { c_rgba(206, 206, 206, 1.0) } else { c_rgba(97, 97, 97, 1.0) };
-        let dis = if dark { c_rgba(255, 255, 255, 0.36) } else { c_rgba(0, 0, 0, 0.36) };
-        let (fill_hot, fill_sel, fill_sel_hot) = if dark {
-            (c_rgba(255, 255, 255, 0.061), c_rgba(255, 255, 255, 0.061), c_rgba(255, 255, 255, 0.084))
-        } else {
-            (c_rgba(0, 0, 0, 0.037), c_rgba(0, 0, 0, 0.037), c_rgba(0, 0, 0, 0.024))
-        };
-        // Accent for indicators (Light 2 in dark mode) and hyperlinks (Light 3 / Dark 2).
-        let mix = |k: f32| {
-            let a = self.accent;
-            if dark {
-                Color { r: a.r + (1.0 - a.r) * k, g: a.g + (1.0 - a.g) * k, b: a.b + (1.0 - a.b) * k, a: 1.0 }
-            } else {
-                Color { r: a.r * (1.0 - k * 0.6), g: a.g * (1.0 - k * 0.6), b: a.b * (1.0 - k * 0.6), a: 1.0 }
-            }
-        };
-        let (pill, link) = (mix(0.45), mix(0.62));
+        c.set_mica(true);
+        c.clear_transparent();
 
-        let f_title = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
-        let f_sec = Font::new("Segoe UI Variable Text", 14.0, 400, false, self.scale);
-        let f_item = Font::new("Segoe UI Variable Text", 14.0, 400, false, self.scale);
-        let f_btn = Font::new("Segoe UI Variable Text", 14.0, 400, true, self.scale);
-        let f_store = Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale);
+        let dark = self.dark;
+        let body_bg = if dark { c_rgba(32, 33, 39, 0.94) } else { c_rgba(249, 250, 252, 0.96) };
+        let foot_bg = if dark { c_rgba(25, 26, 31, 0.98) } else { c_rgba(241, 243, 247, 0.98) };
+        let card_bg = if dark { c_rgba(255, 255, 255, 0.045) } else { c_rgba(255, 255, 255, 0.82) };
+        let card_hot = if dark { c_rgba(255, 255, 255, 0.085) } else { c_rgba(255, 255, 255, 0.98) };
+        let border = if dark { c_rgba(255, 255, 255, 0.09) } else { c_rgba(15, 23, 42, 0.09) };
+        let text = if dark { c_rgba(248, 250, 252, 1.0) } else { c_rgba(18, 22, 28, 1.0) };
+        let sub = if dark { c_rgba(166, 174, 188, 1.0) } else { c_rgba(92, 102, 118, 1.0) };
+        let dis = if dark { c_rgba(255, 255, 255, 0.34) } else { c_rgba(0, 0, 0, 0.34) };
+
+        let acc = self.accent;
+        let acc_soft = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.16 } else { 0.10 } };
+        let acc_edge = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.55 } else { 0.45 } };
+        let acc_pill = if dark {
+            Color { r: acc.r + (1.0 - acc.r) * 0.35, g: acc.g + (1.0 - acc.g) * 0.35, b: acc.b + (1.0 - acc.b) * 0.35, a: 1.0 }
+        } else {
+            acc
+        };
+        let acc_hov = Color { r: (acc.r * 0.88).clamp(0.0, 1.0), g: (acc.g * 0.88).clamp(0.0, 1.0), b: (acc.b * 0.88).clamp(0.0, 1.0), a: 1.0 };
+
+        c.fill(Rect { left: 0.0, top: 0.0, right: self.w_dip, bottom: self.h_dip }, 0.0, body_bg);
+
+        let f_title = Font::new("Segoe UI Variable Display", 17.5, 600, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_sec = Font::new("Segoe UI Variable Text", 11.5, 600, false, self.scale);
+        let f_item = Font::new("Segoe UI Variable Text", 13.5, 600, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 13.0, 600, true, self.scale);
+        let f_glyph = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
+        let f_glyph_lg = Font::new("Segoe Fluent Icons", 20.0, 400, true, self.scale);
+
+        // Header: file icon badge + title + filename + ext pill + close button
+        let fplate = Rect { left: 20.0, top: 16.0, right: 60.0, bottom: 56.0 };
+        c.fill(fplate, 10.0, card_bg);
+        c.stroke(fplate, 10.0, border, 1.0);
+        if let Some(fi) = self.file_icon {
+            c.icon(fi, 26.0, 22.0, 28.0);
+        } else {
+            c.text("\u{E8A5}", &f_glyph_lg, fplate, acc_pill);
+        }
 
         let heading = if self.ext_label.is_empty() {
-            "Select an app to open this file".to_string()
+            "Open this file with...".to_string()
         } else {
-            format!("Select an app to open this {} file", self.ext_label)
+            format!("Open {} file with...", self.ext_label)
         };
-        c.text(&heading, &f_title, Rect { left: 24.0, top: 22.0, right: self.w_dip - 24.0, bottom: 56.0 }, text);
+        c.text(&heading, &f_title, Rect { left: 72.0, top: 15.0, right: self.w_dip - 52.0, bottom: 39.0 }, text);
+        c.text(&self.file_name, &f_sub, Rect { left: 72.0, top: 39.0, right: self.w_dip - 52.0, bottom: 57.0 }, sub);
 
+        let cr = self.close_rect();
+        if self.hover_btn == 1 {
+            c.fill(cr, 6.0, if dark { c_rgba(255, 255, 255, 0.10) } else { c_rgba(0, 0, 0, 0.07) });
+        }
+        c.text("\u{E8BB}", &f_glyph, cr, if self.hover_btn == 1 { text } else { sub });
+
+        // Live Search / Filter bar
+        let sr = self.search_rect();
+        c.fill(sr, 7.0, if dark { c_rgba(255, 255, 255, 0.06) } else { c_rgba(255, 255, 255, 0.94) });
+        c.stroke(sr, 7.0, if !self.filter.is_empty() { acc_edge } else { border }, 1.0);
+        c.text("\u{E721}", &f_glyph, Rect { left: sr.left + 6.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, sub);
+        if self.filter.is_empty() {
+            c.text("Type to search apps...", &f_sub, Rect { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, dis);
+        } else {
+            let shown = format!("{}|", self.filter);
+            c.text(&shown, &f_sub, Rect { left: sr.left + 34.0, top: sr.top, right: sr.right - 32.0, bottom: sr.bottom }, text);
+            let xr = self.clear_search_rect();
+            if self.hover_btn == 6 {
+                c.fill(xr, 5.0, card_hot);
+            }
+            c.text("\u{E711}", &f_glyph, xr, sub);
+        }
+
+        // Subtle divider under header
+        c.line(0.0, HEADER_H - 0.5, self.w_dip, HEADER_H - 0.5, border, 1.0);
+
+        // Scrollable App List
         let lr = self.list_rect();
-        let max_s = self.max_scroll();
         c.set_clip(Some(lr));
-        let mut ry = lr.top - self.scroll;
+        let mut ry = lr.top + 4.0 - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {
             let rh = Self::row_height(row);
             if ry + rh >= lr.top && ry <= lr.bottom {
-                let rr = Rect { left: 12.0, top: ry + 2.0, right: self.w_dip - 12.0, bottom: ry + 54.0 };
+                let rr = Rect { left: 16.0, top: ry + 3.0, right: self.w_dip - 18.0, bottom: ry + rh - 3.0 };
                 let is_hov = self.hover_row == Some(i);
                 match (row.app_idx, row.action) {
                     (Some(ai), _) => {
                         let is_sel = self.selected == Some(ai);
                         if is_sel {
-                            c.fill(rr, 4.0, if is_hov { fill_sel_hot } else { fill_sel });
-                            let my = (rr.top + rr.bottom) / 2.0;
-                            c.fill(Rect { left: rr.left, top: my - 8.0, right: rr.left + 3.0, bottom: my + 8.0 }, 1.5, pill);
+                            c.fill(rr, 8.0, acc_soft);
+                            c.stroke(rr, 8.0, acc_edge, 1.2);
+                            let my = (rr.top + rr.bottom) * 0.5;
+                            c.fill(Rect { left: rr.left + 2.0, top: my - 11.0, right: rr.left + 5.5, bottom: my + 11.0 }, 2.0, acc_pill);
                         } else if is_hov {
-                            c.fill(rr, 4.0, fill_hot);
+                            c.fill(rr, 8.0, card_hot);
+                            c.stroke(rr, 8.0, border, 1.0);
+                        } else {
+                            c.fill(rr, 8.0, card_bg);
                         }
+                        let iplate = Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.left + 50.0, bottom: rr.top + 46.0 };
+                        c.fill(iplate, 8.0, if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(15, 23, 42, 0.04) });
                         if let Some(Some(ic)) = self.icons.get(ai) {
-                            c.icon(*ic, 24.0, rr.top + 10.0, 32.0);
+                            c.icon(*ic, iplate.left + 5.0, iplate.top + 5.0, 28.0);
                         }
-                        c.text(&row.label, &f_item, Rect { left: 70.0, top: rr.top, right: rr.right - 12.0, bottom: rr.bottom }, text);
+                        let text_r = rr.right - if is_sel { 38.0 } else { 14.0 };
+                        c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: text_r, bottom: rr.top + 28.0 }, text);
+                        c.text(&row.sub, &f_sub, Rect { left: iplate.right + 12.0, top: rr.top + 28.0, right: text_r, bottom: rr.bottom - 5.0 }, sub);
+                        if is_sel {
+                            let chk = Rect { left: rr.right - 30.0, top: (rr.top + rr.bottom) * 0.5 - 10.0, right: rr.right - 10.0, bottom: (rr.top + rr.bottom) * 0.5 + 10.0 };
+                            c.fill(chk, 10.0, acc);
+                            c.text("\u{E73E}", &f_glyph, chk, c_rgba(255, 255, 255, 1.0));
+                        }
                     }
-                    (None, 5) => {
-                        if is_hov {
-                            c.fill(rr, 4.0, fill_hot);
-                        }
-                        c.text("\u{E719}", &f_store, Rect { left: 24.0, top: rr.top + 10.0, right: 56.0, bottom: rr.top + 42.0 }, pill);
-                        c.text(&row.label, &f_item, Rect { left: 70.0, top: rr.top, right: rr.right - 12.0, bottom: rr.bottom }, text);
-                    }
-                    (None, 2) => {
-                        let tw = c.text_w(&row.label, &f_item);
-                        let lr2 = Rect { left: 24.0, top: ry + 8.0, right: 24.0 + tw, bottom: ry + 40.0 };
-                        c.text(&row.label, &f_item, lr2, link);
-                        if is_hov {
-                            c.line(lr2.left, lr2.bottom - 7.0, lr2.right, lr2.bottom - 7.0, link, 1.0);
-                        }
+                    (None, 2) | (None, 5) => {
+                        c.fill(rr, 8.0, if is_hov { card_hot } else { card_bg });
+                        c.stroke(rr, 8.0, if is_hov { acc_edge } else { border }, 1.0);
+                        let iplate = Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.left + 50.0, bottom: rr.top + 46.0 };
+                        c.fill(iplate, 8.0, acc_soft);
+                        let glyph = if row.action == 2 { "\u{E8E5}" } else { "\u{E719}" };
+                        c.text(glyph, &f_glyph_lg, iplate, acc_pill);
+                        c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: rr.right - 28.0, bottom: rr.top + 28.0 }, text);
+                        c.text(&row.sub, &f_sub, Rect { left: iplate.right + 12.0, top: rr.top + 28.0, right: rr.right - 28.0, bottom: rr.bottom - 5.0 }, sub);
+                        c.text("\u{E76C}", &f_glyph, Rect { left: rr.right - 26.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, sub);
                     }
                     _ => {
-                        c.text(&row.label, &f_sec, Rect { left: 24.0, top: ry + 14.0, right: self.w_dip - 24.0, bottom: ry + 36.0 }, sub);
+                        c.text(&row.label, &f_sec, Rect { left: 20.0, top: ry + 10.0, right: self.w_dip - 20.0, bottom: ry + rh - 2.0 }, sub);
                     }
                 }
             }
             ry += rh;
         }
-        // Overlay scroll indicator (collapsed WinUI ScrollBar).
-        if max_s > 0.0 {
-            let vh = lr.bottom - lr.top - 8.0;
-            let total = self.content_height().max(vh);
-            let th = (vh * (vh / total)).clamp(28.0, vh);
-            let ty = lr.top + 4.0 + (self.scroll / max_s) * (vh - th);
-            let sc = if dark { c_rgba(255, 255, 255, 0.54) } else { c_rgba(0, 0, 0, 0.45) };
-            c.fill(Rect { left: self.w_dip - 6.0, top: ty, right: self.w_dip - 4.0, bottom: ty + th }, 1.0, sc);
+
+        // Interactive Fluent Scrollbar
+        if let Some(thumb) = self.scrollbar_thumb_rect() {
+            let sc = if self.drag_sb.is_some() {
+                acc_pill
+            } else if self.hover_sb {
+                if dark { c_rgba(255, 255, 255, 0.58) } else { c_rgba(0, 0, 0, 0.48) }
+            } else {
+                if dark { c_rgba(255, 255, 255, 0.30) } else { c_rgba(0, 0, 0, 0.24) }
+            };
+            c.fill(thumb, 3.0, sc);
         }
         c.set_clip(None);
 
-        // Command bar: darker band, top divider, "Always" and "Just once" as equal standard buttons.
+        // Elevated Footer Bar with live selection label + "Always" / "Just once"
         let foot = Rect { left: 0.0, top: self.h_dip - FOOTER_H, right: self.w_dip, bottom: self.h_dip };
         c.fill(foot, 0.0, foot_bg);
-        c.line(0.0, foot.top, self.w_dip, foot.top, if dark { c_rgba(255, 255, 255, 0.08) } else { c_rgba(0, 0, 0, 0.06) }, 1.0);
+        c.line(0.0, foot.top, self.w_dip, foot.top, border, 1.0);
+
+        let sel_txt = match self.selected.and_then(|i| self.apps.get(i)) {
+            Some(a) => format!("Selected: {}", a.ui_name),
+            None => "Choose an app above or browse on your PC".into(),
+        };
+        c.text(&sel_txt, &f_sub, Rect { left: 20.0, top: foot.top + 7.0, right: self.w_dip - 20.0, bottom: foot.top + 25.0 }, sub);
+
         let (always_r, once_r) = self.footer_rects();
         let has_sel = self.selected.is_some();
-        for (r, label, id) in [(always_r, "Always", 3), (once_r, "Just once", 4)] {
-            let hot = has_sel && self.hover_btn == id;
-            let (bg, edge, edge_b) = if dark {
-                (
-                    c_rgba(255, 255, 255, if !has_sel { 0.042 } else if hot { 0.084 } else { 0.061 }),
-                    c_rgba(255, 255, 255, 0.093),
-                    c_rgba(255, 255, 255, 0.07),
-                )
-            } else {
-                (
-                    c_rgba(255, 255, 255, if hot { 0.5 } else { 0.7 }),
-                    c_rgba(0, 0, 0, 0.058),
-                    c_rgba(0, 0, 0, 0.162),
-                )
-            };
-            c.fill(r, 4.0, bg);
-            c.stroke(r, 4.0, edge, 1.0);
-            if has_sel {
-                c.line(r.left + 4.0, r.bottom - 0.5, r.right - 4.0, r.bottom - 0.5, edge_b, 1.0);
-            }
-            c.text(label, &f_btn, r, if has_sel { text } else { dis });
+
+        // Primary: Always
+        let a_bg = if !has_sel {
+            if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(0, 0, 0, 0.06) }
+        } else if self.hover_btn == 3 {
+            acc_hov
+        } else {
+            acc
+        };
+        c.fill(always_r, 6.0, a_bg);
+        if !has_sel {
+            c.stroke(always_r, 6.0, border, 1.0);
         }
+        c.text("Always", &f_btn, always_r, if has_sel { c_rgba(255, 255, 255, 1.0) } else { dis });
+
+        // Secondary: Just once
+        let o_bg = if !has_sel {
+            if dark { c_rgba(255, 255, 255, 0.04) } else { c_rgba(0, 0, 0, 0.04) }
+        } else if self.hover_btn == 4 {
+            card_hot
+        } else {
+            card_bg
+        };
+        c.fill(once_r, 6.0, o_bg);
+        c.stroke(once_r, 6.0, if has_sel && self.hover_btn == 4 { acc_edge } else { border }, 1.0);
+        c.text("Just once", &f_btn, once_r, if has_sel { text } else { dis });
 
         c.blit(hdc);
     }
 }
 
 fn dlg_trigger_action(action: i32) {
-    // action: 2=browse, 3=always, 4=just once, 5=Microsoft Store
     enum Choice {
         None,
         Browse(HWND, PathBuf),
@@ -968,12 +1394,10 @@ fn dlg_trigger_action(action: i32) {
     match choice {
         Choice::None => {}
         Choice::Store(ext) => {
-            // Microsoft Store page listing apps that can open this file type.
             let uri = to_wide_z(&format!("ms-windows-store://assoc/?FileExt={ext}"));
             let verb = to_wide_z("open");
-            // SAFETY: NUL-terminated strings that live for the call.
             unsafe {
-                let _ = windows::Win32::UI::Shell::ShellExecuteW(None, pcw(&verb), pcw(&uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                let _ = ShellExecuteW(None, pcw(&verb), pcw(&uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
             }
             ACTIVE_DLG.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
@@ -1026,6 +1450,17 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             ACTIVE_DLG.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
+                    let (x, y) = (px / st.scale, py / st.scale);
+                    if let Some((sy, sscroll)) = st.drag_sb {
+                        let tr = st.scrollbar_track_rect();
+                        let max_s = st.max_scroll();
+                        if let Some(th) = st.scrollbar_thumb_rect() {
+                            let travel = ((tr.bottom - tr.top) - (th.bottom - th.top)).max(1.0);
+                            st.scroll = (sscroll + ((y - sy) / travel) * max_s).clamp(0.0, max_s);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                        return;
+                    }
                     if !st.tracking {
                         st.tracking = true;
                         let mut tme = TRACKMOUSEEVENT {
@@ -1036,12 +1471,14 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         };
                         let _ = TrackMouseEvent(&mut tme);
                     }
-                    let (x, y) = (px / st.scale, py / st.scale);
                     let nr = st.hit_test_row(x, y);
                     let nb = st.hit_test_btn(x, y);
-                    if nr != st.hover_row || nb != st.hover_btn {
+                    let tr = st.scrollbar_track_rect();
+                    let nsb = st.max_scroll() > 0.0 && x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom;
+                    if nr != st.hover_row || nb != st.hover_btn || nsb != st.hover_sb {
                         st.hover_row = nr;
                         st.hover_btn = nb;
+                        st.hover_sb = nsb;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
@@ -1052,9 +1489,10 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             ACTIVE_DLG.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
                     st.tracking = false;
-                    if st.hover_row.is_some() || st.hover_btn != 0 {
+                    if st.hover_row.is_some() || st.hover_btn != 0 || st.hover_sb {
                         st.hover_row = None;
                         st.hover_btn = 0;
+                        st.hover_sb = false;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
@@ -1065,7 +1503,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             ACTIVE_DLG.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
-                    st.scroll = (st.scroll - delta * 56.0).clamp(0.0, st.max_scroll());
+                    st.scroll = (st.scroll - delta * 62.0).clamp(0.0, st.max_scroll());
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -1081,9 +1519,32 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let btn = st.hit_test_btn(x, y);
                     if btn == 1 {
                         st.done = true;
-                    } else if btn >= 2 {
+                        return;
+                    } else if btn == 6 {
+                        st.filter.clear();
+                        st.scroll = 0.0;
+                        st.rebuild_rows();
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    } else if btn == 3 || btn == 4 {
                         action = btn;
-                    } else if let Some(ri) = st.hit_test_row(x, y) {
+                        return;
+                    }
+                    // Interactive scrollbar click / drag
+                    let tr = st.scrollbar_track_rect();
+                    if st.max_scroll() > 0.0 && x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom {
+                        if let Some(th) = st.scrollbar_thumb_rect() {
+                            if y < th.top || y > th.bottom {
+                                let frac = ((y - tr.top) / (tr.bottom - tr.top).max(1.0)).clamp(0.0, 1.0);
+                                st.scroll = frac * st.max_scroll();
+                            }
+                            st.drag_sb = Some((y, st.scroll));
+                            let _ = SetCapture(h);
+                            let _ = InvalidateRect(Some(h), None, false);
+                            return;
+                        }
+                    }
+                    if let Some(ri) = st.hit_test_row(x, y) {
                         let link = st.rows.get(ri).map_or(0, |r| r.action);
                         if link != 0 {
                             action = link;
@@ -1091,17 +1552,28 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             st.selected = Some(ai);
                             let _ = InvalidateRect(Some(h), None, false);
                         }
-                    } else if y < 58.0 {
+                    } else if y < 64.0 {
                         drag = true;
                     }
                 }
             });
             if drag {
-                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                let _ = ReleaseCapture();
                 let _ = SendMessageW(h, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
             } else if action >= 2 {
                 dlg_trigger_action(action);
             }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            ACTIVE_DLG.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if st.drag_sb.take().is_some() {
+                        let _ = ReleaseCapture();
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
@@ -1119,17 +1591,59 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             return LRESULT(0);
         }
+        WM_CHAR => {
+            let ch = wp.0 as u32;
+            if ch >= 0x20 && ch != 0x7F {
+                if let Some(chr) = char::from_u32(ch) {
+                    ACTIVE_DLG.with(|c| {
+                        if let Some(st) = c.borrow_mut().as_mut() {
+                            if st.filter.chars().count() < 48 {
+                                st.filter.push(chr);
+                                st.scroll = 0.0;
+                                st.rebuild_rows();
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
+                        }
+                    });
+                }
+            }
+            return LRESULT(0);
+        }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
+            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             if vk == VK_ESCAPE.0 {
                 ACTIVE_DLG.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
-                        st.done = true;
+                        if !st.filter.is_empty() {
+                            st.filter.clear();
+                            st.scroll = 0.0;
+                            st.rebuild_rows();
+                            let _ = InvalidateRect(Some(h), None, false);
+                        } else {
+                            st.done = true;
+                        }
+                    }
+                });
+                return LRESULT(0);
+            } else if vk == VK_BACK.0 {
+                ACTIVE_DLG.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if !st.filter.is_empty() {
+                            if ctrl {
+                                st.filter.clear();
+                            } else {
+                                st.filter.pop();
+                            }
+                            st.scroll = 0.0;
+                            st.rebuild_rows();
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
                     }
                 });
                 return LRESULT(0);
             } else if vk == VK_RETURN.0 {
-                dlg_trigger_action(4);
+                dlg_trigger_action(if ctrl { 3 } else { 4 });
                 return LRESULT(0);
             } else if matches!(vk, x if x == VK_UP.0 || x == VK_DOWN.0 || x == VK_PRIOR.0 || x == VK_NEXT.0 || x == VK_HOME.0 || x == VK_END.0) {
                 let delta = if vk == VK_UP.0 {
@@ -1167,8 +1681,8 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     DefWindowProcW(h, msg, wp, lp)
 }
 
-/// Show our centered, DPI-aware Win11 Mica "Open with" dialog with "Always" and "Just once"
-/// buttons. Always centered over `owner` (or the active monitor) inside the monitor work area.
+/// Show our centered, DPI-aware Win11 Mica "Open with" dialog with live search, draggable scrolling,
+/// and "Always" / "Just once" buttons.
 pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>) {
     let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     let cls_w = to_wide_z(DLG_CLASS);
@@ -1183,7 +1697,6 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
     };
     let _ = unsafe { RegisterClassExW(&wc) };
 
-    // Determine target monitor & DPI (centered over owner, or cursor monitor when standalone).
     let mon = unsafe {
         if !owner.0.is_null() && IsWindow(Some(owner)).as_bool() {
             MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST)
@@ -1210,8 +1723,8 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
         if d > 0 { d } else { 96 }
     };
     let scale = dpi as f32 / 96.0;
-    let w_dip = 448.0f32;
-    let h_dip = 624.0f32;
+    let w_dip = 480.0f32;
+    let h_dip = 640.0f32;
     let ww = (work.right - work.left).max(320);
     let wh = (work.bottom - work.top).max(320);
     let pw = ((w_dip * scale).round() as i32).min(ww - 32);
@@ -1219,7 +1732,6 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
     let w_dip = pw as f32 / scale;
     let h_dip = ph as f32 / scale;
 
-    // Center over owner window rect when available; always clamp cleanly inside monitor work area.
     let (mut x, mut y) = (work.left + (ww - pw) / 2, work.top + (wh - ph) / 2);
     if !owner.0.is_null() && unsafe { IsWindowVisible(owner) }.as_bool() && !unsafe { IsIconic(owner) }.as_bool() {
         let mut orc = RECT::default();
@@ -1254,7 +1766,7 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
     let dark = want_dark();
     apply_frame(hwnd, dark, true);
     let pref = DWMWCP_ROUND;
-    let border_col = COLORREF(if dark { 0x0045_4545 } else { 0x00CC_CCCC });
+    let border_col = COLORREF(if dark { 0x0046_4852 } else { 0x00D0_D4DC });
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, 4);
@@ -1265,6 +1777,12 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
     let apps = enumerate_handlers(file_path);
     let icon_px = (32.0 * scale).round() as i32;
     let icons: Vec<Option<HICON>> = apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
+    let file_icon = load_file_hicon(file_path);
+    let file_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("File")
+        .to_string();
     let ext_label = file_path
         .extension()
         .and_then(|e| e.to_str())
@@ -1277,15 +1795,20 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
         hwnd,
         owner,
         file_path: file_path.to_path_buf(),
+        file_name,
         ext_label,
+        file_icon,
         apps,
         default_idx,
         icons,
         data_obj,
+        filter: String::new(),
         rows: Vec::new(),
         selected: None,
         hover_row: None,
         hover_btn: 0,
+        hover_sb: false,
+        drag_sb: None,
         scroll: 0.0,
         dark,
         accent: accent_color(),
@@ -1308,7 +1831,6 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
         let _ = SetFocus(Some(hwnd));
     }
 
-    // Modal message loop.
     let mut msg = MSG::default();
     loop {
         let done = ACTIVE_DLG.with(|c| c.borrow().as_ref().map_or(true, |s| s.done));
@@ -1346,7 +1868,6 @@ fn default_app_name(ext: &str) -> Option<String> {
     let e = to_wide_z(ext);
     let mut n: u32 = 260;
     let mut buf = vec![0u16; 260];
-    // SAFETY: `e` is NUL-terminated; `buf` holds `n` UTF-16 units.
     let hr = unsafe {
         windows::Win32::UI::Shell::AssocQueryStringW(
             windows::Win32::UI::Shell::ASSOCF_NONE,

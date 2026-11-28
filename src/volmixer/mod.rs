@@ -533,10 +533,7 @@ pub fn run() -> i32 {
         }
     }
 
-    let (mut big, mut small) = (HICON::default(), HICON::default());
-    let sys = format!("{}\\System32\\SndVol.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-    let sysw = to_wide_z(&sys);
-    unsafe { ExtractIconExW(pcw(&sysw), 0, Some(&mut big), Some(&mut small), 1); }
+    let (big, small) = crate::app_frame::load_app_icons();
 
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,

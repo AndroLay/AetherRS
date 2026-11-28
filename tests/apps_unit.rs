@@ -190,16 +190,16 @@ fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
 fn explorer_address_bar_word_boundaries() {
     use w12::fm_logic::{w12_edit_next_word, w12_edit_prev_word};
 
-    let path: Vec<u16> = r"C:\Users\andro\Pictures\win12-shell-rust".encode_utf16().collect();
+    let path: Vec<u16> = r"C:\Users\demo\Projects\win12-shell-rust".encode_utf16().collect();
     // Ctrl+Backspace / Ctrl+Left stepping back segment by segment:
     let p1 = w12_edit_prev_word(&path, path.len());
-    assert_eq!(String::from_utf16_lossy(&path[..p1]), r"C:\Users\andro\Pictures\win12-shell-");
+    assert_eq!(String::from_utf16_lossy(&path[..p1]), r"C:\Users\demo\Projects\win12-shell-");
     let p2 = w12_edit_prev_word(&path, p1);
-    assert_eq!(String::from_utf16_lossy(&path[..p2]), r"C:\Users\andro\Pictures\win12-");
+    assert_eq!(String::from_utf16_lossy(&path[..p2]), r"C:\Users\demo\Projects\win12-");
     let p3 = w12_edit_prev_word(&path, p2);
-    assert_eq!(String::from_utf16_lossy(&path[..p3]), r"C:\Users\andro\Pictures\");
+    assert_eq!(String::from_utf16_lossy(&path[..p3]), r"C:\Users\demo\Projects\");
     let p4 = w12_edit_prev_word(&path, p3);
-    assert_eq!(String::from_utf16_lossy(&path[..p4]), r"C:\Users\andro\");
+    assert_eq!(String::from_utf16_lossy(&path[..p4]), r"C:\Users\demo\");
     let p5 = w12_edit_prev_word(&path, p4);
     assert_eq!(String::from_utf16_lossy(&path[..p5]), r"C:\Users\");
     let p6 = w12_edit_prev_word(&path, p5);
@@ -209,11 +209,11 @@ fn explorer_address_bar_word_boundaries() {
 
     // Ctrl+Delete / Ctrl+Right stepping forward segment by segment:
     let n1 = w12_edit_next_word(&path, 0);
-    assert_eq!(String::from_utf16_lossy(&path[n1..]), r"Users\andro\Pictures\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n1..]), r"Users\demo\Projects\win12-shell-rust");
     let n2 = w12_edit_next_word(&path, n1);
-    assert_eq!(String::from_utf16_lossy(&path[n2..]), r"andro\Pictures\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n2..]), r"demo\Projects\win12-shell-rust");
     let n3 = w12_edit_next_word(&path, n2);
-    assert_eq!(String::from_utf16_lossy(&path[n3..]), r"Pictures\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n3..]), r"Projects\win12-shell-rust");
 
     // Plain words with spaces (search box):
     let words: Vec<u16> = "hello   world".encode_utf16().collect();
@@ -279,4 +279,14 @@ fn photos_crop_bgra_region() {
     // Invalid regions return None
     assert!(crop_bgra(&px, 4, 3, 4, 0, 1, 1).is_none());
     assert!(crop_bgra(&px, 4, 3, 0, 0, 0, 1).is_none());
+}
+
+#[test]
+fn openwith_filter_matches_name_and_subtitle() {
+    use w12::files::openwith::matches_app_filter;
+
+    assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", ""));
+    assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", "note"));
+    assert!(matches_app_filter("Visual Studio Code", "Code.exe", "CODE.EXE"));
+    assert!(!matches_app_filter("AetherRS Photos", "aetherphotos.exe", "vlc"));
 }

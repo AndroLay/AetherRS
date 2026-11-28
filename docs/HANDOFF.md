@@ -216,7 +216,8 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
   - `aetherpaint.exe` (`Ctrl+C`/`Ctrl+V` DIB clipboard, `Ctrl+W` canvas resize, `Tool::Text` [`T`] with anti-aliased GDI text rendering, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` keyboard zoom).
   - `aethersnip.exe` (fullscreen + `Window` capture via `PrintWindow`, 0s/3s/5s delay, Pen/Mark/Box/Arrow/Eraser/Undo/Copy/Save).
   - `aethercleanup.exe`, `aethercalc.exe`, `aethervolmixer.exe`, `aethercopy.exe`, `aetheradmin.exe` (with service startup-type editing, event level filters, and registry value editing), `aethersearch.exe` (wired to global `Win+Shift+F`, NTFS MFT/USN journal indexer + scope toggle), `aethercam.exe`, and `aethersettings.exe` (live display info, Core Audio mute, WinRT Wi-Fi/Bluetooth radio toggles, Power & Battery plan status/switcher, and Fast File Search shortcut entry).
-- **Testing, CI & Standalone Installer**:
+- **Testing, CI, Licensing & Standalone Installer**:
+  - Original multi-resolution icon pack generated programmatically by `scripts/gen-icons.ps1` and `assets/logo/gen-logo.ps1` (zero extracted Microsoft icons; full MIT/Apache-2.0 crate notices in `THIRD_PARTY_NOTICES.txt` and trademark non-affiliation disclaimer in `README.md`).
   - `cargo test --tests -j 2`: **75 passed, 0 failed** across all 15 suites (ComCtl32 v6 manifest embedded in `build.rs`).
   - `cargo build --release --bins -j 2`: **21 / 21 binaries** compiled cleanly (**11.20 MB** total).
   - `scripts/smoke-test.ps1`: **16 passed, 0 failed** (all 16 GUI apps launched in safe mode and closed cleanly via `WM_CLOSE`).

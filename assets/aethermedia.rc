@@ -1,6 +1,5 @@
 1 ICON "icons/aethermedia.ico"
-// aethermedia.exe resources: manifest and version. No embedded icon; the window icon is the Windows
-// stock audio icon, read at runtime.
+// aethermedia.exe resources: original AetherRS icon (ID 1), manifest, and version info.
 1 24 "aethermedia.manifest"
 
 1 VERSIONINFO

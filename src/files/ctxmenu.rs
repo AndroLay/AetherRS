@@ -285,6 +285,19 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             }
         } else if verb == "open" && single_file.as_ref().is_some_and(|fp| crate::apps::open_file(&fp.to_string_lossy())) {
             // Handled by enabled AetherRS replacement app (Photos / Media Player / Notepad).
+        } else if verb == "open" && single_file.as_ref().is_some_and(|fp| !openwith::has_default_assoc(fp)) {
+            if let Some(ref fp) = single_file {
+                let pdo = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
+                let _ = unsafe { DestroyMenu(menu) };
+                if let Some(mut ow) = ow_opt {
+                    ow.cleanup_bitmaps();
+                }
+                if let Some(s) = site {
+                    let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
+                }
+                openwith::show_dialog(frame_hwnd, fp, pdo);
+                return true;
+            }
         } else if verb == "rename" {
             // Trigger inline rename directly on the focused item (matching native DefView).
             if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
