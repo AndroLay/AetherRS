@@ -8,6 +8,7 @@
 mod dialogs;
 mod draw;
 mod engine;
+pub mod extras;
 mod meta;
 mod render;
 mod smtc;
@@ -62,6 +63,7 @@ pub enum Hit {
     OpenFile,
     OpenFolder,
     Row(usize),
+    LibRow(usize),
     QueueClear,
     Content,
 }
@@ -105,8 +107,15 @@ pub struct Player {
     pub dark: bool,
     pub scale: f32,
     pub full: bool,
+    pub mini: bool,
     pub queue_open: bool,
     pub queue_scroll: f32,
+    pub lib_open: bool,
+    pub lib_items: Vec<String>,
+    pub lib_scroll: f32,
+    pub lib_rect: D2D_RECT_F,
+    pub subs: Vec<extras::SubCue>,
+    pub subs_on: bool,
     pub hot: Option<Hit>,
     pub pressed: Option<Hit>,
     /// Slider being dragged (`Seek` or `Volume`) and the previewed fraction.
@@ -166,8 +175,15 @@ impl Player {
             dark,
             scale: 1.0,
             full: false,
+            mini: false,
             queue_open: false,
             queue_scroll: 0.0,
+            lib_open: false,
+            lib_items: Vec::new(),
+            lib_scroll: 0.0,
+            lib_rect: D2D_RECT_F::default(),
+            subs: Vec::new(),
+            subs_on: true,
             hot: None,
             pressed: None,
             drag: None,
@@ -389,6 +405,7 @@ impl Player {
         self.err = None;
         self.has_video = meta::is_video_type(&path);
         self.vsize = (0, 0);
+        self.subs = extras::find_sidecar_subtitles(&path);
         self.playing = autoplay;
         if self.art_path != path {
             self.art = None;

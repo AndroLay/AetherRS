@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::actions;
 use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
 use super::img::{Decoded, WM_DECODED};
-use super::{gfx, Hit, View, T_BAR, T_FADE, T_LOAD, T_SLIDE, T_TIP, T_TOAST};
+use super::{gfx, Hit, View, T_ANIM, T_BAR, T_FADE, T_LOAD, T_SLIDE, T_TIP, T_TOAST};
 
 const CLASS: PCWSTR = w!("AetherRSPhotos");
 const REG_RECT: &str = "PhotosWindow";
@@ -52,6 +52,9 @@ const C_MORE: u32 = 22;
 const C_ESC: u32 = 23;
 const C_CLOSE: u32 = 24;
 const C_FIT_TOGGLE: u32 = 25;
+const C_LOCKSCREEN: u32 = 26;
+const C_SAVE_ROT: u32 = 27;
+const C_FILMSTRIP: u32 = 28;
 
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -159,6 +162,7 @@ fn hit_cmd(hit: Hit) -> u32 {
         Hit::Prev => C_PREV,
         Hit::Next => C_NEXT,
         Hit::Open => C_OPEN,
+        Hit::Film(_) => 0,
     }
 }
 
@@ -197,6 +201,40 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                     Err(e) => say(&e),
                 }
             }
+        }
+        C_LOCKSCREEN => {
+            if let Some((p, d)) = current() {
+                match actions::set_lockscreen(&p, d.as_deref()) {
+                    Ok(()) => say("Set as lock screen"),
+                    Err(e) => say(&e),
+                }
+            }
+        }
+        C_SAVE_ROT => {
+            let req = with(|v| {
+                let p = v.path()?.to_string();
+                let d = v.shown()?.clone();
+                let (turns, flip) = v.turns();
+                Some((p, d, turns, flip))
+            })
+            .flatten();
+            if let Some((p, d, turns, flip)) = req {
+                match actions::save_rotated(&p, &d, turns, flip) {
+                    Ok(saved) => {
+                        with(|v| {
+                            v.rot = 0;
+                            v.cache.retain(|c| c.path != p && c.path != saved);
+                            v.thumb_bmps.remove(&p);
+                            v.open(&saved);
+                            v.say("Saved rotated image");
+                        });
+                    }
+                    Err(e) => say(&e),
+                }
+            }
+        }
+        C_FILMSTRIP => {
+            with(|v| v.toggle_filmstrip());
         }
         C_SHOW_FOLDER => {
             if let Some((p, _)) = current() {
@@ -311,12 +349,17 @@ fn menu(h: HWND, pt: POINT, more: bool) {
         add(C_COPY_PATH, "Copy as path\tCtrl+Shift+C", has);
         sep();
         add(C_BACKGROUND, "Set as desktop background\tCtrl+B", shown);
+        add(C_LOCKSCREEN, "Set as lock screen", shown);
         add(C_SHOW_FOLDER, "Show in folder", has);
         add(C_OPEN_WITH, "Open with...", has);
         add(C_EDIT, "Edit\tCtrl+E", has);
         add(C_PRINT, "Print\tCtrl+P", has);
         sep();
+        let has_rot = with(|v| v.rot != 0).unwrap_or(false);
+        let film_on = with(|v| v.filmstrip).unwrap_or(true);
         add(C_ROTATE, "Rotate\tCtrl+R", shown);
+        add(C_SAVE_ROT, "Save rotated image\tCtrl+S", shown && has_rot);
+        add(C_FILMSTRIP, if film_on { "Hide filmstrip\tCtrl+F" } else { "Show filmstrip\tCtrl+F" }, has);
         add(C_DELETE, "Delete\tDelete", has);
         add(C_INFO, "File information\tAlt+Enter", has);
         if more {
@@ -354,6 +397,8 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
         VK_0 | VK_NUMPAD0 => C_FIT,
         VK_1 | VK_NUMPAD1 => C_ACTUAL,
         VK_R => C_ROTATE,
+        VK_S => C_SAVE_ROT,
+        VK_F => C_FILMSTRIP,
         VK_C => {
             if shift {
                 C_COPY_PATH
@@ -484,12 +529,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 })
                 .flatten();
                 if let Some((hit, r)) = click {
-                    let at = r.map(|r| {
-                        let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
-                        let _ = ClientToScreen(h, &mut p);
-                        p
-                    });
-                    command(h, hit_cmd(hit), at);
+                    if let Hit::Film(i) = hit {
+                        with(|v| v.go(i));
+                    } else {
+                        let at = r.map(|r| {
+                            let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
+                            let _ = ClientToScreen(h, &mut p);
+                            p
+                        });
+                        command(h, hit_cmd(hit), at);
+                    }
                 }
             }
             WM_LBUTTONDBLCLK => {
@@ -575,6 +624,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     }
                     T_FADE => {
                         with(|v| v.fade_tick());
+                    }
+                    T_ANIM => {
+                        with(|v| v.anim_tick());
                     }
                     T_BAR => {
                         with(|v| {

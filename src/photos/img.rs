@@ -44,13 +44,19 @@ pub struct Decoded {
     pub frames: u32,
     /// Premultiplied BGRA, stride `w * 4`.
     pub px: Vec<u8>,
+    /// Multi-frame animation frames (premultiplied BGRA + delay in ms) for animated GIF/WebP.
+    pub anim: Vec<(Vec<u8>, u32)>,
+    /// Compact filmstrip thumbnail (premultiplied BGRA, stride `tw * 4`).
+    pub thumb: Vec<u8>,
+    pub tw: u32,
+    pub th: u32,
     pub err: Option<String>,
 }
 
 impl Decoded {
     /// Bytes held by the pixel buffer (for the cache budget).
     pub fn bytes(&self) -> usize {
-        self.px.len()
+        self.px.len() + self.anim.iter().map(|(b, _)| b.len()).sum::<usize>() + self.thumb.len()
     }
 }
 
@@ -123,7 +129,21 @@ fn worker() {
 }
 
 fn failed(path: &str, err: String) -> Decoded {
-    Decoded { path: path.to_string(), w: 0, h: 0, src_w: 0, src_h: 0, orient: 1, frames: 0, px: Vec::new(), err: Some(err) }
+    Decoded {
+        path: path.to_string(),
+        w: 0,
+        h: 0,
+        src_w: 0,
+        src_h: 0,
+        orient: 1,
+        frames: 0,
+        px: Vec::new(),
+        anim: Vec::new(),
+        thumb: Vec::new(),
+        tw: 0,
+        th: 0,
+        err: Some(err),
+    }
 }
 
 fn decode(f: &IWICImagingFactory, path: &str) -> Decoded {
@@ -176,7 +196,87 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, d: &mut Decoded) -> wi
         d.w = w;
         d.h = h;
         d.px = buf;
+
+        // Build compact filmstrip thumbnail (fit inside 96x68).
+        let tk = (96.0 / sw as f64).min(68.0 / sh as f64).min(1.0);
+        let tw = ((sw as f64 * tk).round() as u32).max(1);
+        let th = ((sh as f64 * tk).round() as u32).max(1);
+        if let Ok(sc) = f.CreateBitmapScaler() {
+            if sc.Initialize(&cv, tw, th, WICBitmapInterpolationModeLinear).is_ok() {
+                let mut tbuf = vec![0u8; (tw * th * 4) as usize];
+                if sc.CopyPixels(std::ptr::null(), tw * 4, &mut tbuf).is_ok() {
+                    d.thumb = tbuf;
+                    d.tw = tw;
+                    d.th = th;
+                }
+            }
+        }
+
+        // Animated GIF / multi-frame decode (capped at 60 frames & 48 MB total).
+        if d.frames > 1 && size <= 8 * 1024 * 1024 {
+            let max_frames = d.frames.min(60);
+            let mut anim = Vec::with_capacity(max_frames as usize);
+            let mut total_bytes = 0usize;
+            for fi in 0..max_frames {
+                let Ok(fr) = dec.GetFrame(fi) else { break };
+                let delay = frame_delay_ms(&fr);
+                if fi == 0 {
+                    total_bytes += d.px.len();
+                    anim.push((d.px.clone(), delay));
+                    continue;
+                }
+                if total_bytes + size > 48 * 1024 * 1024 {
+                    break;
+                }
+                let src_f: IWICBitmapSource = if w != sw || h != sh {
+                    let Ok(sc) = f.CreateBitmapScaler() else { break };
+                    if sc.Initialize(&fr, w, h, WICBitmapInterpolationModeLinear).is_err() {
+                        break;
+                    }
+                    let Ok(s) = sc.cast() else { break };
+                    s
+                } else {
+                    let Ok(s) = fr.cast() else { break };
+                    s
+                };
+                let Ok(cv_f) = f.CreateFormatConverter() else { break };
+                if cv_f
+                    .Initialize(
+                        &src_f,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        WICBitmapDitherTypeNone,
+                        None::<&IWICPalette>,
+                        0.0,
+                        WICBitmapPaletteTypeCustom,
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+                let mut fbuf = vec![0u8; size];
+                if cv_f.CopyPixels(std::ptr::null(), w * 4, &mut fbuf).is_ok() {
+                    total_bytes += fbuf.len();
+                    anim.push((fbuf, delay));
+                }
+            }
+            if anim.len() > 1 {
+                d.anim = anim;
+            }
+        }
         Ok(())
+    }
+}
+
+unsafe fn frame_delay_ms(frame: &IWICBitmapFrameDecode) -> u32 {
+    unsafe {
+        let Ok(q) = frame.GetMetadataQueryReader() else { return 100 };
+        let mut pv = PROPVARIANT::default();
+        if q.GetMetadataByName(w!("/grctlext/Delay"), &mut pv).is_ok() {
+            let cs = PropVariantToUInt32WithDefault(&pv, 10);
+            let _ = PropVariantClear(&mut pv);
+            return (cs.saturating_mul(10)).clamp(20, 5000);
+        }
+        100
     }
 }
 

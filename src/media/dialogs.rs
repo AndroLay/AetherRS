@@ -5,8 +5,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::Common::{COMDLG_FILTERSPEC, ITEMIDLIST};
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, ILFree, SHObjectProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, FOS_ALLOWMULTISELECT,
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SHOP_FILEPATH, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, ILFree, SHObjectProperties,
+    SHOpenFolderAndSelectItems, SHParseDisplayName, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    FOS_PICKFOLDERS, SHOP_FILEPATH, SIGDN_FILESYSPATH,
 };
 
 use super::meta::{AUDIO, VIDEO};
@@ -34,6 +35,7 @@ pub fn open_files(h: HWND) -> Vec<String> {
         let Ok(dlg) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else { return out };
         let filt = [
             COMDLG_FILTERSPEC { pszName: w!("All media files"), pszSpec: PCWSTR(all.as_ptr()) },
+            COMDLG_FILTERSPEC { pszName: w!("Playlists (*.m3u;*.m3u8)"), pszSpec: w!("*.m3u;*.m3u8") },
             COMDLG_FILTERSPEC { pszName: w!("Music"), pszSpec: PCWSTR(music.as_ptr()) },
             COMDLG_FILTERSPEC { pszName: w!("Videos"), pszSpec: PCWSTR(video.as_ptr()) },
             COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
@@ -89,5 +91,36 @@ pub fn properties(h: HWND, path: &str) {
     // SAFETY: the path lives for the call; the sheet runs on its own thread.
     unsafe {
         let _ = SHObjectProperties(Some(h), SHOP_FILEPATH, &HSTRING::from(path), PCWSTR::null());
+    }
+}
+
+/// Pick an external `.srt` or `.vtt` subtitle file.
+pub fn open_subtitle(h: HWND) -> Option<String> {
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let filt = [
+            COMDLG_FILTERSPEC { pszName: w!("Subtitles (*.srt;*.vtt)"), pszSpec: w!("*.srt;*.vtt") },
+            COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
+        ];
+        let _ = dlg.SetFileTypes(&filt);
+        let _ = dlg.SetTitle(w!("Load subtitles"));
+        dlg.Show(Some(h)).ok()?;
+        let it = dlg.GetResult().ok()?;
+        Some(pwstr_take(it.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
+    }
+}
+
+/// Save the current play queue as an `.m3u` playlist.
+pub fn save_playlist(h: HWND) -> Option<String> {
+    unsafe {
+        let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let filt = [COMDLG_FILTERSPEC { pszName: w!("M3U Playlist (*.m3u)"), pszSpec: w!("*.m3u") }];
+        let _ = dlg.SetFileTypes(&filt);
+        let _ = dlg.SetDefaultExtension(w!("m3u"));
+        let _ = dlg.SetFileName(w!("Playlist.m3u"));
+        let _ = dlg.SetTitle(w!("Save playlist"));
+        dlg.Show(Some(h)).ok()?;
+        let it = dlg.GetResult().ok()?;
+        Some(pwstr_take(it.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
     }
 }

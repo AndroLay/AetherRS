@@ -155,12 +155,21 @@ fn ft(f: FILETIME) -> u64 {
 
 /// Cumulative system-wide (idle, kernel+user), 100 ns.
 pub fn system_times() -> (u64, u64) {
+    let (i, _, tot) = system_times_full();
+    (i, tot)
+}
+
+/// Cumulative system-wide (idle, active_kernel, total), 100 ns.
+pub fn system_times_full() -> (u64, u64, u64) {
     let (mut i, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
-    // SAFETY: parameter keluaran lokal.
+    // SAFETY: local output parameters.
     if unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)) }.is_err() {
-        return (0, 0);
+        return (0, 0, 0);
     }
-    (ft(i), ft(k) + ft(u))
+    let iv = ft(i);
+    let kv = ft(k);
+    let uv = ft(u);
+    (iv, kv.saturating_sub(iv), kv + uv)
 }
 
 /// Per prosesor logis: (idle, total) kumulatif, 100 ns.
@@ -215,6 +224,354 @@ pub fn cores_sockets() -> (usize, usize) {
     let cores = v.iter().filter(|x| x.Relationship == RelationProcessorCore).count();
     let sockets = v.iter().filter(|x| x.Relationship == RelationProcessorPackage).count();
     (cores, sockets)
+}
+
+/// Static CPU cache sizes (bytes) and virtualization status, read once at startup.
+#[derive(Clone, Copy, Default)]
+pub struct CpuSpec {
+    pub l1: u64,
+    pub l2: u64,
+    pub l3: u64,
+    pub virt: bool,
+}
+
+pub fn cpu_spec() -> CpuSpec {
+    use windows::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformation, RelationCache, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+    };
+    use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PF_VIRT_FIRMWARE_ENABLED};
+    let mut spec = CpuSpec {
+        // SAFETY: pure CPU feature query.
+        virt: unsafe { IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED).as_bool() },
+        ..Default::default()
+    };
+    let mut len = 0u32;
+    // SAFETY: first call queries buffer size.
+    let _ = unsafe { GetLogicalProcessorInformation(None, &mut len) };
+    let n = len as usize / std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
+    if n == 0 {
+        return spec;
+    }
+    let mut v = vec![SYSTEM_LOGICAL_PROCESSOR_INFORMATION::default(); n];
+    // SAFETY: buffer holds n elements.
+    if unsafe { GetLogicalProcessorInformation(Some(v.as_mut_ptr()), &mut len) }.is_err() {
+        return spec;
+    }
+    for info in v.iter().filter(|x| x.Relationship == RelationCache) {
+        // SAFETY: Relationship == RelationCache guarantees the Cache union arm is valid.
+        let c = unsafe { info.Anonymous.Cache };
+        match c.Level {
+            1 => spec.l1 += c.Size as u64,
+            2 => spec.l2 += c.Size as u64,
+            3 => spec.l3 += c.Size as u64,
+            _ => {}
+        }
+    }
+    spec
+}
+
+/// Static RAM metadata parsed directly from SMBIOS Type 17 (zero WMI overhead).
+#[derive(Clone, Copy, Default)]
+pub struct MemSpec {
+    pub speed_mts: u32,
+    pub slots_used: u32,
+    pub slots_total: u32,
+    pub form_factor: &'static str,
+    pub hw_reserved: u64,
+}
+
+pub fn mem_spec(total_os_bytes: u64) -> MemSpec {
+    use windows::Win32::System::SystemInformation::{GetSystemFirmwareTable, FIRMWARE_TABLE_PROVIDER};
+    let provider = FIRMWARE_TABLE_PROVIDER(u32::from_be_bytes(*b"RSMB"));
+    // SAFETY: first call queries required buffer size.
+    let sz = unsafe { GetSystemFirmwareTable(provider, 0, None) } as usize;
+    if sz < 12 {
+        return MemSpec::default();
+    }
+    let mut buf = vec![0u8; sz];
+    // SAFETY: buffer has exact queried size.
+    let got = unsafe { GetSystemFirmwareTable(provider, 0, Some(&mut buf)) } as usize;
+    if got < 12 {
+        return MemSpec::default();
+    }
+    let mut spec = MemSpec::default();
+    let mut installed_bytes = 0u64;
+    let mut i = 8usize; // Skip 8-byte RawSMBIOSData header.
+    while i + 4 <= got {
+        let ty = buf[i];
+        let len = buf[i + 1] as usize;
+        if len < 4 || i + len > got {
+            break;
+        }
+        if ty == 17 && len >= 0x15 {
+            spec.slots_total += 1;
+            let sz16 = u16::from_le_bytes([buf[i + 0x0C], buf[i + 0x0D]]);
+            if sz16 != 0 && sz16 != 0xFFFF {
+                spec.slots_used += 1;
+                let mb = if sz16 == 0x7FFF && len >= 0x20 {
+                    (u32::from_le_bytes([buf[i + 0x1C], buf[i + 0x1D], buf[i + 0x1E], buf[i + 0x1F]]) & 0x7FFF_FFFF) as u64
+                } else if (sz16 & 0x8000) != 0 {
+                    ((sz16 & 0x7FFF) as u64) / 1024
+                } else {
+                    sz16 as u64
+                };
+                installed_bytes += mb * 1_048_576;
+                if spec.form_factor.is_empty() {
+                    spec.form_factor = match buf[i + 0x0E] {
+                        0x09 => "DIMM",
+                        0x0B => "RIMM",
+                        0x0D => "SODIMM",
+                        0x0F => "FB-DIMM",
+                        0x10 => "Row of chips",
+                        _ => "",
+                    };
+                }
+                let mut spd = 0u32;
+                if len >= 0x22 {
+                    let cfg = u16::from_le_bytes([buf[i + 0x20], buf[i + 0x21]]);
+                    if cfg != 0 && cfg != 0xFFFF {
+                        spd = cfg as u32;
+                    }
+                }
+                if spd == 0 && len >= 0x17 {
+                    let rated = u16::from_le_bytes([buf[i + 0x15], buf[i + 0x16]]);
+                    if rated != 0 && rated != 0xFFFF {
+                        spd = rated as u32;
+                    }
+                }
+                if spd > spec.speed_mts {
+                    spec.speed_mts = spd;
+                }
+            }
+        }
+        if ty == 127 {
+            break;
+        }
+        // Advance past formatted section and double-NUL terminated string table.
+        let mut j = i + len;
+        while j + 1 < got && !(buf[j] == 0 && buf[j + 1] == 0) {
+            j += 1;
+        }
+        i = j + 2;
+    }
+    if installed_bytes > total_os_bytes {
+        spec.hw_reserved = installed_bytes - total_os_bytes;
+    }
+    spec
+}
+
+/// Static physical disk metadata queried via Win32 storage IOCTLs (no admin rights required).
+#[derive(Clone, Default)]
+pub struct DiskSpec {
+    pub model: String,
+    pub capacity: u64,
+    pub formatted: u64,
+    pub kind: &'static str,
+    pub system_disk: bool,
+    pub page_file: bool,
+}
+
+pub fn disk_spec(disk_num: u32, letters: &str) -> DiskSpec {
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, GetDiskFreeSpaceExW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::Ioctl::{
+        PropertyStandardQuery, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
+        DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR,
+        STORAGE_PROPERTY_QUERY,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    let mut spec = DiskSpec::default();
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).to_ascii_uppercase();
+    for tok in letters.split_whitespace() {
+        let up = tok.to_ascii_uppercase();
+        if up == sys_drive {
+            spec.system_disk = true;
+        }
+        let root = crate::wide::to_wide_z(&format!("{up}\\"));
+        let mut total = 0u64;
+        // SAFETY: local output variable and NUL-terminated path.
+        if unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), None) }.is_ok() {
+            spec.formatted += total;
+        }
+        if std::path::Path::new(&format!("{up}\\pagefile.sys")).exists() {
+            spec.page_file = true;
+        }
+    }
+    spec.capacity = spec.formatted;
+
+    let dev = crate::wide::to_wide_z(&format!(r"\\.\PhysicalDrive{disk_num}"));
+    // SAFETY: access=0 opens metadata-only handle without admin privileges; closed before returning.
+    unsafe {
+        if let Ok(h) = CreateFileW(PCWSTR(dev.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) {
+            let mut q = STORAGE_PROPERTY_QUERY {
+                PropertyId: StorageDeviceProperty,
+                QueryType: PropertyStandardQuery,
+                ..Default::default()
+            };
+            let mut buf = [0u8; 1024];
+            let mut ret = 0u32;
+            if DeviceIoControl(
+                h,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                Some(&mut q as *mut _ as _),
+                std::mem::size_of_val(&q) as u32,
+                Some(buf.as_mut_ptr() as _),
+                buf.len() as u32,
+                Some(&mut ret),
+                None,
+            )
+            .is_ok()
+                && ret as usize >= std::mem::size_of::<STORAGE_DEVICE_DESCRIPTOR>()
+            {
+                let d = std::ptr::read_unaligned(buf.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR);
+                let cstr = |off: u32| -> String {
+                    let o = off as usize;
+                    if o == 0 || o >= ret as usize {
+                        return String::new();
+                    }
+                    let end = buf[o..ret as usize].iter().position(|&b| b == 0).map_or(ret as usize, |p| o + p);
+                    String::from_utf8_lossy(&buf[o..end]).trim().to_string()
+                };
+                let ven = cstr(d.VendorIdOffset);
+                let prod = cstr(d.ProductIdOffset);
+                spec.model = if !ven.is_empty() && !prod.to_lowercase().starts_with(&ven.to_lowercase()) {
+                    format!("{ven} {prod}").trim().to_string()
+                } else {
+                    prod
+                };
+                if d.BusType.0 == 17 {
+                    spec.kind = "SSD (NVMe)";
+                } else if d.BusType.0 == 7 {
+                    spec.kind = "USB";
+                }
+            }
+            if spec.kind.is_empty() {
+                let mut q2 = STORAGE_PROPERTY_QUERY {
+                    PropertyId: StorageDeviceSeekPenaltyProperty,
+                    QueryType: PropertyStandardQuery,
+                    ..Default::default()
+                };
+                let mut sp = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+                let mut ret2 = 0u32;
+                if DeviceIoControl(
+                    h,
+                    IOCTL_STORAGE_QUERY_PROPERTY,
+                    Some(&mut q2 as *mut _ as _),
+                    std::mem::size_of_val(&q2) as u32,
+                    Some(&mut sp as *mut _ as _),
+                    std::mem::size_of_val(&sp) as u32,
+                    Some(&mut ret2),
+                    None,
+                )
+                .is_ok()
+                {
+                    spec.kind = if sp.IncursSeekPenalty { "HDD" } else { "SSD" };
+                }
+            }
+            let _ = CloseHandle(h);
+        }
+    }
+    spec
+}
+
+/// Network adapter IPv4, IPv6, DNS suffix, and Wi-Fi SSID (queried lazily).
+#[derive(Clone, Default)]
+pub struct NetExtra {
+    pub ipv4: String,
+    pub ipv6: String,
+    pub dns: String,
+    pub ssid: String,
+}
+
+pub fn net_extra(alias: &str, wifi: bool) -> NetExtra {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
+
+    let mut ex = NetExtra::default();
+    let mut len = 16384u32;
+    let mut buf = vec![0u8; len as usize];
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    // SAFETY: GetAdaptersAddresses writes linked structs into our buffer.
+    unsafe {
+        let mut r = GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH), &mut len);
+        if r == 111 /* ERROR_BUFFER_OVERFLOW */ {
+            buf.resize(len as usize + 1024, 0);
+            r = GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH), &mut len);
+        }
+        if r == 0 {
+            let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+            while !cur.is_null() {
+                let a = &*cur;
+                let fname = a.FriendlyName.to_string().unwrap_or_default();
+                if fname.eq_ignore_ascii_case(alias) {
+                    ex.dns = a.DnsSuffix.to_string().unwrap_or_default();
+                    let mut u = a.FirstUnicastAddress;
+                    while !u.is_null() {
+                        let ua = &*u;
+                        if !ua.Address.lpSockaddr.is_null() {
+                            let fam = (*ua.Address.lpSockaddr).sa_family;
+                            if fam == AF_INET && ex.ipv4.is_empty() {
+                                let sin = &*(ua.Address.lpSockaddr as *const SOCKADDR_IN);
+                                let b = sin.sin_addr.S_un.S_un_b;
+                                ex.ipv4 = format!("{}.{}.{}.{}", b.s_b1, b.s_b2, b.s_b3, b.s_b4);
+                            } else if fam == AF_INET6 && ex.ipv6.is_empty() {
+                                let sin6 = &*(ua.Address.lpSockaddr as *const SOCKADDR_IN6);
+                                let ip = std::net::Ipv6Addr::from(sin6.sin6_addr.u.Byte);
+                                ex.ipv6 = ip.to_string();
+                            }
+                        }
+                        u = ua.Next;
+                    }
+                    break;
+                }
+                cur = a.Next;
+            }
+        }
+    }
+    if wifi {
+        use windows::Win32::NetworkManagement::WiFi::{
+            wlan_intf_opcode_current_connection, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
+            WlanOpenHandle, WlanQueryInterface, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
+        };
+        // SAFETY: WLAN handles and buffers are freed before returning.
+        unsafe {
+            let mut ver = 0u32;
+            let mut cli = HANDLE::default();
+            if WlanOpenHandle(2, None, &mut ver, &mut cli) == 0 {
+                let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+                if WlanEnumInterfaces(cli, None, &mut list) == 0 && !list.is_null() {
+                    let n = (*list).dwNumberOfItems as usize;
+                    let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), n);
+                    for it in items {
+                        let mut dsz = 0u32;
+                        let mut data: *mut c_void = std::ptr::null_mut();
+                        if WlanQueryInterface(cli, &it.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut dsz, &mut data, None) == 0
+                            && !data.is_null()
+                            && dsz as usize >= std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>()
+                        {
+                            let attr = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
+                            let sl = (attr.wlanAssociationAttributes.dot11Ssid.uSSIDLength as usize).min(32);
+                            if sl > 0 {
+                                ex.ssid = String::from_utf8_lossy(&attr.wlanAssociationAttributes.dot11Ssid.ucSSID[..sl]).to_string();
+                            }
+                            WlanFreeMemory(data);
+                            if !ex.ssid.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                    WlanFreeMemory(list as *const c_void);
+                }
+                let _ = WlanCloseHandle(cli, None);
+            }
+        }
+    }
+    ex
 }
 
 fn hklm_string(key: PCWSTR, name: PCWSTR) -> Option<String> {
@@ -343,8 +700,10 @@ pub struct Pdh {
     disk_idle: PDH_HCOUNTER,
     disk_read: PDH_HCOUNTER,
     disk_write: PDH_HCOUNTER,
+    disk_resp: PDH_HCOUNTER,
     gpu_engine: PDH_HCOUNTER,
     gpu_mem: PDH_HCOUNTER,
+    gpu_shared: PDH_HCOUNTER,
 }
 
 impl Pdh {
@@ -367,8 +726,10 @@ impl Pdh {
                 disk_idle: add(w!(r"\PhysicalDisk(*)\% Idle Time")),
                 disk_read: add(w!(r"\PhysicalDisk(*)\Disk Read Bytes/sec")),
                 disk_write: add(w!(r"\PhysicalDisk(*)\Disk Write Bytes/sec")),
+                disk_resp: add(w!(r"\PhysicalDisk(*)\Avg. Disk sec/Transfer")),
                 gpu_engine: add(w!(r"\GPU Engine(*)\Utilization Percentage")),
                 gpu_mem: add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
+                gpu_shared: add(w!(r"\GPU Adapter Memory(*)\Shared Usage")),
             };
             let _ = PdhCollectQueryData(q);
             Some(p)
@@ -408,18 +769,20 @@ impl Pdh {
         }
     }
 
-    /// Per physical disk (without _Total): (instance name e.g. "0 C:", % active, read B/s, write B/s).
-    pub fn disks(&self) -> Vec<(String, f64, f64, f64)> {
+    /// Per physical disk (without _Total): (instance name e.g. "0 C:", % active, read B/s, write B/s, avg resp ms).
+    pub fn disks(&self) -> Vec<(String, f64, f64, f64, f64)> {
         let idle = Self::array(self.disk_idle);
         let rd = Self::array(self.disk_read);
         let wr = Self::array(self.disk_write);
-        let mut out: Vec<(String, f64, f64, f64)> = idle
+        let rs = Self::array(self.disk_resp);
+        let mut out: Vec<(String, f64, f64, f64, f64)> = idle
             .into_iter()
             .filter(|(n, _)| n != "_Total")
             .map(|(n, v)| {
                 let r = rd.iter().find(|x| x.0 == n).map_or(0.0, |x| x.1);
                 let w = wr.iter().find(|x| x.0 == n).map_or(0.0, |x| x.1);
-                (n, (100.0 - v).clamp(0.0, 100.0), r, w)
+                let ms = rs.iter().find(|x| x.0 == n).map_or(0.0, |x| x.1 * 1000.0);
+                (n, (100.0 - v).clamp(0.0, 100.0), r, w, ms)
             })
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -446,6 +809,14 @@ impl Pdh {
             .filter_map(|(n, v)| Some((n.split("luid_").nth(1)?.split("_phys").next()?.to_string(), v)))
             .collect()
     }
+
+    /// Shared GPU memory in use per adapter (luid -> bytes).
+    pub fn gpu_shared(&self) -> Vec<(String, f64)> {
+        Self::array(self.gpu_shared)
+            .into_iter()
+            .filter_map(|(n, v)| Some((n.split("luid_").nth(1)?.split("_phys").next()?.to_string(), v)))
+            .collect()
+    }
 }
 
 impl Drop for Pdh {
@@ -457,11 +828,37 @@ impl Drop for Pdh {
     }
 }
 
-/// GPU adapter names (DXGI) with the LUID in PDH format "0x00000000_0x0000d5c2".
-pub fn gpu_adapters() -> Vec<(String, String, u64)> {
+/// Static GPU adapter info (DXGI + display driver registry entry, read once).
+pub struct GpuAdapterInfo {
+    pub name: String,
+    pub luid: String,
+    pub dedicated_total: u64,
+    pub shared_total: u64,
+    pub driver_ver: String,
+    pub driver_date: String,
+}
+
+fn gpu_driver_meta(name: &str, ven: u32, dev: u32) -> (String, String) {
+    let needle = format!("ven_{ven:04x}&dev_{dev:04x}");
+    let base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    for idx in 0..12 {
+        let sub = crate::wide::to_wide_z(&format!(r"{base}\{idx:04}"));
+        let Some(desc) = hklm_string(PCWSTR(sub.as_ptr()), w!("DriverDesc")) else { continue };
+        let mid = hklm_string(PCWSTR(sub.as_ptr()), w!("MatchingDeviceId")).unwrap_or_default().to_ascii_lowercase();
+        if desc.eq_ignore_ascii_case(name) || mid.contains(&needle) {
+            let ver = hklm_string(PCWSTR(sub.as_ptr()), w!("DriverVersion")).unwrap_or_default();
+            let date = hklm_string(PCWSTR(sub.as_ptr()), w!("DriverDate")).unwrap_or_default();
+            return (ver, date);
+        }
+    }
+    (String::new(), String::new())
+}
+
+/// GPU adapters (DXGI) with LUID in PDH format "0x00000000_0x0000d5c2", dedicated/shared totals, and driver info.
+pub fn gpu_adapters() -> Vec<GpuAdapterInfo> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
     let mut out = Vec::new();
-    // SAFETY: COM DXGI lokal.
+    // SAFETY: local DXGI COM factory.
     unsafe {
         let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return out };
         let mut i = 0;
@@ -473,7 +870,15 @@ pub fn gpu_adapters() -> Vec<(String, String, u64)> {
             }
             let name = String::from_utf16_lossy(&d.Description[..d.Description.iter().position(|&c| c == 0).unwrap_or(128)]);
             let luid = format!("0x{:08x}_0x{:08x}", d.AdapterLuid.HighPart as u32, d.AdapterLuid.LowPart);
-            out.push((name, luid, d.DedicatedVideoMemory as u64));
+            let (driver_ver, driver_date) = gpu_driver_meta(&name, d.VendorId, d.DeviceId);
+            out.push(GpuAdapterInfo {
+                name,
+                luid,
+                dedicated_total: d.DedicatedVideoMemory as u64,
+                shared_total: d.SharedSystemMemory as u64,
+                driver_ver,
+                driver_date,
+            });
         }
     }
     out

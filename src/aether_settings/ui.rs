@@ -913,6 +913,9 @@ impl App {
             Kind::Action(a) => {
                 let (label, glyph) = match a {
                     model::Act::ClearRunHistory => ("Clear", '\u{E74D}'),
+                    model::Act::ShowDisplayInfo => ("Inspect", '\u{E7F4}'),
+                    model::Act::ToggleMasterMute => ("Toggle", '\u{E767}'),
+                    model::Act::ToggleRadio(_) => ("Toggle", '\u{E701}'),
                     _ => ("Open", '\u{E8A7}'),
                 };
                 let br = rf(right - 112.0, cy - 16.0, right, cy + 16.0);

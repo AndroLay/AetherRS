@@ -383,6 +383,51 @@ fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: b
     pen.unclip();
 }
 
+fn library_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: bool) {
+    let s = p.scale;
+    let qx = w - QUEUE_W * s;
+    let lr = rect(qx, 0.0, w, bottom);
+    p.lib_rect = lr;
+    pen.fill(lr, 0.0, pl.panel);
+    pen.fill(rect(qx, 0.0, qx + 1.0, bottom), 0.0, pl.line);
+    pen.text("Library", &pen.f.title, rect(qx + 20.0 * s, 14.0 * s, w - 20.0 * s, 36.0 * s), pl.text);
+    let n = p.lib_items.len();
+    let count = format!("{n} files in Music & Videos");
+    pen.text(&count, &pen.f.small, rect(qx + 20.0 * s, 34.0 * s, w - 20.0 * s, 52.0 * s), pl.dim);
+    let list = rect(qx, 64.0 * s, w, bottom);
+    p.hits.push((lr, Hit::Content));
+    if n == 0 {
+        pen.text("No media found in Music or Videos.", &pen.f.center, rect(qx, list.top + 20.0 * s, w, list.top + 44.0 * s), pl.dim);
+        return;
+    }
+    let acc = crate::aether_settings::ui::accent(dark);
+    let rh = ROW * s;
+    let first = ((p.lib_scroll / rh).floor() as usize).min(n);
+    let visible = ((list.bottom - list.top) / rh).ceil() as usize + 1;
+    let cur_path = p.current().map(str::to_string);
+    pen.clip(list);
+    for i in first..(first + visible).min(n) {
+        let y = list.top + i as f32 * rh - p.lib_scroll;
+        let r = rect(qx + 8.0 * s, y + 2.0 * s, w - 8.0 * s, y + rh - 2.0 * s);
+        let path = p.lib_items[i].clone();
+        let cur = cur_path.as_deref() == Some(path.as_str());
+        if cur {
+            pen.fill(r, 4.0 * s, rgba(acc.r, acc.g, acc.b, 0.16));
+        } else if p.hot == Some(Hit::LibRow(i)) {
+            pen.fill(r, 4.0 * s, pl.hover);
+        }
+        let name = meta::name_of(&path).to_string();
+        let kind = if meta::is_video_type(&path) { "Video" } else { "Audio" };
+        pen.text(&name, &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, r.right - 14.0 * s, y + 30.0 * s), if cur { acc } else { pl.text });
+        pen.text(kind, &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, r.right - 14.0 * s, y + 48.0 * s), pl.dim);
+        let vis = rect(r.left, r.top.max(list.top), r.right, r.bottom.min(list.bottom));
+        if vis.bottom > vis.top {
+            p.hits.push((vis, Hit::LibRow(i)));
+        }
+    }
+    pen.unclip();
+}
+
 fn float_label(p: &Player, pen: &Pen, pl: &Pal, text: &str, cx: f32, bottom: f32, w: f32) {
     let s = p.scale;
     let tw = p.gpu.text_w(text, &pen.f.small) + 20.0 * s;
@@ -424,7 +469,7 @@ pub fn paint(p: &mut Player) {
     let pen = Pen { dc: &dc, br: &br, f: &f };
     let bar_on = p.bar_visible();
     let bar_top = h - BAR * s;
-    let qw = if p.queue_open { QUEUE_W * s } else { 0.0 };
+    let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
     let area = rect(0.0, 0.0, (w - qw).max(0.0), if video { h } else { bar_top });
     p.hits.push((area, Hit::Content));
     if p.queue.is_empty() {
@@ -440,8 +485,24 @@ pub fn paint(p: &mut Player) {
             pen.text(&title, &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
         }
     }
+    if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() {
+        if let Some(sub) = super::extras::active_subtitle(&p.subs, p.time()).map(str::to_string) {
+            let max_w = (area.right - 48.0 * s).max(120.0 * s);
+            let lines: Vec<&str> = sub.lines().collect();
+            let lh = 22.0 * s;
+            let bh = (lines.len().max(1) as f32) * lh + 12.0 * s;
+            let bw = lines.iter().map(|l| p.gpu.text_w(l, &f.text)).fold(0.0f32, f32::max).min(max_w - 24.0 * s) + 28.0 * s;
+            let cx = area.right * 0.5;
+            let bot = (if bar_on { bar_top } else { h }) - 18.0 * s;
+            let sr = rect(cx - bw * 0.5, bot - bh, cx + bw * 0.5, bot);
+            pen.fill(sr, 6.0 * s, rgba(0.0, 0.0, 0.0, 0.76));
+            pen.text(&sub, &f.center, sr, gray(1.0));
+        }
+    }
     if p.queue_open {
         queue_panel(p, &pen, &pl, w, if video && !bar_on { h } else { bar_top }, dark);
+    } else if p.lib_open {
+        library_panel(p, &pen, &pl, w, if video && !bar_on { h } else { bar_top }, dark);
     }
     if bar_on {
         bar(p, &pen, &pl, w, h, video, dark);

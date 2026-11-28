@@ -8,7 +8,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions;
 use super::model::{Group, Kind};
-use super::ui::{page_index, redraw, with_app, App, Btn, Hit, Page, PAGES, ROW_H};
+use super::ui::{
+    page_index, redraw, with_app, App, Btn, Hit, Page, COL_CPU, COL_DISK, COL_GPU, COL_GPU_ENG, COL_MEM, COL_NET,
+    COL_PID, COL_POWER, COL_STATUS, HEAD_H, PAGES, REG_ALL_HIST, REG_EFF_CONFIRM, REG_FULL_ACCT, REG_HIDE_MIN,
+    REG_MIN_USE, REG_PROC_COLS, ROW_H,
+};
 
 pub(super) struct Col {
     pub title: &'static str,
@@ -17,6 +21,8 @@ pub(super) struct Col {
     /// Width in DIP; 0 = fill the remaining space.
     pub w: f32,
     pub right: bool,
+    /// Semantic column id (used for sorting even when optional columns are toggled).
+    pub key: u8,
 }
 
 pub(super) struct Row {
@@ -32,7 +38,29 @@ pub(super) struct Row {
 }
 
 fn col(title: &'static str, w: f32, right: bool) -> Col {
-    Col { title, total: None, w, right }
+    Col { title, total: None, w, right, key: 0 }
+}
+
+fn col_k(title: &'static str, w: f32, right: bool, key: u8) -> Col {
+    Col { title, total: None, w, right, key }
+}
+
+fn power_score(cpu: f64, disk: f64, gpu: f64) -> f64 {
+    cpu * 1.4 + gpu * 0.9 + (disk / 5_000_000.0).min(10.0)
+}
+
+fn power_label(score: f64) -> &'static str {
+    if score < 1.5 {
+        "Very low"
+    } else if score < 6.0 {
+        "Low"
+    } else if score < 18.0 {
+        "Moderate"
+    } else if score < 40.0 {
+        "High"
+    } else {
+        "Very high"
+    }
 }
 
 pub(super) fn pct(v: f64) -> String {
@@ -79,12 +107,55 @@ impl App {
     pub fn table(&self) -> (Vec<Col>, Vec<Row>) {
         match self.page {
             Page::Procs => self.procs_table(),
+            Page::AppHistory => self.history_table(),
             Page::Details => self.details_table(),
             Page::Services => self.services_table(),
             Page::Startup => self.startup_table(),
             Page::Users => self.users_table(),
             _ => (Vec::new(), Vec::new()),
         }
+    }
+
+    fn history_table(&self) -> (Vec<Col>, Vec<Row>) {
+        let cols = vec![
+            col("Name", 0.0, false),
+            col("CPU time", 120.0, true),
+            col("Network", 110.0, true),
+            col("Disk I/O", 118.0, true),
+        ];
+        let f = self.filter.trim().to_lowercase();
+        let mut items: Vec<_> = self
+            .m
+            .app_hist
+            .iter()
+            .filter(|(k, e)| (self.show_all_hist || e.is_app || e.cpu_secs >= 0.05) && (f.is_empty() || e.name.to_lowercase().contains(&f) || k.contains(&f)))
+            .collect();
+        let (sc, desc) = self.sort_of();
+        items.sort_by(|a, b| {
+            let o = match sc {
+                1 => cmp_f(a.1.cpu_secs, b.1.cpu_secs),
+                3 => a.1.io_bytes.cmp(&b.1.io_bytes),
+                _ => a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()),
+            };
+            if desc { o.reverse() } else { o }
+        });
+        let rows = items
+            .into_iter()
+            .map(|(k, e)| {
+                let s = e.cpu_secs as u64;
+                let cpu_t = format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60);
+                Row {
+                    id: format!("h:{k}"),
+                    cells: vec![e.name.clone(), cpu_t, "0 MB".into(), mb(e.io_bytes)],
+                    heat: vec![-1.0, (e.cpu_secs / 120.0) as f32, 0.0, (e.io_bytes as f64 / 200e6) as f32],
+                    icon: Some(e.path.clone()),
+                    indent: 0,
+                    expand: None,
+                    section: false,
+                }
+            })
+            .collect();
+        (cols, rows)
     }
 
     fn sort_of(&self) -> (usize, bool) {
@@ -95,59 +166,133 @@ impl App {
         let m = &self.m;
         let used = m.mem.total.saturating_sub(m.mem.avail) as f64;
         let disk_max = m.disks.iter().map(|d| d.active).fold(0.0, f64::max);
+        let net_max = m
+            .nets
+            .iter()
+            .map(|n| if n.speed > 0 { 100.0 * (n.rx + n.tx) / n.speed as f64 } else { 0.0 })
+            .fold(0.0, f64::max)
+            .min(100.0);
         let gpu_max = m.gpus.iter().map(|g| g.util).fold(0.0, f64::max);
-        let cols = vec![
-            col("Name", 0.0, false),
-            col("Status", 120.0, false),
-            Col { title: "CPU", total: Some(format!("{:.0}%", m.cpu)), w: 76.0, right: true },
-            Col { title: "Memory", total: Some(format!("{:.0}%", 100.0 * used / m.mem.total.max(1) as f64)), w: 96.0, right: true },
-            Col { title: "Disk", total: Some(format!("{:.0}%", disk_max)), w: 96.0, right: true },
-            Col { title: "GPU", total: Some(format!("{:.0}%", gpu_max)), w: 72.0, right: true },
-        ];
+        let mask = self.proc_cols;
+        let mut cols = vec![col_k("Name", 0.0, false, 0)];
+        if mask & COL_PID != 0 {
+            cols.push(col_k("PID", 66.0, true, 1));
+        }
+        if mask & COL_STATUS != 0 {
+            cols.push(col_k("Status", 132.0, false, 2));
+        }
+        if mask & COL_CPU != 0 {
+            cols.push(Col { title: "CPU", total: Some(format!("{:.0}%", m.cpu)), w: 88.0, right: true, key: 3 });
+        }
+        if mask & COL_MEM != 0 {
+            cols.push(Col { title: "Memory", total: Some(format!("{:.0}%", 100.0 * used / m.mem.total.max(1) as f64)), w: 108.0, right: true, key: 4 });
+        }
+        if mask & COL_DISK != 0 {
+            cols.push(Col { title: "Disk", total: Some(format!("{:.0}%", disk_max)), w: 100.0, right: true, key: 5 });
+        }
+        if mask & COL_NET != 0 {
+            cols.push(Col { title: "Network", total: Some(format!("{:.0}%", net_max)), w: 94.0, right: true, key: 6 });
+        }
+        if mask & COL_GPU != 0 {
+            cols.push(Col { title: "GPU", total: Some(format!("{:.0}%", gpu_max)), w: 86.0, right: true, key: 7 });
+        }
+        if mask & COL_GPU_ENG != 0 {
+            cols.push(col_k("GPU engine", 118.0, false, 8));
+        }
+        if mask & COL_POWER != 0 {
+            cols.push(col_k("Power usage", 106.0, false, 9));
+        }
+
         let mut groups = m.groups(&self.filter);
         let (sc, desc) = self.sort_of();
+        let sort_key = cols.get(sc).map_or(0, |c| c.key);
         groups.sort_by(|a, b| {
-            let o = match sc {
-                2 => cmp_f(a.cpu, b.cpu),
-                3 => a.mem.cmp(&b.mem),
-                4 => cmp_f(a.disk, b.disk),
-                5 => cmp_f(a.gpu, b.gpu),
+            let o = match sort_key {
+                1 => a.pids.first().copied().unwrap_or(0).cmp(&b.pids.first().copied().unwrap_or(0)),
+                3 => cmp_f(a.cpu, b.cpu),
+                4 => a.mem.cmp(&b.mem),
+                5 => cmp_f(a.disk, b.disk),
+                7 => cmp_f(a.gpu, b.gpu),
+                9 => cmp_f(power_score(a.cpu, a.disk, a.gpu), power_score(b.cpu, b.disk, b.gpu)),
                 _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             };
             if desc { o.reverse() } else { o }
         });
+        let build_cells = |name: String, pid: u32, eff: bool, cpu: f64, mem: u64, disk: f64, gpu: f64, eng: &str| -> (Vec<String>, Vec<f32>) {
+            let mut cells = vec![name];
+            let mut heat = vec![-1.0f32];
+            if mask & COL_PID != 0 {
+                cells.push(if pid != 0 { pid.to_string() } else { String::new() });
+                heat.push(-1.0);
+            }
+            if mask & COL_STATUS != 0 {
+                cells.push(if eff { "Efficiency mode".into() } else { String::new() });
+                heat.push(-1.0);
+            }
+            if mask & COL_CPU != 0 {
+                cells.push(pct(cpu));
+                heat.push((cpu / 100.0) as f32);
+            }
+            if mask & COL_MEM != 0 {
+                cells.push(mb(mem));
+                heat.push((mem as f64 / 2e9) as f32);
+            }
+            if mask & COL_DISK != 0 {
+                cells.push(rate(disk));
+                heat.push((disk / 20e6) as f32);
+            }
+            if mask & COL_NET != 0 {
+                cells.push("0 Mbps".into());
+                heat.push(0.0);
+            }
+            if mask & COL_GPU != 0 {
+                cells.push(pct(gpu));
+                heat.push((gpu / 100.0) as f32);
+            }
+            if mask & COL_GPU_ENG != 0 {
+                cells.push(if gpu >= 0.1 && !eng.is_empty() { format!("GPU 0 - {eng}") } else { String::new() });
+                heat.push(-1.0);
+            }
+            if mask & COL_POWER != 0 {
+                let ps = power_score(cpu, disk, gpu);
+                cells.push(power_label(ps).into());
+                heat.push((ps / 60.0) as f32);
+            }
+            (cells, heat)
+        };
         let mut rows = Vec::new();
         for k in [Kind::App, Kind::Background, Kind::Windows] {
             let g: Vec<&Group> = groups.iter().filter(|g| g.kind == k).collect();
             if g.is_empty() {
                 continue;
             }
+            let sec_id = format!("sec:{k:?}");
+            let sec_open = !self.collapsed_sections.contains(&sec_id);
             rows.push(Row {
-                id: format!("sec:{k:?}"),
+                id: sec_id,
                 cells: vec![format!("{} ({})", kind_title(k), g.len())],
                 heat: Vec::new(),
                 icon: None,
                 indent: 0,
-                expand: None,
+                expand: Some(sec_open),
                 section: true,
             });
+            if !sec_open {
+                continue;
+            }
             for gr in g {
                 let id = format!("g:{}", gr.key);
                 let multi = gr.pids.len() > 1 || (k == Kind::App && self.m.procs.iter().any(|p| gr.pids.contains(&p.pid) && p.title.is_some()));
                 let open = self.expanded.contains(&id);
                 let eff = gr.pids.iter().all(|p| self.eff.contains(p));
                 let name = if gr.pids.len() > 1 { format!("{} ({})", gr.name, gr.pids.len()) } else { gr.name.clone() };
+                let main_pid = gr.pids.first().copied().unwrap_or(0);
+                let grp_eng = gr.pids.iter().filter_map(|pid| m.proc(*pid)).max_by(|a, b| cmp_f(a.gpu, b.gpu)).map(|p| p.gpu_engine.as_str()).unwrap_or("");
+                let (cells, heat) = build_cells(name, if gr.pids.len() == 1 { main_pid } else { 0 }, eff, gr.cpu, gr.mem, gr.disk, gr.gpu, grp_eng);
                 rows.push(Row {
                     id: id.clone(),
-                    cells: vec![
-                        name,
-                        if eff { "Efficiency mode".into() } else { String::new() },
-                        pct(gr.cpu),
-                        mb(gr.mem),
-                        rate(gr.disk),
-                        pct(gr.gpu),
-                    ],
-                    heat: vec![-1.0, -1.0, (gr.cpu / 100.0) as f32, (gr.mem as f64 / 2e9) as f32, (gr.disk / 20e6) as f32, (gr.gpu / 100.0) as f32],
+                    cells,
+                    heat,
                     icon: Some(gr.path.clone()),
                     indent: 0,
                     expand: multi.then_some(open),
@@ -157,17 +302,11 @@ impl App {
                     for pid in gr.pids.iter() {
                         let Some(p) = m.proc(*pid) else { continue };
                         let nm = p.title.clone().unwrap_or_else(|| format!("{} ({})", p.meta.desc, p.pid));
+                        let (cells, heat) = build_cells(nm, p.pid, self.eff.contains(&p.pid), p.cpu, p.mem, p.disk, p.gpu, &p.gpu_engine);
                         rows.push(Row {
                             id: format!("p:{}", p.pid),
-                            cells: vec![
-                                nm,
-                                if self.eff.contains(&p.pid) { "Efficiency mode".into() } else { String::new() },
-                                pct(p.cpu),
-                                mb(p.mem),
-                                rate(p.disk),
-                                pct(p.gpu),
-                            ],
-                            heat: vec![-1.0, -1.0, (p.cpu / 100.0) as f32, (p.mem as f64 / 2e9) as f32, (p.disk / 20e6) as f32, (p.gpu / 100.0) as f32],
+                            cells,
+                            heat,
                             icon: Some(p.meta.path.clone()),
                             indent: 1,
                             expand: None,
@@ -221,9 +360,13 @@ impl App {
                     p.name.clone(),
                     p.pid.to_string(),
                     if self.eff.contains(&p.pid) { "Efficiency mode".into() } else { "Running".into() },
-                    p.meta.user.clone().unwrap_or_default(),
+                    p.meta
+                        .user
+                        .as_deref()
+                        .map(|u| if self.full_acct { u.to_string() } else { u.rsplit('\\').next().unwrap_or(u).to_string() })
+                        .unwrap_or_default(),
                     format!("{:02.0}", p.cpu.min(99.0)),
-                    format!("{} K", (p.mem / 1024).to_string().as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(".")),
+                    format!("{} K", (p.mem / 1024).to_string().as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(",")),
                     p.handles.to_string(),
                     p.threads.to_string(),
                     p.meta.desc.clone(),
@@ -305,7 +448,7 @@ impl App {
     }
 
     fn users_table(&self) -> (Vec<Col>, Vec<Row>) {
-        let cols = vec![col("User", 0.0, false), col("Status", 120.0, false), col("CPU", 80.0, true), col("Memory", 110.0, true), col("Disk", 100.0, true)];
+        let cols = vec![col("User", 0.0, false), col("Status", 126.0, false), col("CPU", 94.0, true), col("Memory", 116.0, true), col("Disk", 108.0, true)];
         let mut rows = Vec::new();
         for (sid, name, active) in self.sessions.iter() {
             let ps: Vec<_> = self.m.procs.iter().filter(|p| p.session == *sid && p.pid != 0).collect();
@@ -423,6 +566,15 @@ impl App {
             return;
         }
         let on = !pids.iter().all(|p| self.eff.contains(p));
+        if on && self.eff_confirm {
+            let msg = crate::wide::to_wide_z("Efficiency mode will lower process priority and improve power efficiency, but may cause instability for certain processes.\n\nDo you want to turn on Efficiency mode?");
+            let cap = crate::wide::to_wide_z("Task Manager");
+            // SAFETY: local strings live for the duration of the dialog.
+            let r = unsafe { MessageBoxW(Some(self.h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONQUESTION) };
+            if r != IDYES {
+                return;
+            }
+        }
         let mut res = Ok(());
         for p in pids.iter() {
             let r = actions::efficiency(*p, on);
@@ -464,11 +616,22 @@ impl App {
             Btn::RunTask => self.open_run(true),
             Btn::EndTask => self.end_task(false),
             Btn::Efficiency => self.toggle_efficiency(),
+            Btn::CopyPerf => {
+                let txt = self.perf_summary_text();
+                set_clipboard(self.h, &txt);
+                self.set_status("Copied performance summary to clipboard", true);
+            }
+            Btn::ToggleCore => self.per_core = !self.per_core,
+            Btn::ClearHist => {
+                self.m.clear_app_history();
+                self.set_status("App usage history deleted", true);
+            }
             Btn::Enable => self.startup_set(true),
             Btn::Disable => self.startup_set(false),
             Btn::SvcStart => self.service_op(0),
             Btn::SvcStop => self.service_op(1),
             Btn::SvcRestart => self.service_op(2),
+            Btn::More => {}
             Btn::Admin => {
                 if actions::relaunch_admin(PAGES[page_index(self.page)].3) {
                     // SAFETY: close this window after the admin instance has started.
@@ -502,12 +665,37 @@ impl App {
                     let _ = SetFocus(Some(self.search));
                 }
             }
+            Hit::SearchClear => {
+                let e = crate::wide::to_wide_z("");
+                // SAFETY: the search box belongs to this window.
+                unsafe {
+                    let _ = SetWindowTextW(self.search, crate::wide::pcw(&e));
+                    let _ = SetFocus(Some(self.search));
+                }
+                self.filter.clear();
+                self.scroll[i] = 0.0;
+            }
             Hit::Btn(b) => self.button(b),
             Hit::Head(c) => {
                 let (sc, desc) = self.sort[i];
                 // Numeric columns sort descending first, like Task Manager.
-                let numeric = matches!(self.page, Page::Procs) && c >= 2 || matches!(self.page, Page::Details) && (c == 4 || c == 5 || c == 6 || c == 7) || matches!(self.page, Page::Users) && c >= 2;
+                let numeric = if self.page == Page::Procs {
+                    let (cols, _) = self.table();
+                    cols.get(c).is_some_and(|col| matches!(col.key, 3 | 4 | 5 | 6 | 7 | 9))
+                } else {
+                    matches!(self.page, Page::Details) && (c == 4 || c == 5 || c == 6 || c == 7) || matches!(self.page, Page::Users) && c >= 2
+                };
                 self.sort[i] = if sc == c { (c, !desc) } else { (c, numeric) };
+            }
+            Hit::ColSplit(_) | Hit::ScrollThumb | Hit::ScrollTrack | Hit::SettingDrop(_) => {}
+            Hit::SettingToggle(idx) => self.toggle_setting(idx),
+            Hit::SettingRadio(mode) => self.set_theme_mode(mode),
+            Hit::SettingAdmin => self.button(Btn::Admin),
+            Hit::SettingReset => self.reset_settings(),
+            Hit::Section(id) => {
+                if !self.collapsed_sections.remove(&id) {
+                    self.collapsed_sections.insert(id);
+                }
             }
             Hit::Expand(id) => {
                 if !self.expanded.remove(&id) {
@@ -532,8 +720,7 @@ impl App {
                 }
             }
             Hit::PerfItem(n) => self.perf_sel = n,
-            Hit::PerCore => self.per_core = !self.per_core,
-            Hit::Opt(g, v) => self.settings_opt(g, v),
+            Hit::PerfGraph => {}
             Hit::RunOk => self.run_submit(),
             Hit::RunCancel => self.open_run(false),
             Hit::RunAdmin => self.run_admin = !self.run_admin,
@@ -542,16 +729,29 @@ impl App {
         }
     }
 
-    pub fn settings_opt(&mut self, g: usize, v: usize) {
-        match g {
-            0 => self.set_speed([500, 1000, 4000, 0][v.min(3)]),
+    pub fn toggle_setting(&mut self, idx: usize) {
+        match idx {
+            0 => self.set_top(!self.top),
             1 => {
-                let p = PAGES[v.min(5)].3;
-                let _ = crate::reg::set_string(crate::reg::OUR_KEY, "TaskMgrPage", p);
-                self.set_status("Default start page saved", true);
+                self.min_on_use = !self.min_on_use;
+                let _ = crate::reg::set_our_dword(REG_MIN_USE, self.min_on_use as u32);
             }
-            2 => self.set_top(v == 1),
-            3 => self.button(Btn::Admin),
+            2 => {
+                self.hide_when_min = !self.hide_when_min;
+                let _ = crate::reg::set_our_dword(REG_HIDE_MIN, self.hide_when_min as u32);
+            }
+            3 => {
+                self.full_acct = !self.full_acct;
+                let _ = crate::reg::set_our_dword(REG_FULL_ACCT, self.full_acct as u32);
+            }
+            4 => {
+                self.show_all_hist = !self.show_all_hist;
+                let _ = crate::reg::set_our_dword(REG_ALL_HIST, self.show_all_hist as u32);
+            }
+            5 => {
+                self.eff_confirm = !self.eff_confirm;
+                let _ = crate::reg::set_our_dword(REG_EFF_CONFIRM, self.eff_confirm as u32);
+            }
             _ => {}
         }
     }
@@ -574,7 +774,7 @@ impl App {
             self.set_page(PAGES[next].0);
             return true;
         }
-        if ctrl && (b'1'..=b'7').contains(&(vk as u8)) {
+        if ctrl && (b'1'..=b'8').contains(&(vk as u8)) {
             self.set_page(PAGES[(vk as u8 - b'1') as usize].0);
             return true;
         }
@@ -662,6 +862,48 @@ impl App {
                 true
             }
             _ => false,
+        }
+    }
+
+    pub fn perf_summary_text(&self) -> String {
+        let m = &self.m;
+        match self.perf_sel {
+            0 => format!(
+                "CPU: {}\nUtilization: {:.1}%\nSpeed: {:.2} GHz\nBase speed: {:.2} GHz\nSockets: {}\nCores: {}\nLogical processors: {}\nVirtualization: {}",
+                m.cpu_name,
+                m.cpu,
+                m.cpu_mhz as f64 / 1000.0,
+                m.cpu_max_mhz as f64 / 1000.0,
+                m.sockets,
+                m.cores,
+                m.ncpu,
+                if m.cpu_spec.virt { "Enabled" } else { "Disabled" }
+            ),
+            1 => format!(
+                "Memory: {}\nIn use: {}\nAvailable: {}\nCommitted: {}/{}\nCached: {}\nSpeed: {} MT/s\nSlots used: {} of {}",
+                gb(m.mem.total as f64),
+                gb(m.mem.total.saturating_sub(m.mem.avail) as f64),
+                gb(m.mem.avail as f64),
+                gb(m.mem.commit_used as f64),
+                gb(m.mem.commit_limit as f64),
+                gb(m.mem.cached as f64),
+                m.mem_spec.speed_mts,
+                m.mem_spec.slots_used,
+                m.mem_spec.slots_total
+            ),
+            s if s >= 2 && s < 2 + m.disks.len() => {
+                let d = &m.disks[s - 2];
+                format!("Disk: {} ({})\nActive time: {:.0}%\nAvg response: {:.1} ms\nRead: {}\nWrite: {}", d.name, d.spec.model, d.active, d.resp_ms, rate(d.read), rate(d.write))
+            }
+            s if s >= 2 + m.disks.len() && s < 2 + m.disks.len() + m.nets.len() => {
+                let n = &m.nets[s - 2 - m.disks.len()];
+                format!("Network: {} ({})\nSend: {}\nReceive: {}\nIPv4: {}\nSSID: {}", n.alias, n.desc, bits(n.tx), bits(n.rx), n.extra.ipv4, n.extra.ssid)
+            }
+            s => m
+                .gpus
+                .get(s.saturating_sub(2 + m.disks.len() + m.nets.len()))
+                .map(|g| format!("GPU: {}\nUtilization: {:.0}%\nDedicated: {}/{}\nShared: {}/{}\nDriver: {}", g.name, g.util, gb(g.dedicated_used), gb(g.dedicated_total as f64), gb(g.shared_used), gb(g.shared_total as f64), g.driver_ver))
+                .unwrap_or_default(),
         }
     }
 
@@ -862,6 +1104,213 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
             }
             _ => {}
         }
+    });
+    redraw(h);
+}
+
+/// Dark/light themed column picker menu shown when right-clicking the Processes table header.
+pub(super) fn column_menu(h: HWND, pt: POINT) {
+    let Some(mask) = with_app(|a| a.proc_cols) else { return };
+    // SAFETY: temporary popup menu destroyed right after TrackPopupMenu.
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    let items: [(usize, u32, &str); 9] = [
+        (1, COL_PID, "PID"),
+        (2, COL_STATUS, "Status"),
+        (3, COL_CPU, "CPU"),
+        (4, COL_MEM, "Memory"),
+        (5, COL_DISK, "Disk"),
+        (6, COL_NET, "Network"),
+        (7, COL_GPU, "GPU"),
+        (8, COL_GPU_ENG, "GPU engine"),
+        (9, COL_POWER, "Power usage"),
+    ];
+    for (id, bit, label) in items {
+        let t = crate::wide::to_wide_z(label);
+        let fl = if mask & bit != 0 { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
+        unsafe {
+            let _ = AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
+        }
+    }
+    unsafe {
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        let rst = crate::wide::to_wide_z("Reset column widths");
+        let _ = AppendMenuW(menu, MF_STRING, 50, crate::wide::pcw(&rst));
+    }
+    let id = unsafe {
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        id
+    };
+    if id == 0 {
+        return;
+    }
+    with_app(|a| {
+        if id == 50 {
+            a.col_widths[page_index(Page::Procs)].clear();
+        } else if let Some(&(_, bit, _)) = items.iter().find(|x| x.0 == id) {
+            a.proc_cols ^= bit;
+            if a.proc_cols == 0 {
+                a.proc_cols = COL_CPU | COL_MEM;
+            }
+            a.col_widths[page_index(Page::Procs)].clear();
+            let _ = crate::reg::set_our_dword(REG_PROC_COLS, a.proc_cols);
+        }
+    });
+    redraw(h);
+}
+
+/// Dark/light themed native Fluent dropdown menu for Settings page ComboBoxes.
+pub(super) fn settings_dropdown(h: HWND, idx: usize, pt: POINT) {
+    let Some((cur_page, cur_speed, cur_theme)) = with_app(|a| {
+        let p = crate::reg::get_string(crate::reg::OUR_KEY, "TaskMgrPage").unwrap_or_default();
+        let pi = PAGES[..7].iter().position(|x| x.3 == p).unwrap_or(0);
+        let si = match a.speed {
+            0 => 3,
+            s if s <= 500 => 0,
+            s if s <= 1000 => 1,
+            _ => 2,
+        };
+        (pi, si, a.theme_mode as usize)
+    }) else {
+        return;
+    };
+    let (opts, active): (Vec<&str>, usize) = match idx {
+        0 => (PAGES[..7].iter().map(|x| x.1).collect(), cur_page),
+        1 => (vec!["High", "Normal", "Low", "Paused"], cur_speed),
+        2 => (vec!["Use system setting", "Light", "Dark"], cur_theme),
+        _ => return,
+    };
+    // SAFETY: temporary popup menu destroyed right after TrackPopupMenu.
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    for (i, lbl) in opts.iter().enumerate() {
+        let t = crate::wide::to_wide_z(lbl);
+        let fl = if i == active { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
+        unsafe {
+            let _ = AppendMenuW(menu, MF_STRING | fl, i + 1, crate::wide::pcw(&t));
+        }
+    }
+    let picked = unsafe {
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        id
+    };
+    if picked == 0 {
+        return;
+    }
+    let choice = picked - 1;
+    with_app(|a| match idx {
+        0 => {
+            let p = PAGES[choice.min(6)].3;
+            let _ = crate::reg::set_string(crate::reg::OUR_KEY, "TaskMgrPage", p);
+            a.set_status("Default start page updated", true);
+        }
+        1 => a.set_speed([500, 1000, 4000, 0][choice.min(3)]),
+        2 => a.set_theme_mode(choice as u8),
+        _ => {}
+    });
+    redraw(h);
+}
+
+/// Dark/light themed context menu when right-clicking a Performance graph (matches Windows 11 Task Manager).
+pub(super) fn perf_menu(h: HWND, pt: POINT) {
+    let Some((sel, per_core, show_kernel)) = with_app(|a| (a.perf_sel, a.per_core, a.show_kernel)) else { return };
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    let add = |m: HMENU, id: usize, label: &str, fl: MENU_ITEM_FLAGS| {
+        let t = crate::wide::to_wide_z(label);
+        unsafe {
+            let _ = AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
+        }
+    };
+    if sel == 0 {
+        add(menu, 1, "Overall utilization", if !per_core { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
+        add(menu, 2, "Logical processors", if per_core { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
+        unsafe {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        }
+        add(menu, 3, "Show kernel times", if show_kernel { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
+        unsafe {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        }
+    }
+    add(menu, 10, "Copy", MENU_ITEM_FLAGS(0));
+    let id = unsafe {
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        id
+    };
+    match id {
+        1 => {
+            with_app(|a| a.per_core = false);
+        }
+        2 => {
+            with_app(|a| a.per_core = true);
+        }
+        3 => {
+            with_app(|a| a.show_kernel = !a.show_kernel);
+        }
+        10 => {
+            if let Some(summary) = with_app(|a| a.perf_summary_text()) {
+                set_clipboard(h, &summary);
+                with_app(|a| a.set_status("Copied performance summary to clipboard", true));
+            }
+        }
+        _ => {}
+    }
+    redraw(h);
+}
+
+/// "See more" overflow menu at the end of the command bar (Windows 11 Task Manager): refresh, update speed,
+/// and expand or collapse every group on the Processes page.
+pub(super) fn more_menu(h: HWND, pt: POINT) {
+    let Some((page, speed)) = with_app(|a| (a.page, a.speed)) else { return };
+    let cur = match speed {
+        0 => 3,
+        s if s <= 500 => 0,
+        s if s <= 1000 => 1,
+        _ => 2,
+    };
+    // SAFETY: temporary menus destroyed right after TrackPopupMenu (the submenu is owned by the parent).
+    let id = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let Ok(sub) = CreatePopupMenu() else {
+            let _ = DestroyMenu(menu);
+            return;
+        };
+        let add = |m: HMENU, id: usize, label: &str, fl: MENU_ITEM_FLAGS| {
+            let t = crate::wide::to_wide_z(label);
+            let _ = AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
+        };
+        for (i, l) in ["High", "Normal", "Low", "Paused"].iter().enumerate() {
+            add(sub, 20 + i, l, if i == cur { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
+        }
+        add(menu, 1, "Refresh now", MENU_ITEM_FLAGS(0));
+        add(menu, sub.0 as usize, "Update speed", MF_POPUP);
+        if page == Page::Procs {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            add(menu, 2, "Expand all", MENU_ITEM_FLAGS(0));
+            add(menu, 3, "Collapse all", MENU_ITEM_FLAGS(0));
+        }
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_RIGHTALIGN, pt.x, pt.y, None, h, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        id
+    };
+    with_app(|a| match id {
+        1 => {
+            a.refresh_lists(true);
+            a.tick();
+        }
+        2 => {
+            a.collapsed_sections.clear();
+            let (_, rows) = a.table();
+            for r in rows {
+                if r.id.starts_with("g:") {
+                    a.expanded.insert(r.id);
+                }
+            }
+        }
+        3 => a.expanded.clear(),
+        20..=23 => a.set_speed([500, 1000, 4000, 0][id - 20]),
+        _ => {}
     });
     redraw(h);
 }

@@ -11,7 +11,7 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
 use windows::Win32::UI::Shell::{
     SHChangeNotify, SHGetStockIconInfo, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHGSI_ICONLOCATION, SHSTOCKICONID, SHSTOCKICONINFO,
-    SIID_AUDIOFILES, SIID_IMAGEFILES, SIID_VIDEOFILES,
+    SIID_AUDIOFILES, SIID_DOCASSOC, SIID_IMAGEFILES, SIID_VIDEOFILES,
 };
 
 /// One ProgID of an app: the file types it opens and the icon Explorer shows for them.
@@ -63,7 +63,117 @@ pub const MEDIA: App = App {
     ],
 };
 
-pub const APPS: &[&App] = &[&PHOTOS, &MEDIA];
+pub const NOTEPAD: App = App {
+    key: "notepad",
+    exe: "aethernotepad.exe",
+    name: "AetherRS Notepad",
+    desc: "Edit text, logs, configuration, and code files with tabs.",
+    types: &[FileType {
+        progid: "AetherRS.Notepad.Text",
+        icon: SIID_DOCASSOC,
+        exts: &[
+            "txt", "log", "ini", "cfg", "conf", "md", "markdown", "json", "toml", "yaml", "yml", "xml", "csv", "tsv",
+            "bat", "cmd", "ps1", "reg", "inf", "nfo",
+        ],
+    }],
+};
+
+pub const TASKMGR: App = App {
+    key: "taskmgr",
+    exe: "aethertaskmgr.exe",
+    name: "AetherRS Task Manager",
+    desc: "Monitor processes, performance, startup apps, users, details, and services.",
+    types: &[],
+};
+
+pub const CLEANUP: App = App {
+    key: "cleanup",
+    exe: "aethercleanup.exe",
+    name: "AetherRS Disk Cleanup",
+    desc: "Scan and clean temporary files, caches, Recycle Bin, and inspect storage usage.",
+    types: &[],
+};
+
+pub const CALC: App = App {
+    key: "calc",
+    exe: "aethercalc.exe",
+    name: "AetherRS Calculator",
+    desc: "Standard, Scientific, Programmer calculator, and unit converter.",
+    types: &[],
+};
+
+pub const CLOCK: App = App {
+    key: "clock",
+    exe: "aetherclock.exe",
+    name: "AetherRS Clock",
+    desc: "Focus sessions, timers, alarms, stopwatch, and world clock.",
+    types: &[],
+};
+
+pub const SNIP: App = App {
+    key: "snip",
+    exe: "aethersnip.exe",
+    name: "AetherRS Snipping Tool",
+    desc: "Capture screenshots and annotate images with pen, highlighter, shapes, and arrows.",
+    types: &[],
+};
+
+pub const PAINT: App = App {
+    key: "paint",
+    exe: "aetherpaint.exe",
+    name: "AetherRS Paint",
+    desc: "Draw and edit raster images with brush, fill, shapes, rotate, flip, and PNG export.",
+    types: &[],
+};
+
+pub const VOLMIXER: App = App {
+    key: "volmixer",
+    exe: "aethervolmixer.exe",
+    name: "AetherRS Volume Mixer",
+    desc: "Control master output volume and per-application audio levels.",
+    types: &[],
+};
+
+pub const COPY_DLG: App = App {
+    key: "copy",
+    exe: "aethercopy.exe",
+    name: "AetherRS File Transfer",
+    desc: "Copy and move progress dialog with live throughput graph, pause, and cancel.",
+    types: &[],
+};
+
+pub const ADMIN: App = App {
+    key: "admin",
+    exe: "aetheradmin.exe",
+    name: "AetherRS System Tools",
+    desc: "Services, Event Viewer, Registry Editor, Device Manager, and Disk Management.",
+    types: &[],
+};
+
+pub const SEARCH: App = App {
+    key: "search",
+    exe: "aethersearch.exe",
+    name: "AetherRS Fast File Search",
+    desc: "Instant indexed file search across folders and drives.",
+    types: &[],
+};
+
+pub const CAMERA: App = App {
+    key: "camera",
+    exe: "aethercam.exe",
+    name: "AetherRS Camera",
+    desc: "Live webcam preview and photo capture via Media Foundation.",
+    types: &[],
+};
+
+/// File-handling apps registered in HKCU (Open with + Default apps).
+pub const APPS: &[&App] = &[&PHOTOS, &MEDIA, &NOTEPAD];
+
+/// All AetherRS replacement apps (including utility apps without file associations).
+pub const ALL_APPS: &[&App] = &[
+    &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &PAINT, &VOLMIXER, &COPY_DLG, &ADMIN,
+    &SEARCH, &CAMERA,
+];
 
 const CLASSES: &str = r"Software\Classes";
 const REGISTERED: &str = r"Software\RegisteredApplications";
@@ -101,6 +211,171 @@ pub fn open_file(target: &str) -> bool {
     }
     let Some(app) = handler_for(t) else { return false };
     std::process::Command::new(exe_path(app)).arg(t).spawn().is_ok()
+}
+
+/// Launch AetherRS Task Manager when `[apps] taskmgr` is enabled, falling back to Windows `taskmgr.exe`.
+pub fn launch_taskmgr(page: Option<&str>) {
+    if enabled(&TASKMGR) {
+        let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
+        if let Some(p) = page {
+            cmd.arg(format!("--page={p}"));
+        }
+        if cmd.spawn().is_ok() {
+            return;
+        }
+    }
+    let mut cmd = std::process::Command::new("taskmgr.exe");
+    if page == Some("startup") {
+        cmd.args(["/0", "/startup"]);
+    }
+    let _ = cmd.spawn();
+}
+
+/// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, ms-settings:)
+/// and route them to the corresponding switched-on AetherRS replacement app.
+pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
+    let t = target.trim().trim_matches('"');
+    let low = t.to_ascii_lowercase();
+    let leaf = std::path::Path::new(&low)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(low.as_str());
+
+    // Task Manager
+    if (leaf == "taskmgr.exe" || leaf == "taskmgr" || low.contains("microsoft.windows.taskmanager"))
+        && enabled(&TASKMGR)
+    {
+        let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
+        if let Some(a) = args {
+            let al = a.to_ascii_lowercase();
+            if al.contains("startup") {
+                cmd.arg("--page=startup");
+            } else if al.contains("perf") {
+                cmd.arg("--page=perf");
+            } else if al.contains("service") {
+                cmd.arg("--page=services");
+            }
+        }
+        return cmd.spawn().is_ok();
+    }
+
+    // Disk Cleanup + Storage
+    if (leaf == "cleanmgr.exe"
+        || leaf == "cleanmgr"
+        || low.starts_with("ms-settings:storagesense")
+        || low.starts_with("ms-settings:storagepolicies")
+        || low.starts_with("ms-settings:storagerecommendations"))
+        && enabled(&CLEANUP)
+    {
+        let mut cmd = std::process::Command::new(exe_path(&CLEANUP));
+        if low.starts_with("ms-settings:storage") {
+            cmd.arg("--tab=storage");
+        } else if let Some(a) = args {
+            if !a.trim().is_empty() {
+                cmd.arg(a.trim());
+            }
+        }
+        return cmd.spawn().is_ok();
+    }
+
+    // Notepad
+    if (leaf == "notepad.exe" || leaf == "notepad" || low.contains("microsoft.windowsnotepad"))
+        && enabled(&NOTEPAD)
+    {
+        let mut cmd = std::process::Command::new(exe_path(&NOTEPAD));
+        if let Some(a) = args {
+            let a = a.trim().trim_matches('"');
+            if !a.is_empty() {
+                cmd.arg(a);
+            }
+        }
+        return cmd.spawn().is_ok();
+    }
+
+    // Calculator
+    if (leaf == "calc.exe"
+        || leaf == "calc"
+        || low.starts_with("calculator:")
+        || low.contains("microsoft.windowscalculator"))
+        && enabled(&CALC)
+    {
+        return std::process::Command::new(exe_path(&CALC)).spawn().is_ok();
+    }
+
+    // Clock / Alarms
+    if (low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms")) && enabled(&CLOCK) {
+        return std::process::Command::new(exe_path(&CLOCK)).spawn().is_ok();
+    }
+
+    // Snipping Tool
+    if (leaf == "snippingtool.exe"
+        || leaf == "snippingtool"
+        || low.starts_with("ms-screenclip:")
+        || low.contains("microsoft.screensketch"))
+        && enabled(&SNIP)
+    {
+        return std::process::Command::new(exe_path(&SNIP)).spawn().is_ok();
+    }
+
+    // Paint
+    if (leaf == "mspaint.exe" || leaf == "mspaint" || low.contains("microsoft.paint")) && enabled(&PAINT) {
+        let mut cmd = std::process::Command::new(exe_path(&PAINT));
+        if let Some(a) = args {
+            let a = a.trim().trim_matches('"');
+            if !a.is_empty() {
+                cmd.arg(a);
+            }
+        }
+        return cmd.spawn().is_ok();
+    }
+
+    // Volume Mixer
+    if (leaf == "sndvol.exe" || leaf == "sndvol" || low.starts_with("ms-settings:apps-volume")) && enabled(&VOLMIXER) {
+        return std::process::Command::new(exe_path(&VOLMIXER)).spawn().is_ok();
+    }
+
+    // System / MMC tools
+    if enabled(&ADMIN) {
+        let page = match leaf {
+            "services.msc" => Some("services"),
+            "eventvwr.msc" | "eventvwr.exe" => Some("events"),
+            "regedit.exe" | "regedit" => Some("regedit"),
+            "devmgmt.msc" => Some("devmgmt"),
+            "diskmgmt.msc" => Some("diskmgmt"),
+            "compmgmt.msc" => Some("services"),
+            _ => None,
+        };
+        if let Some(p) = page {
+            return std::process::Command::new(exe_path(&ADMIN))
+                .arg(format!("--page={p}"))
+                .spawn()
+                .is_ok();
+        }
+    }
+
+    // Camera
+    if (low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera")) && enabled(&CAMERA) {
+        return std::process::Command::new(exe_path(&CAMERA)).spawn().is_ok();
+    }
+
+    // Direct AetherRS binary launches (e.g., from Start Search catalog)
+    if leaf == "aethersettings.exe" {
+        let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+        if p.is_file() {
+            return std::process::Command::new(p).spawn().is_ok();
+        }
+    }
+    if leaf == "aethersearch.exe" && enabled(&SEARCH) {
+        return std::process::Command::new(exe_path(&SEARCH)).spawn().is_ok();
+    }
+    if leaf == "aetherphotos.exe" && enabled(&PHOTOS) {
+        return std::process::Command::new(exe_path(&PHOTOS)).spawn().is_ok();
+    }
+    if leaf == "aethermedia.exe" && enabled(&MEDIA) {
+        return std::process::Command::new(exe_path(&MEDIA)).spawn().is_ok();
+    }
+
+    false
 }
 
 fn delete_tree(sub: &str) {

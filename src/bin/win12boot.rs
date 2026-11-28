@@ -608,27 +608,33 @@ fn switch_from_explorer() -> bool {
     }
     let ep = open_sync(epid);
     OLD_EXPLORER_PID.store(epid, std::sync::atomic::Ordering::Relaxed);
+    // Dismiss cloaked/prelaunched UWP splash frames (e.g. SystemSettings) before Explorer tears
+    // down its immersive shell and drops DWM_CLOAKED_SHELL.
+    w12::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
     if let Some(tray) = find_window(TRAY_CLASS) {
         unsafe {
             let _ = PostMessageW(Some(tray), MSG_SWITCH, WPARAM(0), LPARAM(0));
         }
     }
+    // Poll every 100 ms (up to 25 s) for either Explorer exit OR shell-window release. Explorer
+    // often drops Progman within ~0.5 s while its process lingers for 20+ s; waiting 15 s on the
+    // process handle before checking explorer_is_shell() left the desktop blank and exposed.
     let mut gone = false;
+    for _ in 0..250 {
+        w12::uwp_cleanup::sweep_bare_uwp_splash_frames();
+        let exited = ep
+            .map(|h| unsafe { WaitForSingleObject(h, 0) } == WAIT_OBJECT_0)
+            .unwrap_or(false);
+        if exited || !explorer_is_shell() {
+            gone = true;
+            break;
+        }
+        unsafe { Sleep(100) };
+    }
     if let Some(h) = ep {
-        let wait = unsafe { WaitForSingleObject(h, 15000) };
-        gone = wait == WAIT_OBJECT_0;
         unsafe {
             let _ = CloseHandle(h);
         }
-    }
-    let mut i: u32 = 0;
-    while i < 50 && !gone {
-        if explorer_is_shell() {
-            unsafe { Sleep(200) };
-        } else {
-            gone = true;
-        }
-        i += 1;
     }
     if gone {
         log("beralih ke Win12 penuh: Explorer keluar");

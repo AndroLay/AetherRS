@@ -1,0 +1,672 @@
+//! AetherRS Per-User Installer & Uninstaller (`aethersetup.exe`).
+//! Single-exe Win11 Mica setup wizard: installs/upgrades AetherRS in place under `%LOCALAPPDATA%\AetherRS`
+//! (or custom `--dir=<path>`), registers Settings > Apps > Installed apps (`HKCU\...\Uninstall\AetherRS`),
+//! records every installed file in `install-manifest.txt`, and supports full clean `--uninstall` rollback.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::app_frame::{apply_frame, settings_msg, want_dark};
+use crate::wide::{pcw, to_wide_z};
+
+const CLASS: &str = "AetherRSSetup";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherRS";
+const BUNDLE_MAGIC: &[u8; 8] = b"AETHPKG1";
+const FOOTER_LEN: usize = 24;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleEntry {
+    pub name: String,
+    pub offset: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct EmbeddedBundle {
+    pub stub_size: u64,
+    pub entries: Vec<BundleEntry>,
+}
+
+/// Inspect a PE `.exe` for an appended `AETHPKG1` standalone payload bundle.
+pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(exe_path).ok()?;
+    let total = f.metadata().ok()?.len();
+    if total < FOOTER_LEN as u64 {
+        return None;
+    }
+    f.seek(SeekFrom::End(-(FOOTER_LEN as i64))).ok()?;
+    let mut foot = [0u8; FOOTER_LEN];
+    f.read_exact(&mut foot).ok()?;
+    if &foot[16..24] != BUNDLE_MAGIC {
+        return None;
+    }
+    let start_off = u64::from_le_bytes(foot[0..8].try_into().ok()?);
+    let count = u32::from_le_bytes(foot[8..12].try_into().ok()?) as usize;
+    if start_off >= total - FOOTER_LEN as u64 || count == 0 || count > 256 {
+        return None;
+    }
+    f.seek(SeekFrom::Start(start_off)).ok()?;
+    let mut entries = Vec::with_capacity(count);
+    let mut cur = start_off;
+    let payload_end = total - FOOTER_LEN as u64;
+    for _ in 0..count {
+        let mut nlen_b = [0u8; 2];
+        f.read_exact(&mut nlen_b).ok()?;
+        let nlen = u16::from_le_bytes(nlen_b) as usize;
+        if nlen == 0 || nlen > 260 {
+            return None;
+        }
+        let mut nb = vec![0u8; nlen];
+        f.read_exact(&mut nb).ok()?;
+        let name = String::from_utf8(nb).ok()?;
+        let mut sz_b = [0u8; 8];
+        f.read_exact(&mut sz_b).ok()?;
+        let size = u64::from_le_bytes(sz_b);
+        cur = cur.checked_add(2 + nlen as u64 + 8)?;
+        let data_off = cur;
+        cur = cur.checked_add(size)?;
+        if cur > payload_end {
+            return None;
+        }
+        f.seek(SeekFrom::Start(cur)).ok()?;
+        entries.push(BundleEntry { name, offset: data_off, size });
+    }
+    Some(EmbeddedBundle { stub_size: start_off, entries })
+}
+
+/// Pack `stub_exe` + all available payload binaries in `src_dir` into a single standalone `.exe`.
+pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<usize, String> {
+    use std::io::Write;
+    let stub_raw = std::fs::read(stub_exe).map_err(|e| format!("Failed to read stub {}: {e}", stub_exe.display()))?;
+    // If stub itself already has a trailer, strip it so repacking stays clean.
+    let stub_len = read_embedded_bundle(stub_exe)
+        .map(|b| b.stub_size as usize)
+        .unwrap_or(stub_raw.len())
+        .min(stub_raw.len());
+    let mut out = std::fs::File::create(out_exe).map_err(|e| format!("Failed to create {}: {e}", out_exe.display()))?;
+    out.write_all(&stub_raw[..stub_len]).map_err(|e| e.to_string())?;
+    let start_off = stub_len as u64;
+    let mut count = 0u32;
+    for name in PAYLOAD_EXES {
+        if name.eq_ignore_ascii_case("aethersetup.exe") {
+            continue;
+        }
+        let p = src_dir.join(name);
+        if !p.is_file() {
+            continue;
+        }
+        let data = std::fs::read(&p).map_err(|e| format!("Failed to read {name}: {e}"))?;
+        let nb = name.as_bytes();
+        out.write_all(&(nb.len() as u16).to_le_bytes()).map_err(|e| e.to_string())?;
+        out.write_all(nb).map_err(|e| e.to_string())?;
+        out.write_all(&(data.len() as u64).to_le_bytes()).map_err(|e| e.to_string())?;
+        out.write_all(&data).map_err(|e| e.to_string())?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!("No payload binaries found in {}", src_dir.display()));
+    }
+    out.write_all(&start_off.to_le_bytes()).map_err(|e| e.to_string())?;
+    out.write_all(&count.to_le_bytes()).map_err(|e| e.to_string())?;
+    out.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
+    out.write_all(BUNDLE_MAGIC).map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(count as usize)
+}
+
+const PAYLOAD_EXES: &[&str] = &[
+    "win12shell.exe",
+    "win12boot.exe",
+    "win12files.exe",
+    "aethersettings.exe",
+    "aethertaskmgr.exe",
+    "aetherphotos.exe",
+    "aethermedia.exe",
+    "aethercleanup.exe",
+    "aethernotepad.exe",
+    "aethercalc.exe",
+    "aetherclock.exe",
+    "aethersnip.exe",
+    "aetherpaint.exe",
+    "aethervolmixer.exe",
+    "aethercopy.exe",
+    "aetheradmin.exe",
+    "aethersearch.exe",
+    "aethercam.exe",
+    "aethersetup.exe",
+];
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+fn accent_color() -> Color {
+    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
+        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
+        .unwrap_or(0xFFD4_7800);
+    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+}
+
+fn default_install_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("AetherRS"))
+        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local\AetherRS"))
+}
+
+fn find_source_dir() -> PathBuf {
+    let own = crate::log::exe_dir();
+    if own.join("win12shell.exe").is_file() {
+        return own;
+    }
+    let sib = own.join("install");
+    if sib.join("win12shell.exe").is_file() {
+        return sib;
+    }
+    own
+}
+
+pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !dry_run {
+        std::fs::create_dir_all(dst_dir).map_err(|e| format!("Failed to create {}: {e}", dst_dir.display()))?;
+    }
+    let mut copied = Vec::new();
+    let mut total_kb = 0u64;
+
+    let self_exe = std::env::current_exe().ok();
+    let embedded = self_exe.as_deref().and_then(read_embedded_bundle);
+
+    if let (Some(exe), Some(bundle)) = (self_exe.as_deref(), embedded) {
+        let mut src_f = std::fs::File::open(exe).map_err(|e| format!("Failed to read installer bundle: {e}"))?;
+        for ent in &bundle.entries {
+            total_kb += ent.size / 1024;
+            let dst = dst_dir.join(&ent.name);
+            if !dry_run {
+                if dst.is_file() {
+                    let bak = dst_dir.join(format!("{}.prev", ent.name));
+                    let _ = std::fs::remove_file(&bak);
+                    let _ = std::fs::rename(&dst, &bak);
+                }
+                src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
+                let mut buf = vec![0u8; ent.size as usize];
+                src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                std::fs::write(&dst, &buf).map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+            }
+            copied.push(ent.name.clone());
+        }
+        // Install lightweight uninstaller stub (without the embedded payload trailer).
+        total_kb += bundle.stub_size / 1024;
+        if !dry_run {
+            src_f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            let mut stub = vec![0u8; bundle.stub_size as usize];
+            src_f.read_exact(&mut stub).map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
+            let dst_setup = dst_dir.join("aethersetup.exe");
+            if dst_setup.is_file() && dst_setup != exe {
+                let bak = dst_dir.join("aethersetup.exe.prev");
+                let _ = std::fs::remove_file(&bak);
+                let _ = std::fs::rename(&dst_setup, &bak);
+            }
+            if dst_setup != exe {
+                std::fs::write(&dst_setup, &stub).map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
+            }
+        }
+        copied.push("aethersetup.exe".to_string());
+    } else {
+        for name in PAYLOAD_EXES {
+            let src = src_dir.join(name);
+            if !src.is_file() {
+                continue;
+            }
+            let sz = src.metadata().map(|m| m.len()).unwrap_or(0);
+            total_kb += sz / 1024;
+            let dst = dst_dir.join(name);
+            if !dry_run && src != dst {
+                // Rename running exe aside before replacing if needed.
+                if dst.is_file() {
+                    let bak = dst_dir.join(format!("{name}.prev"));
+                    let _ = std::fs::remove_file(&bak);
+                    let _ = std::fs::rename(&dst, &bak);
+                }
+                std::fs::copy(&src, &dst).map_err(|e| format!("Failed to copy {name}: {e}"))?;
+            }
+            copied.push((*name).to_string());
+        }
+    }
+    if copied.is_empty() {
+        return Err(format!("No AetherRS binaries found in {}", src_dir.display()));
+    }
+    if !dry_run {
+        let manifest = dst_dir.join("install-manifest.txt");
+        let _ = std::fs::write(&manifest, copied.join("\n"));
+        // Register per-user entry in Windows Settings > Apps > Installed apps.
+        let uninst = format!("\"{}\" --uninstall --dir=\"{}\"", dst_dir.join("aethersetup.exe").display(), dst_dir.display());
+        let icon = format!("{},0", dst_dir.join("aethersettings.exe").display());
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayName", "AetherRS Desktop Shell & Apps");
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayVersion", "1.0.0");
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "Publisher", "AetherRS");
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "InstallLocation", &dst_dir.to_string_lossy());
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayIcon", &icon);
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "UninstallString", &uninst);
+        let _ = crate::reg::set_dword(UNINSTALL_KEY, "EstimatedSize", total_kb.min(u32::MAX as u64) as u32);
+        let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoModify", 1);
+        let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoRepair", 1);
+    }
+    let tag = if dry_run { "Dry-run verified" } else { "Installed" };
+    Ok(format!("{tag} {} components ({:.1} MB) to {}", copied.len(), total_kb as f64 / 1024.0, dst_dir.display()))
+}
+
+pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String> {
+    let manifest = dst_dir.join("install-manifest.txt");
+    let files: Vec<String> = if manifest.is_file() {
+        std::fs::read_to_string(&manifest)
+            .unwrap_or_default()
+            .lines()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else {
+        PAYLOAD_EXES.iter().map(|s| (*s).to_string()).collect()
+    };
+    let mut removed = 0usize;
+    if !dry_run {
+        for f in &files {
+            if f.eq_ignore_ascii_case("aethersetup.exe") {
+                continue;
+            }
+            let p = dst_dir.join(f);
+            if p.is_file() && std::fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+        }
+        let _ = std::fs::remove_file(&manifest);
+        unsafe {
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(UNINSTALL_KEY).as_ptr()));
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(r"Software\AetherRS").as_ptr()));
+        }
+        for name in ["AetherRS Photos", "AetherRS Media Player", "AetherRS Notepad"] {
+            crate::reg::delete_value(r"Software\RegisteredApplications", name);
+        }
+        crate::reg::delete_value(crate::reg::OUR_KEY, "AppsRegistered");
+    } else {
+        removed = files.len();
+    }
+    let tag = if dry_run { "Dry-run would remove" } else { "Uninstalled" };
+    Ok(format!("{tag} {removed} files and restored HKCU registrations."))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Install,
+    Uninstall,
+    Close,
+}
+
+struct AppState {
+    hwnd: HWND,
+    dark: bool,
+    accent: Color,
+    scale: f32,
+    w: f32,
+    h: f32,
+    src_dir: PathBuf,
+    dst_dir: PathBuf,
+    dry_run: bool,
+    status: String,
+    is_err: bool,
+    hover: Option<usize>,
+    hits: Vec<(Rect, Hit)>,
+    tracking: bool,
+    msg_settings: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
+}
+
+impl AppState {
+    fn paint(&mut self, hdc: HDC) {
+        let pw = (self.w * self.scale).round().max(1.0) as i32;
+        let ph = (self.h * self.scale).round().max(1.0) as i32;
+        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        c.set_mica(true);
+        c.clear_transparent();
+        let mut hits: Vec<(Rect, Hit)> = Vec::new();
+
+        let dark = self.dark;
+        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
+        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
+        let card = if dark { rgba(40, 40, 46, 0.78) } else { rgba(255, 255, 255, 0.86) };
+        let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.09) } else { rgba(255, 255, 255, 0.90) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.16) } else { rgba(238, 238, 244, 0.98) };
+
+        let f_h1 = Font::new("Segoe UI Variable Display", 22.0, 600, false, self.scale);
+        let f_sec = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
+        let f_body = Font::new("Segoe UI Variable Text", 12.5, 400, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, self.scale);
+
+        let pad = 22.0;
+        let title = if self.dry_run { "AetherRS Setup (Dry Run)" } else { "AetherRS Setup" };
+        c.text(title, &f_h1, Rect { left: pad, top: 18.0, right: self.w - pad, bottom: 48.0 }, text);
+        c.text(
+            "Per-user installer for AetherRS Desktop Shell & 14 native Rust Windows apps.",
+            &f_sub,
+            Rect { left: pad, top: 50.0, right: self.w - pad, bottom: 70.0 },
+            sub,
+        );
+
+        let info = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 266.0 };
+        c.fill(info, 8.0, card);
+        c.stroke(info, 8.0, border, 1.0);
+
+        let embedded_cnt = std::env::current_exe()
+            .ok()
+            .and_then(|p| read_embedded_bundle(&p))
+            .map(|b| b.entries.len() + 1);
+        let (pkg_src, available) = if let Some(n) = embedded_cnt {
+            ("Embedded standalone bundle (self-extracting)".to_string(), n)
+        } else {
+            let n = PAYLOAD_EXES.iter().filter(|n| self.src_dir.join(n).is_file()).count();
+            (self.src_dir.to_string_lossy().into_owned(), n)
+        };
+        let rows = [
+            ("Source package:", pkg_src),
+            ("Install location:", self.dst_dir.to_string_lossy().into_owned()),
+            ("Components ready:", format!("{available} / {} binaries", PAYLOAD_EXES.len())),
+            ("Registry scope:", "Per-user only (HKCU) — no admin required, full rollback".into()),
+            ("Apps entry:", "Settings > Apps > Installed apps (AetherRS)".into()),
+        ];
+        let mut ry = info.top + 14.0;
+        for (k, v) in rows {
+            c.text(k, &f_sec, Rect { left: info.left + 14.0, top: ry, right: info.left + 145.0, bottom: ry + 22.0 }, sub);
+            c.text(&v, &f_body, Rect { left: info.left + 150.0, top: ry, right: info.right - 14.0, bottom: ry + 22.0 }, text);
+            ry += 32.0;
+        }
+
+        // Status banner
+        let st_col = if self.is_err { rgba(232, 78, 78, 1.0) } else { rgba(76, 200, 124, 1.0) };
+        c.text(&self.status, &f_sub, Rect { left: pad, top: 278.0, right: self.w - pad, bottom: 316.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
+
+        // Action buttons
+        let by = self.h - 56.0;
+        let bh = 36.0;
+        let hover = self.hover;
+        let accent = self.accent;
+        let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, primary: bool, hit: Hit| {
+            let idx = hits.len();
+            let bg = if primary { accent } else if hover == Some(idx) { btn_hov } else { btn_bg };
+            c.fill(r, 6.0, bg);
+            if !primary {
+                c.stroke(r, 6.0, border, 1.0);
+            }
+            c.text(lbl, &f_btn, r, if primary { rgba(255, 255, 255, 1.0) } else { text });
+            hits.push((r, hit));
+        };
+
+        draw_btn(&mut hits, Rect { left: pad, top: by, right: pad + 170.0, bottom: by + bh }, "Install / Upgrade", true, Hit::Install);
+        draw_btn(&mut hits, Rect { left: pad + 180.0, top: by, right: pad + 310.0, bottom: by + bh }, "Uninstall", false, Hit::Uninstall);
+        draw_btn(&mut hits, Rect { left: self.w - pad - 96.0, top: by, right: self.w - pad, bottom: by + bh }, "Close", false, Hit::Close);
+
+        self.hits = hits;
+        c.blit(hdc);
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
+        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
+            if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    if settings_m != 0 && msg == settings_m {
+        STATE.with(|c| {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                st.dark = want_dark();
+                st.accent = accent_color();
+                apply_frame(h, st.dark, true);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        });
+        return LRESULT(0);
+    }
+
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE => {
+            let pw = (lp.0 & 0xFFFF) as u16 as f32;
+            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.w = (pw / st.scale).max(1.0);
+                    st.h = (ph / st.scale).max(1.0);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.paint(hdc);
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if !st.tracking {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking = true;
+                    }
+                    let hit = st.hit_at(px / st.scale, py / st.scale);
+                    if hit != st.hover {
+                        st.hover = hit;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.tracking = false;
+                    st.hover = None;
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
+                        match st.hits[idx].1 {
+                            Hit::Install => match perform_install(&st.src_dir, &st.dst_dir, st.dry_run) {
+                                Ok(m) => { st.status = m; st.is_err = false; }
+                                Err(e) => { st.status = e; st.is_err = true; }
+                            },
+                            Hit::Uninstall => match perform_uninstall(&st.dst_dir, st.dry_run) {
+                                Ok(m) => { st.status = m; st.is_err = false; }
+                                Err(e) => { st.status = e; st.is_err = true; }
+                            },
+                            Hit::Close => {
+                                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                            }
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+pub fn run() -> i32 {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    let mut dst_dir = default_install_dir();
+    let mut silent = false;
+    let mut uninstall = false;
+    let mut dry_run = false;
+    let mut pack_out: Option<PathBuf> = None;
+    let mut pack_src: Option<PathBuf> = None;
+    for a in std::env::args().skip(1) {
+        if a.eq_ignore_ascii_case("--silent") {
+            silent = true;
+        } else if a.eq_ignore_ascii_case("--uninstall") {
+            uninstall = true;
+        } else if a.eq_ignore_ascii_case("--dry-run") {
+            dry_run = true;
+        } else if let Some(d) = a.strip_prefix("--dir=") {
+            dst_dir = PathBuf::from(d.trim_matches('"'));
+        } else if let Some(p) = a.strip_prefix("--pack-out=") {
+            pack_out = Some(PathBuf::from(p.trim_matches('"')));
+        } else if let Some(p) = a.strip_prefix("--pack-src=") {
+            pack_src = Some(PathBuf::from(p.trim_matches('"')));
+        }
+    }
+
+    let src_dir = pack_src.unwrap_or_else(find_source_dir);
+    if let Some(out) = pack_out {
+        let Ok(self_exe) = std::env::current_exe() else { return 1 };
+        return match pack_bundle(&self_exe, &src_dir, &out) {
+            Ok(_) => 0,
+            Err(_) => 1,
+        };
+    }
+    if silent {
+        let res = if uninstall {
+            perform_uninstall(&dst_dir, dry_run)
+        } else {
+            perform_install(&src_dir, &dst_dir, dry_run)
+        };
+        return if res.is_ok() { 0 } else { 1 };
+    }
+
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls_w = to_wide_z(CLASS);
+    let (big, small) = crate::app_frame::load_app_icons();
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        hIcon: big,
+        hIconSm: small,
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls_w),
+        ..Default::default()
+    };
+    unsafe { RegisterClassExW(&wc) };
+
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let title_w = to_wide_z("AetherRS Setup");
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls_w),
+            pcw(&title_w),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (580.0 * scale).round() as i32,
+            (390.0 * scale).round() as i32,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        return 1;
+    };
+
+    let dark = want_dark();
+    apply_frame(hwnd, dark, true);
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    unsafe { let _ = DwmExtendFrameIntoClientArea(hwnd, &margins); }
+
+    let mut cr = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
+    let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+
+    STATE.with(|c| {
+        *c.borrow_mut() = Some(Box::new(AppState {
+            hwnd,
+            dark,
+            accent: accent_color(),
+            scale: wdpi,
+            w: (cr.right as f32 / wdpi).max(1.0),
+            h: (cr.bottom as f32 / wdpi).max(1.0),
+            src_dir,
+            dst_dir,
+            dry_run,
+            status: "Ready. Click Install / Upgrade or Uninstall.".into(),
+            is_err: false,
+            hover: None,
+            hits: Vec::new(),
+            tracking: false,
+            msg_settings: settings_msg(),
+        }));
+    });
+
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+    STATE.with(|c| *c.borrow_mut() = None);
+    0
+}

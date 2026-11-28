@@ -120,3 +120,22 @@ pub fn settings_msg() -> u32 {
     // SAFETY: NUL-terminated literal.
     unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) }
 }
+
+/// Load the embedded big and small app icons (resource ID 1) from the current executable.
+pub fn load_app_icons() -> (HICON, HICON) {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    let Ok(inst) = (unsafe { GetModuleHandleW(PCWSTR::null()) }) else {
+        return (HICON::default(), HICON::default());
+    };
+    let load = |cx_metric, cy_metric| -> HICON {
+        unsafe {
+            let cx = GetSystemMetrics(cx_metric);
+            let cy = GetSystemMetrics(cy_metric);
+            LoadImageW(Some(inst.into()), PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR)
+                .map(|h| HICON(h.0))
+                .unwrap_or_default()
+        }
+    };
+    (load(SM_CXICON, SM_CYICON), load(SM_CXSMICON, SM_CYSMICON))
+}

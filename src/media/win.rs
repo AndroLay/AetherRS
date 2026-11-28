@@ -18,9 +18,11 @@ use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, SHGetStockIconInfo, HDROP, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO,
-    SIID_AUDIOFILES,
+    DragAcceptFiles, DragFinish, DragQueryFileW, ITaskbarList3, SHGetStockIconInfo, TaskbarList,
+    HDROP, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO, SIID_AUDIOFILES,
+    THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_TOOLTIP, THUMBBUTTON,
 };
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::engine::{self, Engine, WM_MF_EVENT};
@@ -62,6 +64,14 @@ const C_CLOSE: u32 = 19;
 const C_CLEAR: u32 = 20;
 const C_PLAY: u32 = 21;
 const C_PAUSE: u32 = 22;
+const C_LIBRARY: u32 = 23;
+const C_MINI: u32 = 24;
+const C_LOAD_SUB: u32 = 25;
+const C_TOGGLE_SUB: u32 = 26;
+const C_SAVE_M3U: u32 = 27;
+const THB_PREV: u32 = 901;
+const THB_PLAY: u32 = 902;
+const THB_NEXT: u32 = 903;
 const C_SPEED: u32 = 100;
 const C_ROW_PLAY: u32 = 200;
 const C_ROW_NEXT: u32 = 201;
@@ -73,8 +83,78 @@ const C_SEEK_PCT: u32 = 300;
 thread_local! {
     static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
     static SAVED: RefCell<Option<app_frame::Saved>> = const { RefCell::new(None) };
+    static MINI_RECT: RefCell<Option<RECT>> = const { RefCell::new(None) };
     static LAST_COPY: RefCell<Option<Instant>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn taskbar_msg() -> u32 {
+    thread_local! { static ID: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) }; }
+    ID.with(|x| *x)
+}
+
+fn init_thumbbar(h: HWND) {
+    unsafe {
+        let Ok(tb) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return };
+        if tb.HrInit().is_err() {
+            return;
+        }
+        let make = |id: u32, tip: &str| -> THUMBBUTTON {
+            let mut b = THUMBBUTTON {
+                dwMask: THB_TOOLTIP | THB_FLAGS,
+                iId: id,
+                dwFlags: THBF_ENABLED,
+                ..Default::default()
+            };
+            let u: Vec<u16> = tip.encode_utf16().take(b.szTip.len() - 1).collect();
+            b.szTip[..u.len()].copy_from_slice(&u);
+            b
+        };
+        let btns = [make(THB_PREV, "Previous"), make(THB_PLAY, "Play / Pause"), make(THB_NEXT, "Next")];
+        let _ = tb.ThumbBarAddButtons(h, &btns);
+    }
+}
+
+fn set_mini(h: HWND, on: bool) {
+    let is_mini = with(|p| p.mini).unwrap_or(false);
+    if on == is_mini {
+        return;
+    }
+    if on {
+        if with(|p| p.full).unwrap_or(false) {
+            set_full(h, false);
+        }
+        let mut r = RECT::default();
+        unsafe { let _ = GetWindowRect(h, &mut r); }
+        MINI_RECT.with(|m| *m.borrow_mut() = Some(r));
+        let scale = with(|p| {
+            p.mini = true;
+            p.queue_open = false;
+            p.lib_open = false;
+            p.scale
+        })
+        .unwrap_or(1.0);
+        let w = (430.0 * scale).round() as i32;
+        let hh = (156.0 * scale).round() as i32;
+        unsafe {
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, w, hh, SWP_SHOWWINDOW);
+        }
+    } else {
+        with(|p| p.mini = false);
+        if let Some(r) = MINI_RECT.with(|m| m.borrow_mut().take()) {
+            unsafe {
+                let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW);
+            }
+        } else {
+            unsafe {
+                let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            }
+        }
+    }
+    with(|p| {
+        p.poke();
+        p.redraw();
+    });
 }
 
 fn with<R>(f: impl FnOnce(&mut Player) -> R) -> Option<R> {
@@ -117,9 +197,18 @@ fn set_full(h: HWND, on: bool) {
     });
 }
 
-/// Replace the queue with `paths` (files or folders) and play, or add them to the end.
+/// Replace the queue with `paths` (files, `.m3u/.m3u8` playlists, or folders) and play, or add them to the end.
 fn open_paths(paths: Vec<String>, append: bool) {
-    let list = meta::expand(&paths);
+    let mut expanded = Vec::new();
+    for p in paths {
+        let low = p.to_ascii_lowercase();
+        if low.ends_with(".m3u") || low.ends_with(".m3u8") {
+            expanded.extend(super::extras::parse_m3u(std::path::Path::new(&p)));
+        } else {
+            expanded.push(p);
+        }
+    }
+    let list = meta::expand(&expanded);
     if list.is_empty() {
         with(|p| p.say("There's nothing here that Media Player can play"));
         return;
@@ -150,13 +239,43 @@ fn command(h: HWND, id: u32) {
             let full = with(|p| p.full).unwrap_or(false);
             set_full(h, !full);
         }
+        C_MINI => {
+            let mini = with(|p| p.mini).unwrap_or(false);
+            set_mini(h, !mini);
+        }
+        C_LOAD_SUB => {
+            if let Some(sub_path) = dialogs::open_subtitle(h) {
+                if let Ok(raw) = std::fs::read_to_string(&sub_path) {
+                    let cues = super::extras::parse_subtitles(&raw);
+                    let n = cues.len();
+                    with(|p| {
+                        p.subs = cues;
+                        p.subs_on = true;
+                        p.say(if n > 0 { format!("Loaded {n} subtitle cues") } else { "No subtitles found in file".into() });
+                        p.redraw();
+                    });
+                }
+            }
+        }
+        C_SAVE_M3U => {
+            let items = with(|p| p.queue.clone()).unwrap_or_default();
+            if !items.is_empty() {
+                if let Some(dst) = dialogs::save_playlist(h) {
+                    let ok = super::extras::save_m3u(std::path::Path::new(&dst), &items).is_ok();
+                    with(|p| p.say(if ok { "Playlist saved" } else { "Could not save playlist" }));
+                }
+            }
+        }
         C_ESC => {
             if with(|p| p.full).unwrap_or(false) {
                 set_full(h, false);
+            } else if with(|p| p.mini).unwrap_or(false) {
+                set_mini(h, false);
             } else {
                 with(|p| {
-                    if p.queue_open {
+                    if p.queue_open || p.lib_open {
                         p.queue_open = false;
+                        p.lib_open = false;
                         p.redraw();
                     }
                 });
@@ -207,9 +326,26 @@ fn player_command(p: &mut Player, id: u32) {
         C_QUEUE => {
             p.queue_open = !p.queue_open;
             if p.queue_open {
+                p.lib_open = false;
                 p.reveal_current();
             }
             p.poke();
+            p.redraw();
+        }
+        C_LIBRARY => {
+            p.lib_open = !p.lib_open;
+            if p.lib_open {
+                p.queue_open = false;
+                if p.lib_items.is_empty() {
+                    p.lib_items = super::extras::scan_library();
+                }
+            }
+            p.poke();
+            p.redraw();
+        }
+        C_TOGGLE_SUB => {
+            p.subs_on = !p.subs_on;
+            p.say(if p.subs_on { "Subtitles: on" } else { "Subtitles: off" });
             p.redraw();
         }
         C_FWD => p.seek_by(10.0),
@@ -244,6 +380,12 @@ fn activate(h: HWND, hit: Hit) {
                     p.load(true);
                 }
             });
+        }
+        Hit::LibRow(i) => {
+            let picked = with(|p| p.lib_items.get(i).cloned()).flatten();
+            if let Some(path) = picked {
+                open_paths(vec![path], false);
+            }
         }
         Hit::More => {
             let r = with(|p| p.hits.iter().rev().find(|(_, x)| *x == Hit::More).map(|(r, _)| *r)).flatten();
@@ -308,8 +450,15 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_ROW_PROPS, "Properties", true, false);
             let _ = i;
         } else if more {
-            add(m, C_OPEN_FILE, "Open file(s)...\tCtrl+O", true, false);
+            let (lib_on, mini_on, subs_on) = with(|p| (p.lib_open, p.mini, p.subs_on)).unwrap_or((false, false, true));
+            add(m, C_OPEN_FILE, "Open file(s) / playlist...\tCtrl+O", true, false);
             add(m, C_OPEN_FOLDER, "Open folder...\tCtrl+Shift+O", true, false);
+            add(m, C_LIBRARY, "Library (Music & Videos)\tCtrl+L", true, lib_on);
+            add(m, C_MINI, "Mini player\tCtrl+M", true, mini_on);
+            sep(m);
+            add(m, C_LOAD_SUB, "Load subtitles (.srt/.vtt)...", has, false);
+            add(m, C_TOGGLE_SUB, "Show subtitles\tCtrl+U", has, subs_on);
+            add(m, C_SAVE_M3U, "Save playlist (.m3u)...", has, false);
             sep(m);
             if let Some(sm) = speed {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
@@ -388,11 +537,14 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32> {
         VK_F if ctrl => C_NEXT,
         VK_LEFT if ctrl => C_PREV,
         VK_RIGHT if ctrl => C_NEXT,
+        VK_L if ctrl => C_LIBRARY,
         VK_LEFT | VK_J => C_BACK,
         VK_RIGHT | VK_L => C_FWD,
         VK_UP => C_VOL_UP,
         VK_DOWN => C_VOL_DOWN,
+        VK_M if ctrl => C_MINI,
         VK_M if !ctrl => C_MUTE,
+        VK_U if ctrl => C_TOGGLE_SUB,
         VK_H if ctrl => C_SHUFFLE,
         VK_T if ctrl => C_REPEAT,
         VK_Q if ctrl => C_QUEUE,
@@ -617,8 +769,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 with(|p| {
                     let (x, y) = (pt.x as f32, pt.y as f32);
                     let q = p.queue_rect;
+                    let lr = p.lib_rect;
                     if p.queue_open && x >= q.left && x < q.right && y >= q.top && y < q.bottom {
                         p.scroll_queue(-delta * ROW * p.scale * 1.5);
+                    } else if p.lib_open && x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom {
+                        let max_s = (p.lib_items.len() as f32 * ROW * p.scale - (lr.bottom - lr.top - 64.0 * p.scale)).max(0.0);
+                        p.lib_scroll = (p.lib_scroll - delta * ROW * p.scale * 1.5).clamp(0.0, max_s);
+                        p.redraw();
                     } else {
                         let v = if p.muted && delta > 0.0 { p.volume } else { p.volume + 0.05 * delta as f64 };
                         p.set_volume(v, true);
@@ -793,6 +950,20 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
                 DefWindowProcW(h, m, wp, lp)
             }
+            WM_COMMAND => {
+                let code = ((wp.0 >> 16) & 0xFFFF) as u32;
+                let id = (wp.0 & 0xFFFF) as u32;
+                if code == THBN_CLICKED {
+                    match id {
+                        THB_PREV => command(h, C_PREV),
+                        THB_PLAY => command(h, C_PLAY_PAUSE),
+                        THB_NEXT => command(h, C_NEXT),
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
+                DefWindowProcW(h, m, wp, lp)
+            }
             WM_CLOSE => {
                 let normal = SAVED.with(|s| s.borrow().map(|x| x.wp));
                 app_frame::save_window(h, REG_RECT, normal);
@@ -813,6 +984,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 LRESULT(0)
             }
             _ => {
+                if m == taskbar_msg() && m != 0 {
+                    init_thumbbar(h);
+                    return LRESULT(0);
+                }
                 if m == settings_msg() && m != 0 {
                     retheme(h);
                     return LRESULT(0);

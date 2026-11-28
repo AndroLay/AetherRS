@@ -1,0 +1,977 @@
+//! AetherRS Snipping Tool (`aethersnip.exe`).
+//! Win11 Mica screenshot capture & annotation editor: New capture, Open image, Pen, Highlighter,
+//! Rectangle, Arrow, Eraser, Undo, Copy to Clipboard (`CF_DIB`), and Save PNG via WIC.
+
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
+    GetDC, InvalidateRect, ReleaseDC, SelectObject, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
+    IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_CONTROL,
+};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, FileOpenDialog, FileSaveDialog,
+    IFileOpenDialog, IFileSaveDialog, HDROP, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
+use crate::wide::{pcw, to_wide_z};
+
+const CLASS: &str = "AetherRSSnip";
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+fn accent_color() -> Color {
+    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
+        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
+        .unwrap_or(0xFFD4_7800);
+    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Pen,
+    Highlighter,
+    RectShape,
+    Arrow,
+    Eraser,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    NewCapture,
+    DelayNext,
+    OpenFile,
+    Tool(Tool),
+    Color(usize),
+    SizeNext,
+    Undo,
+    Copy,
+    Save,
+}
+
+const SWATCHES: &[(u8, u8, u8)] = &[
+    (232, 64, 64),   // Red
+    (242, 196, 48),  // Yellow
+    (68, 200, 112),  // Green
+    (56, 152, 240),  // Blue
+    (176, 98, 240),  // Purple
+    (245, 245, 245), // White
+    (24, 24, 28),    // Black
+];
+
+const SIZES: &[i32] = &[3, 6, 12, 20];
+
+struct ImageBuf {
+    w: i32,
+    h: i32,
+    /// Top-down 32-bit BGRA (`0xAA_RR_GG_BB`).
+    px: Vec<u32>,
+}
+
+impl ImageBuf {
+    fn blank(w: i32, h: i32, bg: u32) -> Self {
+        Self { w, h, px: vec![bg; (w * h) as usize] }
+    }
+
+    fn blend_px(&mut self, x: i32, y: i32, r: u8, g: u8, b: u8, a: f32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let idx = (y * self.w + x) as usize;
+        let dst = self.px[idx];
+        let dr = ((dst >> 16) & 0xFF) as f32;
+        let dg = ((dst >> 8) & 0xFF) as f32;
+        let db = (dst & 0xFF) as f32;
+        let inv = 1.0 - a;
+        let or = (r as f32 * a + dr * inv).round().clamp(0.0, 255.0) as u32;
+        let og = (g as f32 * a + dg * inv).round().clamp(0.0, 255.0) as u32;
+        let ob = (b as f32 * a + db * inv).round().clamp(0.0, 255.0) as u32;
+        self.px[idx] = 0xFF00_0000 | (or << 16) | (og << 8) | ob;
+    }
+
+    fn draw_disc(&mut self, cx: i32, cy: i32, rad: i32, rgb: (u8, u8, u8), alpha: f32) {
+        let r2 = rad * rad;
+        for dy in -rad..=rad {
+            for dx in -rad..=rad {
+                if dx * dx + dy * dy <= r2 {
+                    self.blend_px(cx + dx, cy + dy, rgb.0, rgb.1, rgb.2, alpha);
+                }
+            }
+        }
+    }
+
+    fn draw_line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, rad: i32, rgb: (u8, u8, u8), alpha: f32) {
+        let dx = (x1 - x0) as f32;
+        let dy = (y1 - y0) as f32;
+        let steps = dx.abs().max(dy.abs()).max(1.0) as i32;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let x = (x0 as f32 + dx * t).round() as i32;
+            let y = (y0 as f32 + dy * t).round() as i32;
+            self.draw_disc(x, y, rad, rgb, alpha);
+        }
+    }
+
+    fn draw_rect_outline(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, rad: i32, rgb: (u8, u8, u8)) {
+        let (lx, rx) = (x0.min(x1), x0.max(x1));
+        let (ty, by) = (y0.min(y1), y0.max(y1));
+        self.draw_line(lx, ty, rx, ty, rad, rgb, 1.0);
+        self.draw_line(lx, by, rx, by, rad, rgb, 1.0);
+        self.draw_line(lx, ty, lx, by, rad, rgb, 1.0);
+        self.draw_line(rx, ty, rx, by, rad, rgb, 1.0);
+    }
+
+    fn draw_arrow(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, rad: i32, rgb: (u8, u8, u8)) {
+        self.draw_line(x0, y0, x1, y1, rad, rgb, 1.0);
+        let ang = ((y1 - y0) as f32).atan2((x1 - x0) as f32);
+        let head = (rad as f32 * 4.0).max(16.0);
+        for d in [2.6f32, -2.6f32] {
+            let hx = (x1 as f32 + head * (ang + d).cos()).round() as i32;
+            let hy = (y1 as f32 + head * (ang + d).sin()).round() as i32;
+            self.draw_line(x1, y1, hx, hy, rad, rgb, 1.0);
+        }
+    }
+}
+
+struct AppState {
+    hwnd: HWND,
+    dark: bool,
+    accent: Color,
+    scale: f32,
+    w: f32,
+    h: f32,
+    img: Option<ImageBuf>,
+    base_px: Vec<u32>, // original unannotated pixels for eraser
+    undo: Vec<Vec<u32>>,
+    tool: Tool,
+    color_idx: usize,
+    size_idx: usize,
+    delay_sec: u32,
+    drawing: bool,
+    drag_start: (i32, i32),
+    last_pt: (i32, i32),
+    preview_base: Vec<u32>,
+    status: String,
+    hover: Option<usize>,
+    hits: Vec<(Rect, Hit)>,
+    tracking: bool,
+    msg_settings: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
+}
+
+fn take_cotask_pwstr(p: PWSTR) -> String {
+    if p.0.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let mut n = 0usize;
+        while *p.0.add(n) != 0 {
+            n += 1;
+        }
+        let s = String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n));
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
+    }
+}
+
+fn load_image_wic(path: &Path) -> Option<ImageBuf> {
+    let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    let pw = to_wide_z(&path.to_string_lossy());
+    let dec = unsafe { f.CreateDecoderFromFilename(pcw(&pw), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.ok()?;
+    let frame = unsafe { dec.GetFrame(0) }.ok()?;
+    let (mut w, mut h) = (0u32, 0u32);
+    unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    let src: &IWICBitmapSource = &frame;
+    let conv = unsafe { f.CreateFormatConverter() }.ok()?;
+    unsafe {
+        conv.Initialize(src, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
+    }
+    .ok()?;
+    let mut px = vec![0u32; (w * h) as usize];
+    let bytes = unsafe { std::slice::from_raw_parts_mut(px.as_mut_ptr() as *mut u8, px.len() * 4) };
+    unsafe { conv.CopyPixels(std::ptr::null(), w * 4, bytes) }.ok()?;
+    Some(ImageBuf { w: w as i32, h: h as i32, px })
+}
+
+fn save_png_wic(path: &Path, img: &ImageBuf) -> bool {
+    let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }) else {
+        return false;
+    };
+    let Ok(stream) = (unsafe { f.CreateStream() }) else { return false };
+    let pw = to_wide_z(&path.to_string_lossy());
+    if unsafe { stream.InitializeFromFilename(pcw(&pw), GENERIC_WRITE.0) }.is_err() {
+        return false;
+    }
+    let Ok(enc) = (unsafe { f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()) }) else { return false };
+    if unsafe { enc.Initialize(&stream, WICBitmapEncoderNoCache) }.is_err() {
+        return false;
+    }
+    let mut frame = None;
+    if unsafe { enc.CreateNewFrame(&mut frame, std::ptr::null_mut()) }.is_err() {
+        return false;
+    }
+    let Some(frame) = frame else { return false };
+    if unsafe { frame.Initialize(None) }.is_err() {
+        return false;
+    }
+    if unsafe { frame.SetSize(img.w as u32, img.h as u32) }.is_err() {
+        return false;
+    }
+    let mut fmt = GUID_WICPixelFormat32bppBGRA;
+    if unsafe { frame.SetPixelFormat(&mut fmt) }.is_err() {
+        return false;
+    }
+    let raw = unsafe { std::slice::from_raw_parts(img.px.as_ptr() as *const u8, img.px.len() * 4) };
+    if unsafe { frame.WritePixels(img.h as u32, (img.w * 4) as u32, raw) }.is_err() {
+        return false;
+    }
+    let _ = unsafe { frame.Commit() };
+    unsafe { enc.Commit() }.is_ok()
+}
+
+fn copy_image_to_clipboard(hwnd: HWND, img: &ImageBuf) -> bool {
+    let hdr_sz = std::mem::size_of::<BITMAPINFOHEADER>();
+    let px_bytes = img.px.len() * 4;
+    let total = hdr_sz + px_bytes;
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, total) {
+            let ptr = GlobalLock(hmem) as *mut u8;
+            if !ptr.is_null() {
+                let hdr = BITMAPINFOHEADER {
+                    biSize: hdr_sz as u32,
+                    biWidth: img.w,
+                    biHeight: -img.h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    biSizeImage: px_bytes as u32,
+                    ..Default::default()
+                };
+                std::ptr::copy_nonoverlapping(&hdr as *const _ as *const u8, ptr, hdr_sz);
+                std::ptr::copy_nonoverlapping(img.px.as_ptr() as *const u8, ptr.add(hdr_sz), px_bytes);
+                let _ = GlobalUnlock(hmem);
+                SetClipboardData(8 /* CF_DIB */, Some(windows::Win32::Foundation::HANDLE(hmem.0))).is_ok()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+fn capture_screen_buf(hide_hwnd: HWND, delay_sec: u32) -> Option<ImageBuf> {
+    unsafe {
+        let _ = ShowWindow(hide_hwnd, SW_HIDE);
+        let wait_ms = if delay_sec > 0 { delay_sec as u64 * 1000 } else { 160 };
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        let w = GetSystemMetrics(SM_CXSCREEN).max(1);
+        let h = GetSystemMetrics(SM_CYSCREEN).max(1);
+        let sdc = GetDC(None);
+        let mdc = CreateCompatibleDC(Some(sdc));
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let out = if let Ok(bmp) = CreateDIBSection(Some(mdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(mdc, HGDIOBJ(bmp.0));
+            let _ = BitBlt(mdc, 0, 0, w, h, Some(sdc), 0, 0, SRCCOPY);
+            SelectObject(mdc, old);
+            let mut px = vec![0u32; (w * h) as usize];
+            if !bits.is_null() {
+                std::ptr::copy_nonoverlapping(bits as *const u32, px.as_mut_ptr(), px.len());
+                for p in &mut px {
+                    *p |= 0xFF00_0000;
+                }
+            }
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+            Some(ImageBuf { w, h, px })
+        } else {
+            None
+        };
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+        let _ = ShowWindow(hide_hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hide_hwnd);
+        out
+    }
+}
+
+fn pick_open(owner: HWND) -> Option<PathBuf> {
+    let dlg: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    let n1 = to_wide_z("Images (*.png;*.jpg;*.bmp)");
+    let s1 = to_wide_z("*.png;*.jpg;*.jpeg;*.bmp;*.webp");
+    let filters = [COMDLG_FILTERSPEC { pszName: pcw(&n1), pszSpec: pcw(&s1) }];
+    unsafe {
+        let _ = dlg.SetFileTypes(&filters);
+        dlg.Show(Some(owner)).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let s = take_cotask_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+        (!s.is_empty()).then(|| PathBuf::from(s))
+    }
+}
+
+fn pick_save(owner: HWND) -> Option<PathBuf> {
+    let dlg: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    let n1 = to_wide_z("PNG Image (*.png)");
+    let s1 = to_wide_z("*.png");
+    let filters = [COMDLG_FILTERSPEC { pszName: pcw(&n1), pszSpec: pcw(&s1) }];
+    let ext = to_wide_z("png");
+    let name = to_wide_z("Screenshot.png");
+    unsafe {
+        let _ = dlg.SetFileTypes(&filters);
+        let _ = dlg.SetDefaultExtension(pcw(&ext));
+        let _ = dlg.SetFileName(pcw(&name));
+        dlg.Show(Some(owner)).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let s = take_cotask_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+        (!s.is_empty()).then(|| PathBuf::from(s))
+    }
+}
+
+impl AppState {
+    fn set_image(&mut self, img: ImageBuf, status: &str) {
+        self.base_px = img.px.clone();
+        self.img = Some(img);
+        self.undo.clear();
+        self.status = status.into();
+    }
+
+    fn canvas_fit_rect(&self) -> Option<(Rect, f32)> {
+        let img = self.img.as_ref()?;
+        let pad = 18.0;
+        let top = 62.0;
+        let bot = self.h - 32.0;
+        let avail_w = (self.w - pad * 2.0).max(40.0);
+        let avail_h = (bot - top).max(40.0);
+        let z = (avail_w / img.w as f32).min(avail_h / img.h as f32).min(1.0);
+        let dw = img.w as f32 * z;
+        let dh = img.h as f32 * z;
+        let lx = (self.w - dw) * 0.5;
+        let ty = top + (avail_h - dh) * 0.5;
+        Some((Rect { left: lx, top: ty, right: lx + dw, bottom: ty + dh }, z))
+    }
+
+    fn dip_to_img(&self, x: f32, y: f32) -> Option<(i32, i32)> {
+        let (r, z) = self.canvas_fit_rect()?;
+        let img = self.img.as_ref()?;
+        if x < r.left || x > r.right || y < r.top || y > r.bottom {
+            return None;
+        }
+        let ix = ((x - r.left) / z).round() as i32;
+        let iy = ((y - r.top) / z).round() as i32;
+        Some((ix.clamp(0, img.w - 1), iy.clamp(0, img.h - 1)))
+    }
+
+    fn paint(&mut self, hdc: HDC) {
+        let pw = (self.w * self.scale).round().max(1.0) as i32;
+        let ph = (self.h * self.scale).round().max(1.0) as i32;
+        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        c.set_mica(true);
+        c.clear_transparent();
+        let mut hits: Vec<(Rect, Hit)> = Vec::new();
+
+        let dark = self.dark;
+        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
+        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
+        let bar = if dark { rgba(36, 36, 42, 0.88) } else { rgba(248, 248, 250, 0.92) };
+        let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
+
+        let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_h1 = Font::new("Segoe UI Variable Display", 18.0, 600, true, self.scale);
+
+        // Top toolbar (y: 0..52)
+        c.fill(Rect { left: 0.0, top: 0.0, right: self.w, bottom: 52.0 }, 0.0, bar);
+        c.line(0.0, 51.5, self.w, 51.5, border, 1.0);
+
+        let hover = self.hover;
+        let accent = self.accent;
+        let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, active: bool, hit: Hit| {
+            let idx = hits.len();
+            let bg = if active { accent } else if hover == Some(idx) { btn_hov } else { btn_bg };
+            c.fill(r, 6.0, bg);
+            if !active {
+                c.stroke(r, 6.0, border, 1.0);
+            }
+            c.text(lbl, &f_btn, r, if active { rgba(255, 255, 255, 1.0) } else { text });
+            hits.push((r, hit));
+        };
+
+        let mut x = 12.0f32;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "+ New", true, Hit::NewCapture);
+        x += 70.0;
+        let d_lbl = if self.delay_sec == 0 { "0s".into() } else { format!("{}s", self.delay_sec) };
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 40.0, bottom: 42.0 }, &d_lbl, self.delay_sec > 0, Hit::DelayNext);
+        x += 46.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 56.0, bottom: 42.0 }, "Open", false, Hit::OpenFile);
+        x += 64.0;
+
+        for (t, lbl, w) in [
+            (Tool::Pen, "Pen", 50.0),
+            (Tool::Highlighter, "Highlight", 76.0),
+            (Tool::RectShape, "Box", 48.0),
+            (Tool::Arrow, "Arrow", 58.0),
+            (Tool::Eraser, "Erase", 56.0),
+        ] {
+            draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + w, bottom: 42.0 }, lbl, self.tool == t, Hit::Tool(t));
+            x += w + 6.0;
+        }
+        x += 6.0;
+        for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
+            let sr = Rect { left: x, top: 15.0, right: x + 22.0, bottom: 37.0 };
+            c.circle(x + 11.0, 26.0, 9.0, rgba(r, g, b, 1.0));
+            if self.color_idx == i {
+                c.stroke(Rect { left: x - 1.0, top: 14.0, right: x + 23.0, bottom: 38.0 }, 12.0, text, 2.0);
+            }
+            hits.push((sr, Hit::Color(i)));
+            x += 26.0;
+        }
+        x += 6.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 52.0, bottom: 42.0 }, &format!("{}px", SIZES[self.size_idx]), false, Hit::SizeNext);
+
+        // Right-aligned Undo / Copy / Save
+        let save_r = Rect { left: self.w - 74.0, top: 10.0, right: self.w - 12.0, bottom: 42.0 };
+        let copy_r = Rect { left: save_r.left - 66.0, top: 10.0, right: save_r.left - 6.0, bottom: 42.0 };
+        let undo_r = Rect { left: copy_r.left - 66.0, top: 10.0, right: copy_r.left - 6.0, bottom: 42.0 };
+        draw_btn(&mut hits, undo_r, "Undo", false, Hit::Undo);
+        draw_btn(&mut hits, copy_r, "Copy", false, Hit::Copy);
+        draw_btn(&mut hits, save_r, "Save", false, Hit::Save);
+
+        // Landing state when no image is loaded
+        if self.img.is_none() {
+            let card = Rect { left: (self.w - 420.0) * 0.5, top: (self.h - 150.0) * 0.5, right: (self.w + 420.0) * 0.5, bottom: (self.h + 150.0) * 0.5 };
+            c.fill(card, 10.0, if dark { rgba(40, 40, 46, 0.78) } else { rgba(255, 255, 255, 0.86) });
+            c.stroke(card, 10.0, border, 1.0);
+            c.text("Snipping Tool", &f_h1, Rect { left: card.left + 16.0, top: card.top + 32.0, right: card.right - 16.0, bottom: card.top + 62.0 }, text);
+            c.text("Click + New to capture the screen, or Open / drop an image to annotate.", &f_sub, Rect { left: card.left + 26.0, top: card.top + 74.0, right: card.right - 26.0, bottom: card.top + 112.0 }, sub);
+        }
+
+        // Status bar
+        c.fill(Rect { left: 0.0, top: self.h - 26.0, right: self.w, bottom: self.h }, 0.0, bar);
+        c.line(0.0, self.h - 25.5, self.w, self.h - 25.5, border, 1.0);
+        let st_txt = if !self.status.is_empty() {
+            self.status.clone()
+        } else if let Some(img) = &self.img {
+            format!("{} x {} px", img.w, img.h)
+        } else {
+            "Ready".into()
+        };
+        c.text(&st_txt, &f_sub, Rect { left: 12.0, top: self.h - 21.0, right: self.w - 12.0, bottom: self.h - 4.0 }, sub);
+
+        self.hits = hits;
+        c.blit(hdc);
+
+        // Blit the annotated image on top of the canvas viewport using StretchDIBits.
+        if let (Some(img), Some((r, _))) = (&self.img, self.canvas_fit_rect()) {
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: img.w,
+                    biHeight: -img.h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dx = (r.left * self.scale).round() as i32;
+            let dy = (r.top * self.scale).round() as i32;
+            let dw = ((r.right - r.left) * self.scale).round().max(1.0) as i32;
+            let dh = ((r.bottom - r.top) * self.scale).round().max(1.0) as i32;
+            unsafe {
+                StretchDIBits(
+                    hdc,
+                    dx,
+                    dy,
+                    dw,
+                    dh,
+                    0,
+                    0,
+                    img.w,
+                    img.h,
+                    Some(img.px.as_ptr() as *const c_void),
+                    &bi,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                );
+            }
+        }
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
+        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
+            if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    if settings_m != 0 && msg == settings_m {
+        STATE.with(|c| {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                st.dark = want_dark();
+                st.accent = accent_color();
+                apply_frame(h, st.dark, true);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        });
+        return LRESULT(0);
+    }
+
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE => {
+            let pw = (lp.0 & 0xFFFF) as u16 as f32;
+            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.w = (pw / st.scale).max(1.0);
+                    st.h = (ph / st.scale).max(1.0);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp.0 & 0xFFFF) as u32;
+            let rc = *(lp.0 as *const RECT);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = (dpi.max(96) as f32) / 96.0;
+                }
+            });
+            let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return LRESULT(0);
+        }
+        WM_DROPFILES => {
+            let hdrop = HDROP(wp.0 as *mut c_void);
+            let mut buf = vec![0u16; 1024];
+            let got = DragQueryFileW(hdrop, 0, Some(&mut buf)) as usize;
+            DragFinish(hdrop);
+            if got > 0 {
+                let p = PathBuf::from(String::from_utf16_lossy(&buf[..got]));
+                if let Some(img) = load_image_wic(&p) {
+                    STATE.with(|c| {
+                        if let Some(st) = c.borrow_mut().as_mut() {
+                            st.set_image(img, &format!("Opened {}", p.display()));
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    });
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.paint(hdc);
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    if st.drawing {
+                        if let Some((ix, iy)) = st.dip_to_img(dx, dy) {
+                            let rgb = SWATCHES[st.color_idx];
+                            let rad = SIZES[st.size_idx];
+                            let tool = st.tool;
+                            let prev = st.last_pt;
+                            let start = st.drag_start;
+                            if let Some(img) = st.img.as_mut() {
+                                match tool {
+                                    Tool::Pen => img.draw_line(prev.0, prev.1, ix, iy, rad, rgb, 1.0),
+                                    Tool::Highlighter => img.draw_line(prev.0, prev.1, ix, iy, rad * 2, rgb, 0.30),
+                                    Tool::Eraser => {
+                                        let r2 = (rad * 2) * (rad * 2);
+                                        for oy in -(rad * 2)..=(rad * 2) {
+                                            for ox in -(rad * 2)..=(rad * 2) {
+                                                if ox * ox + oy * oy <= r2 {
+                                                    let xx = ix + ox;
+                                                    let yy = iy + oy;
+                                                    if xx >= 0 && yy >= 0 && xx < img.w && yy < img.h {
+                                                        let k = (yy * img.w + xx) as usize;
+                                                        if k < st.base_px.len() {
+                                                            img.px[k] = st.base_px[k];
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Tool::RectShape => {
+                                        img.px.copy_from_slice(&st.preview_base);
+                                        img.draw_rect_outline(start.0, start.1, ix, iy, rad.max(2), rgb);
+                                    }
+                                    Tool::Arrow => {
+                                        img.px.copy_from_slice(&st.preview_base);
+                                        img.draw_arrow(start.0, start.1, ix, iy, rad.max(2), rgb);
+                                    }
+                                }
+                            }
+                            st.last_pt = (ix, iy);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                        return;
+                    }
+                    if !st.tracking {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking = true;
+                    }
+                    let hit = st.hit_at(dx, dy);
+                    if hit != st.hover {
+                        st.hover = hit;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.tracking = false;
+                    if st.hover.is_some() {
+                        st.hover = None;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let mut deferred_hit: Option<Hit> = None;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    if let Some(idx) = st.hit_at(dx, dy) {
+                        let hit = st.hits[idx].1;
+                        match hit {
+                            Hit::NewCapture | Hit::OpenFile | Hit::Save => deferred_hit = Some(hit),
+                            Hit::DelayNext => {
+                                st.delay_sec = match st.delay_sec {
+                                    0 => 3,
+                                    3 => 5,
+                                    _ => 0,
+                                };
+                                st.status = if st.delay_sec == 0 {
+                                    "Capture delay: off".into()
+                                } else {
+                                    format!("Capture delay: {} seconds", st.delay_sec)
+                                };
+                            }
+                            Hit::Tool(t) => st.tool = t,
+                            Hit::Color(i) => st.color_idx = i,
+                            Hit::SizeNext => st.size_idx = (st.size_idx + 1) % SIZES.len(),
+                            Hit::Undo => {
+                                if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
+                                    img.px = prev;
+                                }
+                            }
+                            Hit::Copy => {
+                                if let Some(img) = &st.img {
+                                    if copy_image_to_clipboard(h, img) {
+                                        st.status = "Copied to clipboard".into();
+                                    }
+                                }
+                            }
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
+                    if let Some((ix, iy)) = st.dip_to_img(dx, dy) {
+                        if let Some(img) = st.img.as_mut() {
+                            st.undo.push(img.px.clone());
+                            if st.undo.len() > 20 {
+                                st.undo.remove(0);
+                            }
+                            st.preview_base = img.px.clone();
+                            st.drawing = true;
+                            st.drag_start = (ix, iy);
+                            st.last_pt = (ix, iy);
+                            if st.tool == Tool::Pen {
+                                img.draw_disc(ix, iy, SIZES[st.size_idx], SWATCHES[st.color_idx], 1.0);
+                            }
+                            let _ = SetCapture(h);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                }
+            });
+            if let Some(hit) = deferred_hit {
+                match hit {
+                    Hit::NewCapture => {
+                        let dsec = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.delay_sec));
+                        if let Some(img) = capture_screen_buf(h, dsec) {
+                            STATE.with(|c| {
+                                if let Some(st) = c.borrow_mut().as_mut() {
+                                    let dims = format!("Captured {} x {} px", img.w, img.h);
+                                    st.set_image(img, &dims);
+                                    let _ = InvalidateRect(Some(h), None, false);
+                                }
+                            });
+                        }
+                    }
+                    Hit::OpenFile => {
+                        if let Some(p) = pick_open(h) {
+                            if let Some(img) = load_image_wic(&p) {
+                                STATE.with(|c| {
+                                    if let Some(st) = c.borrow_mut().as_mut() {
+                                        st.set_image(img, &format!("Opened {}", p.display()));
+                                        let _ = InvalidateRect(Some(h), None, false);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Hit::Save => {
+                        if let Some(p) = pick_save(h) {
+                            STATE.with(|c| {
+                                if let Some(st) = c.borrow_mut().as_mut() {
+                                    if let Some(img) = &st.img {
+                                        if save_png_wic(&p, img) {
+                                            st.status = format!("Saved {}", p.display());
+                                            let _ = InvalidateRect(Some(h), None, false);
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if st.drawing {
+                        st.drawing = false;
+                        let _ = ReleaseCapture();
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            let vk = wp.0 as u16;
+            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            if ctrl && vk == b'Z' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
+                            img.px = prev;
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+                return LRESULT(0);
+            } else if ctrl && vk == b'C' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if let Some(img) = &st.img {
+                            if copy_image_to_clipboard(h, img) {
+                                st.status = "Copied to clipboard".into();
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
+                        }
+                    }
+                });
+                return LRESULT(0);
+            }
+        }
+        WM_CLOSE => {
+            save_window(h, "SnipWindow", None);
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+pub fn run() -> i32 {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls_w = to_wide_z(CLASS);
+    let (big, small) = crate::app_frame::load_app_icons();
+
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        hIcon: big,
+        hIconSm: small,
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls_w),
+        ..Default::default()
+    };
+    unsafe { RegisterClassExW(&wc) };
+
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let title_w = to_wide_z("Snipping Tool");
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls_w),
+            pcw(&title_w),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (980.0 * scale).round() as i32,
+            (660.0 * scale).round() as i32,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        unsafe { CoUninitialize() };
+        return 1;
+    };
+
+    let dark = want_dark();
+    apply_frame(hwnd, dark, true);
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        DragAcceptFiles(hwnd, true);
+    }
+
+    let mut cr = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
+    let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+
+    let mut st = Box::new(AppState {
+        hwnd,
+        dark,
+        accent: accent_color(),
+        scale: wdpi,
+        w: (cr.right as f32 / wdpi).max(1.0),
+        h: (cr.bottom as f32 / wdpi).max(1.0),
+        img: None,
+        base_px: Vec::new(),
+        undo: Vec::new(),
+        tool: Tool::Pen,
+        color_idx: 0,
+        size_idx: 1,
+        delay_sec: 0,
+        drawing: false,
+        drag_start: (0, 0),
+        last_pt: (0, 0),
+        preview_base: Vec::new(),
+        status: String::new(),
+        hover: None,
+        hits: Vec::new(),
+        tracking: false,
+        msg_settings: settings_msg(),
+    });
+
+    if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with('-')) {
+        let p = PathBuf::from(&arg);
+        if let Some(img) = load_image_wic(&p) {
+            st.set_image(img, &format!("Opened {}", p.display()));
+        }
+    }
+
+    STATE.with(|c| *c.borrow_mut() = Some(st));
+    if !restore_window(hwnd, "SnipWindow") {
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    }
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+    STATE.with(|c| *c.borrow_mut() = None);
+    unsafe { CoUninitialize() };
+    0
+}
