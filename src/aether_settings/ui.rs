@@ -762,22 +762,25 @@ impl App {
         }
         self.push_hit(Hit::Search, sr);
 
-        // Pages.
+        // Pages (dynamically compact spacing if window height is tight so every page stays visible).
         let mut y = 112.0;
+        let step = ((h - 158.0) / self.pages.len().max(1) as f32).clamp(32.0, 44.0);
+        let row_h = (step - 4.0).max(28.0);
         for (i, pg) in self.pages.iter().enumerate() {
-            let r = rf(12.0, y, NAV_W - 12.0, y + 40.0);
+            let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
             let sel = i == self.page && !self.searching();
             let hot = self.hot == Some(Hit::Nav(i));
             if sel || hot {
                 self.fill(r, 6.0, if sel { p.nav_sel } else { alpha(p.nav_sel, 0.6) });
             }
             if sel {
-                self.fill(rf(12.0, y + 11.0, 15.0, y + 29.0), 1.5, p.accent);
+                let py = (row_h - 18.0).max(4.0) * 0.5;
+                self.fill(rf(12.0, y + py, 15.0, y + row_h - py), 1.5, p.accent);
             }
-            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(26.0, y, 52.0, y + 40.0), p.text);
-            self.text(pg.title, &self.fonts.body, rf(62.0, y, NAV_W - 20.0, y + 40.0), p.text);
+            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(26.0, y, 52.0, y + row_h), p.text);
+            self.text(pg.title, &self.fonts.body, rf(62.0, y, NAV_W - 20.0, y + row_h), p.text);
             self.push_hit(Hit::Nav(i), r);
-            y += 44.0;
+            y += step;
         }
 
         // Shell status below the navigation.
@@ -916,6 +919,15 @@ impl App {
                     model::Act::ShowDisplayInfo => ("Inspect", '\u{E7F4}'),
                     model::Act::ToggleMasterMute => ("Toggle", '\u{E767}'),
                     model::Act::ToggleRadio(_) => ("Toggle", '\u{E701}'),
+                    model::Act::ShowPowerStatus => ("Inspect", '\u{E83F}'),
+                    model::Act::SetPowerPlan(_) => ("Apply", '\u{E73E}'),
+                    model::Act::ShowSystemMode => ("Check", '\u{E9D9}'),
+                    model::Act::ExplorerMode(true) => ("Keep on", '\u{E73E}'),
+                    model::Act::ExplorerMode(false) => ("Disable", '\u{E7E8}'),
+                    model::Act::ToggleFileExplorer | model::Act::ToggleTaskMgr => ("Switch", '\u{E8AB}'),
+                    model::Act::GovApplyNow => ("Run now", '\u{E945}'),
+                    model::Act::GovToggleDaemon => ("Start/Stop", '\u{E768}'),
+                    model::Act::GovRestore => ("Restore", '\u{E777}'),
                     _ => ("Open", '\u{E8A7}'),
                 };
                 let br = rf(right - 112.0, cy - 16.0, right, cy + 16.0);
@@ -1219,13 +1231,16 @@ fn forward_to(prev: HWND, page: Option<&str>) {
 /// Entry point. `--page=<id>` opens a specific page (appearance, dock, notch, input, search, files, system).
 pub fn run() -> i32 {
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
+    let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        if let Ok(prev) = FindWindowW(CLASS, PCWSTR::null()) {
-            if !prev.0.is_null() {
-                forward_to(prev, want.as_deref());
-                return 0;
+        if !isolated {
+            if let Ok(prev) = FindWindowW(CLASS, PCWSTR::null()) {
+                if !prev.0.is_null() {
+                    forward_to(prev, want.as_deref());
+                    return 0;
+                }
             }
         }
         let Ok(hinst) = GetModuleHandleW(None) else { return 1 };

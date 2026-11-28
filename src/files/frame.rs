@@ -700,15 +700,18 @@ pub fn fm_main() -> i32 {
             "Microsoft.Windows.Explorer"
         ));
     }
-    // Standalone centered "Open with" dialog mode: `win12files.exe --openwith <path>`.
+    // Standalone centered "Open with" dialog mode:
+    // `win12files.exe --openwith <path>` or `--openwith-empty <path>`.
     let mut args = std::env::args_os().skip(1);
-    if args.next().and_then(|a| a.into_string().ok()).as_deref() == Some("--openwith") {
+    let first_arg = args.next().and_then(|a| a.into_string().ok());
+    if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-empty")) {
+        let force_empty = first_arg.as_deref() == Some("--openwith-empty");
         if let Some(target) = args.next() {
             let p = std::path::PathBuf::from(target);
             if p.is_file() {
                 let _ = unsafe { OleInitialize(None) };
                 let pdo = crate::files::openwith::data_object_for_path(&p);
-                crate::files::openwith::show_dialog(HWND::default(), &p, pdo);
+                crate::files::openwith::show_dialog_opts(HWND::default(), &p, pdo, force_empty);
                 unsafe { OleUninitialize() };
                 return 0;
             }

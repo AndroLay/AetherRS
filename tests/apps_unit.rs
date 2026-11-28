@@ -283,10 +283,65 @@ fn photos_crop_bgra_region() {
 
 #[test]
 fn openwith_filter_matches_name_and_subtitle() {
-    use w12::files::openwith::matches_app_filter;
+    use w12::files::openwith::{footer_labels, matches_app_filter};
 
     assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", ""));
     assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", "note"));
     assert!(matches_app_filter("Visual Studio Code", "Code.exe", "CODE.EXE"));
     assert!(!matches_app_filter("AetherRS Photos", "aetherphotos.exe", "vlc"));
+
+    assert_eq!(footer_labels(true), ("Always", "Just once"));
+    assert_eq!(footer_labels(false), ("Close", "Browse Microsoft Store"));
+}
+
+#[test]
+fn governor_config_profiles_and_ini() {
+    use w12::gov_logic::{GovernorConfig, GovernorProfile, GB};
+
+    let def = GovernorConfig::default();
+    assert_eq!(def.profile, GovernorProfile::Balanced);
+    assert_eq!(def.tier_for(3 * GB, 5), 0);
+    assert_eq!(def.tier_for(2 * GB, 5), 1);
+    assert_eq!(def.tier_for(GB, 5), 2);
+    assert_eq!(def.tier_for(8 * GB, 12), 1);
+
+    let ini = "\
+[shell]
+theme=dark
+
+[governor]
+profile=aggressive
+eco_qos=0
+mem_priority=1
+gpu_priority=0
+interval=10
+";
+    let cfg = GovernorConfig::from_ini_str(ini);
+    assert_eq!(cfg.profile, GovernorProfile::Aggressive);
+    assert!(!cfg.eco_qos);
+    assert!(cfg.mem_priority);
+    assert!(!cfg.gpu_priority);
+    assert_eq!(cfg.interval_sec, 10);
+    assert_eq!(cfg.tier_for(3 * GB, 2), 1);
+    assert_eq!(cfg.tier_for(8 * GB, 8), 1);
+
+    let off = GovernorConfig::from_ini_str("[governor]\nprofile=off\n");
+    assert_eq!(off.profile, GovernorProfile::Off);
+    assert_eq!(off.tier_for(512 * 1024 * 1024, 99), 0);
+}
+
+#[test]
+fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
+    use w12::aether_settings::model::{pages, Act, Kind};
+
+    let all = pages();
+    let perf = all.iter().find(|p| p.id == "performance").expect("performance page exists");
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(true)))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(false)))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ToggleTaskMgr))));
+    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::LaunchTarget("aethertaskmgr.exe")))));
+    assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "profile"));
+    assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "eco_qos"));
+    assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "mem_priority"));
+    assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "gpu_priority"));
 }

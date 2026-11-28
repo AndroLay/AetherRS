@@ -41,7 +41,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, GW_OWNER, SW_HIDE,
 };
 
-use w12::log::timestamp;
+use w12::gov_logic::{GovernorConfig, GovernorProfile, GB};
+use w12::log::{exe_dir, timestamp};
 
 // D3DKMT berada di gdi32.dll; modul Wdk tidak diaktifkan di Cargo.toml, jadi dideklarasikan langsung.
 #[link(name = "gdi32")]
@@ -51,20 +52,20 @@ extern "system" {
 }
 
 const ACCESS: u32 = 0x1600; // SET_INFORMATION | QUERY_INFORMATION | QUERY_LIMITED_INFORMATION
-const GB: u64 = 1024 * 1024 * 1024;
-const AMBANG_TEKANAN: u64 = GB * 5 / 2; // RAM tersedia (termasuk standby) di bawah ini = tekanan
-const AMBANG_DARURAT: u64 = GB * 12 / 10; // di bawah ini = darurat (hanya dicatat)
-const AMBANG_JENDELA: usize = 12; // jumlah jendela terbuka yang dianggap "banyak aplikasi"
 const TURUN_SETELAH: u32 = 3; // putaran tenang berturut-turut sebelum tingkat diturunkan
-const DETIK_PUTARAN: u64 = 5;
 const NAMA_TINGKAT: [&str; 3] = ["normal", "tekanan", "darurat"];
 const NAMA_TUGAS: &str = "Andro-Penjaga-Sumber-Daya";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn load_config() -> GovernorConfig {
+    GovernorConfig::load_from_ini(&exe_dir().join("settings.ini"))
+}
+
 // Tidak pernah dibatasi (nama proses huruf kecil tanpa .exe)
 const KEBAL: &[&str] = &[
     "explorer", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "textinputhost",
-    "applicationframehost", "sihost", "ctfmon", "audiodg", "win12shell", "suhuaman",
+    "applicationframehost", "sihost", "ctfmon", "audiodg", "win12shell", "win12files",
+    "aethertaskmgr", "aethersettings", "suhuaman",
     "robloxplayerbeta", "minecraft.windows", "powershell", "pwsh", "conhost", "windowsterminal",
     // Game, launcher, dan anti-cheat (nama exe diperiksa di mesin ini 2026-11-18; vgc untuk Riot Vanguard bila dipasang).
     // Proses ini tidak boleh kena EcoQoS/prioritas rendah walau sedang di latar (mis. setelah Alt+Tab keluar dari game).
@@ -228,9 +229,14 @@ fn waktu_mulai(h: HANDLE) -> Option<u64> {
 }
 
 // peran: "latar" = dibatasi | "aktif" = fokus/kebal, tidak dibatasi | lainnya = pulih ke default Windows
-fn set_keadaan(h: HANDLE, peran: &str, tingkat: usize) -> bool {
+fn set_keadaan(h: HANDLE, peran: &str, tingkat: usize, cfg: &GovernorConfig) -> bool {
     let (cm, sm, mem, gpu): (u32, u32, u32, i32) = match peran {
-        "latar" => (1, 1, if tingkat >= 1 { 1 } else { 3 }, 1),
+        "latar" => (
+            if cfg.eco_qos { 1 } else { 0 },
+            if cfg.eco_qos { 1 } else { 0 },
+            if cfg.mem_priority { if tingkat >= 1 { 1 } else { 3 } } else { 5 },
+            if cfg.gpu_priority { 1 } else { 2 },
+        ),
         "aktif" => (1, 0, 5, 2),
         _ => (0, 0, 5, 2),
     };
@@ -342,14 +348,8 @@ fn jendela_terbuka() -> HashSet<u32> {
     set
 }
 
-fn tingkat_dari(tersedia: u64, jendela: usize) -> usize {
-    if tersedia < AMBANG_DARURAT {
-        2
-    } else if tersedia < AMBANG_TEKANAN || jendela >= AMBANG_JENDELA {
-        1
-    } else {
-        0
-    }
+fn tingkat_dari(tersedia: u64, jendela: usize, cfg: &GovernorConfig) -> usize {
+    cfg.tier_for(tersedia, jendela)
 }
 
 // ---------- putaran ----------
@@ -359,12 +359,13 @@ struct Hasil {
     ditolak: u32,
 }
 
-fn putaran(cache: &mut HashMap<String, String>, tingkat: usize) -> Hasil {
+fn putaran(cache: &mut HashMap<String, String>, tingkat: usize, cfg: &GovernorConfig) -> Hasil {
     let daftar = daftar_proses();
     let fokus = nama_fokus(&daftar);
     let saya = std::process::id();
     let mut baru: HashMap<String, String> = HashMap::new();
     let mut hasil = Hasil { diatur: 0, ditolak: 0 };
+    let flags_sig = format!("{}{}{}", cfg.eco_qos as u8, cfg.mem_priority as u8, cfg.gpu_priority as u8);
     for p in daftar.iter().filter(|p| p.pid != saya) {
         // Semua proses dengan nama sama dengan jendela fokus dianggap satu aplikasi (mis. proses konten Zen)
         let peran = if p.nama == fokus || KEBAL.contains(&p.nama.as_str()) { "aktif" } else { "latar" };
@@ -377,11 +378,11 @@ fn putaran(cache: &mut HashMap<String, String>, tingkat: usize) -> Hasil {
             continue;
         };
         let kunci = format!("{}:{}", p.pid, mulai);
-        let cek = format!("{peran}|{tingkat}");
+        let cek = format!("{peran}|{tingkat}|{flags_sig}");
         let sama = cache.get(&kunci) == Some(&cek);
         baru.insert(kunci, cek);
         if !sama {
-            if set_keadaan(h, peran, tingkat) {
+            if set_keadaan(h, peran, tingkat, cfg) {
                 hasil.diatur += 1;
             } else {
                 hasil.ditolak += 1;
@@ -394,11 +395,12 @@ fn putaran(cache: &mut HashMap<String, String>, tingkat: usize) -> Hasil {
 }
 
 fn pulihkan_semua() -> u32 {
+    let cfg = GovernorConfig::default();
     let saya = std::process::id();
     let mut n = 0;
     for p in daftar_proses().iter().filter(|p| p.pid != saya) {
         if let Some(h) = buka(p.pid) {
-            if set_keadaan(h, "pulih", 0) {
+            if set_keadaan(h, "pulih", 0, &cfg) {
                 n += 1;
             }
             tutup(h);
@@ -410,15 +412,21 @@ fn pulihkan_semua() -> u32 {
 // ---------- perintah ----------
 
 fn cmd_status() {
+    let cfg = load_config();
     let Some(tersedia) = ram_tersedia() else {
         println!("RAM: GetPerformanceInfo gagal");
         return;
     };
     let jendela = jendela_terbuka().len();
-    let t = tingkat_dari(tersedia, jendela);
+    let t = tingkat_dari(tersedia, jendela, &cfg);
+    println!("Profile                    : {}", cfg.profile.label());
     println!("RAM tersedia (incl. standby): {:.2} GB", tersedia as f64 / GB as f64);
-    println!("Jendela terbuka            : {jendela} (ambang {AMBANG_JENDELA})");
+    println!("Jendela terbuka            : {jendela} (ambang {})", cfg.window_threshold);
     println!("Tingkat sekarang           : {}", NAMA_TINGKAT[t]);
+    println!(
+        "Controls                   : EcoQoS={} Mem={} GPU={} Interval={}s",
+        cfg.eco_qos, cfg.mem_priority, cfg.gpu_priority, cfg.interval_sec
+    );
     let status_tugas = if tugas_ada() { "terpasang" } else { "belum dipasang" };
     println!("Tugas saat logon           : {status_tugas}");
     if let Ok(isi) = fs::read_to_string(dir_kerja().join("governor-log.txt")) {
@@ -464,11 +472,12 @@ fn cmd_scan() {
 }
 
 fn uji_pada(h: HANDLE) -> String {
+    let cfg = GovernorConfig::default();
     let mut out = String::from("Tahap   Set    EcoQoS    Memori  GPU\n");
     let awal = baca_keadaan(h);
     out += &format!("{:<7} {:<6} {:<9} {:<7} {}\n", "awal", "-", awal.0, awal.1, awal.2);
     for (tahap, peran) in [("latar", "latar"), ("aktif", "aktif"), ("pulih", "pulih")] {
-        let set = set_keadaan(h, peran, 1);
+        let set = set_keadaan(h, peran, 1, &cfg);
         let k = baca_keadaan(h);
         out += &format!("{:<7} {:<6} {:<9} {:<7} {}\n", tahap, set, k.0, k.1, k.2);
     }
@@ -504,13 +513,19 @@ fn cmd_test() {
 }
 
 fn cmd_apply() {
+    let cfg = load_config();
+    if cfg.profile == GovernorProfile::Off {
+        let n = pulihkan_semua();
+        println!("Profile: Off | restored: {n} processes");
+        return;
+    }
     let Some(tersedia) = ram_tersedia() else {
         println!("GetPerformanceInfo gagal");
         return;
     };
-    let t = tingkat_dari(tersedia, jendela_terbuka().len());
-    let r = putaran(&mut HashMap::new(), t);
-    println!("Tingkat: {} | diatur: {} | ditolak/dilewati: {}", NAMA_TINGKAT[t], r.diatur, r.ditolak);
+    let t = tingkat_dari(tersedia, jendela_terbuka().len(), &cfg);
+    let r = putaran(&mut HashMap::new(), t, &cfg);
+    println!("Profile: {} | Tier: {} | tuned: {} | skipped: {}", cfg.profile.label(), NAMA_TINGKAT[t], r.diatur, r.ditolak);
 }
 
 fn cmd_restore() {
@@ -535,10 +550,22 @@ fn cmd_run(tersembunyi: bool) {
     let mut galat_akhir = String::new();
     let mut cache: HashMap<String, String> = HashMap::new();
     loop {
+        let cfg = load_config();
+        if cfg.profile == GovernorProfile::Off {
+            if !cache.is_empty() {
+                let n = pulihkan_semua();
+                cache.clear();
+                tingkat = 0;
+                tenang = 0;
+                catat(&format!("profile Off: restored {n} processes"));
+            }
+            sleep(Duration::from_secs(cfg.interval_sec));
+            continue;
+        }
         match ram_tersedia() {
             Some(tersedia) => {
                 let jendela = jendela_terbuka().len();
-                let mentah = tingkat_dari(tersedia, jendela);
+                let mentah = tingkat_dari(tersedia, jendela, &cfg);
                 let gb = tersedia as f64 / GB as f64;
                 if mentah > tingkat {
                     tingkat = mentah;
@@ -554,7 +581,7 @@ fn cmd_run(tersembunyi: bool) {
                 } else {
                     tenang = 0;
                 }
-                putaran(&mut cache, tingkat);
+                putaran(&mut cache, tingkat, &cfg);
             }
             None => {
                 let pesan = "GetPerformanceInfo gagal";
@@ -564,7 +591,7 @@ fn cmd_run(tersembunyi: bool) {
                 }
             }
         }
-        sleep(Duration::from_secs(DETIK_PUTARAN));
+        sleep(Duration::from_secs(cfg.interval_sec));
     }
 }
 

@@ -392,6 +392,17 @@ pub fn matches_app_filter(ui_name: &str, subtitle: &str, query: &str) -> bool {
     ui_name.to_ascii_lowercase().contains(&q) || subtitle.to_ascii_lowercase().contains(&q)
 }
 
+/// Pure helper: footer button labels for the Open With dialog.
+/// When an app is selected, show ("Always", "Just once"); when no app is available/matched,
+/// show ("Close", "Browse Microsoft Store").
+pub fn footer_labels(has_selection: bool) -> (&'static str, &'static str) {
+    if has_selection {
+        ("Always", "Just once")
+    } else {
+        ("Close", "Browse Microsoft Store")
+    }
+}
+
 /// Expand a Windows PRI / indirect resource string (`@{PackageFullName?ms-resource://...}`)
 /// to a real filesystem path via `SHLoadIndirectString`.
 fn expand_indirect_string(s: &str) -> Option<String> {
@@ -1026,28 +1037,51 @@ impl DlgState {
                 self.rows.push(app_row(i, &self.apps, None));
             }
         }
-        if self.rows.is_empty() {
-            self.rows.push(header(format!("No apps match \"{}\"", self.filter.trim())));
+        let has_apps = self.rows.iter().any(|r| r.app_idx.is_some());
+        if has_apps {
+            self.rows.push(header("Other ways to open".into()));
+            self.rows.push(RowEntry {
+                app_idx: None,
+                label: "Choose an app on your PC...".into(),
+                sub: "Browse for any executable (.exe)".into(),
+                action: 2,
+            });
+            self.rows.push(RowEntry {
+                app_idx: None,
+                label: "Browse apps in the Microsoft Store".into(),
+                sub: "Find compatible apps in Store".into(),
+                action: 5,
+            });
+        } else {
+            if !self.filter.trim().is_empty() {
+                self.rows.push(RowEntry {
+                    app_idx: None,
+                    label: "Clear search filter".into(),
+                    sub: format!("Show all {} installed apps again", self.apps.len()),
+                    action: 6,
+                });
+            }
+            self.rows.push(RowEntry {
+                app_idx: None,
+                label: "Choose an app on your PC...".into(),
+                sub: "Browse for any executable (.exe)".into(),
+                action: 2,
+            });
         }
-        self.rows.push(header("Other ways to open".into()));
-        self.rows.push(RowEntry {
-            app_idx: None,
-            label: "Choose an app on your PC...".into(),
-            sub: "Browse for any executable (.exe)".into(),
-            action: 2,
-        });
-        self.rows.push(RowEntry {
-            app_idx: None,
-            label: "Browse apps in the Microsoft Store".into(),
-            sub: "Find compatible apps in Store".into(),
-            action: 5,
-        });
 
         let sel_ok = self.selected.is_some_and(|s| self.rows.iter().any(|r| r.app_idx == Some(s)));
         if !sel_ok {
             self.selected = self.rows.iter().find_map(|r| r.app_idx);
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    fn is_empty_state(&self) -> bool {
+        self.selected.is_none()
+    }
+
+    fn list_start_offset(&self) -> f32 {
+        if self.is_empty_state() { 268.0 } else { 4.0 }
     }
 
     fn close_rect(&self) -> Rect {
@@ -1098,13 +1132,13 @@ impl DlgState {
 
     fn row_height(r: &RowEntry) -> f32 {
         match (r.app_idx, r.action) {
-            (Some(_), _) | (None, 2) | (None, 5) => 60.0,
+            (Some(_), _) | (None, 2) | (None, 5) | (None, 6) => 60.0,
             _ => 34.0,
         }
     }
 
     fn content_height(&self) -> f32 {
-        self.rows.iter().map(Self::row_height).sum::<f32>() + 10.0
+        self.list_start_offset() + self.rows.iter().map(Self::row_height).sum::<f32>() + 10.0
     }
 
     fn max_scroll(&self) -> f32 {
@@ -1148,7 +1182,7 @@ impl DlgState {
         if x < 12.0 || x > self.w_dip - 16.0 || y < lr.top || y > lr.bottom {
             return None;
         }
-        let mut ry = lr.top + 4.0 - self.scroll;
+        let mut ry = lr.top + self.list_start_offset() - self.scroll;
         for (i, r) in self.rows.iter().enumerate() {
             let h = Self::row_height(r);
             if y >= ry && y < ry + h {
@@ -1167,11 +1201,11 @@ impl DlgState {
         if !self.filter.is_empty() && in_r(self.clear_search_rect()) {
             return 6;
         }
-        let (always, once) = self.footer_rects();
-        if in_r(always) {
-            3
-        } else if in_r(once) {
-            4
+        let (left_btn, right_btn) = self.footer_rects();
+        if in_r(left_btn) {
+            if self.is_empty_state() { 1 } else { 3 }
+        } else if in_r(right_btn) {
+            if self.is_empty_state() { 5 } else { 4 }
         } else {
             0
         }
@@ -1258,10 +1292,58 @@ impl DlgState {
         // Subtle divider under header
         c.line(0.0, HEADER_H - 0.5, self.w_dip, HEADER_H - 0.5, border, 1.0);
 
-        // Scrollable App List
+        // Scrollable App List (or Empty-State Hero Card when no app is available/matched)
         let lr = self.list_rect();
         c.set_clip(Some(lr));
-        let mut ry = lr.top + 4.0 - self.scroll;
+        if self.is_empty_state() {
+            let f_above = Font::new("Segoe UI Variable Display", 15.5, 600, false, self.scale);
+            let f_card_h = Font::new("Segoe UI Variable Display", 15.0, 600, true, self.scale);
+            let f_card_p = Font::new("Segoe UI Variable Text", 12.0, 400, true, self.scale);
+            let f_glyph_xl = Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale);
+
+            let top0 = lr.top - self.scroll;
+            // Refined headline & caption directly above the card
+            let above_title = if !self.filter.trim().is_empty() {
+                format!("No matching app for \"{}\"", self.filter.trim())
+            } else if !self.ext_label.is_empty() {
+                format!("No compatible app found for {} files", self.ext_label)
+            } else {
+                "No compatible app found on this PC".to_string()
+            };
+            let above_sub = if !self.filter.trim().is_empty() {
+                "Try clearing your search or find a compatible app in the Microsoft Store."
+            } else {
+                "Find a trusted app in the Microsoft Store or select one manually below."
+            };
+            c.text(&above_title, &f_above, Rect { left: 22.0, top: top0 + 18.0, right: self.w_dip - 22.0, bottom: top0 + 42.0 }, text);
+            c.text(above_sub, &f_sub, Rect { left: 22.0, top: top0 + 44.0, right: self.w_dip - 22.0, bottom: top0 + 62.0 }, sub);
+
+            // Elevated empty-state card
+            let card = Rect { left: 20.0, top: top0 + 72.0, right: self.w_dip - 20.0, bottom: top0 + 252.0 };
+            c.fill(card, 12.0, card_bg);
+            c.stroke(card, 12.0, acc_edge, 1.1);
+            // Subtle accent top highlight bar inside card
+            c.fill(Rect { left: card.left + 16.0, top: card.top, right: card.right - 16.0, bottom: card.top + 2.5 }, 1.2, acc_pill);
+
+            let cx = (card.left + card.right) * 0.5;
+            let badge = Rect { left: cx - 26.0, top: card.top + 20.0, right: cx + 26.0, bottom: card.top + 72.0 };
+            c.fill(badge, 14.0, acc_soft);
+            c.stroke(badge, 14.0, acc_edge, 1.0);
+            c.text("\u{E719}", &f_glyph_xl, badge, acc_pill);
+
+            let card_title = if !self.ext_label.is_empty() {
+                format!("Get an app to open {} files", self.ext_label)
+            } else {
+                "Get an app from the Microsoft Store".to_string()
+            };
+            c.text(&card_title, &f_card_h, Rect { left: card.left + 20.0, top: card.top + 84.0, right: card.right - 20.0, bottom: card.top + 108.0 }, text);
+            let line1 = format!("Windows doesn't have a matching app ready for \"{}\".", self.file_name);
+            let line2 = "Choose Browse Microsoft Store below, or close this dialog.";
+            c.text(&line1, &f_card_p, Rect { left: card.left + 20.0, top: card.top + 112.0, right: card.right - 20.0, bottom: card.top + 134.0 }, sub);
+            c.text(line2, &f_card_p, Rect { left: card.left + 20.0, top: card.top + 134.0, right: card.right - 20.0, bottom: card.top + 156.0 }, sub);
+        }
+
+        let mut ry = lr.top + self.list_start_offset() - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {
             let rh = Self::row_height(row);
             if ry + rh >= lr.top && ry <= lr.bottom {
@@ -1295,12 +1377,16 @@ impl DlgState {
                             c.text("\u{E73E}", &f_glyph, chk, c_rgba(255, 255, 255, 1.0));
                         }
                     }
-                    (None, 2) | (None, 5) => {
+                    (None, 2) | (None, 5) | (None, 6) => {
                         c.fill(rr, 8.0, if is_hov { card_hot } else { card_bg });
                         c.stroke(rr, 8.0, if is_hov { acc_edge } else { border }, 1.0);
                         let iplate = Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.left + 50.0, bottom: rr.top + 46.0 };
                         c.fill(iplate, 8.0, acc_soft);
-                        let glyph = if row.action == 2 { "\u{E8E5}" } else { "\u{E719}" };
+                        let glyph = match row.action {
+                            2 => "\u{E8E5}",
+                            6 => "\u{E711}",
+                            _ => "\u{E719}",
+                        };
                         c.text(glyph, &f_glyph_lg, iplate, acc_pill);
                         c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: rr.right - 28.0, bottom: rr.top + 28.0 }, text);
                         c.text(&row.sub, &f_sub, Rect { left: iplate.right + 12.0, top: rr.top + 28.0, right: rr.right - 28.0, bottom: rr.bottom - 5.0 }, sub);
@@ -1327,45 +1413,46 @@ impl DlgState {
         }
         c.set_clip(None);
 
-        // Elevated Footer Bar with live selection label + "Always" / "Just once"
+        // Elevated Footer Bar:
+        // - When an app is selected: Always (primary left) / Just once (secondary right)
+        // - When no app is available: Close (secondary left) / Browse Microsoft Store (primary right)
         let foot = Rect { left: 0.0, top: self.h_dip - FOOTER_H, right: self.w_dip, bottom: self.h_dip };
         c.fill(foot, 0.0, foot_bg);
         c.line(0.0, foot.top, self.w_dip, foot.top, border, 1.0);
 
         let sel_txt = match self.selected.and_then(|i| self.apps.get(i)) {
             Some(a) => format!("Selected: {}", a.ui_name),
-            None => "Choose an app above or browse on your PC".into(),
+            None => "No app selected · close or browse the Microsoft Store".into(),
         };
         c.text(&sel_txt, &f_sub, Rect { left: 20.0, top: foot.top + 7.0, right: self.w_dip - 20.0, bottom: foot.top + 25.0 }, sub);
 
-        let (always_r, once_r) = self.footer_rects();
+        let (left_r, right_r) = self.footer_rects();
         let has_sel = self.selected.is_some();
+        let (left_lbl, right_lbl) = footer_labels(has_sel);
 
-        // Primary: Always
-        let a_bg = if !has_sel {
-            if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(0, 0, 0, 0.06) }
-        } else if self.hover_btn == 3 {
-            acc_hov
+        if has_sel {
+            // Primary left: Always
+            let a_bg = if self.hover_btn == 3 { acc_hov } else { acc };
+            c.fill(left_r, 6.0, a_bg);
+            c.text(left_lbl, &f_btn, left_r, c_rgba(255, 255, 255, 1.0));
+
+            // Secondary right: Just once
+            let o_bg = if self.hover_btn == 4 { card_hot } else { card_bg };
+            c.fill(right_r, 6.0, o_bg);
+            c.stroke(right_r, 6.0, if self.hover_btn == 4 { acc_edge } else { border }, 1.0);
+            c.text(right_lbl, &f_btn, right_r, text);
         } else {
-            acc
-        };
-        c.fill(always_r, 6.0, a_bg);
-        if !has_sel {
-            c.stroke(always_r, 6.0, border, 1.0);
+            // Secondary left: Close
+            let c_bg = if self.hover_btn == 1 { card_hot } else { card_bg };
+            c.fill(left_r, 6.0, c_bg);
+            c.stroke(left_r, 6.0, if self.hover_btn == 1 { acc_edge } else { border }, 1.0);
+            c.text(left_lbl, &f_btn, left_r, text);
+
+            // Primary right: Browse Microsoft Store
+            let s_bg = if self.hover_btn == 5 { acc_hov } else { acc };
+            c.fill(right_r, 6.0, s_bg);
+            c.text(right_lbl, &f_btn, right_r, c_rgba(255, 255, 255, 1.0));
         }
-        c.text("Always", &f_btn, always_r, if has_sel { c_rgba(255, 255, 255, 1.0) } else { dis });
-
-        // Secondary: Just once
-        let o_bg = if !has_sel {
-            if dark { c_rgba(255, 255, 255, 0.04) } else { c_rgba(0, 0, 0, 0.04) }
-        } else if self.hover_btn == 4 {
-            card_hot
-        } else {
-            card_bg
-        };
-        c.fill(once_r, 6.0, o_bg);
-        c.stroke(once_r, 6.0, if has_sel && self.hover_btn == 4 { acc_edge } else { border }, 1.0);
-        c.text("Just once", &f_btn, once_r, if has_sel { text } else { dis });
 
         c.blit(hdc);
     }
@@ -1526,7 +1613,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         st.rebuild_rows();
                         let _ = InvalidateRect(Some(h), None, false);
                         return;
-                    } else if btn == 3 || btn == 4 {
+                    } else if btn == 3 || btn == 4 || btn == 5 {
                         action = btn;
                         return;
                     }
@@ -1546,7 +1633,12 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                     if let Some(ri) = st.hit_test_row(x, y) {
                         let link = st.rows.get(ri).map_or(0, |r| r.action);
-                        if link != 0 {
+                        if link == 6 {
+                            st.filter.clear();
+                            st.scroll = 0.0;
+                            st.rebuild_rows();
+                            let _ = InvalidateRect(Some(h), None, false);
+                        } else if link != 0 {
                             action = link;
                         } else if let Some(ai) = st.rows.get(ri).and_then(|r| r.app_idx) {
                             st.selected = Some(ai);
@@ -1682,8 +1774,13 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 /// Show our centered, DPI-aware Win11 Mica "Open with" dialog with live search, draggable scrolling,
-/// and "Always" / "Just once" buttons.
+/// and "Always" / "Just once" buttons (or empty-state card with "Close" / "Browse Microsoft Store").
 pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>) {
+    show_dialog_opts(owner, file_path, data_obj, false);
+}
+
+/// Same as `show_dialog`, with `force_empty = true` to preview/display the no-matching-app state.
+pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>, force_empty: bool) {
     let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     let cls_w = to_wide_z(DLG_CLASS);
     let wc = WNDCLASSEXW {
@@ -1774,7 +1871,7 @@ pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>)
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 
-    let apps = enumerate_handlers(file_path);
+    let apps = if force_empty { Vec::new() } else { enumerate_handlers(file_path) };
     let icon_px = (32.0 * scale).round() as i32;
     let icons: Vec<Option<HICON>> = apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
     let file_icon = load_file_hicon(file_path);

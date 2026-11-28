@@ -1114,7 +1114,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 // SAFETY: lp comes from Box::into_raw in the WM_COPYDATA handler above.
                 let target: String = *Box::from_raw(lp.0 as usize as *mut String);
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
-                shell_open(&target);
+                match target.trim() {
+                    "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
+                    "aether:switch-explorer" => crate::shell::hotkeys::shell_switch_to_windows(None),
+                    _ => shell_open(&target),
+                }
             }
             return LRESULT(0);
         }
