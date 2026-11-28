@@ -1,4 +1,4 @@
-# Handoff: AetherRS (state as of 2026-11-27)
+# Handoff: AetherRS (state as of 2026-11-28)
 
 Read this file first, then `docs/apps-roadmap.md`. This file is for the next agent working on the repo.
 
@@ -53,16 +53,16 @@ installer.** Don't start tests or the installer before the apps are done.
   & 'C:\Users\andro\Pictures\win12-shell-rust\deploy-win12-rust.ps1' -SkipBuild
   ```
 
-  It installs into `install\` and restarts the shell. Its console output is still partly Indonesian; translating it
-  was paused at the user's request.
+  It installs into `install\` and restarts the shell (console output is in English; file uses LF line endings).
 - Shell log: `install\boot.log`.
 - `src/lib.rs` has `#![allow(unused_imports, dead_code, ...)]`, so the compiler won't flag unused imports. Keep
   imports tidy by hand.
 
 ## Git state
 
-Branch `master`. Everything up to Media Player v1 is committed **locally only** (commit `8a772d2`, not pushed).
-Don't push, and don't commit new work, until the user asks.
+Branch `master` (local repository only — do not push until the user explicitly asks). All roadmap apps,
+v2/v3 polish, embedded multi-res app icons, File Explorer upgrades, tests, and standalone installer are
+committed locally on `master`.
 
 ## App plumbing (how every AetherRS app is wired)
 
@@ -184,33 +184,53 @@ Next ideas: library view, `.m3u` playlists, subtitles, mini player, taskbar thum
 
 Done earlier (`src/shell/uwp_host.rs`, `[shell] uwphost`).
 
-## Next steps (in order, from `docs/apps-roadmap.md`)
+## Completed roadmap, v2 & v3 status (2026-11-28)
 
-1. **Disk Cleanup + Storage** (replaces cleanmgr and Storage usage). It needs:
-   - a scan of the usual categories (temp files, Recycle Bin, thumbnail cache, Windows Update cleanup, Delivery
-     Optimization, error reports, downloaded program files, and so on) with sizes;
-   - a confirm step before anything is deleted (this deletes data, so it must always ask and show what will go);
-   - a Storage usage view.
+All 11 roadmap items in `docs/apps-roadmap.md`, v2/v3 depth and UI polish, embedded multi-res icons across all
+binaries, automated unit/integration tests, 16-app GUI smoke tests, CI workflow, and the standalone
+self-extracting single-exe installer are implemented and deployed to `install\`:
 
-   Testing must not delete the user's files: use dry runs or a temporary sandbox folder.
-2. **Task Manager wiring:** the app already exists (`src/taskmgr/`, `aethertaskmgr.exe`). Add a `[apps] taskmgr`
-   toggle and route Ctrl+Shift+Esc, Win+X, and the taskbar menu to it when the toggle is on.
-3. Notepad, Calculator, Clock.
-4. Snipping Tool editor, Paint.
-5. Volume mixer, copy/move dialog.
-6. MMC tools (Services, Event Viewer, Registry Editor, Device Manager, Disk Management).
-7. Settings pages.
-8. Fast file search.
-9. Camera.
-10. After all the apps: tests (unit tests for pure logic, smoke tests that start each exe and close it, CI), then
-    the installer (one per-user setup exe that upgrades in place and undoes every change on uninstall).
+- **Shell & File Explorer integrations**:
+  - 100% English shell UI across Start, Quick Settings, Calendar, Flyouts, Emoji, Overlays, and Start Search
+    (including direct Start Search entries for all 18 AetherRS apps & system tools).
+  - `Win+Shift+S` region capture (`src/shell/shot_area.rs` → `hk_publish_shot_ex`) auto-opens `aethersnip.exe`.
+  - Quick Settings audio row (`src/shell/qs.rs`) opens `aethervolmixer.exe` when `[apps] volmixer` is on.
+  - Taskbar icon loader (`src/shell/core_c1.rs`) extracts embedded icons directly via `PrivateExtractIconsW` to
+    bypass Windows Shell's stale icon cache, and prefers window icons over generic EXE placeholders.
+  - Windows 11 `OpenWith.exe` recentering (`src/shell/core_c4.rs`) un-minimizes the dummy owner immediately and
+    runs a short 80 ms burst sweep so XAML pickers ("Browse Microsoft Store" / "Just once") stay centered.
+  - File Explorer (`win12files.exe`) includes an embedded Windows 11 folder icon, routes Paste of filesystem
+    `CF_HDROP` items to `aethercopy.exe` (`[apps] copy`), routes address-bar commands via `apps::open_builtin`,
+    routes single-file context-menu Open via `apps::open_file`, and upgrades the address & search bars with
+    `SHAutoComplete` plus Windows-native path-segment editing (`Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Left/Right`,
+    `Ctrl+Shift+Left/Right`, `Ctrl+A`, swallowing `WM_CHAR(0x7F)`).
+  - Accurate right-click `Open with` submenu + Windows 11 WinUI-style centered `Open with` dialog
+    (`src/files/openwith.rs`, `src/files/ctxmenu.rs`) with Default app / Suggested apps / More options sections,
+    "Browse apps in the Microsoft Store", "Choose an app on your PC", and equal Always / Just once footer buttons.
+- **All 16 native Rust Windows replacement apps (all with embedded multi-resolution `.ico` resources)**:
+  - `aetherphotos.exe` v2 (animated GIF, bottom filmstrip, persistent saved rotation, Set as lock screen, routed Open With).
+  - `aethermedia.exe` v2 (`.m3u/.m3u8` playlists, `.srt/.vtt` subtitles, Music/Videos Library panel, Mini player, `ITaskbarList3` thumbbar).
+  - `aethertaskmgr.exe` (Win11 24H2 UI, wired to `Ctrl+Shift+Esc`, `Win+X`, taskbar menu, widgets, Startup apps).
+  - `aethernotepad.exe` (`Ctrl+G` Go To Line + open-tab session persistence, `--no-session` test guard).
+  - `aetherclock.exe` (persistent Focus duration, timers, and alarms, `--no-session` test guard).
+  - `aetherpaint.exe` (`Ctrl+C`/`Ctrl+V` DIB clipboard + `Ctrl+W` canvas resize).
+  - `aethercleanup.exe`, `aethercalc.exe`, `aethersnip.exe` (with 0s/3s/5s delay), `aethervolmixer.exe`,
+    `aethercopy.exe`, `aetheradmin.exe` (with service startup-type editing, event level filters, and registry
+    value editing), `aethersearch.exe` (with NTFS MFT/USN journal indexer + scope toggle), `aethercam.exe`,
+    and `aethersettings.exe` (with live display info, Core Audio mute, and WinRT Wi-Fi/Bluetooth radio toggles).
+- **Testing, CI & Standalone Installer**:
+  - `cargo test --tests -j 2`: **72 passed, 0 failed** across all 15 suites (ComCtl32 v6 manifest embedded in `build.rs`).
+  - `scripts/smoke-test.ps1`: **16 passed, 0 failed** (all 16 GUI apps launched in safe mode and closed cleanly via `WM_CLOSE`).
+  - Embedded icon check: **22 / 22 compiled EXEs** verified via `PrivateExtractIconsW`.
+  - `.github/workflows/ci.yml` (windows-latest build check + full test suite).
+  - `aethersetup.exe` + `scripts/pack-installer.ps1` → standalone self-extracting `install\AetherRS-Setup.exe` (10.32 MB).
 
-Other open items:
+### Items requiring user live verification on the interactive desktop
 
-- Photos follow-ups: animated GIF, filmstrip, saved rotation, set as lock screen.
-- English translation of the remaining Indonesian strings and comments, including the deploy script output and
-  older modules. This was paused; do it when asked.
-- The user should test Camera themselves (testing it turns on their webcam).
+- `aethercam.exe` with real webcam hardware (without `--no-hw`).
+- Media Player unmuted playback, SMTC flyout/notch thumbnail, media keys, full screen, and drag-and-drop.
+- Photos destructive/stateful actions (Recycle Bin delete, Copy, Set as desktop background / lock screen, Print/Edit).
+- Live hotkeys (`Ctrl+Shift+Esc`, `Win+X`, `Win+Shift+S`) and real `AetherRS-Setup.exe` install/uninstall cycle.
 
 ## Technical pitfalls already hit
 
