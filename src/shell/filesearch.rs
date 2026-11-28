@@ -1143,7 +1143,7 @@ pub fn fs_icon(path: &str, flags: u32, px: i32) -> Option<IWICBitmapSource> {
 }
 
 /// FsIconFreeAll (:625): melepas semua ikon cache, saat fs_stop atau ukuran ikon berubah.
-fn fs_icon_free_all() {
+pub fn fs_icon_free_all() {
     let mut icon = FS_ICON.borrow_mut();
     let mut used = FS_ICON_USED.borrow_mut();
     let mut keys = FS_ICON_KEY.borrow_mut();

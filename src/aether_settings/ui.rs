@@ -27,6 +27,7 @@ const T_STATUS: usize = 1;
 const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
 const T_ARM: usize = 4;
+const T_TRIM: usize = 5;
 const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
@@ -1030,6 +1031,18 @@ fn restore_window(h: HWND) -> bool {
     }
 }
 
+fn trim_self() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: compacting own process heap and trimming own working set is always safe.
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_FLAGS(0));
+        }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => {
@@ -1041,8 +1054,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
+            let minimized = wp.0 as u32 == SIZE_MINIMIZED;
             with_app(|a| {
-                if wp.0 as u32 == SIZE_MINIMIZED {
+                if minimized {
                     // Minimized: release the pixel buffer; recreated when shown again.
                     a.cv = None;
                 }
@@ -1050,7 +1064,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 a.scroll = a.scroll.clamp(0.0, ms);
                 a.scroll_to = a.scroll_to.clamp(0.0, ms);
             });
-            redraw(h);
+            if minimized {
+                trim_self();
+            } else {
+                redraw(h);
+            }
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -1150,6 +1168,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let _ = KillTimer(Some(h), T_ARM);
                     with_app(|a| a.reset_armed = false);
                 }
+                T_TRIM => {
+                    let _ = KillTimer(Some(h), T_TRIM);
+                    trim_self();
+                    return LRESULT(0);
+                }
                 _ => {}
             }
             redraw(h);
@@ -1187,6 +1210,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.caret_on = false;
                 }
             });
+            if active {
+                let _ = KillTimer(Some(h), T_TRIM);
+            } else {
+                let _ = SetTimer(Some(h), T_TRIM, 3000, None);
+            }
             redraw(h);
             DefWindowProcW(h, m, wp, lp)
         }
