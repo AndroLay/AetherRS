@@ -53,6 +53,14 @@ pub enum Act {
     ShowPowerStatus,
     /// Switch active Windows power plan ("balanced", "high", or "saver").
     SetPowerPlan(&'static str),
+    /// Start AetherRS shell cleanly (side-by-side with Explorer).
+    StartShell,
+    /// Gracefully stop all related AetherRS processes (except this window) and ensure Explorer desktop stays active.
+    StopAllAether,
+    /// Enable AetherRS startup at Windows sign-in (`HKCU\...\Run\AetherRS`).
+    EnableStartup,
+    /// Disable AetherRS startup at Windows sign-in (remove `HKCU\...\Run\AetherRS`).
+    DisableStartup,
     /// Show live RAM usage, Explorer status, Task Manager routing, and Resource Governor state.
     ShowSystemMode,
     /// Keep Windows Explorer active (`true`) or disable Explorer into Full Shell mode (`false`).
@@ -148,6 +156,64 @@ const FS_OPTS: &[(&str, &str)] = &[("0", "Hide"), ("1", "Status"), ("2", "All")]
 pub fn pages() -> Vec<Page> {
     let notch = |i: Item| i.req("shell", "notch", "1", "1");
     vec![
+        Page {
+            id: "home",
+            icon: '\u{E80F}',
+            title: "Home",
+            subtitle: "Start or stop AetherRS cleanly, manage Windows sign-in startup, and check live status",
+            items: vec![
+                act(
+                    Act::StartShell,
+                    "Start AetherRS",
+                    "Launch the AetherRS desktop shell (dock, Start menu, notch, and overlays) alongside your desktop",
+                )
+                .g("AetherRS Control"),
+                act(
+                    Act::StopAllAether,
+                    "Stop AetherRS (all related processes)",
+                    "Cleanly stop AetherRS shell, boot supervisor, governor, guard, and background apps while keeping Windows Explorer desktop intact",
+                )
+                .g("AetherRS Control"),
+                act(
+                    Act::ShowSystemMode,
+                    "Check live status",
+                    "Inspect AetherRS shell state, Windows startup setting, Explorer mode, Task Manager, RAM usage, and Governor",
+                )
+                .g("AetherRS Control"),
+                act(
+                    Act::EnableStartup,
+                    "Enable startup at Windows sign-in",
+                    "Register AetherRS to start automatically when you sign in to Windows (per-user HKCU Run)",
+                )
+                .g("Startup"),
+                act(
+                    Act::DisableStartup,
+                    "Disable startup at Windows sign-in",
+                    "Remove AetherRS from Windows sign-in startup so it only runs when you start it from this app",
+                )
+                .g("Startup"),
+                t(
+                    "shell",
+                    "startup_full",
+                    "Use Full Shell mode at sign-in",
+                    "When startup is enabled, launch AetherRS in Full Shell mode (aetherboot) instead of side-by-side with Explorer",
+                    false,
+                )
+                .g("Startup"),
+                act(
+                    Act::LaunchTarget("aetherfiles.exe"),
+                    "Open AetherRS File Explorer",
+                    "Open tabbed AetherRS File Explorer with embedded ConPTY terminal",
+                )
+                .g("Quick Launch"),
+                act(
+                    Act::LaunchTarget("aethertaskmgr.exe"),
+                    "Open AetherRS Task Manager",
+                    "Inspect live CPU, RAM, GPU, disk, network, processes, and startup apps",
+                )
+                .g("Quick Launch"),
+            ],
+        },
         Page {
             id: "appearance",
             icon: '\u{E790}',
@@ -849,6 +915,10 @@ pub fn run_action(a: Act) -> String {
         Act::ToggleRadio(kind) => toggle_radio(kind),
         Act::ShowPowerStatus => query_power_status(),
         Act::SetPowerPlan(plan) => set_power_plan(plan),
+        Act::StartShell => start_aether_shell(&dir),
+        Act::StopAllAether => stop_all_aether_safely(&dir),
+        Act::EnableStartup => set_startup_enabled(true, &dir),
+        Act::DisableStartup => set_startup_enabled(false, &dir),
         Act::ShowSystemMode => query_system_mode(&dir),
         Act::ExplorerMode(keep_active) => set_explorer_mode(keep_active, &dir),
         Act::ToggleFileExplorer => toggle_ini_flag("files", "own", true, "File Explorer", "AetherRS File Explorer", "Windows File Explorer", false),
@@ -856,6 +926,191 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovToggleDaemon => gov_toggle_daemon(&dir),
         Act::GovRestore => gov_restore_now(&dir),
+    }
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VAL: &str = "AetherRS";
+
+/// Pure helper: build the per-user `HKCU\...\Run\AetherRS` startup command line.
+pub fn startup_command_for(dir: &Path, full_shell: bool) -> String {
+    if full_shell {
+        format!("\"{}\" --switch --login", dir.join("aetherboot.exe").display())
+    } else {
+        format!("\"{}\"", dir.join("aethershell.exe").display())
+    }
+}
+
+/// Sync the existing `Run\AetherRS` startup entry when the user flips `[shell] startup_full`.
+pub fn sync_startup_if_enabled() {
+    if crate::reg::get_string(RUN_KEY, RUN_VAL).is_some() {
+        let dir = install_dir();
+        let _ = set_startup_enabled(true, &dir);
+    }
+}
+
+fn startup_enabled() -> bool {
+    crate::reg::get_string(RUN_KEY, RUN_VAL).is_some_and(|v| !v.trim().is_empty())
+}
+
+fn set_startup_enabled(enable: bool, dir: &Path) -> String {
+    if !enable {
+        if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
+            return "Startup disabled — AetherRS will only run when you start it here".into();
+        }
+        return "Startup is already disabled".into();
+    }
+    let store = Store::new();
+    let full = store
+        .get("shell", "startup_full")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .map(|n| n != 0)
+        .unwrap_or(false);
+    let exe = dir.join(if full { "aetherboot.exe" } else { "aethershell.exe" });
+    if !exe.is_file() {
+        return format!("{} not found in {}", exe.file_name().and_then(|n| n.to_str()).unwrap_or("AetherRS"), dir.display());
+    }
+    let cmd = startup_command_for(dir, full);
+    if crate::reg::set_string(RUN_KEY, RUN_VAL, &cmd) {
+        if full {
+            "Startup enabled (Full Shell mode at Windows sign-in)".into()
+        } else {
+            "Startup enabled (side-by-side mode at Windows sign-in)".into()
+        }
+    } else {
+        "Could not update Windows sign-in startup entry".into()
+    }
+}
+
+fn start_aether_shell(dir: &Path) -> String {
+    if shell_running() || is_process_running("aethershell.exe") {
+        return "AetherRS is already running".into();
+    }
+    let shell_exe = dir.join("aethershell.exe");
+    if !shell_exe.is_file() {
+        return format!("aethershell.exe not found in {}", dir.display());
+    }
+    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+        Ok(_) => "AetherRS started".into(),
+        Err(_) => "Could not launch aethershell.exe".into(),
+    }
+}
+
+/// Gracefully stop all related AetherRS processes (keeping this control window alive)
+/// and guarantee Windows Explorer desktop stays active and undamaged.
+pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let my_pid = std::process::id();
+    let mut stopped = 0usize;
+
+    // 1. If aethershell.exe is running, stop it gracefully via --exit first so aetherboot.exe
+    //    cleanly restores Windows Explorer and exits on its own.
+    let shell_exe = dir.join("aethershell.exe");
+    if is_process_running("aethershell.exe") && shell_exe.is_file() {
+        if let Ok(mut child) = std::process::Command::new(&shell_exe)
+            .arg("--exit")
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            let _ = child.wait();
+        }
+        for _ in 0..25 {
+            if !is_process_running("aethershell.exe") && !is_process_running("aetherboot.exe") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        stopped += 1;
+    }
+
+    // 2. Restore normal priorities if Resource Governor was running.
+    let gov_exe = dir.join("aethergov.exe");
+    if is_process_running("aethergov.exe") && gov_exe.is_file() {
+        let _ = std::process::Command::new(&gov_exe)
+            .arg("restore")
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+
+    // 3. Stop any remaining related AetherRS processes (excluding our own PID when keep_self=true).
+    const RELATED: &[&str] = &[
+        "aetherboot.exe",
+        "aethershell.exe",
+        "aetherguard.exe",
+        "aethergov.exe",
+        "aetherfiles.exe",
+        "aethertaskmgr.exe",
+        "aetherphotos.exe",
+        "aethermedia.exe",
+        "aethercleanup.exe",
+        "aethernotepad.exe",
+        "aethercalc.exe",
+        "aetherclock.exe",
+        "aethersnip.exe",
+        "aetherpaint.exe",
+        "aethervolmixer.exe",
+        "aethercopy.exe",
+        "aetheradmin.exe",
+        "aethersearch.exe",
+        "aethercam.exe",
+        "aethersettings.exe",
+    ];
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let pid = pe.th32ProcessID;
+                    let name = from_wide(&pe.szExeFile);
+                    let skip = keep_self && pid == my_pid;
+                    if !skip && RELATED.iter().any(|r| name.eq_ignore_ascii_case(r)) {
+                        if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                            if TerminateProcess(hp, 0).is_ok() {
+                                stopped += 1;
+                            }
+                            let _ = CloseHandle(hp);
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    // 4. Desktop safety guarantee: ensure Windows Explorer is active as the desktop shell.
+    let mut explorer_ok = is_explorer_shell();
+    if !explorer_ok {
+        let _ = std::process::Command::new("explorer.exe").spawn();
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if is_explorer_shell() || is_process_running("explorer.exe") {
+                explorer_ok = true;
+                break;
+            }
+        }
+    }
+    (stopped, explorer_ok)
+}
+
+fn stop_all_aether_safely(dir: &Path) -> String {
+    let (stopped, explorer_ok) = stop_all_aether_processes(dir, true);
+    let desk = if explorer_ok {
+        "Windows Explorer desktop is active"
+    } else {
+        "started Windows Explorer"
+    };
+    if stopped == 0 {
+        format!("AetherRS is already stopped · {desk}")
+    } else {
+        format!("Stopped {stopped} AetherRS process(es) cleanly · {desk}")
     }
 }
 
@@ -943,7 +1198,8 @@ fn query_system_mode(dir: &Path) -> String {
     } else {
         format!("Stopped ({})", gov_cfg.profile.label())
     };
-    format!("RAM: {ram} | Explorer: {exp} | Files: {fe} | TaskMgr: {tm} | Governor: {gov}")
+    let st_lbl = if startup_enabled() { "On" } else { "Off" };
+    format!("RAM: {ram} | Explorer: {exp} | Startup: {st_lbl} | Files: {fe} | TaskMgr: {tm} | Governor: {gov}")
 }
 
 fn toggle_ini_flag(

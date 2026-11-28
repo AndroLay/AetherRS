@@ -13,8 +13,7 @@ param(
     [switch]$SkipBuild,
     [switch]$Shell,
     [string]$InstallDir = (Join-Path $PSScriptRoot 'install'),
-    [int]$KeepBackups = 5,
-    [switch]$RestorePoint
+    [int]$KeepBackups = 5
 )
 
 $ErrorActionPreference = 'Stop'
@@ -136,22 +135,6 @@ try {
         throw 'Full shell mode (-Shell) requested, but Progman (Explorer desktop) is still present. Running shell untouched.'
     }
 
-    # 2d. Optional System Restore Point before touching the installation (requires Administrator).
-    if ($RestorePoint) {
-        $stage = 'restore-point'
-        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        if ($isAdmin) {
-            try {
-                Checkpoint-Computer -Description "AetherRS deploy $ts" -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
-                'System Restore Point created.'
-            } catch {
-                "Warning: failed to create Restore Point ($($_.Exception.Message)); continuing deploy."
-            }
-        } else {
-            'Warning: -RestorePoint skipped (requires Administrator PowerShell).'
-        }
-    }
-
     # 3. Stop the running shell gracefully via --exit (never force-killed).
     $stage = 'stop-shell'
     $legacyBoot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
@@ -266,36 +249,28 @@ try {
         'Updated Run\AetherRS startup entry to aetherboot.exe.'
     }
 
-    # 5a2. Start menu folder "AetherRS": AetherRS Settings and the on/off switches.
+    # 5a2. Start menu folder "AetherRS": single AetherRS app shortcut (Home has Start/Stop & Startup controls).
     $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
     $menuDir = Join-Path $programs 'AetherRS'
     try {
         if (-not (Test-Path -LiteralPath $menuDir)) { New-Item -ItemType Directory -Path $menuDir -Force | Out-Null }
-        $wsh = New-Object -ComObject WScript.Shell
-        foreach ($s in @(
-                @{ Name = 'AetherRS Settings'; Exe = $setPath; Args = ''; Desc = 'Settings for the AetherRS shell' },
-                @{ Name = 'AetherRS On'; Exe = $bootPath; Args = '--switch'; Desc = 'Switch to the full AetherRS shell' },
-                @{ Name = 'AetherRS Off'; Exe = $shellPath; Args = '--exit'; Desc = 'Close AetherRS and return to Windows Explorer' }
-            )) {
-            if (-not (Test-Path -LiteralPath $s.Exe)) { continue }
-            $lnkPath = Join-Path $menuDir ($s.Name + '.lnk')
-            try {
-                if (Test-Path -LiteralPath $lnkPath) {
-                    Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
-                }
-                $lnk = $wsh.CreateShortcut($lnkPath)
-                $lnk.TargetPath = $s.Exe
-                $lnk.Arguments = $s.Args
-                $lnk.WorkingDirectory = $dir
-                $lnk.IconLocation = "$($s.Exe),0"
-                $lnk.Description = $s.Desc
-                $lnk.Save()
-            } catch {
-                "Warning: skipped Start Menu shortcut '$($s.Name)' ($($_.Exception.Message))."
-            }
+        foreach ($oldLnk in @('AetherRS On.lnk', 'AetherRS Off.lnk', 'AetherRS Settings.lnk')) {
+            Remove-Item -LiteralPath (Join-Path $menuDir $oldLnk) -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $setPath) {
+            $lnkPath = Join-Path $menuDir 'AetherRS.lnk'
+            Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
+            $wsh = New-Object -ComObject WScript.Shell
+            $lnk = $wsh.CreateShortcut($lnkPath)
+            $lnk.TargetPath = $setPath
+            $lnk.Arguments = ''
+            $lnk.WorkingDirectory = $dir
+            $lnk.IconLocation = "$setPath,0"
+            $lnk.Description = 'AetherRS Desktop Shell & App Hub'
+            $lnk.Save()
         }
     } catch {
-        "Warning: skipped Start Menu shortcuts ($($_.Exception.Message))."
+        "Warning: skipped Start Menu shortcut ($($_.Exception.Message))."
     }
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).

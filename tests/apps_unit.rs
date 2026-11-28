@@ -332,9 +332,22 @@ interval=10
 
 #[test]
 fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
-    use w12::aether_settings::model::{pages, Act, Kind};
+    use w12::aether_settings::model::{pages, startup_command_for, Act, Kind};
 
     let all = pages();
+    // Home is the default landing page with Start/Stop All & Startup controls
+    let home = all.first().expect("home page is first");
+    assert_eq!(home.id, "home");
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::StartShell))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::StopAllAether))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::EnableStartup))));
+    assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::DisableStartup))));
+    assert!(home.items.iter().any(|i| i.sec == "shell" && i.key == "startup_full"));
+
+    let dir = std::path::Path::new(r"C:\AetherRS");
+    assert_eq!(startup_command_for(dir, false), r#""C:\AetherRS\aethershell.exe""#);
+    assert_eq!(startup_command_for(dir, true), r#""C:\AetherRS\aetherboot.exe" --switch --login"#);
+
     let perf = all.iter().find(|p| p.id == "performance").expect("performance page exists");
     assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(true)))));
     assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::ExplorerMode(false)))));
