@@ -49,7 +49,7 @@ pub fn on_change(was: i32) {
     }
     let (we, ww, ne, nw) = (has_eth(was), has_wifi(was), has_eth(now), has_wifi(now));
     if now == NET_NONE {
-        notch_alert("Jaringan terputus", G_WARN, true, 3500);
+        notch_alert("Network disconnected", G_WARN, true, 3500);
         // -1: saat tersambung lagi, pesan "Wi-Fi tersambung" sudah cukup; hanya "tidak ada internet" yang diumumkan.
         INET.set(-1);
     } else if nw && !ww {
@@ -93,7 +93,7 @@ pub fn on_timer() {
                 log("jaringan: tersambung tanpa internet");
             } else if prev == -1 && NET.get() != NET_NONE {
                 // saat start: hanya beri tahu bila jaringan ada tetapi internet tidak
-                notch_alert("Tidak ada akses internet", G_WARN, true, 4000);
+                notch_alert("No internet access", G_WARN, true, 4000);
             }
             INET.set(0);
             15_000

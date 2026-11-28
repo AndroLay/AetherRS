@@ -1010,6 +1010,19 @@ fn item_menu(pt: POINT, extended: bool) {
         "open" | "explore" | "opennewwindow" if sel.len() == 1 && DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             open_icon(sel[0]);
         }
+        "openas" if sel.len() == 1 && !DESK_STATE.borrow().icons[sel[0]].is_folder() => {
+            let p = DESK_STATE.borrow().icons[sel[0]].path.clone();
+            let exe = format!("{}\\win12files.exe", DIR.borrow());
+            if !p.is_empty()
+                && std::path::Path::new(&exe).is_file()
+                && std::process::Command::new(&exe).args(["--openwith", &p]).spawn().is_ok()
+            {
+                return;
+            }
+            if !invoke_id(&cm, id, Some(pt)) {
+                log(&format!("desk: perintah menu {id} ({verb}) gagal"));
+            }
+        }
         _ => {
             if !invoke_id(&cm, id, Some(pt)) {
                 log(&format!("desk: perintah menu {id} ({verb}) gagal"));

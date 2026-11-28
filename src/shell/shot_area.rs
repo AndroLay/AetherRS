@@ -6,7 +6,7 @@
 //! menyimpan lewat `hk_publish_shot` (clipboard + PNG di Gambar\Screenshots). Esc atau klik kanan batal.
 //! Klik tanpa seret juga batal. Warna bingkai memakai aksen #0078D4 seperti sisa shell.
 
-use super::hotkeys::hk_publish_shot;
+use super::hotkeys::hk_publish_shot_ex;
 use super::prelude::*;
 use std::ffi::c_void;
 
@@ -44,12 +44,12 @@ pub fn shot_area_start() {
     let n = (vw as usize) * (vh as usize) * 4;
     // Tangkap dulu, sebelum overlay muncul.
     let Some((bright, bits)) = sa_dib(vw, vh) else {
-        hk_toast("Tangkapan area gagal", 0xE783);
+        hk_toast("Area capture failed", 0xE783);
         return;
     };
     if !sa_capture(bright, vx, vy, vw, vh) {
         sa_del(bright);
-        hk_toast("Tangkapan area gagal", 0xE783);
+        hk_toast("Area capture failed", 0xE783);
         return;
     }
     // SAFETY: bits menunjuk DIB 32bpp vw*vh yang baru dibuat dan hidup sampai sa_free_all.
@@ -59,7 +59,7 @@ pub fn shot_area_start() {
     }
     let Some((dim, dim_bits)) = sa_dib(vw, vh) else {
         sa_del(bright);
-        hk_toast("Tangkapan area gagal", 0xE783);
+        hk_toast("Area capture failed", 0xE783);
         return;
     };
     sa_dim(bits, dim_bits, n);
@@ -157,7 +157,7 @@ unsafe extern "system" fn sa_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                         // Salin dulu sebelum jendela ditutup (bitmap dilepas di WM_DESTROY).
                         let out = sa_crop(l, t, r, b);
                         sa_close(h);
-                        hk_publish_shot(&out, r - l, b - t);
+                        hk_publish_shot_ex(&out, r - l, b - t, true);
                     }
                     _ => sa_close(h),
                 }

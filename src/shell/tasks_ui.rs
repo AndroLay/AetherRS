@@ -345,10 +345,15 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
     Some(bmp)
 }
 
+/// Set once the first desktop wallpaper frame has painted; keeps initial boot paint at normal priority.
+static FIRST_WALL_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Isi thread latar: render wallpaper lalu kirim HBITMAP ke jendela tasks lewat WM_W12_WALL.
 fn wall_thread(job: Box<WallJob>) {
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    if FIRST_WALL_DONE.load(Ordering::Relaxed) {
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        }
     }
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let bmp = wall_render(&job);
@@ -443,6 +448,7 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+        FIRST_WALL_DONE.store(true, Ordering::Relaxed);
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
         super::uwp_host::uwp_host_desk_painted();
     }

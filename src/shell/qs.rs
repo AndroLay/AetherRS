@@ -897,11 +897,11 @@ fn qs_tile_act(d: &QsTileDef) {
         QK_SAVER => qs_toggle_saver(),
         QK_MIC => {
             qs_toggle_consent(QS_MIC_SUB);
-            qs_show_toast(if qs_consent_allowed(QS_MIC_SUB) { "Akses mikrofon: Diizinkan" } else { "Akses mikrofon: Diblokir" });
+            qs_show_toast(if qs_consent_allowed(QS_MIC_SUB) { "Microphone access: Allowed" } else { "Microphone access: Blocked" });
         }
         QK_LOC => {
             qs_toggle_consent(QS_LOC_SUB);
-            qs_show_toast(if qs_consent_allowed(QS_LOC_SUB) { "Akses lokasi: Diizinkan" } else { "Akses lokasi: Diblokir" });
+            qs_show_toast(if qs_consent_allowed(QS_LOC_SUB) { "Location access: Allowed" } else { "Location access: Blocked" });
         }
         QK_KEYS => pan_keys(d.k1, d.k2, d.k3),
         QK_RADIO => {
@@ -917,9 +917,9 @@ fn qs_tile_act(d: &QsTileDef) {
             // PORT: k1 bertipe u16 di QsTileDef, rad_start menerima i32.
             if rad_start(d.k1 as i32, will_be_on) {
                 if d.k1 == 1 {
-                    qs_show_toast(if will_be_on { "Wi-Fi: Menyala" } else { "Wi-Fi: Dimatikan" });
+                    qs_show_toast(if will_be_on { "Wi-Fi: On" } else { "Wi-Fi: Off" });
                 } else if d.k1 == 3 {
-                    qs_show_toast(if will_be_on { "Bluetooth: Menyala" } else { "Bluetooth: Dimatikan" });
+                    qs_show_toast(if will_be_on { "Bluetooth: On" } else { "Bluetooth: Off" });
                 }
                 w12_invalidate(PAN.get(), None, false);
             }
@@ -958,7 +958,13 @@ pub fn qs_activate(id: i32) {
     match id {
         PAN_ID_VOL_MUTE => qs_toggle_mute(),
         PAN_ID_QS_SET => pan_uri("ms-settings:"),
-        PAN_ID_QS_AUDIO => pan_uri("ms-settings:sound"),
+        PAN_ID_QS_AUDIO => {
+            if crate::apps::enabled(&crate::apps::VOLMIXER) {
+                pan_uri("ms-settings:apps-volume");
+            } else {
+                pan_uri("ms-settings:sound");
+            }
+        }
         PAN_ID_BRI_ICON => pan_uri("ms-settings:display"), // kecerahan, lampu malam, dan HDR
         _ => {} // PAN_ID_VOL_TRACK dan PAN_ID_BRI_TRACK: klik pada trek sudah ditangani qs_drag
     }
@@ -1232,7 +1238,7 @@ fn qs_audio_row(cw: i32, t: i32, b: i32) {
     );
     let out = QS_OUT.borrow().clone();
     let shown: &str = if out.is_empty() {
-        "Tidak ada perangkat keluaran"
+        "No output device"
     } else {
         &out
     };
@@ -1338,7 +1344,7 @@ fn qs_header(cw: i32, t: i32, b: i32) {
     let l = sd(QS_PAD) as f32;
     let r = (cw - sd(QS_PAD)) as f32;
     text(
-        "Pengaturan Cepat",
+        "Quick Settings",
         TF_T2.borrow().as_ref(),
         l,
         t as f32,
@@ -1437,7 +1443,7 @@ pub fn qs_draw(w: f32, _h: f32) {
             y + sd(QS_ROWH),
             0xE706,
             PAN_ID_BRI_ICON,
-            "Kecerahan",
+            "Brightness",
             BRI_VAL.get(),
             false,
             PAN_ID_BRI_TRACK,

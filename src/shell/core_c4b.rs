@@ -276,6 +276,15 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
 
             if !win && vk == VK_ESCAPE.0 as u32 {
                 if down {
+                    // Ctrl+Shift+Esc -> AetherRS Task Manager when `[apps] taskmgr` is enabled.
+                    let ctrl_shift_esc = !KB_WIN_DOWN.get()
+                        && ak(VK_CONTROL.0 as u32) < 0
+                        && ak(VK_SHIFT.0 as u32) < 0
+                        && ak(VK_MENU.0 as u32) >= 0;
+                    if ctrl_shift_esc && !QUITTING.get() && !MSG.get().0.is_null() && crate::apps::enabled(&crate::apps::TASKMGR) {
+                        let _ = PostMessageW(Some(MSG.get()), WM_W12_TASKMGR, WPARAM(0), LPARAM(0));
+                        return LRESULT(1);
+                    }
                     let ctrl_esc = !KB_WIN_DOWN.get()
                         && ak(VK_CONTROL.0 as u32) < 0
                         && ak(VK_SHIFT.0 as u32) >= 0
@@ -1242,6 +1251,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_W12_SHELLKEY => {
             shell_key(wp.0 as i32);
+            return LRESULT(0);
+        }
+        WM_W12_TASKMGR => {
+            crate::apps::launch_taskmgr(None);
             return LRESULT(0);
         }
         WM_W12_DIAG => {

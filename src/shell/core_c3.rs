@@ -293,7 +293,7 @@ fn item_tooltip(it: &Item) -> String {
             } else if net == NET_WIFI {
                 format!("Wi-Fi: Terhubung\n{}", or_default(&ssid, "Wi-Fi"))
             } else {
-                "Tidak ada koneksi internet".to_string()
+                "No internet connection".to_string()
             }
         }
         IT_VOL => {
@@ -1450,7 +1450,7 @@ fn render_flyout(h: HWND) {
     let ic = sf(16.0);
     let n = FLY_N.get();
     if n == 0 {
-        text("Tidak ada ikon tersembunyi", TF_SC.borrow().as_ref(), 0.0, 0.0, wf, hf, pal.sub, 1.0);
+        text("No hidden icons", TF_SC.borrow().as_ref(), 0.0, 0.0, wf, hf, pal.sub, 1.0);
     }
     let cols = FLY_COLS.get().max(1);
     let hot = FLY_HOT.get();

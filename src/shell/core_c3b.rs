@@ -401,9 +401,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_DOCK => set_mode(MODE_DOCK),
         CMD_CLASSIC => set_mode(MODE_CLASSIC),
         CMD_TASKMGR => {
-            let _ = unsafe {
-                ShellExecuteW(None, PCWSTR::null(), w!("taskmgr.exe"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
-            };
+            crate::apps::launch_taskmgr(None);
         }
         CMD_TBSETTINGS => open_aether_settings(Some("--page=dock")),
         CMD_SWITCH => {
@@ -651,6 +649,8 @@ pub fn shell_mode_start() {
     let desk = desk_create(true);
     DESK.set(desk);
     desk_make_shell(desk);
+    // Catch any bare UWP splash frame left exposed after Explorer released the shell window.
+    crate::uwp_cleanup::sweep_bare_uwp_splash_frames();
     arrange_hide_minimized();
     // Explorer runs Windows' background slideshow; without it AetherRS runs it for its own desktop.
     super::slideshow::slideshow_start();
@@ -1268,12 +1268,12 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         append_text(m, MF_STRING, CMD_APP_GROUP, teks);
     }
     if !snap.exe.is_empty() {
-        append_text(m, MF_STRING, CMD_APP_LOC, "Buka lokasi file");
+        append_text(m, MF_STRING, CMD_APP_LOC, "Open file location");
     }
     if nwin > 0 {
         // SAFETY: separator tanpa teks.
         let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-        let teks = if nwin > 1 { "Tutup semua jendela" } else { "Tutup jendela" };
+        let teks = if nwin > 1 { "Close all windows" } else { "Close window" };
         append_text(m, MF_STRING, CMD_APP_CLOSE, teks);
     }
     let cmd = track_menu(m, owner, pt, false);
@@ -1355,6 +1355,7 @@ pub fn update_foreground(force: bool) {
     if ada_fg {
         unsafe { center_stuck_system_dialog(fg) };
     }
+    unsafe { super::core_c4::sweep_stuck_system_dialogs() };
     if ada_fg && is_our_window(fg) {
         // flyout dok diatur POP_OPEN; popup sistem sudah tertutup
         if POP_OPEN.get() {

@@ -475,7 +475,9 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
         let alt = if ini_int("shell", "uwphost", 1) == 0 { hk_settings_alt(&target[12..]) } else { None };
         match alt {
             Some((file, alt_args)) => {
-                shell_exec(None, file, alt_args, None);
+                if !crate::apps::open_builtin(file, alt_args) {
+                    shell_exec(None, file, alt_args, None);
+                }
             }
             None => hk_launch_settings_uri(target),
         }
@@ -526,8 +528,12 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     if target.is_empty() {
         return;
     }
-    // Pictures and other types with a switched-on AetherRS app open there (AetherRS Settings > Apps).
+    // Pictures, text files, and other types with a switched-on AetherRS app open there (AetherRS Settings > Apps).
     if args.is_none() && crate::apps::open_file(target) {
+        return;
+    }
+    // Built-in Windows apps replaced by switched-on AetherRS apps (Task Manager, Disk Cleanup, Notepad, Calculator, Clock).
+    if crate::apps::open_builtin(target, args) {
         return;
     }
     // The "File Explorer" entry from AppsFolder (Start, search, all apps list) always opens
@@ -1244,6 +1250,12 @@ fn hk_shot_rect(x: i32, y: i32, w: i32, h: i32) {
 /// Screenshots folder, then show a toast. Used by PrtScn (`hk_screenshot`) and the Win+Shift+S
 /// area capture (`shot_area.rs`). `px` must be w*h*4 bytes long.
 pub fn hk_publish_shot(px: &[u8], w: i32, h: i32) {
+    hk_publish_shot_ex(px, w, h, false);
+}
+
+/// Like `hk_publish_shot`, optionally opening the saved PNG in AetherRS Snipping Tool when
+/// `[apps] snip` is enabled (used by `Win+Shift+S` area capture).
+pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
     let hu = h as usize;
     let row = (w as usize) * 4;
 
@@ -1315,6 +1327,7 @@ pub fn hk_publish_shot(px: &[u8], w: i32, h: i32) {
         crate::log::log(&format!("capture: FOLDERID_Screenshots failed ({err}), using {dir}"));
     }
     let mut saved = false;
+    let mut saved_path: Option<String> = None;
     if !dir.is_empty() {
         // SAFETY: GetLocalTime has no preconditions.
         let t = unsafe { GetLocalTime() };
@@ -1332,12 +1345,22 @@ pub fn hk_publish_shot(px: &[u8], w: i32, h: i32) {
             // SAFETY: pw is NUL-terminated and lives until the call finishes.
             if unsafe { GetFileAttributesW(pcw(&pw)) } == INVALID_FILE_ATTRIBUTES {
                 saved = hk_save_png(&path, px, w, h);
+                if saved {
+                    saved_path = Some(path);
+                }
                 break;
             }
         }
     }
     if saved {
         hk_toast("Screenshot saved to Pictures\\Screenshots", 0xE722);
+        if open_snip && crate::apps::enabled(&crate::apps::SNIP) {
+            if let Some(ref sp) = saved_path {
+                let _ = std::process::Command::new(crate::apps::exe_path(&crate::apps::SNIP))
+                    .arg(sp)
+                    .spawn();
+            }
+        }
     } else if clip {
         hk_toast("Screenshot copied to clipboard", 0xE722);
     } else {
