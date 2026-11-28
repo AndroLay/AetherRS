@@ -53,6 +53,20 @@ pub enum Act {
     ShowPowerStatus,
     /// Switch active Windows power plan ("balanced", "high", or "saver").
     SetPowerPlan(&'static str),
+    /// Show live RAM usage, Explorer status, Task Manager routing, and Resource Governor state.
+    ShowSystemMode,
+    /// Keep Windows Explorer active (`true`) or disable Explorer into Full Shell mode (`false`).
+    ExplorerMode(bool),
+    /// Quick toggle between AetherRS File Explorer and Windows File Explorer (`[files] own`).
+    ToggleFileExplorer,
+    /// Quick toggle between AetherRS Task Manager and Windows Task Manager (`[apps] taskmgr`).
+    ToggleTaskMgr,
+    /// Run one Resource Governor optimization pass now (`win12gov.exe apply`).
+    GovApplyNow,
+    /// Start or stop the background Resource Governor daemon (`win12gov.exe run --tersembunyi`).
+    GovToggleDaemon,
+    /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`win12gov.exe restore`).
+    GovRestore,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -107,6 +121,17 @@ fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'stati
 
 fn t(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, def: bool) -> Item {
     item(sec, key, title, desc, Kind::Toggle { def })
+}
+
+fn choice(
+    sec: &'static str,
+    key: &'static str,
+    title: &'static str,
+    desc: &'static str,
+    def: &'static str,
+    opts: &'static [(&'static str, &'static str)],
+) -> Item {
+    item(sec, key, title, desc, Kind::Choice { def, opts })
 }
 
 fn act(a: Act, title: &'static str, desc: &'static str) -> Item {
@@ -387,6 +412,121 @@ pub fn pages() -> Vec<Page> {
                     "Choose AetherRS Notepad as the default for text files in Windows Settings",
                 )
                 .g("Defaults"),
+            ],
+        },
+        Page {
+            id: "performance",
+            icon: '\u{E9D9}',
+            title: "Performance & RAM",
+            subtitle: "Explorer mode (active or disabled), AetherRS Task Manager, and RAM Resource Governor",
+            items: vec![
+                act(
+                    Act::ShowSystemMode,
+                    "Live RAM, Explorer & Task Manager status",
+                    "Check current memory usage, Explorer shell mode, Task Manager routing, and Resource Governor state",
+                )
+                .g("Explorer & Shell Mode"),
+                act(
+                    Act::ExplorerMode(true),
+                    "Keep Windows Explorer active",
+                    "Run AetherRS side-by-side with Windows Explorer (restarts Explorer or exits Full Shell mode safely)",
+                )
+                .g("Explorer & Shell Mode"),
+                act(
+                    Act::ExplorerMode(false),
+                    "Disable Windows Explorer (Full Shell mode)",
+                    "Switch to Full Shell mode via win12boot to stop Explorer taskbar and save RAM (reversible anytime)",
+                )
+                .g("Explorer & Shell Mode"),
+                act(
+                    Act::ToggleFileExplorer,
+                    "Switch File Explorer (AetherRS / Windows)",
+                    "Toggle between AetherRS File Explorer and stock Windows File Explorer for Win+E and folder opens",
+                )
+                .g("Explorer & Shell Mode"),
+                act(
+                    Act::LaunchTarget("aethertaskmgr.exe"),
+                    "Open AetherRS Task Manager",
+                    "Launch AetherRS Task Manager to monitor CPU, RAM, GPU, disk, network, processes, and startup apps",
+                )
+                .g("Task Manager"),
+                act(
+                    Act::ToggleTaskMgr,
+                    "Switch Task Manager (AetherRS / Windows)",
+                    "Toggle Ctrl+Shift+Esc, Win+X, notch, and dock routing between AetherRS Task Manager and Windows Task Manager",
+                )
+                .g("Task Manager"),
+                choice(
+                    "governor",
+                    "profile",
+                    "RAM optimization profile",
+                    "Set how early the Resource Governor trims idle background apps under RAM pressure (Off disables throttling)",
+                    "balanced",
+                    &[
+                        ("off", "Off"),
+                        ("light", "Light (1.5 GB)"),
+                        ("balanced", "Balanced (2.5 GB)"),
+                        ("aggressive", "Aggressive (4.0 GB)"),
+                    ],
+                )
+                .g("RAM & Resource Governor"),
+                t(
+                    "governor",
+                    "eco_qos",
+                    "EcoQoS background CPU throttling",
+                    "Place idle background processes into Windows Efficiency Mode (EcoQoS) to save CPU and battery",
+                    true,
+                )
+                .g("RAM & Resource Governor"),
+                t(
+                    "governor",
+                    "mem_priority",
+                    "Background RAM priority trimming",
+                    "Lower memory page priority for inactive background apps when RAM gets tight",
+                    true,
+                )
+                .g("RAM & Resource Governor"),
+                t(
+                    "governor",
+                    "gpu_priority",
+                    "Background GPU priority throttling",
+                    "Lower GPU scheduling priority for background apps (games, launchers, and anti-cheat stay exempt)",
+                    true,
+                )
+                .g("RAM & Resource Governor"),
+                choice(
+                    "governor",
+                    "interval",
+                    "Governor check interval",
+                    "How often the background Resource Governor checks available RAM and active windows",
+                    "5",
+                    &[("3", "3 s"), ("5", "5 s"), ("10", "10 s"), ("15", "15 s")],
+                )
+                .g("RAM & Resource Governor"),
+                act(
+                    Act::GovApplyNow,
+                    "Optimize background RAM now",
+                    "Run one immediate Resource Governor pass on inactive background processes",
+                )
+                .g("RAM & Resource Governor"),
+                act(
+                    Act::GovToggleDaemon,
+                    "Start / Stop Resource Governor",
+                    "Start the silent background Resource Governor, or stop it and restore normal process priorities",
+                )
+                .g("RAM & Resource Governor"),
+                act(
+                    Act::GovRestore,
+                    "Restore normal process priorities",
+                    "Reset EcoQoS, RAM, and GPU priorities of all user processes back to Windows defaults",
+                )
+                .g("RAM & Resource Governor"),
+                act(
+                    Act::LaunchTarget("aethercleanup.exe"),
+                    "Open Disk Cleanup & Storage",
+                    "Inspect storage usage and clean caches or temporary files",
+                )
+                .g("RAM & Resource Governor"),
             ],
         },
         Page {
@@ -709,6 +849,217 @@ pub fn run_action(a: Act) -> String {
         Act::ToggleRadio(kind) => toggle_radio(kind),
         Act::ShowPowerStatus => query_power_status(),
         Act::SetPowerPlan(plan) => set_power_plan(plan),
+        Act::ShowSystemMode => query_system_mode(&dir),
+        Act::ExplorerMode(keep_active) => set_explorer_mode(keep_active, &dir),
+        Act::ToggleFileExplorer => toggle_ini_flag("files", "own", true, "File Explorer", "AetherRS File Explorer", "Windows File Explorer", false),
+        Act::ToggleTaskMgr => toggle_ini_flag("apps", "taskmgr", true, "Task Manager", "AetherRS Task Manager", "Windows Task Manager", true),
+        Act::GovApplyNow => gov_apply_now(&dir),
+        Act::GovToggleDaemon => gov_toggle_daemon(&dir),
+        Act::GovRestore => gov_restore_now(&dir),
+    }
+}
+
+fn is_process_running(exe_name: &str) -> bool {
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = false;
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+fn is_explorer_shell() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    unsafe {
+        let sw = GetShellWindow();
+        if sw.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(sw, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = [0u16; 512];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(hp);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        path.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
+    }
+}
+
+fn query_system_mode(dir: &Path) -> String {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let ram = if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() && ms.ullTotalPhys > 0 {
+        let total = ms.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0);
+        let used = (ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys)) as f64 / (1024.0 * 1024.0 * 1024.0);
+        format!("{used:.1}/{total:.1} GB ({}%)", ms.dwMemoryLoad)
+    } else {
+        "n/a".into()
+    };
+    let exp = if is_explorer_shell() {
+        "Active"
+    } else if is_process_running("explorer.exe") {
+        "Running (background)"
+    } else {
+        "Disabled (Full Shell)"
+    };
+    let store = Store::new();
+    let fe = if store.get("files", "own").and_then(|v| v.trim().parse::<i32>().ok()).map(|n| n != 0).unwrap_or(true) {
+        "AetherRS"
+    } else {
+        "Windows"
+    };
+    let tm = if store.get("apps", "taskmgr").and_then(|v| v.trim().parse::<i32>().ok()).map(|n| n != 0).unwrap_or(true) {
+        "AetherRS"
+    } else {
+        "Windows"
+    };
+    let gov_cfg = crate::gov_logic::GovernorConfig::load_from_ini(&dir.join("settings.ini"));
+    let gov = if is_process_running("win12gov.exe") {
+        format!("Running ({})", gov_cfg.profile.label())
+    } else {
+        format!("Stopped ({})", gov_cfg.profile.label())
+    };
+    format!("RAM: {ram} | Explorer: {exp} | Files: {fe} | TaskMgr: {tm} | Governor: {gov}")
+}
+
+fn toggle_ini_flag(
+    sec: &str,
+    key: &str,
+    default_on: bool,
+    what: &str,
+    on_label: &str,
+    off_label: &str,
+    sync_apps: bool,
+) -> String {
+    let store = Store::new();
+    let cur = store
+        .get(sec, key)
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .map(|n| n != 0)
+        .unwrap_or(default_on);
+    let next = !cur;
+    if !store.set(sec, key, Some(if next { "1" } else { "0" })) {
+        return format!("Could not update {what} in settings.ini");
+    }
+    if sync_apps {
+        crate::apps::sync();
+    }
+    let _ = notify_shell();
+    format!("{what} switched to {}", if next { on_label } else { off_label })
+}
+
+fn set_explorer_mode(keep_active: bool, dir: &Path) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
+    if keep_active {
+        if is_explorer_shell() {
+            return "Windows Explorer is already active (side-by-side mode)".into();
+        }
+        if crate::shell_ipc::ask_shell_open("aether:switch-explorer") {
+            return "Switching back to Windows Explorer (side-by-side mode)...".into();
+        }
+        let _ = std::process::Command::new("explorer.exe").spawn();
+        return "Started Windows Explorer (explorer.exe)".into();
+    }
+    if !is_explorer_shell() {
+        return "Windows Explorer is already disabled (Full Shell mode active)".into();
+    }
+    let boot = dir.join("win12boot.exe");
+    if !boot.is_file() {
+        return "win12boot.exe not found in install folder".into();
+    }
+    let text = to_wide_z(
+        "Disable Windows Explorer and switch to AetherRS Full Shell mode?\n\n\
+         Open File Explorer windows will close; all other app windows stay open.\n\
+         You can restore Windows Explorer anytime from Settings > Performance & RAM or Win+X.",
+    );
+    let caption = to_wide_z("AetherRS — Full Shell Mode");
+    let r = unsafe { MessageBoxW(None, pcw(&text), pcw(&caption), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) };
+    if r != IDYES {
+        return "Cancelled — Windows Explorer remains active".into();
+    }
+    let _ = std::process::Command::new(&boot).arg("--switch").current_dir(dir).spawn();
+    "Switching to Full Shell mode (disabling Windows Explorer)...".into()
+}
+
+fn gov_apply_now(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("win12gov.exe");
+    if !gov.is_file() {
+        return "win12gov.exe not found in install folder".into();
+    }
+    match std::process::Command::new(&gov).arg("apply").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => {
+            let line = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("RAM optimization pass finished").trim().to_string();
+            if line.is_empty() { "RAM optimization pass finished".into() } else { line }
+        }
+        Err(_) => "Could not run win12gov.exe".into(),
+    }
+}
+
+fn gov_restore_now(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("win12gov.exe");
+    if !gov.is_file() {
+        return "win12gov.exe not found in install folder".into();
+    }
+    let ok = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
+    if ok {
+        "Restored normal EcoQoS, RAM, and GPU priorities for all user processes".into()
+    } else {
+        "Could not run win12gov.exe restore".into()
+    }
+}
+
+fn gov_toggle_daemon(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("win12gov.exe");
+    if !gov.is_file() {
+        return "win12gov.exe not found in install folder".into();
+    }
+    if is_process_running("win12gov.exe") {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", "win12gov.exe", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
+        "Resource Governor stopped and process priorities restored".into()
+    } else {
+        match std::process::Command::new(&gov)
+            .args(["run", "--tersembunyi"])
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(_) => "Resource Governor started in background".into(),
+            Err(_) => "Could not start win12gov.exe".into(),
+        }
     }
 }
 
