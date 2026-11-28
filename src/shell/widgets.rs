@@ -751,17 +751,7 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
 /// Sumber: `WidgetClick(pi, x, y)` (w12widgets.inc:290–301). Dipanggil dari PillProc (belum ada).
 pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
     if pi == P_SYS {
-        let f = to_wide_z("taskmgr.exe");
-        let _ = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR::null(),
-                pcw(&f),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
+        crate::apps::launch_taskmgr(None);
         return true;
     }
     if pi != P_CAL {

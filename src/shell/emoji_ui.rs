@@ -394,7 +394,7 @@ fn emo_paint(h: HWND) {
 
         if items.is_empty() {
             let r = RECT { left: EMO_PAD, top: EMO_GRID_Y, right: rc.right - EMO_PAD, bottom: EMO_GRID_Y + EMO_CELL };
-            emo_draw(dc, "Tidak ada hasil", r, EMO_DIM, DT_CENTER.0);
+            emo_draw(dc, "No results", r, EMO_DIM, DT_CENTER.0);
         }
 
         let cur = EMO_SEL_IDX.get();

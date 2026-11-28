@@ -126,29 +126,29 @@ fn sep(m: HMENU) {
 
 /// Isi menu utama. `sub` (bila ada) dipasang sebagai "Opsi lainnya".
 pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
-    add(m, ID_OPEN, "Buka", true);
+    add(m, ID_OPEN, "Open", true);
     if app.is_file {
-        add(m, ID_LOC, "Buka lokasi file", true);
-        add(m, ID_COPY, "Salin jalur", true);
+        add(m, ID_LOC, "Open file location", true);
+        add(m, ID_COPY, "Copy path", true);
     } else {
         let can_admin = sv.runas != 0 || (!app.packaged && !app.exe.is_empty());
-        add(m, ID_ADMIN, "Jalankan sebagai administrator", can_admin);
+        add(m, ID_ADMIN, "Run as administrator", can_admin);
         sep(m);
         let (in_start, in_task) = ident_pin_state(&app.ident);
-        add(m, ID_PIN_START, if in_start { "Lepas dari Start" } else { "Sematkan ke Start" }, true);
-        add(m, ID_PIN_TASK, if in_task { "Lepas dari taskbar" } else { "Sematkan ke taskbar" }, true);
+        add(m, ID_PIN_START, if in_start { "Unpin from Start" } else { "Pin to Start" }, true);
+        add(m, ID_PIN_TASK, if in_task { "Unpin from taskbar" } else { "Pin to taskbar" }, true);
         sep(m);
         let can_loc = sv.location != 0 || !app.exe.is_empty();
-        add(m, ID_LOC, "Buka lokasi file", can_loc);
-        add(m, ID_COPY, "Salin jalur", !app.exe.is_empty() || app.packaged);
-        add(m, ID_SETTINGS, "Pengaturan aplikasi", true);
-        add(m, ID_UNINST, "Copot pemasangan", true);
+        add(m, ID_LOC, "Open file location", can_loc);
+        add(m, ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged);
+        add(m, ID_SETTINGS, "App settings", true);
+        add(m, ID_UNINST, "Uninstall", true);
     }
     if let Some(s) = sub {
-        // SAFETY: s menjadi milik m setelah AppendMenuW (dihancurkan bersama m).
+        // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
         if unsafe { GetMenuItemCount(Some(s)) } > 0 {
             sep(m);
-            let _ = unsafe { AppendMenuW(m, MF_POPUP, s.0 as usize, w!("Opsi lainnya")) };
+            let _ = unsafe { AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
         }
     }
 }

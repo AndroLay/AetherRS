@@ -27,6 +27,9 @@ pub const WX_PWR_BASE: i32 = 100;
 /// `WinXOpen` (w12winx.inc 14–18). ShellExecuteW dengan hasil isize (di atas 32 berarti berhasil).
 /// `ms-settings:` tanpa verb lewat `shell_open` (tanpa Explorer), hasilnya 33.
 fn winx_open(file: &str, verb: Option<&str>) -> isize {
+    if verb.is_none() && crate::apps::open_builtin(file, None) {
+        return 33;
+    }
     if verb.is_none() && file.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
         shell_open(file);
         return 33;
@@ -81,7 +84,7 @@ fn winx_run(cmd: i32) {
         WX_TERMINAL => winx_terminal(None),
         WX_TERMINAL_ADMIN => winx_terminal(Some("runas")),
         WX_TASKMGR => {
-            winx_open("taskmgr.exe", None);
+            crate::apps::launch_taskmgr(None);
         }
         WX_SETTINGS => {
             winx_open("ms-settings:", None);

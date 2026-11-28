@@ -748,6 +748,7 @@ fn tick() {
         }
         St::Ready => ready_tick(h, t),
         St::Stopping => {
+            crate::uwp_cleanup::sweep_bare_uwp_splash_frames();
             let exited = proc_exited(h.proc);
             if exited || explorer_shell_pid().is_none() {
                 // The desktop is free as soon as Explorer's shell window is gone, even while the process
@@ -824,6 +825,8 @@ fn stop() {
     let tray = tray_wnd();
     log("UWP host: no Windows app open; asking the hidden Explorer to exit");
     set_state(St::Stopping);
+    // Dismiss any cloaked/prelaunched UWP splash frames before Explorer drops DWM_CLOAKED_SHELL.
+    crate::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
     if tray.0.is_null() {
         let h = host();
         // SAFETY: proc has PROCESS_TERMINATE.

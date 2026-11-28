@@ -101,7 +101,7 @@ pub fn cal_draw(w: f32, h: f32) {
     text("Notifikasi", TF_BS.borrow().as_ref(), lx, sf(14.0), rx - sf(40.0), sf(34.0), c_text, 1.0);
     bt_card(lx, sf(40.0), rx, sf(84.0), sf(12.0), &c_chip, &c_line, 1.0);
     wf_text_c(
-        "Tidak ada notifikasi baru",
+        "No new notifications",
         TF_S.borrow().as_ref(),
         (lx + rx) * 0.5,
         sf(40.0),

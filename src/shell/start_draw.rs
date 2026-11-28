@@ -523,7 +523,7 @@ fn start_row(ai: i32, id: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     } else if nw == 1 {
         "Berjalan".to_string()
     } else if app.pin >= 0 || app.spin != 0 {
-        "Disematkan".to_string()
+        "Pinned".to_string()
     } else {
         String::new()
     };
@@ -628,12 +628,11 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
         // baterai: label, persen, bilah
         let by = t + sf(230.0);
         let (btxt, frac) = if nd.has_battery {
-            (format!("{}%{}", nd.battery, if nd.charging { " \u{00B7} mengisi" } else { "" }), (nd.battery.clamp(0, 100) as f32) / 100.0)
+            (format!("{}%{}", nd.battery, if nd.charging { " \u{00B7} charging" } else { "" }), (nd.battery.clamp(0, 100) as f32) / 100.0)
         } else {
-            ("Tidak tersedia".to_string(), 0.0)
+            ("Unavailable".to_string(), 0.0)
         };
-        // satu baris rata kiri (format *C rata tengah membuat label dan nilai saling menimpa)
-        let bat_line = format!("Baterai  {}", btxt);
+        let bat_line = format!("Battery  {}", btxt);
         text(&bat_line, TF_SUB.borrow().as_ref(), l + inn, by, r - inn, by + sf(20.0), p.text, 1.0);
         let bar_t = by + sf(24.0);
         fill_rr(l + inn, bar_t, r - inn, bar_t + sf(8.0), sf(4.0), p.track, 1.0);
@@ -643,11 +642,10 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
             let bw = ((r - inn) - (l + inn)) * frac;
             fill_rr(l + inn, bar_t, l + inn + bw.max(sf(8.0)), bar_t + sf(8.0), sf(4.0), col, 1.0);
         }
-        // dua ubin info
         let ty0 = bar_t + sf(20.0);
         let ty1 = ty0 + sf(54.0);
         let mid = (l + r) * 0.5;
-        for (k, (lab, val, g)) in [("Jalur", route, 0xE701u16), ("Status", if nd.online { "Online" } else { "Offline" }, 0xE8EA)]
+        for (k, (lab, val, g)) in [("Link", route, 0xE701u16), ("Status", if nd.online { "Online" } else { "Offline" }, 0xE8EA)]
             .iter()
             .enumerate()
         {
@@ -659,15 +657,15 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
         }
     } else {
         let message = if nl == 0 {
-            "NectarLink belum terpasang di PC ini."
+            "NectarLink is not installed on this PC."
         } else {
             match NL_API_STATE.get() {
-                NL_API_LOADING => "Memuat status ponsel…",
-                NL_API_NO_TOKEN => "Local API NectarLink mati. Buka NectarLink untuk mengaktifkannya.",
-                NL_API_AUTH => "Token API tidak valid. Buka NectarLink untuk memperbarui akses.",
-                NL_API_BAD_DATA => "Data ponsel tidak dapat dibaca.",
-                NL_API_READY => "Belum ada ponsel Android yang terhubung.",
-                _ => "API lokal NectarLink tidak merespons. Pastikan aplikasinya berjalan.",
+                NL_API_LOADING => "Loading phone status…",
+                NL_API_NO_TOKEN => "NectarLink local API is off. Open NectarLink to enable it.",
+                NL_API_AUTH => "Invalid API token. Open NectarLink to refresh access.",
+                NL_API_BAD_DATA => "Phone data could not be read.",
+                NL_API_READY => "No Android phone connected yet.",
+                _ => "NectarLink local API is not responding. Make sure the app is running.",
             }
         };
         st_text_wrap(message, &TF_S, l + inn, t + sf(198.0), r - inn, t + sf(262.0), p.sub);
@@ -676,12 +674,11 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     let b2t = b2b - sf(36.0);
     let b1b = b2t - sf(6.0);
     let b1t = b1b - sf(40.0);
-    // fitur NectarLink sebagai baris pintas (membuka NectarLink)
     if nl != 0 {
         let mut fy = if has_phone { t + sf(344.0) } else { t + sf(272.0) };
-        text("Dari ponsel", TF_SS.borrow().as_ref(), l + inn, fy, r - inn, fy + sf(18.0), p.sub, 1.0);
+        text("From phone", TF_SS.borrow().as_ref(), l + inn, fy, r - inn, fy + sf(18.0), p.sub, 1.0);
         fy += sf(24.0);
-        let feats: [(u16, &str); 3] = [(0xEA8F, "Notifikasi ponsel"), (0xE8B7, "Kirim dan terima berkas"), (0xE77F, "Papan klip bersama")];
+        let feats: [(u16, &str); 3] = [(0xEA8F, "Phone notifications"), (0xE8B7, "Send and receive files"), (0xE77F, "Shared clipboard")];
         for (g, lab) in feats {
             if fy + sf(34.0) > b1t - sf(8.0) {
                 break;
@@ -696,10 +693,10 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     if nl != 0 {
         fill_rr(l + inn, b1t, r - inn, b1b, sf(20.0), p.chip_hover, 1.0);
         pan_hover(l + inn, b1t, r - inn, b1b, sf(20.0), PAN_ID_START_NL);
-        text("Buka NectarLink", TF_SSC.borrow().as_ref(), l + inn, b1t, r - inn, b1b, p.text, 1.0);
+        text("Open NectarLink", TF_SSC.borrow().as_ref(), l + inn, b1t, r - inn, b1b, p.text, 1.0);
     }
     pan_hover(l + inn, b2t, r - inn, b2b, sf(18.0), PAN_ID_START_PHONE);
-    text("Pengaturan perangkat seluler", TF_SC.borrow().as_ref(), l + inn, b2t, r - inn, b2b, p.sub, 1.0);
+    text("Mobile device settings", TF_SC.borrow().as_ref(), l + inn, b2t, r - inn, b2b, p.sub, 1.0);
 }
 
 /// Port `StartFooter` (w12start.inc:1077): pengguna (avatar, nama) dan tombol Pengaturan serta Daya.
@@ -722,7 +719,7 @@ fn start_footer(w: f32, m: f32, foot_t: f32) {
         "?".to_string()
     };
     text(&ini, TF_SSC.borrow().as_ref(), m, fy - sf(16.0), m + sf(32.0), fy + sf(16.0), p.text, 1.0);
-    let name = if user_ok { from_wide(&user_buf) } else { "Akun".to_string() };
+    let name = if user_ok { from_wide(&user_buf) } else { "Account".to_string() };
     text(&name, TF_B.borrow().as_ref(), m + sf(42.0), fy - sf(12.0), m + sf(260.0), fy + sf(12.0), p.text, 1.0);
     pan_hover(w - m - sf(88.0), fy - sf(20.0), w - m - sf(48.0), fy + sf(20.0), sf(10.0), PAN_ID_START_GEAR);
     glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), w - m - sf(68.0), fy, sf(10.0), p.glyph, 1.0);
@@ -753,7 +750,7 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     if !ask {
         let ids = [PAN_ID_START_SLEEP, PAN_ID_START_RESTART, PAN_ID_START_OFF];
         let gl: [u16; 3] = [0xE708, 0xE72C, 0xE7E8];
-        let lb = ["Tidur", "Mulai ulang", "Matikan"];
+        let lb = ["Sleep", "Restart", "Shut down"];
         for i in 0..3 {
             let y0 = t + sf(8.0) + i as f32 * sf(42.0);
             let y1 = y0 + sf(40.0);
@@ -763,18 +760,18 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
         }
         return;
     }
-    let judul = if rs { "Mulai ulang sekarang?" } else { "Matikan sekarang?" };
+    let judul = if rs { "Restart now?" } else { "Shut down now?" };
     text(judul, TF_B.borrow().as_ref(), l + sf(16.0), t + sf(12.0), r - sf(16.0), t + sf(36.0), p.text, 1.0);
-    text("Simpan pekerjaan Anda dulu.", TF_SUB.borrow().as_ref(), l + sf(16.0), t + sf(36.0), r - sf(16.0), t + sf(56.0), p.sub, 1.0);
+    text("Save your work first.", TF_SUB.borrow().as_ref(), l + sf(16.0), t + sf(36.0), r - sf(16.0), t + sf(56.0), p.sub, 1.0);
     let by0 = b - sf(48.0);
     let by1 = b - sf(12.0);
     let mid = (l + r) * 0.5;
     fill_rr(l + sf(12.0), by0, mid - sf(4.0), by1, sf(18.0), p.chip, 1.0);
     pan_hover(l + sf(12.0), by0, mid - sf(4.0), by1, sf(18.0), PAN_ID_START_NO);
-    text("Batal", TF_SSC.borrow().as_ref(), l + sf(12.0), by0, mid - sf(4.0), by1, p.text, 1.0);
+    text("Cancel", TF_SSC.borrow().as_ref(), l + sf(12.0), by0, mid - sf(4.0), by1, p.text, 1.0);
     fill_rr(mid + sf(4.0), by0, r - sf(12.0), by1, sf(18.0), p.chip_hover, 1.0);
     pan_hover(mid + sf(4.0), by0, r - sf(12.0), by1, sf(18.0), PAN_ID_START_YES);
-    let aksi = if rs { "Mulai ulang" } else { "Matikan" };
+    let aksi = if rs { "Restart" } else { "Shut down" };
     text(aksi, TF_SSC.borrow().as_ref(), mid + sf(4.0), by0, r - sf(12.0), by1, p.text, 1.0);
 }
 
@@ -890,7 +887,7 @@ fn st_web_indexing() -> bool {
 /// Port `StHitKind` (w12start.inc:1202): keterangan kecil di bawah nama hasil pencarian.
 fn st_hit_kind(hh: &StHit) -> String {
     if hh.kind == ST_HIT_SETTING {
-        return "Pengaturan Windows".to_string();
+        return "Windows Settings".to_string();
     }
     if hh.kind == ST_HIT_CALC {
         return "Kalkulator \u{00B7} Enter menyalin".to_string();
@@ -925,7 +922,7 @@ fn st_hit_kind(hh: &StHit) -> String {
                 return "Aplikasi \u{2022} Berjalan".to_string();
             }
             if a.pin >= 0 || a.spin != 0 {
-                return "Aplikasi \u{2022} Disematkan".to_string();
+                return "App \u{2022} Pinned".to_string();
             }
         }
     }
@@ -1019,7 +1016,7 @@ fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     st_text_wrap_c(&judul, &TF_MEDC, l + inn, y, r - inn, y + sf(44.0), p.text);
     y += sf(46.0);
     let ket = if files {
-        "Buka di browser".to_string()
+        "Open in browser".to_string()
     } else {
         hit.as_ref().map(st_hit_kind).unwrap_or_default()
     };
@@ -1100,7 +1097,7 @@ fn start_query_draw(m: f32, top: f32, lx1: f32) {
 fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top: f32, sec_y: f32, body_bot: f32, foot_t: f32) {
     st_all_apps_ensure();
     let p = PALETTE.borrow();
-    text("Semua aplikasi", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
+    text("All apps", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
     let bx0 = lx1 - sf(82.0);
     let by0 = sec_y - sf(4.0);
     let by1 = by0 + sf(26.0);
@@ -1120,7 +1117,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
     let n_apps = st_all_len();
     if n_apps == 0 {
         let busy = ST_IDX_BUSY.load(std::sync::atomic::Ordering::SeqCst) && ST_IDX.borrow().is_empty();
-        let pesan = if busy { "Memuat daftar aplikasi\u{2026}" } else { "Aplikasi belum ditemukan" };
+        let pesan = if busy { "Loading app list\u{2026}" } else { "No apps found yet" };
         text(pesan, TF_S.borrow().as_ref(), m, list_top, list_right, list_top + sf(22.0), p.sub, 1.0);
     } else {
         let scroll = ST_ALL_SCROLL.get();
@@ -1293,7 +1290,7 @@ pub fn start_draw(w: f32, h: f32) {
             }
         } else {
             let busy = ST_IDX_BUSY.load(std::sync::atomic::Ordering::SeqCst) && ST_IDX.borrow().is_empty();
-            let pesan = if busy { "Memuat daftar aplikasi\u{2026}" } else { "Tidak ada aplikasi yang cocok" };
+            let pesan = if busy { "Loading app list\u{2026}" } else { "No matching apps" };
             text(pesan, TF_S.borrow().as_ref(), m, y, lx1, y + sf(20.0), p.sub, 1.0);
             y += sf(30.0);
         }
@@ -1318,7 +1315,7 @@ pub fn start_draw(w: f32, h: f32) {
         return;
     }
 
-    text("Disematkan", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
+    text("Pinned", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
     {
         // jumlah sematan sebagai chip kecil di samping judul
         let n = ST_PIN.borrow().len();
@@ -1332,7 +1329,7 @@ pub fn start_draw(w: f32, h: f32) {
     let all_y0 = sec_y - sf(4.0);
     fill_rr(all_x0, all_y0, lx1, all_y0 + sf(26.0), sf(13.0), p.chip_hover, 1.0);
     pan_hover(all_x0, all_y0, lx1, all_y0 + sf(26.0), sf(13.0), PAN_ID_START_ALL_VIEW);
-    text("Semua aplikasi", TF_SSC.borrow().as_ref(), all_x0, all_y0, lx1, all_y0 + sf(26.0), p.text, 1.0);
+    text("All apps", TF_SSC.borrow().as_ref(), all_x0, all_y0, lx1, all_y0 + sf(26.0), p.text, 1.0);
     let pins: Vec<i32> = ST_PIN.borrow().clone();
     if pins.is_empty() {
         text("Belum ada aplikasi yang disematkan", TF_S.borrow().as_ref(), m, list_y, lx1, list_y + sf(20.0), p.sub, 1.0);

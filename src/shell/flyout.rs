@@ -1461,7 +1461,7 @@ fn batt_menu() {
     let Ok(mn) = (unsafe { CreatePopupMenu() }) else {
         return;
     };
-    let t1 = to_wide_z("Pengaturan daya && baterai");
+    let t1 = to_wide_z("Power && battery settings");
     let t2 = to_wide_z("Pemakaian baterai per aplikasi");
     let _ = unsafe { AppendMenuW(mn, MF_STRING, 1, pcw(&t1)) };
     let _ = unsafe { AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
@@ -1663,7 +1663,7 @@ pub fn wifi_draw(w: f32, h: f32) {
         }
     } else if RAD_PEND_KIND.get() == 1 {
         if RAD_PEND_ON.get() != 0 {
-            "Menyalakan\u{2026}"
+            "Turning on\u{2026}"
         } else {
             "Mematikan\u{2026}"
         }
@@ -1784,7 +1784,7 @@ pub fn wifi_draw(w: f32, h: f32) {
     let fy0 = h - sf(56.0);
     let fy1 = h - sf(16.0);
     if !off {
-        text("Jaringan tersedia", TF_B.borrow().as_ref(), lx, y, rx - sf(100.0), y + sf(20.0), pal.sub, 1.0);
+        text("Available networks", TF_B.borrow().as_ref(), lx, y, rx - sf(100.0), y + sf(20.0), pal.sub, 1.0);
         if scanning {
             bt_text_r("Mencari\u{2026}", TF_S.borrow().as_ref(), rx, y, y + sf(20.0), pal.sub);
         }
@@ -1823,7 +1823,7 @@ pub fn wifi_draw(w: f32, h: f32) {
             vcy + sf(6.0),
             &pal.sub,
         );
-        wf_button(lx + sf(8.0), vcy + sf(20.0), vcx - sf(5.0), vcy + sf(52.0), "Buka izin lokasi", PAN_ID_WIFI_PERM, true);
+        wf_button(lx + sf(8.0), vcy + sf(20.0), vcx - sf(5.0), vcy + sf(52.0), "Open location settings", PAN_ID_WIFI_PERM, true);
         wf_button(vcx + sf(5.0), vcy + sf(20.0), rx - sf(8.0), vcy + sf(52.0), "Daftar Windows", PAN_ID_WIFI_MORE, false);
     } else if let Some(rv) = r.filter(|x| x.err != ERROR_SUCCESS) {
         let no_ad = rv.err == ERROR_NOT_FOUND || rv.err == ERROR_SERVICE_NOT_ACTIVE;
@@ -1839,9 +1839,9 @@ pub fn wifi_draw(w: f32, h: f32) {
         let msg = if r.is_none() || busy {
             "Mencari jaringan\u{2026}"
         } else if con {
-            "Tidak ada jaringan lain terdeteksi"
+            "No other networks detected"
         } else {
-            "Tidak ada jaringan terdeteksi"
+            "No networks detected"
         };
         wf_text_c(msg, TF_S.borrow().as_ref(), vcx, vcy - sf(10.0), vcy + sf(10.0), &pal.sub);
     } else if let Some(rv) = r {
@@ -1905,7 +1905,7 @@ pub fn wifi_draw(w: f32, h: f32) {
     fill_rr(lx, fy0, rx, fy1, sf(12.0), pal.chip, 1.0);
     pan_hover(lx, fy0, rx, fy1, sf(12.0), PAN_ID_WIFI_SET);
     glyph(0xE713, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (fy0 + fy1) * 0.5, sf(10.0), pal.glyph, 1.0);
-    text("Pengaturan jaringan & internet", TF_S.borrow().as_ref(), lx + sf(44.0), fy0, rx - sf(12.0), fy1, pal.text, 1.0);
+    text("Network & internet settings", TF_S.borrow().as_ref(), lx + sf(44.0), fy0, rx - sf(12.0), fy1, pal.text, 1.0);
 }
 
 /// Menangani klik di flyout Wi-Fi (sumber WifiActivate, baris 506-527). Dipanggil dari panel.rs (PanelActivate).

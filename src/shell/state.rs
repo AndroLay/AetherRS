@@ -59,6 +59,8 @@ pub const WM_W12_OPEN: u32 = WM_APP + 32;
 /// Desktop slideshow worker finished (slideshow.rs): WPARAM = 1 when the image changed, LPARAM = next step in ms
 /// (0 = slideshow off).
 pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
+/// Ctrl+Shift+Esc intercepted by keyboard hook when `[apps] taskmgr` is enabled.
+pub const WM_W12_TASKMGR: u32 = WM_APP + 34;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;

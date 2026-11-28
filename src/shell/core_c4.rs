@@ -502,16 +502,46 @@ unsafe fn window_exe_basename(h: HWND) -> Option<String> {
 const OPENWITH_DUMMY_CLASS: &str = "Open With Dummy Window Class For Interim Dialog";
 
 static LAST_OPENWITH_DUMMY: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+static OW_BURST_TIMER: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
+static OW_BURST_TICKS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+
+/// Short burst timer (25 × 80ms = 2.0s) after OpenWith / picker appears, because Windows 11
+/// WinUI3/XAML `OpenWith.exe` first shows at 0x0 or cloaked and resizes/repositions 50–400ms later.
+unsafe extern "system" fn openwith_burst_proc(_h: HWND, _msg: u32, id: usize, _t: u32) {
+    if QUITTING.get() {
+        let _ = KillTimer(None, id);
+        OW_BURST_TIMER.set(0);
+        return;
+    }
+    sweep_stuck_system_dialogs();
+    let rem = OW_BURST_TICKS.get().saturating_sub(1);
+    OW_BURST_TICKS.set(rem);
+    if rem == 0 {
+        let _ = KillTimer(None, id);
+        OW_BURST_TIMER.set(0);
+    }
+}
+
+unsafe fn schedule_openwith_burst() {
+    OW_BURST_TICKS.set(25);
+    if OW_BURST_TIMER.get() == 0 {
+        let id = SetTimer(None, 0, 80, Some(openwith_burst_proc));
+        if id != 0 {
+            OW_BURST_TIMER.set(id);
+        }
+    }
+}
 
 /// OpenWith.exe (Windows 11) first creates a minimized, zero-size "Pick an application" owner window
-/// whose restore rect is (0,0,0,0). The real "How do you want to open this file?" dialog is centered on
-/// that owner, so it lands centered on (0,0) and only its bottom-right part shows at the top-left corner.
-/// Without Explorer's taskbar nobody activates it either. Move the owner's restore rect to the center of
-/// the work area and activate it once so the real dialog appears centered and in front.
+/// whose restore rect is (0,0,0,0) or (-32000,-32000). The real "Select an app / Browse Microsoft Store /
+/// Just once" XAML dialog is centered on that owner, so it lands centered on (0,0) and only its
+/// bottom-right slice shows at the top-left corner. Un-minimize and move the owner to the center of
+/// the work area immediately, and start a short sweep burst to catch the XAML dialog after measure.
 unsafe fn fix_openwith_owner(h: HWND) -> bool {
     if h.0.is_null() || class_of(h) != OPENWITH_DUMMY_CLASS {
         return false;
     }
+    schedule_openwith_burst();
     let mon = MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY);
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -528,20 +558,33 @@ unsafe fn fix_openwith_owner(h: HWND) -> bool {
     if GetWindowPlacement(h, &mut wp).is_err() {
         return true;
     }
-    // rcNormalPosition uses workspace coordinates (relative to the primary work area).
-    // A minimized owner at -32000 resolves to the primary monitor, so its work area is the origin.
-    let cx = (work.right - work.left) / 2;
-    let cy = (work.bottom - work.top) / 2;
+    let cx = work.left + (work.right - work.left) / 2;
+    let cy = work.top + (work.bottom - work.top) / 2;
+    let mut rc = RECT::default();
+    let _ = GetWindowRect(h, &mut rc);
+    let iconic = IsIconic(h).as_bool();
     let n = wp.rcNormalPosition;
-    let already = (n.left - cx).abs() <= 2 && (n.top - cy).abs() <= 2;
+    let already = !iconic
+        && (n.left - cx).abs() <= 4
+        && (n.top - cy).abs() <= 4
+        && (rc.left - cx).abs() <= 4
+        && (rc.top - cy).abs() <= 4;
     if !already {
-        let iconic = IsIconic(h).as_bool();
         wp.rcNormalPosition = RECT { left: cx, top: cy, right: cx + 1, bottom: cy + 1 };
-        wp.showCmd = if iconic { SW_SHOWMINNOACTIVE.0 as u32 } else { SW_SHOWNOACTIVATE.0 as u32 };
+        wp.showCmd = SW_SHOWNOACTIVATE.0 as u32;
         let _ = SetWindowPlacement(h, &wp);
+        let _ = SetWindowPos(
+            h,
+            None,
+            cx,
+            cy,
+            1,
+            1,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
         crate::log::log(&format!(
-            "recenter: openwith owner ({},{},{},{}) -> ({cx},{cy}) iconic={iconic}",
-            n.left, n.top, n.right, n.bottom
+            "recenter: openwith owner norm=({},{},{},{}) rc=({},{}) -> ({cx},{cy}) iconic={iconic}",
+            n.left, n.top, n.right, n.bottom, rc.left, rc.top
         ));
     }
     if LAST_OPENWITH_DUMMY.get() != h {
@@ -551,8 +594,25 @@ unsafe fn fix_openwith_owner(h: HWND) -> bool {
     true
 }
 
-/// Center Windows system picker dialogs (e.g. OpenWith "Just once / Always / Set default")
-/// that fall back to the top-left corner when Explorer's taskbar is hidden or absent.
+fn is_openwith_title(h: HWND) -> bool {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
+    if n == 0 {
+        return false;
+    }
+    let t = from_wide(&buf[..n.min(buf.len())]).to_ascii_lowercase();
+    t == "open with"
+        || t == "pick an app"
+        || t == "pick an application"
+        || t.starts_with("how do you want to open")
+        || t.starts_with("select an app")
+        || t.starts_with("choose an app")
+        || t.contains("microsoft store")
+}
+
+/// Center Windows system picker dialogs (e.g. OpenWith "Just once / Always / Browse Microsoft Store")
+/// that fall back to the top-left corner (often with negative coords so only a slice shows)
+/// when Explorer's taskbar/immersive shell is hidden or absent.
 pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     if h.0.is_null() {
         return;
@@ -565,12 +625,14 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     if fix_openwith_owner(h) {
         return;
     }
-    let now = GetTickCount();
-    let (last_h, first_tick) = LAST_CENTERED_DLG.get();
-    // Allow recentering during the first 1.5s in case XAML layout resets position after show/uncloak,
-    // then leave the window alone so manual dragging always works.
-    if h == last_h && now.wrapping_sub(first_tick) >= 1500 {
-        return;
+    let exe = window_exe_basename(h).unwrap_or_default();
+    let is_ow_proc = matches!(
+        exe.as_str(),
+        "openwith.exe" | "pickerhost.exe" | "credentialuibroker.exe" | "shellhost.exe" | "shellexperiencehost.exe"
+    );
+    if is_ow_proc && exe == "openwith.exe" {
+        // Ensure we keep sweeping while OpenWith.exe finishes async XAML layout/uncloak.
+        schedule_openwith_burst();
     }
     if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
         return;
@@ -591,7 +653,7 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     }
     let w = rc.right - rc.left;
     let ht = rc.bottom - rc.top;
-    if w < 180 || ht < 120 {
+    if w < 120 || ht < 80 {
         return;
     }
     let mon = MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY);
@@ -605,42 +667,78 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     let work = mi.rcWork;
     let ww = work.right - work.left;
     let wh = work.bottom - work.top;
-    // Skip fullscreen/near-maximized windows and windows already positioned inside the work area
-    // away from the top-left corner. Note: OpenWith.exe on Windows 11 often centers on (0,0) when
-    // Explorer is absent, placing rc.left/rc.top deeply negative (only a corner peeks on-screen).
+    // Skip fullscreen/near-maximized windows.
     if w >= ww - 40 || ht >= wh - 40 {
         return;
     }
-    let offscreen_or_corner = rc.left < work.left
-        || rc.top < work.top
-        || rc.right > work.right
-        || rc.bottom > work.bottom
-        || (rc.left <= work.left + 80 && rc.top <= work.top + 80);
-    if !offscreen_or_corner {
+    let clipped_offscreen = rc.left < work.left || rc.top < work.top || rc.right > work.right || rc.bottom > work.bottom;
+    let stuck_corner = rc.left <= work.left + 80 && rc.top <= work.top + 80;
+    if !clipped_offscreen && !stuck_corner {
+        return;
+    }
+    let now = GetTickCount();
+    let (last_h, first_tick) = LAST_CENTERED_DLG.get();
+    // Always pull partially off-screen / clipped dialogs back inside the work area; once inside,
+    // allow recentering for 2.5s in case XAML layout resets position after show, then allow manual drag.
+    if !clipped_offscreen && h == last_h && now.wrapping_sub(first_tick) >= 2500 {
         return;
     }
     let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
-    let owned_by_openwith = !owner.0.is_null() && class_of(owner) == OPENWITH_DUMMY_CLASS;
-    let exe = window_exe_basename(h).unwrap_or_default();
-    if !owned_by_openwith
-        && !matches!(exe.as_str(), "openwith.exe" | "pickerhost.exe" | "credentialuibroker.exe")
-    {
+    let owned_by_openwith = !owner.0.is_null()
+        && (class_of(owner) == OPENWITH_DUMMY_CLASS
+            || window_exe_basename(owner).as_deref() == Some("openwith.exe"));
+    let is_picker = owned_by_openwith
+        || is_openwith_title(h)
+        || is_ow_proc
+        || (exe == "applicationframehost.exe" && clipped_offscreen);
+    if !is_picker {
         return;
     }
     let nx = work.left + (ww - w) / 2;
     let ny = work.top + (wh - ht) / 2;
+    let mut wp = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    if GetWindowPlacement(h, &mut wp).is_ok() {
+        wp.rcNormalPosition = RECT { left: nx, top: ny, right: nx + w, bottom: ny + ht };
+        let _ = SetWindowPlacement(h, &wp);
+    }
     let _ = SetWindowPos(
         h,
-        None,
+        Some(HWND_TOP),
         nx,
         ny,
         0,
         0,
-        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
     );
+    if clipped_offscreen {
+        crate::shell::core_c3::activate_window(h);
+    }
     if h != last_h {
         LAST_CENTERED_DLG.set((h, now));
-        crate::log::log(&format!("recenter: {exe} ({},{} {}x{}) -> ({nx},{ny})", rc.left, rc.top, w, ht));
+        let cls = class_of(h);
+        crate::log::log(&format!(
+            "recenter: {exe} cls={cls} ({},{} {}x{}) -> ({nx},{ny}) clipped={clipped_offscreen}",
+            rc.left, rc.top, w, ht
+        ));
+    }
+}
+
+/// Sweep top-level windows for stuck/off-screen OpenWith / system picker dialogs (including the
+/// hidden/minimized OpenWith dummy owner) that resized after EVENT_OBJECT_SHOW without stealing foreground.
+pub(crate) unsafe fn sweep_stuck_system_dialogs() {
+    let mut w = GetTopWindow(None).unwrap_or_default();
+    let mut n = 0;
+    while !w.0.is_null() && n < 512 {
+        n += 1;
+        if !is_our_window(w) {
+            if IsWindowVisible(w).as_bool() || class_of(w) == OPENWITH_DUMMY_CLASS {
+                center_stuck_system_dialog(w);
+            }
+        }
+        w = GetWindow(w, GW_HWNDNEXT).unwrap_or_default();
     }
 }
 

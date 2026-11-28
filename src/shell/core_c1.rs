@@ -47,11 +47,11 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetClassLongPtrW, GetClassNameW, GetPropW, GetWindow, GetWindowLongW,
+    DestroyIcon, FindWindowExW, GetClassLongPtrW, GetClassNameW, GetPropW, GetWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, KillTimer,
-    PostMessageW, SendMessageTimeoutW, SendMessageW, SetPropW, SetTimer, GCLP_HICON, GW_OWNER,
-    GWL_EXSTYLE, HICON, ICON_BIG, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    PostMessageW, PrivateExtractIconsW, SendMessageTimeoutW, SendMessageW, SetPropW, SetTimer,
+    GCLP_HICON, GW_OWNER, GWL_EXSTYLE, HICON, ICON_BIG, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use super::flyout::bat_hist_note;
@@ -898,8 +898,35 @@ pub fn icon_from_shell_item(si: &IShellItem, size: i32) -> Option<IWICBitmapSour
     out
 }
 
-/// `IconFromParsingName` (:498-504): ikon dari nama penguraian shell (mis. `shell:AppsFolder\...`).
+/// Extract an icon directly from an executable on disk (`PrivateExtractIconsW`), bypassing the
+/// Windows Shell icon cache which can stay stale after an EXE is updated.
+pub fn icon_from_exe_file(path: &str, size: i32) -> Option<IWICBitmapSource> {
+    if path.is_empty() || path.encode_utf16().count() >= 260 {
+        return None;
+    }
+    let mut buf = [0u16; 260];
+    for (i, c) in path.encode_utf16().enumerate() {
+        buf[i] = c;
+    }
+    let mut hi = [HICON(std::ptr::null_mut())];
+    // SAFETY: buf is NUL-terminated and lives for the call; hi receives up to 1 icon handle.
+    let n = unsafe { PrivateExtractIconsW(&buf, 0, size, size, Some(&mut hi), None, 0) };
+    if n == 0 || n == u32::MAX || hi[0].0.is_null() {
+        return None;
+    }
+    let out = icon_from_hicon(hi[0], size);
+    // SAFETY: HICON was created by PrivateExtractIconsW above and is owned by us.
+    let _ = unsafe { DestroyIcon(hi[0]) };
+    out
+}
+
+/// `IconFromParsingName` (:498-504): icon from a shell parsing name (e.g. `shell:AppsFolder\...`) or .exe path.
 pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource> {
+    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+        if let Some(src) = icon_from_exe_file(name, size) {
+            return Some(src);
+        }
+    }
     let w = to_wide_z(name);
     let si: IShellItem = unsafe { SHCreateItemFromParsingName(pcw(&w), None::<&IBindCtx>) }.ok()?;
     icon_from_shell_item(&si, size)
@@ -1325,6 +1352,9 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
                 a.icon_name = copy_wide(&wf, 600);
                 a.exe = copy_wide(&wf, MAX_PATH);
                 a.name = copy_wide("File Explorer", 128);
+                if let Some(src) = icon_from_exe_file(&wf, src_px()) {
+                    a.icon.src = Some(src);
+                }
             } else if a.exe.is_empty() {
                 a.exe = copy_wide(&format!("{}\\explorer.exe", windows_directory()), MAX_PATH);
             }
@@ -1843,7 +1873,7 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
     }
     let afh = a.exe.contains("applicationframehost.exe");
     if a.icon.src.is_none() && !a.exe.is_empty() && !afh {
-        a.icon.src = icon_from_parsing_name(&a.exe, src_px());
+        a.icon.src = icon_from_exe_file(&a.exe, src_px());
         if a.icon.src.is_some() {
             a.icon_name = a.exe.clone();
         }
@@ -1862,6 +1892,12 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
             .or_else(|| class_hicon(h))
             .or_else(|| send_geticon(h, ICON_SMALL2));
         a.icon.src = hic.and_then(|hi| icon_from_hicon(hi, src_px()));
+    }
+    if a.icon.src.is_none() && !a.exe.is_empty() && !afh {
+        a.icon.src = icon_from_parsing_name(&a.exe, src_px());
+        if a.icon.src.is_some() {
+            a.icon_name = a.exe.clone();
+        }
     }
     if a.name.is_empty() {
         let mut buf = [0u16; 128];

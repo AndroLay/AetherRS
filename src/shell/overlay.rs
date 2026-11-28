@@ -639,7 +639,7 @@ fn ov_render() {
         if OV_ITEMS.borrow().is_empty() {
             let col = if light { c.text } else { rgba(255, 255, 255, 0.9) };
             text(
-                "Tidak ada jendela di desktop ini",
+                "No windows on this desktop",
                 TF_SC.borrow().as_ref(),
                 0.0,
                 hf / 2.0 - sf(20.0),
@@ -1958,7 +1958,7 @@ fn tv_menu(i: i32, pt: POINT) {
     let t_pindah = to_wide_z("Pindahkan ke");
     let _ = unsafe { AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let t_tutup = to_wide_z("Tutup jendela");
+    let t_tutup = to_wide_z("Close window");
     let _ = unsafe { AppendMenuW(m, MF_STRING, 1, pcw(&t_tutup)) };
     let c = track_menu(m, OV_UI.get(), pt, false);
     let _ = unsafe { DestroyMenu(m) };
