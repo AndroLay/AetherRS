@@ -291,16 +291,18 @@ pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
                 flags,
             );
         }
-        let prev = unsafe {
-            SendMessageW(
-                h,
-                WM_SETICON,
-                Some(WPARAM(ICON_SMALL as usize)),
-                Some(LPARAM(sfi.hIcon.0 as isize)),
-            )
-        };
-        if prev.0 != 0 {
-            let _ = unsafe { DestroyIcon(HICON(prev.0 as *mut c_void)) };
+        if !sfi.hIcon.0.is_null() {
+            let prev = unsafe {
+                SendMessageW(
+                    h,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(sfi.hIcon.0 as isize)),
+                )
+            };
+            if prev.0 != 0 {
+                let _ = unsafe { DestroyIcon(HICON(prev.0 as *mut c_void)) };
+            }
         }
     }
     // Title: "File Explorer", or "<tab title> - File Explorer" (like Windows Explorer).
@@ -391,6 +393,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
             // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed (2026-11-19).
+            crate::files::ctxmenu::attach(sv, HWND(self.hwnd as *mut c_void));
             let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
         }
         Ok(())
@@ -702,6 +705,11 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
             None => (t.to_string(), String::new()),
         }
     };
+    if crate::apps::open_builtin(&file, (!params.is_empty()).then_some(params.as_str())) {
+        fm_status(w, "", false);
+        fm_refresh_chrome(w);
+        return true;
+    }
     // Working directory: the active folder when it is a file system folder (not This PC, Home, etc.).
     let mut dir = [0u16; 260];
     let has_dir = match fm_active(w) {
