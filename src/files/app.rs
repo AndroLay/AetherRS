@@ -1,4 +1,4 @@
-//! Port of win12files.cpp (window helpers, layout, tabs, navigation). WinMain, WndProc, and the message loop (FmRunLoop, FmHandleKey, FmTranslateView) live in frame.rs and wndproc.rs.
+//! Port of aetherfiles.cpp (window helpers, layout, tabs, navigation). WinMain, WndProc, and the message loop (FmRunLoop, FmHandleKey, FmTranslateView) live in frame.rs and wndproc.rs.
 //! Note: MulDiv and the lstrcpynW/lstrcatW string helpers are replaced by local functions to avoid extra crate features.
 
 use std::cell::RefCell;
@@ -65,7 +65,7 @@ use crate::files::search_ui::{
     fm_search_cancel, fm_search_done, fm_search_init, fm_search_shutdown, fm_search_start, fm_update_cue,
 };
 
-// ---- util (win12files.cpp:121-154; pengganti MulDiv, lstrcpynW, lstrcatW) ----
+// ---- util (aetherfiles.cpp:121-154; pengganti MulDiv, lstrcpynW, lstrcatW) ----
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 fn mul_div(a: i32, b: i32, c: i32) -> i32 {
@@ -153,7 +153,7 @@ pub(crate) fn free_pidl(p: *mut ITEMIDLIST) {
     }
 }
 
-// ---- window access (win12files.cpp:121-154) ----
+// ---- window access (aetherfiles.cpp:121-154) ----
 
 /// FmWinOf(h): find the FmWin in the WINS slots. The RefCell borrow is released before the pointer is used.
 ///
@@ -168,7 +168,7 @@ pub(crate) fn fm_win_of(h: HWND) -> Option<&'static mut FmWin> {
     found.map(|p| unsafe { &mut *p })
 }
 
-/// Pengganti pola inline `t->eb->GetCurrentView(IID_PPV_ARGS(&sv))` (win12files.cpp:291, 468, 496, 506).
+/// Pengganti pola inline `t->eb->GetCurrentView(IID_PPV_ARGS(&sv))` (aetherfiles.cpp:291, 468, 496, 506).
 /// Not a separate C function; used to select an item after navigation (/select,).
 pub(crate) fn fm_current_view(t: &FmTab) -> Option<IShellView> {
     let eb = t.eb.as_ref()?;
@@ -190,7 +190,7 @@ fn tab_pos(w: &FmWin, id: i32) -> Option<usize> {
     (0..n.min(W12FM_MAXTABS)).find(|&i| w.tabs.id[i] == id)
 }
 
-/// FmPos (win12files.cpp:124-129): index of the tab with a given id, -1 when missing.
+/// FmPos (aetherfiles.cpp:124-129): index of the tab with a given id, -1 when missing.
 pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     match tab_pos(w, tab_id) {
         Some(i) => i as i32,
@@ -198,14 +198,14 @@ pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     }
 }
 
-/// FmStatus (win12files.cpp:127-134): status bar text and error flag.
+/// FmStatus (aetherfiles.cpp:127-134): status bar text and error flag.
 pub(crate) fn fm_status(w: &mut FmWin, text: &str, error: bool) {
     copy_wide(&mut w.status, &crate::wide::to_wide(text));
     w.status_error = error;
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// FmFocus (win12files.cpp:136-140): restore when minimized, then bring to front.
+/// FmFocus (aetherfiles.cpp:136-140): restore when minimized, then bring to front.
 pub(crate) fn fm_focus(w: &FmWin) {
     unsafe {
         if IsIconic(w.h).0 != 0 {
@@ -215,7 +215,7 @@ pub(crate) fn fm_focus(w: &FmWin) {
     }
 }
 
-/// FmFocusView (win12files.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
+/// FmFocusView (aetherfiles.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
         // SVUIA_STATUS is i32-based; UIActivate takes u32 (value 2 is the same).
@@ -223,15 +223,15 @@ pub(crate) fn fm_focus_view(t: &mut FmTab) {
     }
 }
 
-// ---- tata letak (win12files.cpp:157-194) ----
+// ---- tata letak (aetherfiles.cpp:157-194) ----
 
-/// FmBodyRect (win12files.cpp:157-164): tab content area below the bar.
+/// FmBodyRect (aetherfiles.cpp:157-164): tab content area below the bar.
 /// Since 2026-11-18: between the top bar and the bottom status bar (chrome::body_rect).
 fn fm_body_rect(w: &FmWin) -> RECT {
     crate::files::chrome::body_rect(w)
 }
 
-/// FmLayout (win12files.cpp:167-194): layout of the address box, search box, and tab area.
+/// FmLayout (aetherfiles.cpp:167-194): layout of the address box, search box, and tab area.
 pub(crate) fn fm_layout(w: &mut FmWin) {
     // The EDIT boxes sit inside the rounded boxes drawn by chrome.rs.
     let g = crate::files::chrome::geo(w);
@@ -262,7 +262,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     crate::files::viewstate::fill_soon(w.h);
 }
 
-// ---- title, address, and icon (win12files.cpp:197-222) ----
+// ---- title, address, and icon (aetherfiles.cpp:197-222) ----
 
 /// FmRefreshChrome: address (edit), small icon, and window title follow the active tab.
 pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
@@ -418,7 +418,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
     }
 }
 
-// ---- tab (win12files.cpp: FmTabInit, FmTabDestroy, FmBrowse, FmNavigateTo) ----
+// ---- tab (aetherfiles.cpp: FmTabInit, FmTabDestroy, FmBrowse, FmNavigateTo) ----
 
 /// Empty tab (no IExplorerBrowser yet). POD fields are zeroed, then special fields are set.
 pub(crate) fn fm_tab_empty() -> FmTab {
@@ -619,7 +619,7 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
-    // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (win12files.cpp:328).
+    // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (aetherfiles.cpp:328).
     // An empty result (failure) makes the parse below fail, same as C.
     let mut expanded = [0u16; FM_SEARCH_PATH];
     let _ = unsafe {

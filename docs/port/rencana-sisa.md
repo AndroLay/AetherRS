@@ -1,4 +1,4 @@
-# Rencana sisa port Win12 Shell (untuk dieksekusi Haiku)
+# Rencana sisa port AetherRS (untuk dieksekusi Haiku)
 
 Ditulis Opus, 2026-11-14. Kerjakan dari atas ke bawah. Jangan merencanakan ulang. Centang `[x]` setiap langkah yang selesai di file ini (hanya bagian 8).
 
@@ -32,7 +32,7 @@ Ditulis Opus, 2026-11-14. Kerjakan dari atas ke bawah. Jangan merencanakan ulang
 1. Daftar fungsi sumber: `Grep` pola `^(static )?\w[\w\s\*&:<>]*\(` pada file sumber (`output_mode` content).
 2. Read sumber 200 baris, lalu tulis Rust untuk potongan itu (tambah ke akhir file tujuan dengan Edit). Ulangi sampai rentang selesai. Global file-lokal (`static` di .inc) ditulis sebagai `static` privat di file tujuan, kecuali dipakai file lain (maka `pub`).
 3. Setelah file selesai, cek sekali (PowerShell, timeout 600000):
-   `cargo check --lib -j 2 --message-format short --manifest-path "C:/Users/andro/Pictures/win12-shell-rust/Cargo.toml" *> "$env:TEMP\w12-TUGAS.log"; Select-String -Path "$env:TEMP\w12-TUGAS.log" -Pattern 'shell\\NAMAFILE\.rs' | Select-Object -First 40 | ForEach-Object { $_.Line }`
+   `cargo check --lib -j 2 --message-format short --manifest-path "C:/Users/andro/Pictures/AetherRS/Cargo.toml" *> "$env:TEMP\w12-TUGAS.log"; Select-String -Path "$env:TEMP\w12-TUGAS.log" -Pattern 'shell\\NAMAFILE\.rs' | Select-Object -First 40 | ForEach-Object { $_.Line }`
 4. Perbaiki error di file sendiri. Cek ulang maksimal 3 kali per tugas. Sisa error yang hanya `cannot find` untuk fungsi milik file yang belum dikerjakan → catat di bagian 8, lalu lanjut ke tugas berikutnya.
 5. Ganti header `//!` file menjadi: sumber + "Status: lengkap, lolos cargo check, belum diuji runtime".
 
@@ -47,15 +47,15 @@ Ditulis Opus, 2026-11-14. Kerjakan dari atas ke bawah. Jangan merencanakan ulang
 | T05 | `notch.rs` | `w12notch.inc` (1269) | Pm*, Nt*, NotchRender/Proc/Sync/Create/Destroy/Hotkey/Media/Volume/Power/BatteryAlert; global `NT_STATE`, `NT_HUD_KIND` |
 | T06 | `start.rs` | `w12start.inc` baris 1–757 | global & tipe start (StHit, StIdx, dll.), StartListsInvalidate, St* indeks/semua-aplikasi/pencarian, StartContextMenu*, StHitIcon, StartNlCheck, StartNlIconLoad. Global/tipe yang dipakai T07 dibuat `pub` |
 | T07 | `start_draw.rs` | `w12start.inc` baris 758–akhir | StartMeasure, StartReset, StartChar, StartBuildLists, StartPick, StartPowerDo, StartKey, StartWheel, StartActivate, StTextWrap*, Start*Draw, StartDraw |
-| T08 | `core_c3.rs` | `win12shell.cpp` 2636–3337 | AnimStep, Tip*, SendKeys, ActivateWindow, LaunchApp, QuietStart, ClickApp, FocusMediaSource, ActivateItem, TrayWnd, Hide/RestoreNativeTaskbar, tray host (`NID32`, `TrayIcon`, TrayHostProc), Flyout* (FlySlideStep, FlyoutProc, CreateFlyout), TrayCheck, ShellWorkArea, AppBar*. Tipe `HTHUMBNAIL(pub isize)` di sini |
-| T09 | `core_c3b.rs` | `win12shell.cpp` 3338–3960 | SetMode, Autostart* (TaskScheduler), ShellModeConfigured (HANYA BACA Winlogon\Shell), GlyphBitmap, MenuIcons, TrackMenu, MainMenu, DeskProc, ShellModeStart/Stop, Desk*, ShellOpenQs, RunDlgThread, DockNumber, OpenFolderWindow, ShellKey, FindAppByIdentity, TogglePin, JumpList*, AppMenu, IsSystemFlyout, UpdateForeground; global `HK_*` (HWINEVENTHOOK) |
+| T08 | `core_c3.rs` | `aethershell.cpp` 2636–3337 | AnimStep, Tip*, SendKeys, ActivateWindow, LaunchApp, QuietStart, ClickApp, FocusMediaSource, ActivateItem, TrayWnd, Hide/RestoreNativeTaskbar, tray host (`NID32`, `TrayIcon`, TrayHostProc), Flyout* (FlySlideStep, FlyoutProc, CreateFlyout), TrayCheck, ShellWorkArea, AppBar*. Tipe `HTHUMBNAIL(pub isize)` di sini |
+| T09 | `core_c3b.rs` | `aethershell.cpp` 3338–3960 | SetMode, Autostart* (TaskScheduler), ShellModeConfigured (HANYA BACA Winlogon\Shell), GlyphBitmap, MenuIcons, TrackMenu, MainMenu, DeskProc, ShellModeStart/Stop, Desk*, ShellOpenQs, RunDlgThread, DockNumber, OpenFolderWindow, ShellKey, FindAppByIdentity, TogglePin, JumpList*, AppMenu, IsSystemFlyout, UpdateForeground; global `HK_*` (HWINEVENTHOOK) |
 | T10 | `hotkeys.rs`, `winx.rs`, perbaiki `snap.rs` | `w12hotkeys.inc` (694), `w12winx.inc` (115) | Hk*, ShellOpen, BootExePath, ShellSwitchToWindows, NormalSwitchToShell, Hotkeys*, WinX*. `snap.rs` sudah ditulis: ganti import lamanya dengan `use super::prelude::*;` |
 | T11 | `overlay.rs` | `w12overlay.inc` (611) | Ov*, Sw*, Tv*, Tk*, TasksStart/Stop/Key |
 | T12 | `tasks_ui.rs`, `stophosts_ui.rs`, perbaiki `calendar.rs` | `w12tasks.inc` (477), `w12stophosts.inc` (82) | DeskWall*, Vd* (global `VD`, tipe `VdWin`), StopListed, StopHostsTick. `calendar.rs`: ganti import dengan prelude, perbaiki 6 error `&D2D1_COLOR_F` → `*warna` |
 | T13 | `filesearch.rs` | `w12filesearch.inc` (634) | Fs* (thread indeks + pencarian, ReadDirectoryChangesW: IRP bocor pernah bikin freeze — tiru C++ persis, termasuk CancelIoEx/close), tipe `FsResult`, global `FS_RES` |
 | T14 | `gesture_ui.rs`, `usb.rs`, `nl_ui.rs`, `diag_ui.rs` | `w12gesture.inc`, `w12usb.inc`, `w12nl.inc`, `w12diag.inc` | Gest* (RawInput/HID), Usb* (cfgmgr32), NlApi* + makro `w12_lazy!` (satu-satunya, di nl_ui), Diag* (`DiagLog` = `crate::log::log`) |
-| T15 | `core_c4.rs` | `win12shell.cpp` 3961–4297 dan 4316–4530 | DockIconRect, AnimWndProc, MinAnim*, RaisePills, ZoomedOnPrimary, BaseRender/Proc/Update, IsKnown/NewAppWindow, PillsHideFor, WinEventProc, OnDpi, HitItem, FinishDrag, MicaReloadWallpaperIfChanged, PillProc, CreatePill, ArmClock, TrimWorkingSet. Baris 4298–4315 hanya `#include`, lewati |
-| T16 | `core_c4b.rs` | `win12shell.cpp` 4531–5284 | OnTimer, KbMaskStartKey, KbHookProc, KbThread, KbHookStart/Stop, Deactivate/ResumeNativeStartProcesses, StartFromKey, WallWatch*, Shutdown, AppCmdSkipAllowed, ShellAppCommand, MsgProc, CrashFilter, `wWinMain` → `pub fn w_win_main() -> i32` (baca argumen dengan `std::env::args_os`, hInstance dari `GetModuleHandleW(None)`) |
+| T15 | `core_c4.rs` | `aethershell.cpp` 3961–4297 dan 4316–4530 | DockIconRect, AnimWndProc, MinAnim*, RaisePills, ZoomedOnPrimary, BaseRender/Proc/Update, IsKnown/NewAppWindow, PillsHideFor, WinEventProc, OnDpi, HitItem, FinishDrag, MicaReloadWallpaperIfChanged, PillProc, CreatePill, ArmClock, TrimWorkingSet. Baris 4298–4315 hanya `#include`, lewati |
+| T16 | `core_c4b.rs` | `aethershell.cpp` 4531–5284 | OnTimer, KbMaskStartKey, KbHookProc, KbThread, KbHookStart/Stop, Deactivate/ResumeNativeStartProcesses, StartFromKey, WallWatch*, Shutdown, AppCmdSkipAllowed, ShellAppCommand, MsgProc, CrashFilter, `wWinMain` → `pub fn w_win_main() -> i32` (baca argumen dengan `std::env::args_os`, hInstance dari `GetModuleHandleW(None)`) |
 
 Opsi lebih cepat (bila pengguna mengizinkan subagen): jalankan T01–T16 sebagai subagen Haiku paralel, satu tugas per agen, masing-masing hanya menulis file di barisnya. Prompt agen: "Kerjakan tugas TXX di `docs/port/rencana-sisa.md` bagian 1–3. Jangan ubah file lain. Laporkan ≤10 baris: file, error tersisa, fungsi yang belum ada."
 
@@ -68,7 +68,7 @@ Opsi lebih cepat (bila pengguna mengizinkan subagen): jalankan T01–T16 sebagai
 3. `NAPPS` di `state.rs` tidak pernah diisi. Jumlah aplikasi = `APPS.borrow().len()`. Grep `NAPPS`, lalu ganti pemakaiannya.
 4. `APPS_TXT` harus diisi saat start (C++ di wWinMain/LoadSettings). Pastikan `w_win_main` mengisi `DIR`, `INI`, `APPS_TXT` sama seperti C++.
 5. Ulangi `cargo check --lib -j 2` sampai 0 error. Lalu `cargo check --bins -j 2`.
-6. Buat `src/bin/win12shell/main.rs`:
+6. Buat `src/bin/aethershell/main.rs`:
    ```rust
    #![windows_subsystem = "windows"]
    fn main() { std::process::exit(w12::shell::core_c4b::w_win_main()); }
@@ -78,44 +78,44 @@ Opsi lebih cepat (bila pengguna mengizinkan subagen): jalankan T01–T16 sebagai
    use std::{env, path::PathBuf, process::Command};
    fn main() {
        println!("cargo:rerun-if-changed=build.rs");
-       let src = PathBuf::from(r"C:\Users\andro\Pictures\win12-shell");
-       let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("win12shell-res.o");
+       let src = PathBuf::from(r"C:\Users\andro\Pictures\AetherRS");
+       let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("aethershell-res.o");
        let ok = Command::new(r"C:\msys64\ucrt64\bin\windres.exe")
            .current_dir(&src)
-           .args(["win12shell.rc", "-O", "coff", "-o"])
+           .args(["aethershell.rc", "-O", "coff", "-o"])
            .arg(&out)
            .status()
            .map(|s| s.success())
            .unwrap_or(false);
        if ok {
-           println!("cargo:rustc-link-arg-bin=win12shell={}", out.display());
+           println!("cargo:rustc-link-arg-bin=aethershell={}", out.display());
        } else {
-           println!("cargo:warning=windres gagal: win12shell.exe tanpa manifest");
+           println!("cargo:warning=windres gagal: aethershell.exe tanpa manifest");
        }
    }
    ```
-8. `cargo build --release -j 2 --manifest-path "C:/Users/andro/Pictures/win12-shell-rust/Cargo.toml"`. Hasilnya `target\release\win12shell.exe`, `win12files.exe`, `win12boot.exe`, `win12guard.exe`. Jangan menjalankan exe-nya.
+8. `cargo build --release -j 2 --manifest-path "C:/Users/andro/Pictures/AetherRS/Cargo.toml"`. Hasilnya `target\release\aethershell.exe`, `aetherfiles.exe`, `aetherboot.exe`, `aetherguard.exe`. Jangan menjalankan exe-nya.
 
 ## 5. Pasang (DIJALANKAN PENGGUNA; mungkin butuh admin)
 
-`deploy-win12.ps1 -SkipBuild` mengambil exe dari `%TEMP%\win12build` (`win12shell.exe`, `win12boot.exe`, `win12files.exe`), menutup shell lama dengan `--exit`, menyimpan cadangan `win12shell-before-deploy-<waktu>.exe`, lalu menyalin ke `C:\Users\andro\Pictures\win12-shell`. Skrip ini MENOLAK bila file sumber C++ lebih baru daripada build (baris 81–87). Karena itu, untuk build Rust:
+`deploy-aetherrs.ps1 -SkipBuild` mengambil exe dari `%TEMP%\aetherrsbuild` (`aethershell.exe`, `aetherboot.exe`, `aetherfiles.exe`), menutup shell lama dengan `--exit`, menyimpan cadangan `aethershell-before-deploy-<waktu>.exe`, lalu menyalin ke `C:\Users\andro\Pictures\AetherRS`. Skrip ini MENOLAK bila file sumber C++ lebih baru daripada build (baris 81–87). Karena itu, untuk build Rust:
 
 1. Pengguna menyalin build Rust ke folder build:
-   `! New-Item -ItemType Directory -Force "$env:TEMP\win12build"; Copy-Item "C:\Users\andro\Pictures\win12-shell-rust\target\release\win12shell.exe","C:\Users\andro\Pictures\win12-shell-rust\target\release\win12boot.exe","C:\Users\andro\Pictures\win12-shell-rust\target\release\win12files.exe" "$env:TEMP\win12build\" -Force`
-2. Pengguna menjalankan: `! powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\andro\Pictures\win12-shell\deploy-win12.ps1" -SkipBuild`
-3. Bila skrip menolak karena cap waktu sumber, berhenti dan tanyakan pengguna. Jangan mengubah `deploy-win12.ps1` atau cap waktu file.
-4. Kembali ke C++: jalankan deploy tanpa `-SkipBuild` (membangun ulang C++), atau salin cadangan `win12shell-before-deploy-*.exe`.
+   `! New-Item -ItemType Directory -Force "$env:TEMP\aetherrsbuild"; Copy-Item "AetherRS workspace\target\release\aethershell.exe","AetherRS workspace\target\release\aetherboot.exe","AetherRS workspace\target\release\aetherfiles.exe" "$env:TEMP\aetherrsbuild\" -Force`
+2. Pengguna menjalankan: `! powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\andro\Pictures\AetherRS\deploy-aetherrs.ps1" -SkipBuild`
+3. Bila skrip menolak karena cap waktu sumber, berhenti dan tanyakan pengguna. Jangan mengubah `deploy-aetherrs.ps1` atau cap waktu file.
+4. Kembali ke C++: jalankan deploy tanpa `-SkipBuild` (membangun ulang C++), atau salin cadangan `aethershell-before-deploy-*.exe`.
 
 ## 6. Larangan (tetap berlaku)
 
 - Jangan jalankan `.exe`, `.ps1`, `cargo run`, `cargo test` (kecuali diminta), boot, atau mode shell. Jangan buat service atau scheduled task. Jangan commit/push.
-- Jangan menulis `HKCU\...\Winlogon\Shell`. Di `win12boot.rs` sudah dijaga `WINLOGON_WRITE_ENABLED = false`.
-- Jangan ubah `win12shell.cpp`, file `.inc`, `mockup\`, `.impeccable\`, atau cadangan `*-before-*`. Jangan sentuh SuhuAman, Defender, proses sistem, atau `settings.ini`.
+- Jangan menulis `HKCU\...\Winlogon\Shell`. Di `aetherboot.rs` sudah dijaga `WINLOGON_WRITE_ENABLED = false`.
+- Jangan ubah `aethershell.cpp`, file `.inc`, `mockup\`, `.impeccable\`, atau cadangan `*-before-*`. Jangan sentuh SuhuAman, Defender, proses sistem, atau `settings.ini`.
 - `cargo check` selalu memakai `-j 2` (batas panas laptop), satu proses cargo pada satu waktu.
 
 ## 7. Memori (akhir pekerjaan)
 
-Perbarui `C:\Users\andro\.claude\projects\C--Windows-System32\memory\win12-rust-port.md` dan baris "Port Rust Win12" di `MEMORY.md`: status per tugas, hasil cargo check, dan status pemasangan.
+Perbarui `C:\Users\andro\.claude\projects\C--Windows-System32\memory\AetherRS-port.md` dan baris "Port Rust AetherRS" di `MEMORY.md`: status per tugas, hasil cargo check, dan status pemasangan.
 
 ## 8. Checklist
 
@@ -124,6 +124,6 @@ Perbarui `C:\Users\andro\.claude\projects\C--Windows-System32\memory\win12-rust-
 - [x] T10 hotkeys/winx/snap  - [x] T11 overlay  - [x] T12 tasks_ui/stophosts/calendar
 - [x] T13 filesearch  - [x] T14 gesture/usb/nl/diag  - [x] T15 core_c4  - [x] T16 core_c4b
 - [x] Integrasi 1–5 (lib 0 error)  - [x] bin + build.rs  - [x] build release (2026-11-14, rc=0, 0 error, 0 warning)  - [x] pasang (pengguna; deploy cadangan 23:38:53, shell PID 20196 mulai 23:39:18; pengguna melapor "sudah berhasil")
-- [x] B1 deploy: parameter `-Shell` (parse OK)  - [x] B2 Del hapus item riwayat clipboard; emoji 8×8 (cargo check 0/0; build release 0 warning)  - [x] pasang build B1/B2 + `-Shell` (pengguna, PowerShell admin, 2026-11-15 08:14:40, DEPLOY_RC=0, shell pid 20596)  - [x] Phone Link admin (PhoneSvc Disabled; 2 paket provisioned dihapus, cek ulang kosong)  - [ ] uji runtime B2 dan mode shell setelah pasang  - [x] A2 HKLM Winlogon\Shell = win12boot.exe (2026-11-15 08:25:42; belum diuji sign-in)  - [x] A7 commit lokal `3d4feb0` (tanpa remote, belum di-push)
+- [x] B1 deploy: parameter `-Shell` (parse OK)  - [x] B2 Del hapus item riwayat clipboard; emoji 8×8 (cargo check 0/0; build release 0 warning)  - [x] pasang build B1/B2 + `-Shell` (pengguna, PowerShell admin, 2026-11-15 08:14:40, DEPLOY_RC=0, shell pid 20596)  - [x] Phone Link admin (PhoneSvc Disabled; 2 paket provisioned dihapus, cek ulang kosong)  - [ ] uji runtime B2 dan mode shell setelah pasang  - [x] A2 HKLM Winlogon\Shell = aetherboot.exe (2026-11-15 08:25:42; belum diuji sign-in)  - [x] A7 commit lokal `3d4feb0` (tanpa remote, belum di-push)
 
 Catatan error tersisa per tugas:

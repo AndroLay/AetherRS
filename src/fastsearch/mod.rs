@@ -485,7 +485,7 @@ impl AppState {
         let Some(p) = path else { return };
         if reveal {
             let dir = p.parent().unwrap_or(&p);
-            let files_exe = crate::aether_settings::model::install_dir().join("win12files.exe");
+            let files_exe = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
             if files_exe.is_file() {
                 let _ = std::process::Command::new(files_exe).arg(dir).spawn();
                 return;

@@ -1,4 +1,4 @@
-//! Sumber: win12shell.cpp:2636-3337 (AnimStep s.d. AppBarRemove). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+//! Sumber: aethershell.cpp:2636-3337 (AnimStep s.d. AppBarRemove). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
 use super::prelude::*;
 use crate::wide::to_wide_z;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
@@ -50,7 +50,7 @@ fn make_lparam(x: i32, y: i32) -> LPARAM {
 }
 
 /// Menampilkan menu popup dan mengembalikan id perintah yang dipilih (0 bila dibatalkan).
-/// Sumber: `TrackMenu` (win12shell.cpp:3466). `from_top` memilih penjajaran atas (true) atau bawah (false).
+/// Sumber: `TrackMenu` (aethershell.cpp:3466). `from_top` memilih penjajaran atas (true) atau bawah (false).
 pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
     // SAFETY: `m` adalah menu valid dari CreatePopupMenu; `owner` adalah HWND milik shell.
     unsafe {
@@ -599,9 +599,9 @@ pub fn activate_item(idx: i32, middle: bool) {
     }
 }
 
-// ---------------------------------------------------------------- taskbar asli & appbar (win12shell.cpp:2871-2944)
+// ---------------------------------------------------------------- taskbar asli & appbar (aethershell.cpp:2871-2944)
 // Taskbar bawaan: auto-hide (tidak memesan ruang) + jendelanya disembunyikan total di semua mode.
-// Dipulihkan saat Win12 Shell keluar normal; bila crash, CrashFilter dan win12guard menampilkannya lagi.
+// Dipulihkan saat AetherRS keluar normal; bila crash, CrashFilter dan aetherguard menampilkannya lagi.
 
 /// Hook WinEvent `g_hkShow`: memantau kemunculan taskbar bawaan (EVENT_OBJECT_SHOW).
 pub static TRAY_HK_SHOW: SyncCell<Cell<HWINEVENTHOOK>> =
@@ -707,7 +707,7 @@ pub fn hide_native_taskbar() {
     }
 }
 
-/// Sumber: `RestoreNativeTaskbar` (:2926). Mengembalikan taskbar bawaan saat Win12 Shell keluar normal.
+/// Sumber: `RestoreNativeTaskbar` (:2926). Mengembalikan taskbar bawaan saat AetherRS keluar normal.
 pub fn restore_native_taskbar() {
     let hook = TRAY_HK_SHOW.get();
     if !hook.0.is_null() {
@@ -742,11 +742,11 @@ pub fn restore_native_taskbar() {
     let _ = ini_delete("state", "OrigAutoHide");
 }
 
-// ---------------------------------------------------------------- ikon tray (notification area) milik Win12 Shell
-// Sumber: win12shell.cpp:2946-3095 (NID32, TrayRemove, TrayChanged, TrayApply, TrayHostProc, TrayHostCreate,
+// ---------------------------------------------------------------- ikon tray (notification area) milik AetherRS
+// Sumber: aethershell.cpp:2946-3095 (NID32, TrayRemove, TrayChanged, TrayApply, TrayHostProc, TrayHostCreate,
 // TrayClick, FlyoutLayout). Aplikasi mendaftar ikon lewat Shell_NotifyIcon -> WM_COPYDATA ke "Shell_TrayWnd" milik kita.
 
-/// Sumber: `NID32` (win12shell.cpp:2951). Format tetap di dalam WM_COPYDATA, juga untuk aplikasi 64-bit.
+/// Sumber: `NID32` (aethershell.cpp:2951). Format tetap di dalam WM_COPYDATA, juga untuk aplikasi 64-bit.
 /// Offset sama dengan C++: tip 24, state 280, info 288, guid 936.
 #[repr(C)]
 pub struct Nid32 {
@@ -767,7 +767,7 @@ pub struct Nid32 {
     pub balloon_icon: u32,
 }
 
-/// Sumber: `TrayIcon` (win12shell.cpp:2965). C++ memakai array tetap; di sini `Vec` dengan batas `MAX_TRAY`.
+/// Sumber: `TrayIcon` (aethershell.cpp:2965). C++ memakai array tetap; di sini `Vec` dengan batas `MAX_TRAY`.
 pub struct TrayIcon {
     pub hwnd: HWND,
     pub uid: u32,
@@ -783,7 +783,7 @@ pub struct TrayIcon {
     pub pid: u32,
 }
 
-/// Sumber: `MAXTRAY` (win12shell.cpp:2966).
+/// Sumber: `MAXTRAY` (aethershell.cpp:2966).
 pub const MAX_TRAY: usize = 64;
 
 pub static TRAY_ICONS: SyncCell<RefCell<Vec<TrayIcon>>> = SyncCell::new(RefCell::new(Vec::new()));
@@ -799,7 +799,7 @@ pub static FLY_BOTTOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static FLY_MAP: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static FLY_TRACKING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Sumber: `TrayRemove` (win12shell.cpp:2973).
+/// Sumber: `TrayRemove` (aethershell.cpp:2973).
 pub(crate) fn tray_remove(v: &mut Vec<TrayIcon>, i: usize) {
     let hic = v[i].hicon;
     if !hic.0.is_null() {
@@ -809,7 +809,7 @@ pub(crate) fn tray_remove(v: &mut Vec<TrayIcon>, i: usize) {
     v.remove(i);
 }
 
-/// Sumber: `TrayChanged` (win12shell.cpp:2982).
+/// Sumber: `TrayChanged` (aethershell.cpp:2982).
 fn tray_changed() {
     if FLY_OPEN.get() {
         fly_layout();
@@ -817,7 +817,7 @@ fn tray_changed() {
     }
 }
 
-/// Sumber: `TrayApply` (win12shell.cpp:2987). Memperbarui daftar ikon dari satu pesan Shell_NotifyIcon.
+/// Sumber: `TrayApply` (aethershell.cpp:2987). Memperbarui daftar ikon dari satu pesan Shell_NotifyIcon.
 fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
     let use_guid = (n.flags & NIF_GUID.0) != 0
         && cb >= std::mem::offset_of!(Nid32, guid) + std::mem::size_of::<GUID>();
@@ -940,7 +940,7 @@ fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
     }
 }
 
-/// Sumber: `TrayHostProc` (win12shell.cpp:3020). Menangkap WM_COPYDATA Shell_NotifyIcon dan meneruskannya ke Explorer.
+/// Sumber: `TrayHostProc` (aethershell.cpp:3020). Menangkap WM_COPYDATA Shell_NotifyIcon dan meneruskannya ke Explorer.
 pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_COPYDATA && lp.0 != 0 {
         let cds = &*(lp.0 as usize as *const COPYDATASTRUCT);
@@ -960,7 +960,7 @@ pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LP
                 return LRESULT(1);
             }
         }
-        // K1/K2 (2026-11-18): tanpa Explorer (mode shell), Win12 sendiri yang menjawab pesan AppBar (dwData 0,
+        // K1/K2 (2026-11-18): tanpa Explorer (mode shell), AetherRS sendiri yang menjawab pesan AppBar (dwData 0,
         // SHAppBarMessage) dan posisi ikon tray (dwData 3, Shell_NotifyIconGetRect). Dengan Explorer hidup, jawabannya
         // tetap dari Explorer (diteruskan di atas).
         if !fwd {
@@ -1014,7 +1014,7 @@ fn compat_log_once(bit: u32, msg: &str) {
     }
 }
 
-/// Daerah "taskbar" Win12: pita di bawah area kerja layar utama. Bila area kerja tidak dikurangi bilah, pita
+/// Daerah "taskbar" AetherRS: pita di bawah area kerja layar utama. Bila area kerja tidak dikurangi bilah, pita
 /// setinggi 48 px (diskalakan) di tepi bawah.
 fn compat_taskbar_rect() -> RECT {
     let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
@@ -1041,9 +1041,9 @@ unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
         return 0;
     }
     let am: AppBarMsg3264 = std::ptr::read_unaligned(cds.lpData as *const AppBarMsg3264);
-    compat_log_once(am.msg.min(40), &format!("appbar: pesan ABM {} dari pid {} dijawab Win12", am.msg, am.src_pid));
+    compat_log_once(am.msg.min(40), &format!("appbar: pesan ABM {} dari pid {} dijawab AetherRS", am.msg, am.src_pid));
     match am.msg {
-        // ABM_GETSTATE: selalu di atas, tidak sembunyi otomatis (bilah Win12 memakan area kerja).
+        // ABM_GETSTATE: selalu di atas, tidak sembunyi otomatis (bilah AetherRS memakan area kerja).
         4 => 2,
         // ABM_GETTASKBARPOS: tulis rect dan tepi ke memori bersama milik pengirim.
         5 => {
@@ -1064,7 +1064,7 @@ unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
         }
         // ABM_GETAUTOHIDEBAR / ABM_GETAUTOHIDEBAREX: tidak ada bilah sembunyi otomatis.
         7 | 11 => 0,
-        // ABM_SETAUTOHIDEBAR / EX: ditolak (Win12 tidak mengelola bilah sembunyi otomatis pihak ketiga).
+        // ABM_SETAUTOHIDEBAR / EX: ditolak (AetherRS tidak mengelola bilah sembunyi otomatis pihak ketiga).
         8 | 12 => 0,
         // ABM_NEW, REMOVE, QUERYPOS, SETPOS, ACTIVATE, WINDOWPOSCHANGED, SETSTATE: diterima. Posisi yang diminta
         // dibiarkan apa adanya (area kerja tidak dikurangi untuk bilah pihak ketiga).
@@ -1123,7 +1123,7 @@ unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
             std::ptr::read_unaligned(p.add(24) as *const GUID),
         )
     };
-    compat_log_once(41, &format!("ikon tray: permintaan posisi ({} B) dijawab Win12", n));
+    compat_log_once(41, &format!("ikon tray: permintaan posisi ({} B) dijawab AetherRS", n));
     let idx = {
         let v = TRAY_ICONS.borrow();
         let has_guid = guid != GUID::zeroed();
@@ -1145,7 +1145,7 @@ unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
     }
 }
 
-/// Sumber: `TrayHostCreate` (win12shell.cpp:3043). Jendela penerima Shell_NotifyIcon milik Win12.
+/// Sumber: `TrayHostCreate` (aethershell.cpp:3043). Jendela penerima Shell_NotifyIcon milik AetherRS.
 pub fn tray_host_create() {
     let ex = tray_wnd();
     let mut r = RECT { left: 0, top: 0, right: 1, bottom: 1 };
@@ -1181,7 +1181,7 @@ pub fn tray_host_create() {
     set_timer(T_TRAYSYNC, 400);
 }
 
-/// Sumber: `TrayClick` (win12shell.cpp:3057). Kirim klik ke aplikasi pemilik ikon sesuai versi NOTIFYICON-nya.
+/// Sumber: `TrayClick` (aethershell.cpp:3057). Kirim klik ke aplikasi pemilik ikon sesuai versi NOTIFYICON-nya.
 fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
     let (hwnd, cb_msg, uid, version) = {
         let v = TRAY_ICONS.borrow();
@@ -1234,7 +1234,7 @@ fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
     }
 }
 
-/// Sumber: `FlyoutLayout` (win12shell.cpp:3081). Menyusun ikon yang tampil di flyout beserta ukuran dan posisinya.
+/// Sumber: `FlyoutLayout` (aethershell.cpp:3081). Menyusun ikon yang tampil di flyout beserta ukuran dan posisinya.
 pub fn fly_layout() {
     // Bar tidak menggambar ikon tray (tidak ada IT_TRAY), jadi flyout ini satu-satunya tempat ikon tray tampil.
     // Ikon NIS_HIDDEN tetap ditampilkan, tetapi setelah ikon biasa (urutan overflow Windows). Deviasi dari C++
@@ -1291,7 +1291,7 @@ pub fn fly_layout() {
     };
 }
 
-/// Geser flyout saat muncul (dipanggil dari anim_step). Sumber: `FlySlideStep` (win12shell.cpp:3098).
+/// Geser flyout saat muncul (dipanggil dari anim_step). Sumber: `FlySlideStep` (aethershell.cpp:3098).
 fn fly_slide_step() -> bool {
     if FLY_SLIDE.get() <= 0.0 {
         return false;
@@ -1320,7 +1320,7 @@ fn fly_slide_step() -> bool {
     slide > 0.0
 }
 
-/// Sumber: `FlyoutClose` (win12shell.cpp:3108).
+/// Sumber: `FlyoutClose` (aethershell.cpp:3108).
 pub fn flyout_close() {
     if !FLY_OPEN.get() {
         return;
@@ -1332,7 +1332,7 @@ pub fn flyout_close() {
     invalidate_pills(true, false);
 }
 
-/// Sumber: `ToggleTrayFlyout` (win12shell.cpp:3118).
+/// Sumber: `ToggleTrayFlyout` (aethershell.cpp:3118).
 pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
     let fly = FLY.get();
     if fly.0.is_null() {
@@ -1368,7 +1368,7 @@ pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
     start_anim();
 }
 
-/// Sumber: `FlyHit` (win12shell.cpp:3137). Mengembalikan indeks sel (-1 bila di luar).
+/// Sumber: `FlyHit` (aethershell.cpp:3137). Mengembalikan indeks sel (-1 bila di luar).
 fn fly_hit(x: i32, y: i32) -> i32 {
     let cell = s(40.0);
     let pad = s(8.0);
@@ -1389,7 +1389,7 @@ fn fly_hit(x: i32, y: i32) -> i32 {
     }
 }
 
-/// Sumber: `TipText` (win12shell.cpp:3147). Tooltip flyout di atas sel.
+/// Sumber: `TipText` (aethershell.cpp:3147). Tooltip flyout di atas sel.
 fn tip_text(msg: &str, cx: i32, top: i32) {
     let tip = TIP.get();
     if tip.0.is_null() || msg.is_empty() {
@@ -1418,7 +1418,7 @@ fn tip_text(msg: &str, cx: i32, top: i32) {
     }
 }
 
-/// Sumber: `RenderFlyout` (win12shell.cpp:3160). Dipanggil lewat WM_W12_RENDER.
+/// Sumber: `RenderFlyout` (aethershell.cpp:3160). Dipanggil lewat WM_W12_RENDER.
 fn render_flyout(h: HWND) {
     let _ = unsafe { RemovePropW(h, w!("w12p")) };
     let mut wr = RECT::default();
@@ -1509,7 +1509,7 @@ fn fly_tip_of(k: i32) -> String {
     tip
 }
 
-/// Sumber: `FlyoutProc` (win12shell.cpp:3187).
+/// Sumber: `FlyoutProc` (aethershell.cpp:3187).
 pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_WINDOWPOSCHANGED {
         mica_moved(h, lp);
@@ -1612,13 +1612,13 @@ pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Sumber: `CreateFlyout` (win12shell.cpp:3255). Kelas "Win12ShellFlyout" didaftarkan di core_c4 (T15).
+/// Sumber: `CreateFlyout` (aethershell.cpp:3255). Kelas "AetherRSShellFlyout" didaftarkan di core_c4 (T15).
 pub fn create_flyout() -> HWND {
     let hi = HI.get();
     let created = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("Win12ShellFlyout"),
+            w!("AetherRSShellFlyout"),
             w!(""),
             WS_POPUP,
             0,
@@ -1649,7 +1649,7 @@ fn hide_tray_bar(hw: HWND) {
     }
 }
 
-/// Sumber: `TrayCheck` (win12shell.cpp:3265). Tiap 500 ms: taskbar bawaan tetap tersembunyi, jendela tray kita
+/// Sumber: `TrayCheck` (aethershell.cpp:3265). Tiap 500 ms: taskbar bawaan tetap tersembunyi, jendela tray kita
 /// tetap di atas milik Explorer, ikon mati dibuang.
 pub fn tray_check() {
     let tray = tray_wnd();
@@ -1707,7 +1707,7 @@ pub fn tray_check() {
 }
 
 /// Tinggi area kerja yang dicadangkan di bawah layar (px). Juga tinggi alas adaptif.
-/// Sumber: `ReserveH` (win12shell.cpp:3286).
+/// Sumber: `ReserveH` (aethershell.cpp:3286).
 pub fn reserve_h() -> i32 {
     if MODE.get() == MODE_CLASSIC {
         bar_h()
@@ -1904,7 +1904,7 @@ static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0
 
 /// Mode shell: tidak ada pengelola appbar Explorer, jadi area kerja layar utama diatur langsung.
 /// Tidak menyiarkan bila tidak berubah: WM_SETTINGCHANGE memicu Relayout.
-/// Sumber: `ShellWorkArea` (win12shell.cpp:3290).
+/// Sumber: `ShellWorkArea` (aethershell.cpp:3290).
 pub(crate) fn shell_work_area(reserve: bool) {
     let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
@@ -1936,7 +1936,7 @@ pub(crate) fn shell_work_area(reserve: bool) {
         let (t0, n) = if now.saturating_sub(t0) > 3000 { (now, 0u32) } else { (t0, n) };
         if n >= 4 {
             WA_GUARD.set((now, 0, now + 10_000));
-            crate::log::log("area kerja: diubah pihak lain berulang kali, Win12 berhenti memaksa selama 10 dtk");
+            crate::log::log("area kerja: diubah pihak lain berulang kali, AetherRS berhenti memaksa selama 10 dtk");
             return;
         }
         WA_GUARD.set((t0, n + 1, 0));
@@ -1968,7 +1968,7 @@ pub(crate) fn shell_work_area(reserve: bool) {
     }
 }
 
-/// Sumber: `AppBarSetPos` (win12shell.cpp:3298).
+/// Sumber: `AppBarSetPos` (aethershell.cpp:3298).
 pub(crate) fn app_bar_set_pos() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
@@ -2025,7 +2025,7 @@ pub fn app_bar_register_new_explorer() {
     app_bar_register();
 }
 
-/// Sumber: `AppBarRegister` (win12shell.cpp:3314).
+/// Sumber: `AppBarRegister` (aethershell.cpp:3314).
 pub fn app_bar_register() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
@@ -2046,7 +2046,7 @@ pub fn app_bar_register() {
     app_bar_set_pos();
 }
 
-/// Sumber: `AppBarRemove` (win12shell.cpp:3327).
+/// Sumber: `AppBarRemove` (aethershell.cpp:3327).
 pub fn app_bar_remove() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(false);

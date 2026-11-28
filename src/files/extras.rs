@@ -1,4 +1,4 @@
-//! win12files additions 2026-11-19 (user request: "polish it, 100% like Explorer, add features Windows
+//! aetherfiles additions 2026-11-19 (user request: "polish it, 100% like Explorer, add features Windows
 //! does not have"):
 //! - The native Windows "New" menu (CLSID_NewMenu: Folder, Shortcut, Text Document, ...), with icons and rename mode.
 //! - Subfolder dropdown from the breadcrumb chevrons (like Explorer).
@@ -387,9 +387,9 @@ pub(crate) fn pane_toggle(w: &mut FmWin, details: bool) {
     }
 }
 
-const PANE_KEY: &str = "Software\\Win12Shell\\Files";
+const PANE_KEY: &str = "Software\\AetherRS\\Files";
 
-/// Load the saved pane state (HKCU\Software\Win12Shell\Files: Preview, Details).
+/// Load the saved pane state (HKCU\Software\AetherRS\Files: Preview, Details).
 pub(crate) fn pane_settings_load() {
     PANE_PREVIEW.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Preview").unwrap_or(0) == 1, Ordering::Relaxed);
     PANE_DETAILS.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Details").unwrap_or(0) == 1, Ordering::Relaxed);
@@ -501,7 +501,7 @@ pub(crate) fn toggle_adv(w: &mut FmWin, which: usize) {
     let n = to_wide_z(name);
     let _ = unsafe { RegSetValueExW(hk, pcw(&n), None, REG_DWORD, Some(&val.to_le_bytes())) };
     let _ = unsafe { RegCloseKey(hk) };
-    // Explorer broadcasts "ShellState"; folder views (win12files' too) re-read the settings.
+    // Explorer broadcasts "ShellState"; folder views (aetherfiles' too) re-read the settings.
     let s = to_wide_z("ShellState");
     unsafe {
         let _ = SendMessageTimeoutW(

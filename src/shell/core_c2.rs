@@ -1,4 +1,4 @@
-//! Sumber: win12shell.cpp:1330–2635 (owner C2: media, item dan pil, mica, gambar pil).
+//! Sumber: aethershell.cpp:1330–2635 (owner C2: media, item dan pil, mica, gambar pil).
 //! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Stub lintas-owner sudah diganti fungsi pub (widgets.rs, notch.rs).
 
 use super::prelude::*;
@@ -99,7 +99,7 @@ macro_rules! nv2 {
     };
 }
 
-// ---- tipe item dan pil (win12shell.cpp:1483–1484) ----
+// ---- tipe item dan pil (aethershell.cpp:1483–1484) ----
 
 /// Sumber: `struct Item` (:1483). Field `type` (kata kunci Rust) menjadi `ty`.
 #[derive(Clone, Copy, Default)]
@@ -153,7 +153,7 @@ pub fn pills_ensure() {
     }
 }
 
-// ---- media (win12shell.cpp:1330–1475) ----
+// ---- media (aethershell.cpp:1330–1475) ----
 
 /// Sumber: `static int s_lines` di MediaLog (:1456).
 static S_LINES: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -275,7 +275,7 @@ pub fn media_apply() {
     }
 }
 
-/// Sumber: MediaChanged (win12shell.cpp:1791) = Relayout(); NotchMedia(). `notch_media` ada di notch.rs.
+/// Sumber: MediaChanged (aethershell.cpp:1791) = Relayout(); NotchMedia(). `notch_media` ada di notch.rs.
 pub fn media_changed() {
     relayout();
     notch_media();
@@ -349,7 +349,7 @@ pub fn media_seek(frac: f32) {
     media_worker::send(media_worker::Cmd::Seek(frac));
 }
 
-// ---- widget dan ukuran dok (win12shell.cpp:1507–1526) ----
+// ---- widget dan ukuran dok (aethershell.cpp:1507–1526) ----
 
 /// Sumber: WgIdx (:1510). Indeks 0 = Sistem, 1 = Kalender, -1 selain itu.
 pub fn wg_idx(pi: i32) -> i32 {
@@ -408,7 +408,7 @@ pub fn tray_w() -> f32 {
     sf(v as f32)
 }
 
-// ---- tata letak dok dan pil (win12shell.cpp:1527–1722) ----
+// ---- tata letak dok dan pil (aethershell.cpp:1527–1722) ----
 
 /// Sumber: `g_nsep` (:1488). Jumlah garis pemisah dok yang dipasang `place_bottom`.
 pub static NSEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -856,10 +856,10 @@ pub fn pills_to_desk(desk: Option<HWND>) {
     }
 }
 
-/// Sumber: `g_pressed` (win12shell.cpp:1490). Indeks item yang sedang ditekan; `-1` bila tidak ada.
+/// Sumber: `g_pressed` (aethershell.cpp:1490). Indeks item yang sedang ditekan; `-1` bila tidak ada.
 pub static PRESSED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// Sumber: `static bool g_layoutDirty` (win12shell.cpp:1794). Diset bila susunan app/item berubah dan perlu `relayout`.
+/// Sumber: `static bool g_layoutDirty` (aethershell.cpp:1794). Diset bila susunan app/item berubah dan perlu `relayout`.
 pub static LAYOUT_DIRTY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
 /// Pengganti `g_napps`. Sumber kebenaran tunggal adalah `APPS.len()`; `NAPPS` (state.rs) tidak pernah diisi.
@@ -872,9 +872,9 @@ pub fn rect_eq(a: &RECT, b: &RECT) -> bool {
     a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
 }
 
-// GlowUpdate (win12shell.cpp:2579) sekarang diport di bagian akhir file ini (`glow_update`).
+// GlowUpdate (aethershell.cpp:2579) sekarang diport di bagian akhir file ini (`glow_update`).
 
-/// Sumber: `ApplyPills` (win12shell.cpp:1724). Menampilkan/menyembunyikan pil dan memasang posisinya.
+/// Sumber: `ApplyPills` (aethershell.cpp:1724). Menampilkan/menyembunyikan pil dan memasang posisinya.
 pub fn apply_pills(repaint: bool) {
     if QUITTING.get() {
         return;
@@ -931,7 +931,7 @@ pub fn apply_pills(repaint: bool) {
     notch_sync();
 }
 
-/// Sumber: `InvalidatePills` (win12shell.cpp:1757). Menggambar ulang pil yang sedang tampil.
+/// Sumber: `InvalidatePills` (aethershell.cpp:1757). Menggambar ulang pil yang sedang tampil.
 pub fn invalidate_pills(bottom: bool, top: bool) {
     pills_ensure();
     for i in 0..MAXPILLS {
@@ -943,7 +943,7 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
     }
 }
 
-/// Sumber: `Relayout` (win12shell.cpp:1765). Menyusun ulang item dan pil, lalu memasangnya.
+/// Sumber: `Relayout` (aethershell.cpp:1765). Menyusun ulang item dan pil, lalu memasangnya.
 pub fn relayout() {
     if QUITTING.get() {
         return;
@@ -1001,7 +1001,7 @@ pub fn relayout() {
     apply_pills(true);
 }
 
-/// Sumber: `EnumWin` (win12shell.cpp:1795). Callback `EnumWindows`: mengaitkan jendela tugas ke app.
+/// Sumber: `EnumWin` (aethershell.cpp:1795). Callback `EnumWindows`: mengaitkan jendela tugas ke app.
 /// `lp` berisi HWND jendela latar depan (pengganti parameter `fgp`).
 unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     if !is_task_window(h) {
@@ -1033,7 +1033,7 @@ unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-/// Sumber: `AppsSignature` (win12shell.cpp:1812). Sidik jari keadaan app untuk mendeteksi perubahan.
+/// Sumber: `AppsSignature` (aethershell.cpp:1812). Sidik jari keadaan app untuk mendeteksi perubahan.
 pub fn apps_signature() -> u32 {
     let apps = APPS.borrow();
     let mut h: u32 = 2166136261u32 ^ (apps.len() as u32);
@@ -1044,7 +1044,7 @@ pub fn apps_signature() -> u32 {
     h
 }
 
-/// Sumber: `RefreshWindows` (win12shell.cpp:1820). Memindai jendela tugas, menyusun ulang app, lalu memperbarui tampilan.
+/// Sumber: `RefreshWindows` (aethershell.cpp:1820). Memindai jendela tugas, menyusun ulang app, lalu memperbarui tampilan.
 pub fn refresh_windows() {
     let sig0 = apps_signature();
     {
@@ -1383,7 +1383,7 @@ unsafe fn icon_tile_fill(
     cv.CopyPixels(std::ptr::null(), (n * 4) as u32, buf).is_ok()
 }
 
-/// `IconTile` (win12shell.cpp:1980-2010): ubin PBGRA `b` px yang berbingkai `TileMargin()` di sekelilingnya.
+/// `IconTile` (aethershell.cpp:1980-2010): ubin PBGRA `b` px yang berbingkai `TileMargin()` di sekelilingnya.
 /// Hasil di-cache per `Icon` lewat (`tile_sz`, `tile_gen`), termasuk hasil gagal (None), seperti C (:1983, :2008).
 pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     let src = ic.src.as_ref()?;
@@ -1415,7 +1415,7 @@ pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     out
 }
 
-/// `DrawIconTile` (win12shell.cpp:2013-2022): ikon asli Windows, badan `B` px berpusat di (cx, cy).
+/// `DrawIconTile` (aethershell.cpp:2013-2022): ikon asli Windows, badan `B` px berpusat di (cx, cy).
 /// Bila ubin tersedia digambar 1:1 dengan bingkai `TileMargin`; bila tidak, cadangan `draw_icon_at`.
 pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
     let mut b = bb;
@@ -1435,7 +1435,7 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
 }
 
 // ---------------------------------------------------------------- Mica: wallpaper buram sebagai kaca
-// Sumber: win12shell.cpp:2024-2164 (MicaBlur, MicaResolveWallpaperPath, MicaGetWallpaperStamp,
+// Sumber: aethershell.cpp:2024-2164 (MicaBlur, MicaResolveWallpaperPath, MicaGetWallpaperStamp,
 // MicaRememberWallpaper, MicaLoad). Mica(b) diport: MicaCaptureFullscreen (C++ 2166-2235),
 // MicaRestoreWallpaper (2237-2243), MicaBegin/MicaMoved (2246-2261), MicaFill (2264-2292), Surface (2295-2332).
 // PORT: `RegGetValueW` -> `reg::get_string` (HKCU); `GetEnvironmentVariableW` -> `std::env::var_os`

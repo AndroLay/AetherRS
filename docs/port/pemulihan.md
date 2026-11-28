@@ -1,31 +1,31 @@
-# Pemulihan Win12 Shell (kembali ke Explorer)
+# Pemulihan AetherRS (kembali ke Explorer)
 
-Ditulis 2026-11-18. Melengkapi `Documents\Win12-pemulihan` (`catatan.txt`, `pulihkan-explorer.reg`), yang tetap berlaku.
+Ditulis 2026-11-18. Melengkapi `Documents\AetherRS-pemulihan` (`catatan.txt`, `pulihkan-explorer.reg`), yang tetap berlaku.
 Urutan: coba langkah paling ringan dulu. Setiap langkah perlu dicoba sekali oleh pengguna sebelum Fase 5 (capaian 4.1).
 
 ## Pemulih otomatis yang sudah ada di kode
 
-- `win12boot` (mode shell): bila Win12 ditutup normal, Explorer dijalankan. Bila Win12 crash lebih dari 3 kali dalam 2 menit, Explorer dijalankan (`src\bin\win12boot.rs:716–738`).
-- `win12guard` (mode biasa, belum dipasang): menjalankan ulang shell yang crash (maks 3 kali per 2 menit), mencatat `crash.log`, dan menampilkan lagi taskbar bawaan (`src\bin\win12guard.rs:1–2`).
+- `aetherboot` (mode shell): bila AetherRS ditutup normal, Explorer dijalankan. Bila AetherRS crash lebih dari 3 kali dalam 2 menit, Explorer dijalankan (`src\bin\aetherboot.rs:716–738`).
+- `aetherguard` (mode biasa, belum dipasang): menjalankan ulang shell yang crash (maks 3 kali per 2 menit), mencatat `crash.log`, dan menampilkan lagi taskbar bawaan (`src\bin\aetherguard.rs:1–2`).
 
-## A. Win12 macet, Explorer masih hidup (keadaan sekarang)
+## A. AetherRS macet, Explorer masih hidup (keadaan sekarang)
 
-1. Ctrl+Shift+Esc -> Task Manager -> akhiri `win12shell.exe`.
-2. Bila taskbar Windows tidak muncul (Win12 menyembunyikannya): Task Manager -> cari "Windows Explorer" -> Mulai ulang.
-3. Bila taskbar tetap tersembunyi otomatis: Pengaturan -> Personalisasi -> Taskbar -> Perilaku -> matikan "Sembunyikan taskbar otomatis". (Nilai asli tercatat di `install\settings.ini` `[state] OrigAutoHide`; `win12shell.exe --exit` memulihkannya bila shell masih merespons.)
-4. Mencegah Win12 jalan saat sign-in berikutnya: Task Manager -> Aplikasi startup -> nonaktifkan `Win12Shell`.
+1. Ctrl+Shift+Esc -> Task Manager -> akhiri `aethershell.exe`.
+2. Bila taskbar Windows tidak muncul (AetherRS menyembunyikannya): Task Manager -> cari "Windows Explorer" -> Mulai ulang.
+3. Bila taskbar tetap tersembunyi otomatis: Pengaturan -> Personalisasi -> Taskbar -> Perilaku -> matikan "Sembunyikan taskbar otomatis". (Nilai asli tercatat di `install\settings.ini` `[state] OrigAutoHide`; `aethershell.exe --exit` memulihkannya bila shell masih merespons.)
+4. Mencegah AetherRS jalan saat sign-in berikutnya: Task Manager -> Aplikasi startup -> nonaktifkan `AetherRSShell`.
 
-## B. Mode shell (Explorer mati), Win12 macet
+## B. Mode shell (Explorer mati), AetherRS macet
 
 1. Ctrl+Shift+Esc -> File -> Jalankan tugas baru -> `explorer.exe` -> OK.
-2. Akhiri `win12shell.exe` dan `win12boot.exe` di Task Manager bila masih ada.
+2. Akhiri `aethershell.exe` dan `aetherboot.exe` di Task Manager bila masih ada.
 3. Bila Ctrl+Shift+Esc tidak merespons: Ctrl+Alt+Del -> Task Manager.
 
 ## C. Setelah `Winlogon\Shell` diganti: sign-in menampilkan layar kosong
 
 1. Ctrl+Alt+Del -> Task Manager -> File -> Jalankan tugas baru -> centang "Buat tugas ini dengan hak administrator" -> `regedit` atau `powershell`.
 2. PowerShell: `Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name Shell -Value 'explorer.exe'`
-   Atau klik ganda `Documents\Win12-pemulihan\pulihkan-explorer.reg` -> Ya.
+   Atau klik ganda `Documents\AetherRS-pemulihan\pulihkan-explorer.reg` -> Ya.
 3. Sign out lalu sign in.
 
 ## D. Tidak bisa sign-in sama sekali (Lingkungan Pemulihan Windows)
@@ -40,16 +40,16 @@ Urutan: coba langkah paling ringan dulu. Setiap langkah perlu dicoba sekali oleh
    ```
 4. Tutup Command Prompt -> Lanjutkan ke Windows.
 
-## E. Melepas fitur tambahan Win12
+## E. Melepas fitur tambahan AetherRS
 
 | Fitur | Cara melepas |
 |---|---|
-| Asosiasi folder ke win12files | `win12-files-assoc.ps1 -Action Disable` (repo Rust). Cadangan nilai lama dipulihkan |
-| Banner notifikasi | `install\settings.ini` `[shell] notchonly=0` (sudah begitu sekarang) lalu mulai ulang Win12 |
+| Asosiasi folder ke aetherfiles | `aether-files-assoc.ps1 -Action Disable` (repo Rust). Cadangan nilai lama dipulihkan |
+| Banner notifikasi | `install\settings.ini` `[shell] notchonly=0` (sudah begitu sekarang) lalu mulai ulang AetherRS |
 | Mode game: kait dilepas saat fullscreen | `[shell] gamehook=0`; hapus barisnya untuk kembali ke default |
-| Governor `win12gov` | Task Scheduler -> `Andro-Penjaga-Sumber-Daya` -> Nonaktifkan |
-| Win12 di startup | Task Manager -> Aplikasi startup -> `Win12Shell` -> Nonaktifkan |
-| Mode shell otomatis saat sign-in (sejak 2026-11-18) | Kembalikan entri Run ke nilai cadangan: `Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' AetherRS (Get-ItemProperty 'HKCU:\Software\Win12Shell').RunBackup`. Win12 lalu berjalan berdampingan dengan Explorer lagi |
+| Governor `aethergov` | Task Scheduler -> `Andro-Penjaga-Sumber-Daya` -> Nonaktifkan |
+| AetherRS di startup | Task Manager -> Aplikasi startup -> `AetherRSShell` -> Nonaktifkan |
+| Mode shell otomatis saat sign-in (sejak 2026-11-18) | Kembalikan entri Run ke nilai cadangan: `Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' AetherRS (Get-ItemProperty 'HKCU:\Software\AetherRS').RunBackup`. AetherRS lalu berjalan berdampingan dengan Explorer lagi |
 
 ## F. Uji langkah (diisi pengguna)
 

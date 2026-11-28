@@ -1,11 +1,11 @@
-# uninstall-win12-rust.ps1 - gracefully stop AetherRS and restore folder associations,
+# uninstall-aetherrs.ps1 - gracefully stop AetherRS and restore folder associations,
 # autostart entries, Winlogon\Shell (if pointing to AetherRS), and native Windows Explorer.
 #
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File ".\uninstall-win12-rust.ps1" -DryRun
-#   powershell -NoProfile -ExecutionPolicy Bypass -File ".\uninstall-win12-rust.ps1"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ".\uninstall-aetherrs.ps1" -DryRun
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ".\uninstall-aetherrs.ps1"
 param(
-    [string]$InstallDir = 'C:\Users\andro\Pictures\win12-shell-rust\install',
+    [string]$InstallDir = (Join-Path $PSScriptRoot 'install'),
     [switch]$DryRun,
     [switch]$KeepSettings = $true
 )
@@ -13,8 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $proj = Split-Path -Parent $MyInvocation.MyCommand.Path
 $installPrefix = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
-$shellPath = Join-Path $InstallDir 'win12shell.exe'
-$assocScript = Join-Path $proj 'win12-files-assoc.ps1'
+$shellPath = Join-Path $InstallDir 'aethershell.exe'
+$assocScript = Join-Path $proj 'aether-files-assoc.ps1'
 
 function Log-Step([string]$msg) {
     if ($DryRun) { Write-Output "[DRY-RUN] $msg" } else { Write-Output $msg }
@@ -33,22 +33,22 @@ public static extern System.IntPtr FindWindow(string lpClassName, string lpWindo
 public static extern bool ShowWindowAsync(System.IntPtr hWnd, int nCmdShow);
 '@
 
-# 1. Stop running win12shell.exe from the install folder gracefully via --exit.
-$runningShell = @(Get-CimInstance Win32_Process -Filter "Name='win12shell.exe'" -ErrorAction SilentlyContinue |
+# 1. Stop running aethershell.exe from the install folder gracefully via --exit.
+$runningShell = @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) })
 if ($runningShell.Count -gt 0) {
-    Log-Step "Stopping win12shell.exe (pid $($runningShell[0].ProcessId)) via --exit ..."
+    Log-Step "Stopping aethershell.exe (pid $($runningShell[0].ProcessId)) via --exit ..."
     if (-not $DryRun -and (Test-Path -LiteralPath $shellPath)) {
         $p = Start-Process -FilePath $shellPath -ArgumentList '--exit' -PassThru
         [void]$p.WaitForExit(15000)
     }
 } else {
-    Log-Step 'No active win12shell.exe found in install directory.'
+    Log-Step 'No active aethershell.exe found in install directory.'
 }
 
 # 2. Restore HKCU folder associations.
 if (Test-Path -LiteralPath $assocScript) {
-    Log-Step 'Disabling folder associations (win12-files-assoc.ps1 -Action Disable) ...'
+    Log-Step 'Disabling folder associations (aether-files-assoc.ps1 -Action Disable) ...'
     if (-not $DryRun) {
         & $assocScript -Action Disable
     }
@@ -56,7 +56,7 @@ if (Test-Path -LiteralPath $assocScript) {
 
 # 3. Remove HKCU Run autostart entries owned by AetherRS.
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-foreach ($name in @('AetherRS', 'Win12Shell', 'Win12Boot')) {
+foreach ($name in @('AetherRS', 'AetherRSShell', 'AetherRSBoot')) {
     $val = (Get-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue).$name
     if ($val) {
         Log-Step "Removing HKCU Run\$name ($val)"
@@ -66,14 +66,14 @@ foreach ($name in @('AetherRS', 'Win12Shell', 'Win12Boot')) {
     }
 }
 
-# 3a. Remove the Start menu shortcuts made by deploy-win12-rust.ps1 (and the older "Win12 Shell" folder).
+# 3a. Remove the Start menu shortcuts made by deploy-aetherrs.ps1 (and the older "AetherRS" folder).
 $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-foreach ($folder in @('AetherRS', 'Win12 Shell')) {
+foreach ($folder in @('AetherRS')) {
     $p = Join-Path $programs $folder
     if (Test-Path -LiteralPath $p) {
         Log-Step "Removing Start menu folder $folder"
         if (-not $DryRun) {
-            Get-ChildItem -LiteralPath $p -Filter '*.lnk' | Where-Object { $_.BaseName -match '^(AetherRS|Win12) ' } |
+            Get-ChildItem -LiteralPath $p -Filter '*.lnk' | Where-Object { $_.BaseName -match '^AetherRS ' } |
                 Remove-Item -ErrorAction SilentlyContinue
             if (-not (Get-ChildItem -LiteralPath $p -Force)) { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue }
         }
@@ -108,11 +108,11 @@ foreach ($n in @('AetherRS Photos', 'AetherRS Media Player', 'AetherRS Notepad')
 if (Test-Path -LiteralPath 'HKCU:\Software\AetherRS') {
     if (-not $DryRun) { Remove-Item -LiteralPath 'HKCU:\Software\AetherRS' -Recurse -Force -ErrorAction SilentlyContinue }
 }
-if (-not $DryRun) { Remove-ItemProperty -LiteralPath 'HKCU:\Software\Win12Shell' -Name 'AppsRegistered' -ErrorAction SilentlyContinue }
+if (-not $DryRun) { Remove-ItemProperty -LiteralPath 'HKCU:\Software\AetherRS' -Name 'AppsRegistered' -ErrorAction SilentlyContinue }
 
 # 3b. Restore Windows notification banners that AetherRS redirected to the notch.
 #     The shell keeps the original ShowBanner value per app in BannerBackup (2 = value did not exist).
-$bannerBackup = 'HKCU:\Software\Win12Shell\BannerBackup'
+$bannerBackup = 'HKCU:\Software\AetherRS\BannerBackup'
 $notifSettings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings'
 if (Test-Path -LiteralPath $bannerBackup) {
     $bk = Get-Item -LiteralPath $bannerBackup
@@ -136,7 +136,7 @@ if (Test-Path -LiteralPath $bannerBackup) {
 }
 
 # 4. Remove scheduled tasks owned by AetherRS (if present).
-foreach ($taskName in @('Win12Shell', 'Andro-Penjaga-Sumber-Daya')) {
+foreach ($taskName in @('AetherRSShell', 'Andro-Penjaga-Sumber-Daya')) {
     $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($t) {
         Log-Step "Removing scheduled task: $taskName"
@@ -153,7 +153,7 @@ $wlPaths = @(
 )
 foreach ($wl in $wlPaths) {
     $cur = (Get-ItemProperty -LiteralPath $wl.Path -Name Shell -ErrorAction SilentlyContinue).Shell
-    if ($cur -and ($cur -match 'win12(boot|shell)\.exe')) {
+    if ($cur -and ($cur -match 'aetherrs(boot|shell)\.exe')) {
         if ($wl.NeedsAdmin -and -not (Is-Admin)) {
             Log-Step "WARNING: $($wl.Path)\Shell = '$cur' requires an elevated PowerShell session to restore to explorer.exe."
             continue

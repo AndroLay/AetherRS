@@ -1,4 +1,4 @@
-//! Port `win12boot.c` (baris 1–415): peluncur login untuk mode shell penuh (rencana-shell-penuh.md).
+//! Port `aetherboot.c` (baris 1–415): peluncur login untuk mode shell penuh (rencana-shell-penuh.md).
 //! Status: lengkap. Penulisan `HKCU\...\Winlogon\Shell` hanya di `start_explorer` dan uji sekali di `main`,
 //! ditandai `// PORT: menulis Winlogon\Shell, JANGAN dijalankan`; fungsi itu tidak boleh dipanggil dari tes. Semua penulisan itu dimatikan oleh `WINLOGON_WRITE_ENABLED = false`.
 
@@ -51,12 +51,12 @@ const WINLOGON_WRITE_ENABLED: bool = false;
 /// Setara `kCv` (baris 32).
 const CV: &str = r"Software\Microsoft\Windows\CurrentVersion";
 /// Nama mutex tunggal (baris 348 dan seterusnya).
-const MUTEX_NAME: &str = "Win12BootSingleInstance";
-/// Kelas jendela shell Win12 (literal sama dengan sumber).
-const SHELL_CLASS: &str = "Win12ShellMsg";
+const MUTEX_NAME: &str = "AetherRSBootSingleInstance";
+/// Kelas jendela shell AetherRS (literal sama dengan sumber).
+const SHELL_CLASS: &str = "AetherRSShellMsg";
 /// Kelas jendela taskbar Explorer (literal sama dengan sumber).
 const TRAY_CLASS: &str = "Shell_TrayWnd";
-/// Pesan `WM_USER + 436` untuk beralih ke Win12 penuh (literal sama dengan sumber).
+/// Pesan `WM_USER + 436` untuk beralih ke AetherRS penuh (literal sama dengan sumber).
 const MSG_SWITCH: u32 = WM_USER + 436;
 
 /// Setara `DelValue` (baris 61–67). Semua pemanggil di sumber memakai HKCU.
@@ -93,7 +93,7 @@ fn approved(sub: &str, name: &str) -> bool {
 /// Setara `IsOurs` (baris 83–89): substring tanpa membedakan huruf besar-kecil.
 fn is_ours(s: &str) -> bool {
     let low = s.to_lowercase();
-    low.contains("win12shell.exe") || low.contains("win12boot.exe") || low.contains("win12guard.exe")
+    low.contains("aethershell.exe") || low.contains("aetherboot.exe") || low.contains("aetherguard.exe")
 }
 
 /// Pengganti sederhana `ExpandEnvironmentStringsW` yang ditulis sendiri (tanpa memanggil API; fitur `Win32_System_Environment` sudah aktif di Cargo.toml, tetapi helper ini dipertahankan).
@@ -244,7 +244,7 @@ fn run_key(root: HKEY, wow: REG_SAM_FLAGS, approved_sub: &str, once: bool) {
 }
 
 /// Setara `RunFolder` (baris 136–155): berkas di folder Startup yang disetujui (`StartupFolder`).
-/// Direktori, berkas tersembunyi, dan berkas sistem dilewati; `desktop.ini` dan `Win12 Shell.lnk` juga.
+/// Direktori, berkas tersembunyi, dan berkas sistem dilewati; `desktop.ini` dan `AetherRS.lnk` juga.
 fn run_folder(csidl: u32) {
     let mut buf = [0u16; 260];
     let hr = unsafe { SHGetFolderPathW(None, csidl as i32, None, SHGFP_TYPE_CURRENT.0 as u32, &mut buf) };
@@ -266,7 +266,7 @@ fn run_folder(csidl: u32) {
             continue;
         }
         let name = ent.file_name().to_string_lossy().into_owned();
-        if name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("Win12 Shell.lnk") {
+        if name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("AetherRS.lnk") {
             continue;
         }
         if !approved("StartupFolder", &name) {
@@ -340,17 +340,17 @@ fn explorer_is_shell() -> bool {
     r
 }
 
-/// Setara `StartShell` (baris 186–200): menjalankan `"<win12shell.exe>" --shell` dengan folder program sebagai cwd.
+/// Setara `StartShell` (baris 186–200): menjalankan `"<aethershell.exe>" --shell` dengan folder program sebagai cwd.
 /// Mengembalikan handle proses bila berhasil; gagal dicatat ke log.
 fn start_shell() -> Option<HANDLE> {
     let dir = exe_dir();
-    let exe = dir.join("win12shell.exe");
+    let exe = dir.join("aethershell.exe");
     let exe_s = exe.to_string_lossy().into_owned();
     let cl = format!("\"{}\" --shell", exe_s);
     match create_process(Some(&exe_s), &cl, Some(&dir)) {
         Ok(h) => Some(h),
         Err(code) => {
-            log(&format!("win12shell.exe tidak bisa dijalankan ({})", code));
+            log(&format!("aethershell.exe tidak bisa dijalankan ({})", code));
             None
         }
     }
@@ -375,7 +375,7 @@ fn adopt_running_shell() -> Option<HANDLE> {
     }
 }
 
-/// Pulihkan jendela tersembunyi dari `vdesk-hidden.txt` (`RestoreHiddenWindows`, win12boot.c 217–244).
+/// Pulihkan jendela tersembunyi dari `vdesk-hidden.txt` (`RestoreHiddenWindows`, aetherboot.c 217–244).
 /// Baris rusak dilewati (sama dengan VdRecover); berkas dihapus setelah dibaca.
 fn restore_hidden_windows() {
     use std::io::Read;
@@ -437,7 +437,7 @@ fn open_sync(pid: u32) -> Option<HANDLE> {
     r.ok()
 }
 
-/// Jalankan Explorer sebagai shell cadangan (`StartExplorer`, win12boot.c 246–286).
+/// Jalankan Explorer sebagai shell cadangan (`StartExplorer`, aetherboot.c 246–286).
 /// Menulis `HKCU\...\Winlogon\Shell` (dihapus lalu dipulihkan): JANGAN dijalankan.
 fn start_explorer(why: &str) {
     let shutting_down = unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) };
@@ -466,7 +466,7 @@ fn start_explorer(why: &str) {
         sw
     ));
     let ex = format!("{}\\explorer.exe", windows_dir());
-    // Simpan nilai Shell asli ke ShellPending sebelum dihapus, agar bisa dipulihkan (lihat win12-startup.ps1).
+    // Simpan nilai Shell asli ke ShellPending sebelum dihapus, agar bisa dipulihkan (lihat aether-startup.ps1).
     let saved = reg::get_string(WINLOGON, "Shell");
     let mut had = false;
     // PORT: tanpa WINLOGON_WRITE_ENABLED, blok ini dilewati: Winlogon\Shell dan ShellPending tidak disentuh.
@@ -521,9 +521,9 @@ fn start_explorer(why: &str) {
     }
 }
 
-/// Deploy sedang berjalan: `HKCU\Software\Win12Shell\Updating` != 0, atau berkas `updating.flag` di folder exe
+/// Deploy sedang berjalan: `HKCU\Software\AetherRS\Updating` != 0, atau berkas `updating.flag` di folder exe
 /// yang umurnya < 5 menit. 2026-11-19: nilai registri yang ditulis deploy dari sesi agen tidak terlihat oleh
-/// win12boot (selalu terbaca 0, lihat boot.log "shell berakhir ... Updating=0"), jadi berkas dipakai juga.
+/// aetherboot (selalu terbaca 0, lihat boot.log "shell berakhir ... Updating=0"), jadi berkas dipakai juga.
 fn updating() -> bool {
     if reg::our_dword("Updating") != 0 {
         return true;
@@ -535,7 +535,7 @@ fn updating() -> bool {
     }
 }
 
-/// Tunggu selagi deploy berjalan (`WaitWhileUpdating`, win12boot.c 288–291).
+/// Tunggu selagi deploy berjalan (`WaitWhileUpdating`, aetherboot.c 288–291).
 fn wait_while_updating() {
     let mut i: u32 = 0;
     while i < 400 && updating() {
@@ -544,7 +544,7 @@ fn wait_while_updating() {
     }
 }
 
-/// Buka target `OpenAfterSwitch` setelah beralih ke Explorer (`OpenAfterSwitch`, win12boot.c 295–307).
+/// Buka target `OpenAfterSwitch` setelah beralih ke Explorer (`OpenAfterSwitch`, aetherboot.c 295–307).
 fn open_after_switch() {
     let Some(target) = reg::get_string(OUR_KEY, "OpenAfterSwitch") else {
         return;
@@ -582,11 +582,11 @@ fn open_after_switch() {
     ));
 }
 
-/// Pindah dari Explorer ke Win12 penuh (`SwitchFromExplorer`, win12boot.c 311–346).
-/// Mengembalikan `true` bila Explorer keluar; bila gagal, shell Win12 sebelumnya dijalankan lagi.
+/// Pindah dari Explorer ke AetherRS penuh (`SwitchFromExplorer`, aetherboot.c 311–346).
+/// Mengembalikan `true` bila Explorer keluar; bila gagal, shell AetherRS sebelumnya dijalankan lagi.
 fn switch_from_explorer() -> bool {
     let msg = find_window(SHELL_CLASS);
-    let had_win12 = msg.is_some();
+    let had_aether = msg.is_some();
     if let Some(m) = msg {
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(m, Some(&mut pid as *mut u32)) };
@@ -637,13 +637,13 @@ fn switch_from_explorer() -> bool {
         }
     }
     if gone {
-        log("beralih ke Win12 penuh: Explorer keluar");
+        log("beralih ke AetherRS penuh: Explorer keluar");
         return true;
     }
-    log("beralih ke Win12 penuh GAGAL: Explorer tidak keluar dalam 25 dtk");
-    if had_win12 {
+    log("beralih ke AetherRS penuh GAGAL: Explorer tidak keluar dalam 25 dtk");
+    if had_aether {
         let dir = exe_dir();
-        let shell_s = dir.join("win12shell.exe").to_string_lossy().into_owned();
+        let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
         let cmd = format!("\"{}\"", shell_s);
         if let Ok(h) = create_process(Some(shell_s.as_str()), &cmd, Some(dir.as_path())) {
             unsafe {
@@ -681,7 +681,7 @@ fn close_cabinet_windows() -> u32 {
 
 /// Pembersihan setelah peralihan (2026-11-18). Explorer kadang melepas desktop tetapi prosesnya tetap hidup
 /// (ratusan MB). Setelah 20 dtk proses itu dihentikan bila bukan lagi shell. Winlogon (AutoRestartShell) lalu
-/// menyalakan Explorer baru yang tidak bisa menjadi shell (desktop dipegang Win12) dan hanya membuka jendela
+/// menyalakan Explorer baru yang tidak bisa menjadi shell (desktop dipegang AetherRS) dan hanya membuka jendela
 /// File Explorer; jendela itu ditutup selama 40 dtk, sehingga proses penggantinya keluar sendiri.
 fn explorer_cleanup() {
     let pid = OLD_EXPLORER_PID.load(std::sync::atomic::Ordering::Relaxed);
@@ -756,15 +756,15 @@ fn uwp_windows_open() -> bool {
 }
 
 /// Explorer sementara untuk app UWP (2026-11-18, permintaan pengguna). Explorer dijalankan sebagai shell,
-/// target dibuka, Win12 berjalan dalam mode biasa di atasnya. Setelah tidak ada jendela app UWP selama 20 dtk
-/// (atau app tidak pernah muncul dalam 60 dtk), Explorer diganti lagi oleh Win12 penuh.
-/// true = sudah kembali ke mode shell penuh (pemanggil menjalankan win12shell --shell).
+/// target dibuka, AetherRS berjalan dalam mode biasa di atasnya. Setelah tidak ada jendela app UWP selama 20 dtk
+/// (atau app tidak pernah muncul dalam 60 dtk), Explorer diganti lagi oleh AetherRS penuh.
+/// true = sudah kembali ke mode shell penuh (pemanggil menjalankan aethershell --shell).
 fn temp_explorer_session() -> bool {
     start_explorer("sementara untuk app UWP");
     open_after_switch();
     let dir = exe_dir();
-    let shell_s = dir.join("win12shell.exe").to_string_lossy().into_owned();
-    // Win12 biasa di atas Explorer, setelah taskbar Explorer siap (start_explorer sudah menunggunya).
+    let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
+    // AetherRS biasa di atas Explorer, setelah taskbar Explorer siap (start_explorer sudah menunggunya).
     unsafe { Sleep(1500) };
     if find_window(SHELL_CLASS).is_none() {
         let cmd = format!("\"{}\"", shell_s);
@@ -803,7 +803,7 @@ fn temp_explorer_session() -> bool {
         }
     }
     log(&format!(
-        "explorer sementara: {} -> kembali ke Win12 penuh",
+        "explorer sementara: {} -> kembali ke AetherRS penuh",
         if seen { "semua app UWP ditutup" } else { "app UWP tidak muncul dalam 60 dtk" }
     ));
     if !switch_from_explorer() {
@@ -813,7 +813,7 @@ fn temp_explorer_session() -> bool {
     true
 }
 
-/// Titik masuk (`wWinMain`, win12boot.c 348–415): peluncur login untuk mode shell penuh.
+/// Titik masuk (`wWinMain`, aetherboot.c 348–415): peluncur login untuk mode shell penuh.
 fn main() {
     let name = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&name)) };
@@ -845,9 +845,9 @@ fn main() {
         .collect();
     let cmd = args.join(" ");
     let sw = cmd.contains("--switch");
-    // --login (Run HKCU saat sign-in): beri Explorer waktu menjalankan aplikasi Startup sebelum diganti Win12.
+    // --login (Run HKCU saat sign-in): beri Explorer waktu menjalankan aplikasi Startup sebelum diganti AetherRS.
     if sw && cmd.contains("--login") && explorer_is_shell() {
-        log("sign-in: menunggu 20 dtk sebelum beralih ke Win12 penuh");
+        log("sign-in: menunggu 20 dtk sebelum beralih ke AetherRS penuh");
         unsafe { Sleep(20_000) };
     }
     if sw && explorer_is_shell() && !switch_from_explorer() {
@@ -857,7 +857,7 @@ fn main() {
         let _ = std::thread::Builder::new().name("w12-expclean".into()).spawn(explorer_cleanup);
     }
     if explorer_is_shell() {
-        log("Explorer sudah menjadi shell; win12boot berhenti");
+        log("Explorer sudah menjadi shell; aetherboot berhenti");
         return;
     }
     let mut startup_done = sw || cmd.contains("--no-startup");
@@ -875,7 +875,7 @@ fn main() {
         wait_while_updating();
         let mut shell_proc = adopt_running_shell();
         if shell_proc.is_none() {
-            // PORT: deviasi dari C (2026-11-14). Win12 Shell masuk mode shell hanya bila Progman tidak ada
+            // PORT: deviasi dari C (2026-11-14). AetherRS masuk mode shell hanya bila Progman tidak ada
             // (core_c4b.rs, `progman_absent`). Restart setelah deploy bisa jatuh ke Explorer yang masih hidup;
             // tanpa langkah ini shell berjalan tanpa mode shell dan stopHosts tidak pernah jalan.
             if explorer_is_shell() {
@@ -935,7 +935,7 @@ fn main() {
                 if temp_explorer_session() {
                     restarts = 0;
                     window_start = unsafe { GetTickCount() };
-                    continue; // kembali ke mode shell penuh: loop menjalankan win12shell --shell
+                    continue; // kembali ke mode shell penuh: loop menjalankan aethershell --shell
                 }
                 break; // tetap di Explorer (peralihan balik gagal atau sesi berakhir)
             }
@@ -943,7 +943,7 @@ fn main() {
             // dengan kode 0 beberapa detik setelah dijalankan. Keluar secepat itu bukan penutupan oleh pengguna:
             // diperlakukan seperti crash (dijalankan ulang, maks 3 kali per 2 menit).
             if alive_ms >= 20_000 {
-                start_explorer("Win12 Shell ditutup pengguna");
+                start_explorer("AetherRS ditutup pengguna");
                 open_after_switch();
                 break;
             }

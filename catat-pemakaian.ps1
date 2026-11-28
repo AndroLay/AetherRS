@@ -1,4 +1,4 @@
-# catat-pemakaian.ps1 - mencatat pemakaian memori dan CPU proses Win12 Shell ke docs\port\.
+# catat-pemakaian.ps1 - mencatat pemakaian memori dan CPU proses AetherRS ke docs\port\.
 # Pemakaian (dijalankan sendiri oleh pengguna):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ".\catat-pemakaian.ps1" -Label cpp    # baseline, saat C++ berjalan
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ".\catat-pemakaian.ps1" -Label rust   # setelah shell Rust berjalan
@@ -8,12 +8,12 @@ param(
     [int]$Detik = 30
 )
 
-$dirRust = 'C:\Users\andro\Pictures\win12-shell-rust'
-$dirCpp  = 'C:\Users\andro\Pictures\win12-shell'
+$dirRust = $PSScriptRoot
+$dirCpp  = $PSScriptRoot
 $laporan = Join-Path $dirRust ('docs\port\pemakaian-{0}-{1}.txt' -f $Label, (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $laporan) | Out-Null
 
-$namaProses = 'win12shell', 'win12guard', 'win12boot', 'win12files'
+$namaProses = 'aethershell', 'aetherguard', 'aetherboot', 'aetherfiles'
 $cores = [int]$env:NUMBER_OF_PROCESSORS
 
 function Ambil-Proses {
@@ -58,7 +58,7 @@ $baris = foreach ($p in $t1) {
 $os = Get-CimInstance Win32_OperatingSystem
 $ram = 'RAM total {0:N0} MB, tersedia {1:N0} MB' -f ($os.TotalVisibleMemorySize / 1KB), ($os.FreePhysicalMemory / 1KB)
 
-$exe = foreach ($f in @((Join-Path $dirCpp 'win12shell.exe'), (Join-Path $dirRust 'install\win12shell.exe'))) {
+$exe = foreach ($f in @((Join-Path $dirCpp 'aethershell.exe'), (Join-Path $dirRust 'install\aethershell.exe'))) {
     if (Test-Path -LiteralPath $f) {
         $i = Get-Item -LiteralPath $f
         '{0}  {1} B  {2:yyyy-MM-dd HH:mm}  SHA256={3}' -f $f, $i.Length, $i.LastWriteTime, (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
@@ -68,16 +68,16 @@ $exe = foreach ($f in @((Join-Path $dirCpp 'win12shell.exe'), (Join-Path $dirRus
 }
 
 $runProps = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
-$run = if ($runProps.AetherRS) { $runProps.AetherRS } else { $runProps.Win12Shell }
+$run = if ($runProps.AetherRS) { $runProps.AetherRS } else { $runProps.AetherRSShell }
 $winlogonShell = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name Shell -ErrorAction SilentlyContinue).Shell
-$startup = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Startup')) -Filter 'Win12*' -ErrorAction SilentlyContinue).Name
-$tugas = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*Win12*' }).TaskName
+$startup = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Startup')) -Filter 'AetherRS*' -ErrorAction SilentlyContinue).Name
+$tugas = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*AetherRS*' }).TaskName
 
 $teks = New-Object System.Collections.Generic.List[string]
 $teks.Add("Label=$Label  waktu=$(Get-Date -Format 's')  sampel=${Detik}s  cores=$cores")
 $teks.Add($ram)
-$teks.Add('--- Proses Win12 ---')
-if ($baris) { $teks.Add(($baris | Format-List | Out-String).TrimEnd()) } else { $teks.Add('(tidak ada proses win12*)') }
+$teks.Add('--- Proses AetherRS ---')
+if ($baris) { $teks.Add(($baris | Format-List | Out-String).TrimEnd()) } else { $teks.Add('(tidak ada proses aetherrs*)') }
 $teks.Add('--- Berkas exe ---')
 foreach ($e in $exe) { $teks.Add($e) }
 $teks.Add('--- Autostart ---')

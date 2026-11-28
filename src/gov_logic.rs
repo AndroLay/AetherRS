@@ -1,4 +1,4 @@
-//! Pure configuration and pressure-tier logic for the AetherRS Resource Governor (`win12gov.exe`).
+//! Pure configuration and pressure-tier logic for the AetherRS Resource Governor (`aethergov.exe`).
 //!
 //! Reads the `[governor]` section of `settings.ini` so RAM thresholds, scan interval, and
 //! EcoQoS / RAM / GPU throttling toggles can be configured easily from AetherRS Settings.

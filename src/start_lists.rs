@@ -81,7 +81,7 @@ pub fn w12_start_visible_items(
 }
 
 /// Syarat aplikasi untuk `w12_start_build_pin_indices` (template `AppLike` di C++).
-/// Sumber field: `spin` dan `pin` pada struct app `win12shell.cpp` baris 583–584.
+/// Sumber field: `spin` dan `pin` pada struct app `aethershell.cpp` baris 583–584.
 pub trait AppLike {
     /// Urutan di Disematkan Start; 0 = tidak disematkan di Start.
     fn spin(&self) -> i32;

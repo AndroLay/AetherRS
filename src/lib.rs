@@ -1,4 +1,4 @@
-//! Pustaka inti Win12 Shell (port Rust dari sumber C++/C di `..\win12-shell`).
+//! Pustaka inti AetherRS (port Rust dari sumber C++/C di `..\AetherRS`).
 //!
 //! Aturan penulisan ada di `CONVENTIONS.md`; pemetaan file C++ -> modul Rust
 //! ada di `PORT-MAP.md`. Modul di bawah ini diisi bertahap oleh pemilik masing-masing.
@@ -33,7 +33,7 @@ pub mod gov_logic;
 // Shell (UI Win32/D2D).
 pub mod shell;
 
-// Aplikasi berkas (win12files).
+// Aplikasi berkas (aetherfiles).
 pub mod files;
 pub mod aether_settings;
 

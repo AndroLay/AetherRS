@@ -2,7 +2,7 @@
 //!
 //! Pure UWP apps (Settings, Camera, Calculator, Clock, Media Player, Windows Security, ...) only show while
 //! explorer.exe is the shell: the immersive shell that activates them lives only inside the shell Explorer.
-//! The old way restarted AetherRS in regular mode on top of a temporary Explorer (win12boot `TempExplorer`).
+//! The old way restarted AetherRS in regular mode on top of a temporary Explorer (aetherboot `TempExplorer`).
 //! This host keeps AetherRS running in shell mode and lends only the shell-window slot to a hidden Explorer
 //! while such an app is open:
 //!
@@ -18,7 +18,7 @@
 //! 4. Retaking: a new "Progman" desktop becomes the shell window again, Explorer's taskbar settings are restored,
 //!    and apps re-register their tray icons with AetherRS.
 //!
-//! `[shell] uwphost=0` turns the host off (old restart flow through win12boot).
+//! `[shell] uwphost=0` turns the host off (old restart flow through aetherboot).
 
 use super::prelude::*;
 
@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// CLSID_ImmersiveShell: registered at run time only by the shell Explorer (no registry entry).
 const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xc2f03a33_21f5_47fa_b4bb_156362a2f239);
-/// Explorer's own "exit" message to Shell_TrayWnd (also used by win12boot `MSG_SWITCH`).
+/// Explorer's own "exit" message to Shell_TrayWnd (also used by aetherboot `MSG_SWITCH`).
 const MSG_EXIT_EXPLORER: u32 = WM_USER + 436;
 
 const TIMER_ID: usize = 0x5548;
@@ -76,7 +76,7 @@ const EV_LAUNCH_FAILED: usize = 4;
 
 /// Explorer's taskbar settings (byte 8 bit 0 = auto-hide).
 const TASKBAR_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3";
-/// Copy of `TASKBAR_KEY\Settings` from before the host changed it, in `HKCU\Software\Win12Shell`.
+/// Copy of `TASKBAR_KEY\Settings` from before the host changed it, in `HKCU\Software\AetherRS`.
 const SAVED_TASKBAR: &str = "UwpHostTaskbar";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -227,7 +227,7 @@ pub fn uwp_host_recover() {
 }
 
 /// AetherRS exits (shell_mode_stop) while the host runs. Explorer may stay as the shell (AetherRS closed or
-/// switched to regular Windows), so its taskbar comes back with the user's settings. On a deploy, win12boot
+/// switched to regular Windows), so its taskbar comes back with the user's settings. On a deploy, aetherboot
 /// closes Explorer next and it saves those same settings.
 pub fn uwp_host_on_exit() {
     stop_timer();
@@ -273,7 +273,7 @@ fn on_request() {
         return;
     }
     if ini_int("shell", "uwphost", 1) == 0 {
-        // Host turned off: the old restart flow (temporary Explorer through win12boot) for the first app.
+        // Host turned off: the old restart flow (temporary Explorer through aetherboot) for the first app.
         if let Some(job) = take_queue().into_iter().next() {
             hk_temp_explorer(job.orig);
         }
@@ -315,7 +315,7 @@ fn restore_taskbar_settings() {
 }
 
 /// Explorer that becomes the first shell of a session runs the startup apps, Run keys, and the logon sound.
-/// win12boot already did that at sign-in, so the per-session "already done" flags are set (volatile keys,
+/// aetherboot already did that at sign-in, so the per-session "already done" flags are set (volatile keys,
 /// gone at sign-out; Explorer sets the same flags itself).
 fn mark_session_started() {
     let mut sid: u32 = 0;
@@ -952,7 +952,7 @@ fn spawn_replacement_cleanup() {
 }
 
 /// Explorer released the desktop but its process is still alive: end it after 20 s unless it exits (or holds
-/// the shell again), like win12boot's explorer_cleanup.
+/// the shell again), like aetherboot's explorer_cleanup.
 fn spawn_linger_cleanup(pid: u32) {
     let _ = std::thread::Builder::new().name("w12-uwphost-linger".into()).spawn(move || {
         let p = open_explorer(pid);

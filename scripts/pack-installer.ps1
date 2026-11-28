@@ -1,8 +1,8 @@
 # pack-installer.ps1 - Bundle all 18 AetherRS payload binaries into a single standalone
 # self-extracting installer executable (`AetherRS-Setup.exe`).
 param(
-    [string]$SourceDir = 'C:\Users\andro\Pictures\win12-shell-rust\install',
-    [string]$OutExe = 'C:\Users\andro\Pictures\win12-shell-rust\install\AetherRS-Setup.exe'
+    [string]$SourceDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install'),
+    [string]$OutExe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install\AetherRS-Setup.exe')
 )
 
 $ErrorActionPreference = 'Stop'

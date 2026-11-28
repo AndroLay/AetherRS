@@ -1,7 +1,7 @@
 //! AetherRS Settings model: page schema, reading/writing the shell's `settings.ini`, and the reload signal.
 //!
 //! This app only touches AetherRS configuration files (`settings.ini` in the shell folder and the
-//! `HKCU\Software\Win12Shell` key). Windows settings (ms-settings) are never changed from here.
+//! `HKCU\Software\AetherRS` key). Windows settings (ms-settings) are never changed from here.
 
 use crate::wide::{from_wide, pcw, to_wide_z};
 use std::path::{Path, PathBuf};
@@ -61,11 +61,11 @@ pub enum Act {
     ToggleFileExplorer,
     /// Quick toggle between AetherRS Task Manager and Windows Task Manager (`[apps] taskmgr`).
     ToggleTaskMgr,
-    /// Run one Resource Governor optimization pass now (`win12gov.exe apply`).
+    /// Run one Resource Governor optimization pass now (`aethergov.exe apply`).
     GovApplyNow,
-    /// Start or stop the background Resource Governor daemon (`win12gov.exe run --tersembunyi`).
+    /// Start or stop the background Resource Governor daemon (`aethergov.exe run --tersembunyi`).
     GovToggleDaemon,
-    /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`win12gov.exe restore`).
+    /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`aethergov.exe restore`).
     GovRestore,
 }
 
@@ -435,7 +435,7 @@ pub fn pages() -> Vec<Page> {
                 act(
                     Act::ExplorerMode(false),
                     "Disable Windows Explorer (Full Shell mode)",
-                    "Switch to Full Shell mode via win12boot to stop Explorer taskbar and save RAM (reversible anytime)",
+                    "Switch to Full Shell mode via aetherboot to stop Explorer taskbar and save RAM (reversible anytime)",
                 )
                 .g("Explorer & Shell Mode"),
                 act(
@@ -604,11 +604,11 @@ pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
     norm(query).split_whitespace().all(|w| hay.contains(w))
 }
 
-/// AetherRS file location: the exe folder when it contains settings.ini or win12shell.exe; otherwise the folder
-/// of the running win12shell.exe; finally the exe folder.
+/// AetherRS file location: the exe folder when it contains settings.ini or aethershell.exe; otherwise the folder
+/// of the running aethershell.exe; finally the exe folder.
 pub fn install_dir() -> PathBuf {
     let own = crate::log::exe_dir();
-    if own.join("settings.ini").is_file() || own.join("win12shell.exe").is_file() {
+    if own.join("settings.ini").is_file() || own.join("aethershell.exe").is_file() {
         return own;
     }
     running_shell_dir().unwrap_or(own)
@@ -622,7 +622,7 @@ fn running_shell_dir() -> Option<PathBuf> {
         let mut found = None;
         if Process32FirstW(snap, &mut pe).is_ok() {
             loop {
-                if from_wide(&pe.szExeFile).eq_ignore_ascii_case("win12shell.exe") {
+                if from_wide(&pe.szExeFile).eq_ignore_ascii_case("aethershell.exe") {
                     if let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID) {
                         let mut buf = [0u16; 1024];
                         let mut n = buf.len() as u32;
@@ -764,15 +764,15 @@ impl Store {
     }
 }
 
-/// The shell's message window (class `Win12ShellMsg`), if the shell is running.
+/// The shell's message window (class `AetherRSShellMsg`), if the shell is running.
 fn shell_window() -> Option<HWND> {
     // SAFETY: only looks up a window by class name.
     unsafe {
-        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("Win12ShellMsg"), PCWSTR::null()).unwrap_or_default();
+        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
         if !h.0.is_null() {
             return Some(h);
         }
-        let h = FindWindowW(w!("Win12ShellMsg"), PCWSTR::null()).unwrap_or_default();
+        let h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
         (!h.0.is_null()).then_some(h)
     }
 }
@@ -938,7 +938,7 @@ fn query_system_mode(dir: &Path) -> String {
         "Windows"
     };
     let gov_cfg = crate::gov_logic::GovernorConfig::load_from_ini(&dir.join("settings.ini"));
-    let gov = if is_process_running("win12gov.exe") {
+    let gov = if is_process_running("aethergov.exe") {
         format!("Running ({})", gov_cfg.profile.label())
     } else {
         format!("Stopped ({})", gov_cfg.profile.label())
@@ -987,9 +987,9 @@ fn set_explorer_mode(keep_active: bool, dir: &Path) -> String {
     if !is_explorer_shell() {
         return "Windows Explorer is already disabled (Full Shell mode active)".into();
     }
-    let boot = dir.join("win12boot.exe");
+    let boot = dir.join("aetherboot.exe");
     if !boot.is_file() {
-        return "win12boot.exe not found in install folder".into();
+        return "aetherboot.exe not found in install folder".into();
     }
     let text = to_wide_z(
         "Disable Windows Explorer and switch to AetherRS Full Shell mode?\n\n\
@@ -1008,44 +1008,44 @@ fn set_explorer_mode(keep_active: bool, dir: &Path) -> String {
 fn gov_apply_now(dir: &Path) -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let gov = dir.join("win12gov.exe");
+    let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
-        return "win12gov.exe not found in install folder".into();
+        return "aethergov.exe not found in install folder".into();
     }
     match std::process::Command::new(&gov).arg("apply").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
         Ok(o) => {
             let line = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("RAM optimization pass finished").trim().to_string();
             if line.is_empty() { "RAM optimization pass finished".into() } else { line }
         }
-        Err(_) => "Could not run win12gov.exe".into(),
+        Err(_) => "Could not run aethergov.exe".into(),
     }
 }
 
 fn gov_restore_now(dir: &Path) -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let gov = dir.join("win12gov.exe");
+    let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
-        return "win12gov.exe not found in install folder".into();
+        return "aethergov.exe not found in install folder".into();
     }
     let ok = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
     if ok {
         "Restored normal EcoQoS, RAM, and GPU priorities for all user processes".into()
     } else {
-        "Could not run win12gov.exe restore".into()
+        "Could not run aethergov.exe restore".into()
     }
 }
 
 fn gov_toggle_daemon(dir: &Path) -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let gov = dir.join("win12gov.exe");
+    let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
-        return "win12gov.exe not found in install folder".into();
+        return "aethergov.exe not found in install folder".into();
     }
-    if is_process_running("win12gov.exe") {
+    if is_process_running("aethergov.exe") {
         let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "win12gov.exe", "/F"])
+            .args(["/IM", "aethergov.exe", "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
@@ -1058,7 +1058,7 @@ fn gov_toggle_daemon(dir: &Path) -> String {
             .spawn()
         {
             Ok(_) => "Resource Governor started in background".into(),
-            Err(_) => "Could not start win12gov.exe".into(),
+            Err(_) => "Could not start aethergov.exe".into(),
         }
     }
 }

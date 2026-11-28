@@ -59,7 +59,7 @@ fn clp_open() {
         if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
             wc.hCursor = cur;
         }
-        wc.lpszClassName = w!("Win12ClipPanel");
+        wc.lpszClassName = w!("AetherRSClipPanel");
         // SAFETY: wc hidup selama pemanggilan.
         CLP_REG.set(unsafe { RegisterClassExW(&wc) } != 0);
     }
@@ -77,11 +77,11 @@ fn clp_open() {
     }
     let r = mi.rcWork;
     let (x, y) = (r.right - CLP_W - 12, r.bottom - tinggi - 12);
-    // SAFETY: kelas Win12ClipPanel sudah didaftarkan; jendela top-level tanpa parent.
+    // SAFETY: kelas AetherRSClipPanel sudah didaftarkan; jendela top-level tanpa parent.
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            w!("Win12ClipPanel"),
+            w!("AetherRSClipPanel"),
             w!(""),
             WS_POPUP,
             x,

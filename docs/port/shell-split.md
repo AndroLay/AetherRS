@@ -1,4 +1,4 @@
-# Pembagian port shell: win12shell.cpp ke src/shell
+# Pembagian port shell: aethershell.cpp ke src/shell
 
 Dokumen ini dibuat SH0 (arsitek shell). Isinya: pembagian sumber C/C++ ke berkas Rust, peta owner, daftar fungsi per owner (bahan `shell-funcs.md`), keputusan port, dan bagian yang belum selesai. Saat ini baru deklarasi (`state.rs`) dan `mod.rs` yang ada. Logika fungsi belum diport.
 
@@ -14,7 +14,7 @@ Dokumen ini dibuat SH0 (arsitek shell). Isinya: pembagian sumber C/C++ ke berkas
 | `src/shell/<owner>.rs` (U1 s.d. U8, lihat bagian 3) | Belum dibuat |
 | `docs/port/shell-funcs.md` | Belum ditulis (opsional) |
 
-## 2. Pembagian C1 s.d. C4 (win12shell.cpp, 5284 baris, CR dibuang)
+## 2. Pembagian C1 s.d. C4 (aethershell.cpp, 5284 baris, CR dibuang)
 
 | Berkas Rust | Baris C++ | Mulai dari | Catatan |
 |---|---|---|---|
@@ -31,10 +31,10 @@ Panjang berkas sumber dalam baris (dari PORT-MAP yang dibaca SH0).
 
 | Owner | Berkas Rust | Sumber |
 |---|---|---|
-| C1 | `core_c1.rs` | win12shell.cpp 1–1329 |
-| C2 | `core_c2.rs` | win12shell.cpp 1330–2635 |
-| C3 | `core_c3.rs` | win12shell.cpp 2636–3960 |
-| C4 | `core_c4.rs` | win12shell.cpp 3961–5284 |
+| C1 | `core_c1.rs` | aethershell.cpp 1–1329 |
+| C2 | `core_c2.rs` | aethershell.cpp 1330–2635 |
+| C3 | `core_c3.rs` | aethershell.cpp 2636–3960 |
+| C4 | `core_c4.rs` | aethershell.cpp 3961–5284 |
 | U1 notch | `notch.rs` | `w12notch.inc` (1269) |
 | U2 start | `start.rs` | `w12start.inc` (1460) |
 | U3 flyout | `flyout.rs` | `w12flyout.inc` (906) |
@@ -54,7 +54,7 @@ Panjang berkas sumber dalam baris (dari PORT-MAP yang dibaca SH0).
 | U8 diag | `diag_ui.rs` | `w12diag.inc` (167) |
 | U8 stophosts | `stophosts_ui.rs` | `w12stophosts.inc` (82) |
 
-Belum ada owner resmi (perlu ditetapkan integrator): `w12fm_bar.inc`, `w12fm_search.inc`, `win12boot.c`. Catatan 2026-11-14: `src\files\` sudah berisi `bar.rs` dan `search_ui.rs` (Glob); isi keduanya belum dibandingkan dengan `.inc`, jadi pemetaannya belum terbukti.
+Belum ada owner resmi (perlu ditetapkan integrator): `w12fm_bar.inc`, `w12fm_search.inc`, `aetherboot.c`. Catatan 2026-11-14: `src\files\` sudah berisi `bar.rs` dan `search_ui.rs` (Glob); isi keduanya belum dibandingkan dengan `.inc`, jadi pemetaannya belum terbukti.
 
 ## 4. Fungsi per owner (bahan shell-funcs.md)
 
@@ -136,8 +136,8 @@ Isi `state.rs` (deklarasi saja):
 - Atomik: `RAD_BUSY: AtomicI32`, `WALL_GEN: AtomicI32`.
 - Tidak dipindah: CLSID dan IID dari crate, `g_mstat` (dihapus).
 
-Item PENDING (belum dideklarasikan, sumber baris dari win12shell.cpp atau berkas owner):
-- `PALETTE`: `C` (win12shell.cpp:179), tipe `Palette`, C1.
+Item PENDING (belum dideklarasikan, sumber baris dari aethershell.cpp atau berkas owner):
+- `PALETTE`: `C` (aethershell.cpp:179), tipe `Palette`, C1.
 - `WALLPAPER_TINT`: `g_wallpaperTint` (:180), tipe `W12Rgb8`, C1.
 - `PFN_GET_APP_USER_MODEL_ID`: `pGetApplicationUserModelId` (:548), C1.
 - `PFN_CREATE_STREAM_OVER_RAS`: `pCreateStreamOverRandomAccessStream` (:1285), C1.
@@ -159,21 +159,21 @@ Item PENDING (belum dideklarasikan, sumber baris dari win12shell.cpp atau berkas
 ## 8. Konstanta
 
 Sudah dicocokkan dengan sumber, dan sudah ditulis di `state.rs`:
-- `IT_*` (win12shell.cpp:1478–1479): IT_NOTE=0 s.d. IT_USB=16, berurutan.
+- `IT_*` (aethershell.cpp:1478–1479): IT_NOTE=0 s.d. IT_USB=16, berurutan.
 - `NT_IDLE`, `NT_PEEK`, `NT_HUD`, `NT_OPEN` = 0, 1, 2, 3 (w12notch.inc:24).
 - `HUD_VOL`, `HUD_BRI`, `HUD_MSG` = 0, 1, 2 (w12notch.inc:26).
 - `NTT_HOME`, `NTT_TIMER`, `NTT_NOTES` = 0, 1, 2 (w12notch.inc:27).
 - `OV_NONE`, `OV_SWITCH`, `OV_TV` = 0, 1, 2 (w12overlay.inc:5).
-- `MAXWC` = 128 (win12shell.cpp:773).
-- `G_NOTE`, `G_LEFT`, `G_CENTER`, `G_RIGHT`, `G_RUN`, `G_TRAY`, `G_COUNT` = 0 s.d. 6 (win12shell.cpp:1480).
+- `MAXWC` = 128 (aethershell.cpp:773).
+- `G_NOTE`, `G_LEFT`, `G_CENTER`, `G_RIGHT`, `G_RUN`, `G_TRAY`, `G_COUNT` = 0 s.d. 6 (aethershell.cpp:1480).
 
 Belum dicocokkan satu per satu: sebagian dari sekitar 167 konstanta kind `c` di analisis (`enum` dan `#define` di sumber). Hanya yang tercantum di atas yang sudah diverifikasi.
 
 ## 9. Kode Winlogon\Shell
 
-SH0 tidak menulis kode yang mengubah `HKCU\...\Winlogon\Shell`. Penulisnya ada di `win12boot.c`: `DelValue` di baris 270 dan 368, `RegSetKeyValueW` di baris 284. Pembacaan di `win12shell.cpp:3405` hanya membaca nilai (`RegGetValueW`).
+SH0 tidak menulis kode yang mengubah `HKCU\...\Winlogon\Shell`. Penulisnya ada di `aetherboot.c`: `DelValue` di baris 270 dan 368, `RegSetKeyValueW` di baris 284. Pembacaan di `aethershell.cpp:3405` hanya membaca nilai (`RegGetValueW`).
 
-Aturan untuk port-nya (ATURAN-AGEN.md, aturan 2): kode yang menulis wajib diberi komentar `// PORT: menulis Winlogon\Shell, JANGAN dijalankan`, tidak boleh dipanggil dari tes, dan wajib disebut di laporan. Owner `win12boot.c` belum ada di tabel bagian 3.
+Aturan untuk port-nya (ATURAN-AGEN.md, aturan 2): kode yang menulis wajib diberi komentar `// PORT: menulis Winlogon\Shell, JANGAN dijalankan`, tidak boleh dipanggil dari tes, dan wajib disebut di laporan. Owner `aetherboot.c` belum ada di tabel bagian 3.
 
 ## 10. Verifikasi
 
@@ -189,7 +189,7 @@ Aturan untuk port-nya (ATURAN-AGEN.md, aturan 2): kode yang menulis wajib diberi
 - Catatan usang: sebagian besar tipe owner di bagian 5 sudah ada (lihat bagian 13). Item PENDING di bagian 7 belum diperbarui.
 - Fitur crate yang diminta: `Win32_UI_Accessibility` (HWINEVENTHOOK), `Storage_Streams` (IStreamRef), `Win32_Storage_EnhancedStorage` (opsional, PK_AUMID). `HTHUMBNAIL` tidak ditemukan di windows 0.61.3.
 - Keputusan 1 s.d. 15 (bagian 6) menunggu persetujuan integrator. Keputusan 15 (`NT_HUD_KIND`) adalah usulan baru.
-- Berkas tanpa owner: `w12fm_bar.inc`, `w12fm_search.inc`, `win12boot.c`.
+- Berkas tanpa owner: `w12fm_bar.inc`, `w12fm_search.inc`, `aetherboot.c`.
 - Bagian 4: tanda `?` sudah dicek keberadaan padanannya (bagian 13). Perilaku belum dibandingkan.
 
 ## 13. Pemeriksaan ulang 2026-11-14 (grep read-only)
@@ -215,6 +215,6 @@ Tipe bagian 5 yang sudah ada: `Icon` (`core_c1.rs:768`), `App` (`core_c1.rs:1121
 Belum diperiksa: apakah global PENDING di bagian 7 (`PALETTE`, `VD`, dan lainnya) sudah dideklarasikan, serta perilaku semua nama di atas.
 
 Item multi-monitor dan wallpaper (bukti pencarian API saja, belum uji runtime):
-- Wallpaper dari Settings: C++ `win12shell.cpp:5046–5048` dan `:3571` (WM_SETTINGCHANGE). Rust `core_c3b.rs:470` dan `core_c4b.rs:1059–1062`.
-- Pemilihan monitor: C++ `win12shell.cpp:3925` dan `:4141` (`MONITOR_DEFAULTTOPRIMARY`/`MonitorFromWindow`). Rust `core_c4.rs:353` dan `core_c3b.rs:1150`. Enumerasi monitor untuk wallpaper: `tasks_ui.rs:149` (EnumDisplayMonitors).
+- Wallpaper dari Settings: C++ `aethershell.cpp:5046–5048` dan `:3571` (WM_SETTINGCHANGE). Rust `core_c3b.rs:470` dan `core_c4b.rs:1059–1062`.
+- Pemilihan monitor: C++ `aethershell.cpp:3925` dan `:4141` (`MONITOR_DEFAULTTOPRIMARY`/`MonitorFromWindow`). Rust `core_c4.rs:353` dan `core_c3b.rs:1150`. Enumerasi monitor untuk wallpaper: `tasks_ui.rs:149` (EnumDisplayMonitors).
 - Belum diuji pada layar banyak.

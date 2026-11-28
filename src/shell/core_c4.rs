@@ -1,4 +1,4 @@
-//! Sumber: win12shell.cpp:3961-4297 dan 4316-4530 (DockIconRect s.d. TrimWorkingSet; baris 4298-4315 = include .inc).
+//! Sumber: aethershell.cpp:3961-4297 dan 4316-4530 (DockIconRect s.d. TrimWorkingSet; baris 4298-4315 = include .inc).
 //! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H03.
 use super::prelude::*;
 use std::time::Instant;
@@ -12,7 +12,7 @@ use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
-// ---------------------------------------------------------------- hit-test ikon dok (win12shell.cpp:3961)
+// ---------------------------------------------------------------- hit-test ikon dok (aethershell.cpp:3961)
 
 /// Sumber: `DockIconRect` (:3961). Mengisi `r` dengan kotak layar ikon dok milik jendela `w`.
 pub fn dock_icon_rect(w: HWND, r: &mut RECT) -> bool {
@@ -124,7 +124,7 @@ fn raise_pills() {
     }
 }
 
-// ---------------------------------------------------------------- alas adaptif (win12shell.cpp:4020-4118)
+// ---------------------------------------------------------------- alas adaptif (aethershell.cpp:4020-4118)
 
 /// Sumber: `g_base`, `g_baseWant`, `g_baseA`, `g_baseFrom`, `g_baseT0` (:4025-4028).
 /// `g_baseT0` (LARGE_INTEGER dari QueryPerformanceCounter) diganti `Instant`; fungsinya sama.
@@ -258,12 +258,12 @@ pub fn base_update(force: bool) {
         wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
         wc.lpfnWndProc = Some(base_proc);
         wc.hInstance = HI.get();
-        wc.lpszClassName = w!("Win12ShellBase");
+        wc.lpszClassName = w!("AetherRSShellBase");
         let _ = unsafe { RegisterClassExW(&wc) };
         let created = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                w!("Win12ShellBase"),
+                w!("AetherRSShellBase"),
                 w!(""),
                 WS_POPUP,
                 0,
@@ -314,7 +314,7 @@ pub fn base_update(force: bool) {
     let _ = unsafe { SetTimer(Some(base), 1, 16, None) };
 }
 
-// ---------------------------------------------------------------- animasi minimize (win12shell.cpp:4120-4157)
+// ---------------------------------------------------------------- animasi minimize (aethershell.cpp:4120-4157)
 
 /// Stempel `GetTickCount` terakhir untuk `min_anim_start` (C++: `static DWORD lastTick` lokal).
 static MIN_ANIM_LAST_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
@@ -388,7 +388,7 @@ pub fn min_anim_start(w: HWND) {
     let _ = unsafe { SetTimer(Some(MSG.get()), T_MINANIM as usize, 15, None) };
 }
 
-// ---------------------------------------------------------------- jendela app (win12shell.cpp:4159-4243)
+// ---------------------------------------------------------------- jendela app (aethershell.cpp:4159-4243)
 
 /// Pengganti `EVENT_OBJECT_UNCLOAKED` (0x8018). Konstanta ini tidak diekspor crate windows 0.61.3.
 const EV_OBJECT_UNCLOAKED: u32 = 0x8018;
@@ -887,7 +887,7 @@ pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     true
 }
 
-// ---------------------------------------------------------------- seret ikon (win12shell.cpp:4265-4296)
+// ---------------------------------------------------------------- seret ikon (aethershell.cpp:4265-4296)
 
 /// `FinishDrag` (C++ 4265): akhiri seret ikon app. Bila urutan berubah: pindahkan di `APPS`, simpan, susun ulang.
 pub fn finish_drag() {
@@ -968,7 +968,7 @@ pub fn finish_drag() {
     start_anim();
 }
 
-// ---------------------------------------------------------------- pil (win12shell.cpp:4337-4494)
+// ---------------------------------------------------------------- pil (aethershell.cpp:4337-4494)
 
 // GET_X_LPARAM / GET_Y_LPARAM: crate tidak menyediakan macro-nya (lihat CONVENTIONS).
 fn lp_x(lp: LPARAM) -> i32 {
@@ -1292,13 +1292,13 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Mendaftarkan kelas jendela pil "Win12ShellPill" (C++ WinMain 5181–5184, bagian pil). Idempoten: pemanggilan ulang gagal diam-diam.
+/// Mendaftarkan kelas jendela pil "AetherRSShellPill" (C++ WinMain 5181–5184, bagian pil). Idempoten: pemanggilan ulang gagal diam-diam.
 fn pill_class_register() {
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(pill_proc);
     wc.hInstance = HI.get();
-    wc.lpszClassName = w!("Win12ShellPill");
+    wc.lpszClassName = w!("AetherRSShellPill");
     if let Ok(c) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         wc.hCursor = c;
     }
@@ -1314,7 +1314,7 @@ pub fn create_pill(idx: i32) -> HWND {
     let Ok(h) = (unsafe {
         CreateWindowExW(
             ex,
-            w!("Win12ShellPill"),
+            w!("AetherRSShellPill"),
             w!(""),
             WS_POPUP,
             0,

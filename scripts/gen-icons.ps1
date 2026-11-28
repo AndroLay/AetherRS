@@ -99,7 +99,7 @@ public static class AetherIconGen {
         }
     }
 
-    // 1. File Explorer (win12files.ico): warm amber glass folder + inner sheet + cyan accent bar
+    // 1. File Explorer (aetherfiles.ico): warm amber glass folder + inner sheet + cyan accent bar
     static void DrawFiles(Graphics g, bool small) {
         using (var back = Grad(24, 36, 232, 224, "#F59E0B", "#B45309")) {
             var gp = new GraphicsPath();
@@ -465,7 +465,7 @@ public static class AetherIconGen {
 
     public static void GenerateAll(string outDir, string sheetPath) {
         var items = new List<Tuple<string, Action<Graphics, bool>>> {
-            Tuple.Create("win12files.ico",     (Action<Graphics, bool>)DrawFiles),
+            Tuple.Create("aetherfiles.ico",     (Action<Graphics, bool>)DrawFiles),
             Tuple.Create("aethertaskmgr.ico",  (Action<Graphics, bool>)DrawTaskMgr),
             Tuple.Create("aethernotepad.ico",  (Action<Graphics, bool>)DrawNotepad),
             Tuple.Create("aethercalc.ico",     (Action<Graphics, bool>)DrawCalc),

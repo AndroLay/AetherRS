@@ -1,5 +1,5 @@
-//! Inti shell Win12 (C1): INI, tema, palet, aksen, DPI, timer, pembaruan jendela berlapis, helper gambar D2D/DWrite, ikon, dan model aplikasi.
-//! Sumber: win12shell.cpp 1–1329. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+//! Inti shell AetherRS (C1): INI, tema, palet, aksen, DPI, timer, pembaruan jendela berlapis, helper gambar D2D/DWrite, ikon, dan model aplikasi.
+//! Sumber: aethershell.cpp 1–1329. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
 
 use super::prelude::*;
 
@@ -125,7 +125,7 @@ unsafe extern "system" {
     fn WritePrivateProfileStringW(lp_app_name: *const u16, lp_key_name: *const u16, lp_string: *const u16, lp_file_name: *const u16) -> i32;
 }
 
-/// `GetPrivateProfileIntW(section, key, def, g_ini)` (`win12shell.cpp:141`).
+/// `GetPrivateProfileIntW(section, key, def, g_ini)` (`aethershell.cpp:141`).
 pub fn ini_int(section: &str, key: &str, default: i32) -> i32 {
     let file = to_wide_z(&INI.borrow());
     let sec = to_wide_z(section);
@@ -162,7 +162,7 @@ pub fn ini_write(section: &str, key: &str, value: &str) -> bool {
     unsafe { WritePrivateProfileStringW(sec.as_ptr(), k.as_ptr(), v.as_ptr(), file.as_ptr()) != 0 }
 }
 
-/// `WritePrivateProfileStringW(section, key, NULL, g_ini)`: menghapus kunci (`RestoreNativeTaskbar`, win12shell.cpp:2943).
+/// `WritePrivateProfileStringW(section, key, NULL, g_ini)`: menghapus kunci (`RestoreNativeTaskbar`, aethershell.cpp:2943).
 pub fn ini_delete(section: &str, key: &str) -> bool {
     let file = to_wide_z(&INI.borrow());
     let sec = to_wide_z(section);
@@ -172,20 +172,20 @@ pub fn ini_delete(section: &str, key: &str) -> bool {
 
 // ---------------------------------------------------------------- global milik C1 (tidak ada di state.rs)
 
-/// `g_search` (`win12shell.cpp:119`).
+/// `g_search` (`aethershell.cpp:119`).
 pub static SEARCH: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-/// `g_trayClock` (`win12shell.cpp:119`).
+/// `g_trayClock` (`aethershell.cpp:119`).
 pub static TRAY_CLOCK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-/// `g_wallpaperTint` (`win12shell.cpp:180`).
+/// `g_wallpaperTint` (`aethershell.cpp:180`).
 pub static WALLPAPER_TINT: SyncCell<Cell<W12Rgb8>> =
     SyncCell::new(Cell::new(W12Rgb8 { r: 0, g: 120, b: 212 }));
-/// `g_themeVeilBase` dan `g_themePanelBase` (`win12shell.cpp:181`).
+/// `g_themeVeilBase` dan `g_themePanelBase` (`aethershell.cpp:181`).
 pub static THEME_VEIL_BASE: SyncCell<Cell<D2D1_COLOR_F>> = SyncCell::new(Cell::new(ZERO_COLOR));
 pub static THEME_PANEL_BASE: SyncCell<Cell<D2D1_COLOR_F>> = SyncCell::new(Cell::new(ZERO_COLOR));
 
 const ZERO_COLOR: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
-/// Palet desain (`struct Palette`, `win12shell.cpp:175`; global `C` di baris 179): 22 warna.
+/// Palet desain (`struct Palette`, `aethershell.cpp:175`; global `C` di baris 179): 22 warna.
 /// Jangan memegang borrow `PALETTE` melewati pemanggilan Win32 atau fungsi lain yang juga menyentuhnya.
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -240,17 +240,17 @@ impl Palette {
     };
 }
 
-/// Global `C` (`win12shell.cpp:179`).
+/// Global `C` (`aethershell.cpp:179`).
 pub static PALETTE: SyncCell<RefCell<Palette>> = SyncCell::new(RefCell::new(Palette::ZERO));
 
 // ---------------------------------------------------------------- ukuran DPI dan timer
 
-/// `S(v)` (`win12shell.cpp:113`): ukuran 96 DPI diskalakan ke DPI layar lalu dibulatkan.
+/// `S(v)` (`aethershell.cpp:113`): ukuran 96 DPI diskalakan ke DPI layar lalu dibulatkan.
 pub fn s(v: f32) -> i32 {
     (v * DPI.get() as f32 / 96.0).round() as i32
 }
 
-/// `SF(v)` (`win12shell.cpp:114`): versi float tanpa pembulatan.
+/// `SF(v)` (`aethershell.cpp:114`): versi float tanpa pembulatan.
 pub fn sf(v: f32) -> f32 {
     v * DPI.get() as f32 / 96.0
 }
@@ -265,14 +265,14 @@ pub fn kill_timer(id: i32) {
     let _ = unsafe { KillTimer(Some(MSG.get()), id as usize) };
 }
 
-/// `TrimSoon()` (`win12shell.cpp:110`): pangkas working set sekali, 3 detik setelah panel/notch ditutup.
+/// `TrimSoon()` (`aethershell.cpp:110`): pangkas working set sekali, 3 detik setelah panel/notch ditutup.
 pub fn trim_soon() {
     set_timer(T_TRIM, 3000);
 }
 
 // ---------------------------------------------------------------- jendela berlapis (C1: 64–84)
 
-/// `IsLayeredOurs(h)` (`win12shell.cpp:69`): jendela berlapis milik kita (prop "w12l").
+/// `IsLayeredOurs(h)` (`aethershell.cpp:69`): jendela berlapis milik kita (prop "w12l").
 pub fn is_layered_ours(h: HWND) -> bool {
     if h.0.is_null() {
         return false;
@@ -282,7 +282,7 @@ pub fn is_layered_ours(h: HWND) -> bool {
     !v.0.is_null()
 }
 
-/// `W12Invalidate(h, r, erase)` (`win12shell.cpp:70`). Dipakai sebagai pengganti `InvalidateRect` di seluruh shell.
+/// `W12Invalidate(h, r, erase)` (`aethershell.cpp:70`). Dipakai sebagai pengganti `InvalidateRect` di seluruh shell.
 pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     if is_layered_ours(h) {
         let flag = to_wide_z("w12p");
@@ -296,7 +296,7 @@ pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     unsafe { InvalidateRect(Some(h), rect.map(|r| r as *const RECT), erase) }.as_bool()
 }
 
-/// `W12Update(h)` (`win12shell.cpp:78`). Dipakai sebagai pengganti `UpdateWindow` di seluruh shell.
+/// `W12Update(h)` (`aethershell.cpp:78`). Dipakai sebagai pengganti `UpdateWindow` di seluruh shell.
 pub fn w12_update(h: HWND) -> bool {
     if is_layered_ours(h) {
         let flag = to_wide_z("w12p");
@@ -311,7 +311,7 @@ pub fn w12_update(h: HWND) -> bool {
 
 // ---------------------------------------------------------------- konfigurasi (C1: 116–170)
 
-/// `LoadSettings()` (`win12shell.cpp:139`).
+/// `LoadSettings()` (`aethershell.cpp:139`).
 pub fn load_settings() {
     let mode = ini_int("shell", "mode", MODE_DOCK);
     MODE.set(if (0..=2).contains(&mode) { mode } else { MODE_SEGMENTED });
@@ -360,7 +360,7 @@ fn bit_str(on: bool) -> &'static str {
     if on { "1" } else { "0" }
 }
 
-/// `SaveSettings()` (`win12shell.cpp:159`).
+/// `SaveSettings()` (`aethershell.cpp:159`).
 pub fn save_settings() {
     ini_write("shell", "mode", &MODE.get().to_string());
     ini_write("shell", "small", bit_str(SMALL.get()));
@@ -378,10 +378,10 @@ pub fn save_settings() {
 
 // ---------------------------------------------------------------- LoadTheme (C1: 269–294)
 
-/// `LoadTheme()` (`win12shell.cpp:269`): kaca Mica (bila belum tampilan layar penuh), palet, lalu aksen.
+/// `LoadTheme()` (`aethershell.cpp:269`): kaca Mica (bila belum tampilan layar penuh), palet, lalu aksen.
 pub fn load_theme() {
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
-        // win12shell.cpp:271 `g_glassOk = MicaLoad();`
+        // aethershell.cpp:271 `g_glassOk = MicaLoad();`
         GLASS_OK.set(super::core_c2::mica_load());
     }
     let light = THEME_PREF.get() == 2 || (THEME_PREF.get() == 0 && windows_uses_light());
@@ -432,9 +432,9 @@ pub fn load_theme() {
     load_accent_colors();
 }
 
-// ---------------------------------------------------------------- warna dan tema (C1: win12shell.cpp 184–294)
+// ---------------------------------------------------------------- warna dan tema (C1: aethershell.cpp 184–294)
 
-/// `RGBA(r, g, b, a)` (`win12shell.cpp:184`): komponen 0–255 dibagi 255.
+/// `RGBA(r, g, b, a)` (`aethershell.cpp:184`): komponen 0–255 dibagi 255.
 pub fn rgba(r: i32, g: i32, b: i32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: r as f32 / 255.0,
@@ -444,7 +444,7 @@ pub fn rgba(r: i32, g: i32, b: i32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
-/// `WindowsUsesLight()` (`win12shell.cpp:186`). Default 1 bila registri tidak terbaca.
+/// `WindowsUsesLight()` (`aethershell.cpp:186`). Default 1 bila registri tidak terbaca.
 pub fn windows_uses_light() -> bool {
     reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -469,7 +469,7 @@ pub fn glass_wanted() -> bool {
     GLASS.get() && windows_transparency()
 }
 
-/// `WindowsAccentColor()` (`win12shell.cpp:194`): AccentColorMenu, lalu DWM\AccentColor, lalu 0xFFD47800.
+/// `WindowsAccentColor()` (`aethershell.cpp:194`): AccentColorMenu, lalu DWM\AccentColor, lalu 0xFFD47800.
 pub fn windows_accent_color() -> D2D1_COLOR_F {
     let packed = reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
@@ -481,7 +481,7 @@ pub fn windows_accent_color() -> D2D1_COLOR_F {
     rgba(c.r as i32, c.g as i32, c.b as i32, 1.0)
 }
 
-/// `AccentTint(base, target, amount)` (`win12shell.cpp:208`): interpolasi linear, alfa 1.0.
+/// `AccentTint(base, target, amount)` (`aethershell.cpp:208`): interpolasi linear, alfa 1.0.
 pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: base.r + (target.r - base.r) * amount,
@@ -491,7 +491,7 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
     }
 }
 
-/// `LoadAccentColors()` (`win12shell.cpp:216`).
+/// `LoadAccentColors()` (`aethershell.cpp:216`).
 pub fn load_accent_colors() {
     let light = LIGHT.get();
     let accent = windows_accent_color();
@@ -519,12 +519,12 @@ pub fn load_accent_colors() {
     p.dot = accent_ink;
 }
 
-/// `ColorChannel8(float)` (`win12shell.cpp:230`): dibulatkan lalu dijepit ke 0–255.
+/// `ColorChannel8(float)` (`aethershell.cpp:230`): dibulatkan lalu dijepit ke 0–255.
 pub fn color_channel8(value: f32) -> u8 {
     (value * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// `WallpaperTintedSurface(base, amount)` (`win12shell.cpp:238`): alfa `base` dipertahankan.
+/// `WallpaperTintedSurface(base, amount)` (`aethershell.cpp:238`): alfa `base` dipertahankan.
 pub fn wallpaper_tinted_surface(base: D2D1_COLOR_F, amount: u8) -> D2D1_COLOR_F {
     let surface = W12Rgb8 {
         r: color_channel8(base.r),
@@ -540,7 +540,7 @@ pub fn wallpaper_tinted_surface(base: D2D1_COLOR_F, amount: u8) -> D2D1_COLOR_F 
     }
 }
 
-/// `ApplyWallpaperSurfaceTint()` (`win12shell.cpp:246`).
+/// `ApplyWallpaperSurfaceTint()` (`aethershell.cpp:246`).
 pub fn apply_wallpaper_surface_tint() {
     let light = LIGHT.get();
     let veil = wallpaper_tinted_surface(THEME_VEIL_BASE.get(), if light { 28 } else { 72 });
@@ -1060,7 +1060,7 @@ pub fn d2d_bitmap_from_wic(rt: &ID2D1DCRenderTarget, wic: &IWICBitmapSource) -> 
     }
 }
 
-/// `IconBitmap` (win12shell.cpp:519-532): bitmap D2D dari sumber WIC (PBGRA, DitherNone, palette Custom),
+/// `IconBitmap` (aethershell.cpp:519-532): bitmap D2D dari sumber WIC (PBGRA, DitherNone, palette Custom),
 /// di-cache per generasi `RT_GEN`. Cache dipakai hanya bila `bmp` ada (C :522). Generasi tetap disimpan walau
 /// pembuatan gagal (C :530), sehingga pembuatan dicoba lagi pada panggilan berikutnya.
 /// Deviasi: C++ tidak memeriksa `g_rt`; di sini bila `RT` belum ada hasilnya None (tanpa crash).
@@ -1342,9 +1342,9 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
         let si: IShellItem = unsafe { SHCreateItemFromParsingName(pcw(&wl), None::<&IBindCtx>) }.ok()?;
         app_from_shell_item(&si, &mut a);
         if entry.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
-            // PORT: pin Explorer dialihkan ke win12files.exe (native) bila ada. explorer.exe tidak dipakai di sini
-            // karena akan menyalakan shell Explorer (taskbar/desktop) saat Win12 menjadi shell.
-            let wf = format!("{}\\win12files.exe", DIR.borrow());
+            // PORT: pin Explorer dialihkan ke aetherfiles.exe (native) bila ada. explorer.exe tidak dipakai di sini
+            // karena akan menyalakan shell Explorer (taskbar/desktop) saat AetherRS menjadi shell.
+            let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
             let wwf = to_wide_z(&wf);
             // SAFETY: wwf berakhir NUL dan hidup selama pemanggilan.
             if FILES_OWN.get() && unsafe { GetFileAttributesW(pcw(&wwf)) } != INVALID_FILE_ATTRIBUTES {
@@ -1384,10 +1384,10 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
     a.icon.src = icon_from_parsing_name(&path, src_px());
     a.exe = lower(&a.exe);
     // Pin berupa jalur explorer.exe (atau pintasannya) diperlakukan sama dengan pin AUMID Explorer: jendela
-    // win12files masuk ke ikon yang sama, dan klik membuka win12files (bukan shell Explorer).
+    // aetherfiles masuk ke ikon yang sama, dan klik membuka aetherfiles (bukan shell Explorer).
     let explorer = lower(&format!("{}\\explorer.exe", windows_directory()));
     if a.exe == explorer && FILES_OWN.get() {
-        let wf = format!("{}\\win12files.exe", DIR.borrow());
+        let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
         let wwf = to_wide_z(&wf);
         // SAFETY: wwf berakhir NUL dan hidup selama pemanggilan.
         if unsafe { GetFileAttributesW(pcw(&wwf)) } != INVALID_FILE_ATTRIBUTES {
@@ -1768,12 +1768,12 @@ fn resolve_window(w: &mut WinInfo) {
     }
     w.aumid = aumid;
     w.exe = lower(&exe);
-    // Deploy mengganti nama win12files yang sedang berjalan menjadi "win12files-before-deploy-*.exe";
+    // Deploy mengganti nama aetherfiles yang sedang berjalan menjadi "aetherfiles-before-deploy-*.exe";
     // jendela proses lama itu tetap milik ikon File Explorer (2026-11-19: ikon dok terpisah tanpa ikon).
     let dir = lower(&DIR.borrow());
     if let Some(name) = w.exe.strip_prefix(&format!("{}\\", dir)) {
-        if name.starts_with("win12files") && name.ends_with(".exe") && name != "win12files.exe" {
-            w.exe = format!("{}\\win12files.exe", dir);
+        if name.starts_with("aetherfiles") && name.ends_with(".exe") && name != "aetherfiles.exe" {
+            w.exe = format!("{}\\aetherfiles.exe", dir);
         }
     }
     if !w.aumid.is_empty() {

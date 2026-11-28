@@ -1,4 +1,4 @@
-//! Port of win12files.cpp:518-618 (FmWndProc) and 642-653 (FmMsgProc).
+//! Port of aetherfiles.cpp:518-618 (FmWndProc) and 642-653 (FmMsgProc).
 //! Pattern: each branch returns Option<LRESULT>; None means DefWindowProcW. The fn bodies are already unsafe (edition 2021).
 
 use std::cell::RefCell;
@@ -251,7 +251,7 @@ fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
     }
 }
 
-/// WM_CREATE (win12files.cpp:541-566): two EDITs, the default font, then fill the bar.
+/// WM_CREATE (aetherfiles.cpp:541-566): two EDITs, the default font, then fill the bar.
 fn on_create(h: HWND) -> LRESULT {
     if fm_win_of(h).is_none() {
         return LRESULT(-1);
@@ -478,7 +478,7 @@ fn on_search_done(h: HWND, lp: LPARAM) -> LRESULT {
 
 const FM_TIMER_TRIM: usize = 7;
 
-/// Release the win12files process working set (SetProcessWorkingSetSize -1,-1 = EmptyWorkingSet).
+/// Release the aetherfiles process working set (SetProcessWorkingSetSize -1,-1 = EmptyWorkingSet).
 fn fm_trim() {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
@@ -508,7 +508,7 @@ fn on_command(h: HWND, wp: WPARAM) {
     }
 }
 
-/// Window proc frame file manager (FmWndProc, win12files.cpp:518-618).
+/// Window proc frame file manager (FmWndProc, aetherfiles.cpp:518-618).
 pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Window buttons (min/max/close) are drawn and hit-tested by DWM in the extended frame area.
     // Window button clicks are handled here (DwmDefWindowProc does not always recognize them, see caption_button_at).
@@ -689,7 +689,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
-/// WM_COPYDATA contents from a second instance (win12files.cpp:642-653 and 621-627).
+/// WM_COPYDATA contents from a second instance (aetherfiles.cpp:642-653 and 621-627).
 fn on_copy_data(lp: LPARAM) -> LRESULT {
     let cds = lp.0 as *const COPYDATASTRUCT;
     if cds.is_null() {
@@ -710,7 +710,7 @@ fn on_copy_data(lp: LPARAM) -> LRESULT {
     LRESULT(1)
 }
 
-/// Window proc of the hidden message window (FmMsgProc, win12files.cpp:642-653).
+/// Window proc of the hidden message window (FmMsgProc, aetherfiles.cpp:642-653).
 pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         return on_copy_data(lp);

@@ -725,7 +725,7 @@ pub fn run() -> i32 {
         ev_filter: 0,
         events: Vec::new(),
         reg_root: RegRoot::Hkcu,
-        reg_path: "Software\\Win12Shell".into(),
+        reg_path: "Software\\AetherRS".into(),
         reg_subs: Vec::new(),
         reg_vals: Vec::new(),
         sel_reg_val: None,

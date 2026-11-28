@@ -54,26 +54,26 @@ fn parse_n_sesuai_sumber() {
 fn parse_cmd_sesuai_sumber() {
     let mut comp = -9;
     let mut n = -9;
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --shell")), &mut comp, &mut n), 0);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycles start 20")), &mut comp, &mut n), 0);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --shell")), &mut comp, &mut n), 0);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycles start 20")), &mut comp, &mut n), 0);
     assert_eq!(w12_diag_parse_cmd(Some(&wide("xx--diag-cycle start 20")), &mut comp, &mut n), 0);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle start 20")), &mut comp, &mut n), 1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle start 20")), &mut comp, &mut n), 1);
     assert!(comp == W12DIAG_START && n == 20);
     assert_eq!(
-        w12_diag_parse_cmd(Some(&wide("\"C:\\w12\\win12shell.exe\" --diag-cycle taskview 100")), &mut comp, &mut n),
+        w12_diag_parse_cmd(Some(&wide("\"C:\\w12\\aethershell.exe\" --diag-cycle taskview 100")), &mut comp, &mut n),
         1
     );
     assert!(comp == W12DIAG_TASKVIEW && n == 100);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle\tqs\t5")), &mut comp, &mut n), 1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle\tqs\t5")), &mut comp, &mut n), 1);
     assert!(comp == W12DIAG_QS && n == 5);
     assert_eq!(w12_diag_parse_cmd(Some(&wide("--diag-cycles x --diag-cycle panel 3")), &mut comp, &mut n), 1);
     assert!(comp == W12DIAG_PANEL && n == 3);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle")), &mut comp, &mut n), -1);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle start")), &mut comp, &mut n), -1);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle bogus 20")), &mut comp, &mut n), -1);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle start 0")), &mut comp, &mut n), -1);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle start 101")), &mut comp, &mut n), -1);
-    assert_eq!(w12_diag_parse_cmd(Some(&wide("win12shell.exe --diag-cycle flyout 2x")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle start")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle bogus 20")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle start 0")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle start 101")), &mut comp, &mut n), -1);
+    assert_eq!(w12_diag_parse_cmd(Some(&wide("aethershell.exe --diag-cycle flyout 2x")), &mut comp, &mut n), -1);
 }
 
 #[test]

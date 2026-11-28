@@ -706,7 +706,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             });
             if let Some(p) = open_path {
-                let files_exe = crate::aether_settings::model::install_dir().join("win12files.exe");
+                let files_exe = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
                 if files_exe.is_file() {
                     let _ = std::process::Command::new(files_exe).arg(&p).spawn();
                 } else {

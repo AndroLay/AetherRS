@@ -1,6 +1,6 @@
 //! Catatan ke `boot.log` di folder exe.
 //!
-//! Pengganti `Log()` di win12boot.c (baris 34) dan `DiagLog()` di w12diag.inc (baris 26).
+//! Pengganti `Log()` di aetherboot.c (baris 34) dan `DiagLog()` di w12diag.inc (baris 26).
 //! Format sama dengan C++: "YYYY-MM-DD HH:MM:SS pesan\r\n" dalam UTF-8, mode append.
 //! Kegagalan tulis diabaikan (sama seperti versi C++).
 

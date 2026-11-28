@@ -1,9 +1,9 @@
-//! Menu konteks aplikasi Start (2026-11-15): perintah Win12 di atas, lalu "Opsi lainnya" berisi menu shell asli.
+//! Menu konteks aplikasi Start (2026-11-15): perintah AetherRS di atas, lalu "Opsi lainnya" berisi menu shell asli.
 //!
 //! Perintah: Buka, Jalankan sebagai administrator, Sematkan/Lepas dari Start, Sematkan/Lepas dari taskbar,
 //! Buka lokasi file, Salin jalur, Pengaturan aplikasi, Copot pemasangan. Verba shell yang sama (runas,
 //! opencontainer, uninstall) dipakai bila tersedia. Verba pin milik Explorer dibuang dari submenu karena
-//! menyematkan ke taskbar/Start Explorer, bukan Win12.
+//! menyematkan ke taskbar/Start Explorer, bukan AetherRS.
 
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
@@ -171,7 +171,7 @@ fn exec(verb: &str, file: &str, params: &str) -> bool {
     h.0 as isize > 32
 }
 
-/// Jalankan perintah Win12. Mengembalikan false bila `cmd` bukan milik menu ini.
+/// Jalankan perintah AetherRS. Mengembalikan false bila `cmd` bukan milik menu ini.
 /// `invoke_shell(id)` menjalankan perintah shell (id 1-based) lewat IContextMenu milik pemanggil.
 pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) -> bool {
     match cmd {
@@ -241,7 +241,7 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
         app.name
     ));
     // SAFETY: msg hidup selama pemanggilan.
-    let r = unsafe { MessageBoxW(None, pcw(&msg), w!("Win12"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) };
+    let r = unsafe { MessageBoxW(None, pcw(&msg), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) };
     if r != IDYES {
         return;
     }

@@ -1,7 +1,7 @@
 //! Mode Jalankan di Start (awalan `>`): riwayat perintah dan pelengkapan jalur dengan Tab.
 //! Win+R membuka Start langsung di mode ini (pengganti dialog Run bawaan; dialog bawaan tetap jadi cadangan).
 //!
-//! Riwayat disimpan di HKCU\Software\Win12Shell `RunHistory` (baris dipisah '\n', terbaru dulu, maks. 25).
+//! Riwayat disimpan di HKCU\Software\AetherRS `RunHistory` (baris dipisah '\n', terbaru dulu, maks. 25).
 
 use super::prelude::*;
 use crate::query::{w12_query_classify, W12Q_CMD};

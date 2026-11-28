@@ -49,7 +49,7 @@ fn tombol_win_termasuk_layar_penuh() {
 }
 
 #[test]
-fn pintasan_start_diarahkan_ke_win12() {
+fn pintasan_start_diarahkan_ke_aether() {
     assert_eq!(w12_start_shortcut_action(true, false, false, true, false, true), W12_STARTKEY_TOGGLE);
     assert_eq!(w12_start_shortcut_action(false, true, false, true, false, true), W12_STARTKEY_SEARCH);
     assert_eq!(w12_start_shortcut_action(false, false, true, true, false, true), W12_STARTKEY_TOGGLE);
@@ -60,7 +60,7 @@ fn pintasan_start_diarahkan_ke_win12() {
 }
 
 #[test]
-fn trim_start_native_hanya_saat_win12_memiliki_pintasan() {
+fn trim_start_native_hanya_saat_aether_memiliki_pintasan() {
     assert!(!w12_can_trim_native_start_working_set(false, true, false, true));
     assert!(!w12_can_trim_native_start_working_set(true, false, false, true));
     assert!(!w12_can_trim_native_start_working_set(true, true, true, true));

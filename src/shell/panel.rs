@@ -278,7 +278,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         let created = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                w!("Win12ShellPanel"),
+                w!("AetherRSShellPanel"),
                 w!(""),
                 WS_POPUP,
                 0,

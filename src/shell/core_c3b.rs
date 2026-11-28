@@ -1,4 +1,4 @@
-//! Port `win12shell.cpp:3338-3960` (SetMode s.d. UpdateForeground).
+//! Port `aethershell.cpp:3338-3960` (SetMode s.d. UpdateForeground).
 //! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H02.
 //! ShellModeStart/Stop dipanggil dari core_c4b (startup dan keluar). Autostart dipanggil dari menu bila bukan mode shell.
 //! Tidak ada penulisan `Winlogon\Shell` di rentang ini. ShellModeConfigured hanya membaca.
@@ -153,10 +153,10 @@ pub fn open_aether_settings(page: Option<&str>) {
 }
 
 // ---------------------------------------------------------------- autostart (menu "Start with Windows")
-// Sumber kebenaran: win12-startup.ps1 (shortcut Startup atau tugas "\Win12 Shell" saat masuk). Shell hanya membaca
+// Sumber kebenaran: aether-startup.ps1 (shortcut Startup atau tugas "\AetherRS" saat masuk). Shell hanya membaca
 // keadaannya saat menu dibuka. PORT: shell tidak lagi menulis autostart (tanpa PowerShell dari Rust).
 
-/// `AutostartTask()`: -1 tidak ada, 0 nonaktif, 1 aktif. Tugas terjadwal "\Win12 Shell".
+/// `AutostartTask()`: -1 tidak ada, 0 nonaktif, 1 aktif. Tugas terjadwal "\AetherRS".
 pub fn autostart_task() -> i32 {
     let ts: ITaskService = match unsafe {
         CoCreateInstance(&CLSID_TASK_SCHED, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
@@ -167,7 +167,7 @@ pub fn autostart_task() -> i32 {
     let mut r = -1;
     let v = VARIANT::default();
     let root = BSTR::from("\\");
-    let name = BSTR::from("Win12 Shell");
+    let name = BSTR::from("AetherRS");
     if unsafe { ts.Connect(&v, &v, &v, &v) }.is_ok() {
         if let Ok(f) = unsafe { ts.GetFolder(&root) } {
             if let Ok(t) = unsafe { f.GetTask(&name) } {
@@ -197,7 +197,7 @@ pub fn autostart_on() -> bool {
     let Some(dir) = startup_dir() else {
         return false;
     };
-    let lnk = format!("{}\\Win12 Shell.lnk", dir);
+    let lnk = format!("{}\\AetherRS.lnk", dir);
     if !std::path::Path::new(&lnk).exists() {
         return false;
     }
@@ -208,7 +208,7 @@ pub fn autostart_on() -> bool {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"),
-            w!("Win12 Shell.lnk"),
+            w!("AetherRS.lnk"),
             RRF_RT_REG_BINARY,
             None,
             Some(b.as_mut_ptr() as *mut c_void),
@@ -221,16 +221,16 @@ pub fn autostart_on() -> bool {
     (b[0] & 1) == 0
 }
 
-/// `ShellModeConfigured()`: HKCU Winlogon\Shell memuat win12boot.exe. Hanya membaca.
+/// `ShellModeConfigured()`: HKCU Winlogon\Shell memuat aetherboot.exe. Hanya membaca.
 pub fn shell_mode_configured() -> bool {
     crate::reg::get_string(r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "Shell")
-        .map(|v| v.to_lowercase().contains("win12boot.exe"))
+        .map(|v| v.to_lowercase().contains("aetherboot.exe"))
         .unwrap_or(false)
 }
 
-// PORT: `AutostartScript` dan `AutostartSet` (C++ win12shell.cpp:3524) dihapus. Keduanya menjalankan
-// powershell.exe dengan win12-startup.ps1, dan shell Rust tidak lagi menjalankan PowerShell. Ubah autostart
-// secara manual lewat win12-startup.ps1 di luar shell. Item menu abu-abu dan hanya menampilkan keadaan.
+// PORT: `AutostartScript` dan `AutostartSet` (C++ aethershell.cpp:3524) dihapus. Keduanya menjalankan
+// powershell.exe dengan aether-startup.ps1, dan shell Rust tidak lagi menjalankan PowerShell. Ubah autostart
+// secara manual lewat aether-startup.ps1 di luar shell. Item menu abu-abu dan hanya menampilkan keadaan.
 
 // ---------------------------------------------------------------- ikon menu (glyph Segoe MDL2)
 /// `GlyphBitmap(g)`: bitmap 32 bit 16x16 berisi satu glyph ikon menu.
@@ -300,7 +300,7 @@ fn menu_flags(base: MENU_ITEM_FLAGS, extra: MENU_ITEM_FLAGS, on: bool) -> MENU_I
     }
 }
 
-/// `MainMenu(owner, pt, fromTop)`: menu utama Win12 (klik kanan taskbar atau desktop).
+/// `MainMenu(owner, pt, fromTop)`: menu utama AetherRS (klik kanan taskbar atau desktop).
 pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let (Ok(m), Ok(sub)) = (unsafe { CreatePopupMenu() }, unsafe { CreatePopupMenu() }) else {
         return;
@@ -348,7 +348,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     // Mode shell: autostart diatur lewat skrip saja. Aktif hanya bila bukan mode shell dan skrip ada.
     let as_shell = shell_mode_configured();
     let auto_on = as_shell || autostart_on();
-    // PORT: item hanya menampilkan keadaan; shell tidak menjalankan PowerShell. Ubah lewat win12-startup.ps1 manual.
+    // PORT: item hanya menampilkan keadaan; shell tidak menjalankan PowerShell. Ubah lewat aether-startup.ps1 manual.
     let auto_flags = menu_flags(
         menu_flags(MF_STRING, MF_CHECKED, auto_on),
         MF_GRAYED,
@@ -414,7 +414,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_EXIT => {
             let _ = unsafe { PostMessageW(Some(MSG.get()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
-        // PORT: C++ win12shell.cpp:3524 `AutostartSet(!autoOn)` dihapus. Item CMD_AUTOSTART abu-abu, jadi tidak
+        // PORT: C++ aethershell.cpp:3524 `AutostartSet(!autoOn)` dihapus. Item CMD_AUTOSTART abu-abu, jadi tidak
         // bisa diklik, dan shell tidak menjalankan PowerShell sehingga tidak ada penulisan HKCU Winlogon\Shell.
         _ => {}
     }
@@ -449,7 +449,7 @@ pub fn desk_menu(pt: POINT) {
     super::desk_icons::desk_background_menu(pt);
 }
 
-/// `DeskProc`: WNDPROC jendela desktop "Progman" Win12.
+/// `DeskProc`: WNDPROC jendela desktop "Progman" AetherRS.
 pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // 0x052C from live wallpaper apps (Wallpaper Engine, Lively): layers behind the icons.
     if let Some(r) = super::wallapps::wallapps_on_message(h, m) {
@@ -505,7 +505,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 desk_wall_load();
                 let _ = unsafe { InvalidateRect(Some(h), None, true) };
             } else if wp.0 == SPI_SETWORKAREA.0 as usize {
-                // Area kerja berubah (bilah Win12): ikon desktop dihitung ulang saat WM_PAINT.
+                // Area kerja berubah (bilah AetherRS): ikon desktop dihitung ulang saat WM_PAINT.
                 let _ = unsafe { InvalidateRect(Some(h), None, true) };
             }
         }
@@ -860,7 +860,7 @@ pub fn dock_number(n: i32) {
     }
 }
 
-/// `OpenFolderWindow(path)`: buka `win12files.exe` bila `FILES_OWN` dan berkasnya ada; selain itu `explorer.exe`.
+/// `OpenFolderWindow(path)`: buka `aetherfiles.exe` bila `FILES_OWN` dan berkasnya ada; selain itu `explorer.exe`.
 /// `path` kosong berarti tanpa argumen lokasi.
 pub fn open_folder_window(path: &str) {
     let has_path = !path.is_empty();
@@ -868,7 +868,7 @@ pub fn open_folder_window(path: &str) {
     let wdir = to_wide_z(&dir);
     let mut exe: Option<Vec<u16>> = None;
     if FILES_OWN.get() {
-        let wexe = to_wide_z(&format!("{dir}\\win12files.exe"));
+        let wexe = to_wide_z(&format!("{dir}\\aetherfiles.exe"));
         // SAFETY: wexe NUL-terminated dan hidup selama pemanggilan.
         if unsafe { GetFileAttributesW(pcw(&wexe)) } != INVALID_FILE_ATTRIBUTES {
             exe = Some(wexe);
@@ -883,7 +883,7 @@ pub fn open_folder_window(path: &str) {
                 ShellExecuteW(None, w!("open"), pcw(&wexe), arg_ptr, pcw(&wdir), SW_SHOWNORMAL);
             }
             None => {
-                // PORT: di mode shell explorer.exe tidak dipakai, karena akan menyalakan shell Explorer. Tanpa win12files,
+                // PORT: di mode shell explorer.exe tidak dipakai, karena akan menyalakan shell Explorer. Tanpa aetherfiles,
                 // Win+E/folder tidak membuka apa pun (perilaku baru; dilaporkan).
                 if SHELL_MODE.get() {
                     return;
@@ -969,7 +969,7 @@ pub fn toggle_pin(s: &App) {
         }
     }
     save_apps();
-    start_lists_invalidate(); // C: TogglePin (win12shell.cpp:3761)
+    start_lists_invalidate(); // C: TogglePin (aethershell.cpp:3761)
     relayout();
 }
 
@@ -1470,7 +1470,7 @@ pub fn update_foreground(force: bool) {
     if fs {
         // Dock tidak tampil saat fullscreen: lepas buffer dan kecilkan working set.
         release_mem();
-        // C++ win12shell.cpp:3949 memanggil TrimWorkingSet(true) langsung (bukan TrimSoon).
+        // C++ aethershell.cpp:3949 memanggil TrimWorkingSet(true) langsung (bukan TrimSoon).
         crate::shell::core_c4::trim_working_set(true);
     }
     apply_pills(false);

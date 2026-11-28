@@ -70,11 +70,11 @@ pub fn shot_area_start() {
     SA_DRAG.set(None);
     SA_CUR.set((0, 0));
     let hi = HI.get();
-    // SAFETY: kelas Win12ShotArea sudah didaftarkan; jendela top-level tanpa parent.
+    // SAFETY: kelas AetherRSShotArea sudah didaftarkan; jendela top-level tanpa parent.
     let made = unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            w!("Win12ShotArea"),
+            w!("AetherRSShotArea"),
             w!(""),
             WS_POPUP | WS_VISIBLE,
             vx,
@@ -113,7 +113,7 @@ fn sa_register() -> bool {
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_CROSS) } {
         wc.hCursor = cur;
     }
-    wc.lpszClassName = w!("Win12ShotArea");
+    wc.lpszClassName = w!("AetherRSShotArea");
     // SAFETY: wc hidup selama pemanggilan.
     let ok = unsafe { RegisterClassExW(&wc) } != 0;
     SA_REG.set(ok);

@@ -45,7 +45,7 @@ pub fn menu_theme(dark: bool) {
     }
 }
 
-/// Remember the normal window rectangle and maximized state under `HKCU\Software\Win12Shell\<key>`.
+/// Remember the normal window rectangle and maximized state under `HKCU\Software\AetherRS\<key>`.
 /// `normal` is the placement saved before full screen, if the window is full screen now.
 pub fn save_window(h: HWND, key: &str, normal: Option<WINDOWPLACEMENT>) {
     let wp = normal.or_else(|| {

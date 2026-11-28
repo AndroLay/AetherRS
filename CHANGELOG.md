@@ -5,8 +5,8 @@
 ### Added
 - Asynchronous workers for GSMTC media (`media_worker.rs`), notifications (`notif_worker.rs`), network changes (`net_watch.rs`), and synced LRCLIB lyrics in the notch (`lyrics.rs`).
 - Emoji dataset (`emoji_data.rs`) and Start menu context actions (`start_ctx.rs`).
-- `win12files` upgrades: custom chrome (`chrome.rs`), extra panels (`extras.rs`), embedded `F4` ConPTY terminal with folder sync (`term.rs`), per-folder view state persistence (`viewstate.rs`), folder watcher (`watch.rs`), and thumbnails (`thumbs.rs`).
-- Operational scripts: `win12-files-assoc.ps1`, `uninstall-win12-rust.ps1`, `pack-release.ps1`, `-KeepBackups` & `-RestorePoint` flags in `deploy-win12-rust.ps1`, and GitHub Actions CI.
+- `aetherfiles` upgrades: custom chrome (`chrome.rs`), extra panels (`extras.rs`), embedded `F4` ConPTY terminal with folder sync (`term.rs`), per-folder view state persistence (`viewstate.rs`), folder watcher (`watch.rs`), and thumbnails (`thumbs.rs`).
+- Operational scripts: `aether-files-assoc.ps1`, `uninstall-aetherrs.ps1`, `pack-release.ps1`, `-KeepBackups` & `-RestorePoint` flags in `deploy-aetherrs.ps1`, and GitHub Actions CI.
 
 ### Fixed
 - Replaced cross-thread `SyncCell` globals (`HI`, `MSG`, `WIN_KEY`, `SHELL_MODE`, `QUITTING`, `KB_*`, and `filesearch.rs` worker state) with atomic wrappers and `Mutex` in `src/sync.rs`.

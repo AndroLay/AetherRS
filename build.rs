@@ -1,5 +1,5 @@
-//! Build script: links the Win12Shell manifest (DPI PerMonitorV2, Common Controls v6, supportedOS)
-//! into the `win12shell` bin via windres. Source: `win12shell.rc` from the C++ project only holds the manifest
+//! Build script: links the AetherRSShell manifest (DPI PerMonitorV2, Common Controls v6, supportedOS)
+//! into the `aethershell` bin via windres. Source: `aethershell.rc` from the C++ project only holds the manifest
 //! (RT_MANIFEST, ID 1) and has no icon.
 //! `assets/aethersettings.rc` (icon + manifest + version) is linked into the `aethersettings` bin.
 //! Link args are set per bin (`rustc-link-arg-bin`), so other bins are unaffected.
@@ -10,8 +10,8 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=win12shell.rc");
-    println!("cargo:rerun-if-changed=win12shell.manifest");
+    println!("cargo:rerun-if-changed=aethershell.rc");
+    println!("cargo:rerun-if-changed=aethershell.manifest");
     for f in [
         "aethersettings.rc", "aethersettings.manifest", "aethersettings.ico",
         "aethertaskmgr.rc", "aethertaskmgr.manifest",
@@ -34,7 +34,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=assets/logo/aetherrs.ico");
     for ico in [
-        "win12files.ico", "aethertaskmgr.ico", "aetherphotos.ico", "aethermedia.ico",
+        "aetherfiles.ico", "aethertaskmgr.ico", "aetherphotos.ico", "aethermedia.ico",
         "aethercleanup.ico", "aethernotepad.ico", "aethercalc.ico", "aetherclock.ico",
         "aethersnip.ico", "aetherpaint.ico", "aethervolmixer.ico", "aethercopy.ico",
         "aetheradmin.ico", "aethersearch.ico", "aethercam.ico", "aethersetup.ico",
@@ -44,23 +44,23 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is not set"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is not set"));
-    let obj = out_dir.join("win12shell_res.o");
+    let obj = out_dir.join("aethershell_res.o");
 
     // Can be overridden with the WINDRES env var when windres is not on PATH.
     let windres = env::var("WINDRES").unwrap_or_else(|_| "windres".to_string());
 
-    // Run from the project folder so `1 24 "win12shell.manifest"` resolves.
+    // Run from the project folder so `1 24 "aethershell.manifest"` resolves.
     let status = Command::new(&windres)
         .current_dir(&manifest_dir)
-        .args(["-O", "coff", "-i", "win12shell.rc", "-o"])
+        .args(["-O", "coff", "-i", "aethershell.rc", "-o"])
         .arg(&obj)
         .status()
         .unwrap_or_else(|e| panic!("failed to run {windres}: {e} (install MinGW/msys64 or set the WINDRES env var)"));
     if !status.success() {
-        panic!("windres failed to process win12shell.rc (status: {status})");
+        panic!("windres failed to process aethershell.rc (status: {status})");
     }
 
-    println!("cargo:rustc-link-arg-bin=win12shell={}", obj.display());
+    println!("cargo:rustc-link-arg-bin=aethershell={}", obj.display());
     // Embed Common Controls v6 manifest into integration tests so comctl32 v6 imports
     // (TaskDialogIndirect, SetWindowSubclass) from lib w12 resolve at test startup.
     println!("cargo:rustc-link-arg-tests={}", obj.display());
@@ -111,19 +111,19 @@ fn main() {
     }
 
     // Version info (FileDescription) for bins without their own .rc, so Task Manager (Windows or
-    // AetherRS) shows the proper name instead of the internal exe name "win12...".
+    // AetherRS) shows the proper name instead of the internal exe name "aetherrs...".
     for (bin, desc) in [
-        ("win12shell", "AetherRS Shell"),
-        ("win12files", "File Explorer"),
+        ("aethershell", "AetherRS Shell"),
+        ("aetherfiles", "File Explorer"),
         // Shown in Windows "Startup apps" (Run entry), where the user expects just "AetherRS".
-        ("win12boot", "AetherRS"),
-        ("win12guard", "AetherRS Guard"),
-        ("win12gov", "AetherRS Governor"),
+        ("aetherboot", "AetherRS"),
+        ("aetherguard", "AetherRS Guard"),
+        ("aethergov", "AetherRS Governor"),
     ] {
         let rc = out_dir.join(format!("{bin}_ver.rc"));
         // File Explorer gets the authentic Windows File Explorer folder icon; other shell binaries get the AetherRS logo.
-        let ico = if bin == "win12files" {
-            manifest_dir.join("assets").join("icons").join("win12files.ico")
+        let ico = if bin == "aetherfiles" {
+            manifest_dir.join("assets").join("icons").join("aetherfiles.ico")
         } else {
             manifest_dir.join("assets").join("logo").join("aetherrs.ico")
         };

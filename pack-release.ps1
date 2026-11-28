@@ -29,7 +29,7 @@ if ($Build) {
     }
 }
 
-$bins = @('win12shell.exe', 'win12files.exe', 'win12boot.exe', 'win12gov.exe', 'win12guard.exe')
+$bins = @('aethershell.exe', 'aetherfiles.exe', 'aetherboot.exe', 'aethergov.exe', 'aetherguard.exe')
 $relDir = Join-Path $proj 'target\release'
 foreach ($b in $bins) {
     $p = Join-Path $relDir $b
@@ -46,7 +46,7 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 foreach ($b in $bins) {
     Copy-Item -LiteralPath (Join-Path $relDir $b) -Destination (Join-Path $stageDir $b) -Force
 }
-foreach ($f in @('LICENSE', 'CHANGELOG.md', 'win12-files-assoc.ps1', 'uninstall-win12-rust.ps1')) {
+foreach ($f in @('LICENSE', 'CHANGELOG.md', 'aether-files-assoc.ps1', 'uninstall-aetherrs.ps1')) {
     $src = Join-Path $proj $f
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination (Join-Path $stageDir $f) -Force

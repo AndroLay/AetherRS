@@ -368,10 +368,10 @@ fn st_idx_enumerate() -> Vec<StIdxEntry> {
             if name.is_empty() || id.is_empty() {
                 continue;
             }
-            // "File Explorer" dibuka sebagai File Explorer yang diubah (shell_open_with) bila [files] own=1; kata lama (Win12 Explorer, AetherRS Files) tetap bisa dicari.
+            // "File Explorer" dibuka sebagai File Explorer yang diubah (shell_open_with) bila [files] own=1; kata lama (AetherRS Explorer, AetherRS Files) tetap bisa dicari.
             let explorer = id.eq_ignore_ascii_case("Microsoft.Windows.Explorer");
             let name = if explorer { "File Explorer".to_string() } else { name };
-            let search = if explorer { format!("{name} Win12 Explorer AetherRS Files") } else { name.clone() };
+            let search = if explorer { format!("{name} AetherRS Explorer AetherRS Files") } else { name.clone() };
             let Some(fields) = w12_search_build_fields(&search) else {
                 continue;
             };
@@ -1453,7 +1453,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         }
     }
 
-    // 2026-11-15: menu Win12 (Buka, admin, sematkan Start/taskbar, lokasi, copot) + "Opsi lainnya" = menu shell.
+    // 2026-11-15: menu AetherRS (Buka, admin, sematkan Start/taskbar, lokasi, copot) + "Opsi lainnya" = menu shell.
     let app = super::start_ctx::ctx_app(parsing, file_hit);
     let mut menu: Option<HMENU> = None;
     if let Ok(m) = unsafe { CreatePopupMenu() } {

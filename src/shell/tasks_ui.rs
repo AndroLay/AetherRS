@@ -568,7 +568,7 @@ pub fn desk_wall_cmd(c: i32) -> bool {
 // ================================================================ desktop virtual
 // Jendela desktop lain disembunyikan (ShowWindowAsync SW_HIDE, tidak bisa menggantung pada aplikasi macet) dan
 // ditampilkan lagi saat kembali. Daftar yang tersembunyi ditulis ke vdesk-hidden.txt (hwnd + pid) agar dipulihkan
-// bila shell berhenti mendadak (oleh shell berikutnya atau win12boot sebelum Explorer cadangan).
+// bila shell berhenti mendadak (oleh shell berikutnya atau aetherboot sebelum Explorer cadangan).
 // Pemetaan: g_vd->VD, g_vdN->VD_N (state.rs), g_vdCount->VD_COUNT (state.rs), g_vdCur->VD_CUR, g_vdFocus->VD_FOCUS.
 
 /// Satu jendela milik desktop virtual (C++ `VdWin`): `d` = indeks desktop, `hid` = sedang disembunyikan.
@@ -955,7 +955,7 @@ pub fn vd_hud() {
         let created = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                w!("Win12Tasks"),
+                w!("AetherRSTasks"),
                 w!(""),
                 WS_POPUP,
                 left,

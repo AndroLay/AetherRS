@@ -1,6 +1,6 @@
 //! Port `w12vdfile.h` (baris 1–44): parser berkas desktop virtual `vdesk-hidden.txt`. Status: lengkap.
 //! Tiap baris `<hwnd hex> <pid desimal>` dipisah CRLF. Buffer diperlakukan seperti string ber-NUL:
-//! indeks di luar panjang slice dibaca sebagai 0. Dipakai `win12boot` (B) lewat `crate::vdfile`.
+//! indeks di luar panjang slice dibaca sebagai 0. Dipakai `aetherboot` (B) lewat `crate::vdfile`.
 
 /// Bayte ke-`i`, atau 0 bila sudah habis (setara NUL terminator di sumber C).
 fn at(s: &[u8], i: usize) -> u8 {

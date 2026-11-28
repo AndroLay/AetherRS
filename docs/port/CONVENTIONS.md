@@ -1,14 +1,14 @@
-# Konvensi port Rust — Win12 Shell
+# Konvensi port Rust — AetherRS
 
-Sumber C++/C (baca saja): `C:\Users\andro\Pictures\win12-shell`
-Hasil port (satu-satunya tempat tulis): `C:\Users\andro\Pictures\win12-shell-rust`
+Sumber C++/C (baca saja): `C:\Users\andro\Pictures\AetherRS`
+Hasil port (satu-satunya tempat tulis): `AetherRS workspace`
 Kepemilikan file: lihat `PORT-MAP.md`.
 
 ## Aturan kerja
 1. Satu penulis per file. Tulis hanya file yang tercantum atas nama kamu di `PORT-MAP.md`.
 2. Jangan ubah `Cargo.toml`, `src/lib.rs`, `src/shell/mod.rs`, `src/files/mod.rs`, `PORT-MAP.md`, `CONVENTIONS.md`. Bila butuh fitur crate `windows` yang belum ada atau modul baru, tulis di laporan akhir.
 3. Jangan sentuh folder sumber. Jangan jalankan `.exe`, skrip `.ps1`, atau `cargo run`. Jangan tulis `HKCU\...\Winlogon\Shell`. Jangan buat service atau scheduled task. Jangan commit/push. Jangan hapus file.
-4. Verifikasi: `cargo check --lib` dari `C:\Users\andro\Pictures\win12-shell-rust` (PATH perlu `$HOME/.cargo/bin` dan `/c/msys64/ucrt64/bin`). Error di file milik orang lain bukan tanggunganmu; saring keluaran dengan `grep` ke nama file kamu.
+4. Verifikasi: `cargo check --lib` dari `AetherRS workspace` (PATH perlu `$HOME/.cargo/bin` dan `/c/msys64/ucrt64/bin`). Error di file milik orang lain bukan tanggunganmu; saring keluaran dengan `grep` ke nama file kamu.
 5. Keterbatasan Haiku: Read maksimal ±200 baris per panggilan (pakai offset/limit); maksimal satu Read atau perintah berkeluaran besar per giliran; jangan pakai `allow_large`; tulis maksimal 1–2 file per respons; satu Write maksimal ±300 baris. File lebih besar: Write kerangka dengan penanda `// @@LANJUT@@` di baris terakhir, lalu Edit yang mengganti penanda itu dengan bagian berikutnya dan penanda baru. Setelah selesai, hapus semua penanda.
 6. Tes: hanya port tes C++ yang ditugaskan (`tests\*_test.cpp` → `tests/<nama>.rs`, memakai `w12::...`). Jalankan `cargo test --test <nama>` untuk file tes kamu.
 7. Laporan akhir maksimal 25 baris: file yang ditulis; perkiraan baris C++ yang diport; bagian yang dilewati atau `todo!()` beserta alasan; hasil `cargo check` untuk file kamu; permintaan (fitur crate, modul, perubahan kontrak).

@@ -1,44 +1,44 @@
-# deploy-win12-rust.ps1 - Build release AetherRS binaries into TEMP, stop the running shell
+# deploy-aetherrs.ps1 - Build release AetherRS binaries into TEMP, stop the running shell
 # gracefully via --exit (never force-killed), install into the target directory, and start the new shell.
 #
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\andro\Pictures\win12-shell-rust\deploy-win12-rust.ps1"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy-aetherrs.ps1"
 #   -SkipBuild   : install existing release binaries without running cargo build.
-#   -InstallDir  : target directory for Rust binaries. Default: win12-shell-rust\install.
+#   -InstallDir  : target directory for Rust binaries. Default: AetherRS\install.
 #                  This script only manages processes from that directory; if another shell build
 #                  is running from a different directory, it exits without touching it.
-#   -Shell       : start the new shell with --shell (full shell mode) even if win12boot is not running.
+#   -Shell       : start the new shell with --shell (full shell mode) even if aetherboot is not running.
 #                  Requires Progman (Explorer desktop) to be absent.
 param(
     [switch]$SkipBuild,
     [switch]$Shell,
-    [string]$InstallDir = 'C:\Users\andro\Pictures\win12-shell-rust\install',
+    [string]$InstallDir = (Join-Path $PSScriptRoot 'install'),
     [int]$KeepBackups = 5,
     [switch]$RestorePoint
 )
 
 $ErrorActionPreference = 'Stop'
-$proj      = 'C:\Users\andro\Pictures\win12-shell-rust'
+$proj      = $PSScriptRoot
 $dir       = $InstallDir
-$src       = Join-Path $env:TEMP 'win12build-rust'
+$src       = Join-Path $env:TEMP 'aetherrs-build'
 $ts        = Get-Date -Format 'yyyyMMdd-HHmmss'
-$shellPath = Join-Path $dir 'win12shell.exe'
-$newShell  = Join-Path $src 'win12shell.exe'
-$bootPath  = Join-Path $dir 'win12boot.exe'
-$newBoot   = Join-Path $src 'win12boot.exe'
-$filesPath = Join-Path $dir 'win12files.exe'
-$newFiles  = Join-Path $src 'win12files.exe'
+$shellPath = Join-Path $dir 'aethershell.exe'
+$newShell  = Join-Path $src 'aethershell.exe'
+$bootPath  = Join-Path $dir 'aetherboot.exe'
+$newBoot   = Join-Path $src 'aetherboot.exe'
+$filesPath = Join-Path $dir 'aetherfiles.exe'
+$newFiles  = Join-Path $src 'aetherfiles.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
 # AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
-$appExes   = @('aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aetherpaint.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aethersetup.exe')
-$ourKey    = 'HKCU:\Software\Win12Shell'
+$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aetherpaint.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aethersetup.exe')
+$ourKey    = 'HKCU:\Software\AetherRS'
 $stage     = 'init'
-# Full shell mode: win12boot.exe is the login shell and launches "win12shell.exe --shell".
+# Full shell mode: aetherboot.exe is the login shell and launches "aethershell.exe --shell".
 $pasangPrefix = [System.IO.Path]::GetFullPath($dir).TrimEnd('\') + '\'
-$shellMode = @(Get-CimInstance Win32_Process -Filter "Name='win12boot.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+$shellMode = @(Get-CimInstance Win32_Process -Filter "Name='aetherboot.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 
-# Deploy marker: registry + install\updating.flag (win12boot checks both as fallback).
+# Deploy marker: registry + install\updating.flag (aetherboot checks both as fallback).
 $updFlag = Join-Path $dir 'updating.flag'
 function Set-Updating {
     if (-not (Test-Path $ourKey)) { New-Item -Path $ourKey -Force | Out-Null }
@@ -52,14 +52,14 @@ function Clear-Updating {
 
 Add-Type -Name Native -Namespace W12 -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);'
 
-function Get-Win12 {
+function Get-AetherRS {
     # Only processes from this Rust install directory ($pasangPrefix).
-    @(Get-CimInstance Win32_Process -Filter "Name='win12shell.exe' OR Name='win12guard.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) })
+    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) })
 }
 
-function Get-Win12Foreign {
-    # Win12 processes (shell, guard, boot) NOT from this install directory.
-    @(Get-CimInstance Win32_Process -Filter "Name='win12shell.exe' OR Name='win12guard.exe' OR Name='win12boot.exe'" | Where-Object { -not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase)) })
+function Get-AetherRSForeign {
+    # AetherRS processes (shell, guard, boot) NOT from this install directory.
+    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe' OR Name='aetherboot.exe'" | Where-Object { -not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase)) })
 }
 
 function Wait-Until([scriptblock]$cond, [int]$maxMs) {
@@ -85,7 +85,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed. See $cargoLog" }
         }
         finally { Pop-Location }
-        foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe') + $appExes) {
+        foreach ($n in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
             Copy-Item (Join-Path $proj "target\release\$n") (Join-Path $src $n) -Force
         }
         $warn = @(Select-String -Path $cargoLog -Pattern '^warning' -ErrorAction SilentlyContinue).Count
@@ -93,7 +93,7 @@ try {
     }
     # target\release is the source of truth; refresh TEMP copies from it so stale TEMP copies are never deployed.
     New-Item -ItemType Directory -Force -Path $src | Out-Null
-    foreach ($n in @('win12shell.exe', 'win12boot.exe', 'win12files.exe', 'aethersettings.exe') + $appExes) {
+    foreach ($n in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
         $fromTarget = Join-Path $proj "target\release\$n"
         if (Test-Path $fromTarget) { Copy-Item $fromTarget (Join-Path $src $n) -Force }
     }
@@ -108,8 +108,8 @@ try {
         (Join-Path $proj 'build.rs'),
         (Join-Path $proj 'Cargo.toml'),
         (Join-Path $proj 'Cargo.lock'),
-        (Join-Path $proj 'win12shell.rc'),
-        (Join-Path $proj 'win12shell.manifest')
+        (Join-Path $proj 'aethershell.rc'),
+        (Join-Path $proj 'aethershell.manifest')
     )
     $srcList = @($srcList | Where-Object { Test-Path $_ })
     $tSrc = @($srcList | ForEach-Object { (Get-Item $_).LastWriteTime } | Sort-Object | Select-Object -Last 1)[0]
@@ -124,10 +124,10 @@ try {
     "Ready to install: shell $($hashShell.Substring(0,16)), boot $($hashBoot.Substring(0,16)), files $($hashFiles.Substring(0,16))"
 
     # 2b. Abort if a shell/guard/boot from another directory is running.
-    $foreign = @(Get-Win12Foreign)
+    $foreign = @(Get-AetherRSForeign)
     if ($foreign.Count -gt 0) {
         $foreign | ForEach-Object { "  process from another directory: $($_.Name) pid=$($_.ProcessId)" }
-        throw 'A Win12 process from another directory is still running. Close it normally first, then re-run.'
+        throw 'A AetherRS process from another directory is still running. Close it normally first, then re-run.'
     }
 
     # 2c. -Shell is only valid when Progman (Explorer desktop) is absent.
@@ -155,11 +155,11 @@ try {
     # 3. Stop the running shell gracefully via --exit (never force-killed).
     $stage = 'stop-shell'
     if ($shellMode) {
-        'Full shell mode active: win12boot will wait until new binaries are installed.'
+        'Full shell mode active: aetherboot will wait until new binaries are installed.'
         $deployStart = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         Set-Updating
     }
-    $old = Get-Win12 | Where-Object { $_.Name -eq 'win12shell.exe' } | Select-Object -First 1
+    $old = Get-AetherRS | Where-Object { $_.Name -eq 'aethershell.exe' } | Select-Object -First 1
     if ($old) {
         $oldExe = if ($old.ExecutablePath) { $old.ExecutablePath } else { $shellPath }
         "Stopping running shell (pid $($old.ProcessId)) via --exit ..."
@@ -170,8 +170,8 @@ try {
         if ($oldProc -and -not $oldProc.WaitForExit(120000)) { throw "Running shell (pid $($old.ProcessId)) did not exit within 120 seconds." }
         "Previous shell exited after $([math]::Round($swExit.Elapsed.TotalSeconds,1)) s."
     }
-    if (-not (Wait-Until { (Get-Win12).Count -eq 0 } 5000)) {
-        Get-Win12 | ForEach-Object { "  still running: $($_.Name) pid=$($_.ProcessId)" }
+    if (-not (Wait-Until { (Get-AetherRS).Count -eq 0 } 5000)) {
+        Get-AetherRS | ForEach-Object { "  still running: $($_.Name) pid=$($_.ProcessId)" }
         throw 'Previous shell or guard did not stop.'
     }
     'Previous shell and guard stopped.'
@@ -179,22 +179,22 @@ try {
     # 4. Back up the currently installed shell for rollback.
     $stage = 'backup'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    if (Test-Path $shellPath) { Copy-Item $shellPath (Join-Path $dir "win12shell-before-deploy-rust-${ts}.exe") }
+    if (Test-Path $shellPath) { Copy-Item $shellPath (Join-Path $dir "aethershell-before-deploy-rust-${ts}.exe") }
     "Shell backup created with timestamp $ts (if a previous version existed)."
 
     # 5. Install and verify SHA-256 hashes.
     $stage = 'install'
     Copy-Item $newShell $shellPath -Force
-    if ((Get-FileHash $shellPath -Algorithm SHA256).Hash -ne $hashShell) { throw 'win12shell.exe copy does not match the build.' }
-    'win12shell.exe installed and verified.'
-    # win12files.exe may be running: rename aside first so the new build takes effect on next open.
+    if ((Get-FileHash $shellPath -Algorithm SHA256).Hash -ne $hashShell) { throw 'aethershell.exe copy does not match the build.' }
+    'aethershell.exe installed and verified.'
+    # aetherfiles.exe may be running: rename aside first so the new build takes effect on next open.
     if (-not (Test-Path $filesPath) -or (Get-FileHash $filesPath -Algorithm SHA256).Hash -ne $hashFiles) {
         if (Test-Path $filesPath) {
-            Move-Item $filesPath (Join-Path $dir "win12files-before-deploy-rust-${ts}.exe") -Force
+            Move-Item $filesPath (Join-Path $dir "aetherfiles-before-deploy-rust-${ts}.exe") -Force
         }
         Copy-Item $newFiles $filesPath -Force
-        if ((Get-FileHash $filesPath -Algorithm SHA256).Hash -ne $hashFiles) { throw 'win12files.exe copy does not match the build.' }
-        'win12files.exe installed.'
+        if ((Get-FileHash $filesPath -Algorithm SHA256).Hash -ne $hashFiles) { throw 'aetherfiles.exe copy does not match the build.' }
+        'aetherfiles.exe installed.'
     }
     # aethersettings.exe is optional and may be open, so rename aside first.
     if (Test-Path $newSet) {
@@ -226,28 +226,20 @@ try {
     }
     if (-not (Test-Path $bootPath) -or (Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) {
         if (Test-Path $bootPath) {
-            # Running win12boot.exe cannot be overwritten directly; rename aside for next login.
-            Move-Item $bootPath (Join-Path $dir "win12boot-before-deploy-rust-${ts}.exe") -Force
+            # Running aetherboot.exe cannot be overwritten directly; rename aside for next login.
+            Move-Item $bootPath (Join-Path $dir "aetherboot-before-deploy-rust-${ts}.exe") -Force
         }
         Copy-Item $newBoot $bootPath -Force
-        if ((Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) { throw 'win12boot.exe copy does not match the build.' }
-        if ($shellMode) { 'New win12boot.exe installed; takes effect on next sign-in.' } else { 'win12boot.exe installed.' }
+        if ((Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) { throw 'aetherboot.exe copy does not match the build.' }
+        if ($shellMode) { 'New aetherboot.exe installed; takes effect on next sign-in.' } else { 'aetherboot.exe installed.' }
     }
 
-    # 5a. Startup entry name: rename legacy "Win12Shell" Run entry to "AetherRS".
+    # 5a. Ensure Run\AetherRS points to the current aetherboot.exe in this install directory.
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $oldRun = (Get-ItemProperty -LiteralPath $runKey -Name 'Win12Shell' -ErrorAction SilentlyContinue).Win12Shell
-    if ($oldRun -and $oldRun -match 'win12boot\.exe') {
-        $kind = (Get-Item -LiteralPath $runKey).GetValueKind('Win12Shell')
-        New-ItemProperty -LiteralPath $runKey -Name 'AetherRS' -Value $oldRun -PropertyType $kind -Force | Out-Null
-        Remove-ItemProperty -LiteralPath $runKey -Name 'Win12Shell'
-        $approvedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-        $state = (Get-ItemProperty -LiteralPath $approvedKey -Name 'Win12Shell' -ErrorAction SilentlyContinue).Win12Shell
-        if ($state) {
-            New-ItemProperty -LiteralPath $approvedKey -Name 'AetherRS' -Value ([byte[]]$state) -PropertyType Binary -Force | Out-Null
-            Remove-ItemProperty -LiteralPath $approvedKey -Name 'Win12Shell'
-        }
-        'Startup entry renamed: Win12Shell -> AetherRS.'
+    $curRun = (Get-ItemProperty -LiteralPath $runKey -Name 'AetherRS' -ErrorAction SilentlyContinue).AetherRS
+    if ($curRun -and $curRun -like "*$dir*boot.exe*" -and $curRun -notlike '*aetherboot.exe*') {
+        New-ItemProperty -LiteralPath $runKey -Name 'AetherRS' -Value "`"$bootPath`" --switch --login" -PropertyType String -Force | Out-Null
+        'Updated Run\AetherRS startup entry to aetherboot.exe.'
     }
 
     # 5a2. Start menu folder "AetherRS": AetherRS Settings and the on/off switches.
@@ -269,9 +261,9 @@ try {
         $lnk.Description = $s.Desc
         $lnk.Save()
     }
-    $oldMenu = Join-Path $programs 'Win12 Shell'
+    $oldMenu = Join-Path $programs 'AetherRS'
     if (Test-Path -LiteralPath $oldMenu) {
-        foreach ($n in @('Win12 On.lnk', 'Win12 Off.lnk')) {
+        foreach ($n in @('AetherRS On.lnk', 'AetherRS Off.lnk')) {
             Remove-Item -LiteralPath (Join-Path $oldMenu $n) -ErrorAction SilentlyContinue
         }
         if (-not (Get-ChildItem -LiteralPath $oldMenu -Force)) { Remove-Item -LiteralPath $oldMenu }
@@ -279,7 +271,7 @@ try {
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).
     if ($KeepBackups -gt 0) {
-        foreach ($pfx in @('win12shell-before-deploy-rust-*.exe', 'win12files-before-deploy-rust-*.exe', 'win12boot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe', 'aethercleanup-before-deploy-rust-*.exe', 'aethernotepad-before-deploy-rust-*.exe', 'aethercalc-before-deploy-rust-*.exe', 'aetherclock-before-deploy-rust-*.exe', 'aethersnip-before-deploy-rust-*.exe', 'aetherpaint-before-deploy-rust-*.exe', 'aethervolmixer-before-deploy-rust-*.exe', 'aethercopy-before-deploy-rust-*.exe', 'aetheradmin-before-deploy-rust-*.exe', 'aethersearch-before-deploy-rust-*.exe', 'aethercam-before-deploy-rust-*.exe', 'aethersetup-before-deploy-rust-*.exe')) {
+        foreach ($pfx in @('aethershell-before-deploy-rust-*.exe', 'aetherfiles-before-deploy-rust-*.exe', 'aetherboot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe', 'aethercleanup-before-deploy-rust-*.exe', 'aethernotepad-before-deploy-rust-*.exe', 'aethercalc-before-deploy-rust-*.exe', 'aetherclock-before-deploy-rust-*.exe', 'aethersnip-before-deploy-rust-*.exe', 'aetherpaint-before-deploy-rust-*.exe', 'aethervolmixer-before-deploy-rust-*.exe', 'aethercopy-before-deploy-rust-*.exe', 'aetheradmin-before-deploy-rust-*.exe', 'aethersearch-before-deploy-rust-*.exe', 'aethercam-before-deploy-rust-*.exe', 'aethersetup-before-deploy-rust-*.exe')) {
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -Skip $KeepBackups |
@@ -287,12 +279,12 @@ try {
         }
     }
 
-    # 6. Start the new shell. In full shell mode, win12boot restarts it with --shell.
+    # 6. Start the new shell. In full shell mode, aetherboot restarts it with --shell.
     $stage = 'start'
     if ($shellMode) {
         $bootLog = Join-Path $dir 'boot.log'
         $seen = Wait-Until { @(Get-Content -LiteralPath $bootLog -Tail 8 -ErrorAction SilentlyContinue | Where-Object { ($_ -like '*deploy: menunggu shell baru*' -or $_ -like '*deploy: waiting*') -and $_ -ge $deployStart }).Count -gt 0 } 5000
-        if (-not $seen) { 'Note: win12boot did not log deploy pause within 5 s.' }
+        if (-not $seen) { 'Note: aetherboot did not log deploy pause within 5 s.' }
         Clear-Updating
     }
     else {
@@ -302,12 +294,12 @@ try {
             if ($Shell) { Start-Process -FilePath $shellPath -ArgumentList '--shell' } else { Start-Process -FilePath $shellPath }
         }
     }
-    if (-not (Wait-Until { @(Get-Win12 | Where-Object { $_.Name -eq 'win12shell.exe' }).Count -gt 0 } 30000)) { throw 'New shell did not start within 30 seconds.' }
-    $pillUp = Wait-Until { [W12.Native]::FindWindow('Win12ShellPill', $null).ToInt64() -ne 0 } 8000
+    if (-not (Wait-Until { @(Get-AetherRS | Where-Object { $_.Name -eq 'aethershell.exe' }).Count -gt 0 } 30000)) { throw 'New shell did not start within 30 seconds.' }
+    $pillUp = Wait-Until { [W12.Native]::FindWindow('AetherRSShellPill', $null).ToInt64() -ne 0 } 8000
 
     # 7. Summary.
     $stage = 'summary'
-    $sp = Get-Win12 | Where-Object { $_.Name -eq 'win12shell.exe' } | Select-Object -First 1
+    $sp = Get-AetherRS | Where-Object { $_.Name -eq 'aethershell.exe' } | Select-Object -First 1
     "Shell running: pid $($sp.ProcessId) from $($sp.ExecutablePath)"
     if ($sp -and $sp.ExecutablePath -and (Get-FileHash $sp.ExecutablePath -Algorithm SHA256).Hash -eq $hashShell) {
         'Running process matches the deployed build (SHA256 OK).'
@@ -315,7 +307,7 @@ try {
         'WARNING: running process does NOT match the newly deployed build. Check manually.'
     }
     if ($pillUp) { 'Dock pill detected (UI active).' } else { 'WARNING: dock pill not detected yet. Check the display.' }
-    $startup = Join-Path $dir 'win12-startup.ps1'
+    $startup = Join-Path $dir 'aether-startup.ps1'
     if (Test-Path $startup) {
         & $startup -Action Status | Where-Object { $_ -like 'Autostart*' -or $_ -like 'WARNING*' -or $_ -like 'PERINGATAN*' }
     }
@@ -324,7 +316,7 @@ try {
 }
 catch {
     "FAILED at stage '$stage': $($_.Exception.Message)"
-    if ($shellMode) { Clear-Updating; 'Full shell mode: win12boot will restart win12shell.exe from the install directory.' }
+    if ($shellMode) { Clear-Updating; 'Full shell mode: aetherboot will restart aethershell.exe from the install directory.' }
     if ($Shell -and -not $shellMode -and $stage -eq 'start') { 'Full shell mode (-Shell) failed to start. Check boot.log.' }
     if ($stage -eq 'build' -or $stage -eq 'verify-build') {
         'Running shell was not touched and installed files were not replaced.'
@@ -333,10 +325,10 @@ catch {
         'Installed files were not replaced. Running shell was not force-stopped.'
     }
     else {
-        if (Test-Path (Join-Path $dir "win12shell-before-deploy-rust-${ts}.exe")) {
-            "To roll back: copy win12shell-before-deploy-rust-${ts}.exe over win12shell.exe and launch win12shell.exe."
+        if (Test-Path (Join-Path $dir "aethershell-before-deploy-rust-${ts}.exe")) {
+            "To roll back: copy aethershell-before-deploy-rust-${ts}.exe over aethershell.exe and launch aethershell.exe."
         }
-        'If the shell is not running, launch win12shell.exe from the install directory.'
+        'If the shell is not running, launch aethershell.exe from the install directory.'
     }
     exit 1
 }

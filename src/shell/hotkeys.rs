@@ -440,7 +440,7 @@ fn shell_exec(verb: Option<&str>, file: &str, params: Option<&str>, dir: Option<
 fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     const APPS: &str = "shell:AppsFolder\\";
     // explorer.exe and control.exe called without special arguments would start the Explorer shell in shell mode.
-    // Both are redirected to win12files (IExplorerBrowser), which can also host Control Panel. Other arguments
+    // Both are redirected to aetherfiles (IExplorerBrowser), which can also host Control Panel. Other arguments
     // (e.g. `explorer /select,...`, `control ncpa.cpl`) are left unchanged.
     let base = target.rsplit(['\\', '/']).next().unwrap_or(target);
     let arg = args.map(str::trim).unwrap_or("");
@@ -538,7 +538,7 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     }
     // The "File Explorer" entry from AppsFolder (Start, search, all apps list) always opens
     // File Explorer, like the dock pin and Win+E. open_folder_window falls back to explorer.exe only outside
-    // shell mode when win12files.exe is missing.
+    // shell mode when aetherfiles.exe is missing.
     if args.is_none() && target.eq_ignore_ascii_case("shell:AppsFolder\\Microsoft.Windows.Explorer") {
         crate::shell::core_c3b::open_folder_window("");
         return;
@@ -549,7 +549,7 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     let r = shell_exec(None, target, args, None);
     if r == 31 && args.is_none() && std::path::Path::new(target).is_file() {
         // SE_ERR_NOASSOC: launch AetherRS's centered scrollable Open With picker directly.
-        let exe = crate::log::exe_dir().join("win12files.exe");
+        let exe = crate::log::exe_dir().join("aetherfiles.exe");
         if exe.is_file() {
             let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
         }
@@ -558,18 +558,18 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
 
 // ---------------------------------------------------------------- "needs Explorer" message and mode switching
 
-/// Control Panel (category view), opened in win12files in shell mode.
+/// Control Panel (category view), opened in aetherfiles in shell mode.
 const CONTROL_PANEL_PATH: &str = "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}";
 
-/// HKCU key for the switch message (Software\Win12Shell).
-const WIN12_KEY: &str = "Software\\Win12Shell";
+/// HKCU key for the switch message (Software\AetherRS).
+const AETHER_KEY: &str = "Software\\AetherRS";
 
-/// win12boot instance mutex name (opened with SYNCHRONIZE).
-const BOOT_MUTEX: &str = "Win12BootSingleInstance";
+/// aetherboot instance mutex name (opened with SYNCHRONIZE).
+const BOOT_MUTEX: &str = "AetherRSBootSingleInstance";
 
-/// Path of win12boot.exe in the app folder (BootExePath). None when the file is missing.
+/// Path of aetherboot.exe in the app folder (BootExePath). None when the file is missing.
 pub fn boot_exe_path() -> Option<String> {
-    let p = format!("{}\\win12boot.exe", DIR.borrow());
+    let p = format!("{}\\aetherboot.exe", DIR.borrow());
     let w = to_wide_z(&p);
     // SAFETY: w is NUL-terminated and lives for the call.
     let attr = unsafe { GetFileAttributesW(pcw(&w)) };
@@ -619,7 +619,7 @@ pub fn hk_need_explorer(target: String) {
     let text = to_wide_z(&format!(
         "{name} adalah app Windows modern (UWP) yang hanya bisa dibuka saat Explorer berjalan.\n\n\
          Beralih ke Windows biasa sekarang? Jendela app yang terbuka tetap ada, dan {name} dibuka setelah Explorer siap.\n\n\
-         Kembali ke Win12 penuh nanti: Start > Win12 penuh, atau klik kanan dok > Beralih ke Win12 penuh."
+         Kembali ke AetherRS penuh nanti: Start > AetherRS penuh, atau klik kanan dok > Beralih ke AetherRS penuh."
     ));
     let caption = to_wide_z("AetherRS");
     // SAFETY: text and caption are NUL-terminated and live for the call.
@@ -637,8 +637,8 @@ pub fn hk_need_explorer(target: String) {
 }
 
 /// Temporary Explorer (2026-11-18, user request): shell mode is handed to Explorer so UWP apps can show.
-/// win12boot sees the `TempExplorer` flag, runs Explorer + regular Win12, opens `target`, then returns to
-/// full Win12 once no UWP app windows remain.
+/// aetherboot sees the `TempExplorer` flag, runs Explorer + regular AetherRS, opens `target`, then returns to
+/// full AetherRS once no UWP app windows remain.
 pub fn hk_temp_explorer(target: String) {
     if !SHELL_MODE.get() {
         shell_open(&target);
@@ -648,8 +648,8 @@ pub fn hk_temp_explorer(target: String) {
     shell_switch_to_windows(Some(&target));
 }
 
-/// ShellSwitchToWindows: shell mode -> regular Windows. win12boot sees exit code 0 and starts Explorer.
-/// `pending` (may be None) is opened by win12boot after the Explorer taskbar appears (HKCU\Software\Win12Shell OpenAfterSwitch).
+/// ShellSwitchToWindows: shell mode -> regular Windows. aetherboot sees exit code 0 and starts Explorer.
+/// `pending` (may be None) is opened by aetherboot after the Explorer taskbar appears (HKCU\Software\AetherRS OpenAfterSwitch).
 /// Does nothing outside shell mode.
 pub fn shell_switch_to_windows(pending: Option<&str>) {
     if !SHELL_MODE.get() {
@@ -657,10 +657,10 @@ pub fn shell_switch_to_windows(pending: Option<&str>) {
     }
     match pending.filter(|p| !p.is_empty()) {
         Some(p) => {
-            crate::reg::set_string(WIN12_KEY, "OpenAfterSwitch", p);
+            crate::reg::set_string(AETHER_KEY, "OpenAfterSwitch", p);
         }
         None => {
-            crate::reg::delete_value(WIN12_KEY, "OpenAfterSwitch");
+            crate::reg::delete_value(AETHER_KEY, "OpenAfterSwitch");
         }
     }
     let mname = to_wide_z(BOOT_MUTEX);
@@ -682,7 +682,7 @@ pub fn shell_switch_to_windows(pending: Option<&str>) {
     let _ = unsafe { PostMessageW(Some(MSG.get()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
-/// NormalSwitchToShell: regular Windows -> full Win12. Ask for confirmation, then run win12boot --switch.
+/// NormalSwitchToShell: regular Windows -> full AetherRS. Ask for confirmation, then run aetherboot --switch.
 pub fn normal_switch_to_shell() {
     if SHELL_MODE.get() {
         return;
@@ -691,7 +691,7 @@ pub fn normal_switch_to_shell() {
         return;
     };
     let text = to_wide_z(
-        "Explorer akan ditutup dan Win12 menjadi shell penuh sampai Anda beralih kembali.\n\n\
+        "Explorer akan ditutup dan AetherRS menjadi shell penuh sampai Anda beralih kembali.\n\n\
          Jendela File Explorer yang terbuka ikut tertutup; jendela app lain tetap terbuka.\n\
          Kembali ke Windows biasa: Win+X > Beralih ke Windows biasa.\n\nLanjutkan?",
     );
@@ -725,7 +725,7 @@ fn desk_ada_app_tampil() -> bool {
     false
 }
 
-/// ShowDesktopToggle (win12shell.cpp:3648), changed: while some app is still visible (including ones opened after
+/// ShowDesktopToggle (aethershell.cpp:3648), changed: while some app is still visible (including ones opened after
 /// a previous Win+D, e.g. Task Manager), minimize all of them and MERGE them into the restore list. Restore only
 /// when no app is visible anymore. Before, one old window that was still minimized made the second press
 /// always restore, and new windows were not minimized.
@@ -903,7 +903,7 @@ fn hk_calendar() {
 
 // ---------------------------------------------------------------- Win+, : intip desktop
 
-// Topmost window holding a DWM thumbnail of the Win12 desktop (DESK). Source: g_hkPeekWnd, g_hkPeekTh, g_hkPeekT0.
+// Topmost window holding a DWM thumbnail of the AetherRS desktop (DESK). Source: g_hkPeekWnd, g_hkPeekTh, g_hkPeekT0.
 static HK_PEEK_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static HK_PEEK_TH: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
 static HK_PEEK_T0: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
@@ -964,7 +964,7 @@ fn hk_peek() {
         }
         // SAFETY: BLACK_BRUSH is a stock GDI object (no need to delete).
         wc.hbrBackground = HBRUSH(unsafe { GetStockObject(BLACK_BRUSH) }.0);
-        wc.lpszClassName = w!("Win12Peek");
+        wc.lpszClassName = w!("AetherRSPeek");
         // SAFETY: wc lives for the call.
         HK_PEEK_REG.set(unsafe { RegisterClassExW(&wc) } != 0);
     }
@@ -980,11 +980,11 @@ fn hk_peek() {
     }
     let r = mi.rcWork;
     let (cw, ch) = (r.right - r.left, r.bottom - r.top);
-    // SAFETY: the Win12Peek class is already registered; top-level window without a parent.
+    // SAFETY: the AetherRSPeek class is already registered; top-level window without a parent.
     let hwnd = match unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("Win12Peek"),
+            w!("AetherRSPeek"),
             w!(""),
             WS_POPUP,
             r.left,
@@ -1522,7 +1522,7 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm | sm, b'M' as u32, HK_RESTOREALL, 0, 0, "");
     hk_add(&mut t, wm, VK_HOME.0 as u32, HK_MINOTHERS, 0, 0, "");
     hk_add(&mut t, wm, VK_OEM_COMMA.0 as u32, HK_PEEK, 0, 0, "");
-    hk_add(&mut t, wm, b'W' as u32, HK_SHELLKEY, b'D' as i32, 0, ""); // Win12 widgets live on the desktop: show the desktop
+    hk_add(&mut t, wm, b'W' as u32, HK_SHELLKEY, b'D' as i32, 0, ""); // AetherRS widgets live on the desktop: show the desktop
     hk_add(&mut t, wm, b'T' as u32, HK_CYCLE, 1, 0, "");
     hk_add(&mut t, wm | sm, b'T' as u32, HK_CYCLE, -1, 0, "");
     hk_add(&mut t, wm, b'B' as u32, HK_TRAY, 0, 0, "");

@@ -442,7 +442,7 @@ fn unregister(app: &App) {
 }
 
 /// Make the registry match the settings (register switched-on apps, remove the others). Cheap when nothing
-/// changed: the state is stamped in `HKCU\Software\Win12Shell\AppsRegistered`.
+/// changed: the state is stamped in `HKCU\Software\AetherRS\AppsRegistered`.
 pub fn sync() {
     let dir = crate::aether_settings::model::install_dir();
     let state: Vec<String> = APPS.iter().map(|a| format!("{}={}", a.key, enabled(a) as u8)).collect();

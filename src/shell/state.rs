@@ -1,4 +1,4 @@
-//! Global dan konstanta shell bersama. Sumber: win12shell.cpp dan .inc (lihat docs/port/shell-split.md).
+//! Global dan konstanta shell bersama. Sumber: aethershell.cpp dan .inc (lihat docs/port/shell-split.md).
 //! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
 
 use std::cell::{Cell, RefCell};
@@ -259,7 +259,7 @@ pub const PK_AUMID: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
     pid: 5,
 };
-// win12shell.cpp:545 PK_TARGET
+// aethershell.cpp:545 PK_TARGET
 pub const PK_TARGET: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
     pid: 2,
@@ -342,7 +342,7 @@ pub static TF_SC: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(R
 pub static TF_XSC: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_MEDC: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_T2: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
-// Ditambah integrator (Tahap B): g_tfClock, g_tfDate, g_tfMed (win12shell.cpp:305-308) dan g_startStops (:302).
+// Ditambah integrator (Tahap B): g_tfClock, g_tfDate, g_tfMed (aethershell.cpp:305-308) dan g_startStops (:302).
 pub static TF_CLOCK: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_DATE: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_MED: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
@@ -481,7 +481,7 @@ pub static HUD: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::nu
 pub static EXPLORER_ON_EXIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIN_KEY_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 
-// Enum dari sumber (diverifikasi: w12notch.inc:24-27, w12overlay.inc:5, win12shell.cpp:773, 1480).
+// Enum dari sumber (diverifikasi: w12notch.inc:24-27, w12overlay.inc:5, aethershell.cpp:773, 1480).
 pub const NT_IDLE: i32 = 0;
 pub const NT_PEEK: i32 = 1;
 pub const NT_HUD: i32 = 2;

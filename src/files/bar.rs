@@ -1,4 +1,4 @@
-//! Source: w12fm_bar.inc:1-840 (used by win12files.cpp). Full port.
+//! Source: w12fm_bar.inc:1-840 (used by aetherfiles.cpp). Full port.
 //! Deviation: GetPrivateProfileStringW via kernel32 FFI (the Win32_System_WindowsProgramming feature is now enabled, the declaration stays local).
 
 use std::ffi::c_void;

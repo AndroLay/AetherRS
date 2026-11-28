@@ -2,13 +2,13 @@
 # verify its top-level window appears visibly, close it cleanly with WM_CLOSE,
 # and verify exit code 0.
 param(
-    [string]$InstallDir = 'C:\Users\andro\Pictures\win12-shell-rust\install'
+    [string]$InstallDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install')
 )
 
 $ErrorActionPreference = 'Stop'
 
 # Mute media during smoke test and restore afterwards (per docs/HANDOFF.md).
-$regKey = 'HKCU:\Software\Win12Shell'
+$regKey = 'HKCU:\Software\AetherRS'
 $hadMute = $null -ne (Get-ItemProperty -LiteralPath $regKey -Name MediaMuted -ErrorAction SilentlyContinue)
 if (-not (Test-Path $regKey)) { New-Item $regKey -Force | Out-Null }
 Set-ItemProperty -LiteralPath $regKey -Name MediaMuted -Value 1 -Type DWord
