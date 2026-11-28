@@ -6,13 +6,13 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::core::{BOOL, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
-    GetDC, InvalidateRect, ReleaseDC, SelectObject, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
+    DeleteObject, EndPaint, GetDC, InvalidateRect, ReleaseDC, SelectObject, StretchDIBits,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
@@ -70,6 +70,7 @@ enum Tool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     NewCapture,
+    CaptureWindow,
     DelayNext,
     OpenFile,
     Tool(Tool),
@@ -349,6 +350,102 @@ fn capture_screen_buf(hide_hwnd: HWND, delay_sec: u32) -> Option<ImageBuf> {
     }
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn PrintWindow(hwnd: HWND, hdcblt: HDC, nflags: u32) -> i32;
+}
+
+fn list_capturable_windows(self_hwnd: HWND) -> Vec<(HWND, String)> {
+    struct Ctx {
+        self_hwnd: HWND,
+        out: Vec<(HWND, String)>,
+    }
+    unsafe extern "system" fn cb(w: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        if ctx.out.len() >= 20 || w == ctx.self_hwnd {
+            return BOOL(1);
+        }
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return BOOL(1);
+        }
+        let mut cloaked: u32 = 0;
+        let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4);
+        if cloaked != 0 {
+            return BOOL(1);
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(w, &mut rc).is_err() || (rc.right - rc.left) < 80 || (rc.bottom - rc.top) < 60 {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(w, &mut buf) as usize;
+        if n == 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&buf[..n]).trim().to_string();
+        if title.is_empty() || title == "Program Manager" {
+            return BOOL(1);
+        }
+        ctx.out.push((w, title));
+        BOOL(1)
+    }
+    let mut ctx = Ctx { self_hwnd, out: Vec::new() };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.out
+}
+
+fn capture_window_buf(target: HWND, delay_sec: u32) -> Option<ImageBuf> {
+    if delay_sec > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(delay_sec as u64 * 1000));
+    }
+    unsafe {
+        let mut rc = RECT::default();
+        GetWindowRect(target, &mut rc).ok()?;
+        let w = (rc.right - rc.left).max(1);
+        let h = (rc.bottom - rc.top).max(1);
+        let sdc = GetDC(None);
+        let mdc = CreateCompatibleDC(Some(sdc));
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let out = if let Ok(bmp) = CreateDIBSection(Some(mdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(mdc, HGDIOBJ(bmp.0));
+            let ok = PrintWindow(target, mdc, 2 /* PW_RENDERFULLCONTENT */) != 0
+                || PrintWindow(target, mdc, 0) != 0;
+            SelectObject(mdc, old);
+            if ok && !bits.is_null() {
+                let mut px = vec![0u32; (w * h) as usize];
+                std::ptr::copy_nonoverlapping(bits as *const u32, px.as_mut_ptr(), px.len());
+                for p in &mut px {
+                    *p |= 0xFF00_0000;
+                }
+                let _ = DeleteObject(HGDIOBJ(bmp.0));
+                Some(ImageBuf { w, h, px })
+            } else {
+                let _ = DeleteObject(HGDIOBJ(bmp.0));
+                None
+            }
+        } else {
+            None
+        };
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+        out
+    }
+}
+
 fn pick_open(owner: HWND) -> Option<PathBuf> {
     let dlg: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
     let n1 = to_wide_z("Images (*.png;*.jpg;*.bmp)");
@@ -452,37 +549,39 @@ impl AppState {
             hits.push((r, hit));
         };
 
-        let mut x = 12.0f32;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "+ New", true, Hit::NewCapture);
-        x += 70.0;
+        let mut x = 10.0f32;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 56.0, bottom: 42.0 }, "+ New", true, Hit::NewCapture);
+        x += 61.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "Window", false, Hit::CaptureWindow);
+        x += 69.0;
         let d_lbl = if self.delay_sec == 0 { "0s".into() } else { format!("{}s", self.delay_sec) };
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 40.0, bottom: 42.0 }, &d_lbl, self.delay_sec > 0, Hit::DelayNext);
-        x += 46.0;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 56.0, bottom: 42.0 }, "Open", false, Hit::OpenFile);
-        x += 64.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 36.0, bottom: 42.0 }, &d_lbl, self.delay_sec > 0, Hit::DelayNext);
+        x += 41.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 48.0, bottom: 42.0 }, "Open", false, Hit::OpenFile);
+        x += 54.0;
 
         for (t, lbl, w) in [
-            (Tool::Pen, "Pen", 50.0),
-            (Tool::Highlighter, "Highlight", 76.0),
-            (Tool::RectShape, "Box", 48.0),
-            (Tool::Arrow, "Arrow", 58.0),
-            (Tool::Eraser, "Erase", 56.0),
+            (Tool::Pen, "Pen", 44.0),
+            (Tool::Highlighter, "Mark", 50.0),
+            (Tool::RectShape, "Box", 42.0),
+            (Tool::Arrow, "Arrow", 52.0),
+            (Tool::Eraser, "Erase", 48.0),
         ] {
             draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + w, bottom: 42.0 }, lbl, self.tool == t, Hit::Tool(t));
-            x += w + 6.0;
+            x += w + 5.0;
         }
-        x += 6.0;
+        x += 4.0;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
-            let sr = Rect { left: x, top: 15.0, right: x + 22.0, bottom: 37.0 };
-            c.circle(x + 11.0, 26.0, 9.0, rgba(r, g, b, 1.0));
+            let sr = Rect { left: x, top: 15.0, right: x + 20.0, bottom: 37.0 };
+            c.circle(x + 10.0, 26.0, 8.5, rgba(r, g, b, 1.0));
             if self.color_idx == i {
-                c.stroke(Rect { left: x - 1.0, top: 14.0, right: x + 23.0, bottom: 38.0 }, 12.0, text, 2.0);
+                c.stroke(Rect { left: x - 1.0, top: 14.0, right: x + 21.0, bottom: 38.0 }, 11.0, text, 2.0);
             }
             hits.push((sr, Hit::Color(i)));
-            x += 26.0;
+            x += 23.0;
         }
-        x += 6.0;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 52.0, bottom: 42.0 }, &format!("{}px", SIZES[self.size_idx]), false, Hit::SizeNext);
+        x += 4.0;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 44.0, bottom: 42.0 }, &format!("{}px", SIZES[self.size_idx]), false, Hit::SizeNext);
 
         // Right-aligned Undo / Copy / Save
         let save_r = Rect { left: self.w - 74.0, top: 10.0, right: self.w - 12.0, bottom: 42.0 };
@@ -720,7 +819,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     if let Some(idx) = st.hit_at(dx, dy) {
                         let hit = st.hits[idx].1;
                         match hit {
-                            Hit::NewCapture | Hit::OpenFile | Hit::Save => deferred_hit = Some(hit),
+                            Hit::NewCapture | Hit::CaptureWindow | Hit::OpenFile | Hit::Save => deferred_hit = Some(hit),
                             Hit::DelayNext => {
                                 st.delay_sec = match st.delay_sec {
                                     0 => 3,
@@ -783,6 +882,51 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     let _ = InvalidateRect(Some(h), None, false);
                                 }
                             });
+                        }
+                    }
+                    Hit::CaptureWindow => {
+                        let wins = list_capturable_windows(h);
+                        if wins.is_empty() {
+                            STATE.with(|c| {
+                                if let Some(st) = c.borrow_mut().as_mut() {
+                                    st.status = "No other visible windows found to capture".into();
+                                    let _ = InvalidateRect(Some(h), None, false);
+                                }
+                            });
+                        } else if let Ok(menu) = CreatePopupMenu() {
+                            for (i, (_, title)) in wins.iter().enumerate() {
+                                let short: String = if title.chars().count() > 50 {
+                                    format!("{}...", title.chars().take(47).collect::<String>())
+                                } else {
+                                    title.clone()
+                                };
+                                let tw = to_wide_z(&short);
+                                let _ = AppendMenuW(menu, MF_STRING, i + 1, pcw(&tw));
+                            }
+                            let mut pt = POINT { x: px as i32, y: py as i32 };
+                            let _ = ClientToScreen(h, &mut pt);
+                            let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, h, None).0 as usize;
+                            let _ = DestroyMenu(menu);
+                            if picked > 0 && picked <= wins.len() {
+                                let (target, ref title) = wins[picked - 1];
+                                let dsec = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.delay_sec));
+                                if let Some(img) = capture_window_buf(target, dsec) {
+                                    let msg = format!("Captured window \"{}\" ({} x {} px)", title, img.w, img.h);
+                                    STATE.with(|c| {
+                                        if let Some(st) = c.borrow_mut().as_mut() {
+                                            st.set_image(img, &msg);
+                                            let _ = InvalidateRect(Some(h), None, false);
+                                        }
+                                    });
+                                } else {
+                                    STATE.with(|c| {
+                                        if let Some(st) = c.borrow_mut().as_mut() {
+                                            st.status = "Could not capture selected window".into();
+                                            let _ = InvalidateRect(Some(h), None, false);
+                                        }
+                                    });
+                                }
+                            }
                         }
                     }
                     Hit::OpenFile => {

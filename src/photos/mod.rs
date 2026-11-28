@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, KillTimer, SetTimer
 use gfx::{inside, rect, BAR, INFO_W};
 use img::Decoded;
 
-pub use actions::transform_bgra;
+pub use actions::{crop_bgra, transform_bgra};
 pub use win::run;
 
 pub(crate) const T_SLIDE: usize = 1;
@@ -44,6 +44,7 @@ pub enum Hit {
     ZoomIn,
     Fit,
     Rotate,
+    Crop,
     Delete,
     Info,
     More,
@@ -76,6 +77,9 @@ pub struct View {
     pub pan: (f32, f32),
     /// Extra clockwise quarter turns chosen by the user (view only).
     pub rot: u32,
+    pub crop_mode: bool,
+    pub crop_drag: Option<((f32, f32), (f32, f32))>,
+    pub crop_rect: Option<D2D_RECT_F>,
     pub info: bool,
     pub info_rows: Vec<(String, String)>,
     pub full: bool,
@@ -114,6 +118,9 @@ impl View {
             fit: true,
             pan: (0.0, 0.0),
             rot: 0,
+            crop_mode: false,
+            crop_drag: None,
+            crop_rect: None,
             info: crate::reg::our_dword("PhotosInfo") != 0,
             info_rows: Vec::new(),
             full: false,
@@ -282,10 +289,27 @@ impl View {
 
     pub fn enabled(&self, hit: Hit) -> bool {
         match hit {
-            Hit::ZoomOut | Hit::ZoomIn | Hit::ZoomPct | Hit::Fit | Hit::Rotate => self.shown().is_some(),
+            Hit::ZoomOut | Hit::ZoomIn | Hit::ZoomPct | Hit::Fit | Hit::Rotate | Hit::Crop => self.shown().is_some(),
             Hit::Delete | Hit::Info | Hit::More | Hit::Slideshow => !self.list.is_empty(),
             _ => true,
         }
+    }
+
+    /// Bounding rectangle of the displayed image in client pixels.
+    pub fn img_screen_rect(&self) -> Option<D2D_RECT_F> {
+        let (dw, dh) = self.disp()?;
+        let a = self.area();
+        let cx = (a.left + a.right) / 2.0 + self.pan.0;
+        let cy = (a.top + a.bottom) / 2.0 + self.pan.1;
+        let hw = (dw * self.zoom) * 0.5;
+        let hh = (dh * self.zoom) * 0.5;
+        Some(rect(cx - hw, cy - hh, cx + hw, cy + hh))
+    }
+
+    pub fn cancel_crop(&mut self) {
+        self.crop_mode = false;
+        self.crop_drag = None;
+        self.crop_rect = None;
     }
 
     pub fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
@@ -344,6 +368,7 @@ impl View {
                 }
             }
             Hit::Rotate => "Rotate (Ctrl+R)",
+            Hit::Crop => "Crop (Ctrl+K)",
             Hit::Delete => "Delete (Delete)",
             Hit::Info => "File information (Alt+Enter)",
             Hit::More => "See more",
@@ -415,6 +440,7 @@ impl View {
             self.fit = true;
             self.pan = (0.0, 0.0);
             self.rot = 0;
+            self.cancel_crop();
             self.opened_at = Instant::now();
             if self.slideshow {
                 self.start_fade();

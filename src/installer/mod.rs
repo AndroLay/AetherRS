@@ -4,6 +4,7 @@
 //! records every installed file in `install-manifest.txt`, and supports full clean `--uninstall` rollback.
 
 use std::cell::RefCell;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{HSTRING, PCWSTR};
@@ -309,8 +310,32 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
     Ok(format!("{tag} {removed} files and restored HKCU registrations."))
 }
 
+/// Try creating a Windows System Restore Point (requires elevation; non-fatal if not elevated).
+pub fn try_create_restore_point(dry_run: bool) -> String {
+    if dry_run {
+        return "Restore point check skipped (dry-run)".into();
+    }
+    let script = "try { Checkpoint-Computer -Description 'AetherRS Install' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; Write-Output 'OK' } catch { Write-Output ('SKIP:' + $_.Exception.Message) }";
+    match std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .creation_flags(0x0800_0000)
+        .output()
+    {
+        Ok(o) => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s.starts_with("OK") {
+                "Restore point created".into()
+            } else {
+                "Restore point skipped (requires Administrator)".into()
+            }
+        }
+        Err(_) => "Restore point skipped".into(),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
+    ToggleRestorePoint,
     Install,
     Uninstall,
     Close,
@@ -326,6 +351,7 @@ struct AppState {
     src_dir: PathBuf,
     dst_dir: PathBuf,
     dry_run: bool,
+    restore_point: bool,
     status: String,
     is_err: bool,
     hover: Option<usize>,
@@ -365,7 +391,7 @@ impl AppState {
         let title = if self.dry_run { "AetherRS Setup (Dry Run)" } else { "AetherRS Setup" };
         c.text(title, &f_h1, Rect { left: pad, top: 18.0, right: self.w - pad, bottom: 48.0 }, text);
         c.text(
-            "Per-user installer for AetherRS Desktop Shell & 14 native Rust Windows apps.",
+            "Per-user installer for AetherRS Desktop Shell & 16 native Rust Windows apps.",
             &f_sub,
             Rect { left: pad, top: 50.0, right: self.w - pad, bottom: 70.0 },
             sub,
@@ -399,9 +425,25 @@ impl AppState {
             ry += 32.0;
         }
 
+        // Optional System Restore Point checkbox row
+        let cb_row = Rect { left: pad, top: 274.0, right: self.w - pad, bottom: 300.0 };
+        let cb_box = Rect { left: pad, top: 278.0, right: pad + 18.0, bottom: 296.0 };
+        c.fill(cb_box, 4.0, if self.restore_point { self.accent } else { btn_bg });
+        c.stroke(cb_box, 4.0, if self.restore_point { self.accent } else { border }, 1.0);
+        if self.restore_point {
+            c.text("\u{2713}", &f_btn, cb_box, rgba(255, 255, 255, 1.0));
+        }
+        c.text(
+            "Create Windows System Restore Point before install (if Administrator)",
+            &f_sub,
+            Rect { left: pad + 26.0, top: 277.0, right: self.w - pad, bottom: 298.0 },
+            text,
+        );
+        hits.push((cb_row, Hit::ToggleRestorePoint));
+
         // Status banner
         let st_col = if self.is_err { rgba(232, 78, 78, 1.0) } else { rgba(76, 200, 124, 1.0) };
-        c.text(&self.status, &f_sub, Rect { left: pad, top: 278.0, right: self.w - pad, bottom: 316.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
+        c.text(&self.status, &f_sub, Rect { left: pad, top: 306.0, right: self.w - pad, bottom: 344.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
 
         // Action buttons
         let by = self.h - 56.0;
@@ -515,10 +557,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
-                            Hit::Install => match perform_install(&st.src_dir, &st.dst_dir, st.dry_run) {
-                                Ok(m) => { st.status = m; st.is_err = false; }
-                                Err(e) => { st.status = e; st.is_err = true; }
-                            },
+                            Hit::ToggleRestorePoint => {
+                                st.restore_point = !st.restore_point;
+                            }
+                            Hit::Install => {
+                                let rp_note = if st.restore_point {
+                                    Some(try_create_restore_point(st.dry_run))
+                                } else {
+                                    None
+                                };
+                                match perform_install(&st.src_dir, &st.dst_dir, st.dry_run) {
+                                    Ok(m) => {
+                                        st.status = match rp_note {
+                                            Some(n) => format!("{m} ({n})"),
+                                            None => m,
+                                        };
+                                        st.is_err = false;
+                                    }
+                                    Err(e) => {
+                                        st.status = e;
+                                        st.is_err = true;
+                                    }
+                                }
+                            }
                             Hit::Uninstall => match perform_uninstall(&st.dst_dir, st.dry_run) {
                                 Ok(m) => { st.status = m; st.is_err = false; }
                                 Err(e) => { st.status = e; st.is_err = true; }
@@ -555,6 +616,7 @@ pub fn run() -> i32 {
     let mut silent = false;
     let mut uninstall = false;
     let mut dry_run = false;
+    let mut restore_point = false;
     let mut pack_out: Option<PathBuf> = None;
     let mut pack_src: Option<PathBuf> = None;
     for a in std::env::args().skip(1) {
@@ -564,6 +626,8 @@ pub fn run() -> i32 {
             uninstall = true;
         } else if a.eq_ignore_ascii_case("--dry-run") {
             dry_run = true;
+        } else if a.eq_ignore_ascii_case("--restore-point") {
+            restore_point = true;
         } else if let Some(d) = a.strip_prefix("--dir=") {
             dst_dir = PathBuf::from(d.trim_matches('"'));
         } else if let Some(p) = a.strip_prefix("--pack-out=") {
@@ -585,6 +649,9 @@ pub fn run() -> i32 {
         let res = if uninstall {
             perform_uninstall(&dst_dir, dry_run)
         } else {
+            if restore_point {
+                let _ = try_create_restore_point(dry_run);
+            }
             perform_install(&src_dir, &dst_dir, dry_run)
         };
         return if res.is_ok() { 0 } else { 1 };
@@ -618,7 +685,7 @@ pub fn run() -> i32 {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             (580.0 * scale).round() as i32,
-            (390.0 * scale).round() as i32,
+            (422.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -648,6 +715,7 @@ pub fn run() -> i32 {
             src_dir,
             dst_dir,
             dry_run,
+            restore_point,
             status: "Ready. Click Install / Upgrade or Uninstall.".into(),
             is_err: false,
             hover: None,

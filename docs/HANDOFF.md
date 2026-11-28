@@ -208,22 +208,21 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
     (`src/files/openwith.rs`, `src/files/ctxmenu.rs`) with Default app / Suggested apps / More options sections,
     "Browse apps in the Microsoft Store", "Choose an app on your PC", and equal Always / Just once footer buttons.
 - **All 16 native Rust Windows replacement apps (all with embedded multi-resolution `.ico` resources)**:
-  - `aetherphotos.exe` v2 (animated GIF, bottom filmstrip, persistent saved rotation, Set as lock screen, routed Open With).
+  - `aetherphotos.exe` v3 (animated GIF/WebP, bottom filmstrip, persistent saved rotation, interactive `Ctrl+K` Crop + `_cropped.png` save, Set as lock screen, routed Open With).
   - `aethermedia.exe` v2 (`.m3u/.m3u8` playlists, `.srt/.vtt` subtitles, Music/Videos Library panel, Mini player, `ITaskbarList3` thumbbar).
-  - `aethertaskmgr.exe` (Win11 24H2 UI, wired to `Ctrl+Shift+Esc`, `Win+X`, taskbar menu, widgets, Startup apps).
+  - `aethertaskmgr.exe` v3 (Win11 24H2 UI, wired to `Ctrl+Shift+Esc`, `Win+X`, taskbar menu, widgets, Startup apps, `Set affinity` submenu [All / Half / per-CPU], `Go to details` / `Go to service(s)`, and `Resource Monitor` launcher on Performance page).
   - `aethernotepad.exe` (`Ctrl+G` Go To Line + open-tab session persistence, `--no-session` test guard).
   - `aetherclock.exe` (persistent Focus duration, timers, and alarms, `--no-session` test guard).
-  - `aetherpaint.exe` (`Ctrl+C`/`Ctrl+V` DIB clipboard + `Ctrl+W` canvas resize).
-  - `aethercleanup.exe`, `aethercalc.exe`, `aethersnip.exe` (with 0s/3s/5s delay), `aethervolmixer.exe`,
-    `aethercopy.exe`, `aetheradmin.exe` (with service startup-type editing, event level filters, and registry
-    value editing), `aethersearch.exe` (with NTFS MFT/USN journal indexer + scope toggle), `aethercam.exe`,
-    and `aethersettings.exe` (with live display info, Core Audio mute, and WinRT Wi-Fi/Bluetooth radio toggles).
+  - `aetherpaint.exe` (`Ctrl+C`/`Ctrl+V` DIB clipboard, `Ctrl+W` canvas resize, `Tool::Text` [`T`] with anti-aliased GDI text rendering, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` keyboard zoom).
+  - `aethersnip.exe` (fullscreen + `Window` capture via `PrintWindow`, 0s/3s/5s delay, Pen/Mark/Box/Arrow/Eraser/Undo/Copy/Save).
+  - `aethercleanup.exe`, `aethercalc.exe`, `aethervolmixer.exe`, `aethercopy.exe`, `aetheradmin.exe` (with service startup-type editing, event level filters, and registry value editing), `aethersearch.exe` (wired to global `Win+Shift+F`, NTFS MFT/USN journal indexer + scope toggle), `aethercam.exe`, and `aethersettings.exe` (live display info, Core Audio mute, WinRT Wi-Fi/Bluetooth radio toggles, Power & Battery plan status/switcher, and Fast File Search shortcut entry).
 - **Testing, CI & Standalone Installer**:
-  - `cargo test --tests -j 2`: **72 passed, 0 failed** across all 15 suites (ComCtl32 v6 manifest embedded in `build.rs`).
+  - `cargo test --tests -j 2`: **75 passed, 0 failed** across all 15 suites (ComCtl32 v6 manifest embedded in `build.rs`).
+  - `cargo build --release --bins -j 2`: **21 / 21 binaries** compiled cleanly (**11.20 MB** total).
   - `scripts/smoke-test.ps1`: **16 passed, 0 failed** (all 16 GUI apps launched in safe mode and closed cleanly via `WM_CLOSE`).
-  - Embedded icon check: **22 / 22 compiled EXEs** verified via `PrivateExtractIconsW`.
+  - Embedded icon check: **22 / 22 compiled EXEs** verified via `ExtractIconExW`.
   - `.github/workflows/ci.yml` (windows-latest build check + full test suite).
-  - `aethersetup.exe` + `scripts/pack-installer.ps1` → standalone self-extracting `install\AetherRS-Setup.exe` (10.32 MB).
+  - `aethersetup.exe` (optional Windows System Restore Point toggle / `--restore-point` flag) + `scripts/pack-installer.ps1` → standalone self-extracting `install\AetherRS-Setup.exe` (**10.41 MB**).
 
 ### Items requiring user live verification on the interactive desktop
 

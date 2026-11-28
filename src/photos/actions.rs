@@ -266,6 +266,59 @@ pub fn transform_bgra(px: &[u8], w: u32, h: u32, turns: u32, flip: bool) -> (Vec
     (out, ow, oh)
 }
 
+/// Crop a premultiplied BGRA pixel buffer to rectangle `(x, y, cw, ch)` clamped within `(w, h)`.
+pub fn crop_bgra(px: &[u8], w: u32, h: u32, x: u32, y: u32, cw: u32, ch: u32) -> Option<(Vec<u8>, u32, u32)> {
+    if w == 0 || h == 0 || cw == 0 || ch == 0 || x >= w || y >= h {
+        return None;
+    }
+    let need = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    if px.len() < need {
+        return None;
+    }
+    let ow = cw.min(w - x);
+    let oh = ch.min(h - y);
+    if ow == 0 || oh == 0 {
+        return None;
+    }
+    let mut out = vec![0u8; (ow as usize) * (oh as usize) * 4];
+    let row_bytes = (ow as usize) * 4;
+    let src_stride = (w as usize) * 4;
+    for ry in 0..oh as usize {
+        let s_off = (y as usize + ry) * src_stride + (x as usize) * 4;
+        let d_off = ry * row_bytes;
+        out[d_off..d_off + row_bytes].copy_from_slice(&px[s_off..s_off + row_bytes]);
+    }
+    Some((out, ow, oh))
+}
+
+/// Save a cropped premultiplied BGRA image alongside `path` as `<stem>_cropped.png`.
+pub fn save_cropped(path: &str, px: &[u8], w: u32, h: u32) -> Result<String, String> {
+    let p = std::path::Path::new(path);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
+    let dst = p.with_file_name(format!("{stem}_cropped.png")).to_string_lossy().into_owned();
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| e.message())?;
+        let st = f.CreateStream().map_err(|e| e.message())?;
+        st.InitializeFromFilename(&HSTRING::from(dst.as_str()), GENERIC_WRITE.0)
+            .map_err(|e| e.message())?;
+        let enc = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).map_err(|e| e.message())?;
+        enc.Initialize(&st, WICBitmapEncoderNoCache).map_err(|e| e.message())?;
+        let mut frame = None;
+        let mut bag = None;
+        enc.CreateNewFrame(&mut frame, &mut bag).map_err(|e| e.message())?;
+        let frame = frame.ok_or_else(|| "Encoder frame failed".to_string())?;
+        frame.Initialize(bag.as_ref()).map_err(|e| e.message())?;
+        frame.SetSize(w, h).map_err(|e| e.message())?;
+        let mut fmt = GUID_WICPixelFormat32bppPBGRA;
+        frame.SetPixelFormat(&mut fmt).map_err(|e| e.message())?;
+        frame.WritePixels(h, w * 4, px).map_err(|e| e.message())?;
+        frame.Commit().map_err(|e| e.message())?;
+        enc.Commit().map_err(|e| e.message())?;
+    }
+    Ok(dst)
+}
+
 /// Persist the current rotated view to disk (overwrites PNG/JPG/BMP, or writes `_rotated.png` for other formats).
 pub fn save_rotated(path: &str, img: &Decoded, turns: u32, flip: bool) -> Result<String, String> {
     if turns % 4 == 0 && !flip {

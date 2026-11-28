@@ -1544,6 +1544,7 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, 0, VK_SNAPSHOT.0 as u32, HK_SHOT, 0, 0, "");
     hk_add(&mut t, am, VK_SNAPSHOT.0 as u32, HK_SHOT_WIN, 0, 0, "");
     hk_add(&mut t, wm | am, b'T' as u32, HK_TILEALL, 0, 0, ""); // tile all windows in a grid
+    hk_add(&mut t, wm | sm, b'F' as u32, HK_OPEN, 0, 0, "aethersearch.exe"); // Fast File Search (Win+Shift+F)
     t
 }
 

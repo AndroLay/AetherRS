@@ -222,3 +222,61 @@ fn explorer_address_bar_word_boundaries() {
     assert_eq!(w12_edit_next_word(&words, 0), 8);
     assert_eq!(w12_edit_next_word(&words, 8), words.len());
 }
+
+#[test]
+fn settings_parse_active_power_plan() {
+    use w12::aether_settings::model::parse_active_power_plan;
+
+    let sample = "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\r\n";
+    assert_eq!(parse_active_power_plan(sample).as_deref(), Some("Balanced"));
+
+    let perf = "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)";
+    assert_eq!(parse_active_power_plan(perf).as_deref(), Some("High performance"));
+
+    assert_eq!(parse_active_power_plan("no parens here"), None);
+    assert_eq!(parse_active_power_plan("Power Scheme GUID: ()"), None);
+}
+
+#[test]
+fn taskmgr_affinity_mask_helpers() {
+    use w12::taskmgr::actions::{half_affinity_mask, toggle_affinity_bit};
+
+    // 8-core system mask: 0b1111_1111
+    let sys = 0xFFusize;
+    assert_eq!(toggle_affinity_bit(sys, sys, 0), Some(0xFE));
+    assert_eq!(toggle_affinity_bit(0x01, sys, 0), None); // cannot leave 0 CPUs
+    assert_eq!(toggle_affinity_bit(0x01, sys, 2), Some(0x05));
+    assert_eq!(toggle_affinity_bit(0x01, sys, 9), None); // out of sys_mask
+
+    assert_eq!(half_affinity_mask(0xFF, false), 0x0F);
+    assert_eq!(half_affinity_mask(0xFF, true), 0xF0);
+    assert_eq!(half_affinity_mask(0x01, false), 0x01);
+    assert_eq!(half_affinity_mask(0x01, true), 0x01);
+}
+
+#[test]
+fn photos_crop_bgra_region() {
+    use w12::photos::crop_bgra;
+
+    // 4x3 image where pixel (x, y) stores [x, y, x+y, 255]
+    let mut px = Vec::with_capacity(4 * 3 * 4);
+    for y in 0..3u8 {
+        for x in 0..4u8 {
+            px.extend_from_slice(&[x, y, x + y, 255]);
+        }
+    }
+    let (out, ow, oh) = crop_bgra(&px, 4, 3, 1, 1, 2, 2).expect("valid crop");
+    assert_eq!((ow, oh), (2, 2));
+    assert_eq!(&out[0..4], &[1, 1, 2, 255]);
+    assert_eq!(&out[4..8], &[2, 1, 3, 255]);
+    assert_eq!(&out[8..12], &[1, 2, 3, 255]);
+    assert_eq!(&out[12..16], &[2, 2, 4, 255]);
+
+    // Clamping past edge succeeds with clamped width/height
+    let (_, cw, ch) = crop_bgra(&px, 4, 3, 3, 2, 10, 10).expect("clamped crop");
+    assert_eq!((cw, ch), (1, 1));
+
+    // Invalid regions return None
+    assert!(crop_bgra(&px, 4, 3, 4, 0, 1, 1).is_none());
+    assert!(crop_bgra(&px, 4, 3, 0, 0, 0, 1).is_none());
+}
