@@ -342,7 +342,14 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::StopAllAether))));
     assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::EnableStartup))));
     assert!(home.items.iter().any(|i| matches!(i.kind, Kind::Action(Act::DisableStartup))));
-    assert!(home.items.iter().any(|i| i.sec == "shell" && i.key == "startup_full"));
+    assert!(home.items.iter().any(|i| i.sec == "shell" && i.key == "startup_full" && matches!(i.kind, Kind::Toggle { def: true })));
+
+    assert!(w12::shell::start::is_hidden_start_entry("AetherRS On"));
+    assert!(w12::shell::start::is_hidden_start_entry("AetherRS Off"));
+    assert!(w12::shell::start::is_hidden_start_entry("aetherrs penuh"));
+    assert!(!w12::shell::start::is_hidden_start_entry("AetherRS"));
+    assert!(!w12::shell::start::is_hidden_start_entry("AetherRS Task Manager"));
+    assert!(!w12::shell::start::is_hidden_start_entry("File Explorer"));
 
     let dir = std::path::Path::new(r"C:\AetherRS");
     assert_eq!(startup_command_for(dir, false), r#""C:\AetherRS\aethershell.exe""#);

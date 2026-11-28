@@ -165,13 +165,13 @@ pub fn pages() -> Vec<Page> {
                 act(
                     Act::StartShell,
                     "Start AetherRS",
-                    "Launch the AetherRS desktop shell (dock, Start menu, notch, and overlays) alongside your desktop",
+                    "Replace Windows Explorer with AetherRS Full Shell and stop extra Windows background hosts for much lower RAM usage",
                 )
                 .g("AetherRS Control"),
                 act(
                     Act::StopAllAether,
                     "Stop AetherRS (all related processes)",
-                    "Cleanly stop AetherRS shell, boot supervisor, governor, guard, and background apps while keeping Windows Explorer desktop intact",
+                    "Restore normal Windows 11 desktop & taskbar first, then cleanly stop all running AetherRS processes",
                 )
                 .g("AetherRS Control"),
                 act(
@@ -196,8 +196,8 @@ pub fn pages() -> Vec<Page> {
                     "shell",
                     "startup_full",
                     "Use Full Shell mode at sign-in",
-                    "When startup is enabled, launch AetherRS in Full Shell mode (aetherboot) instead of side-by-side with Explorer",
-                    false,
+                    "When startup is enabled, replace Windows Explorer with lightweight AetherRS Full Shell at sign-in",
+                    true,
                 )
                 .g("Startup"),
                 act(
@@ -965,7 +965,7 @@ fn set_startup_enabled(enable: bool, dir: &Path) -> String {
         .get("shell", "startup_full")
         .and_then(|v| v.trim().parse::<i32>().ok())
         .map(|n| n != 0)
-        .unwrap_or(false);
+        .unwrap_or(true);
     let exe = dir.join(if full { "aetherboot.exe" } else { "aethershell.exe" });
     if !exe.is_file() {
         return format!("{} not found in {}", exe.file_name().and_then(|n| n.to_str()).unwrap_or("AetherRS"), dir.display());
@@ -983,9 +983,46 @@ fn set_startup_enabled(enable: bool, dir: &Path) -> String {
 }
 
 fn start_aether_shell(dir: &Path) -> String {
-    if shell_running() || is_process_running("aethershell.exe") {
-        return "AetherRS is already running".into();
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
+
+    if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
+        return "AetherRS Full Shell is already running".into();
     }
+
+    // Seed lightweight Windows background host trimming on first run (honors explicit user edits).
+    let store = Store::new();
+    if store.get("shell", "stopHosts").is_none() {
+        let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
+    }
+    let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+
+    // Start background Resource Governor if configured and not already running.
+    let gov_exe = dir.join("aethergov.exe");
+    let gov_cfg = crate::gov_logic::GovernorConfig::load_from_ini(&dir.join("settings.ini"));
+    if gov_exe.is_file()
+        && gov_cfg.profile != crate::gov_logic::GovernorProfile::Off
+        && !is_process_running("aethergov.exe")
+    {
+        let _ = std::process::Command::new(&gov_exe)
+            .args(["run", "--tersembunyi"])
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+
+    // Prefer aetherboot.exe in Full Shell mode so Explorer and redundant Windows background hosts
+    // are replaced cleanly for maximum RAM savings.
+    let boot_exe = dir.join("aetherboot.exe");
+    if boot_exe.is_file() {
+        let arg = if is_explorer_shell() { "--switch" } else { "--no-startup" };
+        return match std::process::Command::new(&boot_exe).arg(arg).current_dir(dir).spawn() {
+            Ok(_) => "Starting AetherRS Full Shell (stopping Windows Explorer & background hosts)...".into(),
+            Err(_) => "Could not launch aetherboot.exe".into(),
+        };
+    }
+
     let shell_exe = dir.join("aethershell.exe");
     if !shell_exe.is_file() {
         return format!("aethershell.exe not found in {}", dir.display());
@@ -996,8 +1033,43 @@ fn start_aether_shell(dir: &Path) -> String {
     }
 }
 
-/// Gracefully stop all related AetherRS processes (keeping this control window alive)
-/// and guarantee Windows Explorer desktop stays active and undamaged.
+fn explorer_taskbar_ready() -> bool {
+    if !is_explorer_shell() {
+        return false;
+    }
+    let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default() };
+    !tray.0.is_null()
+}
+
+fn terminate_by_name(exe_name: &str) -> usize {
+    use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
+    let mut n = 0usize;
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                        if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pe.th32ProcessID) {
+                            if TerminateProcess(hp, 0).is_ok() {
+                                n += 1;
+                            }
+                            let _ = CloseHandle(hp);
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    n
+}
+
+/// Restore normal Windows 11 desktop & taskbar FIRST, and only then cleanly stop all
+/// running AetherRS processes (keeping this control window alive when `keep_self` is true).
 pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
@@ -1006,28 +1078,74 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     let my_pid = std::process::id();
     let mut stopped = 0usize;
 
-    // 1. If aethershell.exe is running, stop it gracefully via --exit first so aetherboot.exe
-    //    cleanly restores Windows Explorer and exits on its own.
+    // Signal aetherboot.exe that this is an intentional stop so it immediately restores
+    // Windows 11 Explorer instead of treating a short session as a crash-restart.
+    let _ = crate::reg::set_our_dword("StopRequested", 1);
+
+    // 1. Release AetherRS shell cleanly first so "Progman" is freed for Windows 11 explorer.exe
+    //    (and aetherboot.exe immediately starts explorer.exe & waits for Shell_TrayWnd).
     let shell_exe = dir.join("aethershell.exe");
-    if is_process_running("aethershell.exe") && shell_exe.is_file() {
-        if let Ok(mut child) = std::process::Command::new(&shell_exe)
-            .arg("--exit")
-            .current_dir(dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-        {
-            let _ = child.wait();
-        }
-        for _ in 0..25 {
-            if !is_process_running("aethershell.exe") && !is_process_running("aetherboot.exe") {
-                break;
+    if is_process_running("aethershell.exe") {
+        if shell_exe.is_file() {
+            if let Ok(mut child) = std::process::Command::new(&shell_exe)
+                .arg("--exit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                let _ = child.wait();
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            for _ in 0..25 {
+                if !is_process_running("aethershell.exe") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        // Only if aethershell.exe hung while holding Progman, terminate it so explorer.exe can claim the desktop.
+        if is_process_running("aethershell.exe") && !explorer_taskbar_ready() {
+            let _ = terminate_by_name("aethershell.exe");
         }
         stopped += 1;
     }
 
-    // 2. Restore normal priorities if Resource Governor was running.
+    // 2. Restore normal Windows 11 Explorer & wait until desktop + taskbar (Shell_TrayWnd) are visibly back
+    //    BEFORE stopping any remaining AetherRS background processes.
+    if !explorer_taskbar_ready() {
+        if is_process_running("aetherboot.exe") {
+            for _ in 0..15 {
+                if explorer_taskbar_ready() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        if !explorer_taskbar_ready() {
+            let exp_path = std::env::var("SystemRoot")
+                .map(|r| PathBuf::from(r).join("explorer.exe"))
+                .ok()
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+            let _ = std::process::Command::new(&exp_path).spawn();
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if explorer_taskbar_ready() {
+                    break;
+                }
+            }
+        }
+    }
+    let explorer_ok = explorer_taskbar_ready() || is_explorer_shell() || is_process_running("explorer.exe");
+
+    // 3. Now that Windows 11 normal desktop & taskbar are back, let aetherboot finish exiting cleanly,
+    //    restore normal process priorities from Resource Governor, and stop all remaining AetherRS processes.
+    for _ in 0..10 {
+        if !is_process_running("aetherboot.exe") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
     let gov_exe = dir.join("aethergov.exe");
     if is_process_running("aethergov.exe") && gov_exe.is_file() {
         let _ = std::process::Command::new(&gov_exe)
@@ -1037,7 +1155,6 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
             .output();
     }
 
-    // 3. Stop any remaining related AetherRS processes (excluding our own PID when keep_self=true).
     const RELATED: &[&str] = &[
         "aetherboot.exe",
         "aethershell.exe",
@@ -1085,32 +1202,21 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
         }
     }
 
-    // 4. Desktop safety guarantee: ensure Windows Explorer is active as the desktop shell.
-    let mut explorer_ok = is_explorer_shell();
-    if !explorer_ok {
-        let _ = std::process::Command::new("explorer.exe").spawn();
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            if is_explorer_shell() || is_process_running("explorer.exe") {
-                explorer_ok = true;
-                break;
-            }
-        }
-    }
+    let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
     (stopped, explorer_ok)
 }
 
 fn stop_all_aether_safely(dir: &Path) -> String {
     let (stopped, explorer_ok) = stop_all_aether_processes(dir, true);
     let desk = if explorer_ok {
-        "Windows Explorer desktop is active"
+        "Windows 11 desktop & taskbar restored first"
     } else {
-        "started Windows Explorer"
+        "started Windows 11 Explorer"
     };
     if stopped == 0 {
-        format!("AetherRS is already stopped · {desk}")
+        format!("{desk} · AetherRS is already stopped")
     } else {
-        format!("Stopped {stopped} AetherRS process(es) cleanly · {desk}")
+        format!("{desk} · stopped {stopped} AetherRS process(es)")
     }
 }
 
@@ -1250,7 +1356,7 @@ fn set_explorer_mode(keep_active: bool, dir: &Path) -> String {
     let text = to_wide_z(
         "Disable Windows Explorer and switch to AetherRS Full Shell mode?\n\n\
          Open File Explorer windows will close; all other app windows stay open.\n\
-         You can restore Windows Explorer anytime from Settings > Performance & RAM or Win+X.",
+         You can restore Windows 11 desktop anytime from AetherRS > Home > Stop.",
     );
     let caption = to_wide_z("AetherRS — Full Shell Mode");
     let r = unsafe { MessageBoxW(None, pcw(&text), pcw(&caption), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) };

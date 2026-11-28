@@ -492,13 +492,17 @@ fn start_explorer(why: &str) {
         why,
         if launched { "" } else { " (GAGAL)" }
     ));
-    if !had {
-        return;
-    }
     let mut i: u32 = 0;
-    while launched && i < 100 && find_window(TRAY_CLASS).is_none() {
+    while launched && i < 60 && find_window(TRAY_CLASS).is_none() {
         unsafe { Sleep(200) };
         i += 1;
+    }
+    if launched {
+        let tray = if find_window(TRAY_CLASS).is_some() { "siap" } else { "belum muncul" };
+        log(&format!("taskbar Explorer {} setelah {} ms", tray, i * 200));
+    }
+    if !had {
+        return;
     }
     if reg::get_string(OUR_KEY, "ShellPending").is_none() {
         log("nilai Shell tidak dipulihkan: mode shell dimatikan selama menunggu");
@@ -931,6 +935,12 @@ fn main() {
             upd_at_exit || updating()
         ));
         if code == 0 {
+            if reg::our_dword("StopRequested") != 0 {
+                del_value(OUR_KEY, "StopRequested");
+                start_explorer("AetherRS dimatikan dari aplikasi");
+                open_after_switch();
+                break;
+            }
             if upd_at_exit || updating() {
                 log("deploy: menunggu shell baru");
                 continue;

@@ -165,7 +165,7 @@ pub static ST_CONTEXT_MENU3: SyncCell<RefCell<Option<IContextMenu3>>> = SyncCell
 // Local catalog of Windows Settings and AetherRS built-in tools/apps (searchable by English or Indonesian keywords).
 const ST_SETTINGS: &[StSetting] = &[
     // AetherRS built-in replacement apps & system tools (routed via apps::open_builtin when enabled)
-    StSetting { name: "AetherRS Settings", keywords: "aetherrs settings pengaturan shell dock notch theme", uri: "aethersettings.exe" },
+    StSetting { name: "AetherRS", keywords: "aetherrs home settings start stop startup pengaturan shell dock notch theme", uri: "aethersettings.exe" },
     StSetting { name: "Task Manager", keywords: "task manager taskmgr processes performance cpu ram gpu startup", uri: "taskmgr.exe" },
     StSetting { name: "Disk Cleanup & Storage", keywords: "disk cleanup cleanmgr storage space temp recycle bin", uri: "cleanmgr.exe" },
     StSetting { name: "Fast File Search", keywords: "fast file search everything index find files ntfs", uri: "aethersearch.exe" },
@@ -336,6 +336,17 @@ fn st_exe_icon(path: &str, px: i32) -> Option<IWICBitmapSource> {
     out
 }
 
+/// Legacy or shell-toggle Start Menu entries that must never appear inside Start
+/// (on/off control now lives exclusively in the AetherRS Home app).
+pub fn is_hidden_start_entry(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    matches!(
+        n.as_str(),
+        "aetherrs on" | "aetherrs off" | "aether on" | "aether off" | "aetherrs penuh"
+    ) || (n.len() == 8 && n.starts_with("win") && n.ends_with(" on"))
+        || (n.len() == 9 && n.starts_with("win") && n.ends_with(" off"))
+}
+
 /// Mengenumerasi shell:AppsFolder (`StIdxThread` :154-205). Entri dengan nama/ID kosong, atau yang gagal
 /// dibangun bidang pencariannya, dilewati tanpa membatalkan enumerasi. Semua objek COM dilepas di sini.
 fn st_idx_enumerate() -> Vec<StIdxEntry> {
@@ -365,7 +376,7 @@ fn st_idx_enumerate() -> Vec<StIdxEntry> {
                 Ok(p) => st_take_pwstr(p),
                 Err(_) => String::new(),
             };
-            if name.is_empty() || id.is_empty() {
+            if name.is_empty() || id.is_empty() || is_hidden_start_entry(&name) {
                 continue;
             }
             // "File Explorer" dibuka sebagai File Explorer yang diubah (shell_open_with) bila [files] own=1; kata lama (AetherRS Explorer, AetherRS Files) tetap bisa dicari.
@@ -445,11 +456,11 @@ fn st_idx_add_start_menu(out: &mut Vec<StIdxEntry>) {
                 };
                 let lower = stem.to_lowercase();
                 // Most shortcuts are already listed under their file name: no display-name lookup for those.
-                if !is_lnk || lower.is_empty() || lower.contains("uninstall") || known.contains(&lower) {
+                if !is_lnk || lower.is_empty() || lower.contains("uninstall") || is_hidden_start_entry(&lower) || known.contains(&lower) {
                     continue;
                 }
                 let name = st_shell_display_name(full).unwrap_or_else(|| stem.to_string());
-                if !known.insert(name.to_lowercase()) {
+                if is_hidden_start_entry(&name) || !known.insert(name.to_lowercase()) {
                     continue;
                 }
                 let Some(fields) = w12_search_build_fields(&name) else {
