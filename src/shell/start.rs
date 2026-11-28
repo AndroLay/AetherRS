@@ -644,6 +644,8 @@ pub fn st_idx_install(lp: LPARAM) {
             // pan adalah HWND panel yang non-null; w12_invalidate memposting WM_W12_RENDER untuk panel berlapis.
             let _ = w12_invalidate(pan, None, false);
         }
+    } else {
+        trim_soon();
     }
 }
 

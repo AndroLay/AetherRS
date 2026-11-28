@@ -62,6 +62,7 @@ pub fn start_reset() {
             e.icon_tried = false;
         }
     }
+    super::filesearch::fs_icon_free_all();
 }
 
 /// Port `StartChar` (w12start.inc:787). Enter, Backspace, dan Esc ditangani `start_key`.

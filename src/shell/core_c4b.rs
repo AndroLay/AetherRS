@@ -69,14 +69,32 @@ pub fn on_timer(id: i32) {
                 let _ = w12_invalidate(PAN.get(), None, false);
             }
             // Fase 4 Task 7: stopHosts= hanya mode shell; ikut tick 10 dtk ini (tanpa timer baru).
-            // Tidak ada pemangkasan berkala: pemangkasan hanya setelah panel/notch ditutup (TrimSoon) dan saat layar penuh.
             stop_hosts_tick();
+            // Gentle idle RAM trim every 60s (6 x 10s) when all panels/flyouts are closed so
+            // background slideshow, file-search index, and icon caches never leave working set bloated.
+            if PANEL_OPEN.get() < 0 {
+                static IDLE_TRIM_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let n = IDLE_TRIM_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                if n >= 6 {
+                    IDLE_TRIM_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
+                    release_mem();
+                    unsafe {
+                        windows::Win32::System::Com::CoFreeUnusedLibraries();
+                        if let Ok(heap) = GetProcessHeap() {
+                            HeapCompact(heap, HEAP_FLAGS(0));
+                        }
+                    }
+                    trim_working_set(true);
+                }
+            }
         }
         T_TRIM => {
             kill_timer(T_TRIM);
-            // Fase 4 Task 4: heap dipadatkan sebelum working set dipangkas.
-            // PORT: C++ _heapmin() tidak diport (tidak ada padanan CRT Rust); dicatat sebagai deviasi.
+            if PANEL_OPEN.get() < 0 {
+                release_mem();
+            }
             unsafe {
+                windows::Win32::System::Com::CoFreeUnusedLibraries();
                 if let Ok(heap) = GetProcessHeap() {
                     HeapCompact(heap, HEAP_FLAGS(0));
                 }
@@ -102,6 +120,7 @@ pub fn on_timer(id: i32) {
         T_FSSTART => {
             kill_timer(T_FSSTART); // indeks berkas dimulai 60 s setelah jendela tampil
             fs_start();
+            trim_soon();
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),

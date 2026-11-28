@@ -900,8 +900,16 @@ fn main() {
             }
             unsafe { Sleep(1000) };
             run_startup_items();
-            let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+        } else {
+            let mut i: u32 = 0;
+            while i < 40 && find_window(SHELL_CLASS).is_none() {
+                unsafe { Sleep(200) };
+                i += 1;
+            }
         }
+        // Always trim boot supervisor's working set before sleeping on WaitForSingleObject
+        // (previously skipped on --switch / --switch --login, leaving ~8 MB resident).
+        let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
         let _ = unsafe { WaitForSingleObject(p, INFINITE) };
         // Dibaca SEGERA: deploy memasang file dalam < 1 dtk lalu menghapus penanda; dulu dibaca setelah Sleep(500)
         // dan sering sudah 0, sehingga deploy terbaca "ditutup pengguna" dan Explorer dijalankan (2026-11-19).
