@@ -266,9 +266,48 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "EstimatedSize", total_kb.min(u32::MAX as u64) as u32);
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoModify", 1);
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoRepair", 1);
+        create_start_menu_shortcut(dst_dir);
     }
     let tag = if dry_run { "Dry-run verified" } else { "Installed" };
     Ok(format!("{tag} {} components ({:.1} MB) to {}", copied.len(), total_kb as f64 / 1024.0, dst_dir.display()))
+}
+
+fn start_menu_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\AetherRS"))
+}
+
+/// Create a single clean Start Menu shortcut (`AetherRS.lnk` -> AetherRS Home app) and remove any old On/Off shortcuts.
+fn create_start_menu_shortcut(dst_dir: &Path) {
+    let Some(menu_dir) = start_menu_dir() else { return };
+    let _ = std::fs::create_dir_all(&menu_dir);
+    for old in ["AetherRS On.lnk", "AetherRS Off.lnk", "AetherRS Settings.lnk"] {
+        let _ = std::fs::remove_file(menu_dir.join(old));
+    }
+    let exe = dst_dir.join("aethersettings.exe");
+    if !exe.is_file() {
+        return;
+    }
+    let lnk = menu_dir.join("AetherRS.lnk");
+    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{},0'; $s.Description = 'AetherRS Desktop Shell & App Hub'; $s.Save()",
+        esc(&lnk),
+        esc(&exe),
+        esc(dst_dir),
+        esc(&exe),
+    );
+    let _ = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .output();
+}
+
+fn remove_start_menu_shortcuts() {
+    if let Some(menu_dir) = start_menu_dir() {
+        let _ = std::fs::remove_dir_all(&menu_dir);
+    }
 }
 
 pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String> {
@@ -285,6 +324,10 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
     };
     let mut removed = 0usize;
     if !dry_run {
+        // Safely stop all running AetherRS processes first and ensure Windows Explorer desktop is active.
+        let _ = crate::aether_settings::model::stop_all_aether_processes(dst_dir, false);
+        crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
+        remove_start_menu_shortcuts();
         for f in &files {
             if f.eq_ignore_ascii_case("aethersetup.exe") {
                 continue;
@@ -307,35 +350,13 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
         removed = files.len();
     }
     let tag = if dry_run { "Dry-run would remove" } else { "Uninstalled" };
-    Ok(format!("{tag} {removed} files and restored HKCU registrations."))
-}
-
-/// Try creating a Windows System Restore Point (requires elevation; non-fatal if not elevated).
-pub fn try_create_restore_point(dry_run: bool) -> String {
-    if dry_run {
-        return "Restore point check skipped (dry-run)".into();
-    }
-    let script = "try { Checkpoint-Computer -Description 'AetherRS Install' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; Write-Output 'OK' } catch { Write-Output ('SKIP:' + $_.Exception.Message) }";
-    match std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-        .creation_flags(0x0800_0000)
-        .output()
-    {
-        Ok(o) => {
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if s.starts_with("OK") {
-                "Restore point created".into()
-            } else {
-                "Restore point skipped (requires Administrator)".into()
-            }
-        }
-        Err(_) => "Restore point skipped".into(),
-    }
+    Ok(format!("{tag} {removed} files, stopped related processes, and kept Explorer desktop intact."))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
-    ToggleRestorePoint,
+    ToggleStartup,
+    ToggleLaunchAfter,
     Install,
     Uninstall,
     Close,
@@ -351,7 +372,8 @@ struct AppState {
     src_dir: PathBuf,
     dst_dir: PathBuf,
     dry_run: bool,
-    restore_point: bool,
+    enable_startup: bool,
+    launch_after: bool,
     status: String,
     is_err: bool,
     hover: Option<usize>,
@@ -425,25 +447,24 @@ impl AppState {
             ry += 32.0;
         }
 
-        // Optional System Restore Point checkbox row
-        let cb_row = Rect { left: pad, top: 274.0, right: self.w - pad, bottom: 300.0 };
-        let cb_box = Rect { left: pad, top: 278.0, right: pad + 18.0, bottom: 296.0 };
-        c.fill(cb_box, 4.0, if self.restore_point { self.accent } else { btn_bg });
-        c.stroke(cb_box, 4.0, if self.restore_point { self.accent } else { border }, 1.0);
-        if self.restore_point {
-            c.text("\u{2713}", &f_btn, cb_box, rgba(255, 255, 255, 1.0));
-        }
-        c.text(
-            "Create Windows System Restore Point before install (if Administrator)",
-            &f_sub,
-            Rect { left: pad + 26.0, top: 277.0, right: self.w - pad, bottom: 298.0 },
-            text,
-        );
-        hits.push((cb_row, Hit::ToggleRestorePoint));
+        // Startup & Launch checkboxes (no System Restore Point needed)
+        let draw_cb = |hits: &mut Vec<(Rect, Hit)>, top: f32, checked: bool, label: &str, hit: Hit| {
+            let cb_row = Rect { left: pad, top, right: self.w - pad, bottom: top + 24.0 };
+            let cb_box = Rect { left: pad, top: top + 3.0, right: pad + 18.0, bottom: top + 21.0 };
+            c.fill(cb_box, 4.0, if checked { self.accent } else { btn_bg });
+            c.stroke(cb_box, 4.0, if checked { self.accent } else { border }, 1.0);
+            if checked {
+                c.text("\u{2713}", &f_btn, cb_box, rgba(255, 255, 255, 1.0));
+            }
+            c.text(label, &f_sub, Rect { left: pad + 26.0, top: top + 2.0, right: self.w - pad, bottom: top + 22.0 }, text);
+            hits.push((cb_row, hit));
+        };
+        draw_cb(&mut hits, 272.0, self.enable_startup, "Enable AetherRS at Windows sign-in (optional startup)", Hit::ToggleStartup);
+        draw_cb(&mut hits, 298.0, self.launch_after, "Open AetherRS app after install (start/stop & settings hub)", Hit::ToggleLaunchAfter);
 
         // Status banner
         let st_col = if self.is_err { rgba(232, 78, 78, 1.0) } else { rgba(76, 200, 124, 1.0) };
-        c.text(&self.status, &f_sub, Rect { left: pad, top: 306.0, right: self.w - pad, bottom: 344.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
+        c.text(&self.status, &f_sub, Rect { left: pad, top: 326.0, right: self.w - pad, bottom: 362.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
 
         // Action buttons
         let by = self.h - 56.0;
@@ -557,21 +578,35 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
-                            Hit::ToggleRestorePoint => {
-                                st.restore_point = !st.restore_point;
+                            Hit::ToggleStartup => {
+                                st.enable_startup = !st.enable_startup;
+                            }
+                            Hit::ToggleLaunchAfter => {
+                                st.launch_after = !st.launch_after;
                             }
                             Hit::Install => {
-                                let rp_note = if st.restore_point {
-                                    Some(try_create_restore_point(st.dry_run))
-                                } else {
-                                    None
-                                };
                                 match perform_install(&st.src_dir, &st.dst_dir, st.dry_run) {
                                     Ok(m) => {
-                                        st.status = match rp_note {
-                                            Some(n) => format!("{m} ({n})"),
-                                            None => m,
-                                        };
+                                        if !st.dry_run {
+                                            if st.enable_startup {
+                                                let cmd = crate::aether_settings::model::startup_command_for(&st.dst_dir, false);
+                                                let _ = crate::reg::set_string(
+                                                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                                                    "AetherRS",
+                                                    &cmd,
+                                                );
+                                            }
+                                            if st.launch_after {
+                                                let hub = st.dst_dir.join("aethersettings.exe");
+                                                if hub.is_file() {
+                                                    let _ = std::process::Command::new(&hub)
+                                                        .arg("--page=home")
+                                                        .current_dir(&st.dst_dir)
+                                                        .spawn();
+                                                }
+                                            }
+                                        }
+                                        st.status = m;
                                         st.is_err = false;
                                     }
                                     Err(e) => {
@@ -616,7 +651,7 @@ pub fn run() -> i32 {
     let mut silent = false;
     let mut uninstall = false;
     let mut dry_run = false;
-    let mut restore_point = false;
+    let mut enable_startup = false;
     let mut pack_out: Option<PathBuf> = None;
     let mut pack_src: Option<PathBuf> = None;
     for a in std::env::args().skip(1) {
@@ -626,8 +661,8 @@ pub fn run() -> i32 {
             uninstall = true;
         } else if a.eq_ignore_ascii_case("--dry-run") {
             dry_run = true;
-        } else if a.eq_ignore_ascii_case("--restore-point") {
-            restore_point = true;
+        } else if a.eq_ignore_ascii_case("--startup") {
+            enable_startup = true;
         } else if let Some(d) = a.strip_prefix("--dir=") {
             dst_dir = PathBuf::from(d.trim_matches('"'));
         } else if let Some(p) = a.strip_prefix("--pack-out=") {
@@ -649,10 +684,16 @@ pub fn run() -> i32 {
         let res = if uninstall {
             perform_uninstall(&dst_dir, dry_run)
         } else {
-            if restore_point {
-                let _ = try_create_restore_point(dry_run);
+            let r = perform_install(&src_dir, &dst_dir, dry_run);
+            if r.is_ok() && !dry_run && enable_startup {
+                let cmd = crate::aether_settings::model::startup_command_for(&dst_dir, false);
+                let _ = crate::reg::set_string(
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    "AetherRS",
+                    &cmd,
+                );
             }
-            perform_install(&src_dir, &dst_dir, dry_run)
+            r
         };
         return if res.is_ok() { 0 } else { 1 };
     }
@@ -685,7 +726,7 @@ pub fn run() -> i32 {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             (580.0 * scale).round() as i32,
-            (422.0 * scale).round() as i32,
+            (444.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -715,7 +756,8 @@ pub fn run() -> i32 {
             src_dir,
             dst_dir,
             dry_run,
-            restore_point,
+            enable_startup,
+            launch_after: true,
             status: "Ready. Click Install / Upgrade or Uninstall.".into(),
             is_err: false,
             hover: None,

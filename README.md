@@ -47,7 +47,7 @@ Stock Windows shell surfaces and inbox UWP/WinUI apps pull in heavy XAML/WebView
 | No live top-edge media/status hub | Interactive **Notch** with WinRT GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
 | Slow File Explorer without a terminal | **File Explorer** (`aetherfiles.exe`): `IExplorerBrowser` shell-extension compatibility + tabs, breadcrumbs, split view, `SHAutoComplete` address bar, Win11-style Open With picker, and an embedded **ConPTY terminal** |
 | Sluggish inbox utilities | 16 native Mica apps: Task Manager, Photos, Media Player, Notepad, Paint, Snipping Tool, Calculator, Clock, Disk Cleanup, Volume Mixer, Fast File Search, Camera, Copy Dialog, Admin Tools, Settings, and Setup |
-| Risky shell replacements that lock users out | **Reversible by design**: per-user `HKCU` registration, `aetherboot` automatic Explorer fallback on crash loops, optional System Restore Point, and one-command uninstall |
+| Risky shell replacements that lock users out | **Reversible by design**: per-user `HKCU` registration, `aetherboot` automatic Explorer fallback on crash loops, safe Stop All in the AetherRS Home app, and one-command uninstall |
 
 ---
 
@@ -82,7 +82,7 @@ Stock Windows shell surfaces and inbox UWP/WinUI apps pull in heavy XAML/WebView
 - **Camera (`aethercam.exe`)** — Media Foundation live webcam preview, photo snapshot, and device switcher.
 - **Copy Progress Dialog (`aethercopy.exe`)** — Real throughput graph, Pause/Resume/Cancel, and conflict handling.
 - **Admin Tools (`aetheradmin.exe`)** — Unified Services, Event Viewer, Registry Browser, Device Inventory, and Disk Overview console.
-- **AetherRS Setup (`aethersetup.exe` / `AetherRS-Setup.exe`)** — Single-file self-extracting per-user installer &amp; uninstaller (`%LOCALAPPDATA%\AetherRS`), Settings &gt; Apps registration, optional Windows System Restore Point checkbox (`--restore-point`), and `--silent` / `--dry-run` / `--uninstall` CLI modes.
+- **AetherRS Setup (`aethersetup.exe` / `AetherRS-Setup.exe`)** — Single-file self-extracting per-user installer &amp; uninstaller (`%LOCALAPPDATA%\AetherRS`), single `AetherRS` Start Menu app shortcut, optional Windows sign-in Startup checkbox (`--startup`), Settings &gt; Apps registration, safe process stop &amp; Explorer recovery on uninstall, and `--silent` / `--dry-run` / `--uninstall` CLI modes.
 
 ---
 
@@ -205,7 +205,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
 
 ## Safety &amp; Recovery
 
-- **Non-destructive by default:** `deploy-aetherrs.ps1` stops any prior shell via `--exit`, verifies SHA-256 hashes after copy, keeps rolling backups (`-KeepBackups 5`), and supports optional Windows System Restore Points (`-RestorePoint`).
+- **Non-destructive by default:** `deploy-aetherrs.ps1` stops any prior shell via `--exit`, verifies SHA-256 hashes after copy, and keeps rolling backups (`-KeepBackups 5`). Control AetherRS start/stop and Windows sign-in startup directly from the **AetherRS** app's **Home** page — stopping AetherRS cleanly shuts down all related processes and guarantees Windows Explorer stays active.
 - **Per-user installer rollback:** `AetherRS-Setup.exe` installs solely under `%LOCALAPPDATA%\AetherRS` and `HKCU`, records every installed file in `install-manifest.txt`, and cleanly reverts all `HKCU` registrations via `aethersetup.exe --uninstall` or Windows **Settings &gt; Apps &gt; Installed apps**.
 - **One-command revert to stock Windows Explorer:**
 

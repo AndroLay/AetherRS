@@ -413,6 +413,8 @@ impl App {
                         if self.store.set_toggle(it, on) {
                             if it.sec == "apps" {
                                 crate::apps::sync();
+                            } else if it.sec == "shell" && it.key == "startup_full" {
+                                model::sync_startup_if_enabled();
                             }
                             Ok(Some(format!("{title} {}", if on { "on" } else { "off" })))
                         } else {
@@ -437,7 +439,10 @@ impl App {
         match res {
             Ok(Some(s)) => self.changed(&s),
             Ok(None) => {}
-            Err((s, ok)) => self.set_status(s, ok),
+            Err((s, ok)) => {
+                self.shell_ok = model::shell_running();
+                self.set_status(s, ok);
+            }
         }
     }
 
@@ -740,7 +745,7 @@ impl App {
                 self.text("A", &self.fonts.center, rf(24.0, 22.0, 46.0, 44.0), p.on_accent);
             }
         }
-        self.text("AetherRS Settings", &self.fonts.h, rf(56.0, 20.0, NAV_W, 46.0), p.text);
+        self.text("AetherRS", &self.fonts.h, rf(56.0, 20.0, NAV_W, 46.0), p.text);
 
         // Search box.
         let sr = rf(16.0, 62.0, NAV_W - 16.0, 96.0);
@@ -765,8 +770,8 @@ impl App {
 
         // Pages (dynamically compact spacing if window height is tight so every page stays visible).
         let mut y = 112.0;
-        let step = ((h - 158.0) / self.pages.len().max(1) as f32).clamp(32.0, 44.0);
-        let row_h = (step - 4.0).max(28.0);
+        let step = ((h - 158.0) / self.pages.len().max(1) as f32).clamp(28.0, 44.0);
+        let row_h = (step - 4.0).max(24.0);
         for (i, pg) in self.pages.iter().enumerate() {
             let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
             let sel = i == self.page && !self.searching();
@@ -916,6 +921,10 @@ impl App {
             }
             Kind::Action(a) => {
                 let (label, glyph) = match a {
+                    model::Act::StartShell => ("Start", '\u{E768}'),
+                    model::Act::StopAllAether => ("Stop all", '\u{E71A}'),
+                    model::Act::EnableStartup => ("Enable", '\u{E73E}'),
+                    model::Act::DisableStartup => ("Disable", '\u{E711}'),
                     model::Act::ClearRunHistory => ("Clear", '\u{E74D}'),
                     model::Act::ShowDisplayInfo => ("Inspect", '\u{E7F4}'),
                     model::Act::ToggleMasterMute => ("Toggle", '\u{E767}'),
@@ -1294,7 +1303,7 @@ pub fn run() -> i32 {
         let Ok(h) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("AetherRS Settings"),
+            w!("AetherRS"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
