@@ -91,6 +91,7 @@ pub(super) enum Btn {
     EndTask,
     Efficiency,
     CopyPerf,
+    ResMon,
     ToggleCore,
     ClearHist,
     Enable,

@@ -5,14 +5,18 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::c_void;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, InvalidateRect, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HDC, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
+    DrawTextW, EndPaint, InvalidateRect, SelectObject, SetBkMode, SetTextColor, StretchDIBits,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_TOP, FF_SWISS, HDC, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
@@ -77,6 +81,7 @@ enum Tool {
     Line,
     Rect,
     Ellipse,
+    Text,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -200,6 +205,99 @@ impl Img {
         for y in 0..self.h {
             let row = (y * self.w) as usize;
             self.px[row..row + self.w as usize].reverse();
+        }
+    }
+
+    /// Render anti-aliased text at `(x, y)` in `fg` (`0xAARRGGBB`) using a temporary GDI DIB mask.
+    fn draw_text(&mut self, x: i32, y: i32, text: &str, font_px: i32, fg: u32) {
+        if text.is_empty() || self.w <= 0 || self.h <= 0 {
+            return;
+        }
+        let bw = (self.w - x).clamp(1, 2048);
+        let bh = (self.h - y).clamp(1, 1024);
+        unsafe {
+            let mdc = CreateCompatibleDC(None);
+            if mdc.0.is_null() {
+                return;
+            }
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: bw,
+                    biHeight: -bh,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            if let Ok(bmp) = CreateDIBSection(Some(mdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                let old_b = SelectObject(mdc, HGDIOBJ(bmp.0));
+                let face = to_wide_z("Segoe UI");
+                let hfont = CreateFontW(
+                    -font_px,
+                    0,
+                    0,
+                    0,
+                    600,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY,
+                    ((DEFAULT_PITCH.0 as u32) | (FF_SWISS.0 as u32)) as u32,
+                    pcw(&face),
+                );
+                let old_f = SelectObject(mdc, HGDIOBJ(hfont.0));
+                let _ = SetBkMode(mdc, TRANSPARENT);
+                let _ = SetTextColor(mdc, COLORREF(0x00FF_FFFF));
+                let mut u: Vec<u16> = text.encode_utf16().collect();
+                let mut rc = RECT { left: 0, top: 0, right: bw, bottom: bh };
+                let _ = DrawTextW(mdc, &mut u, &mut rc, DT_LEFT | DT_TOP | DT_NOPREFIX);
+                SelectObject(mdc, old_f);
+                let _ = DeleteObject(HGDIOBJ(hfont.0));
+                SelectObject(mdc, old_b);
+                if !bits.is_null() {
+                    let src = std::slice::from_raw_parts(bits as *const u32, (bw * bh) as usize);
+                    let fr = ((fg >> 16) & 0xFF) as f32;
+                    let fg_g = ((fg >> 8) & 0xFF) as f32;
+                    let fb = (fg & 0xFF) as f32;
+                    for dy in 0..bh {
+                        let py = y + dy;
+                        if py < 0 || py >= self.h {
+                            continue;
+                        }
+                        for dx in 0..bw {
+                            let px_x = x + dx;
+                            if px_x < 0 || px_x >= self.w {
+                                continue;
+                            }
+                            let m = src[(dy * bw + dx) as usize];
+                            let lum = (((m >> 16) & 0xFF) + ((m >> 8) & 0xFF) + (m & 0xFF)) / 3;
+                            if lum == 0 {
+                                continue;
+                            }
+                            let a = lum as f32 / 255.0;
+                            let inv = 1.0 - a;
+                            let k = (py * self.w + px_x) as usize;
+                            let dst = self.px[k];
+                            let dr = ((dst >> 16) & 0xFF) as f32;
+                            let dg = ((dst >> 8) & 0xFF) as f32;
+                            let db = (dst & 0xFF) as f32;
+                            let or = (fr * a + dr * inv).round().clamp(0.0, 255.0) as u32;
+                            let og = (fg_g * a + dg * inv).round().clamp(0.0, 255.0) as u32;
+                            let ob = (fb * a + db * inv).round().clamp(0.0, 255.0) as u32;
+                            self.px[k] = 0xFF00_0000 | (or << 16) | (og << 8) | ob;
+                        }
+                    }
+                }
+                let _ = DeleteObject(HGDIOBJ(bmp.0));
+            }
+            let _ = DeleteDC(mdc);
         }
     }
 }
@@ -524,6 +622,7 @@ impl AppState {
             (Tool::Line, "Line", 44.0),
             (Tool::Rect, "Rect", 44.0),
             (Tool::Ellipse, "Oval", 44.0),
+            (Tool::Text, "Text", 44.0),
         ] {
             draw_btn(&mut hits, Rect { left: x, top: 8.0, right: x + w, bottom: 36.0 }, lbl, self.tool == t, Hit::Tool(t));
             x += w + 5.0;
@@ -755,6 +854,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             let mut deferred: Option<Hit> = None;
+            let mut deferred_text: Option<(i32, i32)> = None;
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
                     let (dx, dy) = (px / st.scale, py / st.scale);
@@ -802,6 +902,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             st.fg = st.img.px[(iy * st.img.w + ix) as usize];
                             st.tool = Tool::Brush;
                             let _ = InvalidateRect(Some(h), None, false);
+                            return;
+                        }
+                        if st.tool == Tool::Text {
+                            deferred_text = Some((ix, iy));
                             return;
                         }
                         st.push_undo();
@@ -863,6 +967,30 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                     _ => {}
+                }
+            }
+            if let Some((tx, ty)) = deferred_text {
+                let script = "Add-Type -AssemblyName Microsoft.VisualBasic;\
+                    $v=[Microsoft.VisualBasic.Interaction]::InputBox('Enter text to place on canvas:','Insert Text','');\
+                    if($v){Write-Output $v}";
+                if let Ok(out) = std::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+                    .creation_flags(0x0800_0000)
+                    .output()
+                {
+                    let txt = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
+                    if !txt.is_empty() {
+                        STATE.with(|c| {
+                            if let Some(st) = c.borrow_mut().as_mut() {
+                                st.push_undo();
+                                let fpx = (14 + SIZES[st.size_idx] * 2).clamp(16, 72);
+                                let fg = st.fg;
+                                st.img.draw_text(tx, ty, &txt, fpx, fg);
+                                st.status = format!("Placed text at ({tx}, {ty})");
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
+                        });
+                    }
                 }
             }
             return LRESULT(0);
@@ -952,6 +1080,39 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 }
+                return LRESULT(0);
+            } else if ctrl && (vk == 0xBB /* VK_OEM_PLUS */ || vk == 0x6B /* VK_ADD */) {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.zoom = (st.zoom + 0.25).min(4.0);
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
+                return LRESULT(0);
+            } else if ctrl && (vk == 0xBD /* VK_OEM_MINUS */ || vk == 0x6D /* VK_SUBTRACT */) {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.zoom = (st.zoom - 0.25).max(0.25);
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
+                return LRESULT(0);
+            } else if ctrl && (vk == b'0' as u16 || vk == 0x60 /* VK_NUMPAD0 */) {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.zoom = 1.0;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
+                return LRESULT(0);
+            } else if !ctrl && vk == b'T' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.tool = Tool::Text;
+                        st.status = "Text tool — click canvas to insert text".into();
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
                 return LRESULT(0);
             }
         }

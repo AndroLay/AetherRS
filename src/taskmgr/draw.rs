@@ -277,7 +277,11 @@ impl App {
                 ]
             }
             Page::Perf => {
-                let mut v = vec![(Btn::RunTask, '\u{E710}', "Run new task", true), (Btn::CopyPerf, '\u{E8C8}', "Copy", true)];
+                let mut v = vec![
+                    (Btn::RunTask, '\u{E710}', "Run new task", true),
+                    (Btn::CopyPerf, '\u{E8C8}', "Copy", true),
+                    (Btn::ResMon, '\u{E9D9}', "Resource Monitor", true),
+                ];
                 if self.perf_sel == 0 && !self.m.core_hist.is_empty() {
                     v.push((
                         Btn::ToggleCore,

@@ -621,6 +621,10 @@ impl App {
                 set_clipboard(self.h, &txt);
                 self.set_status("Copied performance summary to clipboard", true);
             }
+            Btn::ResMon => {
+                let r = actions::open_resource_monitor();
+                self.report(r, "Opened Resource Monitor");
+            }
             Btn::ToggleCore => self.per_core = !self.per_core,
             Btn::ClearHist => {
                 self.m.clear_app_history();
@@ -945,12 +949,13 @@ fn set_clipboard(h: HWND, text: &str) {
 
 /// Context menu for the selected row. App is not borrowed while the menu is open (the menu pumps messages).
 pub(super) fn context_menu(h: HWND, pt: POINT) {
-    let Some((page, sel, pids, eff, startup, prio, svc_running)) = with_app(|a| {
+    let Some((page, sel, pids, eff, startup, prio, aff, svc_running)) = with_app(|a| {
         let pids = a.selected_pids();
         let eff = !pids.is_empty() && pids.iter().all(|p| a.eff.contains(p));
         let prio = pids.first().map(|p| actions::priority(*p)).unwrap_or(0);
+        let aff = pids.first().and_then(|p| actions::affinity(*p));
         let svc_running = a.selected_service().and_then(|n| a.services.iter().find(|s| s.name == n).map(|s| s.state == 4));
-        (a.page, a.selected(), pids, eff, a.selected_startup(), prio, svc_running)
+        (a.page, a.selected(), pids, eff, a.selected_startup(), prio, aff, svc_running)
     }) else {
         return;
     };
@@ -1013,6 +1018,32 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
                     let _ = AppendMenuW(menu, MF_POPUP | if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, sub.0 as usize, crate::wide::pcw(&t));
                 }
             }
+            if let Ok(asub) = unsafe { CreatePopupMenu() } {
+                let (pm, sm) = aff.unwrap_or((0, 0));
+                add(asub, 100, "All processors", if sm != 0 && pm == sm { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
+                let total_cpus = sm.count_ones() as usize;
+                if total_cpus >= 2 {
+                    add(asub, 101, "First half of CPUs", MENU_ITEM_FLAGS(0));
+                    add(asub, 102, "Second half of CPUs", MENU_ITEM_FLAGS(0));
+                }
+                if sm != 0 {
+                    sep(asub);
+                    for cpu in 0..(usize::BITS as usize).min(32) {
+                        if sm & (1usize << cpu) != 0 {
+                            add(
+                                asub,
+                                200 + cpu,
+                                &format!("CPU {cpu}"),
+                                if pm & (1usize << cpu) != 0 { MF_CHECKED } else { MENU_ITEM_FLAGS(0) },
+                            );
+                        }
+                    }
+                }
+                let t = crate::wide::to_wide_z("Set affinity");
+                unsafe {
+                    let _ = AppendMenuW(menu, MF_POPUP | if has_p && sm != 0 { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, asub.0 as usize, crate::wide::pcw(&t));
+                }
+            }
             sep(menu);
             add(menu, 4, "Open file location", MENU_ITEM_FLAGS(0));
             add(menu, 5, "Properties", MENU_ITEM_FLAGS(0));
@@ -1050,6 +1081,40 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
                     }
                 }
                 a.report(res, "Priority changed");
+            }
+            100..=102 => {
+                if let Some((_, sm)) = aff {
+                    let mask = match id {
+                        100 => sm,
+                        101 => actions::half_affinity_mask(sm, false),
+                        _ => actions::half_affinity_mask(sm, true),
+                    };
+                    let mut res = Ok(());
+                    for p in a.selected_pids() {
+                        let r = actions::set_affinity(p, mask);
+                        if res.is_ok() {
+                            res = r;
+                        }
+                    }
+                    a.report(res, "CPU affinity updated");
+                }
+            }
+            200..=263 => {
+                let cpu = id - 200;
+                if let Some((pm, sm)) = aff {
+                    if let Some(mask) = actions::toggle_affinity_bit(pm, sm, cpu) {
+                        let mut res = Ok(());
+                        for p in a.selected_pids() {
+                            let r = actions::set_affinity(p, mask);
+                            if res.is_ok() {
+                                res = r;
+                            }
+                        }
+                        a.report(res, &format!("Toggled CPU {cpu} affinity"));
+                    } else {
+                        a.set_status("At least one processor must remain enabled", false);
+                    }
+                }
             }
             4 => match a.selected_path() {
                 Some(p) => {

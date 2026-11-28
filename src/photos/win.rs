@@ -55,6 +55,8 @@ const C_FIT_TOGGLE: u32 = 25;
 const C_LOCKSCREEN: u32 = 26;
 const C_SAVE_ROT: u32 = 27;
 const C_FILMSTRIP: u32 = 28;
+const C_CROP: u32 = 29;
+const C_CROP_APPLY: u32 = 30;
 
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -154,6 +156,7 @@ fn hit_cmd(hit: Hit) -> u32 {
         Hit::ZoomIn => C_ZOOM_IN,
         Hit::Fit => C_FIT_TOGGLE,
         Hit::Rotate => C_ROTATE,
+        Hit::Crop => C_CROP,
         Hit::Delete => C_DELETE,
         Hit::Info | Hit::InfoClose => C_INFO,
         Hit::More => C_MORE,
@@ -236,6 +239,65 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
         C_FILMSTRIP => {
             with(|v| v.toggle_filmstrip());
         }
+        C_CROP => {
+            with(|v| {
+                if v.shown().is_none() {
+                    return;
+                }
+                if v.crop_mode {
+                    v.cancel_crop();
+                    v.say("Crop cancelled");
+                } else {
+                    v.crop_mode = true;
+                    v.crop_drag = None;
+                    v.crop_rect = None;
+                    v.say("Drag on picture to crop, Enter to save");
+                }
+            });
+        }
+        C_CROP_APPLY => {
+            let req = with(|v| {
+                if !v.crop_mode {
+                    return None;
+                }
+                let cr = v.crop_rect?;
+                let ir = v.img_screen_rect()?;
+                let p = v.path()?.to_string();
+                let d = v.shown()?.clone();
+                let (turns, flip) = v.turns();
+                Some((p, d, turns, flip, cr, ir))
+            })
+            .flatten();
+            if let Some((p, d, turns, flip, cr, ir)) = req {
+                let (tpx, tw, th) = actions::transform_bgra(&d.px, d.w, d.h, turns, flip);
+                let iw = (ir.right - ir.left).max(1.0);
+                let ih = (ir.bottom - ir.top).max(1.0);
+                let nx0 = ((cr.left - ir.left) / iw).clamp(0.0, 1.0);
+                let ny0 = ((cr.top - ir.top) / ih).clamp(0.0, 1.0);
+                let nx1 = ((cr.right - ir.left) / iw).clamp(0.0, 1.0);
+                let ny1 = ((cr.bottom - ir.top) / ih).clamp(0.0, 1.0);
+                let cx = (nx0 * tw as f32).floor() as u32;
+                let cy = (ny0 * th as f32).floor() as u32;
+                let cw = ((nx1 - nx0) * tw as f32).round().max(1.0) as u32;
+                let ch = ((ny1 - ny0) * th as f32).round().max(1.0) as u32;
+                if let Some((cpx, ow, oh)) = actions::crop_bgra(&tpx, tw, th, cx, cy, cw, ch) {
+                    match actions::save_cropped(&p, &cpx, ow, oh) {
+                        Ok(saved) => {
+                            with(|v| {
+                                v.cancel_crop();
+                                v.rot = 0;
+                                v.cache.retain(|c| c.path != saved);
+                                v.open(&saved);
+                                v.say(&format!("Saved cropped image ({ow} x {oh})"));
+                            });
+                        }
+                        Err(e) => say(&e),
+                    }
+                } else {
+                    say("Select a valid crop region first");
+                }
+            }
+        }
         C_SHOW_FOLDER => {
             if let Some((p, _)) = current() {
                 actions::show_in_folder(&p);
@@ -279,8 +341,13 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             set_full(h, !on);
         }
         C_ESC => {
-            let (show, full) = with(|v| (v.slideshow, v.full)).unwrap_or((false, false));
-            if show {
+            let (crop, show, full) = with(|v| (v.crop_mode, v.slideshow, v.full)).unwrap_or((false, false, false));
+            if crop {
+                with(|v| {
+                    v.cancel_crop();
+                    v.say("Crop cancelled");
+                });
+            } else if show {
                 set_slideshow(h, false);
             } else if full {
                 set_full(h, false);
@@ -358,6 +425,7 @@ fn menu(h: HWND, pt: POINT, more: bool) {
         let has_rot = with(|v| v.rot != 0).unwrap_or(false);
         let film_on = with(|v| v.filmstrip).unwrap_or(true);
         add(C_ROTATE, "Rotate\tCtrl+R", shown);
+        add(C_CROP, "Crop\tCtrl+K", shown);
         add(C_SAVE_ROT, "Save rotated image\tCtrl+S", shown && has_rot);
         add(C_FILMSTRIP, if film_on { "Hide filmstrip\tCtrl+F" } else { "Show filmstrip\tCtrl+F" }, has);
         add(C_DELETE, "Delete\tDelete", has);
@@ -391,12 +459,14 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
         VK_F11 => C_FULL,
         VK_F5 => C_SLIDESHOW,
         VK_ESCAPE => C_ESC,
+        VK_RETURN => C_CROP_APPLY,
         VK_ADD | VK_OEM_PLUS => C_ZOOM_IN,
         VK_SUBTRACT | VK_OEM_MINUS => C_ZOOM_OUT,
         _ if !ctrl => return None,
         VK_0 | VK_NUMPAD0 => C_FIT,
         VK_1 | VK_NUMPAD1 => C_ACTUAL,
         VK_R => C_ROTATE,
+        VK_K => C_CROP,
         VK_S => C_SAVE_ROT,
         VK_F => C_FILMSTRIP,
         VK_C => {
@@ -466,6 +536,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let was_in = gfx::inside(&a, v.mouse.0 as f32, v.mouse.1 as f32);
                     let moved = v.mouse != (x, y);
                     v.mouse = (x, y);
+                    if let Some((start, _)) = v.crop_drag {
+                        let (mut fx, mut fy) = (x as f32, y as f32);
+                        if let Some(ir) = v.img_screen_rect() {
+                            fx = fx.clamp(ir.left, ir.right);
+                            fy = fy.clamp(ir.top, ir.bottom);
+                        }
+                        v.crop_drag = Some((start, (fx, fy)));
+                        v.redraw();
+                        return;
+                    }
                     if let Some((sx, sy, px, py)) = v.drag {
                         v.pan = (px + (x - sx) as f32, py + (y - sy) as f32);
                         v.layout_zoom();
@@ -507,6 +587,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         v.tip = None;
                         SetCapture(h);
                         v.redraw();
+                    } else if v.crop_mode && gfx::inside(&v.area(), x as f32, y as f32) {
+                        if let Some(ir) = v.img_screen_rect() {
+                            let fx = (x as f32).clamp(ir.left, ir.right);
+                            let fy = (y as f32).clamp(ir.top, ir.bottom);
+                            v.crop_drag = Some(((fx, fy), (fx, fy)));
+                            v.crop_rect = None;
+                            SetCapture(h);
+                            v.redraw();
+                        }
                     } else if gfx::inside(&v.area(), x as f32, y as f32) && v.pannable() {
                         v.drag = Some((x, y, v.pan.0, v.pan.1));
                         SetCapture(h);
@@ -519,6 +608,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let click = with(|v| {
                     let was = v.pressed.take();
                     v.drag = None;
+                    if let Some((a, b)) = v.crop_drag.take() {
+                        let r = gfx::rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
+                        if r.right - r.left >= 4.0 && r.bottom - r.top >= 4.0 {
+                            v.crop_rect = Some(r);
+                        }
+                    }
                     v.redraw();
                     let now = v.hit_at(x as f32, y as f32);
                     let r = v.hits.iter().find(|(_, x)| Some(*x) == was).map(|(r, _)| *r);

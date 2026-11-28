@@ -3,20 +3,21 @@
 <h1 align="center">AetherRS</h1>
 
 <p align="center">
-  <strong>One native Rust desktop shell. Glass surfaces over Direct2D. Reversible down to the last registry key.</strong>
+  <strong>Native Rust Windows desktop shell &amp; system app suite. Direct2D/Mica surfaces. Fully reversible down to the last registry key.</strong>
 </p>
 
 <p align="center">
-  A lightweight custom Windows 10/11 shell featuring a floating segmented dock, a live media and synced-lyrics notch,
-  a tabbed file manager with an embedded ConPTY terminal, and a non-admin background resource governor — built without Electron or .NET.
+  A lightweight Windows 10/11 desktop shell and 16 native Win32/Direct2D replacement apps — floating segmented dock,
+  live media &amp; synced-lyrics notch, tabbed File Explorer with embedded ConPTY terminal, Task Manager, Photos, Media Player,
+  Notepad, Paint, Snipping Tool, Fast File Search, and a self-extracting per-user installer — with zero Electron, WebView2, or .NET runtime dependencies.
 </p>
 
 <p align="center">
   <a href="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml"><img src="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <img src="https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&amp;logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows 10/11 x64">
-  <img src="https://img.shields.io/badge/Graphics-Direct2D%20%2F%20DirectWrite-0F172A" alt="Direct2D / DirectWrite">
-  <img src="https://img.shields.io/badge/5%20Binaries-2.96%20MB%20Total-16A34A" alt="2.96 MB Total">
+  <img src="https://img.shields.io/badge/Graphics-Direct2D%20%2F%20DirectWrite%20%2F%20Mica-0F172A" alt="Direct2D / DirectWrite / Mica">
+  <img src="https://img.shields.io/badge/21%20Binaries-11.20%20MB%20Total-16A34A" alt="21 Binaries 11.20 MB Total">
   <img src="https://img.shields.io/badge/License-Proprietary-334155" alt="Proprietary License">
 </p>
 
@@ -31,75 +32,88 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-> **Current stage: active development (v0.1.0).**
-> `cargo check --lib --bins`, `cargo build --release --bins`, and all 14 parity/logic test suites pass locally.
-> Side-by-side mode (with Explorer running) is ready for daily use; full `--shell` replacement mode and `Winlogon\Shell` takeover remain gated behind explicit opt-in (`WINLOGON_WRITE_ENABLED = false`).
+> **Status: v1.0 feature-complete (`cargo test`: 75/75 passing, 21/21 release binaries compiled, 16/16 GUI smoke tests passing, 22/22 embedded icons verified).**
+> Side-by-side mode (with Explorer available) and the self-extracting per-user installer (`AetherRS-Setup.exe`) are ready for daily use. Full `Winlogon\Shell` takeover remains explicitly opt-in (`WINLOGON_WRITE_ENABLED = false`).
 
 ---
 
 ## Why AetherRS
 
-Stock Windows shell components (`explorer.exe`, `SearchHost`, `ShellExperienceHost`) bundle heavy XAML/WebView layers, consume hundreds of megabytes of RAM, and offer limited desktop ergonomics. AetherRS adds a fast native Rust layer on top of Windows without breaking everyday apps, shell extensions, or fullscreen games.
+Stock Windows shell surfaces and inbox UWP/WinUI apps pull in heavy XAML/WebView stacks, consume hundreds of megabytes of RAM, and slow down routine desktop workflows. AetherRS replaces the shell and everyday inbox tools with compact, native Rust executables built directly on Win32, Direct2D, DirectWrite, WIC, WASAPI, and Media Foundation — while keeping Windows shell extensions, games, and rollback safety intact.
 
-| Limitation in stock Windows | What AetherRS provides |
+| Stock Windows Limitation | What AetherRS Provides |
 | --- | --- |
-| Heavy shell footprint & bloated taskbar | Native Win32 + Direct2D/DirectWrite shell; all 5 release binaries total **2.96 MB** |
-| No live top-edge media/status hub | Interactive **Notch** with GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
-| Slow File Explorer without an integrated terminal | **File Explorer** (`win12files.exe`): `IExplorerBrowser` compatibility (keeps native context menus & shell extensions) + tabs, breadcrumbs, folder watcher, and an embedded **F4 ConPTY terminal** |
-| Aggressive background apps competing for RAM/GPU | **Resource Governor** (`win12gov.exe`): non-admin EcoQoS, memory, and GPU priority control with a game & anti-cheat allowlist |
-| Risky shell replacements that lock users out | **Reversible by design**: `win12boot` falls back to `explorer.exe` automatically on crash loops, plus `uninstall-win12-rust.ps1 -DryRun` |
+| Heavy shell &amp; inbox app footprint | 21 native Rust binaries totaling **11.20 MB** (single-file installer **10.41 MB**), zero Electron/.NET/WebView2 |
+| No live top-edge media/status hub | Interactive **Notch** with WinRT GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
+| Slow File Explorer without a terminal | **File Explorer** (`win12files.exe`): `IExplorerBrowser` shell-extension compatibility + tabs, breadcrumbs, split view, `SHAutoComplete` address bar, Win11-style Open With picker, and an embedded **ConPTY terminal** |
+| Sluggish inbox utilities | 16 native Mica apps: Task Manager, Photos, Media Player, Notepad, Paint, Snipping Tool, Calculator, Clock, Disk Cleanup, Volume Mixer, Fast File Search, Camera, Copy Dialog, Admin Tools, Settings, and Setup |
+| Risky shell replacements that lock users out | **Reversible by design**: per-user `HKCU` registration, `win12boot` automatic Explorer fallback on crash loops, optional System Restore Point, and one-command uninstall |
 
 ---
 
 ## Features
 
-### Floating Dock, Glass Surfaces & Start Menu
-- **Direct2D / DirectWrite rendering** with Mica/glass backdrop sampling, adaptive light/dark palettes, and DPI PerMonitorV2 awareness.
-- **Segmented floating dock pills** with drag-and-drop reordering, pinned apps (`apps.txt`), live running indicators, DWM hover previews, and automatic hiding during fullscreen apps/games.
-- **Custom Start menu** with indexed local file search (`files.idx` + `ReadDirectoryChangesW`), app catalog, context actions, and NectarLink status integration.
-- **System overlays & utilities**: DWM live-thumbnail `Alt+Tab` switcher, Quick Settings (volume, WMI brightness, Wi-Fi/Bluetooth WinRT radios), battery history flyout, calendar, desktop icons, clipboard history (`Win+V`), emoji picker (`Win+.`), area screenshot (`Win+Shift+S`), and Precision Touchpad HID gestures.
+### Desktop Shell (`win12shell.exe`)
+- **Direct2D / DirectWrite rendering** with Mica/glass surfaces, adaptive Light/Dark palettes synced to Windows accent color, and PerMonitorV2 DPI awareness.
+- **Segmented floating dock** with drag-and-drop reordering, pinned apps (`apps.txt`), live running indicators, DWM hover previews, and automatic fullscreen hiding.
+- **Custom Start menu &amp; instant search** with direct entries for all 18 AetherRS apps/tools, indexed local file search (`files.idx` + `ReadDirectoryChangesW`), Run mode (`>`), and context actions.
+- **System overlays**: DWM live-thumbnail `Alt+Tab` switcher, Quick Settings (audio, WMI brightness, Wi-Fi/Bluetooth WinRT radios), Calendar &amp; Notifications, Desktop Icons, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Area Screenshot (`Win+Shift+S`), and Precision Touchpad HID gestures.
+- **Game &amp; Anti-Cheat awareness**: detects fullscreen games (`GAME_FS`), bypasses non-essential keyboard hook logic while gaming, recenters modal Windows pickers (`OpenWith.exe`, `PickerHost.exe`, `CredentialUIBroker.exe`) when the stock taskbar is hidden, and protects games/launchers/anti-cheat processes in `win12gov.exe`.
 
-### Interactive Notch (Media, Lyrics & HUD)
-- Dedicated MTA background worker (`media_worker.rs`) using typed WinRT GSMTC APIs for playback state, album art decoding, seek/prev/next controls, and bounded logging.
-- **Synced lyrics** (`lyrics.rs`) fetched asynchronously from LRCLIB and displayed in real time on the media island.
-- Clean volume, brightness, power, and battery alerts without duplicate Windows OSD popups.
+### Enhanced File Explorer (`win12files.exe`)
+- Built on `IExplorerBrowser` so Windows thumbnails, OneDrive overlays, and third-party shell extensions keep working natively.
+- Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, `SHAutoComplete` + native word-editing (`Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Left/Right`) in the address and search bars, split view (`Ctrl+Shift+S`), batch rename (`F2`), flat view (`Ctrl+Shift+F`), star ratings &amp; tags, and custom `[services]` actions.
+- Authentic Windows 11-style centered **Open With** picker (`Default app`, `Suggested apps`, `More options`, `Browse apps in the Microsoft Store`, `Choose an app on your PC`, `Always` / `Just once`) and rich `SHAssocEnumHandlers` context menu.
+- **Embedded ConPTY terminal** (``Ctrl+Shift+` `` toggle, ``Ctrl+` `` focus) with bidirectional working-directory sync (OSC 7 / OSC 9;9).
 
-### AetherRS Settings (`aethersettings.exe`)
-- Dedicated settings app for the shell, separate from Windows Settings: appearance, dock, notch, input, search/run, files, and background-host control.
-- Changes are written to `settings.ini` and applied live: the shell reloads on the registered `AetherRS.SettingsChanged` message (no restart).
-- Opened from the dock context menu (**AetherRS Settings**); `--page=<id>` jumps to a page (`appearance`, `dock`, `notch`, `input`, `search`, `files`, `system`).
-- Grouped pages; settings that depend on another one are dimmed with the reason shown. A dot marks values changed from the default, and each page has a two-step **Restore defaults**.
-- Type anywhere to search all settings (`Ctrl+F`, `Esc` clears). Keyboard: arrows/Tab move focus, `Space`/`Enter` toggle, `←/→` change options, `Ctrl+Tab`/`Ctrl+PgUp/PgDn` switch pages.
-- Follows the AetherRS theme and the Windows accent color, remembers its window position and last page, and is single-instance (a second launch with `--page` is forwarded to the open window).
-
-### File Explorer (`win12files.exe`)
-
-Shown as **File Explorer** in Start, Win+X, the taskbar and the window title. AetherRS Settings > File > *File Explorer yang dipakai* chooses between this enhanced File Explorer (default) and the stock Windows File Explorer (`[files] own=1/0` in `settings.ini`).
-- Built on `IExplorerBrowser` so Windows context menus, OneDrive icons, thumbnails, and third-party shell extensions continue to work natively.
-- Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, per-folder view-state persistence, live folder change watcher, and background indexed search.
-- **Embedded ConPTY terminal (``Ctrl+Shift+` ``, focus with ``Ctrl+` ``)** with bidirectional working-directory sync (OSC 7 / OSC 9;9) — switching folders in the file manager follows in the shell and vice versa.
-- **Dolphin-style workflow:** split view (`Ctrl+Shift+S`, `Tab` switches pane, `Shift+F5`/`Shift+F6` copy/move to the other pane), live filter while typing in the search box (substring or `*.md` glob, `Ctrl+I`), duplicate (`Ctrl+Shift+D`), batch rename with a `#` pattern (`F2` on several items), invert selection (`Ctrl+Shift+A`), hidden files toggle (`Ctrl+H` / `Alt+.`), Quick access pinning (`Ctrl+B`), check-box selection mode (`Ctrl+Shift+Space`), and a status bar with selection size (folders included, computed in the background), free disk space, and an icon zoom slider. File operations go through `IFileOperation`, so they are undoable with `Ctrl+Z`. Explorer shortcuts take precedence over Dolphin ones: `F3`/`Ctrl+F`/`Ctrl+E` search, `F4`/`Alt+D`/`Ctrl+L` address bar, `Ctrl+D` delete, `Backspace` back, `F11` full screen.
-- **Metadata, services and flat view:** star rating (`Alt+0`..`5`) and tags (`Ctrl+Shift+K`, separated by `;`) written to the Windows property store (only for file types that support them, e.g. JPEG/Office; plain text does not), shown in the status bar together with a folder summary (`isi: N berkas, M folder`); a custom service menu (`Ctrl+Shift+L` or `⋯ > Layanan`) defined in `settings.ini` as `[services]` `Name=command` lines with `%F` (all selected), `%f` (first selected) and `%d` (current folder); and a flat view (`Ctrl+Shift+F`, `Esc` to return) listing everything in the folder and its subfolders with a folder column. An expandable in-place tree like Dolphin's is not possible with the native Windows item view, so the flat view stands in for it.
-
-### Game & Anti-Cheat Awareness
-- Detects fullscreen games (`GAME_FS`) and bypasses non-essential keyboard hook logic and periodic `WH_KEYBOARD_LL` re-installation while gaming outside `--shell` mode.
-- Automatically recenters Windows modal system pickers (`OpenWith.exe` "Just once / Always", `PickerHost.exe`, `CredentialUIBroker.exe`) when they fall back to `(0, 0)` while Explorer's taskbar is hidden.
-- `win12gov.exe` maintains an explicit immunity list for games, launchers, and anti-cheat processes.
+### Native AetherRS App Suite (16 Standalone Apps)
+- **AetherRS Settings (`aethersettings.exe`)** — Live shell &amp; app configuration (Appearance, Dock, Notch, Input, Search &amp; Run, Files, System + Power &amp; Battery plans), instant search (`Ctrl+F`), live reload via `AetherRS.SettingsChanged`.
+- **Task Manager (`aethertaskmgr.exe`)** — Processes, Performance (CPU/GPU/Memory/Disk/Network graphs, per-core view, **Resource Monitor** launcher), Startup apps, Users, Details, and Services; End Task / Process Tree, Efficiency Mode, Set Priority, **Set Affinity** (All / Half / per-CPU toggle), and Go to Details / Services.
+- **Photos (`aetherphotos.exe`)** — Hardware-accelerated Direct2D + WIC viewer with EXIF orientation, animated GIF/WebP playback, bottom filmstrip, rotate &amp; save (`Ctrl+S`), interactive **Crop** (`Ctrl+K`), slideshow (`F5`), wallpaper/lock-screen actions, and info pane.
+- **Media Player (`aethermedia.exe`)** — Direct3D11 + Media Foundation audio/video player with playback speed, A-B loop, SRT/VTT subtitles, 5-band EQ visualizer, and playlist management.
+- **Notepad (`aethernotepad.exe`)** — Multi-tab UTF-8/UTF-16/CRLF editor with session restore, Find/Replace (`Ctrl+H`), Go To Line (`Ctrl+G`), zoom, word wrap, and autosave.
+- **Paint (`aetherpaint.exe`)** — Pencil, Brush, Eraser, Flood Fill, Eyedropper, Line, Rect, Oval, **Text** tool (`T`), 16-color palette, Undo/Redo, Rotate/Flip, clipboard paste, resize (`Ctrl+W`), and keyboard zoom (`Ctrl++`/`-`/`0`).
+- **Snipping Tool (`aethersnip.exe`)** — Fullscreen capture, **Window capture** (`PrintWindow`), delay timer (`0s`/`3s`/`5s`), Pen, Highlighter, Box, Arrow, Eraser, Undo, clipboard copy, and PNG save.
+- **Calculator (`aethercalc.exe`)** — Standard, Scientific, Programmer (HEX/DEC/OCT/BIN + bitwise), Unit Converter, and calculation history.
+- **Clock (`aetherclock.exe`)** — World Clock, Countdown Timer, Stopwatch with laps, Alarms, and Focus Timer.
+- **Disk Cleanup (`aethercleanup.exe`)** — Real per-category scan &amp; clean for temp files, browser caches, thumbnails, Windows caches, and Recycle Bin with dry-run estimates.
+- **Volume Mixer (`aethervolmixer.exe`)** — WASAPI per-application audio session sliders, mute toggles, and real-time peak meters.
+- **Fast File Search (`aethersearch.exe`)** — Instant filename/path search (`Win+Shift+F`) with glob/extension filters and NTFS USN journal acceleration when elevated.
+- **Camera (`aethercam.exe`)** — Media Foundation live webcam preview, photo snapshot, and device switcher.
+- **Copy Progress Dialog (`aethercopy.exe`)** — Real throughput graph, Pause/Resume/Cancel, and conflict handling.
+- **Admin Tools (`aetheradmin.exe`)** — Unified Services, Event Viewer, Registry Browser, Device Inventory, and Disk Overview console.
+- **AetherRS Setup (`aethersetup.exe` / `AetherRS-Setup.exe`)** — Single-file self-extracting per-user installer &amp; uninstaller (`%LOCALAPPDATA%\AetherRS`), Settings &gt; Apps registration, optional Windows System Restore Point checkbox (`--restore-point`), and `--silent` / `--dry-run` / `--uninstall` CLI modes.
 
 ---
 
-## Components & Footprint
+## Components &amp; Footprint
 
-Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `strip = true` (retaining `panic = "unwind"`).
+Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `strip = true` (retaining `panic = "unwind"`). Every binary carries its own multi-resolution embedded `.ico` resource.
 
-| Binary | Before Tuning | Current Release | Reduction | Role |
-| --- | ---: | ---: | ---: | --- |
-| `win12shell.exe` | 5,421.4 KB | **1,385.0 KB** | -74.5% | Main shell UI, dock, notch, Start, flyouts, hotkeys, gestures |
-| `win12files.exe` | 5,420.4 KB | **523.0 KB** | -90.4% | Tabbed file manager (`IExplorerBrowser`) + embedded ConPTY terminal |
-| `win12gov.exe` | 5,502.7 KB | **433.0 KB** | -92.1% | Non-admin EcoQoS / memory / GPU background resource governor |
-| `win12boot.exe` | 5,475.2 KB | **338.0 KB** | -93.8% | Full `--shell` session supervisor with automatic Explorer fallback |
-| `win12guard.exe` | 5,431.1 KB | **282.5 KB** | -94.8% | Lightweight crash watchdog (max 3 restarts / 2 minutes) |
-| **Total** | **27,250.8 KB** | **2,961.5 KB** | **-89.1%** | Complete 5-binary suite |
+| Binary | Release Size | Role |
+| --- | ---: | --- |
+| `win12shell.exe` | 1,563.0 KB | Desktop shell, dock, notch, Start menu, flyouts, overlays, hotkeys, gestures |
+| `win12files.exe` | 822.0 KB | Tabbed File Explorer (`IExplorerBrowser`) + Open With + ConPTY terminal |
+| `win12gov.exe` | 470.5 KB | Non-admin EcoQoS / memory / GPU background resource governor |
+| `win12boot.exe` | 382.5 KB | Full `--shell` session supervisor with automatic Explorer fallback |
+| `win12guard.exe` | 321.0 KB | Lightweight crash watchdog (max 3 restarts / 2 minutes) |
+| `aethertaskmgr.exe` | 804.5 KB | Task Manager (Processes, Performance, Startup, Users, Details, Services) |
+| `aethermedia.exe` | 626.5 KB | Media Player (Direct3D11 / Media Foundation audio &amp; video) |
+| `aetherphotos.exe` | 613.5 KB | Photos viewer (Direct2D / WIC, filmstrip, rotate, crop, slideshow) |
+| `aethernotepad.exe` | 524.0 KB | Multi-tab Notepad with Find/Replace and session restore |
+| `aetheradmin.exe` | 512.5 KB | Admin Tools (Services, Event Viewer, Registry, Devices, Disks) |
+| `aethersettings.exe` | 508.5 KB | AetherRS Settings (live shell, app, and Power &amp; Battery controls) |
+| `aethercleanup.exe` | 507.5 KB | Disk Cleanup &amp; Storage utility |
+| `aethersearch.exe` | 500.5 KB | Fast File Search (`Win+Shift+F`) |
+| `aethersetup.exe` | 473.5 KB | Per-user Setup &amp; Uninstaller stub (packs into `AetherRS-Setup.exe`, 10.41 MB) |
+| `aethercam.exe` | 448.5 KB | Camera preview &amp; photo capture |
+| `aetherclock.exe` | 425.0 KB | Clock (World Clock, Timer, Stopwatch, Alarms, Focus) |
+| `aetherpaint.exe` | 422.0 KB | Paint (shapes, brush, fill, text, zoom, PNG/JPG/BMP) |
+| `aethercopy.exe` | 420.5 KB | File Copy/Move Progress Dialog |
+| `aethersnip.exe` | 392.0 KB | Snipping Tool (screen &amp; window capture + annotations) |
+| `aethercalc.exe` | 390.5 KB | Calculator (Standard, Scientific, Programmer, Converter) |
+| `aethervolmixer.exe` | 339.0 KB | WASAPI per-app Volume Mixer |
+| **Total (21 binaries)** | **11.20 MB** | Complete desktop shell &amp; native replacement app suite |
 
 ---
 
@@ -107,14 +121,15 @@ Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `
 
 ```mermaid
 flowchart TB
-    Boot["win12boot.exe (Session Supervisor)"] -->|launches & monitors| Shell["win12shell.exe (UI Thread: Win32 / D2D / DWrite)"]
-    Boot -->|crash loop / user exit| Explorer["explorer.exe (Automatic Fallback)"]
+    Boot["win12boot.exe (Session Supervisor)"] -->|launches & monitors| Shell["win12shell.exe (Win32 / D2D / DWrite)"]
+    Boot -->|crash loop / exit| Explorer["explorer.exe (Automatic Fallback)"]
     Guard["win12guard.exe (Watchdog)"] -.->|optional restart| Shell
 
-    Shell -->|Win+E / folder open| Files["win12files.exe (IExplorerBrowser + ConPTY F4)"]
+    Shell -->|Win+E / folders| Files["win12files.exe (IExplorerBrowser + ConPTY)"]
+    Shell -->|Start / Hotkeys / Protocol| Apps["16 Native AetherRS Apps (aether*.exe)"]
     Gov["win12gov.exe (Background Governor)"] -.->|EcoQoS / RAM / GPU| OS["Windows Background Processes"]
 
-    subgraph Workers["Shell Background Workers (Atomic / Mutex Synchronized)"]
+    subgraph Workers["Shell Background Workers"]
         Media["media_worker (GSMTC MTA)"]
         Lyrics["lyrics (LRCLIB HTTP)"]
         Notif["notif_worker (WinRT Notifications)"]
@@ -126,18 +141,6 @@ flowchart TB
     Workers -->|PostMessageW / Atomic| Shell
 ```
 
-### Repository Layout
-
-```text
-src/
-  bin/          Entry points for the 5 binaries (win12shell, win12files, win12boot, win12gov, win12guard)
-  shell/        Direct2D/Win32/WinRT shell UI, dock, notch, Start, flyouts, overlays, and workers
-  files/        File Explorer UI, custom chrome, IExplorerBrowser host, ConPTY terminal, and watcher
-  *.rs          Pure logic modules (query, search, nl_json, ui_logic, fm_logic, tasks_logic, stophosts, sync, reg, log)
-tests/          14 in-memory parity and logic test suites (never mutate live OS state)
-.github/        GitHub Actions CI (PowerShell AST syntax check, cargo check, cargo test)
-```
-
 ---
 
 ## Shortcuts
@@ -146,16 +149,19 @@ tests/          14 in-memory parity and logic test suites (never mutate live OS 
 | --- | --- |
 | `Win` / `Ctrl+Esc` | Toggle AetherRS Start menu |
 | `Win+S` | Open Start menu focused on search |
-| `Win+E` | Open File Explorer (enhanced `win12files.exe`, or stock Explorer if `[files] own=0`) |
-| `Win+A` / `Win+N` | Open Quick Settings / Calendar & Notifications |
+| `Win+Shift+F` | Open Fast File Search (`aethersearch.exe`) |
+| `Win+E` | Open File Explorer (`win12files.exe`, or stock Explorer if `[files] own=0`) |
+| `Ctrl+Shift+Esc` | Open Task Manager (`aethertaskmgr.exe`) |
+| `Win+A` / `Win+N` | Open Quick Settings / Calendar &amp; Notifications |
 | `Win+V` / `Win+.` | Open Clipboard History / Emoji Picker |
 | `Win+D` / `Win+X` | Show Desktop / Power User menu |
-| `Win+R` | Run mode in Start (`>`): `Up`/`Down` history, `Tab` path completion, `Ctrl+Shift+Enter` as admin |
-| `Win+Arrow` | Snap active window |
-| `Win+Alt+T` | Tile all visible windows on the active monitor into a grid |
-| `Win+Shift+S` | Area screenshot tool |
+| `Win+R` | Run mode in Start (`>`): history, `Tab` completion, `Ctrl+Shift+Enter` as Admin |
+| `Win+Arrow` / `Win+Alt+T` | Snap active window / Tile visible windows into a grid |
+| `Win+Shift+S` | Area screenshot / Snipping Tool |
 | `Alt+Tab` | DWM live-thumbnail task switcher |
-| `Ctrl+Shift+\`` / `Ctrl+\`` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |
+| ``Ctrl+Shift+` `` / ``Ctrl+` `` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |
+| `Ctrl+K` *(in Photos)* | Enter interactive Crop mode (`Enter` saves cropped PNG, `Esc` cancels) |
+| `T` / `Ctrl++` / `Ctrl+-` / `Ctrl+0` *(in Paint)* | Text tool / Zoom In / Zoom Out / Reset 100% |
 
 ---
 
@@ -166,43 +172,48 @@ tests/          14 in-memory parity and logic test suites (never mutate live OS 
 - Rust stable toolchain with `x86_64-pc-windows-gnu` target
 - MSYS2 / MinGW-w64 (`windres.exe` in `C:\msys64\ucrt64\bin` or `PATH`)
 
-### Build & Verify
+### Build, Test &amp; Smoke-Verify
 
 ```powershell
-# Type-check library and all 5 binaries (-j 2 keeps laptop thermals low)
-cargo check --lib --bins -j 2
+# Ensure MinGW toolchain (windres) is on PATH
+$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 
-# Run all 14 in-memory test suites
-cargo test -j 2
+# Run all 75 unit & integration tests (in-memory, never mutates live OS state)
+cargo test --tests -j 2
 
-# Build stripped, LTO-optimized release binaries
+# Build all 21 stripped, LTO-optimized release binaries
 cargo build --release --bins -j 2
+
+# Run the 16-app GUI smoke test suite
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
 ```
 
-### Deploy & Package
+### Deploy &amp; Standalone Installer
 
 ```powershell
-# Install built release binaries to local install\ directory
-# Optional flags: -SkipBuild, -KeepBackups 5, -RestorePoint (Admin)
+# Deploy built binaries into local install\ and reload the shell safely
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy-win12-rust.ps1 -SkipBuild
 
-# Package a binary-only public release (.zip + SHA256SUMS.txt) into dist\
-# Excludes all .rs source files and internal notes
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-release.ps1 -Version 0.1.0
+# Pack the single-file self-extracting installer (install\AetherRS-Setup.exe)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
+
+# Verify installer dry-run without touching files or registry
+.\install\AetherRS-Setup.exe --silent --dry-run
 ```
 
 ---
 
-## Safety & Recovery
+## Safety &amp; Recovery
 
-- **Non-destructive by default:** `deploy-win12-rust.ps1` stops the previous shell via `--exit` (no forced `Stop-Process`), verifies SHA-256 hashes after copy, rotates old backups (`-KeepBackups 5`), and supports optional Windows System Restore Points (`-RestorePoint`).
-- **One-command revert to Explorer:**
+- **Non-destructive by default:** `deploy-win12-rust.ps1` stops any prior shell via `--exit`, verifies SHA-256 hashes after copy, keeps rolling backups (`-KeepBackups 5`), and supports optional Windows System Restore Points (`-RestorePoint`).
+- **Per-user installer rollback:** `AetherRS-Setup.exe` installs solely under `%LOCALAPPDATA%\AetherRS` and `HKCU`, records every installed file in `install-manifest.txt`, and cleanly reverts all `HKCU` registrations via `aethersetup.exe --uninstall` or Windows **Settings &gt; Apps &gt; Installed apps**.
+- **One-command revert to stock Windows Explorer:**
 
 ```powershell
-# Preview every action without modifying the system
+# Preview every rollback action without modifying the system
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-win12-rust.ps1 -DryRun
 
-# Gracefully stop AetherRS, restore folder associations, autostart, Winlogon\Shell, and Explorer
+# Gracefully stop AetherRS and restore stock Explorer & associations
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-win12-rust.ps1
 ```
 

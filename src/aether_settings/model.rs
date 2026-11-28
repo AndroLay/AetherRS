@@ -49,6 +49,10 @@ pub enum Act {
     ToggleMasterMute,
     /// Toggle a Windows radio ("wifi" or "bluetooth") via WinRT Radio API.
     ToggleRadio(&'static str),
+    /// Inspect live battery status and active Windows power plan.
+    ShowPowerStatus,
+    /// Switch active Windows power plan ("balanced", "high", or "saver").
+    SetPowerPlan(&'static str),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -226,6 +230,7 @@ pub fn pages() -> Vec<Page> {
                 })
                 .g("Web"),
                 act(Act::ClearRunHistory, "Clear Run history", "Clear the Win+R command history (up/down arrows)").g("Run"),
+                act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search (Win+Shift+F)", "Open instant file search across your user folder or C:\\ NTFS index").g("Fast File Search"),
             ],
         },
         Page {
@@ -406,6 +411,10 @@ pub fn pages() -> Vec<Page> {
                 stop("AppActions.exe", "Stop AppActions", "Windows app actions").g("Windows background processes"),
                 stop("SDXHelper.exe", "Stop SDXHelper", "Office helper").g("Windows background processes"),
                 stop("SpotifyLauncher.exe", "Stop SpotifyLauncher", "Spotify background launcher").g("Windows background processes"),
+                act(Act::ShowPowerStatus, "Battery & active power plan", "Inspect AC/battery percentage and current Windows power scheme").g("Power & Battery"),
+                act(Act::SetPowerPlan("balanced"), "Balanced power plan", "Switch Windows power scheme to Balanced (recommended)").g("Power & Battery"),
+                act(Act::SetPowerPlan("high"), "High performance plan", "Switch Windows power scheme to High performance").g("Power & Battery"),
+                act(Act::SetPowerPlan("saver"), "Power saver plan", "Switch Windows power scheme to Power saver for longer battery life").g("Power & Battery"),
                 act(Act::OpenInstallFolder, "Install folder", "Open the folder where AetherRS is installed").g("Files & diagnostics"),
                 act(Act::OpenLog, "Shell log", "Open boot.log for diagnostics").g("Files & diagnostics"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Open the built-in Windows Settings (separate from AetherRS)").g("Files & diagnostics"),
@@ -698,6 +707,64 @@ pub fn run_action(a: Act) -> String {
         Act::ShowDisplayInfo => query_display_info(),
         Act::ToggleMasterMute => toggle_master_mute(),
         Act::ToggleRadio(kind) => toggle_radio(kind),
+        Act::ShowPowerStatus => query_power_status(),
+        Act::SetPowerPlan(plan) => set_power_plan(plan),
+    }
+}
+
+/// Extract the human-readable active power scheme name from `powercfg /getactivescheme` output.
+pub fn parse_active_power_plan(raw: &str) -> Option<String> {
+    let start = raw.find('(')?;
+    let end = raw[start + 1..].find(')')?;
+    let name = raw[start + 1..start + 1 + end].trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn query_power_status() -> String {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut sps = SYSTEM_POWER_STATUS::default();
+    let bat = if unsafe { GetSystemPowerStatus(&mut sps) }.is_ok() {
+        if sps.BatteryFlag == 128 || sps.BatteryLifePercent == 255 {
+            "AC power (desktop / no battery)".to_string()
+        } else {
+            let ac = if sps.ACLineStatus == 1 { "charging / plugged in" } else { "on battery" };
+            format!("{}% ({ac})", sps.BatteryLifePercent)
+        }
+    } else {
+        "Power status unavailable".to_string()
+    };
+
+    let plan = std::process::Command::new("powercfg")
+        .args(["/getactivescheme"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|o| parse_active_power_plan(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_else(|| "Unknown".into());
+
+    format!("Power: {bat} | Plan: {plan}")
+}
+
+fn set_power_plan(plan: &str) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let (guid, label) = match plan {
+        "high" => ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "High performance"),
+        "saver" => ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
+        _ => ("381b4222-f694-41f0-9685-ff5bb260df2e", "Balanced"),
+    };
+    let ok = std::process::Command::new("powercfg")
+        .args(["/setactive", guid])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        format!("Active power plan set to {label}")
+    } else {
+        format!("Could not activate {label} (plan may be disabled by Modern Standby)")
     }
 }
 

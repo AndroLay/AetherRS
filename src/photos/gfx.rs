@@ -337,6 +337,32 @@ pub fn paint(v: &mut View) {
         p.text("Loading\u{2026}", &f.center, rect(area.left, cy - 12.0 * s, area.right, cy + 12.0 * s), pl.dim);
     }
 
+    // Interactive crop overlay when crop mode is active.
+    if v.crop_mode {
+        let active_r = v.crop_drag.map(|(a, b)| rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))).or(v.crop_rect);
+        if let Some(cr) = active_r {
+            let dim = rgba(0.0, 0.0, 0.0, 0.48);
+            p.fill(rect(area.left, area.top, area.right, cr.top.max(area.top)), 0.0, dim);
+            p.fill(rect(area.left, cr.bottom.min(area.bottom), area.right, area.bottom), 0.0, dim);
+            p.fill(rect(area.left, cr.top.max(area.top), cr.left.max(area.left), cr.bottom.min(area.bottom)), 0.0, dim);
+            p.fill(rect(cr.right.min(area.right), cr.top.max(area.top), area.right, cr.bottom.min(area.bottom)), 0.0, dim);
+            unsafe {
+                p.br.SetColor(&rgba(1.0, 1.0, 1.0, 0.95));
+                p.rt.DrawRectangle(&cr, &p.br, 2.0 * s, None);
+            }
+        }
+        let hint = if active_r.is_some() {
+            "Enter to save crop  \u{2022}  Drag to adjust  \u{2022}  Esc to cancel"
+        } else {
+            "Drag on the picture to select crop area  \u{2022}  Esc to cancel"
+        };
+        let hw = v.gfx.text_w(hint, true) + 28.0 * s;
+        let mx = (area.left + area.right) * 0.5;
+        let hr = rect(mx - hw * 0.5, area.top + 12.0 * s, mx + hw * 0.5, area.top + 40.0 * s);
+        p.fill(hr, 6.0 * s, pl.float);
+        p.text(hint, &f.dim, rect(hr.left + 14.0 * s, hr.top, hr.right - 14.0 * s, hr.bottom), pl.text);
+    }
+
     // Previous / next arrows while the pointer is over the picture.
     let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
     if v.list.len() > 1 && !v.slideshow && inside(&area, mx, my) && v.drag.is_none() {
@@ -503,7 +529,7 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let gap = 2.0 * s;
     let zw = 60.0 * s;
     let sep = 13.0 * s;
-    let center_w = bw * 7.0 + zw + gap * 8.0 + sep;
+    let center_w = bw * 8.0 + zw + gap * 9.0 + sep;
     let right_w = bw * 2.0 + gap;
     let mut x = ((cw - center_w) / 2.0).max(16.0 * s + 160.0 * s);
     if x + center_w > cw - right_w - 16.0 * s {
@@ -545,6 +571,8 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     x += sep;
     button(p, pl, v, slot(&mut x, bw), Hit::Fit, '\u{E9A6}', false);
     button(p, pl, v, slot(&mut x, bw), Hit::Rotate, '\u{E7AD}', false);
+    let crop_on = v.crop_mode;
+    button(p, pl, v, slot(&mut x, bw), Hit::Crop, '\u{E7A8}', crop_on);
     button(p, pl, v, slot(&mut x, bw), Hit::Delete, '\u{E74D}', false);
     let info_on = v.info;
     button(p, pl, v, slot(&mut x, bw), Hit::Info, '\u{E946}', info_on);

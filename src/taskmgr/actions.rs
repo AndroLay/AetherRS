@@ -118,6 +118,75 @@ pub fn set_priority(pid: u32, class: u32) -> Res {
     }
 }
 
+/// Read `(process_affinity_mask, system_affinity_mask)` for `pid`.
+pub fn affinity(pid: u32) -> Option<(usize, usize)> {
+    use windows::Win32::System::Threading::GetProcessAffinityMask;
+    // SAFETY: the handle is closed before returning; local out-params.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut pm, mut sm) = (0usize, 0usize);
+        let ok = GetProcessAffinityMask(h, &mut pm, &mut sm).is_ok();
+        let _ = CloseHandle(h);
+        ok.then_some((pm, sm))
+    }
+}
+
+/// Toggle a single logical CPU bit in `cur_mask` within `sys_mask`, returning `None` if it would
+/// leave zero processors enabled.
+pub fn toggle_affinity_bit(cur_mask: usize, sys_mask: usize, cpu_idx: usize) -> Option<usize> {
+    if cpu_idx >= usize::BITS as usize {
+        return None;
+    }
+    let bit = 1usize << cpu_idx;
+    if (sys_mask & bit) == 0 {
+        return None;
+    }
+    let next = (cur_mask ^ bit) & sys_mask;
+    (next != 0).then_some(next)
+}
+
+/// Apply CPU affinity `mask` to `pid`.
+pub fn set_affinity(pid: u32, mask: usize) -> Res {
+    use windows::Win32::System::Threading::SetProcessAffinityMask;
+    if mask == 0 {
+        return Err("At least one processor must remain enabled".into());
+    }
+    // SAFETY: the handle is closed before returning.
+    unsafe {
+        let h = OpenProcess(PROCESS_SET_INFORMATION, false, pid).map_err(err_text)?;
+        let r = SetProcessAffinityMask(h, mask).map_err(err_text);
+        let _ = CloseHandle(h);
+        r
+    }
+}
+
+/// Pure helper: split `sys_mask` into its lower (`upper == false`) or upper (`upper == true`) half
+/// of enabled logical CPUs. Falls back to `sys_mask` when fewer than 2 CPUs are present.
+pub fn half_affinity_mask(sys_mask: usize, upper: bool) -> usize {
+    let total = sys_mask.count_ones();
+    if total < 2 {
+        return sys_mask;
+    }
+    let half = total / 2;
+    let mut out = 0usize;
+    let mut seen = 0u32;
+    for cpu in 0..(usize::BITS as usize) {
+        let bit = 1usize << cpu;
+        if sys_mask & bit != 0 {
+            if (!upper && seen < half) || (upper && seen >= half) {
+                out |= bit;
+            }
+            seen += 1;
+        }
+    }
+    if out == 0 { sys_mask } else { out }
+}
+
+/// Launch Windows Resource Monitor (`resmon.exe`).
+pub fn open_resource_monitor() -> Res {
+    exec(PCWSTR::null(), "resmon.exe", "", false)
+}
+
 fn exec(verb: PCWSTR, file: &str, params: &str, mask_idlist: bool) -> Res {
     let f = HSTRING::from(file);
     let p = HSTRING::from(params);
