@@ -190,17 +190,30 @@ pub fn enabled(app: &App) -> bool {
     on && exe_path(app).is_file()
 }
 
+/// Whether an AetherRS app is set to replace the built-in Windows counterpart (`true`, default for max RAM savings)
+/// rather than running side-by-side (`false`, leaving built-in Windows triggers untouched).
+pub fn is_replace_mode(app: &App) -> bool {
+    let st = crate::aether_settings::model::Store::new();
+    let k = format!("{}_mode", app.key);
+    !st.get("apps", &k).is_some_and(|v| v.trim().eq_ignore_ascii_case("sidebyside"))
+}
+
+/// Switched on AND configured to replace the built-in Windows app (`AetherRS only`).
+pub fn replaces_windows(app: &App) -> bool {
+    enabled(app) && is_replace_mode(app)
+}
+
 fn ext_of(path: &str) -> String {
     std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// The app that should open `path` (a file AetherRS is about to open), if one is switched on.
+/// The app that should open `path` (a file AetherRS is about to open), if one is switched on in replace mode.
 pub fn handler_for(path: &str) -> Option<&'static App> {
     let e = ext_of(path);
     if e.is_empty() {
         return None;
     }
-    APPS.iter().copied().find(|a| a.exts().any(|(_, x)| x == e)).filter(|a| enabled(a))
+    APPS.iter().copied().find(|a| a.exts().any(|(_, x)| x == e)).filter(|a| replaces_windows(a))
 }
 
 /// Open `target` in the AetherRS app for its type. Returns false when no AetherRS app handles it.
@@ -213,9 +226,9 @@ pub fn open_file(target: &str) -> bool {
     std::process::Command::new(exe_path(app)).arg(t).spawn().is_ok()
 }
 
-/// Launch AetherRS Task Manager when `[apps] taskmgr` is enabled, falling back to Windows `taskmgr.exe`.
+/// Launch AetherRS Task Manager when `[apps] taskmgr` replaces Windows Task Manager, falling back to `taskmgr.exe`.
 pub fn launch_taskmgr(page: Option<&str>) {
-    if enabled(&TASKMGR) {
+    if replaces_windows(&TASKMGR) {
         let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
         if let Some(p) = page {
             cmd.arg(format!("--page={p}"));
@@ -232,7 +245,7 @@ pub fn launch_taskmgr(page: Option<&str>) {
 }
 
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, ms-settings:)
-/// and route them to the corresponding switched-on AetherRS replacement app.
+/// and route them to the corresponding switched-on AetherRS replacement app (when in `AetherRS only` mode).
 pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     let t = target.trim().trim_matches('"');
     let low = t.to_ascii_lowercase();
@@ -243,7 +256,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
 
     // Task Manager
     if (leaf == "taskmgr.exe" || leaf == "taskmgr" || low.contains("microsoft.windows.taskmanager"))
-        && enabled(&TASKMGR)
+        && replaces_windows(&TASKMGR)
     {
         let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
         if let Some(a) = args {
@@ -265,7 +278,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         || low.starts_with("ms-settings:storagesense")
         || low.starts_with("ms-settings:storagepolicies")
         || low.starts_with("ms-settings:storagerecommendations"))
-        && enabled(&CLEANUP)
+        && replaces_windows(&CLEANUP)
     {
         let mut cmd = std::process::Command::new(exe_path(&CLEANUP));
         if low.starts_with("ms-settings:storage") {
@@ -280,7 +293,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
 
     // Notepad
     if (leaf == "notepad.exe" || leaf == "notepad" || low.contains("microsoft.windowsnotepad"))
-        && enabled(&NOTEPAD)
+        && replaces_windows(&NOTEPAD)
     {
         let mut cmd = std::process::Command::new(exe_path(&NOTEPAD));
         if let Some(a) = args {
@@ -297,13 +310,13 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         || leaf == "calc"
         || low.starts_with("calculator:")
         || low.contains("microsoft.windowscalculator"))
-        && enabled(&CALC)
+        && replaces_windows(&CALC)
     {
         return std::process::Command::new(exe_path(&CALC)).spawn().is_ok();
     }
 
     // Clock / Alarms
-    if (low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms")) && enabled(&CLOCK) {
+    if (low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms")) && replaces_windows(&CLOCK) {
         return std::process::Command::new(exe_path(&CLOCK)).spawn().is_ok();
     }
 
@@ -312,13 +325,13 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         || leaf == "snippingtool"
         || low.starts_with("ms-screenclip:")
         || low.contains("microsoft.screensketch"))
-        && enabled(&SNIP)
+        && replaces_windows(&SNIP)
     {
         return std::process::Command::new(exe_path(&SNIP)).spawn().is_ok();
     }
 
     // Paint
-    if (leaf == "mspaint.exe" || leaf == "mspaint" || low.contains("microsoft.paint")) && enabled(&PAINT) {
+    if (leaf == "mspaint.exe" || leaf == "mspaint" || low.contains("microsoft.paint")) && replaces_windows(&PAINT) {
         let mut cmd = std::process::Command::new(exe_path(&PAINT));
         if let Some(a) = args {
             let a = a.trim().trim_matches('"');
@@ -330,12 +343,12 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Volume Mixer
-    if (leaf == "sndvol.exe" || leaf == "sndvol" || low.starts_with("ms-settings:apps-volume")) && enabled(&VOLMIXER) {
+    if (leaf == "sndvol.exe" || leaf == "sndvol" || low.starts_with("ms-settings:apps-volume")) && replaces_windows(&VOLMIXER) {
         return std::process::Command::new(exe_path(&VOLMIXER)).spawn().is_ok();
     }
 
     // System / MMC tools
-    if enabled(&ADMIN) {
+    if replaces_windows(&ADMIN) {
         let page = match leaf {
             "services.msc" => Some("services"),
             "eventvwr.msc" | "eventvwr.exe" => Some("events"),
@@ -354,7 +367,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Camera
-    if (low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera")) && enabled(&CAMERA) {
+    if (low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera")) && replaces_windows(&CAMERA) {
         return std::process::Command::new(exe_path(&CAMERA)).spawn().is_ok();
     }
 

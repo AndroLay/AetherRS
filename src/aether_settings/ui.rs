@@ -360,7 +360,7 @@ impl App {
         self.status_ok = ok;
         // SAFETY: timer owned by this window.
         unsafe {
-            let _ = SetTimer(Some(self.h), T_STATUS, 4000, None);
+            let _ = SetTimer(Some(self.h), T_STATUS, 5000, None);
         }
     }
 
@@ -413,13 +413,29 @@ impl App {
                         if self.store.set_toggle(it, on) {
                             if it.sec == "apps" {
                                 crate::apps::sync();
-                            } else if it.sec == "shell" && it.key == "startup_full" {
-                                model::sync_startup_if_enabled();
                             }
                             Ok(Some(format!("{title} {}", if on { "on" } else { "off" })))
                         } else {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
+                    }
+                    Kind::LiveToggle(sw) => {
+                        let next = !model::live_switch_state(*sw);
+                        Err((model::set_live_switch(*sw, next), true))
+                    }
+                    Kind::SmartModule(m) => {
+                        if let Some(o) = opt {
+                            let mode = model::ModuleMode::from_index(o);
+                            Err((model::set_module_mode(&self.store, *m, mode), true))
+                        } else {
+                            let (cur_on, _) = model::module_state(&self.store, *m);
+                            Err((model::set_module_enabled(&self.store, *m, !cur_on), true))
+                        }
+                    }
+                    Kind::SmartPreset => {
+                        let cur = model::smart_preset_state(&self.store);
+                        let next = opt.unwrap_or((cur + 1) % 3);
+                        Err((model::apply_smart_preset(&self.store, next), true))
                     }
                     Kind::Choice { opts, .. } => {
                         let cur = self.store.choice(it);
@@ -474,11 +490,24 @@ impl App {
 
     fn step_choice(&mut self, e: usize, delta: i32) {
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
-        if let Kind::Choice { opts, .. } = &self.item(p, i).kind {
-            let n = opts.len() as i32;
-            let cur = self.store.choice(self.item(p, i)) as i32;
-            let next = (cur + delta).clamp(0, n - 1) as usize;
-            self.activate(e, Some(next));
+        match &self.item(p, i).kind {
+            Kind::Choice { opts, .. } => {
+                let n = opts.len() as i32;
+                let cur = self.store.choice(self.item(p, i)) as i32;
+                let next = (cur + delta).clamp(0, n - 1) as usize;
+                self.activate(e, Some(next));
+            }
+            Kind::SmartModule(m) => {
+                let (_, mode) = model::module_state(&self.store, *m);
+                let next = (mode.as_index() as i32 + delta).clamp(0, 1) as usize;
+                self.activate(e, Some(next));
+            }
+            Kind::SmartPreset => {
+                let cur = model::smart_preset_state(&self.store) as i32;
+                let next = (cur + delta).clamp(0, 2) as usize;
+                self.activate(e, Some(next));
+            }
+            _ => {}
         }
     }
 
@@ -632,8 +661,11 @@ impl App {
             }
             Some(Hit::Row(e)) => {
                 self.focus = Some(e);
-                let is_choice = matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. }));
-                if !is_choice {
+                let is_choice_only = matches!(
+                    self.entries.get(e),
+                    Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::SmartPreset)
+                );
+                if !is_choice_only {
                     self.activate(e, None);
                 }
             }
@@ -645,7 +677,10 @@ impl App {
     /// Hand cursor only over clickable elements.
     fn hot_clickable(&self) -> bool {
         match self.hot {
-            Some(Hit::Row(e)) => matches!(self.entries.get(e), Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. }) && self.store.req_ok(self.item(*p, *i))),
+            Some(Hit::Row(e)) => matches!(
+                self.entries.get(e),
+                Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::SmartPreset) && self.store.req_ok(self.item(*p, *i))
+            ),
             Some(Hit::Search) | None => false,
             _ => true,
         }
@@ -860,10 +895,23 @@ impl App {
         }
         let ctrl_w: f32 = match &it.kind {
             Kind::Choice { opts, .. } => opts.iter().map(|(_, l)| self.text_w(l, &self.fonts.center) + 28.0).sum::<f32>() + 8.0,
+            Kind::SmartPreset => {
+                ["Max RAM Saver", "Side by Side", "Windows 11 Only"]
+                    .iter()
+                    .map(|l| self.text_w(l, &self.fonts.center) + 22.0)
+                    .sum::<f32>()
+                    + 8.0
+            }
+            Kind::SmartModule(_) => {
+                let pill_w = self.text_w("AetherRS only", &self.fonts.center)
+                    + self.text_w("Side by Side", &self.fonts.center)
+                    + 44.0;
+                pill_w + 14.0 + 78.0
+            }
             Kind::Action(_) => 120.0,
-            _ => 130.0,
+            _ => 104.0,
         };
-        let tx1 = (x1 - 24.0 - ctrl_w - 16.0).max(x0 + 140.0);
+        let tx1 = (x1 - 24.0 - ctrl_w - 14.0).max(x0 + 140.0);
         let (tc, dc) = if enabled { (p.text, p.sub) } else { (p.faint, p.faint) };
         let desc = if enabled { it.desc.to_string() } else { self.req_reason(it) };
         let ty = if self.searching() { y + 6.0 } else { y + 13.0 };
@@ -877,22 +925,95 @@ impl App {
 
         let cy = y + ROW_H / 2.0;
         let right = x1 - 20.0;
+        let draw_switch = |on: bool, sw_hot: bool, sw_enabled: bool, r_edge: f32| {
+            let (tw, th) = (40.0, 20.0);
+            let tr = rf(r_edge - tw, cy - th / 2.0, r_edge, cy + th / 2.0);
+            let fillc = if sw_enabled { p.accent } else { p.faint };
+            if on {
+                self.fill(tr, th / 2.0, fillc);
+                self.circle(tr.right - 10.0, cy, if sw_hot { 7.0 } else { 6.0 }, if sw_enabled { p.on_accent } else { p.bg });
+            } else {
+                self.fill(tr, th / 2.0, if sw_hot { p.card_hot } else { p.field });
+                self.stroke(rf(tr.left + 0.5, tr.top + 0.5, tr.right - 0.5, tr.bottom - 0.5), th / 2.0, if sw_enabled { p.sub } else { p.faint }, 1.0);
+                self.circle(tr.left + 10.0, cy, if sw_hot { 6.0 } else { 5.0 }, if sw_enabled { p.sub } else { p.faint });
+            }
+            let label = if on { "On" } else { "Off" };
+            self.text(label, &self.fonts.body, rf(r_edge - tw - 36.0, cy - 11.0, r_edge - tw - 8.0, cy + 11.0), tc);
+        };
         match &it.kind {
             Kind::Toggle { .. } | Kind::ListMember { .. } => {
-                let on = self.store.toggle(it);
-                let (tw, th) = (40.0, 20.0);
-                let tr = rf(right - tw, cy - th / 2.0, right, cy + th / 2.0);
-                let fillc = if enabled { p.accent } else { p.faint };
-                if on {
-                    self.fill(tr, th / 2.0, fillc);
-                    self.circle(tr.right - 10.0, cy, if hot { 7.0 } else { 6.0 }, if enabled { p.on_accent } else { p.bg });
-                } else {
-                    self.fill(tr, th / 2.0, if hot { p.card_hot } else { p.field });
-                    self.stroke(rf(tr.left + 0.5, tr.top + 0.5, tr.right - 0.5, tr.bottom - 0.5), th / 2.0, if enabled { p.sub } else { p.faint }, 1.0);
-                    self.circle(tr.left + 10.0, cy, if hot { 6.0 } else { 5.0 }, if enabled { p.sub } else { p.faint });
+                draw_switch(self.store.toggle(it), hot, enabled, right);
+            }
+            Kind::LiveToggle(sw) => {
+                draw_switch(model::live_switch_state(*sw), hot, enabled, right);
+            }
+            Kind::SmartModule(m) => {
+                let (on, mode) = model::module_state(&self.store, *m);
+                let row_hot = enabled && self.hot == Some(Hit::Row(e));
+                draw_switch(on, row_hot, enabled, right);
+
+                // Left of the On/Off switch: compact segmented mode pill [ AetherRS only | Side by Side ]
+                let labels = ["AetherRS only", "Side by Side"];
+                let widths: [f32; 2] = [
+                    self.text_w(labels[0], &self.fonts.center) + 18.0,
+                    self.text_w(labels[1], &self.fonts.center) + 18.0,
+                ];
+                let total = widths[0] + widths[1] + 8.0;
+                let pill_right = right - 84.0;
+                let mut x = pill_right - total;
+                let box_r = rf(x, cy - 15.0, pill_right, cy + 15.0);
+                self.fill(box_r, 6.0, p.field);
+                self.stroke(box_r, 6.0, alpha(p.line, if on { 0.85 } else { 0.45 }), 1.0);
+                x += 4.0;
+                let cur = mode.as_index();
+                for (o, label) in labels.iter().enumerate() {
+                    let orc = rf(x, cy - 11.5, x + widths[o], cy + 11.5);
+                    let sel = o == cur;
+                    if sel {
+                        let bg = if enabled && on { p.accent } else { alpha(p.faint, 0.45) };
+                        self.fill(orc, 4.0, bg);
+                    } else if enabled && self.hot == Some(Hit::Opt(e, o)) {
+                        self.fill(orc, 4.0, p.card_hot);
+                    }
+                    let c = if sel {
+                        if enabled && on { p.on_accent } else { p.text }
+                    } else if on {
+                        tc
+                    } else {
+                        p.faint
+                    };
+                    self.text(label, &self.fonts.center, orc, c);
+                    if enabled {
+                        self.push_hit(Hit::Opt(e, o), orc);
+                    }
+                    x += widths[o];
                 }
-                let label = if on { "On" } else { "Off" };
-                self.text(label, &self.fonts.body, rf(right - tw - 90.0, cy - 11.0, right - tw - 12.0, cy + 11.0), tc);
+            }
+            Kind::SmartPreset => {
+                let opts = ["Max RAM Saver", "Side by Side", "Windows 11 Only"];
+                let cur = model::smart_preset_state(&self.store);
+                let widths: Vec<f32> = opts.iter().map(|l| self.text_w(l, &self.fonts.center) + 22.0).collect();
+                let total: f32 = widths.iter().sum::<f32>() + 8.0;
+                let mut x = right - total;
+                let box_r = rf(x, cy - 17.0, right, cy + 17.0);
+                self.fill(box_r, 6.0, p.field);
+                self.stroke(box_r, 6.0, alpha(p.line, 0.8), 1.0);
+                x += 4.0;
+                for (o, label) in opts.iter().enumerate() {
+                    let orc = rf(x, cy - 13.0, x + widths[o], cy + 13.0);
+                    let sel = o == cur;
+                    if sel {
+                        self.fill(orc, 4.0, if enabled { p.accent } else { p.faint });
+                    } else if enabled && self.hot == Some(Hit::Opt(e, o)) {
+                        self.fill(orc, 4.0, p.card_hot);
+                    }
+                    let c = if sel { if enabled { p.on_accent } else { p.bg } } else { tc };
+                    self.text(label, &self.fonts.center, orc, c);
+                    if enabled {
+                        self.push_hit(Hit::Opt(e, o), orc);
+                    }
+                    x += widths[o];
+                }
             }
             Kind::Choice { opts, .. } => {
                 let cur = self.store.choice(it);
@@ -921,10 +1042,6 @@ impl App {
             }
             Kind::Action(a) => {
                 let (label, glyph) = match a {
-                    model::Act::StartShell => ("Start", '\u{E768}'),
-                    model::Act::StopAllAether => ("Stop all", '\u{E71A}'),
-                    model::Act::EnableStartup => ("Enable", '\u{E73E}'),
-                    model::Act::DisableStartup => ("Disable", '\u{E711}'),
                     model::Act::ClearRunHistory => ("Clear", '\u{E74D}'),
                     model::Act::ShowDisplayInfo => ("Inspect", '\u{E7F4}'),
                     model::Act::ToggleMasterMute => ("Toggle", '\u{E767}'),
@@ -932,11 +1049,7 @@ impl App {
                     model::Act::ShowPowerStatus => ("Inspect", '\u{E83F}'),
                     model::Act::SetPowerPlan(_) => ("Apply", '\u{E73E}'),
                     model::Act::ShowSystemMode => ("Check", '\u{E9D9}'),
-                    model::Act::ExplorerMode(true) => ("Keep on", '\u{E73E}'),
-                    model::Act::ExplorerMode(false) => ("Disable", '\u{E7E8}'),
-                    model::Act::ToggleFileExplorer | model::Act::ToggleTaskMgr => ("Switch", '\u{E8AB}'),
                     model::Act::GovApplyNow => ("Run now", '\u{E945}'),
-                    model::Act::GovToggleDaemon => ("Start/Stop", '\u{E768}'),
                     model::Act::GovRestore => ("Restore", '\u{E777}'),
                     _ => ("Open", '\u{E8A7}'),
                 };
@@ -1230,7 +1343,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_GETMINMAXINFO => {
             let mi = &mut *(lp.0 as *mut MINMAXINFO);
             let s = GetDpiForWindow(h).max(96) as i32;
-            mi.ptMinTrackSize.x = 800 * s / 96;
+            mi.ptMinTrackSize.x = 880 * s / 96;
             mi.ptMinTrackSize.y = 520 * s / 96;
             LRESULT(0)
         }
