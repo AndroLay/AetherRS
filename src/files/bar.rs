@@ -452,9 +452,98 @@ pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
     fm_activate_tab(w);
 }
 
+/// Try pasting clipboard files (`CF_HDROP`) into the active filesystem folder via `aethercopy.exe`
+/// when `[apps] copy` is enabled. Returns `true` if handed off, `false` to fall back to shell paste.
+fn try_aethercopy_paste(w: &mut FmWin) -> bool {
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::UI::Shell::{DragQueryFileW, SHGetPathFromIDListW, HDROP};
+
+    if !crate::apps::enabled(&crate::apps::COPY_DLG) {
+        return false;
+    }
+    let mut dst_buf = [0u16; 260];
+    let has_dst = match fm_active(w) {
+        Some(tab) if !tab.cur.is_null() => unsafe { SHGetPathFromIDListW(tab.cur, &mut dst_buf) }.as_bool(),
+        _ => false,
+    };
+    if !has_dst {
+        return false;
+    }
+    let dst_len = dst_buf.iter().position(|&c| c == 0).unwrap_or(dst_buf.len());
+    let dst = String::from_utf16_lossy(&dst_buf[..dst_len]);
+    if dst.is_empty() || !std::path::Path::new(&dst).is_dir() {
+        return false;
+    }
+
+    let mut sources: Vec<String> = Vec::new();
+    let mut is_move = false;
+    unsafe {
+        if OpenClipboard(Some(w.h)).is_err() {
+            return false;
+        }
+        if let Ok(hdrop_h) = GetClipboardData(15 /* CF_HDROP */) {
+            if !hdrop_h.0.is_null() {
+                let hdrop = HDROP(hdrop_h.0);
+                let count = DragQueryFileW(hdrop, u32::MAX, None);
+                for i in 0..count {
+                    let need = DragQueryFileW(hdrop, i, None);
+                    if need > 0 {
+                        let mut b = vec![0u16; need as usize + 1];
+                        let got = DragQueryFileW(hdrop, i, Some(&mut b)) as usize;
+                        if got > 0 {
+                            let p = String::from_utf16_lossy(&b[..got]);
+                            if std::path::Path::new(&p).exists() {
+                                sources.push(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fmt_w = to_wide("Preferred DropEffect");
+        let fmt = RegisterClipboardFormatW(windows::core::PCWSTR(fmt_w.as_ptr()));
+        if fmt != 0 {
+            if let Ok(heff) = GetClipboardData(fmt) {
+                if !heff.0.is_null() {
+                    let ptr = GlobalLock(windows::Win32::Foundation::HGLOBAL(heff.0)) as *const u32;
+                    if !ptr.is_null() {
+                        is_move = (*ptr & 2 /* DROPEFFECT_MOVE */) != 0;
+                        let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(heff.0));
+                    }
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    if sources.is_empty() {
+        return false;
+    }
+    let mut cmd = std::process::Command::new(crate::apps::exe_path(&crate::apps::COPY_DLG));
+    if is_move {
+        cmd.arg("--move");
+    }
+    cmd.arg(format!("--to={dst}"));
+    for s in &sources {
+        cmd.arg(s);
+    }
+    if cmd.spawn().is_ok() {
+        fm_status(w, if is_move { "Moving files..." } else { "Copying files..." }, false);
+        return true;
+    }
+    false
+}
+
 /// FmRunVerb (w12fm_bar.inc:353-388): run a canonical verb (cut, copy, paste, delete, rename, NewFolder)
 /// through the shell context menu. `background` = the folder background menu; otherwise = the selected items.
 pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
+    if background && String::from_utf16_lossy(verb).trim_end_matches('\0').eq_ignore_ascii_case("paste") {
+        if try_aethercopy_paste(w) {
+            return;
+        }
+    }
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else {
         return;
     };

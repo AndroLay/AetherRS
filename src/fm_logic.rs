@@ -626,3 +626,65 @@ pub fn w12_fm_explorer_args(path: Option<&str>, select: bool, out: &mut [u16]) -
     out[buf.len()] = 0;
     true
 }
+
+fn is_edit_space(u: u16) -> bool {
+    u == b' ' as u16 || u == b'\t' as u16
+}
+
+fn is_edit_word(u: u16) -> bool {
+    if u < 128 {
+        (u as u8).is_ascii_alphanumeric()
+    } else {
+        char::from_u32(u as u32).map(|c| c.is_alphanumeric()).unwrap_or(true)
+    }
+}
+
+/// Previous Windows Explorer path/word boundary left of `pos` (UTF-16 unit index).
+/// Handles `Ctrl+Backspace` and `Ctrl+Left` across path segments (`\`, `/`, `:`, `-`, `.`, `_`, spaces).
+pub fn w12_edit_prev_word(units: &[u16], pos: usize) -> usize {
+    let mut i = pos.min(units.len());
+    while i > 0 && is_edit_space(units[i - 1]) {
+        i -= 1;
+    }
+    if i == 0 {
+        return 0;
+    }
+    if !is_edit_word(units[i - 1]) {
+        while i > 0 && !is_edit_word(units[i - 1]) && !is_edit_space(units[i - 1]) {
+            i -= 1;
+        }
+        if i > 0 && is_edit_word(units[i - 1]) {
+            while i > 0 && is_edit_word(units[i - 1]) {
+                i -= 1;
+            }
+        }
+    } else {
+        while i > 0 && is_edit_word(units[i - 1]) {
+            i -= 1;
+        }
+    }
+    i
+}
+
+/// Next Windows Explorer path/word boundary right of `pos` (UTF-16 unit index).
+/// Handles `Ctrl+Delete` and `Ctrl+Right` across path segments (`\`, `/`, `:`, `-`, `.`, `_`, spaces).
+pub fn w12_edit_next_word(units: &[u16], pos: usize) -> usize {
+    let n = units.len();
+    let mut i = pos.min(n);
+    if i >= n {
+        return n;
+    }
+    if is_edit_word(units[i]) {
+        while i < n && is_edit_word(units[i]) {
+            i += 1;
+        }
+        while i < n && !is_edit_word(units[i]) {
+            i += 1;
+        }
+    } else {
+        while i < n && !is_edit_word(units[i]) {
+            i += 1;
+        }
+    }
+    i
+}

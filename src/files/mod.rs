@@ -16,6 +16,8 @@ pub(crate) mod viewopts;
 pub(crate) mod props;
 pub(crate) mod services;
 pub(crate) mod flat;
+pub mod openwith;
+pub(crate) mod ctxmenu;
 pub mod term;
 pub mod thumbs;
 pub mod viewstate;

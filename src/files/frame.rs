@@ -700,6 +700,21 @@ pub fn fm_main() -> i32 {
             "Microsoft.Windows.Explorer"
         ));
     }
+    // Standalone centered "Open with" dialog mode: `win12files.exe --openwith <path>`.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().and_then(|a| a.into_string().ok()).as_deref() == Some("--openwith") {
+        if let Some(target) = args.next() {
+            let p = std::path::PathBuf::from(target);
+            if p.is_file() {
+                let _ = unsafe { OleInitialize(None) };
+                let pdo = crate::files::openwith::data_object_for_path(&p);
+                crate::files::openwith::show_dialog(HWND::default(), &p, pdo);
+                unsafe { OleUninitialize() };
+                return 0;
+            }
+        }
+        return 1;
+    }
     crate::files::extras::pane_settings_load();
     let icc = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -765,6 +780,9 @@ pub fn fm_main() -> i32 {
     fc.style = CS_DBLCLKS;
     fc.lpfnWndProc = Some(fm_wnd_proc);
     fc.hInstance = inst;
+    let (big_icon, small_icon) = crate::app_frame::load_app_icons();
+    fc.hIcon = big_icon;
+    fc.hIconSm = small_icon;
     // SAFETY: IDC_ARROW is a system cursor; LoadCursorW does not use our buffers.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         fc.hCursor = cur;
