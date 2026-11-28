@@ -8,9 +8,10 @@ use std::time::Instant;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::ExtractIconExW;
@@ -26,21 +27,42 @@ pub(super) const NAV_W: f32 = 48.0;
 pub(super) const NAV_WIDE: f32 = 220.0;
 /// Height of the custom-drawn title bar (icon, name, search box, window buttons).
 pub(super) const TITLE_H: f32 = 48.0;
-pub(super) const ROW_H: f32 = 32.0;
-pub(super) const HEAD_H: f32 = 52.0;
+pub(super) const ROW_H: f32 = 28.0;
+pub(super) const HEAD_H: f32 = 54.0;
 const T_SAMPLE: usize = 1;
 const T_STATUS: usize = 2;
+const WM_TRAY: u32 = WM_APP + 10;
+const TRAY_ID: u32 = 1;
 const ID_SEARCH: usize = 100;
 const ID_RUN: usize = 101;
 const REG_SPEED: &str = "TaskMgrSpeed";
 const REG_PAGE: &str = "TaskMgrPage";
 const REG_TOP: &str = "TaskMgrTop";
 const REG_RECT: &str = "TaskMgrWindow";
+pub(super) const REG_THEME: &str = "TaskMgrTheme";
+pub(super) const REG_MIN_USE: &str = "TaskMgrMinOnUse";
+pub(super) const REG_HIDE_MIN: &str = "TaskMgrHideMin";
+pub(super) const REG_FULL_ACCT: &str = "TaskMgrFullAcct";
+pub(super) const REG_ALL_HIST: &str = "TaskMgrAllHist";
+pub(super) const REG_EFF_CONFIRM: &str = "TaskMgrEffConfirm";
+pub(super) const REG_PROC_COLS: &str = "TaskMgrProcCols";
+
+pub(super) const COL_PID: u32 = 1 << 0;
+pub(super) const COL_STATUS: u32 = 1 << 1;
+pub(super) const COL_CPU: u32 = 1 << 2;
+pub(super) const COL_MEM: u32 = 1 << 3;
+pub(super) const COL_DISK: u32 = 1 << 4;
+pub(super) const COL_NET: u32 = 1 << 5;
+pub(super) const COL_GPU: u32 = 1 << 6;
+pub(super) const COL_GPU_ENG: u32 = 1 << 7;
+pub(super) const COL_POWER: u32 = 1 << 8;
+pub(super) const DEFAULT_PROC_COLS: u32 = COL_STATUS | COL_CPU | COL_MEM | COL_DISK | COL_NET;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(super) enum Page {
     Procs,
     Perf,
+    AppHistory,
     Startup,
     Users,
     Details,
@@ -48,9 +70,10 @@ pub(super) enum Page {
     Settings,
 }
 
-pub(super) const PAGES: [(Page, &str, char, &str); 7] = [
+pub(super) const PAGES: [(Page, &str, char, &str); 8] = [
     (Page::Procs, "Processes", '\u{E71D}', "procs"),
     (Page::Perf, "Performance", '\u{E9D9}', "perf"),
+    (Page::AppHistory, "App history", '\u{E81C}', "history"),
     (Page::Startup, "Startup apps", '\u{E7B5}', "startup"),
     (Page::Users, "Users", '\u{E716}', "users"),
     (Page::Details, "Details", '\u{E8FD}', "details"),
@@ -67,12 +90,17 @@ pub(super) enum Btn {
     RunTask,
     EndTask,
     Efficiency,
+    CopyPerf,
+    ToggleCore,
+    ClearHist,
     Enable,
     Disable,
     SvcStart,
     SvcStop,
     SvcRestart,
     Admin,
+    /// "See more" overflow (View options), the last command bar button.
+    More,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -80,13 +108,22 @@ pub(super) enum Hit {
     Nav(usize),
     NavToggle,
     Search,
+    SearchClear,
     Btn(Btn),
     Head(usize),
+    ColSplit(usize),
+    Section(String),
     Row(String),
     Expand(String),
+    ScrollThumb,
+    ScrollTrack,
     PerfItem(usize),
-    PerCore,
-    Opt(usize, usize),
+    PerfGraph,
+    SettingDrop(usize),
+    SettingToggle(usize),
+    SettingRadio(u8),
+    SettingAdmin,
+    SettingReset,
     RunOk,
     RunCancel,
     RunAdmin,
@@ -98,8 +135,11 @@ pub(super) enum Hit {
 #[derive(Clone, Copy)]
 pub(super) struct Pal {
     pub bg: D2D1_COLOR_F,
+    pub surf: D2D1_COLOR_F,
     pub nav_sel: D2D1_COLOR_F,
     pub card: D2D1_COLOR_F,
+    pub header: D2D1_COLOR_F,
+    pub btn: D2D1_COLOR_F,
     pub hot: D2D1_COLOR_F,
     pub sel: D2D1_COLOR_F,
     pub field: D2D1_COLOR_F,
@@ -107,11 +147,14 @@ pub(super) struct Pal {
     pub sub: D2D1_COLOR_F,
     pub faint: D2D1_COLOR_F,
     pub line: D2D1_COLOR_F,
+    pub row_line: D2D1_COLOR_F,
+    pub card_stroke: D2D1_COLOR_F,
     pub accent: D2D1_COLOR_F,
     pub on_accent: D2D1_COLOR_F,
     pub ok: D2D1_COLOR_F,
     pub bad: D2D1_COLOR_F,
-    /// Cell heat color (CPU/Memory/... columns): blended by value.
+    pub leaf: D2D1_COLOR_F,
+    /// Cell heat color (CPU/Memory/... columns): blended by tiered usage thresholds.
     pub heat: D2D1_COLOR_F,
 }
 
@@ -120,38 +163,50 @@ pub(super) fn palette(dark: bool) -> Pal {
     if dark {
         Pal {
             bg: rgb(32, 32, 32),
-            nav_sel: rgb(45, 45, 45),
-            card: rgb(43, 43, 43),
-            hot: rgb(45, 45, 45),
-            sel: rgb(55, 55, 55),
-            field: rgb(29, 29, 29),
+            surf: rgb(39, 39, 39),
+            nav_sel: rgb(47, 47, 47),
+            card: rgb(45, 45, 45),
+            header: rgb(39, 39, 39),
+            btn: rgb(52, 52, 52),
+            hot: rgb(50, 50, 50),
+            sel: rgb(56, 56, 56),
+            field: rgb(44, 44, 44),
             text: rgb(255, 255, 255),
-            sub: rgb(200, 200, 200),
-            faint: rgb(140, 140, 140),
-            line: rgb(60, 60, 60),
+            sub: rgb(198, 198, 198),
+            faint: rgb(120, 120, 120),
+            line: rgb(55, 55, 55),
+            row_line: rgb(49, 49, 49),
+            card_stroke: rgb(54, 54, 54),
             accent: a,
             on_accent: rgb(0, 0, 0),
             ok: rgb(108, 203, 95),
             bad: rgb(255, 153, 164),
-            heat: rgb(170, 120, 20),
+            leaf: rgb(108, 203, 95),
+            heat: a,
         }
     } else {
         Pal {
             bg: rgb(243, 243, 243),
-            nav_sel: rgb(234, 234, 234),
-            card: rgb(251, 251, 251),
+            surf: rgb(249, 249, 249),
+            nav_sel: rgb(233, 233, 233),
+            card: rgb(255, 255, 255),
+            header: rgb(249, 249, 249),
+            btn: rgb(253, 253, 253),
             hot: rgb(240, 240, 240),
-            sel: rgb(229, 229, 229),
+            sel: rgb(232, 240, 250),
             field: rgb(255, 255, 255),
             text: rgb(26, 26, 26),
             sub: rgb(96, 96, 96),
-            faint: rgb(150, 150, 150),
-            line: rgb(225, 225, 225),
+            faint: rgb(156, 156, 156),
+            line: rgb(229, 229, 229),
+            row_line: rgb(237, 237, 237),
+            card_stroke: rgb(232, 232, 232),
             accent: a,
             on_accent: rgb(255, 255, 255),
             ok: rgb(15, 123, 15),
             bad: rgb(196, 43, 28),
-            heat: rgb(255, 200, 60),
+            leaf: rgb(16, 124, 16),
+            heat: a,
         }
     }
 }
@@ -161,26 +216,37 @@ pub(super) struct Fonts {
     pub h: Font,
     pub body: Font,
     pub small: Font,
+    pub tiny: Font,
     pub semi: Font,
+    /// Group headers in the Processes list ("Apps (3)"): BodyLarge, regular weight.
+    pub sec: Font,
     pub big: Font,
+    pub kpi: Font,
+    pub col_num: Font,
     pub icon: Font,
     pub icon_s: Font,
+    pub icon_xs: Font,
     /// Window button glyphs (10 DIP like Windows 11).
     pub cap: Font,
 }
 
 fn make_fonts(scale: f32) -> Fonts {
     let (ui, disp, ic) = ("Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe Fluent Icons");
-    let (n, sb) = (FW_NORMAL.0 as i32, FW_SEMIBOLD.0 as i32);
+    let (n, med, sb) = (FW_NORMAL.0 as i32, FW_MEDIUM.0 as i32, FW_SEMIBOLD.0 as i32);
     Fonts {
-        title: Font::new(disp, 20.0, sb, false, scale),
-        h: Font::new(disp, 15.0, sb, false, scale),
-        body: Font::new(ui, 13.0, n, false, scale),
-        small: Font::new(ui, 12.0, n, false, scale),
-        semi: Font::new(ui, 13.0, sb, false, scale),
-        big: Font::new(disp, 26.0, sb, false, scale),
+        title: Font::new(disp, 15.0, sb, false, scale),
+        h: Font::new(disp, 14.0, sb, false, scale),
+        body: Font::new(ui, 12.5, n, false, scale),
+        small: Font::new(ui, 11.5, n, false, scale),
+        tiny: Font::new(ui, 11.0, n, false, scale),
+        semi: Font::new(ui, 12.5, sb, false, scale),
+        sec: Font::new(ui, 17.0, n, false, scale),
+        big: Font::new(disp, 24.0, sb, false, scale),
+        kpi: Font::new(disp, 20.0, med, false, scale),
+        col_num: Font::new(disp, 19.0, n, false, scale),
         icon: Font::new(ic, 16.0, n, true, scale),
-        icon_s: Font::new(ic, 12.0, n, true, scale),
+        icon_s: Font::new(ic, 13.0, n, true, scale),
+        icon_xs: Font::new(ic, 9.0, n, true, scale),
         cap: Font::new(ic, 10.0, n, true, scale),
     }
 }
@@ -200,12 +266,23 @@ pub(super) struct App {
     pub page: Page,
     pub nav_wide: bool,
     pub filter: String,
-    pub sel: [String; 7],
-    pub scroll: [f32; 7],
-    pub sort: [(usize, bool); 7],
+    pub sel: [String; 8],
+    pub scroll: [f32; 8],
+    pub sort: [(usize, bool); 8],
     pub expanded: HashSet<String>,
+    pub collapsed_sections: HashSet<String>,
+    /// User-resized column widths per page (0.0 = default width).
+    pub col_widths: [Vec<f32>; 8],
+    /// Active column resize drag: (col index, start mouse x DIP, start width DIP).
+    pub col_drag: Option<(usize, f32, f32)>,
+    /// Active scrollbar drag: (start mouse y DIP, start scroll DIP).
+    pub sb_drag: Option<(f32, f32)>,
+    /// Scrollbar geometry (track_top, track_h, thumb_top, thumb_h) in DIP.
+    pub sb_geom: std::cell::Cell<(f32, f32, f32, f32)>,
     pub perf_sel: usize,
     pub per_core: bool,
+    pub show_kernel: bool,
+    pub tray_added: bool,
     pub startup: Vec<startup::Entry>,
     pub services: Vec<svc::Service>,
     svc_at: Option<Instant>,
@@ -213,17 +290,25 @@ pub(super) struct App {
     pub hits: RefCell<Vec<(Hit, D2D_RECT_F)>>,
     /// Order of visible row ids (for arrow navigation) and the table area height.
     pub order: RefCell<Vec<String>>,
-    /// (table area height, content height) in DIP, for scroll limits.
+    /// (view height, content height) in DIP, for scroll limits (active table or Settings).
     pub table_h: std::cell::Cell<(f32, f32)>,
     pub hot: Option<Hit>,
     pub status: String,
     pub status_ok: bool,
     pub speed: u32,
+    /// 0 = system, 1 = light, 2 = dark.
+    pub theme_mode: u8,
     pub admin: bool,
     pub eff: HashSet<u32>,
     pub run_open: bool,
     pub run_admin: bool,
     pub top: bool,
+    pub min_on_use: bool,
+    pub hide_when_min: bool,
+    pub full_acct: bool,
+    pub show_all_hist: bool,
+    pub eff_confirm: bool,
+    pub proc_cols: u32,
     pub icons: RefCell<HashMap<String, HICON>>,
     pub app_icon: HICON,
     pub active: bool,
@@ -238,23 +323,32 @@ pub(super) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
-fn want_dark() -> bool {
-    let st = crate::aether_settings::model::Store::new();
-    match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "light" => false,
-        "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
-        _ => true,
+pub(super) fn resolve_dark(theme_mode: u8) -> bool {
+    match theme_mode {
+        1 => false,
+        2 => true,
+        _ => {
+            let st = crate::aether_settings::model::Store::new();
+            match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+                "light" => false,
+                "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
+                _ => true,
+            }
+        }
     }
 }
 
 fn apply_frame(h: HWND, dark: bool) {
     let d = BOOL(dark as i32);
     let mica: i32 = 2;
-    // SAFETY: DWM attributes with pointers to local values.
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    // SAFETY: DWM attributes and margins with pointers to local values.
     unsafe {
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const i32 as _, 4);
+        let _ = DwmExtendFrameIntoClientArea(h, &margins);
     }
+    crate::app_frame::menu_theme(dark);
 }
 
 fn colorref(c: D2D1_COLOR_F) -> COLORREF {
@@ -325,6 +419,9 @@ impl App {
         let ok = self.cv.as_ref().is_some_and(|c| c.w == r.right.max(1) && c.h == r.bottom.max(1));
         if !ok {
             self.cv = Canvas::new(r.right, r.bottom, self.scale);
+            if let Some(cv) = &self.cv {
+                cv.set_mica(true);
+            }
         }
     }
 
@@ -350,7 +447,7 @@ impl App {
                 None,
                 ((sr.left + 38.0) * s) as i32,
                 ((sr.top + 7.0) * s) as i32,
-                ((sr.right - sr.left - 46.0) * s) as i32,
+                ((sr.right - sr.left - 72.0).max(40.0) * s) as i32,
                 (20.0 * s) as i32,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
@@ -400,8 +497,62 @@ impl App {
 
     pub fn tick(&mut self) {
         self.refresh_lists(false);
-        self.m.sample();
-        redraw(self.h);
+        let need_pdh = matches!(self.page, Page::Procs | Page::Perf) && !self.tray_added;
+        self.m.sample_for(need_pdh);
+        if self.tray_added {
+            self.tray_update_tip();
+        } else {
+            redraw(self.h);
+        }
+    }
+
+    pub fn tray_show(&mut self, on: bool) {
+        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.h,
+            uID: TRAY_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: self.app_icon,
+            ..Default::default()
+        };
+        let tip = format!("Task Manager · CPU: {:.0}%", self.m.cpu);
+        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
+            *dst = src;
+        }
+        // SAFETY: local NOTIFYICONDATAW with valid window and icon handles.
+        unsafe {
+            if on && !self.tray_added {
+                if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+                    self.tray_added = true;
+                }
+            } else if !on && self.tray_added {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                self.tray_added = false;
+            }
+        }
+    }
+
+    fn tray_update_tip(&self) {
+        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_TIP, NIM_MODIFY, NOTIFYICONDATAW};
+        let used = self.m.mem.total.saturating_sub(self.m.mem.avail) as f64;
+        let mp = 100.0 * used / self.m.mem.total.max(1) as f64;
+        let tip = format!("Task Manager · CPU: {:.0}% · Memory: {:.0}%", self.m.cpu, mp);
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.h,
+            uID: TRAY_ID,
+            uFlags: NIF_TIP,
+            ..Default::default()
+        };
+        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
+            *dst = src;
+        }
+        // SAFETY: local NOTIFYICONDATAW for active tray icon.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
     }
 
     pub fn set_speed(&mut self, ms: u32) {
@@ -425,6 +576,49 @@ impl App {
         }
     }
 
+    pub fn set_theme_mode(&mut self, mode: u8) {
+        self.theme_mode = mode.min(2);
+        let name = ["system", "light", "dark"][self.theme_mode as usize];
+        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_THEME, name);
+        self.apply_theme();
+    }
+
+    pub fn apply_theme(&mut self) {
+        self.dark = resolve_dark(self.theme_mode);
+        self.pal = palette(self.dark);
+        apply_frame(self.h, self.dark);
+        // SAFETY: owned GDI brush replaced atomically.
+        unsafe {
+            let _ = DeleteObject(self.field_brush.into());
+            self.field_brush = CreateSolidBrush(colorref(self.pal.field));
+        }
+        redraw(self.h);
+    }
+
+    pub fn reset_settings(&mut self) {
+        self.set_speed(1000);
+        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_PAGE, "procs");
+        self.set_theme_mode(0);
+        self.set_top(false);
+        self.min_on_use = false;
+        self.hide_when_min = false;
+        self.full_acct = false;
+        self.show_all_hist = false;
+        self.eff_confirm = true;
+        self.proc_cols = DEFAULT_PROC_COLS;
+        for w in self.col_widths.iter_mut() {
+            w.clear();
+        }
+        let _ = crate::reg::set_our_dword(REG_MIN_USE, 0);
+        let _ = crate::reg::set_our_dword(REG_HIDE_MIN, 0);
+        let _ = crate::reg::set_our_dword(REG_FULL_ACCT, 0);
+        let _ = crate::reg::set_our_dword(REG_ALL_HIST, 0);
+        let _ = crate::reg::set_our_dword(REG_EFF_CONFIRM, 1);
+        let _ = crate::reg::set_our_dword(REG_PROC_COLS, DEFAULT_PROC_COLS);
+        self.set_status("Settings reset to defaults", true);
+        redraw(self.h);
+    }
+
     pub fn open_run(&mut self, on: bool) {
         self.run_open = on;
         self.layout_children();
@@ -446,6 +640,12 @@ impl App {
         let r = super::actions::run_task(&text, self.run_admin);
         if r.is_ok() {
             self.open_run(false);
+            if self.min_on_use {
+                // SAFETY: window owned by this thread.
+                unsafe {
+                    let _ = ShowWindow(self.h, SW_MINIMIZE);
+                }
+            }
         }
         self.report(r, "Task started");
     }
@@ -551,28 +751,34 @@ fn restore_window(h: HWND) -> bool {
     }
 }
 
-/// System top frame thickness (for the top resize area and the offset when maximized).
-fn frame_y(h: HWND) -> i32 {
-    // SAFETY: metrik sistem saja.
+/// System border thickness (for resize edges and maximized inset without calling DefWindowProc on NCCALCSIZE).
+fn frame_xy(h: HWND) -> (i32, i32) {
+    // SAFETY: system metrics only.
     unsafe {
         let dpi = GetDpiForWindow(h).max(96);
-        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+        let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        (
+            GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad,
+            GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad,
+        )
     }
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_NCCALCSIZE if wp.0 != 0 => {
-            // Client area extends to the top edge; when maximized, shift by the frame so nothing is clipped.
+            // Compute client borders directly (without DefWindowProcW) so DWM never paints duplicate native caption glyphs over Mica.
             let p = lp.0 as *mut NCCALCSIZE_PARAMS;
-            let top = (*p).rgrc[0].top;
-            let r = DefWindowProcW(h, m, wp, lp);
-            (*p).rgrc[0].top = top;
+            let (fx, fy) = frame_xy(h);
+            (*p).rgrc[0].left += fx;
+            (*p).rgrc[0].right -= fx;
+            (*p).rgrc[0].bottom -= fy;
             if IsZoomed(h).as_bool() {
-                (*p).rgrc[0].top += frame_y(h);
+                (*p).rgrc[0].top += fy;
             }
-            r
+            LRESULT(0)
         }
+        WM_NCACTIVATE => DefWindowProcW(h, m, wp, LPARAM(-1)),
         WM_NCHITTEST => {
             let r = DefWindowProcW(h, m, wp, lp);
             if r.0 != HTCLIENT as isize {
@@ -580,7 +786,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
             let _ = ScreenToClient(h, &mut pt);
-            if !IsZoomed(h).as_bool() && pt.y < frame_y(h) {
+            if !IsZoomed(h).as_bool() && pt.y < frame_xy(h).1 {
                 return LRESULT(HTTOP as isize);
             }
             let ht = with_app(|a| {
@@ -630,6 +836,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let was_drag = with_app(|a| {
+                let d = a.col_drag.take().is_some() | a.sb_drag.take().is_some();
+                d
+            })
+            .unwrap_or(false);
+            if was_drag {
+                let _ = ReleaseCapture();
+                redraw(h);
+                return LRESULT(0);
+            }
             let hit = with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
                 a.hit(x, y)
@@ -646,6 +862,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            with_app(|a| {
+                a.col_drag = None;
+                a.sb_drag = None;
+            });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+                let resize = with_app(|a| a.col_drag.is_some() || matches!(a.hot, Some(Hit::ColSplit(_)))).unwrap_or(false);
+                if resize {
+                    if let Ok(cur) = LoadCursorW(None, IDC_SIZEWE) {
+                        SetCursor(Some(cur));
+                        return LRESULT(1);
+                    }
+                }
+            }
+            DefWindowProcW(h, m, wp, lp)
+        }
         WM_ACTIVATE => {
             with_app(|a| a.active = (wp.0 & 0xFFFF) != 0);
             redraw(h);
@@ -660,16 +896,70 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
+            let mut hide_to_tray = false;
             with_app(|a| {
                 if wp.0 as u32 == SIZE_MINIMIZED {
                     a.cv = None;
+                    if a.hide_when_min {
+                        a.tray_show(true);
+                        hide_to_tray = true;
+                    }
+                } else if a.tray_added {
+                    a.tray_show(false);
                 }
                 let (w, _) = a.size();
                 if w > 0.0 && w < 900.0 {
                     a.nav_wide = false;
                 }
             });
+            if hide_to_tray {
+                let _ = ShowWindow(h, SW_HIDE);
+                return LRESULT(0);
+            }
             redraw(h);
+            LRESULT(0)
+        }
+        WM_TRAY => {
+            let ev = (lp.0 & 0xFFFF) as u32;
+            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                with_app(|a| a.tray_show(false));
+                let _ = ShowWindow(h, SW_SHOW);
+                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = SetForegroundWindow(h);
+                redraw(h);
+            } else if ev == WM_RBUTTONUP {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                let _ = SetForegroundWindow(h);
+                if let Ok(menu) = CreatePopupMenu() {
+                    let top_on = with_app(|a| a.top).unwrap_or(false);
+                    for (id, lbl, fl) in [
+                        (1usize, "Restore", MENU_ITEM_FLAGS(0)),
+                        (2, "Always on top", if top_on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) }),
+                        (3, "Exit", MENU_ITEM_FLAGS(0)),
+                    ] {
+                        let t = crate::wide::to_wide_z(lbl);
+                        let _ = AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
+                    }
+                    let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
+                    let _ = DestroyMenu(menu);
+                    match id {
+                        1 => {
+                            with_app(|a| a.tray_show(false));
+                            let _ = ShowWindow(h, SW_SHOW);
+                            let _ = ShowWindow(h, SW_RESTORE);
+                            let _ = SetForegroundWindow(h);
+                        }
+                        2 => {
+                            with_app(|a| a.set_top(!a.top));
+                        }
+                        3 => {
+                            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -713,6 +1003,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_MOUSEMOVE => {
             let changed = with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
+                if let Some((ci, sx, sw)) = a.col_drag {
+                    let pi = page_index(a.page);
+                    if a.col_widths[pi].len() <= ci {
+                        a.col_widths[pi].resize(ci + 1, 0.0);
+                    }
+                    a.col_widths[pi][ci] = (sw + (x - sx)).clamp(54.0, 560.0);
+                    return true;
+                }
+                if let Some((sy, sscroll)) = a.sb_drag {
+                    let (view, content) = a.table_h.get();
+                    let (_, track_h, _, thumb_h) = a.sb_geom.get();
+                    let span = (track_h - thumb_h).max(1.0);
+                    let max_s = (content - view).max(0.0);
+                    let pi = page_index(a.page);
+                    a.scroll[pi] = (sscroll + (y - sy) * max_s / span).clamp(0.0, max_s);
+                    return true;
+                }
                 let hot = a.hit(x, y);
                 let c = hot != a.hot;
                 a.hot = hot;
@@ -734,19 +1041,93 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let dbl = m == WM_LBUTTONDBLCLK;
             let _ = SetFocus(Some(h));
+            let mut open_drop: Option<(usize, POINT)> = None;
+            let mut need_capture = false;
             with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
+                let hit = a.hit(x, y);
+                match hit {
+                    Some(Hit::ColSplit(ci)) => {
+                        let pi = page_index(a.page);
+                        if dbl {
+                            if ci < a.col_widths[pi].len() {
+                                a.col_widths[pi][ci] = 0.0;
+                            }
+                        } else {
+                            let cur_w = a.hits.borrow().iter().rev().find_map(|(hh, r)| if *hh == Hit::Head(ci) { Some(r.right - r.left) } else { None }).unwrap_or(100.0);
+                            a.col_drag = Some((ci, x, cur_w));
+                            need_capture = true;
+                        }
+                        return;
+                    }
+                    Some(Hit::ScrollThumb) => {
+                        let pi = page_index(a.page);
+                        a.sb_drag = Some((y, a.scroll[pi]));
+                        need_capture = true;
+                        return;
+                    }
+                    Some(Hit::ScrollTrack) => {
+                        let (view, content) = a.table_h.get();
+                        let (track_top, track_h, _, thumb_h) = a.sb_geom.get();
+                        let max_s = (content - view).max(0.0);
+                        let span = (track_h - thumb_h).max(1.0);
+                        let pi = page_index(a.page);
+                        let frac = ((y - track_top - thumb_h / 2.0) / span).clamp(0.0, 1.0);
+                        a.scroll[pi] = frac * max_s;
+                        a.sb_drag = Some((y, a.scroll[pi]));
+                        need_capture = true;
+                        return;
+                    }
+                    Some(Hit::Btn(Btn::More)) => {
+                        if let Some((_, rr)) = a.hits.borrow().iter().rev().find(|(hh, _)| *hh == Hit::Btn(Btn::More)) {
+                            let mut pt = POINT { x: (rr.right * a.scale).round() as i32, y: (rr.bottom * a.scale).round() as i32 };
+                            let _ = ClientToScreen(h, &mut pt);
+                            open_drop = Some((usize::MAX, pt));
+                        }
+                        return;
+                    }
+                    Some(Hit::SettingDrop(idx)) => {
+                        if let Some((_, rr)) = a.hits.borrow().iter().rev().find(|(hh, _)| *hh == Hit::SettingDrop(idx)) {
+                            let mut pt = POINT { x: (rr.left * a.scale).round() as i32, y: (rr.bottom * a.scale).round() as i32 };
+                            let _ = ClientToScreen(h, &mut pt);
+                            open_drop = Some((idx, pt));
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
                 a.click(x, y, dbl);
             });
+            if need_capture {
+                let _ = SetCapture(h);
+            }
             redraw(h);
+            if let Some((idx, pt)) = open_drop {
+                if idx == usize::MAX {
+                    super::rows::more_menu(h, pt);
+                } else {
+                    super::rows::settings_dropdown(h, idx, pt);
+                }
+            }
             LRESULT(0)
         }
         WM_RBUTTONUP => {
+            let mut on_head = false;
+            let mut on_perf = false;
             let pos = with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
-                if let Some(Hit::Row(id)) = a.hit(x, y) {
-                    let i = page_index(a.page);
-                    a.sel[i] = id;
+                match a.hit(x, y) {
+                    Some(Hit::Head(_)) | Some(Hit::ColSplit(_)) if a.page == Page::Procs => {
+                        on_head = true;
+                    }
+                    Some(Hit::PerfGraph) if a.page == Page::Perf => {
+                        on_perf = true;
+                    }
+                    Some(Hit::Row(id)) => {
+                        let i = page_index(a.page);
+                        a.sel[i] = id;
+                    }
+                    _ => {}
                 }
                 (x, y)
             });
@@ -754,7 +1135,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             if pos.is_some() {
                 let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
                 let _ = ClientToScreen(h, &mut pt);
-                super::rows::context_menu(h, pt);
+                if on_head {
+                    super::rows::column_menu(h, pt);
+                } else if on_perf {
+                    super::rows::perf_menu(h, pt);
+                } else {
+                    super::rows::context_menu(h, pt);
+                }
             }
             LRESULT(0)
         }
@@ -786,14 +1173,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
-            with_app(|a| {
-                a.dark = want_dark();
-                a.pal = palette(a.dark);
-                apply_frame(a.h, a.dark);
-                let _ = DeleteObject(a.field_brush.into());
-                a.field_brush = CreateSolidBrush(colorref(a.pal.field));
-            });
-            redraw(h);
+            with_app(|a| a.apply_theme());
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
@@ -809,6 +1189,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_DESTROY => {
+            with_app(|a| a.tray_show(false));
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -816,9 +1197,50 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     }
 }
 
-/// Edit box subclass: Enter/Esc/arrows are forwarded to the main window.
+/// Edit box subclass: Enter/Esc/arrows are forwarded to the main window, and WM_PAINT fixes alpha=255
+/// so GDI ClearType text renders crisply over a DWM Mica (`DwmExtendFrameIntoClientArea`) window.
 unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let prev = GetWindowLongPtrW(h, GWLP_USERDATA);
+    if m == WM_PAINT {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        let mut rc = RECT::default();
+        let _ = GetClientRect(h, &mut rc);
+        let (w, hh) = (rc.right.max(1), rc.bottom.max(1));
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -hh,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mem = CreateCompatibleDC(Some(dc));
+        let mut bits = std::ptr::null_mut();
+        if !mem.is_invalid() {
+            if let Ok(bmp) = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                let old = SelectObject(mem, bmp.into());
+                // Call the original EDIT proc to paint into our 32-bit DIB, then force alpha = 0xFF.
+                CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, WM_PRINTCLIENT, WPARAM(mem.0 as usize), LPARAM(PRF_CLIENT as isize));
+                if !bits.is_null() {
+                    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
+                    for p in px.iter_mut() {
+                        *p |= 0xFF00_0000;
+                    }
+                }
+                let _ = BitBlt(dc, 0, 0, w, hh, Some(mem), 0, 0, SRCCOPY);
+                SelectObject(mem, old);
+                let _ = DeleteObject(bmp.into());
+            }
+            let _ = DeleteDC(mem);
+        }
+        let _ = EndPaint(h, &ps);
+        return LRESULT(0);
+    }
     if m == WM_KEYDOWN {
         let vk = wp.0 as u16;
         let id = GetDlgCtrlID(h) as usize;
@@ -919,11 +1341,14 @@ pub fn run() -> i32 {
         RegisterClassExW(&wc);
         let admin = super::actions::is_admin();
         let title = if admin { w!("Task Manager (Administrator)") } else { w!("Task Manager") };
+        // Omit WS_SYSMENU so DWM renders pure Mica behind our custom 48 DIP caption buttons without ghost native glyphs,
+        // while preserving rounded corners, drop shadow, resize borders, and HTMAXBUTTON Snap Layouts.
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
         let Ok(h) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             title,
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -938,7 +1363,12 @@ pub fn run() -> i32 {
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
         // The system title bar is removed (WM_NCCALCSIZE); borders and shadow still come from DWM.
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        let dark = want_dark();
+        let theme_mode = match crate::reg::get_string(crate::reg::OUR_KEY, REG_THEME).unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+            "light" => 1,
+            "dark" => 2,
+            _ => 0,
+        };
+        let dark = resolve_dark(theme_mode);
         let pal = palette(dark);
         apply_frame(h, dark);
         let face = crate::wide::to_wide_z("Segoe UI Variable Text");
@@ -953,6 +1383,12 @@ pub fn run() -> i32 {
             v => v.clamp(250, 10_000),
         };
         let top = crate::reg::our_dword(REG_TOP) != 0;
+        let min_on_use = crate::reg::our_dword(REG_MIN_USE) != 0;
+        let hide_when_min = crate::reg::our_dword(REG_HIDE_MIN) != 0;
+        let full_acct = crate::reg::our_dword(REG_FULL_ACCT) != 0;
+        let show_all_hist = crate::reg::our_dword(REG_ALL_HIST) != 0;
+        let eff_confirm = crate::reg::get_dword(crate::reg::OUR_KEY, REG_EFF_CONFIRM).map_or(true, |v| v != 0);
+        let proc_cols = crate::reg::get_dword(crate::reg::OUR_KEY, REG_PROC_COLS).filter(|&v| v != 0).unwrap_or(DEFAULT_PROC_COLS);
         APP.with(|a| {
             let mut app = App {
                 h,
@@ -970,11 +1406,18 @@ pub fn run() -> i32 {
                 nav_wide: false,
                 filter: String::new(),
                 sel: Default::default(),
-                scroll: [0.0; 7],
-                sort: [(0, false), (0, false), (0, false), (0, false), (0, false), (0, false), (0, false)],
+                scroll: [0.0; 8],
+                sort: [(0, false); 8],
                 expanded: HashSet::new(),
+                collapsed_sections: HashSet::new(),
+                col_widths: Default::default(),
+                col_drag: None,
+                sb_drag: None,
+                sb_geom: std::cell::Cell::new((0.0, 0.0, 0.0, 0.0)),
                 perf_sel: 0,
                 per_core: false,
+                show_kernel: false,
+                tray_added: false,
                 startup: Vec::new(),
                 services: Vec::new(),
                 svc_at: None,
@@ -986,11 +1429,18 @@ pub fn run() -> i32 {
                 status: String::new(),
                 status_ok: true,
                 speed,
+                theme_mode,
                 admin,
                 eff: HashSet::new(),
                 run_open: false,
                 run_admin: false,
                 top,
+                min_on_use,
+                hide_when_min,
+                full_acct,
+                show_all_hist,
+                eff_confirm,
+                proc_cols,
                 icons: RefCell::new(HashMap::new()),
                 app_icon: small,
                 active: true,

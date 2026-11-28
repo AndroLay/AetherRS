@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, KillTimer, SetTimer
 use gfx::{inside, rect, BAR, INFO_W};
 use img::Decoded;
 
+pub use actions::transform_bgra;
 pub use win::run;
 
 pub(crate) const T_SLIDE: usize = 1;
@@ -32,6 +33,7 @@ pub(crate) const T_BAR: usize = 3;
 pub(crate) const T_TOAST: usize = 4;
 pub(crate) const T_TIP: usize = 5;
 pub(crate) const T_LOAD: usize = 6;
+pub(crate) const T_ANIM: usize = 7;
 const SLIDE_MS: u32 = 4000;
 const MAX_ZOOM: f32 = 32.0;
 
@@ -51,6 +53,7 @@ pub enum Hit {
     Next,
     InfoClose,
     Open,
+    Film(usize),
 }
 
 pub struct View {
@@ -60,9 +63,12 @@ pub struct View {
     pub gfx: gfx::Gfx,
     pub list: Vec<String>,
     pub idx: usize,
-    cache: Vec<Rc<Decoded>>,
+    pub cache: Vec<Rc<Decoded>>,
     pub cur: Option<Rc<Decoded>>,
     pub bmp: Option<ID2D1Bitmap>,
+    pub anim_idx: usize,
+    pub filmstrip: bool,
+    pub thumb_bmps: std::collections::HashMap<String, ID2D1Bitmap>,
     /// Screen pixels per source pixel.
     pub zoom: f32,
     pub fit: bool,
@@ -101,6 +107,9 @@ impl View {
             cache: Vec::new(),
             cur: None,
             bmp: None,
+            anim_idx: 0,
+            filmstrip: crate::reg::get_dword(crate::reg::OUR_KEY, "PhotosFilmstrip").unwrap_or(1) != 0,
+            thumb_bmps: std::collections::HashMap::new(),
             zoom: 1.0,
             fit: true,
             pan: (0.0, 0.0),
@@ -153,12 +162,17 @@ impl View {
         (r.right as f32, r.bottom as f32)
     }
 
+    pub fn filmstrip_shown(&self) -> bool {
+        self.filmstrip && self.list.len() > 1 && !self.slideshow && !self.full
+    }
+
     /// Where the picture is shown (the toolbar floats over it in full screen).
     pub fn area(&self) -> D2D_RECT_F {
         let (w, h) = self.client();
         let top = if self.full { 0.0 } else { BAR * self.scale };
+        let bot = if self.filmstrip_shown() { h - gfx::FILM_H * self.scale } else { h };
         let right = if self.info && !self.slideshow { w - INFO_W * self.scale } else { w };
-        rect(0.0, top, right.max(1.0), h.max(top + 1.0))
+        rect(0.0, top, right.max(1.0), bot.max(top + 1.0))
     }
 
     pub fn gfx_dw(&self) -> IDWriteFactory {
@@ -351,6 +365,9 @@ impl View {
             Hit::Next => "Next (Right arrow)",
             Hit::InfoClose => "Close",
             Hit::Open => "",
+            Hit::Film(i) => {
+                return self.list.get(i).map(|p| img::name_of(p).to_string()).unwrap_or_default();
+            }
         }
         .to_string()
     }
@@ -393,6 +410,8 @@ impl View {
             let path = self.list[i].clone();
             self.cur = self.cache.iter().find(|c| c.path == path).cloned();
             self.bmp = None;
+            self.anim_idx = 0;
+            self.kill(T_ANIM);
             self.fit = true;
             self.pan = (0.0, 0.0);
             self.rot = 0;
@@ -400,10 +419,16 @@ impl View {
             if self.slideshow {
                 self.start_fade();
             }
+            self.start_anim();
         }
         self.trim_cache();
         let mut want = Vec::new();
-        for j in [Some(i), i.checked_add(1), i.checked_sub(1)].into_iter().flatten() {
+        let mut neigh = vec![Some(i)];
+        for d in 1..=3usize {
+            neigh.push(i.checked_add(d));
+            neigh.push(i.checked_sub(d));
+        }
+        for j in neigh.into_iter().flatten() {
             if let Some(p) = self.list.get(j) {
                 if !self.cache.iter().any(|c| c.path == *p) {
                     want.push(p.clone());
@@ -424,12 +449,55 @@ impl View {
     }
 
     fn trim_cache(&mut self) {
-        let keep: Vec<&String> = [self.idx.checked_sub(1), Some(self.idx), self.idx.checked_add(1), Some(0)]
-            .into_iter()
-            .flatten()
-            .filter_map(|j| self.list.get(j))
-            .collect();
+        let mut keep: Vec<&String> = Vec::new();
+        for d in 0..=4usize {
+            for j in [self.idx.checked_add(d), self.idx.checked_sub(d)].into_iter().flatten() {
+                if let Some(p) = self.list.get(j) {
+                    keep.push(p);
+                }
+            }
+        }
+        if let Some(p0) = self.list.first() {
+            keep.push(p0);
+        }
         self.cache.retain(|c| keep.contains(&&c.path));
+        self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
+    }
+
+    pub fn start_anim(&mut self) {
+        self.kill(T_ANIM);
+        self.anim_idx = 0;
+        if let Some(d) = self.shown() {
+            if d.anim.len() > 1 {
+                let ms = d.anim[0].1.max(20);
+                self.timer(T_ANIM, ms);
+            }
+        }
+    }
+
+    pub fn anim_tick(&mut self) {
+        let next = self.shown().and_then(|d| {
+            if d.anim.len() <= 1 {
+                return None;
+            }
+            let next_idx = (self.anim_idx + 1) % d.anim.len();
+            Some((next_idx, d.anim[next_idx].1.max(20)))
+        });
+        if let Some((next_idx, ms)) = next {
+            self.anim_idx = next_idx;
+            self.bmp = None;
+            self.timer(T_ANIM, ms);
+            self.redraw();
+        } else {
+            self.kill(T_ANIM);
+        }
+    }
+
+    pub fn toggle_filmstrip(&mut self) {
+        self.filmstrip = !self.filmstrip;
+        let _ = crate::reg::set_our_dword("PhotosFilmstrip", self.filmstrip as u32);
+        self.layout_zoom();
+        self.redraw();
     }
 
     pub fn decoded(&mut self, d: Decoded) {
@@ -446,9 +514,12 @@ impl View {
             if self.slideshow {
                 self.start_fade();
             }
+            self.start_anim();
             self.fit = true;
             self.layout_zoom();
             self.refresh_info();
+            self.redraw();
+        } else if self.filmstrip_shown() {
             self.redraw();
         }
         self.trim_cache();

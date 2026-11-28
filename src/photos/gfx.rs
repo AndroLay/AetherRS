@@ -240,6 +240,8 @@ impl P<'_> {
     }
 }
 
+pub const FILM_H: f32 = 66.0;
+
 /// Paint the whole window. Records hit rectangles in `v.hits`.
 pub fn paint(v: &mut View) {
     if !v.gfx.ensure(v.h, v.scale) {
@@ -252,8 +254,13 @@ pub fn paint(v: &mut View) {
     v.hits.clear();
     if v.bmp.is_none() {
         if let Some(d) = v.cur.clone() {
-            if !d.px.is_empty() {
-                v.bmp = v.gfx.bitmap(&d.px, d.w, d.h);
+            let src_px = if d.anim.len() > 1 {
+                &d.anim[v.anim_idx % d.anim.len()].0
+            } else {
+                &d.px
+            };
+            if !src_px.is_empty() {
+                v.bmp = v.gfx.bitmap(src_px, d.w, d.h);
             }
         }
     }
@@ -356,6 +363,11 @@ pub fn paint(v: &mut View) {
         toolbar(&p, &pl, v, cw);
     }
 
+    // Bottom filmstrip thumbnail bar.
+    if v.filmstrip_shown() {
+        filmstrip(&p, &pl, v, area.right, ch);
+    }
+
     // File information panel.
     if v.info && !v.slideshow {
         info_panel(&p, &pl, v, cw, ch);
@@ -391,7 +403,72 @@ pub fn paint(v: &mut View) {
         if e.code().0 == D2DERR_RECREATE_TARGET {
             v.gfx.lost();
             v.bmp = None;
+            v.thumb_bmps.clear();
         }
+    }
+}
+
+fn filmstrip(p: &P, pl: &Pal, v: &mut View, width: f32, ch: f32) {
+    let s = v.scale;
+    let top = ch - FILM_H * s;
+    p.fill(rect(0.0, top, width, ch), 0.0, pl.bar);
+    p.fill(rect(0.0, top, width, top + 1.0), 0.0, pl.line);
+
+    let tw = 68.0 * s;
+    let th = 48.0 * s;
+    let gap = 8.0 * s;
+    let step = tw + gap;
+    let max_vis = ((width - 24.0 * s) / step).floor().max(1.0) as usize;
+    let n = v.list.len();
+    let vis = max_vis.min(n).min(15);
+    let half = vis / 2;
+    let start = if v.idx <= half {
+        0
+    } else if v.idx + (vis - half) > n {
+        n.saturating_sub(vis)
+    } else {
+        v.idx - half
+    };
+    let end = (start + vis).min(n);
+    let total_w = (end - start) as f32 * step - gap;
+    let mut x = ((width - total_w) * 0.5).max(12.0 * s);
+    let y = top + (FILM_H * s - th) * 0.5;
+    let acc = crate::aether_settings::ui::accent(v.dark);
+
+    for i in start..end {
+        let r = rect(x, y, x + tw, y + th);
+        let active = i == v.idx;
+        let hot = v.hot == Some(Hit::Film(i));
+        if active {
+            p.fill(rect(r.left - 2.0 * s, r.top - 2.0 * s, r.right + 2.0 * s, r.bottom + 2.0 * s), 5.0 * s, acc);
+        } else if hot {
+            p.fill(rect(r.left - 1.0 * s, r.top - 1.0 * s, r.right + 1.0 * s, r.bottom + 1.0 * s), 4.0 * s, pl.hover);
+        }
+        p.fill(r, 4.0 * s, pl.canvas);
+
+        let path = v.list[i].clone();
+        if !v.thumb_bmps.contains_key(&path) {
+            if let Some(d) = v.cache.iter().find(|c| c.path == path && !c.thumb.is_empty()).cloned() {
+                if let Some(b) = v.gfx.bitmap(&d.thumb, d.tw, d.th) {
+                    v.thumb_bmps.insert(path.clone(), b);
+                }
+            }
+        }
+        if let Some(tb) = v.thumb_bmps.get(&path) {
+            // SAFETY: valid D2D bitmap drawn between BeginDraw and EndDraw.
+            let sz = unsafe { tb.GetSize() };
+            let k = (tw / sz.width.max(1.0)).min(th / sz.height.max(1.0));
+            let dw = sz.width * k;
+            let dh = sz.height * k;
+            let dr = rect(r.left + (tw - dw) * 0.5, r.top + (th - dh) * 0.5, r.left + (tw + dw) * 0.5, r.top + (th + dh) * 0.5);
+            unsafe {
+                p.rt.DrawBitmap(tb, Some(&dr), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        } else {
+            p.glyph('\u{E91B}', r, pl.dim);
+        }
+        v.hits.push((r, Hit::Film(i)));
+        x += step;
     }
 }
 

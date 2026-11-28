@@ -1,0 +1,626 @@
+//! AetherRS Volume Mixer (`aethervolmixer.exe`).
+//! Win11 Mica Volume Mixer using Windows Core Audio (IMMDeviceEnumerator, IAudioEndpointVolume,
+//! IAudioSessionManager2, ISimpleAudioVolume) for live master volume and per-app sliders & mute.
+
+use std::cell::RefCell;
+
+use windows::core::{Interface, PCWSTR, PWSTR};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{
+    eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
+use crate::wide::{pcw, to_wide_z};
+
+const CLASS: &str = "AetherRSVolMixer";
+const TIMER_REFRESH: usize = 1;
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+fn accent_color() -> Color {
+    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
+        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
+        .unwrap_or(0xFFD4_7800);
+    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+}
+
+struct SessionRow {
+    pid: u32,
+    name: String,
+    icon: Option<HICON>,
+    vol: f32,
+    muted: bool,
+    simple: ISimpleAudioVolume,
+}
+
+impl Drop for SessionRow {
+    fn drop(&mut self) {
+        if let Some(h) = self.icon.take() {
+            let _ = unsafe { DestroyIcon(h) };
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    MasterMute,
+    MasterSlider,
+    AppMute(usize),
+    AppSlider(usize),
+    ResetAll,
+    Refresh,
+}
+
+struct AppState {
+    hwnd: HWND,
+    dark: bool,
+    accent: Color,
+    scale: f32,
+    w: f32,
+    h: f32,
+    device_name: String,
+    master_vol: f32,
+    master_muted: bool,
+    endpoint: Option<IAudioEndpointVolume>,
+    sessions: Vec<SessionRow>,
+    dragging: Option<(Hit, Rect)>,
+    scroll: f32,
+    hover: Option<usize>,
+    hits: Vec<(Rect, Hit)>,
+    tracking: bool,
+    msg_settings: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
+}
+
+fn proc_info(pid: u32) -> (String, Option<HICON>) {
+    if pid == 0 {
+        return ("System Sounds".into(), None);
+    }
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return (format!("Process {pid}"), None);
+    };
+    let mut buf = vec![0u16; 512];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.is_ok();
+    let _ = unsafe { CloseHandle(h) };
+    if !ok || len == 0 {
+        return (format!("Process {pid}"), None);
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    let name = std::path::Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("Process {pid}"));
+    let pw = to_wide_z(&path);
+    let mut small = HICON::default();
+    let n = unsafe { ExtractIconExW(pcw(&pw), 0, None, Some(&mut small), 1) };
+    let icon = if n > 0 && !small.is_invalid() { Some(small) } else { None };
+    (name, icon)
+}
+
+impl AppState {
+    fn reload_audio(&mut self) {
+        self.sessions.clear();
+        self.endpoint = None;
+        self.device_name = "Default Output Device".into();
+
+        let Ok(en) = (unsafe { CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }) else {
+            return;
+        };
+        let Ok(dev) = (unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole) }) else {
+            return;
+        };
+        if let Ok(store) = unsafe { dev.OpenPropertyStore(STGM_READ) } {
+            if let Ok(pv) = unsafe { store.GetValue(&PKEY_Device_FriendlyName) } {
+                let s = pv.to_string();
+                if !s.is_empty() {
+                    self.device_name = s;
+                }
+            }
+        }
+        if let Ok(ep) = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
+            self.master_vol = unsafe { ep.GetMasterVolumeLevelScalar() }.unwrap_or(0.5);
+            self.master_muted = unsafe { ep.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
+            self.endpoint = Some(ep);
+        }
+        if let Ok(mgr) = unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) } {
+            if let Ok(list) = unsafe { mgr.GetSessionEnumerator() } {
+                let count = unsafe { list.GetCount() }.unwrap_or(0);
+                for i in 0..count {
+                    let Ok(ctrl) = (unsafe { list.GetSession(i) }) else { continue };
+                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                    let Ok(simple) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+                    let pid = unsafe { ctrl2.GetProcessId() }.unwrap_or(0);
+                    let is_sys = unsafe { ctrl2.IsSystemSoundsSession() }.is_ok();
+                    let (mut name, icon) = if is_sys {
+                        ("System Sounds".into(), None)
+                    } else {
+                        proc_info(pid)
+                    };
+                    if let Ok(dn) = unsafe { ctrl.GetDisplayName() } {
+                        if !dn.0.is_null() {
+                            let s = unsafe { dn.to_string() }.unwrap_or_default();
+                            if !s.is_empty() && !s.starts_with('@') {
+                                name = s;
+                            }
+                        }
+                    }
+                    let vol = unsafe { simple.GetMasterVolume() }.unwrap_or(1.0);
+                    let muted = unsafe { simple.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
+                    if self.sessions.iter().any(|s| s.pid == pid && s.name == name) {
+                        continue;
+                    }
+                    self.sessions.push(SessionRow { pid, name, icon, vol, muted, simple });
+                }
+            }
+        }
+    }
+
+    fn apply_slider(&mut self, target: Hit, r: Rect, x_dip: f32) {
+        let frac = ((x_dip - r.left) / (r.right - r.left).max(1.0)).clamp(0.0, 1.0);
+        match target {
+            Hit::MasterSlider => {
+                self.master_vol = frac;
+                if let Some(ep) = &self.endpoint {
+                    let _ = unsafe { ep.SetMasterVolumeLevelScalar(frac, std::ptr::null()) };
+                }
+            }
+            Hit::AppSlider(i) => {
+                if let Some(s) = self.sessions.get_mut(i) {
+                    s.vol = frac;
+                    let _ = unsafe { s.simple.SetMasterVolume(frac, std::ptr::null()) };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn paint(&mut self, hdc: HDC) {
+        let pw = (self.w * self.scale).round().max(1.0) as i32;
+        let ph = (self.h * self.scale).round().max(1.0) as i32;
+        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        c.set_mica(true);
+        c.clear_transparent();
+        let mut hits: Vec<(Rect, Hit)> = Vec::new();
+
+        let dark = self.dark;
+        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
+        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
+        let card = if dark { rgba(40, 40, 46, 0.76) } else { rgba(255, 255, 255, 0.84) };
+        let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
+        let track = if dark { rgba(255, 255, 255, 0.14) } else { rgba(0, 0, 0, 0.14) };
+
+        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
+        let f_sec = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
+        let f_body = Font::new("Segoe UI Variable Text", 13.0, 500, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
+        let f_ico = Font::new("Segoe Fluent Icons", 15.0, 400, true, self.scale);
+
+        let pad = 18.0;
+        c.text("Volume mixer", &f_h1, Rect { left: pad, top: 14.0, right: self.w - 180.0, bottom: 44.0 }, text);
+
+        // Refresh + Reset buttons
+        let ref_r = Rect { left: self.w - pad - 82.0, top: 16.0, right: self.w - pad, bottom: 42.0 };
+        let rst_r = Rect { left: ref_r.left - 88.0, top: 16.0, right: ref_r.left - 8.0, bottom: 42.0 };
+        for (r, lbl, h) in [(rst_r, "Reset all", Hit::ResetAll), (ref_r, "Refresh", Hit::Refresh)] {
+            let idx = hits.len();
+            c.fill(r, 6.0, if self.hover == Some(idx) { btn_hov } else { btn_bg });
+            c.stroke(r, 6.0, border, 1.0);
+            c.text(lbl, &f_btn, r, text);
+            hits.push((r, h));
+        }
+
+        let draw_slider = |hits: &mut Vec<(Rect, Hit)>, sr: Rect, val: f32, muted: bool, hit: Hit| {
+            let cy = (sr.top + sr.bottom) * 0.5;
+            c.fill(Rect { left: sr.left, top: cy - 2.5, right: sr.right, bottom: cy + 2.5 }, 2.5, track);
+            let fw = (sr.right - sr.left) * val.clamp(0.0, 1.0);
+            let col = if muted { sub } else { self.accent };
+            if fw > 1.0 {
+                c.fill(Rect { left: sr.left, top: cy - 2.5, right: sr.left + fw, bottom: cy + 2.5 }, 2.5, col);
+            }
+            let kx = sr.left + fw;
+            c.circle(kx, cy, 8.0, if dark { rgba(240, 240, 245, 1.0) } else { rgba(255, 255, 255, 1.0) });
+            c.circle(kx, cy, 4.5, col);
+            hits.push((sr, hit));
+        };
+
+        // Master output device card
+        let mr = Rect { left: pad, top: 54.0, right: self.w - pad, bottom: 132.0 };
+        c.fill(mr, 8.0, card);
+        c.stroke(mr, 8.0, border, 1.0);
+        c.text("System", &f_sec, Rect { left: mr.left + 14.0, top: mr.top + 10.0, right: mr.left + 120.0, bottom: mr.top + 28.0 }, text);
+        c.text(&self.device_name, &f_sub, Rect { left: mr.left + 14.0, top: mr.top + 28.0, right: mr.right - 80.0, bottom: mr.top + 46.0 }, sub);
+        let mpct = format!("{}%", (self.master_vol * 100.0).round() as i32);
+        let mpw = c.text_w(&mpct, &f_sec) + 6.0;
+        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 48.0, right: mr.right - 14.0, bottom: mr.top + 68.0 }, text);
+
+        let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 44.0, right: mr.left + 44.0, bottom: mr.top + 72.0 };
+        let mmi = hits.len();
+        c.fill(mm_r, 6.0, if self.hover == Some(mmi) { btn_hov } else { btn_bg });
+        c.text(if self.master_muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, mm_r, if self.master_muted { rgba(224, 82, 82, 1.0) } else { text });
+        hits.push((mm_r, Hit::MasterMute));
+
+        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 46.0, right: mr.right - 64.0, bottom: mr.top + 70.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
+
+        // Apps section
+        c.text("Apps", &f_sec, Rect { left: pad, top: 146.0, right: self.w - pad, bottom: 168.0 }, sub);
+        let list_r = Rect { left: pad, top: 172.0, right: self.w - pad, bottom: self.h - 16.0 };
+        c.fill(list_r, 8.0, card);
+        c.stroke(list_r, 8.0, border, 1.0);
+        c.set_clip(Some(list_r));
+
+        if self.sessions.is_empty() {
+            c.text("No active audio apps right now. Play audio in any app and click Refresh.", &f_sub, Rect { left: list_r.left + 16.0, top: list_r.top + 20.0, right: list_r.right - 16.0, bottom: list_r.top + 44.0 }, sub);
+        } else {
+            let mut y = list_r.top + 8.0 - self.scroll;
+            for (i, s) in self.sessions.iter().enumerate() {
+                let rr = Rect { left: list_r.left + 10.0, top: y, right: list_r.right - 10.0, bottom: y + 60.0 };
+                if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
+                    if let Some(ic) = s.icon {
+                        c.icon(ic, rr.left + 6.0, rr.top + 18.0, 22.0);
+                    } else {
+                        c.text("\u{E8D6}", &f_ico, Rect { left: rr.left + 4.0, top: rr.top + 16.0, right: rr.left + 28.0, bottom: rr.top + 42.0 }, sub);
+                    }
+                    c.text(&s.name, &f_body, Rect { left: rr.left + 36.0, top: rr.top + 6.0, right: rr.right - 60.0, bottom: rr.top + 24.0 }, text);
+                    let pct = format!("{}%", (s.vol * 100.0).round() as i32);
+                    let pw = c.text_w(&pct, &f_sub) + 6.0;
+                    c.text(&pct, &f_sub, Rect { left: rr.right - 6.0 - pw, top: rr.top + 30.0, right: rr.right - 6.0, bottom: rr.top + 50.0 }, sub);
+
+                    let am_r = Rect { left: rr.left + 36.0, top: rr.top + 26.0, right: rr.left + 64.0, bottom: rr.top + 52.0 };
+                    let ami = hits.len();
+                    c.fill(am_r, 5.0, if self.hover == Some(ami) { btn_hov } else { btn_bg });
+                    c.text(if s.muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, am_r, if s.muted { rgba(224, 82, 82, 1.0) } else { text });
+                    hits.push((am_r, Hit::AppMute(i)));
+
+                    draw_slider(&mut hits, Rect { left: rr.left + 74.0, top: rr.top + 28.0, right: rr.right - 52.0, bottom: rr.top + 50.0 }, s.vol, s.muted, Hit::AppSlider(i));
+                }
+                y += 64.0;
+            }
+        }
+        c.set_clip(None);
+
+        self.hits = hits;
+        c.blit(hdc);
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
+        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
+            if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    if settings_m != 0 && msg == settings_m {
+        STATE.with(|c| {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                st.dark = want_dark();
+                st.accent = accent_color();
+                apply_frame(h, st.dark, true);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        });
+        return LRESULT(0);
+    }
+
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE => {
+            let pw = (lp.0 & 0xFFFF) as u16 as f32;
+            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.w = (pw / st.scale).max(1.0);
+                    st.h = (ph / st.scale).max(1.0);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp.0 & 0xFFFF) as u32;
+            let rc = *(lp.0 as *const RECT);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = (dpi.max(96) as f32) / 96.0;
+                }
+            });
+            let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return LRESULT(0);
+        }
+        WM_TIMER => {
+            if wp.0 == TIMER_REFRESH {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if st.dragging.is_none() {
+                            if let Some(ep) = &st.endpoint {
+                                st.master_vol = ep.GetMasterVolumeLevelScalar().unwrap_or(st.master_vol);
+                                st.master_muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(st.master_muted);
+                            }
+                            for s in &mut st.sessions {
+                                s.vol = s.simple.GetMasterVolume().unwrap_or(s.vol);
+                                s.muted = s.simple.GetMute().map(|b| b.as_bool()).unwrap_or(s.muted);
+                            }
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.paint(hdc);
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    if let Some((target, sr)) = st.dragging {
+                        st.apply_slider(target, sr, dx);
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
+                    if !st.tracking {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking = true;
+                    }
+                    let hit = st.hit_at(dx, dy);
+                    if hit != st.hover {
+                        st.hover = hit;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.tracking = false;
+                    st.hover = None;
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 200.0)).max(0.0);
+                    st.scroll = (st.scroll - delta * 40.0).clamp(0.0, max_s);
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    if let Some(idx) = st.hit_at(dx, dy) {
+                        let (r, hit) = st.hits[idx];
+                        match hit {
+                            Hit::MasterMute => {
+                                st.master_muted = !st.master_muted;
+                                if let Some(ep) = &st.endpoint {
+                                    let _ = ep.SetMute(st.master_muted, std::ptr::null());
+                                }
+                            }
+                            Hit::MasterSlider | Hit::AppSlider(_) => {
+                                st.dragging = Some((hit, r));
+                                st.apply_slider(hit, r, dx);
+                                let _ = SetCapture(h);
+                            }
+                            Hit::AppMute(i) => {
+                                if let Some(s) = st.sessions.get_mut(i) {
+                                    s.muted = !s.muted;
+                                    let _ = s.simple.SetMute(s.muted, std::ptr::null());
+                                }
+                            }
+                            Hit::ResetAll => {
+                                for s in &mut st.sessions {
+                                    s.vol = 1.0;
+                                    s.muted = false;
+                                    let _ = s.simple.SetMasterVolume(1.0, std::ptr::null());
+                                    let _ = s.simple.SetMute(false, std::ptr::null());
+                                }
+                            }
+                            Hit::Refresh => st.reload_audio(),
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if st.dragging.is_some() {
+                        st.dragging = None;
+                        let _ = ReleaseCapture();
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            let _ = KillTimer(Some(h), TIMER_REFRESH);
+            save_window(h, "VolMixerWindow", None);
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+pub fn run() -> i32 {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls_w = to_wide_z(CLASS);
+
+    if let Ok(prev) = unsafe { FindWindowW(pcw(&cls_w), PCWSTR::null()) } {
+        if !prev.0.is_null() {
+            unsafe {
+                if IsIconic(prev).as_bool() {
+                    let _ = ShowWindow(prev, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(prev);
+                CoUninitialize();
+            }
+            return 0;
+        }
+    }
+
+    let (mut big, mut small) = (HICON::default(), HICON::default());
+    let sys = format!("{}\\System32\\SndVol.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let sysw = to_wide_z(&sys);
+    unsafe { ExtractIconExW(pcw(&sysw), 0, Some(&mut big), Some(&mut small), 1); }
+
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        hIcon: big,
+        hIconSm: small,
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls_w),
+        ..Default::default()
+    };
+    unsafe { RegisterClassExW(&wc) };
+
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let title_w = to_wide_z("Volume Mixer");
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls_w),
+            pcw(&title_w),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (540.0 * scale).round() as i32,
+            (520.0 * scale).round() as i32,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        unsafe { CoUninitialize() };
+        return 1;
+    };
+
+    let dark = want_dark();
+    apply_frame(hwnd, dark, true);
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let _ = SetTimer(Some(hwnd), TIMER_REFRESH, 1000, None);
+    }
+
+    let mut cr = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
+    let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+
+    let mut st = Box::new(AppState {
+        hwnd,
+        dark,
+        accent: accent_color(),
+        scale: wdpi,
+        w: (cr.right as f32 / wdpi).max(1.0),
+        h: (cr.bottom as f32 / wdpi).max(1.0),
+        device_name: "Default Output Device".into(),
+        master_vol: 0.5,
+        master_muted: false,
+        endpoint: None,
+        sessions: Vec::new(),
+        dragging: None,
+        scroll: 0.0,
+        hover: None,
+        hits: Vec::new(),
+        tracking: false,
+        msg_settings: settings_msg(),
+    });
+    st.reload_audio();
+    STATE.with(|c| *c.borrow_mut() = Some(st));
+
+    if !restore_window(hwnd, "VolMixerWindow") {
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    }
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+    STATE.with(|c| *c.borrow_mut() = None);
+    unsafe { CoUninitialize() };
+    0
+}

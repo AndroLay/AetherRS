@@ -41,6 +41,14 @@ pub enum Act {
     OpenWindowsSettings,
     /// Settings > Default apps for the AetherRS app with this `[apps]` key.
     DefaultApps(&'static str),
+    /// Launch a Windows CPL / ms-settings URI / AetherRS utility tool.
+    LaunchTarget(&'static str),
+    /// Show live primary display resolution, refresh rate, and DPI scaling.
+    ShowDisplayInfo,
+    /// Toggle system master audio mute via Core Audio and report current level.
+    ToggleMasterMute,
+    /// Toggle a Windows radio ("wifi" or "bluetooth") via WinRT Radio API.
+    ToggleRadio(&'static str),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -264,12 +272,114 @@ pub fn pages() -> Vec<Page> {
                     true,
                 )
                 .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "taskmgr",
+                    "Task Manager",
+                    "Route Ctrl+Shift+Esc, Win+X, taskbar menu, notch, and Startup apps to AetherRS Task Manager",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "cleanup",
+                    "Disk Cleanup & Storage",
+                    "Route Disk Cleanup (cleanmgr) and Storage settings to AetherRS Disk Cleanup",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "notepad",
+                    "Notepad",
+                    "Open text, config, and code files from AetherRS in multi-tab AetherRS Notepad",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "calc",
+                    "Calculator",
+                    "Route Calculator launches (calc.exe / Start) to AetherRS Calculator",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "clock",
+                    "Clock",
+                    "Route Clock & Alarms launches to AetherRS Clock (Focus, Timer, Alarms, Stopwatch, World Clock)",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "snip",
+                    "Snipping Tool",
+                    "Route Snipping Tool launches to AetherRS Snipping Tool editor",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "paint",
+                    "Paint",
+                    "Route Paint (mspaint) launches to AetherRS Paint",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "volmixer",
+                    "Volume Mixer",
+                    "Route Volume Mixer (sndvol / apps-volume) to AetherRS Volume Mixer",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "copy",
+                    "Copy / Move Progress Dialog",
+                    "Use AetherRS Copy/Move dialog with real-time throughput graph for File Explorer paste operations",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "admin",
+                    "System & MMC Tools",
+                    "Route Services, Event Viewer, Registry Editor, Device Manager, and Disk Management to AetherRS System Tools",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "search",
+                    "Fast File Search",
+                    "Use AetherRS Fast File Search for instant indexed disk-wide filename search",
+                    true,
+                )
+                .g("AetherRS apps"),
+                t(
+                    "apps",
+                    "camera",
+                    "Camera",
+                    "Route Windows Camera launches to AetherRS Camera",
+                    true,
+                )
+                .g("AetherRS apps"),
                 act(Act::DefaultApps("photos"), "Default apps for Photos", "Choose AetherRS Photos as the default for picture files in Windows Settings")
                     .g("Defaults"),
                 act(
                     Act::DefaultApps("media"),
                     "Default apps for Media Player",
                     "Choose AetherRS Media Player as the default for music and video files in Windows Settings",
+                )
+                .g("Defaults"),
+                act(
+                    Act::DefaultApps("notepad"),
+                    "Default apps for Notepad",
+                    "Choose AetherRS Notepad as the default for text files in Windows Settings",
                 )
                 .g("Defaults"),
             ],
@@ -299,6 +409,36 @@ pub fn pages() -> Vec<Page> {
                 act(Act::OpenInstallFolder, "Install folder", "Open the folder where AetherRS is installed").g("Files & diagnostics"),
                 act(Act::OpenLog, "Shell log", "Open boot.log for diagnostics").g("Files & diagnostics"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Open the built-in Windows Settings (separate from AetherRS)").g("Files & diagnostics"),
+            ],
+        },
+        Page {
+            id: "display",
+            icon: '\u{E7F4}',
+            title: "Display & Sound",
+            subtitle: "Monitors, scaling, output devices, and per-app audio levels",
+            items: vec![
+                act(Act::ShowDisplayInfo, "Current display mode", "Inspect active monitor resolution, refresh rate, and DPI scaling").g("Display"),
+                act(Act::LaunchTarget("ms-settings:display"), "Display resolution & scaling", "Adjust monitor layout, refresh rate, HDR, and DPI scaling").g("Display"),
+                act(Act::LaunchTarget("ms-settings:nightlight"), "Night light", "Reduce blue light in the evening").g("Display"),
+                act(Act::ToggleMasterMute, "Toggle master mute", "Mute or unmute the default audio output device directly via Core Audio").g("Sound"),
+                act(Act::LaunchTarget("aethervolmixer.exe"), "Volume Mixer", "Open AetherRS Volume Mixer for master and per-app volume sliders").g("Sound"),
+                act(Act::LaunchTarget("mmsys.cpl"), "Sound devices (Win32)", "Manage playback, recording devices, and spatial audio").g("Sound"),
+            ],
+        },
+        Page {
+            id: "network",
+            icon: '\u{E839}',
+            title: "Network & Bluetooth",
+            subtitle: "Wi-Fi, Ethernet adapters, VPN, proxy, and paired Bluetooth devices",
+            items: vec![
+                act(Act::ToggleRadio("wifi"), "Toggle Wi-Fi radio", "Turn the wireless adapter on or off directly via Windows Radio API").g("Network"),
+                act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi networks", "Connect to wireless networks and manage saved profiles").g("Network"),
+                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters (Win32)", "Configure IPv4/IPv6, DNS, and Ethernet/Wi-Fi adapters").g("Network"),
+                act(Act::ToggleRadio("bluetooth"), "Toggle Bluetooth radio", "Turn the Bluetooth adapter on or off directly via Windows Radio API").g("Bluetooth"),
+                act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth & devices", "Pair headphones, controllers, phones, and keyboards").g("Bluetooth"),
+                act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Check for OS security and driver updates").g("Updates"),
+                act(Act::LaunchTarget("aethercleanup.exe"), "Disk Cleanup & Storage", "Inspect storage usage and clean temporary files").g("Storage"),
+                act(Act::LaunchTarget("aetheradmin.exe"), "System Tools (Services / Events / Devices)", "Open AetherRS System Tools for Services, Event Viewer, Registry, Devices, and Disks").g("Administration"),
             ],
         },
     ]
@@ -542,7 +682,88 @@ pub fn run_action(a: Act) -> String {
             }
             "Windows Settings opened".into()
         }
+        Act::LaunchTarget(target) => {
+            if target.ends_with(".exe") {
+                let exe = dir.join(target);
+                if exe.is_file() {
+                    let _ = std::process::Command::new(exe).spawn();
+                    return format!("Opened {target}");
+                }
+            }
+            if !crate::shell_ipc::ask_shell_open(target) {
+                open(target);
+            }
+            format!("Opened {target}")
+        }
+        Act::ShowDisplayInfo => query_display_info(),
+        Act::ToggleMasterMute => toggle_master_mute(),
+        Act::ToggleRadio(kind) => toggle_radio(kind),
     }
+}
+
+fn query_display_info() -> String {
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+    let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let ok = unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm) }.as_bool();
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let pct = (dpi * 100) / 96;
+    if ok {
+        format!("Primary display: {}x{} @ {} Hz ({pct}% DPI)", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency)
+    } else {
+        format!("Display DPI scaling: {pct}%")
+    }
+}
+
+fn toggle_master_mute() -> String {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe {
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return "Audio endpoint enumerator unavailable".into();
+        };
+        let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return "No default audio output device".into();
+        };
+        let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
+            return "Audio volume control unavailable".into();
+        };
+        let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+        let next = !muted;
+        let _ = vol.SetMute(next, std::ptr::null());
+        let pct = (vol.GetMasterVolumeLevelScalar().unwrap_or(0.0) * 100.0).round() as i32;
+        if next {
+            format!("Audio muted (level {pct}%)")
+        } else {
+            format!("Audio unmuted (level {pct}%)")
+        }
+    }
+}
+
+fn toggle_radio(kind: &str) -> String {
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+    let want = if kind == "wifi" { RadioKind::WiFi } else { RadioKind::Bluetooth };
+    let Ok(op) = Radio::GetRadiosAsync() else {
+        return format!("Could not query {kind} radios");
+    };
+    let Ok(list) = op.get() else {
+        return format!("Could not read {kind} radio list");
+    };
+    let n = list.Size().unwrap_or(0);
+    for i in 0..n {
+        if let Ok(r) = list.GetAt(i) {
+            if r.Kind().ok() == Some(want) {
+                let on = r.State().ok() == Some(RadioState::On);
+                let next = if on { RadioState::Off } else { RadioState::On };
+                if let Ok(set_op) = r.SetStateAsync(next) {
+                    let _ = set_op.get();
+                    let lbl = if kind == "wifi" { "Wi-Fi" } else { "Bluetooth" };
+                    return format!("{lbl} turned {}", if on { "off" } else { "on" });
+                }
+            }
+        }
+    }
+    format!("No {kind} radio adapter found")
 }
 
 fn open(target: &str) {

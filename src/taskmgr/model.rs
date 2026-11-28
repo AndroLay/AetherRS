@@ -8,7 +8,7 @@ use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use super::sys::{self, RawProc};
@@ -90,8 +90,10 @@ pub struct Disk {
     pub active: f64,
     pub read: f64,
     pub write: f64,
+    pub resp_ms: f64,
     pub hist: Ring,
     pub hist_rw: Ring,
+    pub spec: sys::DiskSpec,
 }
 
 pub struct Net {
@@ -104,6 +106,7 @@ pub struct Net {
     prev: (u64, u64),
     pub hist_rx: Ring,
     pub hist_tx: Ring,
+    pub extra: sys::NetExtra,
 }
 
 pub struct Gpu {
@@ -112,22 +115,42 @@ pub struct Gpu {
     pub util: f64,
     pub dedicated_total: u64,
     pub dedicated_used: f64,
+    pub shared_total: u64,
+    pub shared_used: f64,
+    pub driver_ver: String,
+    pub driver_date: String,
     pub engines: Vec<(String, f64)>,
+    pub engine_hist: HashMap<String, Ring>,
     pub hist: Ring,
+    pub ded_hist: Ring,
+    pub shared_hist: Ring,
+}
+
+#[derive(Clone, Default)]
+pub struct AppHistEntry {
+    pub name: String,
+    pub path: Option<String>,
+    pub cpu_secs: f64,
+    pub io_bytes: u64,
+    pub is_app: bool,
 }
 
 pub struct Model {
     buf: Vec<u8>,
+    pub tick_count: u64,
     pub ncpu: usize,
     pub cores: usize,
     pub sockets: usize,
     pub cpu_name: String,
+    pub cpu_spec: sys::CpuSpec,
     pub cpu_max_mhz: u32,
     pub cpu_mhz: u32,
     pub cpu: f64,
+    pub cpu_kernel: f64,
     pub cpu_hist: Ring,
+    pub cpu_kernel_hist: Ring,
     pub core_hist: Vec<Ring>,
-    prev_sys: (u64, u64),
+    prev_sys: (u64, u64, u64),
     prev_cores: Vec<(u64, u64)>,
     prev: HashMap<(u32, i64), (i64, u64)>,
     last: Instant,
@@ -135,10 +158,12 @@ pub struct Model {
     metas: HashMap<(u32, i64), Meta>,
     descs: HashMap<String, String>,
     pub mem: sys::MemInfo,
+    pub mem_spec: sys::MemSpec,
     pub mem_hist: Ring,
     pub disks: Vec<Disk>,
     pub nets: Vec<Net>,
     pub gpus: Vec<Gpu>,
+    pub app_hist: HashMap<String, AppHistEntry>,
     pdh: Option<sys::Pdh>,
     /// pid -> service names (filled from the Services page).
     pub svc_by_pid: HashMap<u32, Vec<String>>,
@@ -208,10 +233,16 @@ fn app_windows() -> HashMap<u32, String> {
     unsafe extern "system" fn top(h: HWND, lp: LPARAM) -> windows::core::BOOL {
         // SAFETY: lp points to the caller's HashMap during enumeration.
         let map = &mut *(lp.0 as *mut HashMap<u32, String>);
-        if !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
+        if !IsWindowVisible(h).as_bool() {
             return true.into();
         }
-        if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        let has_app = ex & WS_EX_APPWINDOW.0 != 0;
+        let has_tool = ex & WS_EX_TOOLWINDOW.0 != 0;
+        if has_tool && !has_app {
+            return true.into();
+        }
+        if !has_app && GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
             return true.into();
         }
         let mut cloaked = 0u32;
@@ -223,6 +254,9 @@ fn app_windows() -> HashMap<u32, String> {
         let mut buf = vec![0u16; len as usize + 1];
         let n = GetWindowTextW(h, &mut buf);
         let title = String::from_utf16_lossy(&buf[..n as usize]);
+        if matches!(title.as_str(), "Program Manager" | "Default IME" | "MSCTFIME UI") {
+            return true.into();
+        }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let mut cls = [0u16; 64];
@@ -235,7 +269,8 @@ fn app_windows() -> HashMap<u32, String> {
                 Some(p) => pid = p,
                 None => return true.into(),
             }
-        } else if cloaked != 0 {
+        } else if cloaked != 0 && cloaked != 2 {
+            // Keep DWM_CLOAKED_SHELL (2 = window on another virtual desktop) as an App, like Windows 11 Task Manager.
             return true.into();
         }
         map.entry(pid).or_insert(title);
@@ -254,40 +289,67 @@ impl Model {
         let ncpu = sys::logical_cpus();
         let (cores, sockets) = sys::cores_sockets();
         let (cur, max) = sys::cpu_mhz(ncpu);
+        let mem = sys::memory();
+        let mem_spec = sys::mem_spec(mem.total);
         let gpus = sys::gpu_adapters()
             .into_iter()
-            .map(|(name, luid, mem)| Gpu { name, luid, util: 0.0, dedicated_total: mem, dedicated_used: 0.0, engines: Vec::new(), hist: Ring::new() })
+            .map(|g| Gpu {
+                name: g.name,
+                luid: g.luid,
+                util: 0.0,
+                dedicated_total: g.dedicated_total,
+                dedicated_used: 0.0,
+                shared_total: g.shared_total,
+                shared_used: 0.0,
+                driver_ver: g.driver_ver,
+                driver_date: g.driver_date,
+                engines: Vec::new(),
+                engine_hist: HashMap::new(),
+                hist: Ring::new(),
+                ded_hist: Ring::new(),
+                shared_hist: Ring::new(),
+            })
             .collect();
         let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_ascii_lowercase();
         let mut m = Model {
             buf: Vec::new(),
+            tick_count: 0,
             ncpu,
             cores,
             sockets,
             cpu_name: sys::cpu_name(),
+            cpu_spec: sys::cpu_spec(),
             cpu_max_mhz: max,
             cpu_mhz: cur,
             cpu: 0.0,
+            cpu_kernel: 0.0,
             cpu_hist: Ring::new(),
+            cpu_kernel_hist: Ring::new(),
             core_hist: (0..ncpu).map(|_| Ring::new()).collect(),
-            prev_sys: sys::system_times(),
+            prev_sys: sys::system_times_full(),
             prev_cores: sys::core_times(ncpu),
             prev: HashMap::new(),
             last: Instant::now(),
             procs: Vec::new(),
             metas: HashMap::new(),
             descs: HashMap::new(),
-            mem: sys::memory(),
+            mem,
+            mem_spec,
             mem_hist: Ring::new(),
             disks: Vec::new(),
             nets: Vec::new(),
             gpus,
+            app_hist: HashMap::new(),
             pdh: sys::Pdh::new(),
             svc_by_pid: HashMap::new(),
             windir,
         };
         m.sample();
         m
+    }
+
+    pub fn clear_app_history(&mut self) {
+        self.app_hist.clear();
     }
 
     fn meta(&mut self, p: &RawProc) -> Meta {
@@ -314,17 +376,29 @@ impl Model {
 
     /// Take a new sample (called every update interval).
     pub fn sample(&mut self) {
+        self.sample_for(true);
+    }
+
+    /// Page-scoped sample: skips expensive PDH disk/GPU wildcard reads when `need_pdh` is false.
+    pub fn sample_for(&mut self, need_pdh: bool) {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64().max(0.05);
         self.last = now;
         let elapsed_100ns = dt * 1e7;
+        self.tick_count = self.tick_count.wrapping_add(1);
 
-        // Total and per-core CPU.
-        let s = sys::system_times();
-        let (di, dtot) = (s.0.saturating_sub(self.prev_sys.0), s.1.saturating_sub(self.prev_sys.1));
+        // Total, kernel, and per-core CPU.
+        let s = sys::system_times_full();
+        let (di, dk, dtot) = (
+            s.0.saturating_sub(self.prev_sys.0),
+            s.1.saturating_sub(self.prev_sys.1),
+            s.2.saturating_sub(self.prev_sys.2),
+        );
         self.prev_sys = s;
         self.cpu = if dtot > 0 { (100.0 * (1.0 - di as f64 / dtot as f64)).clamp(0.0, 100.0) } else { 0.0 };
+        self.cpu_kernel = if dtot > 0 { (100.0 * dk as f64 / dtot as f64).clamp(0.0, self.cpu) } else { 0.0 };
         self.cpu_hist.push(self.cpu as f32);
+        self.cpu_kernel_hist.push(self.cpu_kernel as f32);
         let cores = sys::core_times(self.ncpu);
         for (i, c) in cores.iter().enumerate() {
             let p = self.prev_cores.get(i).copied().unwrap_or(*c);
@@ -342,51 +416,80 @@ impl Model {
         let used = self.mem.total.saturating_sub(self.mem.avail) as f64;
         self.mem_hist.push((100.0 * used / self.mem.total.max(1) as f64) as f32);
 
-        // PDH: disk and GPU.
+        // PDH: disk and GPU (skipped on non-resource pages to keep background CPU minimal).
         let mut gpu_pid: HashMap<u32, (f64, String)> = HashMap::new();
-        if let Some(pdh) = &self.pdh {
-            pdh.collect();
-            let ds = pdh.disks();
-            for (name, active, r, w) in ds.iter() {
-                let i = match self.disks.iter().position(|d| &d.name == name) {
-                    Some(i) => i,
-                    None => {
-                        self.disks.push(Disk { name: name.clone(), active: 0.0, read: 0.0, write: 0.0, hist: Ring::new(), hist_rw: Ring::new() });
-                        self.disks.len() - 1
-                    }
-                };
-                let d = &mut self.disks[i];
-                d.active = *active;
-                d.read = *r;
-                d.write = *w;
-                d.hist.push(*active as f32);
-                d.hist_rw.push((*r + *w) as f32);
-            }
-            self.disks.retain(|d| ds.iter().any(|x| x.0 == d.name));
-            let eng = pdh.gpu_engines();
-            let mem = pdh.gpu_dedicated();
-            for g in self.gpus.iter_mut() {
-                let mut by_type: HashMap<String, f64> = HashMap::new();
-                for (_, luid, ty, v) in eng.iter().filter(|e| e.1.eq_ignore_ascii_case(&g.luid)) {
-                    let _ = luid;
-                    *by_type.entry(ty.clone()).or_default() += *v;
+        if need_pdh {
+            if let Some(pdh) = &self.pdh {
+                pdh.collect();
+                let ds = pdh.disks();
+                for (name, active, r, w, resp_ms) in ds.iter() {
+                    let i = match self.disks.iter().position(|d| &d.name == name) {
+                        Some(i) => i,
+                        None => {
+                            let (num_s, letters) = name.split_once(' ').unwrap_or((name.as_str(), ""));
+                            let spec = num_s.parse::<u32>().map(|n| sys::disk_spec(n, letters)).unwrap_or_default();
+                            self.disks.push(Disk {
+                                name: name.clone(),
+                                active: 0.0,
+                                read: 0.0,
+                                write: 0.0,
+                                resp_ms: 0.0,
+                                hist: Ring::new(),
+                                hist_rw: Ring::new(),
+                                spec,
+                            });
+                            self.disks.len() - 1
+                        }
+                    };
+                    let d = &mut self.disks[i];
+                    d.active = *active;
+                    d.read = *r;
+                    d.write = *w;
+                    d.resp_ms = *resp_ms;
+                    d.hist.push(*active as f32);
+                    d.hist_rw.push((*r + *w) as f32);
                 }
-                let mut engines: Vec<(String, f64)> = by_type.into_iter().map(|(k, v)| (k, v.min(100.0))).collect();
-                engines.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                g.util = engines.first().map_or(0.0, |e| e.1);
-                g.engines = engines;
-                g.dedicated_used = mem.iter().filter(|m| m.0.eq_ignore_ascii_case(&g.luid)).map(|m| m.1).sum();
-                g.hist.push(g.util as f32);
-            }
-            // Per process: busiest engine (like Task Manager's GPU column).
-            let mut per: HashMap<(u32, String), f64> = HashMap::new();
-            for (pid, _, ty, v) in eng {
-                *per.entry((pid, ty)).or_default() += v;
-            }
-            for ((pid, ty), v) in per {
-                let e = gpu_pid.entry(pid).or_insert((0.0, String::new()));
-                if v > e.0 {
-                    *e = (v.min(100.0), ty);
+                self.disks.retain(|d| ds.iter().any(|x| x.0 == d.name));
+                let eng = pdh.gpu_engines();
+                let mem = pdh.gpu_dedicated();
+                let shmem = pdh.gpu_shared();
+                for g in self.gpus.iter_mut() {
+                    let mut by_type: HashMap<String, f64> = HashMap::new();
+                    for (_, luid, ty, v) in eng.iter().filter(|e| e.1.eq_ignore_ascii_case(&g.luid)) {
+                        let _ = luid;
+                        *by_type.entry(ty.clone()).or_default() += *v;
+                    }
+                    // Ensure core engines always appear cleanly in the 2x2 grid.
+                    for (k, v) in by_type.iter() {
+                        g.engine_hist.entry(k.clone()).or_insert_with(Ring::new).push((*v).min(100.0) as f32);
+                    }
+                    for (k, r) in g.engine_hist.iter_mut() {
+                        if !by_type.contains_key(k) {
+                            r.push(0.0);
+                        }
+                    }
+                    let mut engines: Vec<(String, f64)> = by_type.into_iter().map(|(k, v)| (k, v.min(100.0))).collect();
+                    engines.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                    g.util = engines.first().map_or(0.0, |e| e.1);
+                    g.engines = engines;
+                    g.dedicated_used = mem.iter().filter(|m| m.0.eq_ignore_ascii_case(&g.luid)).map(|m| m.1).sum();
+                    g.shared_used = shmem.iter().filter(|m| m.0.eq_ignore_ascii_case(&g.luid)).map(|m| m.1).sum();
+                    g.hist.push(g.util as f32);
+                    let ded_pct = if g.dedicated_total > 0 { 100.0 * g.dedicated_used / g.dedicated_total as f64 } else { 0.0 };
+                    let sh_pct = if g.shared_total > 0 { 100.0 * g.shared_used / g.shared_total as f64 } else { 0.0 };
+                    g.ded_hist.push(ded_pct.clamp(0.0, 100.0) as f32);
+                    g.shared_hist.push(sh_pct.clamp(0.0, 100.0) as f32);
+                }
+                // Per process: busiest engine (like Task Manager's GPU column).
+                let mut per: HashMap<(u32, String), f64> = HashMap::new();
+                for (pid, _, ty, v) in eng {
+                    *per.entry((pid, ty)).or_default() += v;
+                }
+                for ((pid, ty), v) in per {
+                    let e = gpu_pid.entry(pid).or_insert((0.0, String::new()));
+                    if v > e.0 {
+                        *e = (v.min(100.0), ty);
+                    }
                 }
             }
         }
@@ -397,6 +500,7 @@ impl Model {
             let i = match self.nets.iter().position(|n| n.alias == f.alias) {
                 Some(i) => i,
                 None => {
+                    let extra = sys::net_extra(&f.alias, f.wifi);
                     self.nets.push(Net {
                         alias: f.alias.clone(),
                         desc: f.desc.clone(),
@@ -407,6 +511,7 @@ impl Model {
                         prev: (f.rx, f.tx),
                         hist_rx: Ring::new(),
                         hist_tx: Ring::new(),
+                        extra,
                     });
                     self.nets.len() - 1
                 }
@@ -418,6 +523,9 @@ impl Model {
             n.speed = f.speed;
             n.hist_rx.push(n.rx as f32);
             n.hist_tx.push(n.tx as f32);
+            if self.tick_count % 15 == 0 {
+                n.extra = sys::net_extra(&n.alias, n.wifi);
+            }
         }
         self.nets.retain(|n| ifs.iter().any(|f| f.alias == n.alias));
 
@@ -431,12 +539,18 @@ impl Model {
         let mut procs = Vec::with_capacity(raw.len());
         for p in raw.iter() {
             let key = (p.pid, p.create);
-            let (cpu, disk) = match self.prev.get(&key) {
-                Some(&(c, io)) => (
-                    (100.0 * (p.cpu - c).max(0) as f64 / (elapsed_100ns * ncpu)).clamp(0.0, 100.0),
-                    p.io.saturating_sub(io) as f64 / dt,
-                ),
-                None => (0.0, 0.0),
+            let (dcpu_s, dio, cpu, disk) = match self.prev.get(&key) {
+                Some(&(c, io)) => {
+                    let dc = (p.cpu - c).max(0) as f64;
+                    let di = p.io.saturating_sub(io);
+                    (
+                        dc / 1e7,
+                        di,
+                        (100.0 * dc / (elapsed_100ns * ncpu)).clamp(0.0, 100.0),
+                        di as f64 / dt,
+                    )
+                }
+                None => (0.0, 0, 0.0, 0.0),
             };
             next_prev.insert(key, (p.cpu, p.io));
             let meta = if p.pid == 0 { Meta { desc: "System Idle Process".into(), ..Default::default() } } else { self.meta(p) };
@@ -450,6 +564,21 @@ impl Model {
             } else {
                 Kind::Background
             };
+            // Accumulate lightweight per-app history counters.
+            if p.pid > 4 && (dcpu_s > 0.0 || dio > 0 || kind == Kind::App) {
+                let e = self.app_hist.entry(lname.clone()).or_insert_with(|| AppHistEntry {
+                    name: meta.desc.clone(),
+                    path: meta.path.clone(),
+                    cpu_secs: 0.0,
+                    io_bytes: 0,
+                    is_app: kind == Kind::App,
+                });
+                e.cpu_secs += dcpu_s;
+                e.io_bytes = e.io_bytes.saturating_add(dio);
+                if kind == Kind::App {
+                    e.is_app = true;
+                }
+            }
             let (gpu, gpu_engine) = gpu_pid.get(&p.pid).cloned().unwrap_or((0.0, String::new()));
             procs.push(Proc {
                 pid: p.pid,

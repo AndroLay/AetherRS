@@ -10,6 +10,8 @@ pub mod wide;
 pub mod log;
 pub mod reg;
 pub mod shell_ipc;
+/// Prelaunched/cloaked UWP splash window dismissal before Explorer teardown.
+pub mod uwp_cleanup;
 
 // Modul logika murni (tanpa Win32 UI); punya tes paritas di `tests/`.
 pub mod query;
@@ -39,6 +41,30 @@ pub mod taskmgr;
 pub mod photos;
 /// Media Player (`aethermedia.exe`).
 pub mod media;
+/// Disk Cleanup & Storage (`aethercleanup.exe`).
+pub mod cleanup;
+/// Multi-tab Notepad (`aethernotepad.exe`).
+pub mod notepad;
+/// Calculator (`aethercalc.exe`).
+pub mod calc;
+/// Clock (`aetherclock.exe`).
+pub mod clock;
+/// Snipping Tool editor (`aethersnip.exe`).
+pub mod snip;
+/// Paint (`aetherpaint.exe`).
+pub mod paint;
+/// Volume Mixer (`aethervolmixer.exe`).
+pub mod volmixer;
+/// File Copy/Move Progress Dialog (`aethercopy.exe`).
+pub mod copy_dlg;
+/// System & MMC Tools (`aetheradmin.exe`: Services, Event Viewer, Registry, Devices, Disks).
+pub mod admin;
+/// Fast File Search (`aethersearch.exe`).
+pub mod fastsearch;
+/// Camera (`aethercam.exe`).
+pub mod camera;
+/// Per-user Installer & Uninstaller (`aethersetup.exe`).
+pub mod installer;
 /// Window chrome shared by the AetherRS apps.
 pub mod app_frame;
 /// Switches, routing, and file-handler registration for the AetherRS apps.

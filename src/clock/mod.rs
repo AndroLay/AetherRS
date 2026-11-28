@@ -1,0 +1,1015 @@
+//! AetherRS Clock (`aetherclock.exe`).
+//! Win11 Mica Clock app with Focus Sessions, Timers, Alarms, Stopwatch (with Laps), and World Clock.
+
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
+use crate::wide::{pcw, to_wide_z};
+
+const CLASS: &str = "AetherRSClock";
+const TIMER_TICK: usize = 1;
+
+fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+fn accent_color() -> Color {
+    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
+        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
+        .unwrap_or(0xFFD4_7800);
+    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Focus,
+    Timer,
+    Alarm,
+    Stopwatch,
+    World,
+}
+
+impl Page {
+    fn all() -> [Page; 5] {
+        [Page::Focus, Page::Timer, Page::Alarm, Page::Stopwatch, Page::World]
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Page::Focus => "Focus sessions",
+            Page::Timer => "Timer",
+            Page::Alarm => "Alarm",
+            Page::Stopwatch => "Stopwatch",
+            Page::World => "World clock",
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Focus => "\u{E706}",
+            Page::Timer => "\u{E916}",
+            Page::Alarm => "\u{E823}",
+            Page::Stopwatch => "\u{E916}",
+            Page::World => "\u{E909}",
+        }
+    }
+}
+
+struct TimerItem {
+    name: String,
+    total_ms: u64,
+    rem_ms: u64,
+    running: bool,
+    last_tick: Option<Instant>,
+    finished: bool,
+}
+
+impl TimerItem {
+    fn new(name: &str, secs: u64) -> Self {
+        Self {
+            name: name.into(),
+            total_ms: secs * 1000,
+            rem_ms: secs * 1000,
+            running: false,
+            last_tick: None,
+            finished: false,
+        }
+    }
+    fn tick(&mut self, now: Instant) -> bool {
+        if !self.running {
+            return false;
+        }
+        let dt = self.last_tick.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
+        self.last_tick = Some(now);
+        if dt >= self.rem_ms {
+            self.rem_ms = 0;
+            self.running = false;
+            self.finished = true;
+            return true;
+        }
+        self.rem_ms -= dt;
+        false
+    }
+}
+
+struct AlarmItem {
+    hour: u16,
+    minute: u16,
+    label: String,
+    enabled: bool,
+    last_fired_day: u16,
+}
+
+struct WorldCity {
+    city: &'static str,
+    region: &'static str,
+    utc_offset_min: i32,
+}
+
+const CITIES: &[WorldCity] = &[
+    WorldCity { city: "Jakarta", region: "Indonesia (WIB)", utc_offset_min: 7 * 60 },
+    WorldCity { city: "Singapore", region: "Singapore (SGT)", utc_offset_min: 8 * 60 },
+    WorldCity { city: "Tokyo", region: "Japan (JST)", utc_offset_min: 9 * 60 },
+    WorldCity { city: "Sydney", region: "Australia (AEDT)", utc_offset_min: 11 * 60 },
+    WorldCity { city: "London", region: "United Kingdom (UTC)", utc_offset_min: 0 },
+    WorldCity { city: "New York", region: "United States (EST)", utc_offset_min: -5 * 60 },
+    WorldCity { city: "San Francisco", region: "United States (PST)", utc_offset_min: -8 * 60 },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Nav(Page),
+    FocusMinus,
+    FocusPlus,
+    FocusToggle,
+    FocusReset,
+    TimerToggle(usize),
+    TimerReset(usize),
+    TimerDelete(usize),
+    TimerAdd(u64),
+    AlarmToggle(usize),
+    AlarmDelete(usize),
+    AlarmAddHour(i32),
+    AlarmAddMin(i32),
+    AlarmCreate,
+    SwToggle,
+    SwLap,
+    SwReset,
+    DismissBanner,
+}
+
+struct AppState {
+    hwnd: HWND,
+    dark: bool,
+    accent: Color,
+    scale: f32,
+    w: f32,
+    h: f32,
+    page: Page,
+    // Focus session
+    focus_mins: u64,
+    focus_rem_ms: u64,
+    focus_running: bool,
+    focus_last: Option<Instant>,
+    focus_done_today: u32,
+    // Timers
+    timers: Vec<TimerItem>,
+    // Alarms
+    alarms: Vec<AlarmItem>,
+    new_alarm_h: u16,
+    new_alarm_m: u16,
+    // Stopwatch
+    sw_elapsed: Duration,
+    sw_running: bool,
+    sw_started: Option<Instant>,
+    sw_laps: Vec<(Duration, Duration)>, // (split, total)
+    // Banner when timer/alarm completes
+    banner: Option<String>,
+    hover: Option<usize>,
+    hits: Vec<(Rect, Hit)>,
+    tracking: bool,
+    persist_state: bool,
+    msg_settings: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
+}
+
+fn fmt_hms(ms: u64) -> String {
+    let total_s = (ms + 999) / 1000;
+    let h = total_s / 3600;
+    let m = (total_s % 3600) / 60;
+    let s = total_s % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn fmt_sw(d: Duration) -> String {
+    let ms = d.as_millis() as u64;
+    let cs = (ms / 10) % 100;
+    let s = (ms / 1000) % 60;
+    let m = (ms / 60_000) % 60;
+    let h = ms / 3_600_000;
+    format!("{h:02}:{m:02}:{s:02}.{cs:02}")
+}
+
+fn ring_alert() {
+    if crate::reg::get_dword(crate::reg::OUR_KEY, "MediaMuted") == Some(1) {
+        return;
+    }
+    let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION) };
+}
+
+fn draw_ring(c: &Canvas, cx: f32, cy: f32, r: f32, frac: f32, track: Color, fill: Color) {
+    let steps = 180usize;
+    let active = ((frac.clamp(0.0, 1.0) * steps as f32).round() as usize).min(steps);
+    for i in 0..steps {
+        let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / steps as f32) * std::f32::consts::TAU;
+        let col = if i < active { fill } else { track };
+        c.circle(cx + r * a.cos(), cy + r * a.sin(), 3.6, col);
+    }
+}
+
+impl AppState {
+    fn sw_current(&self) -> Duration {
+        if self.sw_running {
+            self.sw_elapsed + self.sw_started.map(|s| s.elapsed()).unwrap_or_default()
+        } else {
+            self.sw_elapsed
+        }
+    }
+
+    fn tick(&mut self) -> bool {
+        let now = Instant::now();
+        let mut dirty = false;
+        if self.focus_running {
+            let dt = self.focus_last.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
+            self.focus_last = Some(now);
+            if dt >= self.focus_rem_ms {
+                self.focus_rem_ms = 0;
+                self.focus_running = false;
+                self.focus_done_today += 1;
+                self.banner = Some("Focus session complete! Great work.".into());
+                ring_alert();
+            } else {
+                self.focus_rem_ms -= dt;
+            }
+            dirty = true;
+        }
+        for t in &mut self.timers {
+            if t.running {
+                if t.tick(now) {
+                    self.banner = Some(format!("Timer finished: {}", t.name));
+                    ring_alert();
+                }
+                dirty = true;
+            }
+        }
+        if self.sw_running {
+            dirty = true;
+        }
+        let lt = unsafe { GetLocalTime() };
+        for a in &mut self.alarms {
+            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond == 0 && a.last_fired_day != lt.wDay {
+                a.last_fired_day = lt.wDay;
+                self.banner = Some(format!("Alarm {:02}:{:02} — {}", a.hour, a.minute, a.label));
+                ring_alert();
+                dirty = true;
+            }
+        }
+        if self.page == Page::World || self.page == Page::Alarm {
+            dirty = true;
+        }
+        dirty
+    }
+
+    fn paint(&mut self, hdc: HDC) {
+        let pw = (self.w * self.scale).round().max(1.0) as i32;
+        let ph = (self.h * self.scale).round().max(1.0) as i32;
+        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        c.set_mica(true);
+        c.clear_transparent();
+        let mut hits: Vec<(Rect, Hit)> = Vec::new();
+        let sw_cur = self.sw_current();
+
+        let dark = self.dark;
+        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
+        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
+        let card = if dark { rgba(40, 40, 46, 0.74) } else { rgba(255, 255, 255, 0.84) };
+        let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
+        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
+        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(240, 240, 245, 0.98) };
+        let track = if dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
+
+        let f_h1 = Font::new("Segoe UI Variable Display", 22.0, 600, false, self.scale);
+        let f_big = Font::new("Segoe UI Variable Display", 44.0, 600, true, self.scale);
+        let f_med = Font::new("Segoe UI Variable Display", 24.0, 600, false, self.scale);
+        let f_body = Font::new("Segoe UI Variable Text", 13.0, 500, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, self.scale);
+        let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
+
+        // Left navigation rail (180 DIP)
+        let nav_w = 180.0f32;
+        for (i, p) in Page::all().into_iter().enumerate() {
+            let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
+            let idx = hits.len();
+            let active = self.page == p;
+            if active || self.hover == Some(idx) {
+                c.fill(r, 6.0, if active { btn_hov } else { btn_bg });
+            }
+            if active {
+                c.fill(Rect { left: r.left + 2.0, top: r.top + 8.0, right: r.left + 5.0, bottom: r.bottom - 8.0 }, 1.5, self.accent);
+            }
+            c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
+            c.text(p.label(), &f_body, Rect { left: r.left + 38.0, top: r.top + 8.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
+            hits.push((r, Hit::Nav(p)));
+        }
+
+        // Content area
+        let cx0 = nav_w + 14.0;
+        let cw = (self.w - cx0 - 20.0).max(200.0);
+        let mut cy = 16.0f32;
+
+        if let Some(msg) = &self.banner {
+            let br = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 36.0 };
+            c.fill(br, 6.0, self.accent);
+            c.text(msg, &f_body, Rect { left: br.left + 12.0, top: br.top + 9.0, right: br.right - 80.0, bottom: br.bottom - 6.0 }, rgba(255, 255, 255, 1.0));
+            let dr = Rect { left: br.right - 72.0, top: br.top + 5.0, right: br.right - 8.0, bottom: br.bottom - 5.0 };
+            c.fill(dr, 4.0, rgba(0, 0, 0, 0.24));
+            c.text("Dismiss", &f_btn, dr, rgba(255, 255, 255, 1.0));
+            hits.push((dr, Hit::DismissBanner));
+            cy += 46.0;
+        }
+
+        c.text(self.page.label(), &f_h1, Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 34.0 }, text);
+        cy += 44.0;
+
+        let hover = self.hover;
+        let accent = self.accent;
+        let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, primary: bool, hit: Hit| {
+            let idx = hits.len();
+            let hov = hover == Some(idx);
+            let bg = if primary { accent } else if hov { btn_hov } else { btn_bg };
+            c.fill(r, 6.0, bg);
+            if !primary {
+                c.stroke(r, 6.0, border, 1.0);
+            }
+            c.text(lbl, &f_btn, r, if primary { rgba(255, 255, 255, 1.0) } else { text });
+            hits.push((r, hit));
+        };
+
+        match self.page {
+            Page::Focus => {
+                let card_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: self.h - 20.0 };
+                c.fill(card_r, 10.0, card);
+                c.stroke(card_r, 10.0, border, 1.0);
+
+                let mid_x = (card_r.left + card_r.right) * 0.5;
+                let ring_y = card_r.top + 145.0;
+                let total = (self.focus_mins * 60 * 1000).max(1) as f32;
+                let frac = self.focus_rem_ms as f32 / total;
+                draw_ring(&c, mid_x, ring_y, 96.0, frac, track, self.accent);
+                c.text(
+                    &fmt_hms(self.focus_rem_ms),
+                    &f_big,
+                    Rect { left: mid_x - 100.0, top: ring_y - 30.0, right: mid_x + 100.0, bottom: ring_y + 30.0 },
+                    text,
+                );
+
+                // Duration +/- pills
+                let dur_y = ring_y + 118.0;
+                draw_btn(&mut hits, Rect { left: mid_x - 135.0, top: dur_y, right: mid_x - 75.0, bottom: dur_y + 32.0 }, "-5m", false, Hit::FocusMinus);
+                c.text(
+                    &format!("{} min", self.focus_mins),
+                    &f_btn,
+                    Rect { left: mid_x - 70.0, top: dur_y, right: mid_x + 70.0, bottom: dur_y + 32.0 },
+                    sub,
+                );
+                draw_btn(&mut hits, Rect { left: mid_x + 75.0, top: dur_y, right: mid_x + 135.0, bottom: dur_y + 32.0 }, "+5m", false, Hit::FocusPlus);
+
+                let act_y = dur_y + 44.0;
+                draw_btn(
+                    &mut hits,
+                    Rect { left: mid_x - 135.0, top: act_y, right: mid_x + 15.0, bottom: act_y + 36.0 },
+                    if self.focus_running { "Pause focus" } else { "Start focus session" },
+                    true,
+                    Hit::FocusToggle,
+                );
+                draw_btn(&mut hits, Rect { left: mid_x + 25.0, top: act_y, right: mid_x + 135.0, bottom: act_y + 36.0 }, "Reset", false, Hit::FocusReset);
+
+                let daily = format!("Completed today: {} focus session{}", self.focus_done_today, if self.focus_done_today == 1 { "" } else { "s" });
+                c.text(&daily, &f_sub, Rect { left: card_r.left + 16.0, top: card_r.bottom - 30.0, right: card_r.right - 16.0, bottom: card_r.bottom - 10.0 }, sub);
+            }
+            Page::Timer => {
+                // Quick-add timer buttons
+                for (i, (lbl, secs)) in [("+ 1 min", 60u64), ("+ 5 min", 300), ("+ 10 min", 600), ("+ 25 min", 1500)].into_iter().enumerate() {
+                    let r = Rect { left: cx0 + i as f32 * 96.0, top: cy, right: cx0 + i as f32 * 96.0 + 88.0, bottom: cy + 30.0 };
+                    draw_btn(&mut hits, r, lbl, false, Hit::TimerAdd(secs));
+                }
+                cy += 42.0;
+
+                let cols = if cw >= 520.0 { 2 } else { 1 };
+                let card_w = (cw - (cols as f32 - 1.0) * 12.0) / cols as f32;
+                let card_h = 166.0;
+                for (i, t) in self.timers.iter().enumerate() {
+                    let col = i % cols;
+                    let row = i / cols;
+                    let x = cx0 + col as f32 * (card_w + 12.0);
+                    let y = cy + row as f32 * (card_h + 12.0);
+                    if y + card_h > self.h - 10.0 {
+                        break;
+                    }
+                    let r = Rect { left: x, top: y, right: x + card_w, bottom: y + card_h };
+                    c.fill(r, 10.0, card);
+                    c.stroke(r, 10.0, border, 1.0);
+                    c.text(&t.name, &f_body, Rect { left: r.left + 14.0, top: r.top + 10.0, right: r.right - 40.0, bottom: r.top + 30.0 }, text);
+                    draw_btn(&mut hits, Rect { left: r.right - 34.0, top: r.top + 8.0, right: r.right - 8.0, bottom: r.top + 32.0 }, "\u{2715}", false, Hit::TimerDelete(i));
+
+                    let frac = t.rem_ms as f32 / t.total_ms.max(1) as f32;
+                    c.text(&fmt_hms(t.rem_ms), &f_med, Rect { left: r.left + 14.0, top: r.top + 42.0, right: r.right - 14.0, bottom: r.top + 78.0 }, text);
+                    let bar = Rect { left: r.left + 14.0, top: r.top + 88.0, right: r.right - 14.0, bottom: r.top + 96.0 };
+                    c.fill(bar, 4.0, track);
+                    let fw = (bar.right - bar.left) * frac.clamp(0.0, 1.0);
+                    if fw > 2.0 {
+                        c.fill(Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom }, 4.0, self.accent);
+                    }
+                    draw_btn(
+                        &mut hits,
+                        Rect { left: r.left + 14.0, top: r.bottom - 46.0, right: r.left + card_w * 0.54, bottom: r.bottom - 14.0 },
+                        if t.running { "Pause" } else { "Start" },
+                        true,
+                        Hit::TimerToggle(i),
+                    );
+                    draw_btn(
+                        &mut hits,
+                        Rect { left: r.left + card_w * 0.58, top: r.bottom - 46.0, right: r.right - 14.0, bottom: r.bottom - 14.0 },
+                        "Reset",
+                        false,
+                        Hit::TimerReset(i),
+                    );
+                }
+            }
+            Page::Alarm => {
+                // Quick add alarm bar
+                let add_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 52.0 };
+                c.fill(add_r, 8.0, card);
+                c.stroke(add_r, 8.0, border, 1.0);
+                c.text(
+                    &format!("{:02}:{:02}", self.new_alarm_h, self.new_alarm_m),
+                    &f_med,
+                    Rect { left: add_r.left + 16.0, top: add_r.top + 10.0, right: add_r.left + 110.0, bottom: add_r.bottom - 8.0 },
+                    text,
+                );
+                draw_btn(&mut hits, Rect { left: add_r.left + 116.0, top: add_r.top + 11.0, right: add_r.left + 158.0, bottom: add_r.bottom - 11.0 }, "-1h", false, Hit::AlarmAddHour(-1));
+                draw_btn(&mut hits, Rect { left: add_r.left + 164.0, top: add_r.top + 11.0, right: add_r.left + 206.0, bottom: add_r.bottom - 11.0 }, "+1h", false, Hit::AlarmAddHour(1));
+                draw_btn(&mut hits, Rect { left: add_r.left + 216.0, top: add_r.top + 11.0, right: add_r.left + 260.0, bottom: add_r.bottom - 11.0 }, "-5m", false, Hit::AlarmAddMin(-5));
+                draw_btn(&mut hits, Rect { left: add_r.left + 266.0, top: add_r.top + 11.0, right: add_r.left + 310.0, bottom: add_r.bottom - 11.0 }, "+5m", false, Hit::AlarmAddMin(5));
+                draw_btn(&mut hits, Rect { left: add_r.right - 118.0, top: add_r.top + 11.0, right: add_r.right - 12.0, bottom: add_r.bottom - 11.0 }, "+ Add alarm", true, Hit::AlarmCreate);
+                cy += 64.0;
+
+                for (i, a) in self.alarms.iter().enumerate() {
+                    let r = Rect { left: cx0, top: cy + i as f32 * 68.0, right: cx0 + cw, bottom: cy + i as f32 * 68.0 + 60.0 };
+                    if r.bottom > self.h - 14.0 {
+                        break;
+                    }
+                    c.fill(r, 8.0, card);
+                    c.stroke(r, 8.0, border, 1.0);
+                    c.text(&format!("{:02}:{:02}", a.hour, a.minute), &f_med, Rect { left: r.left + 16.0, top: r.top + 8.0, right: r.left + 130.0, bottom: r.top + 42.0 }, if a.enabled { text } else { sub });
+                    c.text(&a.label, &f_sub, Rect { left: r.left + 134.0, top: r.top + 20.0, right: r.right - 120.0, bottom: r.top + 42.0 }, sub);
+
+                    // Toggle pill
+                    let tr = Rect { left: r.right - 104.0, top: r.top + 18.0, right: r.right - 56.0, bottom: r.top + 42.0 };
+                    c.fill(tr, 12.0, if a.enabled { self.accent } else { track });
+                    let kx = if a.enabled { tr.right - 12.0 } else { tr.left + 12.0 };
+                    c.circle(kx, (tr.top + tr.bottom) * 0.5, 8.0, rgba(255, 255, 255, 1.0));
+                    hits.push((tr, Hit::AlarmToggle(i)));
+
+                    draw_btn(&mut hits, Rect { left: r.right - 44.0, top: r.top + 16.0, right: r.right - 14.0, bottom: r.top + 44.0 }, "\u{2715}", false, Hit::AlarmDelete(i));
+                }
+            }
+            Page::Stopwatch => {
+                let card_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: self.h - 20.0 };
+                c.fill(card_r, 10.0, card);
+                c.stroke(card_r, 10.0, border, 1.0);
+                c.text(&fmt_sw(sw_cur), &f_big, Rect { left: card_r.left + 16.0, top: card_r.top + 24.0, right: card_r.right - 16.0, bottom: card_r.top + 92.0 }, text);
+
+                let mid = (card_r.left + card_r.right) * 0.5;
+                let by = card_r.top + 108.0;
+                draw_btn(&mut hits, Rect { left: mid - 154.0, top: by, right: mid - 46.0, bottom: by + 36.0 }, if self.sw_running { "Pause" } else { "Start" }, true, Hit::SwToggle);
+                draw_btn(&mut hits, Rect { left: mid - 36.0, top: by, right: mid + 54.0, bottom: by + 36.0 }, "Lap", false, Hit::SwLap);
+                draw_btn(&mut hits, Rect { left: mid + 64.0, top: by, right: mid + 154.0, bottom: by + 36.0 }, "Reset", false, Hit::SwReset);
+
+                let mut ly = by + 54.0;
+                if !self.sw_laps.is_empty() {
+                    c.text("Lap", &f_sub, Rect { left: card_r.left + 20.0, top: ly, right: card_r.left + 90.0, bottom: ly + 20.0 }, sub);
+                    c.text("Split", &f_sub, Rect { left: card_r.left + 120.0, top: ly, right: card_r.left + 260.0, bottom: ly + 20.0 }, sub);
+                    c.text("Total", &f_sub, Rect { left: card_r.left + 270.0, top: ly, right: card_r.right - 20.0, bottom: ly + 20.0 }, sub);
+                    ly += 24.0;
+                    for (idx, (split, total)) in self.sw_laps.iter().enumerate() {
+                        if ly + 26.0 > card_r.bottom - 10.0 {
+                            break;
+                        }
+                        let num = self.sw_laps.len() - idx;
+                        c.text(&format!("#{num}"), &f_body, Rect { left: card_r.left + 20.0, top: ly, right: card_r.left + 90.0, bottom: ly + 22.0 }, text);
+                        c.text(&fmt_sw(*split), &f_body, Rect { left: card_r.left + 120.0, top: ly, right: card_r.left + 260.0, bottom: ly + 22.0 }, text);
+                        c.text(&fmt_sw(*total), &f_sub, Rect { left: card_r.left + 270.0, top: ly + 1.0, right: card_r.right - 20.0, bottom: ly + 22.0 }, sub);
+                        ly += 26.0;
+                    }
+                }
+            }
+            Page::World => {
+                let utc = unsafe { GetSystemTime() };
+                let utc_min = utc.wHour as i32 * 60 + utc.wMinute as i32;
+                let loc = unsafe { GetLocalTime() };
+                let loc_min = loc.wHour as i32 * 60 + loc.wMinute as i32;
+                let mut local_off = loc_min - utc_min;
+                if local_off > 720 { local_off -= 1440; }
+                if local_off < -720 { local_off += 1440; }
+
+                for (i, city) in CITIES.iter().enumerate() {
+                    let r = Rect { left: cx0, top: cy + i as f32 * 58.0, right: cx0 + cw, bottom: cy + i as f32 * 58.0 + 50.0 };
+                    if r.bottom > self.h - 12.0 {
+                        break;
+                    }
+                    c.fill(r, 8.0, card);
+                    c.stroke(r, 8.0, border, 1.0);
+                    let mut m = utc_min + city.utc_offset_min;
+                    let day_tag = if m < 0 { m += 1440; "Yesterday" } else if m >= 1440 { m -= 1440; "Tomorrow" } else { "Today" };
+                    let hh = (m / 60) as u32;
+                    let mm = (m % 60) as u32;
+                    let diff_h = (city.utc_offset_min - local_off) as f32 / 60.0;
+                    let diff_s = if diff_h.abs() < 0.01 {
+                        "Local time".into()
+                    } else if diff_h > 0.0 {
+                        format!("{day_tag}, +{diff_h:.0} hrs")
+                    } else {
+                        format!("{day_tag}, {diff_h:.0} hrs")
+                    };
+                    c.text(city.city, &f_body, Rect { left: r.left + 16.0, top: r.top + 7.0, right: r.left + 260.0, bottom: r.top + 26.0 }, text);
+                    c.text(&format!("{}  \u{2022}  {diff_s}", city.region), &f_sub, Rect { left: r.left + 16.0, top: r.top + 26.0, right: r.right - 120.0, bottom: r.top + 44.0 }, sub);
+                    let ts = format!("{hh:02}:{mm:02}");
+                    let tw = c.text_w(&ts, &f_med) + 6.0;
+                    c.text(&ts, &f_med, Rect { left: r.right - 16.0 - tw, top: r.top + 9.0, right: r.right - 16.0, bottom: r.bottom - 6.0 }, text);
+                }
+            }
+        }
+
+        self.hits = hits;
+        c.blit(hdc);
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
+        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
+            if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    if settings_m != 0 && msg == settings_m {
+        STATE.with(|c| {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                st.dark = want_dark();
+                st.accent = accent_color();
+                apply_frame(h, st.dark, true);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        });
+        return LRESULT(0);
+    }
+
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE => {
+            let pw = (lp.0 & 0xFFFF) as u16 as f32;
+            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.w = (pw / st.scale).max(1.0);
+                    st.h = (ph / st.scale).max(1.0);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp.0 & 0xFFFF) as u32;
+            let rc = *(lp.0 as *const RECT);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = (dpi.max(96) as f32) / 96.0;
+                }
+            });
+            let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return LRESULT(0);
+        }
+        WM_TIMER => {
+            if wp.0 == TIMER_TICK {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if st.tick() {
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.paint(hdc);
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if !st.tracking {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking = true;
+                    }
+                    let hit = st.hit_at(px / st.scale, py / st.scale);
+                    if hit != st.hover {
+                        st.hover = hit;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.tracking = false;
+                    if st.hover.is_some() {
+                        st.hover = None;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
+                        match st.hits[idx].1 {
+                            Hit::Nav(p) => st.page = p,
+                            Hit::DismissBanner => st.banner = None,
+                            Hit::FocusMinus => {
+                                if !st.focus_running {
+                                    st.focus_mins = st.focus_mins.saturating_sub(5).max(5);
+                                    st.focus_rem_ms = st.focus_mins * 60_000;
+                                }
+                            }
+                            Hit::FocusPlus => {
+                                if !st.focus_running {
+                                    st.focus_mins = (st.focus_mins + 5).min(120);
+                                    st.focus_rem_ms = st.focus_mins * 60_000;
+                                }
+                            }
+                            Hit::FocusToggle => {
+                                if st.focus_running {
+                                    st.focus_running = false;
+                                } else {
+                                    if st.focus_rem_ms == 0 {
+                                        st.focus_rem_ms = st.focus_mins * 60_000;
+                                    }
+                                    st.focus_running = true;
+                                    st.focus_last = Some(Instant::now());
+                                }
+                            }
+                            Hit::FocusReset => {
+                                st.focus_running = false;
+                                st.focus_rem_ms = st.focus_mins * 60_000;
+                            }
+                            Hit::TimerAdd(secs) => {
+                                let lbl = format!("{} min timer", secs / 60);
+                                st.timers.push(TimerItem::new(&lbl, secs));
+                            }
+                            Hit::TimerToggle(i) => {
+                                if let Some(t) = st.timers.get_mut(i) {
+                                    if t.running {
+                                        t.running = false;
+                                    } else {
+                                        if t.rem_ms == 0 {
+                                            t.rem_ms = t.total_ms;
+                                            t.finished = false;
+                                        }
+                                        t.running = true;
+                                        t.last_tick = Some(Instant::now());
+                                    }
+                                }
+                            }
+                            Hit::TimerReset(i) => {
+                                if let Some(t) = st.timers.get_mut(i) {
+                                    t.running = false;
+                                    t.rem_ms = t.total_ms;
+                                    t.finished = false;
+                                }
+                            }
+                            Hit::TimerDelete(i) => {
+                                if i < st.timers.len() {
+                                    st.timers.remove(i);
+                                }
+                            }
+                            Hit::AlarmAddHour(d) => {
+                                st.new_alarm_h = ((st.new_alarm_h as i32 + d).rem_euclid(24)) as u16;
+                            }
+                            Hit::AlarmAddMin(d) => {
+                                st.new_alarm_m = ((st.new_alarm_m as i32 + d).rem_euclid(60)) as u16;
+                            }
+                            Hit::AlarmCreate => {
+                                let n = st.alarms.len() + 1;
+                                st.alarms.push(AlarmItem {
+                                    hour: st.new_alarm_h,
+                                    minute: st.new_alarm_m,
+                                    label: format!("Alarm {n}"),
+                                    enabled: true,
+                                    last_fired_day: 0,
+                                });
+                            }
+                            Hit::AlarmToggle(i) => {
+                                if let Some(a) = st.alarms.get_mut(i) {
+                                    a.enabled = !a.enabled;
+                                }
+                            }
+                            Hit::AlarmDelete(i) => {
+                                if i < st.alarms.len() {
+                                    st.alarms.remove(i);
+                                }
+                            }
+                            Hit::SwToggle => {
+                                if st.sw_running {
+                                    st.sw_elapsed = st.sw_current();
+                                    st.sw_running = false;
+                                    st.sw_started = None;
+                                } else {
+                                    st.sw_running = true;
+                                    st.sw_started = Some(Instant::now());
+                                }
+                            }
+                            Hit::SwLap => {
+                                if st.sw_running {
+                                    let total = st.sw_current();
+                                    let prev = st.sw_laps.first().map(|x| x.1).unwrap_or_default();
+                                    st.sw_laps.insert(0, (total.saturating_sub(prev), total));
+                                }
+                            }
+                            Hit::SwReset => {
+                                st.sw_running = false;
+                                st.sw_elapsed = Duration::ZERO;
+                                st.sw_started = None;
+                                st.sw_laps.clear();
+                            }
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            STATE.with(|c| {
+                if let Some(st) = c.borrow().as_ref() {
+                    if st.persist_state {
+                        save_clock_state(&st.timers, &st.alarms, st.focus_mins);
+                    }
+                }
+            });
+            let _ = KillTimer(Some(h), TIMER_TICK);
+            save_window(h, "ClockWindow", None);
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+fn state_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("AetherRS").join("Clock").join("state.ini"))
+}
+
+fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], focus_mins: u64) {
+    let Some(p) = state_file() else { return };
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut out = format!("F|{focus_mins}\n");
+    for t in timers {
+        let clean = t.name.replace(['|', '\r', '\n'], " ");
+        out.push_str(&format!("T|{}|{}\n", clean, (t.total_ms / 1000).max(1)));
+    }
+    for a in alarms {
+        let clean = a.label.replace(['|', '\r', '\n'], " ");
+        out.push_str(&format!("A|{}|{}|{}|{}\n", a.hour, a.minute, a.enabled as u8, clean));
+    }
+    let _ = std::fs::write(p, out);
+}
+
+fn load_clock_state() -> Option<(Vec<TimerItem>, Vec<AlarmItem>, u64)> {
+    let p = state_file()?;
+    let raw = std::fs::read_to_string(p).ok()?;
+    let mut timers = Vec::new();
+    let mut alarms = Vec::new();
+    let mut focus_mins = 25u64;
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        match parts.as_slice() {
+            ["F", m] => {
+                if let Ok(v) = m.parse::<u64>() {
+                    focus_mins = v.clamp(5, 180);
+                }
+            }
+            ["T", name, secs] => {
+                if let Ok(s) = secs.parse::<u64>() {
+                    timers.push(TimerItem::new(name, s.max(1)));
+                }
+            }
+            ["A", h, m, en, label] => {
+                if let (Ok(hh), Ok(mm)) = (h.parse::<u16>(), m.parse::<u16>()) {
+                    alarms.push(AlarmItem {
+                        hour: hh % 24,
+                        minute: mm % 60,
+                        label: (*label).to_string(),
+                        enabled: *en == "1",
+                        last_fired_day: 0,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if timers.is_empty() && alarms.is_empty() {
+        None
+    } else {
+        Some((timers, alarms, focus_mins))
+    }
+}
+
+pub fn run() -> i32 {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls_w = to_wide_z(CLASS);
+
+    let no_session = std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--no-session"));
+    if !no_session {
+        if let Ok(prev) = unsafe { FindWindowW(pcw(&cls_w), PCWSTR::null()) } {
+            if !prev.0.is_null() {
+                unsafe {
+                    if IsIconic(prev).as_bool() {
+                        let _ = ShowWindow(prev, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(prev);
+                }
+                return 0;
+            }
+        }
+    }
+
+    let (mut big, mut small) = (HICON::default(), HICON::default());
+    let sys = format!("{}\\System32\\timedate.cpl", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let sysw = to_wide_z(&sys);
+    unsafe {
+        ExtractIconExW(pcw(&sysw), 0, Some(&mut big), Some(&mut small), 1);
+    }
+
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        hIcon: big,
+        hIconSm: small,
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls_w),
+        ..Default::default()
+    };
+    unsafe { RegisterClassExW(&wc) };
+
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let title_w = to_wide_z("Clock");
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls_w),
+            pcw(&title_w),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (800.0 * scale).round() as i32,
+            (540.0 * scale).round() as i32,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        return 1;
+    };
+
+    let dark = want_dark();
+    apply_frame(hwnd, dark, true);
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let _ = SetTimer(Some(hwnd), TIMER_TICK, 50, None);
+    }
+
+    let mut cr = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
+    let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+
+    let mut start_page = Page::Focus;
+    for a in std::env::args().skip(1) {
+        if a.eq_ignore_ascii_case("--page=timer") { start_page = Page::Timer; }
+        else if a.eq_ignore_ascii_case("--page=alarm") { start_page = Page::Alarm; }
+        else if a.eq_ignore_ascii_case("--page=stopwatch") { start_page = Page::Stopwatch; }
+        else if a.eq_ignore_ascii_case("--page=world") { start_page = Page::World; }
+    }
+
+    let (saved_timers, saved_alarms, saved_focus) = if no_session {
+        None
+    } else {
+        load_clock_state()
+    }.unwrap_or_else(|| {
+        (
+            vec![TimerItem::new("5 min timer", 300), TimerItem::new("15 min timer", 900)],
+            vec![
+                AlarmItem { hour: 7, minute: 0, label: "Good morning".into(), enabled: false, last_fired_day: 0 },
+                AlarmItem { hour: 9, minute: 0, label: "Standup".into(), enabled: false, last_fired_day: 0 },
+            ],
+            25u64,
+        )
+    });
+
+    STATE.with(|c| {
+        *c.borrow_mut() = Some(Box::new(AppState {
+            hwnd,
+            dark,
+            accent: accent_color(),
+            scale: wdpi,
+            w: (cr.right as f32 / wdpi).max(1.0),
+            h: (cr.bottom as f32 / wdpi).max(1.0),
+            page: start_page,
+            focus_mins: saved_focus,
+            focus_rem_ms: saved_focus * 60_000,
+            focus_running: false,
+            focus_last: None,
+            focus_done_today: 0,
+            timers: saved_timers,
+            alarms: saved_alarms,
+            new_alarm_h: 8,
+            new_alarm_m: 0,
+            sw_elapsed: Duration::ZERO,
+            sw_running: false,
+            sw_started: None,
+            sw_laps: Vec::new(),
+            banner: None,
+            hover: None,
+            hits: Vec::new(),
+            tracking: false,
+            persist_state: !no_session,
+            msg_settings: settings_msg(),
+        }));
+    });
+
+    if !restore_window(hwnd, "ClockWindow") {
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    }
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+    STATE.with(|c| *c.borrow_mut() = None);
+    0
+}
