@@ -1,5 +1,5 @@
 //! Prelude shell (integrator, Tahap B): `use super::prelude::*;` memberi akses ke semua item `pub` dari semua
-//! modul shell, meniru satu unit kompilasi win12shell.cpp + w12*.inc, ditambah tipe Windows yang umum.
+//! modul shell, meniru satu unit kompilasi aethershell.cpp + w12*.inc, ditambah tipe Windows yang umum.
 //! Nama sama di dua modul baru error ("ambiguous") saat dipakai; selesaikan dengan path penuh atau `use` eksplisit.
 
 pub use std::cell::{Cell, RefCell};

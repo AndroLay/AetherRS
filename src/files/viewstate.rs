@@ -1,7 +1,7 @@
 //! Per-folder views (2026-11-19, user request) and Details columns that fill the view width.
 //!
 //! Like Explorer/Dolphin, each folder remembers its view mode, icon size, sort order, and grouping.
-//! Stored in `HKCU\Software\Win12Shell\Files\Views`, value name = folder parsing path (lowercase).
+//! Stored in `HKCU\Software\AetherRS\Files\Views`, value name = folder parsing path (lowercase).
 //! Folders never changed use their folder type's default (FVM_AUTO), so This PC shows drive
 //! tiles with capacity bars and the Pictures folder shows icons, just like Explorer.
 //!
@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SM_CXVSCROLL};
 
 use crate::files::state::FmTab;
 
-const VIEWS_KEY: &str = r"Software\Win12Shell\Files\Views";
+const VIEWS_KEY: &str = r"Software\AetherRS\Files\Views";
 /// Window timer: refill the column width shortly after navigation (DefView sometimes sets widths late).
 pub(crate) const FM_TIMER_FILL: usize = 8;
 /// FVM_AUTO (-1): let the folder pick its type's default view.

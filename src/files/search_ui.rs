@@ -1,4 +1,4 @@
-//! Source: `w12fm_search.inc` 1-191 (used by `win12files.cpp`).
+//! Source: `w12fm_search.inc` 1-191 (used by `aetherfiles.cpp`).
 //! Deviations: the `n` field is dropped (count = `pidl.len()`); PIDLs are freed via `free_result`, not Drop; InitializeCriticalSection is replaced by `FX_CS` (static Mutex).
 //! Lintas-file: `files::app` (fm_active, fm_pos, fm_status, fm_focus_view), `files::model` (w12_fx_*), `fm_logic::w12_fm_under_folder`.
 
@@ -40,7 +40,7 @@ fn clip_utf16(s: &str, max: usize) -> Vec<u16> {
     s.encode_utf16().take_while(|&c| c != 0).take(max).collect()
 }
 
-/// FmSearchInit: index path = %LOCALAPPDATA%\Win12Shell\files.idx. If the variable is missing
+/// FmSearchInit: index path = %LOCALAPPDATA%\AetherRSShell\files.idx. If the variable is missing
 /// or too long, the path stays empty and the index is never opened.
 pub fn fm_search_init() {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
@@ -51,7 +51,7 @@ pub fn fm_search_init() {
         return;
     }
     let mut path = local;
-    path.extend(to_wide("\\Win12Shell\\files.idx"));
+    path.extend(to_wide("\\AetherRSShell\\files.idx"));
     let mut arr = [0u16; MAX_PATH as usize];
     let n = path.len().min(arr.len() - 1);
     arr[..n].copy_from_slice(&path[..n]);

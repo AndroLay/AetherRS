@@ -1,4 +1,4 @@
-//! Sumber: win12shell.cpp:4531-5284 (OnTimer s.d. wWinMain). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H04.
+//! Sumber: aethershell.cpp:4531-5284 (OnTimer s.d. wWinMain). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H04.
 use super::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
@@ -177,7 +177,7 @@ pub fn on_timer(id: i32) {
 
 // ---------------------------------------------------------------- tombol Windows (C++ 4581-4703)
 // Keputusan pengguna 2026-11-06. Kait keyboard tingkat rendah di thread sendiri, agar input tidak tertahan
-// saat thread UI sibuk. Win tunggal dan Ctrl+Esc membuka/menutup Start Win12; Win+S membuka Start untuk pencarian.
+// saat thread UI sibuk. Win tunggal dan Ctrl+Esc membuka/menutup Start AetherRS; Win+S membuka Start untuk pencarian.
 // Kombinasi Win lainnya dan Ctrl/Shift/Alt+Win tetap ke Windows. Start bawaan ditahan pada pintasan yang dialihkan.
 
 static KB_HOOK: crate::sync::AtomicHandle<HHOOK> = crate::sync::AtomicHandle::null();
@@ -493,7 +493,7 @@ fn invalidate_pan() {
     }
 }
 
-/// C++ StartFromKey. Buka/tutup Start Win12 di atas ikon Start dok; fallback: panel di tengah bawah layar.
+/// C++ StartFromKey. Buka/tutup Start AetherRS di atas ikon Start dok; fallback: panel di tengah bawah layar.
 /// `shortcut` = W12_STARTKEY_TOGGLE atau W12_STARTKEY_SEARCH (ui_logic.rs).
 pub fn start_from_key(shortcut: i32) {
     let search = shortcut == W12_STARTKEY_SEARCH;
@@ -511,7 +511,7 @@ pub fn start_from_key(shortcut: i32) {
             mica_restore_wallpaper();
         }
         let _ = mica_reload_wallpaper_if_changed(false, false); // jika capture game gagal, wallpaper terbaru tetap dipakai
-        MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // satu sampel sebelum Win12 muncul di atas game
+        MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // satu sampel sebelum AetherRS muncul di atas game
         FULLSCREEN_START_PEEK.set(true);
         base_update(true);
         apply_pills(true);
@@ -774,7 +774,7 @@ pub fn shutdown_app() {
     }
     app_bar_remove();
     if SHELL_MODE.get() {
-        shell_mode_stop(); // win12boot menjalankan explorer.exe bila Win12 ditutup pengguna
+        shell_mode_stop(); // aetherboot menjalankan explorer.exe bila AetherRS ditutup pengguna
     } else {
         restore_native_taskbar();
     }
@@ -1382,9 +1382,9 @@ pub fn reg_class(name: PCWSTR, proc_: WNDPROC, style: WNDCLASS_STYLES, cursor: b
     let _ = unsafe { RegisterClassExW(&wc) };
 }
 
-/// Jendela pesan Win12Shell yang sudah berjalan (C++ `FindWindowW(L"Win12ShellMsg", nullptr)`); null bila tidak ada.
+/// Jendela pesan AetherRSShell yang sudah berjalan (C++ `FindWindowW(L"AetherRSShellMsg", nullptr)`); null bila tidak ada.
 pub fn find_msg_window() -> HWND {
-    unsafe { FindWindowW(w!("Win12ShellMsg"), PCWSTR::null()) }.unwrap_or(HWND(std::ptr::null_mut()))
+    unsafe { FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()) }.unwrap_or(HWND(std::ptr::null_mut()))
 }
 
 /// HWND dari hasil pembuatan jendela; null bila gagal (C++ hanya memeriksa nilai null).
@@ -1499,7 +1499,7 @@ pub fn w_win_main() -> i32 {
         }
     }
     // C++ 5144-5145: instans tunggal.
-    let mtx = unsafe { CreateMutexW(None, false, w!("Win12ShellSingleInstance")) }.ok();
+    let mtx = unsafe { CreateMutexW(None, false, w!("AetherRSShellSingleInstance")) }.ok();
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
     }
@@ -1576,20 +1576,20 @@ pub fn w_win_main() -> i32 {
     WM_AETHER_SETTINGS.set(unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) });
 
     // C++ 5175-5204: kelas jendela. Kursor mengikuti C++: kelas Msg tanpa kursor (wc = {}), kelas lain dengan panah.
-    // PORT: kelas "Win12ShellPill" didaftar di create_pill (idempoten), bukan di sini.
-    reg_class(w!("Win12ShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
-    reg_class(w!("Win12ShellFlyout"), Some(flyout_proc), CS_DBLCLKS, true);
-    reg_class(w!("Win12ShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
+    // PORT: kelas "AetherRSShellPill" didaftar di create_pill (idempoten), bukan di sini.
+    reg_class(w!("AetherRSShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
+    reg_class(w!("AetherRSShellFlyout"), Some(flyout_proc), CS_DBLCLKS, true);
+    reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("Shell_TrayWnd"), Some(tray_host_proc), WNDCLASS_STYLES(0), true);
-    reg_class(w!("Win12ShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
-    reg_class(w!("Win12ShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
+    reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
+    reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
 
     // C++ 5205-5209: jendela pesan dan filter pesan (agar perintah dari proses biasa tetap diterima).
     let msg_hwnd = match unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            w!("Win12ShellMsg"),
-            w!("Win12 Shell"),
+            w!("AetherRSShellMsg"),
+            w!("AetherRS"),
             WS_POPUP,
             0,
             0,
@@ -1664,7 +1664,7 @@ pub fn w_win_main() -> i32 {
     GLOW.set(hwnd_or_null(unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-            w!("Win12ShellGlow"),
+            w!("AetherRSShellGlow"),
             w!(""),
             WS_POPUP,
             0,
@@ -1718,7 +1718,7 @@ pub fn w_win_main() -> i32 {
     ANIM_WND.set(hwnd_or_null(unsafe {
         CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("Win12ShellAnim"),
+            w!("AetherRSShellAnim"),
             w!(""),
             WS_POPUP,
             0,

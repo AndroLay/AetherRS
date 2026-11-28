@@ -13,7 +13,7 @@
 //! - `HKCU\Control Panel\Personalization\Desktop Slideshow`: `Interval` (ms) and `Shuffle` (0/1).
 //! Spotlight uses the pictures Windows already downloaded (IrisService cache), one per day.
 //!
-//! The shown picture and when it appeared are kept in `HKCU\Software\Win12Shell` (`SlideshowImage`,
+//! The shown picture and when it appeared are kept in `HKCU\Software\AetherRS` (`SlideshowImage`,
 //! `SlideshowAt`), so a restart carries on where the slideshow was. Folder scans and the wallpaper change run
 //! on a worker thread; the UI thread only repaints (WM_W12_SLIDESHOW).
 

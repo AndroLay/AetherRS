@@ -5,7 +5,7 @@ Read this file first, then `docs/apps-roadmap.md`. This file is for the next age
 ## Project
 
 AetherRS is a Rust Win32 replacement for the Windows shell (taskbar, Start, desktop, file manager, settings) at
-`C:\Users\andro\Pictures\win12-shell-rust`. It is built with the `windows` crate 0.61.3, Direct2D, and DirectWrite.
+`AetherRS workspace`. It is built with the `windows` crate 0.61.3, Direct2D, and DirectWrite.
 The current goal is to ship AetherRS versions of the Windows apps people use daily. Each one keeps the Windows
 window name ("Photos", "Media Player") and can be switched off in AetherRS Settings so the Windows app is used again.
 
@@ -29,7 +29,7 @@ installer.** Don't start tests or the installer before the apps are done.
   - Building and deploying to `install\` is already authorized.
 - **No real keyboard or mouse input while the user is on the PC.** `PostMessage` to our own windows is fine.
 - **No screen capture.** Capture only our own windows, with `PrintWindow`.
-- **Don't play sound at the user.** Before media tests, set `HKCU\Software\Win12Shell\MediaMuted=1` (DWORD).
+- **Don't play sound at the user.** Before media tests, set `HKCU\Software\AetherRS\MediaMuted=1` (DWORD).
   Afterwards, delete that value and `%LOCALAPPDATA%\AetherRS\Media Player\queue.txt`.
 - **Don't change shared user state in tests:** no clipboard, no wallpaper, no deleting user files. Don't launch
   Wallpaper Engine or Steam.
@@ -50,7 +50,7 @@ installer.** Don't start tests or the installer before the apps are done.
 - Deploy in PowerShell:
 
   ```powershell
-  & 'C:\Users\andro\Pictures\win12-shell-rust\deploy-win12-rust.ps1' -SkipBuild
+  & 'AetherRS workspace\deploy-aetherrs.ps1' -SkipBuild
   ```
 
   It installs into `install\` and restarts the shell (console output is in English; file uses LF line endings).
@@ -73,13 +73,13 @@ committed locally on `master`.
 | `assets/aether<name>.rc` | VERSIONINFO; `FileDescription` = the Windows app name. |
 | `assets/aether<name>.manifest` | PerMonitorV2, Common Controls v6. |
 | `build.rs` | Lists the rc/manifest files for rerun, and runs windres in the loop `for bin in ["aethertaskmgr", "aetherphotos", "aethermedia"]`. |
-| `deploy-win12-rust.ps1` | `$appExes = @('aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe')`, plus the backup rotation list (`aether*-before-deploy-rust-*.exe`). This file uses **LF line endings**; don't insert CR. |
+| `deploy-aetherrs.ps1` | `$appExes = @('aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe')`, plus the backup rotation list (`aether*-before-deploy-rust-*.exe`). This file uses **LF line endings**; don't insert CR. |
 | `src/apps.rs` | `App { key, exe, name, desc, types: &[FileType { progid, icon, exts }] }`. `APPS = [&PHOTOS, &MEDIA]`. See the list below. |
 | `src/aether_settings/model.rs` | Page `apps`: one toggle per app (`t("apps", key, ...)`) and `Act::DefaultApps(key)` buttons. `ui.rs` calls `crate::apps::sync()` after a toggle on that page changes or the page is reset. |
-| `src/shell/hotkeys.rs` `shell_open_with` | Calls `crate::apps::open_file(target)`, so files opened from the AetherRS shell go to the enabled app. Test this with `install\win12shell.exe --open <file>`. |
+| `src/shell/hotkeys.rs` `shell_open_with` | Calls `crate::apps::open_file(target)`, so files opened from the AetherRS shell go to the enabled app. Test this with `install\aethershell.exe --open <file>`. |
 | `src/shell/core_c4b.rs` | Runs `apps::sync` on a thread at shell start. |
-| `uninstall-win12-rust.ps1` step "3a2" | Removes the ProgIDs and `Applications\<exe>` keys, `OpenWithProgids` values named `AetherRS.*`, the `RegisteredApplications` values, `HKCU\Software\AetherRS`, and the `AppsRegistered` stamp. Add every new ProgID, exe, and app name here. |
-| `src/app_frame.rs` | Shared window chrome: `want_dark()` (from `[shell] theme`), `apply_frame(h, dark, mica)`, `menu_theme`, `save_window`/`restore_window` (registry key under `HKCU\Software\Win12Shell`), `enter_full`/`leave_full`, `settings_msg()` ("AetherRS.SettingsChanged"). |
+| `uninstall-aetherrs.ps1` step "3a2" | Removes the ProgIDs and `Applications\<exe>` keys, `OpenWithProgids` values named `AetherRS.*`, the `RegisteredApplications` values, `HKCU\Software\AetherRS`, and the `AppsRegistered` stamp. Add every new ProgID, exe, and app name here. |
+| `src/app_frame.rs` | Shared window chrome: `want_dark()` (from `[shell] theme`), `apply_frame(h, dark, mica)`, `menu_theme`, `save_window`/`restore_window` (registry key under `HKCU\Software\AetherRS`), `enter_full`/`leave_full`, `settings_msg()` ("AetherRS.SettingsChanged"). |
 
 What `src/apps.rs` does:
 
@@ -92,7 +92,7 @@ What `src/apps.rs` does:
   - `Software\AetherRS\<Name>\Capabilities`;
   - `RegisteredApplications` (`"AetherRS <Name>"`).
 
-  It is stamped in `HKCU\Software\Win12Shell\AppsRegistered` (format version 3). Bump the version when the
+  It is stamped in `HKCU\Software\AetherRS\AppsRegistered` (format version 3). Bump the version when the
   registration layout changes.
 - Apps cannot make themselves the default handler; `default_apps_uri` opens
   `ms-settings:defaultapps?registeredAppUser=...`.
@@ -170,7 +170,7 @@ Keys:
 
 **Verified (muted):** mp3 with tags, pause, mp4 video playback and letterboxing, seek, restoring the queue paused
 at the saved frame, empty state, handoff from a second launch, queue panel, deploy, registry keys, and
-`win12shell --open x.mp3` routing to `install\aethermedia.exe`.
+`aethershell --open x.mp3` routing to `install\aethermedia.exe`.
 
 **Not verified:**
 
@@ -199,7 +199,7 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
     bypass Windows Shell's stale icon cache, and prefers window icons over generic EXE placeholders.
   - Windows 11 `OpenWith.exe` recentering (`src/shell/core_c4.rs`) un-minimizes the dummy owner immediately and
     runs a short 80 ms burst sweep so XAML pickers ("Browse Microsoft Store" / "Just once") stay centered.
-  - File Explorer (`win12files.exe`) includes an embedded Windows 11 folder icon, routes Paste of filesystem
+  - File Explorer (`aetherfiles.exe`) includes an embedded Windows 11 folder icon, routes Paste of filesystem
     `CF_HDROP` items to `aethercopy.exe` (`[apps] copy`), routes address-bar commands via `apps::open_builtin`,
     routes single-file context-menu Open via `apps::open_file`, and upgrades the address & search bars with
     `SHAutoComplete` plus Windows-native path-segment editing (`Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Left/Right`,
@@ -237,7 +237,7 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
 - **Editing:**
   - Editing Rust through a Python heredoc mangles `\n` and `\u{...}` escapes. Use a real file-edit tool for those
     lines, and check with grep afterwards.
-  - Keep each file's line endings. LF: `deploy-win12-rust.ps1`, `src/photos/*`, `src/media/*`, `src/apps.rs`,
+  - Keep each file's line endings. LF: `deploy-aetherrs.ps1`, `src/photos/*`, `src/media/*`, `src/apps.rs`,
     `src/app_frame.rs`.
   - Parse-check PowerShell scripts with `[System.Management.Automation.Language.Parser]::ParseFile`.
 - **`windows` 0.61.3 API locations:**

@@ -1,4 +1,4 @@
-//! win12files F4 terminal panel (2026-11-19, user request: "like Dolphin"). Not a File Explorer feature.
+//! aetherfiles F4 terminal panel (2026-11-19, user request: "like Dolphin"). Not a File Explorer feature.
 //! A real shell (pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
 //! is parsed by a lightweight VT emulator here and drawn with GDI (Cascadia Mono, colors follow the light/dark theme).
 //! The panel folder follows the active folder (automatic cd while the shell is idle). One session per window; F4 hides
@@ -43,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::wide::{pcw, to_wide_z};
 
-const CLASS: &str = "Win12FilesTerm";
+const CLASS: &str = "AetherRSFilesTerm";
 const WM_TERM_DATA: u32 = WM_APP + 0x40;
 const WM_TERM_EXIT: u32 = WM_APP + 0x41;
 /// Posted to the frame window when the shell exits (`exit`): the frame hides the panel.
@@ -1087,7 +1087,7 @@ fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
             ClosePseudoConsole(hpc);
             let _ = CloseHandle(in_w);
             let _ = CloseHandle(out_r);
-            crate::log::log(&format!("win12files terminal: failed to run {}", cmd));
+            crate::log::log(&format!("aetherfiles terminal: failed to run {}", cmd));
             return false;
         }
         let _ = CloseHandle(pi.hThread);

@@ -1,4 +1,4 @@
-//! win12files frame styled like Windows 11 File Explorer (2026-11-18, user decision "keep win12files, make it look alike").
+//! aetherfiles frame styled like Windows 11 File Explorer (2026-11-18, user decision "keep aetherfiles, make it look alike").
 //! Contents: tabs in the title bar (DwmExtendFrameIntoClientArea + WM_NCCALCSIZE), a breadcrumb address row with icon
 //! navigation buttons, a command row with icons + labels, and a status bar (item count, selection, view buttons).
 //! Replaces the old geometry, hit testing, and drawing functions in bar.rs. The folder contents remain the real IExplorerBrowser.

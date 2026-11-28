@@ -1,4 +1,4 @@
-//! Port `win12guard.c` (baris 1–64). Status: lengkap.
+//! Port `aetherguard.c` (baris 1–64). Status: lengkap.
 //! Keluar kode 0 berhenti; crash dicatat ke `crash.log`, taskbar bawaan ditampilkan, shell dijalankan ulang (maks 3 kali per 2 menit).
 //! Perbedaan kecil: `crash.log` lewat `std::fs` (mode berbagi lebih longgar daripada `FILE_SHARE_READ` di C).
 
@@ -24,7 +24,7 @@ use w12::log::{exe_dir, timestamp};
 use w12::wide::{pcw, to_wide_z};
 
 /// Nama mutex tunggal pengawas (sama dengan sumber C).
-const MUTEX_NAME: &str = "Win12GuardSingleInstance";
+const MUTEX_NAME: &str = "AetherRSGuardSingleInstance";
 /// Kelas jendela taskbar bawaan yang ditampilkan saat shell mati.
 const TRAY_CLASS: &str = "Shell_TrayWnd";
 /// Panjang jendela hitung restart: 120000 ms (2 menit).
@@ -119,7 +119,7 @@ fn main() {
     }
 
     let dir = exe_dir();
-    let exe_s = dir.join("win12shell.exe").to_string_lossy().into_owned();
+    let exe_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
     let dir_s = dir.to_string_lossy().into_owned();
     let tray_cls = to_wide_z(TRAY_CLASS);
 
@@ -146,7 +146,7 @@ fn main() {
             let _ = CloseHandle(ph);
         }
         if code == 0 {
-            break; // keluar normal (mis. menu "Exit Win12 Shell"): pengawas ikut berhenti
+            break; // keluar normal (mis. menu "Exit AetherRS"): pengawas ikut berhenti
         }
 
         append_crash(&dir, code, restarts + 1);

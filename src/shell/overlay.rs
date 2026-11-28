@@ -752,7 +752,7 @@ fn ov_make_wnd(ex: WINDOW_EX_STYLE) -> HWND {
     unsafe {
         CreateWindowExW(
             ex | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("Win12Tasks"),
+            w!("AetherRSTasks"),
             w!(""),
             WS_POPUP,
             rc.left,
@@ -2496,7 +2496,7 @@ fn ov_acc_sel_changed() {
     unsafe { NotifyWinEvent(ACC_EVT_SELECTION, ui, ACC_OBJID_CLIENT, sel + 1) };
 }
 
-/// `TkProc`: prosedur jendela kelas `Win12Tasks` (jendela pesan, overlay UI, lapisan tembus, HUD).
+/// `TkProc`: prosedur jendela kelas `AetherRSTasks` (jendela pesan, overlay UI, lapisan tembus, HUD).
 unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_GETOBJECT && h == OV_UI.get() {
         if let Some(r) = ov_wm_getobject(wp, lp) {
@@ -2593,7 +2593,7 @@ pub fn tasks_start() {
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(tk_proc);
     wc.hInstance = HI.get();
-    wc.lpszClassName = w!("Win12Tasks");
+    wc.lpszClassName = w!("AetherRSTasks");
     // SAFETY: IDC_ARROW adalah kursor sistem.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         wc.hCursor = cur;
@@ -2603,7 +2603,7 @@ pub fn tasks_start() {
     let tk = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("Win12Tasks"),
+            w!("AetherRSTasks"),
             w!(""),
             WINDOW_STYLE(0),
             0,

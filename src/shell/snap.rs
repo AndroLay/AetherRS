@@ -79,9 +79,9 @@ fn frac_matches(work: &RECT, fr: &RECT, f: &[f32; 4]) -> bool {
 /// Fraksi area relatif terhadap area kerja monitor.
 ///
 /// 2026-11-23: `zorder` = jendela kartu Alt+Tab (urutan Z, terdepan dulu). Selain jendela yang di-snap lewat
-/// Win12 (Win+panah, Win+Z), jendela yang posisinya cocok dengan tata letak snap baku juga dihitung, sehingga
+/// AetherRS (Win+panah, Win+Z), jendela yang posisinya cocok dengan tata letak snap baku juga dihitung, sehingga
 /// snap bawaan Windows (Snap Assist, seret ke tepi, menu tombol maksimalkan) ikut tergabung. Sebelumnya hanya
-/// catatan Win12 yang dipakai, sehingga grup sering hanya berisi satu jendela dan tidak terbentuk.
+/// catatan AetherRS yang dipakai, sehingga grup sering hanya berisi satu jendela dan tidak terbentuk.
 pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
     snap_prune();
     // (hwnd, fraksi, seq, monitor, peringkat Z)
@@ -99,7 +99,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         }
         let Some((work, _wr, fr)) = monitor_and_frame(h) else { continue };
         let rec = slots.iter().find(|sl| sl.hwnd == h).and_then(|sl| sl.frac.map(|f| (f, sl.seq)));
-        // Catatan Win12 didahulukan bila posisinya masih cocok; selain itu cocokkan ke tata letak baku.
+        // Catatan AetherRS didahulukan bila posisinya masih cocok; selain itu cocokkan ke tata letak baku.
         let (f, seq) = match rec {
             Some((f, seq)) if frac_matches(&work, &fr, &f) => (f, seq),
             _ => match SNAP_STD_FRACS.iter().find(|f| frac_matches(&work, &fr, f)) {
@@ -110,7 +110,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
         cands.push((h, f, seq, mon, rank));
     }
-    // Snap Win12 terbaru dulu, lalu urutan Z (jendela yang lebih depan dulu).
+    // Snap AetherRS terbaru dulu, lalu urutan Z (jendela yang lebih depan dulu).
     cands.sort_by(|a, b| b.2.cmp(&a.2).then(a.4.cmp(&b.4)));
     let overlap = |a: &[f32; 4], b: &[f32; 4]| a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 && a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01;
     let mut used = vec![false; cands.len()];

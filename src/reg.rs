@@ -1,6 +1,6 @@
-//! Helper registry HKCU untuk kunci milik Win12 (`HKCU\Software\Win12Shell`).
+//! Helper registry HKCU untuk kunci milik AetherRS (`HKCU\Software\AetherRS`).
 //!
-//! Setara dengan `OurDword()` dan `DelValue()` di win12boot.c, serta penulisan kunci
+//! Setara dengan `OurDword()` dan `DelValue()` di aetherboot.c, serta penulisan kunci
 //! di w12hotkeys.inc. Semua fungsi memakai HKEY_CURRENT_USER; jangan pernah menulis
 //! `Winlogon\Shell` dari modul ini (lihat aturan di PORT-MAP.md).
 
@@ -15,8 +15,8 @@ use windows::Win32::System::Registry::{
 
 use crate::wide::{pcw, to_wide_z};
 
-/// Kunci milik Win12 di HKCU (setara `kOurKey` di win12boot.c).
-pub const OUR_KEY: &str = r"Software\Win12Shell";
+/// Kunci milik AetherRS di HKCU (setara `kOurKey` di aetherboot.c).
+pub const OUR_KEY: &str = r"Software\AetherRS";
 
 /// Baca DWORD dari HKCU. `None` bila nilai tidak ada atau bukan DWORD.
 pub fn get_dword(subkey: &str, name: &str) -> Option<u32> {
@@ -63,7 +63,7 @@ pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
 pub fn get_string(subkey: &str, name: &str) -> Option<String> {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
-    // Buffer 1024 karakter; cukup untuk nilai konfigurasi Win12.
+    // Buffer 1024 karakter; cukup untuk nilai konfigurasi AetherRS.
     let mut buf = vec![0u16; 1024];
     let mut cb: u32 = (buf.len() * 2) as u32;
     let rc = unsafe {
@@ -144,7 +144,7 @@ pub fn set_binary(subkey: &str, name: &str, data: &[u8]) -> bool {
 }
 
 /// Hapus satu nilai dari HKCU. Mengembalikan `true` bila nilai terhapus
-/// atau memang tidak ada (sama dengan DelValue di win12boot.c).
+/// atau memang tidak ada (sama dengan DelValue di aetherboot.c).
 pub fn delete_value(subkey: &str, name: &str) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
@@ -160,12 +160,12 @@ pub fn delete_value(subkey: &str, name: &str) -> bool {
     rc2 == ERROR_SUCCESS || rc2.0 == 2 // 2 = ERROR_FILE_NOT_FOUND
 }
 
-/// DWORD dari `HKCU\Software\Win12Shell`; 0 bila tidak ada (setara `OurDword`).
+/// DWORD dari `HKCU\Software\AetherRS`; 0 bila tidak ada (setara `OurDword`).
 pub fn our_dword(name: &str) -> u32 {
     get_dword(OUR_KEY, name).unwrap_or(0)
 }
 
-/// Tulis DWORD ke `HKCU\Software\Win12Shell`.
+/// Tulis DWORD ke `HKCU\Software\AetherRS`.
 pub fn set_our_dword(name: &str, value: u32) -> bool {
     set_dword(OUR_KEY, name, value)
 }

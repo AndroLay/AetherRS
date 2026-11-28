@@ -90,7 +90,7 @@ fn winx_run(cmd: i32) {
             winx_open("ms-settings:", None);
         }
         WX_EXPLORER => {
-            // Sama dengan Win+E: win12files bila ada. explorer.exe langsung dapat menyalakan shell Explorer di mode shell.
+            // Sama dengan Win+E: aetherfiles bila ada. explorer.exe langsung dapat menyalakan shell Explorer di mode shell.
             super::core_c3b::open_folder_window("");
         }
         WX_SEARCH => {

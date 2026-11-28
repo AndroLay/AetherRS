@@ -249,8 +249,8 @@ fn skip_helper_exe(stem_low: &str) -> bool {
         stem_low,
         "cmd" | "powershell" | "pwsh" | "conhost" | "regedit" | "taskmgr" | "mmc"
             | "rundll32" | "msiexec" | "setup" | "unins000" | "uninstall" | "update"
-            | "updater" | "crashhandler" | "win12shell" | "win12boot" | "win12gov"
-            | "win12guard" | "win12files" | "aethersetup" | "aethercopy" | "aethersettings"
+            | "updater" | "crashhandler" | "aethershell" | "aetherboot" | "aethergov"
+            | "aetherguard" | "aetherfiles" | "aethersetup" | "aethercopy" | "aethersettings"
             | "aethertaskmgr" | "aethervolmixer" | "aetheradmin" | "aethercleanup"
             | "aethersearch" | "aethercam" | "aethercalc" | "aetherclock" | "explorer"
             | "iexplore" | "wmplayer" | "write" | "pbrush" | "cmmgr32" | "table30"

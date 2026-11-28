@@ -46,7 +46,7 @@ pub fn w12_average_rgb(red_sum: u64, green_sum: u64, blue_sum: u64, count: u32) 
     }
 }
 
-/// Tombol Win tunggal milik Win12 baik di mode jendela maupun layar penuh (`fullscreen` tidak dipakai).
+/// Tombol Win tunggal milik AetherRS baik di mode jendela maupun layar penuh (`fullscreen` tidak dipakai).
 pub fn w12_can_capture_win_key(
     solo: bool,
     enabled: bool,

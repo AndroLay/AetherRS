@@ -164,7 +164,7 @@ fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
     let stub = sb.join("aethersetup.exe");
     let out = sb.join("AetherRS-Setup.exe");
     std::fs::write(&stub, b"MZ_FAKE_STUB_HEADER_12345").unwrap();
-    std::fs::write(sb.join("win12shell.exe"), b"SHELL_PAYLOAD").unwrap();
+    std::fs::write(sb.join("aethershell.exe"), b"SHELL_PAYLOAD").unwrap();
     std::fs::write(sb.join("aethercalc.exe"), b"CALC_PAYLOAD_DATA").unwrap();
 
     let count = pack_bundle(&stub, &sb, &out).unwrap();
@@ -172,7 +172,7 @@ fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
     let meta = read_embedded_bundle(&out).expect("bundle trailer must parse");
     assert_eq!(meta.stub_size, 25);
     assert_eq!(meta.entries.len(), 2);
-    assert_eq!(meta.entries[0].name, "win12shell.exe");
+    assert_eq!(meta.entries[0].name, "aethershell.exe");
     assert_eq!(meta.entries[0].size, 13);
     assert_eq!(meta.entries[1].name, "aethercalc.exe");
     assert_eq!(meta.entries[1].size, 17);
@@ -190,12 +190,12 @@ fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
 fn explorer_address_bar_word_boundaries() {
     use w12::fm_logic::{w12_edit_next_word, w12_edit_prev_word};
 
-    let path: Vec<u16> = r"C:\Users\demo\Projects\win12-shell-rust".encode_utf16().collect();
+    let path: Vec<u16> = r"C:\Users\demo\Projects\aether-shell-rust".encode_utf16().collect();
     // Ctrl+Backspace / Ctrl+Left stepping back segment by segment:
     let p1 = w12_edit_prev_word(&path, path.len());
-    assert_eq!(String::from_utf16_lossy(&path[..p1]), r"C:\Users\demo\Projects\win12-shell-");
+    assert_eq!(String::from_utf16_lossy(&path[..p1]), r"C:\Users\demo\Projects\aether-shell-");
     let p2 = w12_edit_prev_word(&path, p1);
-    assert_eq!(String::from_utf16_lossy(&path[..p2]), r"C:\Users\demo\Projects\win12-");
+    assert_eq!(String::from_utf16_lossy(&path[..p2]), r"C:\Users\demo\Projects\aether-");
     let p3 = w12_edit_prev_word(&path, p2);
     assert_eq!(String::from_utf16_lossy(&path[..p3]), r"C:\Users\demo\Projects\");
     let p4 = w12_edit_prev_word(&path, p3);
@@ -209,11 +209,11 @@ fn explorer_address_bar_word_boundaries() {
 
     // Ctrl+Delete / Ctrl+Right stepping forward segment by segment:
     let n1 = w12_edit_next_word(&path, 0);
-    assert_eq!(String::from_utf16_lossy(&path[n1..]), r"Users\demo\Projects\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n1..]), r"Users\demo\Projects\aether-shell-rust");
     let n2 = w12_edit_next_word(&path, n1);
-    assert_eq!(String::from_utf16_lossy(&path[n2..]), r"demo\Projects\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n2..]), r"demo\Projects\aether-shell-rust");
     let n3 = w12_edit_next_word(&path, n2);
-    assert_eq!(String::from_utf16_lossy(&path[n3..]), r"Projects\win12-shell-rust");
+    assert_eq!(String::from_utf16_lossy(&path[n3..]), r"Projects\aether-shell-rust");
 
     // Plain words with spaces (search box):
     let words: Vec<u16> = "hello   world".encode_utf16().collect();

@@ -1,4 +1,4 @@
-//! Requests from other AetherRS programs (Settings, File Explorer, Task Manager, `win12shell --open`) to the
+//! Requests from other AetherRS programs (Settings, File Explorer, Task Manager, `aethershell --open`) to the
 //! running shell. In full shell mode only the shell can open Windows (UWP) apps such as Settings or Camera
 //! (through its UWP host), so other programs hand such targets to it instead of calling ShellExecute.
 
@@ -16,15 +16,15 @@ use crate::wide::to_wide_z;
 /// COPYDATASTRUCT.dwData of an "open this target" request ("AEOP"). Data: UTF-16 target, NUL-terminated.
 pub const OPEN_TAG: usize = 0x4145_4F50;
 
-/// The shell's message window ("Win12ShellMsg"), if the shell runs.
+/// The shell's message window ("AetherRSShellMsg"), if the shell runs.
 pub fn shell_msg_window() -> Option<HWND> {
     // SAFETY: only looks up windows by class name.
     unsafe {
-        let h = FindWindowW(w!("Win12ShellMsg"), PCWSTR::null()).unwrap_or_default();
+        let h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
         if !h.0.is_null() {
             return Some(h);
         }
-        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("Win12ShellMsg"), PCWSTR::null()).unwrap_or_default();
+        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
         (!h.0.is_null()).then_some(h)
     }
 }

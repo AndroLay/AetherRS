@@ -41,7 +41,7 @@ use windows::Win32::UI::Shell::{
     SHSTOCKICONINFO, SIID_LINK, SIIGBF_ICONONLY,
 };
 
-/// Alamat Tempat Sampah. win12files membukanya lewat SHParseDisplayName (files/app.rs fm_navigate_to), tanpa Explorer.
+/// Alamat Tempat Sampah. aetherfiles membukanya lewat SHParseDisplayName (files/app.rs fm_navigate_to), tanpa Explorer.
 pub const RECYCLE_PATH: &str = "shell:::{645FF040-5081-101B-9F08-00AA002F954E}";
 const RECYCLE_CLSID: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 
@@ -273,7 +273,7 @@ pub fn desk_icons_set_hidden(hide: bool) {
     desk_icons_reload();
 }
 
-/// Ukuran ikon logis (32 kecil, 48 sedang, 96 besar) di HKCU\Software\Win12Shell DeskIconSize.
+/// Ukuran ikon logis (32 kecil, 48 sedang, 96 besar) di HKCU\Software\AetherRS DeskIconSize.
 pub fn desk_icon_size() -> i32 {
     match reg::our_dword("DeskIconSize") {
         32 => 32,
@@ -566,7 +566,7 @@ pub fn desk_icons_clear() {
     }
 }
 
-/// Area kerja layar utama (di atas bilah Win12 karena shell_work_area), koordinat layar.
+/// Area kerja layar utama (di atas bilah AetherRS karena shell_work_area), koordinat layar.
 fn work_area() -> RECT {
     let mut rc = RECT::default();
     // SAFETY: rc hidup selama pemanggilan.
@@ -1006,13 +1006,13 @@ fn item_menu(pt: POINT, extended: bool) {
                 begin_rename(i);
             }
         }
-        // Folder dibuka di win12files (di mode shell tidak ada Explorer).
+        // Folder dibuka di aetherfiles (di mode shell tidak ada Explorer).
         "open" | "explore" | "opennewwindow" if sel.len() == 1 && DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             open_icon(sel[0]);
         }
         "openas" if sel.len() == 1 && !DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             let p = DESK_STATE.borrow().icons[sel[0]].path.clone();
-            let exe = format!("{}\\win12files.exe", DIR.borrow());
+            let exe = format!("{}\\aetherfiles.exe", DIR.borrow());
             if !p.is_empty()
                 && std::path::Path::new(&exe).is_file()
                 && std::process::Command::new(&exe).args(["--openwith", &p]).spawn().is_ok()
@@ -1180,7 +1180,7 @@ fn open_icon(i: usize) {
         (ic.path.clone(), ic.is_folder())
     };
     if folder {
-        // Folder (juga virtual: This PC, Tempat Sampah) dibuka win12files tanpa Explorer.
+        // Folder (juga virtual: This PC, Tempat Sampah) dibuka aetherfiles tanpa Explorer.
         let p = match path.strip_prefix("::") {
             Some(rest) => format!("shell:::{rest}"),
             None => path,

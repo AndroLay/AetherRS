@@ -2651,7 +2651,7 @@ pub fn notch_create() {
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(notch_proc);
     wc.hInstance = HI.get();
-    wc.lpszClassName = w!("Win12ShellNotch");
+    wc.lpszClassName = w!("AetherRSShellNotch");
     // SAFETY: IDC_ARROW is a system cursor.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         wc.hCursor = cur;
@@ -2661,7 +2661,7 @@ pub fn notch_create() {
     let h = match unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("Win12ShellNotch"),
+            w!("AetherRSShellNotch"),
             w!(""),
             WS_POPUP,
             0,

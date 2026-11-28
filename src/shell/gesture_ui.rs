@@ -421,7 +421,7 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
         Ok(m) => HINSTANCE(m.0),
         Err(_) => HINSTANCE(std::ptr::null_mut()),
     };
-    let class_name = to_wide_z("Win12Gest");
+    let class_name = to_wide_z("AetherRSGest");
     let title = to_wide_z("");
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(gest_proc);

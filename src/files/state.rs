@@ -1,4 +1,4 @@
-//! File app globals (declarations only). Sources: win12files.cpp:23-74, w12fm_bar.inc:7-23, w12fm_search.inc:6-28.
+//! File app globals (declarations only). Sources: aetherfiles.cpp:23-74, w12fm_bar.inc:7-23, w12fm_search.inc:6-28.
 //! Functions live in app.rs, bar.rs, search_ui.rs. fm_logic types from P3, W12FxView from model.rs.
 //! Names in this file are used by F2 and F3. Do not rename without coordination.
 
@@ -15,14 +15,14 @@ use crate::files::model::W12FxView;
 use crate::fm_logic::{W12FmPalette, W12FmSort, W12Hist, W12Tabs, W12FC_COUNT, W12FM_MAXTABS};
 use crate::sync::SyncCell;
 
-// ---- win12files.cpp:23-28 ----
+// ---- aetherfiles.cpp:23-28 ----
 
 /// kClassFrame. Use with to_wide_z when calling Win32.
-pub const CLASS_FRAME: &str = "Win12Files";
+pub const CLASS_FRAME: &str = "AetherRSFiles";
 /// kClassMsg.
-pub const CLASS_MSG: &str = "Win12FilesMsg";
+pub const CLASS_MSG: &str = "AetherRSFilesMsg";
 /// kMutexName.
-pub const MUTEX_NAME: &str = "Win12FilesSingleInstance";
+pub const MUTEX_NAME: &str = "AetherRSFilesSingleInstance";
 /// kHomeAddress.
 pub const HOME_ADDRESS: &str = "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
 /// kCopyTag (ULONG_PTR, mapped to usize).
@@ -44,7 +44,7 @@ pub type PCIDLIST_ABSOLUTE = *const ITEMIDLIST;
 #[allow(non_camel_case_types)]
 pub type LPITEMIDLIST = *mut ITEMIDLIST;
 
-// ---- win12files.cpp:37-49 ----
+// ---- aetherfiles.cpp:37-49 ----
 
 /// One tab = one IExplorerBrowser. `eb` holds the COM reference. Drop releases it (replaces Release).
 pub struct FmTab {
@@ -75,7 +75,7 @@ pub struct FmTab {
     pub filter: crate::files::filter::FilterText,
 }
 
-// ---- win12files.cpp:52-54 ----
+// ---- aetherfiles.cpp:52-54 ----
 
 pub const FM_HIT_NONE: i32 = 0;
 pub const FM_HIT_TAB: i32 = 1;
@@ -100,7 +100,7 @@ pub struct FmHit {
     pub index: i32,
 }
 
-// ---- win12files.cpp:55-72 ----
+// ---- aetherfiles.cpp:55-72 ----
 
 pub struct FmWin {
     pub h: HWND,
@@ -157,7 +157,7 @@ pub struct FmWin {
     pub ops: crate::files::ops::OpsState,
 }
 
-// ---- win12files.cpp:74 (g_wins) ----
+// ---- aetherfiles.cpp:74 (g_wins) ----
 
 /// FmWin pointer from Box::into_raw. Null = empty slot. The array uses RefCell, not Cell.
 pub static WINS: SyncCell<RefCell<[*mut FmWin; FM_MAX_WINDOWS]>> =

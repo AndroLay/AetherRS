@@ -1,12 +1,12 @@
-﻿# File Explorer: asosiasi folder ke win12files.exe (build Rust, install\win12files.exe). Hanya HKCU; tidak menyentuh cabang mesin.
-# Salinan untuk repo Rust (2026-11-18) dari Pictures\win12-shell\win12-files-assoc.ps1; satu-satunya beda: lokasi exe.
-# Tujuan: folder yang dibuka aplikasi lain lewat ShellExecute (mis. tautan folder, 'Buka folder') masuk ke win12files,
+# File Explorer: asosiasi folder ke aetherfiles.exe (build Rust, install\aetherfiles.exe). Hanya HKCU; tidak menyentuh cabang mesin.
+# Salinan untuk repo Rust (2026-11-18) dari Pictures\AetherRS\aether-files-assoc.ps1; satu-satunya beda: lokasi exe.
+# Tujuan: folder yang dibuka aplikasi lain lewat ShellExecute (mis. tautan folder, 'Buka folder') masuk ke aetherfiles,
 # bukan explorer.exe, sehingga di mode shell Explorer tidak ikut menyala. Panggilan langsung ke explorer.exe tidak tertangkap.
 #   -Action Enable  : cadangkan nilai HKCU yang sudah ada (sekali saja), lalu set command Folder, Directory, dan Drive
-#                     ke "<folder skrip>\win12files.exe" "%1". Tanpa nilai DelegateExecute.
-#   -Action Disable : pulihkan cadangan; tanpa cadangan hanya hapus command yang sama dengan nilai Win12.
+#                     ke "<folder skrip>\aetherfiles.exe" "%1". Tanpa nilai DelegateExecute.
+#   -Action Disable : pulihkan cadangan; tanpa cadangan hanya hapus command yang sama dengan nilai AetherRS.
 #   -Action Status  : cetak nilai HKCU dan nilai gabungan HKCR (hanya baca).
-# Agen tidak menjalankan Enable; hanya pengguna yang memutuskan. uninstall-win12.ps1 memanggil Disable.
+# Agen tidak menjalankan Enable; hanya pengguna yang memutuskan. uninstall-aetherrs.ps1 memanggil Disable.
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Enable', 'Disable', 'Status')]
@@ -14,10 +14,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$exe = Join-Path $dir 'install\win12files.exe'
+$exe = Join-Path $dir 'install\aetherfiles.exe'
 $command = '"' + $exe + '" "%1"'
 $classes = 'Folder', 'Directory', 'Drive'
-$backupKey = 'HKCU:\Software\Win12Shell\FilesAssocBackup'
+$backupKey = 'HKCU:\Software\AetherRS\FilesAssocBackup'
 
 function Get-CommandKey([string]$cls) {
     return "HKCU:\Software\Classes\$cls\shell\open\command"
@@ -31,7 +31,7 @@ function Remove-IfEmpty([string]$path) {
 
 function Enable-FilesAssoc {
     if (-not (Test-Path -LiteralPath $exe)) {
-        throw "win12files.exe tidak ada di $dir. Pasang dulu lewat deploy-win12-rust.ps1."
+        throw "aetherfiles.exe tidak ada di $dir. Pasang dulu lewat deploy-aetherrs.ps1."
     }
     if (-not (Test-Path -LiteralPath $backupKey)) {
         New-Item -Path $backupKey -Force | Out-Null
@@ -73,13 +73,13 @@ function Disable-FilesAssoc {
         Remove-IfEmpty "HKCU:\Software\Classes\$cls"
     }
     if ($hasBackup) { Remove-Item -LiteralPath $backupKey -Recurse -Force }
-    Remove-IfEmpty 'HKCU:\Software\Win12Shell'
+    Remove-IfEmpty 'HKCU:\Software\AetherRS'
     Write-Output 'Asosiasi folder dinonaktifkan (cadangan dipulihkan).'
 }
 
 function Show-FilesAssoc {
     $state = if (Test-Path -LiteralPath $exe) { 'ada' } else { 'tidak ada' }
-    Write-Output "win12files.exe: $state ($dir)"
+    Write-Output "aetherfiles.exe: $state ($dir)"
     $bk = if (Test-Path -LiteralPath $backupKey) { 'ada' } else { 'tidak ada' }
     Write-Output "Cadangan: $bk"
     foreach ($cls in $classes) {

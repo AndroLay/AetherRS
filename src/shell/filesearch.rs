@@ -527,13 +527,13 @@ pub fn fs_indexing() -> bool {
     FS_HAVE_VIEW.load(Ordering::SeqCst) == 0 || FS_BUILDING.load(Ordering::SeqCst) != 0
 }
 
-/// Menentukan files.idx dan files.idx.new di %LOCALAPPDATA%\Win12Shell (`FsInitPaths`, :291).
+/// Menentukan files.idx dan files.idx.new di %LOCALAPPDATA%\AetherRSShell (`FsInitPaths`, :291).
 /// Folder dibuat bila belum ada.
 fn fs_init_paths() -> bool {
     let Some(lad) = fs_env("LOCALAPPDATA") else {
         return false;
     };
-    let Some(dir) = fs_cat(&lad, "\\Win12Shell") else {
+    let Some(dir) = fs_cat(&lad, "\\AetherRSShell") else {
         return false;
     };
     let _ = std::fs::create_dir(&dir); // gagal bila sudah ada: diabaikan

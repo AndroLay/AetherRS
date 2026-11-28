@@ -8,7 +8,7 @@ Dibaca semua agen C1–C4 dan U1–U8 sebelum menulis. Dokumen ini menjawab usul
 - Keputusan 7 (`HTHUMBNAIL`): tipe ini tidak ada di windows 0.61.3 (pencarian di crate kosong). Definisikan di `core_c3.rs`:
   `#[derive(Clone, Copy, PartialEq, Eq, Default)] pub struct HTHUMBNAIL(pub isize);`. Nilai kosong `HTHUMBNAIL(0)`.
 - Keputusan 9 (diubah): `g_fsRes` menjadi `RefCell<Option<Box<FsResult>>>`, tanpa pointer mentah. Owner: `filesearch.rs`.
-- Keputusan 12: disetujui. `g_mstat` (`win12shell.cpp:1189, 1347–1360, 4890`) hanya pabrik `IMediaManagerStatics` dan tidak dipakai di luar media. Di Rust, panggil `GlobalSystemMediaTransportControlsSessionManager::RequestAsync()` langsung. Percobaan ulang lewat `T_MEDIA` tetap seperti C (baris 1360).
+- Keputusan 12: disetujui. `g_mstat` (`aethershell.cpp:1189, 1347–1360, 4890`) hanya pabrik `IMediaManagerStatics` dan tidak dipakai di luar media. Di Rust, panggil `GlobalSystemMediaTransportControlsSessionManager::RequestAsync()` langsung. Percobaan ulang lewat `T_MEDIA` tetap seperti C (baris 1360).
 
 ## 2. Global PENDING dideklarasikan di file owner
 
@@ -16,7 +16,7 @@ Dibaca semua agen C1–C4 dan U1–U8 sebelum menulis. Dokumen ini menjawab usul
 
 | Nama Rust | Sumber C | Owner | Bentuk |
 |---|---|---|---|
-| `PALETTE` | `C` (win12shell.cpp:179) | core_c1.rs | `RefCell<Palette>` |
+| `PALETTE` | `C` (aethershell.cpp:179) | core_c1.rs | `RefCell<Palette>` |
 | `WALLPAPER_TINT` | `g_wallpaperTint` (:180) | core_c1.rs | `Cell<W12Rgb8>` bila Copy, selain itu `RefCell` |
 | `PFN_GET_APP_USER_MODEL_ID` | `pGetApplicationUserModelId` (:548) | core_c1.rs | `Cell<Option<PfnGetApplicationUserModelId>>` |
 | `PFN_CREATE_STREAM_OVER_RAS` | `pCreateStreamOverRandomAccessStream` (:1285) | core_c1.rs | `Cell<Option<PfnCreateStreamOverRas>>` |
@@ -58,8 +58,8 @@ Global non-PENDING yang sudah ada di `state.rs` tetap di sana dan dipakai langsu
 
 ## 5. Winlogon\Shell
 
-- Penulisan `HKCU\...\Winlogon\Shell` hanya ada di `win12boot.rs` (owner B). Tahap B tidak menulis kunci itu.
-- `win12shell.cpp:3405` hanya membaca. Di C3, port pembacaan dengan `crate::reg` dan periksa hive serta nama kunci yang dipakai C.
+- Penulisan `HKCU\...\Winlogon\Shell` hanya ada di `aetherboot.rs` (owner B). Tahap B tidak menulis kunci itu.
+- `aethershell.cpp:3405` hanya membaca. Di C3, port pembacaan dengan `crate::reg` dan periksa hive serta nama kunci yang dipakai C.
 
 ## 6. Fitur crate dan berkas bersama
 

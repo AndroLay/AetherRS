@@ -6,7 +6,7 @@
 //!
 //! "Notifikasi lewat notch saja" (`[shell] notchonly`, default 1): banner pop-up Windows dimatikan per aplikasi
 //! (`ShowBanner=0` di HKCU\...\Notifications\Settings\<AUMID>). Notifikasi tetap masuk Pusat Notifikasi. Nilai asli
-//! dicadangkan di `HKCU\Software\Win12Shell\BannerBackup` (2 = sebelumnya tidak ada) dan dipulihkan saat
+//! dicadangkan di `HKCU\Software\AetherRS\BannerBackup` (2 = sebelumnya tidak ada) dan dipulihkan saat
 //! `notchonly=0`. Alarm dan panggilan tidak disentuh agar tidak terlewat.
 
 use std::collections::{HashSet, VecDeque};
@@ -37,7 +37,7 @@ use crate::reg;
 use crate::wide::{pcw, to_wide_z};
 
 const NOTIF_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
-const BACKUP_KEY: &str = r"Software\Win12Shell\BannerBackup";
+const BACKUP_KEY: &str = r"Software\AetherRS\BannerBackup";
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static WAKE: AtomicIsize = AtomicIsize::new(0);

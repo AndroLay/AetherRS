@@ -1,10 +1,10 @@
-//! Penjaga sumber daya Win12 (padanan "systemd" di Linux): mengatur EcoQoS, prioritas memori,
+//! Penjaga sumber daya AetherRS (padanan "systemd" di Linux): mengatur EcoQoS, prioritas memori,
 //! dan prioritas GPU untuk proses latar saat banyak aplikasi terbuka. Tanpa admin: hanya proses
 //! milik akun ini yang diubah; proses sistem ditolak Windows dan dilewati.
-//! Port Rust dari `Pictures\win12-shell\tools\ram-governor.ps1` (angka dan aturan sama).
+//! Port Rust dari `Pictures\AetherRS\tools\ram-governor.ps1` (angka dan aturan sama).
 //! Log: Documents\optimasi-backup\governor-log.txt
 //!
-//! Pemakaian: win12gov.exe [status|scan|test|apply|restore|run|install|uninstall]
+//! Pemakaian: aethergov.exe [status|scan|test|apply|restore|run|install|uninstall]
 //!   run --tersembunyi   dipakai tugas saat logon (menyembunyikan jendela konsol)
 
 #![allow(non_snake_case, dead_code)]
@@ -64,7 +64,7 @@ fn load_config() -> GovernorConfig {
 // Tidak pernah dibatasi (nama proses huruf kecil tanpa .exe)
 const KEBAL: &[&str] = &[
     "explorer", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "textinputhost",
-    "applicationframehost", "sihost", "ctfmon", "audiodg", "win12shell", "win12files",
+    "applicationframehost", "sihost", "ctfmon", "audiodg", "aethershell", "aetherfiles",
     "aethertaskmgr", "aethersettings", "suhuaman",
     "robloxplayerbeta", "minecraft.windows", "powershell", "pwsh", "conhost", "windowsterminal",
     // Game, launcher, dan anti-cheat (nama exe diperiksa di mesin ini 2026-11-18; vgc untuk Riot Vanguard bila dipasang).
@@ -76,7 +76,7 @@ const KEBAL: &[&str] = &[
 const TEMPLATE_TUGAS: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Penjaga sumber daya Win12 (padanan systemd): EcoQoS, prioritas memori dan GPU untuk proses latar saat banyak aplikasi terbuka. Tanpa admin.</Description>
+    <Description>Penjaga sumber daya AetherRS (padanan systemd): EcoQoS, prioritas memori dan GPU untuk proses latar saat banyak aplikasi terbuka. Tanpa admin.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -641,7 +641,7 @@ fn cmd_uninstall() {
             .output();
     }
     let saya = std::process::id();
-    for p in daftar_proses().iter().filter(|p| p.nama == "win12gov" && p.pid != saya) {
+    for p in daftar_proses().iter().filter(|p| p.nama == "aethergov" && p.pid != saya) {
         let pid_teks = p.pid.to_string();
         let _ = Command::new("taskkill")
             .args(["/PID", pid_teks.as_str(), "/F"])
@@ -670,6 +670,6 @@ fn main() {
             }
         }
         "uninstall" => cmd_uninstall(),
-        _ => println!("Pemakaian: win12gov [status|scan|test|apply|restore|run|install|uninstall]"),
+        _ => println!("Pemakaian: aethergov [status|scan|test|apply|restore|run|install|uninstall]"),
     }
 }

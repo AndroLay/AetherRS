@@ -1,4 +1,4 @@
-# Hasil uji Win12 Shell (Rust)
+# Hasil uji AetherRS (Rust)
 
 Diisi pengguna (atau saya, dari laporan di chat). Nomor sama dengan `capaian-pengembangan.md` dan `rencana-kerja.md`.
 Hasil: **L** lulus, **G** gagal (tulis pesan/gejala), **T** tidak bisa diuji. Kolom Build: waktu build atau PID shell saat uji.
@@ -8,16 +8,16 @@ Hasil: **L** lulus, **G** gagal (tulis pesan/gejala), **T** tidak bisa diuji. Ko
 | No | Uji | Cara | Build | Hasil | Catatan |
 |---|---|---|---|---|---|
 | N1 | Mode game: tombol volume di game fullscreen | Mode biasa, game fullscreen, tekan volume: OSD Windows yang muncul, bukan notch | | | |
-| N2 | Mode game: tombol Win tetap jalan | Di game fullscreen tekan Win: Start Win12 terbuka | | | |
+| N2 | Mode game: tombol Win tetap jalan | Di game fullscreen tekan Win: Start AetherRS terbuka | | | |
 | N3 | Mode game: input game normal | Main 10 menit (Roblox, Minecraft): tidak ada tombol tertelan | | | |
-| N4 | `gamehook=0` | Tambah `gamehook=0` di `[shell]`, mulai ulang Win12, masuk game fullscreen: kait lepas (log), keluar fullscreen: kait aktif lagi | | | |
-| N5 | Tempat Sampah di desktop (mode shell) | Ikon pertama; klik ganda membuka win12files di Tempat Sampah | | | |
+| N4 | `gamehook=0` | Tambah `gamehook=0` di `[shell]`, mulai ulang AetherRS, masuk game fullscreen: kait lepas (log), keluar fullscreen: kait aktif lagi | | | |
+| N5 | Tempat Sampah di desktop (mode shell) | Ikon pertama; klik ganda membuka aetherfiles di Tempat Sampah | | | |
 | N6 | Kosongkan Tempat Sampah | Klik kanan desktop -> Kosongkan: dialog konfirmasi Windows; ikon berubah kosong | | | |
-| N7 | Win+X -> File Explorer | Membuka win12files (bukan Explorer) | | | |
-| N8 | Panel Kontrol (mode shell) | Win+R `control`: Panel Kontrol terbuka di win12files, Explorer tidak menyala | | | |
-| N9 | `explorer.exe` dari Win+R (mode shell) | Win+R `explorer`: win12files terbuka | | | |
-| N11 | Explorer sementara (mode shell) | Buka Pengaturan/Kamera/Kalkulator: Explorer menyala, app terbuka; tutup app, ±20 dtk kemudian Win12 penuh kembali (Explorer mati) | | | |
-| N10 | Asosiasi folder | `win12-files-assoc.ps1 -Action Enable`, lalu buka folder dari aplikasi lain (mis. "Buka folder" unduhan): win12files | | | |
+| N7 | Win+X -> File Explorer | Membuka aetherfiles (bukan Explorer) | | | |
+| N8 | Panel Kontrol (mode shell) | Win+R `control`: Panel Kontrol terbuka di aetherfiles, Explorer tidak menyala | | | |
+| N9 | `explorer.exe` dari Win+R (mode shell) | Win+R `explorer`: aetherfiles terbuka | | | |
+| N11 | Explorer sementara (mode shell) | Buka Pengaturan/Kamera/Kalkulator: Explorer menyala, app terbuka; tutup app, ±20 dtk kemudian AetherRS penuh kembali (Explorer mati) | | | |
+| N10 | Asosiasi folder | `aether-files-assoc.ps1 -Action Enable`, lalu buka folder dari aplikasi lain (mis. "Buka folder" unduhan): aetherfiles | | | |
 
 ## Fase 1: paritas
 

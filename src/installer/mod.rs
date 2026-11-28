@@ -131,9 +131,9 @@ pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<us
 }
 
 const PAYLOAD_EXES: &[&str] = &[
-    "win12shell.exe",
-    "win12boot.exe",
-    "win12files.exe",
+    "aethershell.exe",
+    "aetherboot.exe",
+    "aetherfiles.exe",
     "aethersettings.exe",
     "aethertaskmgr.exe",
     "aetherphotos.exe",
@@ -171,11 +171,11 @@ fn default_install_dir() -> PathBuf {
 
 fn find_source_dir() -> PathBuf {
     let own = crate::log::exe_dir();
-    if own.join("win12shell.exe").is_file() {
+    if own.join("aethershell.exe").is_file() {
         return own;
     }
     let sib = own.join("install");
-    if sib.join("win12shell.exe").is_file() {
+    if sib.join("aethershell.exe").is_file() {
         return sib;
     }
     own

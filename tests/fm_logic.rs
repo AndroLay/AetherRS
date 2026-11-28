@@ -64,11 +64,11 @@ fn test_address_and_args() {
     check!(w12_fm_normalize_address(Some("shell:Downloads"), &mut o) != 0 && units_to_string(&o) == "shell:Downloads");
     check!(w12_fm_normalize_address(Some("   "), &mut o) == 0);
     let mut sel = false;
-    check!(w12_fm_parse_args(Some("\"C:\\x\\win12files.exe\" /select,\"C:\\a b\\c.txt\""), &mut o, Some(&mut sel)) != 0
+    check!(w12_fm_parse_args(Some("\"C:\\x\\aetherfiles.exe\" /select,\"C:\\a b\\c.txt\""), &mut o, Some(&mut sel)) != 0
         && sel && units_to_string(&o) == "C:\\a b\\c.txt");
-    check!(w12_fm_parse_args(Some("win12files.exe D:\\Data"), &mut o, Some(&mut sel)) != 0
+    check!(w12_fm_parse_args(Some("aetherfiles.exe D:\\Data"), &mut o, Some(&mut sel)) != 0
         && !sel && units_to_string(&o) == "D:\\Data");
-    check!(w12_fm_parse_args(Some("win12files.exe"), &mut o, Some(&mut sel)) == 0 && o[0] == 0);
+    check!(w12_fm_parse_args(Some("aetherfiles.exe"), &mut o, Some(&mut sel)) == 0 && o[0] == 0);
 }
 
 #[test]
