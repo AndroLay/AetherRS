@@ -154,6 +154,30 @@ try {
 
     # 3. Stop the running shell gracefully via --exit (never force-killed).
     $stage = 'stop-shell'
+    $legacyBoot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+        $_.Name -like '*boot.exe' -and $_.Name -ne 'aetherboot.exe'
+    })
+    $legacyShell = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+        $_.Name -like '*shell.exe' -and $_.Name -ne 'aethershell.exe'
+    })
+    $wasLegacyFullShell = ($legacyBoot.Count -gt 0)
+    if ($legacyShell.Count -gt 0) {
+        $ls = $legacyShell[0]
+        "Stopping previous shell ($($ls.Name), pid $($ls.ProcessId)) via --exit ..."
+        $p = Start-Process -FilePath $ls.ExecutablePath -ArgumentList '--exit' -PassThru
+        if (-not $p.WaitForExit(15000)) { throw 'Previous shell --exit did not finish within 15 seconds.' }
+        if (-not (Wait-Until {
+            @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+                (($_.Name -like '*shell.exe' -and $_.Name -ne 'aethershell.exe') -or ($_.Name -like '*boot.exe' -and $_.Name -ne 'aetherboot.exe'))
+            }).Count -eq 0
+        } 20000)) {
+            throw 'Previous shell/boot process did not exit within 20 seconds.'
+        }
+        'Previous shell/boot stopped cleanly.'
+    }
     if ($shellMode) {
         'Full shell mode active: aetherboot will wait until new binaries are installed.'
         $deployStart = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -286,6 +310,10 @@ try {
         $seen = Wait-Until { @(Get-Content -LiteralPath $bootLog -Tail 8 -ErrorAction SilentlyContinue | Where-Object { ($_ -like '*deploy: menunggu shell baru*' -or $_ -like '*deploy: waiting*') -and $_ -ge $deployStart }).Count -gt 0 } 5000
         if (-not $seen) { 'Note: aetherboot did not log deploy pause within 5 s.' }
         Clear-Updating
+    }
+    elseif ($wasLegacyFullShell) {
+        'Restoring Full Shell mode under aetherboot.exe + aethershell.exe --shell ...'
+        Start-Process -FilePath $bootPath -ArgumentList '--switch' -WorkingDirectory $dir
     }
     else {
         $shellCmd = if ($Shell) { "`"$shellPath`" --shell" } else { $shellPath }
