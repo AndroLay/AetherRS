@@ -1062,17 +1062,14 @@ pub fn run() -> i32 {
         }
         let _ = OleInitialize(None);
         let inst = GetModuleHandleW(None).unwrap_or_default();
-        let mut big = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-        let mut small = big;
-        let _ = SHGetStockIconInfo(SIID_AUDIOFILES, SHGSI_ICON | SHGSI_LARGEICON, &mut big);
-        let _ = SHGetStockIconInfo(SIID_AUDIOFILES, SHGSI_ICON | SHGSI_SMALLICON, &mut small);
+        let (big, small) = crate::app_frame::load_app_icons();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS,
             lpfnWndProc: Some(wnd_proc),
             hInstance: inst.into(),
-            hIcon: big.hIcon,
-            hIconSm: small.hIcon,
+            hIcon: big,
+            hIconSm: small,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()

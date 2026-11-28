@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&amp;logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows 10/11 x64">
   <img src="https://img.shields.io/badge/Graphics-Direct2D%20%2F%20DirectWrite%20%2F%20Mica-0F172A" alt="Direct2D / DirectWrite / Mica">
-  <img src="https://img.shields.io/badge/21%20Binaries-11.20%20MB%20Total-16A34A" alt="21 Binaries 11.20 MB Total">
+  <img src="https://img.shields.io/badge/21%20Binaries-10.69%20MB%20Total-16A34A" alt="21 Binaries 10.69 MB Total">
   <img src="https://img.shields.io/badge/License-Proprietary-334155" alt="Proprietary License">
 </p>
 
@@ -43,7 +43,7 @@ Stock Windows shell surfaces and inbox UWP/WinUI apps pull in heavy XAML/WebView
 
 | Stock Windows Limitation | What AetherRS Provides |
 | --- | --- |
-| Heavy shell &amp; inbox app footprint | 21 native Rust binaries totaling **11.20 MB** (single-file installer **10.41 MB**), zero Electron/.NET/WebView2 |
+| Heavy shell &amp; inbox app footprint | 21 native Rust binaries totaling **10.69 MB** (single-file installer **10.00 MB**), zero Electron/.NET/WebView2 |
 | No live top-edge media/status hub | Interactive **Notch** with WinRT GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
 | Slow File Explorer without a terminal | **File Explorer** (`win12files.exe`): `IExplorerBrowser` shell-extension compatibility + tabs, breadcrumbs, split view, `SHAutoComplete` address bar, Win11-style Open With picker, and an embedded **ConPTY terminal** |
 | Sluggish inbox utilities | 16 native Mica apps: Task Manager, Photos, Media Player, Notepad, Paint, Snipping Tool, Calculator, Clock, Disk Cleanup, Volume Mixer, Fast File Search, Camera, Copy Dialog, Admin Tools, Settings, and Setup |
@@ -221,6 +221,10 @@ User configuration files in `install\` (`settings.ini`, `apps.txt`, `widgets.ini
 
 ---
 
-## License
+## License &amp; Legal Notices
 
-Copyright (c) 2026 AndroLay. All rights reserved. See [LICENSE](LICENSE).
+Copyright (c) 2026 AndroLay. All rights reserved. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+All source code, UI layouts, and visual icon assets (`assets/logo/gen-logo.ps1`, `scripts/gen-icons.ps1`) are original AetherRS work. Third-party Rust crate attributions (`windows`, `windows-core`, `windows-numerics`, licensed MIT / Apache-2.0) are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+> **Trademark &amp; Non-Affiliation Disclaimer:** AetherRS is an independent project and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Windows, File Explorer, Task Manager, and Microsoft Store are trademarks or registered trademarks of Microsoft Corporation.

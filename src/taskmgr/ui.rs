@@ -1322,12 +1322,7 @@ pub fn run() -> i32 {
             }
         }
         let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
-        // Icon from the Windows Task Manager (read at runtime, not copied into this exe).
-        let mut big = HICON::default();
-        let mut small = HICON::default();
-        let sys = format!("{}\\System32\\Taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-        let sysw = crate::wide::to_wide_z(&sys);
-        ExtractIconExW(PCWSTR(sysw.as_ptr()), 0, Some(&mut big), Some(&mut small), 1);
+        let (big, small) = crate::app_frame::load_app_icons();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,

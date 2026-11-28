@@ -792,17 +792,14 @@ pub fn run() -> i32 {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = OleInitialize(None);
         let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
-        let mut big = SHSTOCKICONINFO { cbSize: std::mem::size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-        let mut small = big;
-        let _ = SHGetStockIconInfo(SIID_IMAGEFILES, SHGSI_ICON | SHGSI_LARGEICON, &mut big);
-        let _ = SHGetStockIconInfo(SIID_IMAGEFILES, SHGSI_ICON | SHGSI_SMALLICON, &mut small);
+        let (big, small) = crate::app_frame::load_app_icons();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst.into(),
-            hIcon: big.hIcon,
-            hIconSm: small.hIcon,
+            hIcon: big,
+            hIconSm: small,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()
@@ -851,8 +848,8 @@ pub fn run() -> i32 {
             DispatchMessageW(&msg);
         }
         VIEW.with(|v| v.borrow_mut().take());
-        let _ = DestroyIcon(big.hIcon);
-        let _ = DestroyIcon(small.hIcon);
+        let _ = DestroyIcon(big);
+        let _ = DestroyIcon(small);
         0
     }
 }

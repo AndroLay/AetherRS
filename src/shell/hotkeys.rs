@@ -546,7 +546,14 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     if SHELL_MODE.get() && shell_mode_open(target, args) {
         return;
     }
-    shell_exec(None, target, args, None);
+    let r = shell_exec(None, target, args, None);
+    if r == 31 && args.is_none() && std::path::Path::new(target).is_file() {
+        // SE_ERR_NOASSOC: launch AetherRS's centered scrollable Open With picker directly.
+        let exe = crate::log::exe_dir().join("win12files.exe");
+        if exe.is_file() {
+            let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- "needs Explorer" message and mode switching

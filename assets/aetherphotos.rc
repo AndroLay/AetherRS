@@ -1,6 +1,5 @@
 1 ICON "icons/aetherphotos.ico"
-// aetherphotos.exe resources: manifest and version. No embedded icon; the window icon is the Windows
-// stock picture icon, read at runtime.
+// aetherphotos.exe resources: original AetherRS icon (ID 1), manifest, and version info.
 1 24 "aetherphotos.manifest"
 
 1 VERSIONINFO

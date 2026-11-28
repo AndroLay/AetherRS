@@ -1,6 +1,5 @@
 1 ICON "icons/aethertaskmgr.ico"
-// aethertaskmgr.exe resources: manifest and version. No embedded icon; the window icon is read at
-// runtime from the system Taskmgr.exe (not copied into the project).
+// aethertaskmgr.exe resources: original AetherRS icon (ID 1), manifest, and version info.
 1 24 "aethertaskmgr.manifest"
 
 1 VERSIONINFO
