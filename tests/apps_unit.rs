@@ -1,10 +1,10 @@
 //! Unit tests for pure logic across AetherRS apps (Calculator, Disk Cleanup, System Tools, Apps registry metadata).
 
 use std::path::PathBuf;
-use w12::admin::data::{list_devices, list_registry, list_services, list_volumes, RegRoot};
-use w12::apps::{default_apps_uri, ALL_APPS, APPS, PHOTOS};
-use w12::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
-use w12::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
+use aether_rs::admin::data::{list_devices, list_registry, list_services, list_volumes, RegRoot};
+use aether_rs::apps::{default_apps_uri, ALL_APPS, APPS, PHOTOS};
+use aether_rs::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
+use aether_rs::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
 
 #[test]
 fn calc_standard_arithmetic_and_div_zero() {
@@ -114,12 +114,12 @@ fn admin_live_queries_and_app_table_invariants() {
 fn photos_rotate_and_flip_bgra() {
     // 2x1 image: left pixel = R(10), right pixel = R(20)
     let px = vec![1, 2, 10, 255, 3, 4, 20, 255];
-    let (r90, w90, h90) = w12::photos::transform_bgra(&px, 2, 1, 1, false);
+    let (r90, w90, h90) = aether_rs::photos::transform_bgra(&px, 2, 1, 1, false);
     assert_eq!((w90, h90), (1, 2));
     assert_eq!(&r90[0..4], &[1, 2, 10, 255]);
     assert_eq!(&r90[4..8], &[3, 4, 20, 255]);
 
-    let (flipped, wf, hf) = w12::photos::transform_bgra(&px, 2, 1, 0, true);
+    let (flipped, wf, hf) = aether_rs::photos::transform_bgra(&px, 2, 1, 0, true);
     assert_eq!((wf, hf), (2, 1));
     assert_eq!(&flipped[0..4], &[3, 4, 20, 255]);
     assert_eq!(&flipped[4..8], &[1, 2, 10, 255]);
@@ -127,7 +127,7 @@ fn photos_rotate_and_flip_bgra() {
 
 #[test]
 fn media_subtitles_and_m3u_playlists() {
-    use w12::media::extras::{active_subtitle, parse_m3u_str, parse_subtitles};
+    use aether_rs::media::extras::{active_subtitle, parse_m3u_str, parse_subtitles};
 
     let srt = "1\r\n00:00:01,500 --> 00:00:04,000\r\n<i>Hello</i> world\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\nSecond line\r\n";
     let cues = parse_subtitles(srt);
@@ -151,8 +151,8 @@ fn media_subtitles_and_m3u_playlists() {
 
 #[test]
 fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
-    use w12::fastsearch::filter_query_matches;
-    use w12::installer::{pack_bundle, read_embedded_bundle};
+    use aether_rs::fastsearch::filter_query_matches;
+    use aether_rs::installer::{pack_bundle, read_embedded_bundle};
 
     assert!(filter_query_matches("main.rs", "c:\\proj\\src", "*.rs proj"));
     assert!(!filter_query_matches("main.txt", "c:\\proj\\src", "*.rs"));
@@ -188,7 +188,7 @@ fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
 
 #[test]
 fn explorer_address_bar_word_boundaries() {
-    use w12::fm_logic::{w12_edit_next_word, w12_edit_prev_word};
+    use aether_rs::fm_logic::{w12_edit_next_word, w12_edit_prev_word};
 
     let path: Vec<u16> = r"C:\Users\demo\Projects\aether-shell-rust".encode_utf16().collect();
     // Ctrl+Backspace / Ctrl+Left stepping back segment by segment:
@@ -225,7 +225,7 @@ fn explorer_address_bar_word_boundaries() {
 
 #[test]
 fn settings_parse_active_power_plan() {
-    use w12::aether_settings::model::parse_active_power_plan;
+    use aether_rs::aether_settings::model::parse_active_power_plan;
 
     let sample = "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\r\n";
     assert_eq!(parse_active_power_plan(sample).as_deref(), Some("Balanced"));
@@ -239,7 +239,7 @@ fn settings_parse_active_power_plan() {
 
 #[test]
 fn taskmgr_affinity_mask_helpers() {
-    use w12::taskmgr::actions::{half_affinity_mask, toggle_affinity_bit};
+    use aether_rs::taskmgr::actions::{half_affinity_mask, toggle_affinity_bit};
 
     // 8-core system mask: 0b1111_1111
     let sys = 0xFFusize;
@@ -256,7 +256,7 @@ fn taskmgr_affinity_mask_helpers() {
 
 #[test]
 fn photos_crop_bgra_region() {
-    use w12::photos::crop_bgra;
+    use aether_rs::photos::crop_bgra;
 
     // 4x3 image where pixel (x, y) stores [x, y, x+y, 255]
     let mut px = Vec::with_capacity(4 * 3 * 4);
@@ -283,7 +283,7 @@ fn photos_crop_bgra_region() {
 
 #[test]
 fn openwith_filter_matches_name_and_subtitle() {
-    use w12::files::openwith::{footer_labels, matches_app_filter};
+    use aether_rs::files::openwith::{footer_labels, matches_app_filter};
 
     assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", ""));
     assert!(matches_app_filter("AetherRS Notepad", "aethernotepad.exe", "note"));
@@ -296,7 +296,7 @@ fn openwith_filter_matches_name_and_subtitle() {
 
 #[test]
 fn governor_config_profiles_and_ini() {
-    use w12::gov_logic::{GovernorConfig, GovernorProfile, GB};
+    use aether_rs::gov_logic::{GovernorConfig, GovernorProfile, GB};
 
     let def = GovernorConfig::default();
     assert_eq!(def.profile, GovernorProfile::Balanced);
@@ -332,7 +332,7 @@ interval=10
 
 #[test]
 fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
-    use w12::aether_settings::model::{
+    use aether_rs::aether_settings::model::{
         pages, startup_command_for, AppMod, Kind, LiveSwitch, ModuleId, ModuleMode, ALL_APP_MODS,
     };
 
@@ -364,12 +364,12 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
         );
     }
 
-    assert!(w12::shell::start::is_hidden_start_entry("AetherRS On"));
-    assert!(w12::shell::start::is_hidden_start_entry("AetherRS Off"));
-    assert!(w12::shell::start::is_hidden_start_entry("aetherrs penuh"));
-    assert!(!w12::shell::start::is_hidden_start_entry("AetherRS"));
-    assert!(!w12::shell::start::is_hidden_start_entry("AetherRS Task Manager"));
-    assert!(!w12::shell::start::is_hidden_start_entry("File Explorer"));
+    assert!(aether_rs::shell::start::is_hidden_start_entry("AetherRS On"));
+    assert!(aether_rs::shell::start::is_hidden_start_entry("AetherRS Off"));
+    assert!(aether_rs::shell::start::is_hidden_start_entry("aetherrs penuh"));
+    assert!(!aether_rs::shell::start::is_hidden_start_entry("AetherRS"));
+    assert!(!aether_rs::shell::start::is_hidden_start_entry("AetherRS Task Manager"));
+    assert!(!aether_rs::shell::start::is_hidden_start_entry("File Explorer"));
 
     let dir = std::path::Path::new(r"C:\AetherRS");
     assert_eq!(startup_command_for(dir, false), r#""C:\AetherRS\aethershell.exe""#);
@@ -387,16 +387,16 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "gpu_priority"));
 
     // Verify popup menu outside-click hit-test helper boundaries (left/top inclusive, right/bottom exclusive)
-    assert!(w12::shell::core_c3::point_in_rect_bounds(10, 20, 10, 20, 200, 300));
-    assert!(w12::shell::core_c3::point_in_rect_bounds(199, 299, 10, 20, 200, 300));
-    assert!(!w12::shell::core_c3::point_in_rect_bounds(9, 20, 10, 20, 200, 300));
-    assert!(!w12::shell::core_c3::point_in_rect_bounds(200, 20, 10, 20, 200, 300));
-    assert!(!w12::shell::core_c3::point_in_rect_bounds(50, 300, 10, 20, 200, 300));
+    assert!(aether_rs::shell::core_c3::point_in_rect_bounds(10, 20, 10, 20, 200, 300));
+    assert!(aether_rs::shell::core_c3::point_in_rect_bounds(199, 299, 10, 20, 200, 300));
+    assert!(!aether_rs::shell::core_c3::point_in_rect_bounds(9, 20, 10, 20, 200, 300));
+    assert!(!aether_rs::shell::core_c3::point_in_rect_bounds(200, 20, 10, 20, 200, 300));
+    assert!(!aether_rs::shell::core_c3::point_in_rect_bounds(50, 300, 10, 20, 200, 300));
 
     // Verify desktop icon free-position persistence and nearest-free-slot snapping
     {
         use std::collections::{BTreeMap, HashSet};
-        use w12::shell::desk_icons::{find_free_slot, parse_icon_slots, serialize_icon_slots};
+        use aether_rs::shell::desk_icons::{find_free_slot, parse_icon_slots, serialize_icon_slots};
 
         let mut slots = BTreeMap::new();
         slots.insert("c:\\users\\me\\desktop\\notes.txt".to_string(), (3, 2));
@@ -416,7 +416,7 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
 
     // Verify Win+V clipboard history deduplication, cap, and preview escaping
     {
-        use w12::shell::winx::{clip_history_push, clip_preview};
+        use aether_rs::shell::winx::{clip_history_push, clip_preview};
 
         assert_eq!(clip_preview("  Hello\r\n  A & B  "), "Hello A && B");
         let mut h = Vec::new();

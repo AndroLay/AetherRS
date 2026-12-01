@@ -1,6 +1,6 @@
 //! Tes dari `w12tasks_logic_test.cpp` (baris 1–155): Alt+Tab, tombol Win, desktop virtual, wallpaper, tata letak alur, snap, dan parser `w12vdfile.h` (TestVdFile dari berkas yang sama). Status: ditulis; hasil uji ada di laporan.
 //! Dijalankan dengan `cargo test --test tasks_logic`.
-use w12::tasks_logic::{
+use aether_rs::tasks_logic::{
     w12_alt_tab_key, w12_flow_layout, w12_snap_next, w12_snap_rect, w12_vd_close_dest,
     w12_vd_index_after_close, w12_vd_step, w12_wall_rect, w12_win_task_key, W12AltTab, W12FlowParams,
     W12RectF, W12RectI, W12AT_CANCEL, W12AT_COMMIT, W12AT_PASS, W12AT_STEP_BACK, W12AT_STEP_FWD,
@@ -8,7 +8,7 @@ use w12::tasks_logic::{
     W12SN_MIN, W12SN_RESTORED, W12SN_RIGHT, W12WK_DESK_CLOSE, W12WK_DESK_NEW, W12WK_DESK_NEXT,
     W12WK_DESK_PREV, W12WK_MOVE_NEXT, W12WK_MOVE_PREV, W12WK_NONE, W12WK_TASKVIEW,
 };
-use w12::vdfile::w12_vd_parse_next;
+use aether_rs::vdfile::w12_vd_parse_next;
 
 #[test]
 fn alt_tab() {

@@ -1,6 +1,6 @@
-//! Tes dari `tests/w12start_lists_test.cpp` (baris 1–92) untuk `w12::start_lists`. Status: ditulis, belum dijalankan.
+//! Tes dari `tests/w12start_lists_test.cpp` (baris 1–92) untuk `aether_rs::start_lists`. Status: ditulis, belum dijalankan.
 //! Hanya fungsi murni: tidak menyentuh registry, file, atau proses. Perintah: `cargo test --test start_lists`.
-use w12::start_lists::{
+use aether_rs::start_lists::{
     w12_start_build_pin_indices, w12_start_query_clear_selection, w12_start_query_insert_char,
     w12_start_query_select_all, w12_start_visible_items, AppLike, W12StartVisibleRange,
 };

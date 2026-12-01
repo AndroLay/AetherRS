@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    std::process::exit(w12::snip::run());
+    std::process::exit(aether_rs::snip::run());
 }

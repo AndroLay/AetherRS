@@ -1,6 +1,6 @@
 //! Tes dari `w12diag_logic_test.cpp` (baris 1–105) untuk parser `--diag-cycle`, nama komponen, MB persepuluh, serta format baris dan catatan. Status: ditulis; hasil uji ada di laporan.
 //! Tidak memanggil `log::log`: tes hanya memakai data in-memory. Dijalankan dengan `cargo test --test diag_logic`.
-use w12::diag::{
+use aether_rs::diag::{
     w12_diag_comp_name, w12_diag_format_note, w12_diag_format_row, w12_diag_parse_cmd, w12_diag_parse_comp,
     w12_diag_parse_n, w12_diag_tenths_mb, W12DiagSample, W12DIAG_COUNT, W12DIAG_FLYOUT, W12DIAG_PANEL,
     W12DIAG_QS, W12DIAG_START, W12DIAG_TASKVIEW,

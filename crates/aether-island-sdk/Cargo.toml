@@ -1,0 +1,9 @@
+[package]
+name = "aether-island-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency Activity Engine and local Named Pipe SDK for Aether Island"
+
+[dependencies]

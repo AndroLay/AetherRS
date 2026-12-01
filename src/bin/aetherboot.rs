@@ -39,10 +39,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CLOSE, WM_USER,
 };
 
-use w12::log::{boot_log_path, exe_dir, log};
-use w12::reg::{self, OUR_KEY};
-use w12::vdfile::w12_vd_parse_next;
-use w12::wide::{from_wide, pcw, to_wide_z};
+use aether_rs::log::{boot_log_path, exe_dir, log};
+use aether_rs::reg::{self, OUR_KEY};
+use aether_rs::vdfile::w12_vd_parse_next;
+use aether_rs::wide::{from_wide, pcw, to_wide_z};
 
 /// Setara `kWinlogon` (baris 31). Hanya dipakai untuk membaca dan menulis `Winlogon\Shell` di HKCU.
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -614,7 +614,7 @@ fn switch_from_explorer() -> bool {
     OLD_EXPLORER_PID.store(epid, std::sync::atomic::Ordering::Relaxed);
     // Dismiss cloaked/prelaunched UWP splash frames (e.g. SystemSettings) before Explorer tears
     // down its immersive shell and drops DWM_CLOAKED_SHELL.
-    w12::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
+    aether_rs::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
     if let Some(tray) = find_window(TRAY_CLASS) {
         unsafe {
             let _ = PostMessageW(Some(tray), MSG_SWITCH, WPARAM(0), LPARAM(0));
@@ -625,7 +625,7 @@ fn switch_from_explorer() -> bool {
     // process handle before checking explorer_is_shell() left the desktop blank and exposed.
     let mut gone = false;
     for _ in 0..250 {
-        w12::uwp_cleanup::sweep_bare_uwp_splash_frames();
+        aether_rs::uwp_cleanup::sweep_bare_uwp_splash_frames();
         let exited = ep
             .map(|h| unsafe { WaitForSingleObject(h, 0) } == WAIT_OBJECT_0)
             .unwrap_or(false);

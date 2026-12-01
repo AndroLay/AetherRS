@@ -9,12 +9,12 @@ use std::sync::atomic::AtomicI32;
 
 use windows::Win32::Foundation::HANDLE;
 
-use w12::files::model::{
+use aether_rs::files::model::{
     w12_file_skip_entry, w12_fx_build, w12_fx_close, w12_fx_dedupe_roots, w12_fx_open, w12_fx_path,
     w12_fx_rank_bonus, w12_fx_search, w12_fx_short_parent, W12FxBuildStats, W12FxEntry, W12FxHeader,
     W12FxView, W12FX_DIR, W12FX_RECENT, W12FX_ROOT,
 };
-use w12::search::{w12_search_lower_into, w12_search_make_query, W12SearchHit, W12SearchQuery};
+use aether_rs::search::{w12_search_lower_into, w12_search_make_query, W12SearchHit, W12SearchQuery};
 
 /// Pengganti `CHECK` C++: gagal -> cetak `FAIL: <ekspresi>` ke stderr, lalu `return false` dari fungsi tes.
 macro_rules! check {

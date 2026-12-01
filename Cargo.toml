@@ -1,11 +1,31 @@
-[package]
-name = "w12"
-version = "0.1.0"
+[workspace]
+members = [
+    ".",
+    "crates/aether-island-sdk",
+    "apps/aether-island-ctl",
+]
+default-members = [
+    ".",
+    "crates/aether-island-sdk",
+    "apps/aether-island-ctl",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
 edition = "2021"
+license = "Apache-2.0"
+
+[package]
+name = "aether-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 publish = false
-description = "AetherRS: lightweight custom Windows desktop shell written in Rust (Direct2D/Mica, Notch, File Manager + ConPTY)"
+description = "AetherRS: lightweight modular Windows desktop ecosystem written in Rust (Shell, Aether Island, File Manager, Task Manager, Photos, Search, and native apps)"
 
 [dependencies]
+aether-island-sdk = { path = "crates/aether-island-sdk" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
     "Devices_Radios",

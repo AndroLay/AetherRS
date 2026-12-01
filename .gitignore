@@ -4,6 +4,7 @@
 
 # Local install directory (deploy-win12-rust.ps1)
 /install/
+/benchmark-vs-winrust/
 
 # Compiled binaries & object files
 *.exe
@@ -14,6 +15,8 @@
 *.obj
 *.res
 *.zip
+*.rar
+*.7z
 
 # Logs, backups, local registry dumps, and runtime data
 *.log

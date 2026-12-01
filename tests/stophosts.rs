@@ -1,6 +1,6 @@
 //! Tes dari `w12stophosts_test.cpp` (baris 1–103) untuk whitelist, indeks dan nama, parser `stopHosts=`, serta backoff. Status: ditulis; hasil uji ada di laporan.
 //! Hanya data in-memory: tidak menyentuh file hosts asli. Dijalankan dengan `cargo test --test stophosts`.
-use w12::stophosts::{
+use aether_rs::stophosts::{
     w12_stop_allowed, w12_stop_decide, w12_stop_index, w12_stop_name, w12_stop_parse, w12_stop_reset,
     W12StopState, W12STOP_COUNT, W12STOP_DISABLE, W12STOP_SKIP, W12STOP_TERMINATE, W12STOP_WINDOW_MS,
 };

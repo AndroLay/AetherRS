@@ -1,7 +1,7 @@
 //! Port `tests/w12query_test.cpp` (42 baris non-kosong). Status: lengkap.
 //! Tes murni: tanpa registry, file, atau proses. Jalankan dengan `cargo test --test query`.
 
-use w12::query::{
+use aether_rs::query::{
     w12_calc_eval, w12_calc_format, w12_calc_looks_like, w12_query_classify, w12_url_encode,
     W12Q_CALC, W12Q_CMD, W12Q_FILES, W12Q_NORMAL, W12Q_WEB,
 };

@@ -3,6 +3,27 @@
 version = 4
 
 [[package]]
+name = "aether-island-ctl"
+version = "1.0.0"
+dependencies = [
+ "aether-island-sdk",
+]
+
+[[package]]
+name = "aether-island-sdk"
+version = "1.0.0"
+
+[[package]]
+name = "aether-rs"
+version = "1.0.0"
+dependencies = [
+ "aether-island-sdk",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -36,15 +57,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "w12"
-version = "0.1.0"
-dependencies = [
- "windows",
- "windows-core",
- "windows-numerics",
-]
 
 [[package]]
 name = "windows"

@@ -1,6 +1,6 @@
 //! Tes dari `w12ui_logic_test.cpp` (baris 1–141) untuk helper UI murni: warna, pintasan Win/Start, pil, baterai, teks USB. Status: ditulis; hasil uji ada di laporan.
 //! Dijalankan dengan `cargo test --test ui_logic`.
-use w12::ui_logic::{
+use aether_rs::ui_logic::{
     w12_average_rgb, w12_battery_alert, w12_can_capture_win_key, w12_can_trim_native_start_working_set,
     w12_decode_windows_accent, w12_should_show_pill, w12_start_context_from_hit, w12_start_shortcut_action,
     w12_tint_surface, w12_usb_eject_fail_text, W12Rgb8, W12StartContextRef, W12_CTX_APP, W12_CTX_NONE,
@@ -136,4 +136,85 @@ fn teks_gagal_usb_menyebut_pengambil_veto() {
     assert_eq!(wide_to_string(&t), "Device is in use");
     w12_usb_eject_fail_text(false, 31, None, &mut t);
     assert_eq!(wide_to_string(&t), "Failed to eject (CM 31)");
+}
+
+#[test]
+fn wallpaper_accent_dominan_mengikuti_warna() {
+    let make_bgra = |r: u8, g: u8, b: u8, n: usize| -> Vec<u8> {
+        let mut px = Vec::with_capacity(n * 4);
+        for _ in 0..n {
+            px.extend_from_slice(&[b, g, r, 255]);
+        }
+        px
+    };
+    // Blue-dominant wallpaper (even with dark areas) -> blue dominant
+    let mut blue_px = make_bgra(25, 115, 235, 70);
+    blue_px.extend(make_bgra(15, 15, 18, 30));
+    let (br, bg, bb) = aether_rs::app_frame::dominant_wallpaper_rgb(&blue_px, (0, 0, 0)).unwrap();
+    assert!(bb > br && bb > bg, "expected blue dominant, got ({br},{bg},{bb})");
+    let (hr, hg, hb) = aether_rs::app_frame::harmonize_accent(br, bg, bb, true);
+    assert!(hb > hr && hb >= hg);
+
+    // Red-dominant wallpaper -> red dominant
+    let red_px = make_bgra(210, 42, 48, 100);
+    let (rr, rg, rb) = aether_rs::app_frame::dominant_wallpaper_rgb(&red_px, (0, 0, 0)).unwrap();
+    assert!(rr > rg && rr > rb, "expected red dominant, got ({rr},{rg},{rb})");
+
+    // Purple-dominant wallpaper -> purple (R & B > G)
+    let purp_px = make_bgra(150, 55, 220, 100);
+    let (pr, pg, pb) = aether_rs::app_frame::dominant_wallpaper_rgb(&purp_px, (0, 0, 0)).unwrap();
+    assert!(pb > pg && pr > pg, "expected purple dominant, got ({pr},{pg},{pb})");
+
+    // Neutral gray wallpaper -> None (falls back to Windows system accent)
+    let gray_px = make_bgra(80, 82, 84, 100);
+    assert!(aether_rs::app_frame::dominant_wallpaper_rgb(&gray_px, (0, 0, 0)).is_none());
+
+    // High contrast foreground text check
+    assert_eq!(aether_rs::app_frame::contrast_on_accent(220, 220, 255), (0, 0, 0));
+    assert_eq!(aether_rs::app_frame::contrast_on_accent(30, 50, 140), (255, 255, 255));
+}
+
+#[test]
+fn jam_universal_zona_dan_format() {
+    use aether_rs::ui_logic::{w12_format_time, w12_parse_win_time_fmt, w12_tz_label};
+
+    // Indonesian locale/geo keeps familiar WIB/WITA/WIT even with English Windows UI
+    assert_eq!(w12_tz_label("SE Asia Standard Time", false, 420, "id-ID", "ID", 0), "WIB");
+    assert_eq!(w12_tz_label("SE Asia Standard Time", false, 420, "en-US", "ID", 0), "WIB");
+    assert_eq!(w12_tz_label("Singapore Standard Time", false, 480, "id-ID", "ID", 0), "WITA");
+    assert_eq!(w12_tz_label("Tokyo Standard Time", false, 540, "id-ID", "ID", 0), "WIT");
+
+    // International users on the exact same UTC+7/+8/+9 offsets get their own abbreviations (zero collision!)
+    assert_eq!(w12_tz_label("SE Asia Standard Time", false, 420, "th-TH", "TH", 0), "ICT");
+    assert_eq!(w12_tz_label("Singapore Standard Time", false, 480, "en-SG", "SG", 0), "SGT");
+    assert_eq!(w12_tz_label("Singapore Standard Time", false, 480, "ms-MY", "MY", 0), "MYT");
+    assert_eq!(w12_tz_label("China Standard Time", false, 480, "zh-CN", "CN", 0), "CST");
+    assert_eq!(w12_tz_label("China Standard Time", false, 480, "zh-HK", "HK", 0), "HKT");
+    assert_eq!(w12_tz_label("Tokyo Standard Time", false, 540, "ja-JP", "JP", 0), "JST");
+    assert_eq!(w12_tz_label("Korea Standard Time", false, 540, "ko-KR", "KR", 0), "KST");
+
+    // Worldwide DST-aware zones
+    assert_eq!(w12_tz_label("Eastern Standard Time", false, -300, "en-US", "US", 0), "EST");
+    assert_eq!(w12_tz_label("Eastern Standard Time", true, -240, "en-US", "US", 0), "EDT");
+    assert_eq!(w12_tz_label("Pacific Standard Time", false, -480, "en-US", "US", 0), "PST");
+    assert_eq!(w12_tz_label("GMT Standard Time", false, 0, "en-GB", "GB", 0), "GMT");
+    assert_eq!(w12_tz_label("GMT Standard Time", true, 60, "en-GB", "GB", 0), "BST");
+    assert_eq!(w12_tz_label("W. Europe Standard Time", false, 60, "de-DE", "DE", 0), "CET");
+    assert_eq!(w12_tz_label("W. Europe Standard Time", true, 120, "de-DE", "DE", 0), "CEST");
+    assert_eq!(w12_tz_label("India Standard Time", false, 330, "en-IN", "IN", 0), "IST");
+
+    // Explicit UTC offset & Hidden modes
+    assert_eq!(w12_tz_label("SE Asia Standard Time", false, 420, "id-ID", "ID", 1), "UTC+7");
+    assert_eq!(w12_tz_label("India Standard Time", false, 330, "en-IN", "IN", 1), "UTC+5:30");
+    assert_eq!(w12_tz_label("UTC", false, 0, "en-US", "US", 1), "UTC");
+    assert_eq!(w12_tz_label("SE Asia Standard Time", false, 420, "id-ID", "ID", 2), "");
+
+    // Time format parsing & formatting (System / 24h / 12h + optional seconds)
+    assert_eq!(w12_parse_win_time_fmt("HH.mm"), (true, "."));
+    assert_eq!(w12_parse_win_time_fmt("h:mm tt"), (false, ":"));
+    assert_eq!(w12_format_time(14, 5, 9, 0, false, true, "."), "14.05");
+    assert_eq!(w12_format_time(14, 5, 9, 1, false, false, "."), "14:05");
+    assert_eq!(w12_format_time(14, 5, 9, 1, true, false, ":"), "14:05:09");
+    assert_eq!(w12_format_time(14, 5, 9, 2, false, true, ":"), "2:05 PM");
+    assert_eq!(w12_format_time(0, 5, 9, 2, true, true, ":"), "12:05:09 AM");
 }

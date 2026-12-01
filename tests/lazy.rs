@@ -6,8 +6,8 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{GetLastError, HMODULE};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 
-use w12::sync::SyncCell;
-use w12::{w12_lazy, w12_lazy_void};
+use aether_rs::sync::SyncCell;
+use aether_rs::{w12_lazy, w12_lazy_void};
 
 // Slot DLL per pembungkus (sumber: `static` di w12lazy_test.cpp).
 static G_HK32: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));

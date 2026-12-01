@@ -41,8 +41,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, GW_OWNER, SW_HIDE,
 };
 
-use w12::gov_logic::{GovernorConfig, GovernorProfile, GB};
-use w12::log::{exe_dir, timestamp};
+use aether_rs::gov_logic::{GovernorConfig, GovernorProfile, GB};
+use aether_rs::log::{exe_dir, timestamp};
 
 // D3DKMT berada di gdi32.dll; modul Wdk tidak diaktifkan di Cargo.toml, jadi dideklarasikan langsung.
 #[link(name = "gdi32")]

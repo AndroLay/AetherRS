@@ -1,6 +1,6 @@
-//! Bin aethertaskmgr: titik masuk Task Manager AetherRS (w12::taskmgr::run).
+//! Bin aethertaskmgr: titik masuk Task Manager AetherRS (aether_rs::taskmgr::run).
 #![windows_subsystem = "windows"]
 
 fn main() {
-    std::process::exit(w12::taskmgr::run());
+    std::process::exit(aether_rs::taskmgr::run());
 }
