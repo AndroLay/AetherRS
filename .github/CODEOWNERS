@@ -11,6 +11,7 @@
 /crates/aether-island-sdk/
 /crates/aether-theme/
 /crates/aether-tz/
+/crates/aether-ical/
 /apps/aether-island-ctl/
 /src/shell/notch.rs
 /docs/ISLAND_BLUEPRINT.md

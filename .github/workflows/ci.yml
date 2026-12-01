@@ -42,6 +42,7 @@ jobs:
           cargo test -p aether-island-sdk
           cargo test -p aether-theme
           cargo test -p aether-tz
+          cargo test -p aether-ical
           cargo test -p aether-island-ctl
 
       - name: Run full workspace test suite

@@ -1229,14 +1229,27 @@ fn nt_draw_peek(w: f32, h: f32) {
     let p = *PALETTE.borrow();
     let cy = h * 0.5;
     if !nt_has_media() {
-        // no media: clock, date, network, battery
+        // no media: clock, upcoming synced calendar event (if imminent) or date, network, battery
         let mut x = sf(18.0);
         let tz = TIME_TZ.borrow().clone();
         let tw = measure_text(&tz, TF_BS.borrow().as_ref());
         text(&tz, TF_BS.borrow().as_ref(), x, 0.0, x + tw + sf(2.0), h, p.text, 1.0);
         x += tw + sf(12.0);
+        let right_lim = w - sf(96.0);
+        if super::cal_sync::notch_alerts_enabled() {
+            if let Some((ev, delta)) = super::cal_sync::next_imminent() {
+                let dr = sf(3.0);
+                fill_rr(x, cy - dr, x + dr * 2.0, cy + dr, dr, p.accent, 1.0);
+                x += sf(10.0);
+                let line = format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title);
+                let fitted = nt_fit(&line, TF_S.borrow().as_ref(), (right_lim - x).max(sf(24.0)));
+                text(&fitted, TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
+                nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
+                return;
+            }
+        }
         let ds = DATE_SHORT.borrow().clone();
-        text(&ds, TF_S.borrow().as_ref(), x, 0.0, w - sf(96.0), h, p.sub, 1.0);
+        text(&ds, TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.sub, 1.0);
         nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
         return;
     }
@@ -1789,11 +1802,11 @@ fn nt_draw_open(w: f32, h: f32) {
     let pad = sf(12.0);
     let t0 = pad;
     let t1 = pad + sf(30.0);
-    const TL: [&str; 4] = ["Home", "Timer", "Notes", "Notifications"];
-    const TG: [u16; 4] = [0xE80F, 0xE916, 0xE70B, 0xEA8F];
+    const TL: [&str; 5] = ["Home", "Timer", "Notes", "Notifications", "Calendar"];
+    const TG: [u16; 5] = [0xE80F, 0xE916, 0xE70B, 0xEA8F, 0xE787];
     let tab = NT_TAB.get();
     let mut x = pad;
-    for i in 0..4usize {
+    for i in 0..5usize {
         let on = tab == i as i32;
         let fb = if on { TF_SS.borrow() } else { TF_S.borrow() };
         let f = fb.as_ref();
@@ -1843,6 +1856,8 @@ fn nt_draw_open(w: f32, h: f32) {
         nt_timer_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_NOTIF {
         nt_notif_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_CAL {
+        nt_cal_tab(pad, b0, w - pad, b1);
     } else {
         nt_notes_tab(pad, b0, w - pad, b1);
     }
@@ -2103,7 +2118,12 @@ fn nt_act(id: i32) {
     }
     if id == NI_BODY || (id == NI_MEDIA && st != NT_OPEN) {
         if st != NT_OPEN {
-            nt_open(if st == NT_HUD && NT_HUD_KIND.get() == HUD_MSG { NTT_TIMER } else { NTT_HOME });
+            let target_tab = if st == NT_HUD && NT_HUD_KIND.get() == HUD_MSG {
+                if NT_MSG_GLYPH.get() == 0xE787 { NTT_CAL } else { NTT_TIMER }
+            } else {
+                NTT_HOME
+            };
+            nt_open(target_tab);
         }
         return;
     }
@@ -2218,11 +2238,25 @@ fn nt_act(id: i32) {
     }
     if id == NI_MUTE {
         qs_toggle_mute(); // the new value also arrives via WM_VOLCHG
-    } else if (NI_TAB..NI_TAB + 4).contains(&id) {
+    } else if (NI_TAB..NI_TAB + 5).contains(&id) {
         NT_TAB.set(id - NI_TAB);
         NT_SET.set(false);
         if NT_TAB.get() == NTT_NOTES {
             nt_notes_load();
+        }
+    } else if id == NI_CAL_SYNC {
+        super::cal_sync::sync_async();
+    } else if id == NI_CAL_FEEDS {
+        let p = super::cal_sync::ensure_calendars_file();
+        nt_close(false);
+        shell_open(&p.to_string_lossy());
+        return;
+    } else if (NI_CAL_EV..NI_CAL_EV + 4).contains(&id) {
+        let url = NT_CAL_URLS.borrow()[(id - NI_CAL_EV) as usize].clone();
+        if !url.is_empty() {
+            nt_close(false);
+            shell_open(&url);
+            return;
         }
     } else if id == NI_RING || id == NI_PMTOG || id == NI_PMGO {
         pm_toggle();
@@ -2295,8 +2329,8 @@ fn nt_key(vk: VIRTUAL_KEY) {
     } else if vk == VK_TAB {
         let raw = unsafe { GetKeyState(VK_SHIFT.0 as i32) };
         let shift = ((raw as u16) & 0x8000) != 0;
-        let step = if shift { 3 } else { 1 };
-        NT_TAB.set((NT_TAB.get() + step) % 4);
+        let step = if shift { 4 } else { 1 };
+        NT_TAB.set((NT_TAB.get() + step) % 5);
         if NT_TAB.get() == NTT_NOTES {
             nt_notes_load();
         }
@@ -3182,5 +3216,86 @@ fn nt_open_notif_app(n: &NtNotif) {
         shell_open("ms-actioncenter:");
     } else {
         shell_open(&format!("shell:AppsFolder\\{}", n.aumid));
+    }
+}
+
+/// Calendar tab in the open notch: synced Google / Outlook / iCloud / local .ics schedule.
+const NTT_CAL: i32 = 4;
+const NI_CAL_SYNC: i32 = 120;
+const NI_CAL_FEEDS: i32 = 121;
+const NI_CAL_EV: i32 = 122; // 122..125 (up to 4 upcoming rows)
+
+static NT_CAL_URLS: SyncCell<RefCell<[String; 4]>> = SyncCell::new(RefCell::new([
+    String::new(),
+    String::new(),
+    String::new(),
+    String::new(),
+]));
+
+fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    nt_card(l, t, r, b);
+    let pad = sf(12.0);
+    let feeds = super::cal_sync::feed_count();
+    let header = if feeds == 0 {
+        "Calendar schedule".to_string()
+    } else if feeds == 1 {
+        "Upcoming schedule \u{00B7} 1 feed".to_string()
+    } else {
+        format!("Upcoming schedule \u{00B7} {feeds} feeds")
+    };
+    text(&header, TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(160.0), t + pad + sf(18.0), p.sub, 1.0);
+    nt_button(r - pad - sf(150.0), t + sf(8.0), r - pad - sf(78.0), t + sf(32.0), "Sync", NI_CAL_SYNC, false);
+    nt_button(r - pad - sf(72.0), t + sf(8.0), r - pad, t + sf(32.0), "Feeds", NI_CAL_FEEDS, false);
+
+    {
+        let mut urls = NT_CAL_URLS.borrow_mut();
+        for u in urls.iter_mut() {
+            u.clear();
+        }
+    }
+
+    let top = t + sf(42.0);
+    if feeds == 0 {
+        let cy = (top + b) * 0.5;
+        let cx = (l + r) * 0.5;
+        glyph(0xE787, TF_GLYPH_LG.borrow().as_ref(), cx, cy - sf(26.0), sf(14.0), p.accent, 1.0);
+        wf_text_c("Connect Google Calendar, Outlook, or iCloud", TF_SS.borrow().as_ref(), cx, cy - sf(6.0), cy + sf(14.0), &p.text);
+        wf_text_c("Paste private .ics link(s) in calendars.txt \u{2014} 100% local, zero OAuth server", TF_XS.borrow().as_ref(), cx, cy + sf(14.0), cy + sf(32.0), &p.sub);
+        nt_button(cx - sf(68.0), cy + sf(38.0), cx + sf(68.0), cy + sf(64.0), "Connect feeds", NI_CAL_FEEDS, true);
+        return;
+    }
+
+    let list = super::cal_sync::upcoming_list(4);
+    if list.is_empty() {
+        let cy = (top + b) * 0.5;
+        let cx = (l + r) * 0.5;
+        glyph(0xE787, TF_GLYPH_LG.borrow().as_ref(), cx, cy - sf(14.0), sf(14.0), p.sub, 1.0);
+        wf_text_c("No upcoming events today or tomorrow", TF_S.borrow().as_ref(), cx, cy + sf(6.0), cy + sf(24.0), &p.sub);
+        return;
+    }
+
+    let row_h = ((b - pad - top) / 4.0).clamp(sf(26.0), sf(34.0));
+    let mut urls = NT_CAL_URLS.borrow_mut();
+    for (i, (ev, is_today)) in list.iter().enumerate() {
+        let ry = top + i as f32 * row_h;
+        let has_join = ev.meeting_url.is_some();
+        if let Some(u) = &ev.meeting_url {
+            urls[i] = u.clone();
+            nt_hover(l + pad - sf(4.0), ry, r - pad + sf(4.0), ry + row_h - sf(2.0), sf(8.0), NI_CAL_EV + i as i32);
+        }
+        let bar_c = if *is_today { p.accent } else { p.sub };
+        fill_rr(l + pad, ry + sf(5.0), l + pad + sf(3.0), ry + row_h - sf(7.0), sf(1.5), bar_c, 1.0);
+        let when = format!("{} \u{00B7} {}", if *is_today { "Today" } else { "Tomorrow" }, ev.time_label());
+        let when_w = sf(122.0);
+        text(&when, TF_XS.borrow().as_ref(), l + pad + sf(10.0), ry, l + pad + sf(10.0) + when_w, ry + row_h - sf(2.0), p.sub, 1.0);
+        let title_r = if has_join { r - pad - sf(64.0) } else { r - pad };
+        let title_l = l + pad + sf(14.0) + when_w;
+        let fitted = nt_fit(&ev.title, TF_S.borrow().as_ref(), (title_r - title_l).max(sf(40.0)));
+        text(&fitted, TF_S.borrow().as_ref(), title_l, ry, title_r, ry + row_h - sf(2.0), p.text, 1.0);
+        if has_join {
+            fill_rr(r - pad - sf(56.0), ry + sf(4.0), r - pad, ry + row_h - sf(6.0), sf(8.0), p.accent, 1.0);
+            wf_text_c("Join", TF_XS.borrow().as_ref(), r - pad - sf(28.0), ry + sf(4.0), ry + row_h - sf(6.0), &p.accent_ink);
+        }
     }
 }

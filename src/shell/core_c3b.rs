@@ -132,6 +132,7 @@ pub fn settings_reload() {
         let _ = w12_invalidate(PAN.get(), None, false);
     }
     base_update(true);
+    super::cal_sync::sync_async();
     super::notch::notch_invalidate();
     log("settings: settings.ini dimuat ulang dari AetherRS Settings");
 }

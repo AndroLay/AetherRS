@@ -76,3 +76,5 @@ pub use aether_island_sdk as island_sdk;
 pub use aether_theme as theme;
 /// Re-export of the zero-dependency universal Windows time-zone & clock formatter crate.
 pub use aether_tz as tz;
+/// Re-export of the zero-dependency RFC 5545 iCalendar parser (Google/Outlook/iCloud .ics).
+pub use aether_ical as ical;

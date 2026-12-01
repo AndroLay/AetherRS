@@ -72,6 +72,9 @@ pub fn on_timer(id: i32) {
                 super::calendar::cal_today();
                 invalidate_pan();
             }
+            if let Some(msg) = super::cal_sync::poll_notch_reminder() {
+                super::notch::notch_alert(&msg, 0xE787, false, 6000);
+            }
             notch_invalidate();
         }
         T_STATUS => {
@@ -96,6 +99,15 @@ pub fn on_timer(id: i32) {
             }
             // Fase 4 Task 7: stopHosts= hanya mode shell; ikut tick 10 dtk ini (tanpa timer baru).
             stop_hosts_tick();
+            // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
+            {
+                static CAL_SYNC_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let cn = CAL_SYNC_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                if cn >= 90 {
+                    CAL_SYNC_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
+                    super::cal_sync::sync_async();
+                }
+            }
             // Gentle idle RAM trim every 60s (6 x 10s) when all panels/flyouts are closed so
             // background slideshow, file-search index, and icon caches never leave working set bloated.
             if PANEL_OPEN.get() < 0 {
@@ -1092,6 +1104,13 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::notch::notch_invalidate();
             return LRESULT(0);
         }
+        WM_W12_CALSYNC => {
+            if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
+                let _ = w12_invalidate(PAN.get(), None, false);
+            }
+            super::notch::notch_invalidate();
+            return LRESULT(0);
+        }
         WM_TIMER => {
             on_timer(wp.0 as i32);
             return LRESULT(0);
@@ -1810,6 +1829,7 @@ pub fn w_win_main() -> i32 {
     media_tick();
     super::net_watch::start();
     super::notif_worker::start(MSG.get());
+    super::cal_sync::init_and_sync();
     set_timer(T_TRIM, 4000);
     set_timer(T_FGPOLL, 500);
     set_timer(T_WALLPAPER, 15000);

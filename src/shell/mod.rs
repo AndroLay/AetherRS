@@ -33,6 +33,7 @@ pub mod tasks_ui;
 pub mod panel;
 pub mod widgets;
 pub mod calendar;
+pub mod cal_sync;
 pub mod gesture_ui;
 pub mod filesearch;
 pub mod usb;
