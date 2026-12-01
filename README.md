@@ -204,15 +204,15 @@ Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `
 
 AetherRS is evolving its native top-edge notch into **Aether Island** — an event-driven floating Activity Hub powered by a **zero-dependency Rust SDK** (`crates/aether-island-sdk`) and local Windows Named Pipe (`\\.\pipe\aether-island`).
 
-Any build script, Git hook, Docker job, or AI coding agent (**Codex, Claude Code, Antigravity**) can publish structured live activities with zero background overhead:
+Any build script, Git hook, Docker job, or local AI coding agent can publish structured live activities with zero background overhead:
 
 ```powershell
-# Publish a live AI agent / build activity to Aether Island (or preview JSON with --dry-run)
-aether-island-ctl push --id agent-1 --app codex --category ai-agent --state waiting `
-  --priority high --title "Codex" --subtitle "Waiting for approval" --progress 75 --dry-run
+# Publish a live build or AI agent activity to Aether Island (or preview JSON with --dry-run)
+aether-island-ctl push --id build-1 --app cargo --category developer --state running `
+  --priority high --title "Release Build" --subtitle "Compiling aether-rs" --progress 75 --dry-run
 
 # Dismiss when complete
-aether-island-ctl dismiss --id agent-1
+aether-island-ctl dismiss --id build-1
 ```
 
 Read the full specification and layered roadmap in [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md).

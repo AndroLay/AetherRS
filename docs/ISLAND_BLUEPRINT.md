@@ -1,8 +1,8 @@
 # Aether Island for Windows — Product & Technical Blueprint
 
-This specification defines how AetherRS evolves its native **Notch** (`src/shell/notch.rs`) into a **system-level Aether Island for Windows** — designed to rival and surpass mobile Aether Island implementations while staying **native, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
+This specification defines how AetherRS evolves its native top-edge **Notch** (`src/shell/notch.rs`) into **Aether Island** — an original, system-level **Windows Floating Activity Hub** that stays **100% native Rust, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
 
-Unlike iOS (where Aether Island is tied to Apple silicon, Face ID hardware, and ActivityKit), a Aether Island for Windows works best as a **native desktop Activity Hub** integrated with Win32, WinRT, local Named Pipe IPC, hardware telemetry, and developer/AI workflows.
+Designed from the ground up for Windows desktops and laptops, Aether Island integrates directly with Win32, Direct2D, WinRT, local Named Pipe IPC (`\\.\pipe\aether-island`), hardware telemetry, and developer/automation workflows.
 
 ---
 
@@ -56,13 +56,13 @@ Unlike iOS (where Aether Island is tied to Apple silicon, Face ID hardware, and 
 ### 10. Gaming & Entertainment *(Layer 2 — P1 / P2)*
 - Game mode non-intrusive behavior, Discord voice status, recording indicator, launcher download progress, and optional telemetry when supported by driver/overlay integration.
 
-### 11. Developer & AI Agent Center *(Layer 3 — Signature Windows Differentiator)*
-- **Developer workflows:** Git branch/dirty status, Cargo/build progress, test runs & results, CI/CD pipelines, Docker containers, SSH/terminal sessions, and API health checks.
-- **AI Agent Monitor:** Live operational status for **Codex, Claude Code, Antigravity**, and custom agents (`Preparing`, `Thinking`, `Running tool`, `Reading files`, `Editing code`, `Running tests`, `Waiting for approval`, `Completed`, `Failed`), token/context progress, and task queue — without dumping private chain-of-thought.
+### 11. Developer &amp; AI Agent Center *(Layer 3 — Signature Windows Differentiator)*
+- **Developer workflows:** Git branch/dirty status, Cargo/build progress, test runs &amp; results, CI/CD pipelines, Docker containers, SSH/terminal sessions, and API health checks.
+- **AI Agent Monitor:** Live operational status for local CLI/coding agents (`Preparing`, `Thinking`, `Running tool`, `Reading files`, `Editing code`, `Running tests`, `Waiting for approval`, `Completed`, `Failed`), token/context progress, and task queue — without dumping private internal prompts.
 - Powered immediately by **`aether-island-ctl.exe`** (already available in `apps/aether-island-ctl/`).
 
-### 12. Explicitly Excluded (Not Suited for Windows)
-- Literal clones of Apple-exclusive hardware features: Face ID animation, Apple Pay/NFC, Apple Watch pairing, Car Key, SIM alerts, or flashlight indicators. Where meaningful, adapt to Windows equivalents (Windows Hello status, Nearby Share, laptop charging, Windows Focus).
+### 12. Explicitly Out of Scope (Non-Desktop Features)
+- Hardware-specific smartphone features that do not belong on a Windows PC (biometric spoofing, mobile NFC payment overlays, cellular SIM alerts, or flashlight indicators). Aether Island focuses strictly on authentic Windows desktop capabilities (Windows Hello status, Nearby Share, laptop charging, Windows Focus, and developer workflows).
 
 ---
 
@@ -72,7 +72,7 @@ Unlike iOS (where Aether Island is tied to Apple silicon, Face ID hardware, and 
 | :--- | :--- | :--- |
 | **Layer 1 — Essential Island** | **P0** | Standalone `aetherisland.exe` option, Compact/Minimal/Expanded/Stack UI, `aether-island-sdk` Named Pipe listener, Media GSMTC, Notifications, Timer/Pomodoro, File Transfer (`aetherfiles`/`aethercopy`), Battery/Volume/Brightness/Privacy HUD, Shortcuts. |
 | **Layer 2 — Smart Island** | **P1** | System Performance Center (CPU/GPU/RAM/Net/Battery), Bluetooth & USB device status, Calendar/Meetings, Discord/Teams integration, Browser download bridge, Gaming profile. |
-| **Layer 3 — Developer & Plugin Island** | **P1–P2** | `aether-island-ctl` hooks for Git/Cargo/Docker/CI/CD & AI Agents (Codex/Claude/Antigravity), optional Flight/Delivery/Smart Home community plugins via SDK. |
+| **Layer 3 — Developer & Plugin Island** | **P1–P2** | `aether-island-ctl` hooks for Git/Cargo/Docker/CI/CD & local AI Agents, optional Flight/Delivery/Smart Home community plugins via SDK. |
 
 ---
 
@@ -81,15 +81,15 @@ Unlike iOS (where Aether Island is tied to Apple silicon, Face ID hardware, and 
 Endpoint: `\\.\pipe\aether-island` — single-line UTF-8 JSON per message.
 
 ```json
-{"v":1,"op":"upsert","id":"agent-1","app":"codex","category":"ai-agent","priority":"high","state":"waiting-approval","ttl_ms":0,"title":"Codex Agent","subtitle":"Approve database migration?","progress":0.8000}
+{"v":1,"op":"upsert","id":"build-1","app":"cargo","category":"developer","priority":"high","state":"running","ttl_ms":0,"title":"Release Build","subtitle":"Compiling aether-rs","progress":0.8000}
 ```
 
 Quick CLI example using `aether-island-ctl.exe`:
 
 ```powershell
-# Push an AI agent status
-aether-island-ctl push --id agent-1 --app codex --category ai-agent --state waiting --priority high --title "Codex" --subtitle "Waiting for approval" --progress 80
+# Push a live build or AI agent status
+aether-island-ctl push --id build-1 --app cargo --category developer --state running --priority high --title "Release Build" --subtitle "Compiling aether-rs" --progress 80
 
 # Dismiss when complete
-aether-island-ctl dismiss --id agent-1
+aether-island-ctl dismiss --id build-1
 ```
