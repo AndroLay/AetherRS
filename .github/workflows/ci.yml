@@ -18,6 +18,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Add MSYS2 / MinGW windres to PATH
+        shell: pwsh
+        run: |
+          foreach ($p in @('C:\msys64\ucrt64\bin', 'C:\msys64\mingw64\bin', 'C:\mingw64\bin')) {
+            if (Test-Path (Join-Path $p 'windres.exe')) {
+              Add-Content -Path $env:GITHUB_PATH -Value $p
+              break
+            }
+          }
+
       - name: Install Rust GNU toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
