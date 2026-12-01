@@ -448,21 +448,23 @@ impl View {
             self.start_anim();
         }
         self.trim_cache();
-        let mut want = Vec::new();
-        let mut neigh = vec![Some(i)];
-        for d in 1..=3usize {
-            neigh.push(i.checked_add(d));
-            neigh.push(i.checked_sub(d));
-        }
-        for j in neigh.into_iter().flatten() {
-            if let Some(p) = self.list.get(j) {
-                if !self.cache.iter().any(|c| c.path == *p) {
-                    want.push(p.clone());
-                }
+        let mut want: Vec<(String, bool)> = Vec::new();
+        if let Some(p) = self.list.get(i) {
+            if !self.cache.iter().any(|c| c.path == *p && c.w > 0) {
+                want.push((p.clone(), false));
             }
         }
-        if self.slideshow && i + 1 >= self.list.len() && !self.list.is_empty() && !self.cache.iter().any(|c| c.path == self.list[0]) {
-            want.push(self.list[0].clone());
+        // Only decode lightweight 96x68 thumbnails (~26 KB) for neighboring filmstrip items.
+        if self.filmstrip {
+            for d in 1..=3usize {
+                for j in [i.checked_add(d), i.checked_sub(d)].into_iter().flatten() {
+                    if let Some(p) = self.list.get(j) {
+                        if !self.thumb_bmps.contains_key(p) && !self.cache.iter().any(|c| c.path == *p && !c.thumb.is_empty()) {
+                            want.push((p.clone(), true));
+                        }
+                    }
+                }
+            }
         }
         img::request(self.h, want);
         if self.cur.is_none() {
@@ -475,18 +477,16 @@ impl View {
     }
 
     fn trim_cache(&mut self) {
-        let mut keep: Vec<&String> = Vec::new();
-        for d in 0..=4usize {
-            for j in [self.idx.checked_add(d), self.idx.checked_sub(d)].into_iter().flatten() {
-                if let Some(p) = self.list.get(j) {
-                    keep.push(p);
-                }
-            }
+        // Keep only the active full-res image in memory; neighbors keep tiny 96x68 thumbnails only.
+        let active_path = self.path().map(str::to_string);
+        self.cache.retain(|c| {
+            let is_cur = active_path.as_deref() == Some(c.path.as_str());
+            is_cur || (c.px.is_empty() && !c.thumb.is_empty())
+        });
+        if self.cache.len() > 16 {
+            let keep_from = self.cache.len().saturating_sub(16);
+            self.cache.drain(..keep_from);
         }
-        if let Some(p0) = self.list.first() {
-            keep.push(p0);
-        }
-        self.cache.retain(|c| keep.contains(&&c.path));
         self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
     }
 
@@ -531,9 +531,14 @@ impl View {
             return;
         }
         let d = Rc::new(d);
-        self.cache.retain(|c| c.path != d.path);
-        self.cache.push(d.clone());
-        if self.path() == Some(d.path.as_str()) && self.cur.is_none() {
+        let has_full = d.w > 0 || d.err.is_some();
+        if has_full {
+            self.cache.retain(|c| c.path != d.path);
+            self.cache.push(d.clone());
+        } else if !self.cache.iter().any(|c| c.path == d.path) {
+            self.cache.push(d.clone());
+        }
+        if has_full && self.path() == Some(d.path.as_str()) && self.cur.is_none() {
             self.cur = Some(d);
             self.bmp = None;
             self.kill(T_LOAD);
@@ -543,6 +548,7 @@ impl View {
             self.start_anim();
             self.fit = true;
             self.layout_zoom();
+            self.title();
             self.refresh_info();
             self.redraw();
         } else if self.filmstrip_shown() {
@@ -553,7 +559,19 @@ impl View {
 
     fn title(&self) {
         let t = match self.path() {
-            Some(p) => format!("{} - Photos", img::name_of(p)),
+            Some(p) => {
+                let name = img::name_of(p);
+                let pos = if self.list.len() > 1 {
+                    format!(" ({}/{})", self.idx + 1, self.list.len())
+                } else {
+                    String::new()
+                };
+                let dims = self
+                    .shown()
+                    .map(|d| format!(" · {}×{}", d.src_w, d.src_h))
+                    .unwrap_or_default();
+                format!("{name}{pos}{dims} - Photos")
+            }
             None => "Photos".to_string(),
         };
         let wz = windows::core::HSTRING::from(t);

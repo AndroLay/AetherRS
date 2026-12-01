@@ -1,16 +1,19 @@
 //! Photos drawing: Direct2D window target, DirectWrite text, and the painter for the viewer.
 //! Everything is drawn in physical pixels (the target runs at 96 DPI); layout sizes are DIP * scale.
 
-use windows::core::{w, Interface, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
+};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::img::MAX_SIDE;
 use super::{Hit, View};
 
 pub const BAR: f32 = 48.0;
@@ -32,10 +35,20 @@ pub struct Fmts {
 pub struct Gfx {
     factory: ID2D1Factory,
     dw: IDWriteFactory,
-    pub rt: Option<ID2D1HwndRenderTarget>,
-    dc: Option<ID2D1DeviceContext>,
+    pub rt: Option<ID2D1DCRenderTarget>,
+    mem_dc: HDC,
+    dib: HBITMAP,
+    old_bmp: HGDIOBJ,
+    buf_w: i32,
+    buf_h: i32,
     fmts: Option<Fmts>,
     fmt_scale: f32,
+}
+
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        self.free_dib();
+    }
 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -115,7 +128,77 @@ impl Gfx {
         unsafe {
             let factory = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
             let dw = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-            Some(Gfx { factory, dw, rt: None, dc: None, fmts: None, fmt_scale: 0.0 })
+            Some(Gfx {
+                factory,
+                dw,
+                rt: None,
+                mem_dc: HDC::default(),
+                dib: HBITMAP::default(),
+                old_bmp: HGDIOBJ::default(),
+                buf_w: 0,
+                buf_h: 0,
+                fmts: None,
+                fmt_scale: 0.0,
+            })
+        }
+    }
+
+    fn free_dib(&mut self) {
+        // SAFETY: GDI handles owned by this struct on the UI thread.
+        unsafe {
+            if !self.mem_dc.0.is_null() {
+                if !self.old_bmp.0.is_null() {
+                    SelectObject(self.mem_dc, self.old_bmp);
+                    self.old_bmp = HGDIOBJ::default();
+                }
+                if !self.dib.0.is_null() {
+                    let _ = DeleteObject(self.dib.into());
+                    self.dib = HBITMAP::default();
+                }
+                let _ = DeleteDC(self.mem_dc);
+                self.mem_dc = HDC::default();
+            }
+            self.buf_w = 0;
+            self.buf_h = 0;
+        }
+    }
+
+    fn ensure_dib(&mut self, w: i32, h: i32) -> bool {
+        let (w, h) = (w.max(1), h.max(1));
+        if !self.mem_dc.0.is_null() && self.buf_w == w && self.buf_h == h {
+            return true;
+        }
+        self.free_dib();
+        // SAFETY: standard 32-bit top-down DIBSection for zero-DXGI Direct2D software rendering.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            if dc.0.is_null() {
+                return false;
+            }
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let Ok(dib) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                return false;
+            };
+            let old = SelectObject(dc, dib.into());
+            self.mem_dc = dc;
+            self.dib = dib;
+            self.old_bmp = old;
+            self.buf_w = w;
+            self.buf_h = h;
+            true
         }
     }
 
@@ -133,32 +216,35 @@ impl Gfx {
         })
     }
 
-    /// Create the window target and text formats when missing. Returns false when Direct2D is unusable.
+    /// Create the lightweight software DCRenderTarget + DIB backbuffer (0 MB DXGI/D3D overhead, 100% crisp).
     pub fn ensure(&mut self, h: HWND, scale: f32) -> bool {
         if self.fmts.is_none() || self.fmt_scale != scale {
             self.fmts = self.make_fmts(scale).ok();
             self.fmt_scale = scale;
         }
+        let mut rc = RECT::default();
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = GetClientRect(h, &mut rc);
+        }
+        if rc.right <= 1 || rc.bottom <= 1 {
+            return false;
+        }
+        if !self.ensure_dib(rc.right, rc.bottom) {
+            return false;
+        }
         if self.rt.is_none() {
-            let mut rc = RECT::default();
-            // SAFETY: window owned by this thread; the property structs live for the call.
+            // SAFETY: single-threaded software DCRenderTarget avoids ~110 MB GPU driver commit.
             unsafe {
-                let _ = GetClientRect(h, &mut rc);
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
-                    r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
                     dpiX: 96.0,
                     dpiY: 96.0,
-                    ..Default::default()
+                    usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                    minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
                 };
-                let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                    hwnd: h,
-                    pixelSize: D2D_SIZE_U { width: rc.right.max(1) as u32, height: rc.bottom.max(1) as u32 },
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                };
-                if let Ok(rt) = self.factory.CreateHwndRenderTarget(&props, &hp) {
-                    MAX_SIDE.store(rt.GetMaximumBitmapSize().clamp(2048, 16384), std::sync::atomic::Ordering::Relaxed);
-                    self.dc = rt.cast::<ID2D1DeviceContext>().ok();
+                if let Ok(rt) = self.factory.CreateDCRenderTarget(&props) {
                     self.rt = Some(rt);
                 }
             }
@@ -166,16 +252,15 @@ impl Gfx {
         self.rt.is_some() && self.fmts.is_some()
     }
 
-    pub fn resize(&self, w: u32, h: u32) {
-        if let Some(rt) = &self.rt {
-            // SAFETY: valid target owned by this thread.
-            let _ = unsafe { rt.Resize(&D2D_SIZE_U { width: w.max(1), height: h.max(1) }) };
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if w > 1 && h > 1 {
+            let _ = self.ensure_dib(w as i32, h as i32);
         }
     }
 
     pub fn lost(&mut self) {
         self.rt = None;
-        self.dc = None;
+        self.free_dib();
     }
 
     /// Text width in pixels for the given format kind (0 = body, 1 = small).
@@ -242,13 +327,15 @@ impl P<'_> {
 
 pub const FILM_H: f32 = 66.0;
 
-/// Paint the whole window. Records hit rectangles in `v.hits`.
-pub fn paint(v: &mut View) {
+/// Paint the whole window into the software DIB backbuffer and blit to `hdc`. Records hit rectangles in `v.hits`.
+pub fn paint(v: &mut View, hdc: HDC) {
     if !v.gfx.ensure(v.h, v.scale) {
         return;
     }
     let s = v.scale;
     let (cw, ch) = v.client();
+    let (bw, bh) = (v.gfx.buf_w, v.gfx.buf_h);
+    let mem_dc = v.gfx.mem_dc;
     let pl = pal(v.dark);
     let shell = v.full;
     v.hits.clear();
@@ -265,6 +352,11 @@ pub fn paint(v: &mut View) {
         }
     }
     let Some(rtw) = v.gfx.rt.clone() else { return };
+    let bind_rc = RECT { left: 0, top: 0, right: bw, bottom: bh };
+    // SAFETY: mem_dc holds our valid 32-bit DIB section of size bw x bh.
+    if unsafe { rtw.BindDC(mem_dc, &bind_rc) }.is_err() {
+        return;
+    }
     let rt: &ID2D1RenderTarget = &rtw;
     let Some(fm) = v.gfx.fmts.clone() else { return };
     let f = &fm;
@@ -296,22 +388,16 @@ pub fn paint(v: &mut View) {
         let (hw, hh) = (d.w as f32 / 2.0, d.h as f32 / 2.0);
         let dest = rect(-hw, -hh, hw, hh);
         let eff = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
+        let mode = if eff >= 3.0 {
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+        } else {
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+        };
         // SAFETY: drawing between BeginDraw/EndDraw; clip popped below.
         unsafe {
             rt.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
             rt.SetTransform(&m);
-            if let Some(dc) = &v.gfx.dc {
-                let mode = if eff < 0.999 {
-                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
-                } else if eff < 3.0 && (eff - 1.0).abs() > 0.001 {
-                    D2D1_INTERPOLATION_MODE_LINEAR
-                } else {
-                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
-                };
-                dc.DrawBitmap(&bmp, Some(&dest), v.fade, mode, None, None);
-            } else {
-                rt.DrawBitmap(&bmp, Some(&dest), v.fade, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-            }
+            rt.DrawBitmap(&bmp, Some(&dest), v.fade, mode, None);
             rt.SetTransform(&Matrix3x2::identity());
             rt.PopAxisAlignedClip();
         }
@@ -423,13 +509,18 @@ pub fn paint(v: &mut View) {
         }
     }
 
-    // SAFETY: end of the frame begun above.
+    // SAFETY: end of the frame begun above, then blit crisp DIB to window DC.
     let res = unsafe { rt.EndDraw(None, None) };
     if let Err(e) = res {
         if e.code().0 == D2DERR_RECREATE_TARGET {
             v.gfx.lost();
             v.bmp = None;
             v.thumb_bmps.clear();
+        }
+    } else if !hdc.0.is_null() {
+        // SAFETY: hdc is valid from BeginPaint and mem_dc holds our DIB section.
+        unsafe {
+            let _ = BitBlt(hdc, 0, 0, bw, bh, Some(mem_dc), 0, 0, SRCCOPY);
         }
     }
 }

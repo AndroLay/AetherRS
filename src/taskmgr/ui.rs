@@ -31,6 +31,8 @@ pub(super) const ROW_H: f32 = 28.0;
 pub(super) const HEAD_H: f32 = 54.0;
 const T_SAMPLE: usize = 1;
 const T_STATUS: usize = 2;
+const T_INIT: usize = 3;
+const T_HEAVY: usize = 4;
 const WM_TRAY: u32 = WM_APP + 10;
 const TRAY_ID: u32 = 1;
 const ID_SEARCH: usize = 100;
@@ -56,7 +58,7 @@ pub(super) const COL_NET: u32 = 1 << 5;
 pub(super) const COL_GPU: u32 = 1 << 6;
 pub(super) const COL_GPU_ENG: u32 = 1 << 7;
 pub(super) const COL_POWER: u32 = 1 << 8;
-pub(super) const DEFAULT_PROC_COLS: u32 = COL_STATUS | COL_CPU | COL_MEM | COL_DISK | COL_NET;
+pub(super) const DEFAULT_PROC_COLS: u32 = COL_STATUS | COL_CPU | COL_MEM | COL_DISK | COL_NET | COL_GPU;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub(super) enum Page {
@@ -364,6 +366,14 @@ pub(super) fn redraw(h: HWND) {
     }
 }
 
+fn trim_working_set() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: asking Windows to trim idle pages of the current process is always safe.
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
 impl App {
     pub fn set_status(&mut self, s: impl Into<String>, ok: bool) {
         self.status = s.into();
@@ -427,6 +437,18 @@ impl App {
     }
 
     pub fn paint_to(&mut self, dc: HDC) {
+        // SAFETY: window owned by this thread.
+        if unsafe { IsIconic(self.h).as_bool() } {
+            return;
+        }
+        let mut r = RECT::default();
+        // SAFETY: window owned by this thread.
+        unsafe {
+            let _ = GetClientRect(self.h, &mut r);
+        }
+        if r.right <= 2 || r.bottom <= 2 {
+            return;
+        }
         self.ensure_canvas();
         self.layout_children();
         self.draw();
@@ -497,6 +519,10 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        // Skip sampling & redraw while minimized (unless updating tray tooltip) to keep idle CPU 0% and RAM trimmed.
+        if !self.tray_added && unsafe { IsIconic(self.h).as_bool() } {
+            return;
+        }
         self.refresh_lists(false);
         let need_pdh = matches!(self.page, Page::Procs | Page::Perf) && !self.tray_added;
         self.m.sample_for(need_pdh);
@@ -897,15 +923,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
-            let mut hide_to_tray = false;
-            with_app(|a| {
-                if wp.0 as u32 == SIZE_MINIMIZED {
+            if wp.0 as u32 == SIZE_MINIMIZED {
+                let mut hide_to_tray = false;
+                with_app(|a| {
                     a.cv = None;
                     if a.hide_when_min {
                         a.tray_show(true);
                         hide_to_tray = true;
                     }
-                } else if a.tray_added {
+                });
+                if hide_to_tray {
+                    let _ = ShowWindow(h, SW_HIDE);
+                }
+                trim_working_set();
+                return LRESULT(0);
+            }
+            with_app(|a| {
+                if a.tray_added {
                     a.tray_show(false);
                 }
                 let (w, _) = a.size();
@@ -913,10 +947,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.nav_wide = false;
                 }
             });
-            if hide_to_tray {
-                let _ = ShowWindow(h, SW_HIDE);
-                return LRESULT(0);
-            }
             redraw(h);
             LRESULT(0)
         }
@@ -1161,6 +1191,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_TIMER => {
             match wp.0 {
+                T_INIT => {
+                    let _ = KillTimer(Some(h), T_INIT);
+                    with_app(|a| {
+                        a.m.sample_for(false);
+                    });
+                    redraw(h);
+                }
+                T_HEAVY => {
+                    let _ = KillTimer(Some(h), T_HEAVY);
+                    with_app(|a| {
+                        a.m.init_heavy();
+                        a.refresh_lists(true);
+                        let need_pdh = matches!(a.page, Page::Procs | Page::Perf) && !a.tray_added;
+                        a.m.sample_for(need_pdh);
+                    });
+                    redraw(h);
+                }
                 T_SAMPLE => {
                     with_app(|a| a.tick());
                 }
@@ -1173,7 +1220,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             LRESULT(0)
         }
-        WM_SETTINGCHANGE => {
+        WM_SETTINGCHANGE | 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */ => {
             with_app(|a| a.apply_theme());
             LRESULT(0)
         }
@@ -1386,7 +1433,7 @@ pub fn run() -> i32 {
         let eff_confirm = crate::reg::get_dword(crate::reg::OUR_KEY, REG_EFF_CONFIRM).map_or(true, |v| v != 0);
         let proc_cols = crate::reg::get_dword(crate::reg::OUR_KEY, REG_PROC_COLS).filter(|&v| v != 0).unwrap_or(DEFAULT_PROC_COLS);
         APP.with(|a| {
-            let mut app = App {
+            let app = App {
                 h,
                 search,
                 run_edit,
@@ -1442,12 +1489,8 @@ pub fn run() -> i32 {
                 active: true,
                 search_focused: false,
             };
-            app.refresh_lists(true);
             *a.borrow_mut() = Some(app);
         });
-        if speed > 0 {
-            let _ = SetTimer(Some(h), T_SAMPLE, speed, None);
-        }
         if !restore_window(h) {
             let (ww, wh) = ((1000.0 * scale) as i32, (680.0 * scale) as i32);
             let mut work = RECT::default();
@@ -1456,6 +1499,12 @@ pub fn run() -> i32 {
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
             let _ = ShowWindow(h, SW_SHOWNORMAL);
+        }
+        let _ = UpdateWindow(h);
+        let _ = SetTimer(Some(h), T_INIT, 15, None);
+        let _ = SetTimer(Some(h), T_HEAVY, 150, None);
+        if speed > 0 {
+            let _ = SetTimer(Some(h), T_SAMPLE, speed, None);
         }
         if top {
             with_app(|a| a.set_top(true));

@@ -165,6 +165,7 @@ pub struct Model {
     pub gpus: Vec<Gpu>,
     pub app_hist: HashMap<String, AppHistEntry>,
     pdh: Option<sys::Pdh>,
+    heavy_ready: bool,
     /// pid -> service names (filled from the Services page).
     pub svc_by_pid: HashMap<u32, Vec<String>>,
     windir: String,
@@ -285,13 +286,59 @@ fn app_windows() -> HashMap<u32, String> {
 }
 
 impl Model {
+    /// Fast, non-blocking initial construction so the window appears in < 100 ms.
+    /// Call `init_heavy()` right after the first paint to load DXGI/PDH/WMI specs.
     pub fn new() -> Model {
         let ncpu = sys::logical_cpus();
         let (cores, sockets) = sys::cores_sockets();
         let (cur, max) = sys::cpu_mhz(ncpu);
         let mem = sys::memory();
-        let mem_spec = sys::mem_spec(mem.total);
-        let gpus = sys::gpu_adapters()
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_ascii_lowercase();
+        Model {
+            buf: Vec::new(),
+            tick_count: 0,
+            ncpu,
+            cores,
+            sockets,
+            cpu_name: sys::cpu_name(),
+            cpu_spec: sys::CpuSpec::default(),
+            cpu_max_mhz: max,
+            cpu_mhz: cur,
+            cpu: 0.0,
+            cpu_kernel: 0.0,
+            cpu_hist: Ring::new(),
+            cpu_kernel_hist: Ring::new(),
+            core_hist: (0..ncpu).map(|_| Ring::new()).collect(),
+            prev_sys: sys::system_times_full(),
+            prev_cores: sys::core_times(ncpu),
+            prev: HashMap::new(),
+            last: Instant::now(),
+            procs: Vec::new(),
+            metas: HashMap::new(),
+            descs: HashMap::new(),
+            mem,
+            mem_spec: sys::MemSpec::default(),
+            mem_hist: Ring::new(),
+            disks: Vec::new(),
+            nets: Vec::new(),
+            gpus: Vec::new(),
+            app_hist: HashMap::new(),
+            pdh: None,
+            heavy_ready: false,
+            svc_by_pid: HashMap::new(),
+            windir,
+        }
+    }
+
+    /// Deferred heavy hardware/PDH initialization (DXGI GPUs, PDH counters, CPU/RAM specs).
+    pub fn init_heavy(&mut self) {
+        if self.heavy_ready {
+            return;
+        }
+        self.heavy_ready = true;
+        self.cpu_spec = sys::cpu_spec();
+        self.mem_spec = sys::mem_spec(self.mem.total);
+        self.gpus = sys::gpu_adapters()
             .into_iter()
             .map(|g| Gpu {
                 name: g.name,
@@ -310,42 +357,7 @@ impl Model {
                 shared_hist: Ring::new(),
             })
             .collect();
-        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_ascii_lowercase();
-        let mut m = Model {
-            buf: Vec::new(),
-            tick_count: 0,
-            ncpu,
-            cores,
-            sockets,
-            cpu_name: sys::cpu_name(),
-            cpu_spec: sys::cpu_spec(),
-            cpu_max_mhz: max,
-            cpu_mhz: cur,
-            cpu: 0.0,
-            cpu_kernel: 0.0,
-            cpu_hist: Ring::new(),
-            cpu_kernel_hist: Ring::new(),
-            core_hist: (0..ncpu).map(|_| Ring::new()).collect(),
-            prev_sys: sys::system_times_full(),
-            prev_cores: sys::core_times(ncpu),
-            prev: HashMap::new(),
-            last: Instant::now(),
-            procs: Vec::new(),
-            metas: HashMap::new(),
-            descs: HashMap::new(),
-            mem,
-            mem_spec,
-            mem_hist: Ring::new(),
-            disks: Vec::new(),
-            nets: Vec::new(),
-            gpus,
-            app_hist: HashMap::new(),
-            pdh: sys::Pdh::new(),
-            svc_by_pid: HashMap::new(),
-            windir,
-        };
-        m.sample();
-        m
+        self.pdh = sys::Pdh::new();
     }
 
     pub fn clear_app_history(&mut self) {

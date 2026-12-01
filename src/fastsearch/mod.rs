@@ -48,19 +48,85 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 }
 
 fn accent_color() -> Color {
-    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
-        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
-        .unwrap_or(0xFFD4_7800);
-    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+    let (r, g, b) = crate::app_frame::adaptive_accent(want_dark());
+    rgba(r, g, b, 1.0)
 }
 
 #[derive(Clone)]
 struct FileEntry {
-    name: String,
-    name_low: String,
-    dir: String,
+    name: Box<str>,
+    dir_id: u32,
     size: u64,
     is_dir: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CatFilter {
+    All,
+    Folders,
+    Apps,
+    Docs,
+    Media,
+}
+
+impl CatFilter {
+    const ALL: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
+    fn label(self) -> &'static str {
+        match self {
+            CatFilter::All => "All",
+            CatFilter::Folders => "Folders",
+            CatFilter::Apps => "Apps",
+            CatFilter::Docs => "Docs",
+            CatFilter::Media => "Media",
+        }
+    }
+    fn matches(self, name: &str, is_dir: bool) -> bool {
+        match self {
+            CatFilter::All => true,
+            CatFilter::Folders => is_dir,
+            CatFilter::Apps => !is_dir && has_ext(name, &["exe", "msi", "lnk", "bat", "cmd", "ps1"]),
+            CatFilter::Docs => !is_dir && has_ext(name, &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rs", "py", "ts", "js", "json", "toml", "csv", "html", "css"]),
+            CatFilter::Media => !is_dir && has_ext(name, &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "mp3", "wav", "flac", "mp4", "mkv", "mov", "avi"]),
+        }
+    }
+}
+
+fn has_ext(name: &str, exts: &[&str]) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
+}
+
+fn contains_icase(haystack: &str, needle_low: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = needle_low.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    if nb.len() > hb.len() {
+        return false;
+    }
+    let first = nb[0];
+    let limit = hb.len() - nb.len();
+    for i in 0..=limit {
+        if hb[i].to_ascii_lowercase() == first {
+            let mut ok = true;
+            for j in 1..nb.len() {
+                if hb[i + j].to_ascii_lowercase() != nb[j] {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn ends_with_ext_icase(name: &str, ext_low: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    ext.eq_ignore_ascii_case(ext_low)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,9 +136,11 @@ enum Hit {
     ScopeUser,
     ScopeDrive,
     Reindex,
+    Cat(CatFilter),
 }
 
 struct SharedIndex {
+    dirs: Vec<Box<str>>,
     entries: Vec<FileEntry>,
     done: bool,
     elapsed_ms: u64,
@@ -91,6 +159,7 @@ struct AppState {
     h: f32,
     query: String,
     scope_drive: bool,
+    cat: CatFilter,
     shared: Arc<Mutex<SharedIndex>>,
     matched: Vec<usize>,
     total_indexed: usize,
@@ -183,8 +252,8 @@ pub fn filter_query_matches(name_low: &str, dir_low: &str, query: &str) -> bool 
 }
 
 /// Fast NTFS MFT / USN journal volume indexer (`FSCTL_ENUM_USN_DATA`, requires elevated handle).
-/// Returns `Some(entries)` on success, or `None` when not elevated / non-NTFS so caller falls back cleanly.
-fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<Vec<FileEntry>> {
+/// Returns `Some((dirs, entries))` on success, or `None` when not elevated / non-NTFS so caller falls back cleanly.
+fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<(Vec<Box<str>>, Vec<FileEntry>)> {
     #[repr(C)]
     #[derive(Default)]
     struct UsnJournalDataV0 {
@@ -348,13 +417,24 @@ fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<Vec<File
         out
     };
 
+    let mut dir_list: Vec<Box<str>> = Vec::new();
+    let mut dir_ids: HashMap<String, u32> = HashMap::new();
     let mut entries = Vec::with_capacity(raw_items.len());
     for (parent, name, is_dir) in raw_items {
-        let name_low = name.to_ascii_lowercase();
-        let dir = resolve_dir(parent, &dirs, &mut cache);
-        entries.push(FileEntry { name, name_low, dir, size: 0, is_dir });
+        let dir_str = resolve_dir(parent, &dirs, &mut cache);
+        let dir_id = if let Some(&id) = dir_ids.get(&dir_str) {
+            id
+        } else {
+            let id = dir_list.len() as u32;
+            dir_list.push(dir_str.clone().into_boxed_str());
+            dir_ids.insert(dir_str, id);
+            id
+        };
+        entries.push(FileEntry { name: name.into_boxed_str(), dir_id, size: 0, is_dir });
     }
-    Some(entries)
+    dir_list.shrink_to_fit();
+    entries.shrink_to_fit();
+    Some((dir_list, entries))
 }
 
 fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<Mutex<SharedIndex>>, hwnd_raw: usize) {
@@ -363,8 +443,9 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
         let max_entries = 180_000usize;
 
         if let Some(drv) = try_ntfs_drive {
-            if let Some(entries) = try_index_ntfs_mft(drv, max_entries) {
+            if let Some((dirs, entries)) = try_index_ntfs_mft(drv, max_entries) {
                 if let Ok(mut g) = shared.lock() {
+                    g.dirs = dirs;
                     g.entries = entries;
                     g.done = true;
                     g.mode = "NTFS MFT";
@@ -378,6 +459,8 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
         }
 
         let mut batch = Vec::with_capacity(2048);
+        let mut dir_batch: Vec<Box<str>> = Vec::with_capacity(256);
+        let mut next_dir_id: u32 = 0;
         let mut stack = roots;
         let mut total = 0usize;
 
@@ -385,8 +468,10 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
             if total >= max_entries {
                 break;
             }
-            let dir_str = dir.to_string_lossy().into_owned();
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let dir_id = next_dir_id;
+            next_dir_id += 1;
+            dir_batch.push(dir.to_string_lossy().into_owned().into_boxed_str());
             for ent in rd.flatten() {
                 if total >= max_entries {
                     break;
@@ -396,20 +481,25 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
                     continue;
                 }
                 let name = ent.file_name().to_string_lossy().into_owned();
-                let name_low = name.to_ascii_lowercase();
+                let is_dir = ft.is_dir();
                 // Skip noisy build/VCS internal folders for speed & relevance.
-                if ft.is_dir() && matches!(name_low.as_str(), ".git" | "node_modules" | "$recycle.bin" | "system volume information") {
+                if is_dir
+                    && (name.eq_ignore_ascii_case(".git")
+                        || name.eq_ignore_ascii_case("node_modules")
+                        || name.eq_ignore_ascii_case("$recycle.bin")
+                        || name.eq_ignore_ascii_case("system volume information"))
+                {
                     continue;
                 }
                 let size = if ft.is_file() { ent.metadata().map(|m| m.len()).unwrap_or(0) } else { 0 };
-                let is_dir = ft.is_dir();
                 if is_dir {
                     stack.push(ent.path());
                 }
-                batch.push(FileEntry { name, name_low, dir: dir_str.clone(), size, is_dir });
+                batch.push(FileEntry { name: name.into_boxed_str(), dir_id, size, is_dir });
                 total += 1;
                 if batch.len() >= 2000 {
                     if let Ok(mut g) = shared.lock() {
+                        g.dirs.append(&mut dir_batch);
                         g.entries.append(&mut batch);
                         g.elapsed_ms = t0.elapsed().as_millis() as u64;
                     }
@@ -420,7 +510,10 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
             }
         }
         if let Ok(mut g) = shared.lock() {
+            g.dirs.append(&mut dir_batch);
             g.entries.append(&mut batch);
+            g.dirs.shrink_to_fit();
+            g.entries.shrink_to_fit();
             g.done = true;
             g.elapsed_ms = t0.elapsed().as_millis() as u64;
         }
@@ -457,10 +550,20 @@ impl AppState {
             self.index_ms = g.elapsed_ms;
             self.index_mode = g.mode;
             for (i, e) in g.entries.iter().enumerate() {
+                if !self.cat.matches(&e.name, e.is_dir) {
+                    continue;
+                }
                 let hit = if tokens.is_empty() {
                     true
                 } else {
-                    filter_query_matches(&e.name_low, &e.dir.to_ascii_lowercase(), &q)
+                    let dir = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+                    tokens.iter().all(|t| {
+                        if let Some(ext) = t.strip_prefix("*.") {
+                            !ext.is_empty() && ends_with_ext_icase(&e.name, ext)
+                        } else {
+                            contains_icase(&e.name, t) || contains_icase(dir, t)
+                        }
+                    })
                 };
                 if hit {
                     self.matched.push(i);
@@ -480,7 +583,8 @@ impl AppState {
         let Some(&idx) = self.matched.get(self.selected) else { return };
         let path = self.shared.lock().ok().and_then(|g| {
             let e = g.entries.get(idx)?;
-            Some(Path::new(&e.dir).join(&e.name))
+            let dir = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+            Some(Path::new(dir).join(e.name.as_ref()))
         });
         let Some(p) = path else { return };
         if reveal {
@@ -545,20 +649,43 @@ impl AppState {
         c.text("Re-index", &f_btn, re_r, text);
         hits.push((re_r, Hit::Reindex));
 
+        // Category filter pills (All | Folders | Apps | Docs | Media)
+        let mut px_cat = pad;
+        for cat in CatFilter::ALL {
+            let pw_cat = match cat {
+                CatFilter::All => 46.0,
+                CatFilter::Folders => 68.0,
+                CatFilter::Apps => 54.0,
+                CatFilter::Docs => 54.0,
+                CatFilter::Media => 60.0,
+            };
+            let cr = Rect { left: px_cat, top: 54.0, right: px_cat + pw_cat, bottom: 78.0 };
+            let ci = hits.len();
+            let active = self.cat == cat;
+            c.fill(cr, 12.0, if active { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
+            if !active {
+                c.stroke(cr, 12.0, border, 1.0);
+            }
+            c.text(cat.label(), &f_btn, cr, if active { rgba(255, 255, 255, 1.0) } else { sub });
+            hits.push((cr, Hit::Cat(cat)));
+            px_cat += pw_cat + 6.0;
+        }
+
         // Results table
-        let list_r = Rect { left: pad, top: 56.0, right: self.w - pad, bottom: self.h - 32.0 };
+        let list_r = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: self.h - 32.0 };
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
 
         // Column header
-        c.text("Name", &f_sub, Rect { left: list_r.left + 12.0, top: list_r.top + 6.0, right: list_r.left + 260.0, bottom: list_r.top + 24.0 }, sub);
-        c.text("Path", &f_sub, Rect { left: list_r.left + 270.0, top: list_r.top + 6.0, right: list_r.right - 150.0, bottom: list_r.top + 24.0 }, sub);
+        c.text("Name", &f_sub, Rect { left: list_r.left + 32.0, top: list_r.top + 6.0, right: list_r.left + 266.0, bottom: list_r.top + 24.0 }, sub);
+        c.text("Path", &f_sub, Rect { left: list_r.left + 276.0, top: list_r.top + 6.0, right: list_r.right - 150.0, bottom: list_r.top + 24.0 }, sub);
         c.text("Size", &f_sub, Rect { left: list_r.right - 140.0, top: list_r.top + 6.0, right: list_r.right - 64.0, bottom: list_r.top + 24.0 }, sub);
         c.line(list_r.left, list_r.top + 26.0, list_r.right, list_r.top + 26.0, border, 1.0);
 
         let body_r = Rect { left: list_r.left, top: list_r.top + 27.0, right: list_r.right, bottom: list_r.bottom };
         c.set_clip(Some(body_r));
 
+        let f_badge = Font::new("Segoe UI Variable Text", 9.5, 700, true, self.scale);
         if let Ok(g) = self.shared.lock() {
             let mut y = body_r.top + 4.0 - self.scroll;
             for (mi, &ei) in self.matched.iter().enumerate() {
@@ -572,9 +699,25 @@ impl AppState {
                         } else if self.hover == Some(idx) {
                             c.fill(rr, 4.0, btn_bg);
                         }
-                        let prefix = if e.is_dir { "\u{1F4C1} " } else { "" };
-                        c.text(&format!("{prefix}{}", e.name), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 4.0, right: rr.left + 262.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(&e.dir, &f_sub, Rect { left: rr.left + 268.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
+                        // Color-coded type badge for instant visual scanning
+                        let (badge_col, badge_txt) = if e.is_dir {
+                            (rgba(232, 178, 56, 0.24), "D")
+                        } else if has_ext(&e.name, &["exe", "msi", "lnk"]) {
+                            (rgba(74, 158, 255, 0.24), "A")
+                        } else if has_ext(&e.name, &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
+                            (rgba(232, 102, 168, 0.24), "M")
+                        } else if has_ext(&e.name, &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
+                            (rgba(62, 198, 134, 0.24), "F")
+                        } else {
+                            (rgba(160, 164, 176, 0.18), "·")
+                        };
+                        let br = Rect { left: rr.left + 9.0, top: rr.top + 5.0, right: rr.left + 27.0, bottom: rr.bottom - 5.0 };
+                        c.fill(br, 4.0, badge_col);
+                        c.text(badge_txt, &f_badge, br, text);
+
+                        let dir_str = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+                        c.text(&e.name, &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
+                        c.text(dir_str, &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
                         if !e.is_dir {
                             c.text(&fmt_bytes(e.size), &f_sub, Rect { left: rr.right - 140.0, top: rr.top + 6.0, right: rr.right - 64.0, bottom: rr.bottom - 2.0 }, sub);
                         }
@@ -629,6 +772,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
+            if wp.0 as u32 == SIZE_MINIMIZED {
+                use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             let move_info = STATE.with(|c| {
@@ -755,6 +903,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.selected = i;
                                 st.open_selected(true);
                             }
+                            Hit::Cat(cat) => {
+                                st.cat = cat;
+                                st.refilter();
+                            }
                             Hit::ScopeUser | Hit::ScopeDrive | Hit::Reindex => {
                                 if st.hits[idx].1 == Hit::ScopeUser {
                                     st.scope_drive = false;
@@ -762,6 +914,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     st.scope_drive = true;
                                 }
                                 let shared = Arc::new(Mutex::new(SharedIndex {
+                                    dirs: Vec::new(),
                                     entries: Vec::new(),
                                     done: false,
                                     elapsed_ms: 0,
@@ -923,7 +1076,7 @@ pub fn run() -> i32 {
         }
     }
     let roots = if custom_roots.is_empty() { default_roots() } else { custom_roots };
-    let shared = Arc::new(Mutex::new(SharedIndex { entries: Vec::new(), done: false, elapsed_ms: 0, mode: "Folder scan" }));
+    let shared = Arc::new(Mutex::new(SharedIndex { dirs: Vec::new(), entries: Vec::new(), done: false, elapsed_ms: 0, mode: "Folder scan" }));
 
     STATE.with(|c| {
         *c.borrow_mut() = Some(Box::new(AppState {
@@ -938,6 +1091,7 @@ pub fn run() -> i32 {
             h: (cr.bottom as f32 / wdpi).max(1.0),
             query: init_query.clone(),
             scope_drive: false,
+            cat: CatFilter::All,
             shared: Arc::clone(&shared),
             matched: Vec::new(),
             total_indexed: 0,
