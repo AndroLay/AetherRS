@@ -1494,8 +1494,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         let _ = unsafe { SetForegroundWindow(owner) };
         let before = unsafe { GetForegroundWindow() };
         let flags = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_LEFTALIGN.0;
-        let command = unsafe { TrackPopupMenuEx(m, flags, pt.x, pt.y, owner, None) }.0 as u32;
-        let _ = unsafe { PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0)) };
+        let command = track_menu_ex(m, owner, pt, flags) as u32;
         START_CONTEXT_MENU_OPEN.set(false);
         *ST_CONTEXT_MENU2.borrow_mut() = None;
         *ST_CONTEXT_MENU3.borrow_mut() = None;

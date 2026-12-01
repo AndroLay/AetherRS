@@ -290,20 +290,13 @@ pub fn usb_menu(x: i32, y: i32) {
         let _ = unsafe { AppendMenuW(m, MF_STRING, 100 + i, pcw(&t_eject)) };
         let _ = unsafe { AppendMenuW(m, MF_STRING, 200 + i, pcw(&t_open)) };
     }
-    let _ = unsafe { SetForegroundWindow(MSG.get()) };
-    let picked = unsafe {
-        TrackPopupMenu(
-            m,
-            TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN,
-            x,
-            y,
-            None,
-            MSG.get(),
-            None,
-        )
-    };
+    let cmd = track_menu_ex(
+        m,
+        winx_start_owner(),
+        POINT { x, y },
+        (TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_NONOTIFY).0,
+    );
     let _ = unsafe { DestroyMenu(m) };
-    let cmd: i32 = picked.0;
     let idx = if cmd >= 200 { cmd - 200 } else { cmd - 100 };
     if cmd <= 0 || idx < 0 || idx as usize >= snap.len() {
         return;

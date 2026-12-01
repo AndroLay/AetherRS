@@ -385,4 +385,11 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "eco_qos"));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "mem_priority"));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "gpu_priority"));
+
+    // Verify popup menu outside-click hit-test helper boundaries (left/top inclusive, right/bottom exclusive)
+    assert!(w12::shell::core_c3::point_in_rect_bounds(10, 20, 10, 20, 200, 300));
+    assert!(w12::shell::core_c3::point_in_rect_bounds(199, 299, 10, 20, 200, 300));
+    assert!(!w12::shell::core_c3::point_in_rect_bounds(9, 20, 10, 20, 200, 300));
+    assert!(!w12::shell::core_c3::point_in_rect_bounds(200, 20, 10, 20, 200, 300));
+    assert!(!w12::shell::core_c3::point_in_rect_bounds(50, 300, 10, 20, 200, 300));
 }
