@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "aether-island-ctl"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "aether-island-sdk",
 ]
 
 [[package]]
 name = "aether-island-sdk"
-version = "1.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "aether-rs"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "aether-island-sdk",
  "windows",
