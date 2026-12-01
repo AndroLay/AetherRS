@@ -7,8 +7,10 @@
 /scripts/
 /.github/
 
-# Aether Island SDK & CLI bridge
+# Reusable zero-dependency crates
 /crates/aether-island-sdk/
+/crates/aether-theme/
+/crates/aether-tz/
 /apps/aether-island-ctl/
 /src/shell/notch.rs
 /docs/ISLAND_BLUEPRINT.md

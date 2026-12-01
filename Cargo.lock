@@ -18,10 +18,20 @@ name = "aether-rs"
 version = "0.1.0"
 dependencies = [
  "aether-island-sdk",
+ "aether-theme",
+ "aether-tz",
  "windows",
  "windows-core",
  "windows-numerics",
 ]
+
+[[package]]
+name = "aether-theme"
+version = "0.1.0"
+
+[[package]]
+name = "aether-tz"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

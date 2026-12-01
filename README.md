@@ -247,7 +247,9 @@ flowchart TB
 │       ├── ci.yml                  # Workspace tests, 22-bin check & repo hygiene
 │       └── release.yml             # Automated tag release (Setup.exe + 17 standalone module zips)
 ├── crates/
-│   └── aether-island-sdk/          # Zero-dependency Activity Engine & Named Pipe protocol
+│   ├── aether-island-sdk/          # Zero-dependency Activity Engine & Named Pipe protocol
+│   ├── aether-theme/               # Zero-dependency wallpaper accent extractor & contrast harmonizer
+│   └── aether-tz/                  # Zero-dependency universal Windows time-zone & clock formatter
 ├── apps/
 │   └── aether-island-ctl/          # Lightweight CLI bridge for Git, Cargo, Docker & AI agents
 ├── src/                            # Core crate `aether-rs` (shell + 21 native executables)
