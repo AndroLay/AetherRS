@@ -597,15 +597,15 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     glyph(face, TF_GLYPH_MD.borrow().as_ref(), cx, (pt0 + pb0) * 0.5 + sf(2.0), sf(12.0), if phone_online { p.accent } else { p.sub }, 1.0);
     // pil status
     let st_text = if phone_online {
-        "Ponsel terhubung"
+        "Phone connected"
     } else if has_phone {
-        "Ponsel offline"
+        "Phone offline"
     } else if nl == 2 {
-        "NectarLink berjalan"
+        "NectarLink running"
     } else if nl == 1 {
-        "NectarLink tidak berjalan"
+        "NectarLink not running"
     } else {
-        "NectarLink belum terpasang"
+        "NectarLink not installed"
     };
     let sy0 = t + sf(160.0);
     fill_rr(l + inn, sy0, r - inn, sy0 + sf(26.0), sf(13.0), p.chip_hover, 1.0);
@@ -613,18 +613,18 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     fill_rr(l + inn + sf(12.0), sy0 + sf(10.0), l + inn + sf(18.0), sy0 + sf(16.0), sf(3.0), dot, 1.0);
     text(st_text, TF_SUB.borrow().as_ref(), l + inn + sf(26.0), sy0, r - inn - sf(8.0), sy0 + sf(26.0), p.text, 1.0);
     if has_phone {
-        let phone_name = nd.name.clone().unwrap_or_else(|| "Ponsel Android".to_string());
+        let phone_name = nd.name.clone().unwrap_or_else(|| "Android Phone".to_string());
         text(&phone_name, TF_T2.borrow().as_ref(), l + inn, t + sf(196.0), r - inn, t + sf(220.0), p.text, 1.0);
         let route = if !nd.online {
-            "Tidak tersambung"
+            "Disconnected"
         } else if nd.link == "relay" {
-            "Relay internet"
+            "Internet relay"
         } else if nd.link == "lan" {
-            "Wi-Fi lokal"
+            "Local Wi-Fi"
         } else if nd.link == "tailscale" {
             "Tailscale"
         } else {
-            "Terhubung"
+            "Connected"
         };
         // baterai: label, persen, bilah
         let by = t + sf(230.0);

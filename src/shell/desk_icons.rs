@@ -16,8 +16,10 @@
 
 use super::hotkeys::shell_open;
 use super::prelude::*;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::path::PathBuf;
 use std::time::Instant;
 use windows::core::{implement, PCSTR, PSTR};
 use windows::Win32::Foundation::POINTL;
@@ -174,6 +176,11 @@ struct DeskState {
     pending_new: Option<Instant>,
     rename_path: Option<String>,
     ole_ok: Option<bool>,
+    /// Saved free-position grid slots (`lower_path -> (col, row)`).
+    slots: BTreeMap<String, (i32, i32)>,
+    slots_loaded: bool,
+    /// Active internal desktop-icon drag: `(start_client_pt, Vec<(lower_path, orig_col, orig_row)>)`.
+    internal_drag: Option<(POINT, Vec<(String, i32, i32)>)>,
 }
 
 static DESK_STATE: SyncCell<RefCell<DeskState>> = SyncCell::new(RefCell::new(DeskState {
@@ -190,6 +197,9 @@ static DESK_STATE: SyncCell<RefCell<DeskState>> = SyncCell::new(RefCell::new(Des
     pending_new: None,
     rename_path: None,
     ole_ok: None,
+    slots: BTreeMap::new(),
+    slots_loaded: false,
+    internal_drag: None,
 }));
 
 thread_local! {
@@ -585,22 +595,166 @@ fn work_area() -> RECT {
     rc
 }
 
-/// Grid kolom dari pojok kiri atas area kerja (seperti Explorer). Koordinat klien jendela desktop dimulai di
-/// pojok virtual screen.
+fn slots_file_path() -> PathBuf {
+    crate::log::exe_dir().join("desktop_icons.ini")
+}
+
+/// Pure helper: parse `key=col,row` lines into a grid-slot map.
+pub fn parse_icon_slots(raw: &str) -> BTreeMap<String, (i32, i32)> {
+    let mut map = BTreeMap::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((k, v)) = line.rsplit_once('=') else {
+            continue;
+        };
+        let Some((cs, rs)) = v.split_once(',') else {
+            continue;
+        };
+        if let (Ok(c), Ok(r)) = (cs.trim().parse::<i32>(), rs.trim().parse::<i32>()) {
+            let key = k.trim().to_ascii_lowercase();
+            if !key.is_empty() && c >= 0 && r >= 0 {
+                map.insert(key, (c, r));
+            }
+        }
+    }
+    map
+}
+
+/// Pure helper: serialize grid slots deterministically (`key=col,row`).
+pub fn serialize_icon_slots(slots: &BTreeMap<String, (i32, i32)>) -> String {
+    let mut out = String::from("# AetherRS desktop icon grid positions (key=col,row)\r\n");
+    for (k, (c, r)) in slots {
+        out.push_str(&format!("{k}={c},{r}\r\n"));
+    }
+    out
+}
+
+/// Pure helper: snap `desired` `(col, row)` to the nearest unoccupied cell in the desktop grid.
+pub fn find_free_slot(desired: (i32, i32), max_cols: i32, max_rows: i32, occupied: &HashSet<(i32, i32)>) -> (i32, i32) {
+    let rows = max_rows.max(1);
+    let cols = max_cols.max(1);
+    let dc = desired.0.max(0);
+    let dr = desired.1.clamp(0, rows - 1);
+    if !occupied.contains(&(dc, dr)) {
+        return (dc, dr);
+    }
+    let max_rad = cols.max(rows) + 4;
+    for rad in 1..=max_rad {
+        let mut best: Option<(i32, (i32, i32))> = None;
+        for c in (dc - rad).max(0)..=(dc + rad) {
+            for r in (dr - rad).max(0)..=(dr + rad).min(rows - 1) {
+                if (c - dc).abs().max((r - dr).abs()) != rad {
+                    continue;
+                }
+                if occupied.contains(&(c, r)) {
+                    continue;
+                }
+                let dist = (c - dc).abs() + (r - dr).abs();
+                if best.map_or(true, |(bd, _)| dist < bd) {
+                    best = Some((dist, (c, r)));
+                }
+            }
+        }
+        if let Some((_, pos)) = best {
+            return pos;
+        }
+    }
+    for c in 0..(cols + 64) {
+        for r in 0..rows {
+            if !occupied.contains(&(c, r)) {
+                return (c, r);
+            }
+        }
+    }
+    (dc, dr)
+}
+
+fn load_slots_if_needed(st: &mut DeskState) {
+    if st.slots_loaded {
+        return;
+    }
+    st.slots_loaded = true;
+    if let Ok(raw) = std::fs::read_to_string(slots_file_path()) {
+        st.slots = parse_icon_slots(&raw);
+    }
+}
+
+fn save_slots(slots: &BTreeMap<String, (i32, i32)>) {
+    let _ = std::fs::write(slots_file_path(), serialize_icon_slots(slots));
+}
+
+fn icon_key(ic: &DeskIcon) -> String {
+    if !ic.path.is_empty() {
+        ic.path.to_ascii_lowercase()
+    } else {
+        ic.label.to_ascii_lowercase()
+    }
+}
+
+/// Grid layout with persistent free-position slots (falls back to column-major auto placement for new icons).
 pub fn desk_icons_layout() {
     let wa = work_area();
     let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
     let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
     let mut st = DESK_STATE.borrow_mut();
     let Some(m) = st.m else { return };
+    load_slots_if_needed(&mut st);
     let ox = wa.left - vx + m.margin;
     let oy = wa.top - vy + m.margin;
     let rows = (((wa.bottom - wa.top) - 2 * m.margin) / m.cell_h).max(1);
-    for (i, ic) in st.icons.iter_mut().enumerate() {
-        let i = i as i32;
-        ic.x = ox + (i / rows) * m.cell_w;
-        ic.y = oy + (i % rows) * m.cell_h;
+    let cols = (((wa.right - wa.left) - 2 * m.margin) / m.cell_w).max(1);
+
+    let mut occupied: HashSet<(i32, i32)> = HashSet::with_capacity(st.icons.len());
+    let mut assigned: Vec<Option<(i32, i32)>> = vec![None; st.icons.len()];
+
+    // Pass 1: honor saved positions first.
+    for (idx, ic) in st.icons.iter().enumerate() {
+        let k = icon_key(ic);
+        if let Some(&saved) = st.slots.get(&k) {
+            let pos = find_free_slot(saved, cols, rows, &occupied);
+            occupied.insert(pos);
+            assigned[idx] = Some(pos);
+        }
     }
+
+    // Pass 2: place new/unsaved icons in the first free column-major grid slot.
+    for idx in 0..st.icons.len() {
+        if assigned[idx].is_some() {
+            continue;
+        }
+        let mut chosen = (0, 0);
+        'outer: for c in 0..(cols + 64) {
+            for r in 0..rows {
+                if !occupied.contains(&(c, r)) {
+                    chosen = (c, r);
+                    break 'outer;
+                }
+            }
+        }
+        occupied.insert(chosen);
+        assigned[idx] = Some(chosen);
+    }
+
+    for (ic, pos) in st.icons.iter_mut().zip(assigned.into_iter()) {
+        let (c, r) = pos.unwrap_or((0, 0));
+        ic.x = ox + c * m.cell_w;
+        ic.y = oy + r * m.cell_h;
+    }
+}
+
+/// Reset all saved desktop icon positions back to clean alphabetical auto-arrangement.
+pub fn desk_icons_auto_arrange() {
+    {
+        let mut st = DESK_STATE.borrow_mut();
+        st.slots.clear();
+        st.slots_loaded = true;
+    }
+    let _ = std::fs::remove_file(slots_file_path());
+    desk_icons_layout();
+    invalidate_all();
 }
 
 fn rows_per_column() -> i32 {
@@ -1076,6 +1230,7 @@ const ID_VIEW_LARGE: i32 = 60;
 const ID_VIEW_MEDIUM: i32 = 61;
 const ID_VIEW_SMALL: i32 = 62;
 const ID_VIEW_SHOW: i32 = 63;
+const ID_VIEW_AUTOARRANGE: i32 = 64;
 const ID_PASTE: i32 = 65;
 const ID_PASTE_LINK: i32 = 66;
 
@@ -1092,6 +1247,7 @@ pub fn desk_background_menu(pt: POINT) {
             let _ = AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Medium icons"));
             let _ = AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Small icons"));
             let _ = AppendMenuW(view, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(view, MF_STRING, ID_VIEW_AUTOARRANGE as usize, w!("Auto arrange icons (reset layout)"));
             let _ = AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Show desktop icons"));
             let _ = AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("View"));
         }
@@ -1140,6 +1296,7 @@ pub fn desk_background_menu(pt: POINT) {
         ID_VIEW_LARGE => desk_set_icon_size(96),
         ID_VIEW_MEDIUM => desk_set_icon_size(48),
         ID_VIEW_SMALL => desk_set_icon_size(32),
+        ID_VIEW_AUTOARRANGE => desk_icons_auto_arrange(),
         ID_VIEW_SHOW => desk_icons_set_hidden(!hidden),
         ID_PASTE => paste("paste"),
         ID_PASTE_LINK => paste("pastelink"),
@@ -1392,14 +1549,44 @@ fn ensure_ole() -> bool {
     ok
 }
 
-fn start_drag() {
+fn start_drag(start_pt: POINT) {
     let pidls = selected_pidls();
     if pidls.0.is_empty() || !ensure_ole() {
         return;
     }
-    let Some(sf) = desktop_folder() else { return };
+    // Snapshot selected icons' current grid cells so dropping on the desktop background repositions them cleanly.
+    let wa = work_area();
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    {
+        let mut st = DESK_STATE.borrow_mut();
+        if let Some(m) = st.m {
+            let ox = wa.left - vx + m.margin;
+            let oy = wa.top - vy + m.margin;
+            let items: Vec<(String, i32, i32)> = st
+                .icons
+                .iter()
+                .filter(|ic| ic.selected)
+                .map(|ic| {
+                    let c = ((ic.x - ox) as f32 / m.cell_w as f32).round() as i32;
+                    let r = ((ic.y - oy) as f32 / m.cell_h as f32).round() as i32;
+                    (icon_key(ic), c.max(0), r.max(0))
+                })
+                .collect();
+            if !items.is_empty() {
+                st.internal_drag = Some((start_pt, items));
+            }
+        }
+    }
+    let Some(sf) = desktop_folder() else {
+        DESK_STATE.borrow_mut().internal_drag = None;
+        return;
+    };
     // SAFETY: pidl salinan hidup selama pemanggilan.
-    let Ok(data) = (unsafe { sf.GetUIObjectOf::<IDataObject>(desk_hwnd(), &pidls.arr(), None) }) else { return };
+    let Ok(data) = (unsafe { sf.GetUIObjectOf::<IDataObject>(desk_hwnd(), &pidls.arr(), None) }) else {
+        DESK_STATE.borrow_mut().internal_drag = None;
+        return;
+    };
     // SHDoDragDrop menyediakan sumber seret dan gambar seret bawaan shell.
     let _ = unsafe {
         SHDoDragDrop(
@@ -1409,6 +1596,7 @@ fn start_drag() {
             DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
         )
     };
+    DESK_STATE.borrow_mut().internal_drag = None;
 }
 
 struct DropSt {
@@ -1507,9 +1695,19 @@ impl IDropTarget_Impl for DeskDrop_Impl {
         let (idx, t) = target_at(pt);
         let mut st = self.st.borrow_mut();
         // SAFETY: pdweffect dari OLE.
+        let is_internal_bg = idx < 0 && DESK_STATE.borrow().internal_drag.is_some();
         unsafe {
             let mut eff = *pdweffect;
-            if idx != st.cur_idx {
+            if is_internal_bg {
+                if idx != st.cur_idx {
+                    if let Some(old) = st.cur.take() {
+                        let _ = old.DragLeave();
+                    }
+                    st.cur = t;
+                    st.cur_idx = idx;
+                }
+                eff = DROPEFFECT_MOVE;
+            } else if idx != st.cur_idx {
                 if let Some(old) = st.cur.take() {
                     let _ = old.DragLeave();
                 }
@@ -1567,12 +1765,61 @@ impl IDropTarget_Impl for DeskDrop_Impl {
         pdweffect: *mut DROPEFFECT,
     ) -> windows_core::Result<()> {
         let data: Option<IDataObject> = pdataobj.ok().ok().cloned();
-        let (cur, helper) = {
+        let (cur, cur_idx, helper) = {
             let mut st = self.st.borrow_mut();
             st.data = None;
-            st.cur_idx = -1;
-            (st.cur.take(), st.helper.clone())
+            let ci = std::mem::replace(&mut st.cur_idx, -1);
+            (st.cur.take(), ci, st.helper.clone())
         };
+        // Reposition dragged desktop icons freely when dropped onto empty desktop background.
+        if cur_idx < 0 {
+            let dragged = DESK_STATE.borrow_mut().internal_drag.take();
+            if let Some((start_pt, items)) = dragged {
+                let dp = client_pt(pt);
+                let wa = work_area();
+                let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+                let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+                let slots_copy = {
+                    let mut st = DESK_STATE.borrow_mut();
+                    if let Some(m) = st.m {
+                        let ox = wa.left - vx + m.margin;
+                        let oy = wa.top - vy + m.margin;
+                        let rows = (((wa.bottom - wa.top) - 2 * m.margin) / m.cell_h).max(1);
+                        let cols = (((wa.right - wa.left) - 2 * m.margin) / m.cell_w).max(1);
+                        let dc = ((dp.x - start_pt.x) as f32 / m.cell_w as f32).round() as i32;
+                        let dr = ((dp.y - start_pt.y) as f32 / m.cell_h as f32).round() as i32;
+                        let dragged_keys: HashSet<&str> = items.iter().map(|(k, _, _)| k.as_str()).collect();
+                        let mut occupied: HashSet<(i32, i32)> = HashSet::new();
+                        for ic in &st.icons {
+                            let k = icon_key(ic);
+                            if !dragged_keys.contains(k.as_str()) {
+                                let c = ((ic.x - ox) as f32 / m.cell_w as f32).round() as i32;
+                                let r = ((ic.y - oy) as f32 / m.cell_h as f32).round() as i32;
+                                occupied.insert((c.max(0), r.clamp(0, rows - 1)));
+                            }
+                        }
+                        for (k, oc, or) in items {
+                            let snapped = find_free_slot((oc + dc, or + dr), cols, rows, &occupied);
+                            occupied.insert(snapped);
+                            st.slots.insert(k, snapped);
+                        }
+                    }
+                    st.slots.clone()
+                };
+                save_slots(&slots_copy);
+                desk_icons_layout();
+                invalidate_all();
+                unsafe {
+                    if let (Some(hp), Some(d)) = (&helper, &data) {
+                        let p = POINT { x: pt.x, y: pt.y };
+                        let _ = hp.Drop(d, &p, DROPEFFECT_MOVE);
+                    }
+                    *pdweffect = DROPEFFECT_MOVE;
+                }
+                drop_hover(-1);
+                return Ok(());
+            }
+        }
         // SAFETY: pdweffect dari OLE.
         unsafe {
             let mut eff = *pdweffect;
@@ -1683,9 +1930,9 @@ fn on_mouse_move(p: POINT, mods: u32) {
     };
     if let Some(moved) = drag {
         if moved {
-            DESK_STATE.borrow_mut().press = None;
+            let start_pt = DESK_STATE.borrow_mut().press.take().map_or(p, |pr| pr.pt);
             let _ = unsafe { ReleaseCapture() };
-            start_drag();
+            start_drag(start_pt);
         }
         return;
     }

@@ -32,6 +32,24 @@ pub fn timestamp() -> String {
     )
 }
 
+/// Remove stale `*.exe.prev` binaries left behind after a live binary swap (silently ignores locked files).
+pub fn cleanup_prev_binaries() -> usize {
+    let dir = exe_dir();
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for ent in rd.flatten() {
+        let path = ent.path();
+        let name = ent.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        if lower.ends_with(".exe.prev") && path.is_file() && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Tambahkan satu baris ke boot.log.
 ///
 /// Pesan dipotong kasar pada 1000 karakter (C++ memakai buffer 1200 wchar).

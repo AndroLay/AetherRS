@@ -403,9 +403,8 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     let _ = PostMessageW(Some(MSG.get()), WM_W12_SHELLKEY, WPARAM('S' as usize), LPARAM(0));
                     return LRESULT(1);
                 }
-                // Mode shell: pintasan yang biasanya ditangani Explorer. Hanya Win+E/R/I/D/A/X, angka 1-9, atau
-                // panah (Fase 5 Task 3) tanpa Ctrl/Alt/Shift.
-                let shell_vk = matches!(vk, 0x45 | 0x52 | 0x49 | 0x44 | 0x41 | 0x58) // E R I D A X
+                // Mode shell: pintasan yang biasanya ditangani Explorer. Win+E/R/I/D/A/X/V/., angka 1-9, atau panah.
+                let shell_vk = matches!(vk, 0x45 | 0x52 | 0x49 | 0x44 | 0x41 | 0x58 | 0x56 | 0xBE) // E R I D A X V .
                     || ('1' as u32..='9' as u32).contains(&vk)
                     || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk);
                 if SHELL_MODE.get()
@@ -1624,6 +1623,7 @@ pub fn w_win_main() -> i32 {
         Err(_) => return 1,
     };
     MSG.set(msg_hwnd);
+    let _ = crate::log::cleanup_prev_binaries();
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_CLOSE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_SETMODE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_PEEK, MSGFLT_ALLOW, None) };

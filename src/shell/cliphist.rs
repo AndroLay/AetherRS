@@ -55,6 +55,11 @@ pub fn ch_remove(text: &str) {
     CH_HIST.borrow_mut().retain(|s| s != text);
 }
 
+/// Kosongkan seluruh riwayat clipboard di memori.
+pub fn ch_clear() {
+    CH_HIST.borrow_mut().clear();
+}
+
 /// Baca CF_UNICODETEXT. None bila tidak ada teks atau clipboard sedang dipakai proses lain.
 fn ch_read_text() -> Option<String> {
     // SAFETY: clipboard dibuka tanpa jendela pemilik dan selalu ditutup; memori dikunci lalu dibuka lagi

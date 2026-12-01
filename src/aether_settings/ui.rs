@@ -28,6 +28,7 @@ const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
 const T_ARM: usize = 4;
 const T_TRIM: usize = 5;
+const T_LIVE: usize = 6;
 const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
@@ -99,6 +100,7 @@ struct App {
     status_ok: bool,
     reset_armed: bool,
     shell_ok: bool,
+    live_sig: (bool, bool, bool, bool),
     dark: bool,
     scale: f32,
     pal: Pal,
@@ -1187,8 +1189,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 a.scroll_to = a.scroll_to.clamp(0.0, ms);
             });
             if minimized {
+                let _ = KillTimer(Some(h), T_LIVE);
                 trim_self();
             } else {
+                let _ = SetTimer(Some(h), T_LIVE, 2000, None);
                 redraw(h);
             }
             LRESULT(0)
@@ -1295,6 +1299,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     trim_self();
                     return LRESULT(0);
                 }
+                T_LIVE => {
+                    let changed = with_app(|a| {
+                        let pid = a.pages[a.page].id;
+                        if pid != "home" && pid != "performance" && !a.searching() {
+                            return false;
+                        }
+                        let sig = model::live_status_signature();
+                        if sig != a.live_sig {
+                            a.live_sig = sig;
+                            a.shell_ok = sig.0;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                    if !changed {
+                        return LRESULT(0);
+                    }
+                }
                 _ => {}
             }
             redraw(h);
@@ -1326,15 +1350,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_ACTIVATE => {
             let active = (wp.0 & 0xFFFF) != 0;
             with_app(|a| {
-                // Back to the window: re-read the shell status.
-                a.shell_ok = model::shell_running();
+                // Back to the window: re-read the live shell/explorer/startup/governor status.
+                let sig = model::live_status_signature();
+                a.live_sig = sig;
+                a.shell_ok = sig.0;
                 if !active {
                     a.caret_on = false;
                 }
             });
             if active {
                 let _ = KillTimer(Some(h), T_TRIM);
+                let _ = SetTimer(Some(h), T_LIVE, 2000, None);
             } else {
+                let _ = KillTimer(Some(h), T_LIVE);
                 let _ = SetTimer(Some(h), T_TRIM, 3000, None);
             }
             redraw(h);
@@ -1380,6 +1408,7 @@ fn forward_to(prev: HWND, page: Option<&str>) {
 
 /// Entry point. `--page=<id>` opens a specific page (appearance, dock, notch, input, search, files, system).
 pub fn run() -> i32 {
+    let _ = crate::log::cleanup_prev_binaries();
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
     let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
@@ -1458,6 +1487,7 @@ pub fn run() -> i32 {
                 status_ok: true,
                 reset_armed: false,
                 shell_ok: model::shell_running(),
+                live_sig: model::live_status_signature(),
                 dark,
                 scale,
                 pal: palette(dark),
@@ -1470,6 +1500,7 @@ pub fn run() -> i32 {
             *a.borrow_mut() = Some(app);
         });
         let _ = SetTimer(Some(h), T_CARET, 530, None);
+        let _ = SetTimer(Some(h), T_LIVE, 2000, None);
         if !restore_window(h) {
             // Initial size 1080x740 DIP centered in the work area.
             let (ww, wh) = ((1080.0 * scale) as i32, (740.0 * scale) as i32);

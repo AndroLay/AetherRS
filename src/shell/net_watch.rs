@@ -81,7 +81,7 @@ pub fn on_timer() {
     let next_ms = match ok {
         Some(true) => {
             if prev == 0 && NET.get() != NET_NONE {
-                notch_alert("Internet tersambung", G_GLOBE, false, 2500);
+                notch_alert("Internet connected", G_GLOBE, false, 2500);
                 log("jaringan: internet kembali");
             }
             INET.set(1);
@@ -89,7 +89,7 @@ pub fn on_timer() {
         }
         Some(false) => {
             if prev != 0 && prev != -1 && NET.get() != NET_NONE {
-                notch_alert("Tersambung, tetapi tidak ada internet", G_WARN, true, 4500);
+                notch_alert("Connected, no internet access", G_WARN, true, 4500);
                 log("jaringan: tersambung tanpa internet");
             } else if prev == -1 && NET.get() != NET_NONE {
                 // saat start: hanya beri tahu bila jaringan ada tetapi internet tidak

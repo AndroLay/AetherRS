@@ -104,22 +104,22 @@ struct QsTileDef {
 static G_QS_TILES: [QsTileDef; QS_NTILE] = [
     QsTileDef { label: "Wi-Fi", glyph: 0xE701, kind: QK_RADIO, st: QST_WIFI, uri: Some("ms-settings:network-wifi"), k1: 1, k2: 0, k3: 0 },
     QsTileDef { label: "Bluetooth", glyph: 0xE702, kind: QK_RADIO, st: QST_BT, uri: Some("ms-settings:bluetooth"), k1: 3, k2: 0, k3: 0 },
-    QsTileDef { label: "Mode pesawat", glyph: 0xE709, kind: QK_AIRPLANE, st: QST_AIRPLANE, uri: Some("ms-settings:network-airplanemode"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Hotspot seluler", glyph: 0xE704, kind: QK_HOTSPOT, st: QST_HOTSPOT, uri: Some("ms-settings:network-mobilehotspot"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Airplane mode", glyph: 0xE709, kind: QK_AIRPLANE, st: QST_AIRPLANE, uri: Some("ms-settings:network-airplanemode"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Mobile hotspot", glyph: 0xE704, kind: QK_HOTSPOT, st: QST_HOTSPOT, uri: Some("ms-settings:network-mobilehotspot"), k1: 0, k2: 0, k3: 0 },
     QsTileDef { label: "VPN", glyph: 0xE705, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:network-vpn"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Lampu malam", glyph: 0xE708, kind: QK_NIGHT, st: QST_NIGHT, uri: Some("ms-settings:nightlight"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Mode gelap", glyph: 0xE793, kind: QK_DARK, st: QST_DARK, uri: Some("ms-settings:colors"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Tampilan", glyph: 0xE7F4, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:display"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Transmisikan", glyph: 0xE7F3, kind: QK_KEYS, st: QST_CAST, uri: None, k1: QS_VK_LWIN, k2: b'K' as u16, k3: 0 },
-    QsTileDef { label: "Proyeksikan", glyph: 0xE7F8, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: b'P' as u16, k3: 0 },
-    QsTileDef { label: "Jangan ganggu", glyph: 0xE7ED, kind: QK_DND, st: QST_DND, uri: Some("ms-settings:quiethours"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Aksesibilitas", glyph: 0xE776, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:easeofaccess"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Berbagi sekitar", glyph: 0xE72D, kind: QK_NEARBY, st: QST_NEARBY, uri: Some("ms-settings:crossdevice"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Perangkat", glyph: 0xE770, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:devices"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Hemat energi", glyph: 0, kind: QK_SAVER, st: QST_SAVER, uri: Some("ms-settings:batterysaver"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Mikrofon", glyph: 0xE720, kind: QK_MIC, st: QST_MIC, uri: Some("ms-settings:privacy-microphone"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Lokasi", glyph: 0xE81D, kind: QK_LOC, st: QST_LOC, uri: Some("ms-settings:privacy-location"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Teks langsung", glyph: 0xE7F0, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: QS_VK_CONTROL, k3: b'L' as u16 },
+    QsTileDef { label: "Night light", glyph: 0xE708, kind: QK_NIGHT, st: QST_NIGHT, uri: Some("ms-settings:nightlight"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Dark mode", glyph: 0xE793, kind: QK_DARK, st: QST_DARK, uri: Some("ms-settings:colors"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Display", glyph: 0xE7F4, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:display"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Cast", glyph: 0xE7F3, kind: QK_KEYS, st: QST_CAST, uri: None, k1: QS_VK_LWIN, k2: b'K' as u16, k3: 0 },
+    QsTileDef { label: "Project", glyph: 0xE7F8, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: b'P' as u16, k3: 0 },
+    QsTileDef { label: "Do not disturb", glyph: 0xE7ED, kind: QK_DND, st: QST_DND, uri: Some("ms-settings:quiethours"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Accessibility", glyph: 0xE776, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:easeofaccess"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Nearby sharing", glyph: 0xE72D, kind: QK_NEARBY, st: QST_NEARBY, uri: Some("ms-settings:crossdevice"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Devices", glyph: 0xE770, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:devices"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Battery saver", glyph: 0, kind: QK_SAVER, st: QST_SAVER, uri: Some("ms-settings:batterysaver"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Microphone", glyph: 0xE720, kind: QK_MIC, st: QST_MIC, uri: Some("ms-settings:privacy-microphone"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Location", glyph: 0xE81D, kind: QK_LOC, st: QST_LOC, uri: Some("ms-settings:privacy-location"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Live captions", glyph: 0xE7F0, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: QS_VK_CONTROL, k3: b'L' as u16 },
 ];
 
 // Status Pengaturan Cepat (w12qs.inc:40-52). Hanya diakses dari thread UI, kecuali BriJob.
@@ -650,29 +650,29 @@ fn qs_toggle_airplane() {
     if on {
         rad_start(1, false);
         rad_start(3, false);
-        qs_show_toast("Mode pesawat: Aktif");
+        qs_show_toast("Airplane mode: On");
     } else {
         rad_start(1, true);
-        qs_show_toast("Mode pesawat: Nonaktif");
+        qs_show_toast("Airplane mode: Off");
     }
 }
 
 fn qs_toggle_hotspot() {
     let on = !QS_HOTSPOT.get();
     QS_HOTSPOT.set(on);
-    qs_show_toast(if on { "Hotspot seluler: Aktif" } else { "Hotspot seluler: Nonaktif" });
+    qs_show_toast(if on { "Mobile hotspot: On" } else { "Mobile hotspot: Off" });
 }
 
 fn qs_toggle_dnd() {
     let on = !QS_DND.get();
     QS_DND.set(on);
-    qs_show_toast(if on { "Jangan ganggu: Aktif" } else { "Jangan ganggu: Nonaktif" });
+    qs_show_toast(if on { "Do not disturb: On" } else { "Do not disturb: Off" });
 }
 
 fn qs_toggle_saver() {
     let on = !QS_SAVER.get();
     QS_SAVER.set(on);
-    qs_show_toast(if on { "Hemat energi: Aktif" } else { "Hemat energi: Nonaktif" });
+    qs_show_toast(if on { "Battery saver: On" } else { "Battery saver: Off" });
 }
 
 /// Mode gelap/terang lewat HKCU Themes\Personalize, lalu siarkan ImmersiveColorSet (QsToggleDark di C++).

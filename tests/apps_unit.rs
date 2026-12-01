@@ -392,4 +392,41 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert!(!w12::shell::core_c3::point_in_rect_bounds(9, 20, 10, 20, 200, 300));
     assert!(!w12::shell::core_c3::point_in_rect_bounds(200, 20, 10, 20, 200, 300));
     assert!(!w12::shell::core_c3::point_in_rect_bounds(50, 300, 10, 20, 200, 300));
+
+    // Verify desktop icon free-position persistence and nearest-free-slot snapping
+    {
+        use std::collections::{BTreeMap, HashSet};
+        use w12::shell::desk_icons::{find_free_slot, parse_icon_slots, serialize_icon_slots};
+
+        let mut slots = BTreeMap::new();
+        slots.insert("c:\\users\\me\\desktop\\notes.txt".to_string(), (3, 2));
+        slots.insert("::{645ff040-5081-101b-9f08-00aa002f954e}".to_string(), (0, 0));
+        let raw = serialize_icon_slots(&slots);
+        let parsed = parse_icon_slots(&raw);
+        assert_eq!(parsed.get("c:\\users\\me\\desktop\\notes.txt"), Some(&(3, 2)));
+        assert_eq!(parsed.get("::{645ff040-5081-101b-9f08-00aa002f954e}"), Some(&(0, 0)));
+
+        let mut occ = HashSet::new();
+        occ.insert((2, 2));
+        assert_eq!(find_free_slot((2, 3), 10, 8, &occ), (2, 3));
+        let snapped = find_free_slot((2, 2), 10, 8, &occ);
+        assert_ne!(snapped, (2, 2));
+        assert_eq!((snapped.0 - 2).abs() + (snapped.1 - 2).abs(), 1);
+    }
+
+    // Verify Win+V clipboard history deduplication, cap, and preview escaping
+    {
+        use w12::shell::winx::{clip_history_push, clip_preview};
+
+        assert_eq!(clip_preview("  Hello\r\n  A & B  "), "Hello A && B");
+        let mut h = Vec::new();
+        clip_history_push(&mut h, "   ".into(), 3);
+        assert!(h.is_empty());
+        clip_history_push(&mut h, "first".into(), 3);
+        clip_history_push(&mut h, "second".into(), 3);
+        clip_history_push(&mut h, "first".into(), 3);
+        assert_eq!(h, vec!["first".to_string(), "second".to_string()]);
+        clip_history_push(&mut h, "third".into(), 2);
+        assert_eq!(h, vec!["third".to_string(), "first".to_string()]);
+    }
 }
