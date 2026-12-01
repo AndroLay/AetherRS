@@ -2,11 +2,15 @@
 members = [
     ".",
     "crates/aether-island-sdk",
+    "crates/aether-theme",
+    "crates/aether-tz",
     "apps/aether-island-ctl",
 ]
 default-members = [
     ".",
     "crates/aether-island-sdk",
+    "crates/aether-theme",
+    "crates/aether-tz",
     "apps/aether-island-ctl",
 ]
 resolver = "2"
@@ -26,6 +30,8 @@ description = "AetherRS: lightweight modular Windows desktop ecosystem written i
 
 [dependencies]
 aether-island-sdk = { path = "crates/aether-island-sdk" }
+aether-theme = { path = "crates/aether-theme" }
+aether-tz = { path = "crates/aether-tz" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
     "Devices_Radios",

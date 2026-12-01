@@ -20,7 +20,9 @@ Users can install **individual apps standalone** (for example only *AetherRS Pho
 aether-rs/
 ├── Cargo.toml                     # Cargo Workspace root (shared metadata & members)
 ├── crates/
-│   └── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & Named Pipe SDK
+│   ├── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & Named Pipe SDK
+│   ├── aether-theme/              # Zero-dependency wallpaper accent extractor & contrast harmonizer
+│   └── aether-tz/                 # Zero-dependency universal Windows time-zone & clock formatter
 ├── apps/
 │   └── aether-island-ctl/         # Standalone CLI bridge for Git, Cargo, Docker & AI agents
 ├── src/                           # Core shell + 21 native Windows binaries (crate `w12`)

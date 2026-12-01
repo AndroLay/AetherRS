@@ -1,0 +1,9 @@
+[package]
+name = "aether-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency wallpaper dominant-color extractor and adaptive UI accent harmonizer"
+
+[dependencies]

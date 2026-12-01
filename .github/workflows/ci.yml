@@ -36,10 +36,12 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run Aether Island SDK & CLI tests
+      - name: Run reusable workspace crate tests
         shell: pwsh
         run: |
           cargo test -p aether-island-sdk
+          cargo test -p aether-theme
+          cargo test -p aether-tz
           cargo test -p aether-island-ctl
 
       - name: Run full workspace test suite
