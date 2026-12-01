@@ -1336,11 +1336,16 @@ pub fn create_pill(idx: i32) -> HWND {
     h
 }
 
-/// `ArmClock` (C++ 4509): jadwalkan T_CLOCK tepat di pergantian menit berikutnya (+30 ms).
+/// `ArmClock` (C++ 4509): jadwalkan T_CLOCK tepat di pergantian detik (bila detik aktif) atau menit berikutnya.
 pub fn arm_clock() {
     let st = unsafe { GetLocalTime() };
-    let ms = st.wSecond as i32 * 1000 + st.wMilliseconds as i32;
-    set_timer(T_CLOCK, (60000 - ms + 30) as u32);
+    if super::state::CLOCK_SEC.get() {
+        let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
+        set_timer(T_CLOCK, wait);
+    } else {
+        let ms = st.wSecond as i32 * 1000 + st.wMilliseconds as i32;
+        set_timer(T_CLOCK, (60000 - ms + 30).max(50) as u32);
+    }
 }
 
 /// `TrimWorkingSet` (C++ 4520). Di C++ `kTrimWorkingSet = false`, sehingga cabang

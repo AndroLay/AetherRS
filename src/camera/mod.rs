@@ -85,10 +85,8 @@ fn mode_glyph(m: Mode) -> &'static str {
 
 /// Windows accent color (DWM), lightened for dark surfaces like WinUI's accent fill in dark mode.
 fn accent() -> Color {
-    let v = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor").unwrap_or(0xFFD7_7800);
-    let (r, g, b) = ((v & 0xFF) as f32, ((v >> 8) & 0xFF) as f32, ((v >> 16) & 0xFF) as f32);
-    let l = |x: f32| (x + (255.0 - x) * 0.45) / 255.0;
-    Color { r: l(r), g: l(g), b: l(b), a: 1.0 }
+    let (r, g, b) = crate::app_frame::adaptive_accent(crate::app_frame::want_dark());
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
 struct FrameBuf {
