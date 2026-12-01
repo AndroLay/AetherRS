@@ -186,7 +186,7 @@ pub fn cal_draw(w: f32, h: f32) {
     let br = w * 0.5 + sf(56.0);
     bt_card(bl, by0, br, by1, sf(14.0), &c_chip, &c_line, 1.0);
     pan_hover(bl, by0, br, by1, sf(14.0), PAN_ID_CAL_TODAY);
-    wf_text_c("Hari ini", TF_S.borrow().as_ref(), w * 0.5, by0, by1, &c_text);
+    wf_text_c("Today", TF_S.borrow().as_ref(), w * 0.5, by0, by1, &c_text);
 }
 
 /// Menangani klik tombol panel Kalender (PAN_ID_CAL_*). Dipanggil dari panel.rs (PanelActivate, w12panel.inc:137).

@@ -356,7 +356,7 @@ fn emo_paint(h: HWND) {
         let judul_teks = if query.is_empty() {
             EMO_CATS[cat].name.to_string()
         } else {
-            format!("Cari: {} ({} hasil)", query, items.len())
+            format!("Search: {} ({} results)", query, items.len())
         };
         let judul = RECT { left: EMO_PAD + 4, top: 0, right: rc.right - EMO_PAD, bottom: EMO_HEAD };
         emo_draw(dc, &judul_teks, judul, EMO_DIM, DT_LEFT.0);

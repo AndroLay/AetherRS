@@ -1190,7 +1190,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     let jl_n = jl.len();
     if jl_n > 0 {
         // SAFETY: "Terbaru" adalah literal wide; item abu-abu (MF_GRAYED) tanpa perintah.
-        let _ = unsafe { AppendMenuW(m, MF_STRING | MF_GRAYED, 0, w!("Terbaru")) };
+        let _ = unsafe { AppendMenuW(m, MF_STRING | MF_GRAYED, 0, w!("Recent")) };
         for (i, name) in jl.iter().enumerate() {
             // C: '&' digandakan agar tidak menjadi tanda mnemonik menu; batas 598 karakter.
             let mut t: Vec<u16> = Vec::new();

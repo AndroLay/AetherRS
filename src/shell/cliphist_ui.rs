@@ -307,10 +307,10 @@ fn clp_paint(h: HWND) {
         let items = CLP_ITEMS.borrow();
         let top = CLP_TOP.get();
         let cur = CLP_SEL_IDX.get();
-        clp_text(dc, "Riwayat clipboard", RECT { left: 12, top: 0, right: rc.right - 12, bottom: CLP_HEAD }, CLP_DIM);
+        clp_text(dc, "Clipboard history", RECT { left: 12, top: 0, right: rc.right - 12, bottom: CLP_HEAD }, CLP_DIM);
         if items.is_empty() {
             let r = RECT { left: 12, top: CLP_HEAD, right: rc.right - 12, bottom: CLP_HEAD + CLP_ROW };
-            clp_text(dc, "Belum ada riwayat. Salin teks dulu.", r, CLP_DIM);
+            clp_text(dc, "No history yet. Copy some text first.", r, CLP_DIM);
         }
         for (i, text) in items.iter().enumerate().skip(top).take(CLP_VIS) {
             let y0 = CLP_HEAD + ((i - top) as i32) * CLP_ROW;

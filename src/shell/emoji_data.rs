@@ -18,14 +18,14 @@ pub struct EmoItem {
 
 /// Urutan kategori sama dengan urutan tab (kiri ke kanan).
 pub const EMO_CATS: [EmoCat; 8] = [
-    EmoCat { name: "Wajah", icon: "😀" },
-    EmoCat { name: "Orang", icon: "👋" },
-    EmoCat { name: "Simbol", icon: "💯" },
-    EmoCat { name: "Kerja", icon: "💻" },
-    EmoCat { name: "Alam", icon: "🌈" },
-    EmoCat { name: "Makanan", icon: "🍕" },
-    EmoCat { name: "Aktivitas", icon: "🎉" },
-    EmoCat { name: "Perjalanan", icon: "🚀" },
+    EmoCat { name: "Faces", icon: "😀" },
+    EmoCat { name: "People", icon: "👋" },
+    EmoCat { name: "Symbols", icon: "💯" },
+    EmoCat { name: "Work", icon: "💻" },
+    EmoCat { name: "Nature", icon: "🌈" },
+    EmoCat { name: "Food", icon: "🍕" },
+    EmoCat { name: "Activity", icon: "🎉" },
+    EmoCat { name: "Travel", icon: "🚀" },
 ];
 
 pub const EMO_ITEMS: &[EmoItem] = &[

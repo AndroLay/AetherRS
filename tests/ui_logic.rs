@@ -131,9 +131,9 @@ fn peringatan_baterai_sekali_per_ambang() {
 fn teks_gagal_usb_menyebut_pengambil_veto() {
     let mut t = [0u16; 128];
     w12_usb_eject_fail_text(true, 0x17, Some("Explorer"), &mut t);
-    assert_eq!(wide_to_string(&t), "Perangkat sedang dipakai oleh Explorer");
+    assert_eq!(wide_to_string(&t), "Device is in use by Explorer");
     w12_usb_eject_fail_text(true, 0x17, Some(""), &mut t);
-    assert_eq!(wide_to_string(&t), "Perangkat sedang dipakai");
+    assert_eq!(wide_to_string(&t), "Device is in use");
     w12_usb_eject_fail_text(false, 31, None, &mut t);
-    assert_eq!(wide_to_string(&t), "Gagal mengeluarkan (CM 31)");
+    assert_eq!(wide_to_string(&t), "Failed to eject (CM 31)");
 }
