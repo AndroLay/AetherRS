@@ -1467,18 +1467,12 @@ fn batt_menu() {
     let _ = unsafe { AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
-    let cmd = unsafe {
-        TrackPopupMenu(
-            mn,
-            TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_NONOTIFY,
-            pt.x,
-            pt.y,
-            None,
-            PAN.get(),
-            None,
-        )
-    }
-    .0;
+    let cmd = track_menu_ex(
+        mn,
+        PAN.get(),
+        pt,
+        (TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_NONOTIFY).0,
+    );
     let _ = unsafe { DestroyMenu(mn) };
     if cmd == 1 {
         pan_uri("ms-settings:powersleep");

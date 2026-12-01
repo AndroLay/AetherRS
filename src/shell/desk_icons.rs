@@ -876,21 +876,12 @@ fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 fn track_shell_menu(hm: HMENU, pt: POINT, cm: Option<IContextMenu>) -> i32 {
     let h = desk_hwnd();
     ACTIVE_CM.with(|c| *c.borrow_mut() = cm);
-    // SAFETY: hm menu valid; h jendela desktop milik kita.
-    let id = unsafe {
-        let _ = SetForegroundWindow(h);
-        let r = TrackPopupMenuEx(
-            hm,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN).0,
-            pt.x,
-            pt.y,
-            h,
-            None,
-        )
-        .0;
-        let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
-        r
-    };
+    let id = track_menu_ex(
+        hm,
+        h,
+        pt,
+        (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN).0,
+    );
     ACTIVE_CM.with(|c| *c.borrow_mut() = None);
     id
 }

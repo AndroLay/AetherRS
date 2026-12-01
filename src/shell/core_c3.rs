@@ -17,7 +17,9 @@ use windows::Win32::UI::Shell::{
     NIM_SETVERSION, NIN_SELECT, NIS_HIDDEN,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 // W12_KBSIG (penanda input sintetis) hanya didefinisikan di state.rs; dipakai lewat prelude.
 
@@ -49,22 +51,141 @@ fn make_lparam(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
-/// Menampilkan menu popup dan mengembalikan id perintah yang dipilih (0 bila dibatalkan).
-/// Sumber: `TrackMenu` (aethershell.cpp:3466). `from_top` memilih penjajaran atas (true) atau bawah (false).
-pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
-    // SAFETY: `m` adalah menu valid dari CreatePopupMenu; `owner` adalah HWND milik shell.
+static MENU_OWNER_HWND: AtomicIsize = AtomicIsize::new(0);
+static MENU_MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);
+
+/// Pure helper: whether screen point `(px, py)` lies inside rectangle `[l, r) x [t, b)`.
+pub fn point_in_rect_bounds(px: i32, py: i32, l: i32, t: i32, r: i32, b: i32) -> bool {
+    px >= l && px < r && py >= t && py < b
+}
+
+/// Whether `pt` is inside any currently visible Win32 popup menu window (`#32768`, including submenus).
+fn pt_in_popup_menu(pt: POINT) -> bool {
     unsafe {
-        let _ = SetForegroundWindow(owner);
-        let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
-        let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
-        let cmd = TrackPopupMenuEx(m, fl, pt.x, pt.y, owner, None).0;
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        let mut after: Option<HWND> = None;
+        let cls = w!("#32768");
+        for _ in 0..16 {
+            let h = FindWindowExW(None, after, cls, PCWSTR::null()).unwrap_or_default();
+            if h.0.is_null() {
+                break;
+            }
+            after = Some(h);
+            if !IsWindowVisible(h).as_bool() {
+                continue;
+            }
+            let mut rc = RECT::default();
+            if GetWindowRect(h, &mut rc).is_ok()
+                && point_in_rect_bounds(pt.x, pt.y, rc.left, rc.top, rc.right, rc.bottom)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Short-lived mouse hook active ONLY while `TrackPopupMenuEx` is open: guarantees clicking outside
+/// the menu dismisses it immediately even if UIPI/foreground-lock blocked `SetForegroundWindow`.
+unsafe extern "system" fn menu_mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let msg = wp.0 as u32;
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+            let ms = &*(lp.0 as *const MSLLHOOKSTRUCT);
+            if !pt_in_popup_menu(ms.pt) {
+                let raw = MENU_OWNER_HWND.load(Ordering::Relaxed);
+                if raw != 0 {
+                    let owner = HWND(raw as *mut c_void);
+                    let _ = PostMessageW(Some(owner), WM_CANCELMODE, WPARAM(0), LPARAM(0));
+                    let _ = EndMenu();
+                    let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+    }
+    let hk = MENU_MOUSE_HOOK.load(Ordering::Relaxed);
+    CallNextHookEx(Some(HHOOK(hk as *mut c_void)), code, wp, lp)
+}
+
+/// Reliably pick a visible owner, temporarily clear `WS_EX_NOACTIVATE`, activate foreground across
+/// thread boundaries, and run `TrackPopupMenuEx` with guaranteed click-outside dismissal.
+pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
+    // SAFETY: `m` is a valid HMENU from CreatePopupMenu; `owner` is a shell-owned HWND.
+    unsafe {
+        if MENU_OWNER_HWND.load(Ordering::Relaxed) != 0 {
+            let _ = EndMenu();
+            return 0;
+        }
+
+        // Prefer a visible window so SetForegroundWindow succeeds cleanly (MSG is hidden).
+        let mut real_owner = owner;
+        if real_owner.0.is_null() || !IsWindowVisible(real_owner).as_bool() {
+            let start_o = winx_start_owner();
+            if !start_o.0.is_null() && IsWindowVisible(start_o).as_bool() {
+                real_owner = start_o;
+            } else {
+                let desk = DESK.get();
+                if !desk.0.is_null() && IsWindowVisible(desk).as_bool() {
+                    real_owner = desk;
+                }
+            }
+        }
+
+        // Dock pills have WS_EX_NOACTIVATE; temporarily remove it so Win32 allows foreground focus
+        // and native outside-click / Esc dismissal of TrackPopupMenuEx.
+        let orig_ex = GetWindowLongPtrW(real_owner, GWL_EXSTYLE);
+        let had_noact = (orig_ex & (WS_EX_NOACTIVATE.0 as isize)) != 0;
+        if had_noact {
+            SetWindowLongPtrW(real_owner, GWL_EXSTYLE, orig_ex & !(WS_EX_NOACTIVATE.0 as isize));
+        }
+
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let fg = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+        let _ = BringWindowToTop(real_owner);
+        let _ = SetForegroundWindow(real_owner);
+        let _ = SetActiveWindow(real_owner);
+        if attached {
+            let _ = AttachThreadInput(fg_tid, cur_tid, false);
+        }
+
+        MENU_OWNER_HWND.store(real_owner.0 as isize, Ordering::Relaxed);
+        let hk = SetWindowsHookExW(WH_MOUSE_LL, Some(menu_mouse_hook), Some(HI.get()), 0).ok();
+        if let Some(h) = hk {
+            MENU_MOUSE_HOOK.store(h.0 as isize, Ordering::Relaxed);
+        }
+
+        let cmd = TrackPopupMenuEx(m, fl, pt.x, pt.y, real_owner, None).0;
+
+        if let Some(h) = hk {
+            let _ = UnhookWindowsHookEx(h);
+        }
+        MENU_MOUSE_HOOK.store(0, Ordering::Relaxed);
+        MENU_OWNER_HWND.store(0, Ordering::Relaxed);
+
+        let _ = PostMessageW(Some(real_owner), WM_NULL, WPARAM(0), LPARAM(0));
+        if had_noact {
+            SetWindowLongPtrW(real_owner, GWL_EXSTYLE, orig_ex);
+        }
         // SetForegroundWindow di atas bisa menaikkan widget lapisan desktop ke atas jendela app: kembalikan ke desktop.
-        if is_top_pill_wnd(owner) {
+        if is_top_pill_wnd(real_owner) {
             pills_to_desk(None);
         }
         cmd
     }
+}
+
+/// Menampilkan menu popup dan mengembalikan id perintah yang dipilih (0 bila dibatalkan).
+/// Sumber: `TrackMenu` (aethershell.cpp:3466). `from_top` memilih penjajaran atas (true) atau bawah (false).
+pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
+    let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
+    let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
+    track_menu_ex(m, owner, pt, fl)
 }
 
 /// Teks string wide sampai NUL pertama (`MediaState.title/artist`).
