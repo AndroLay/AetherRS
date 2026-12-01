@@ -362,3 +362,17 @@ pub fn w12_tz_label(
     }
     w12_format_utc_offset(off_min)
 }
+
+/// Compute `(top, bottom)` for the AetherRS bottom AppBar after `ABM_QUERYPOS` returns `query_bottom`.
+/// Keeps the user's native Windows taskbar setting (default non-autohide OR autohide) completely
+/// untouched without double-reserving bottom screen space.
+pub fn w12_appbar_bottom_span(screen_h: i32, query_bottom: i32, reserve: i32) -> (i32, i32) {
+    let shift = (screen_h - query_bottom).max(0);
+    if shift >= reserve {
+        // Hidden native taskbar already reserves at least `reserve` px; add 0 extra px.
+        (query_bottom, query_bottom)
+    } else {
+        // Only reserve the remaining delta above `query_bottom` so work area ends at `screen_h - reserve`.
+        (screen_h - reserve, screen_h - shift)
+    }
+}

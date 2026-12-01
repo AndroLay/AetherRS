@@ -218,3 +218,14 @@ fn jam_universal_zona_dan_format() {
     assert_eq!(w12_format_time(14, 5, 9, 2, false, true, ":"), "2:05 PM");
     assert_eq!(w12_format_time(0, 5, 9, 2, true, true, ":"), "12:05:09 AM");
 }
+
+#[test]
+fn appbar_tanpa_autohide_tidak_dobel_ruang() {
+    use aether_rs::ui_logic::w12_appbar_bottom_span;
+    // Default Windows taskbar (non-autohide, 72px) + 84px AetherRS dock -> adds only 12px delta (total 84px)
+    assert_eq!(w12_appbar_bottom_span(1200, 1128, 84), (1116, 1128));
+    // Default Windows taskbar (72px) + compact 64px AetherRS dock -> adds 0px (no double reservation)
+    assert_eq!(w12_appbar_bottom_span(1200, 1128, 64), (1128, 1128));
+    // User already enabled Windows autohide (0px) + 84px AetherRS dock -> reserves full 84px
+    assert_eq!(w12_appbar_bottom_span(1200, 1200, 84), (1116, 1200));
+}
