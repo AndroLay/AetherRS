@@ -742,9 +742,13 @@ pub fn place_top() {
         let mut items = ITEMS.borrow_mut();
         for it in items.iter_mut().take(n) {
             if it.ty == IT_CLOCK {
-                let tw = measure_text(TIME.borrow().as_str(), TF_HUGE.borrow().as_ref())
-                    + sf(7.0)
-                    + measure_text(TZ.borrow().as_str(), TF_TZ.borrow().as_ref());
+                let tz_s = TZ.borrow();
+                let tz_w = if tz_s.is_empty() {
+                    0.0
+                } else {
+                    sf(7.0) + measure_text(tz_s.as_str(), TF_TZ.borrow().as_ref())
+                };
+                let tw = measure_text(TIME.borrow().as_str(), TF_HUGE.borrow().as_ref()) + tz_w;
                 let dw = measure_text(DATE.borrow().as_str(), TF_B.borrow().as_ref());
                 let pw = (sf(22.0) + tw.max(dw) + sf(26.0)).ceil() as i32;
                 let mut pills = PILLS.borrow_mut();
@@ -1112,18 +1116,16 @@ pub fn refresh_windows() {
 
 // ---------------------------------------------------------------- gambar (C++ 1854-2002)
 
-/// `DrawStartLogo` (:1855-1873): empat kotak membulat logo Start. Pakai kuas gradien `START_BRUSH` bila ada;
-/// bila tidak, pakai warna aksen pada kuas `BR`.
+/// Original AetherRS launcher emblem: a rotated luminous prism diamond with a crisp inner crystal
+/// facet, painted with `START_BRUSH` (live adaptive wallpaper/system accent gradient).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
-    let g = (s * 0.08).round();
-    let q = (s - g) / 2.0;
-    let r = s * 0.08;
-    let x0 = (cx - s / 2.0).round();
-    let y0 = (cy - s / 2.0).round();
+    use windows_numerics::Matrix3x2;
     let rt_g = RT.borrow();
     let Some(rt) = rt_g.as_ref() else { return };
     let grad_g = START_BRUSH.borrow();
     let br_g = BR.borrow();
+    let x0 = cx - s * 0.5;
+    let y0 = cy - s * 0.5;
     let brush: &ID2D1Brush = if let Some(grad) = grad_g.as_ref() {
         unsafe {
             grad.SetStartPoint(nv2!(Vec2 { X: x0, Y: y0 }));
@@ -1137,11 +1139,40 @@ pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
         let bb: &ID2D1Brush = bs;
         bb
     };
-    for i in 0..4u32 {
-        let x = x0 + (i % 2) as f32 * (q + g);
-        let y = y0 + (i / 2) as f32 * (q + g);
-        let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, x + q, y + q), radiusX: r, radiusY: r };
-        unsafe { rt.FillRoundedRectangle(&rr, brush) };
+
+    // Rotated outer prism (original AetherRS diamond mark, ~72% side length so rotated span fits `s`).
+    let side = s * 0.70;
+    let half = side * 0.5;
+    let rad = side * 0.24;
+    let outer = D2D1_ROUNDED_RECT {
+        rect: rf(cx - half, cy - half, cx + half, cy + half),
+        radiusX: rad,
+        radiusY: rad,
+    };
+    let inner_half = half * 0.44;
+    let inner_rad = inner_half * 0.45;
+    let inner = D2D1_ROUNDED_RECT {
+        rect: rf(cx - inner_half, cy - inner_half, cx + inner_half, cy + inner_half),
+        radiusX: inner_rad,
+        radiusY: inner_rad,
+    };
+    let stroke_w = (s * 0.135).max(1.8);
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    let rot = Matrix3x2 {
+        M11: k,
+        M12: k,
+        M21: -k,
+        M22: k,
+        M31: cx * (1.0 - k) + cy * k,
+        M32: cy * (1.0 - k) - cx * k,
+    };
+    unsafe {
+        let mut prev = Matrix3x2::identity();
+        rt.GetTransform(&mut prev);
+        rt.SetTransform(&rot);
+        rt.DrawRoundedRectangle(&outer, brush, stroke_w, None);
+        rt.FillRoundedRectangle(&inner, brush);
+        rt.SetTransform(&prev);
     }
 }
 
@@ -1807,6 +1838,11 @@ pub fn mica_load() -> bool {
         blue += ((p[0] as u32 + b as u32 * inv + 127) / 255) as u64;
     }
     WALLPAPER_TINT.set(w12_average_rgb(red, green, blue, (tw * th) as u32));
+    // Extract dominant chromatic hue from the already-downscaled buffer (0 extra allocations)
+    // and publish it so shell + every open AetherRS app follow the wallpaper color live.
+    let dom = crate::app_frame::dominant_wallpaper_rgb(&px, (r, g, b));
+    crate::app_frame::publish_wallpaper_accent(dom);
+    super::core_c1::load_accent_colors();
     if !super::core_c1::glass_wanted() {
         return false; // C++ 2158; also off with Windows' Transparency effects
     }

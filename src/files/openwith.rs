@@ -979,12 +979,7 @@ fn c_rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 }
 
 fn accent_color() -> Color {
-    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
-        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
-        .unwrap_or(0xFFD4_7800);
-    let r = (packed & 0xFF) as u8;
-    let g = ((packed >> 8) & 0xFF) as u8;
-    let b = ((packed >> 16) & 0xFF) as u8;
+    let (r, g, b) = crate::app_frame::adaptive_accent(crate::app_frame::want_dark());
     c_rgba(r, g, b, 1.0)
 }
 

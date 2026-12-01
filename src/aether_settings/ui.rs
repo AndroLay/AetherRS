@@ -76,6 +76,7 @@ struct Fonts {
     icon: Font,
     icon_s: Font,
     center: Font,
+    pill: Font,
 }
 
 struct App {
@@ -132,38 +133,18 @@ fn inside(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-/// Accent color like Windows 11: Light2 for the dark theme, Dark1 for the light theme (AccentPalette).
+/// Unified accent color: follows desktop wallpaper dominant hue when published by AetherShell,
+/// otherwise follows Windows AccentPalette / DWM colorization.
 pub(crate) fn accent(dark: bool) -> D2D1_COLOR_F {
-    let mut buf = [0u8; 32];
-    let mut n = buf.len() as u32;
-    // SAFETY: local 32-byte buffer, length passed via n.
-    let ok = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"),
-            w!("AccentPalette"),
-            RRF_RT_REG_BINARY,
-            None,
-            Some(buf.as_mut_ptr() as _),
-            Some(&mut n),
-        )
-    }
-    .is_ok();
-    if ok && n >= 28 {
-        let i = if dark { 1 } else { 4 } * 4;
-        return rgb(buf[i], buf[i + 1], buf[i + 2]);
-    }
-    let mut c = 0u32;
-    let mut opaque = BOOL(0);
-    // SAFETY: parameter keluaran lokal.
-    if unsafe { DwmGetColorizationColor(&mut c, &mut opaque) }.is_ok() && c != 0 {
-        return rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    }
-    if dark { rgb(96, 205, 255) } else { rgb(0, 95, 184) }
+    let (r, g, b) = crate::app_frame::adaptive_accent(dark);
+    rgb(r, g, b)
 }
 
 fn palette(dark: bool) -> Pal {
-    let a = accent(dark);
+    let (ar, ag, ab) = crate::app_frame::adaptive_accent(dark);
+    let (tr, tg, tb) = crate::app_frame::contrast_on_accent(ar, ag, ab);
+    let a = rgb(ar, ag, ab);
+    let on_a = rgb(tr, tg, tb);
     if dark {
         Pal {
             bg: rgb(32, 32, 32),
@@ -176,7 +157,7 @@ fn palette(dark: bool) -> Pal {
             faint: rgb(130, 130, 130),
             line: rgb(70, 70, 70),
             accent: a,
-            on_accent: rgb(0, 0, 0),
+            on_accent: on_a,
             ok: rgb(108, 203, 95),
             bad: rgb(255, 153, 164),
         }
@@ -192,7 +173,7 @@ fn palette(dark: bool) -> Pal {
             faint: rgb(160, 160, 160),
             line: rgb(222, 222, 222),
             accent: a,
-            on_accent: rgb(255, 255, 255),
+            on_accent: on_a,
             ok: rgb(15, 123, 15),
             bad: rgb(196, 43, 28),
         }
@@ -220,6 +201,7 @@ fn make_fonts(scale: f32) -> Fonts {
         icon: Font::new(ic, 16.0, n, true, scale),
         icon_s: Font::new(ic, 12.0, n, true, scale),
         center: Font::new(ui, 13.0, n, true, scale),
+        pill: Font::new(ui, 12.5, sb, true, scale),
     }
 }
 
@@ -411,27 +393,50 @@ impl App {
             } else {
                 match &it.kind {
                     Kind::Toggle { .. } | Kind::ListMember { .. } => {
-                        let on = !self.store.toggle(it);
-                        if self.store.set_toggle(it, on) {
+                        let cur = self.store.toggle(it);
+                        let on = match opt {
+                            Some(100) => true,
+                            Some(101) => false,
+                            _ => !cur,
+                        };
+                        if on == cur {
+                            Ok(None)
+                        } else if self.store.set_toggle(it, on) {
                             if it.sec == "apps" {
                                 crate::apps::sync();
                             }
-                            Ok(Some(format!("{title} {}", if on { "on" } else { "off" })))
+                            Ok(Some(format!("{title} {}", if on { "On" } else { "Off" })))
                         } else {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
                     Kind::LiveToggle(sw) => {
-                        let next = !model::live_switch_state(*sw);
-                        Err((model::set_live_switch(*sw, next), true))
+                        let cur = model::live_switch_state(*sw);
+                        let next = match opt {
+                            Some(100) => true,
+                            Some(101) => false,
+                            _ => !cur,
+                        };
+                        if next == cur {
+                            Ok(None)
+                        } else {
+                            Err((model::set_live_switch(*sw, next), true))
+                        }
                     }
                     Kind::SmartModule(m) => {
-                        if let Some(o) = opt {
-                            let mode = model::ModuleMode::from_index(o);
-                            Err((model::set_module_mode(&self.store, *m, mode), true))
-                        } else {
-                            let (cur_on, _) = model::module_state(&self.store, *m);
-                            Err((model::set_module_enabled(&self.store, *m, !cur_on), true))
+                        let (cur_on, _) = model::module_state(&self.store, *m);
+                        match opt {
+                            Some(0 | 1) => {
+                                let mode = model::ModuleMode::from_index(opt.unwrap_or(0));
+                                Err((model::set_module_mode(&self.store, *m, mode), true))
+                            }
+                            Some(100) => {
+                                if cur_on { Ok(None) } else { Err((model::set_module_enabled(&self.store, *m, true), true)) }
+                            }
+                            Some(101) => {
+                                if !cur_on { Ok(None) } else { Err((model::set_module_enabled(&self.store, *m, false), true)) }
+                            }
+                            _ => Err((model::set_module_enabled(&self.store, *m, !cur_on), true)),
                         }
                     }
                     Kind::SmartPreset => {
@@ -908,7 +913,7 @@ impl App {
                 let pill_w = self.text_w("AetherRS only", &self.fonts.center)
                     + self.text_w("Side by Side", &self.fonts.center)
                     + 44.0;
-                pill_w + 14.0 + 78.0
+                pill_w + 12.0 + 90.0
             }
             Kind::Action(_) => 120.0,
             _ => 104.0,
@@ -927,41 +932,83 @@ impl App {
 
         let cy = y + ROW_H / 2.0;
         let right = x1 - 20.0;
-        let draw_switch = |on: bool, sw_hot: bool, sw_enabled: bool, r_edge: f32| {
-            let (tw, th) = (40.0, 20.0);
-            let tr = rf(r_edge - tw, cy - th / 2.0, r_edge, cy + th / 2.0);
-            let fillc = if sw_enabled { p.accent } else { p.faint };
-            if on {
-                self.fill(tr, th / 2.0, fillc);
-                self.circle(tr.right - 10.0, cy, if sw_hot { 7.0 } else { 6.0 }, if sw_enabled { p.on_accent } else { p.bg });
+        let draw_on_off = |on: bool, sw_enabled: bool, r_edge: f32| {
+            let (bw, bh) = (88.0, 30.0);
+            let box_r = rf(r_edge - bw, cy - bh / 2.0, r_edge, cy + bh / 2.0);
+            self.fill(box_r, 6.0, p.field);
+            self.stroke(box_r, 6.0, alpha(p.line, if sw_enabled { 0.90 } else { 0.45 }), 1.0);
+
+            let seg_w = (bw - 8.0) / 2.0;
+            let on_r = rf(box_r.left + 3.0, box_r.top + 3.0, box_r.left + 3.0 + seg_w, box_r.bottom - 3.0);
+            let off_r = rf(on_r.right + 2.0, box_r.top + 3.0, box_r.right - 3.0, box_r.bottom - 3.0);
+
+            let on_hot = sw_enabled && self.hot == Some(Hit::Opt(e, 100));
+            let off_hot = sw_enabled && self.hot == Some(Hit::Opt(e, 101));
+
+            // 100% harmonized with system/wallpaper accent:
+            // On = lit with system accent; Off = muted neutral surface (clearly off, zero clashing colors).
+            let on_bg = if sw_enabled { p.accent } else { p.faint };
+            let off_bg = if !sw_enabled {
+                alpha(p.faint, 0.35)
+            } else if self.dark {
+                rgb(58, 58, 64)
             } else {
-                self.fill(tr, th / 2.0, if sw_hot { p.card_hot } else { p.field });
-                self.stroke(rf(tr.left + 0.5, tr.top + 0.5, tr.right - 0.5, tr.bottom - 0.5), th / 2.0, if sw_enabled { p.sub } else { p.faint }, 1.0);
-                self.circle(tr.left + 10.0, cy, if sw_hot { 6.0 } else { 5.0 }, if sw_enabled { p.sub } else { p.faint });
+                rgb(218, 218, 224)
+            };
+
+            if on {
+                self.fill(on_r, 4.0, on_bg);
+            } else if on_hot {
+                self.fill(on_r, 4.0, p.card_hot);
             }
-            let label = if on { "On" } else { "Off" };
-            self.text(label, &self.fonts.body, rf(r_edge - tw - 36.0, cy - 11.0, r_edge - tw - 8.0, cy + 11.0), tc);
+            if !on {
+                self.fill(off_r, 4.0, off_bg);
+                self.stroke(off_r, 4.0, alpha(p.line, 0.85), 1.0);
+            } else if off_hot {
+                self.fill(off_r, 4.0, p.card_hot);
+            }
+
+            let on_tc = if on {
+                if sw_enabled { p.on_accent } else { p.bg }
+            } else if on_hot {
+                p.text
+            } else {
+                p.faint
+            };
+            let off_tc = if !on {
+                if sw_enabled { p.text } else { p.faint }
+            } else if off_hot {
+                p.text
+            } else {
+                p.faint
+            };
+
+            self.text("On", &self.fonts.pill, on_r, on_tc);
+            self.text("Off", &self.fonts.pill, off_r, off_tc);
+            if sw_enabled {
+                self.push_hit(Hit::Opt(e, 100), on_r);
+                self.push_hit(Hit::Opt(e, 101), off_r);
+            }
         };
         match &it.kind {
             Kind::Toggle { .. } | Kind::ListMember { .. } => {
-                draw_switch(self.store.toggle(it), hot, enabled, right);
+                draw_on_off(self.store.toggle(it), enabled, right);
             }
             Kind::LiveToggle(sw) => {
-                draw_switch(model::live_switch_state(*sw), hot, enabled, right);
+                draw_on_off(model::live_switch_state(*sw), enabled, right);
             }
             Kind::SmartModule(m) => {
                 let (on, mode) = model::module_state(&self.store, *m);
-                let row_hot = enabled && self.hot == Some(Hit::Row(e));
-                draw_switch(on, row_hot, enabled, right);
+                draw_on_off(on, enabled, right);
 
-                // Left of the On/Off switch: compact segmented mode pill [ AetherRS only | Side by Side ]
+                // Left of the On/Off pill: compact segmented mode pill [ AetherRS only | Side by Side ]
                 let labels = ["AetherRS only", "Side by Side"];
                 let widths: [f32; 2] = [
                     self.text_w(labels[0], &self.fonts.center) + 18.0,
                     self.text_w(labels[1], &self.fonts.center) + 18.0,
                 ];
                 let total = widths[0] + widths[1] + 8.0;
-                let pill_right = right - 84.0;
+                let pill_right = right - 98.0;
                 let mut x = pill_right - total;
                 let box_r = rf(x, cy - 15.0, pill_right, cy + 15.0);
                 self.fill(box_r, 6.0, p.field);
@@ -1338,7 +1385,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             LRESULT(1)
         }
-        WM_SETTINGCHANGE => {
+        WM_SETTINGCHANGE | 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */ => {
             with_app(|a| {
                 a.dark = want_dark(&a.store);
                 a.pal = palette(a.dark);

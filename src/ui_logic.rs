@@ -181,3 +181,184 @@ pub fn w12_start_context_from_hit(
     }
     W12StartContextRef { kind: W12_CTX_NONE, index: -1 }
 }
+
+/// Format an offset in minutes ahead of UTC into a universal `UTC`, `UTC+H`, or `UTC+H:MM` label.
+pub fn w12_format_utc_offset(off_min: i32) -> String {
+    if off_min == 0 {
+        return "UTC".to_string();
+    }
+    let sign = if off_min >= 0 { '+' } else { '-' };
+    let abs = off_min.unsigned_abs();
+    let h = abs / 60;
+    let m = abs % 60;
+    if m == 0 {
+        format!("UTC{}{}", sign, h)
+    } else {
+        format!("UTC{}{}:{:02}", sign, h, m)
+    }
+}
+
+/// Parse Windows `LOCALE_STIMEFORMAT` (e.g. `"HH.mm"`, `"h:mm tt"`, `"HH:mm"`) into `(is_24h, sep)`.
+pub fn w12_parse_win_time_fmt(fmt: &str) -> (bool, &'static str) {
+    let is_24h = fmt.contains('H') || !fmt.contains('h');
+    let sep = if fmt.contains('.') && !fmt.contains(':') { "." } else { ":" };
+    (is_24h, sep)
+}
+
+/// Format local clock time with optional seconds and System / 24h / 12h modes.
+/// `fmt_mode`: `0` = System (Windows), `1` = 24-hour, `2` = 12-hour.
+pub fn w12_format_time(
+    hour: u16,
+    minute: u16,
+    second: u16,
+    fmt_mode: u8,
+    show_sec: bool,
+    win_24h: bool,
+    win_sep: &str,
+) -> String {
+    let use_24h = match fmt_mode {
+        1 => true,
+        2 => false,
+        _ => win_24h,
+    };
+    let sep = if fmt_mode == 0 && !win_sep.is_empty() { win_sep } else { ":" };
+    if use_24h {
+        if show_sec {
+            format!("{:02}{}{:02}{}{:02}", hour, sep, minute, sep, second)
+        } else {
+            format!("{:02}{}{:02}", hour, sep, minute)
+        }
+    } else {
+        let pm = hour >= 12;
+        let h12 = match hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        let suffix = if pm { "PM" } else { "AM" };
+        if show_sec {
+            format!("{}{}{:02}{}{:02} {}", h12, sep, minute, sep, second, suffix)
+        } else {
+            format!("{}{}{:02} {}", h12, sep, minute, suffix)
+        }
+    }
+}
+
+/// Universal, collision-free timezone label from Windows `TimeZoneKeyName` (English canonical key),
+/// DST state, UTC offset (minutes ahead of UTC), user locale (e.g. `"id-ID"`, `"en-US"`), and
+/// Windows Geo ISO-2 country code (e.g. `"ID"`, `"SG"`, `"JP"`, `"US"`).
+/// `mode`: `0` = Auto (Smart), `1` = UTC offset, `2` = Hidden.
+pub fn w12_tz_label(
+    key_name: &str,
+    is_dst: bool,
+    off_min: i32,
+    locale: &str,
+    geo: &str,
+    mode: u8,
+) -> String {
+    if mode == 2 {
+        return String::new();
+    }
+    if mode == 1 {
+        return w12_format_utc_offset(off_min);
+    }
+
+    let loc = locale.to_ascii_lowercase();
+    let geo_up = geo.trim().to_ascii_uppercase();
+    let is_id = geo_up == "ID" || loc.starts_with("id") || loc.ends_with("-id");
+
+    // Indonesian regional labels (WIB/WITA/WIT) apply when the user's region/locale is Indonesia
+    // so users in Thailand/Vietnam (+7), Singapore/Malaysia/China (+8), or Japan/Korea (+9)
+    // automatically see their own local abbreviations with zero collision.
+    if is_id {
+        match off_min {
+            420 => return "WIB".to_string(),
+            480 => return "WITA".to_string(),
+            540 => return "WIT".to_string(),
+            _ => {}
+        }
+    }
+
+    let key = key_name.trim();
+    let mapped: Option<&str> = match key {
+        "UTC" | "Coordinated Universal Time" => Some("UTC"),
+        "GMT Standard Time" => Some(if is_dst { "BST" } else { "GMT" }),
+        "Greenwich Standard Time" => Some("GMT"),
+        "W. Europe Standard Time"
+        | "Central Europe Standard Time"
+        | "Central European Standard Time"
+        | "Romance Standard Time" => Some(if is_dst { "CEST" } else { "CET" }),
+        "FLE Standard Time"
+        | "GTB Standard Time"
+        | "E. Europe Standard Time"
+        | "Egypt Standard Time"
+        | "Middle East Standard Time"
+        | "Jordan Standard Time"
+        | "Syria Standard Time"
+        | "West Bank Standard Time" => Some(if is_dst { "EEST" } else { "EET" }),
+        "Israel Standard Time" => Some(if is_dst { "IDT" } else { "IST" }),
+        "Turkey Standard Time" => Some("TRT"),
+        "Russian Standard Time" => Some("MSK"),
+        "Atlantic Standard Time" => Some(if is_dst { "ADT" } else { "AST" }),
+        "Newfoundland Standard Time" => Some(if is_dst { "NDT" } else { "NST" }),
+        "Eastern Standard Time" | "US Eastern Standard Time" | "Eastern Standard Time (Mexico)" => {
+            Some(if is_dst { "EDT" } else { "EST" })
+        }
+        "Central Standard Time" | "Central Standard Time (Mexico)" => {
+            Some(if is_dst { "CDT" } else { "CST" })
+        }
+        "Mountain Standard Time" | "US Mountain Standard Time" | "Mountain Standard Time (Mexico)" => {
+            Some(if is_dst { "MDT" } else { "MST" })
+        }
+        "Pacific Standard Time" | "Pacific Standard Time (Mexico)" => {
+            Some(if is_dst { "PDT" } else { "PST" })
+        }
+        "Alaskan Standard Time" => Some(if is_dst { "AKDT" } else { "AKST" }),
+        "Hawaiian Standard Time" => Some("HST"),
+        "SE Asia Standard Time" => Some("ICT"),
+        "Singapore Standard Time" => match geo_up.as_str() {
+            "MY" => Some("MYT"),
+            "PH" => Some("PHT"),
+            "BN" => Some("BNT"),
+            _ if loc.starts_with("ms") => Some("MYT"),
+            _ if loc.starts_with("fil") || loc.ends_with("-ph") => Some("PHT"),
+            _ => Some("SGT"),
+        },
+        "China Standard Time" => match geo_up.as_str() {
+            "HK" => Some("HKT"),
+            "MO" => Some("MST"),
+            _ if loc.ends_with("-hk") => Some("HKT"),
+            _ => Some("CST"),
+        },
+        "Taipei Standard Time" => Some("CST"),
+        "Tokyo Standard Time" => Some("JST"),
+        "Korea Standard Time" => Some("KST"),
+        "India Standard Time" | "Sri Lanka Standard Time" => Some("IST"),
+        "Pakistan Standard Time" => Some("PKT"),
+        "Bangladesh Standard Time" => Some("BST"),
+        "Nepal Standard Time" => Some("NPT"),
+        "Myanmar Standard Time" => Some("MMT"),
+        "Arabian Standard Time" => Some("GST"),
+        "Arab Standard Time" | "Arabic Standard Time" => Some("AST"),
+        "Iran Standard Time" => Some(if is_dst { "IRDT" } else { "IRST" }),
+        "W. Australia Standard Time" => Some("AWST"),
+        "Cen. Australia Standard Time" | "AUS Central Standard Time" => {
+            Some(if is_dst { "ACDT" } else { "ACST" })
+        }
+        "AUS Eastern Standard Time" | "E. Australia Standard Time" | "Tasmania Standard Time" => {
+            Some(if is_dst { "AEDT" } else { "AEST" })
+        }
+        "New Zealand Standard Time" => Some(if is_dst { "NZDT" } else { "NZST" }),
+        "E. South America Standard Time" => Some("BRT"),
+        "Argentina Standard Time" => Some("ART"),
+        "SA Pacific Standard Time" => Some("COT"),
+        "South Africa Standard Time" => Some("SAST"),
+        "W. Central Africa Standard Time" => Some("WAT"),
+        "E. Africa Standard Time" => Some("EAT"),
+        _ => None,
+    };
+
+    if let Some(code) = mapped {
+        return code.to_string();
+    }
+    w12_format_utc_offset(off_min)
+}

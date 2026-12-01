@@ -454,6 +454,25 @@ pub fn pages() -> Vec<Page> {
                 .g("Bar"),
                 t("shell", "search", "Search button", "Show the search button on the bar", true).g("Bar"),
                 t("shell", "trayclock", "Tray clock", "Time and date in the right corner of the bar", true).g("Bar"),
+                item("shell", "clockfmt", "Clock format", "Follow Windows regional time or force 24-hour / 12-hour", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "System"), ("1", "24-hour"), ("2", "12-hour")],
+                })
+                .g("Clock & date"),
+                t("shell", "clocksec", "Show seconds", "Display live seconds on the taskbar and desktop clock", false)
+                    .g("Clock & date"),
+                item("shell", "clocktz", "Time zone label", "Auto adapts globally (WIB/WITA/WIT, JST, EST, CET...), or show UTC offset / hide", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Auto"), ("1", "UTC offset"), ("2", "Hidden")],
+                })
+                .g("Clock & date"),
+                item("shell", "clockdate", "Date format", "Follow your Windows locale or pick a compact numeric/ISO date", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "System"), ("1", "Short date"), ("2", "ISO")],
+                })
+                .g("Clock & date"),
+                act(Act::LaunchTarget("ms-settings:dateandtime"), "Windows date & time", "Change system clock, time zone, or region (taskbar updates instantly)")
+                    .g("Clock & date"),
                 t("shell", "dockrun", "Separate running apps", "Unpinned apps are separated by a divider", true)
                     .g("Running apps")
                     .req("shell", "mode", "1", "1"),
@@ -552,7 +571,7 @@ pub fn pages() -> Vec<Page> {
                 smart(
                     ModuleId::App(AppMod::Photos),
                     "Photos",
-                    "Fast D2D image viewer (~10 MB vs ~200 MB Windows Photos)",
+                    "Fast D2D image viewer (~30 MB on 4K, ~2 MB idle vs ~200 MB Windows Photos)",
                 )
                 .g("AetherRS apps"),
                 smart(

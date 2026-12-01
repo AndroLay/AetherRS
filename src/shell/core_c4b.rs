@@ -39,13 +39,39 @@ use windows::core::PCSTR;
 
 // ---------------------------------------------------------------- OnTimer (C++ 4531-4579)
 
+/// Refresh clock text, timer cadence, pills, desktop widget, notch, and open calendar immediately.
+/// Triggered on `WM_TIMECHANGE`, `WM_SETTINGCHANGE` (`intl` / `TimeZoneInformation`), or wake from sleep.
+pub fn clock_refresh_now() {
+    clock_update();
+    arm_clock();
+    relayout();
+    invalidate_pills(true, true);
+    if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
+        super::calendar::cal_today();
+        invalidate_pan();
+    }
+    base_update(true);
+    notch_invalidate();
+}
+
 /// Dispatch WM_TIMER (C++ OnTimer). `id` = nilai T_* (i32).
 pub fn on_timer(id: i32) {
     match id {
         T_CLOCK => {
+            let prev_len = (TIME_TZ.borrow().len(), DATE_SHORT.borrow().len(), TIME.borrow().len());
             clock_update();
             arm_clock();
-            relayout();
+            let cur_len = (TIME_TZ.borrow().len(), DATE_SHORT.borrow().len(), TIME.borrow().len());
+            if !super::state::CLOCK_SEC.get() || cur_len != prev_len {
+                relayout();
+            } else {
+                // Seconds tick with unchanged string width: repaint clock surfaces with zero relayout cost.
+                invalidate_pills(true, false);
+            }
+            if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() && cur_len.1 != prev_len.1 {
+                super::calendar::cal_today();
+                invalidate_pan();
+            }
             notch_invalidate();
         }
         T_STATUS => {
@@ -1173,6 +1199,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
                 hide_native_taskbar();
                 deactivate_native_start_processes();
+                clock_update();
+                arm_clock();
                 relayout();
                 app_bar_set_pos();
                 update_foreground(true);
@@ -1227,12 +1255,31 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             notch_invalidate();
             return LRESULT(0);
         }
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMECHANGE => {
+            // Instant update whenever the user or Windows Settings changes time or time zone.
+            clock_refresh_now();
+            return LRESULT(0);
+        }
         WM_SETTINGCHANGE => {
             // Personalization tidak selalu mengirim SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
+            if s.eq_ignore_ascii_case("intl")
+                || s.eq_ignore_ascii_case("TimeZoneInformation")
+                || (wp.0 == 0 && s.is_empty())
+            {
+                clock_refresh_now();
+            }
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
                 super::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
+                load_accent_colors();
+                GLOW_DIRTY.set(true);
+                invalidate_pills(true, true);
+                if PANEL_OPEN.get() >= 0 {
+                    invalidate_pan();
+                }
+                base_update(true);
+                notch_invalidate();
             }
             if s == "ImmersiveColorSet" {
                 if THEME_PREF.get() == 0 {

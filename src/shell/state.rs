@@ -373,6 +373,14 @@ pub static TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::ne
 pub static TIME_TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static DATE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static DATE_SHORT: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+/// `[shell] clockfmt`: 0 = System (Windows), 1 = 24-hour, 2 = 12-hour.
+pub static CLOCK_FMT: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+/// `[shell] clocksec`: true = show seconds in taskbar & desktop clock.
+pub static CLOCK_SEC: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// `[shell] clocktz`: 0 = Auto (Smart global), 1 = UTC offset, 2 = Hidden.
+pub static CLOCK_TZ: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+/// `[shell] clockdate`: 0 = System (Windows locale), 1 = Short numeric, 2 = ISO (YYYY-MM-DD).
+pub static CLOCK_DATE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 
 // ---- Global C1: media (WinRT via crate windows::Media::Control) ----
 pub static ART_PX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));

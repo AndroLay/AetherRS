@@ -121,10 +121,16 @@ pub fn settings_reload() {
         load_theme();
     }
     load_accent_colors();
+    clock_update();
+    arm_clock();
     GLOW_DIRTY.set(true);
     relayout();
     app_bar_set_pos();
     invalidate_pills(true, true);
+    if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
+        super::calendar::cal_today();
+        let _ = w12_invalidate(PAN.get(), None, false);
+    }
     base_update(true);
     super::notch::notch_invalidate();
     log("settings: settings.ini dimuat ulang dari AetherRS Settings");

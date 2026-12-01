@@ -99,7 +99,10 @@ use windows::Media::Control::{
     PlaybackInfoChangedEventArgs,
 };
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE, ENUM_DATE_FORMATS_FLAGS};
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName, DATE_LONGDATE, DATE_SHORTDATE,
+    ENUM_DATE_FORMATS_FLAGS, LOCALE_STIMEFORMAT,
+};
 use windows::Win32::Graphics::Imaging::{
     IWICBitmap, IWICBitmapClipper, IWICBitmapDecoder, IWICBitmapFrameDecode, IWICBitmapScaler,
     IWICFormatConverter, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
@@ -318,6 +321,10 @@ pub fn load_settings() {
     SMALL.set(ini_int("shell", "small", 0) != 0);
     SEARCH.set(ini_int("shell", "search", 1) != 0);
     TRAY_CLOCK.set(ini_int("shell", "trayclock", 1) != 0);
+    super::state::CLOCK_FMT.set(ini_int("shell", "clockfmt", 0).clamp(0, 2) as u8);
+    super::state::CLOCK_SEC.set(ini_int("shell", "clocksec", 0) != 0);
+    super::state::CLOCK_TZ.set(ini_int("shell", "clocktz", 0).clamp(0, 2) as u8);
+    super::state::CLOCK_DATE.set(ini_int("shell", "clockdate", 0).clamp(0, 2) as u8);
     WIDGETS.set(ini_int("shell", "widgets", 1) != 0);
     WIN_KEY.set(ini_int("shell", "winkey", 1) != 0);
     GAME_HOOK.set(ini_int("shell", "gamehook", 1) != 0); // hanya dibaca, tidak ditulis save_settings
@@ -494,7 +501,8 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
 /// `LoadAccentColors()` (`aethershell.cpp:216`).
 pub fn load_accent_colors() {
     let light = LIGHT.get();
-    let accent = windows_accent_color();
+    let (ar, ag, ab) = crate::app_frame::adaptive_accent(!light);
+    let accent = rgba(ar as i32, ag as i32, ab as i32, 1.0);
     let luminance = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
     let shade = if light {
         if luminance > 0.52 { 0.38 } else { 0.12 }
@@ -2403,11 +2411,10 @@ pub fn battery_update() -> bool {
     changed
 }
 
-/// Struktur TIME_ZONE_INFORMATION. Fitur `Win32_System_Time` sudah aktif di Cargo.toml, tetapi struktur ini tetap dideklarasikan sendiri (deviasi FFI).
+/// Struktur DYNAMIC_TIME_ZONE_INFORMATION untuk membaca TimeZoneKeyName kanonis (English) di semua bahasa Windows.
 #[repr(C)]
-#[allow(dead_code)] // field nama dan tanggal ada hanya agar tata letaknya sama dengan Win32
-#[derive(Default)]
-struct TzInfo {
+#[allow(dead_code)]
+struct DynTzInfo {
     bias: i32,
     standard_name: [u16; 32],
     standard_date: SYSTEMTIME,
@@ -2415,14 +2422,24 @@ struct TzInfo {
     daylight_name: [u16; 32],
     daylight_date: SYSTEMTIME,
     daylight_bias: i32,
+    time_zone_key_name: [u16; 128],
+    dynamic_daylight_time_disabled: u8,
+}
+
+impl Default for DynTzInfo {
+    fn default() -> Self {
+        // SAFETY: all-zero is a valid bit pattern for POD Win32 struct.
+        unsafe { std::mem::zeroed() }
+    }
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetTimeZoneInformation(lp_time_zone_information: *mut TzInfo) -> u32;
+    fn GetDynamicTimeZoneInformation(lp_time_zone_information: *mut DynTzInfo) -> u32;
 }
 
 const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+const TIME_ZONE_ID_INVALID: u32 = u32::MAX;
 
 /// Teks tanggal dari GetDateFormatEx untuk waktu `st`. None bila gagal (C `!GetDateFormatEx`).
 fn date_text(locale: PCWSTR, flags: ENUM_DATE_FORMATS_FLAGS, st: &SYSTEMTIME, fmt: PCWSTR, cch: usize) -> Option<String> {
@@ -2437,32 +2454,85 @@ fn date_text(locale: PCWSTR, flags: ENUM_DATE_FORMATS_FLAGS, st: &SYSTEMTIME, fm
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-/// Jam, zona, dan tanggal (C `ClockUpdate`). Hasil ditulis ke TIME, TZ, TIME_TZ, DATE, dan DATE_SHORT.
+/// Baca locale aktif pengguna (mis. `"id-ID"`, `"en-US"`, `"ja-JP"`).
+fn user_locale_name() -> String {
+    let mut buf = [0u16; 85];
+    let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
+    if n > 1 {
+        from_wide(&buf[..(n as usize - 1)])
+    } else {
+        String::new()
+    }
+}
+
+/// Baca preferensi format jam singkat Windows (`LOCALE_STIMEFORMAT`, mis. `"HH.mm"` atau `"h:mm tt"`).
+fn win_time_fmt() -> (bool, &'static str) {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_STIMEFORMAT, Some(&mut buf[..])) };
+    if n > 1 {
+        let s = from_wide(&buf[..(n as usize - 1)]);
+        crate::ui_logic::w12_parse_win_time_fmt(&s)
+    } else {
+        (true, ":")
+    }
+}
+
+/// Jam, zona waktu universal, dan tanggal sesuai locale Windows + kustomisasi AetherSettings.
+/// Hasil ditulis ke TIME, TZ, TIME_TZ, DATE, dan DATE_SHORT.
 pub fn clock_update() {
     let st = unsafe { GetLocalTime() };
-    let time = format!("{:02}.{:02}", st.wHour, st.wMinute);
-    let mut tzi = TzInfo::default();
-    let r = unsafe { GetTimeZoneInformation(&mut tzi) };
-    let bias = tzi.bias + if r == TIME_ZONE_ID_DAYLIGHT { tzi.daylight_bias } else { tzi.standard_bias };
-    let off = -bias; // menit di depan UTC
-    let tz = match off {
-        420 => "WIB".to_string(),
-        480 => "WITA".to_string(),
-        540 => "WIT".to_string(),
-        _ if off % 60 == 0 => format!("GMT{:+}", off / 60),
-        _ => format!("GMT{:+}:{:02}", off / 60, (off % 60).abs()),
+    let fmt_mode = super::state::CLOCK_FMT.get();
+    let show_sec = super::state::CLOCK_SEC.get();
+    let tz_mode = super::state::CLOCK_TZ.get();
+    let date_mode = super::state::CLOCK_DATE.get();
+
+    let (win_24h, win_sep) = if fmt_mode == 0 { win_time_fmt() } else { (true, ":") };
+    let time = crate::ui_logic::w12_format_time(
+        st.wHour, st.wMinute, st.wSecond, fmt_mode, show_sec, win_24h, win_sep,
+    );
+
+    let mut dtzi = DynTzInfo::default();
+    let r = unsafe { GetDynamicTimeZoneInformation(&mut dtzi) };
+    let is_dst = r == TIME_ZONE_ID_DAYLIGHT;
+    let bias = if r != TIME_ZONE_ID_INVALID {
+        dtzi.bias + if is_dst { dtzi.daylight_bias } else { dtzi.standard_bias }
+    } else {
+        0
     };
-    let time_tz = format!("{} {}", time, tz);
-    if let Some(d) = date_text(w!("id-ID"), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("dddd, d MMMM yyyy"), 64)
-        .or_else(|| date_text(PCWSTR::null(), DATE_LONGDATE, &st, PCWSTR::null(), 64))
-    {
+    let off = -bias; // menit di depan UTC
+    let key_name = from_wide(&dtzi.time_zone_key_name);
+    let locale = user_locale_name();
+    let geo = reg::get_string(r"Control Panel\International\Geo", "Name").unwrap_or_default();
+
+    let tz = crate::ui_logic::w12_tz_label(&key_name, is_dst, off, &locale, &geo, tz_mode);
+    let time_tz = if tz.is_empty() {
+        time.clone()
+    } else {
+        format!("{} {}", time, tz)
+    };
+
+    // Long date (desktop widget & tooltip) follows user's Windows locale (or ISO if chosen).
+    let long_d = if date_mode == 2 {
+        Some(format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay))
+    } else {
+        date_text(PCWSTR::null(), DATE_LONGDATE, &st, PCWSTR::null(), 64)
+            .or_else(|| date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("dddd, d MMMM yyyy"), 64))
+    };
+    if let Some(d) = long_d {
         *DATE.borrow_mut() = d;
     }
-    if let Some(d) = date_text(w!("id-ID"), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("ddd, d MMM"), 48)
-        .or_else(|| date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("ddd, d MMM"), 48))
-    {
+
+    // Short date (taskbar clock second line): System locale (e.g. "Sel, 1 Des" / "Tue, Dec 1"), Short numeric, or ISO.
+    let short_d = match date_mode {
+        1 => date_text(PCWSTR::null(), DATE_SHORTDATE, &st, PCWSTR::null(), 48),
+        2 => Some(format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)),
+        _ => date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("ddd, d MMM"), 48)
+            .or_else(|| date_text(PCWSTR::null(), DATE_SHORTDATE, &st, PCWSTR::null(), 48)),
+    };
+    if let Some(d) = short_d {
         *DATE_SHORT.borrow_mut() = d;
     }
+
     *TIME.borrow_mut() = time;
     *TZ.borrow_mut() = tz;
     *TIME_TZ.borrow_mut() = time_tz;

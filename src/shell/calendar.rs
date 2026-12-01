@@ -38,7 +38,7 @@ fn cal_first_dow() -> i32 {
     0
 }
 
-fn cal_today() {
+pub(crate) fn cal_today() {
     let lt = unsafe { GetLocalTime() };
     CAL_Y.set(lt.wYear as i32);
     CAL_M.set(lt.wMonth as i32);
