@@ -1023,6 +1023,16 @@ pub fn shell_running() -> bool {
     shell_window().is_some()
 }
 
+/// Compact live-state snapshot for zero-overhead UI auto-refresh on Home / Performance pages.
+pub fn live_status_signature() -> (bool, bool, bool, bool) {
+    (
+        shell_running() || is_process_running("aethershell.exe"),
+        is_explorer_shell(),
+        startup_enabled(),
+        is_process_running("aethergov.exe"),
+    )
+}
+
 /// Ask the running shell to reload settings.ini. Returns false when the shell is not found.
 pub fn notify_shell() -> bool {
     let Some(h) = shell_window() else { return false };

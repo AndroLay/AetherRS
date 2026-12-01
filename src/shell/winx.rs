@@ -228,3 +228,193 @@ pub fn winx_menu(owner: Option<HWND>) {
     let _ = unsafe { DestroyMenu(m) };
     winx_run(cmd);
 }
+
+// ---------------------------------------------------------------- Win+V Clipboard History & Win+. Emoji Picker
+
+const CF_UNICODETEXT_ID: u32 = 13;
+const CLIP_MAX_CHARS: usize = 32_768;
+
+/// Pure helper: format clipboard text as a compact single-line menu label (`&` escaped to `&&`).
+pub fn clip_preview(text: &str) -> String {
+    let mut one_line = String::new();
+    let mut prev_ws = false;
+    for ch in text.trim().chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                one_line.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            one_line.push(ch);
+            prev_ws = false;
+        }
+        if one_line.chars().count() >= 48 {
+            break;
+        }
+    }
+    if text.trim().chars().count() > 48 {
+        one_line.push('\u{2026}');
+    }
+    one_line.replace('&', "&&")
+}
+
+/// Pure helper: push a clipboard entry to the front of history (deduplicated, capped at `max_items`).
+pub fn clip_history_push(hist: &mut Vec<String>, text: String, max_items: usize) {
+    if text.trim().is_empty() || text.len() > CLIP_MAX_CHARS || max_items == 0 {
+        return;
+    }
+    hist.retain(|s| s != &text);
+    hist.insert(0, text);
+    if hist.len() > max_items {
+        hist.truncate(max_items);
+    }
+}
+
+fn write_clipboard_text(text: &str) -> bool {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let wide = to_wide_z(text);
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            let p = GlobalLock(hg) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                let _ = GlobalUnlock(hg);
+                SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hg.0))).is_ok()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+fn cursor_or_anchor() -> POINT {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        pt
+    } else {
+        winx_anchor()
+    }
+}
+
+/// `Win+V` lightweight native Clipboard History popup (shares `cliphist` in-memory history; zero Explorer dependency).
+pub fn clipboard_history_menu() {
+    super::cliphist::ch_on_update();
+    let items: Vec<String> = super::cliphist::ch_items().into_iter().take(15).collect();
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else {
+        return;
+    };
+    const ID_CLEAR: usize = 900;
+    if items.is_empty() {
+        winx_item(m, MF_STRING | MF_GRAYED, 0, "Clipboard history is empty");
+    } else {
+        for (i, s) in items.iter().enumerate() {
+            let lbl = format!("{}.  {}", i + 1, clip_preview(s));
+            winx_item(m, MF_STRING, i + 1, &lbl);
+        }
+        winx_sep(m);
+        winx_item(m, MF_STRING, ID_CLEAR, "Clear clipboard history");
+    }
+    let cmd = track_menu(m, winx_start_owner(), cursor_or_anchor(), true);
+    let _ = unsafe { DestroyMenu(m) };
+    if cmd == ID_CLEAR as i32 {
+        super::cliphist::ch_clear();
+        notch_alert("Clipboard history cleared", 0xE74D, false, 2000);
+    } else if cmd >= 1 && (cmd as usize) <= items.len() {
+        let picked = &items[cmd as usize - 1];
+        if write_clipboard_text(picked) {
+            notch_alert("Copied to clipboard (Ctrl+V to paste)", 0xE77F, false, 2200);
+        }
+    }
+}
+
+/// `Win+.` lightweight native Emoji Picker popup (works in Full Shell mode without TextInputHost/Explorer).
+pub fn emoji_picker_menu() {
+    const GROUPS: &[(&str, &[(&str, &str)])] = &[
+        (
+            "Smileys",
+            &[
+                ("\u{1F600}", "Grinning"),
+                ("\u{1F602}", "Laughing"),
+                ("\u{1F60A}", "Smiling"),
+                ("\u{1F60D}", "Heart eyes"),
+                ("\u{1F914}", "Thinking"),
+                ("\u{1F60E}", "Cool"),
+                ("\u{1F622}", "Crying"),
+                ("\u{1F62D}", "Sobbing"),
+            ],
+        ),
+        (
+            "Hands & Gestures",
+            &[
+                ("\u{1F44D}", "Thumbs up"),
+                ("\u{1F44E}", "Thumbs down"),
+                ("\u{1F44F}", "Clapping"),
+                ("\u{1F64F}", "Folded hands"),
+                ("\u{1F44B}", "Waving"),
+                ("\u{1F4AA}", "Flexed bicep"),
+                ("\u{270C}\u{FE0F}", "Peace"),
+                ("\u{1F91D}", "Handshake"),
+            ],
+        ),
+        (
+            "Hearts & Celebration",
+            &[
+                ("\u{2764}\u{FE0F}", "Red heart"),
+                ("\u{1F525}", "Fire"),
+                ("\u{2728}", "Sparkles"),
+                ("\u{1F389}", "Party popper"),
+                ("\u{1F680}", "Rocket"),
+                ("\u{2B50}", "Star"),
+                ("\u{1F4AF}", "100"),
+                ("\u{1F3C6}", "Trophy"),
+            ],
+        ),
+        (
+            "Symbols & Arrows",
+            &[
+                ("\u{2705}", "Check mark"),
+                ("\u{274C}", "Cross mark"),
+                ("\u{26A0}\u{FE0F}", "Warning"),
+                ("\u{2139}\u{FE0F}", "Info"),
+                ("\u{27A1}\u{FE0F}", "Right arrow"),
+                ("\u{2B05}\u{FE0F}", "Left arrow"),
+                ("\u{2022}", "Bullet"),
+                ("\u{2014}", "Em dash"),
+            ],
+        ),
+    ];
+
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else {
+        return;
+    };
+    let mut flat: Vec<&'static str> = Vec::new();
+    for (gname, entries) in GROUPS {
+        let Ok(sub) = (unsafe { CreatePopupMenu() }) else {
+            continue;
+        };
+        for &(em, desc) in *entries {
+            flat.push(em);
+            let id = flat.len();
+            winx_item(sub, MF_STRING, id, &format!("{em}  {desc}"));
+        }
+        winx_item(m, MF_POPUP, sub.0 as usize, gname);
+    }
+    let cmd = track_menu(m, winx_start_owner(), cursor_or_anchor(), true);
+    let _ = unsafe { DestroyMenu(m) };
+    if cmd >= 1 && (cmd as usize) <= flat.len() {
+        let em = flat[cmd as usize - 1];
+        if write_clipboard_text(em) {
+            notch_alert(&format!("Copied {em} (Ctrl+V to paste)"), 0xE76E, false, 2200);
+        }
+    }
+}

@@ -1282,19 +1282,19 @@ pub fn batt_draw(w: f32, h: f32) {
     };
     text(&pct, TF_HUGE.borrow().as_ref(), lx + sf(80.0), sf(12.0), rx - sf(40.0), sf(56.0), pal.text, 1.0);
     let st = if !has_bat {
-        "Tanpa baterai \u{00B7} adaptor tersambung"
+        "No battery \u{00B7} AC power connected"
     } else if chg {
-        "Mengisi daya \u{00B7} adaptor tersambung"
+        "Charging \u{00B7} plugged in"
     } else if ac {
         if bat >= 99 {
-            "Terisi penuh \u{00B7} adaptor tersambung"
+            "Fully charged \u{00B7} plugged in"
         } else {
-            "Tidak mengisi \u{00B7} adaptor tersambung"
+            "Not charging \u{00B7} plugged in"
         }
     } else if saver {
-        "Memakai baterai \u{00B7} penghemat aktif"
+        "On battery \u{00B7} battery saver on"
     } else {
-        "Memakai baterai"
+        "On battery"
     };
     let mut sx = lx + sf(82.0);
     if chg {
@@ -1309,9 +1309,9 @@ pub fn batt_draw(w: f32, h: f32) {
     let mut to_full = false;
     let est = batt_estimate(&mut to_full);
     let ket = if to_full || chg {
-        "Perkiraan penuh"
+        "Estimated time until full"
     } else {
-        "Perkiraan sisa"
+        "Estimated time remaining"
     };
     text(ket, TF_B.borrow().as_ref(), lx, sf(86.0), rx - sf(120.0), sf(108.0), pal.sub, 1.0);
     let ev = if est > 0 && est < 60 {
@@ -1462,7 +1462,7 @@ fn batt_menu() {
         return;
     };
     let t1 = to_wide_z("Power && battery settings");
-    let t2 = to_wide_z("Pemakaian baterai per aplikasi");
+    let t2 = to_wide_z("Battery usage per app");
     let _ = unsafe { AppendMenuW(mn, MF_STRING, 1, pcw(&t1)) };
     let _ = unsafe { AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
     let mut pt = POINT::default();

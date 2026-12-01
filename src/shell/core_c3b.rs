@@ -887,7 +887,9 @@ pub fn shell_key(vk: i32) {
         0x49 => shell_open("ms-settings:"), // 'I': mode shell lewat hk_launch_settings_uri (hotkeys.rs); dialog beralih hanya bila gagal
         0x44 => show_desktop_toggle(),      // 'D'
         0x41 => shell_open_qs(),            // 'A'
-        0x58 => winx_menu(None),            // 'X': owner pill tombol Start (WinXStartOwner) belum dipakai
+        0x58 => winx_menu(None),            // 'X'
+        0x56 => clipboard_history_menu(),   // 'V': native Win+V clipboard history
+        0xBE => emoji_picker_menu(),        // '.': native Win+. emoji picker
         0x53 => super::shot_area::shot_area_start(), // 'S': tangkapan area native (ganti ms-screenclip:)
         0x25 | 0x26 | 0x27 | 0x28 => snap_key(vk), // VK_LEFT/UP/RIGHT/DOWN
         0x31..=0x39 => dock_number(vk - 0x30),     // '1'..'9'
@@ -1212,24 +1214,24 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     let ident = if snap.aumid.is_empty() { snap.launch.clone() } else { snap.aumid.clone() };
     let packaged = snap.aumid.contains('!');
     if !snap.launch.is_empty() {
-        let nama = if snap.name.is_empty() { "Buka" } else { snap.name.as_str() };
+        let nama = if snap.name.is_empty() { "Open" } else { snap.name.as_str() };
         append_text(m, MF_STRING, CMD_APP_OPEN, nama);
         if !packaged && !snap.exe.is_empty() {
-            append_text(m, MF_STRING, CMD_APP_ADMIN, "Jalankan sebagai administrator");
+            append_text(m, MF_STRING, CMD_APP_ADMIN, "Run as administrator");
         }
         // SAFETY: separator tanpa teks.
         let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     if !snap.launch.is_empty() || snap.pin >= 0 {
-        let teks = if snap.pin >= 0 { "Lepas dari taskbar" } else { "Sematkan ke taskbar" };
+        let teks = if snap.pin >= 0 { "Unpin from taskbar" } else { "Pin to taskbar" };
         append_text(m, MF_STRING, CMD_APP_PIN, teks);
     }
     if !ident.is_empty() {
-        let teks = if snap.spin > 0 { "Lepas dari Start" } else { "Sematkan ke Start" };
+        let teks = if snap.spin > 0 { "Unpin from Start" } else { "Pin to Start" };
         append_text(m, MF_STRING, CMD_APP_SPIN, teks);
     }
     if MODE.get() == MODE_SEGMENTED && snap.pin >= 0 {
-        let teks = if snap.pin == 0 { "Pindah ke grup kanan" } else { "Pindah ke grup kiri" };
+        let teks = if snap.pin == 0 { "Move to right group" } else { "Move to left group" };
         append_text(m, MF_STRING, CMD_APP_GROUP, teks);
     }
     if !snap.exe.is_empty() {
