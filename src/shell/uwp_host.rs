@@ -291,20 +291,9 @@ fn saved_taskbar_auto_hide() -> Option<bool> {
     reg::get_binary(reg::OUR_KEY, SAVED_TASKBAR).filter(|v| v.len() > 8).map(|v| (v[8] & 1) != 0)
 }
 
-/// Save Explorer's taskbar settings and make its taskbar start auto-hidden: it reserves no space and has
-/// nothing to slide in before AetherRS hides it.
+/// Keep the user's Windows taskbar settings untouched (never mutate `StuckRects3` auto-hide).
 fn prepare_taskbar_settings() {
-    let Some(cur) = reg::get_binary(TASKBAR_KEY, "Settings") else {
-        return;
-    };
-    if reg::get_binary(reg::OUR_KEY, SAVED_TASKBAR).is_none() {
-        reg::set_binary(reg::OUR_KEY, SAVED_TASKBAR, &cur);
-    }
-    if cur.len() > 8 && (cur[8] & 1) == 0 {
-        let mut v = cur;
-        v[8] |= 1;
-        reg::set_binary(TASKBAR_KEY, "Settings", &v);
-    }
+    // No-op by design: native taskbar hiding stays purely in-memory via `hide_native_taskbar()`.
 }
 
 fn restore_taskbar_settings() {

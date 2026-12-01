@@ -782,22 +782,14 @@ fn save_orig_auto_hide(v: bool) {
     ini_write("state", "OrigAutoHide", if v { "1" } else { "0" });
 }
 
-/// Sumber: `HideNativeTaskbar` (:2903). Taskbar bawaan dibuat auto-hide, dinonaktifkan, lalu disembunyikan.
+/// Hide the native Windows taskbar strictly in-memory (`EnableWindow(false)` + `SW_HIDE` + show hook)
+/// WITHOUT modifying the user's Windows taskbar auto-hide setting (`StuckRects3` / `ABS_AUTOHIDE`).
+/// Works seamlessly with stock Windows defaults and leaves zero modified OS personalization if stopped
+/// or interrupted unexpectedly.
 pub fn hide_native_taskbar() {
     let tray = tray_wnd();
     if tray.0.is_null() {
         return;
-    }
-    let mut ab = new_appbar(tray);
-    let st = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut ab) } as u32;
-    if ORIG_AUTO_HIDE.get() < 0 {
-        save_orig_auto_hide((st & ABS_AUTOHIDE) != 0);
-    }
-    if (st & ABS_AUTOHIDE) == 0 {
-        ab.lParam = LPARAM(ABS_AUTOHIDE as isize);
-        unsafe {
-            SHAppBarMessage(ABM_SETSTATE, &mut ab);
-        }
     }
     let _ = unsafe { EnableWindow(tray, false) };
     show_tray_windows(false);
@@ -807,7 +799,7 @@ pub fn hide_native_taskbar() {
     let mut pid: u32 = 0;
     unsafe { GetWindowThreadProcessId(tray, Some(&mut pid as *mut u32)) };
     if pid != TRAY_PID.get() {
-        // segera sembunyikan lagi bila Explorer menampilkan taskbar
+        // Immediately re-hide if Explorer re-shows the tray window while AetherRS shell is active.
         let old = TRAY_HK_SHOW.get();
         if !old.0.is_null() {
             let _ = unsafe { UnhookWinEvent(old) };
@@ -2115,8 +2107,9 @@ pub(crate) fn app_bar_set_pos() {
         ..Default::default()
     };
     unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
-    let shift = (sh - ab.rc.bottom).clamp(0, reserve - 1);
-    let want = RECT { left: 0, top: sh - reserve, right: sw, bottom: sh - shift };
+    let shift = (sh - ab.rc.bottom).max(0);
+    let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
+    let want = RECT { left: 0, top: want_top, right: sw, bottom: want_bottom };
     let last = AB_LAST_RC.get();
     if unsafe { EqualRect(&last, &want) }.as_bool() {
         return;
@@ -2125,7 +2118,7 @@ pub(crate) fn app_bar_set_pos() {
     unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
     AB_LAST_RC.set(want);
     crate::log::log(&format!(
-        "AppBar: SETPOS top={} bottom={} (geser Explorer {} px, hasil top={})",
+        "AppBar: SETPOS top={} bottom={} (Explorer shift={} px, result top={})",
         want.top, want.bottom, shift, ab.rc.top
     ));
 }
