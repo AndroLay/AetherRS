@@ -20,8 +20,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, ShowWindowAsync, SW_SHOWNA};
 
-use w12::log::{exe_dir, timestamp};
-use w12::wide::{pcw, to_wide_z};
+use aether_rs::log::{exe_dir, timestamp};
+use aether_rs::wide::{pcw, to_wide_z};
 
 /// Nama mutex tunggal pengawas (sama dengan sumber C).
 const MUTEX_NAME: &str = "AetherRSGuardSingleInstance";

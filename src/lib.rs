@@ -70,3 +70,5 @@ pub mod installer;
 pub mod app_frame;
 /// Switches, routing, and file-handler registration for the AetherRS apps.
 pub mod apps;
+/// Re-export of the modular Dynamic Island Activity Engine & Named Pipe SDK.
+pub use aether_island_sdk as island_sdk;

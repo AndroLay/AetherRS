@@ -1,6 +1,6 @@
-//! Bin aethermedia: AetherRS Media Player (w12::media::run).
+//! Bin aethermedia: AetherRS Media Player (aether_rs::media::run).
 #![windows_subsystem = "windows"]
 
 fn main() {
-    std::process::exit(w12::media::run());
+    std::process::exit(aether_rs::media::run());
 }

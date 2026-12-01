@@ -14,6 +14,8 @@
 *.obj
 *.res
 *.zip
+*.rar
+*.7z
 
 # Logs, backups, local registry dumps, and runtime data
 *.log

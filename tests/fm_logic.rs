@@ -1,7 +1,7 @@
 //! Port tests\w12fm_logic_test.cpp (157 baris): tes logika murni File Explorer, in-memory (tanpa registry, file, atau proses).
 //! Status: lengkap. 10 #[test] setara TestXxx di C++ (baris 8-141); main (143-157) diganti harness cargo test.
 
-use w12::fm_logic::*;
+use aether_rs::fm_logic::*;
 
 /// Setara CHECK di C++: gagal bila ekspresi false, dengan teks ekspresi dan baris sumber.
 macro_rules! check {

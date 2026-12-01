@@ -1,6 +1,6 @@
 //! Tes dari `w12dock_logic_test.cpp` (baris 1–26) untuk `w12_dock_pick`. Status: ditulis; hasil uji ada di laporan.
 //! Dijalankan dengan `cargo test --test dock_logic`.
-use w12::dock_logic::{w12_dock_pick, W12DK_LAUNCH, W12DK_MINIMIZE};
+use aether_rs::dock_logic::{w12_dock_pick, W12DK_LAUNCH, W12DK_MINIMIZE};
 
 // Fase 5 Task 6: Win+1..9 memilih aksi untuk aplikasi dok (aktifkan, jendela berikutnya, minimize, atau jalankan).
 #[test]

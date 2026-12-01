@@ -1,0 +1,10 @@
+[package]
+name = "aether-island-ctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Lightweight CLI bridge to publish live activities (builds, Git, Docker, AI agents) to Aether Island"
+
+[dependencies]
+aether-island-sdk = { path = "../../crates/aether-island-sdk" }

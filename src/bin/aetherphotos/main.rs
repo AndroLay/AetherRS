@@ -1,6 +1,6 @@
-//! Bin aetherphotos: AetherRS Photos (w12::photos::run).
+//! Bin aetherphotos: AetherRS Photos (aether_rs::photos::run).
 #![windows_subsystem = "windows"]
 
 fn main() {
-    std::process::exit(w12::photos::run());
+    std::process::exit(aether_rs::photos::run());
 }

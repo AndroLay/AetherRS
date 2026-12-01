@@ -1,6 +1,6 @@
 //! Tes dari `w12cal_logic_test.cpp` (baris 1–30) untuk `w12_month_grid` dan `w12_days_in_month`. Status: ditulis; hasil uji ada di laporan.
 //! Dijalankan dengan `cargo test --test cal_logic`.
-use w12::cal_logic::{w12_days_in_month, w12_month_grid, W12Day};
+use aether_rs::cal_logic::{w12_days_in_month, w12_month_grid, W12Day};
 
 // Tes logika kalender flyout (Fase 7 Task 1 Step 1).
 #[test]

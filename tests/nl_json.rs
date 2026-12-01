@@ -1,7 +1,7 @@
 //! Sumber: `tests/w12nl_json_test.cpp` (1-70). Status: lengkap; empat tes dengan literal JSON identik dengan sumber.
 //! Tes murni: tanpa registry, file, atau proses. Jalankan dengan `cargo test --test nl_json`.
 
-use w12::nl_json::{
+use aether_rs::nl_json::{
     nl_json_parse_api_token, nl_json_parse_devices, nl_json_read_bool, NlJsonApiToken,
     NlJsonDeviceList,
 };

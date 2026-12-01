@@ -1,6 +1,6 @@
 //! Tes dari `w12gesture_logic_test.cpp` (baris 1–55) untuk gestur touchpad dan bingkai HID PTP. Status: ditulis; hasil uji ada di laporan.
 //! Dijalankan dengan `cargo test --test gesture_logic`.
-use w12::gesture_logic::{
+use aether_rs::gesture_logic::{
     w12_gest_feed, w12_gest_lift, w12_ptp_add, W12Gest, W12PtpContact, W12PtpFrame, W12G_DESK_NEXT,
     W12G_DESK_PREV, W12G_NONE, W12G_SW_COMMIT, W12G_SW_STEP_BACK, W12G_SW_STEP_FWD, W12G_UP,
     W12_GEST_DEFAULT,
