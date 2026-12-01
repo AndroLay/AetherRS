@@ -35,7 +35,7 @@ aether-island-sdk = { path = "crates/aether-island-sdk" }
 aether-theme = { path = "crates/aether-theme" }
 aether-tz = { path = "crates/aether-tz" }
 aether-ical = { path = "crates/aether-ical" }
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "ApplicationModel",
     "Devices_Radios",
     "UI",
