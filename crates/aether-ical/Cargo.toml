@@ -1,0 +1,9 @@
+[package]
+name = "aether-ical"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency RFC 5545 iCalendar (.ics) parser for Google Calendar, Microsoft Outlook, and Apple iCloud feeds"
+
+[dependencies]

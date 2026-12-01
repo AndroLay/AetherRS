@@ -61,6 +61,8 @@ pub const WM_W12_OPEN: u32 = WM_APP + 32;
 pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
 /// Ctrl+Shift+Esc intercepted by keyboard hook when `[apps] taskmgr` is enabled.
 pub const WM_W12_TASKMGR: u32 = WM_APP + 34;
+/// Calendar iCal feeds finished syncing on a background thread (cal_sync.rs).
+pub const WM_W12_CALSYNC: u32 = WM_APP + 35;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;

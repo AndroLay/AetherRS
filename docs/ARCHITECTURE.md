@@ -22,10 +22,11 @@ aether-rs/
 ├── crates/
 │   ├── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & Named Pipe SDK
 │   ├── aether-theme/              # Zero-dependency wallpaper accent extractor & contrast harmonizer
-│   └── aether-tz/                 # Zero-dependency universal Windows time-zone & clock formatter
+│   ├── aether-tz/                 # Zero-dependency universal Windows time-zone & clock formatter
+│   └── aether-ical/               # Zero-dependency RFC 5545 iCalendar (.ics) parser for calendar sync
 ├── apps/
 │   └── aether-island-ctl/         # Standalone CLI bridge for Git, Cargo, Docker & AI agents
-├── src/                           # Core shell + 21 native Windows binaries (crate `w12`)
+├── src/                           # Core shell + 21 native Windows binaries (crate `aether-rs`)
 │   ├── app_frame.rs               # Shared chrome, wallpaper-adaptive accent & window state
 │   ├── ui_logic.rs                # Pure UI & universal global clock/timezone logic
 │   ├── shell/                     # Taskbar, Dock, Start, Widgets, Notch (Aether Island core)

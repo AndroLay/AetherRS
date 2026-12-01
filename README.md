@@ -249,7 +249,8 @@ flowchart TB
 ├── crates/
 │   ├── aether-island-sdk/          # Zero-dependency Activity Engine & Named Pipe protocol
 │   ├── aether-theme/               # Zero-dependency wallpaper accent extractor & contrast harmonizer
-│   └── aether-tz/                  # Zero-dependency universal Windows time-zone & clock formatter
+│   ├── aether-tz/                  # Zero-dependency universal Windows time-zone & clock formatter
+│   └── aether-ical/                # Zero-dependency RFC 5545 iCalendar (.ics) parser for Google/Outlook/iCloud sync
 ├── apps/
 │   └── aether-island-ctl/          # Lightweight CLI bridge for Git, Cargo, Docker & AI agents
 ├── src/                            # Core crate `aether-rs` (shell + 21 native executables)

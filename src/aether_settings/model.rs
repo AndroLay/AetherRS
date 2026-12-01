@@ -247,6 +247,10 @@ pub enum Act {
     GovApplyNow,
     /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`aethergov.exe restore`).
     GovRestore,
+    /// Open or create `calendars.txt` for Google Calendar, Microsoft Outlook/365, Apple iCloud, or local `.ics` feeds.
+    OpenCalendarFeeds,
+    /// Ask the running shell to refresh all synced iCal feeds immediately.
+    SyncCalendars,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -473,6 +477,12 @@ pub fn pages() -> Vec<Page> {
                 .g("Clock & date"),
                 act(Act::LaunchTarget("ms-settings:dateandtime"), "Windows date & time", "Change system clock, time zone, or region (taskbar updates instantly)")
                     .g("Clock & date"),
+                t("calendar", "notchalerts", "Notch calendar alerts & countdown", "Show imminent meetings in the Notch peek and alert 10 minutes before start", true)
+                    .g("Calendar sync"),
+                act(Act::OpenCalendarFeeds, "Connect calendar feeds", "Paste Google Calendar, Microsoft Outlook/365, Apple iCloud, or local .ics URLs in calendars.txt")
+                    .g("Calendar sync"),
+                act(Act::SyncCalendars, "Sync calendars now", "Fetch all configured iCal feeds immediately and refresh Taskbar Calendar + Notch")
+                    .g("Calendar sync"),
                 t("shell", "dockrun", "Separate running apps", "Unpinned apps are separated by a divider", true)
                     .g("Running apps")
                     .req("shell", "mode", "1", "1"),
@@ -1123,6 +1133,37 @@ pub fn run_action(a: Act) -> String {
         Act::ShowSystemMode => query_system_mode(&dir),
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
+        Act::OpenCalendarFeeds => {
+            let feeds = dir.join("calendars.txt");
+            if !feeds.is_file() {
+                let tpl = "\
+# AetherRS Calendar Feeds (Google Calendar, Microsoft Outlook/365, Apple iCloud, Nextcloud, or local .ics)\r\n\
+# Paste one HTTPS iCal (.ics) link or local .ics file path per line. Lines starting with # are ignored.\r\n\
+#\r\n\
+# How to get your private iCal link (stays 100% local on your PC):\r\n\
+# - Google Calendar: Settings -> your calendar -> Integrate calendar -> Secret address in iCal format\r\n\
+# - Microsoft Outlook / 365: Settings -> Calendar -> Shared calendars -> Publish a calendar -> ICS link\r\n\
+# - Apple iCloud / Nextcloud / Fastmail: Calendar share -> Public/Private Webcal (.ics) URL\r\n\
+#\r\n\
+# After saving this file, click 'Sync calendars now' in AetherRS Settings (or wait for auto-sync).\r\n\
+\r\n";
+                let _ = std::fs::write(&feeds, tpl);
+            }
+            let np = dir.join("aethernotepad.exe");
+            if np.is_file() {
+                let _ = std::process::Command::new(np).arg(&feeds).spawn();
+            } else {
+                open(&feeds.to_string_lossy());
+            }
+            "calendars.txt opened — paste Google/Outlook/iCloud .ics URL and save".into()
+        }
+        Act::SyncCalendars => {
+            if notify_shell() {
+                "Calendar sync triggered in AetherRS shell".into()
+            } else {
+                "Start AetherRS shell to sync calendars".into()
+            }
+        }
     }
 }
 

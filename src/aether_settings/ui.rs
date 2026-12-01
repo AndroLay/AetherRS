@@ -1100,6 +1100,8 @@ impl App {
                     model::Act::ShowSystemMode => ("Check", '\u{E9D9}'),
                     model::Act::GovApplyNow => ("Run now", '\u{E945}'),
                     model::Act::GovRestore => ("Restore", '\u{E777}'),
+                    model::Act::OpenCalendarFeeds => ("Feeds", '\u{E787}'),
+                    model::Act::SyncCalendars => ("Sync now", '\u{E895}'),
                     _ => ("Open", '\u{E8A7}'),
                 };
                 let br = rf(right - 112.0, cy - 16.0, right, cy + 16.0);
