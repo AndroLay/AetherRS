@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient, ValidateRect};
+use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, ScreenToClient, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -496,12 +496,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     unsafe {
         match m {
             WM_PAINT => {
-                with(gfx::paint);
-                let _ = ValidateRect(Some(h), None);
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(h, &mut ps);
+                with(|v| gfx::paint(v, dc));
+                let _ = EndPaint(h, &ps);
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_SIZE => {
+                if wp.0 as u32 == SIZE_MINIMIZED {
+                    with(|v| {
+                        v.bmp = None;
+                        v.thumb_bmps.clear();
+                        v.gfx.lost();
+                    });
+                    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+                    let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                    return LRESULT(0);
+                }
                 let (w, ht) = ((lp.0 & 0xFFFF) as u32, ((lp.0 >> 16) & 0xFFFF) as u32);
                 with(|v| {
                     v.gfx.resize(w, ht);

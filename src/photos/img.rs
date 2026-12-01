@@ -20,10 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 /// Posted to the viewer window with `LPARAM` = `Box<Decoded>` raw pointer.
 pub const WM_DECODED: u32 = WM_APP + 1;
 
-/// Largest side the GPU accepts; set by the UI thread after the render target exists.
-pub static MAX_SIDE: AtomicU32 = AtomicU32::new(16384);
-/// Pictures with more pixels than this are scaled down while decoding (200 MB of BGRA).
-const MAX_PIXELS: u64 = 50_000_000;
+/// Largest side decoded for viewport display; matches full-HD/WUXGA displays cleanly while keeping RAM ultra-low.
+pub static MAX_SIDE: AtomicU32 = AtomicU32::new(1920);
+/// Cap decoded pixel buffer (~9.2 MB BGRA max) so opening 4K images stays fast and memory-efficient.
+const MAX_PIXELS: u64 = 2_350_000;
 
 /// Used when WIC cannot list its decoders.
 const FALLBACK_EXTS: &[&str] = &[
@@ -63,6 +63,7 @@ impl Decoded {
 struct Req {
     hwnd: isize,
     path: String,
+    thumb_only: bool,
 }
 
 struct Queue {
@@ -84,12 +85,12 @@ fn queue() -> &'static Queue {
     q
 }
 
-/// Replace the pending work with `paths` (decoded in order).
-pub fn request(hwnd: HWND, paths: Vec<String>) {
+/// Replace the pending work with `(path, thumb_only)` pairs (decoded in order).
+pub fn request(hwnd: HWND, paths: Vec<(String, bool)>) {
     let q = queue();
     if let Ok(mut l) = q.list.lock() {
         l.clear();
-        l.extend(paths.into_iter().map(|path| Req { hwnd: hwnd.0 as isize, path }));
+        l.extend(paths.into_iter().map(|(path, thumb_only)| Req { hwnd: hwnd.0 as isize, path, thumb_only }));
         q.cv.notify_one();
     }
 }
@@ -115,7 +116,7 @@ fn worker() {
             }
         };
         let d = match &wic {
-            Some(f) => decode(f, &req.path),
+            Some(f) => decode(f, &req.path, req.thumb_only),
             None => failed(&req.path, "Windows Imaging Component is not available.".into()),
         };
         let p = Box::into_raw(Box::new(d));
@@ -146,18 +147,18 @@ fn failed(path: &str, err: String) -> Decoded {
     }
 }
 
-fn decode(f: &IWICImagingFactory, path: &str) -> Decoded {
+fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
     let mut d = failed(path, String::new());
     d.err = None;
     // SAFETY: WIC objects are created and used on this thread only.
-    if let Err(e) = unsafe { decode_into(f, path, &mut d) } {
+    if let Err(e) = unsafe { decode_into(f, path, thumb_only, &mut d) } {
         d.px = Vec::new();
         d.err = Some(explain(&e, path));
     }
     d
 }
 
-unsafe fn decode_into(f: &IWICImagingFactory, path: &str, d: &mut Decoded) -> windows::core::Result<()> {
+unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &mut Decoded) -> windows::core::Result<()> {
     unsafe {
         let dec = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         d.frames = dec.GetFrameCount().unwrap_or(1);
@@ -170,7 +171,33 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, d: &mut Decoded) -> wi
         d.src_w = sw;
         d.src_h = sh;
         d.orient = if self_oriented(path) { 1 } else { orientation(&frame) };
-        let side = MAX_SIDE.load(Ordering::Relaxed).max(1024) as f64;
+
+        // Build compact filmstrip thumbnail (fit inside 96x68, ~26 KB).
+        let tk = (96.0 / sw as f64).min(68.0 / sh as f64).min(1.0);
+        let tw = ((sw as f64 * tk).round() as u32).max(1);
+        let th = ((sh as f64 * tk).round() as u32).max(1);
+        if let Ok(sc) = f.CreateBitmapScaler() {
+            if sc.Initialize(&frame, tw, th, WICBitmapInterpolationModeLinear).is_ok() {
+                if let Ok(tcv) = f.CreateFormatConverter() {
+                    if tcv
+                        .Initialize(&sc, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
+                        .is_ok()
+                    {
+                        let mut tbuf = vec![0u8; (tw * th * 4) as usize];
+                        if tcv.CopyPixels(std::ptr::null(), tw * 4, &mut tbuf).is_ok() {
+                            d.thumb = tbuf;
+                            d.tw = tw;
+                            d.th = th;
+                        }
+                    }
+                }
+            }
+        }
+        if thumb_only {
+            return Ok(());
+        }
+
+        let side = MAX_SIDE.load(Ordering::Relaxed).clamp(1024, 2560) as f64;
         let mut k = (side / sw.max(sh) as f64).min(1.0);
         let px = sw as f64 * sh as f64 * k * k;
         if px > MAX_PIXELS as f64 {
@@ -196,21 +223,6 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, d: &mut Decoded) -> wi
         d.w = w;
         d.h = h;
         d.px = buf;
-
-        // Build compact filmstrip thumbnail (fit inside 96x68).
-        let tk = (96.0 / sw as f64).min(68.0 / sh as f64).min(1.0);
-        let tw = ((sw as f64 * tk).round() as u32).max(1);
-        let th = ((sh as f64 * tk).round() as u32).max(1);
-        if let Ok(sc) = f.CreateBitmapScaler() {
-            if sc.Initialize(&cv, tw, th, WICBitmapInterpolationModeLinear).is_ok() {
-                let mut tbuf = vec![0u8; (tw * th * 4) as usize];
-                if sc.CopyPixels(std::ptr::null(), tw * 4, &mut tbuf).is_ok() {
-                    d.thumb = tbuf;
-                    d.tw = tw;
-                    d.th = th;
-                }
-            }
-        }
 
         // Animated GIF / multi-frame decode (capped at 60 frames & 48 MB total).
         if d.frames > 1 && size <= 8 * 1024 * 1024 {

@@ -38,10 +38,8 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 }
 
 fn accent_color() -> Color {
-    let packed = crate::reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor")
-        .or_else(|| crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentColorMenu"))
-        .unwrap_or(0xFFD4_7800);
-    rgba((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, 1.0)
+    let (r, g, b) = crate::app_frame::adaptive_accent(want_dark());
+    rgba(r, g, b, 1.0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -511,6 +509,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
+            if wp.0 as u32 == SIZE_MINIMIZED {
+                use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
