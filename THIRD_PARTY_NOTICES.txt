@@ -53,9 +53,12 @@ External Public Services (Optional Runtime Feature)
 
 Trademarks & Non-Affiliation
 ----------------------------
-AetherRS is an independent project and is not affiliated with, endorsed by,
-or sponsored by Microsoft Corporation. Windows, File Explorer, Task Manager,
-and Microsoft Store are trademarks or registered trademarks of Microsoft
-Corporation. All icons and visual assets in `assets/` are original AetherRS
-artwork generated programmatically by `assets/logo/gen-logo.ps1` and
-`scripts/gen-icons.ps1`.
+AetherRS is an independent open-source project licensed under the Apache
+License, Version 2.0, and is not affiliated with, endorsed by, or sponsored by
+Microsoft Corporation, Apple Inc., or any other third-party vendor. Windows,
+File Explorer, Task Manager, and Microsoft Store are trademarks or registered
+trademarks of Microsoft Corporation. All other third-party product names and
+trademarks belong to their respective owners and are referenced solely for
+descriptive compatibility. All icons and visual assets in `assets/` are
+original AetherRS artwork generated programmatically by
+`assets/logo/gen-logo.ps1` and `scripts/gen-icons.ps1`.

@@ -4,16 +4,64 @@ on:
   push:
     branches: [master, main]
   pull_request:
+    branches: [master, main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  test-and-check:
+    name: Workspace Tests & Binaries (Windows x64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build all binaries & run unit tests
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust GNU toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Aether Island SDK & CLI tests
         shell: pwsh
         run: |
-          $env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo check --bins -j 2
-          cargo test --tests -j 2
+          cargo test -p aether-island-sdk
+          cargo test -p aether-island-ctl
+
+      - name: Run full workspace test suite
+        shell: pwsh
+        run: cargo test --workspace --tests
+
+      - name: Verify all 22 workspace binaries compile
+        shell: pwsh
+        run: cargo check --workspace --bins
+
+  repo-hygiene:
+    name: Docs, License & Legal Hygiene
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required governance & license files
+        shell: pwsh
+        run: |
+          $required = @(
+            'LICENSE',
+            'NOTICE',
+            'THIRD_PARTY_NOTICES.txt',
+            'README.md',
+            'CONTRIBUTING.md',
+            'SECURITY.md',
+            'CODE_OF_CONDUCT.md',
+            'docs/ARCHITECTURE.md',
+            'docs/ISLAND_BLUEPRINT.md'
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing required repository file: $f" }
+          }
+          Write-Host "All required governance and license files present."

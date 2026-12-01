@@ -1,230 +1,356 @@
-<p align="center"><img src="assets/logo/aetherrs-256.png" width="128" alt="AetherRS logo"></p>
+<div align="center">
+  <img src="assets/logo/aetherrs-256.png" width="112" alt="AetherRS logo" />
+  <h1>AetherRS</h1>
+  <p>
+    <strong>The ultra-lightweight, modular Windows desktop ecosystem — written in 100% native Rust.</strong>
+  </p>
+  <p>
+    Native Win32 &amp; Direct2D desktop shell, floating <strong>Aether Island</strong> activity hub, wallpaper-adaptive UI,<br />
+    and 16 standalone system apps — with <strong>zero Electron, WebView2, or .NET overhead</strong>.
+  </p>
 
-<h1 align="center">AetherRS</h1>
+  <p>
+    <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Windows%20x64%20Workspace-2563EB?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="CI" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-16A34A?style=flat-square" alt="Apache-2.0 License" /></a>
+    <img src="https://img.shields.io/badge/Rust-2021%20Native-DEA584?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust 2021" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Windows 10/11 x64" />
+    <img src="https://img.shields.io/badge/22%20Binaries-11.21%20MB%20Total-7C3AED?style=flat-square" alt="22 Binaries 11.21 MB Total" />
+    <img src="https://img.shields.io/badge/Setup-10.12%20MB%20No%20UAC-0F766E?style=flat-square" alt="Setup 10.12 MB No UAC" />
+    <img src="https://img.shields.io/badge/Tests-84%2F84%20Passing-15803D?style=flat-square" alt="84/84 Tests Passing" />
+  </p>
 
-<p align="center">
-  <strong>Native Rust Windows desktop shell &amp; system app suite. Direct2D/Mica surfaces. Fully reversible down to the last registry key.</strong>
-</p>
-
-<p align="center">
-  A lightweight Windows 10/11 desktop shell and 16 native Win32/Direct2D replacement apps — floating segmented dock,
-  live media &amp; synced-lyrics notch, tabbed File Explorer with embedded ConPTY terminal, Task Manager, Photos, Media Player,
-  Notepad, Paint, Snipping Tool, Fast File Search, and a self-extracting per-user installer — with zero Electron, WebView2, or .NET runtime dependencies.
-</p>
-
-<p align="center">
-  <a href="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml"><img src="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Rust-2021-DEA584?logo=rust&amp;logoColor=white" alt="Rust">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows 10/11 x64">
-  <img src="https://img.shields.io/badge/Graphics-Direct2D%20%2F%20DirectWrite%20%2F%20Mica-0F172A" alt="Direct2D / DirectWrite / Mica">
-  <img src="https://img.shields.io/badge/21%20Binaries-10.69%20MB%20Total-16A34A" alt="21 Binaries 10.69 MB Total">
-  <img src="https://img.shields.io/badge/License-Proprietary-334155" alt="Proprietary License">
-</p>
-
-<p align="center">
-  <a href="#why-aetherrs">Why AetherRS</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#components--footprint">Components</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#shortcuts">Shortcuts</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#safety--recovery">Safety &amp; Recovery</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
-</p>
-
-> **Status: v1.0 feature-complete (`cargo test`: 78/78 passing, 21/21 release binaries compiled, 16/16 GUI smoke tests passing, 22/22 embedded icons verified).**
-> Side-by-side mode (with Explorer available) and the self-extracting per-user installer (`AetherRS-Setup.exe`) are ready for daily use. Full `Winlogon\Shell` takeover remains explicitly opt-in (`WINLOGON_WRITE_ENABLED = false`).
+  <p>
+    <a href="#highlights">Highlights</a> ·
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="#performance">Performance</a> ·
+    <a href="#modular-downloads--apps">Modular Apps</a> ·
+    <a href="#aether-island-sdk">Aether Island SDK</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a>
+  </p>
+</div>
 
 ---
 
-## Why AetherRS
-
-Stock Windows shell surfaces and inbox UWP/WinUI apps pull in heavy XAML/WebView stacks, consume hundreds of megabytes of RAM, and slow down routine desktop workflows. AetherRS replaces the shell and everyday inbox tools with compact, native Rust executables built directly on Win32, Direct2D, DirectWrite, WIC, WASAPI, and Media Foundation — while keeping Windows shell extensions, games, and rollback safety intact.
-
-| Stock Windows Limitation | What AetherRS Provides |
-| --- | --- |
-| Heavy shell &amp; inbox app footprint | 21 native Rust binaries totaling **10.69 MB** (single-file installer **10.00 MB**), zero Electron/.NET/WebView2 |
-| No live top-edge media/status hub | Interactive **Notch** with WinRT GSMTC playback controls, album art, volume/brightness HUD, and synced **LRCLIB lyrics** |
-| Slow File Explorer without a terminal | **File Explorer** (`aetherfiles.exe`): `IExplorerBrowser` shell-extension compatibility + tabs, breadcrumbs, split view, `SHAutoComplete` address bar, Win11-style Open With picker, and an embedded **ConPTY terminal** |
-| Sluggish inbox utilities | 16 native Mica apps: Task Manager, Photos, Media Player, Notepad, Paint, Snipping Tool, Calculator, Clock, Disk Cleanup, Volume Mixer, Fast File Search, Camera, Copy Dialog, Admin Tools, Settings, and Setup |
-| Risky shell replacements that lock users out | **Reversible by design**: per-user `HKCU` registration, `aetherboot` automatic Explorer fallback on crash loops, safe Stop All in the AetherRS Home app, and one-command uninstall |
+> **Install just one app or the complete desktop suite.**
+> Every AetherRS executable is compiled natively in Rust with Direct2D/DirectWrite/WinRT, works **Side by Side** with stock Windows or in **AetherRS only** mode (maximum RAM savings), installs per-user with **no UAC required**, and reverts cleanly down to the last `HKCU` key.
 
 ---
 
-## Features
+## Highlights
 
-### Desktop Shell (`aethershell.exe`)
-- **Direct2D / DirectWrite rendering** with Mica/glass surfaces, adaptive Light/Dark palettes synced to Windows accent color, and PerMonitorV2 DPI awareness.
-- **Segmented floating dock** with drag-and-drop reordering, pinned apps (`apps.txt`), live running indicators, DWM hover previews, and automatic fullscreen hiding.
-- **Custom Start menu &amp; instant search** with direct entries for all 18 AetherRS apps/tools, indexed local file search (`files.idx` + `ReadDirectoryChangesW`), Run mode (`>`), and context actions.
-- **System overlays**: DWM live-thumbnail `Alt+Tab` switcher, Quick Settings (audio, WMI brightness, Wi-Fi/Bluetooth WinRT radios), Calendar &amp; Notifications, Desktop Icons, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Area Screenshot (`Win+Shift+S`), and Precision Touchpad HID gestures.
-- **Game &amp; Anti-Cheat awareness**: detects fullscreen games (`GAME_FS`), bypasses non-essential keyboard hook logic while gaming, recenters modal Windows pickers (`OpenWith.exe`, `PickerHost.exe`, `CredentialUIBroker.exe`) when the stock taskbar is hidden, and protects games/launchers/anti-cheat processes in `aethergov.exe`.
-
-### Enhanced File Explorer (`aetherfiles.exe`)
-- Built on `IExplorerBrowser` so Windows thumbnails, OneDrive overlays, and third-party shell extensions keep working natively.
-- Custom titlebar tabs, clickable breadcrumb bar with subfolder dropdowns, `SHAutoComplete` + native word-editing (`Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Left/Right`) in the address and search bars, split view (`Ctrl+Shift+S`), batch rename (`F2`), flat view (`Ctrl+Shift+F`), star ratings &amp; tags, and custom `[services]` actions.
-- Authentic Windows 11-style centered **Open With** picker (`Default app`, `Suggested apps`, `More options`, `Browse apps in the Microsoft Store`, `Choose an app on your PC`, `Always` / `Just once`) and rich `SHAssocEnumHandlers` context menu.
-- **Embedded ConPTY terminal** (``Ctrl+Shift+` `` toggle, ``Ctrl+` `` focus) with bidirectional working-directory sync (OSC 7 / OSC 9;9).
-
-### Native AetherRS App Suite (16 Standalone Apps)
-- **AetherRS Settings (`aethersettings.exe`)** — Live shell &amp; app configuration (Appearance, Dock, Notch, Input, Search &amp; Run, Files, Apps, **Performance &amp; RAM** with Explorer mode / Task Manager / Resource Governor controls, System + Power &amp; Battery, Display &amp; Sound, Network &amp; Bluetooth), instant search (`Ctrl+F`), live reload via `AetherRS.SettingsChanged`.
-- **Task Manager (`aethertaskmgr.exe`)** — Processes, Performance (CPU/GPU/Memory/Disk/Network graphs, per-core view, **Resource Monitor** launcher), Startup apps, Users, Details, and Services; End Task / Process Tree, Efficiency Mode, Set Priority, **Set Affinity** (All / Half / per-CPU toggle), and Go to Details / Services.
-- **Photos (`aetherphotos.exe`)** — Hardware-accelerated Direct2D + WIC viewer with EXIF orientation, animated GIF/WebP playback, bottom filmstrip, rotate &amp; save (`Ctrl+S`), interactive **Crop** (`Ctrl+K`), slideshow (`F5`), wallpaper/lock-screen actions, and info pane.
-- **Media Player (`aethermedia.exe`)** — Direct3D11 + Media Foundation audio/video player with playback speed, A-B loop, SRT/VTT subtitles, 5-band EQ visualizer, and playlist management.
-- **Notepad (`aethernotepad.exe`)** — Multi-tab UTF-8/UTF-16/CRLF editor with session restore, Find/Replace (`Ctrl+H`), Go To Line (`Ctrl+G`), zoom, word wrap, and autosave.
-- **Paint (`aetherpaint.exe`)** — Pencil, Brush, Eraser, Flood Fill, Eyedropper, Line, Rect, Oval, **Text** tool (`T`), 16-color palette, Undo/Redo, Rotate/Flip, clipboard paste, resize (`Ctrl+W`), and keyboard zoom (`Ctrl++`/`-`/`0`).
-- **Snipping Tool (`aethersnip.exe`)** — Fullscreen capture, **Window capture** (`PrintWindow`), delay timer (`0s`/`3s`/`5s`), Pen, Highlighter, Box, Arrow, Eraser, Undo, clipboard copy, and PNG save.
-- **Calculator (`aethercalc.exe`)** — Standard, Scientific, Programmer (HEX/DEC/OCT/BIN + bitwise), Unit Converter, and calculation history.
-- **Clock (`aetherclock.exe`)** — World Clock, Countdown Timer, Stopwatch with laps, Alarms, and Focus Timer.
-- **Disk Cleanup (`aethercleanup.exe`)** — Real per-category scan &amp; clean for temp files, browser caches, thumbnails, Windows caches, and Recycle Bin with dry-run estimates.
-- **Volume Mixer (`aethervolmixer.exe`)** — WASAPI per-application audio session sliders, mute toggles, and real-time peak meters.
-- **Fast File Search (`aethersearch.exe`)** — Instant filename/path search (`Win+Shift+F`) with glob/extension filters and NTFS USN journal acceleration when elevated.
-- **Camera (`aethercam.exe`)** — Media Foundation live webcam preview, photo snapshot, and device switcher.
-- **Copy Progress Dialog (`aethercopy.exe`)** — Real throughput graph, Pause/Resume/Cancel, and conflict handling.
-- **Admin Tools (`aetheradmin.exe`)** — Unified Services, Event Viewer, Registry Browser, Device Inventory, and Disk Overview console.
-- **AetherRS Setup (`aethersetup.exe` / `AetherRS-Setup.exe`)** — Single-file self-extracting per-user installer &amp; uninstaller (`%LOCALAPPDATA%\AetherRS`), single `AetherRS` Start Menu app shortcut, optional Windows sign-in Startup checkbox (`--startup`), Settings &gt; Apps registration, safe process stop &amp; Explorer recovery on uninstall, and `--silent` / `--dry-run` / `--uninstall` CLI modes.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ Native Speed, ~2.5 MB Idle</h3>
+      <p>Apps launch in <strong>42–53 ms</strong> and automatically release offscreen buffers when minimized (~2.3–2.6 MB Working Set). All <strong>22 release binaries total just 11.21 MB</strong>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎨 Wallpaper-Adaptive Accent</h3>
+      <p>Automatically extracts your desktop wallpaper's dominant chromatic color (blue, red, purple, etc.) at <strong>0% idle CPU</strong> and harmonizes every AetherRS window &amp; <code>[ On | Off ]</code> control live.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌍 Universal Clock &amp; Instant Sync</h3>
+      <p>Responds immediately to Windows time/timezone changes (<code>WM_TIMECHANGE</code> / <code>intl</code>) with collision-free global labels (<code>WIB/WITA/WIT</code>, <code>JST</code>, <code>EST/EDT</code>, <code>CET/CEST</code>, <code>UTC±H</code>) and customizable format/seconds.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧩 Modular Ecosystem (17 Packages)</h3>
+      <p>Want only <em>Photos</em>, <em>Task Manager</em>, <em>Fast File Search</em>, or <em>File Explorer</em>? Package and install any module independently via <code>scripts/build-module.ps1</code> or grab the 10.12 MB full installer.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🏝️ Aether Island SDK &amp; CLI Bridge</h3>
+      <p>Zero-dependency Activity Engine (<code>crates/aether-island-sdk</code>) + 165 KB CLI bridge (<code>aether-island-ctl</code>) over <code>\\.\pipe\aether-island</code> for Git, Cargo, Docker, and AI agents.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛡️ Reversible &amp; Privacy-First</h3>
+      <p>Zero telemetry, zero OS binary patching, automatic Explorer recovery via <code>aetherboot</code>, and 1-click return to stock Windows from Settings or <code>uninstall-aetherrs.ps1</code>.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Components &amp; Footprint
+## Screenshots
 
-Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `strip = true` (retaining `panic = "unwind"`). Every binary carries its own multi-resolution embedded `.ico` resource.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-settings-home.png" alt="AetherRS Settings — Home" /><br />
+      <sub><b>AetherRS Settings — Home</b> · Unified <code>[ On | Off ]</code>, <code>AetherRS only / Side by Side</code> &amp; Smart RAM Preset</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-settings-apps.png" alt="AetherRS Settings — Adaptive Accent Controls" /><br />
+      <sub><b>Adaptive System/Wallpaper Accent</b> · Harmonized <code>[ On | Off ]</code> controls &amp; clean Fluent outline icons</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-taskmgr-processes.png" alt="AetherRS Task Manager — Processes" /><br />
+      <sub><b>Task Manager — Processes</b> · 45 ms startup, GPU column, Apps grouping &amp; 2.5 MB idle</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-taskmgr-performance.png" alt="AetherRS Task Manager — Performance" /><br />
+      <sub><b>Task Manager — Performance</b> · Real-time CPU, Memory, NVMe Disk, Network &amp; GPU telemetry</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-photos.png" alt="AetherRS Photos — 4K Viewer" /><br />
+      <sub><b>Photos</b> · Crisp 4K viewer, dark glass toolbar, interactive crop, EXIF &amp; filmstrip (2.3 MB idle)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-search.png" alt="AetherRS Fast File Search" /><br />
+      <sub><b>Fast File Search</b> · Category filter pills (<code>All/Folders/Apps/Docs/Media</code>), color badges &amp; no UAC</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-cleanup.png" alt="AetherRS Disk Cleanup &amp; Storage" /><br />
+      <sub><b>Disk Cleanup &amp; Storage</b> · Instant per-category scan &amp; cleanup without Admin/UAC</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-clock.png" alt="AetherRS Clock &amp; Focus Sessions" /><br />
+      <sub><b>Clock</b> · Focus sessions, Timer, Alarms, Stopwatch &amp; World Clock</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-paint.png" alt="AetherRS Paint" /><br />
+      <sub><b>Paint</b> · Brushes, shapes, flood fill, eyedropper, text tool &amp; 16-color palette</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/aether-setup.png" alt="AetherRS Setup Installer" /><br />
+      <sub><b>AetherRS Setup</b> · Single-file 10.12 MB per-user installer &amp; uninstaller (no UAC)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Performance
+
+Measured on **Windows 11 x64** (`1920×1200 @ 150% DPI`, AMD Ryzen 7 7735HS, warm cache, standard non-elevated user session):
+
+| Component | Binary Size | Cold/Warm Startup | Active Working Set | Active Private | Idle / Minimized WS | Handles / Threads |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `aethershell.exe` *(Desktop Shell + Notch)* | 1,608.0 KB | — | 23.7 MB | 48.0 MB | **14.4 MB** | 937 / 27 |
+| `aetherfiles.exe` *(File Explorer + ConPTY)* | 814.0 KB | — | 28.6 MB | 29.7 MB | **9.9 MB** | 824 / 18 |
+| `aethertaskmgr.exe` *(Task Manager)* | 748.0 KB | **45 ms** | 45.4 MB | 18.6 MB | **2.5 MB** | 559 / 13 |
+| `aethersettings.exe` *(Control Center)* | 587.5 KB | **43 ms** | 34.3 MB | 13.1 MB | **2.3 MB** | 346 / 10 |
+| `aetherphotos.exe` *(4K 3840×2400 JPEG)* | 563.0 KB | **42 ms** | 61.2 MB | 38.0 MB | **2.3 MB** | 397 / 27 |
+| `aethercleanup.exe` *(Disk Cleanup)* | 471.5 KB | **44 ms** | 27.7 MB | 5.5 MB | **2.5 MB** | 369 / 11 |
+| `aethersearch.exe` *(59k indexed files)* | 448.0 KB | **47 ms** | 31.7 MB | 10.4 MB | **2.6 MB** | 351 / 11 |
+| `AetherRS-Setup.exe` *(19 bundled bins)* | 10.12 MB | **53 ms** | 25.5 MB | 4.8 MB | 25.5 MB | 338 / 11 |
+
+> Minimized AetherRS apps release offscreen surfaces and trim working sets down to **~2.3–2.6 MB**, keeping total idle memory usage across the core shell and utilities under **35 MB** (vs. **~339 MB Working Set / ~248 MB Private / 6,497 Handles** for stock Windows 11 `explorer.exe` alone).
+
+---
+
+## Modular Downloads &amp; Apps
+
+AetherRS is built as a **Modular Monorepo (Cargo Workspace)** — every app shares the same native Direct2D rendering, adaptive wallpaper accent, and DPI scaling, while remaining independently buildable and downloadable.
+
+### Core Shell &amp; System Services
+- **Desktop Shell (`aethershell.exe`)** — Direct2D/Mica segmented floating dock, original AetherRS Prism Start emblem, custom Start &amp; indexed local search, **universal global clock with instant `WM_TIMECHANGE` sync**, live media &amp; synced-lyrics notch, DWM `Alt+Tab`, Quick Settings, Calendar, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), `Win+X` menu, Precision Touchpad HID gestures, and fullscreen game awareness.
+- **Enhanced File Explorer (`aetherfiles.exe`)** — Built on `IExplorerBrowser` (preserves thumbnails, OneDrive &amp; shell extensions) with custom titlebar tabs, breadcrumbs, split view, batch rename, authentic **Open With** picker, and an embedded **ConPTY terminal** (``Ctrl+Shift+` ``) with OSC 7 / OSC 9;9 directory sync.
+- **Session Supervisor &amp; Resource Governor (`aetherboot.exe`, `aetherguard.exe`, `aethergov.exe`)** — Automatic Explorer fallback on crash loops and non-admin EcoQoS / background RAM trimming that protects games and active apps.
+
+### 16 Native Replacement Apps &amp; CLI Bridge
+- **Settings (`aethersettings.exe`)** · **Task Manager (`aethertaskmgr.exe`)** · **Photos (`aetherphotos.exe`)** · **Fast File Search (`aethersearch.exe`)** · **Media Player (`aethermedia.exe`)** · **Disk Cleanup (`aethercleanup.exe`)** · **Notepad (`aethernotepad.exe`)** · **Paint (`aetherpaint.exe`)** · **Snipping Tool (`aethersnip.exe`)** · **Calculator (`aethercalc.exe`)** · **Clock (`aetherclock.exe`)** · **Volume Mixer (`aethervolmixer.exe`)** · **Camera (`aethercam.exe`)** · **Copy Dialog (`aethercopy.exe`)** · **Admin Tools (`aetheradmin.exe`)** · **Per-User Setup (`aethersetup.exe`)** · **Aether Island CLI (`aether-island-ctl.exe`)**.
+
+<details>
+<summary><b>View all 22 release binaries &amp; exact sizes (11.21 MB total)</b></summary>
+
+<br />
+
+Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `strip = true` (keeping `panic = "unwind"`). Every GUI binary carries its own embedded multi-resolution `.ico` resource.
 
 | Binary | Release Size | Role |
-| --- | ---: | --- |
-| `aethershell.exe` | 1,563.0 KB | Desktop shell, dock, notch, Start menu, flyouts, overlays, hotkeys, gestures |
-| `aetherfiles.exe` | 822.0 KB | Tabbed File Explorer (`IExplorerBrowser`) + Open With + ConPTY terminal |
-| `aethergov.exe` | 470.5 KB | Non-admin EcoQoS / memory / GPU background resource governor |
-| `aetherboot.exe` | 382.5 KB | Full `--shell` session supervisor with automatic Explorer fallback |
+| :--- | ---: | :--- |
+| `aethershell.exe` | 1,608.0 KB | Desktop shell, dock, notch, Start menu, universal clock, flyouts, hotkeys, gestures |
+| `aetherfiles.exe` | 814.0 KB | Tabbed File Explorer (`IExplorerBrowser`) + Open With + ConPTY terminal |
+| `aethertaskmgr.exe` | 748.0 KB | Task Manager (Processes + GPU, Performance, Startup, Users, Details, Services) |
+| `aethersettings.exe` | 587.5 KB | Unified Control Center &amp; Settings (adaptive accent, live reload, Smart RAM presets) |
+| `aethermedia.exe` | 574.0 KB | Media Player (Direct3D11 / Media Foundation audio &amp; video, EQ, subtitles) |
+| `aetherphotos.exe` | 563.0 KB | Photos viewer (Direct2D / WIC, 4K viewer, filmstrip, rotate, crop, slideshow) |
+| `aethersetup.exe` | 492.0 KB | Per-user Setup &amp; Uninstaller stub (packs into `AetherRS-Setup.exe`, 10.12 MB) |
+| `aetheradmin.exe` | 481.5 KB | Admin Tools (Services, Event Viewer, Registry, Devices, Disks) |
+| `aethergov.exe` | 479.0 KB | Non-admin EcoQoS / memory / GPU background resource governor |
+| `aethercleanup.exe` | 471.5 KB | Disk Cleanup &amp; Storage analyzer (no UAC required) |
+| `aethercam.exe` | 459.5 KB | Camera preview &amp; photo capture (Media Foundation) |
+| `aethersearch.exe` | 448.0 KB | Fast File Search (`Win+Shift+F`) with category pills &amp; glob filters |
+| `aethernotepad.exe` | 444.0 KB | Multi-tab Notepad with Find/Replace and session restore |
+| `aetherpaint.exe` | 429.5 KB | Paint (brushes, shapes, fill, eyedropper, text, zoom, PNG/JPG/BMP) |
+| `aethercalc.exe` | 399.5 KB | Calculator (Standard, Scientific, Programmer, Unit Converter) |
+| `aethercopy.exe` | 389.0 KB | File Copy/Move Progress Dialog with throughput graph |
+| `aetherclock.exe` | 385.0 KB | Clock (Focus Sessions, World Clock, Timer, Stopwatch, Alarms) |
+| `aetherboot.exe` | 382.5 KB | Session supervisor with automatic Windows Explorer fallback |
+| `aethersnip.exe` | 358.0 KB | Snipping Tool (screen &amp; window capture + annotations) |
+| `aethervolmixer.exe` | 325.0 KB | WASAPI per-app Volume Mixer with real-time peak meters |
 | `aetherguard.exe` | 321.0 KB | Lightweight crash watchdog (max 3 restarts / 2 minutes) |
-| `aethertaskmgr.exe` | 804.5 KB | Task Manager (Processes, Performance, Startup, Users, Details, Services) |
-| `aethermedia.exe` | 626.5 KB | Media Player (Direct3D11 / Media Foundation audio &amp; video) |
-| `aetherphotos.exe` | 613.5 KB | Photos viewer (Direct2D / WIC, filmstrip, rotate, crop, slideshow) |
-| `aethernotepad.exe` | 524.0 KB | Multi-tab Notepad with Find/Replace and session restore |
-| `aetheradmin.exe` | 512.5 KB | Admin Tools (Services, Event Viewer, Registry, Devices, Disks) |
-| `aethersettings.exe` | 508.5 KB | AetherRS Settings (live shell, app, and Power &amp; Battery controls) |
-| `aethercleanup.exe` | 507.5 KB | Disk Cleanup &amp; Storage utility |
-| `aethersearch.exe` | 500.5 KB | Fast File Search (`Win+Shift+F`) |
-| `aethersetup.exe` | 473.5 KB | Per-user Setup &amp; Uninstaller stub (packs into `AetherRS-Setup.exe`, 10.41 MB) |
-| `aethercam.exe` | 448.5 KB | Camera preview &amp; photo capture |
-| `aetherclock.exe` | 425.0 KB | Clock (World Clock, Timer, Stopwatch, Alarms, Focus) |
-| `aetherpaint.exe` | 422.0 KB | Paint (shapes, brush, fill, text, zoom, PNG/JPG/BMP) |
-| `aethercopy.exe` | 420.5 KB | File Copy/Move Progress Dialog |
-| `aethersnip.exe` | 392.0 KB | Snipping Tool (screen &amp; window capture + annotations) |
-| `aethercalc.exe` | 390.5 KB | Calculator (Standard, Scientific, Programmer, Converter) |
-| `aethervolmixer.exe` | 339.0 KB | WASAPI per-app Volume Mixer |
-| **Total (21 binaries)** | **11.20 MB** | Complete desktop shell &amp; native replacement app suite |
+| `aether-island-ctl.exe` | 316.5 KB | Standalone CLI bridge for Aether Island (`\\.\pipe\aether-island`) |
+| **Total (22 binaries)** | **11.21 MB** | Complete modular desktop shell, native apps &amp; CLI bridge |
+
+</details>
 
 ---
 
-## Architecture
+## Aether Island SDK
+
+AetherRS is evolving its native top-edge notch into **Aether Island** — an event-driven floating Activity Hub powered by a **zero-dependency Rust SDK** (`crates/aether-island-sdk`) and local Windows Named Pipe (`\\.\pipe\aether-island`).
+
+Any build script, Git hook, Docker job, or AI coding agent (**Codex, Claude Code, Antigravity**) can publish structured live activities with zero background overhead:
+
+```powershell
+# Publish a live AI agent / build activity to Aether Island (or preview JSON with --dry-run)
+aether-island-ctl push --id agent-1 --app codex --category ai-agent --state waiting `
+  --priority high --title "Codex" --subtitle "Waiting for approval" --progress 75 --dry-run
+
+# Dismiss when complete
+aether-island-ctl dismiss --id agent-1
+```
+
+Read the full specification and layered roadmap in [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md).
+
+---
+
+## Architecture &amp; Workspace Layout
 
 ```mermaid
 flowchart TB
-    Boot["aetherboot.exe (Session Supervisor)"] -->|launches & monitors| Shell["aethershell.exe (Win32 / D2D / DWrite)"]
+    Boot["aetherboot.exe (Session Supervisor)"] -->|launches & monitors| Shell["aethershell.exe (Win32 / Direct2D / Mica)"]
     Boot -->|crash loop / exit| Explorer["explorer.exe (Automatic Fallback)"]
     Guard["aetherguard.exe (Watchdog)"] -.->|optional restart| Shell
 
     Shell -->|Win+E / folders| Files["aetherfiles.exe (IExplorerBrowser + ConPTY)"]
-    Shell -->|Start / Hotkeys / Protocol| Apps["16 Native AetherRS Apps (aether*.exe)"]
-    Gov["aethergov.exe (Background Governor)"] -.->|EcoQoS / RAM / GPU| OS["Windows Background Processes"]
+    Shell -->|Start / Hotkeys| Apps["16 Standalone Native Apps (aether*.exe)"]
+    Gov["aethergov.exe (Resource Governor)"] -.->|EcoQoS / RAM| OS["Background Processes"]
 
-    subgraph Workers["Shell Background Workers"]
-        Media["media_worker (GSMTC MTA)"]
-        Lyrics["lyrics (LRCLIB HTTP)"]
-        Notif["notif_worker (WinRT Notifications)"]
-        FS["filesearch (Index + ReadDirectoryChangesW)"]
-        KB["kb_thread (WH_KEYBOARD_LL)"]
-        Gest["gesture_ui (RawInput HID PTP)"]
-    end
-
-    Workers -->|PostMessageW / Atomic| Shell
+    SDK["crates/aether-island-sdk (0 deps)"] --> Shell
+    SDK --> CTL["apps/aether-island-ctl (CLI Bridge)"]
+    CTL -. "Named Pipe \\\\.\\pipe\\aether-island" .-> Shell
 ```
 
----
-
-## Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Win` / `Ctrl+Esc` | Toggle AetherRS Start menu |
-| `Win+S` | Open Start menu focused on search |
-| `Win+Shift+F` | Open Fast File Search (`aethersearch.exe`) |
-| `Win+E` | Open File Explorer (`aetherfiles.exe`, or stock Explorer if `[files] own=0`) |
-| `Ctrl+Shift+Esc` | Open Task Manager (`aethertaskmgr.exe`) |
-| `Win+A` / `Win+N` | Open Quick Settings / Calendar &amp; Notifications |
-| `Win+V` / `Win+.` | Open Clipboard History / Emoji Picker |
-| `Win+D` / `Win+X` | Show Desktop / Power User menu |
-| `Win+R` | Run mode in Start (`>`): history, `Tab` completion, `Ctrl+Shift+Enter` as Admin |
-| `Win+Arrow` / `Win+Alt+T` | Snap active window / Tile visible windows into a grid |
-| `Win+Shift+S` | Area screenshot / Snipping Tool |
-| `Alt+Tab` | DWM live-thumbnail task switcher |
-| ``Ctrl+Shift+` `` / ``Ctrl+` `` *(in Files)* | Toggle embedded ConPTY terminal / switch terminal focus |
-| `Ctrl+K` *(in Photos)* | Enter interactive Crop mode (`Enter` saves cropped PNG, `Esc` cancels) |
-| `T` / `Ctrl++` / `Ctrl+-` / `Ctrl+0` *(in Paint)* | Text tool / Zoom In / Zoom Out / Reset 100% |
+```text
+.
+├── .github/
+│   ├── CODEOWNERS                  # Per-module community maintainer ownership
+│   ├── ISSUE_TEMPLATE/             # Structured YAML forms (Bug, Feature, Aether Island Plugin)
+│   ├── PULL_REQUEST_TEMPLATE.md    # Performance & verification checklist
+│   ├── dependabot.yml              # Weekly Rust & Actions dependency updates
+│   └── workflows/
+│       ├── ci.yml                  # Workspace tests, 22-bin check & repo hygiene
+│       └── release.yml             # Automated tag release (Setup.exe + 17 standalone module zips)
+├── crates/
+│   └── aether-island-sdk/          # Zero-dependency Activity Engine & Named Pipe protocol
+├── apps/
+│   └── aether-island-ctl/          # Lightweight CLI bridge for Git, Cargo, Docker & AI agents
+├── src/                            # Core crate `aether-rs` (shell + 21 native executables)
+├── tests/                          # 80+ in-memory unit & integration tests
+├── scripts/
+│   ├── build-module.ps1            # Build & package any standalone app (.zip + SHA256SUMS.txt)
+│   ├── pack-installer.ps1          # Pack standalone install\AetherRS-Setup.exe
+│   ├── gen-icons.ps1               # Regenerate embedded multi-res .ico resources
+│   └── smoke-test.ps1              # Automated 16-app GUI smoke test suite
+├── docs/
+│   ├── ARCHITECTURE.md             # Modular Cargo Workspace architecture & boundaries
+│   ├── ISLAND_BLUEPRINT.md         # Aether Island specification (Layers 1–3, P0–P2)
+│   ├── HANDOFF.md                  # Engineering notes & verified baselines
+│   └── screenshots/                # Official high-DPI screenshots
+├── Cargo.toml                      # Cargo Workspace root (Apache-2.0, LTO size profile)
+├── CONTRIBUTING.md                 # Fast contributor guide (build 1 app or write an Island plugin)
+├── SECURITY.md                     # Private vulnerability disclosure & safety boundaries
+├── CODE_OF_CONDUCT.md              # Contributor Covenant v2.1
+├── LICENSE                         # Apache License 2.0 (includes patent grant)
+├── NOTICE                          # Attribution & non-affiliation notice
+└── THIRD_PARTY_NOTICES.txt         # Statically linked dependency notices
+```
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
-- Windows 10 or 11 (x64)
-- Rust stable toolchain with `x86_64-pc-windows-gnu` target
-- MSYS2 / MinGW-w64 (`windres.exe` in `C:\msys64\ucrt64\bin` or `PATH`)
+- **Windows 10 or 11 (x64)**
+- **Rust stable** with `x86_64-pc-windows-gnu` target
+- **MSYS2 / MinGW-w64** (`windres.exe` in `C:\msys64\ucrt64\bin` or `PATH`)
 
-### Build, Test &amp; Smoke-Verify
+### Build, Test &amp; Package
 
 ```powershell
-# Ensure MinGW toolchain (windres) is on PATH
+# Add MinGW windres to PATH
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 
-# Run all 75 unit & integration tests (in-memory, never mutates live OS state)
-cargo test --tests -j 2
+# Run the entire workspace test suite (84/84 in-memory tests, never mutates OS state)
+cargo test --workspace
 
-# Build all 21 stripped, LTO-optimized release binaries
-cargo build --release --bins -j 2
+# Build just one app quickly while developing
+cargo run --bin aetherphotos
+cargo run --bin aethertaskmgr
 
-# Run the 16-app GUI smoke test suite
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
+# Build all 22 optimized release binaries
+cargo build --release --workspace --bins -j 2
+
+# Package a single standalone module (or all 17 modules) into dist\modules\ with SHA-256
+.\scripts\build-module.ps1 -List
+.\scripts\build-module.ps1 -Module photos
+.\scripts\build-module.ps1 -Module all -SkipBuild
+
+# Pack the single-file per-user installer (install\AetherRS-Setup.exe)
+.\scripts\pack-installer.ps1
 ```
 
-### Deploy &amp; Standalone Installer
+<details>
+<summary><b>Keyboard Shortcuts</b></summary>
 
-```powershell
-# Deploy built binaries into local install\ and reload the shell safely
-powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy-aetherrs.ps1 -SkipBuild
+<br />
 
-# Pack the single-file self-extracting installer (install\AetherRS-Setup.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
+| Shortcut | Action |
+| :--- | :--- |
+| `Win` / `Ctrl+Esc` | Toggle AetherRS Start menu |
+| `Win+S` / `Win+Shift+F` | Open Start search / Fast File Search (`aethersearch.exe`) |
+| `Win+E` / `Ctrl+Shift+Esc` | Open File Explorer (`aetherfiles.exe`) / Task Manager (`aethertaskmgr.exe`) |
+| `Win+A` / `Win+N` | Open Quick Settings / Calendar &amp; Notifications |
+| `Win+V` / `Win+.` | Open Clipboard History / Emoji Picker |
+| `Win+D` / `Win+X` | Show Desktop / Power User menu |
+| `Win+R` | Run mode in Start (`>`): history, `Tab` completion, `Ctrl+Shift+Enter` as Admin |
+| `Win+Arrow` / `Win+Alt+T` | Snap active window / Tile visible windows into a grid |
+| `Win+Shift+S` / `Win+Alt+N` | Area Screenshot / Toggle Aether Island (Notch) |
+| `Alt+Tab` | DWM live-thumbnail task switcher |
+| ``Ctrl+Shift+` `` / ``Ctrl+` `` *(Files)* | Toggle embedded ConPTY terminal / switch focus |
+| `Ctrl+K` *(Photos)* | Enter interactive Crop mode (`Enter` saves, `Esc` cancels) |
+| `T` / `Ctrl++` / `Ctrl+-` / `Ctrl+0` *(Paint)* | Text tool / Zoom In / Zoom Out / Reset 100% |
 
-# Verify installer dry-run without touching files or registry
-.\install\AetherRS-Setup.exe --silent --dry-run
-```
+</details>
 
 ---
 
 ## Safety &amp; Recovery
 
-- **Non-destructive by default:** `deploy-aetherrs.ps1` stops any prior shell via `--exit`, verifies SHA-256 hashes after copy, and keeps rolling backups (`-KeepBackups 5`). Control AetherRS start/stop and Windows sign-in startup directly from the **AetherRS** app's **Home** page — stopping AetherRS cleanly shuts down all related processes and guarantees Windows Explorer stays active.
-- **Per-user installer rollback:** `AetherRS-Setup.exe` installs solely under `%LOCALAPPDATA%\AetherRS` and `HKCU`, records every installed file in `install-manifest.txt`, and cleanly reverts all `HKCU` registrations via `aethersetup.exe --uninstall` or Windows **Settings &gt; Apps &gt; Installed apps**.
-- **One-command revert to stock Windows Explorer:**
-
-```powershell
-# Preview every rollback action without modifying the system
-powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-aetherrs.ps1 -DryRun
-
-# Gracefully stop AetherRS and restore stock Explorer & associations
-powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-aetherrs.ps1
-```
-
-User configuration files in `install\` (`settings.ini`, `apps.txt`, `widgets.ini`) are preserved during uninstall.
+- **Safe deployment:** `.\deploy-aetherrs.ps1 -SkipBuild` verifies SHA-256 hashes and maintains rolling backups (`-KeepBackups 5`).
+- **One-click rollback:** Switch AetherRS **Off** in **AetherRS Settings &gt; Home** (restores Windows Explorer before shutting down shell processes), or uninstall cleanly via `aethersetup.exe --uninstall` or `.\uninstall-aetherrs.ps1`.
 
 ---
 
-## License &amp; Legal Notices
+## Contributing &amp; Community
 
-Copyright (c) 2026 AndroLay. All rights reserved. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+AetherRS is built to be an open, welcoming ecosystem maintained by developers who care about native Windows performance.
 
-All source code, UI layouts, and visual icon assets (`assets/logo/gen-logo.ps1`, `scripts/gen-icons.ps1`) are original AetherRS work. Third-party Rust crate attributions (`windows`, `windows-core`, `windows-numerics`, licensed MIT / Apache-2.0) are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to build a single module in seconds or create an **Aether Island** plugin.
+- Check [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md) for the technical roadmap.
+- Review [SECURITY.md](SECURITY.md) for responsible disclosure and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards.
 
-> **Trademark &amp; Non-Affiliation Disclaimer:** AetherRS is an independent project and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Windows, File Explorer, Task Manager, and Microsoft Store are trademarks or registered trademarks of Microsoft Corporation.
+---
+
+## License &amp; Trademarks
+
+Copyright 2026 AndroLay and AetherRS Contributors.
+
+Licensed under the **Apache License, Version 2.0** (see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)). This license grants broad open-source freedoms including patent protection while providing the software "AS IS" without warranty.
+
+> **Non-Affiliation Notice:** AetherRS is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation, Apple Inc., or any other third-party vendor. All third-party product names and trademarks belong to their respective owners and are used strictly for descriptive compatibility.

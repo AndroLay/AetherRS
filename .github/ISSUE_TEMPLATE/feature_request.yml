@@ -1,0 +1,48 @@
+name: Feature Request
+description: Propose a new capability, UX polish, or standalone module for AetherRS
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AetherRS prioritizes **native Rust performance, low RAM, ~0% idle CPU, and clean Windows integration**. Share your idea below!
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Desktop Shell / Taskbar / Dock / Start
+        - Aether Island (Notch & Activity Engine)
+        - AetherRS Settings
+        - File Explorer (aetherfiles)
+        - Task Manager (aethertaskmgr)
+        - Photos / Media / Search / Utilities
+        - Installer / Modular Packaging
+        - Architecture / Contributor DX
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or pain point does this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work from a user's perspective?
+    validations:
+      required: true
+
+  - type: textarea
+    id: performance
+    attributes:
+      label: Resource & Simplicity Considerations
+      description: Can this be event-driven (no tight polling) and stay optional/non-intrusive?
+      placeholder: Example — Subscribe to Win32 event instead of polling; disabled by default if optional.
