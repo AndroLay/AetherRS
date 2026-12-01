@@ -1,0 +1,95 @@
+# Aether Island for Windows — Product & Technical Blueprint
+
+This specification defines how AetherRS evolves its native **Notch** (`src/shell/notch.rs`) into a **system-level Aether Island for Windows** — designed to rival and surpass mobile Aether Island implementations while staying **native, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
+
+Unlike iOS (where Aether Island is tied to Apple silicon, Face ID hardware, and ActivityKit), a Aether Island for Windows works best as a **native desktop Activity Hub** integrated with Win32, WinRT, local Named Pipe IPC, hardware telemetry, and developer/AI workflows.
+
+---
+
+## Design Principles
+
+1. **Lightweight:** Native Rust + Direct2D/DirectWrite only (no WebView2/Electron). Strictly bounded memory and automatic working-set trim.
+2. **Event-Driven:** Never poll all sensors or apps every few milliseconds. Subscribe to OS events (`GSMTC`, `WM_TIMECHANGE`, `AudioEndpointVolume`, Registry change notifications, Named Pipe messages) and wake timers only when an active deadline exists (`ActivityManager::next_deadline_ms()`).
+3. **Native Integration:** Use official Windows APIs (`GlobalSystemMediaTransportControlsSession`, `UserNotificationListener`, `CapabilityAccessManager`, `DXGI`/`PDH`) instead of fragile UI scraping.
+4. **Graceful Degradation:** If a sensor (e.g., vendor CPU temp or fan speed) or app integration is unavailable, hide that field cleanly — never show fake numbers.
+5. **Privacy-First:** All notifications, media metadata, and AI/dev activity states stay 100% local by default.
+6. **Plugin-Ready:** One consistent Activity Engine (`crates/aether-island-sdk`) handles every built-in and third-party activity via `\\.\pipe\aether-island`.
+7. **Non-Intrusive:** Fullscreen-aware (auto-hide or minimal during fullscreen video/games), multi-monitor capable, movable position, and toggleable at any time.
+
+---
+
+## Feature Adaptation Matrix
+
+### 1. Core Surface & Interaction Engine *(Layer 1 — P0)*
+- **Modes:** `Hidden` (auto-hide when idle), `Compact` (single pill), `Minimal` (detached secondary icon pill when 2+ activities coexist), and `Expanded` (interactive detail card).
+- **Activity Engine (`aether-island-sdk::ActivityManager`):** Priority sorting (`Low < Normal < High < Urgent`), `Persistent` vs `Transient { ttl_ms }` lifecycle, activity stacking, focus cycling, auto-collapse, auto-dismiss, deep linking, and interactive action buttons.
+- **Windows-Specific Controls:** Movable anchor (top center, left, right, or aligned with laptop notch), Always-on-Top toggle, fullscreen avoidance (video/game profiles), multi-monitor support, adaptive Mica/glass & wallpaper accent, keyboard shortcuts (`Win+Alt+N`), mouse/touchpad/touch support.
+
+### 2. Multimedia & Audio *(Layer 1 — P0)*
+- Universal playback via WinRT **GSMTC** (`GlobalSystemMediaTransportControlsSession`) — works automatically across Spotify, YouTube Music, Chrome/Edge/Firefox, VLC, and AetherRS Media without vendor lock-in.
+- Now Playing, album art, artist/title, play/pause/prev/next, seek bar, duration, synchronized lyrics (optional), audio output switcher, per-app audio session, and live microphone/recording indicators.
+
+### 3. Privacy & Security Indicators *(Layer 1 — P0)*
+- Real-time **Camera in use**, **Microphone in use**, **Screen recording / sharing**, VPN status, and Windows Update status.
+- **Boundary:** Display status only — never spoof UAC prompts or replace Windows Hello / Windows Security authentication.
+
+### 4. Timers, Productivity & Calendar *(Layer 1 — P0 / P1)*
+- Countdown timer, stopwatch, multiple timers, Pomodoro / Focus sessions, alarms, next calendar event, and meeting countdowns (tightly integrated with `aetherclock.exe`).
+
+### 5. Downloads, File Transfers & Installations *(Layer 1 — P0 / P1)*
+- Live progress bar, transfer speed, ETA, size, multiple concurrent transfers, pause/resume/cancel.
+- Direct built-in integration with `aetherfiles.exe` / `aethercopy.exe`, plus optional bridges for browsers, archive extractors (ZIP/7z), installers, and cloud sync.
+
+### 6. System Performance Center *(Layer 2 — P0 / P1)*
+- A defining advantage over mobile: CPU, GPU, VRAM, RAM, Disk I/O, Network throughput/latency, Battery health/charging/time remaining, and top resource consumers — reusing AetherRS's lightweight telemetry engine from `aethertaskmgr`.
+- Hardware-dependent sensors (CPU/GPU temperature, wattage, fan speed, throttling — e.g. AMD Ryzen / Radeon / Intel / NVIDIA) are enabled strictly via capability detection and polled **only while actively displayed**.
+
+### 7. Connectivity & External Devices *(Layer 2 — P1)*
+- Wi-Fi status & SSID, Ethernet, Bluetooth connected devices & optional battery levels (headphones/mouse/keyboard/controller), USB plug/eject, external display changes, audio I/O switches, Hotspot, and VPN.
+
+### 8. Communications & Meetings *(Layer 2 — P1)*
+- Incoming/active call status, duration, quick mic mute, camera status, screen sharing indicator, and meeting timers for Discord, Microsoft Teams, Zoom, Google Meet, and WhatsApp Desktop (gracefully scoped to what each app's API exposes).
+
+### 9. Notifications & Focus *(Layer 1 — P0)*
+- App notification previews, grouping, priority ordering, silent/Do Not Disturb integration, dismissal, and local history.
+
+### 10. Gaming & Entertainment *(Layer 2 — P1 / P2)*
+- Game mode non-intrusive behavior, Discord voice status, recording indicator, launcher download progress, and optional telemetry when supported by driver/overlay integration.
+
+### 11. Developer & AI Agent Center *(Layer 3 — Signature Windows Differentiator)*
+- **Developer workflows:** Git branch/dirty status, Cargo/build progress, test runs & results, CI/CD pipelines, Docker containers, SSH/terminal sessions, and API health checks.
+- **AI Agent Monitor:** Live operational status for **Codex, Claude Code, Antigravity**, and custom agents (`Preparing`, `Thinking`, `Running tool`, `Reading files`, `Editing code`, `Running tests`, `Waiting for approval`, `Completed`, `Failed`), token/context progress, and task queue — without dumping private chain-of-thought.
+- Powered immediately by **`aether-island-ctl.exe`** (already available in `apps/aether-island-ctl/`).
+
+### 12. Explicitly Excluded (Not Suited for Windows)
+- Literal clones of Apple-exclusive hardware features: Face ID animation, Apple Pay/NFC, Apple Watch pairing, Car Key, SIM alerts, or flashlight indicators. Where meaningful, adapt to Windows equivalents (Windows Hello status, Nearby Share, laptop charging, Windows Focus).
+
+---
+
+## Layered Rollout Plan
+
+| Layer | Priority | Scope |
+| :--- | :--- | :--- |
+| **Layer 1 — Essential Island** | **P0** | Standalone `aetherisland.exe` option, Compact/Minimal/Expanded/Stack UI, `aether-island-sdk` Named Pipe listener, Media GSMTC, Notifications, Timer/Pomodoro, File Transfer (`aetherfiles`/`aethercopy`), Battery/Volume/Brightness/Privacy HUD, Shortcuts. |
+| **Layer 2 — Smart Island** | **P1** | System Performance Center (CPU/GPU/RAM/Net/Battery), Bluetooth & USB device status, Calendar/Meetings, Discord/Teams integration, Browser download bridge, Gaming profile. |
+| **Layer 3 — Developer & Plugin Island** | **P1–P2** | `aether-island-ctl` hooks for Git/Cargo/Docker/CI/CD & AI Agents (Codex/Claude/Antigravity), optional Flight/Delivery/Smart Home community plugins via SDK. |
+
+---
+
+## Local Named Pipe Protocol (`v1`)
+
+Endpoint: `\\.\pipe\aether-island` — single-line UTF-8 JSON per message.
+
+```json
+{"v":1,"op":"upsert","id":"agent-1","app":"codex","category":"ai-agent","priority":"high","state":"waiting-approval","ttl_ms":0,"title":"Codex Agent","subtitle":"Approve database migration?","progress":0.8000}
+```
+
+Quick CLI example using `aether-island-ctl.exe`:
+
+```powershell
+# Push an AI agent status
+aether-island-ctl push --id agent-1 --app codex --category ai-agent --state waiting --priority high --title "Codex" --subtitle "Waiting for approval" --progress 80
+
+# Dismiss when complete
+aether-island-ctl dismiss --id agent-1
+```

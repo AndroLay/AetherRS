@@ -1,0 +1,41 @@
+name: Aether Island Plugin / Integration
+description: Propose or showcase a community plugin using aether-island-sdk or aether-island-ctl
+title: "[Island Plugin]: "
+labels: ["aether-island", "plugin"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Aether Island** uses a zero-dependency local Named Pipe protocol (`\\.\pipe\aether-island`) so any tool can publish live activities cleanly. See [`docs/ISLAND_BLUEPRINT.md`](../../docs/ISLAND_BLUEPRINT.md).
+
+  - type: input
+    id: plugin_name
+    attributes:
+      label: Integration / Plugin Name
+      placeholder: e.g. Cargo Build Monitor, Docker Status Bridge, Git Hook Notifier
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Activity Category
+      options:
+        - Developer (Git, Build, Test, Docker, CI/CD)
+        - AI Agent (Codex, Claude Code, Antigravity, Custom)
+        - Transfer (Browser downloads, Archives, Cloud sync)
+        - System / Hardware Telemetry
+        - Communication / Meetings
+        - Productivity / Timer / Calendar
+        - Media / Audio / Gaming
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: How It Works & Data Source
+      description: Explain which official API, webhook, or CLI hook powers the plugin and confirm it stays local/privacy-first.
+    validations:
+      required: true

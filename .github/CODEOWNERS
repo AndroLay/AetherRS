@@ -1,0 +1,40 @@
+# AetherRS Modular Monorepo Ownership
+# Contributors can adopt and maintain individual modules independently.
+
+# Core workspace & build infrastructure
+/Cargo.toml
+/build.rs
+/scripts/
+/.github/
+
+# Aether Island SDK & CLI bridge
+/crates/aether-island-sdk/
+/apps/aether-island-ctl/
+/src/shell/notch.rs
+/docs/ISLAND_BLUEPRINT.md
+
+# Desktop Shell & System Services
+/src/shell/
+/src/bin/aethershell/
+/src/bin/aetherboot.rs
+/src/bin/aethergov.rs
+/src/bin/aetherguard.rs
+
+# Standalone Native Apps
+/src/aether_settings/
+/src/files/
+/src/taskmgr/
+/src/photos/
+/src/fastsearch/
+/src/media/
+/src/cleanup/
+/src/notepad/
+/src/calc/
+/src/clock/
+/src/snip/
+/src/paint/
+/src/volmixer/
+/src/copy_dlg/
+/src/admin/
+/src/camera/
+/src/installer/

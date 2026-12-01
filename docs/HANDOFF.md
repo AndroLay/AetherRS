@@ -33,7 +33,7 @@ installer.** Don't start tests or the installer before the apps are done.
   Afterwards, delete that value and `%LOCALAPPDATA%\AetherRS\Media Player\queue.txt`.
 - **Don't change shared user state in tests:** no clipboard, no wallpaper, no deleting user files. Don't launch
   Wallpaper Engine or Steam.
-- **WinRust (github.com/Lemxy/WinRust) is inspiration only.** Never copy its code, names, or UX.
+- **Keep all code, identifiers, and UX 100% original to AetherRS.**
 - **Delegate to sub-agents only if the user asks.**
 - **Report honestly:** what changed, how it was verified, and what wasn't verified.
 
