@@ -118,7 +118,7 @@ windows = { version = "0.61", features = [
 ] }
 windows-core = "0.61"
 # Tipe Vector2/Matrix3x2 untuk API D2D (versi sama dengan dependensi crate windows 0.61.3).
-windows-numerics = "0.2"
+windows-numerics = "0.100"
 
 [profile.release]
 # Optimize release binary size while keeping unwind support.
