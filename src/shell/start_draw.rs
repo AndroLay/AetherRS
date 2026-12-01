@@ -520,9 +520,9 @@ fn start_row(ai: i32, id: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     draw_icon_at(&mut app.icon, x0 + sf(12.0), y0 + sf(12.0), sf(28.0), 1.0);
     let nw = app.wins.len() as i32;
     let sub = if nw > 1 {
-        format!("{} jendela", nw)
+        format!("{nw} windows")
     } else if nw == 1 {
-        "Berjalan".to_string()
+        "Running".to_string()
     } else if app.pin >= 0 || app.spin != 0 {
         "Pinned".to_string()
     } else {
@@ -891,10 +891,10 @@ fn st_hit_kind(hh: &StHit) -> String {
         return "Windows Settings".to_string();
     }
     if hh.kind == ST_HIT_CALC {
-        return "Kalkulator \u{00B7} Enter menyalin".to_string();
+        return "Calculator \u{00B7} Enter to copy".to_string();
     }
     if hh.kind == ST_HIT_CMD {
-        return "Perintah \u{00B7} Ctrl+Shift+Enter sebagai admin".to_string();
+        return "Command \u{00B7} Ctrl+Shift+Enter as admin".to_string();
     }
     if hh.kind == ST_HIT_FILE {
         if let Some(fs) = st_fs_result() {
@@ -904,7 +904,7 @@ fn st_hit_kind(hh: &StHit) -> String {
                 let mut out = String::from(if f & crate::files::model::W12FX_DIR != 0 {
                     "Folder"
                 } else if f & crate::files::model::W12FX_RECENT != 0 {
-                    "Terbaru"
+                    "Recent"
                 } else {
                     "File"
                 });
@@ -920,14 +920,14 @@ fn st_hit_kind(hh: &StHit) -> String {
         let apps = APPS.borrow();
         if let Some(a) = apps.get(hh.reference as usize) {
             if !a.wins.is_empty() {
-                return "Aplikasi \u{2022} Berjalan".to_string();
+                return "App \u{2022} Running".to_string();
             }
             if a.pin >= 0 || a.spin != 0 {
                 return "App \u{2022} Pinned".to_string();
             }
         }
     }
-    "Aplikasi".to_string()
+    "App".to_string()
 }
 
 /// Port `StResRow` (w12start.inc:1223): satu baris hasil cari. `k == ST_N_HITS` adalah baris "Cari di web".
@@ -948,14 +948,14 @@ fn st_res_row(k: i32, x0: f32, y0: f32, x1: f32, y1: f32, big: bool) {
         let q = from_wide(&ST_QUERY.borrow()[..]);
         let mut rest: &str = "";
         w12_query_classify(&q, Some(&mut rest));
-        let label_penuh = format!("Cari di web: \u{201C}{}\u{201D}", rest);
+        let label_penuh = format!("Search the web: \u{201C}{}\u{201D}", rest);
         // C++ memakai buffer START_MAXQ + 40 wchar termasuk NUL
         let wide: Vec<u16> = label_penuh.encode_utf16().take(START_MAXQ as usize + 39).collect();
         let label = String::from_utf16_lossy(&wide);
         glyph(0xE774, TF_GLYPH_MD.borrow().as_ref(), x0 + sf(26.0), (y0 + y1) * 0.5, sf(10.0), p.glyph, 1.0);
         if st_web_indexing() {
             text(&label, TF_S.borrow().as_ref(), x0 + sf(48.0), y0 + sf(3.0), x1 - sf(30.0), y0 + sf(21.0), p.text, 1.0);
-            text("Mengindeks file\u{2026}", TF_SUB.borrow().as_ref(), x0 + sf(48.0), y0 + sf(21.0), x1 - sf(30.0), y1 - sf(1.0), p.sub, 1.0);
+            text("Indexing files\u{2026}", TF_SUB.borrow().as_ref(), x0 + sf(48.0), y0 + sf(21.0), x1 - sf(30.0), y1 - sf(1.0), p.sub, 1.0);
         } else {
             text(&label, TF_S.borrow().as_ref(), x0 + sf(48.0), y0, x1 - sf(10.0), y1, p.text, 1.0);
         }
@@ -1030,9 +1030,9 @@ fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     pan_hover(l + inn, y, r - inn, y + bh, sf(20.0), PAN_ID_START_OPEN);
     let ikon: u16 = if files { 0xE721 } else { 0xE8A7 };
     glyph(ikon, TF_GLYPH_SM.borrow().as_ref(), l + inn + sf(22.0), y + bh * 0.5, sf(8.0), p.glyph, 1.0);
-    let aksi = if files { "Cari" } else { "Buka" };
+    let aksi = if files { "Search" } else { "Open" };
     text(aksi, TF_SSC.borrow().as_ref(), l + inn, y, r - inn, y + bh, p.text, 1.0);
-    text("\u{2191} \u{2193} pilih  \u{2022}  Enter buka", TF_XSC.borrow().as_ref(), l + inn, b - sf(34.0), r - inn, b - sf(14.0), p.sub2, 1.0);
+    text("\u{2191} \u{2193} select  \u{2022}  Enter open", TF_XSC.borrow().as_ref(), l + inn, b - sf(34.0), r - inn, b - sf(14.0), p.sub2, 1.0);
 }
 
 /// Port `StartQueryDraw` (w12start.inc:1295): kotak kueri dengan kursor, atau placeholder bila kosong.
@@ -1041,7 +1041,7 @@ fn start_query_draw(m: f32, top: f32, lx1: f32) {
     let q_len = ST_Q_LEN.get();
     if q_len == 0 {
         text(
-            "Ketik untuk mencari aplikasi, pengaturan, atau file",
+            "Type to search apps, settings, or files",
             TF_B.borrow().as_ref(),
             m + sf(44.0),
             top,
@@ -1104,7 +1104,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
     let by1 = by0 + sf(26.0);
     fill_rr(bx0, by0, lx1, by1, sf(13.0), p.chip_hover, 1.0);
     pan_hover(bx0, by0, lx1, by1, sf(13.0), PAN_ID_START_HOME);
-    text("Beranda", TF_SSC.borrow().as_ref(), bx0, by0, lx1, by1, p.text, 1.0);
+    text("Home", TF_SSC.borrow().as_ref(), bx0, by0, lx1, by1, p.text, 1.0);
 
     let list_top = sec_y + sf(26.0);
     let list_bottom = body_bot - sf(2.0);
@@ -1269,12 +1269,12 @@ pub fn start_draw(w: f32, h: f32) {
         let list_bot = body_bot;
         let n_hits = ST_N_HITS.get();
         if n_hits != 0 {
-            text("Kecocokan terbaik", TF_SS.borrow().as_ref(), m, y, lx1, y + sf(18.0), p.sub, 1.0);
+            text("Best match", TF_SS.borrow().as_ref(), m, y, lx1, y + sf(18.0), p.sub, 1.0);
             y += sf(24.0);
             st_res_row(0, m, y, lx1, y + sf(64.0), true);
             y += sf(64.0) + sf(12.0);
             if n_hits > 1 {
-                text("Aplikasi", TF_SS.borrow().as_ref(), m, y, lx1, y + sf(18.0), p.sub, 1.0);
+                text("Apps", TF_SS.borrow().as_ref(), m, y, lx1, y + sf(18.0), p.sub, 1.0);
                 y += sf(24.0);
             }
             let rh = sf(40.0);
@@ -1333,7 +1333,7 @@ pub fn start_draw(w: f32, h: f32) {
     text("All apps", TF_SSC.borrow().as_ref(), all_x0, all_y0, lx1, all_y0 + sf(26.0), p.text, 1.0);
     let pins: Vec<i32> = ST_PIN.borrow().clone();
     if pins.is_empty() {
-        text("Belum ada aplikasi yang disematkan", TF_S.borrow().as_ref(), m, list_y, lx1, list_y + sf(20.0), p.sub, 1.0);
+        text("No pinned apps yet", TF_S.borrow().as_ref(), m, list_y, lx1, list_y + sf(20.0), p.sub, 1.0);
     }
     let cell_w = (lx1 - m - 5.0 * cg) / 6.0;
     let cell_h = (rec_lbl - sf(24.0) - list_y - 3.0 * cg) / 4.0;
@@ -1342,10 +1342,10 @@ pub fn start_draw(w: f32, h: f32) {
         let y0 = list_y + (i / 6) as f32 * (cell_h + cg);
         start_pin_cell(ai, x0, y0, x0 + cell_w, y0 + cell_h);
     }
-    text("Terbaru", TF_SS.borrow().as_ref(), m, rec_lbl, lx1, rec_lbl + sf(18.0), p.sub, 1.0);
+    text("Recent", TF_SS.borrow().as_ref(), m, rec_lbl, lx1, rec_lbl + sf(18.0), p.sub, 1.0);
     let recs: Vec<i32> = ST_REC.borrow().clone();
     if recs.is_empty() {
-        text("Belum ada aplikasi yang berjalan", TF_S.borrow().as_ref(), m, rec_y, lx1, rec_y + sf(20.0), p.sub, 1.0);
+        text("No running apps yet", TF_S.borrow().as_ref(), m, rec_y, lx1, rec_y + sf(20.0), p.sub, 1.0);
     }
     for (i, &ai) in recs.iter().take(4).enumerate() {
         let y0 = rec_y + (i / 2) as f32 * (row_h + row_gap);

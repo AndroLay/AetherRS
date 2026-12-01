@@ -852,7 +852,7 @@ pub fn rad_start(kind: i32, on: bool) -> bool {
 /// Deviasi: C++ tidak punya pesan ini. Pembacaan gagal (qs.rs rad_work) terbaca sebagai mati, jadi bisa muncul pesan palsu.
 fn radio_toast(was: i32, now: i32, nama: &str, glyph: u16) {
     if (was == 0 || was == 1) && (now == 0 || now == 1) && was != now {
-        let teks = format!("{nama} {}", if now == 1 { "aktif" } else { "nonaktif" });
+        let teks = format!("{nama}: {}", if now == 1 { "On" } else { "Off" });
         super::hotkeys::hk_toast(&teks, glyph);
     }
 }
@@ -881,18 +881,18 @@ fn qs_tile_act(d: &QsTileDef) {
     match d.kind {
         QK_DARK => {
             qs_toggle_dark();
-            qs_show_toast(if QS_DARK.get() { "Mode gelap: Aktif" } else { "Mode gelap: Nonaktif" });
+            qs_show_toast(if QS_DARK.get() { "Dark mode: On" } else { "Dark mode: Off" });
         }
         QK_AIRPLANE => qs_toggle_airplane(),
         QK_HOTSPOT => qs_toggle_hotspot(),
         QK_NIGHT => {
             qs_toggle_night_light();
-            qs_show_toast(if qs_is_night_light_on() { "Lampu malam: Aktif" } else { "Lampu malam: Nonaktif" });
+            qs_show_toast(if qs_is_night_light_on() { "Night light: On" } else { "Night light: Off" });
         }
         QK_DND => qs_toggle_dnd(),
         QK_NEARBY => {
             qs_toggle_nearby();
-            qs_show_toast(if qs_is_nearby_on() { "Berbagi sekitar: Aktif" } else { "Berbagi sekitar: Nonaktif" });
+            qs_show_toast(if qs_is_nearby_on() { "Nearby sharing: On" } else { "Nearby sharing: Off" });
         }
         QK_SAVER => qs_toggle_saver(),
         QK_MIC => {

@@ -2385,7 +2385,7 @@ impl IAccessible_Impl for OvAcc_Impl {
         if c == ACC_CHILDID_SELF {
             return Err(E_NOTIMPL.into());
         }
-        Ok(BSTR::from("Pilih"))
+        Ok(BSTR::from("Select"))
     }
     fn accFocus(&self) -> windows::core::Result<VARIANT> {
         Ok(acc_sel_var())

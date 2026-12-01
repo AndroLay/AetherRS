@@ -822,7 +822,7 @@ fn fs_build_hits(v: &W12FxView, h: &[W12SearchHit], res: &mut FsResult) {
         let name = fs_pool(v, e.name, usize::from(e.name_len));
         fs_copy(&mut res.name[row], name);
         if (u32::from(e.flags) & W12FX_RECENT) != 0 {
-            fs_copy(&mut res.sub[row], &to_wide_z("Baru dibuka"));
+            fs_copy(&mut res.sub[row], &to_wide_z("Recently opened"));
         } else if res.path[row][0] != 0 {
             let full = from_wide(&res.path[row]);
             w12_fx_short_parent(Some(full.as_str()), Some(profile.as_str()), &mut res.sub[row]);

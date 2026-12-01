@@ -1315,11 +1315,11 @@ pub fn batt_draw(w: f32, h: f32) {
     };
     text(ket, TF_B.borrow().as_ref(), lx, sf(86.0), rx - sf(120.0), sf(108.0), pal.sub, 1.0);
     let ev = if est > 0 && est < 60 {
-        format!("\u{00B1} {} menit", est)
+        format!("\u{00B1} {est} min")
     } else if est >= 60 {
-        format!("\u{00B1} {} j {} m", est / 60, est % 60)
+        format!("\u{00B1} {} h {} m", est / 60, est % 60)
     } else if ac && !chg {
-        "Penuh".to_string()
+        "Full".to_string()
     } else {
         "\u{2014}".to_string()
     };
@@ -1333,7 +1333,7 @@ pub fn batt_draw(w: f32, h: f32) {
     pan_hover(lx, c0, rx, c1, sf(12.0), PAN_ID_BATT_SAVER);
     bt_icon(0, lx + sf(24.0), cy, sf(8.0), pal.glyph);
     text(
-        "Penghemat baterai",
+        "Battery saver",
         TF_BS.borrow().as_ref(),
         lx + sf(49.0),
         c0 + sf(10.0),
@@ -1344,13 +1344,13 @@ pub fn batt_draw(w: f32, h: f32) {
     );
     let thresh = BS_THRESH.get();
     let ss = if saver {
-        "Aktif sekarang".to_string()
+        "Active now".to_string()
     } else if thresh > 0 && thresh < 100 {
-        format!("Aktif otomatis di {}%", thresh)
+        format!("Turns on automatically at {}%", thresh)
     } else if thresh >= 100 {
-        "Selalu aktif saat memakai baterai".to_string()
+        "Always on when on battery".to_string()
     } else {
-        "Tidak aktif otomatis".to_string()
+        "Does not turn on automatically".to_string()
     };
     text(&ss, TF_S.borrow().as_ref(), lx + sf(49.0), c0 + sf(30.0), rx - sf(70.0), c0 + sf(48.0), pal.sub, 1.0);
     let tx = rx - sf(16.0) - sf(40.0);

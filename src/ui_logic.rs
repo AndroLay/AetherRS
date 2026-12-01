@@ -130,11 +130,11 @@ pub fn w12_battery_alert(pct: i32, charging: bool, armed: Option<&mut i32>) -> i
 pub fn w12_usb_eject_fail_text(vetoed: bool, cr: u32, name: Option<&str>, out: &mut [u16]) -> i32 {
     let text = if vetoed {
         match name.filter(|n| !n.is_empty()) {
-            Some(n) => format!("Perangkat sedang dipakai oleh {n}"),
-            None => "Perangkat sedang dipakai".to_string(),
+            Some(n) => format!("Device is in use by {n}"),
+            None => "Device is in use".to_string(),
         }
     } else {
-        format!("Gagal mengeluarkan (CM {cr})")
+        format!("Failed to eject (CM {cr})")
     };
     let w: Vec<u16> = text.encode_utf16().collect();
     if out.is_empty() {

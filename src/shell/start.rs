@@ -1078,7 +1078,7 @@ pub fn st_search() {
 
     // Perintah: hanya bila ada isinya (co).
     if mode == W12Q_CMD && !rest.is_empty() {
-        *ST_CMD_TEXT.borrow_mut() = st_clip_units(&format!("Jalankan: {rest}"), 95);
+        *ST_CMD_TEXT.borrow_mut() = st_clip_units(&format!("Run: {rest}"), 95);
         st_add_hit(st_make_hit(ST_HIT_CMD, 0, 1100, -1, 0, -1));
     }
 
