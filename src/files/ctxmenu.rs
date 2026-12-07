@@ -94,11 +94,18 @@ fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
     let sv = fm_with_win(frame_hwnd, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten();
     let Some(sv) = sv else { return false };
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
-    let Ok(psia) = (unsafe { fv2.GetSelection(false) }) else { return false };
-    if unsafe { psia.GetCount() }.unwrap_or(0) != 1 {
-        return false;
-    }
-    let Ok(it) = (unsafe { psia.GetItemAt(0) }) else { return false };
+    let item = unsafe { fv2.GetSelection(false) }
+        .ok()
+        .filter(|psia| unsafe { psia.GetCount() }.unwrap_or(0) == 1)
+        .and_then(|psia| unsafe { psia.GetItemAt(0) }.ok())
+        .or_else(|| {
+            let idx = unsafe { fv2.GetFocusedItem() }.ok()?;
+            if idx < 0 {
+                return None;
+            }
+            unsafe { fv2.GetItem::<windows::Win32::UI::Shell::IShellItem>(idx) }.ok()
+        });
+    let Some(it) = item else { return false };
     let Some(path) = fs_path(&it) else { return false };
     if !path.is_file() {
         return false;

@@ -489,6 +489,7 @@ const FM_TIMER_TRIM: usize = 7;
 fn fm_trim() {
     use windows::Win32::System::Com::CoFreeUnusedLibraries;
     use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    crate::files::chrome::clear_cache();
     unsafe {
         CoFreeUnusedLibraries();
         if let Ok(heap) = GetProcessHeap() {

@@ -506,7 +506,13 @@ pub fn fs_clear_hits() {
 /// kueri kosong membuang hasil lama.
 pub fn fs_query(q: &str, cap: i32) {
     if !FS_RUNNING.get() {
-        return;
+        if q.is_empty() {
+            return;
+        }
+        fs_start();
+        if !FS_RUNNING.get() {
+            return;
+        }
     }
     let cap = cap.clamp(1, FS_MAXHITS);
     {

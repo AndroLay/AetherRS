@@ -133,8 +133,12 @@ pub fn on_timer(id: i32) {
         }
         T_TRIM => {
             kill_timer(T_TRIM);
-            if PANEL_OPEN.get() < 0 && (MEMW.get() as i64) * (MEMH.get() as i64) > 512 * 512 {
+            if PANEL_OPEN.get() < 0 && (MEMW.get() as i64) * (MEMH.get() as i64) > 128 * 128 {
                 release_mem();
+            }
+            if PANEL_OPEN.get() != PN_START {
+                super::start::start_trim_icons();
+                super::filesearch::fs_icon_free_all();
             }
             unsafe {
                 windows::Win32::System::Com::CoFreeUnusedLibraries();
@@ -1898,7 +1902,7 @@ pub fn w_win_main() -> i32 {
     set_timer(T_FGPOLL, 500);
     set_timer(T_WALLPAPER, 15000);
     wall_watch_arm();
-    set_timer(T_FSSTART, 60000);
+    // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 
     // C++ 5269-5273: loop pesan.
     let mut msg: MSG = unsafe { std::mem::zeroed() };

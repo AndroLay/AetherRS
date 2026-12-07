@@ -307,6 +307,7 @@ pub fn run_action(a: Act) -> String {
         Act::ShowSystemMode => query_system_mode(&dir),
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
+        Act::CheckUpdates => check_aether_updates(),
         Act::CalSignInGoogle => {
             let mut sent = false;
             unsafe {
@@ -1292,6 +1293,143 @@ fn gov_restore_now(dir: &Path) -> String {
         "Restored normal EcoQoS, RAM, and GPU priorities for all user processes".into()
     } else {
         "Could not run aethergov.exe restore".into()
+    }
+}
+
+fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = s.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn extract_json_tag_name(body: &str) -> Option<String> {
+    let key = "\"tag_name\"";
+    let pos = body.find(key)?;
+    let rest = &body[pos + key.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let after = after.strip_prefix('"')?;
+    let end = after.find('"')?;
+    let tag = after[..end].trim();
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
+/// Native WinHttp check against GitHub Releases (`AndroLay/AetherRS`), capped at 32 KB and 4s timeout.
+fn check_aether_updates() -> String {
+    use windows::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    };
+
+    const MAX_BYTES: usize = 32 * 1024;
+    let cur = env!("CARGO_PKG_VERSION");
+    let ua = crate::wide::to_wide_z(&format!("AetherRS/{cur}"));
+    let host = crate::wide::to_wide_z("api.github.com");
+    let path = crate::wide::to_wide_z("/repos/AndroLay/AetherRS/releases/latest");
+    let verb = crate::wide::to_wide_z("GET");
+    let hdr = crate::wide::to_wide_z("Accept: application/vnd.github+json\r\n");
+
+    let mut body = Vec::with_capacity(4096);
+    let ok = unsafe {
+        let sess = WinHttpOpen(
+            crate::wide::pcw(&ua),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        );
+        if sess.is_null() {
+            false
+        } else {
+            let _ = WinHttpSetTimeouts(sess, 4000, 4000, 4000, 4000);
+            let conn = WinHttpConnect(sess, crate::wide::pcw(&host), 443, 0);
+            let mut got = false;
+            if !conn.is_null() {
+                let req = WinHttpOpenRequest(
+                    conn,
+                    crate::wide::pcw(&verb),
+                    crate::wide::pcw(&path),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    std::ptr::null(),
+                    WINHTTP_FLAG_SECURE,
+                );
+                if !req.is_null() {
+                    let sent = WinHttpSendRequest(
+                        req,
+                        Some(&hdr[..hdr.len() - 1]),
+                        None,
+                        0,
+                        0,
+                        0,
+                    )
+                    .is_ok();
+                    if sent && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok() {
+                        got = true;
+                        loop {
+                            let mut avail: u32 = 0;
+                            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                                break;
+                            }
+                            let to_read = (avail as usize).min(MAX_BYTES.saturating_sub(body.len()));
+                            if to_read == 0 {
+                                break;
+                            }
+                            let start = body.len();
+                            body.resize(start + to_read, 0);
+                            let mut read: u32 = 0;
+                            if WinHttpReadData(req, body[start..].as_mut_ptr() as *mut _, to_read as u32, &mut read).is_err() {
+                                body.truncate(start);
+                                break;
+                            }
+                            body.truncate(start + read as usize);
+                            if read == 0 || body.len() >= MAX_BYTES {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = WinHttpCloseHandle(req);
+                }
+                let _ = WinHttpCloseHandle(conn);
+            }
+            let _ = WinHttpCloseHandle(sess);
+            got
+        }
+    };
+
+    if !ok || body.is_empty() {
+        return format!("Could not reach GitHub Releases (current: v{cur}). Check your internet connection.");
+    }
+    let text = String::from_utf8_lossy(&body);
+    let Some(latest_tag) = extract_json_tag_name(&text) else {
+        return format!("AetherRS v{cur} installed · No published GitHub Release found yet.");
+    };
+    let cur_v = parse_semver(cur).unwrap_or((0, 0, 0));
+    let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
+    if lat_v > cur_v {
+        open("https://github.com/AndroLay/AetherRS/releases/latest");
+        format!("Update available: {latest_tag} (installed: v{cur}) — opened Releases page")
+    } else {
+        format!("AetherRS v{cur} is up to date (latest release: {latest_tag})")
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn semver_and_tag_parsing() {
+        assert_eq!(parse_semver("v0.4.1"), Some((0, 4, 1)));
+        assert_eq!(parse_semver("1.0.0-rc1"), Some((1, 0, 0)));
+        assert!(parse_semver("v1.0.0").unwrap() > parse_semver("0.4.1").unwrap());
+        let sample = r#"{"url":"https://api.github.com/...","tag_name":"v0.4.1","draft":false}"#;
+        assert_eq!(extract_json_tag_name(sample).as_deref(), Some("v0.4.1"));
     }
 }
 

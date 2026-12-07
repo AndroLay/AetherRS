@@ -1299,11 +1299,27 @@ pub fn st_open_hit(k: i32) {
             st_run_command(rest);
         }
         _ => {
-            let id = ST_IDX.borrow().get(h.reference as usize).map(|e| e.id.clone());
-            if let Some(id) = id {
-                pan_uri(&st_clip_units(&st_idx_target(&id), 599));
+            let hit = ST_IDX.borrow().get(h.reference as usize).map(|e| (e.name.clone(), e.id.clone()));
+            if let Some((name, id)) = hit {
+                let target = st_clip_units(&st_idx_target(&id), 599);
+                panel_close();
+                if !crate::apps::open_builtin_by_name(&name) {
+                    super::hotkeys::shell_open(&target);
+                }
             }
         }
+    }
+}
+
+/// Membebaskan seluruh cache ikon `ST_IDX` saat panel Start tertutup (hemat RAM bitmap tanpa menghapus indeks teks).
+pub fn start_trim_icons() {
+    if PANEL_OPEN.get() == PN_START {
+        return;
+    }
+    let mut list = ST_IDX.borrow_mut();
+    for e in list.iter_mut() {
+        icon_free(&mut e.icon);
+        e.icon_tried = false;
     }
 }
 

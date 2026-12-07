@@ -258,6 +258,8 @@ pub enum Act {
     OpenWidgetsIni,
     /// Apply a built-in desktop widget layout preset ("minimal", "productivity", "power", or "reset").
     ApplyWidgetPreset(&'static str),
+    /// Check GitHub Releases natively via WinHttp for a newer AetherRS version.
+    CheckUpdates,
     /// Pick a desktop wallpaper image via Windows File Open dialog (updates Windows & AetherRS).
     ChooseWallpaper,
     /// Pick a slideshow folder via Windows Folder picker (writes Windows `SlideshowDirectoryPath1` & switches to Slideshow).
@@ -491,6 +493,12 @@ pub fn pages() -> Vec<Page> {
                     "Inspect live CPU, RAM, GPU, disk, network, processes, and startup apps",
                 )
                 .g("Quick Launch"),
+                act(
+                    Act::CheckUpdates,
+                    "Check for AetherRS updates",
+                    "Query GitHub Releases natively via WinHttp and compare against the installed version",
+                )
+                .g("Updates"),
             ],
         },
         Page {
@@ -1062,6 +1070,7 @@ pub fn pages() -> Vec<Page> {
                 act(Act::LaunchTarget("ncpa.cpl"), "Network adapters (Win32)", "Configure IPv4/IPv6, DNS, and Ethernet/Wi-Fi adapters").g("Network"),
                 act(Act::ToggleRadio("bluetooth"), "Toggle Bluetooth radio", "Turn the Bluetooth adapter on or off directly via Windows Radio API").g("Bluetooth"),
                 act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth & devices", "Pair headphones, controllers, phones, and keyboards").g("Bluetooth"),
+                act(Act::CheckUpdates, "Check for AetherRS updates", "Check GitHub Releases natively via WinHttp for newer AetherRS builds").g("Updates"),
                 act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Check for OS security and driver updates").g("Updates"),
                 act(Act::LaunchTarget("aethercleanup.exe"), "Disk Cleanup & Storage", "Inspect storage usage and clean temporary files").g("Storage"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools (Services / Events / Devices)", "Open AetherRS System Tools for Services, Event Viewer, Registry, Devices, and Disks").g("Administration"),

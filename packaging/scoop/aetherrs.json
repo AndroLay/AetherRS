@@ -1,12 +1,12 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Ultra-lightweight, modular Windows desktop ecosystem (Shell, Aether Island, Widgets, File Explorer, Task Manager, Photos, Search, and native apps) written in 100% native Rust.",
   "homepage": "https://github.com/AndroLay/AetherRS",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/AndroLay/AetherRS/releases/download/v0.4.0/AetherRS-Setup.exe",
-      "hash": "f0f2cb64c7d1e6b46358f8c01bc06e96c1ab789908bee466a981029078c1a945"
+      "url": "https://github.com/AndroLay/AetherRS/releases/download/v0.4.1/AetherRS-Setup.exe",
+      "hash": "9418b378ae3219d16e3ea40612e8cabab1b76d97ea4ea2fdd9417930880ac4ac"
     }
   },
   "installer": {
