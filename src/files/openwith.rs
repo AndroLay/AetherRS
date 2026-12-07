@@ -89,6 +89,9 @@ pub fn should_aether_handle_open(file_path: &Path) -> bool {
     let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
         return false;
     };
+    if !has_default_assoc(file_path) {
+        return true;
+    }
     let Some(def) = default_app_name(&format!(".{ext}")) else {
         return true;
     };
@@ -97,7 +100,9 @@ pub fn should_aether_handle_open(file_path: &Path) -> bool {
         || low.starts_with("aetherrs")
         || low == "photos"
         || low == "microsoft photos"
+        || low == "photo viewer"
         || low == "windows photo viewer"
+        || low.contains("photo viewer")
         || low == "media player"
         || low == "windows media player"
         || low == "windows media player legacy"

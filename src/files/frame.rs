@@ -763,22 +763,22 @@ pub fn fm_main() -> i32 {
         ));
     }
     // Standalone centered "Open with" dialog mode:
-    // `aetherfiles.exe --openwith <path>` or `--openwith-empty <path>`.
+    // `aetherfiles.exe --openwith [path|protocol]` or `--openwith-empty [path|protocol]`.
     let mut args = std::env::args_os().skip(1);
     let first_arg = args.next().and_then(|a| a.into_string().ok());
     if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-empty")) {
-        let force_empty = first_arg.as_deref() == Some("--openwith-empty");
-        if let Some(target) = args.next() {
-            let p = std::path::PathBuf::from(target);
-            if p.is_file() {
-                let _ = unsafe { OleInitialize(None) };
-                let pdo = crate::files::openwith::data_object_for_path(&p);
-                crate::files::openwith::show_dialog_opts(HWND::default(), &p, pdo, force_empty);
-                unsafe { OleUninitialize() };
-                return 0;
-            }
+        let mut force_empty = first_arg.as_deref() == Some("--openwith-empty");
+        let target = args.next().unwrap_or_default();
+        let p = std::path::PathBuf::from(target);
+        let is_real_file = p.is_file();
+        if !is_real_file {
+            force_empty = true;
         }
-        return 1;
+        let _ = unsafe { OleInitialize(None) };
+        let pdo = is_real_file.then(|| crate::files::openwith::data_object_for_path(&p)).flatten();
+        crate::files::openwith::show_dialog_opts(HWND::default(), &p, pdo, force_empty);
+        unsafe { OleUninitialize() };
+        return 0;
     }
     crate::files::extras::pane_settings_load();
     let icc = INITCOMMONCONTROLSEX {

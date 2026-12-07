@@ -183,9 +183,118 @@ fn find_source_dir() -> PathBuf {
     own
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstallModules {
+    pub island: bool,
+    pub widgets: bool,
+    pub explorer: bool,
+    pub apps: bool,
+}
+
+impl Default for InstallModules {
+    fn default() -> Self {
+        Self { island: true, widgets: true, explorer: true, apps: true }
+    }
+}
+
+impl InstallModules {
+    /// Returns whether `exe_name` belongs to the selected module set.
+    /// Core shell binaries (`aethershell`, `aetherboot`, `aetherguard`, `aethergov`, `aethersettings`, `aethersetup`)
+    /// are always included.
+    pub fn includes(&self, exe_name: &str) -> bool {
+        let low = exe_name.to_ascii_lowercase();
+        match low.as_str() {
+            "aetherisland.exe" | "aether-island-ctl.exe" => self.island,
+            "aetherwidgets.exe" => self.widgets,
+            "aetherfiles.exe" | "aethercopy.exe" | "aethersearch.exe" => self.explorer,
+            "aethertaskmgr.exe"
+            | "aetherphotos.exe"
+            | "aethermedia.exe"
+            | "aethercleanup.exe"
+            | "aethernotepad.exe"
+            | "aethercalc.exe"
+            | "aetherclock.exe"
+            | "aethersnip.exe"
+            | "aetherpaint.exe"
+            | "aethervolmixer.exe"
+            | "aetheradmin.exe"
+            | "aethercam.exe" => self.apps,
+            _ => true,
+        }
+    }
+}
+
+/// Best-effort native Windows System Restore Point via `srclient.dll!SRSetRestorePointW`
+/// (zero PowerShell/WMI process spawns; gracefully skipped if non-elevated or System Protection is off).
+fn try_create_restore_point(desc: &str) -> bool {
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C, packed(1))]
+    struct RestorePointInfoW {
+        event_type: u32,
+        restore_pt_type: u32,
+        sequence_number: i64,
+        description: [u16; 256],
+    }
+
+    #[repr(C, packed(1))]
+    struct StateMgrStatus {
+        status: u32,
+        sequence_number: i64,
+    }
+
+    type FnSrSetRestorePointW = unsafe extern "system" fn(*const RestorePointInfoW, *mut StateMgrStatus) -> i32;
+
+    let dll_w = to_wide_z("srclient.dll");
+    let Ok(lib) = (unsafe { LoadLibraryW(pcw(&dll_w)) }) else {
+        return false;
+    };
+    let mut ok = false;
+    if let Some(proc) = unsafe { GetProcAddress(lib, windows::core::PCSTR(b"SRSetRestorePointW\0".as_ptr())) } {
+        let func: FnSrSetRestorePointW = unsafe { std::mem::transmute(proc) };
+        let mut rpi = RestorePointInfoW {
+            event_type: 100,      // BEGIN_SYSTEM_CHANGE
+            restore_pt_type: 0,   // APPLICATION_INSTALL
+            sequence_number: 0,
+            description: [0u16; 256],
+        };
+        for (i, ch) in desc.encode_utf16().take(255).enumerate() {
+            rpi.description[i] = ch;
+        }
+        let mut st = StateMgrStatus { status: 0, sequence_number: 0 };
+        if unsafe { func(&rpi, &mut st) } != 0 && st.status == 0 {
+            rpi.event_type = 101; // END_SYSTEM_CHANGE
+            rpi.sequence_number = st.sequence_number;
+            let _ = unsafe { func(&rpi, &mut st) };
+            ok = true;
+        }
+    }
+    let _ = unsafe { FreeLibrary(lib) };
+    ok
+}
+
 pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<String, String> {
+    perform_install_with(src_dir, dst_dir, dry_run, InstallModules::default(), false)
+}
+
+pub fn perform_install_with(
+    src_dir: &Path,
+    dst_dir: &Path,
+    dry_run: bool,
+    mods: InstallModules,
+    restore_point: bool,
+) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
+    let mut rp_note = "";
     if !dry_run {
+        if restore_point {
+            rp_note = if try_create_restore_point("AetherRS Install / Upgrade") {
+                " · Restore point created"
+            } else {
+                " · Restore point skipped (requires admin/System Protection)"
+            };
+        }
         std::fs::create_dir_all(dst_dir).map_err(|e| format!("Failed to create {}: {e}", dst_dir.display()))?;
     }
     let mut copied = Vec::new();
@@ -197,6 +306,9 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
     if let (Some(exe), Some(bundle)) = (self_exe.as_deref(), embedded) {
         let mut src_f = std::fs::File::open(exe).map_err(|e| format!("Failed to read installer bundle: {e}"))?;
         for ent in &bundle.entries {
+            if !mods.includes(&ent.name) {
+                continue;
+            }
             total_kb += ent.size / 1024;
             let dst = dst_dir.join(&ent.name);
             if !dry_run {
@@ -231,6 +343,9 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
         copied.push("aethersetup.exe".to_string());
     } else {
         for name in PAYLOAD_EXES {
+            if !mods.includes(name) {
+                continue;
+            }
             let src = src_dir.join(name);
             if !src.is_file() {
                 continue;
@@ -272,7 +387,67 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
         create_start_menu_shortcut(dst_dir);
     }
     let tag = if dry_run { "Dry-run verified" } else { "Installed" };
-    Ok(format!("{tag} {} components ({:.1} MB) to {}", copied.len(), total_kb as f64 / 1024.0, dst_dir.display()))
+    Ok(format!(
+        "{tag} {} components ({:.1} MB) to {}{rp_note}",
+        copied.len(),
+        total_kb as f64 / 1024.0,
+        dst_dir.display()
+    ))
+}
+
+/// Launch a zero-modification Try-Out session from `%TEMP%\AetherRS-TryOut`:
+/// extracts core binaries without writing any registry keys, Startup entries, or Start Menu shortcuts.
+pub fn perform_tryout(src_dir: &Path, dry_run: bool) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let tmp = std::env::temp_dir().join("AetherRS-TryOut");
+    let tryout_exes = ["aethershell.exe", "aethersettings.exe", "aetherfiles.exe"];
+    if !dry_run {
+        let _ = std::fs::create_dir_all(&tmp);
+    }
+    let self_exe = std::env::current_exe().ok();
+    let embedded = self_exe.as_deref().and_then(read_embedded_bundle);
+    let mut extracted = 0usize;
+    if let (Some(exe), Some(bundle)) = (self_exe.as_deref(), embedded) {
+        let mut src_f = std::fs::File::open(exe).map_err(|e| format!("Failed to read bundle: {e}"))?;
+        for ent in &bundle.entries {
+            if !tryout_exes.iter().any(|n| n.eq_ignore_ascii_case(&ent.name)) {
+                continue;
+            }
+            if !dry_run {
+                src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
+                let mut buf = vec![0u8; ent.size as usize];
+                src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                let _ = std::fs::write(tmp.join(&ent.name), &buf);
+            }
+            extracted += 1;
+        }
+    } else {
+        for name in tryout_exes {
+            let src = src_dir.join(name);
+            if src.is_file() {
+                if !dry_run {
+                    let _ = std::fs::copy(&src, tmp.join(name));
+                }
+                extracted += 1;
+            }
+        }
+    }
+    if extracted == 0 {
+        return Err("No binaries available for Try-Out mode.".into());
+    }
+    if !dry_run {
+        // Seed non-destructive settings.ini in %TEMP%\AetherRS-TryOut (alongside Explorer, never replaces shell).
+        let ini = tmp.join("settings.ini");
+        if !ini.is_file() {
+            let _ = std::fs::write(&ini, "[shell]\r\ntheme=system\r\nglass=1\r\nmode=1\r\nshell_mode=alongside\r\n");
+        }
+        let shell = tmp.join("aethershell.exe");
+        if shell.is_file() {
+            let _ = std::process::Command::new(&shell).current_dir(&tmp).spawn();
+        }
+    }
+    let tag = if dry_run { "Dry-run Try-Out ready" } else { "Try-Out launched" };
+    Ok(format!("{tag} ({extracted} binaries in {} — zero registry changes).", tmp.display()))
 }
 
 /// Seed out-of-the-box Windows Personalization & Desktop Widget sync defaults on fresh installs
@@ -402,7 +577,17 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
         unsafe {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(UNINSTALL_KEY).as_ptr()));
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(r"Software\AetherRS").as_ptr()));
+            for progid in [
+                r"Software\Classes\AetherRS.Photos.Image",
+                r"Software\Classes\AetherRS.MediaPlayer.Audio",
+                r"Software\Classes\AetherRS.MediaPlayer.Video",
+                r"Software\Classes\AetherRS.Notepad.Text",
+            ] {
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(progid).as_ptr()));
+            }
         }
+        // Clean up any leftover Try-Out sandbox directory.
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("AetherRS-TryOut"));
         for name in ["AetherRS Photos", "AetherRS Media Player", "AetherRS Notepad"] {
             crate::reg::delete_value(r"Software\RegisteredApplications", name);
         }
@@ -416,9 +601,15 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
+    ToggleModIsland,
+    ToggleModWidgets,
+    ToggleModExplorer,
+    ToggleModApps,
     ToggleStartup,
     ToggleLaunchAfter,
+    ToggleRestorePoint,
     Install,
+    TryOut,
     Uninstall,
     Close,
 }
@@ -433,8 +624,10 @@ struct AppState {
     src_dir: PathBuf,
     dst_dir: PathBuf,
     dry_run: bool,
+    mods: InstallModules,
     enable_startup: bool,
     launch_after: bool,
+    restore_point: bool,
     status: String,
     is_err: bool,
     hover: Option<usize>,
@@ -480,7 +673,7 @@ impl AppState {
             sub,
         );
 
-        let info = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 266.0 };
+        let info = Rect { left: pad, top: 76.0, right: self.w - pad, bottom: 204.0 };
         c.fill(info, 8.0, card);
         c.stroke(info, 8.0, border, 1.0);
 
@@ -495,20 +688,50 @@ impl AppState {
             (self.src_dir.to_string_lossy().into_owned(), n)
         };
         let rows = [
-            ("Source package:", pkg_src),
-            ("Install location:", self.dst_dir.to_string_lossy().into_owned()),
-            ("Components ready:", format!("{available} / {} binaries", PAYLOAD_EXES.len())),
-            ("Registry scope:", "Per-user only (HKCU) — no admin required, full rollback".into()),
-            ("Apps entry:", "Settings > Apps > Installed apps (AetherRS)".into()),
+            ("Package:", pkg_src),
+            ("Install path:", self.dst_dir.to_string_lossy().into_owned()),
+            ("Version / Ready:", format!("v{} · {available}/{} binaries", env!("CARGO_PKG_VERSION"), PAYLOAD_EXES.len())),
+            ("Scope & Safety:", "Per-user (HKCU) · Try-Out sandbox · Full clean rollback".into()),
         ];
-        let mut ry = info.top + 14.0;
+        let mut ry = info.top + 12.0;
         for (k, v) in rows {
-            c.text(k, &f_sec, Rect { left: info.left + 14.0, top: ry, right: info.left + 145.0, bottom: ry + 22.0 }, sub);
-            c.text(&v, &f_body, Rect { left: info.left + 150.0, top: ry, right: info.right - 14.0, bottom: ry + 22.0 }, text);
-            ry += 32.0;
+            c.text(k, &f_sec, Rect { left: info.left + 14.0, top: ry, right: info.left + 132.0, bottom: ry + 20.0 }, sub);
+            c.text(&v, &f_body, Rect { left: info.left + 136.0, top: ry, right: info.right - 14.0, bottom: ry + 20.0 }, text);
+            ry += 28.0;
         }
 
-        // Startup & Launch checkboxes (no System Restore Point needed)
+        // Per-module selection card (2x2 grid)
+        let mcard = Rect { left: pad, top: 214.0, right: self.w - pad, bottom: 306.0 };
+        c.fill(mcard, 8.0, card);
+        c.stroke(mcard, 8.0, border, 1.0);
+        c.text(
+            "Modules to install (Core Shell always included):",
+            &f_sec,
+            Rect { left: mcard.left + 14.0, top: mcard.top + 8.0, right: mcard.right - 14.0, bottom: mcard.top + 28.0 },
+            sub,
+        );
+        let col_w = (mcard.right - mcard.left - 28.0) * 0.5;
+        let mod_items = [
+            (0, 0, self.mods.island, "Aether Island & CLI", Hit::ToggleModIsland),
+            (1, 0, self.mods.widgets, "Desktop Widgets", Hit::ToggleModWidgets),
+            (0, 1, self.mods.explorer, "File Explorer & Search", Hit::ToggleModExplorer),
+            (1, 1, self.mods.apps, "Native System Apps (12)", Hit::ToggleModApps),
+        ];
+        for (col, row, checked, label, hit) in mod_items {
+            let lx = mcard.left + 14.0 + col as f32 * col_w;
+            let ty = mcard.top + 34.0 + row as f32 * 26.0;
+            let cb_row = Rect { left: lx, top: ty, right: lx + col_w - 8.0, bottom: ty + 22.0 };
+            let cb_box = Rect { left: lx, top: ty + 2.0, right: lx + 18.0, bottom: ty + 20.0 };
+            c.fill(cb_box, 4.0, if checked { self.accent } else { btn_bg });
+            c.stroke(cb_box, 4.0, if checked { self.accent } else { border }, 1.0);
+            if checked {
+                c.text("\u{2713}", &f_btn, cb_box, rgba(255, 255, 255, 1.0));
+            }
+            c.text(label, &f_sub, Rect { left: lx + 25.0, top: ty + 1.0, right: cb_row.right, bottom: ty + 21.0 }, text);
+            hits.push((cb_row, hit));
+        }
+
+        // Options checkboxes
         let draw_cb = |hits: &mut Vec<(Rect, Hit)>, top: f32, checked: bool, label: &str, hit: Hit| {
             let cb_row = Rect { left: pad, top, right: self.w - pad, bottom: top + 24.0 };
             let cb_box = Rect { left: pad, top: top + 3.0, right: pad + 18.0, bottom: top + 21.0 };
@@ -520,15 +743,16 @@ impl AppState {
             c.text(label, &f_sub, Rect { left: pad + 26.0, top: top + 2.0, right: self.w - pad, bottom: top + 22.0 }, text);
             hits.push((cb_row, hit));
         };
-        draw_cb(&mut hits, 272.0, self.enable_startup, "Enable AetherRS at Windows sign-in (optional startup)", Hit::ToggleStartup);
-        draw_cb(&mut hits, 298.0, self.launch_after, "Open AetherRS app after install (start/stop & settings hub)", Hit::ToggleLaunchAfter);
+        draw_cb(&mut hits, 316.0, self.enable_startup, "Enable AetherRS at Windows sign-in (optional startup)", Hit::ToggleStartup);
+        draw_cb(&mut hits, 342.0, self.launch_after, "Open AetherRS app after install (start/stop & settings hub)", Hit::ToggleLaunchAfter);
+        draw_cb(&mut hits, 368.0, self.restore_point, "Create a Windows System Restore Point before install (if admin)", Hit::ToggleRestorePoint);
 
         // Status banner
         let st_col = if self.is_err { rgba(232, 78, 78, 1.0) } else { rgba(76, 200, 124, 1.0) };
-        c.text(&self.status, &f_sub, Rect { left: pad, top: 326.0, right: self.w - pad, bottom: 362.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
+        c.text(&self.status, &f_sub, Rect { left: pad, top: 400.0, right: self.w - pad, bottom: 444.0 }, if self.status.starts_with("Ready") { sub } else { st_col });
 
         // Action buttons
-        let by = self.h - 56.0;
+        let by = self.h - 54.0;
         let bh = 36.0;
         let hover = self.hover;
         let accent = self.accent;
@@ -543,9 +767,10 @@ impl AppState {
             hits.push((r, hit));
         };
 
-        draw_btn(&mut hits, Rect { left: pad, top: by, right: pad + 170.0, bottom: by + bh }, "Install / Upgrade", true, Hit::Install);
-        draw_btn(&mut hits, Rect { left: pad + 180.0, top: by, right: pad + 310.0, bottom: by + bh }, "Uninstall", false, Hit::Uninstall);
-        draw_btn(&mut hits, Rect { left: self.w - pad - 96.0, top: by, right: self.w - pad, bottom: by + bh }, "Close", false, Hit::Close);
+        draw_btn(&mut hits, Rect { left: pad, top: by, right: pad + 158.0, bottom: by + bh }, "Install / Upgrade", true, Hit::Install);
+        draw_btn(&mut hits, Rect { left: pad + 166.0, top: by, right: pad + 286.0, bottom: by + bh }, "Try Out", false, Hit::TryOut);
+        draw_btn(&mut hits, Rect { left: pad + 294.0, top: by, right: pad + 404.0, bottom: by + bh }, "Uninstall", false, Hit::Uninstall);
+        draw_btn(&mut hits, Rect { left: self.w - pad - 88.0, top: by, right: self.w - pad, bottom: by + bh }, "Close", false, Hit::Close);
 
         self.hits = hits;
         c.blit(hdc);
@@ -662,14 +887,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
+                            Hit::ToggleModIsland => { st.mods.island = !st.mods.island; }
+                            Hit::ToggleModWidgets => { st.mods.widgets = !st.mods.widgets; }
+                            Hit::ToggleModExplorer => { st.mods.explorer = !st.mods.explorer; }
+                            Hit::ToggleModApps => { st.mods.apps = !st.mods.apps; }
                             Hit::ToggleStartup => {
                                 st.enable_startup = !st.enable_startup;
                             }
                             Hit::ToggleLaunchAfter => {
                                 st.launch_after = !st.launch_after;
                             }
+                            Hit::ToggleRestorePoint => {
+                                st.restore_point = !st.restore_point;
+                            }
                             Hit::Install => {
-                                match perform_install(&st.src_dir, &st.dst_dir, st.dry_run) {
+                                match perform_install_with(&st.src_dir, &st.dst_dir, st.dry_run, st.mods, st.restore_point) {
                                     Ok(m) => {
                                         if !st.dry_run {
                                             if st.enable_startup {
@@ -699,6 +931,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     }
                                 }
                             }
+                            Hit::TryOut => match perform_tryout(&st.src_dir, st.dry_run) {
+                                Ok(m) => { st.status = m; st.is_err = false; }
+                                Err(e) => { st.status = e; st.is_err = true; }
+                            },
                             Hit::Uninstall => match perform_uninstall(&st.dst_dir, st.dry_run) {
                                 Ok(m) => { st.status = m; st.is_err = false; }
                                 Err(e) => { st.status = e; st.is_err = true; }
@@ -734,6 +970,7 @@ pub fn run() -> i32 {
     let mut dst_dir = default_install_dir();
     let mut silent = false;
     let mut uninstall = false;
+    let mut tryout = false;
     let mut dry_run = false;
     let mut enable_startup = false;
     let mut pack_out: Option<PathBuf> = None;
@@ -743,6 +980,8 @@ pub fn run() -> i32 {
             silent = true;
         } else if a.eq_ignore_ascii_case("--uninstall") {
             uninstall = true;
+        } else if a.eq_ignore_ascii_case("--tryout") {
+            tryout = true;
         } else if a.eq_ignore_ascii_case("--dry-run") {
             dry_run = true;
         } else if a.eq_ignore_ascii_case("--startup") {
@@ -763,6 +1002,9 @@ pub fn run() -> i32 {
             Ok(_) => 0,
             Err(_) => 1,
         };
+    }
+    if tryout && silent {
+        return if perform_tryout(&src_dir, dry_run).is_ok() { 0 } else { 1 };
     }
     if silent {
         let res = if uninstall {
@@ -809,8 +1051,8 @@ pub fn run() -> i32 {
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            (580.0 * scale).round() as i32,
-            (444.0 * scale).round() as i32,
+            (600.0 * scale).round() as i32,
+            (520.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -840,9 +1082,11 @@ pub fn run() -> i32 {
             src_dir,
             dst_dir,
             dry_run,
+            mods: InstallModules::default(),
             enable_startup,
             launch_after: true,
-            status: "Ready. Click Install / Upgrade or Uninstall.".into(),
+            restore_point: false,
+            status: "Ready. Choose modules and click Install / Upgrade, Try Out, or Uninstall.".into(),
             is_err: false,
             hover: None,
             hits: Vec::new(),
@@ -897,6 +1141,14 @@ mod tests {
         let dry = perform_install(&src, &dst, true).unwrap();
         assert!(dry.contains("Dry-run verified 4 components"));
         assert!(!dst.exists(), "dry-run must not create destination directory");
+
+        // Selective module filtering: excluding Island omits aether-island-ctl.exe.
+        let mut mods = InstallModules::default();
+        mods.island = false;
+        assert!(!mods.includes("aether-island-ctl.exe"));
+        assert!(mods.includes("aethershell.exe"));
+        let dry_sel = perform_install_with(&src, &dst, true, mods, false).unwrap();
+        assert!(dry_sel.contains("Dry-run verified 3 components"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

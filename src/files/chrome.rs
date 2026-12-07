@@ -992,6 +992,7 @@ struct ChromeCache {
     stat_dc: HDC,
     stat_bmp: windows::Win32::Graphics::Gdi::HBITMAP,
     stat_old: HGDIOBJ,
+    stat_bits: *mut c_void,
     stat_w: i32,
     stat_h: i32,
 }
@@ -1010,6 +1011,7 @@ impl ChromeCache {
             stat_dc: HDC(std::ptr::null_mut()),
             stat_bmp: windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut()),
             stat_old: HGDIOBJ(std::ptr::null_mut()),
+            stat_bits: std::ptr::null_mut(),
             stat_w: 0,
             stat_h: 0,
         }
@@ -1062,27 +1064,36 @@ impl ChromeCache {
         Some((mem, bits))
     }
 
-    fn ensure_stat(&mut self, dc: HDC, w: i32, h: i32) -> Option<HDC> {
-        if self.stat_w == w && self.stat_h == h && !self.stat_dc.0.is_null() {
-            return Some(self.stat_dc);
+    fn ensure_stat(&mut self, dc: HDC, w: i32, h: i32) -> Option<(HDC, *mut c_void)> {
+        if self.stat_w == w && self.stat_h == h && !self.stat_dc.0.is_null() && !self.stat_bits.is_null() {
+            return Some((self.stat_dc, self.stat_bits));
         }
         self.free_stat();
+        let mut bi: BITMAPINFO = unsafe { zeroed() };
+        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB.0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let dib = unsafe { CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+        if dib.0.is_null() || bits.is_null() {
+            return None;
+        }
         let mem = unsafe { CreateCompatibleDC(Some(dc)) };
         if mem.0.is_null() {
+            unsafe { let _ = DeleteObject(HGDIOBJ(dib.0)); }
             return None;
         }
-        let bmp = unsafe { CreateCompatibleBitmap(dc, w, h) };
-        if bmp.0.is_null() {
-            unsafe { let _ = DeleteDC(mem); }
-            return None;
-        }
-        let old = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
+        let old = unsafe { SelectObject(mem, HGDIOBJ(dib.0)) };
         self.stat_dc = mem;
-        self.stat_bmp = bmp;
+        self.stat_bmp = dib;
         self.stat_old = old;
+        self.stat_bits = bits;
         self.stat_w = w;
         self.stat_h = h;
-        Some(mem)
+        Some((mem, bits))
     }
 
     fn free_top(&mut self) {
@@ -1112,6 +1123,7 @@ impl ChromeCache {
         self.stat_dc = HDC(std::ptr::null_mut());
         self.stat_bmp = windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut());
         self.stat_old = HGDIOBJ(std::ptr::null_mut());
+        self.stat_bits = std::ptr::null_mut();
         self.stat_w = 0;
         self.stat_h = 0;
     }
@@ -1359,11 +1371,76 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     }
 }
 
+/// Alpha-blend a single pixel `(x, y)` into a 32-bit top-down BGRA DIB buffer (`col` = `0xRRGGBB`, `a` in `0..=1`).
+#[inline]
+unsafe fn dib_blend_px(bits: *mut u8, w: i32, h: i32, x: i32, y: i32, col: u32, a: f32) {
+    if x < 0 || y < 0 || x >= w || y >= h || a <= 0.001 {
+        return;
+    }
+    let off = ((y * w + x) * 4) as usize;
+    let sr = ((col >> 16) & 0xFF) as f32;
+    let sg = ((col >> 8) & 0xFF) as f32;
+    let sb = (col & 0xFF) as f32;
+    let a = a.clamp(0.0, 1.0);
+    let inv = 1.0 - a;
+    let db = *bits.add(off) as f32;
+    let dg = *bits.add(off + 1) as f32;
+    let dr = *bits.add(off + 2) as f32;
+    *bits.add(off) = (sb * a + db * inv + 0.5).clamp(0.0, 255.0) as u8;
+    *bits.add(off + 1) = (sg * a + dg * inv + 0.5).clamp(0.0, 255.0) as u8;
+    *bits.add(off + 2) = (sr * a + dr * inv + 0.5).clamp(0.0, 255.0) as u8;
+    *bits.add(off + 3) = 255;
+}
+
+/// Draw a subpixel anti-aliased horizontal capsule from `x0` to `x1` centered at `cy` with radius `r`.
+unsafe fn dib_aa_capsule(bits: *mut u8, w: i32, h: i32, x0: f32, x1: f32, cy: f32, r: f32, col: u32, alpha: f32) {
+    let ax = x0.min(x1);
+    let bx = x0.max(x1);
+    let min_x = ((ax - r - 1.5).floor() as i32).max(0);
+    let max_x = ((bx + r + 1.5).ceil() as i32).min(w - 1);
+    let min_y = ((cy - r - 1.5).floor() as i32).max(0);
+    let max_y = ((cy + r + 1.5).ceil() as i32).min(h - 1);
+    for y in min_y..=max_y {
+        let py = y as f32 + 0.5;
+        let dy = py - cy;
+        for x in min_x..=max_x {
+            let px = x as f32 + 0.5;
+            let dx = if px < ax { ax - px } else if px > bx { px - bx } else { 0.0 };
+            let dist = (dx * dx + dy * dy).sqrt() - r;
+            let cov = (0.5 - dist).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                dib_blend_px(bits, w, h, x, y, col, cov * alpha);
+            }
+        }
+    }
+}
+
+/// Draw a perfectly round subpixel anti-aliased circle at `(cx, cy)` with radius `r`.
+unsafe fn dib_aa_circle(bits: *mut u8, w: i32, h: i32, cx: f32, cy: f32, r: f32, col: u32, alpha: f32) {
+    let min_x = ((cx - r - 1.5).floor() as i32).max(0);
+    let max_x = ((cx + r + 1.5).ceil() as i32).min(w - 1);
+    let min_y = ((cy - r - 1.5).floor() as i32).max(0);
+    let max_y = ((cy + r + 1.5).ceil() as i32).min(h - 1);
+    for y in min_y..=max_y {
+        let py = y as f32 + 0.5;
+        let dy = py - cy;
+        for x in min_x..=max_x {
+            let px = x as f32 + 0.5;
+            let dx = px - cx;
+            let dist = (dx * dx + dy * dy).sqrt() - r;
+            let cov = (0.5 - dist).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                dib_blend_px(bits, w, h, x, y, col, cov * alpha);
+            }
+        }
+    }
+}
+
 fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free: Option<String>) {
     if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
         return;
     }
-    let Some(mem) = CHROME_CACHE.with(|c| c.borrow_mut().ensure_stat(dc, g.cw, g.stat_h)) else {
+    let Some((mem, stat_bits)) = CHROME_CACHE.with(|c| c.borrow_mut().ensure_stat(dc, g.cw, g.stat_h)) else {
         return;
     };
     // Draw with local coordinates (y minus stat_top).
@@ -1412,26 +1489,49 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
             round_fill(mem, &r, px(4, g.dpi), p.hover);
         }
         text(mem, &r, "\u{E756}", p.text, f.small, DT_CENTER | DT_VCENTER);
-        // Zoom slider: thin track, wallpaper-adaptive accent-filled part, round knob with outer ring on hover/drag.
+        // Zoom slider: crisp SDF anti-aliased capsule track + perfectly round Fluent 2 knob.
         let z = zoom_rect(&lg);
-        let pad = px(6, g.dpi);
-        let cy = (z.top + z.bottom) / 2;
-        let th = px(3, g.dpi).max(2);
-        let (x0, x1) = (z.left + pad, z.right - pad);
-        let kx = x0 + ((x1 - x0) as f32 * zoom.clamp(0.0, 1.0)).round() as i32;
-        round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: x1, bottom: cy - th / 2 + th }, th, p.sep);
-        round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: kx.max(x0 + th), bottom: cy - th / 2 + th }, th, w.accent.0);
+        let pad = px(8, g.dpi) as f32;
+        let cy = (z.top + z.bottom) as f32 * 0.5;
+        let track_r = (g.dpi as f32 / 96.0 * 1.75).max(1.5);
+        let x0 = z.left as f32 + pad;
+        let x1 = z.right as f32 - pad;
+        let kx = x0 + (x1 - x0) * zoom.clamp(0.0, 1.0);
         let active_zoom = w.hot.kind == FM_HIT_ZOOM || w.press.kind == FM_HIT_ZOOM;
-        let kr = if active_zoom { px(7, g.dpi) } else { px(6, g.dpi) };
-        let ring = kr + px(1, g.dpi).max(1);
-        round_fill(mem, &RECT { left: kx - ring, top: cy - ring, right: kx + ring, bottom: cy + ring }, ring, p.status);
-        round_fill(mem, &RECT { left: kx - kr, top: cy - kr, right: kx + kr, bottom: cy + kr }, kr, w.accent.0);
+        let pressed_zoom = w.press.kind == FM_HIT_ZOOM;
+        let scale = g.dpi as f32 / 96.0;
+        let outer_r = (if active_zoom { 7.0 } else { 6.5 }) * scale;
+        let inner_r = (if pressed_zoom { 3.5 } else if active_zoom { 4.6 } else { 3.9 }) * scale;
+        let knob_ring_col = if w.dark { 0x3D3D3D } else { 0xFFFFFF };
+        let knob_border_col = if w.dark { 0x626262 } else { 0xBDBDBD };
         let x = (r.right + view_btn_rect(&lg, 0).left) / 2;
         vline(mem, x, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::GdiFlush();
+            let ptr = stat_bits as *mut u8;
+            dib_aa_capsule(ptr, g.cw, g.stat_h, x0, x1, cy, track_r, p.sep, 1.0);
+            if kx > x0 + 0.5 {
+                dib_aa_capsule(ptr, g.cw, g.stat_h, x0, kx, cy, track_r, w.accent.0, 1.0);
+            }
+            // Subtle drop shadow + crisp circular border + outer ring + vibrant accent core
+            dib_aa_circle(ptr, g.cw, g.stat_h, kx, cy + 0.8 * scale, outer_r + 0.6 * scale, 0x000000, if w.dark { 0.34 } else { 0.16 });
+            dib_aa_circle(ptr, g.cw, g.stat_h, kx, cy, outer_r + 0.6 * scale, knob_border_col, 1.0);
+            dib_aa_circle(ptr, g.cw, g.stat_h, kx, cy, outer_r, knob_ring_col, 1.0);
+            dib_aa_circle(ptr, g.cw, g.stat_h, kx, cy, inner_r, w.accent.0, 1.0);
+        }
     }
     unsafe {
         let _ = BitBlt(dc, 0, g.stat_top, g.cw, g.stat_h, Some(mem), 0, 0, SRCCOPY);
     }
+}
+
+/// Release cached top-bar and status-bar DIBs when the window is minimized or idle.
+pub(crate) fn clear_cache() {
+    CHROME_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        cache.free_top();
+        cache.free_stat();
+    });
 }
 
 /// Draw the top bar through a cached 32-bit DIB and cached DPI fonts (0 GDI allocations per steady frame).

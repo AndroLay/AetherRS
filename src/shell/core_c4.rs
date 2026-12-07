@@ -751,8 +751,32 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&buf))
 }
 
+fn is_valid_openwith_target(s: &str) -> bool {
+    let cleaned = s.trim().trim_matches('"');
+    if cleaned.len() < 3 || cleaned.starts_with('-') || cleaned.starts_with('/') {
+        return false;
+    }
+    let low = cleaned.to_ascii_lowercase();
+    let leaf = std::path::Path::new(&low)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if matches!(
+        leaf,
+        "openwith.exe" | "pickerhost.exe" | "aetherfiles.exe" | "aethershell.exe" | "aetherboot.exe"
+    ) {
+        return false;
+    }
+    if std::path::Path::new(cleaned).is_file() {
+        return true;
+    }
+    // Also accept protocol URIs (e.g. `roblox-player:...`) or drive-qualified paths to missing targets.
+    (cleaned.len() >= 4 && cleaned.as_bytes()[1] == b':' && (cleaned.as_bytes()[2] == b'\\' || cleaned.as_bytes()[2] == b'/'))
+        || (cleaned.contains(':') && !cleaned.contains(' ') && !low.starts_with("shell:"))
+}
+
 fn extract_openwith_target(cmdline: &str) -> Option<String> {
-    // Parse quoted & unquoted tokens from `OpenWith.exe ... "<file_path>"` and pick the existing file path.
+    // Parse quoted & unquoted tokens from `OpenWith.exe ... "<file_path>"` and pick the target path/URI.
     let mut tokens: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut in_q = false;
@@ -772,7 +796,7 @@ fn extract_openwith_target(cmdline: &str) -> Option<String> {
     }
     for tok in tokens.iter().skip(1).rev() {
         let cleaned = tok.trim().trim_matches('"');
-        if cleaned.len() >= 3 && std::path::Path::new(cleaned).is_file() {
+        if is_valid_openwith_target(cleaned) {
             return Some(cleaned.to_string());
         }
     }
@@ -780,7 +804,8 @@ fn extract_openwith_target(cmdline: &str) -> Option<String> {
 }
 
 /// Universally intercept Windows 11's broken `OpenWith.exe` (which opens empty with dead Always/Once buttons
-/// when explorer.exe is replaced) and launch AetherRS's native Open With dialog for the target file instead.
+/// or a bare "Browse Microsoft Store" button when explorer.exe is replaced) and launch AetherRS's native
+/// Open With dialog instead — even when Windows launches `OpenWith.exe -Embedding` with no file argument.
 unsafe fn hijack_broken_openwith(h: HWND) -> bool {
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(h, Some(&mut pid));
@@ -789,10 +814,9 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
     }
     let target = read_process_cmdline(pid)
         .and_then(|cmd| extract_openwith_target(&cmd))
-        .or_else(|| super::hotkeys::recent_opened_file(8000));
-    let Some(target) = target else {
-        return false;
-    };
+        .or_else(|| {
+            super::hotkeys::recent_opened_file(8000).filter(|s| is_valid_openwith_target(s))
+        });
     static LAST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static LAST_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now = GetTickCount64();
@@ -813,11 +837,16 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
         let _ = windows::Win32::System::Threading::TerminateProcess(hp, 0);
         let _ = CloseHandle(hp);
     }
-    // Launch AetherRS native Open With dialog (has full app list + working Always / Just once).
+    // Launch AetherRS native Open With dialog (full app list + Always/Just once, or clean Store/PC picker).
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     if exe.is_file() {
-        let _ = std::process::Command::new(&exe).args(["--openwith", &target]).spawn();
-        log(&format!("openwith: replaced broken OpenWith.exe (pid={pid}) with aetherfiles --openwith for {target}"));
+        if let Some(ref t) = target {
+            let _ = std::process::Command::new(&exe).args(["--openwith", t]).spawn();
+            log(&format!("openwith: replaced broken OpenWith.exe (pid={pid}) with aetherfiles --openwith for {t}"));
+        } else {
+            let _ = std::process::Command::new(&exe).args(["--openwith-empty", ""]).spawn();
+            log(&format!("openwith: replaced broken OpenWith.exe -Embedding (pid={pid}) with aetherfiles --openwith-empty"));
+        }
         return true;
     }
     false

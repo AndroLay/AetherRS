@@ -1,19 +1,17 @@
-name: Release AetherRS (Suite + Standalone Modules)
+name: AetherRS Release
 
 on:
+  push:
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to build and publish (e.g. v0.2.0)"
-        required: true
-        type: string
 
 permissions:
   contents: write
 
 jobs:
-  build-release:
-    name: Build Full Suite & 17 Standalone Modules (Windows x64)
+  build-and-release:
+    name: Build & Publish Windows x64 Installer
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -37,35 +35,31 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run workspace test suite
+      - name: Run tests & Clippy gate
         shell: pwsh
-        run: cargo test --workspace --tests
+        run: |
+          cargo test --workspace --tests
+          cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
 
-      - name: Build all 22 release binaries
+      - name: Build all release binaries
         shell: pwsh
-        run: cargo build --release --workspace --bins -j 2
+        run: cargo build --workspace --bins --release
 
-      - name: Stage binaries and pack AetherRS-Setup.exe
+      - name: Pack standalone AetherRS-Setup.exe & SHA256SUMS
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path install | Out-Null
-          Copy-Item target\release\aether*.exe install\ -Force
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
-
-      - name: Package all 17 standalone downloadable modules
-        shell: pwsh
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-module.ps1 -Module all -SkipBuild
-          Copy-Item install\AetherRS-Setup.exe dist\modules\AetherRS-Setup.exe -Force
-          $setupHash = (Get-FileHash dist\modules\AetherRS-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Add-Content -Path dist\modules\SHA256SUMS.txt -Value "$setupHash  AetherRS-Setup.exe" -Encoding ascii
+          Copy-Item -Force target/release/aether*.exe install/
+          powershell -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
+          $hash = (Get-FileHash install\AetherRS-Setup.exe -Algorithm SHA256).Hash
+          "$hash  AetherRS-Setup.exe" | Set-Content -Encoding ASCII install\SHA256SUMS.txt
+          Write-Host "AetherRS-Setup.exe SHA256: $hash"
 
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag }}
           generate_release_notes: true
           files: |
-            dist/modules/AetherRS-Setup.exe
-            dist/modules/AetherRS-*-win64.zip
-            dist/modules/SHA256SUMS.txt
+            install/AetherRS-Setup.exe
+            install/SHA256SUMS.txt
