@@ -547,7 +547,7 @@ fn wl_post(h: HANDLE, g: Option<&GUID>, err: WIN32_ERROR, fin: bool) {
 }
 
 /// Badan pekerja WLAN (sumber WlThread, baris 209-255). Dijalankan lewat std::thread::spawn.
-fn wl_thread(q: Box<WlReq>) {
+fn wl_thread(q: WlReq) {
     let ev = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.unwrap_or(HANDLE(std::ptr::null_mut()));
     let cx = WlCtx {
         ev,
@@ -658,7 +658,7 @@ fn wl_thread(q: Box<WlReq>) {
 
 /// Menjalankan pekerja untuk `q` (sumber WlRun, baris 257-265). Kunci busy sudah dipegang pemanggil.
 /// Deviasi: std::thread::spawn sebagai pengganti CreateThread.
-fn wl_run(q: Box<WlReq>) {
+fn wl_run(q: WlReq) {
     WL_RUN.set(q.cmd);
     let spawned = std::thread::Builder::new()
         .name("w12-wlan".into())
@@ -691,7 +691,7 @@ fn wl_start(cmd: i32, n: Option<&WlNet>) {
         *WL_PEND.borrow_mut() = Some(q); // antre; menggantikan antrean sebelumnya
         return;
     }
-    wl_run(Box::new(q));
+    wl_run(q);
 }
 
 /// Menerima hasil pekerja dari WM_W12_WLAN (sumber WifiWlanNotify, baris 278-298).
@@ -723,7 +723,7 @@ pub fn wifi_wlan_notify(lp: isize) {
         let pend = WL_PEND.borrow_mut().take();
         if let Some(q) = pend {
             WL_BUSY.store(1, Ordering::SeqCst);
-            wl_run(Box::new(q));
+            wl_run(q);
         }
     }
     if PANEL_OPEN.get() == PN_WIFI {

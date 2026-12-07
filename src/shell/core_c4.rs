@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
     DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -55,9 +55,35 @@ pub unsafe extern "system" fn anim_wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPA
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
+static MIN_ANIM_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static BASE_ANIM_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+fn min_boost_set(on: bool) {
+    let was = MIN_ANIM_BOOST.get();
+    if on && !was {
+        MIN_ANIM_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        MIN_ANIM_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
+
+fn base_boost_set(on: bool) {
+    let was = BASE_ANIM_BOOST.get();
+    if on && !was {
+        BASE_ANIM_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        BASE_ANIM_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
+
 /// Sumber: `MinAnimStop` (:3984).
 pub fn min_anim_stop() {
     let _ = unsafe { KillTimer(Some(MSG.get()), T_MINANIM as usize) };
+    min_boost_set(false);
     let thumb = ANIM_THUMB.get();
     if thumb != 0 {
         let _ = unsafe { DwmUnregisterThumbnail(thumb) };
@@ -76,7 +102,7 @@ pub fn min_anim_step() {
         return;
     }
     // Selisih DWORD bersifat wrap-around, sama seperti pengurangan unsigned di C.
-    let elapsed = unsafe { GetTickCount() }.wrapping_sub(ANIM_START.get()) as f32;
+    let elapsed = unsafe { GetTickCount64() }.saturating_sub(ANIM_START.get()) as f32;
     let t = elapsed / 300.0;
     if t >= 1.0 {
         min_anim_stop();
@@ -157,8 +183,9 @@ pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
         {
             return false; // desktop virtual lain
         }
-        let origin = POINT { x: 0, y: 0 };
-        MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY)
+        let tmon = super::monitors::target_monitor().monitor;
+        let center = POINT { x: (tmon.left + tmon.right) / 2, y: (tmon.top + tmon.bottom) / 2 };
+        MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST)
     }
 }
 
@@ -171,24 +198,29 @@ fn base_render() {
     let Some(rt) = RT.borrow().as_ref().cloned() else {
         return;
     };
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    let mon = super::monitors::target_monitor().monitor;
+    let sw = (mon.right - mon.left).max(1);
     let rh = reserve_h();
-    let wr = RECT { left: 0, top: sh - rh, right: sw, bottom: sh };
+    let wr = RECT { left: mon.left, top: mon.bottom - rh, right: mon.right, bottom: mon.bottom };
     ensure_mem(sw, rh);
     let br = RECT { left: 0, top: 0, right: sw, bottom: rh };
     if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
         return;
     }
     let pal = *PALETTE.borrow();
+    let tb_fill = taskbar_backdrop_fill();
     let (swf, rhf) = (sw as f32, rh as f32);
     unsafe {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
     }
     mica_begin(base, &wr);
-    mica_fill(0.0, 0.0, swf, rhf, 0.0);
-    fill_rr(0.0, 0.0, swf, rhf, 0.0, pal.veil, 1.0);
+    if taskbar_wants_static_mica() {
+        mica_fill(0.0, 0.0, swf, rhf, 0.0);
+    }
+    if tb_fill.a > 0.005 {
+        fill_rr(0.0, 0.0, swf, rhf, 0.0, tb_fill, 1.0);
+    }
     // Garis rambut di atas alas: warna terang untuk mode terang, putih transparan untuk mode gelap.
     let rule = if LIGHT.get() { pal.line } else { rgba(255, 255, 255, 0.12) };
     fill_rr(0.0, 0.0, swf, 1.0, 0.0, rule, 1.0);
@@ -219,6 +251,7 @@ pub unsafe extern "system" fn base_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             BASE_A.set(from + (target - from) * u);
             if u >= 1.0 {
                 let _ = unsafe { KillTimer(Some(h), 1) };
+                base_boost_set(false);
                 if !BASE_WANT.get() {
                     let _ = unsafe { ShowWindow(h, SW_HIDE) };
                     return LRESULT(0);
@@ -234,7 +267,9 @@ pub unsafe extern "system" fn base_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
 /// Sumber: `BaseUpdate` (:4084). `force`: gambar ulang walau keadaan sama (wallpaper, tema, mode, DPI berubah).
 /// Dipanggil oleh WinEventProc, timer, dan panel.rs (lihat PORT-MAP / shell-split.md:64).
 pub fn base_update(force: bool) {
-    let mut want = MODE.get() != MODE_CLASSIC
+    // Only Segmented mode uses the full-width bottom backdrop behind maximized windows.
+    // In Dock mode, only the floating dock capsule itself is blurred/frosted; everything outside it stays 100% transparent.
+    let mut want = MODE.get() == MODE_SEGMENTED
         && (!FULLSCREEN.get() || FULLSCREEN_START_PEEK.get())
         && !QUITTING.get();
     if want {
@@ -311,24 +346,41 @@ pub fn base_update(force: bool) {
         };
         raise_pills(); // pil tetap di atas alas
     }
-    let _ = unsafe { SetTimer(Some(base), 1, 16, None) };
+    if !aether_core::anim::is_enabled() {
+        BASE_A.set(if want { 1.0 } else { 0.0 });
+        if want {
+            base_render();
+            let _ = unsafe {
+                SetWindowPos(base, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            };
+            raise_pills();
+        } else {
+            let _ = unsafe { ShowWindow(base, SW_HIDE) };
+        }
+        return;
+    }
+    base_boost_set(true);
+    let _ = unsafe { SetTimer(Some(base), 1, aether_core::anim::frame_ms(), None) };
 }
 
 // ---------------------------------------------------------------- animasi minimize (aethershell.cpp:4120-4157)
 
-/// Stempel `GetTickCount` terakhir untuk `min_anim_start` (C++: `static DWORD lastTick` lokal).
-static MIN_ANIM_LAST_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+/// Stempel `GetTickCount64` terakhir untuk `min_anim_start`.
+static MIN_ANIM_LAST_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
 /// Sumber: `MinAnimStart` (:4120). Memulai animasi jendela yang diminimalkan menuju ikon dok.
 pub fn min_anim_start(w: HWND) {
+    if !aether_core::anim::is_enabled() {
+        return;
+    }
     let aw = ANIM_WND.get();
     if aw.0.is_null() || FULLSCREEN.get() {
         return;
     }
     // Win+D / Win+M meminimalkan banyak jendela sekaligus: animasi per jendela saling menimpa dan tampak aneh.
     // Dilewati saat ada rentetan minimize (400 ms) atau tombol Win + D/M sedang ditekan.
-    let now = unsafe { GetTickCount() };
-    let burst = now.wrapping_sub(MIN_ANIM_LAST_TICK.get()) < 400;
+    let now = unsafe { GetTickCount64() };
+    let burst = now.saturating_sub(MIN_ANIM_LAST_TICK.get()) < 400;
     MIN_ANIM_LAST_TICK.set(now);
     // GetAsyncKeyState: bit tinggi (tekan) = nilai negatif pada i16.
     let key_down = |vk: i32| unsafe { GetAsyncKeyState(vk) } < 0;
@@ -377,7 +429,7 @@ pub fn min_anim_start(w: HWND) {
         top: (cy - thh / 2.0) as i32,
         bottom: (cy + thh / 2.0) as i32,
     });
-    ANIM_START.set(unsafe { GetTickCount() });
+    ANIM_START.set(unsafe { GetTickCount64() });
     let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let _ = unsafe {
@@ -385,7 +437,8 @@ pub fn min_anim_start(w: HWND) {
     };
     raise_pills(); // dok tetap di atas thumbnail: naikkan ulang pil setelah g_animWnd
     min_anim_step();
-    let _ = unsafe { SetTimer(Some(MSG.get()), T_MINANIM as usize, 15, None) };
+    min_boost_set(true);
+    let _ = unsafe { SetTimer(Some(MSG.get()), T_MINANIM as usize, aether_core::anim::frame_ms(), None) };
 }
 
 // ---------------------------------------------------------------- jendela app (aethershell.cpp:4159-4243)
@@ -396,7 +449,7 @@ const EV_OBJECT_UNCLOAKED: u32 = 0x8018;
 /// `IsKnownAppWindow` (C++ 4159): `h` sudah tercatat sebagai jendela salah satu aplikasi di `APPS`.
 pub fn is_known_app_window(h: HWND) -> bool {
     let apps = APPS.borrow();
-    apps.iter().any(|a| a.wins.iter().any(|&w| w == h))
+    apps.iter().any(|a| a.wins.contains(&h))
 }
 
 /// Nama kelas jendela (`GetClassNameW`). Kosong bila gagal.
@@ -462,7 +515,7 @@ pub fn pills_hide_for() {
     quiet_start(2500);
 }
 
-static LAST_CENTERED_DLG: SyncCell<Cell<(HWND, u32)>> =
+static LAST_CENTERED_DLG: SyncCell<Cell<(HWND, u64)>> =
     SyncCell::new(Cell::new((HWND(std::ptr::null_mut()), 0)));
 
 /// Read lowercase executable basename for a top-level window (resolving UWP CoreWindow child if hosted).
@@ -610,6 +663,166 @@ fn is_openwith_title(h: HWND) -> bool {
         || t.contains("microsoft store")
 }
 
+/// Read another process's command line directly from its PEB (64-bit) using `NtQueryInformationProcess`
+/// + `ReadProcessMemory`. Fast (~0.2 ms), zero external processes.
+unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
+    #[repr(C)]
+    struct ProcessBasicInfo {
+        _reserved1: usize,
+        peb_base_address: usize,
+        _reserved2: [usize; 2],
+        _unique_pid: usize,
+        _reserved3: usize,
+    }
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        max_length: u16,
+        _pad: u32,
+        buffer: usize,
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            handle: HANDLE,
+            info_class: u32,
+            info: *mut std::ffi::c_void,
+            info_len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
+    let mut pbi: ProcessBasicInfo = std::mem::zeroed();
+    let mut ret: u32 = 0;
+    let st = NtQueryInformationProcess(
+        h,
+        0, // ProcessBasicInformation
+        &mut pbi as *mut _ as *mut std::ffi::c_void,
+        std::mem::size_of::<ProcessBasicInfo>() as u32,
+        &mut ret,
+    );
+    if st != 0 || pbi.peb_base_address == 0 {
+        let _ = CloseHandle(h);
+        return None;
+    }
+    // 64-bit PEB: ProcessParameters pointer at offset 0x20; RTL_USER_PROCESS_PARAMETERS.CommandLine at offset 0x70.
+    let mut proc_params: usize = 0;
+    let ok1 = ReadProcessMemory(
+        h,
+        (pbi.peb_base_address + 0x20) as *const std::ffi::c_void,
+        &mut proc_params as *mut _ as *mut std::ffi::c_void,
+        std::mem::size_of::<usize>(),
+        None,
+    )
+    .is_ok();
+    if !ok1 || proc_params == 0 {
+        let _ = CloseHandle(h);
+        return None;
+    }
+    let mut cmd_us: UnicodeString = std::mem::zeroed();
+    let ok2 = ReadProcessMemory(
+        h,
+        (proc_params + 0x70) as *const std::ffi::c_void,
+        &mut cmd_us as *mut _ as *mut std::ffi::c_void,
+        std::mem::size_of::<UnicodeString>(),
+        None,
+    )
+    .is_ok();
+    if !ok2 || cmd_us.length == 0 || cmd_us.buffer == 0 {
+        let _ = CloseHandle(h);
+        return None;
+    }
+    let byte_len = (cmd_us.length as usize).min(4096);
+    let mut buf = vec![0u16; byte_len / 2];
+    let ok3 = ReadProcessMemory(
+        h,
+        cmd_us.buffer as *const std::ffi::c_void,
+        buf.as_mut_ptr() as *mut std::ffi::c_void,
+        buf.len() * 2,
+        None,
+    )
+    .is_ok();
+    let _ = CloseHandle(h);
+    if !ok3 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf))
+}
+
+fn extract_openwith_target(cmdline: &str) -> Option<String> {
+    // Parse quoted & unquoted tokens from `OpenWith.exe ... "<file_path>"` and pick the existing file path.
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    for ch in cmdline.chars() {
+        match ch {
+            '"' => in_q = !in_q,
+            c if c.is_whitespace() && !in_q => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    for tok in tokens.iter().skip(1).rev() {
+        let cleaned = tok.trim().trim_matches('"');
+        if cleaned.len() >= 3 && std::path::Path::new(cleaned).is_file() {
+            return Some(cleaned.to_string());
+        }
+    }
+    None
+}
+
+/// Universally intercept Windows 11's broken `OpenWith.exe` (which opens empty with dead Always/Once buttons
+/// when explorer.exe is replaced) and launch AetherRS's native Open With dialog for the target file instead.
+unsafe fn hijack_broken_openwith(h: HWND) -> bool {
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(h, Some(&mut pid));
+    if pid == 0 {
+        return false;
+    }
+    let target = read_process_cmdline(pid)
+        .and_then(|cmd| extract_openwith_target(&cmd))
+        .or_else(|| super::hotkeys::recent_opened_file(8000));
+    let Some(target) = target else {
+        return false;
+    };
+    static LAST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static LAST_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = GetTickCount64();
+    if LAST_PID.load(std::sync::atomic::Ordering::Relaxed) == pid
+        && now.saturating_sub(LAST_TICK.load(std::sync::atomic::Ordering::Relaxed)) < 2500
+    {
+        return true;
+    }
+    LAST_PID.store(pid, std::sync::atomic::Ordering::Relaxed);
+    LAST_TICK.store(now, std::sync::atomic::Ordering::Relaxed);
+
+    // Terminate the broken OpenWith.exe process so it doesn't linger on screen.
+    if let Ok(hp) = windows::Win32::System::Threading::OpenProcess(
+        windows::Win32::System::Threading::PROCESS_TERMINATE,
+        false,
+        pid,
+    ) {
+        let _ = windows::Win32::System::Threading::TerminateProcess(hp, 0);
+        let _ = CloseHandle(hp);
+    }
+    // Launch AetherRS native Open With dialog (has full app list + working Always / Just once).
+    let exe = crate::log::exe_dir().join("aetherfiles.exe");
+    if exe.is_file() {
+        let _ = std::process::Command::new(&exe).args(["--openwith", &target]).spawn();
+        log(&format!("openwith: replaced broken OpenWith.exe (pid={pid}) with aetherfiles --openwith for {target}"));
+        return true;
+    }
+    false
+}
+
 /// Center Windows system picker dialogs (e.g. OpenWith "Just once / Always / Browse Microsoft Store")
 /// that fall back to the top-left corner (often with negative coords so only a slice shows)
 /// when Explorer's taskbar/immersive shell is hidden or absent.
@@ -622,17 +835,23 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     if is_our_window(h) {
         return;
     }
-    if fix_openwith_owner(h) {
-        return;
-    }
     let exe = window_exe_basename(h).unwrap_or_default();
     let is_ow_proc = matches!(
         exe.as_str(),
         "openwith.exe" | "pickerhost.exe" | "credentialuibroker.exe" | "shellhost.exe" | "shellexperiencehost.exe"
     );
-    if is_ow_proc && exe == "openwith.exe" {
+    if exe == "openwith.exe" || (exe == "pickerhost.exe" && is_openwith_title(h)) {
+        // In shell mode (explorer.exe off), Windows 11's XAML OpenWith.exe shows an empty broken dialog
+        // with unclickable Always/Once buttons. Intercept it BEFORE fix_openwith_owner() and replace with
+        // AetherRS native Open With!
+        if SHELL_MODE.get() && hijack_broken_openwith(h) {
+            return;
+        }
         // Ensure we keep sweeping while OpenWith.exe finishes async XAML layout/uncloak.
         schedule_openwith_burst();
+    }
+    if fix_openwith_owner(h) {
+        return;
     }
     if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
         return;
@@ -676,11 +895,11 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     if !clipped_offscreen && !stuck_corner {
         return;
     }
-    let now = GetTickCount();
+    let now = GetTickCount64();
     let (last_h, first_tick) = LAST_CENTERED_DLG.get();
     // Always pull partially off-screen / clipped dialogs back inside the work area; once inside,
     // allow recentering for 2.5s in case XAML layout resets position after show, then allow manual drag.
-    if !clipped_offscreen && h == last_h && now.wrapping_sub(first_tick) >= 2500 {
+    if !clipped_offscreen && h == last_h && now.saturating_sub(first_tick) >= 2500 {
         return;
     }
     let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
@@ -787,8 +1006,10 @@ pub unsafe extern "system" fn win_event_proc(
         if has_h && is_win && h == LAST_CENTERED_DLG.get().0 {
             LAST_CENTERED_DLG.set((HWND(std::ptr::null_mut()), 0));
         }
-        // Jendela app ditutup: fokus sementara ke desktop tidak menampilkan pil atas.
+        // Jendela app ditutup: fokus sementara ke desktop tidak menampilkan pil atas,
+        // dan jaga saudara grup snap tetap tampil (tidak tertutup jendela latar).
         if has_h && is_win && is_self && is_known_app_window(h) {
+            super::snap::snap_on_window_closed(h);
             quiet_start(1000);
             schedule_refresh();
         }
@@ -800,7 +1021,16 @@ pub unsafe extern "system" fn win_event_proc(
         }
         return;
     }
+    if ev == 0x000A /* EVENT_SYSTEM_MOVESIZESTART */ {
+        if is_win && has_h {
+            super::snap::snap_drag_start(h);
+        }
+        return;
+    }
     if ev == EVENT_SYSTEM_MOVESIZEEND {
+        if is_win && has_h {
+            super::snap::snap_drag_end(h);
+        }
         update_foreground(false);
         return;
     }
@@ -1348,15 +1578,15 @@ pub fn arm_clock() {
     }
 }
 
-/// `TrimWorkingSet` (C++ 4520). Di C++ `kTrimWorkingSet = false`, sehingga cabang
-/// SetProcessWorkingSetSize tidak pernah jalan.
-/// DEVIASI (2026-11-14, permintaan penghematan RAM): port memangkas working set sungguhan.
-/// Dipanggil hanya sesekali (TrimSoon 3 dtk setelah panel/notch tutup, dan saat dok disembunyikan
-/// di fullscreen), tidak periodik. Konsekuensi: halaman yang dibuang dimuat ulang saat panel dibuka lagi.
-/// `DeactivateNativeStartProcesses()` (C++ 4528) dipanggil tanpa syarat, seperti C++.
-/// Fungsinya no-op di port (kFreezeNativeStart = false), lihat core_c4b.rs.
+/// Release genuinely freed heap segments back to Windows without forcing active pages into
+/// Windows Memory Compression (`SetProcessWorkingSetSize(-1, -1)` causes severe compression/hard-fault
+/// thrashing on Windows 10/11).
 pub fn trim_working_set(_force: bool) {
-    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
     crate::shell::core_c4b::deactivate_native_start_processes();
-    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
+    }
 }

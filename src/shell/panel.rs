@@ -25,7 +25,47 @@ pub static PAN_T: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
 pub static PAN_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
 pub static PAN_ANCHOR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static PAN_BAR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-const PAN_ANIM_MS: f32 = 190.0;
+static PAN_ANIM_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static PAN_SUB_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+const PAN_ANIM_MS: f32 = 180.0;
+
+fn pan_boost_set(on: bool) {
+    let was = PAN_ANIM_BOOST.get();
+    if on && !was {
+        PAN_ANIM_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        PAN_ANIM_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
+
+pub fn panel_sub_anim_kick() {
+    let pan = PAN.get();
+    if pan.0.is_null() || PANEL_OPEN.get() != PN_QS {
+        return;
+    }
+    if !PAN_SUB_BOOST.get() {
+        PAN_SUB_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    }
+    unsafe {
+        let _ = SetTimer(Some(pan), 3, aether_core::anim::frame_ms(), None);
+    }
+}
+
+fn pan_sub_anim_stop() {
+    let pan = PAN.get();
+    if !pan.0.is_null() {
+        unsafe {
+            let _ = KillTimer(Some(pan), 3);
+        }
+    }
+    if PAN_SUB_BOOST.get() {
+        PAN_SUB_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
 
 fn pan_m() -> i32 {
     s(PAN_MARGIN as f32)
@@ -33,8 +73,7 @@ fn pan_m() -> i32 {
 
 // ease-out kuartik (deselerasi)
 fn pan_ease() -> f32 {
-    let u = 1.0 - PAN_T.get();
-    1.0 - u * u * u * u
+    aether_core::anim::ease_panel(PAN_T.get())
 }
 
 // Kotak klik dalam koordinat lokal isi.
@@ -212,14 +251,16 @@ pub fn panel_render(h: HWND) {
 }
 
 fn panel_tick() {
+    let dur = aether_core::anim::scale_ms(PAN_ANIM_MS);
     let now = Instant::now();
     let t0 = PAN_T0.get().unwrap_or(now);
-    let mut t = now.duration_since(t0).as_secs_f32() * 1000.0 / PAN_ANIM_MS;
+    let mut t = if dur <= 0.0 { 1.0 } else { now.duration_since(t0).as_secs_f32() * 1000.0 / dur };
     if t >= 1.0 {
         t = 1.0;
         unsafe {
             let _ = KillTimer(Some(PAN.get()), 1);
         }
+        pan_boost_set(false);
     }
     PAN_T.set(t);
     panel_render(PAN.get());
@@ -247,6 +288,8 @@ pub fn panel_close() {
             let _ = ShowWindow(pan, SW_HIDE);
         }
     }
+    pan_boost_set(false);
+    pan_sub_anim_stop();
     if was == PN_START {
         FULLSCREEN_START_PEEK.set(false);
         kill_timer(T_NL);
@@ -256,7 +299,11 @@ pub fn panel_close() {
     }
     // lepas koneksi WMI kecerahan: tidak ada sisa pekerjaan saat panel tertutup
     if was == PN_QS {
+        super::qs_sub::close();
         qs_release();
+    }
+    if was == PN_CAL {
+        super::calendar::cal_on_close();
     }
     if restore_fullscreen_mica {
         mica_restore_wallpaper();
@@ -273,6 +320,7 @@ pub fn panel_close() {
 }
 
 pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
+    super::desk_menu_ui::desk_menu_close();
     let mut pan = PAN.get();
     if pan.0.is_null() {
         let created = unsafe {
@@ -308,8 +356,13 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     PAN_DRAG.set(false);
     PAN_TRACK.set(false);
     QS_SCROLL.set(0);
-    PAN_T.set(0.0);
-    PAN_T0.set(Some(Instant::now()));
+    if aether_core::anim::is_enabled() {
+        PAN_T.set(0.0);
+        PAN_T0.set(Some(Instant::now()));
+    } else {
+        PAN_T.set(1.0);
+        PAN_T0.set(None);
+    }
     let mut cw = 0;
     let mut ch = 0;
     panel_measure(id, &mut cw, &mut ch);
@@ -339,13 +392,34 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
                 let _ = AttachThreadInput(me, ft, false);
             }
         }
-        SetTimer(Some(pan), 1, 16, None);
+    if aether_core::anim::is_enabled() {
+        pan_boost_set(true);
+        SetTimer(Some(pan), 1, aether_core::anim::frame_ms(), None);
+    }
     }
     // panel terbuka: pil atas disembunyikan (TopBlocked)
     apply_pills(false);
 }
 
+/// Re-measure and smoothly reposition the currently open panel (e.g., when a notification expands wider).
+pub fn panel_resize_current() {
+    let id = PANEL_OPEN.get();
+    let pan = PAN.get();
+    if id < 0 || pan.0.is_null() {
+        return;
+    }
+    let mut cw = 0;
+    let mut ch = 0;
+    panel_measure(id, &mut cw, &mut ch);
+    let (wx, wy, ww, wh) = panel_place(cw, ch);
+    unsafe {
+        let _ = SetWindowPos(pan, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
+    }
+    panel_render(pan);
+}
+
 pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
+    super::desk_menu_ui::desk_menu_close();
     if PANEL_OPEN.get() == id {
         panel_close();
         return;
@@ -428,6 +502,15 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                         qs_tile_hold(id); // menutup panel
                     }
                 }
+                3 => {
+                    let keep_sub = super::qs_sub::tick();
+                    let keep_qs = super::qs::qs_scroll_tick();
+                    if keep_sub || keep_qs {
+                        panel_render(h);
+                    } else {
+                        pan_sub_anim_stop();
+                    }
+                }
                 88 => {
                     let _ = KillTimer(Some(h), 88);
                     w12_invalidate(h, None, false);
@@ -458,6 +541,8 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             }
             if PANEL_OPEN.get() == PN_START && start_key(wp.0 as i32) {
                 w12_invalidate(h, None, false);
+            } else if PANEL_OPEN.get() == PN_QS && super::qs_sub::on_key(key) {
+                w12_invalidate(h, None, false);
             } else if key == VK_ESCAPE.0 {
                 panel_close();
             }
@@ -466,6 +551,8 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
         WM_CHAR => {
             if PANEL_OPEN.get() == PN_START {
                 start_char(wp.0 as u16);
+                w12_invalidate(h, None, false);
+            } else if PANEL_OPEN.get() == PN_QS && super::qs_sub::on_char(wp.0 as u16) {
                 w12_invalidate(h, None, false);
             }
             return LRESULT(0);
@@ -506,7 +593,10 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let y = lp_y(lp);
             PAN_DOWN.set(pan_hit_at(x, y));
             let down = PAN_DOWN.get();
-            if down == PAN_ID_VOL_TRACK || down == PAN_ID_BRI_TRACK {
+            if down == PAN_ID_VOL_TRACK
+                || down == PAN_ID_BRI_TRACK
+                || super::qs_sub::is_drag_id(down)
+            {
                 PAN_DRAG.set(true);
                 SetCapture(h);
                 panel_drag(x);
@@ -544,12 +634,16 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let delta = wheel_delta(wp);
             match PANEL_OPEN.get() {
                 PN_QS => {
-                    // koordinat layar diubah ke klien
-                    let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
-                    let _ = ScreenToClient(h, &mut pt);
-                    // di atas slider: ubah nilai; selain itu: gulir ubin
-                    qs_wheel(delta, pt.y - pan_m());
-                    w12_invalidate(h, None, false);
+                    if super::qs_sub::on_wheel(delta) {
+                        w12_invalidate(h, None, false);
+                    } else {
+                        // koordinat layar diubah ke klien
+                        let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
+                        let _ = ScreenToClient(h, &mut pt);
+                        // di atas slider: ubah nilai; selain itu: gulir ubin
+                        qs_wheel(delta, pt.y - pan_m());
+                        w12_invalidate(h, None, false);
+                    }
                 }
                 PN_WIFI => {
                     // gulir daftar jaringan
@@ -558,6 +652,10 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 }
                 PN_START => {
                     start_wheel(delta);
+                    w12_invalidate(h, None, false);
+                }
+                PN_CAL => {
+                    super::calendar::cal_wheel(delta);
                     w12_invalidate(h, None, false);
                 }
                 _ => {}

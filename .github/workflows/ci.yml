@@ -39,19 +39,37 @@ jobs:
       - name: Run reusable workspace crate tests
         shell: pwsh
         run: |
+          cargo test -p aether-core
           cargo test -p aether-island-sdk
           cargo test -p aether-theme
           cargo test -p aether-tz
           cargo test -p aether-ical
+          cargo test -p aether-widget-sdk
           cargo test -p aether-island-ctl
 
       - name: Run full workspace test suite
         shell: pwsh
         run: cargo test --workspace --tests
 
-      - name: Verify all 22 workspace binaries compile
+      - name: Run Clippy correctness & suspicious lints across workspace
+        shell: pwsh
+        run: |
+          cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+
+      - name: Verify all 24 workspace binaries compile
         shell: pwsh
         run: cargo check --workspace --bins
+
+      - name: Release binary size gate (aethershell <= 2.0 MB, ctl <= 400 KB)
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          cargo build --release --bin aethershell --bin aether-island-ctl
+          $shellBytes = (Get-Item target/release/aethershell.exe).Length
+          $ctlBytes = (Get-Item target/release/aether-island-ctl.exe).Length
+          Write-Host "aethershell.exe: $([math]::Round($shellBytes / 1MB, 2)) MB | aether-island-ctl.exe: $([math]::Round($ctlBytes / 1KB, 1)) KB"
+          if ($shellBytes -gt 2097152) { throw "aethershell.exe exceeded 2.0 MB release size gate ($shellBytes bytes)" }
+          if ($ctlBytes -gt 409600) { throw "aether-island-ctl.exe exceeded 400 KB release size gate ($ctlBytes bytes)" }
 
   repo-hygiene:
     name: Docs, License & Legal Hygiene

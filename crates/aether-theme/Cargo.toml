@@ -3,7 +3,11 @@ name = "aether-theme"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
 description = "Zero-dependency wallpaper dominant-color extractor and adaptive UI accent harmonizer"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["color", "theme", "accent", "wallpaper", "contrast"]
+categories = ["graphics", "gui"]
 
 [dependencies]

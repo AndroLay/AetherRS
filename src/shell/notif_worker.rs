@@ -11,14 +11,14 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationBinding, NotificationKinds, UserNotification};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
@@ -50,6 +50,381 @@ pub fn apply_settings() {
     start(HWND(HWND_MSG.load(Ordering::SeqCst) as *mut c_void));
 }
 static QUEUE: Mutex<VecDeque<NtNotif>> = Mutex::new(VecDeque::new());
+
+/// Rich notification entry retained in the shared Notification Center & Notch history (RAM-only, max 50).
+#[derive(Clone, Debug)]
+pub struct NotifRecord {
+    pub id: u64,
+    pub win_id: u32,
+    pub app: String,
+    pub source: String,
+    pub title: String,
+    pub body: String,
+    pub aumid: String,
+    pub key: String,
+    pub time: String,
+    pub tick_ms: u64,
+    pub nl_source: bool,
+}
+
+const MAX_HISTORY: usize = 50;
+static NEXT_NOTIF_ID: AtomicU64 = AtomicU64::new(1);
+static HISTORY: Mutex<VecDeque<NotifRecord>> = Mutex::new(VecDeque::new());
+static DISMISSED_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static PENDING_WIN_REMOVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Convert Unix epoch milliseconds into Windows FILETIME (100ns UTC ticks since 1601-01-01) and local stamp.
+fn epoch_ms_to_stamp(epoch_ms: i64) -> String {
+    if epoch_ms <= 0 {
+        return filetime_to_stamp(0);
+    }
+    const EPOCH_DIFF_MS: i64 = 11_644_473_600_000;
+    let ft_100ns = epoch_ms.saturating_add(EPOCH_DIFF_MS).saturating_mul(10_000);
+    filetime_to_stamp(ft_100ns)
+}
+
+/// Convert Windows FILETIME (100ns UTC ticks since 1601-01-01) into a crisp local timestamp
+/// (`"HH:MM"` if today, `"dd MMM HH:MM"` if from an earlier day).
+fn filetime_to_stamp(universal_100ns: i64) -> String {
+    if universal_100ns <= 0 {
+        let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        return format!("{:02}:{:02}", lt.wHour, lt.wMinute);
+    }
+    let u = universal_100ns as u64;
+    let ft = windows::Win32::Foundation::FILETIME {
+        dwLowDateTime: (u & 0xFFFF_FFFF) as u32,
+        dwHighDateTime: (u >> 32) as u32,
+    };
+    let mut lft = windows::Win32::Foundation::FILETIME::default();
+    let mut st = windows::Win32::Foundation::SYSTEMTIME::default();
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    unsafe {
+        if windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&ft, &mut lft).is_ok()
+            && windows::Win32::System::Time::FileTimeToSystemTime(&lft, &mut st).is_ok()
+        {
+            if st.wYear == now.wYear && st.wMonth == now.wMonth && st.wDay == now.wDay {
+                return format!("{:02}:{:02}", st.wHour, st.wMinute);
+            }
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let mon = MONTHS.get((st.wMonth as usize).saturating_sub(1)).copied().unwrap_or("");
+            return format!("{:02} {} {:02}:{:02}", st.wDay, mon, st.wHour, st.wMinute);
+        }
+    }
+    format!("{:02}:{:02}", now.wHour, now.wMinute)
+}
+
+/// Format relative + clock timestamp for display (e.g. `"14:22 · now"`, `"14:18 · 4m"`, or `"14:22"`).
+pub fn format_notif_when(time: &str, tick_ms: u64) -> String {
+    if tick_ms == 0 {
+        return time.to_string();
+    }
+    let secs = tick().saturating_sub(tick_ms) / 1000;
+    if secs < 60 {
+        if time.is_empty() { "now".into() } else { format!("{time} \u{00B7} now") }
+    } else if secs < 3600 {
+        let m = secs / 60;
+        if time.is_empty() { format!("{m}m ago") } else { format!("{time} \u{00B7} {m}m") }
+    } else {
+        time.to_string()
+    }
+}
+
+/// Clean display label for a notification's source provider (`"NectarLink"`, `"Windows Security"`, etc.).
+pub fn clean_source_label(app: &str, aumid: &str, source: &str) -> String {
+    if !source.trim().is_empty() {
+        return source.trim().to_string();
+    }
+    if aumid.to_ascii_lowercase().contains("nectarlink") || app.to_ascii_lowercase().contains("nectarlink") {
+        return "NectarLink".to_string();
+    }
+    if !app.trim().is_empty() {
+        return app.trim().to_string();
+    }
+    if !aumid.trim().is_empty() {
+        let leaf = aumid
+            .rsplit(['\\', '/', '!'])
+            .next()
+            .unwrap_or(aumid)
+            .split('.')
+            .last()
+            .unwrap_or(aumid)
+            .trim();
+        if !leaf.is_empty() {
+            return leaf.to_string();
+        }
+    }
+    "Windows".to_string()
+}
+
+/// Return recent notifications (newest first) shared between Taskbar Notification Center and Notch.
+pub fn recent_notifications() -> Vec<NotifRecord> {
+    HISTORY.lock().map(|h| h.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Dismiss a single notification by its monotonic record `id` (syncs Taskbar, Notch, and Windows Action Center).
+pub fn dismiss_notification(id: u64) {
+    let mut removed_win_id = 0u32;
+    let mut removed_key = String::new();
+    if let Ok(mut h) = HISTORY.lock() {
+        if let Some(rec) = h.iter().find(|r| r.id == id) {
+            removed_win_id = rec.win_id;
+            removed_key = rec.key.clone();
+        }
+        h.retain(|r| r.id != id);
+    }
+    if !removed_key.is_empty() {
+        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
+            dk.insert(removed_key);
+        }
+    }
+    if removed_win_id != 0 {
+        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
+            p.push(removed_win_id);
+        }
+        wake();
+    }
+}
+
+/// Copy a notification's readable summary (`App (Source)\nTitle\nBody`) to the Windows clipboard.
+pub fn copy_notification_text(id: u64) -> bool {
+    let rec = HISTORY.lock().ok().and_then(|h| h.iter().find(|r| r.id == id).cloned());
+    let Some(r) = rec else {
+        return false;
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let src = clean_source_label(&r.app, &r.aumid, &r.source);
+    let head = if !r.app.is_empty() && !src.eq_ignore_ascii_case(&r.app) {
+        format!("{} ({})", r.app, src)
+    } else if !r.app.is_empty() {
+        r.app.clone()
+    } else {
+        src
+    };
+    if !head.is_empty() {
+        lines.push(head);
+    }
+    if !r.title.is_empty() {
+        lines.push(r.title);
+    }
+    if !r.body.is_empty() {
+        lines.push(r.body);
+    }
+    let full = lines.join("\r\n");
+    if full.is_empty() {
+        return false;
+    }
+    let wide = to_wide_z(&full);
+    let bytes = wide.len() * 2;
+    unsafe {
+        use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+        use windows::Win32::System::Ole::CF_UNICODETEXT;
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+            let _ = CloseClipboard();
+            return false;
+        };
+        let ptr = GlobalLock(mem) as *mut u16;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(mem));
+            let _ = CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+        let _ = GlobalUnlock(mem);
+        let ok = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(mem.0))).is_ok();
+        if !ok {
+            let _ = GlobalFree(Some(mem));
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+/// Clear all notifications stored in the shared Notification Center & Notch history.
+pub fn clear_notifications() {
+    let mut keys = Vec::new();
+    let mut win_ids = Vec::new();
+    if let Ok(mut h) = HISTORY.lock() {
+        for r in h.iter() {
+            if !r.key.is_empty() {
+                keys.push(r.key.clone());
+            }
+            if r.win_id != 0 {
+                win_ids.push(r.win_id);
+            }
+        }
+        h.clear();
+    }
+    if !keys.is_empty() {
+        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
+            dk.extend(keys);
+        }
+    }
+    if !win_ids.is_empty() {
+        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
+            p.extend(win_ids);
+        }
+        wake();
+    }
+}
+
+/// Focus or launch NectarLink Desktop (even when minimized to the system tray!).
+fn launch_nectarlink() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetTopWindow, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, ShowWindow, GW_HWNDNEXT,
+        SW_RESTORE, SW_SHOW,
+    };
+    // 1. Try restoring/focusing an existing NectarLink window (even if minimized).
+    let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    let mut guard = 0;
+    while !h.0.is_null() && guard < 384 {
+        guard += 1;
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        if pid != 0 && unsafe { IsWindowVisible(h) }.as_bool() && crate::shell::core_c1::is_task_window(h) {
+            if let Some(stem) = exe_stem_of_pid(pid) {
+                if stem.contains("nectarlink") {
+                    if unsafe { IsIconic(h) }.as_bool() {
+                        let _ = unsafe { ShowWindow(h, SW_RESTORE) };
+                    } else {
+                        let _ = unsafe { ShowWindow(h, SW_SHOW) };
+                    }
+                    super::core_c3::activate_window(h);
+                    return;
+                }
+            }
+        }
+        h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
+    }
+    // 2. Launch nectarlink-desktop.exe directly (activates existing single-instance tray app cleanly!).
+    for env_var in ["ProgramFiles", "LOCALAPPDATA"] {
+        if let Ok(root) = std::env::var(env_var) {
+            let cand = format!("{root}\\Nectarlink\\nectarlink-desktop.exe");
+            if std::path::Path::new(&cand).is_file() {
+                super::hotkeys::shell_open(&cand);
+                return;
+            }
+        }
+    }
+    super::hotkeys::shell_open("shell:AppsFolder\\Nectarlink.Desktop!Nectarlink");
+}
+
+fn exe_stem_of_pid(pid: u32) -> Option<String> {
+    let hp = unsafe {
+        windows::Win32::System::Threading::OpenProcess(
+            windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            pid,
+        )
+    }
+    .ok()?;
+    let mut pbuf = [0u16; 520];
+    let mut plen = pbuf.len() as u32;
+    let ok = unsafe {
+        windows::Win32::System::Threading::QueryFullProcessImageNameW(
+            hp,
+            windows::Win32::System::Threading::PROCESS_NAME_WIN32,
+            PWSTR(pbuf.as_mut_ptr()),
+            &mut plen,
+        )
+    }
+    .is_ok();
+    let _ = unsafe { windows::Win32::Foundation::CloseHandle(hp) };
+    ok.then(|| {
+        std::path::Path::new(&String::from_utf16_lossy(&pbuf[..plen as usize]))
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    })
+}
+
+/// Interactively focus or launch the source application of a notification.
+/// Handles NectarLink desktop/tray activation, running Win32/UWP/Electron windows, Windows Security,
+/// and `shell:AppsFolder\<aumid>` cleanly — never falling back to broken `ms-actioncenter:`.
+pub fn open_notification_app(app: &str, aumid: &str) {
+    open_notification_source(app, aumid, "");
+}
+
+pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
+    let is_nl = source.eq_ignore_ascii_case("nectarlink")
+        || aumid.to_ascii_lowercase().contains("nectarlink")
+        || app.to_ascii_lowercase().contains("nectarlink");
+    if is_nl {
+        launch_nectarlink();
+        return;
+    }
+
+    let app_low = app.trim().to_ascii_lowercase();
+    let aumid_low = aumid.to_ascii_lowercase();
+    let aumid_token = aumid
+        .split(['\\', '/', '!', '_', '.'])
+        .filter(|s| {
+            s.len() >= 3
+                && !s.eq_ignore_ascii_case("microsoft")
+                && !s.eq_ignore_ascii_case("windows")
+                && !s.eq_ignore_ascii_case("app")
+                && !s.eq_ignore_ascii_case("exe")
+        })
+        .map(|s| s.to_ascii_lowercase())
+        .collect::<Vec<_>>();
+
+    // 1. Try focusing an already-running window of the notifying app (instant & works for Win32 + UWP + Electron!).
+    if !app_low.is_empty() || !aumid_token.is_empty() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetTopWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            ShowWindow, GW_HWNDNEXT, SW_RESTORE,
+        };
+        let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
+        let mut guard = 0;
+        while !h.0.is_null() && guard < 256 {
+            guard += 1;
+            if unsafe { IsWindowVisible(h) }.as_bool() && crate::shell::core_c1::is_task_window(h) {
+                let mut tbuf = [0u16; 256];
+                let tn = unsafe { GetWindowTextW(h, &mut tbuf) }.max(0) as usize;
+                let title_low = String::from_utf16_lossy(&tbuf[..tn.min(tbuf.len())]).to_ascii_lowercase();
+                let mut pid = 0u32;
+                unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+                let exe_low = if pid != 0 { exe_stem_of_pid(pid).unwrap_or_default() } else { String::new() };
+
+                let matched = (!app_low.is_empty()
+                    && (title_low.contains(&app_low)
+                        || (!exe_low.is_empty() && (exe_low.contains(&app_low) || app_low.contains(&exe_low)))))
+                    || aumid_token.iter().any(|tok| {
+                        (!exe_low.is_empty() && exe_low.contains(tok)) || title_low.contains(tok)
+                    });
+                if matched {
+                    if unsafe { IsIconic(h) }.as_bool() {
+                        let _ = unsafe { ShowWindow(h, SW_RESTORE) };
+                    }
+                    super::core_c3::activate_window(h);
+                    return;
+                }
+            }
+            h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
+        }
+    }
+
+    // 2. Special Windows Security toast handler.
+    if aumid_low.contains("securitycenter") || aumid_low.contains("defender") || app_low.contains("windows security") {
+        super::hotkeys::shell_open("windowsdefender:");
+        return;
+    }
+
+    // 3. Launch via AppsFolder AUMID if available.
+    if !aumid.is_empty() {
+        super::hotkeys::shell_open(&format!("shell:AppsFolder\\{aumid}"));
+        return;
+    }
+
+    // 4. Fallback: try direct launch if app string looks like a path or URI.
+    if !app.trim().is_empty() && (app.contains('\\') || app.contains(':')) {
+        super::hotkeys::shell_open(app.trim());
+    }
+}
 
 fn wake() {
     let h = WAKE.load(Ordering::SeqCst);
@@ -96,16 +471,53 @@ pub fn start(msg: HWND) {
         .spawn(worker_main);
 }
 
-/// Thread UI (WM_W12_NOTIF): teruskan notifikasi yang antre ke notch.
+/// Thread UI (WM_W12_NOTIF): teruskan notifikasi yang antre ke notch dan simpan ke riwayat Notification Center.
 pub fn deliver() {
     let items: Vec<NtNotif> = match QUEUE.lock() {
         Ok(mut q) => q.drain(..).collect(),
         Err(_) => return,
     };
+    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let fallback_stamp = format!("{:02}:{:02}", lt.wHour, lt.wMinute);
+    let mut to_notify: Vec<NtNotif> = Vec::new();
+    if let Ok(mut hist) = HISTORY.lock() {
+        for n in items {
+            let stamp = if n.time.is_empty() { fallback_stamp.clone() } else { n.time.clone() };
+            let nl = n.source.eq_ignore_ascii_case("nectarlink")
+                || n.aumid.to_ascii_lowercase().contains("nectarlink")
+                || n.app.to_ascii_lowercase().contains("nectarlink");
+            let source = clean_source_label(&n.app, &n.aumid, &n.source);
+            // Deduplicate simultaneous NectarLink Windows toast + NectarLink history update.
+            let dup = hist.iter().take(16).any(|r| {
+                (!n.key.is_empty() && r.key == n.key)
+                    || (r.title == n.title && r.body == n.body && (r.app.eq_ignore_ascii_case(&n.app) || (r.nl_source && nl)))
+            });
+            if dup {
+                continue;
+            }
+            hist.push_front(NotifRecord {
+                id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
+                win_id: 0,
+                app: n.app.clone(),
+                source: source.clone(),
+                title: n.title.clone(),
+                body: n.body.clone(),
+                aumid: n.aumid.clone(),
+                key: n.key.clone(),
+                time: stamp,
+                tick_ms: n.t,
+                nl_source: nl,
+            });
+            while hist.len() > MAX_HISTORY {
+                hist.pop_back();
+            }
+            to_notify.push(n);
+        }
+    }
     if !ENABLED.load(Ordering::SeqCst) {
         return; // dimatikan dari Pengaturan; pekerja tetap hidup tetapi kartu tidak ditampilkan
     }
-    for n in items {
+    for n in to_notify {
         notch_notify(n);
     }
 }
@@ -158,7 +570,7 @@ fn run() {
         }))
         .ok();
     let chg = if tok.is_some() { None } else { notif_db_watch() };
-    let poll_ms: u32 = if tok.is_some() { 30_000 } else { 2_000 };
+    let poll_ms: u32 = if tok.is_some() { 5_000 } else { 2_000 };
     log(&format!(
         "notif: pendengar siap (event={}, pantau-db={}, notchonly={})",
         tok.is_some(),
@@ -169,17 +581,27 @@ fn run() {
         suppress_existing();
     }
     let mut seen: HashSet<u32> = HashSet::new();
+    let mut seen_nl_keys: HashSet<String> = HashSet::new();
+    let mut nl_stamp: (u64, u64) = (0, 0);
     let mut first = true;
     let mut logged = 0u32;
     let mut last_read: u64;
     let mut idle_wakes = 0u32;
     loop {
+        // Drain any user-dismissed Windows notification IDs cleanly from Action Center too.
+        if let Ok(mut rem) = PENDING_WIN_REMOVE.lock() {
+            if !rem.is_empty() {
+                for wid in rem.drain(..) {
+                    let _ = listener.RemoveNotification(wid);
+                }
+            }
+        }
         let list = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get());
         last_read = tick();
+        let mut fresh: Vec<NtNotif> = Vec::new();
         if let Ok(v) = list {
             let n = v.Size().unwrap_or(0);
             let mut now_ids: HashSet<u32> = HashSet::with_capacity(n as usize);
-            let mut fresh: Vec<NtNotif> = Vec::new();
             for i in 0..n {
                 let Ok(un) = v.GetAt(i) else { continue };
                 let Ok(id) = un.Id() else { continue };
@@ -191,41 +613,67 @@ fn run() {
                     if let Some(item) = read(&un) {
                         fresh.push(item);
                     }
+                } else if let Some(item) = read(&un) {
+                    // Seed existing Windows toasts silently into shared history (no banner/chime) so
+                    // Notification Center & Notch immediately show prior notifications with their timestamps!
+                    if let Ok(mut hist) = HISTORY.lock() {
+                        if hist.len() < MAX_HISTORY {
+                            let nl = item.source.eq_ignore_ascii_case("nectarlink")
+                                || item.aumid.to_ascii_lowercase().contains("nectarlink");
+                            let src = clean_source_label(&item.app, &item.aumid, &item.source);
+                            hist.push_back(NotifRecord {
+                                id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
+                                win_id: id,
+                                app: item.app,
+                                source: src,
+                                title: item.title,
+                                body: item.body,
+                                aumid: item.aumid,
+                                key: item.key,
+                                time: item.time,
+                                tick_ms: 0,
+                                nl_source: nl,
+                            });
+                        }
+                    }
                 }
             }
             seen = now_ids;
-            first = false;
-            idle_wakes = if fresh.is_empty() { idle_wakes.saturating_add(1) } else { 0 };
-            if !fresh.is_empty() {
-                for it in &fresh {
-                    if ONLY.load(Ordering::SeqCst) && !it.aumid.is_empty() {
-                        suppress_banner(&it.aumid);
-                    }
-                    if logged < 200 {
-                        logged += 1;
-                        log(&format!(
-                            "notif: baru app={} judul_len={} isi_len={}",
-                            it.aumid,
-                            it.title.chars().count(),
-                            it.body.chars().count()
-                        ));
-                    }
+        }
+        // Sync NectarLink phone notification history cleanly (bounded head read, mtime-gated, 0% idle CPU).
+        poll_nectarlink_history(first, &mut nl_stamp, &mut seen_nl_keys, &mut fresh);
+        first = false;
+        idle_wakes = if fresh.is_empty() { idle_wakes.saturating_add(1) } else { 0 };
+        if !fresh.is_empty() {
+            for it in &fresh {
+                if ONLY.load(Ordering::SeqCst) && !it.aumid.is_empty() {
+                    suppress_banner(&it.aumid);
                 }
-                if let Ok(mut q) = QUEUE.lock() {
-                    q.extend(fresh);
-                    while q.len() > 20 {
-                        q.pop_front();
-                    }
+                if logged < 200 {
+                    logged += 1;
+                    log(&format!(
+                        "notif: baru src={} app={} judul_len={} isi_len={}",
+                        it.source,
+                        it.app,
+                        it.title.chars().count(),
+                        it.body.chars().count()
+                    ));
                 }
-                post();
             }
+            if let Ok(mut q) = QUEUE.lock() {
+                q.extend(fresh);
+                while q.len() > 24 {
+                    q.pop_front();
+                }
+            }
+            post();
         }
         let h = WAKE.load(Ordering::SeqCst);
         if let (Some(c), true) = (chg, h != 0) {
-            // Tanpa event: tunggu perubahan database notifikasi (toast baru langsung menulis -wal), jaring pengaman 15 dtk.
+            // Tanpa event: tunggu perubahan database notifikasi (toast baru langsung menulis -wal), jaring pengaman 5 dtk (juga menyinkronkan NectarLink).
             let hs = [HANDLE(h as *mut c_void), c];
             // SAFETY: kedua handle valid selama proses hidup (loop pekerja tidak pernah selesai).
-            let r = unsafe { WaitForMultipleObjects(&hs, false, 15_000) };
+            let r = unsafe { WaitForMultipleObjects(&hs, false, 5_000) };
             if r.0 == WAIT_OBJECT_0.0 + 1 {
                 // SAFETY: c dari FindFirstChangeNotificationW.
                 let _ = unsafe { FindNextChangeNotification(c) };
@@ -280,7 +728,7 @@ fn push_texts(b: &NotificationBinding, texts: &mut Vec<String>) {
 }
 
 fn read(un: &UserNotification) -> Option<NtNotif> {
-    let (app, aumid) = match un.AppInfo() {
+    let (mut app, aumid) = match un.AppInfo() {
         Ok(ai) => (
             ai.DisplayInfo().and_then(|d| d.DisplayName()).map(|h| h.to_string()).unwrap_or_default(),
             ai.AppUserModelId().map(|h| h.to_string()).unwrap_or_default(),
@@ -306,15 +754,318 @@ fn read(un: &UserNotification) -> Option<NtNotif> {
     if texts.is_empty() && app.is_empty() {
         return None;
     }
-    let title = texts.first().cloned().unwrap_or_default();
-    let body = if texts.len() > 1 { texts[1..].join(" \u{00B7} ") } else { String::new() };
+    let is_nl = aumid.to_ascii_lowercase().contains("nectarlink") || app.to_ascii_lowercase().contains("nectarlink");
+    let source = if is_nl {
+        "NectarLink".to_string()
+    } else {
+        clean_source_label(&app, &aumid, "")
+    };
+    let (mut title, mut body) = if is_nl && texts.len() >= 3 && texts[0].chars().count() <= 28 {
+        app = texts[0].clone();
+        (texts[1].clone(), texts[2..].join(" \u{00B7} "))
+    } else {
+        (
+            texts.first().cloned().unwrap_or_default(),
+            if texts.len() > 1 { texts[1..].join(" \u{00B7} ") } else { String::new() },
+        )
+    };
+    // If NectarLink packs "AppName · Title" or "AppName: Title" into the title line, surface the phone app cleanly.
+    if is_nl && app.eq_ignore_ascii_case("nectarlink") {
+        for sep in [" \u{00B7} ", " - ", ": "] {
+            if let Some((left, right)) = title.split_once(sep) {
+                let l = left.trim();
+                let r = right.trim();
+                if !l.is_empty() && l.chars().count() <= 24 && !r.is_empty() {
+                    app = l.to_string();
+                    title = r.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    if body.is_empty() && texts.len() > 1 {
+        body = texts[1..].join(" \u{00B7} ");
+    }
+    let time = un
+        .CreationTime()
+        .map(|dt| filetime_to_stamp(dt.UniversalTime))
+        .unwrap_or_else(|_| filetime_to_stamp(0));
     Some(NtNotif {
         app,
-        title: title.chars().take(120).collect(),
-        body: body.chars().take(200).collect(),
+        source,
+        title: title.chars().take(160).collect(),
+        body: body.chars().take(480).collect(),
         aumid,
+        key: String::new(),
+        time,
         t: tick(),
     })
+}
+
+// ---------------------------------------------------------------- NectarLink phone notifications sync
+// Reads only the bounded head (newest entries) of `%LOCALAPPDATA%\Nectarlink\notification-history.json`
+// whenever its mtime/size changes, ensuring phone notifications from NectarLink appear with rich app
+// attribution (`app_name` + `NectarLink` source) and full interactivity.
+
+fn json_unescape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('/') => out.push('/'),
+            Some('n') => out.push(' '),
+            Some('r') => {}
+            Some('t') => out.push(' '),
+            Some('u') => {
+                let mut hex = String::with_capacity(4);
+                for _ in 0..4 {
+                    if let Some(h) = it.next() {
+                        hex.push(h);
+                    }
+                }
+                if let Ok(u1) = u16::from_str_radix(&hex, 16) {
+                    if (0xD800..=0xDBFF).contains(&u1) {
+                        // Surrogate pair
+                        if it.peek() == Some(&'\\') {
+                            let _ = it.next();
+                            if it.peek() == Some(&'u') {
+                                let _ = it.next();
+                                let mut hex2 = String::with_capacity(4);
+                                for _ in 0..4 {
+                                    if let Some(h) = it.next() {
+                                        hex2.push(h);
+                                    }
+                                }
+                                if let Ok(u2) = u16::from_str_radix(&hex2, 16) {
+                                    if (0xDC00..=0xDFFF).contains(&u2) {
+                                        let cp = 0x10000 + (((u1 as u32 - 0xD800) << 10) | (u2 as u32 - 0xDC00));
+                                        if let Some(ch) = char::from_u32(cp) {
+                                            out.push(ch);
+                                        }
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Some(ch) = char::from_u32(u1 as u32) {
+                        out.push(ch);
+                    }
+                }
+            }
+            Some(other) => out.push(other),
+            None => break,
+        }
+    }
+    out.trim().to_string()
+}
+
+fn json_extract_str(obj: &str, field: &str) -> String {
+    let needle = format!("\"{field}\"");
+    let Some(pos) = obj.find(&needle) else {
+        return String::new();
+    };
+    let rest = &obj[pos + needle.len()..];
+    let Some(colon) = rest.find(':') else {
+        return String::new();
+    };
+    let after = rest[colon + 1..].trim_start();
+    if !after.starts_with('"') {
+        return String::new();
+    }
+    let bytes = after.as_bytes();
+    let mut i = 1usize;
+    let mut esc = false;
+    while i < bytes.len() {
+        if esc {
+            esc = false;
+        } else if bytes[i] == b'\\' {
+            esc = true;
+        } else if bytes[i] == b'"' {
+            return json_unescape(&after[1..i]);
+        }
+        i += 1;
+    }
+    String::new()
+}
+
+fn json_extract_i64(obj: &str, field: &str) -> i64 {
+    let needle = format!("\"{field}\"");
+    let Some(pos) = obj.find(&needle) else {
+        return 0;
+    };
+    let rest = &obj[pos + needle.len()..];
+    let Some(colon) = rest.find(':') else {
+        return 0;
+    };
+    let after = rest[colon + 1..].trim_start();
+    let num: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    num.parse::<i64>().unwrap_or(0)
+}
+
+fn parse_nectarlink_head(buf: &str, limit: usize) -> Vec<NtNotif> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while out.len() < limit {
+        let Some(rel) = buf[cursor..].find("\"notification\"") else {
+            break;
+        };
+        let npos = cursor + rel + "\"notification\"".len();
+        let Some(b_rel) = buf[npos..].find('{') else {
+            break;
+        };
+        let start = npos + b_rel;
+        let bytes = buf.as_bytes();
+        let mut depth = 0i32;
+        let mut in_str = false;
+        let mut esc = false;
+        let mut end = None;
+        for (idx, &b) in bytes[start..].iter().enumerate() {
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else {
+                match b {
+                    b'"' => in_str = true,
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(start + idx + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some(end_pos) = end else {
+            break;
+        };
+        cursor = end_pos;
+        let slice = &buf[start..end_pos];
+        let key = json_extract_str(slice, "key");
+        let app_name = json_extract_str(slice, "app_name");
+        let pkg = json_extract_str(slice, "app");
+        let title = json_extract_str(slice, "title");
+        let text = json_extract_str(slice, "text");
+        let when_ms = json_extract_i64(slice, "when");
+        if title.is_empty() && text.is_empty() {
+            continue;
+        }
+        let app = if !app_name.is_empty() {
+            app_name
+        } else if !pkg.is_empty() {
+            pkg.rsplit('.').next().unwrap_or(&pkg).to_string()
+        } else {
+            "Phone".to_string()
+        };
+        out.push(NtNotif {
+            app,
+            source: "NectarLink".to_string(),
+            title: title.chars().take(160).collect(),
+            body: text.chars().take(480).collect(),
+            aumid: "Nectarlink.Desktop!Nectarlink".to_string(),
+            key: if key.is_empty() { format!("nl:{when_ms}") } else { format!("nl:{key}") },
+            time: epoch_ms_to_stamp(when_ms),
+            t: 0,
+        });
+    }
+    out
+}
+
+fn poll_nectarlink_history(
+    initial: bool,
+    stamp: &mut (u64, u64),
+    seen_keys: &mut HashSet<String>,
+    fresh: &mut Vec<NtNotif>,
+) {
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(local).join("Nectarlink").join("notification-history.json");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return;
+    };
+    let sz = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    if sz == 0 || (*stamp == (sz, mtime) && !initial) {
+        return;
+    }
+    *stamp = (sz, mtime);
+
+    let Ok(mut f) = std::fs::File::open(&path) else {
+        return;
+    };
+    use std::io::Read;
+    let cap = (sz as usize).min(65_536);
+    let mut raw = vec![0u8; cap];
+    let n = f.read(&mut raw).unwrap_or(0);
+    if n == 0 {
+        return;
+    }
+    raw.truncate(n);
+    let text = String::from_utf8_lossy(&raw);
+    let parsed = parse_nectarlink_head(&text, 16);
+    if parsed.is_empty() {
+        return;
+    }
+    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.clone()).unwrap_or_default();
+    if initial {
+        if let Ok(mut hist) = HISTORY.lock() {
+            for item in parsed {
+                seen_keys.insert(item.key.clone());
+                if dismissed.contains(&item.key) {
+                    continue;
+                }
+                let dup = hist.iter().any(|r| {
+                    (!item.key.is_empty() && r.key == item.key)
+                        || (r.title == item.title && r.body == item.body && r.nl_source)
+                });
+                if !dup && hist.len() < MAX_HISTORY {
+                    hist.push_back(NotifRecord {
+                        id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
+                        win_id: 0,
+                        app: item.app,
+                        source: item.source,
+                        title: item.title,
+                        body: item.body,
+                        aumid: item.aumid,
+                        key: item.key,
+                        time: item.time,
+                        tick_ms: 0,
+                        nl_source: true,
+                    });
+                }
+            }
+        }
+    } else {
+        for mut item in parsed.into_iter().rev() {
+            if seen_keys.contains(&item.key) || dismissed.contains(&item.key) {
+                continue;
+            }
+            seen_keys.insert(item.key.clone());
+            item.t = tick();
+            fresh.push(item);
+        }
+    }
 }
 
 /// Alarm dan panggilan tetap memakai banner Windows (tidak boleh terlewat saat layar penuh).

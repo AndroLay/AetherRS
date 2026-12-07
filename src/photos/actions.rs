@@ -381,8 +381,10 @@ pub fn set_lockscreen(path: &str, img: Option<&Decoded>) -> Result<(), String> {
          $f=[Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}').GetAwaiter().GetResult();\
          [Windows.System.UserProfile.LockScreen]::SetImageFileAsync($f).GetAwaiter().GetResult()"
     );
+    use std::os::windows::process::CommandExt;
     let status = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(0x0800_0000)
         .status()
         .map_err(|e| e.to_string())?;
     if status.success() {

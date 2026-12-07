@@ -4,7 +4,7 @@ use super::prelude::*;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RemoveClipboardFormatListener,
+    RegisterClipboardFormatW, RemoveClipboardFormatListener,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -60,7 +60,39 @@ pub fn ch_clear() {
     CH_HIST.borrow_mut().clear();
 }
 
-/// Baca CF_UNICODETEXT. None bila tidak ada teks atau clipboard sedang dipakai proses lain.
+/// Check Windows standard clipboard privacy formats set by password managers (Bitwarden, 1Password, KeePass, etc.).
+/// Returns `true` when the current clipboard content must NOT be stored in history.
+unsafe fn is_clipboard_excluded() -> bool {
+    use std::sync::OnceLock;
+    static FMT_EXCLUDE: OnceLock<u32> = OnceLock::new();
+    static FMT_CAN_INCLUDE: OnceLock<u32> = OnceLock::new();
+
+    let fmt_ex = *FMT_EXCLUDE.get_or_init(|| {
+        RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"))
+    });
+    if fmt_ex != 0 && IsClipboardFormatAvailable(fmt_ex).is_ok() {
+        return true;
+    }
+    let fmt_inc = *FMT_CAN_INCLUDE.get_or_init(|| {
+        RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"))
+    });
+    if fmt_inc != 0 && IsClipboardFormatAvailable(fmt_inc).is_ok() {
+        if let Ok(hd) = GetClipboardData(fmt_inc) {
+            let g = HGLOBAL(hd.0);
+            let p = GlobalLock(g) as *const u32;
+            if !p.is_null() {
+                let allowed = if GlobalSize(g) >= 4 { *p != 0 } else { true };
+                let _ = GlobalUnlock(g);
+                if !allowed {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Baca CF_UNICODETEXT. None bila tidak ada teks, ditandai sensitif/password, atau clipboard sedang dipakai proses lain.
 fn ch_read_text() -> Option<String> {
     // SAFETY: clipboard dibuka tanpa jendela pemilik dan selalu ditutup; memori dikunci lalu dibuka lagi
     // sebelum CloseClipboard, dan panjang dibatasi GlobalSize.
@@ -72,14 +104,16 @@ fn ch_read_text() -> Option<String> {
             return None;
         }
         let mut out = None;
-        if let Ok(hd) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
-            let g = HGLOBAL(hd.0);
-            let p = GlobalLock(g) as *const u16;
-            if !p.is_null() {
-                let cap = (GlobalSize(g) / 2).min(CH_MAX_CHARS);
-                let len = (0..cap).take_while(|&i| *p.add(i) != 0).count();
-                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, len)));
-                let _ = GlobalUnlock(g);
+        if !is_clipboard_excluded() {
+            if let Ok(hd) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+                let g = HGLOBAL(hd.0);
+                let p = GlobalLock(g) as *const u16;
+                if !p.is_null() {
+                    let cap = (GlobalSize(g) / 2).min(CH_MAX_CHARS);
+                    let len = (0..cap).take_while(|&i| *p.add(i) != 0).count();
+                    out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, len)));
+                    let _ = GlobalUnlock(g);
+                }
             }
         }
         let _ = CloseClipboard();

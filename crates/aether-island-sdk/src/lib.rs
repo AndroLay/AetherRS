@@ -169,6 +169,8 @@ pub struct Activity {
     pub accent_rgb: Option<(u8, u8, u8)>,
     /// Optional URI/executable launched when the user clicks the activity.
     pub deep_link: Option<String>,
+    /// Optional local Named Pipe path (`\\.\pipe\...`) for two-way action callbacks (IPC v2).
+    pub reply_pipe: Option<String>,
     pub actions: Vec<ActivityAction>,
 }
 
@@ -187,6 +189,7 @@ impl Activity {
             progress: None,
             accent_rgb: None,
             deep_link: None,
+            reply_pipe: None,
             actions: Vec::new(),
         }
     }
@@ -233,9 +236,34 @@ impl Activity {
         self
     }
 
+    pub fn reply_pipe(mut self, pipe: impl Into<String>) -> Self {
+        let pipe = pipe.into();
+        self.reply_pipe = if pipe.is_empty() { None } else { Some(pipe) };
+        self
+    }
+
     pub fn action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
         self.actions.push(ActivityAction { id: id.into(), label: label.into() });
         self
+    }
+}
+
+/// Callback event sent from Aether Island back to a producer's `reply_pipe` when a user clicks an action (IPC v2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivityCallbackEvent {
+    pub id: String,
+    pub action_id: String,
+}
+
+impl ActivityCallbackEvent {
+    pub fn to_json_line(&self) -> String {
+        let mut out = String::with_capacity(96);
+        out.push_str("{\"v\":2,\"ev\":\"action\",\"id\":");
+        json_escape(&self.id, &mut out);
+        out.push_str(",\"action_id\":");
+        json_escape(&self.action_id, &mut out);
+        out.push('}');
+        out
     }
 }
 
@@ -310,6 +338,10 @@ impl WireMessage {
                 if let Some(link) = &a.deep_link {
                     out.push_str(",\"deep_link\":");
                     json_escape(link, &mut out);
+                }
+                if let Some(rp) = &a.reply_pipe {
+                    out.push_str(",\"reply_pipe\":");
+                    json_escape(rp, &mut out);
                 }
                 if !a.actions.is_empty() {
                     out.push_str(",\"actions\":[");
@@ -549,6 +581,23 @@ pub fn send_to_island(msg: &WireMessage) -> std::io::Result<()> {
     let mut line = msg.to_json_line();
     line.push('\n');
     let mut pipe = OpenOptions::new().write(true).open(PIPE_NAME)?;
+    pipe.write_all(line.as_bytes())?;
+    pipe.flush()
+}
+
+/// Deliver an IPC v2 action callback to a local `\\.\pipe\...` reply endpoint.
+pub fn send_action_callback(reply_pipe: &str, event: &ActivityCallbackEvent) -> std::io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    if !reply_pipe.starts_with(r"\\.\pipe\") || reply_pipe.len() > 160 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "reply_pipe must be a local \\\\.\\pipe\\ path",
+        ));
+    }
+    let mut line = event.to_json_line();
+    line.push('\n');
+    let mut pipe = OpenOptions::new().write(true).open(reply_pipe)?;
     pipe.write_all(line.as_bytes())?;
     pipe.flush()
 }

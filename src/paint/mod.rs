@@ -968,15 +968,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             if let Some((tx, ty)) = deferred_text {
-                let script = "Add-Type -AssemblyName Microsoft.VisualBasic;\
-                    $v=[Microsoft.VisualBasic.Interaction]::InputBox('Enter text to place on canvas:','Insert Text','');\
-                    if($v){Write-Output $v}";
-                if let Ok(out) = std::process::Command::new("powershell.exe")
-                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-                    .creation_flags(0x0800_0000)
-                    .output()
-                {
-                    let txt = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
+                if let Some(raw) = crate::app_frame::prompt_text(h, "Insert Text", "Enter text to place on canvas:", "") {
+                    let txt = raw.trim_end_matches(['\r', '\n']).to_string();
                     if !txt.is_empty() {
                         STATE.with(|c| {
                             if let Some(st) = c.borrow_mut().as_mut() {
@@ -1054,16 +1047,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             } else if ctrl && vk == b'W' as u16 {
                 let cur = STATE.with(|c| c.borrow().as_ref().map(|s| format!("{}x{}", s.img.w, s.img.h)))
                     .unwrap_or_else(|| "900x560".into());
-                let script = format!(
-                    "Add-Type -AssemblyName Microsoft.VisualBasic;\
-                     $v=[Microsoft.VisualBasic.Interaction]::InputBox('Enter new size (WidthxHeight):','Resize Canvas','{cur}');\
-                     if($v){{Write-Output $v}}"
-                );
-                if let Ok(out) = std::process::Command::new("powershell.exe")
-                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-                    .output()
-                {
-                    let s = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+                if let Some(raw) = crate::app_frame::prompt_text(h, "Resize Canvas", "Enter new size (WidthxHeight):", &cur) {
+                    let s = raw.trim().to_ascii_lowercase();
                     let parts: Vec<&str> = s.split('x').collect();
                     if parts.len() == 2 {
                         if let (Ok(nw), Ok(nh)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i32>()) {

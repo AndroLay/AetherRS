@@ -184,6 +184,7 @@ fn winx_sep(menu: HMENU) {
 /// `WinXMenu` (w12winx.inc 82–115). `owner`: jendela yang diklik (klik kanan tombol Start), atau None
 /// untuk Win+X (dipakai `winx_start_owner`). Urutan dan perintah sama dengan C.
 pub fn winx_menu(owner: Option<HWND>) {
+    super::desk_menu_ui::desk_menu_close();
     let owner = owner.unwrap_or_else(winx_start_owner);
     // SAFETY: m dan pw dibuat di sini; m dihancurkan di bawah (ikut menghancurkan submenu pw).
     let m = match unsafe { CreatePopupMenu() } {
@@ -308,6 +309,7 @@ fn cursor_or_anchor() -> POINT {
 
 /// `Win+V` lightweight native Clipboard History popup (shares `cliphist` in-memory history; zero Explorer dependency).
 pub fn clipboard_history_menu() {
+    super::desk_menu_ui::desk_menu_close();
     super::cliphist::ch_on_update();
     let items: Vec<String> = super::cliphist::ch_items().into_iter().take(15).collect();
     let Ok(m) = (unsafe { CreatePopupMenu() }) else {
@@ -339,6 +341,7 @@ pub fn clipboard_history_menu() {
 
 /// `Win+.` lightweight native Emoji Picker popup (works in Full Shell mode without TextInputHost/Explorer).
 pub fn emoji_picker_menu() {
+    super::desk_menu_ui::desk_menu_close();
     const GROUPS: &[(&str, &[(&str, &str)])] = &[
         (
             "Smileys",

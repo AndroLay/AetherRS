@@ -55,3 +55,97 @@ pub fn ask_shell_open(target: &str) -> bool {
     };
     sent.0 != 0 && r == 1
 }
+
+/// Strict allowlist for URI targets received over local IPC (`aether-widgets` / `aether-island`).
+/// Only `https://`, `http://`, and `ms-settings:` URIs without control characters are allowed.
+pub fn is_safe_action_uri(uri: &str) -> bool {
+    let t = uri.trim();
+    if t.is_empty() || t.len() > 2048 || t.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("ms-settings:")
+}
+
+/// Explicit current-user-only `SECURITY_ATTRIBUTES` DACL for local Named Pipes.
+/// Grants `GENERIC_ALL` exclusively to the active process user's SID (blocking Everyone, NETWORK, and other accounts).
+pub struct CurrentUserPipeSec {
+    _acl_buf: Vec<u8>,
+    _sd_buf: Vec<u8>,
+    sa: windows::Win32::Security::SECURITY_ATTRIBUTES,
+}
+
+impl CurrentUserPipeSec {
+    pub fn build() -> Option<Self> {
+        use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE};
+        use windows::Win32::Security::{
+            AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl,
+            InitializeSecurityDescriptor, SetSecurityDescriptorDacl, TokenUser, ACL, ACL_REVISION,
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, TOKEN_QUERY,
+            TOKEN_USER,
+        };
+        use windows::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        unsafe {
+            let mut tok = HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
+                return None;
+            }
+            let mut needed = 0u32;
+            let _ = GetTokenInformation(tok, TokenUser, None, 0, &mut needed);
+            if needed == 0 {
+                let _ = CloseHandle(tok);
+                return None;
+            }
+            let mut user_buf = vec![0u8; needed as usize];
+            if GetTokenInformation(
+                tok,
+                TokenUser,
+                Some(user_buf.as_mut_ptr() as *mut c_void),
+                needed,
+                &mut needed,
+            )
+            .is_err()
+            {
+                let _ = CloseHandle(tok);
+                return None;
+            }
+            let _ = CloseHandle(tok);
+
+            let tu = &*(user_buf.as_ptr() as *const TOKEN_USER);
+            let sid = tu.User.Sid;
+            let sid_len = GetLengthSid(sid) as usize;
+            // ACL header + ACCESS_ALLOWED_ACE (header 8 bytes + mask 4 bytes) + SID length.
+            let acl_len = ((std::mem::size_of::<ACL>() + 12 + sid_len + 16) + 3) & !3;
+            let mut acl_buf = vec![0u8; acl_len];
+            let acl_ptr = acl_buf.as_mut_ptr() as *mut ACL;
+            if InitializeAcl(acl_ptr, acl_len as u32, ACL_REVISION).is_err() {
+                return None;
+            }
+            if AddAccessAllowedAce(acl_ptr, ACL_REVISION, GENERIC_ALL.0, sid).is_err() {
+                return None;
+            }
+
+            let mut sd_buf = vec![0u8; std::mem::size_of::<SECURITY_DESCRIPTOR>()];
+            let sd_ptr = PSECURITY_DESCRIPTOR(sd_buf.as_mut_ptr() as *mut c_void);
+            if InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION).is_err() {
+                return None;
+            }
+            if SetSecurityDescriptorDacl(sd_ptr, true, Some(acl_ptr), false).is_err() {
+                return None;
+            }
+
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd_buf.as_mut_ptr() as *mut c_void,
+                bInheritHandle: windows::core::BOOL(0),
+            };
+            Some(Self { _acl_buf: acl_buf, _sd_buf: sd_buf, sa })
+        }
+    }
+
+    pub fn as_ptr(&self) -> *const windows::Win32::Security::SECURITY_ATTRIBUTES {
+        &self.sa as *const _
+    }
+}

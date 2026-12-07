@@ -1,5 +1,5 @@
-# pack-installer.ps1 - Bundle all 18 AetherRS payload binaries into a single standalone
-# self-extracting installer executable (`AetherRS-Setup.exe`).
+# pack-installer.ps1 - Bundle all 21 AetherRS payload binaries into a single standalone
+# self-extracting installer executable (`AetherRS-Setup.exe`, 22 binaries total with stub).
 param(
     [string]$SourceDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install'),
     [string]$OutExe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install\AetherRS-Setup.exe')

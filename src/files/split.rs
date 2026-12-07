@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsChild, GA_ROOT, MSG};
 use windows::Win32::Foundation::COLORREF;
 
-use crate::files::app::{dpi_of, fm_active, fm_current_view, fm_layout, fm_status, fm_win_of, px};
+use crate::files::app::{dpi_of, fm_active, fm_current_view, fm_layout, fm_status, fm_with_win, px};
 use crate::files::state::FmWin;
 
 const OFF: (i32, i32) = (-1, -1);
@@ -149,20 +149,21 @@ pub(crate) fn route_mouse(msg: &MSG) {
     }
     // SAFETY: GetAncestor/IsChild only read window relationships.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-    let Some(w) = fm_win_of(root) else { return };
-    let Some((lp, rp)) = visible_pair(w) else { return };
-    let other = if w.tabs.active as usize == lp { rp } else { lp };
-    let Some(ph) = pane_hwnd(w, other) else { return };
-    let inside = msg.hwnd == ph || unsafe { IsChild(ph, msg.hwnd) }.as_bool();
-    if !inside {
-        return;
-    }
-    w.tabs.active = other as i32;
-    crate::files::app::fm_refresh_chrome(w);
-    crate::files::bar::fm_apply_sort(w);
-    unsafe {
-        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
-    }
+    fm_with_win(root, |w| {
+        let Some((lp, rp)) = visible_pair(w) else { return };
+        let other = if w.tabs.active as usize == lp { rp } else { lp };
+        let Some(ph) = pane_hwnd(w, other) else { return };
+        let inside = msg.hwnd == ph || unsafe { IsChild(ph, msg.hwnd) }.as_bool();
+        if !inside {
+            return;
+        }
+        w.tabs.active = other as i32;
+        crate::files::app::fm_refresh_chrome(w);
+        crate::files::bar::fm_apply_sort(w);
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
+        }
+    });
 }
 
 /// Tab key in split view: switch to the other pane (Dolphin). `false` = not split, normal Tab.

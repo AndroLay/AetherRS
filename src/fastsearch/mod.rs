@@ -10,26 +10,33 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, COLORREF, GENERIC_READ, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, COLORREF, GENERIC_READ, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, GetDriveTypeW, GetLogicalDrives, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, EndPaint, InvalidateRect, SelectObject, SetBkColor, SetTextColor,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DIB_RGB_COLORS, HBRUSH, HDC, HFONT, HGDIOBJ, OUT_TT_PRECIS, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, InvalidateRect, SelectObject, SetBkColor,
+    SetTextColor, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, HBRUSH, HDC, HFONT, HGDIOBJ,
+    OUT_TT_PRECIS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{SetWindowTheme, EM_SETCUEBANNER, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    GetKeyState, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_DOWN,
+    VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -130,6 +137,14 @@ fn ends_with_ext_icase(name: &str, ext_low: &str) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum SortCol {
+    None,
+    Name,
+    Path,
+    Size,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Row(usize),
     Reveal(usize),
@@ -137,6 +152,7 @@ enum Hit {
     ScopeDrive,
     Reindex,
     Cat(CatFilter),
+    Sort(SortCol),
 }
 
 struct SharedIndex {
@@ -160,6 +176,8 @@ struct AppState {
     query: String,
     scope_drive: bool,
     cat: CatFilter,
+    sort_col: SortCol,
+    sort_asc: bool,
     shared: Arc<Mutex<SharedIndex>>,
     matched: Vec<usize>,
     total_indexed: usize,
@@ -189,9 +207,35 @@ thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
+fn copy_to_clipboard(hwnd: HWND, text: &str) {
+    let w = to_wide_z(text);
+    let bytes = w.len() * 2;
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_ok() {
+            let _ = EmptyClipboard();
+            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+                let ptr = GlobalLock(hmem);
+                let mut ok = false;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, ptr as *mut u8, bytes);
+                    let _ = GlobalUnlock(hmem);
+                    ok = SetClipboardData(13, Some(HANDLE(hmem.0))).is_ok();
+                }
+                if !ok {
+                    let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+}
+
 unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let prev = GetWindowLongPtrW(h, GWLP_USERDATA);
+    let orig = std::mem::transmute::<isize, WNDPROC>(prev);
     if msg == WM_PAINT {
+        let dark = STATE.with(|c| c.try_borrow().ok().and_then(|b| b.as_ref().map(|s| s.dark)).unwrap_or(true));
+        let fill_bg = if dark { 0xFF20_2024u32 } else { 0xFFFF_FFFFu32 };
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(h, &mut ps);
         let mut rc = RECT::default();
@@ -214,7 +258,17 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
         if !mem.is_invalid() {
             if let Ok(bmp) = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
                 let old = SelectObject(mem, HGDIOBJ(bmp.0));
-                CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, WM_PRINTCLIENT, WPARAM(mem.0 as usize), LPARAM(PRF_CLIENT as isize));
+                if !bits.is_null() {
+                    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
+                    px.fill(fill_bg);
+                }
+                CallWindowProcW(
+                    orig,
+                    h,
+                    WM_PRINTCLIENT,
+                    WPARAM(mem.0 as usize),
+                    LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize),
+                );
                 if !bits.is_null() {
                     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
                     for p in px.iter_mut() {
@@ -233,22 +287,153 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
     if msg == WM_CHAR && (wp.0 == 13 || wp.0 == 27) {
         return LRESULT(0);
     }
-    CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, msg, wp, lp)
+    let r = CallWindowProcW(orig, h, msg, wp, lp);
+    // EDIT paints selection/caret directly via GetDC with alpha=0, turning black over DWM Mica.
+    // Force an immediate opaque WM_PAINT pass after selection/input changes.
+    if matches!(
+        msg,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_MOUSEMOVE
+            | WM_KEYDOWN
+            | WM_CHAR
+            | WM_SETFOCUS
+            | WM_KILLFOCUS
+            | 0x00B1 // EM_SETSEL
+            | 0x0300 // WM_CUT
+            | 0x0302 // WM_PASTE
+            | 0x0304 // WM_UNDO
+    ) {
+        let _ = InvalidateRect(Some(h), None, false);
+        let _ = UpdateWindow(h);
+    }
+    r
 }
 
-/// Pure search matcher supporting space-separated tokens and `*.ext` suffix globs.
-pub fn filter_query_matches(name_low: &str, dir_low: &str, query: &str) -> bool {
+/// Parse human-readable size suffixes (`10mb`, `500kb`, `2gb`, `1024b`, `4096`) into bytes.
+fn parse_size_bytes(raw: &str) -> Option<u64> {
+    let s = raw.trim().to_ascii_lowercase();
+    let (num_str, mult) = if let Some(n) = s.strip_suffix("gb").or_else(|| s.strip_suffix('g')) {
+        (n, 1024u64 * 1024 * 1024)
+    } else if let Some(n) = s.strip_suffix("mb").or_else(|| s.strip_suffix('m')) {
+        (n, 1024u64 * 1024)
+    } else if let Some(n) = s.strip_suffix("kb").or_else(|| s.strip_suffix('k')) {
+        (n, 1024u64)
+    } else if let Some(n) = s.strip_suffix('b') {
+        (n, 1u64)
+    } else {
+        (s.as_str(), 1u64)
+    };
+    num_str.trim().parse::<u64>().ok().and_then(|v| v.checked_mul(mult))
+}
+
+/// Split query into whitespace tokens while keeping `"quoted phrases"` intact.
+fn split_query_tokens(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    for ch in q.chars() {
+        match ch {
+            '"' => {
+                in_q = !in_q;
+                if !in_q && !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c if c.is_whitespace() && !in_q => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn match_size_expr(size: u64, expr: &str) -> bool {
+    if let Some(rhs) = expr.strip_prefix(">=") {
+        parse_size_bytes(rhs).is_some_and(|v| size >= v)
+    } else if let Some(rhs) = expr.strip_prefix("<=") {
+        parse_size_bytes(rhs).is_some_and(|v| size <= v)
+    } else if let Some(rhs) = expr.strip_prefix('>') {
+        parse_size_bytes(rhs).is_some_and(|v| size > v)
+    } else if let Some(rhs) = expr.strip_prefix('<') {
+        parse_size_bytes(rhs).is_some_and(|v| size < v)
+    } else {
+        parse_size_bytes(expr).is_some_and(|v| size == v)
+    }
+}
+
+fn match_modified_expr(path: &Path, expr: &str) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let Ok(mtime) = meta.modified() else { return false };
+    let Ok(age) = std::time::SystemTime::now().duration_since(mtime) else { return true };
+    let secs = age.as_secs();
+    match expr {
+        "today" | "1d" => secs <= 86_400,
+        "week" | "7d" => secs <= 7 * 86_400,
+        "month" | "30d" => secs <= 30 * 86_400,
+        "year" | "365d" => secs <= 365 * 86_400,
+        _ => false,
+    }
+}
+
+fn match_token_core(name: &str, dir: &str, is_dir: bool, size: u64, t: &str, lazy_path: bool) -> bool {
+    if let Some(neg) = t.strip_prefix('-').or_else(|| t.strip_prefix('!')) {
+        if neg.is_empty() {
+            return true;
+        }
+        return !match_token_core(name, dir, is_dir, size, neg, lazy_path);
+    }
+    if let Some(ext) = t.strip_prefix("*.").or_else(|| t.strip_prefix("ext:")) {
+        let exts = ext.trim_start_matches('.');
+        !exts.is_empty() && exts.split(',').any(|e| !e.is_empty() && ends_with_ext_icase(name, e.trim_start_matches('.')))
+    } else if let Some(folder) = t.strip_prefix("folder:").or_else(|| t.strip_prefix("in:")) {
+        !folder.is_empty() && contains_icase(dir, folder)
+    } else if let Some(ty) = t.strip_prefix("type:").or_else(|| t.strip_prefix("is:")) {
+        match ty {
+            "dir" | "folder" => is_dir,
+            "file" => !is_dir,
+            _ => false,
+        }
+    } else if let Some(expr) = t.strip_prefix("size:") {
+        if is_dir {
+            return false;
+        }
+        let eff_size = if size == 0 && lazy_path {
+            std::fs::metadata(Path::new(dir).join(name)).map(|m| m.len()).unwrap_or(0)
+        } else {
+            size
+        };
+        match_size_expr(eff_size, expr)
+    } else if let Some(expr) = t.strip_prefix("modified:").or_else(|| t.strip_prefix("date:")) {
+        if !lazy_path {
+            return true;
+        }
+        match_modified_expr(&Path::new(dir).join(name), expr)
+    } else {
+        contains_icase(name, t) || contains_icase(dir, t)
+    }
+}
+
+/// Pure search matcher supporting tokens, `"quoted phrases"`, `-exclude`, `*.ext`, `ext:rs,toml`,
+/// `folder:src`, `type:folder|file`, `size:>10mb`, `size:<500kb`, `modified:today|week|month`.
+pub fn filter_query_matches_with_size(name: &str, dir: &str, size: u64, query: &str) -> bool {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
         return true;
     }
-    q.split_whitespace().all(|t| {
-        if let Some(ext) = t.strip_prefix("*.") {
-            !ext.is_empty() && name_low.ends_with(&format!(".{ext}"))
-        } else {
-            name_low.contains(t) || dir_low.contains(t)
-        }
-    })
+    split_query_tokens(&q).iter().all(|t| match_token_core(name, dir, false, size, t, false))
+}
+
+/// Pure search matcher supporting space-separated tokens, `*.ext`, `ext:`, and `folder:` operators.
+pub fn filter_query_matches(name_low: &str, dir_low: &str, query: &str) -> bool {
+    filter_query_matches_with_size(name_low, dir_low, 0, query)
 }
 
 /// Fast NTFS MFT / USN journal volume indexer (`FSCTL_ENUM_USN_DATA`, requires elevated handle).
@@ -437,18 +622,152 @@ fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<(Vec<Box
     Some((dir_list, entries))
 }
 
-fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<Mutex<SharedIndex>>, hwnd_raw: usize) {
+const IDX_MAGIC: &[u8; 8] = b"AIDX0001";
+
+fn cache_idx_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AetherRS").join("search.idx"))
+}
+
+fn save_index_cache(dirs: &[Box<str>], entries: &[FileEntry]) {
+    use std::io::Write;
+    let Some(path) = cache_idx_path() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(f) = std::fs::File::create(&path) else { return };
+    let mut w = std::io::BufWriter::new(f);
+    let _ = w.write_all(IDX_MAGIC);
+    let _ = w.write_all(&(dirs.len() as u32).to_le_bytes());
+    let _ = w.write_all(&(entries.len() as u32).to_le_bytes());
+    for d in dirs {
+        let b = d.as_bytes();
+        let len = b.len().min(u16::MAX as usize) as u16;
+        let _ = w.write_all(&len.to_le_bytes());
+        let _ = w.write_all(&b[..len as usize]);
+    }
+    for e in entries {
+        let b = e.name.as_bytes();
+        let len = b.len().min(u16::MAX as usize) as u16;
+        let _ = w.write_all(&e.dir_id.to_le_bytes());
+        let _ = w.write_all(&e.size.to_le_bytes());
+        let _ = w.write_all(&[u8::from(e.is_dir)]);
+        let _ = w.write_all(&len.to_le_bytes());
+        let _ = w.write_all(&b[..len as usize]);
+    }
+}
+
+fn load_index_cache() -> Option<(Vec<Box<str>>, Vec<FileEntry>)> {
+    let path = cache_idx_path()?;
+    let data = std::fs::read(path).ok()?;
+    if data.len() < 16 || &data[0..8] != IDX_MAGIC {
+        return None;
+    }
+    let ndirs = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
+    let nents = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
+    if ndirs > 250_000 || nents > 250_000 {
+        return None;
+    }
+    let mut pos = 16usize;
+    let mut dirs = Vec::with_capacity(ndirs);
+    for _ in 0..ndirs {
+        if pos + 2 > data.len() {
+            return None;
+        }
+        let len = u16::from_le_bytes(data[pos..pos + 2].try_into().ok()?) as usize;
+        pos += 2;
+        if pos + len > data.len() {
+            return None;
+        }
+        let s = std::str::from_utf8(&data[pos..pos + len]).ok()?;
+        dirs.push(s.to_string().into_boxed_str());
+        pos += len;
+    }
+    let mut entries = Vec::with_capacity(nents);
+    for _ in 0..nents {
+        if pos + 15 > data.len() {
+            return None;
+        }
+        let dir_id = u32::from_le_bytes(data[pos..pos + 4].try_into().ok()?);
+        let size = u64::from_le_bytes(data[pos + 4..pos + 12].try_into().ok()?);
+        let is_dir = data[pos + 12] != 0;
+        let len = u16::from_le_bytes(data[pos + 13..pos + 15].try_into().ok()?) as usize;
+        pos += 15;
+        if pos + len > data.len() {
+            return None;
+        }
+        let name = std::str::from_utf8(&data[pos..pos + len]).ok()?;
+        entries.push(FileEntry { name: name.to_string().into_boxed_str(), dir_id, size, is_dir });
+        pos += len;
+    }
+    Some((dirs, entries))
+}
+
+fn fixed_drive_letters() -> Vec<char> {
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for i in 0..26u32 {
+        if (mask & (1 << i)) != 0 {
+            let letter = (b'A' + i as u8) as char;
+            let root = to_wide_z(&format!("{letter}:\\"));
+            // DRIVE_FIXED = 3
+            if unsafe { GetDriveTypeW(pcw(&root)) } == 3 {
+                out.push(letter);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push('C');
+    }
+    out
+}
+
+fn spawn_indexer(roots: Vec<PathBuf>, all_drives: bool, shared: Arc<Mutex<SharedIndex>>, hwnd_raw: usize) {
     std::thread::spawn(move || {
         let t0 = Instant::now();
-        let max_entries = 180_000usize;
+        let max_entries = 220_000usize;
 
-        if let Some(drv) = try_ntfs_drive {
-            if let Some((dirs, entries)) = try_index_ntfs_mft(drv, max_entries) {
+        // Warm-load cached index immediately for instant results while fresh scan runs in background.
+        if !all_drives {
+            if let Some((cdirs, cents)) = load_index_cache() {
+                if !cents.is_empty() {
+                    if let Ok(mut g) = shared.lock() {
+                        g.dirs = cdirs;
+                        g.entries = cents;
+                        g.mode = "Cached + refreshing";
+                        g.elapsed_ms = t0.elapsed().as_millis() as u64;
+                    }
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_INDEX_UPDATE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }
+
+        if all_drives {
+            let drives = fixed_drive_letters();
+            let per_drv = (max_entries / drives.len().max(1)).max(40_000);
+            let mut merged_dirs: Vec<Box<str>> = Vec::new();
+            let mut merged_entries: Vec<FileEntry> = Vec::new();
+            let mut any_mft = false;
+            for drv in &drives {
+                if let Some((d, mut e)) = try_index_ntfs_mft(*drv, per_drv) {
+                    any_mft = true;
+                    let base = merged_dirs.len() as u32;
+                    merged_dirs.extend(d);
+                    for item in &mut e {
+                        item.dir_id += base;
+                    }
+                    merged_entries.extend(e);
+                }
+            }
+            if any_mft && !merged_entries.is_empty() {
+                merged_dirs.shrink_to_fit();
+                merged_entries.shrink_to_fit();
                 if let Ok(mut g) = shared.lock() {
-                    g.dirs = dirs;
-                    g.entries = entries;
+                    g.dirs = merged_dirs;
+                    g.entries = merged_entries;
                     g.done = true;
-                    g.mode = "NTFS MFT";
+                    g.mode = "NTFS MFT (All drives)";
                     g.elapsed_ms = t0.elapsed().as_millis() as u64;
                 }
                 unsafe {
@@ -458,10 +777,14 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
             }
         }
 
-        let mut batch = Vec::with_capacity(2048);
-        let mut dir_batch: Vec<Box<str>> = Vec::with_capacity(256);
+        let mut full_dirs = Vec::with_capacity(256);
+        let mut full_entries = Vec::with_capacity(2048);
         let mut next_dir_id: u32 = 0;
-        let mut stack = roots;
+        let mut stack = if all_drives {
+            fixed_drive_letters().into_iter().map(|d| PathBuf::from(format!("{d}:\\"))).collect()
+        } else {
+            roots
+        };
         let mut total = 0usize;
 
         while let Some(dir) = stack.pop() {
@@ -471,7 +794,7 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             let dir_id = next_dir_id;
             next_dir_id += 1;
-            dir_batch.push(dir.to_string_lossy().into_owned().into_boxed_str());
+            full_dirs.push(dir.to_string_lossy().into_owned().into_boxed_str());
             for ent in rd.flatten() {
                 if total >= max_entries {
                     break;
@@ -487,7 +810,8 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
                     && (name.eq_ignore_ascii_case(".git")
                         || name.eq_ignore_ascii_case("node_modules")
                         || name.eq_ignore_ascii_case("$recycle.bin")
-                        || name.eq_ignore_ascii_case("system volume information"))
+                        || name.eq_ignore_ascii_case("system volume information")
+                        || name.eq_ignore_ascii_case("winsxs"))
                 {
                     continue;
                 }
@@ -495,25 +819,19 @@ fn spawn_indexer(roots: Vec<PathBuf>, try_ntfs_drive: Option<char>, shared: Arc<
                 if is_dir {
                     stack.push(ent.path());
                 }
-                batch.push(FileEntry { name: name.into_boxed_str(), dir_id, size, is_dir });
+                full_entries.push(FileEntry { name: name.into_boxed_str(), dir_id, size, is_dir });
                 total += 1;
-                if batch.len() >= 2000 {
-                    if let Ok(mut g) = shared.lock() {
-                        g.dirs.append(&mut dir_batch);
-                        g.entries.append(&mut batch);
-                        g.elapsed_ms = t0.elapsed().as_millis() as u64;
-                    }
-                    unsafe {
-                        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_INDEX_UPDATE, WPARAM(0), LPARAM(0));
-                    }
-                }
             }
         }
+        full_dirs.shrink_to_fit();
+        full_entries.shrink_to_fit();
+        if !all_drives {
+            save_index_cache(&full_dirs, &full_entries);
+        }
         if let Ok(mut g) = shared.lock() {
-            g.dirs.append(&mut dir_batch);
-            g.entries.append(&mut batch);
-            g.dirs.shrink_to_fit();
-            g.entries.shrink_to_fit();
+            g.dirs = full_dirs;
+            g.entries = full_entries;
+            g.mode = if all_drives { "All drives scan" } else { "Folder scan" };
             g.done = true;
             g.elapsed_ms = t0.elapsed().as_millis() as u64;
         }
@@ -542,7 +860,12 @@ fn default_roots() -> Vec<PathBuf> {
 impl AppState {
     fn refilter(&mut self) {
         let q = self.query.trim().to_ascii_lowercase();
-        let tokens: Vec<&str> = q.split_whitespace().collect();
+        let all_tokens = split_query_tokens(&q);
+        // Evaluate fast in-memory tokens before lazy disk-stat operators (`size:`, `modified:`, `date:`).
+        let (slow_toks, fast_toks): (Vec<&String>, Vec<&String>) = all_tokens.iter().partition(|t| {
+            let s = t.trim_start_matches(['-', '!']);
+            s.starts_with("size:") || s.starts_with("modified:") || s.starts_with("date:")
+        });
         self.matched.clear();
         if let Ok(g) = self.shared.lock() {
             self.total_indexed = g.entries.len();
@@ -553,17 +876,12 @@ impl AppState {
                 if !self.cat.matches(&e.name, e.is_dir) {
                     continue;
                 }
-                let hit = if tokens.is_empty() {
+                let hit = if all_tokens.is_empty() {
                     true
                 } else {
                     let dir = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
-                    tokens.iter().all(|t| {
-                        if let Some(ext) = t.strip_prefix("*.") {
-                            !ext.is_empty() && ends_with_ext_icase(&e.name, ext)
-                        } else {
-                            contains_icase(&e.name, t) || contains_icase(dir, t)
-                        }
-                    })
+                    fast_toks.iter().all(|t| match_token_core(&e.name, dir, e.is_dir, e.size, t, false))
+                        && slow_toks.iter().all(|t| match_token_core(&e.name, dir, e.is_dir, e.size, t, true))
                 };
                 if hit {
                     self.matched.push(i);
@@ -572,11 +890,86 @@ impl AppState {
                     }
                 }
             }
+            if self.sort_col != SortCol::None {
+                let col = self.sort_col;
+                let asc = self.sort_asc;
+                self.matched.sort_by(|&a, &b| {
+                    let ea = &g.entries[a];
+                    let eb = &g.entries[b];
+                    let ord = match col {
+                        SortCol::Name => ea.name.to_ascii_lowercase().cmp(&eb.name.to_ascii_lowercase()),
+                        SortCol::Path => {
+                            let da = g.dirs.get(ea.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+                            let db = g.dirs.get(eb.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+                            da.to_ascii_lowercase().cmp(&db.to_ascii_lowercase())
+                        }
+                        SortCol::Size => ea.size.cmp(&eb.size),
+                        SortCol::None => std::cmp::Ordering::Equal,
+                    };
+                    if asc { ord } else { ord.reverse() }
+                });
+            }
         }
         if self.selected >= self.matched.len() {
             self.selected = 0;
         }
         self.scroll = 0.0;
+    }
+
+    fn selected_path(&self) -> Option<PathBuf> {
+        let &idx = self.matched.get(self.selected)?;
+        self.shared.lock().ok().and_then(|g| {
+            let e = g.entries.get(idx)?;
+            let dir = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
+            Some(Path::new(dir).join(e.name.as_ref()))
+        })
+    }
+
+    fn show_row_menu(&self) {
+        let Some(p) = self.selected_path() else { return };
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let m_open = to_wide_z("Open");
+            let m_rev = to_wide_z("Open containing folder");
+            let m_cp = to_wide_z("Copy full path\tCtrl+Shift+C");
+            let m_cn = to_wide_z("Copy file name");
+            let m_prop = to_wide_z("Properties");
+            let _ = AppendMenuW(menu, MF_STRING, 1, pcw(&m_open));
+            let _ = AppendMenuW(menu, MF_STRING, 2, pcw(&m_rev));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, 3, pcw(&m_cp));
+            let _ = AppendMenuW(menu, MF_STRING, 4, pcw(&m_cn));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, 5, pcw(&m_prop));
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                Some(0),
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            match cmd.0 {
+                1 => self.open_selected(false),
+                2 => self.open_selected(true),
+                3 => copy_to_clipboard(self.hwnd, &p.to_string_lossy()),
+                4 => {
+                    if let Some(n) = p.file_name() {
+                        copy_to_clipboard(self.hwnd, &n.to_string_lossy());
+                    }
+                }
+                5 => {
+                    let verb = to_wide_z("properties");
+                    let pw = to_wide_z(&p.to_string_lossy());
+                    let _ = ShellExecuteW(None, pcw(&verb), pcw(&pw), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn open_selected(&self, reveal: bool) {
@@ -602,7 +995,13 @@ impl AppState {
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit(hdc);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
         c.clear_transparent();
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -639,7 +1038,7 @@ impl AppState {
         let di = hits.len();
         c.fill(d_r, 6.0, if self.scope_drive { self.accent } else if self.hover == Some(di) { btn_hov } else { btn_bg });
         if !self.scope_drive { c.stroke(d_r, 6.0, border, 1.0); }
-        c.text("C:\\", &f_btn, d_r, if self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
+        c.text("All PC", &f_btn, d_r, if self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
         hits.push((d_r, Hit::ScopeDrive));
 
         let re_r = Rect { left: self.w - 98.0, top: 12.0, right: self.w - pad, bottom: 46.0 };
@@ -676,22 +1075,44 @@ impl AppState {
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
 
-        // Column header
-        c.text("Name", &f_sub, Rect { left: list_r.left + 32.0, top: list_r.top + 6.0, right: list_r.left + 266.0, bottom: list_r.top + 24.0 }, sub);
-        c.text("Path", &f_sub, Rect { left: list_r.left + 276.0, top: list_r.top + 6.0, right: list_r.right - 150.0, bottom: list_r.top + 24.0 }, sub);
-        c.text("Size", &f_sub, Rect { left: list_r.right - 140.0, top: list_r.top + 6.0, right: list_r.right - 64.0, bottom: list_r.top + 24.0 }, sub);
+        // Sortable Column headers
+        let col_arrow = |col: SortCol| -> &'static str {
+            if self.sort_col == col { if self.sort_asc { " \u{25B4}" } else { " \u{25BE}" } } else { "" }
+        };
+        let hdr_name = Rect { left: list_r.left + 32.0, top: list_r.top + 3.0, right: list_r.left + 266.0, bottom: list_r.top + 25.0 };
+        let hdr_path = Rect { left: list_r.left + 276.0, top: list_r.top + 3.0, right: list_r.right - 150.0, bottom: list_r.top + 25.0 };
+        let hdr_size = Rect { left: list_r.right - 140.0, top: list_r.top + 3.0, right: list_r.right - 64.0, bottom: list_r.top + 25.0 };
+        c.text(&format!("Name{}", col_arrow(SortCol::Name)), &f_sub, hdr_name, if self.sort_col == SortCol::Name { text } else { sub });
+        c.text(&format!("Path{}", col_arrow(SortCol::Path)), &f_sub, hdr_path, if self.sort_col == SortCol::Path { text } else { sub });
+        c.text(&format!("Size{}", col_arrow(SortCol::Size)), &f_sub, hdr_size, if self.sort_col == SortCol::Size { text } else { sub });
+        hits.push((hdr_name, Hit::Sort(SortCol::Name)));
+        hits.push((hdr_path, Hit::Sort(SortCol::Path)));
+        hits.push((hdr_size, Hit::Sort(SortCol::Size)));
         c.line(list_r.left, list_r.top + 26.0, list_r.right, list_r.top + 26.0, border, 1.0);
 
         let body_r = Rect { left: list_r.left, top: list_r.top + 27.0, right: list_r.right, bottom: list_r.bottom };
         c.set_clip(Some(body_r));
 
         let f_badge = Font::new("Segoe UI Variable Text", 9.5, 700, true, self.scale);
-        if let Ok(g) = self.shared.lock() {
+        if let Ok(mut g) = self.shared.lock() {
             let mut y = body_r.top + 4.0 - self.scroll;
             for (mi, &ei) in self.matched.iter().enumerate() {
                 let rr = Rect { left: body_r.left + 6.0, top: y, right: body_r.right - 6.0, bottom: y + 28.0 };
                 if rr.bottom >= body_r.top && rr.top <= body_r.bottom {
                     if let Some(e) = g.entries.get(ei) {
+                        let is_dir = e.is_dir;
+                        let dir_id = e.dir_id as usize;
+                        let name_s = e.name.clone();
+                        let mut sz = e.size;
+                        let dir_str = g.dirs.get(dir_id).map(|s| s.to_string()).unwrap_or_default();
+                        if !is_dir && sz == 0 && g.mode.starts_with("NTFS") {
+                            if let Ok(m) = std::fs::metadata(Path::new(&dir_str).join(name_s.as_ref())) {
+                                sz = m.len();
+                                if let Some(em) = g.entries.get_mut(ei) {
+                                    em.size = sz;
+                                }
+                            }
+                        }
                         let idx = hits.len();
                         if mi == self.selected {
                             c.fill(rr, 4.0, sel_bg);
@@ -700,13 +1121,13 @@ impl AppState {
                             c.fill(rr, 4.0, btn_bg);
                         }
                         // Color-coded type badge for instant visual scanning
-                        let (badge_col, badge_txt) = if e.is_dir {
+                        let (badge_col, badge_txt) = if is_dir {
                             (rgba(232, 178, 56, 0.24), "D")
-                        } else if has_ext(&e.name, &["exe", "msi", "lnk"]) {
+                        } else if has_ext(&name_s, &["exe", "msi", "lnk"]) {
                             (rgba(74, 158, 255, 0.24), "A")
-                        } else if has_ext(&e.name, &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
+                        } else if has_ext(&name_s, &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
                             (rgba(232, 102, 168, 0.24), "M")
-                        } else if has_ext(&e.name, &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
+                        } else if has_ext(&name_s, &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
                             (rgba(62, 198, 134, 0.24), "F")
                         } else {
                             (rgba(160, 164, 176, 0.18), "·")
@@ -715,11 +1136,10 @@ impl AppState {
                         c.fill(br, 4.0, badge_col);
                         c.text(badge_txt, &f_badge, br, text);
 
-                        let dir_str = g.dirs.get(e.dir_id as usize).map(|s| s.as_ref()).unwrap_or("");
-                        c.text(&e.name, &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(dir_str, &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
-                        if !e.is_dir {
-                            c.text(&fmt_bytes(e.size), &f_sub, Rect { left: rr.right - 140.0, top: rr.top + 6.0, right: rr.right - 64.0, bottom: rr.bottom - 2.0 }, sub);
+                        c.text(&name_s, &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
+                        c.text(&dir_str, &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
+                        if !is_dir {
+                            c.text(&fmt_bytes(sz), &f_sub, Rect { left: rr.right - 140.0, top: rr.top + 6.0, right: rr.right - 64.0, bottom: rr.bottom - 2.0 }, sub);
                         }
                         let rv = Rect { left: rr.right - 56.0, top: rr.top + 3.0, right: rr.right - 6.0, bottom: rr.bottom - 3.0 };
                         c.fill(rv, 4.0, btn_bg);
@@ -742,7 +1162,6 @@ impl AppState {
         c.text(&st_txt, &f_sub, Rect { left: pad, top: self.h - 24.0, right: self.w - pad, bottom: self.h - 6.0 }, sub);
 
         self.hits = hits;
-        c.blit(hdc);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -762,6 +1181,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some(st) = c.borrow_mut().as_mut() {
                 st.dark = want_dark();
                 st.accent = accent_color();
+                if !st.edit_brush.0.is_null() {
+                    let _ = DeleteObject(HGDIOBJ(st.edit_brush.0));
+                }
+                st.edit_brush = CreateSolidBrush(if st.dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) });
+                if !st.edit.0.is_null() {
+                    let th = to_wide_z(if st.dark { "DarkMode_Explorer" } else { "Explorer" });
+                    let _ = SetWindowTheme(st.edit, pcw(&th), PCWSTR::null());
+                    let _ = InvalidateRect(Some(st.edit), None, true);
+                }
                 apply_frame(h, st.dark, true);
                 let _ = InvalidateRect(Some(h), None, false);
             }
@@ -773,8 +1201,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
-                use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                Canvas::release_cached_and_trim();
                 return LRESULT(0);
             }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
@@ -835,6 +1262,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
+            return LRESULT(0);
+        }
+        0x02E0 /* WM_DPICHANGED */ => {
+            let dpi = ((wp.0 & 0xFFFF) as u32).max(96);
+            let scale = dpi as f32 / 96.0;
+            if lp.0 != 0 {
+                let rc = *(lp.0 as *const RECT);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(480),
+                    (rc.bottom - rc.top).max(360),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = scale;
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_PAINT => {
@@ -907,6 +1357,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.cat = cat;
                                 st.refilter();
                             }
+                            Hit::Sort(col) => {
+                                if st.sort_col == col {
+                                    st.sort_asc = !st.sort_asc;
+                                } else {
+                                    st.sort_col = col;
+                                    st.sort_asc = col != SortCol::Size;
+                                }
+                                st.refilter();
+                            }
                             Hit::ScopeUser | Hit::ScopeDrive | Hit::Reindex => {
                                 if st.hits[idx].1 == Hit::ScopeUser {
                                     st.scope_drive = false;
@@ -918,14 +1377,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     entries: Vec::new(),
                                     done: false,
                                     elapsed_ms: 0,
-                                    mode: "Folder scan",
+                                    mode: if st.scope_drive { "All drives scan" } else { "Folder scan" },
                                 }));
                                 st.shared = Arc::clone(&shared);
                                 st.matched.clear();
                                 if st.scope_drive {
-                                    spawn_indexer(vec![PathBuf::from(r"C:\")], Some('C'), shared, h.0 as usize);
+                                    spawn_indexer(Vec::new(), true, shared, h.0 as usize);
                                 } else {
-                                    spawn_indexer(default_roots(), None, shared, h.0 as usize);
+                                    spawn_indexer(default_roots(), false, shared, h.0 as usize);
                                 }
                             }
                         }
@@ -936,15 +1395,50 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow().as_ref() {
-                    st.open_selected(false);
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
+                        if let Hit::Row(i) = st.hits[idx].1 {
+                            st.selected = i;
+                            st.open_selected(false);
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let mut pt = POINT { x: px as i32, y: py as i32 };
+            let _ = ClientToScreen(h, &mut pt);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
+                        if let Hit::Row(i) | Hit::Reveal(i) = st.hits[idx].1 {
+                            st.selected = i;
+                            let _ = InvalidateRect(Some(h), None, false);
+                            st.show_row_menu();
+                        }
+                    }
                 }
             });
             return LRESULT(0);
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
+            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            if ctrl && shift && vk == b'C' as u16 {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow().as_ref() {
+                        if let Some(p) = st.selected_path() {
+                            copy_to_clipboard(h, &p.to_string_lossy());
+                        }
+                    }
+                });
+                return LRESULT(0);
+            }
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if vk == VK_DOWN.0 && st.selected + 1 < st.matched.len() {
@@ -1034,7 +1528,7 @@ pub fn run() -> i32 {
             WINDOW_EX_STYLE(0),
             pcw(&edit_cls),
             pcw(&empty),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             (24.0 * wdpi).round() as i32,
             (18.0 * wdpi).round() as i32,
             (680.0 * wdpi).round() as i32,
@@ -1057,8 +1551,10 @@ pub fn run() -> i32 {
     };
     let edit_brush = unsafe { CreateSolidBrush(if dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) }) };
     if !edit.0.is_null() {
-        let cue = to_wide_z("Search files instantly (e.g. *.rs cargo)...");
+        let cue = to_wide_z("Search files (e.g. *.rs \"exact name\" ext:pdf,docx size:>5mb -tmp)...");
+        let th = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
         unsafe {
+            let _ = SetWindowTheme(edit, pcw(&th), PCWSTR::null());
             let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(edit_font.0 as usize)), Some(LPARAM(1)));
             let _ = SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
             let old = SetWindowLongPtrW(edit, GWLP_WNDPROC, opaque_edit_proc as *const () as isize);
@@ -1092,6 +1588,8 @@ pub fn run() -> i32 {
             query: init_query.clone(),
             scope_drive: false,
             cat: CatFilter::All,
+            sort_col: SortCol::None,
+            sort_asc: true,
             shared: Arc::clone(&shared),
             matched: Vec::new(),
             total_indexed: 0,
@@ -1111,7 +1609,7 @@ pub fn run() -> i32 {
         let qw = to_wide_z(&init_query);
         let _ = unsafe { SetWindowTextW(edit, pcw(&qw)) };
     }
-    spawn_indexer(roots, None, shared, hwnd.0 as usize);
+    spawn_indexer(roots, false, shared, hwnd.0 as usize);
 
     if !restore_window(hwnd, "SearchWindow") {
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
@@ -1139,4 +1637,19 @@ pub fn run() -> i32 {
     }
     STATE.with(|c| *c.borrow_mut() = None);
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_user_search_operators_work() {
+        assert!(filter_query_matches_with_size("main.rs", r"D:\Dev\AetherRS\src", 4096, "ext:rs folder:src"));
+        assert!(!filter_query_matches_with_size("main.rs", r"D:\Dev\AetherRS\docs", 4096, "ext:rs folder:src"));
+        assert!(filter_query_matches_with_size("video.mp4", r"C:\Users\Me\Videos", 25 * 1024 * 1024, "size:>10mb *.mp4"));
+        assert!(!filter_query_matches_with_size("clip.mp4", r"C:\Users\Me\Videos", 5 * 1024 * 1024, "size:>10mb *.mp4"));
+        assert!(filter_query_matches_with_size("note.txt", r"C:\Users\Me\Documents", 200 * 1024, "size:<500kb"));
+        assert!(!filter_query_matches_with_size("note.txt", r"C:\Users\Me\Documents", 200 * 1024, "size:>notanumber"));
+    }
 }

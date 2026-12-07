@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
 use super::meta::{self, clock};
 use super::render::{rect, rgba, Pen};
-use super::{Hit, Player, Repeat, BAR, QUEUE_W, ROW};
+use super::{Aspect, Hit, Player, Repeat, BAR, QUEUE_W, ROW};
 
 const D2DERR_RECREATE_TARGET: i32 = 0x8899_000Cu32 as i32;
 
@@ -65,13 +65,31 @@ fn pal(dark: bool) -> Pal {
     }
 }
 
-/// Letterboxed video rectangle inside the client area.
-fn video_rect(v: (u32, u32), w: f32, h: f32) -> RECT {
+/// Video destination rectangle inside the available content area respecting `aspect`.
+fn video_rect(v: (u32, u32), w: f32, h: f32, aspect: Aspect) -> RECT {
+    let w = w.max(1.0);
+    let h = h.max(1.0);
     if v.0 == 0 || v.1 == 0 {
         return RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
     }
-    let k = (w / v.0 as f32).min(h / v.1 as f32);
-    let (vw, vh) = (v.0 as f32 * k, v.1 as f32 * k);
+    let (vw, vh) = match aspect {
+        Aspect::Fit => {
+            let k = (w / v.0 as f32).min(h / v.1 as f32);
+            (v.0 as f32 * k, v.1 as f32 * k)
+        }
+        Aspect::Fill => {
+            let k = (w / v.0 as f32).max(h / v.1 as f32);
+            (v.0 as f32 * k, v.1 as f32 * k)
+        }
+        Aspect::Wide16x9 => {
+            let target = 16.0 / 9.0;
+            if w / h > target { (h * target, h) } else { (w, w / target) }
+        }
+        Aspect::Std4x3 => {
+            let target = 4.0 / 3.0;
+            if w / h > target { (h * target, h) } else { (w, w / target) }
+        }
+    };
     let l = ((w - vw) / 2.0).round();
     let t = ((h - vh) / 2.0).round();
     RECT { left: l as i32, top: t as i32, right: (l + vw.round()) as i32, bottom: (t + vh.round()) as i32 }
@@ -448,6 +466,8 @@ pub fn paint(p: &mut Player) {
     let dark = p.dark || video;
     let pl = pal(dark);
     p.hits.clear();
+    let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
+    let content_w = (w - qw).max(1.0);
     if video {
         // SAFETY: drawing on the back buffer of this frame.
         unsafe {
@@ -456,7 +476,7 @@ pub fn paint(p: &mut Player) {
             let _ = dc.EndDraw(None, None);
         }
         if let Some(e) = &p.eng {
-            e.transfer(&tex, video_rect(p.vsize, w, h));
+            e.transfer(&tex, video_rect(p.vsize, content_w, h, p.aspect));
         }
     }
     // SAFETY: drawing on the back buffer of this frame.
@@ -468,8 +488,7 @@ pub fn paint(p: &mut Player) {
     }
     let pen = Pen { dc: &dc, br: &br, f: &f };
     let bar_on = p.bar_visible();
-    let bar_top = h - BAR * s;
-    let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
+    let bar_top = (h - BAR * s).max(0.0);
     let area = rect(0.0, 0.0, (w - qw).max(0.0), if video { h } else { bar_top });
     p.hits.push((area, Hit::Content));
     if p.queue.is_empty() {
@@ -485,18 +504,17 @@ pub fn paint(p: &mut Player) {
             pen.text(&title, &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
         }
     }
-    if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() {
-        if let Some(sub) = super::extras::active_subtitle(&p.subs, p.time()).map(str::to_string) {
-            let max_w = (area.right - 48.0 * s).max(120.0 * s);
-            let lines: Vec<&str> = sub.lines().collect();
-            let lh = 22.0 * s;
-            let bh = (lines.len().max(1) as f32) * lh + 12.0 * s;
-            let bw = lines.iter().map(|l| p.gpu.text_w(l, &f.text)).fold(0.0f32, f32::max).min(max_w - 24.0 * s) + 28.0 * s;
+    if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() && !p.mini {
+        if let Some(sub) = super::extras::active_subtitles_joined(&p.subs, p.time()) {
+            let max_w = (area.right - 48.0 * s).max(140.0 * s);
+            let (tw, th) = p.gpu.text_size(&sub, &f.sub, max_w - 28.0 * s);
+            let bw = (tw + 28.0 * s).min(max_w);
+            let bh = th.max(24.0 * s) + 14.0 * s;
             let cx = area.right * 0.5;
             let bot = (if bar_on { bar_top } else { h }) - 18.0 * s;
-            let sr = rect(cx - bw * 0.5, bot - bh, cx + bw * 0.5, bot);
-            pen.fill(sr, 6.0 * s, rgba(0.0, 0.0, 0.0, 0.76));
-            pen.text(&sub, &f.center, sr, gray(1.0));
+            let sr = rect(cx - bw * 0.5, (bot - bh).max(8.0 * s), cx + bw * 0.5, bot);
+            pen.fill(sr, 6.0 * s, rgba(0.0, 0.0, 0.0, 0.78));
+            pen.text(&sub, &f.sub, rect(sr.left + 12.0 * s, sr.top + 4.0 * s, sr.right - 12.0 * s, sr.bottom - 4.0 * s), gray(1.0));
         }
     }
     if p.queue_open {

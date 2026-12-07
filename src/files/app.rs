@@ -155,17 +155,18 @@ pub(crate) fn free_pidl(p: *mut ITEMIDLIST) {
 
 // ---- window access (aetherfiles.cpp:121-154) ----
 
-/// FmWinOf(h): find the FmWin in the WINS slots. The RefCell borrow is released before the pointer is used.
-///
-/// Aliasing note: a caller already holding `&mut FmWin` must not call this for
-/// the same window while a callback runs.
-pub(crate) fn fm_win_of(h: HWND) -> Option<&'static mut FmWin> {
-    let found = {
-        let slots = WINS.borrow();
-        slots.iter().copied().find(|&p| !p.is_null() && unsafe { (*p).h } == h)
-    };
-    // SAFETY: the pointer comes from Box::into_raw in fm_open and is released in WM_NCDESTROY.
-    found.map(|p| unsafe { &mut *p })
+/// Find the `Rc<RefCell<FmWin>>` registered for `h` without borrowing the inner `RefCell`.
+pub(crate) fn fm_win_rc(h: HWND) -> Option<std::rc::Rc<std::cell::RefCell<FmWin>>> {
+    let slots = WINS.borrow();
+    slots.iter().find(|(hwnd, _)| *hwnd == h).map(|(_, rc)| rc.clone())
+}
+
+/// Execute `f` with `&mut FmWin` when the window exists and is not already mutably borrowed.
+/// Eliminates `&'static mut FmWin` aliasing UB during reentrant Win32/COM callbacks.
+pub(crate) fn fm_with_win<R>(h: HWND, f: impl FnOnce(&mut FmWin) -> R) -> Option<R> {
+    let rc = fm_win_rc(h)?;
+    let mut w = rc.try_borrow_mut().ok()?;
+    Some(f(&mut w))
 }
 
 /// Pengganti pola inline `t->eb->GetCurrentView(IID_PPV_ARGS(&sv))` (aetherfiles.cpp:291, 468, 496, 506).
@@ -241,7 +242,67 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
         let _ = MoveWindow(w.addr, ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top, true);
         let _ = MoveWindow(w.search, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, true);
     }
-    let body = fm_body_rect(w);
+    let mut body = fm_body_rect(w);
+    let body_h = (body.bottom - body.top).max(0);
+    // Left Windows-Explorer-style expandable sidebar with Dolphin disk bars (stops above F4 terminal!)
+    let sb_min = px(crate::files::sidebar::SIDEBAR_MIN_WIN_DIP, g.dpi);
+    let sb_w = if !w.sidebar.0.is_null() && g.cw >= sb_min {
+        px(w.sidebar_w, g.dpi).min((g.cw / 2).max(px(152, g.dpi)))
+    } else {
+        0
+    };
+    if !w.sidebar.0.is_null() {
+        unsafe {
+            if sb_w > 0 {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    w.sidebar,
+                    None,
+                    0,
+                    body.top,
+                    sb_w,
+                    body_h,
+                    windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
+                );
+                let _ = ShowWindow(w.sidebar, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+            } else {
+                let _ = ShowWindow(w.sidebar, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+            }
+        }
+    }
+    body.left += sb_w;
+
+    // Right Details & Live Preview pane (stops above F4 terminal; SWP_NOCOPYBITS prevents white drag flash)
+    let det_on = crate::files::extras::pane_on(true) || crate::files::extras::pane_on(false);
+    let det_min = px(crate::files::details::DETAILS_MIN_WIN_DIP, g.dpi);
+    let det_w = if !w.details_pane.0.is_null() && det_on && g.cw >= det_min {
+        px(w.details_w, g.dpi).min(((g.cw - sb_w) / 2).max(px(180, g.dpi)))
+    } else {
+        0
+    };
+    if !w.details_pane.0.is_null() {
+        unsafe {
+            if det_w > 0 {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    w.details_pane,
+                    None,
+                    (g.cw - det_w).max(body.left),
+                    body.top,
+                    det_w,
+                    body_h,
+                    windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
+                );
+                let _ = ShowWindow(w.details_pane, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+            } else {
+                let _ = ShowWindow(w.details_pane, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+            }
+        }
+    }
+    body.right = (body.right - det_w).max(body.left);
+
     let active = w.tabs.active;
     // Split view (Ctrl+Shift+S): the tab pair is shown side by side.
     let pair = crate::files::split::visible_pair(w);
@@ -335,40 +396,46 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
     fn OnNavigationPending(&self, pidlfolder: *const ITEMIDLIST) -> windows::core::Result<()> {
         // Per-folder views: save the folder being left, prepare the destination folder's mode (saved or its folder
         // type's default) before its new view is created.
-        if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
-            if let Some(pos) = tab_pos(w, self.id) {
-                let t = &mut w.tab[pos];
-                // The Dolphin-style filter applies to this folder only: changing folders clears the filter.
-                if crate::files::filter::active(t)
-                    && (t.cur.is_null() || !unsafe { windows::Win32::UI::Shell::ILIsEqual(t.cur, pidlfolder) }.as_bool())
-                {
-                    crate::files::filter::clear_silent(t);
-                    if pos as i32 == w.tabs.active {
-                        let e = crate::wide::to_wide_z("");
-                        let _ = unsafe { SetWindowTextW(w.search, crate::wide::pcw(&e)) };
-                        fm_status(w, "", false);
+        let h = HWND(self.hwnd as *mut c_void);
+        if let Some(rc) = fm_win_rc(h) {
+            if let Ok(mut guard) = rc.try_borrow_mut() {
+                let w = &mut *guard;
+                if let Some(pos) = tab_pos(w, self.id) {
+                    let t = &mut w.tab[pos];
+                    // The Dolphin-style filter applies to this folder only: changing folders clears the filter.
+                    if crate::files::filter::active(t)
+                        && (t.cur.is_null() || !unsafe { windows::Win32::UI::Shell::ILIsEqual(t.cur, pidlfolder) }.as_bool())
+                    {
+                        crate::files::filter::clear_silent(t);
+                        if pos as i32 == w.tabs.active {
+                            let e = crate::wide::to_wide_z("");
+                            let _ = unsafe { SetWindowTextW(w.search, crate::wide::pcw(&e)) };
+                            fm_status(w, "", false);
+                        }
                     }
-                }
-                let t = &mut w.tab[pos];
-                crate::files::viewstate::save(t);
-                let saved = crate::files::filter::take_keep(&t.filter)
-                    .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
-                let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
-                    // Flat view (flat.rs): the search folder picks Content mode when left automatic.
-                    FVM_DETAILS.0 as u32
-                } else {
-                    saved
-                        .as_deref()
-                        .and_then(crate::files::viewstate::saved_mode)
-                        .unwrap_or(crate::files::viewstate::FVM_AUTO_U32)
-                };
-                t.vs_pending = saved;
-                if let Some(eb) = t.eb.as_ref() {
-                    let fs = FOLDERSETTINGS {
-                        ViewMode: mode,
-                        fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32 | crate::files::viewopts::checks_flag(),
+                    let t = &mut w.tab[pos];
+                    crate::files::viewstate::save(t);
+                    let saved = crate::files::filter::take_keep(&t.filter)
+                        .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
+                    let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
+                        // Flat view (flat.rs): the search folder picks Content mode when left automatic.
+                        FVM_DETAILS.0 as u32
+                    } else {
+                        saved
+                            .as_deref()
+                            .and_then(crate::files::viewstate::saved_mode)
+                            .unwrap_or(crate::files::viewstate::FVM_AUTO_U32)
                     };
-                    let _ = unsafe { eb.SetFolderSettings(&fs) };
+                    t.vs_pending = saved;
+                    let eb_opt = t.eb.clone();
+                    drop(guard);
+                    if let Some(eb) = eb_opt {
+                        let fs = FOLDERSETTINGS {
+                            ViewMode: mode,
+                            fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32 | crate::files::viewopts::checks_flag(),
+                        };
+                        let _ = unsafe { eb.SetFolderSettings(&fs) };
+                    }
                 }
             }
         }
@@ -377,12 +444,13 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
 
     fn OnViewCreated(&self, psv: Ref<'_, IShellView>) -> windows::core::Result<()> {
         if let Some(sv) = psv.as_ref() {
-            if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
-                if let Some(pos) = tab_pos(w, self.id) {
-                    if let Some(s) = w.tab[pos].vs_pending.take() {
-                        crate::files::viewstate::apply(sv, &s);
-                    }
-                }
+            let h = HWND(self.hwnd as *mut c_void);
+            let pending_vs = fm_with_win(h, |w| {
+                tab_pos(w, self.id).and_then(|pos| w.tab[pos].vs_pending.take())
+            })
+            .flatten();
+            if let Some(s) = pending_vs {
+                crate::files::viewstate::apply(sv, &s);
             }
             // FOLDERSETTINGS.fFlags is ignored by IExplorerBrowser for the header; set it directly on the view
             // so column headers only appear in Details (like Explorer).
@@ -393,26 +461,58 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
             // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed (2026-11-19).
-            crate::files::ctxmenu::attach(sv, HWND(self.hwnd as *mut c_void));
+            crate::files::ctxmenu::attach(sv, h);
             let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
         }
         Ok(())
     }
 
     fn OnNavigationComplete(&self, pidlfolder: *const ITEMIDLIST) -> windows::core::Result<()> {
-        if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
-            let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
-            fm_tab_navigated(w, self.id, pidlfolder);
-            if flat {
-                fm_status(w, "Flat view: everything in the folder and its subfolders · Esc to go back", false);
+        let h = HWND(self.hwnd as *mut c_void);
+        if let Some(rc) = fm_win_rc(h) {
+            if let Ok(mut guard) = rc.try_borrow_mut() {
+                let w = &mut *guard;
+                let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
+                fm_tab_navigated(w, self.id, pidlfolder);
+                if flat {
+                    fm_status(w, "Flat view: everything in the folder and its subfolders · Esc to go back", false);
+                }
+            } else if !pidlfolder.is_null() {
+                // Reentrant COM callback while caller still holds RefMut<FmWin>: defer via PostMessageW.
+                let cloned = unsafe { ILClone(pidlfolder) };
+                if !cloned.is_null() {
+                    let ok = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(h),
+                            crate::files::state::MSG_NAV_COMPLETE,
+                            windows::Win32::Foundation::WPARAM(self.id as usize),
+                            windows::Win32::Foundation::LPARAM(cloned as isize),
+                        )
+                    };
+                    if ok.is_err() {
+                        free_pidl(cloned);
+                    }
+                }
             }
         }
         Ok(())
     }
 
     fn OnNavigationFailed(&self, _pidlfolder: *const ITEMIDLIST) -> windows::core::Result<()> {
-        if let Some(w) = fm_win_of(HWND(self.hwnd as *mut c_void)) {
-            fm_tab_navigation_failed(w, self.id);
+        let h = HWND(self.hwnd as *mut c_void);
+        if let Some(rc) = fm_win_rc(h) {
+            if let Ok(mut guard) = rc.try_borrow_mut() {
+                fm_tab_navigation_failed(&mut guard, self.id);
+            } else {
+                let _ = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(h),
+                        crate::files::state::MSG_NAV_FAILED,
+                        windows::Win32::Foundation::WPARAM(self.id as usize),
+                        windows::Win32::Foundation::LPARAM(0),
+                    )
+                };
+            }
         }
         Ok(())
     }
@@ -523,8 +623,8 @@ pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
     unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE).is_ok() }
 }
 
-/// Called from OnNavigationComplete: sync the tab's PIDL, history, title, and selected item.
-fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
+/// Called from OnNavigationComplete (or deferred MSG_NAV_COMPLETE): sync the tab's PIDL, history, title, and selected item.
+pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
     let Some(pos) = tab_pos(w, id) else {
         return;
     };

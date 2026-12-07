@@ -42,10 +42,11 @@ struct WallJob {
     see_through: bool,
 }
 
-/// Desktop context menu ids: "Choose wallpaper...", the first fit item, and "Next desktop background".
+/// Desktop context menu ids: "Choose wallpaper...", the first fit item, "Next desktop background", and "Background settings...".
 pub const DW_PICK: i32 = 40;
 pub const DW_STYLE: i32 = 41;
 pub const DW_NEXT: i32 = 47;
+pub const DW_SETTINGS: i32 = 48;
 
 /// Fit choices in the submenu, in Windows' order (C++ `kWallStyles`). -1 = tile.
 const WALL_STYLES: [(i32, &str); 6] = [
@@ -97,12 +98,67 @@ fn desk_wall_style() -> i32 {
     }
 }
 
+static LAST_STATIC_WALL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+const SAVED_WALL_KEY: &str = r"Software\AetherRS";
+
+/// Snapshot the current real Windows wallpaper path before a live wallpaper app (Wallpaper Engine)
+/// can overwrite or clear `HKCU\Control Panel\Desktop\WallPaper`.
+pub fn remember_static_wallpaper() {
+    let cand = reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default();
+    let picked = if !cand.is_empty() && std::path::Path::new(&cand).is_file() {
+        Some(cand)
+    } else if let Ok(ad) = std::env::var("APPDATA") {
+        let tc = format!("{ad}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+        std::path::Path::new(&tc).is_file().then_some(tc)
+    } else {
+        None
+    };
+    if let Some(p) = picked {
+        if let Ok(mut g) = LAST_STATIC_WALL.lock() {
+            *g = p.clone();
+        }
+        let _ = reg::set_string(SAVED_WALL_KEY, "LastWallpaper", &p);
+    }
+}
+
+fn fallback_static_wallpaper() -> Option<String> {
+    if let Ok(g) = LAST_STATIC_WALL.lock() {
+        if !g.is_empty() && std::path::Path::new(g.as_str()).is_file() {
+            return Some(g.clone());
+        }
+    }
+    if let Some(saved) = reg::get_string(SAVED_WALL_KEY, "LastWallpaper") {
+        if !saved.is_empty() && std::path::Path::new(&saved).is_file() {
+            return Some(saved);
+        }
+    }
+    if let Ok(ad) = std::env::var("APPDATA") {
+        let tc = format!("{ad}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+        if std::path::Path::new(&tc).is_file() {
+            return Some(tc);
+        }
+    }
+    if let Ok(sr) = std::env::var("SystemRoot") {
+        let def = format!("{sr}\\Web\\Wallpaper\\Windows\\img0.jpg");
+        if std::path::Path::new(&def).is_file() {
+            return Some(def);
+        }
+    }
+    None
+}
+
 /// Mengisi `j`: path, gaya, warna latar, layar virtual, dan daftar monitor.
 fn desk_wall_read(j: &mut WallJob) {
-    // AetherRS slideshow picture first (Windows' slideshow stops without Explorer: slideshow.rs).
-    let mut path = super::slideshow::slideshow_current()
-        .unwrap_or_else(|| reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default());
-    if path.is_empty() {
+    let bg_type = reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType");
+    // When Windows Personalization is set to "Solid color" (BackgroundType = 1), render the solid color directly.
+    let mut path = if bg_type == Some(1) {
+        String::new()
+    } else {
+        // AetherRS slideshow picture first (Windows' slideshow stops without Explorer: slideshow.rs).
+        super::slideshow::slideshow_current()
+            .unwrap_or_else(|| reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default())
+    };
+    if bg_type != Some(1) && path.is_empty() {
         let mut buf = [0u16; MAX_PATH as usize];
         let ok = unsafe {
             SystemParametersInfoW(
@@ -118,10 +174,18 @@ fn desk_wall_read(j: &mut WallJob) {
             path = from_wide(&buf[..end]);
         }
     }
-    // File asli hilang (path ada tetapi tidak bisa dibuka): pakai salinan milik Windows.
-    if !path.is_empty() && !std::path::Path::new(&path).exists() {
-        if let Ok(ad) = std::env::var("APPDATA") {
-            path = format!("{ad}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+
+    // File asli hilang atau dikosongkan Wallpaper Engine: pulihkan wallpaper statis tersimpan / TranscodedWallpaper / Bloom.
+    if path.is_empty() || !std::path::Path::new(&path).exists() {
+        if let Some(fb) = fallback_static_wallpaper() {
+            path = fb;
+        }
+    } else if !super::wallapps::wallapps_active() {
+        if let Ok(mut g) = LAST_STATIC_WALL.lock() {
+            if *g != path {
+                *g = path.clone();
+                let _ = reg::set_string(SAVED_WALL_KEY, "LastWallpaper", &path);
+            }
         }
     }
     j.path = path;
@@ -449,6 +513,10 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
             );
         }
         FIRST_WALL_DONE.store(true, Ordering::Relaxed);
+        // Keep desktop widgets strictly above the newly painted desktop & live wallpaper layer!
+        if DESK_Z_DIRTY.get() || super::wallapps::wallapps_active() {
+            pills_to_desk(Some(desk));
+        }
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
         super::uwp_host::uwp_host_desk_painted();
     }
@@ -515,12 +583,17 @@ pub fn desk_wall_menu_add(m: HMENU) {
         }
         unsafe {
             let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Wallpaper fit"));
+            let _ = AppendMenuW(m, MF_STRING, DW_SETTINGS as usize, w!("Background settings..."));
         }
     }
 }
 
 /// Handles a wallpaper menu command. Returns true when `c` is a wallpaper command.
 pub fn desk_wall_cmd(c: i32) -> bool {
+    if c == DW_SETTINGS {
+        open_aether_settings(Some("--page=appearance"));
+        return true;
+    }
     if c == DW_NEXT {
         super::slideshow::slideshow_next();
         return true;

@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient, UpdateWindow, ValidateRect};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -29,7 +29,7 @@ use super::engine::{self, Engine, WM_MF_EVENT};
 use super::meta::{self, Art, WM_ART};
 use super::render::Gpu;
 use super::smtc::{self, Smtc, WM_SMTC, WM_SMTC_SEEK};
-use super::{dialogs, draw, load_queue, save_queue, Hit, Player, ROW, SPEEDS, T_FRAME, T_HIDE, T_TIP, T_TOAST};
+use super::{dialogs, draw, load_queue, save_queue, Aspect, Hit, Player, ROW, SPEEDS, T_FRAME, T_HIDE, T_TIP, T_TOAST};
 use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
 
 const CLASS: PCWSTR = w!("AetherRSMediaPlayer");
@@ -69,6 +69,12 @@ const C_MINI: u32 = 24;
 const C_LOAD_SUB: u32 = 25;
 const C_TOGGLE_SUB: u32 = 26;
 const C_SAVE_M3U: u32 = 27;
+const C_ASPECT_CYCLE: u32 = 28;
+const C_ASPECT_BASE: u32 = 120;
+const C_LIB_PLAY: u32 = 220;
+const C_LIB_NEXT: u32 = 221;
+const C_LIB_ADD: u32 = 222;
+const C_LIB_FOLDER: u32 = 223;
 const THB_PREV: u32 = 901;
 const THB_PLAY: u32 = 902;
 const THB_NEXT: u32 = 903;
@@ -112,6 +118,10 @@ fn init_thumbbar(h: HWND) {
         };
         let btns = [make(THB_PREV, "Previous"), make(THB_PLAY, "Play / Pause"), make(THB_NEXT, "Next")];
         let _ = tb.ThumbBarAddButtons(h, &btns);
+        with(|p| {
+            p.tb = Some(tb);
+            p.sync_timeline();
+        });
     }
 }
 
@@ -348,6 +358,21 @@ fn player_command(p: &mut Player, id: u32) {
             p.say(if p.subs_on { "Subtitles: on" } else { "Subtitles: off" });
             p.redraw();
         }
+        C_ASPECT_CYCLE => {
+            p.aspect = p.aspect.next();
+            p.say(format!("Aspect: {}", p.aspect.label()));
+            p.redraw();
+        }
+        x if (C_ASPECT_BASE..C_ASPECT_BASE + 4).contains(&x) => {
+            p.aspect = match x - C_ASPECT_BASE {
+                0 => Aspect::Fit,
+                1 => Aspect::Fill,
+                2 => Aspect::Wide16x9,
+                _ => Aspect::Std4x3,
+            };
+            p.say(format!("Aspect: {}", p.aspect.label()));
+            p.redraw();
+        }
         C_FWD => p.seek_by(10.0),
         C_BACK => p.seek_by(-10.0),
         C_CLEAR => p.clear(),
@@ -426,21 +451,38 @@ fn sep(m: HMENU) {
 
 /// Popup menu: `row` for a play queue row, `more` for the More button, else the video/art area.
 fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
-    let Some((has, playing, rate, cur_ok, full, n)) =
-        with(|p| (!p.queue.is_empty(), p.playing, p.rate, p.current().map(|c| !c.contains("://")).unwrap_or(false), p.full, p.queue.len()))
+    let Some((has, playing, rate, cur_ok, full, n, aspect)) =
+        with(|p| (!p.queue.is_empty(), p.playing, p.rate, p.current().map(|c| !c.contains("://")).unwrap_or(false), p.full, p.queue.len(), p.aspect))
     else {
         return;
     };
     // SAFETY: menus created and destroyed here; TrackPopupMenu runs modally outside the player borrow.
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let speed = CreatePopupMenu().ok();
-        if let Some(sm) = speed {
-            for (i, r) in SPEEDS.iter().enumerate() {
-                let label = if *r == 1.0 { "Normal".to_string() } else { format!("{r}x") };
-                add(sm, C_SPEED + i as u32, &label, has, (*r - rate).abs() < 0.001);
+        let speed = if row.is_none() {
+            let sm = CreatePopupMenu().ok();
+            if let Some(sm) = sm {
+                for (i, r) in SPEEDS.iter().enumerate() {
+                    let label = if *r == 1.0 { "Normal".to_string() } else { format!("{r}x") };
+                    add(sm, C_SPEED + i as u32, &label, has, (*r - rate).abs() < 0.001);
+                }
             }
-        }
+            sm
+        } else {
+            None
+        };
+        let aspect_m = if row.is_none() {
+            let am = CreatePopupMenu().ok();
+            if let Some(am) = am {
+                let modes = [Aspect::Fit, Aspect::Fill, Aspect::Wide16x9, Aspect::Std4x3];
+                for (i, a) in modes.iter().enumerate() {
+                    add(am, C_ASPECT_BASE + i as u32, a.label(), has, *a == aspect);
+                }
+            }
+            am
+        } else {
+            None
+        };
         if let Some(i) = row {
             add(m, C_ROW_PLAY, "Play", true, false);
             add(m, C_ROW_NEXT, "Play next", n > 1, false);
@@ -463,6 +505,9 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             if let Some(sm) = speed {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
             }
+            if let Some(am) = aspect_m {
+                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
+            }
             sep(m);
             add(m, C_SHOW_FOLDER, "Show in folder", cur_ok, false);
             add(m, C_PROPS, "Properties", cur_ok, false);
@@ -475,6 +520,9 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_FULL, if full { "Exit full screen\tF11" } else { "Full screen\tF11" }, true, false);
             if let Some(sm) = speed {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
+            }
+            if let Some(am) = aspect_m {
+                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
             }
             sep(m);
             add(m, C_OPEN_FILE, "Open file(s)...\tCtrl+O", true, false);
@@ -553,6 +601,7 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32> {
         VK_W if ctrl => C_CLOSE,
         VK_F11 => C_FULL,
         VK_F if !ctrl => C_FULL,
+        VK_A if !ctrl => C_ASPECT_CYCLE,
         VK_ESCAPE => C_ESC,
         VK_HOME => C_SEEK_PCT,
         VK_MEDIA_PLAY_PAUSE => C_PLAY_PAUSE,
@@ -606,7 +655,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             WM_GETMINMAXINFO => {
                 let mi = &mut *(lp.0 as *mut MINMAXINFO);
                 let s = GetDpiForWindow(h).max(96) as i32;
-                mi.ptMinTrackSize = POINT { x: 500 * s / 96, y: 360 * s / 96 };
+                let mini = with(|p| p.mini).unwrap_or(false);
+                mi.ptMinTrackSize = if mini {
+                    POINT { x: 340 * s / 96, y: 136 * s / 96 }
+                } else {
+                    POINT { x: 500 * s / 96, y: 360 * s / 96 }
+                };
                 LRESULT(0)
             }
             WM_DPICHANGED => {
@@ -748,6 +802,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = ClientToScreen(h, &mut pt);
                 match hit {
                     Some(Hit::Row(i)) => menu(h, pt, Some(i), false),
+                    Some(Hit::LibRow(i)) => lib_menu(h, pt, i),
                     Some(Hit::Content) | None => menu(h, pt, None, false),
                     _ => {}
                 }
@@ -789,7 +844,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let alt = m == WM_SYSKEYDOWN;
                 if let Some(id) = key_cmd(vk, held(VK_CONTROL), held(VK_SHIFT), alt) {
                     with(|p| p.poke());
-                    if (VK_MEDIA_PLAY_PAUSE.0..=VK_MEDIA_STOP.0).contains(&vk) {
+                    if (VK_MEDIA_NEXT_TRACK.0..=VK_MEDIA_PLAY_PAUSE.0).contains(&vk) {
                         transport(h, id, 1);
                     } else {
                         command(h, id);
@@ -1158,6 +1213,45 @@ pub fn run() -> i32 {
             }
             frame_tick();
         }
+        OleUninitialize();
         msg.wParam.0 as i32
+    }
+}
+
+fn lib_menu(h: HWND, pt: POINT, idx: usize) {
+    let Some(path) = with(|p| p.lib_items.get(idx).cloned()).flatten() else { return };
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        add(m, C_LIB_PLAY, "Play now", true, false);
+        add(m, C_LIB_NEXT, "Play next", true, false);
+        add(m, C_LIB_ADD, "Add to queue", true, false);
+        sep(m);
+        add(m, C_LIB_FOLDER, "Show in folder", true, false);
+        with(|p| p.menu_open = true);
+        let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), h, None).0 as u32;
+        let _ = DestroyMenu(m);
+        with(|p| {
+            p.menu_open = false;
+            p.hot = None;
+            p.poke();
+            p.redraw();
+        });
+        match id {
+            C_LIB_PLAY => open_paths(vec![path], false),
+            C_LIB_NEXT => {
+                with(|p| {
+                    if p.queue.is_empty() {
+                        p.set_queue(vec![path], 0, true);
+                    } else {
+                        let pos = (p.pos + 1).min(p.queue.len());
+                        p.queue.insert(pos, path);
+                        p.say("Playing next");
+                    }
+                });
+            }
+            C_LIB_ADD => open_paths(vec![path], true),
+            C_LIB_FOLDER => dialogs::show_in_folder(&path),
+            _ => {}
+        }
     }
 }

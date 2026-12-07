@@ -63,6 +63,9 @@ pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
 pub const WM_W12_TASKMGR: u32 = WM_APP + 34;
 /// Calendar iCal feeds finished syncing on a background thread (cal_sync.rs).
 pub const WM_W12_CALSYNC: u32 = WM_APP + 35;
+/// External desktop widget IPC message arrived on `\\.\pipe\aether-widgets` (widgets.rs).
+pub const WM_W12_WIDGET_IPC: u32 = WM_APP + 36;
+pub const WM_W12_ISLAND: u32 = WM_APP + 37;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;
@@ -139,12 +142,16 @@ pub const IT_MEDIA_PLAY: i32 = 14;
 pub const IT_MEDIA_NEXT: i32 = 15;
 pub const IT_USB: i32 = 16;
 pub const MAXITEMS: i32 = 96;
-pub const MAXPILLS: i32 = 10;
 pub const NBOTTOM: i32 = 6;
 pub const P_SYS: i32 = 6;
 pub const P_CAL: i32 = 7;
 pub const P_CLOCK: i32 = 8;
 pub const P_MEDIA: i32 = 9;
+/// First dynamic desktop widget pill slot (slots `P_WG_EXT..MAXPILLS` host additional built-in and SDK widgets).
+pub const P_WG_EXT: i32 = 10;
+/// Total simultaneous desktop widget slots: `P_SYS` (0), `P_CAL` (1), and `P_WG_EXT..MAXPILLS` (2..10).
+pub const MAX_WIDGET_SLOTS: usize = 10;
+pub const MAXPILLS: i32 = P_WG_EXT + (MAX_WIDGET_SLOTS as i32 - 2);
 pub const P_TOP: i32 = P_SYS;
 pub const PN_START: i32 = 0;
 pub const PN_QS: i32 = 1;
@@ -200,6 +207,10 @@ pub const PAN_ID_START_FILES: i32 = 913;
 pub const PAN_ID_START_OPEN: i32 = 914;
 pub const PAN_ID_START_ALL_VIEW: i32 = 915;
 pub const PAN_ID_START_HOME: i32 = 916;
+pub const PAN_ID_START_QL_ADD: i32 = 917;
+pub const PAN_ID_START_QL_EDIT: i32 = 918;
+pub const PAN_ID_START_QL_OPEN: i32 = 920; // 920..936 (up to 16 quick links)
+pub const PAN_ID_START_QL_DEL: i32 = 940; // 940..956 (remove button per quick link)
 pub const PAN_ID_START_PIN: i32 = 1000;
 pub const PAN_ID_START_REC: i32 = 2000;
 pub const PAN_ID_START_RES: i32 = 3000;
@@ -211,7 +222,7 @@ pub const NT_TOP: i32 = 10;
 pub const NT_ANIM_MS: i32 = 180;
 pub const NT_GROW_MS: i32 = 260;
 pub const NT_HOTKEY: i32 = 0x4E54;
-pub const NT_MAXHIT: i32 = 48;
+pub const NT_MAXHIT: i32 = 96;
 pub const TK_SW_STEP: i32 = 1;
 pub const TK_SW_COMMIT: i32 = 2;
 pub const TK_SW_CANCEL: i32 = 3;
@@ -300,6 +311,20 @@ pub static NOTCH_LYRICS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static NOTCH_MEDIA_TEMP: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // [shell] notchcompact: 1 = pulau media ringkas (sampul + bar, tanpa judul). Default 0: judul, artis, dan kontrol tampil selama media diputar.
 pub static NOTCH_COMPACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// Notch appearance: 0=Default(theme), 1=Transparent, 2=Solid, 3=Accent, 4=Custom color.
+pub static NOTCH_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// Notch opacity percentage (20..=100).
+pub static NOTCH_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(84));
+/// Notch custom RGB color (0xRRGGBB).
+pub static NOTCH_COLOR: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0x141828));
+/// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
+pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// Taskbar opacity percentage (0..=100).
+pub static TB_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(70));
+/// Taskbar color mode: 0=Adaptive (wallpaper tint), 1=Neutral theme, 2=Custom solid color.
+pub static TB_COLOR_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// Taskbar custom RGB color (0xRRGGBB).
+pub static TB_CUSTOM_COLOR: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0x12162E));
 // Notch saat layar penuh (2026-11-19): [shell] notchfsvideo / notchfsgame.
 // 0 = sembunyi total (jangan ganggu), 1 = notifikasi & status (volume, kecerahan, baterai), 2 = juga media dan zona kursor.
 pub static NOTCH_FS_VIDEO: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(1));
@@ -424,7 +449,7 @@ pub static DOCK_HX: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 pub static GLOW: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static FG_RECT: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-pub static WG_SCALE: SyncCell<Cell<[f32; 2]>> = SyncCell::new(Cell::new([1.0, 1.0]));
+pub static WG_SCALE: SyncCell<Cell<[f32; MAX_WIDGET_SLOTS]>> = SyncCell::new(Cell::new([1.0; MAX_WIDGET_SLOTS]));
 pub static WG_HOVER: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static DRAG_CAND: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -433,7 +458,7 @@ pub static SETTLE_APP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static SETTLE_K: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 pub static ANIM_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static BOUNCE_KEY: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-pub static BOUNCE_START: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+pub static BOUNCE_START: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static USB_COUNT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static DESK_Z_DIRTY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static MICA_PATH: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
@@ -454,7 +479,7 @@ pub static ANIM_FROM: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 pub static ANIM_TO: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-pub static ANIM_START: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+pub static ANIM_START: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
 // ---- Global non-C (shared antar owner) ----
 pub static CPU: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
@@ -489,7 +514,7 @@ pub static VD_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static VD_COUNT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 pub static HUD: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static EXPLORER_ON_EXIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-pub static WIN_KEY_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+pub static WIN_KEY_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
 // Enum dari sumber (diverifikasi: w12notch.inc:24-27, w12overlay.inc:5, aethershell.cpp:773, 1480).
 pub const NT_IDLE: i32 = 0;

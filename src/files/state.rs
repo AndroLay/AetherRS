@@ -155,13 +155,25 @@ pub struct FmWin {
     pub split: (i32, i32),
     /// Dolphin-style file operations (ops.rs): batch rename, selection size.
     pub ops: crate::files::ops::OpsState,
+    /// Native Dolphin-style left sidebar (Places + Disks with thin usage bars) & user-resized width (DIP).
+    pub sidebar: HWND,
+    pub sidebar_w: i32,
+    /// Native right-side Details & Live Preview pane & user-resized width (DIP).
+    pub details_pane: HWND,
+    pub details_w: i32,
 }
 
 // ---- aetherfiles.cpp:74 (g_wins) ----
 
-/// FmWin pointer from Box::into_raw. Null = empty slot. The array uses RefCell, not Cell.
-pub static WINS: SyncCell<RefCell<[*mut FmWin; FM_MAX_WINDOWS]>> =
-    SyncCell::new(RefCell::new([std::ptr::null_mut(); FM_MAX_WINDOWS]));
+/// Shared FmWin slots owned via `Rc<RefCell<FmWin>>` to prevent mutable-reference aliasing
+/// during synchronous COM callbacks (`IExplorerBrowserEvents`) or Win32 message reentrancy.
+pub static WINS: SyncCell<RefCell<Vec<(HWND, std::rc::Rc<std::cell::RefCell<FmWin>>)>>> =
+    SyncCell::new(RefCell::new(Vec::new()));
+
+/// Deferred COM navigation completion when `OnNavigationComplete` fires while `FmWin` is borrowed.
+pub const MSG_NAV_COMPLETE: u32 = WM_APP + 21;
+/// Deferred COM navigation failure when `OnNavigationFailed` fires while `FmWin` is borrowed.
+pub const MSG_NAV_FAILED: u32 = WM_APP + 22;
 
 // ---- w12fm_bar.inc:7-23 ----
 

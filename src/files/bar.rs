@@ -152,6 +152,24 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         w.details = details;
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }
+    // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
+    let cur_dir = crate::files::extras::cur_path(w);
+    crate::files::sidebar::set_active_path(w.sidebar, &cur_dir);
+    let sel_path = if n_sel == 1 {
+        fm_active(w)
+            .and_then(|t| fm_folder_view(t))
+            .and_then(|fv| unsafe { fv.GetSelection(false) }.ok())
+            .and_then(|arr| unsafe { arr.GetItemAt(0) }.ok())
+            .and_then(|it| unsafe { it.GetDisplayName(windows::Win32::UI::Shell::SIGDN_FILESYSPATH) }.ok())
+            .and_then(|p| {
+                let s = unsafe { p.to_string() }.ok();
+                unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const c_void)) };
+                s
+            })
+    } else {
+        None
+    };
+    crate::files::details::update(w.details_pane, sel_path.as_deref(), n_sel, n_all, false);
     crate::files::ops::sel_changed(w);
 }
 
@@ -461,9 +479,16 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows::Win32::UI::Shell::{DragQueryFileW, SHGetPathFromIDListW, HDROP};
 
-    if !crate::apps::enabled(&crate::apps::COPY_DLG) {
-        return false;
-    }
+    let copy_exe = if crate::apps::enabled(&crate::apps::COPY_DLG) {
+        crate::apps::exe_path(&crate::apps::COPY_DLG)
+    } else {
+        let local = crate::log::exe_dir().join("aethercopy.exe");
+        if local.is_file() {
+            local
+        } else {
+            return false;
+        }
+    };
     let mut dst_buf = [0u16; 260];
     let has_dst = match fm_active(w) {
         Some(tab) if !tab.cur.is_null() => unsafe { SHGetPathFromIDListW(tab.cur, &mut dst_buf) }.as_bool(),
@@ -521,7 +546,7 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     if sources.is_empty() {
         return false;
     }
-    let mut cmd = std::process::Command::new(crate::apps::exe_path(&crate::apps::COPY_DLG));
+    let mut cmd = std::process::Command::new(copy_exe);
     if is_move {
         cmd.arg("--move");
     }
@@ -690,6 +715,72 @@ fn fm_dark_shell(w: &FmWin) {
     }
 }
 
+/// Refresh File Explorer dark/light theme and wallpaper-adaptive accent live (on wallpaper or settings changes).
+pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
+    let ini = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
+        .unwrap_or_else(|| std::path::PathBuf::from("settings.ini"));
+    let ini_w = to_wide_z(&ini.to_string_lossy());
+    let section = to_wide_z("shell");
+    let key = to_wide_z("theme");
+    let empty = to_wide_z("");
+    let mut theme = [0u16; 32];
+    let n = unsafe {
+        GetPrivateProfileStringW(
+            section.as_ptr(),
+            key.as_ptr(),
+            empty.as_ptr(),
+            theme.as_mut_ptr(),
+            theme.len() as u32,
+            ini_w.as_ptr(),
+        )
+    } as usize;
+    let theme_s = String::from_utf16_lossy(&theme[..n.min(theme.len())]);
+    let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
+
+    let mut system_light: u32 = 1;
+    let mut sz: u32 = std::mem::size_of::<u32>() as u32;
+    let sub = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let val = to_wide_z("SystemUsesLightTheme");
+    let _ = unsafe {
+        SHGetValueW(
+            HKEY_CURRENT_USER,
+            pcw(&sub),
+            pcw(&val),
+            None,
+            Some(&mut system_light as *mut u32 as *mut c_void),
+            Some(&mut sz as *mut u32),
+        )
+    };
+    w.dark = w12_fm_theme_is_dark(theme_arg, system_light != 0);
+    w.pal = w12_fm_palette_for(w.dark);
+    if !w.term.0.is_null() {
+        crate::files::term::term_set_dark(w.term, w.dark);
+    }
+    let (r, g, b) = crate::app_frame::adaptive_accent(w.dark);
+    w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
+    crate::files::sidebar::set_theme(w.sidebar, w.dark, w.accent);
+    crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
+    let dark_attr = BOOL(w.dark as i32);
+    let cap = chrome::caption_color(w.dark);
+    let cap_ref = fm_rgb(cap);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            w.h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_attr as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            w.h,
+            DWMWA_CAPTION_COLOR,
+            &cap_ref as *const COLORREF as *const c_void,
+            std::mem::size_of::<COLORREF>() as u32,
+        );
+    }
+}
+
 /// FmInitBar (w12fm_bar.inc:425): theme, colors, Mica, edit brush, a single-tool tooltip, and the selection status timer.
 /// Called from WM_CREATE after the address box is created.
 pub(crate) fn fm_init_bar(w: &mut FmWin) {
@@ -737,15 +828,9 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
         crate::files::term::term_set_dark(w.term, w.dark);
     }
 
-    // Accent: RGB(0, 120, 212) when the accent color is unreadable. The DWM ARGB is converted to COLORREF.
-    w.accent = COLORREF(0x00D4_7800);
-    let mut argb: u32 = 0;
-    let mut opaque = BOOL(0);
-    let hr = unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) };
-    if hr.is_ok() {
-        let (r, g, b) = ((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
-        w.accent = COLORREF(r | (g << 8) | (b << 16));
-    }
+    // Adaptive accent harmonized with desktop wallpaper / Windows accent (same palette engine as Taskbar & Settings).
+    let (r, g, b) = crate::app_frame::adaptive_accent(w.dark);
+    w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
 
     // DWM attribute failures are ignored, same as C.
     let dark_attr = BOOL(w.dark as i32);
@@ -821,6 +906,9 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
             SendMessageW(w.tip, TTM_ADDTOOLW, None, Some(LPARAM(&ti as *const TTTOOLINFOW as isize)));
         }
     }
+
+    w.sidebar = crate::files::sidebar::create(w.h, w.dark, w.accent);
+    w.details_pane = crate::files::details::create(w.h, w.dark, w.accent);
 
     unsafe {
         SetTimer(Some(w.h), FM_TIMER_SEL, 300, None);
@@ -1142,19 +1230,24 @@ fn fm_view_menu(w: &mut FmWin) {
         }
         None => (FOLDERVIEWMODE(0), 0),
     };
-    // Active mode: same mode, for FVM_ICON the nearest size.
+    // Active mode: match mode, and for FVM_ICON classify logical pixel size (16=Small, 48=Medium, 96=Large, 256=Extra large).
     let mut checked = -1i32;
     for (i, (_, m, sz)) in MODES.iter().enumerate() {
-        if *m == cur_mode {
-            if *m != FVM_ICON {
+        if cur_mode == FVM_ICON {
+            if cur_size <= 24 && *m == FVM_SMALLICON {
                 checked = i as i32;
                 break;
             }
-            let want = if cur_size >= 192 { 256 } else if cur_size >= 72 { 96 } else { 48 };
-            if *sz == want {
-                checked = i as i32;
-                break;
+            if *m == FVM_ICON {
+                let want = if cur_size >= 176 { 256 } else if cur_size >= 72 { 96 } else { 48 };
+                if *sz == want {
+                    checked = i as i32;
+                    break;
+                }
             }
+        } else if *m == cur_mode {
+            checked = i as i32;
+            break;
         }
     }
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
@@ -1172,8 +1265,7 @@ fn fm_view_menu(w: &mut FmWin) {
     }
     let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     add(menu, 220, "Compact view", adv_on(ADV_COMPACT));
-    add(show, 230, "Details pane\tAlt+Shift+P", pane_on(true));
-    add(show, 231, "Preview pane\tAlt+P", pane_on(false));
+    add(show, 230, "Details pane\tAlt+P", pane_on(true));
     let _ = unsafe { AppendMenuW(show, MF_SEPARATOR, 0, PCWSTR::null()) };
     add(show, 232, "Item check boxes", adv_on(ADV_CHECK));
     add(show, 233, "File name extensions", adv_on(ADV_EXT));
@@ -1190,13 +1282,11 @@ fn fm_view_menu(w: &mut FmWin) {
         200..=207 => {
             let (_, m, sz) = MODES[(id - 200) as usize];
             if let Some(fv) = fv {
-                // Capped at 256: it used to be multiplied by DPI without a cap (384 px at 150%), beyond the maximum icon/thumbnail
-                // size, so images looked stretched (2026-11-19).
-                let size = if m == FVM_ICON { px(sz, dpi).min(256) } else { 0 };
-                let _ = unsafe { fv.SetViewModeAndIconSize(m, size) };
+                apply_folder_view_mode(&fv, m, sz);
             }
             fm_refresh_selection(w);
             crate::files::viewstate::fill_soon(w.h);
+            let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
         }
         220 => crate::files::extras::toggle_adv(w, ADV_COMPACT),
         230 => crate::files::extras::pane_toggle(w, true),
@@ -1208,9 +1298,38 @@ fn fm_view_menu(w: &mut FmWin) {
     }
 }
 
+/// Apply an `IFolderView2` view mode & logical icon size reliably across all Windows 10/11 folder types.
+/// Note: `IFolderView2::SetViewModeAndIconSize` expects 96-DPI logical icon sizes (Windows scales by DPI internally).
+pub(crate) fn apply_folder_view_mode(fv: &IFolderView2, mode: FOLDERVIEWMODE, logical_px: i32) {
+    use windows::Win32::UI::Shell::FVM_SMALLICON;
+    unsafe {
+        if mode == FVM_ICON {
+            let sz = logical_px.clamp(32, 256);
+            if fv.SetViewModeAndIconSize(FVM_ICON, sz).is_err() {
+                let _ = fv.SetCurrentViewMode(FVM_ICON.0 as u32);
+                let _ = fv.SetViewModeAndIconSize(FVM_ICON, sz);
+            }
+        } else if mode == FVM_SMALLICON {
+            // DefView accepts FVM_SMALLICON with 16 (not -1 on some shells); verify and fall back cleanly.
+            let ok = fv.SetViewModeAndIconSize(FVM_SMALLICON, 16).is_ok();
+            let mut got_m = FOLDERVIEWMODE(0);
+            let mut got_sz = 0i32;
+            let _ = fv.GetViewModeAndIconSize(&mut got_m, &mut got_sz);
+            if !ok || (got_m != FVM_SMALLICON && got_sz > 24) {
+                let _ = fv.SetCurrentViewMode(FVM_SMALLICON.0 as u32);
+                let _ = fv.SetViewModeAndIconSize(FVM_SMALLICON, 16);
+            }
+        } else {
+            // Details, List, Tiles, Content: `-1` selects the mode's native icon size (`0` fails with E_INVALIDARG).
+            if fv.SetViewModeAndIconSize(mode, -1).is_err() {
+                let _ = fv.SetCurrentViewMode(mode.0 as u32);
+            }
+        }
+    }
+}
+
 /// Apply a view mode to the active folder (FmApplyView): 0 details, 1 list, 2 medium icons, 3 large icons, 4 tiles.
 fn fm_apply_view(w: &mut FmWin, mode: i32) {
-    let dpi = dpi_of(w.h);
     let view = match fm_active(w) {
         Some(t) => fm_folder_view(t),
         None => None,
@@ -1219,13 +1338,16 @@ fn fm_apply_view(w: &mut FmWin, mode: i32) {
         return;
     };
     let (vm, size) = match mode {
-        1 => (FVM_LIST, 0),
-        2 => (FVM_ICON, px(48, dpi).min(256)),
-        3 => (FVM_ICON, px(96, dpi).min(256)),
-        4 => (FVM_TILE, 0),
-        _ => (FVM_DETAILS, 0),
+        1 => (FVM_LIST, -1),
+        2 => (FVM_ICON, 48),
+        3 => (FVM_ICON, 96),
+        4 => (FVM_TILE, -1),
+        _ => (FVM_DETAILS, -1),
     };
-    let _ = unsafe { fv.SetViewModeAndIconSize(vm, size) };
+    apply_folder_view_mode(&fv, vm, size);
+    fm_refresh_selection(w);
+    crate::files::viewstate::fill_soon(w.h);
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
 }
 
 /// Up one level (FmCommand UP): clone the PIDL, drop the last ID, open the result on success.
@@ -1250,8 +1372,13 @@ pub(crate) fn fm_nav_up(w: &mut FmWin) {
     free_pidl(parent);
 }
 
-/// Refresh the active folder view (FmCommand REFRESH): IShellView::Refresh.
+/// Refresh the active folder view (FmCommand REFRESH): clear live thumbs, refresh drives & details, IShellView::Refresh.
 pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
+    let cur_dir = crate::files::extras::cur_path(w);
+    if !cur_dir.is_empty() {
+        crate::files::thumbs::clear_dir(&cur_dir);
+    }
+    crate::files::sidebar::refresh_drives(w.sidebar);
     let Some(t) = fm_active(w) else {
         return;
     };
@@ -1261,4 +1388,7 @@ pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
     if let Some(sv) = fm_current_view(t) {
         let _ = unsafe { sv.Refresh() };
     }
+    crate::files::details::update(w.details_pane, None, w.n_sel, w.n_items, true);
+    fm_refresh_selection(w);
+    fm_status(w, "Refreshed", false);
 }

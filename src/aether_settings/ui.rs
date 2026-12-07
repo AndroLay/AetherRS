@@ -17,12 +17,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("AetherRSSettings");
-const NAV_W: f32 = 272.0;
-const ROW_H: f32 = 68.0;
-const HEAD_H: f32 = 44.0;
+const NAV_W: f32 = 264.0;
+const ROW_H: f32 = 70.0;
+const HEAD_H: f32 = 42.0;
 const RESET_H: f32 = 56.0;
-const GAP: f32 = 4.0;
-const CONTENT_TOP: f32 = 112.0;
+const GAP: f32 = 6.0;
+const CONTENT_TOP: f32 = 108.0;
 const T_STATUS: usize = 1;
 const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
@@ -94,6 +94,9 @@ struct App {
     total_h: f32,
     scroll: f32,
     scroll_to: f32,
+    anim_t: Option<std::time::Instant>,
+    page_t0: Option<std::time::Instant>,
+    anim_boost: bool,
     focus: Option<usize>,
     kb_focus: bool,
     hot: Option<Hit>,
@@ -122,7 +125,7 @@ pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
 }
 
 fn alpha(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { a, ..c }
+    D2D1_COLOR_F { a: (c.a * a).clamp(0.0, 1.0), ..c }
 }
 
 fn rf(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
@@ -147,34 +150,34 @@ fn palette(dark: bool) -> Pal {
     let on_a = rgb(tr, tg, tb);
     if dark {
         Pal {
-            bg: rgb(32, 32, 32),
-            nav_sel: rgb(45, 45, 45),
-            card: rgb(43, 43, 43),
-            card_hot: rgb(50, 50, 50),
-            field: rgb(29, 29, 29),
-            text: rgb(255, 255, 255),
-            sub: rgb(200, 200, 200),
-            faint: rgb(130, 130, 130),
-            line: rgb(70, 70, 70),
+            bg: D2D1_COLOR_F { r: 0.09, g: 0.095, b: 0.11, a: 0.90 },
+            nav_sel: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.075 },
+            card: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.048 },
+            card_hot: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.082 },
+            field: D2D1_COLOR_F { r: 0.07, g: 0.075, b: 0.09, a: 0.85 },
+            text: rgb(248, 250, 252),
+            sub: rgb(168, 176, 190),
+            faint: rgb(118, 126, 140),
+            line: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.09 },
             accent: a,
             on_accent: on_a,
             ok: rgb(108, 203, 95),
-            bad: rgb(255, 153, 164),
+            bad: rgb(255, 148, 160),
         }
     } else {
         Pal {
-            bg: rgb(243, 243, 243),
-            nav_sel: rgb(234, 234, 234),
-            card: rgb(251, 251, 251),
-            card_hot: rgb(246, 246, 246),
-            field: rgb(255, 255, 255),
-            text: rgb(26, 26, 26),
-            sub: rgb(96, 96, 96),
-            faint: rgb(160, 160, 160),
-            line: rgb(222, 222, 222),
+            bg: D2D1_COLOR_F { r: 0.95, g: 0.96, b: 0.975, a: 0.93 },
+            nav_sel: D2D1_COLOR_F { r: 0.06, g: 0.09, b: 0.16, a: 0.065 },
+            card: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.86 },
+            card_hot: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.98 },
+            field: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.94 },
+            text: rgb(20, 24, 32),
+            sub: rgb(92, 102, 118),
+            faint: rgb(148, 156, 170),
+            line: D2D1_COLOR_F { r: 0.06, g: 0.09, b: 0.16, a: 0.09 },
             accent: a,
             on_accent: on_a,
-            ok: rgb(15, 123, 15),
+            ok: rgb(15, 138, 45),
             bad: rgb(196, 43, 28),
         }
     }
@@ -208,10 +211,17 @@ fn make_fonts(scale: f32) -> Fonts {
 fn apply_frame(h: HWND, dark: bool) {
     let d = BOOL(dark as i32);
     let mica: i32 = 2; // DWMSBT_MAINWINDOW
+    let margins = windows::Win32::UI::Controls::MARGINS {
+        cxLeftWidth: -1,
+        cxRightWidth: -1,
+        cyTopHeight: -1,
+        cyBottomHeight: -1,
+    };
     // SAFETY: DWM attributes with pointers to local values.
     unsafe {
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const i32 as _, 4);
+        let _ = windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea(h, &margins);
     }
 }
 
@@ -306,23 +316,63 @@ impl App {
         (self.total_h + 72.0 - self.view_h()).max(0.0)
     }
 
-    fn scroll_by(&mut self, d: f32) {
-        self.scroll_to = (self.scroll_to + d).clamp(0.0, self.max_scroll());
+    fn kick_anim(&mut self) {
+        if !aether_core::anim::is_enabled() {
+            self.scroll = self.scroll_to;
+            self.page_t0 = None;
+            return;
+        }
+        self.anim_t = Some(std::time::Instant::now());
+        if !self.anim_boost {
+            self.anim_boost = true;
+            aether_core::anim::boost_begin();
+        }
         // SAFETY: timer owned by this window.
         unsafe {
-            let _ = SetTimer(Some(self.h), T_ANIM, 15, None);
+            let _ = SetTimer(Some(self.h), T_ANIM, aether_core::anim::frame_ms(), None);
         }
     }
 
-    /// One scroll animation step. Returns false when finished.
-    fn anim_step(&mut self) -> bool {
-        let d = self.scroll_to - self.scroll;
-        if d.abs() < 0.5 {
-            self.scroll = self.scroll_to;
-            return false;
+    fn stop_anim_boost(&mut self) {
+        if self.anim_boost {
+            self.anim_boost = false;
+            aether_core::anim::boost_end();
         }
-        self.scroll += d * 0.3;
-        true
+    }
+
+    fn scroll_by(&mut self, d: f32) {
+        self.scroll_to = (self.scroll_to + d).clamp(0.0, self.max_scroll());
+        self.kick_anim();
+    }
+
+    /// One scroll & page-transition animation step. Returns false when finished.
+    fn anim_step(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let dt = self
+            .anim_t
+            .map(|p| now.duration_since(p).as_secs_f32())
+            .unwrap_or(0.008);
+        self.anim_t = Some(now);
+
+        let mut active = false;
+        let d = self.scroll_to - self.scroll;
+        if d.abs() < 0.35 {
+            self.scroll = self.scroll_to;
+        } else {
+            self.scroll = aether_core::anim::exp_smooth(self.scroll, self.scroll_to, 20.0, dt);
+            active = true;
+        }
+        if let Some(t0) = self.page_t0 {
+            if now.duration_since(t0).as_secs_f32() * 1000.0 < 160.0 {
+                active = true;
+            } else {
+                self.page_t0 = None;
+            }
+        }
+        if !active {
+            self.stop_anim_boost();
+        }
+        active
     }
 
     fn set_page(&mut self, i: usize) {
@@ -336,6 +386,8 @@ impl App {
         if changed {
             self.rebuild();
             self.hot = None;
+            self.page_t0 = Some(std::time::Instant::now());
+            self.kick_anim();
         }
     }
 
@@ -350,6 +402,9 @@ impl App {
 
     /// After writing settings.ini: notify the shell and update the app theme if needed.
     fn changed(&mut self, what: &str) {
+        if let Some(ap) = self.store.get("shell", "animpreset") {
+            aether_core::anim::set_preset_str(&ap);
+        }
         self.shell_ok = model::notify_shell();
         let msg = if self.shell_ok { format!("{what} · applied") } else { format!("{what} · saved, takes effect when AetherRS is running") };
         self.set_status(msg, true);
@@ -455,6 +510,11 @@ impl App {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
+                    Kind::LiveChoice { id, opts } => {
+                        let cur = model::live_choice_state(*id);
+                        let next = opt.unwrap_or((cur + 1) % opts.len());
+                        Err((model::set_live_choice(*id, next), true))
+                    }
                     Kind::Action(a) => Err((model::run_action(*a), true)),
                 }
             }
@@ -504,6 +564,12 @@ impl App {
                 let next = (cur + delta).clamp(0, n - 1) as usize;
                 self.activate(e, Some(next));
             }
+            Kind::LiveChoice { id, opts } => {
+                let n = opts.len() as i32;
+                let cur = model::live_choice_state(*id) as i32;
+                let next = (cur + delta).clamp(0, n - 1) as usize;
+                self.activate(e, Some(next));
+            }
             Kind::SmartModule(m) => {
                 let (_, mode) = model::module_state(&self.store, *m);
                 let next = (mode.as_index() as i32 + delta).clamp(0, 1) as usize;
@@ -522,13 +588,32 @@ impl App {
         matches!(self.entries.get(e), Some(Entry::Row(..)) | Some(Entry::Reset))
     }
 
+    /// Toggle search caret focus and run `T_CARET` only while the search box is actually active.
+    fn set_caret(&mut self, on: bool) {
+        if self.caret_on == on {
+            if on {
+                self.caret_vis = true;
+            }
+            return;
+        }
+        self.caret_on = on;
+        self.caret_vis = on;
+        unsafe {
+            if on {
+                let _ = SetTimer(Some(self.h), T_CARET, 530, None);
+            } else {
+                let _ = KillTimer(Some(self.h), T_CARET);
+            }
+        }
+    }
+
     /// Move focus to the next/previous focusable entry.
     fn move_focus(&mut self, down: bool) {
         let n = self.entries.len();
         if n == 0 {
             return;
         }
-        self.caret_on = false;
+        self.set_caret(false);
         let mut e = match self.focus {
             None => if down { 0 } else { n - 1 },
             Some(f) if down => (f + 1).min(n - 1),
@@ -564,8 +649,7 @@ impl App {
     }
 
     fn type_char(&mut self, c: char) {
-        self.caret_on = true;
-        self.caret_vis = true;
+        self.set_caret(true);
         if self.search.chars().count() < 40 && !(c == ' ' && self.search.is_empty()) {
             self.search.push(c);
             self.rebuild();
@@ -617,16 +701,16 @@ impl App {
                 if self.search.pop().is_none() {
                     return false;
                 }
-                self.caret_on = true;
+                self.set_caret(true);
                 self.rebuild();
             }
             VK_ESCAPE => {
                 if self.searching() {
                     self.search.clear();
-                    self.caret_on = false;
+                    self.set_caret(false);
                     self.rebuild();
                 } else if self.caret_on {
-                    self.caret_on = false;
+                    self.set_caret(false);
                 } else {
                     // SAFETY: window owned by this thread.
                     unsafe {
@@ -637,8 +721,7 @@ impl App {
             _ if ctrl && vk == b'F' as u16 => {
                 self.search.clear();
                 self.rebuild();
-                self.caret_on = true;
-                self.caret_vis = true;
+                self.set_caret(true);
             }
             _ => return false,
         }
@@ -654,13 +737,12 @@ impl App {
         self.kb_focus = false;
         let h = self.hit(x, y);
         if h != Some(Hit::Search) {
-            self.caret_on = false;
+            self.set_caret(false);
         }
         match h {
             Some(Hit::Nav(i)) => self.set_page(i),
             Some(Hit::Search) => {
-                self.caret_on = true;
-                self.caret_vis = true;
+                self.set_caret(true);
             }
             Some(Hit::Opt(e, o)) => {
                 self.focus = Some(e);
@@ -670,7 +752,7 @@ impl App {
                 self.focus = Some(e);
                 let is_choice_only = matches!(
                     self.entries.get(e),
-                    Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::SmartPreset)
+                    Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset)
                 );
                 if !is_choice_only {
                     self.activate(e, None);
@@ -686,7 +768,7 @@ impl App {
         match self.hot {
             Some(Hit::Row(e)) => matches!(
                 self.entries.get(e),
-                Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::SmartPreset) && self.store.req_ok(self.item(*p, *i))
+                Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset) && self.store.req_ok(self.item(*p, *i))
             ),
             Some(Hit::Search) | None => false,
             _ => true,
@@ -740,8 +822,18 @@ impl App {
         let (w, h) = self.size();
         self.hits.borrow_mut().clear();
         let Some(cv) = &self.cv else { return };
+        cv.set_mica(true);
         cv.set_clip(None);
-        cv.clear(self.pal.bg);
+        cv.clear_transparent();
+        cv.fill(rf(0.0, 0.0, w, h), 0.0, self.pal.bg);
+        // Subtle elevated sidebar pane + crisp hairline divider
+        let nav_tint = if self.dark {
+            D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.16 }
+        } else {
+            D2D1_COLOR_F { r: 0.06, g: 0.09, b: 0.16, a: 0.025 }
+        };
+        cv.fill(rf(0.0, 0.0, NAV_W, h), 0.0, nav_tint);
+        cv.line(NAV_W, 0.0, NAV_W, h, self.pal.line, 1.0);
         self.draw_nav(h);
         self.draw_content(w, h);
         self.draw_status(w, h);
@@ -792,15 +884,12 @@ impl App {
         // Search box.
         let sr = rf(16.0, 62.0, NAV_W - 16.0, 96.0);
         let s_hot = self.hot == Some(Hit::Search);
-        self.fill(sr, 6.0, p.field);
-        self.stroke(sr, 6.0, if s_hot { p.faint } else { p.line }, 1.0);
-        if self.caret_on || self.searching() {
-            self.line(sr.left + 6.0, sr.bottom - 1.0, sr.right - 6.0, sr.bottom - 1.0, p.accent, 2.0);
-        }
+        self.fill(sr, 8.0, p.field);
+        self.stroke(sr, 8.0, if self.caret_on || self.searching() { p.accent } else if s_hot { p.faint } else { p.line }, 1.0);
         self.text("\u{E721}", &self.fonts.icon_s, rf(sr.right - 34.0, sr.top, sr.right - 8.0, sr.bottom), p.sub);
         let tx = rf(sr.left + 12.0, sr.top, sr.right - 36.0, sr.bottom);
         if self.search.is_empty() {
-            self.text("Find a setting", &self.fonts.body, tx, p.faint);
+            self.text("Search settings...", &self.fonts.body, tx, p.faint);
         } else {
             self.text(&self.search, &self.fonts.body, tx, p.text);
         }
@@ -811,37 +900,42 @@ impl App {
         self.push_hit(Hit::Search, sr);
 
         // Pages (dynamically compact spacing if window height is tight so every page stays visible).
-        let mut y = 112.0;
-        let step = ((h - 158.0) / self.pages.len().max(1) as f32).clamp(28.0, 44.0);
+        let mut y = 110.0;
+        let step = ((h - 166.0) / self.pages.len().max(1) as f32).clamp(28.0, 42.0);
         let row_h = (step - 4.0).max(24.0);
         for (i, pg) in self.pages.iter().enumerate() {
             let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
             let sel = i == self.page && !self.searching();
             let hot = self.hot == Some(Hit::Nav(i));
             if sel || hot {
-                self.fill(r, 6.0, if sel { p.nav_sel } else { alpha(p.nav_sel, 0.6) });
+                self.fill(r, 8.0, if sel { p.nav_sel } else { alpha(p.nav_sel, 0.55) });
             }
             if sel {
                 let py = (row_h - 18.0).max(4.0) * 0.5;
-                self.fill(rf(12.0, y + py, 15.0, y + row_h - py), 1.5, p.accent);
+                self.fill(rf(14.0, y + py, 17.5, y + row_h - py), 2.0, p.accent);
             }
-            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(26.0, y, 52.0, y + row_h), p.text);
-            self.text(pg.title, &self.fonts.body, rf(62.0, y, NAV_W - 20.0, y + row_h), p.text);
+            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(26.0, y, 52.0, y + row_h), if sel { p.accent } else { p.sub });
+            self.text(pg.title, &self.fonts.body, rf(58.0, y, NAV_W - 18.0, y + row_h), if sel { p.text } else { p.sub });
             self.push_hit(Hit::Nav(i), r);
             y += step;
         }
 
-        // Shell status below the navigation.
-        let fy = h - 40.0;
-        self.circle(30.0, fy + 12.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
-        let s = if self.shell_ok { "AetherRS is running" } else { "AetherRS is not running" };
-        self.text(s, &self.fonts.small, rf(42.0, fy, NAV_W - 16.0, fy + 24.0), p.sub);
+        // Shell status pill at bottom of navigation.
+        let fy = h - 46.0;
+        let pill_r = rf(14.0, fy, NAV_W - 14.0, fy + 32.0);
+        self.fill(pill_r, 8.0, p.card);
+        self.stroke(pill_r, 8.0, p.line, 1.0);
+        self.circle(28.0, fy + 16.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
+        let s = if self.shell_ok { "AetherRS v0.4.0 · Active" } else { "AetherRS v0.4.0 · Standby" };
+        self.text(s, &self.fonts.small, rf(40.0, fy, NAV_W - 20.0, fy + 32.0), p.sub);
     }
 
     fn draw_content(&self, w: f32, h: f32) {
         let p = self.pal;
-        let x0 = NAV_W + 20.0;
-        let x1 = (w - 36.0).max(x0 + 260.0);
+        let avail = (w - NAV_W - 56.0).max(260.0);
+        let col_w = avail.min(980.0);
+        let x0 = NAV_W + 28.0 + ((avail - col_w) * 0.5).max(0.0);
+        let x1 = x0 + col_w;
         let (title, sub) = if self.searching() {
             let n = self.entries.iter().filter(|e| matches!(e, Entry::Row(..))).count();
             let sub = if n == 0 {
@@ -857,10 +951,16 @@ impl App {
         self.text(&title, &self.fonts.title, rf(x0, 22.0, x1, 62.0), p.text);
         self.text(&sub, &self.fonts.body, rf(x0, 64.0, x1, 88.0), p.sub);
 
+        let page_slide = if let Some(t0) = self.page_t0 {
+            let p = (t0.elapsed().as_secs_f32() * 1000.0 / 160.0).clamp(0.0, 1.0);
+            (1.0 - aether_core::anim::ease_out_cubic(p)) * 14.0
+        } else {
+            0.0
+        };
         let Some(cv) = &self.cv else { return };
         cv.set_clip(Some(rf(x0 - 4.0, CONTENT_TOP - 6.0, w, h)));
         for (e, entry) in self.entries.iter().enumerate() {
-            let y = CONTENT_TOP + self.tops[e] - self.scroll;
+            let y = CONTENT_TOP + self.tops[e] - self.scroll + page_slide;
             if y > h || y + ROW_H < CONTENT_TOP - 8.0 {
                 continue;
             }
@@ -889,10 +989,10 @@ impl App {
         let enabled = self.store.req_ok(it);
         let r = rf(x0, y, x1, y + ROW_H);
         let hot = enabled && matches!(self.hot, Some(Hit::Row(j)) | Some(Hit::Opt(j, _)) if j == e);
-        self.fill(r, 6.0, if hot { p.card_hot } else { p.card });
-        self.stroke(rf(x0 + 0.5, y + 0.5, x1 - 0.5, y + ROW_H - 0.5), 6.0, alpha(p.line, 0.6), 1.0);
+        self.fill(r, 10.0, if hot { p.card_hot } else { p.card });
+        self.stroke(rf(x0 + 0.5, y + 0.5, x1 - 0.5, y + ROW_H - 0.5), 10.0, p.line, 1.0);
         if self.kb_focus && self.focus == Some(e) {
-            self.stroke(rf(x0 - 2.0, y - 2.0, x1 + 2.0, y + ROW_H + 2.0), 8.0, p.text, 2.0);
+            self.stroke(rf(x0 - 2.0, y - 2.0, x1 + 2.0, y + ROW_H + 2.0), 12.0, p.accent, 2.0);
         }
         self.push_hit(Hit::Row(e), r);
 
@@ -901,7 +1001,9 @@ impl App {
             self.circle(x0 + 10.0, y + 24.0, 3.0, p.accent);
         }
         let ctrl_w: f32 = match &it.kind {
-            Kind::Choice { opts, .. } => opts.iter().map(|(_, l)| self.text_w(l, &self.fonts.center) + 28.0).sum::<f32>() + 8.0,
+            Kind::Choice { opts, .. } | Kind::LiveChoice { opts, .. } => {
+                opts.iter().map(|(_, l)| self.text_w(l, &self.fonts.center) + 20.0).sum::<f32>() + 8.0
+            }
             Kind::SmartPreset => {
                 ["Max RAM Saver", "Side by Side", "Windows 11 Only"]
                     .iter()
@@ -933,61 +1035,35 @@ impl App {
         let cy = y + ROW_H / 2.0;
         let right = x1 - 20.0;
         let draw_on_off = |on: bool, sw_enabled: bool, r_edge: f32| {
-            let (bw, bh) = (88.0, 30.0);
-            let box_r = rf(r_edge - bw, cy - bh / 2.0, r_edge, cy + bh / 2.0);
-            self.fill(box_r, 6.0, p.field);
-            self.stroke(box_r, 6.0, alpha(p.line, if sw_enabled { 0.90 } else { 0.45 }), 1.0);
+            // Modern Windows 11 Fluent pill toggle switch + crisp On/Off status label
+            let (sw_w, sw_h) = (44.0, 22.0);
+            let sw_r = rf(r_edge - sw_w, cy - sw_h / 2.0, r_edge, cy + sw_h / 2.0);
+            let lbl_r = rf(sw_r.left - 36.0, cy - 12.0, sw_r.left - 6.0, cy + 12.0);
+            let hit_r = rf(lbl_r.left, cy - 16.0, sw_r.right, cy + 16.0);
+            let sw_hot = sw_enabled && matches!(self.hot, Some(Hit::Opt(j, 100 | 101)) if j == e);
 
-            let seg_w = (bw - 8.0) / 2.0;
-            let on_r = rf(box_r.left + 3.0, box_r.top + 3.0, box_r.left + 3.0 + seg_w, box_r.bottom - 3.0);
-            let off_r = rf(on_r.right + 2.0, box_r.top + 3.0, box_r.right - 3.0, box_r.bottom - 3.0);
-
-            let on_hot = sw_enabled && self.hot == Some(Hit::Opt(e, 100));
-            let off_hot = sw_enabled && self.hot == Some(Hit::Opt(e, 101));
-
-            // 100% harmonized with system/wallpaper accent:
-            // On = lit with system accent; Off = muted neutral surface (clearly off, zero clashing colors).
-            let on_bg = if sw_enabled { p.accent } else { p.faint };
-            let off_bg = if !sw_enabled {
-                alpha(p.faint, 0.35)
-            } else if self.dark {
-                rgb(58, 58, 64)
+            let track_col = if on {
+                if sw_enabled { p.accent } else { alpha(p.faint, 0.45) }
+            } else if sw_hot {
+                p.card_hot
             } else {
-                rgb(218, 218, 224)
+                p.field
             };
-
-            if on {
-                self.fill(on_r, 4.0, on_bg);
-            } else if on_hot {
-                self.fill(on_r, 4.0, p.card_hot);
-            }
+            self.fill(sw_r, sw_h * 0.5, track_col);
             if !on {
-                self.fill(off_r, 4.0, off_bg);
-                self.stroke(off_r, 4.0, alpha(p.line, 0.85), 1.0);
-            } else if off_hot {
-                self.fill(off_r, 4.0, p.card_hot);
+                self.stroke(sw_r, sw_h * 0.5, if sw_hot { p.sub } else { p.faint }, 1.2);
             }
+            let knob_r = if sw_hot { 7.2 } else { 6.4 };
+            let kx = if on { sw_r.right - sw_h * 0.5 } else { sw_r.left + sw_h * 0.5 };
+            let knob_col = if on { p.on_accent } else if sw_enabled { p.text } else { p.faint };
+            self.circle(kx, cy, knob_r, knob_col);
 
-            let on_tc = if on {
-                if sw_enabled { p.on_accent } else { p.bg }
-            } else if on_hot {
-                p.text
-            } else {
-                p.faint
-            };
-            let off_tc = if !on {
-                if sw_enabled { p.text } else { p.faint }
-            } else if off_hot {
-                p.text
-            } else {
-                p.faint
-            };
+            let st_txt = if on { "On" } else { "Off" };
+            let st_col = if !sw_enabled { p.faint } else if on { p.text } else { p.sub };
+            self.text(st_txt, &self.fonts.small, lbl_r, st_col);
 
-            self.text("On", &self.fonts.pill, on_r, on_tc);
-            self.text("Off", &self.fonts.pill, off_r, off_tc);
             if sw_enabled {
-                self.push_hit(Hit::Opt(e, 100), on_r);
-                self.push_hit(Hit::Opt(e, 101), off_r);
+                self.push_hit(Hit::Opt(e, if on { 101 } else { 100 }), hit_r);
             }
         };
         match &it.kind {
@@ -1064,9 +1140,13 @@ impl App {
                     x += widths[o];
                 }
             }
-            Kind::Choice { opts, .. } => {
-                let cur = self.store.choice(it);
-                let widths: Vec<f32> = opts.iter().map(|(_, l)| self.text_w(l, &self.fonts.center) + 28.0).collect();
+            Kind::Choice { opts, .. } | Kind::LiveChoice { opts, .. } => {
+                let cur = match &it.kind {
+                    Kind::LiveChoice { id, .. } => model::live_choice_state(*id),
+                    _ => self.store.choice(it),
+                };
+                let pad = if opts.len() >= 5 { 18.0 } else { 24.0 };
+                let widths: Vec<f32> = opts.iter().map(|(_, l)| self.text_w(l, &self.fonts.center) + pad).collect();
                 let total: f32 = widths.iter().sum::<f32>() + 8.0;
                 let mut x = right - total;
                 let box_r = rf(x, cy - 17.0, right, cy + 17.0);
@@ -1100,8 +1180,18 @@ impl App {
                     model::Act::ShowSystemMode => ("Check", '\u{E9D9}'),
                     model::Act::GovApplyNow => ("Run now", '\u{E945}'),
                     model::Act::GovRestore => ("Restore", '\u{E777}'),
+                    model::Act::CalSignInGoogle => ("Google", '\u{E77B}'),
+                    model::Act::CalSignInMicrosoft => ("Outlook", '\u{E77B}'),
+                    model::Act::OpenCalendarOAuth => ("Client ID", '\u{E8D7}'),
+                    model::Act::CalSignOut => ("Sign out", '\u{F3B1}'),
                     model::Act::OpenCalendarFeeds => ("Feeds", '\u{E787}'),
                     model::Act::SyncCalendars => ("Sync now", '\u{E895}'),
+                    model::Act::EditDesktopWidgets => ("Edit", '\u{E70F}'),
+                    model::Act::OpenWidgetsIni => ("Edit INI", '\u{E70F}'),
+                    model::Act::ApplyWidgetPreset(_) => ("Apply", '\u{E73E}'),
+                    model::Act::ChooseWallpaper => ("Browse", '\u{EB9F}'),
+                    model::Act::ChooseSlideshowFolder => ("Folder", '\u{E8B7}'),
+                    model::Act::NextBackground => ("Next", '\u{E893}'),
                     _ => ("Open", '\u{E8A7}'),
                 };
                 let br = rf(right - 112.0, cy - 16.0, right, cy + 16.0);
@@ -1206,13 +1296,11 @@ fn restore_window(h: HWND) -> bool {
 
 fn trim_self() {
     use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
-    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    // SAFETY: compacting own process heap and trimming own working set is always safe.
+    // SAFETY: compacting freed process heap segments returns memory cleanly without spiking Memory Compression.
     unsafe {
         if let Ok(heap) = GetProcessHeap() {
-            HeapCompact(heap, HEAP_FLAGS(0));
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
         }
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
 
@@ -1404,7 +1492,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 a.live_sig = sig;
                 a.shell_ok = sig.0;
                 if !active {
-                    a.caret_on = false;
+                    a.set_caret(false);
                 }
             });
             if active {
@@ -1510,6 +1598,9 @@ pub fn run() -> i32 {
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
         let fonts = make_fonts(scale);
         let store = Store::new();
+        if let Some(ap) = store.get("shell", "animpreset") {
+            aether_core::anim::set_preset_str(&ap);
+        }
         let dark = want_dark(&store);
         let pages = model::pages();
         let wanted = want.or_else(|| crate::reg::get_string(crate::reg::OUR_KEY, REG_PAGE));
@@ -1529,6 +1620,9 @@ pub fn run() -> i32 {
                 total_h: 0.0,
                 scroll: 0.0,
                 scroll_to: 0.0,
+                anim_t: None,
+                page_t0: None,
+                anim_boost: false,
                 focus: None,
                 kb_focus: false,
                 hot: None,
@@ -1548,7 +1642,7 @@ pub fn run() -> i32 {
             app.rebuild();
             *a.borrow_mut() = Some(app);
         });
-        let _ = SetTimer(Some(h), T_CARET, 530, None);
+        // T_CARET is started on demand by App::set_caret(true) so idle CPU stays ~0%.
         let _ = SetTimer(Some(h), T_LIVE, 2000, None);
         if !restore_window(h) {
             // Initial size 1080x740 DIP centered in the work area.

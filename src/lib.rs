@@ -5,10 +5,17 @@
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
-pub mod sync;
-pub mod wide;
-pub mod log;
-pub mod reg;
+/// Foundational zero-bloat primitives (`app_frame`, `canvas`, `crash`, `fmt`, `ini`, `log`, `reg`, `sync`, `wide`).
+pub use aether_core as core;
+pub use aether_core::app_frame;
+pub use aether_core::canvas;
+pub use aether_core::crash;
+pub use aether_core::fmt;
+pub use aether_core::ini;
+pub use aether_core::log;
+pub use aether_core::reg;
+pub use aether_core::sync;
+pub use aether_core::wide;
 pub mod shell_ipc;
 /// Prelaunched/cloaked UWP splash window dismissal before Explorer teardown.
 pub mod uwp_cleanup;
@@ -36,6 +43,7 @@ pub mod shell;
 // Aplikasi berkas (aetherfiles).
 pub mod files;
 pub mod aether_settings;
+pub(crate) mod terminal_shell;
 
 // Pengganti aplikasi sistem Windows (versi AetherRS).
 pub mod taskmgr;
@@ -66,8 +74,6 @@ pub mod fastsearch;
 pub mod camera;
 /// Per-user Installer & Uninstaller (`aethersetup.exe`).
 pub mod installer;
-/// Window chrome shared by the AetherRS apps.
-pub mod app_frame;
 /// Switches, routing, and file-handler registration for the AetherRS apps.
 pub mod apps;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
@@ -78,3 +84,5 @@ pub use aether_theme as theme;
 pub use aether_tz as tz;
 /// Re-export of the zero-dependency RFC 5545 iCalendar parser (Google/Outlook/iCloud .ics).
 pub use aether_ical as ical;
+/// Re-export of the zero-dependency Desktop Widget SDK, declarative UI nodes, and board layout engine.
+pub use aether_widget_sdk as widget_sdk;

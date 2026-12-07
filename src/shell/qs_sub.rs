@@ -1,0 +1,1615 @@
+//! In-place Quick Settings sub-panels styled to match the Ethernet & Wi-Fi flyout (`wifi_draw`):
+//! - `SUB_BT`: Bluetooth (Scan, Connect/Disconnect, Unpair, and full inline PIN/Passkey/Confirm auth)
+//! - `SUB_AUDIO`: Sound output switcher (`IPolicyConfig`) + Per-App Volume Mixer
+//! - `SUB_VPN`: Windows RAS VPN switcher + inline username/password login prompt
+//! - `SUB_PROJECT`: Native multi-display topology (`SetDisplayConfig`)
+//! - `SUB_DISPLAY`: Monitor resolution, refresh rate & orientation switcher
+//! - `SUB_NIGHT`: Native Night Light toggle + live Kelvin color temperature slider
+//! - `SUB_ACCESS`: Real Accessibility toggles (Magnifier, Color filters, High contrast, Narrator, Sticky keys, Mono audio)
+//! - `SUB_NEARBY`: Nearby sharing mode selector (Off / My devices only / Everyone nearby)
+//! - `SUB_DEVICES`: Connected devices & installed printers overview
+//! - `SUB_CAST`: Wireless display / Cast helper (works without explorer.exe)
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::time::Instant;
+
+use windows::core::{Interface, GUID, HRESULT, PCWSTR};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1Brush, ID2D1StrokeStyle, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Media::Audio::{
+    eCommunications, eConsole, eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    ERole,
+};
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
+use windows_numerics::Vector2;
+
+use super::prelude::*;
+use super::qs_ops::{self, BtAuthKind, DisplaySummary, ProjectMode};
+use crate::sync::SyncCell;
+
+pub const SUB_NONE: i32 = 0;
+pub const SUB_BT: i32 = 1;
+pub const SUB_AUDIO: i32 = 2;
+pub const SUB_VPN: i32 = 3;
+pub const SUB_PROJECT: i32 = 4;
+pub const SUB_DISPLAY: i32 = 5;
+pub const SUB_NIGHT: i32 = 6;
+pub const SUB_ACCESS: i32 = 7;
+pub const SUB_NEARBY: i32 = 8;
+pub const SUB_DEVICES: i32 = 9;
+pub const SUB_CAST: i32 = 10;
+
+pub const SUB_ID_BACK: i32 = 700;
+pub const SUB_ID_TOGGLE: i32 = 701;
+pub const SUB_ID_SETTINGS: i32 = 702;
+pub const SUB_ID_BT_SCAN: i32 = 703;
+pub const SUB_ID_BT_AUTH_OK: i32 = 704;
+pub const SUB_ID_BT_AUTH_CANCEL: i32 = 705;
+pub const SUB_ID_NIGHT_SLIDER: i32 = 706;
+pub const SUB_ID_CAST_CONNECT: i32 = 707;
+pub const SUB_ID_VPN_LOGIN_OK: i32 = 708;
+pub const SUB_ID_VPN_LOGIN_CANCEL: i32 = 709;
+
+pub const SUB_ID_BT_BASE: i32 = 710; // 710..724 (15 devices)
+pub const SUB_ID_BT_RM_BASE: i32 = 725; // 725..739 (unpair button)
+pub const SUB_ID_AUD_DEV_BASE: i32 = 740; // 740..749
+pub const SUB_ID_AUD_MUTE_BASE: i32 = 750; // 750..765
+pub const SUB_ID_AUD_VOL_BASE: i32 = 770; // 770..785
+pub const SUB_ID_VPN_BASE: i32 = 790; // 790..804
+pub const SUB_ID_VPN_CRED_BASE: i32 = 805; // 805..819
+pub const SUB_ID_PROJ_BASE: i32 = 820; // 820..823
+pub const SUB_ID_DISP_HZ_BASE: i32 = 824; // 824..831
+pub const SUB_ID_DISP_ORI_BASE: i32 = 832; // 832..835
+pub const SUB_ID_ACC_BASE: i32 = 836; // 836..841
+pub const SUB_ID_NEARBY_BASE: i32 = 842; // 842..844
+pub const SUB_ID_VPN_USER_BOX: i32 = 845;
+pub const SUB_ID_VPN_PASS_BOX: i32 = 846;
+
+static ACTIVE_SUB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(SUB_NONE));
+static SUB_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static SUB_SCROLL_CUR: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static SUB_ANIM_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
+static SUB_LAST_TICK: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
+const SUB_ANIM_MS: f32 = 175.0;
+static APP_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static APP_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NIGHT_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NIGHT_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+
+// Inline text input state (Bluetooth PIN/Passkey & VPN Username/Password)
+static BT_PIN_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static VPN_CRED_TARGET: SyncCell<RefCell<Option<String>>> = SyncCell::new(RefCell::new(None));
+static VPN_USER_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static VPN_PASS_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static VPN_FOCUS_PASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+// Cached snapshots for sub-panels
+#[derive(Clone)]
+struct AudioOutDev {
+    id: String,
+    name: String,
+    is_default: bool,
+    glyph: u16,
+}
+
+#[derive(Clone)]
+struct AppSession {
+    pid: u32,
+    name: String,
+    vol: f32,
+    muted: bool,
+}
+
+static AUD_DEVS: SyncCell<RefCell<Vec<AudioOutDev>>> = SyncCell::new(RefCell::new(Vec::new()));
+static AUD_APPS: SyncCell<RefCell<Vec<AppSession>>> = SyncCell::new(RefCell::new(Vec::new()));
+static DISP_INFO: SyncCell<RefCell<Option<DisplaySummary>>> = SyncCell::new(RefCell::new(None));
+static PROJ_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static PRINTERS: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+pub fn is_open() -> bool {
+    ACTIVE_SUB.get() != SUB_NONE
+}
+
+pub fn close() {
+    ACTIVE_SUB.set(SUB_NONE);
+    SUB_SCROLL.set(0);
+    SUB_SCROLL_CUR.set(0.0);
+    SUB_ANIM_T0.set(None);
+    SUB_LAST_TICK.set(None);
+    BT_PIN_BUF.borrow_mut().clear();
+    *VPN_CRED_TARGET.borrow_mut() = None;
+    VPN_USER_BUF.borrow_mut().clear();
+    VPN_PASS_BUF.borrow_mut().clear();
+    qs_ops::bt_cancel_auth();
+}
+
+pub fn open(sub: i32) {
+    ACTIVE_SUB.set(sub);
+    SUB_SCROLL.set(0);
+    SUB_SCROLL_CUR.set(0.0);
+    SUB_ANIM_T0.set(Some(Instant::now()));
+    SUB_LAST_TICK.set(Some(Instant::now()));
+    BT_PIN_BUF.borrow_mut().clear();
+    *VPN_CRED_TARGET.borrow_mut() = None;
+    match sub {
+        SUB_BT => qs_ops::bt_refresh_fast(),
+        SUB_AUDIO => refresh_audio(),
+        SUB_VPN => qs_ops::vpn_refresh(),
+        SUB_PROJECT => PROJ_MODE.set(qs_ops::project_current_mode() as i32),
+        SUB_DISPLAY => *DISP_INFO.borrow_mut() = Some(qs_ops::display_query()),
+        SUB_DEVICES => {
+            qs_ops::bt_refresh_fast();
+            refresh_audio();
+            *PRINTERS.borrow_mut() = qs_ops::list_printers();
+        }
+        _ => {}
+    }
+    super::panel::panel_sub_anim_kick();
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
+}
+
+/// Advances sub-panel slide-in & smooth scroll; returns true while animation is still active.
+pub fn tick() -> bool {
+    if !is_open() {
+        return false;
+    }
+    let now = Instant::now();
+    let dt = SUB_LAST_TICK
+        .get()
+        .map(|p| now.duration_since(p).as_secs_f32())
+        .unwrap_or(0.008);
+    SUB_LAST_TICK.set(Some(now));
+
+    let mut active = false;
+    let dur = aether_core::anim::scale_ms(SUB_ANIM_MS);
+    if let Some(t0) = SUB_ANIM_T0.get() {
+        if dur > 0.0 && now.duration_since(t0).as_secs_f32() * 1000.0 < dur {
+            active = true;
+        } else {
+            SUB_ANIM_T0.set(None);
+        }
+    }
+    let tgt = SUB_SCROLL.get() as f32;
+    let cur = SUB_SCROLL_CUR.get();
+    if (tgt - cur).abs() > 0.35 {
+        SUB_SCROLL_CUR.set(aether_core::anim::exp_smooth(cur, tgt, 20.0, dt));
+        active = true;
+    } else if (tgt - cur).abs() > 0.0 {
+        SUB_SCROLL_CUR.set(tgt);
+    }
+    active
+}
+
+pub fn is_sub_id(id: i32) -> bool {
+    (700..=850).contains(&id)
+}
+
+pub fn is_drag_id(id: i32) -> bool {
+    id == SUB_ID_NIGHT_SLIDER || (SUB_ID_AUD_VOL_BASE..SUB_ID_AUD_VOL_BASE + 16).contains(&id)
+}
+
+pub fn refresh_bt() {
+    qs_ops::bt_refresh_fast();
+}
+
+/// Live label for the main Bluetooth Quick Settings tile.
+pub fn bt_tile_label(bt_on: bool) -> String {
+    if !bt_on {
+        return "Bluetooth".into();
+    }
+    let devs = qs_ops::bt_devices();
+    let conn: Vec<_> = devs.iter().filter(|d| d.connected).collect();
+    match conn.len() {
+        0 => "Not connected".into(),
+        1 => conn[0].name.clone(),
+        n => format!("{n} connected"),
+    }
+}
+
+pub fn on_wheel(delta: i32) -> bool {
+    if !is_open() {
+        return false;
+    }
+    let step = (delta as f32 / WHEEL_DELTA as f32 * sf(48.0)).round() as i32;
+    let ns = (SUB_SCROLL.get() - step).clamp(0, s(420.0));
+    SUB_SCROLL.set(ns);
+    SUB_LAST_TICK.set(Some(Instant::now()));
+    super::panel::panel_sub_anim_kick();
+    PAN_HOV.set(-1);
+    true
+}
+
+/// Handle keyboard input for inline Bluetooth PIN/Passkey & VPN Login fields.
+pub fn on_key(vk: u16) -> bool {
+    if !is_open() {
+        return false;
+    }
+    let sub = ACTIVE_SUB.get();
+    if sub == SUB_BT {
+        if let Some(prompt) = qs_ops::bt_auth_prompt() {
+            if vk == VK_ESCAPE.0 {
+                BT_PIN_BUF.borrow_mut().clear();
+                qs_ops::bt_cancel_auth();
+                return true;
+            }
+            if vk == VK_RETURN.0 {
+                let pin = BT_PIN_BUF.borrow().clone();
+                BT_PIN_BUF.borrow_mut().clear();
+                qs_ops::bt_submit_auth(pin);
+                return true;
+            }
+            if vk == VK_BACK.0 && matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) {
+                BT_PIN_BUF.borrow_mut().pop();
+                return true;
+            }
+        }
+    } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
+        if vk == VK_ESCAPE.0 {
+            *VPN_CRED_TARGET.borrow_mut() = None;
+            return true;
+        }
+        if vk == VK_TAB.0 {
+            VPN_FOCUS_PASS.set(!VPN_FOCUS_PASS.get());
+            return true;
+        }
+        if vk == VK_RETURN.0 {
+            if let Some(target) = VPN_CRED_TARGET.borrow_mut().take() {
+                let u = VPN_USER_BUF.borrow().clone();
+                let p = VPN_PASS_BUF.borrow().clone();
+                VPN_PASS_BUF.borrow_mut().clear();
+                qs_ops::vpn_toggle(target, false, Some(u), Some(p));
+            }
+            return true;
+        }
+        if vk == VK_BACK.0 {
+            if VPN_FOCUS_PASS.get() {
+                VPN_PASS_BUF.borrow_mut().pop();
+            } else {
+                VPN_USER_BUF.borrow_mut().pop();
+            }
+            return true;
+        }
+    }
+    if vk == VK_ESCAPE.0 {
+        close();
+        return true;
+    }
+    false
+}
+
+pub fn on_char(ch: u16) -> bool {
+    if !is_open() || ch < 0x20 {
+        return false;
+    }
+    let Some(c) = char::from_u32(ch as u32) else {
+        return false;
+    };
+    let sub = ACTIVE_SUB.get();
+    if sub == SUB_BT {
+        if let Some(prompt) = qs_ops::bt_auth_prompt() {
+            if matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) {
+                if prompt.kind == BtAuthKind::PasskeyInput && !c.is_ascii_digit() {
+                    return true;
+                }
+                let mut buf = BT_PIN_BUF.borrow_mut();
+                if buf.len() < 16 {
+                    buf.push(c);
+                }
+                return true;
+            }
+        }
+    } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
+        if VPN_FOCUS_PASS.get() {
+            let mut b = VPN_PASS_BUF.borrow_mut();
+            if b.len() < 64 {
+                b.push(c);
+            }
+        } else {
+            let mut b = VPN_USER_BUF.borrow_mut();
+            if b.len() < 64 {
+                b.push(c);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+// ============================================================================
+// Core Audio Output Device Switcher (IPolicyConfig) + Per-App Volume Mixer
+// ============================================================================
+
+const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+#[repr(C)]
+struct IPolicyConfigVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    _unused: [*const c_void; 10],
+    set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
+}
+
+fn set_default_audio_output(device_id: &str) -> bool {
+    unsafe {
+        let Ok(unk): windows::core::Result<windows::core::IUnknown> =
+            CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
+        else {
+            return false;
+        };
+        let mut ptr: *mut c_void = std::ptr::null_mut();
+        if unk.query(&IID_POLICY_CONFIG, &mut ptr).is_err() || ptr.is_null() {
+            return false;
+        }
+        let vtbl = &*(*(ptr as *const *const IPolicyConfigVtbl));
+        let wid = crate::wide::to_wide_z(device_id);
+        let r1 = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eConsole);
+        let _ = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eMultimedia);
+        let _ = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eCommunications);
+        (vtbl.release)(ptr);
+        r1.is_ok()
+    }
+}
+
+fn dev_friendly_name(dev: &IMMDevice) -> String {
+    let Ok(ps) = (unsafe { dev.OpenPropertyStore(STGM_READ) }) else {
+        return "Audio device".into();
+    };
+    let mut out = String::new();
+    if let Ok(mut v) = unsafe { ps.GetValue(&PKEY_Device_FriendlyName) } {
+        unsafe {
+            let p = v.Anonymous.Anonymous.Anonymous.pwszVal.0;
+            if v.Anonymous.Anonymous.vt.0 == VT_LPWSTR.0 && !p.is_null() {
+                let mut len = 0usize;
+                while len < 127 && *p.add(len) != 0 {
+                    len += 1;
+                }
+                out = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+            }
+            let _ = PropVariantClear(&mut v);
+        }
+    }
+    if out.is_empty() { "Audio device".into() } else { out }
+}
+
+fn dev_id_str(dev: &IMMDevice) -> String {
+    unsafe {
+        let Ok(p) = dev.GetId() else { return String::new() };
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
+    }
+}
+
+fn audio_glyph_for_name(name: &str) -> u16 {
+    let low = name.to_ascii_lowercase();
+    if low.contains("headphone") || low.contains("headset") || low.contains("earbud") || low.contains("buds") || low.contains("airpod") {
+        0xE7F6
+    } else if low.contains("hdmi") || low.contains("display") || low.contains("monitor") || low.contains("nvidia") || low.contains("amd") {
+        0xE7F4
+    } else if low.contains("bluetooth") {
+        0xE702
+    } else {
+        0xE7F5
+    }
+}
+
+fn proc_name_for_pid(pid: u32) -> String {
+    if pid == 0 {
+        return "System Sounds".into();
+    }
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return format!("App ({pid})");
+        };
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            h,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        if ok && len > 0 {
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            if let Some(stem) = std::path::Path::new(&full).file_stem().and_then(|s| s.to_str()) {
+                let mut chs = stem.chars();
+                if let Some(first) = chs.next() {
+                    return format!("{}{}", first.to_uppercase(), chs.as_str());
+                }
+            }
+        }
+        format!("App ({pid})")
+    }
+}
+
+pub fn refresh_audio() {
+    let mut devs = Vec::new();
+    let mut apps = Vec::new();
+    unsafe {
+        let Ok(en): windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return;
+        };
+        let def_dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok();
+        let def_id = def_dev.as_ref().map(dev_id_str).unwrap_or_default();
+
+        if let Ok(coll) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) {
+            let count = coll.GetCount().unwrap_or(0).min(12);
+            for i in 0..count {
+                if let Ok(d) = coll.Item(i) {
+                    let id = dev_id_str(&d);
+                    let name = dev_friendly_name(&d);
+                    let glyph = audio_glyph_for_name(&name);
+                    let is_default = !id.is_empty() && id == def_id;
+                    devs.push(AudioOutDev { id, name, is_default, glyph });
+                }
+            }
+        }
+
+        if let Some(dd) = def_dev {
+            if let Ok(mgr) = dd.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+                if let Ok(se) = mgr.GetSessionEnumerator() {
+                    let count = se.GetCount().unwrap_or(0).min(16);
+                    let mut seen_pids = Vec::new();
+                    for i in 0..count {
+                        if let Ok(ctrl) = se.GetSession(i) {
+                            let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                            let pid = c2.GetProcessId().unwrap_or(0);
+                            if seen_pids.contains(&pid) {
+                                continue;
+                            }
+                            let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+                            let vol = sav.GetMasterVolume().unwrap_or(1.0).clamp(0.0, 1.0);
+                            let muted = sav.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                            let name = if c2.IsSystemSoundsSession().is_ok() {
+                                "System Sounds".into()
+                            } else {
+                                proc_name_for_pid(pid)
+                            };
+                            seen_pids.push(pid);
+                            apps.push(AppSession { pid, name, vol, muted });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    *AUD_DEVS.borrow_mut() = devs;
+    *AUD_APPS.borrow_mut() = apps;
+}
+
+fn set_app_session_volume(pid: u32, vol: Option<f32>, toggle_mute: bool) {
+    unsafe {
+        let Ok(en): windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return;
+        };
+        let Ok(dd) = en.GetDefaultAudioEndpoint(eRender, eConsole) else { return };
+        let Ok(mgr) = dd.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return };
+        let Ok(se) = mgr.GetSessionEnumerator() else { return };
+        let count = se.GetCount().unwrap_or(0).min(24);
+        for i in 0..count {
+            if let Ok(ctrl) = se.GetSession(i) {
+                if let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() {
+                    if c2.GetProcessId().unwrap_or(u32::MAX) == pid {
+                        if let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() {
+                            if let Some(v) = vol {
+                                let _ = sav.SetMasterVolume(v.clamp(0.0, 1.0), std::ptr::null());
+                                if v > 0.0 {
+                                    let _ = sav.SetMute(false, std::ptr::null());
+                                }
+                            }
+                            if toggle_mute {
+                                let cur = sav.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                                let _ = sav.SetMute(!cur, std::ptr::null());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Shared Ethernet & Wi-Fi (`wifi_draw`) Drawing Primitives
+// ============================================================================
+
+fn draw_card(x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, fill: D2D1_COLOR_F, stroke: D2D1_COLOR_F) {
+    fill_rr(x0, y0, x1, y1, rad, fill, 1.0);
+    set_color(stroke, 1.0);
+    let rt_g = RT.borrow();
+    let br_g = BR.borrow();
+    if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+        let rr = D2D1_ROUNDED_RECT {
+            rect: rf(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5),
+            radiusX: rad,
+            radiusY: rad,
+        };
+        let brush: &ID2D1Brush = br;
+        unsafe { rt.DrawRoundedRectangle(&rr, brush, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+fn draw_toggle(cx: f32, cy: f32, on: bool, id: i32) {
+    let pal = *PALETTE.borrow();
+    let tw = sf(42.0);
+    let th = sf(22.0);
+    let x0 = cx - tw * 0.5;
+    let y0 = cy - th * 0.5;
+    pan_hit(x0 - sf(6.0), y0 - sf(6.0), x0 + tw + sf(6.0), y0 + th + sf(6.0), id);
+    let fill = if on { pal.accent } else { pal.chip };
+    fill_rr(x0, y0, x0 + tw, y0 + th, th * 0.5, fill, 1.0);
+    if !on {
+        set_color(pal.line, 1.0);
+        let rt_g = RT.borrow();
+        let br_g = BR.borrow();
+        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rf(x0 + 0.5, y0 + 0.5, x0 + tw - 0.5, y0 + th - 0.5),
+                radiusX: th * 0.5,
+                radiusY: th * 0.5,
+            };
+            let brush: &ID2D1Brush = br;
+            unsafe { rt.DrawRoundedRectangle(&rr, brush, 1.0, None::<&ID2D1StrokeStyle>) };
+        }
+    }
+    let kr = sf(7.0);
+    let kx = if on { x0 + tw - th * 0.5 } else { x0 + th * 0.5 };
+    let knob = if on {
+        rgba(255, 255, 255, 0.96)
+    } else if LIGHT.get() {
+        rgba(96, 102, 124, 0.92)
+    } else {
+        rgba(220, 226, 248, 0.88)
+    };
+    fill_rr(kx - kr, cy - kr, kx + kr, cy + kr, kr, knob, 1.0);
+}
+
+fn draw_slider_track(l: f32, r: f32, cy: f32, frac: f32, dim: bool, id: i32) {
+    let pal = *PALETTE.borrow();
+    let frac = frac.clamp(0.0, 1.0);
+    let bh = sf(4.0);
+    let kx = (l + frac * (r - l)).round();
+    let fill = if dim { pal.sub2 } else { pal.accent };
+    fill_rr(l, cy - bh * 0.5, r, cy + bh * 0.5, bh * 0.5, pal.track, 1.0);
+    if kx - l > bh {
+        fill_rr(l, cy - bh * 0.5, kx, cy + bh * 0.5, bh * 0.5, fill, 1.0);
+    }
+    let press = PAN_DOWN.get() == id;
+    let hot = press || PAN_HOV.get() == id;
+    let ko = sf(8.5);
+    let ki = if press { sf(4.0) } else if hot { sf(5.5) } else { sf(4.5) };
+    let disc = if LIGHT.get() { rgba(255, 255, 255, 1.0) } else { rgba(66, 72, 110, 1.0) };
+    fill_rr(kx - ko, cy - ko, kx + ko, cy + ko, ko, disc, 1.0);
+    let ring = D2D1_ELLIPSE { point: Vector2 { X: kx, Y: cy }, radiusX: ko - 0.5, radiusY: ko - 0.5 };
+    set_color(pal.line, 1.0);
+    {
+        let rt_g = RT.borrow();
+        let br_g = BR.borrow();
+        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+            let brush: &ID2D1Brush = br;
+            unsafe { rt.DrawEllipse(&ring, brush, 1.0, None::<&ID2D1StrokeStyle>) };
+        }
+    }
+    fill_rr(kx - ki, cy - ki, kx + ki, cy + ki, ki, fill, 1.0);
+}
+
+fn draw_pill_btn(x0: f32, y0: f32, x1: f32, y1: f32, label: &str, primary: bool, id: i32) {
+    let pal = *PALETTE.borrow();
+    let rad = sf(9.0);
+    if primary {
+        fill_rr(x0, y0, x1, y1, rad, pal.accent, 1.0);
+        pan_hover(x0, y0, x1, y1, rad, id);
+        text(label, TF_SC.borrow().as_ref(), x0, y0, x1, y1, QS_ON_INK, 1.0);
+    } else {
+        draw_card(x0, y0, x1, y1, rad, pal.chip, pal.line);
+        pan_hover(x0, y0, x1, y1, rad, id);
+        text(label, TF_SC.borrow().as_ref(), x0, y0, x1, y1, pal.text, 1.0);
+    }
+}
+
+fn clip_push(r: D2D_RECT_F) {
+    if let Some(rt) = RT.borrow().as_ref() {
+        unsafe { rt.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+    }
+}
+
+fn clip_pop() {
+    if let Some(rt) = RT.borrow().as_ref() {
+        unsafe { rt.PopAxisAlignedClip() };
+    }
+}
+
+// ============================================================================
+// Drawing (Ethernet & Wi-Fi visual language across all sub-panels)
+// ============================================================================
+
+pub fn draw(w: f32, h: f32) {
+    let sub = ACTIVE_SUB.get();
+    if sub == SUB_NONE {
+        return;
+    }
+    let pal = *PALETTE.borrow();
+    let dur = aether_core::anim::scale_ms(SUB_ANIM_MS);
+    let slide_x = if dur > 0.0 {
+        if let Some(t0) = SUB_ANIM_T0.get() {
+            let p = (Instant::now().duration_since(t0).as_secs_f32() * 1000.0 / dur).clamp(0.0, 1.0);
+            let e = if aether_core::anim::is_quality() {
+                aether_core::anim::ease_out_back(p, 0.35)
+            } else {
+                aether_core::anim::ease_out_cubic(p)
+            };
+            (1.0 - e) * sf(26.0)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let lx = sf(16.0) + slide_x;
+    let rx = w - sf(16.0) + slide_x;
+    let mut y = sf(14.0);
+
+    // ── Header ───────────────────────────────────────────────────────────────
+    let hdr_h = sf(44.0);
+    let hdr_cy = y + hdr_h * 0.5;
+    pan_hover(lx - sf(4.0), hdr_cy - sf(16.0), lx + sf(28.0), hdr_cy + sf(16.0), sf(10.0), SUB_ID_BACK);
+    glyph(0xE72B, TF_GLYPH_SM.borrow().as_ref(), lx + sf(12.0), hdr_cy, sf(9.0), pal.glyph, 1.0);
+
+    let (title, subtitle, has_toggle, toggle_on, footer_label): (&str, String, bool, bool, Option<&str>) = match sub {
+        SUB_BT => {
+            let bt_on = super::qs::RAD_BT.get() == 1;
+            let st = if qs_ops::bt_is_scanning() {
+                "Scanning...".into()
+            } else if !bt_on {
+                "Bluetooth is turned off".into()
+            } else {
+                let s = qs_ops::bt_status_text();
+                if !s.is_empty() {
+                    s
+                } else {
+                    let c = qs_ops::bt_devices().iter().filter(|d| d.connected).count();
+                    if c > 0 { format!("{c} connected") } else { "Ready to pair".into() }
+                }
+            };
+            ("Bluetooth", st, true, bt_on, Some("Bluetooth settings"))
+        }
+        SUB_AUDIO => ("Sound & Volume Mixer", "Output devices & app volume".into(), false, false, Some("Sound settings")),
+        SUB_VPN => {
+            let st = qs_ops::vpn_status_text();
+            let sub_s = if !st.is_empty() {
+                st
+            } else if qs_ops::vpn_is_any_connected() {
+                "Connected".into()
+            } else {
+                "Select a VPN to connect".into()
+            };
+            ("VPN", sub_s, false, false, Some("VPN settings"))
+        }
+        SUB_PROJECT => ("Project", "Choose display topology".into(), false, false, Some("Display settings")),
+        SUB_DISPLAY => {
+            let sub_s = DISP_INFO
+                .borrow()
+                .as_ref()
+                .map(|d| format!("{} × {} · {} Hz", d.width, d.height, d.hz))
+                .unwrap_or_else(|| "Primary display".into());
+            ("Display", sub_s, false, false, Some("Display settings"))
+        }
+        SUB_NIGHT => {
+            let on = super::nightlight::is_on();
+            let sub_s = if on {
+                format!("On · {}K warm tint", super::nightlight::current_kelvin())
+            } else {
+                "Off".into()
+            };
+            ("Night light", sub_s, true, on, Some("Night light settings"))
+        }
+        SUB_ACCESS => ("Accessibility", "Quick vision, hearing & input toggles".into(), false, false, Some("Accessibility settings")),
+        SUB_NEARBY => {
+            let lvl = qs_ops::nearby_level();
+            let s = match lvl {
+                1 => "My devices only",
+                2 => "Everyone nearby",
+                _ => "Off",
+            };
+            ("Nearby sharing", s.into(), false, false, Some("Nearby sharing settings"))
+        }
+        SUB_DEVICES => ("Devices", "Audio, Bluetooth & printers".into(), false, false, Some("Devices & printers settings")),
+        SUB_CAST => ("Cast", "Wireless displays & projection".into(), false, false, Some("Display settings")),
+        _ => ("Quick Settings", String::new(), false, false, None),
+    };
+
+    let title_r = if sub == SUB_BT {
+        rx - sf(88.0)
+    } else if has_toggle {
+        rx - sf(52.0)
+    } else {
+        rx
+    };
+    text(title, TF_BS.borrow().as_ref(), lx + sf(34.0), y + sf(2.0), title_r, y + sf(23.0), pal.text, 1.0);
+    text(&subtitle, TF_SUB.borrow().as_ref(), lx + sf(34.0), y + sf(23.0), title_r, y + sf(42.0), pal.sub, 1.0);
+
+    if sub == SUB_BT {
+        // Scan/Discover button beside Bluetooth toggle
+        let sx0 = rx - sf(84.0);
+        let sx1 = rx - sf(52.0);
+        pan_hover(sx0, hdr_cy - sf(15.0), sx1, hdr_cy + sf(15.0), sf(10.0), SUB_ID_BT_SCAN);
+        glyph(
+            0xE72C,
+            TF_GLYPH_SM.borrow().as_ref(),
+            (sx0 + sx1) * 0.5,
+            hdr_cy,
+            sf(9.0),
+            if qs_ops::bt_is_scanning() { pal.accent_ink } else { pal.glyph },
+            1.0,
+        );
+    }
+    if has_toggle {
+        draw_toggle(rx - sf(22.0), hdr_cy, toggle_on, SUB_ID_TOGGLE);
+    }
+
+    y += hdr_h + sf(8.0);
+    fill_rr(lx, y, rx, y + 1.0, 0.0, pal.sep, 1.0);
+    y += sf(12.0);
+
+    let foot_h = if footer_label.is_some() { sf(48.0) } else { sf(12.0) };
+    let body_top = y;
+    let body_bot = h - foot_h;
+
+    // ── Body (clipped & scrollable) ──────────────────────────────────────────
+    clip_push(rf(0.0, body_top, w, body_bot));
+    let mut cy_pos = body_top - SUB_SCROLL_CUR.get();
+
+    match sub {
+        SUB_BT => draw_bt_body(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_AUDIO => draw_audio_body(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_VPN => draw_vpn_body(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_PROJECT => draw_project_body(lx, rx, &mut cy_pos),
+        SUB_DISPLAY => draw_display_body(lx, rx, &mut cy_pos),
+        SUB_NIGHT => draw_night_body(lx, rx, &mut cy_pos),
+        SUB_ACCESS => draw_access_body(lx, rx, &mut cy_pos),
+        SUB_NEARBY => draw_nearby_body(lx, rx, &mut cy_pos),
+        SUB_DEVICES => draw_devices_body(lx, rx, &mut cy_pos),
+        SUB_CAST => draw_cast_body(lx, rx, &mut cy_pos),
+        _ => {}
+    }
+
+    clip_pop();
+
+    // ── Footer (Settings gear link) ──────────────────────────────────────────
+    if let Some(lbl) = footer_label {
+        let f_sep = h - sf(48.0);
+        fill_rr(lx, f_sep, rx, f_sep + 1.0, 0.0, pal.sep, 1.0);
+        let fy0 = f_sep + sf(6.0);
+        let fy1 = h - sf(8.0);
+        let fcy = (fy0 + fy1) * 0.5;
+        pan_hover(lx, fy0, rx, fy1, sf(10.0), SUB_ID_SETTINGS);
+        glyph(0xE713, TF_GLYPH_SM.borrow().as_ref(), lx + sf(16.0), fcy, sf(9.0), pal.glyph, 1.0);
+        text(lbl, TF_S.borrow().as_ref(), lx + sf(36.0), fy0, rx - sf(26.0), fy1, pal.text, 1.0);
+        glyph(0xE76C, TF_GLYPH_SM.borrow().as_ref(), rx - sf(12.0), fcy, sf(8.0), pal.sub, 1.0);
+    }
+}
+
+fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
+    let pal = *PALETTE.borrow();
+    let bt_on = super::qs::RAD_BT.get() == 1;
+
+    // Inline Pairing / Auth Card (PIN / Passkey / Numeric Comparison)
+    if let Some(prompt) = qs_ops::bt_auth_prompt() {
+        let needs_input = matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput);
+        let ch = if needs_input { sf(128.0) } else { sf(116.0) };
+        let c1 = *y + ch;
+        draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.accent);
+        text(
+            &format!("Pair {}", prompt.device_name),
+            TF_BS.borrow().as_ref(),
+            lx + sf(14.0),
+            *y + sf(10.0),
+            rx - sf(14.0),
+            *y + sf(30.0),
+            pal.text,
+            1.0,
+        );
+
+        let desc = match prompt.kind {
+            BtAuthKind::LegacyPin => "Enter PIN / password for this device:",
+            BtAuthKind::PasskeyInput => "Enter numeric passkey for this device:",
+            BtAuthKind::NumericCompare => "Confirm this code matches on the device:",
+            BtAuthKind::PasskeyDisplay => "Type this passkey on the device:",
+        };
+        text(desc, TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(30.0), rx - sf(14.0), *y + sf(48.0), pal.sub, 1.0);
+
+        if needs_input {
+            let bx0 = lx + sf(14.0);
+            let bx1 = rx - sf(14.0);
+            let by0 = *y + sf(52.0);
+            let by1 = by0 + sf(30.0);
+            draw_card(bx0, by0, bx1, by1, sf(8.0), pal.track, pal.accent);
+            let pin = BT_PIN_BUF.borrow().clone();
+            let shown = if pin.is_empty() { "Type PIN and press Enter...".to_string() } else { format!("{pin}|") };
+            text(
+                &shown,
+                TF_S.borrow().as_ref(),
+                bx0 + sf(10.0),
+                by0,
+                bx1 - sf(10.0),
+                by1,
+                if pin.is_empty() { pal.sub } else { pal.text },
+                1.0,
+            );
+        } else if let Some(code) = &prompt.code {
+            text(
+                code,
+                TF_T2.borrow().as_ref(),
+                lx + sf(14.0),
+                *y + sf(50.0),
+                rx - sf(14.0),
+                *y + sf(78.0),
+                pal.accent_ink,
+                1.0,
+            );
+        }
+
+        let btn_y0 = c1 - sf(38.0);
+        let btn_y1 = c1 - sf(10.0);
+        let mid = (lx + rx) * 0.5;
+        if prompt.kind != BtAuthKind::PasskeyDisplay {
+            draw_pill_btn(lx + sf(14.0), btn_y0, mid - sf(4.0), btn_y1, "Pair", true, SUB_ID_BT_AUTH_OK);
+            draw_pill_btn(mid + sf(4.0), btn_y0, rx - sf(14.0), btn_y1, "Cancel", false, SUB_ID_BT_AUTH_CANCEL);
+        } else {
+            draw_pill_btn(lx + sf(14.0), btn_y0, rx - sf(14.0), btn_y1, "Cancel", false, SUB_ID_BT_AUTH_CANCEL);
+        }
+        *y = c1 + sf(12.0);
+    }
+
+    if !bt_on {
+        draw_card(lx, *y, rx, *y + sf(64.0), sf(12.0), pal.chip, pal.line);
+        glyph(0xE702, TF_GLYPH.borrow().as_ref(), lx + sf(26.0), *y + sf(32.0), sf(13.0), pal.sub, 1.0);
+        text("Bluetooth is off", TF_BS.borrow().as_ref(), lx + sf(50.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
+        text("Turn on Bluetooth to connect or pair devices", TF_SUB.borrow().as_ref(), lx + sf(50.0), *y + sf(32.0), rx - sf(14.0), *y + sf(52.0), pal.sub, 1.0);
+        return;
+    }
+
+    let devs = qs_ops::bt_devices();
+    if devs.is_empty() {
+        draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
+        text("No Bluetooth devices found", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
+        text("Click the scan button above to discover nearby devices", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(33.0), rx - sf(14.0), *y + sf(54.0), pal.sub, 1.0);
+        return;
+    }
+
+    let mut drew_avail_hdr = false;
+    for (i, d) in devs.iter().take(15).enumerate() {
+        if !d.remembered && !drew_avail_hdr {
+            drew_avail_hdr = true;
+            *y += sf(4.0);
+            text("Nearby devices", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+            *y += sf(20.0);
+        }
+        let id = SUB_ID_BT_BASE + i as i32;
+        let rm_id = SUB_ID_BT_RM_BASE + i as i32;
+        let row_h = if d.connected { sf(62.0) } else { sf(50.0) };
+        let r1 = *y + row_h - sf(6.0);
+        let cy = (*y + r1) * 0.5;
+        let main_r = if d.remembered { rx - sf(36.0) } else { rx };
+
+        if r1 > vt && *y < vb {
+            if d.connected {
+                draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, pal.line);
+            }
+            let ct = (*y).max(vt);
+            let cb = r1.min(vb);
+            if cb > ct {
+                pan_hit(lx, ct, main_r, cb, id);
+                if PAN_DOWN.get() == id {
+                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.press, 1.0);
+                } else if PAN_HOV.get() == id {
+                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.hover, 1.0);
+                }
+            }
+
+            glyph(
+                d.glyph,
+                TF_GLYPH.borrow().as_ref(),
+                lx + sf(24.0),
+                cy,
+                sf(12.0),
+                if d.connected { pal.accent_ink } else { pal.glyph },
+                1.0,
+            );
+            let name_top = if d.connected { *y + sf(9.0) } else { *y + sf(4.0) };
+            let fmt = if d.connected { TF_BS.borrow() } else { TF_S.borrow() };
+            text(&d.name, fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(12.0), name_top + sf(20.0), pal.text, 1.0);
+
+            let st_s = if d.connected {
+                "Connected · Click to disconnect"
+            } else if d.remembered {
+                "Paired · Click to connect"
+            } else {
+                "Available · Click to pair"
+            };
+            text(
+                st_s,
+                TF_SUB.borrow().as_ref(),
+                lx + sf(48.0),
+                name_top + sf(19.0),
+                main_r - sf(12.0),
+                r1 - sf(4.0),
+                if d.connected { pal.accent_ink } else { pal.sub },
+                1.0,
+            );
+
+            if d.remembered && cb > ct {
+                pan_hit(main_r, ct, rx, cb, rm_id);
+                if PAN_HOV.get() == rm_id || PAN_DOWN.get() == rm_id {
+                    fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(4.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
+                }
+                glyph(
+                    0xE74D, // Delete / Unpair
+                    TF_GLYPH_SM.borrow().as_ref(),
+                    (main_r + rx) * 0.5,
+                    cy,
+                    sf(8.5),
+                    pal.sub,
+                    1.0,
+                );
+            }
+        }
+        *y += row_h;
+    }
+}
+
+fn draw_audio_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
+    let pal = *PALETTE.borrow();
+    text("Output devices", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+
+    let devs = AUD_DEVS.borrow();
+    let dev_h = sf(44.0);
+    for (i, d) in devs.iter().take(6).enumerate() {
+        let id = SUB_ID_AUD_DEV_BASE + i as i32;
+        let r1 = *y + dev_h - sf(6.0);
+        let cy = (*y + r1) * 0.5;
+        if r1 > vt && *y < vb {
+            if d.is_default {
+                draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.line);
+                fill_rr(lx + sf(3.0), *y + sf(8.0), lx + sf(6.0), r1 - sf(8.0), sf(2.0), pal.accent, 1.0);
+            }
+            let ct = (*y).max(vt);
+            let cb = r1.min(vb);
+            if cb > ct {
+                pan_hit(lx, ct, rx, cb, id);
+                if PAN_DOWN.get() == id {
+                    fill_rr(lx, *y, rx, r1, sf(11.0), pal.press, 1.0);
+                } else if PAN_HOV.get() == id {
+                    fill_rr(lx, *y, rx, r1, sf(11.0), pal.hover, 1.0);
+                }
+            }
+            glyph(d.glyph, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(11.0), if d.is_default { pal.accent_ink } else { pal.glyph }, 1.0);
+            let fmt = if d.is_default { TF_BS.borrow() } else { TF_S.borrow() };
+            text(&d.name, fmt.as_ref(), lx + sf(44.0), *y, rx - sf(28.0), r1, pal.text, 1.0);
+            if d.is_default {
+                glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
+            }
+        }
+        *y += dev_h;
+    }
+
+    *y += sf(6.0);
+    fill_rr(lx, *y, rx, *y + 1.0, 0.0, pal.sep, 1.0);
+    *y += sf(10.0);
+    text("App volume mixer", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+
+    let apps = AUD_APPS.borrow();
+    if apps.is_empty() {
+        draw_card(lx, *y, rx, *y + sf(48.0), sf(11.0), pal.chip, pal.line);
+        text("No active audio apps", TF_S.borrow().as_ref(), lx + sf(14.0), *y, rx - sf(14.0), *y + sf(48.0), pal.sub, 1.0);
+        return;
+    }
+
+    let app_h = sf(56.0);
+    let bar_l = lx + sf(42.0);
+    let bar_r = rx - sf(44.0);
+    APP_BAR_L.set(bar_l);
+    APP_BAR_R.set(bar_r);
+
+    for (i, a) in apps.iter().take(12).enumerate() {
+        let mute_id = SUB_ID_AUD_MUTE_BASE + i as i32;
+        let vol_id = SUB_ID_AUD_VOL_BASE + i as i32;
+        let r1 = *y + app_h - sf(6.0);
+        if r1 > vt && *y < vb {
+            draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.line);
+            text(&a.name, TF_S.borrow().as_ref(), bar_l, *y + sf(5.0), rx - sf(12.0), *y + sf(23.0), pal.text, 1.0);
+            let scy = *y + sf(34.0);
+            let ct = (*y).max(vt);
+            let cb = r1.min(vb);
+            if cb > ct {
+                pan_hit(lx + sf(6.0), (scy - sf(14.0)).max(vt), lx + sf(34.0), (scy + sf(14.0)).min(vb), mute_id);
+                if PAN_HOV.get() == mute_id {
+                    fill_rr(lx + sf(6.0), scy - sf(14.0), lx + sf(34.0), scy + sf(14.0), sf(8.0), pal.hover, 1.0);
+                }
+                pan_hit(bar_l - sf(8.0), (scy - sf(14.0)).max(vt), bar_r + sf(8.0), (scy + sf(14.0)).min(vb), vol_id);
+            }
+            let mg = if a.muted || a.vol <= 0.001 { 0xE74F } else { 0xE767 };
+            glyph(mg, TF_GLYPH_SM.borrow().as_ref(), lx + sf(20.0), scy, sf(9.5), if a.muted { pal.sub } else { pal.glyph }, 1.0);
+            draw_slider_track(bar_l, bar_r, scy, a.vol, a.muted, vol_id);
+            let pct = format!("{}%", (a.vol * 100.0).round() as i32);
+            text(&pct, TF_SUB.borrow().as_ref(), rx - sf(38.0), scy - sf(10.0), rx - sf(8.0), scy + sf(10.0), pal.sub, 1.0);
+        }
+        *y += app_h;
+    }
+}
+
+fn draw_vpn_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
+    let pal = *PALETTE.borrow();
+
+    // Optional inline Username / Password login card
+    if let Some(target) = VPN_CRED_TARGET.borrow().clone() {
+        let ch = sf(154.0);
+        let c1 = *y + ch;
+        draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.accent);
+        text(&format!("Sign in to {target}"), TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(10.0), rx - sf(14.0), *y + sf(30.0), pal.text, 1.0);
+
+        let bx0 = lx + sf(14.0);
+        let bx1 = rx - sf(14.0);
+        let u0 = *y + sf(34.0);
+        let u1 = u0 + sf(28.0);
+        let focus_pass = VPN_FOCUS_PASS.get();
+        draw_card(bx0, u0, bx1, u1, sf(8.0), pal.track, if !focus_pass { pal.accent } else { pal.line });
+        pan_hit(bx0, u0, bx1, u1, SUB_ID_VPN_USER_BOX);
+        let u_txt = VPN_USER_BUF.borrow().clone();
+        let u_show = if u_txt.is_empty() { "Username".to_string() } else if !focus_pass { format!("{u_txt}|") } else { u_txt.clone() };
+        text(&u_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), u0, bx1 - sf(10.0), u1, if u_txt.is_empty() { pal.sub } else { pal.text }, 1.0);
+
+        let p0 = u1 + sf(8.0);
+        let p1 = p0 + sf(28.0);
+        draw_card(bx0, p0, bx1, p1, sf(8.0), pal.track, if focus_pass { pal.accent } else { pal.line });
+        pan_hit(bx0, p0, bx1, p1, SUB_ID_VPN_PASS_BOX);
+        let p_len = VPN_PASS_BUF.borrow().chars().count();
+        let p_show = if p_len == 0 {
+            "Password".to_string()
+        } else if focus_pass {
+            format!("{}|", "•".repeat(p_len))
+        } else {
+            "•".repeat(p_len)
+        };
+        text(&p_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), p0, bx1 - sf(10.0), p1, if p_len == 0 { pal.sub } else { pal.text }, 1.0);
+
+        let by0 = c1 - sf(38.0);
+        let by1 = c1 - sf(10.0);
+        let mid = (lx + rx) * 0.5;
+        draw_pill_btn(lx + sf(14.0), by0, mid - sf(4.0), by1, "Connect", true, SUB_ID_VPN_LOGIN_OK);
+        draw_pill_btn(mid + sf(4.0), by0, rx - sf(14.0), by1, "Cancel", false, SUB_ID_VPN_LOGIN_CANCEL);
+        *y = c1 + sf(12.0);
+    }
+
+    let list = qs_ops::vpn_entries();
+    if list.is_empty() {
+        draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
+        text("No VPN profiles configured", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
+        text("Add a VPN connection in VPN settings below", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(34.0), rx - sf(14.0), *y + sf(54.0), pal.sub, 1.0);
+        return;
+    }
+
+    for (i, v) in list.iter().take(15).enumerate() {
+        let id = SUB_ID_VPN_BASE + i as i32;
+        let cred_id = SUB_ID_VPN_CRED_BASE + i as i32;
+        let row_h = sf(56.0);
+        let r1 = *y + row_h - sf(6.0);
+        let cy = (*y + r1) * 0.5;
+        let main_r = if !v.connected { rx - sf(38.0) } else { rx };
+        if r1 > vt && *y < vb {
+            if v.connected {
+                draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, pal.line);
+            }
+            let ct = (*y).max(vt);
+            let cb = r1.min(vb);
+            if cb > ct {
+                pan_hit(lx, ct, main_r, cb, id);
+                if PAN_HOV.get() == id {
+                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.hover, 1.0);
+                }
+            }
+            glyph(0xE705, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(12.0), if v.connected { pal.accent_ink } else { pal.glyph }, 1.0);
+            let fmt = if v.connected { TF_BS.borrow() } else { TF_S.borrow() };
+            text(&v.name, fmt.as_ref(), lx + sf(48.0), *y + sf(6.0), main_r - sf(10.0), *y + sf(26.0), pal.text, 1.0);
+            text(
+                if v.connected { "Connected · Click to disconnect" } else { "Disconnected · Click to connect" },
+                TF_SUB.borrow().as_ref(),
+                lx + sf(48.0),
+                *y + sf(26.0),
+                main_r - sf(10.0),
+                r1 - sf(4.0),
+                if v.connected { pal.accent_ink } else { pal.sub },
+                1.0,
+            );
+            if !v.connected && cb > ct {
+                pan_hit(main_r, ct, rx, cb, cred_id);
+                if PAN_HOV.get() == cred_id {
+                    fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(4.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
+                }
+                glyph(0xE8D7, TF_GLYPH_SM.borrow().as_ref(), (main_r + rx) * 0.5, cy, sf(9.0), pal.sub, 1.0);
+            }
+        }
+        *y += row_h;
+    }
+}
+
+fn draw_project_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let cur = PROJ_MODE.get();
+    let items: [(i32, u16, &str, &str); 4] = [
+        (0, 0xE7F4, "PC screen only", "Show display on primary screen only"),
+        (1, 0xE7F8, "Duplicate", "Mirror the same screen on both displays"),
+        (2, 0xE7F7, "Extend", "Span your desktop across displays"),
+        (3, 0xE7F3, "Second screen only", "Show display on external monitor only"),
+    ];
+    for (idx, ic, title, sub) in items {
+        let id = SUB_ID_PROJ_BASE + idx;
+        let r1 = *y + sf(58.0);
+        let cy = (*y + r1) * 0.5;
+        let active = cur == idx;
+        draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, if active { pal.accent } else { pal.line });
+        if active {
+            fill_rr(lx + sf(3.0), *y + sf(10.0), lx + sf(6.0), r1 - sf(10.0), sf(2.0), pal.accent, 1.0);
+        }
+        pan_hover(lx, *y, rx, r1, sf(12.0), id);
+        glyph(ic, TF_GLYPH.borrow().as_ref(), lx + sf(26.0), cy, sf(12.0), if active { pal.accent_ink } else { pal.glyph }, 1.0);
+        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
+        text(title, fmt.as_ref(), lx + sf(50.0), *y + sf(9.0), rx - sf(28.0), *y + sf(29.0), pal.text, 1.0);
+        text(sub, TF_SUB.borrow().as_ref(), lx + sf(50.0), *y + sf(29.0), rx - sf(28.0), r1 - sf(6.0), pal.sub, 1.0);
+        if active {
+            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
+        }
+        *y = r1 + sf(8.0);
+    }
+}
+
+fn draw_display_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let info = DISP_INFO.borrow().clone().unwrap_or(DisplaySummary {
+        width: 0,
+        height: 0,
+        hz: 60,
+        orientation: 0,
+        avail_hz: vec![60],
+    });
+
+    text("Refresh rate", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+
+    let hz_list: Vec<u32> = info.avail_hz.iter().copied().take(8).collect();
+    let cols = 3usize;
+    let gap = sf(8.0);
+    let cw = (rx - lx - gap * (cols as f32 - 1.0)) / cols as f32;
+    let ch = sf(38.0);
+    for (i, hz) in hz_list.iter().enumerate() {
+        let col = i % cols;
+        let row = i / cols;
+        let x0 = lx + col as f32 * (cw + gap);
+        let y0 = *y + row as f32 * (ch + gap);
+        let active = *hz == info.hz;
+        let id = SUB_ID_DISP_HZ_BASE + i as i32;
+        if active {
+            fill_rr(x0, y0, x0 + cw, y0 + ch, sf(10.0), pal.accent, 1.0);
+            pan_hover(x0, y0, x0 + cw, y0 + ch, sf(10.0), id);
+            text(&format!("{hz} Hz"), TF_SC.borrow().as_ref(), x0, y0, x0 + cw, y0 + ch, QS_ON_INK, 1.0);
+        } else {
+            draw_card(x0, y0, x0 + cw, y0 + ch, sf(10.0), pal.chip, pal.line);
+            pan_hover(x0, y0, x0 + cw, y0 + ch, sf(10.0), id);
+            text(&format!("{hz} Hz"), TF_SC.borrow().as_ref(), x0, y0, x0 + cw, y0 + ch, pal.text, 1.0);
+        }
+    }
+    let rows = (hz_list.len().max(1) + cols - 1) / cols;
+    *y += rows as f32 * (ch + gap) + sf(8.0);
+
+    text("Display orientation", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+
+    let oris = [(0u32, "Landscape"), (1, "Portrait"), (2, "Landscape (flipped)"), (3, "Portrait (flipped)")];
+    for (o, label) in oris {
+        let id = SUB_ID_DISP_ORI_BASE + o as i32;
+        let r1 = *y + sf(40.0);
+        let active = info.orientation == o;
+        if active {
+            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.accent);
+        } else {
+            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
+        }
+        pan_hover(lx, *y, rx, r1, sf(10.0), id);
+        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
+        text(label, fmt.as_ref(), lx + sf(14.0), *y, rx - sf(28.0), r1, pal.text, 1.0);
+        if active {
+            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), (*y + r1) * 0.5, sf(9.0), pal.accent_ink, 1.0);
+        }
+        *y = r1 + sf(6.0);
+    }
+}
+
+fn draw_night_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let on = super::nightlight::is_on();
+    let kelvin = super::nightlight::current_kelvin().clamp(1500, 6500);
+    // Warmth fraction: 0.0 = 6500K (cool), 1.0 = 1500K (warmest)
+    let warmth = (6500.0 - kelvin as f32) / (6500.0 - 1500.0);
+
+    let c1 = *y + sf(86.0);
+    draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.line);
+    text("Color temperature", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(70.0), *y + sf(32.0), pal.text, 1.0);
+    text(&format!("{kelvin}K"), TF_BS.borrow().as_ref(), rx - sf(70.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.accent_ink, 1.0);
+
+    let bl = lx + sf(16.0);
+    let br = rx - sf(16.0);
+    NIGHT_BAR_L.set(bl);
+    NIGHT_BAR_R.set(br);
+    let scy = *y + sf(52.0);
+    pan_hit(bl - sf(8.0), scy - sf(14.0), br + sf(8.0), scy + sf(14.0), SUB_ID_NIGHT_SLIDER);
+    draw_slider_track(bl, br, scy, warmth, !on, SUB_ID_NIGHT_SLIDER);
+
+    text("Cool (6500K)", TF_SUB.borrow().as_ref(), bl, *y + sf(64.0), (bl + br) * 0.5, c1 - sf(4.0), pal.sub, 1.0);
+    text("Warm (1500K)", TF_SUB.borrow().as_ref(), (bl + br) * 0.5, *y + sf(64.0), br, c1 - sf(4.0), pal.sub, 1.0);
+    *y = c1 + sf(12.0);
+
+    let c2 = *y + sf(56.0);
+    draw_card(lx, *y, rx, c2, sf(12.0), pal.chip, pal.line);
+    text("Schedule & fine tuning", TF_S.borrow().as_ref(), lx + sf(14.0), *y + sf(8.0), rx - sf(14.0), *y + sf(28.0), pal.text, 1.0);
+    text("Open Night light settings below for automatic schedule", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(28.0), rx - sf(14.0), c2 - sf(6.0), pal.sub, 1.0);
+}
+
+fn draw_access_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let items: [(i32, u16, &str, bool); 6] = [
+        (0, 0xE71E, "Magnifier", qs_ops::acc_magnifier_on()),
+        (1, 0xE790, "Color filters", qs_ops::acc_color_filter_on()),
+        (2, 0xE793, "High contrast", qs_ops::acc_high_contrast_on()),
+        (3, 0xE720, "Narrator", qs_ops::acc_narrator_on()),
+        (4, 0xE765, "Sticky keys", qs_ops::acc_sticky_keys_on()),
+        (5, 0xE767, "Mono audio", qs_ops::acc_mono_audio_on()),
+    ];
+    for (idx, ic, label, on) in items {
+        let id = SUB_ID_ACC_BASE + idx;
+        let r1 = *y + sf(44.0);
+        let cy = (*y + r1) * 0.5;
+        draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.line);
+        glyph(ic, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(11.0), if on { pal.accent_ink } else { pal.glyph }, 1.0);
+        text(label, TF_S.borrow().as_ref(), lx + sf(46.0), *y, rx - sf(64.0), r1, pal.text, 1.0);
+        draw_toggle(rx - sf(28.0), cy, on, id);
+        *y = r1 + sf(6.0);
+    }
+}
+
+fn draw_nearby_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let cur = qs_ops::nearby_level();
+    let items = [
+        (0u32, "Off", "Disable nearby sharing"),
+        (1, "My devices only", "Share with devices signed in with your account"),
+        (2, "Everyone nearby", "Share and receive content with anyone nearby"),
+    ];
+    for (lvl, title, sub) in items {
+        let id = SUB_ID_NEARBY_BASE + lvl as i32;
+        let r1 = *y + sf(56.0);
+        let cy = (*y + r1) * 0.5;
+        let active = cur == lvl;
+        draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, if active { pal.accent } else { pal.line });
+        pan_hover(lx, *y, rx, r1, sf(12.0), id);
+        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
+        text(title, fmt.as_ref(), lx + sf(14.0), *y + sf(8.0), rx - sf(28.0), *y + sf(28.0), pal.text, 1.0);
+        text(sub, TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(28.0), rx - sf(28.0), r1 - sf(6.0), pal.sub, 1.0);
+        if active {
+            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
+        }
+        *y = r1 + sf(8.0);
+    }
+}
+
+fn draw_devices_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+
+    text("Connected Bluetooth", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+    let bts: Vec<_> = qs_ops::bt_devices().into_iter().filter(|d| d.connected).collect();
+    if bts.is_empty() {
+        draw_card(lx, *y, rx, *y + sf(38.0), sf(10.0), pal.chip, pal.line);
+        text("No active Bluetooth devices", TF_S.borrow().as_ref(), lx + sf(14.0), *y, rx - sf(14.0), *y + sf(38.0), pal.sub, 1.0);
+        *y += sf(46.0);
+    } else {
+        for d in bts.iter().take(3) {
+            let r1 = *y + sf(40.0);
+            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
+            glyph(d.glyph, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (*y + r1) * 0.5, sf(10.5), pal.accent_ink, 1.0);
+            text(&d.name, TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
+            *y = r1 + sf(6.0);
+        }
+        *y += sf(4.0);
+    }
+
+    text("Printers", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
+    *y += sf(20.0);
+    let printers = PRINTERS.borrow();
+    if printers.is_empty() {
+        draw_card(lx, *y, rx, *y + sf(38.0), sf(10.0), pal.chip, pal.line);
+        text("No printers installed", TF_S.borrow().as_ref(), lx + sf(14.0), *y, rx - sf(14.0), *y + sf(38.0), pal.sub, 1.0);
+    } else {
+        for p in printers.iter().take(5) {
+            let r1 = *y + sf(40.0);
+            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
+            glyph(0xE749, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (*y + r1) * 0.5, sf(10.5), pal.glyph, 1.0);
+            text(p, TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
+            *y = r1 + sf(6.0);
+        }
+    }
+}
+
+fn draw_cast_body(lx: f32, rx: f32, y: &mut f32) {
+    let pal = *PALETTE.borrow();
+    let c1 = *y + sf(84.0);
+    draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.line);
+    glyph(0xE7F3, TF_GLYPH.borrow().as_ref(), lx + sf(26.0), *y + sf(34.0), sf(13.0), pal.accent_ink, 1.0);
+    text("Wireless displays & audio", TF_BS.borrow().as_ref(), lx + sf(50.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
+    text("Cast your screen to Miracast TVs, monitors, or docks", TF_SUB.borrow().as_ref(), lx + sf(50.0), *y + sf(34.0), rx - sf(14.0), c1 - sf(10.0), pal.sub, 1.0);
+    *y = c1 + sf(12.0);
+    draw_pill_btn(lx, *y, rx, *y + sf(38.0), "Connect to a wireless display", true, SUB_ID_CAST_CONNECT);
+}
+
+// ============================================================================
+// Activation & Slider Drag Handling
+// ============================================================================
+
+pub fn activate(id: i32) -> bool {
+    if !is_open() || !is_sub_id(id) {
+        return false;
+    }
+    let sub = ACTIVE_SUB.get();
+    match id {
+        SUB_ID_BACK => {
+            close();
+            if !PAN.get().0.is_null() {
+                w12_invalidate(PAN.get(), None, false);
+            }
+            return true;
+        }
+        SUB_ID_TOGGLE => {
+            if sub == SUB_BT {
+                let on = super::qs::RAD_BT.get() == 1;
+                super::qs::rad_start(3, !on);
+            } else if sub == SUB_NIGHT {
+                let _ = super::nightlight::toggle();
+            }
+            if !PAN.get().0.is_null() {
+                w12_invalidate(PAN.get(), None, false);
+            }
+            return true;
+        }
+        SUB_ID_SETTINGS => {
+            close();
+            match sub {
+                SUB_BT => pan_uri("ms-settings:bluetooth"),
+                SUB_AUDIO => pan_uri("ms-settings:sound"),
+                SUB_VPN => pan_uri("ms-settings:network-vpn"),
+                SUB_PROJECT | SUB_DISPLAY | SUB_CAST => pan_uri("ms-settings:display"),
+                SUB_NIGHT => super::nightlight::open_settings(),
+                SUB_ACCESS => pan_uri("ms-settings:easeofaccess"),
+                SUB_NEARBY => pan_uri("ms-settings:crossdevice"),
+                SUB_DEVICES => pan_uri("ms-settings:printers"),
+                _ => pan_uri("ms-settings:"),
+            }
+            return true;
+        }
+        SUB_ID_BT_SCAN => {
+            qs_ops::bt_start_scan();
+            return true;
+        }
+        SUB_ID_BT_AUTH_OK => {
+            let pin = BT_PIN_BUF.borrow().clone();
+            BT_PIN_BUF.borrow_mut().clear();
+            qs_ops::bt_submit_auth(pin);
+            return true;
+        }
+        SUB_ID_BT_AUTH_CANCEL => {
+            BT_PIN_BUF.borrow_mut().clear();
+            qs_ops::bt_cancel_auth();
+            return true;
+        }
+        SUB_ID_CAST_CONNECT => {
+            close();
+            pan_uri("ms-settings-connectabledevices:devicediscovery");
+            return true;
+        }
+        SUB_ID_VPN_USER_BOX => {
+            VPN_FOCUS_PASS.set(false);
+            return true;
+        }
+        SUB_ID_VPN_PASS_BOX => {
+            VPN_FOCUS_PASS.set(true);
+            return true;
+        }
+        SUB_ID_VPN_LOGIN_OK => {
+            if let Some(target) = VPN_CRED_TARGET.borrow_mut().take() {
+                let u = VPN_USER_BUF.borrow().clone();
+                let p = VPN_PASS_BUF.borrow().clone();
+                VPN_PASS_BUF.borrow_mut().clear();
+                qs_ops::vpn_toggle(target, false, Some(u), Some(p));
+            }
+            return true;
+        }
+        SUB_ID_VPN_LOGIN_CANCEL => {
+            *VPN_CRED_TARGET.borrow_mut() = None;
+            VPN_PASS_BUF.borrow_mut().clear();
+            return true;
+        }
+        _ => {}
+    }
+
+    if (SUB_ID_BT_BASE..SUB_ID_BT_BASE + 15).contains(&id) {
+        let idx = (id - SUB_ID_BT_BASE) as usize;
+        if let Some(dev) = qs_ops::bt_devices().get(idx).cloned() {
+            qs_ops::bt_toggle_or_pair(dev);
+        }
+        return true;
+    }
+
+    if (SUB_ID_BT_RM_BASE..SUB_ID_BT_RM_BASE + 15).contains(&id) {
+        let idx = (id - SUB_ID_BT_RM_BASE) as usize;
+        if let Some(dev) = qs_ops::bt_devices().get(idx).cloned() {
+            qs_ops::bt_unpair(dev);
+        }
+        return true;
+    }
+
+    if (SUB_ID_AUD_DEV_BASE..SUB_ID_AUD_DEV_BASE + 10).contains(&id) {
+        let idx = (id - SUB_ID_AUD_DEV_BASE) as usize;
+        let dev_id = AUD_DEVS.borrow().get(idx).map(|d| d.id.clone());
+        if let Some(did) = dev_id {
+            if set_default_audio_output(&did) {
+                refresh_audio();
+            }
+        }
+        return true;
+    }
+
+    if (SUB_ID_AUD_MUTE_BASE..SUB_ID_AUD_MUTE_BASE + 16).contains(&id) {
+        let idx = (id - SUB_ID_AUD_MUTE_BASE) as usize;
+        let pid = AUD_APPS.borrow().get(idx).map(|a| a.pid);
+        if let Some(p) = pid {
+            set_app_session_volume(p, None, true);
+            refresh_audio();
+        }
+        return true;
+    }
+
+    if (SUB_ID_VPN_BASE..SUB_ID_VPN_BASE + 15).contains(&id) {
+        let idx = (id - SUB_ID_VPN_BASE) as usize;
+        if let Some(v) = qs_ops::vpn_entries().get(idx).cloned() {
+            qs_ops::vpn_toggle(v.name, v.connected, None, None);
+        }
+        return true;
+    }
+
+    if (SUB_ID_VPN_CRED_BASE..SUB_ID_VPN_CRED_BASE + 15).contains(&id) {
+        let idx = (id - SUB_ID_VPN_CRED_BASE) as usize;
+        if let Some(v) = qs_ops::vpn_entries().get(idx).cloned() {
+            *VPN_CRED_TARGET.borrow_mut() = Some(v.name);
+            VPN_FOCUS_PASS.set(false);
+        }
+        return true;
+    }
+
+    if (SUB_ID_PROJ_BASE..SUB_ID_PROJ_BASE + 4).contains(&id) {
+        let mode = match id - SUB_ID_PROJ_BASE {
+            0 => ProjectMode::Internal,
+            1 => ProjectMode::Clone,
+            2 => ProjectMode::Extend,
+            _ => ProjectMode::External,
+        };
+        if qs_ops::project_apply(mode) {
+            PROJ_MODE.set(mode as i32);
+        }
+        return true;
+    }
+
+    if (SUB_ID_DISP_HZ_BASE..SUB_ID_DISP_HZ_BASE + 8).contains(&id) {
+        let idx = (id - SUB_ID_DISP_HZ_BASE) as usize;
+        let hz = DISP_INFO.borrow().as_ref().and_then(|d| d.avail_hz.get(idx).copied());
+        if let Some(h) = hz {
+            if qs_ops::display_set_hz(h) {
+                *DISP_INFO.borrow_mut() = Some(qs_ops::display_query());
+            }
+        }
+        return true;
+    }
+
+    if (SUB_ID_DISP_ORI_BASE..SUB_ID_DISP_ORI_BASE + 4).contains(&id) {
+        let ori = (id - SUB_ID_DISP_ORI_BASE) as u32;
+        if qs_ops::display_set_orientation(ori) {
+            *DISP_INFO.borrow_mut() = Some(qs_ops::display_query());
+        }
+        return true;
+    }
+
+    if (SUB_ID_ACC_BASE..SUB_ID_ACC_BASE + 6).contains(&id) {
+        match id - SUB_ID_ACC_BASE {
+            0 => qs_ops::acc_toggle_magnifier(),
+            1 => qs_ops::acc_toggle_color_filter(),
+            2 => qs_ops::acc_toggle_high_contrast(),
+            3 => qs_ops::acc_toggle_narrator(),
+            4 => qs_ops::acc_toggle_sticky_keys(),
+            _ => qs_ops::acc_toggle_mono_audio(),
+        }
+        return true;
+    }
+
+    if (SUB_ID_NEARBY_BASE..SUB_ID_NEARBY_BASE + 3).contains(&id) {
+        qs_ops::nearby_set_level((id - SUB_ID_NEARBY_BASE) as u32);
+        return true;
+    }
+
+    true
+}
+
+pub fn drag(lx: f32) -> bool {
+    if !is_open() {
+        return false;
+    }
+    let down = PAN_DOWN.get();
+    if down == SUB_ID_NIGHT_SLIDER {
+        let (l, r) = (NIGHT_BAR_L.get(), NIGHT_BAR_R.get());
+        if r > l {
+            let warmth = ((lx - l) / (r - l)).clamp(0.0, 1.0);
+            let k = (6500.0 - warmth * (6500.0 - 1500.0)).round() as u32;
+            super::nightlight::set_kelvin(k);
+            if !PAN.get().0.is_null() {
+                w12_invalidate(PAN.get(), None, false);
+            }
+        }
+        return true;
+    }
+    if !(SUB_ID_AUD_VOL_BASE..SUB_ID_AUD_VOL_BASE + 16).contains(&down) {
+        return false;
+    }
+    let idx = (down - SUB_ID_AUD_VOL_BASE) as usize;
+    let (l, r) = (APP_BAR_L.get(), APP_BAR_R.get());
+    if r <= l {
+        return true;
+    }
+    let f = ((lx - l) / (r - l)).clamp(0.0, 1.0);
+    let pid = {
+        let mut apps = AUD_APPS.borrow_mut();
+        if let Some(a) = apps.get_mut(idx) {
+            a.vol = f;
+            if f > 0.0 {
+                a.muted = false;
+            }
+            Some(a.pid)
+        } else {
+            None
+        }
+    };
+    if let Some(p) = pid {
+        set_app_session_volume(p, Some(f), false);
+    }
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
+    true
+}

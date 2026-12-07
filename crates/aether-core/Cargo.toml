@@ -1,0 +1,26 @@
+[package]
+name = "aether-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Foundational zero-bloat Win32, UTF-16, Registry, INI, adaptive AppFrame, DIB Canvas & crash-log primitives for AetherRS"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["windows", "win32", "desktop", "gui", "aetherrs"]
+categories = ["os::windows-apis", "gui"]
+
+[dependencies]
+aether-theme = { path = "../aether-theme" }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

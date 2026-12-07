@@ -510,8 +510,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         v.thumb_bmps.clear();
                         v.gfx.lost();
                     });
-                    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-                    let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+                    if let Ok(heap) = GetProcessHeap() {
+                        let _ = HeapCompact(heap, HEAP_FLAGS(0));
+                    }
                     return LRESULT(0);
                 }
                 let (w, ht) = ((lp.0 & 0xFFFF) as u32, ((lp.0 >> 16) & 0xFFFF) as u32);

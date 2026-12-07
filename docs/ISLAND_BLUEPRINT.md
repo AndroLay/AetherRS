@@ -76,19 +76,23 @@ Designed from the ground up for Windows desktops and laptops, Aether Island inte
 
 ---
 
-## Local Named Pipe Protocol (`v1`)
+## Local Named Pipe Protocol (`v2` — Hardened)
 
-Endpoint: `\\.\pipe\aether-island` — single-line UTF-8 JSON per message.
+Endpoint: `\\.\pipe\aether-island` — single-line UTF-8 JSON per message (`PIPE_REJECT_REMOTE_CLIENTS` + current-user-SID-only DACL, max 32 KB/line).
 
 ```json
-{"v":1,"op":"upsert","id":"build-1","app":"cargo","category":"developer","priority":"high","state":"running","ttl_ms":0,"title":"Release Build","subtitle":"Compiling aether-rs","progress":0.8000}
+{"v":2,"op":"upsert","id":"build-1","app":"cargo","category":"developer","priority":"high","state":"running","ttl_ms":0,"title":"Release Build","subtitle":"Compiling aether-rs","progress":0.8000,"reply_pipe":"\\\\.\\pipe\\my-app-reply","actions":[{"id":"cancel","label":"Cancel"}]}
 ```
+
+- **Two-Way Action Callbacks (IPC v2):** When the user clicks an action button in the expanded Aether Island card, `aethershell` sends `{"v":2,"ev":"action","id":"build-1","action_id":"cancel"}` to the producer's `reply_pipe`.
+- **PID-Bound Leases:** Persistent activities (`ttl_ms: 0`) are automatically purged if their producer process exits unexpectedly; transient notifications (`ttl_ms > 0`) self-expire cleanly after `ttl_ms`.
+- **Privacy HUD:** Camera (green dot) and Microphone (amber dot) indicators update automatically via event-driven `RegNotifyChangeKeyValue` on `CapabilityAccessManager\ConsentStore` (~0% idle CPU).
 
 Quick CLI example using `aether-island-ctl.exe`:
 
 ```powershell
 # Push a live build or AI agent status
-aether-island-ctl push --id build-1 --app cargo --category developer --state running --priority high --title "Release Build" --subtitle "Compiling aether-rs" --progress 80
+aether-island-ctl push --id build-1 --app cargo --category developer --state running --priority high --title "Release Build" --subtitle "Compiling aether-rs" --progress 80 --ttl 8000
 
 # Dismiss when complete
 aether-island-ctl dismiss --id build-1

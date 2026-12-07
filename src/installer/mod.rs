@@ -4,7 +4,6 @@
 //! records every installed file in `install-manifest.txt`, and supports full clean `--uninstall` rollback.
 
 use std::cell::RefCell;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{HSTRING, PCWSTR};
@@ -132,7 +131,12 @@ pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<us
 
 const PAYLOAD_EXES: &[&str] = &[
     "aethershell.exe",
+    "aetherisland.exe",
+    "aetherwidgets.exe",
     "aetherboot.exe",
+    "aetherguard.exe",
+    "aethergov.exe",
+    "aether-island-ctl.exe",
     "aetherfiles.exe",
     "aethersettings.exe",
     "aethertaskmgr.exe",
@@ -256,7 +260,7 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
         let uninst = format!("\"{}\" --uninstall --dir=\"{}\"", dst_dir.join("aethersetup.exe").display(), dst_dir.display());
         let icon = format!("{},0", dst_dir.join("aethersettings.exe").display());
         let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayName", "AetherRS Desktop Shell & Apps");
-        let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayVersion", "1.0.0");
+        let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayVersion", env!("CARGO_PKG_VERSION"));
         let _ = crate::reg::set_string(UNINSTALL_KEY, "Publisher", "AetherRS");
         let _ = crate::reg::set_string(UNINSTALL_KEY, "InstallLocation", &dst_dir.to_string_lossy());
         let _ = crate::reg::set_string(UNINSTALL_KEY, "DisplayIcon", &icon);
@@ -264,10 +268,54 @@ pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "EstimatedSize", total_kb.min(u32::MAX as u64) as u32);
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoModify", 1);
         let _ = crate::reg::set_dword(UNINSTALL_KEY, "NoRepair", 1);
+        seed_synced_defaults(dst_dir);
         create_start_menu_shortcut(dst_dir);
     }
     let tag = if dry_run { "Dry-run verified" } else { "Installed" };
     Ok(format!("{tag} {} components ({:.1} MB) to {}", copied.len(), total_kb as f64 / 1024.0, dst_dir.display()))
+}
+
+/// Seed out-of-the-box Windows Personalization & Desktop Widget sync defaults on fresh installs
+/// without overwriting existing user `settings.ini` or `widgets.ini` files during upgrades.
+fn seed_synced_defaults(dst_dir: &Path) {
+    // Cache current Windows wallpaper so switching between Solid color and Picture restores it seamlessly.
+    if crate::reg::get_string(crate::reg::OUR_KEY, "LastWallpaper").unwrap_or_default().trim().is_empty() {
+        if let Some(wall) = crate::reg::get_string(r"Control Panel\Desktop", "WallPaper") {
+            let trimmed = wall.trim();
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", trimmed);
+            }
+        }
+    }
+
+    // Seed settings.ini on fresh install with 2-way Windows Personalization sync & transparent Dock + Widgets ready.
+    let settings_ini = dst_dir.join("settings.ini");
+    if !settings_ini.is_file() {
+        let default_settings = "\
+[shell]\r\n\
+theme=system\r\n\
+glass=1\r\n\
+mode=1\r\n\
+wallsync=1\r\n\
+wallpaperapps=1\r\n\
+widgets=1\r\n\
+desklayer=1\r\n\
+\r\n\
+[widgets]\r\n\
+snap=1\r\n\
+grid=16\r\n\
+locked=0\r\n";
+        let _ = std::fs::write(&settings_ini, default_settings);
+    }
+
+    // Seed widgets.ini on fresh install using the zero-dep aether-widget-sdk board engine.
+    let widgets_ini = dst_dir.join("widgets.ini");
+    if !widgets_ini.is_file() {
+        let mut board = crate::widget_sdk::WidgetBoard::new();
+        board.ensure("system", true);
+        board.ensure("calendar", true);
+        let _ = std::fs::write(&widgets_ini, board.format_ini());
+    }
 }
 
 fn start_menu_dir() -> Option<PathBuf> {
@@ -276,8 +324,15 @@ fn start_menu_dir() -> Option<PathBuf> {
         .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\AetherRS"))
 }
 
-/// Create a single clean Start Menu shortcut (`AetherRS.lnk` -> AetherRS Home app) and remove any old On/Off shortcuts.
+/// Create a single clean Start Menu shortcut (`AetherRS.lnk` -> AetherRS Home app) using native
+/// Win32 COM `IShellLinkW` + `IPersistFile` (zero `powershell.exe` process spawn).
 fn create_start_menu_shortcut(dst_dir: &Path) {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
     let Some(menu_dir) = start_menu_dir() else { return };
     let _ = std::fs::create_dir_all(&menu_dir);
     for old in ["AetherRS On.lnk", "AetherRS Off.lnk", "AetherRS Settings.lnk"] {
@@ -288,18 +343,26 @@ fn create_start_menu_shortcut(dst_dir: &Path) {
         return;
     }
     let lnk = menu_dir.join("AetherRS.lnk");
-    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{},0'; $s.Description = 'AetherRS Desktop Shell & App Hub'; $s.Save()",
-        esc(&lnk),
-        esc(&exe),
-        esc(dst_dir),
-        esc(&exe),
-    );
-    let _ = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .output();
+    let exe_w = to_wide_z(&exe.to_string_lossy());
+    let dir_w = to_wide_z(&dst_dir.to_string_lossy());
+    let desc_w = to_wide_z("AetherRS Desktop Shell & App Hub");
+    let lnk_w = to_wide_z(&lnk.to_string_lossy());
+
+    unsafe {
+        let init_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) {
+            let _ = link.SetPath(pcw(&exe_w));
+            let _ = link.SetWorkingDirectory(pcw(&dir_w));
+            let _ = link.SetIconLocation(pcw(&exe_w), 0);
+            let _ = link.SetDescription(pcw(&desc_w));
+            if let Ok(pf) = link.cast::<IPersistFile>() {
+                let _ = pf.Save(pcw(&lnk_w), true);
+            }
+        }
+        if init_ok {
+            CoUninitialize();
+        }
+    }
 }
 
 fn remove_start_menu_shortcuts() {
@@ -535,6 +598,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             });
             let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        0x02E0 /* WM_DPICHANGED */ => {
+            let dpi = ((wp.0 & 0xFFFF) as u32).max(96);
+            let scale = dpi as f32 / 96.0;
+            if lp.0 != 0 {
+                let rc = *(lp.0 as *const RECT);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(480),
+                    (rc.bottom - rc.top).max(380),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = scale;
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
@@ -777,4 +863,41 @@ pub fn run() -> i32 {
     }
     STATE.with(|c| *c.borrow_mut() = None);
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_and_read_bundle_roundtrip_and_dry_run() {
+        let base = std::env::temp_dir().join(format!("aether_inst_test_{}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&src).unwrap();
+
+        let stub = src.join("aethersetup.exe");
+        std::fs::write(&stub, b"MZSTUBHEADER").unwrap();
+        std::fs::write(src.join("aethershell.exe"), b"SHELL_BYTES_1234").unwrap();
+        std::fs::write(src.join("aether-island-ctl.exe"), b"ISLAND_CTL_5678").unwrap();
+        std::fs::write(src.join("aethergov.exe"), b"GOV_BYTES").unwrap();
+
+        let out = base.join("AetherRS-Setup.exe");
+        let packed = pack_bundle(&stub, &src, &out).unwrap();
+        assert_eq!(packed, 3);
+
+        let bundle = read_embedded_bundle(&out).expect("valid embedded bundle");
+        assert_eq!(bundle.stub_size, 12);
+        assert_eq!(bundle.entries.len(), 3);
+        assert_eq!(bundle.entries[0].name, "aethershell.exe");
+        assert!(bundle.entries.iter().any(|e| e.name == "aether-island-ctl.exe"));
+        assert!(bundle.entries.iter().any(|e| e.name == "aethergov.exe"));
+
+        let dry = perform_install(&src, &dst, true).unwrap();
+        assert!(dry.contains("Dry-run verified 4 components"));
+        assert!(!dst.exists(), "dry-run must not create destination directory");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

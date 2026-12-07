@@ -13,19 +13,49 @@ use windows::Win32::Graphics::Gdi::*;
 pub type Color = D2D1_COLOR_F;
 pub type Rect = D2D_RECT_F;
 
-/// GDI font; `center` = horizontally centered.
+struct HFontOwner(HFONT);
+
+impl Drop for HFontOwner {
+    fn drop(&mut self) {
+        // SAFETY: the font belongs to this owner and is not selected into any DC after use.
+        unsafe {
+            let _ = DeleteObject(self.0.into());
+        }
+    }
+}
+
+thread_local! {
+    /// Per-UI-thread cache of recently created GDI fonts (ClearType + grayscale AA pair; avoids CreateFontW every WM_PAINT).
+    static FONT_CACHE: RefCell<Vec<(String, i32, i32, std::rc::Rc<HFontOwner>, std::rc::Rc<HFontOwner>)>> = const { RefCell::new(Vec::new()) };
+    /// Per-UI-thread cached DIB backbuffer for single-window apps.
+    static CANVAS_CACHE: RefCell<Option<Canvas>> = const { RefCell::new(None) };
+}
+
+/// GDI font; `center` = horizontally centered. Holds both ClearType (opaque) and grayscale AA (translucent/Mica) handles.
 pub struct Font {
-    h: HFONT,
+    h: std::rc::Rc<HFontOwner>,
+    h_aa: std::rc::Rc<HFontOwner>,
     center: bool,
 }
 
 impl Font {
     pub fn new(face: &str, size: f32, weight: i32, center: bool, scale: f32) -> Font {
+        let height = -((size * scale).round() as i32);
+        let cached = FONT_CACHE.with(|c| {
+            let cache = c.borrow();
+            cache
+                .iter()
+                .find(|(f, h, w, _, _)| *h == height && *w == weight && f == face)
+                .map(|(_, _, _, rc, rc_aa)| (rc.clone(), rc_aa.clone()))
+        });
+        if let Some((h, h_aa)) = cached {
+            return Font { h, h_aa, center };
+        }
         let f = to_wide_z(face);
         // SAFETY: NUL-terminated font name lives for the duration of the call.
-        let h = unsafe {
-            CreateFontW(
-                -((size * scale).round() as i32),
+        let (raw, raw_aa) = unsafe {
+            let ct = CreateFontW(
+                height,
                 0,
                 0,
                 0,
@@ -39,18 +69,35 @@ impl Font {
                 CLEARTYPE_QUALITY,
                 0,
                 PCWSTR(f.as_ptr()),
-            )
+            );
+            let aa = CreateFontW(
+                height,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_TT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY,
+                0,
+                PCWSTR(f.as_ptr()),
+            );
+            (ct, aa)
         };
-        Font { h, center }
-    }
-}
-
-impl Drop for Font {
-    fn drop(&mut self) {
-        // SAFETY: the font belongs to this struct and is not selected into any DC after use.
-        unsafe {
-            let _ = DeleteObject(self.h.into());
-        }
+        let rc = std::rc::Rc::new(HFontOwner(raw));
+        let rc_aa = std::rc::Rc::new(HFontOwner(raw_aa));
+        FONT_CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.len() >= 64 {
+                cache.remove(0);
+            }
+            cache.push((face.to_string(), height, weight, rc.clone(), rc_aa.clone()));
+        });
+        Font { h: rc, h_aa: rc_aa, center }
     }
 }
 
@@ -61,7 +108,7 @@ pub struct Canvas {
     bits: *mut u32,
     pub w: i32,
     pub h: i32,
-    scale: f32,
+    pub scale: f32,
     /// Pixel clip (l, t, r, b).
     clip: Cell<(i32, i32, i32, i32)>,
     /// Premultiplied-alpha mode for DWM Mica backdrop (`DwmExtendFrameIntoClientArea`).
@@ -117,6 +164,40 @@ impl Canvas {
         }
     }
 
+    /// Reuse the thread-local DIB backbuffer when `(w, h, scale)` matches, avoiding 4-8 MB DIB
+    /// reallocation on every `WM_PAINT`.
+    pub fn with_cached<R>(w: i32, h: i32, scale: f32, f: impl FnOnce(&Canvas) -> R) -> Option<R> {
+        CANVAS_CACHE.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let rebuild = match guard.as_ref() {
+                Some(cv) => cv.w != w || cv.h != h || (cv.scale - scale).abs() > 0.001,
+                None => true,
+            };
+            if rebuild {
+                *guard = Canvas::new(w, h, scale);
+            }
+            let cv = guard.as_ref()?;
+            cv.set_clip(None);
+            Some(f(cv))
+        })
+    }
+
+    /// Release the thread-local cached DIB backbuffer and compact freed heap segments
+    /// (avoids `SetProcessWorkingSetSize(-1, -1)` which spikes Windows Memory Compression).
+    pub fn release_cached_and_trim() {
+        CANVAS_CACHE.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+        unsafe {
+            if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
+                let _ = windows::Win32::System::Memory::HeapCompact(
+                    heap,
+                    windows::Win32::System::Memory::HEAP_FLAGS(0),
+                );
+            }
+        }
+    }
+
     /// Enable premultiplied-alpha rendering so `clear_transparent()` reveals DWM Mica behind the client area.
     pub fn set_mica(&self, on: bool) {
         self.mica.set(on);
@@ -163,40 +244,69 @@ impl Canvas {
 
     #[inline]
     fn blend(&self, i: usize, c: Color, cov: f32) {
-        let a = c.a * cov;
-        if a <= 0.0 {
+        let a_f = (c.a * cov).clamp(0.0, 1.0);
+        let a = (a_f * 255.0 + 0.5) as u32;
+        if a == 0 {
             return;
         }
-        if a >= 1.0 {
+        let sr = c8(c.r);
+        let sg = c8(c.g);
+        let sb = c8(c.b);
+        if a >= 255 {
             // Fast path: fully covered opaque pixel, no destination read.
             // SAFETY: index already limited by the clip.
-            unsafe { *self.bits.add(i) = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b) };
+            unsafe { *self.bits.add(i) = (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb };
             return;
         }
         // SAFETY: index already limited by the clip (inside w*h).
         unsafe {
             let p = self.bits.add(i);
             let d = *p;
-            let inv = 1.0 - a;
+            let inv = 255 - a;
+            let dr = (d >> 16) & 0xFF;
+            let dg = (d >> 8) & 0xFF;
+            let db = d & 0xFF;
             if self.mica.get() {
-                // Porter-Duff source-over in premultiplied BGRA so alpha stays exact for DWM Mica.
-                let da = ((d >> 24) & 0xFF) as f32 / 255.0;
-                let dr = ((d >> 16) & 0xFF) as f32 / 255.0;
-                let dg = ((d >> 8) & 0xFF) as f32 / 255.0;
-                let db = (d & 0xFF) as f32 / 255.0;
-                let oa = a + da * inv;
-                let or = c.r * a + dr * inv;
-                let og = c.g * a + dg * inv;
-                let ob = c.b * a + db * inv;
-                *p = (c8(oa) << 24) | (c8(or) << 16) | (c8(og) << 8) | c8(ob);
+                // Porter-Duff source-over in premultiplied BGRA using integer fixed-point arithmetic.
+                let da = (d >> 24) & 0xFF;
+                let oa = (a + ((da * inv + 128) >> 8)).min(255);
+                let or = ((sr * a + dr * inv + 128) >> 8).min(255);
+                let og = ((sg * a + dg * inv + 128) >> 8).min(255);
+                let ob = ((sb * a + db * inv + 128) >> 8).min(255);
+                *p = (oa << 24) | (or << 16) | (og << 8) | ob;
             } else {
-                let mix = |s: f32, sh: u32| {
-                    let dv = ((d >> sh) & 0xFF) as f32 / 255.0;
-                    c8(s * a + dv * inv) << sh
-                };
-                *p = (0xFFu32 << 24) | mix(c.r, 16) | mix(c.g, 8) | mix(c.b, 0);
+                let or = ((sr * a + dr * inv + 128) >> 8).min(255);
+                let og = ((sg * a + dg * inv + 128) >> 8).min(255);
+                let ob = ((sb * a + db * inv + 128) >> 8).min(255);
+                *p = (0xFFu32 << 24) | (or << 16) | (og << 8) | ob;
             }
         }
+    }
+
+    /// Cached quarter-corner coverage table for integer pixel radii `1..=24` (avoids per-pixel `.sqrt()`).
+    fn corner_mask(rad_px: usize) -> &'static [f32] {
+        use std::sync::OnceLock;
+        static MASKS: OnceLock<Vec<Vec<f32>>> = OnceLock::new();
+        let table = MASKS.get_or_init(|| {
+            let mut v = Vec::with_capacity(25);
+            v.push(Vec::new());
+            for r in 1..=24usize {
+                let rf = r as f32;
+                let side = r + 2;
+                let mut m = vec![0.0f32; side * side];
+                for dy in 0..side {
+                    for dx in 0..side {
+                        let ox = dx as f32 + 0.5;
+                        let oy = dy as f32 + 0.5;
+                        let sd = (ox * ox + oy * oy).sqrt() - rf;
+                        m[dy * side + dx] = (0.5 - sd).clamp(0.0, 1.0);
+                    }
+                }
+                v.push(m);
+            }
+            v
+        });
+        &table[rad_px]
     }
 
     /// Fill (stroke = None) or outline (stroke = Some(width)) an anti-aliased rounded rectangle.
@@ -218,6 +328,18 @@ impl Canvas {
         // Middle band without corners: pixels inside are fully filled (fill) or empty (outline).
         let inner = rad.max(sw.unwrap_or(0.0)) + 1.0;
         let solid = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
+        // Use precomputed quarter-corner alpha mask for filled rounded rects with common integer radii.
+        let cached_rad = if sw.is_none() {
+            let rounded = rad.round();
+            if (rad - rounded).abs() < 0.08 && rounded >= 1.0 && rounded <= 24.0 {
+                Some(rounded as usize)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mask_opt = cached_rad.map(|r| (r + 2, Self::corner_mask(r)));
         for y in y0..y1 {
             let py = y as f32 + 0.5;
             let band = py > t + inner && py < b - inner;
@@ -245,11 +367,26 @@ impl Canvas {
                 }
                 let qx = (pxx - cx).abs() - hx;
                 let qy = (py - cy).abs() - hy;
-                let (ox, oy) = (qx.max(0.0), qy.max(0.0));
-                let sd = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rad;
-                let cov = match sw {
-                    None => (0.5 - sd).clamp(0.0, 1.0),
-                    Some(w) => (w / 2.0 + 0.5 - sd.abs()).clamp(0.0, 1.0).min(w),
+                let cov = if let Some((side, mask)) = mask_opt {
+                    if qx > 0.0 && qy > 0.0 {
+                        let ix = qx.floor() as usize;
+                        let iy = qy.floor() as usize;
+                        if ix < side && iy < side {
+                            mask[iy * side + ix]
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        let sd = qx.max(qy) - rad;
+                        (0.5 - sd).clamp(0.0, 1.0)
+                    }
+                } else {
+                    let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+                    let sd = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rad;
+                    match sw {
+                        None => (0.5 - sd).clamp(0.0, 1.0),
+                        Some(w) => (w / 2.0 + 0.5 - sd.abs()).clamp(0.0, 1.0).min(w),
+                    }
                 };
                 if cov > 0.0 {
                     self.blend(row + x as usize, c, cov);
@@ -297,7 +434,7 @@ impl Canvas {
         if !self.mica.get() {
             // SAFETY: valid DC and font; local text buffer.
             unsafe {
-                let old = SelectObject(self.dc, f.h.into());
+                let old = SelectObject(self.dc, f.h.0.into());
                 SetTextColor(self.dc, COLORREF(c8(c.r) | (c8(c.g) << 8) | (c8(c.b) << 16)));
                 DrawTextW(self.dc, &mut u, &mut rc, fmt);
                 SelectObject(self.dc, old);
@@ -330,7 +467,7 @@ impl Canvas {
         if opaque {
             // SAFETY: valid DC and font; restore opaque alpha after GDI ClearType DrawTextW.
             unsafe {
-                let old = SelectObject(self.dc, f.h.into());
+                let old = SelectObject(self.dc, f.h.0.into());
                 SetTextColor(self.dc, COLORREF(c8(c.r) | (c8(c.g) << 8) | (c8(c.b) << 16)));
                 DrawTextW(self.dc, &mut u, &mut rc, fmt);
                 SelectObject(self.dc, old);
@@ -357,10 +494,20 @@ impl Canvas {
                 saved.extend_from_slice(sl);
                 sl.fill(0);
             }
-            let old = SelectObject(self.dc, f.h.into());
+            // Use pure grayscale ANTIALIASED_QUALITY for alpha-mask compositing so ClearType LCD
+            // subpixel fringes never blur into fuzzy gray halos when converted to coverage.
+            let old = SelectObject(self.dc, f.h_aa.0.into());
             SetTextColor(self.dc, COLORREF(0x00FF_FFFF));
             DrawTextW(self.dc, &mut u, &mut rc, fmt);
             SelectObject(self.dc, old);
+            static GAMMA_LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+            let lut = GAMMA_LUT.get_or_init(|| {
+                let mut t = [0.0f32; 256];
+                for (i, slot) in t.iter_mut().enumerate() {
+                    *slot = (i as f32 / 255.0).powf(0.94);
+                }
+                t
+            });
             for (dy, y) in (y0..y1).enumerate() {
                 let row = (y * self.w) as usize;
                 for (dx, x) in (x0..x1).enumerate() {
@@ -368,10 +515,8 @@ impl Canvas {
                     let mask = *self.bits.add(idx);
                     *self.bits.add(idx) = saved[dy * rw + dx];
                     if (mask & 0x00FF_FFFF) != 0 {
-                        let mr = ((mask >> 16) & 0xFF) as u32;
-                        let mg = ((mask >> 8) & 0xFF) as u32;
-                        let mb = (mask & 0xFF) as u32;
-                        let cov = ((mr + mg + mb) as f32 / (3.0 * 255.0)).powf(0.85);
+                        let g = ((mask >> 8) & 0xFF) as usize;
+                        let cov = lut[g];
                         if cov > 0.004 {
                             self.blend(idx, c, cov);
                         }
@@ -387,19 +532,24 @@ impl Canvas {
         let mut sz = SIZE::default();
         // SAFETY: valid DC and font.
         unsafe {
-            let old = SelectObject(self.dc, f.h.into());
+            let old = SelectObject(self.dc, f.h.0.into());
             let _ = GetTextExtentPoint32W(self.dc, &u, &mut sz);
             SelectObject(self.dc, old);
         }
         sz.cx as f32 / self.scale
     }
 
-    /// Icon (HICON) of `size` DIP at (x, y); icon alpha is blended by GDI.
+    /// Draw a crisp 32-bit HICON at `(x, y)` sized to `size` DIP using direct DIB extraction,
+    /// high-quality premultiplied bilinear resampling, and clean Porter-Duff alpha compositing
+    /// (zero GDI Stretch/DrawIconEx blur and zero black/jagged halos on Mica).
     pub fn icon(&self, h: windows::Win32::UI::WindowsAndMessaging::HICON, x: f32, y: f32, size: f32) {
-        let s = self.px(size).round() as i32;
+        let s = self.px(size).round().max(1.0) as i32;
         let ix = self.px(x).round() as i32;
         let iy = self.px(y).round() as i32;
-        // SAFETY: DC owned by the canvas; the icon belongs to the caller and is only read.
+        if self.icon_crisp(h, ix, iy, s) {
+            return;
+        }
+        // Fallback: DrawIconEx if icon has an unusual format without readable DIBs.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
                 self.dc,
@@ -412,20 +562,200 @@ impl Canvas {
                 None,
                 windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
             );
-            if self.mica.get() {
-                let (cl, ct, cr, cb) = self.clip.get();
-                let x0 = ix.max(cl).max(0);
-                let y0 = iy.max(ct).max(0);
-                let x1 = (ix + s).min(cr).min(self.w);
-                let y1 = (iy + s).min(cb).min(self.h);
-                for yy in y0..y1 {
-                    let row = (yy * self.w) as usize;
-                    for xx in x0..x1 {
-                        let p = self.bits.add(row + xx as usize);
-                        let v = *p;
-                        if (v >> 24) == 0 && (v & 0x00FF_FFFF) != 0 {
-                            *p = v | 0xFF00_0000;
+        }
+    }
+
+    fn icon_crisp(&self, h: windows::Win32::UI::WindowsAndMessaging::HICON, ix: i32, iy: i32, dst_s: i32) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let mut ii = ICONINFO::default();
+        if unsafe { GetIconInfo(h, &mut ii) }.is_err() {
+            return false;
+        }
+        let color_bmp = ii.hbmColor;
+        let mask_bmp = ii.hbmMask;
+        let mut ok = false;
+        unsafe {
+            if !color_bmp.0.is_null() {
+                let mut bm = BITMAP::default();
+                if GetObjectW(color_bmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) > 0
+                    && bm.bmWidth > 0
+                    && bm.bmHeight > 0
+                {
+                    let sw = bm.bmWidth;
+                    let sh = bm.bmHeight;
+                    let n = (sw * sh) as usize;
+                    let mut px = vec![0u32; n];
+                    let mut bi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: sw,
+                            biHeight: -sh, // top-down
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    if GetDIBits(self.dc, color_bmp, 0, sh as u32, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS) > 0 {
+                        // Detect if alpha channel is populated; if all zeros, synthesize alpha from hbmMask.
+                        let has_alpha = px.iter().any(|&p| (p >> 24) != 0);
+                        if !has_alpha && !mask_bmp.0.is_null() {
+                            let mut mpx = vec![0u32; n];
+                            if GetDIBits(self.dc, mask_bmp, 0, sh as u32, Some(mpx.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS) > 0 {
+                                for (p, &m) in px.iter_mut().zip(mpx.iter()) {
+                                    // Mask white (0xFFFFFF) = transparent; black (0x000000) = opaque.
+                                    if (m & 0x00FF_FFFF) == 0 {
+                                        *p |= 0xFF00_0000;
+                                    } else {
+                                        *p = 0;
+                                    }
+                                }
+                            }
+                        } else if !has_alpha {
+                            for p in px.iter_mut() {
+                                if (*p & 0x00FF_FFFF) != 0 {
+                                    *p |= 0xFF00_0000;
+                                }
+                            }
                         }
+                        // Convert straight BGRA -> premultiplied BGRA for artifact-free bilinear filtering.
+                        let mut premul = vec![0u32; n];
+                        for (dst, &src) in premul.iter_mut().zip(px.iter()) {
+                            let a = (src >> 24) & 0xFF;
+                            if a == 0 {
+                                *dst = 0;
+                            } else if a == 255 {
+                                *dst = src;
+                            } else {
+                                let r = (((src >> 16) & 0xFF) * a + 127) / 255;
+                                let g = (((src >> 8) & 0xFF) * a + 127) / 255;
+                                let b = ((src & 0xFF) * a + 127) / 255;
+                                *dst = (a << 24) | (r << 16) | (g << 8) | b;
+                            }
+                        }
+                        self.blit_premul_bgra(&premul, sw, sh, ix, iy, dst_s, dst_s);
+                        ok = true;
+                    }
+                }
+            }
+            if !color_bmp.0.is_null() {
+                let _ = DeleteObject(color_bmp.into());
+            }
+            if !mask_bmp.0.is_null() {
+                let _ = DeleteObject(mask_bmp.into());
+            }
+        }
+        ok
+    }
+
+    /// Composite a premultiplied top-down BGRA buffer `(sw x sh)` into `(ix, iy, dw, dh)` with
+    /// crisp 1:1 copy or area/bilinear resampling and exact alpha blending.
+    pub fn blit_premul_bgra(&self, src: &[u32], sw: i32, sh: i32, ix: i32, iy: i32, dw: i32, dh: i32) {
+        if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || src.len() < (sw * sh) as usize {
+            return;
+        }
+        let (cl, ct, cr, cb) = self.clip.get();
+        let x0 = ix.max(cl).max(0);
+        let y0 = iy.max(ct).max(0);
+        let x1 = (ix + dw).min(cr).min(self.w);
+        let y1 = (iy + dh).min(cb).min(self.h);
+        let mica = self.mica.get();
+        let exact = sw == dw && sh == dh;
+        let sx_scale = sw as f32 / dw as f32;
+        let sy_scale = sh as f32 / dh as f32;
+        let downscale = sx_scale > 1.25 || sy_scale > 1.25;
+
+        unsafe {
+            for yy in y0..y1 {
+                let drow = (yy * self.w) as usize;
+                let dy = yy - iy;
+                for xx in x0..x1 {
+                    let dx = xx - ix;
+                    let (sa, sr, sg, sb) = if exact {
+                        let p = src[(dy * sw + dx) as usize];
+                        ((p >> 24) & 0xFF, (p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+                    } else if downscale {
+                        // Box-area average over source footprint for razor-sharp mip-free downscaling.
+                        let fx0 = (dx as f32 * sx_scale).clamp(0.0, sw as f32);
+                        let fx1 = ((dx + 1) as f32 * sx_scale).clamp(0.0, sw as f32);
+                        let fy0 = (dy as f32 * sy_scale).clamp(0.0, sh as f32);
+                        let fy1 = ((dy + 1) as f32 * sy_scale).clamp(0.0, sh as f32);
+                        let ix0 = (fx0.floor() as i32).clamp(0, sw - 1);
+                        let ix1 = (fx1.ceil() as i32).clamp(ix0 + 1, sw);
+                        let iy0 = (fy0.floor() as i32).clamp(0, sh - 1);
+                        let iy1 = (fy1.ceil() as i32).clamp(iy0 + 1, sh);
+                        let (mut aa, mut rr, mut gg, mut bb, mut wsum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                        for sy in iy0..iy1 {
+                            let wy = (fy1.min((sy + 1) as f32) - fy0.max(sy as f32)).max(0.0);
+                            let srow = (sy * sw) as usize;
+                            for sx in ix0..ix1 {
+                                let wx = (fx1.min((sx + 1) as f32) - fx0.max(sx as f32)).max(0.0);
+                                let wt = wx * wy;
+                                let p = src[srow + sx as usize];
+                                aa += ((p >> 24) & 0xFF) as f32 * wt;
+                                rr += ((p >> 16) & 0xFF) as f32 * wt;
+                                gg += ((p >> 8) & 0xFF) as f32 * wt;
+                                bb += (p & 0xFF) as f32 * wt;
+                                wsum += wt;
+                            }
+                        }
+                        let inv = if wsum > 1e-6 { 1.0 / wsum } else { 0.0 };
+                        (
+                            (aa * inv + 0.5).clamp(0.0, 255.0) as u32,
+                            (rr * inv + 0.5).clamp(0.0, 255.0) as u32,
+                            (gg * inv + 0.5).clamp(0.0, 255.0) as u32,
+                            (bb * inv + 0.5).clamp(0.0, 255.0) as u32,
+                        )
+                    } else {
+                        // Bilinear sample in premultiplied space
+                        let u = ((dx as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (sw - 1) as f32);
+                        let v = ((dy as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (sh - 1) as f32);
+                        let x_a = u.floor() as i32;
+                        let y_a = v.floor() as i32;
+                        let x_b = (x_a + 1).min(sw - 1);
+                        let y_b = (y_a + 1).min(sh - 1);
+                        let tx = u - x_a as f32;
+                        let ty = v - y_a as f32;
+                        let p00 = src[(y_a * sw + x_a) as usize];
+                        let p10 = src[(y_a * sw + x_b) as usize];
+                        let p01 = src[(y_b * sw + x_a) as usize];
+                        let p11 = src[(y_b * sw + x_b) as usize];
+                        let w00 = (1.0 - tx) * (1.0 - ty);
+                        let w10 = tx * (1.0 - ty);
+                        let w01 = (1.0 - tx) * ty;
+                        let w11 = tx * ty;
+                        let ch = |shf: u32| -> u32 {
+                            let val = ((p00 >> shf) & 0xFF) as f32 * w00
+                                + ((p10 >> shf) & 0xFF) as f32 * w10
+                                + ((p01 >> shf) & 0xFF) as f32 * w01
+                                + ((p11 >> shf) & 0xFF) as f32 * w11;
+                            (val + 0.5).clamp(0.0, 255.0) as u32
+                        };
+                        (ch(24), ch(16), ch(8), ch(0))
+                    };
+                    if sa == 0 {
+                        continue;
+                    }
+                    let p = self.bits.add(drow + xx as usize);
+                    if sa >= 255 {
+                        *p = (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb;
+                    } else {
+                        let d = *p;
+                        let inv = 255 - sa;
+                        let dr = (d >> 16) & 0xFF;
+                        let dg = (d >> 8) & 0xFF;
+                        let db = d & 0xFF;
+                        let or = (sr + ((dr * inv + 127) / 255)).min(255);
+                        let og = (sg + ((dg * inv + 127) / 255)).min(255);
+                        let ob = (sb + ((db * inv + 127) / 255)).min(255);
+                        let oa = if mica {
+                            let da = (d >> 24) & 0xFF;
+                            (sa + ((da * inv + 127) / 255)).min(255)
+                        } else {
+                            255
+                        };
+                        *p = (oa << 24) | (or << 16) | (og << 8) | ob;
                     }
                 }
             }
@@ -640,9 +970,22 @@ impl Canvas {
                 None
             };
             SetStretchBltMode(self.dc, if smooth { HALFTONE } else { COLORONCOLOR });
-            let _ = SetBrushOrgEx(self.dc, 0, 0, None);
+            let _ = SetBrushOrgEx(self.dc, l, t, None);
             StretchDIBits(self.dc, x, t, ww, dh, sx, sy, sw, sh, Some(px.as_ptr() as *const _), &bi, DIB_RGB_COLORS, SRCCOPY);
             let _ = GdiFlush();
+            if self.mica.get() {
+                let (cl, ct, cr, cb) = self.clip.get();
+                let x0 = l.max(cl).max(0);
+                let y0 = t.max(ct).max(0);
+                let x1 = (l + dw).min(cr).min(self.w);
+                let y1 = (t + dh).min(cb).min(self.h);
+                for yy in y0..y1 {
+                    let row = (yy * self.w) as usize;
+                    for xx in x0..x1 {
+                        *self.bits.add(row + xx as usize) |= 0xFF00_0000;
+                    }
+                }
+            }
             if let Some(g) = rgn {
                 let c = self.clip.get();
                 SelectClipRgn(self.dc, None);

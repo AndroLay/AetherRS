@@ -147,6 +147,23 @@ unsafe extern "system" fn subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: 
             }
             return r;
         }
+        // LVN_ITEMACTIVATE (-114): unified file activation (honors user "Always" default, routes
+        // built-in/UWP types to AetherRS apps, and opens our rich Open With dialog instead of broken OpenWith.exe).
+        if nm.code == (-114i32) as u32 {
+            let act = &*(lp.0 as *const windows::Win32::UI::Controls::NMITEMACTIVATE);
+            if act.iItem >= 0 {
+                if let Some(path) = item_path(h, act.iItem) {
+                    let p = std::path::Path::new(&path);
+                    let owner = windows::Win32::UI::WindowsAndMessaging::GetAncestor(
+                        h,
+                        windows::Win32::UI::WindowsAndMessaging::GA_ROOT,
+                    );
+                    if crate::files::openwith::activate_file(owner, p) {
+                        return LRESULT(0);
+                    }
+                }
+            }
+        }
     } else if m == ready_msg() && lp.0 != 0 {
         let res = Box::from_raw(lp.0 as *mut Res);
         on_ready(h, *res);
@@ -176,7 +193,21 @@ unsafe fn item_path(h: HWND, i: i32) -> Option<String> {
     out
 }
 
-/// Need our own thumbnail? An image file, an OneDrive placeholder/reparse point, and OneDrive not running.
+/// Evict cached thumbnails under `dir` so Refresh (F5) immediately re-decodes modified images.
+pub(crate) fn clear_dir(dir: &str) {
+    let prefix = format!("{}\\", dir.trim_end_matches('\\').to_lowercase());
+    let mut c = CACHE.borrow_mut();
+    let keys: Vec<String> = c.0.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+    for k in keys {
+        if let Some(Entry::Ready { bmp, w, h, .. }) = c.0.remove(&k) {
+            c.1 = c.1.saturating_sub((w * h * 4) as usize);
+            let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+        }
+    }
+}
+
+/// Need our own thumbnail? Image files when explorer.exe is not running (standalone / AetherRS shell)
+/// or OneDrive placeholders while OneDrive is not running.
 fn needs_own(path: &str) -> bool {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if !EXTS.contains(&ext.as_str()) {
@@ -185,7 +216,13 @@ fn needs_own(path: &str) -> bool {
     let wz = crate::wide::to_wide_z(path);
     // SAFETY: wz is NUL-terminated.
     let a = unsafe { GetFileAttributesW(PCWSTR(wz.as_ptr())) };
-    a != u32::MAX && a & 0x400 != 0 && a & 0x10 == 0 && !onedrive_running()
+    if a == u32::MAX || a & 0x10 != 0 {
+        return false;
+    }
+    if !crate::files::frame::explorer_process_running() {
+        return true;
+    }
+    a & 0x400 != 0 && !onedrive_running()
 }
 
 unsafe fn draw_item(h: HWND, lv: HWND, hdc: HDC, i: i32) {

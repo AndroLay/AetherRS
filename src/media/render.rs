@@ -20,6 +20,8 @@ pub struct Fmts {
     pub center: IDWriteTextFormat,
     /// Centered and wrapped (messages).
     pub wrap: IDWriteTextFormat,
+    /// Centered and wrapped subtitle text (no ellipsis truncation).
+    pub sub: IDWriteTextFormat,
     pub title: IDWriteTextFormat,
     pub big_title: IDWriteTextFormat,
     pub icon: IDWriteTextFormat,
@@ -123,6 +125,24 @@ impl Gpu {
                         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
                     }
                     f
+                },
+                sub: {
+                    // SAFETY: plain DirectWrite format for wrapped subtitles without ellipsis truncation.
+                    unsafe {
+                        let f = dw.CreateTextFormat(
+                            ui,
+                            None,
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            DWRITE_FONT_STYLE_NORMAL,
+                            DWRITE_FONT_STRETCH_NORMAL,
+                            16.5 * s,
+                            w!("en-us"),
+                        )?;
+                        f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                        f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                        f
+                    }
                 },
                 title: format(dw, ui, 14.0 * s, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 big_title: format(dw, disp, 28.0 * s, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)?,
@@ -232,6 +252,22 @@ impl Gpu {
             let Ok(l) = self.dw.CreateTextLayout(&u, f, 10_000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
             if l.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+        }
+    }
+
+    pub fn text_size(&self, s: &str, f: &IDWriteTextFormat, max_w: f32) -> (f32, f32) {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        // SAFETY: local layout; metrics written to a local.
+        unsafe {
+            let Ok(l) = self.dw.CreateTextLayout(&u, f, max_w.max(16.0), 400.0) else {
+                return (0.0, 0.0);
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if l.GetMetrics(&mut m).is_ok() {
+                (m.widthIncludingTrailingWhitespace, m.height)
+            } else {
+                (0.0, 0.0)
+            }
         }
     }
 

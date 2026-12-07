@@ -38,7 +38,7 @@ use crate::fm_logic::{
 };
 use crate::files::app::{
     fm_active, fm_browse, fm_current_view, fm_focus, fm_focus_view, fm_navigate_to, fm_refresh_chrome, fm_tab_empty,
-    fm_tab_init, fm_win_of,
+    fm_tab_init, fm_win_rc, fm_with_win,
 };
 use crate::files::bar::{
     fm_activate_tab, fm_close_tab, fm_hist_go, fm_nav_refresh, fm_nav_up, fm_navigate_home, fm_new_tab, fm_run_verb,
@@ -94,52 +94,41 @@ fn fm_win_new() -> Box<FmWin> {
         split: (-1, -1),
         ops: Default::default(),
         chev_rects: Vec::new(),
+        sidebar: HWND::default(),
+        sidebar_w: crate::files::sidebar::load_sidebar_width(),
+        details_pane: HWND::default(),
+        details_w: crate::files::details::load_details_width(),
     })
 }
 
-/// Number of live windows (non-null slots in WINS).
+/// Number of live windows in WINS.
 pub(crate) fn fm_count() -> usize {
-    WINS.borrow().iter().filter(|p| !p.is_null()).count()
+    WINS.borrow().len()
 }
 
-/// Take ownership of the FmWin whose HWND matches (used by WM_NCDESTROY). The slot is cleared first.
-pub(crate) fn fm_take_by_hwnd(h: HWND) -> Option<Box<FmWin>> {
-    let found: Option<(usize, *mut FmWin)> = {
-        let ws = WINS.borrow();
-        let mut hit = None;
-        for (i, &p) in ws.iter().enumerate() {
-            if p.is_null() {
-                continue;
-            }
-            // SAFETY: p comes from Box::into_raw and lives while its slot is filled.
-            if unsafe { (*p).h } == h {
-                hit = Some((i, p));
-                break;
-            }
+/// Bind the newly created HWND to its pending `Rc<RefCell<FmWin>>` slot during `WM_NCCREATE`.
+pub(crate) fn fm_bind_hwnd(raw_rc: *const c_void, h: HWND) {
+    let mut ws = WINS.borrow_mut();
+    if let Some(slot) = ws.iter_mut().find(|(_, rc)| std::rc::Rc::as_ptr(rc) as *const c_void == raw_rc) {
+        slot.0 = h;
+        if let Ok(mut w) = slot.1.try_borrow_mut() {
+            w.h = h;
         }
-        hit
-    };
-    let (i, p) = found?;
-    WINS.borrow_mut()[i] = null_mut();
-    // SAFETY: the slot is already cleared, so p is owned only here.
-    Some(unsafe { Box::from_raw(p) })
+    }
 }
 
-/// Clear the slot if it still holds p, then release its Box. Used by the CreateWindowExW failure path.
-/// The pointer is only compared, never dereferenced, so it is safe if WM_NCDESTROY already released it.
-fn fm_release_slot(slot: usize, p: *mut FmWin) {
-    let owned = {
-        let mut ws = WINS.borrow_mut();
-        if ws[slot] == p {
-            ws[slot] = null_mut();
-            true
-        } else {
-            false
-        }
-    };
-    if owned {
-        // SAFETY: p comes from Box::into_raw and its slot is already cleared.
-        drop(unsafe { Box::from_raw(p) });
+/// Remove and return the `Rc<RefCell<FmWin>>` whose HWND matches (used by WM_NCDESTROY).
+pub(crate) fn fm_take_by_hwnd(h: HWND) -> Option<std::rc::Rc<std::cell::RefCell<FmWin>>> {
+    let mut ws = WINS.borrow_mut();
+    let idx = ws.iter().position(|(hwnd, _)| *hwnd == h)?;
+    Some(ws.swap_remove(idx).1)
+}
+
+/// Remove the slot if it still holds `raw_rc`. Used by the CreateWindowExW failure path.
+fn fm_release_slot(raw_rc: *const c_void) {
+    let mut ws = WINS.borrow_mut();
+    if let Some(idx) = ws.iter().position(|(_, rc)| std::rc::Rc::as_ptr(rc) as *const c_void == raw_rc) {
+        ws.swap_remove(idx);
     }
 }
 
@@ -155,31 +144,47 @@ pub(crate) fn fm_hinstance() -> HINSTANCE {
 /// FmOpen (aetherfiles.cpp:385-421). Full window: use the first window. Returns the HWND, or None on failure.
 pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     let empty = path.map_or(true, |s| s.is_empty());
-    let free = WINS.borrow().iter().position(|p| p.is_null());
-    let slot = match free {
-        Some(s) => s,
-        None => {
-            let w0 = WINS.borrow()[0];
-            if w0.is_null() {
-                return None;
+    if WINS.borrow().len() >= FM_MAX_WINDOWS {
+        let rc = WINS.borrow().first().map(|(_, rc)| rc.clone())?;
+        let mut w = rc.try_borrow_mut().ok()?;
+        if !empty {
+            if let Some(s) = path {
+                fm_navigate_to(&mut w, s, select);
             }
-            // SAFETY: slot 0 is filled (full window) and its pointer comes from Box::into_raw.
-            let w = unsafe { &mut *w0 };
-            if !empty {
-                if let Some(s) = path {
-                    fm_navigate_to(w, s, select);
-                }
-            }
-            fm_focus(w);
-            return Some(w.h);
         }
-    };
-    let p: *mut FmWin = Box::into_raw(fm_win_new());
-    WINS.borrow_mut()[slot] = p;
+        fm_focus(&w);
+        return Some(w.h);
+    }
+    let rc = std::rc::Rc::new(std::cell::RefCell::new(*fm_win_new()));
+    let raw_rc = std::rc::Rc::as_ptr(&rc) as *const c_void;
+    WINS.borrow_mut().push((HWND(null_mut()), rc.clone()));
     let cls = to_wide_z(CLASS_FRAME);
     let title = to_wide_z("File Explorer");
     let inst = fm_hinstance();
-    // SAFETY: local UTF-16 buffers live for the call; lpCreateParams = p (read by WM_NCCREATE).
+    // Clamp initial window size to monitor work area so 1280x720 screens never clip
+    // while 2K / 4K / 8K displays scale proportionally via system DPI.
+    let (init_w, init_h) = {
+        let mut wa = windows::Win32::Foundation::RECT::default();
+        let ok = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
+                windows::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
+                0,
+                Some(&mut wa as *mut windows::Win32::Foundation::RECT as *mut c_void),
+                Default::default(),
+            )
+        }
+        .is_ok();
+        let want_w = px_sys(1160);
+        let want_h = px_sys(720);
+        if ok && wa.right > wa.left && wa.bottom > wa.top {
+            let max_w = (wa.right - wa.left - 32).max(640);
+            let max_h = (wa.bottom - wa.top - 32).max(480);
+            (want_w.min(max_w), want_h.min(max_h))
+        } else {
+            (want_w, want_h)
+        }
+    };
+    // SAFETY: local UTF-16 buffers live for the call; lpCreateParams = raw_rc (read by WM_NCCREATE).
     let created = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -188,38 +193,45 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            px_sys(1100),
-            px_sys(720),
+            init_w,
+            init_h,
             None,
             None,
             Some(inst),
-            Some(p as *const c_void),
+            Some(raw_rc),
         )
     };
     let h = match created {
         Ok(h) if !h.0.is_null() => h,
         _ => {
-            fm_release_slot(slot, p);
+            fm_release_slot(raw_rc);
             return None;
         }
     };
-    // SAFETY: h is valid and WM_NCDESTROY has not happened, so p is still alive.
-    let w = unsafe { &mut *p };
-    let id = w12_tabs_add(&mut w.tabs, false);
-    if id < 0 || !fm_tab_init(w, 0) {
-        // DestroyWindow triggers WM_NCDESTROY, which releases p. w must not be used after this.
+    let init_ok = {
+        let mut w = rc.borrow_mut();
+        let id = w12_tabs_add(&mut w.tabs, false);
+        id >= 0 && fm_tab_init(&mut w, 0)
+    };
+    if !init_ok {
+        // DestroyWindow triggers WM_NCDESTROY, which releases the slot.
         let _ = unsafe { DestroyWindow(h) };
         return None;
     }
-    if empty {
-        fm_navigate_home(w);
-    } else if let Some(s) = path {
-        fm_navigate_to(w, s, select);
+    {
+        let mut w = rc.borrow_mut();
+        if empty {
+            fm_navigate_home(&mut w);
+        } else if let Some(s) = path {
+            fm_navigate_to(&mut w, s, select);
+        }
     }
     let _ = unsafe { ShowWindow(h, SW_SHOW) };
-    fm_focus(w);
-    if let Some(t) = fm_active(w) {
-        fm_focus_view(t);
+    if let Ok(mut w) = rc.try_borrow_mut() {
+        fm_focus(&w);
+        if let Some(t) = fm_active(&mut w) {
+            fm_focus_view(t);
+        }
     }
     Some(h)
 }
@@ -237,11 +249,11 @@ fn fm_new_window(w: &mut FmWin) {
         Some(h) => h,
         None => return,
     };
-    if let Some(nw) = fm_win_of(h) {
+    fm_with_win(h, |nw| {
         if let Some(nt) = fm_active(nw) {
             let _ = fm_browse(nt, cur as *const ITEMIDLIST);
         }
-    }
+    });
 }
 
 /// FmCommand (aetherfiles.cpp:424-490): run one accelerator action on window w.
@@ -267,7 +279,7 @@ pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
                 fm_activate_tab(w);
             }
         }
-        W12FA_NEW_FOLDER => fm_run_verb(w, true, &to_wide("NewFolder")),
+        W12FA_NEW_FOLDER => crate::files::ops::new_folder(w),
         W12FA_UP => fm_nav_up(w),
         W12FA_REFRESH => fm_nav_refresh(w),
         W12FA_FOCUS_ADDRESS => {
@@ -332,10 +344,13 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // SAFETY: GetAncestor only reads the HWND of the message being processed.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-    let w = match fm_win_of(root) {
-        Some(w) => w,
-        None => return false,
+    let Some(rc) = fm_win_rc(root) else {
+        return false;
     };
+    let Ok(mut guard) = rc.try_borrow_mut() else {
+        return false;
+    };
+    let w = &mut *guard;
     let vk = msg.wParam.0 as u32;
     let in_addr = msg.hwnd == w.addr;
     let in_search = msg.hwnd == w.search;
@@ -375,6 +390,27 @@ fn fm_handle_key(msg: &MSG) -> bool {
     // split view Ctrl+Shift+S, duplicate Ctrl+Shift+D, rating Alt+0..5.
     if vk == 0xC0 && ctrl && shift && !alt {
         crate::files::extras::term_toggle(w);
+        return true;
+    }
+    // F4 toggles the terminal panel (Dolphin-style); Ctrl+L / Alt+D focus the address bar.
+    if vk == 0x73 && plain && !in_text {
+        crate::files::extras::term_toggle(w);
+        return true;
+    }
+    if ((vk == 'L' as u32 && ctrl && !shift && !alt) || (vk == 'D' as u32 && alt && !ctrl && !shift)) && !in_text {
+        crate::files::chrome::addr_edit(w, true);
+        return true;
+    }
+    // Ctrl+R refreshes the active folder (matching F5).
+    if vk == 'R' as u32 && ctrl && !shift && !alt && !in_text {
+        fm_nav_refresh(w);
+        return true;
+    }
+    // Ctrl+V routes through fm_run_verb("paste") so aethercopy.exe shows a live progress dialog
+    // instead of silent shell paste (falls back to shell paste if clipboard has no files).
+    if vk == 'V' as u32 && ctrl && !shift && !alt && !in_text {
+        let verb = crate::wide::to_wide_z("paste");
+        fm_run_verb(w, true, &verb);
         return true;
     }
     if vk == 0x7A && plain {
@@ -550,9 +586,13 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
     }
     // SAFETY: GetAncestor only reads the HWND of the message being processed.
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-    let Some(w) = fm_win_of(root) else {
+    let Some(rc) = fm_win_rc(root) else {
         return false;
     };
+    let Ok(mut guard) = rc.try_borrow_mut() else {
+        return false;
+    };
+    let w = &mut *guard;
     if m == WM_XBUTTONUP || m == WM_NCXBUTTONUP {
         match (msg.wParam.0 >> 16) & 0xFFFF {
             1 => crate::files::bar::fm_hist_go(w, -1),
@@ -590,6 +630,28 @@ fn fm_run_loop() {
                 return;
             }
             crate::files::split::route_mouse(&msg);
+            if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_MOUSEWHEEL {
+                // Route mouse wheel directly to the F4 terminal pane whenever cursor hovers over it,
+                // even when DefView/DirectUI still owns keyboard focus.
+                let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
+                if let Some(rc) = fm_win_rc(root) {
+                    if let Ok(guard) = rc.try_borrow() {
+                        if guard.term_on && !guard.term.0.is_null() && msg.hwnd != guard.term {
+                            let mut tr = windows::Win32::Foundation::RECT::default();
+                            if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(guard.term, &mut tr) }.is_ok() {
+                                let px = (msg.lParam.0 & 0xFFFF) as i16 as i32;
+                                let py = ((msg.lParam.0 >> 16) & 0xFFFF) as i16 as i32;
+                                if px >= tr.left && px < tr.right && py >= tr.top && py < tr.bottom {
+                                    let th = guard.term;
+                                    drop(guard);
+                                    let _ = unsafe { SendMessageW(th, msg.message, Some(msg.wParam), Some(msg.lParam)) };
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
                 continue;
             }

@@ -104,7 +104,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     let cm: Option<IContextMenu> =
         unsafe { CoCreateInstance(&CLSID_NewMenu, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok();
     let Some(cm) = cm else {
-        crate::files::bar::fm_run_verb(w, true, &crate::wide::to_wide("NewFolder"));
+        crate::files::ops::new_folder(w);
         return;
     };
     if let Ok(init) = cm.cast::<IShellExtInit>() {
@@ -148,7 +148,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
         let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
     }
     if !done && target.is_none() {
-        crate::files::bar::fm_run_verb(w, true, &crate::wide::to_wide("NewFolder"));
+        crate::files::ops::new_folder(w);
     }
 }
 
@@ -290,17 +290,16 @@ impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
                 }
             }
         }
-        let on = if ep == windows::Win32::UI::Shell::EP_NavPane {
-            // Second pane of the split view: only one navigation tree (in the left pane), like Dolphin.
-            // Forced (not DONTCARE) so the tree comes back after the split view closes.
-            Some(!self.site.no_nav.load(Ordering::Relaxed))
-        } else if ep == EP_PreviewPane {
-            Some(PANE_PREVIEW.load(Ordering::Relaxed))
-        } else if ep == EP_DetailsPane {
-            Some(PANE_DETAILS.load(Ordering::Relaxed))
-        } else if ep == EP_STATUS_BAR || ep == EP_COMMANDS || ep == EP_COMMANDS_ORGANIZE || ep == EP_COMMANDS_VIEW {
-            // Our status bar already shows "N items, M selected"; the built-in bar would duplicate it.
-            // The old command bar (Organise / Include in library / New folder) duplicates our own toolbar.
+        let on = if ep == windows::Win32::UI::Shell::EP_NavPane
+            || ep == EP_PreviewPane
+            || ep == EP_DetailsPane
+            || ep == EP_STATUS_BAR
+            || ep == EP_COMMANDS
+            || ep == EP_COMMANDS_ORGANIZE
+            || ep == EP_COMMANDS_VIEW
+        {
+            // Native lightweight sidebar (Dolphin-style with disk bars), right-side details/preview pane,
+            // status bar, and toolbar replace the heavy built-in Shell panes.
             Some(false)
         } else {
             None
@@ -358,41 +357,32 @@ pub(crate) fn panes_detach(eb: &IExplorerBrowser) {
     }
 }
 
-pub(crate) fn pane_on(details: bool) -> bool {
-    if details {
-        PANE_DETAILS.load(Ordering::Relaxed)
-    } else {
-        PANE_PREVIEW.load(Ordering::Relaxed)
-    }
+pub(crate) fn pane_on(_details: bool) -> bool {
+    PANE_DETAILS.load(Ordering::Relaxed) || PANE_PREVIEW.load(Ordering::Relaxed)
 }
 
-/// Alt+P / Alt+Shift+P: the preview and details panes replace each other, like Explorer.
-pub(crate) fn pane_toggle(w: &mut FmWin, details: bool) {
-    let (me, other) = if details { (&PANE_DETAILS, &PANE_PREVIEW) } else { (&PANE_PREVIEW, &PANE_DETAILS) };
-    let on = !me.load(Ordering::Relaxed);
-    me.store(on, Ordering::Relaxed);
-    if on {
-        other.store(false, Ordering::Relaxed);
-    }
+/// Explicitly turn the right-side Details/Icon pane ON or OFF.
+pub(crate) fn pane_set(w: &mut FmWin, on: bool) {
+    PANE_DETAILS.store(on, Ordering::Relaxed);
+    PANE_PREVIEW.store(false, Ordering::Relaxed);
     pane_settings_save();
-    // ExplorerBrowser reads the pane state during navigation: reload the active folder without adding history.
-    if let Some(t) = fm_active(w) {
-        if let (Some(eb), false) = (t.eb.clone(), t.cur.is_null()) {
-            t.hist_from = t.hist.cur;
-            t.hist_pending = true;
-            if unsafe { eb.BrowseToIDList(t.cur, SBSP_ABSOLUTE) }.is_err() {
-                t.hist_pending = false;
-            }
-        }
-    }
+    crate::files::app::fm_layout(w);
+    crate::files::bar::fm_refresh_selection(w);
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
+}
+
+/// Alt+P / Alt+Shift+P: cleanly toggle the single right-side Details/Icon pane ON or OFF.
+pub(crate) fn pane_toggle(w: &mut FmWin, _details: bool) {
+    let currently_on = PANE_DETAILS.load(Ordering::Relaxed) || PANE_PREVIEW.load(Ordering::Relaxed);
+    pane_set(w, !currently_on);
 }
 
 const PANE_KEY: &str = "Software\\AetherRS\\Files";
 
-/// Load the saved pane state (HKCU\Software\AetherRS\Files: Preview, Details).
+/// Load the saved pane state (HKCU\Software\AetherRS\Files: Preview, Details). Details defaults ON.
 pub(crate) fn pane_settings_load() {
     PANE_PREVIEW.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Preview").unwrap_or(0) == 1, Ordering::Relaxed);
-    PANE_DETAILS.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Details").unwrap_or(0) == 1, Ordering::Relaxed);
+    PANE_DETAILS.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Details").unwrap_or(1) == 1, Ordering::Relaxed);
 }
 
 fn pane_settings_save() {
@@ -585,6 +575,9 @@ pub(crate) fn clip_set(h: HWND, s: &str) -> bool {
                 std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
                 let _ = GlobalUnlock(hg);
                 ok = SetClipboardData(13, Some(HANDLE(hg.0))).is_ok();
+            }
+            if !ok {
+                let _ = windows::Win32::Foundation::GlobalFree(Some(hg));
             }
         }
         let _ = CloseClipboard();
@@ -813,10 +806,9 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     sep(menu);
     add(menu, 5, "Copy path\tCtrl+Shift+C", false, true);
     add(menu, 6, "Open in Terminal", false, fs);
-    add(menu, 7, "Terminal panel\tCtrl+Shift+`", w.term_on, true);
+    add(menu, 7, "Terminal panel\tF4", w.term_on, true);
     sep(menu);
-    add(menu, 8, "Preview pane\tAlt+P", pane_on(false), true);
-    add(menu, 9, "Details pane\tAlt+Shift+P", pane_on(true), true);
+    add(menu, 8, "Details pane\tAlt+P", pane_on(true), true);
     sep(menu);
     add(menu, 10, "Properties\tAlt+Enter", false, true);
     add(menu, 11, "Options", false, true);

@@ -104,15 +104,15 @@ fn open(pidl: *const ITEMIDLIST) -> (HANDLE, String) {
 /// Returns the handles the message loop must wait on.
 pub(crate) fn sync() -> Vec<HANDLE> {
     let mut want: Vec<(HWND, *const ITEMIDLIST)> = Vec::new();
-    for &p in WINS.borrow().iter() {
-        if p.is_null() {
+    for (h, rc) in WINS.borrow().iter() {
+        if h.0.is_null() {
             continue;
         }
-        // SAFETY: the FmWin pointer lives while registered in WINS (removed in WM_NCDESTROY).
-        let w: &FmWin = unsafe { &*p };
-        let a = w.tabs.active;
-        if a >= 0 && (a as usize) < w.tab.len() {
-            want.push((w.h, w.tab[a as usize].cur as *const ITEMIDLIST));
+        if let Ok(w) = rc.try_borrow() {
+            let a = w.tabs.active;
+            if a >= 0 && (a as usize) < w.tab.len() {
+                want.push((w.h, w.tab[a as usize].cur as *const ITEMIDLIST));
+            }
         }
     }
     let mut ws = WATCHES.borrow_mut();
@@ -214,28 +214,43 @@ pub(crate) fn on_timer(w: &mut FmWin) {
 }
 
 /// Remove `removed` (lowercase names) and insert `added` (original names) into the view. False when the interface is missing.
+/// Deduplicates against items already present in DefView so copy/paste never produces double entries.
 unsafe fn apply_incr(sv: &windows::Win32::UI::Shell::IShellView, removed: &[&String], added: &[&String]) -> bool {
     let (Ok(sfv), Ok(fv)) = (sv.cast::<IShellFolderView>(), sv.cast::<IFolderView>()) else { return false };
     let Ok(sf) = fv.GetFolder::<IShellFolder>() else { return false };
-    if !removed.is_empty() {
-        // Collect matching PIDLs first (indexes shift after RemoveObject), then remove.
-        let n = fv.ItemCount(SVGIO_ALLVIEW).unwrap_or(0);
-        let mut kill: Vec<*mut ITEMIDLIST> = Vec::new();
-        for i in 0..n {
-            if let Ok(p) = fv.Item(i) {
-                if child_name(&sf, p).is_some_and(|s| removed.iter().any(|r| **r == s)) {
+
+    let mut existing = std::collections::HashSet::<String>::new();
+    let mut kill: Vec<*mut ITEMIDLIST> = Vec::new();
+    let n = fv.ItemCount(SVGIO_ALLVIEW).unwrap_or(0);
+    for i in 0..n {
+        if let Ok(p) = fv.Item(i) {
+            if let Some(low) = child_name(&sf, p) {
+                let want_remove = removed.iter().any(|r| **r == low);
+                let is_dup = !existing.insert(low.clone());
+                if want_remove || is_dup {
                     kill.push(p);
                 } else {
                     CoTaskMemFree(Some(p as *const _));
                 }
+            } else {
+                CoTaskMemFree(Some(p as *const _));
             }
         }
-        for p in kill {
-            let _ = sfv.RemoveObject(Some(p));
-            CoTaskMemFree(Some(p as *const _));
-        }
     }
+    for p in kill {
+        let _ = sfv.RemoveObject(Some(p));
+        CoTaskMemFree(Some(p as *const _));
+    }
+    // Names that were explicitly removed are no longer present in the view and may be re-added.
+    for r in removed {
+        existing.remove(*r);
+    }
+
     for name in added {
+        let low = name.to_lowercase();
+        if !existing.insert(low) {
+            continue; // Already in DefView (e.g. inserted by DefView's own paste/notify); do not double-insert.
+        }
         let wn = crate::wide::to_wide_z(name);
         let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
         if sf.ParseDisplayName(HWND::default(), None, PCWSTR(wn.as_ptr()), None, &mut pidl, std::ptr::null_mut()).is_ok()

@@ -129,9 +129,42 @@ fn parse_2(s: &str) -> Option<u8> {
     s.parse::<u8>().ok()
 }
 
+/// Parse a timezone offset like `+0700`, `-0530`, or `+0200` into signed minutes from UTC.
+fn parse_tz_offset_min(val: &str) -> Option<i32> {
+    let v = val.trim();
+    if v.len() < 5 {
+        return None;
+    }
+    let sign = match v.as_bytes()[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let hh = v[1..3].parse::<i32>().ok()?;
+    let mm = v[3..5].parse::<i32>().ok()?;
+    if hh > 14 || mm >= 60 {
+        return None;
+    }
+    Some(sign * (hh * 60 + mm))
+}
+
+/// Extract optional `TZID=...` parameter from an ICS property key segment (e.g. `DTSTART;TZID=Asia/Jakarta`).
+fn extract_tzid(key_part: &str) -> Option<&str> {
+    for param in key_part.split(';').skip(1) {
+        if let Some((k, v)) = param.split_once('=') {
+            if k.eq_ignore_ascii_case("TZID") {
+                return Some(v.trim().trim_matches('"'));
+            }
+        }
+    }
+    None
+}
+
 /// Parse an ICS date/datetime value into `(local_date, minutes_from_midnight, is_all_day)`.
 /// `utc_off_min` is local minutes ahead of UTC (e.g. `+420` for WIB, `-300` for EST).
-fn parse_dt(val: &str, utc_off_min: i32) -> Option<(CalDate, u16, bool)> {
+/// When `src_tz_off_min` is `Some(src_off)` (from a `VTIMEZONE` `TZID`), non-`Z` times are
+/// converted from `src_off` into local `utc_off_min`.
+fn parse_dt_tz(val: &str, utc_off_min: i32, src_tz_off_min: Option<i32>) -> Option<(CalDate, u16, bool)> {
     let v = val.trim();
     if v.len() < 8 {
         return None;
@@ -153,8 +186,15 @@ fn parse_dt(val: &str, utc_off_min: i32) -> Option<(CalDate, u16, bool)> {
     let mm = parse_2(&v[11..13])? as i32;
     let mut total_min = hh * 60 + mm;
     let mut day_delta = 0i64;
-    if v.ends_with('Z') || v.ends_with('z') {
-        total_min += utc_off_min;
+    let shift = if v.ends_with('Z') || v.ends_with('z') {
+        utc_off_min
+    } else if let Some(src_off) = src_tz_off_min {
+        utc_off_min - src_off
+    } else {
+        0
+    };
+    if shift != 0 {
+        total_min += shift;
         while total_min >= 1440 {
             total_min -= 1440;
             day_delta += 1;
@@ -165,6 +205,10 @@ fn parse_dt(val: &str, utc_off_min: i32) -> Option<(CalDate, u16, bool)> {
         }
     }
     Some((date.add_days(day_delta), total_min.clamp(0, 1439) as u16, false))
+}
+
+fn parse_dt(val: &str, utc_off_min: i32) -> Option<(CalDate, u16, bool)> {
+    parse_dt_tz(val, utc_off_min, None)
 }
 
 /// Extract a direct joinable meeting URL (Google Meet, Teams, Zoom, Webex, Discord, or generic HTTPS).
@@ -196,7 +240,8 @@ pub fn extract_meeting_url(text: &str) -> Option<String> {
 }
 
 /// Parse an iCalendar (`.ics`) document into concrete `CalEvent` instances inside
-/// `[window_start, window_end]` (inclusive), expanding common `DAILY` / `WEEKLY` / `MONTHLY`
+/// `[window_start, window_end]` (inclusive), honoring `VTIMEZONE`/`TZID`, `EXDATE`,
+/// `STATUS:CANCELLED`, and expanding `DAILY` / `WEEKLY` (including `BYDAY`) / `MONTHLY`
 /// recurrences so calendars remain fast and strictly bounded in memory.
 pub fn parse_ics(
     raw: &str,
@@ -208,16 +253,74 @@ pub fn parse_ics(
     let win_a = window_start.to_epoch_days();
     let win_b = window_end.to_epoch_days();
 
+    // Pass 1: extract VTIMEZONE TZID -> TZOFFSETTO map (preferring STANDARD offset when both exist).
+    let mut tz_offsets: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
+    let mut in_tz = false;
+    let mut in_std = false;
+    let mut cur_tzid = String::new();
+    let mut cur_off: Option<i32> = None;
+    let mut std_off: Option<i32> = None;
+    for line in &lines {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("BEGIN:VTIMEZONE") {
+            in_tz = true;
+            in_std = false;
+            cur_tzid.clear();
+            cur_off = None;
+            std_off = None;
+            continue;
+        }
+        if trimmed.eq_ignore_ascii_case("END:VTIMEZONE") {
+            if in_tz && !cur_tzid.is_empty() {
+                if let Some(off) = std_off.or(cur_off) {
+                    tz_offsets.insert(cur_tzid.to_ascii_lowercase(), off);
+                }
+            }
+            in_tz = false;
+            in_std = false;
+            continue;
+        }
+        if !in_tz {
+            continue;
+        }
+        if trimmed.eq_ignore_ascii_case("BEGIN:STANDARD") {
+            in_std = true;
+            continue;
+        }
+        if trimmed.eq_ignore_ascii_case("END:STANDARD") {
+            in_std = false;
+            continue;
+        }
+        if let Some((kp, vp)) = trimmed.split_once(':') {
+            let key = kp.split(';').next().unwrap_or("").to_ascii_uppercase();
+            if key == "TZID" {
+                cur_tzid = vp.trim().trim_matches('"').to_string();
+            } else if key == "TZOFFSETTO" {
+                if let Some(off) = parse_tz_offset_min(vp) {
+                    if in_std {
+                        std_off = Some(off);
+                    } else if cur_off.is_none() {
+                        cur_off = Some(off);
+                    }
+                }
+            }
+        }
+    }
+
     let mut out = Vec::new();
     let mut in_event = false;
     let mut uid = String::new();
     let mut summary = String::new();
     let mut dtstart = String::new();
+    let mut dtstart_tz: Option<i32> = None;
     let mut dtend = String::new();
+    let mut dtend_tz: Option<i32> = None;
     let mut location = String::new();
     let mut description = String::new();
     let mut url = String::new();
     let mut rrule = String::new();
+    let mut cancelled = false;
+    let mut exdates: Vec<i64> = Vec::new();
 
     for line in lines {
         let trimmed = line.trim();
@@ -226,19 +329,23 @@ pub fn parse_ics(
             uid.clear();
             summary.clear();
             dtstart.clear();
+            dtstart_tz = None;
             dtend.clear();
+            dtend_tz = None;
             location.clear();
             description.clear();
             url.clear();
             rrule.clear();
+            cancelled = false;
+            exdates.clear();
             continue;
         }
         if trimmed.eq_ignore_ascii_case("END:VEVENT") {
-            if in_event && !dtstart.is_empty() {
-                if let Some((start_date, start_min, all_day)) = parse_dt(&dtstart, utc_off_min) {
+            if in_event && !cancelled && !dtstart.is_empty() {
+                if let Some((start_date, start_min, all_day)) = parse_dt_tz(&dtstart, utc_off_min, dtstart_tz) {
                     let end_min = if all_day {
                         1440
-                    } else if let Some((ed, em, _)) = parse_dt(&dtend, utc_off_min) {
+                    } else if let Some((ed, em, _)) = parse_dt_tz(&dtend, utc_off_min, dtend_tz.or(dtstart_tz)) {
                         if ed == start_date && em > start_min {
                             em
                         } else {
@@ -261,7 +368,7 @@ pub fn parse_ics(
                         location: location.clone(),
                         meeting_url,
                     };
-                    expand_event(base, &rrule, utc_off_min, win_a, win_b, &mut out);
+                    expand_event(base, &rrule, &exdates, utc_off_min, win_a, win_b, &mut out);
                 }
             }
             in_event = false;
@@ -277,12 +384,31 @@ pub fn parse_ics(
         match key.as_str() {
             "UID" => uid = val_part.trim().to_string(),
             "SUMMARY" => summary = unescape_ics(val_part),
-            "DTSTART" => dtstart = val_part.trim().to_string(),
-            "DTEND" => dtend = val_part.trim().to_string(),
+            "DTSTART" => {
+                dtstart = val_part.trim().to_string();
+                dtstart_tz = extract_tzid(key_part).and_then(|tz| tz_offsets.get(&tz.to_ascii_lowercase()).copied());
+            }
+            "DTEND" => {
+                dtend = val_part.trim().to_string();
+                dtend_tz = extract_tzid(key_part).and_then(|tz| tz_offsets.get(&tz.to_ascii_lowercase()).copied());
+            }
             "LOCATION" => location = unescape_ics(val_part),
             "DESCRIPTION" => description = unescape_ics(val_part),
             "URL" => url = val_part.trim().to_string(),
             "RRULE" => rrule = val_part.trim().to_ascii_uppercase(),
+            "STATUS" => {
+                if val_part.trim().eq_ignore_ascii_case("CANCELLED") {
+                    cancelled = true;
+                }
+            }
+            "EXDATE" => {
+                let ex_tz = extract_tzid(key_part).and_then(|tz| tz_offsets.get(&tz.to_ascii_lowercase()).copied());
+                for tok in val_part.split(',') {
+                    if let Some((ed, _, _)) = parse_dt_tz(tok, utc_off_min, ex_tz) {
+                        exdates.push(ed.to_epoch_days());
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -299,9 +425,34 @@ pub fn parse_ics(
     out
 }
 
+/// Convert `CalDate` epoch days to weekday index (`0 = MO .. 6 = SU`; 1970-01-01 was Thursday = 3).
+fn weekday_mon0(epoch_days: i64) -> u8 {
+    ((epoch_days + 3).rem_euclid(7)) as u8
+}
+
+fn parse_byday_mask(v: &str) -> u8 {
+    let mut mask = 0u8;
+    for tok in v.split(',') {
+        let code = tok.trim().trim_start_matches(|c: char| c == '+' || c == '-' || c.is_ascii_digit());
+        let bit = match code {
+            "MO" => 1 << 0,
+            "TU" => 1 << 1,
+            "WE" => 1 << 2,
+            "TH" => 1 << 3,
+            "FR" => 1 << 4,
+            "SA" => 1 << 5,
+            "SU" => 1 << 6,
+            _ => 0,
+        };
+        mask |= bit;
+    }
+    mask
+}
+
 fn expand_event(
     base: CalEvent,
     rrule: &str,
+    exdates: &[i64],
     utc_off_min: i32,
     win_a: i64,
     win_b: i64,
@@ -309,7 +460,7 @@ fn expand_event(
 ) {
     let d0 = base.date.to_epoch_days();
     if rrule.is_empty() {
-        if d0 >= win_a && d0 <= win_b {
+        if d0 >= win_a && d0 <= win_b && !exdates.contains(&d0) {
             out.push(base);
         }
         return;
@@ -319,12 +470,14 @@ fn expand_event(
     let mut interval: i64 = 1;
     let mut count: Option<usize> = None;
     let mut until_days: Option<i64> = None;
+    let mut byday_mask: u8 = 0;
     for part in rrule.split(';') {
         if let Some((k, v)) = part.split_once('=') {
             match k {
                 "FREQ" => freq = v,
                 "INTERVAL" => interval = v.parse::<i64>().unwrap_or(1).clamp(1, 365),
                 "COUNT" => count = v.parse::<usize>().ok(),
+                "BYDAY" => byday_mask = parse_byday_mask(v),
                 "UNTIL" => {
                     if let Some((ud, _, _)) = parse_dt(v, utc_off_min) {
                         until_days = Some(ud.to_epoch_days());
@@ -333,6 +486,48 @@ fn expand_event(
                 _ => {}
             }
         }
+    }
+
+    if freq == "WEEKLY" && byday_mask != 0 {
+        let max_d = until_days.map_or(win_b, |u| u.min(win_b));
+        if d0 > max_d {
+            return;
+        }
+        // Anchor week start (Monday) from d0.
+        let week0_mon = d0 - weekday_mon0(d0) as i64;
+        let max_count = count.unwrap_or(usize::MAX);
+        let mut emitted = 0usize;
+        let mut week_idx: i64 = 0;
+        if count.is_none() && week0_mon < win_a {
+            let weeks_behind = (win_a - week0_mon) / (interval * 7);
+            week_idx = weeks_behind.max(0);
+        }
+        for _ in 0..520 {
+            let mon = week0_mon + week_idx * interval * 7;
+            if mon > max_d {
+                break;
+            }
+            for dow in 0..7u8 {
+                if (byday_mask & (1 << dow)) == 0 {
+                    continue;
+                }
+                let d = mon + dow as i64;
+                if d < d0 {
+                    continue;
+                }
+                if d > max_d || emitted >= max_count {
+                    return;
+                }
+                emitted += 1;
+                if d >= win_a && !exdates.contains(&d) {
+                    let mut ev = base.clone();
+                    ev.date = CalDate::from_epoch_days(d);
+                    out.push(ev);
+                }
+            }
+            week_idx += 1;
+        }
+        return;
     }
 
     let step_days: Option<i64> = match freq {
@@ -353,7 +548,7 @@ fn expand_event(
             if d > max_d {
                 break;
             }
-            if d >= win_a {
+            if d >= win_a && !exdates.contains(&d) {
                 let mut ev = base.clone();
                 ev.date = CalDate::from_epoch_days(d);
                 out.push(ev);
@@ -371,7 +566,7 @@ fn expand_event(
             if cd > max_d {
                 break;
             }
-            if cd >= win_a {
+            if cd >= win_a && !exdates.contains(&cd) {
                 let mut ev = base.clone();
                 ev.date = candidate;
                 out.push(ev);
@@ -382,7 +577,7 @@ fn expand_event(
                 y += 1;
             }
         }
-    } else if d0 >= win_a && d0 <= win_b {
+    } else if d0 >= win_a && d0 <= win_b && !exdates.contains(&d0) {
         out.push(base);
     }
 }
@@ -500,5 +695,60 @@ END:VCALENDAR";
         assert_eq!(evs[0].date, CalDate::new(2026, 12, 1));
         assert_eq!(evs[1].date, CalDate::new(2026, 12, 8));
         assert_eq!(evs[2].date, CalDate::new(2026, 12, 15));
+    }
+
+    #[test]
+    fn honors_vtimezone_exdate_byday_and_cancelled() {
+        let ics = "\
+BEGIN:VCALENDAR
+BEGIN:VTIMEZONE
+TZID:America/New_York
+BEGIN:STANDARD
+TZOFFSETTO:-0500
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:tz-1
+SUMMARY:NY Sync
+DTSTART;TZID=America/New_York:20261201T090000
+DTEND;TZID=America/New_York:20261201T100000
+RRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=4
+EXDATE;TZID=America/New_York:20261203T090000
+END:VEVENT
+BEGIN:VEVENT
+UID:cancelled-1
+SUMMARY:Cancelled Meeting
+STATUS:CANCELLED
+DTSTART:20261202T100000Z
+END:VEVENT
+END:VCALENDAR";
+
+        let evs = parse_ics(ics, 420, CalDate::new(2026, 12, 1), CalDate::new(2026, 12, 15));
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].date, CalDate::new(2026, 12, 1));
+        assert_eq!(evs[0].start_min, 21 * 60);
+        assert_eq!(evs[1].date, CalDate::new(2026, 12, 8));
+        assert_eq!(evs[2].date, CalDate::new(2026, 12, 10));
+        assert!(!evs.iter().any(|e| e.title.contains("Cancelled")));
+    }
+
+    #[test]
+    fn survives_malformed_and_adversarial_ics() {
+        let garbage = "\
+BEGIN:VEVENT
+DTSTART:notadate
+RRULE:FREQ=WEEKLY;INTERVAL=0;BYDAY=ZZ,99MO;COUNT=999999
+EXDATE:garbage,,,202612
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Broken
+TZOFFSETTO:+9999
+END:VTIMEZONE
+BEGIN:VEVENT
+DTSTART:20269999T999999Z
+END:VEVENT
+\0\x01\x02:::::BEGIN:VEVENT";
+        let evs = parse_ics(garbage, 420, CalDate::new(2026, 12, 1), CalDate::new(2026, 12, 31));
+        assert!(evs.is_empty());
     }
 }

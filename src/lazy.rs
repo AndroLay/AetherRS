@@ -3,6 +3,7 @@
 //! (Rust tidak punya `decltype`), dan nama pembungkus diberikan pemanggil (`macro_rules!` tidak menggabungkan identifier).
 
 use std::cell::Cell;
+use std::sync::Mutex;
 
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{FARPROC, HMODULE};
@@ -10,9 +11,12 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD
 
 use crate::wide::{pcw, to_wide_z};
 
-/// Memuat DLL sekali dan menyimpan handle di `slot`. Gagal -> `None`; panggilan berikutnya mencoba lagi.
-/// Port `W12LazyLoad`.
+/// Serializes one-time DLL load writes so concurrent callers on multiple threads never data-race.
+static LOAD_LOCK: Mutex<()> = Mutex::new(());
+
+/// Load `dll` once and cache its handle in `slot`. Thread-safe via `LOAD_LOCK`.
 pub fn w12_lazy_load(slot: &Cell<HMODULE>, dll: &str) -> Option<HMODULE> {
+    let _guard = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = slot.get();
     if !m.0.is_null() {
         return Some(m);
@@ -23,7 +27,7 @@ pub fn w12_lazy_load(slot: &Cell<HMODULE>, dll: &str) -> Option<HMODULE> {
     Some(m)
 }
 
-/// Alamat ekspor `name` (ANSI) dari `dll`; DLL dimuat ke `slot` bila belum. `None` bila DLL atau ekspor tidak ada.
+/// Resolve ANSI export `name` from `dll` (loading `dll` into `slot` on demand).
 pub fn w12_lazy_proc(slot: &Cell<HMODULE>, dll: &str, name: &str) -> FARPROC {
     let m = w12_lazy_load(slot, dll)?;
     let mut n = name.as_bytes().to_vec();
@@ -31,25 +35,26 @@ pub fn w12_lazy_proc(slot: &Cell<HMODULE>, dll: &str, name: &str) -> FARPROC {
     unsafe { GetProcAddress(m, PCSTR(n.as_ptr())) }
 }
 
-/// Pengganti `W12_LAZY`: membuat `$vis unsafe fn $wrap(...) -> $ret` yang memuat `$dll` ke `$slot` pada panggilan
-/// pertama, lalu memanggil ekspor `$name`. Bila DLL atau ekspor tidak ada, wrapper mengembalikan `$fail`.
-/// `$slot`: `static SLOT: SyncCell<Cell<HMODULE>>` milik pemanggil (nilai awal `HMODULE(null)`).
-/// Penunjuk fungsi di-cache di `static` lokal wrapper; yang gagal dicoba lagi pada panggilan berikutnya.
+/// Thread-safe lazy DLL export wrapper backed by `AtomicPtr<c_void>` (zero data race across threads).
 #[macro_export]
 macro_rules! w12_lazy {
     ($slot:path, $dll:expr, $name:literal, $vis:vis fn $wrap:ident($($a:ident : $t:ty),*) -> $ret:ty, $fail:expr) => {
         $vis unsafe fn $wrap($($a: $t),*) -> $ret {
+            use ::std::sync::atomic::{AtomicPtr, Ordering};
             type P = unsafe extern "system" fn($($t),*) -> $ret;
-            static PROC: $crate::sync::SyncCell<::std::cell::Cell<Option<P>>> =
-                $crate::sync::SyncCell::new(::std::cell::Cell::new(None));
-            if PROC.get().is_none() {
+            static PROC: AtomicPtr<::std::ffi::c_void> = AtomicPtr::new(::std::ptr::null_mut());
+            let mut ptr = PROC.load(Ordering::Acquire);
+            if ptr.is_null() {
                 if let Some(f) = $crate::lazy::w12_lazy_proc(&$slot, $dll, $name) {
-                    PROC.set(Some(::std::mem::transmute::<unsafe extern "system" fn() -> isize, P>(f)));
+                    ptr = f as *mut ::std::ffi::c_void;
+                    PROC.store(ptr, Ordering::Release);
                 }
             }
-            match PROC.get() {
-                Some(f) => f($($a),*),
-                None => $fail,
+            if !ptr.is_null() {
+                let f: P = ::std::mem::transmute(ptr);
+                f($($a),*)
+            } else {
+                $fail
             }
         }
     };

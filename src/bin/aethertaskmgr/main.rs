@@ -2,5 +2,6 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
+    aether_rs::crash::install_crash_hook("aethertaskmgr");
     std::process::exit(aether_rs::taskmgr::run());
 }

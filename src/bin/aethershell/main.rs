@@ -3,5 +3,6 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
+    aether_rs::crash::install_crash_hook("aethershell");
     std::process::exit(aether_rs::shell::core_c4b::w_win_main());
 }

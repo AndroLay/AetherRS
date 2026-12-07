@@ -20,18 +20,22 @@ Users can install **individual apps standalone** (for example only *AetherRS Pho
 aether-rs/
 ├── Cargo.toml                     # Cargo Workspace root (shared metadata & members)
 ├── crates/
-│   ├── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & Named Pipe SDK
+│   ├── aether-core/               # Core Win32 foundation (`sync`, `wide`, `crash`, `reg`, `log`, `fmt`, `ini`, `app_frame`, `canvas`, `#![deny(unsafe_op_in_unsafe_fn)]`)
+│   ├── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & IPC v2 Named Pipe SDK
 │   ├── aether-theme/              # Zero-dependency wallpaper accent extractor & contrast harmonizer
 │   ├── aether-tz/                 # Zero-dependency universal Windows time-zone & clock formatter
-│   └── aether-ical/               # Zero-dependency RFC 5545 iCalendar (.ics) parser for calendar sync
+│   ├── aether-ical/               # Zero-dependency RFC 5545 iCalendar (.ics) parser (`VTIMEZONE`/`EXDATE`/`BYDAY`)
+│   └── aether-widget-sdk/         # Zero-dependency Desktop Widget SDK, layout board & DoS-hardened IPC protocol
 ├── apps/
 │   └── aether-island-ctl/         # Standalone CLI bridge for Git, Cargo, Docker & AI agents
-├── src/                           # Core shell + 21 native Windows binaries (crate `aether-rs`)
-│   ├── app_frame.rs               # Shared chrome, wallpaper-adaptive accent & window state
+├── packaging/
+│   ├── winget/AetherRS.Suite.yaml # WinGet singleton package manifest
+│   └── scoop/aetherrs.json        # Scoop package manifest
+├── src/                           # Core shell + standalone Island/Widgets + 20 native binaries (crate `aether-rs`)
 │   ├── ui_logic.rs                # Pure UI & universal global clock/timezone logic
-│   ├── shell/                     # Taskbar, Dock, Start, Widgets, Notch (Aether Island core)
-│   ├── aether_settings/           # Unified Settings hub
-│   ├── files/                     # Multi-tab File Manager + ConPTY terminal
+│   ├── shell/                     # Domain-split shell: `core_c1/`..`core_c3b/`, `notch/`, `widgets/`, `monitors.rs`, `standalone.rs`, Direct2D `cliphist_ui.rs`
+│   ├── aether_settings/           # Unified Settings hub (`model/{schema,win_bg,proc_ctrl,sys_actions}.rs` + `ui.rs`)
+│   ├── files/                     # Multi-tab File Manager (`chrome.rs` cached DIB/fonts + ConPTY terminal)
 │   ├── taskmgr/                   # Native Task Manager (CPU/GPU/RAM/Services/Startup)
 │   ├── photos/                    # Low-RAM Direct2D Photo Viewer
 │   ├── fastsearch/                # Instant file search with category filters
@@ -60,7 +64,7 @@ aether-rs/
 flowchart TD
     SDK["crates/aether-island-sdk (0 deps)"]
     CTL["apps/aether-island-ctl (CLI bridge)"]
-    CORE["w12::app_frame + wide + reg + ui_logic"]
+    CORE["crates/aether-core (sync, wide, crash) + aether_rs::app_frame + reg + ui_logic"]
     SHELL["aethershell (Taskbar, Dock, Start, Notch/Island)"]
     APPS["Standalone Apps (Files, TaskMgr, Photos, Search, Clock, ...)"]
     PLUGINS["3rd-Party Plugins (Git, Docker, Codex, Claude, Browser)"]
@@ -77,10 +81,10 @@ flowchart TD
 
 ## Evolution Roadmap (Incremental, Zero-Regression)
 
-1. **Stage 1 (Done):** Cargo Workspace root + `crates/aether-island-sdk` + `apps/aether-island-ctl` + standalone modular packaging (`scripts/build-module.ps1`) + CI & contributor governance.
-2. **Stage 2 (Next):** Extract shared Win32/D2D primitives (`app_frame`, `wide`, `reg`, `canvas`) into `crates/aether-core` so new community apps can live directly under `apps/<new-app>/` without compiling `aethershell`.
-3. **Stage 3 (Standalone Island):** Extract `src/shell/notch.rs` into `apps/aether-island` (`aetherisland.exe`) so Windows 11/10 users can run Aether Island **with or without** replacing the Windows taskbar, powered by `aether-island-sdk`.
-4. **Stage 4 (Modular Installer & Plugin Registry):** Extend `aethersetup.exe` with per-module checkboxes and open a community repository for third-party Island plugins.
+1. **Stage 1 (Done — `v0.1.0`):** Cargo Workspace root + `crates/aether-island-sdk` + `apps/aether-island-ctl` + standalone modular packaging (`scripts/build-module.ps1`) + CI & contributor governance.
+2. **Stage 2 (Done — `v0.3.0`):** Full `crates/aether-core` extraction (`sync`, `wide`, `crash`, `reg`, `log`, `fmt`, `ini`, `app_frame`, `canvas`), `crates/aether-widget-sdk`, domain splits for `aether_settings/model/` and `src/shell/`, IPC v2 two-way Island callbacks, event-driven Privacy HUD, multi-monitor support, Direct2D `cliphist_ui`, cached `files/chrome`, zero-PowerShell/zero-curl core, and P0 security/memory hardening.
+3. **Stage 3 (Done — `v0.3.0`):** Standalone `aetherisland.exe` and `aetherwidgets.exe` binaries (run alongside stock Windows Explorer without replacing the taskbar), 24-binary `AetherRS-Setup.exe`, CI `cargo clippy` gate, `crates.io` metadata for all 6 reusable crates, and WinGet/Scoop manifests.
+4. **Stage 4 (Planned — `v0.4+`):** Per-module checkboxes in `aethersetup.exe`, community plugin catalog, and incremental extraction of standalone apps into `apps/<name>/`.
 
 ---
 

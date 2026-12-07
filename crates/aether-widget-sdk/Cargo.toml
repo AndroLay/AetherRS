@@ -1,0 +1,13 @@
+[package]
+name = "aether-widget-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency Desktop Widget SDK, declarative UI primitives, layout board engine, and Named Pipe IPC protocol for AetherRS"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["windows", "widgets", "desktop", "ipc", "aetherrs"]
+categories = ["os::windows-apis", "gui"]
+
+[dependencies]

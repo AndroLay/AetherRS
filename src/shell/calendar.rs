@@ -21,14 +21,112 @@ use crate::cal_logic::{w12_month_grid, W12Day};
 use crate::sync::SyncCell;
 use crate::wide::{from_wide, pcw, to_wide_z};
 
-/// Calendar flyout dimensions (includes Notifications, 6x7 calendar grid, and synced Agenda).
-const FLY_CAL_W: i32 = 340;
-const FLY_CAL_H: i32 = 552;
+/// Calendar & Notification Center flyout dimensions (widens cleanly when a notification is expanded).
+const FLY_CAL_W: i32 = 364;
+const FLY_CAL_W_EXPANDED: i32 = 446;
+const FLY_CAL_H: i32 = 664;
+const FLY_CAL_H_EXPANDED: i32 = 716;
 
 const PAN_ID_CAL_DAY: i32 = 510; // 510..551 (42 grid cells)
 const PAN_ID_CAL_SYNC: i32 = 560;
 const PAN_ID_CAL_FEEDS: i32 = 561;
 const PAN_ID_CAL_EV: i32 = 562; // 562..564 (up to 3 agenda rows)
+const PAN_ID_CAL_CLEAR_NOTIF: i32 = 566;
+const PAN_ID_CAL_GOOGLE: i32 = 567;
+const PAN_ID_CAL_MS: i32 = 568;
+const PAN_ID_CAL_SIGNOUT: i32 = 569;
+const PAN_ID_CAL_ICLOUD: i32 = 570;
+const PAN_ID_CAL_OTHER: i32 = 571;
+const CAL_NOTIF_VIS_MAX: i32 = 20;
+const PAN_ID_CAL_NOTIF_ROW: i32 = 600; // 600..619: single click expands wider, double click opens
+const PAN_ID_CAL_NOTIF_SRC: i32 = 630; // 630..649: clickable app/source badge (opens source app directly)
+const PAN_ID_CAL_NOTIF_OPEN: i32 = 660; // 660..679: expanded card Open button
+const PAN_ID_CAL_NOTIF_COPY: i32 = 690; // 690..709: expanded card Copy button
+const PAN_ID_CAL_NOTIF_X: i32 = 720; // 720..739: Delete / dismiss button
+
+/// Shared icon-only calendar provider tile (Google, Outlook, iCloud, Other apps) with a clean
+/// green checkmark dot when connected. Used by both Taskbar Calendar and Notch Calendar tab.
+pub(crate) fn draw_cal_provider_badge(
+    provider: super::cal_sync::CalProvider,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    connected: bool,
+) {
+    let p = *PALETTE.borrow();
+    let half = size * 0.5;
+    let rad = (size * 0.30).max(sf(7.0));
+    let x0 = cx - half;
+    let y0 = cy - half;
+    let x1 = cx + half;
+    let y1 = cy + half;
+
+    let white = rgba(255, 255, 255, 1.0);
+    let ok_green = rgba(34, 197, 94, 1.0);
+    let border = if connected { ok_green } else { p.line };
+    bt_card(x0, y0, x1, y1, rad, &p.panel, &border, 0.92);
+
+    let inner = size * 0.66;
+    let ih = inner * 0.5;
+    let ix0 = cx - ih;
+    let iy0 = cy - ih;
+    let ix1 = cx + ih;
+    let iy1 = cy + ih;
+    let irad = (inner * 0.28).max(sf(4.5));
+
+    match provider {
+        super::cal_sync::CalProvider::Google => {
+            // Iconic Google Calendar 4-color tile + crisp 'G'
+            let g_blue = rgba(66, 133, 244, 1.0);
+            let g_red = rgba(234, 67, 53, 1.0);
+            let g_yellow = rgba(251, 188, 5, 1.0);
+            let g_green = rgba(52, 168, 83, 1.0);
+            fill_rr(ix0, iy0, ix1, iy1, irad, g_blue, 1.0);
+            // Bottom-right accent strip inspired by Google Calendar's folded corner
+            let strip = (inner * 0.22).max(sf(3.5));
+            fill_rr(ix1 - strip, iy0, ix1, iy0 + strip, sf(2.0), g_red, 0.95);
+            fill_rr(ix0, iy1 - strip, ix0 + strip, iy1, sf(2.0), g_green, 0.95);
+            fill_rr(ix1 - strip, iy1 - strip, ix1, iy1, sf(2.0), g_yellow, 0.95);
+            let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
+            wf_text_c("G", tf.as_ref(), cx, iy0, iy1, &white);
+        }
+        super::cal_sync::CalProvider::Microsoft => {
+            // Iconic Microsoft Outlook deep blue emblem + crisp 'O'
+            let ms_blue = rgba(0, 120, 212, 1.0);
+            let ms_sky = rgba(40, 168, 234, 1.0);
+            fill_rr(ix0, iy0, ix1, iy1, irad, ms_blue, 1.0);
+            fill_rr(ix0, iy0, ix1, iy0 + inner * 0.30, irad, ms_sky, 0.9);
+            let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
+            wf_text_c("O", tf.as_ref(), cx, iy0, iy1, &white);
+        }
+        super::cal_sync::CalProvider::ICloud => {
+            // Apple iCloud sky-blue badge + cloud glyph
+            let ic_blue = rgba(56, 189, 248, 1.0);
+            fill_rr(ix0, iy0, ix1, iy1, irad, ic_blue, 1.0);
+            let gs = if size >= sf(36.0) { sf(10.0) } else { sf(7.5) };
+            let tf = if size >= sf(36.0) { TF_GLYPH.borrow() } else { TF_GLYPH_SM.borrow() };
+            glyph(0xE753, tf.as_ref(), cx, cy, gs, white, 1.0);
+        }
+        super::cal_sync::CalProvider::Other => {
+            // Universal other calendars badge (Proton, Fastmail, Yahoo, Nextcloud, Notion, .ics)
+            let oth_purple = rgba(139, 92, 246, 1.0);
+            fill_rr(ix0, iy0, ix1, iy1, irad, oth_purple, 1.0);
+            let gs = if size >= sf(36.0) { sf(9.5) } else { sf(7.2) };
+            let tf = if size >= sf(36.0) { TF_GLYPH.borrow() } else { TF_GLYPH_SM.borrow() };
+            glyph(0xE710, tf.as_ref(), cx, cy, gs, white, 1.0);
+        }
+    }
+
+    if connected {
+        // Simple green connected checkmark dot at bottom-right corner
+        let dr = (size * 0.19).clamp(sf(4.5), sf(7.0));
+        let dx = x1 - dr * 0.65;
+        let dy = y1 - dr * 0.65;
+        fill_rr(dx - dr - sf(1.0), dy - dr - sf(1.0), dx + dr + sf(1.0), dy + dr + sf(1.0), dr + sf(1.0), p.panel, 1.0);
+        fill_rr(dx - dr, dy - dr, dx + dr, dy + dr, dr, ok_green, 1.0);
+        glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), dx, dy, dr * 0.72, white, 1.0);
+    }
+}
 
 /// Currently displayed month and selected day.
 static CAL_Y: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -44,6 +142,31 @@ static CAL_GRID: SyncCell<RefCell<[W12Day; 42]>> = SyncCell::new(RefCell::new([W
 }; 42]));
 static CAL_EV_URLS: SyncCell<RefCell<[String; 3]>> =
     SyncCell::new(RefCell::new([String::new(), String::new(), String::new()]));
+static CAL_NOTIF_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static CAL_NOTIF_MAX_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static CAL_NOTIF_EXPANDED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static CAL_NOTIF_LAST_CLICK: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
+static CAL_NOTIF_COPIED: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
+static CAL_NOTIF_VIS: SyncCell<RefCell<Vec<u64>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+pub fn cal_on_close() {
+    CAL_Y.set(0);
+    CAL_NOTIF_SCROLL.set(0.0);
+    CAL_NOTIF_MAX_SCROLL.set(0.0);
+    CAL_NOTIF_EXPANDED.set(0);
+    CAL_NOTIF_LAST_CLICK.set((0, 0));
+    CAL_NOTIF_VIS.borrow_mut().clear();
+}
+
+pub fn cal_wheel(delta: i32) {
+    let max_sc = CAL_NOTIF_MAX_SCROLL.get();
+    if max_sc <= 0.5 {
+        return;
+    }
+    let step = -(delta as f32 / 120.0) * sf(48.0);
+    let next = (CAL_NOTIF_SCROLL.get() + step).clamp(0.0, max_sc);
+    CAL_NOTIF_SCROLL.set(next);
+}
 
 /// LOCALE_IFIRSTDAYOFWEEK: 0 = Senin ... 6 = Minggu (sama dengan w12_month_grid).
 fn cal_first_dow() -> i32 {
@@ -98,40 +221,270 @@ fn date_text(st: &SYSTEMTIME, fmt: &str, cap: usize) -> String {
 }
 
 /// Ukuran flyout Kalender (mode shell). Dipanggil dari panel.rs (PanelMeasure, w12panel.inc:126) untuk PN_CAL.
-/// CalMeasure juga menyetel bulan ke bulan ini (CalToday).
+/// Widens smoothly when a notification card is expanded so full content & actions fit comfortably.
 pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
-    *cw = s(FLY_CAL_W as f32);
-    *ch = s(FLY_CAL_H as f32);
-    cal_today();
+    let work = super::monitors::target_monitor().work;
+    let max_w = (work.right - work.left - s(24.0)).max(s(340.0));
+    let max_h = (work.bottom - work.top - s(24.0)).max(s(460.0));
+    let expanded = CAL_NOTIF_EXPANDED.get() != 0;
+    *cw = s(if expanded { FLY_CAL_W_EXPANDED } else { FLY_CAL_W } as f32).min(max_w);
+    *ch = s(if expanded { FLY_CAL_H_EXPANDED } else { FLY_CAL_H } as f32).min(max_h);
+    if CAL_Y.get() == 0 {
+        cal_today();
+    }
+}
+
+fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: f32) -> f32 {
+    if !expanded {
+        return sf(46.0);
+    }
+    let title_h = if n.title.is_empty() {
+        0.0
+    } else {
+        super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(42.0))
+    };
+    let body_h = if n.body.is_empty() {
+        0.0
+    } else {
+        super::core_c1::measure_text_wrap_h(&n.body, TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(84.0))
+    };
+    // Header (source + timestamp) + title + body + action pills bar + padding
+    (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(34.0)).clamp(sf(104.0), sf(204.0))
 }
 
 /// Menggambar flyout Kalender dan notifikasi (PN_CAL). Dipanggil dari panel.rs (PanelContent, w12panel.inc:114).
 pub fn cal_draw(w: f32, h: f32) {
-    let _ = h;
     let lt = unsafe { GetLocalTime() };
     // Salin warna palet dulu agar borrow PALETTE tidak dipegang saat menggambar.
-    let (c_text, c_sub, c_sub2, c_glyph, c_line, c_chip, c_accent, c_accent_ink) = {
+    let (c_text, c_sub, c_sub2, c_glyph, c_line, c_chip, c_accent) = {
         let p = PALETTE.borrow();
-        (p.text, p.sub, p.sub2, p.glyph, p.line, p.chip, p.accent, p.accent_ink)
+        (p.text, p.sub, p.sub2, p.glyph, p.line, p.chip, p.accent)
     };
     let lx = sf(18.0);
     let rx = w - sf(18.0);
+    let expanded_id = CAL_NOTIF_EXPANDED.get();
+    // Dynamically give extra vertical room to Notifications when expanded or when panel is taller.
+    let cal_block_h = sf(444.0);
+    let notif_top = sf(40.0);
+    let max_notif_bot = if expanded_id != 0 { sf(288.0) } else { sf(228.0) };
+    let notif_bot = (h - cal_block_h - sf(14.0)).clamp(sf(120.0), max_notif_bot);
+    let dy = notif_bot - sf(94.0);
 
-    // Notifications header
-    text("Notifications", TF_BS.borrow().as_ref(), lx, sf(14.0), rx - sf(40.0), sf(34.0), c_text, 1.0);
-    bt_card(lx, sf(40.0), rx, sf(84.0), sf(12.0), &c_chip, &c_line, 1.0);
-    wf_text_c(
-        "No new notifications",
-        TF_S.borrow().as_ref(),
-        (lx + rx) * 0.5,
-        sf(40.0),
-        sf(84.0),
-        &c_sub,
-    );
+    // Notifications header + scrollable interactive Notification Center feed (synced with Notch + NectarLink)
+    let notifs = super::notif_worker::recent_notifications();
+    if expanded_id != 0 && !notifs.iter().any(|n| n.id == expanded_id) {
+        CAL_NOTIF_EXPANDED.set(0);
+    }
+    let nhdr = if notifs.is_empty() {
+        format!("Notifications ({})", notifs.len())
+    } else {
+        "Notifications".to_string()
+    };
+    text(&nhdr, TF_BS.borrow().as_ref(), lx, sf(14.0), rx - sf(68.0), sf(34.0), c_text, 1.0);
+    if !notifs.is_empty() {
+        pan_hover(rx - sf(64.0), sf(13.0), rx, sf(33.0), sf(8.0), PAN_ID_CAL_CLEAR_NOTIF);
+        wf_text_c("Clear all", TF_XS.borrow().as_ref(), rx - sf(32.0), sf(13.0), sf(33.0), &c_accent);
+    }
+    bt_card(lx, notif_top, rx, notif_bot, sf(12.0), &c_chip, &c_line, 1.0);
+    CAL_NOTIF_VIS.borrow_mut().clear();
+    if notifs.is_empty() {
+        CAL_NOTIF_SCROLL.set(0.0);
+        CAL_NOTIF_MAX_SCROLL.set(0.0);
+        wf_text_c(
+            "No new notifications",
+            TF_S.borrow().as_ref(),
+            (lx + rx) * 0.5,
+            notif_top,
+            notif_bot,
+            &c_sub,
+        );
+    } else {
+        let vp_l = lx + sf(4.0);
+        let vp_t = notif_top + sf(4.0);
+        let vp_r = rx - sf(4.0);
+        let vp_b = notif_bot - sf(4.0);
+        let vp_h = (vp_b - vp_t).max(sf(40.0));
+        let gap = sf(4.0);
+        let text_w = (vp_r - vp_l - sf(30.0)).max(sf(120.0));
+
+        let heights: Vec<f32> = notifs
+            .iter()
+            .map(|n| cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), text_w))
+            .collect();
+        let total_h: f32 = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+        let max_scroll = (total_h - vp_h).max(0.0);
+        CAL_NOTIF_MAX_SCROLL.set(max_scroll);
+        let scroll = CAL_NOTIF_SCROLL.get().clamp(0.0, max_scroll);
+        CAL_NOTIF_SCROLL.set(scroll);
+        let has_sb = max_scroll > 1.0;
+        let content_r = if has_sb { vp_r - sf(8.0) } else { vp_r };
+
+        {
+            let rt_g = RT.borrow();
+            if let Some(rt) = rt_g.as_ref() {
+                unsafe {
+                    rt.PushAxisAlignedClip(
+                        &rf(vp_l, vp_t, vp_r, vp_b),
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
+                    );
+                }
+            }
+        }
+
+        let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let (copied_id, copied_t) = CAL_NOTIF_COPIED.get();
+        let mut cur_y = vp_t - scroll;
+        let mut vis_ids: Vec<u64> = Vec::new();
+        let nl_accent = rgba(56, 189, 248, 1.0);
+        let del_red = rgba(239, 68, 68, 1.0);
+        let white = rgba(255, 255, 255, 1.0);
+
+        for (i, n) in notifs.iter().enumerate() {
+            let rh = heights[i];
+            let ry = cur_y;
+            let row_b = ry + rh;
+            cur_y = row_b + gap;
+            if row_b <= vp_t || ry >= vp_b {
+                continue;
+            }
+            if vis_ids.len() >= CAL_NOTIF_VIS_MAX as usize {
+                break;
+            }
+            let slot = vis_ids.len() as i32;
+            vis_ids.push(n.id);
+
+            let exp = n.id == CAL_NOTIF_EXPANDED.get();
+            let hit_t = ry.max(vp_t);
+            let hit_b = row_b.min(vp_b);
+            let bar_col = if n.nl_source { nl_accent } else { c_accent };
+            let src_label = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+            let app_src = if !n.app.is_empty() && !src_label.eq_ignore_ascii_case(&n.app) {
+                format!("{} \u{00B7} {}", n.app, src_label)
+            } else if !n.app.is_empty() {
+                n.app.clone()
+            } else {
+                src_label.clone()
+            };
+            let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
+
+            // Row surface & click target (registered FIRST so inner buttons registered after take priority!)
+            if exp {
+                let card_bg = if LIGHT.get() { rgba(255, 255, 255, 0.72) } else { rgba(255, 255, 255, 0.065) };
+                bt_card(vp_l, ry, content_r, row_b, sf(9.0), &card_bg, &bar_col, 1.0);
+            }
+            if hit_b > hit_t {
+                pan_hover(vp_l, hit_t, content_r, hit_b, sf(9.0), PAN_ID_CAL_NOTIF_ROW + slot);
+            }
+            fill_rr(vp_l + sf(4.0), ry + sf(6.0), vp_l + sf(7.0), row_b - sf(6.0), sf(1.5), bar_col, 1.0);
+
+            // Top row: clickable App · Source pill + timestamp (+ quick × on collapsed)
+            let x_sz = sf(20.0);
+            let x_l = content_r - sf(4.0) - x_sz;
+            let time_r = if exp { content_r - sf(8.0) } else { x_l - sf(4.0) };
+            let tw = super::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(88.0));
+            let badge_l = vp_l + sf(12.0);
+            let badge_max_r = (time_r - tw - sf(8.0)).max(badge_l + sf(48.0));
+            let badge_txt = format!("{app_src} \u{2197}");
+            let bw = (super::core_c1::measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0))
+                .min(badge_max_r - badge_l)
+                .max(sf(40.0));
+            let badge_t = ry + sf(4.0);
+            let badge_b = badge_t + sf(18.0);
+            let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.18 } };
+            fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
+            if badge_b > vp_t && badge_t < vp_b {
+                pan_hover(badge_l, badge_t.max(vp_t), badge_l + bw, badge_b.min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_SRC + slot);
+            }
+            text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
+            text(&when, TF_XS.borrow().as_ref(), time_r - tw, badge_t, time_r, badge_b, c_sub, 1.0);
+
+            if !exp {
+                let x_t = ry + (rh - x_sz) * 0.5;
+                if x_t + x_sz > vp_t && x_t < vp_b {
+                    pan_hover(x_l, x_t.max(vp_t), x_l + x_sz, (x_t + x_sz).min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_X + slot);
+                }
+                glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + x_sz * 0.5, x_t + x_sz * 0.5, sf(6.5), c_sub, 0.85);
+                let detail = if !n.title.is_empty() && !n.body.is_empty() {
+                    format!("{} \u{2014} {}", n.title, n.body)
+                } else if !n.title.is_empty() {
+                    n.title.clone()
+                } else {
+                    n.body.clone()
+                };
+                text(&detail, TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), x_l - sf(6.0), row_b - sf(3.0), c_text, 1.0);
+            } else {
+                // Expanded rich view: full multi-line title + body + Open / Copy / Delete action pills!
+                let mut ty = badge_b + sf(5.0);
+                let tr = content_r - sf(10.0);
+                if !n.title.is_empty() {
+                    let th = super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
+                    super::core_c1::text_wrap(&n.title, TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
+                    ty += th + sf(3.0);
+                }
+                if !n.body.is_empty() {
+                    let bh = (row_b - sf(34.0) - ty).max(sf(15.0));
+                    super::core_c1::text_wrap(&n.body, TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
+                }
+                // Action pills row at bottom of expanded card
+                let ab_b = row_b - sf(6.0);
+                let ab_t = ab_b - sf(22.0);
+                let mut ax = badge_l;
+                let btn_gap = sf(6.0);
+
+                // 1. Open pill (accent)
+                let open_w = sf(58.0);
+                fill_rr(ax, ab_t, ax + open_w, ab_b, sf(7.0), bar_col, 1.0);
+                if ab_b > vp_t && ab_t < vp_b {
+                    pan_hover(ax, ab_t.max(vp_t), ax + open_w, ab_b.min(vp_b), sf(7.0), PAN_ID_CAL_NOTIF_OPEN + slot);
+                }
+                wf_text_c("Open", TF_XS.borrow().as_ref(), ax + open_w * 0.5, ab_t, ab_b, &white);
+                ax += open_w + btn_gap;
+
+                // 2. Copy pill
+                let is_copied = copied_id == n.id && now_ms.saturating_sub(copied_t) < 1600;
+                let copy_lbl = if is_copied { "Copied" } else { "Copy" };
+                let copy_w = sf(58.0);
+                bt_card(ax, ab_t, ax + copy_w, ab_b, sf(7.0), &c_chip, &c_line, 1.0);
+                if ab_b > vp_t && ab_t < vp_b {
+                    pan_hover(ax, ab_t.max(vp_t), ax + copy_w, ab_b.min(vp_b), sf(7.0), PAN_ID_CAL_NOTIF_COPY + slot);
+                }
+                wf_text_c(copy_lbl, TF_XS.borrow().as_ref(), ax + copy_w * 0.5, ab_t, ab_b, if is_copied { &bar_col } else { &c_text });
+
+                // 3. Delete pill (right-aligned, crimson tint)
+                let del_w = sf(62.0);
+                let del_l = tr - del_w;
+                let del_bg = D2D1_COLOR_F { r: del_red.r, g: del_red.g, b: del_red.b, a: if LIGHT.get() { 0.12 } else { 0.18 } };
+                fill_rr(del_l, ab_t, tr, ab_b, sf(7.0), del_bg, 1.0);
+                if ab_b > vp_t && ab_t < vp_b {
+                    pan_hover(del_l, ab_t.max(vp_t), tr, ab_b.min(vp_b), sf(7.0), PAN_ID_CAL_NOTIF_X + slot);
+                }
+                wf_text_c("Delete", TF_XS.borrow().as_ref(), del_l + del_w * 0.5, ab_t, ab_b, &del_red);
+            }
+        }
+        *CAL_NOTIF_VIS.borrow_mut() = vis_ids;
+
+        {
+            let rt_g = RT.borrow();
+            if let Some(rt) = rt_g.as_ref() {
+                unsafe { rt.PopAxisAlignedClip() };
+            }
+        }
+
+        // Sleek vertical scrollbar thumb when scrollable
+        if has_sb {
+            let sb_l = vp_r - sf(4.5);
+            let sb_r = vp_r - sf(1.5);
+            let thumb_h = ((vp_h / total_h) * vp_h).clamp(sf(22.0), vp_h - sf(8.0));
+            let frac = (scroll / max_scroll).clamp(0.0, 1.0);
+            let thumb_t = vp_t + frac * (vp_h - thumb_h);
+            fill_rr(sb_l, vp_t, sb_r, vp_b, sf(1.5), c_line, 0.45);
+            fill_rr(sb_l, thumb_t, sb_r, thumb_t + thumb_h, sf(1.5), c_sub, 0.72);
+        }
+    }
 
     // judul: tanggal hari ini memakai format locale pengguna, mis. "Kamis, 12 November"
     let title = date_text(&lt, "dddd, d MMMM", 64);
-    text(&title, TF_B.borrow().as_ref(), lx, sf(104.0), rx, sf(126.0), c_text, 1.0);
+    text(&title, TF_B.borrow().as_ref(), lx, sf(104.0) + dy, rx, sf(126.0) + dy, c_text, 1.0);
 
     // bulan dan tahun yang tampil, lalu tombol ‹ ›
     let ms = SYSTEMTIME {
@@ -141,9 +494,9 @@ pub fn cal_draw(w: f32, h: f32) {
         ..Default::default()
     };
     let my = date_text(&ms, "MMMM yyyy", 48);
-    text(&my, TF_BS.borrow().as_ref(), lx, sf(136.0), rx - sf(70.0), sf(164.0), c_text, 1.0);
-    let nt = sf(136.0);
-    let nb = sf(164.0);
+    text(&my, TF_BS.borrow().as_ref(), lx, sf(136.0) + dy, rx - sf(70.0), sf(164.0) + dy, c_text, 1.0);
+    let nt = sf(136.0) + dy;
+    let nb = sf(164.0) + dy;
     pan_hover(rx - sf(64.0), nt, rx - sf(36.0), nb, sf(14.0), PAN_ID_CAL_PREV);
     glyph(0xE76B, TF_GLYPH.borrow().as_ref(), rx - sf(50.0), (nt + nb) * 0.5, sf(10.0), c_glyph, 1.0);
     pan_hover(rx - sf(28.0), nt, rx, nb, sf(14.0), PAN_ID_CAL_NEXT);
@@ -165,8 +518,8 @@ pub fn cal_draw(w: f32, h: f32) {
             &dl,
             TF_XSC.borrow().as_ref(),
             lx + c as f32 * cw7 + cw7 * 0.5,
-            sf(170.0),
-            sf(186.0),
+            sf(170.0) + dy,
+            sf(186.0) + dy,
             &c_sub,
         );
     }
@@ -176,7 +529,7 @@ pub fn cal_draw(w: f32, h: f32) {
     w12_month_grid(CAL_Y.get(), CAL_M.get(), first_dow, &mut g);
     *CAL_GRID.borrow_mut() = g;
     let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
-    let top = sf(192.0);
+    let top = sf(192.0) + dy;
     let cell = sf(30.0);
     for (i, day) in g.iter().enumerate() {
         let r = (i / 7) as f32;
@@ -195,8 +548,9 @@ pub fn cal_draw(w: f32, h: f32) {
             bt_card(cx - sf(14.0), cy - sf(14.0), cx + sf(14.0), cy + sf(14.0), sf(14.0), &c_chip, &c_accent, 1.0);
         }
         let num = format!("{}", day.d);
+        let white = rgba(255, 255, 255, 1.0);
         let ink = if today {
-            c_accent_ink
+            white
         } else if day.in_month {
             c_text
         } else {
@@ -204,29 +558,62 @@ pub fn cal_draw(w: f32, h: f32) {
         };
         let has_ev = super::cal_sync::has_events_on(day.y, day.m as u8, day.d as u8);
         let y_off = if has_ev { -sf(1.5) } else { 0.0 };
-        wf_text_c(&num, TF_S.borrow().as_ref(), cx, cy - sf(11.0) + y_off, cy + sf(11.0) + y_off, &ink);
+        let tf_day = if today { TF_SS.borrow() } else { TF_S.borrow() };
+        wf_text_c(&num, tf_day.as_ref(), cx, cy - sf(11.0) + y_off, cy + sf(11.0) + y_off, &ink);
         if has_ev {
-            let dot_c = if today { c_accent_ink } else { c_accent };
+            let dot_c = if today { white } else { c_accent };
             let dr = sf(1.8);
             fill_rr(cx - dr, cy + sf(8.0) - dr, cx + dr, cy + sf(8.0) + dr, dr, dot_c, 1.0);
         }
     }
 
-    // Action chips row: Today | Sync | Feeds
-    let by0 = sf(380.0);
-    let by1 = sf(406.0);
-    let gap = sf(8.0);
-    let bw = ((rx - lx) - gap * 2.0) / 3.0;
-    let btns = [("Today", PAN_ID_CAL_TODAY), ("Sync", PAN_ID_CAL_SYNC), ("Feeds", PAN_ID_CAL_FEEDS)];
-    for (idx, (lbl, bid)) in btns.iter().enumerate() {
-        let bl = lx + idx as f32 * (bw + gap);
-        let br = bl + bw;
-        bt_card(bl, by0, br, by1, sf(13.0), &c_chip, &c_line, 1.0);
-        pan_hover(bl, by0, br, by1, sf(13.0), *bid);
-        wf_text_c(lbl, TF_S.borrow().as_ref(), (bl + br) * 0.5, by0, by1, &c_text);
+    // Compact icon-first provider & action bar: Today | [G] [O] [iCloud] [+] | Sync | (Sign out)
+    let by0 = sf(378.0) + dy;
+    let by1 = sf(408.0) + dy;
+    let bcy = (by0 + by1) * 0.5;
+    let prov = super::cal_sync::connected_providers();
+    let has_oauth = super::cal_sync::has_oauth_accounts();
+
+    let today_w = sf(56.0);
+    bt_card(lx, by0 + sf(2.0), lx + today_w, by1 - sf(2.0), sf(13.0), &c_chip, &c_line, 1.0);
+    pan_hover(lx, by0 + sf(2.0), lx + today_w, by1 - sf(2.0), sf(13.0), PAN_ID_CAL_TODAY);
+    wf_text_c("Today", TF_XS.borrow().as_ref(), lx + today_w * 0.5, by0, by1, &c_text);
+
+    // Right utility icon buttons: Sync (+ Sign out when signed in via OAuth)
+    let ico_s = sf(28.0);
+    let mut right_x = rx;
+    if has_oauth {
+        let sx0 = right_x - ico_s;
+        bt_card(sx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), &c_chip, &c_line, 1.0);
+        pan_hover(sx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), PAN_ID_CAL_SIGNOUT);
+        glyph(0xF3B1, TF_GLYPH_SM.borrow().as_ref(), sx0 + ico_s * 0.5, bcy, sf(7.5), c_sub, 1.0);
+        right_x = sx0 - sf(6.0);
+    }
+    let rx0 = right_x - ico_s;
+    bt_card(rx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), &c_chip, &c_line, 1.0);
+    pan_hover(rx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), PAN_ID_CAL_SYNC);
+    glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), rx0 + ico_s * 0.5, bcy, sf(7.5), c_glyph, 1.0);
+    right_x = rx0 - sf(10.0);
+
+    // 4 provider icon buttons centered in remaining strip
+    let providers_row = [
+        (super::cal_sync::CalProvider::Google, prov.google, PAN_ID_CAL_GOOGLE),
+        (super::cal_sync::CalProvider::Microsoft, prov.outlook, PAN_ID_CAL_MS),
+        (super::cal_sync::CalProvider::ICloud, prov.icloud, PAN_ID_CAL_ICLOUD),
+        (super::cal_sync::CalProvider::Other, prov.other, PAN_ID_CAL_OTHER),
+    ];
+    let p_sz = sf(28.0);
+    let p_gap = sf(6.0);
+    let total_pw = p_sz * 4.0 + p_gap * 3.0;
+    let p_start = lx + today_w + ((right_x - (lx + today_w) - total_pw).max(sf(6.0))) * 0.5;
+    for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
+        let px0 = p_start + idx as f32 * (p_sz + p_gap);
+        let py0 = bcy - p_sz * 0.5;
+        draw_cal_provider_badge(*pr, px0 + p_sz * 0.5, bcy, p_sz, *conn);
+        pan_hover(px0, py0, px0 + p_sz, py0 + p_sz, sf(8.0), *bid);
     }
 
-    // Selected-day Agenda section (synced Google / Outlook / iCloud / local .ics feeds)
+    // Selected-day Agenda section (synced Google / Outlook / iCloud / Other calendars)
     let is_today = sy == lt.wYear as i32 && sm == lt.wMonth as i32 && sd == lt.wDay as i32;
     let ag_title = if is_today {
         "Today's agenda".to_string()
@@ -240,15 +627,18 @@ pub fn cal_draw(w: f32, h: f32) {
         date_text(&sel_st, "ddd, d MMM", 32)
     };
     let feeds = super::cal_sync::feed_count();
-    let badge = if feeds == 0 {
+    let accts = super::cal_sync::account_labels();
+    let badge = if !accts.is_empty() {
+        if accts.len() == 1 { accts[0].clone() } else { format!("{} accounts", accts.len()) }
+    } else if feeds == 0 {
         "Not connected".to_string()
     } else if feeds == 1 {
-        "1 feed".to_string()
+        "1 connected".to_string()
     } else {
-        format!("{feeds} feeds")
+        format!("{feeds} connected")
     };
-    text(&ag_title, TF_SS.borrow().as_ref(), lx, sf(416.0), rx - sf(90.0), sf(434.0), c_text, 1.0);
-    text(&badge, TF_XS.borrow().as_ref(), rx - sf(90.0), sf(417.0), rx, sf(434.0), c_sub, 1.0);
+    text(&ag_title, TF_SS.borrow().as_ref(), lx, sf(416.0) + dy, rx - sf(110.0), sf(434.0) + dy, c_text, 1.0);
+    text(&badge, TF_XS.borrow().as_ref(), rx - sf(110.0), sf(417.0) + dy, rx, sf(434.0) + dy, c_sub, 1.0);
 
     {
         let mut urls = CAL_EV_URLS.borrow_mut();
@@ -256,28 +646,33 @@ pub fn cal_draw(w: f32, h: f32) {
             u.clear();
         }
     }
-    let card_t = sf(438.0);
-    let card_b = sf(536.0);
+    let card_t = sf(438.0) + dy;
+    let card_b = (h - sf(16.0)).max(card_t + sf(88.0));
     bt_card(lx, card_t, rx, card_b, sf(12.0), &c_chip, &c_line, 1.0);
 
     if feeds == 0 {
-        pan_hover(lx, card_t, rx, card_b, sf(12.0), PAN_ID_CAL_FEEDS);
+        let st_msg = super::cal_sync::auth_status()
+            .unwrap_or_else(|| "Tap a calendar icon to sign in or connect".to_string());
         wf_text_c(
-            "+ Connect Google, Outlook, or iCloud",
-            TF_SS.borrow().as_ref(),
-            (lx + rx) * 0.5,
-            card_t + sf(24.0),
-            card_t + sf(44.0),
-            &c_accent,
-        );
-        wf_text_c(
-            "Paste private .ics URL in calendars.txt",
+            &st_msg,
             TF_XS.borrow().as_ref(),
             (lx + rx) * 0.5,
-            card_t + sf(48.0),
-            card_t + sf(68.0),
+            card_t + sf(10.0),
+            card_t + sf(28.0),
             &c_sub,
         );
+        let tile = sf(42.0);
+        let tgap = sf(14.0);
+        let tw = tile * 4.0 + tgap * 3.0;
+        let tx0 = (lx + rx - tw) * 0.5;
+        let tcy = card_t + sf(56.0);
+        for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
+            let x0 = tx0 + idx as f32 * (tile + tgap);
+            let cx = x0 + tile * 0.5;
+            draw_cal_provider_badge(*pr, cx, tcy, tile, *conn);
+            pan_hover(x0, tcy - tile * 0.5, x0 + tile, tcy + tile * 0.5, sf(12.0), *bid);
+            wf_text_c(pr.label(), TF_XS.borrow().as_ref(), cx, tcy + tile * 0.5 + sf(2.0), card_b - sf(2.0), &c_sub);
+        }
     } else {
         let events = super::cal_sync::events_for_day(sy, sm as u8, sd as u8);
         if events.is_empty() {
@@ -300,8 +695,9 @@ pub fn cal_draw(w: f32, h: f32) {
                 let title_r = if has_join { rx - sf(50.0) } else { rx - sf(10.0) };
                 text(&ev.title, TF_S.borrow().as_ref(), lx + sf(66.0), ry, title_r, ry + row_h - sf(2.0), c_text, 1.0);
                 if has_join {
+                    let white = rgba(255, 255, 255, 1.0);
                     fill_rr(rx - sf(46.0), ry + sf(5.0), rx - sf(8.0), ry + row_h - sf(7.0), sf(8.0), c_accent, 1.0);
-                    wf_text_c("Join", TF_XS.borrow().as_ref(), rx - sf(27.0), ry + sf(5.0), ry + row_h - sf(7.0), &c_accent_ink);
+                    wf_text_c("Join", TF_XS.borrow().as_ref(), rx - sf(27.0), ry + sf(5.0), ry + row_h - sf(7.0), &white);
                 }
             }
         }
@@ -318,6 +714,83 @@ pub fn cal_activate(id: i32) {
         cal_today();
     } else if id == PAN_ID_CAL_SYNC {
         super::cal_sync::sync_async();
+    } else if id == PAN_ID_CAL_GOOGLE {
+        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+    } else if id == PAN_ID_CAL_MS {
+        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+    } else if id == PAN_ID_CAL_ICLOUD {
+        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::ICloud);
+    } else if id == PAN_ID_CAL_OTHER {
+        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Other);
+    } else if id == PAN_ID_CAL_SIGNOUT {
+        super::cal_sync::sign_out_all();
+    } else if id == PAN_ID_CAL_CLEAR_NOTIF {
+        super::notif_worker::clear_notifications();
+        let was_exp = CAL_NOTIF_EXPANDED.get() != 0;
+        CAL_NOTIF_EXPANDED.set(0);
+        CAL_NOTIF_SCROLL.set(0.0);
+        if was_exp {
+            super::panel::panel_resize_current();
+            return;
+        }
+    } else if (PAN_ID_CAL_NOTIF_ROW..PAN_ID_CAL_NOTIF_ROW + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_ROW) as usize;
+        let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
+        if nid != 0 {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            let dbl_ms = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() }.max(350) as u64;
+            let (prev_id, prev_t) = CAL_NOTIF_LAST_CLICK.get();
+            CAL_NOTIF_LAST_CLICK.set((nid, now));
+            if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
+                // Double-click: open notification's source app immediately!
+                CAL_NOTIF_LAST_CLICK.set((0, 0));
+                if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+                    super::panel::panel_close();
+                    super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+                    return;
+                }
+            } else {
+                // Single-click: toggle expanded wider view!
+                let next = if CAL_NOTIF_EXPANDED.get() == nid { 0 } else { nid };
+                CAL_NOTIF_EXPANDED.set(next);
+                super::panel::panel_resize_current();
+                return;
+            }
+        }
+    } else if (PAN_ID_CAL_NOTIF_SRC..PAN_ID_CAL_NOTIF_SRC + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_SRC) as usize;
+        let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
+        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+            super::panel::panel_close();
+            super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+            return;
+        }
+    } else if (PAN_ID_CAL_NOTIF_OPEN..PAN_ID_CAL_NOTIF_OPEN + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_OPEN) as usize;
+        let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
+        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+            super::panel::panel_close();
+            super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+            return;
+        }
+    } else if (PAN_ID_CAL_NOTIF_COPY..PAN_ID_CAL_NOTIF_COPY + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_COPY) as usize;
+        let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
+        if nid != 0 && super::notif_worker::copy_notification_text(nid) {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            CAL_NOTIF_COPIED.set((nid, now));
+        }
+    } else if (PAN_ID_CAL_NOTIF_X..PAN_ID_CAL_NOTIF_X + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_X) as usize;
+        let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
+        if nid != 0 {
+            super::notif_worker::dismiss_notification(nid);
+            if CAL_NOTIF_EXPANDED.get() == nid {
+                CAL_NOTIF_EXPANDED.set(0);
+                super::panel::panel_resize_current();
+                return;
+            }
+        }
     } else if id == PAN_ID_CAL_FEEDS {
         let p = super::cal_sync::ensure_calendars_file();
         shell_open(&p.to_string_lossy());

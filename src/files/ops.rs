@@ -116,6 +116,133 @@ fn file_op(owner: HWND, flags: u32) -> windows::core::Result<IFileOperation> {
     }
 }
 
+/// Ctrl+Shift+N / New folder: create a unique "New folder" in the active directory via IFileOperation
+/// (so Ctrl+Z undo works), ensure it is visible in DefView without duplicates, and enter inline rename (F2).
+pub(crate) fn new_folder(w: &mut FmWin) {
+    let dir_s = crate::files::extras::cur_path(w);
+    if dir_s.is_empty() {
+        fm_status(w, "Cannot create a new folder in this location", true);
+        return;
+    }
+    let dir = PathBuf::from(&dir_s);
+    if !dir.is_dir() {
+        fm_status(w, "Cannot create a new folder in this location", true);
+        return;
+    }
+    let mut name = "New folder".to_string();
+    let mut k = 2u32;
+    while dir.join(&name).exists() && k < 10_000 {
+        name = format!("New folder ({k})");
+        k += 1;
+    }
+    let created = (|| -> windows::core::Result<()> {
+        let op = file_op(w.h, 0)?;
+        let Some(dest) = item_of(&dir) else {
+            return Err(windows::core::Error::from_win32());
+        };
+        unsafe {
+            op.NewItem(
+                &dest,
+                windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY.0,
+                &HSTRING::from(name.as_str()),
+                None,
+                None,
+            )?;
+            op.PerformOperations()
+        }
+    })()
+    .is_ok()
+        || std::fs::create_dir(dir.join(&name)).is_ok();
+
+    if !created {
+        fm_status(w, "Could not create new folder", true);
+        return;
+    }
+
+    // Focus the view, ensure the new folder appears (when explorer.exe is off), and start inline rename.
+    if let Some(t) = fm_active(w) {
+        crate::files::app::fm_focus_view(t);
+        if let Some(sv) = crate::files::app::fm_current_view(t) {
+            unsafe {
+                use windows::Win32::System::Com::CoTaskMemFree;
+                use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+                use windows::Win32::UI::Shell::{
+                    IFolderView, IShellFolder, IShellFolderView, StrRetToStrW, SHGDNF, SHGDN_FORPARSING,
+                    SHGDN_INFOLDER, SVGIO_ALLVIEW, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_ENSUREVISIBLE,
+                    SVSI_FOCUSED, SVSI_SELECT,
+                };
+                if let (Ok(fv2), Ok(fv), Ok(sfv)) = (
+                    sv.cast::<IFolderView2>(),
+                    sv.cast::<IFolderView>(),
+                    sv.cast::<IShellFolderView>(),
+                ) {
+                    if let Ok(sf) = fv.GetFolder::<IShellFolder>() {
+                        let find_idx = |fv: &IFolderView, sf: &IShellFolder, target: &str| -> Option<i32> {
+                            let n = fv.ItemCount(SVGIO_ALLVIEW).unwrap_or(0);
+                            for i in 0..n {
+                                if let Ok(p) = fv.Item(i) {
+                                    let mut sr = STRRET::default();
+                                    let matched = sf
+                                        .GetDisplayNameOf(p, SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FORPARSING.0), &mut sr)
+                                        .is_ok()
+                                        && {
+                                            let mut pw = windows::core::PWSTR::null();
+                                            let ok = StrRetToStrW(&mut sr, Some(p), &mut pw).is_ok();
+                                            let m = ok
+                                                && pw
+                                                    .to_string()
+                                                    .is_ok_and(|s| s.eq_ignore_ascii_case(target));
+                                            if ok {
+                                                CoTaskMemFree(Some(pw.0 as *const _));
+                                            }
+                                            m
+                                        };
+                                    CoTaskMemFree(Some(p as *const _));
+                                    if matched {
+                                        return Some(i);
+                                    }
+                                }
+                            }
+                            None
+                        };
+
+                        let mut idx = find_idx(&fv, &sf, &name);
+                        if idx.is_none() {
+                            let wn = crate::wide::to_wide_z(&name);
+                            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                            if sf
+                                .ParseDisplayName(
+                                    HWND::default(),
+                                    None,
+                                    windows::core::PCWSTR(wn.as_ptr()),
+                                    None,
+                                    &mut pidl,
+                                    std::ptr::null_mut(),
+                                )
+                                .is_ok()
+                                && !pidl.is_null()
+                            {
+                                let _ = sfv.AddObject(pidl);
+                                CoTaskMemFree(Some(pidl as *const _));
+                                idx = find_idx(&fv, &sf, &name);
+                            }
+                        }
+                        if let Some(i) = idx {
+                            let flags = (SVSI_SELECT.0
+                                | SVSI_DESELECTOTHERS.0
+                                | SVSI_FOCUSED.0
+                                | SVSI_ENSUREVISIBLE.0
+                                | SVSI_EDIT.0) as u32;
+                            let _ = fv2.SelectItem(i, flags);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fm_status(w, &format!("Created {name}"), false);
+}
+
 /// Ctrl+Shift+D: a copy of each selected item next to it.
 pub(crate) fn duplicate(w: &mut FmWin) {
     let paths = selection_paths(w);

@@ -36,10 +36,39 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub static WALLPAPER_APPS: AtomicBool = AtomicBool::new(true);
 /// The desktop sits above a live wallpaper: its wallpaper renders see-through (tasks_ui desk_wall_read).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// True while `wallapps` itself is repositioning `live` / `tops` so `WM_WINDOWPOSCHANGING` allows our exact anchor.
+static REORDERING: AtomicBool = AtomicBool::new(false);
+/// Throttle Z-order diagnostic logs to avoid spamming `boot.log`.
+static LAST_DIAG_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct ReorderGuard;
+impl Drop for ReorderGuard {
+    fn drop(&mut self) {
+        REORDERING.store(false, Ordering::Release);
+    }
+}
+
+fn begin_reorder() -> ReorderGuard {
+    REORDERING.store(true, Ordering::Release);
+    ReorderGuard
+}
+
+/// Desired Z-order action for `desk_proc`'s `WM_WINDOWPOSCHANGING`.
+pub enum DeskZ {
+    /// Allow caller's explicit `hwndInsertAfter` (used during our own stack reordering).
+    Allow,
+    /// Keep current Z-order (`SWP_NOZORDER`).
+    Keep,
+    /// Insert directly after (below) `HWND`.
+    After(HWND),
+    /// Pin to `HWND_BOTTOM`.
+    Bottom,
+}
 
 const WM_SPAWN_WORKER: u32 = 0x052C;
 const TIMER_ID: usize = 0x5741;
-const POLL_MS: u32 = 1000;
+const POLL_MS: u32 = 800;
+const POLL_LIVE_MS: u32 = 350;
 
 /// Window handles as `isize` (HWND is not Send). UI thread only. The lock is never held across calls that
 /// send messages to the desktop window (its WM_WINDOWPOSCHANGING reads this state).
@@ -88,6 +117,27 @@ fn next_sibling(h: HWND) -> Option<HWND> {
     unsafe { GetWindow(h, GW_HWNDNEXT) }.ok().filter(|c| !c.0.is_null())
 }
 
+/// Returns `true` when `container` holds at least one REAL, visible, non-zero-sized live wallpaper child window.
+/// Prevents hidden / 0x0 leftover Wallpaper Engine windows from holding `ACTIVE = true` over a black `WorkerW`!
+fn has_live_child(container: HWND) -> bool {
+    let mut c = first_child(container);
+    while let Some(ch) = c {
+        c = next_sibling(ch);
+        if unsafe { IsWindow(Some(ch)) }.as_bool()
+            && unsafe { IsWindowVisible(ch) }.as_bool()
+            && !unsafe { IsIconic(ch) }.as_bool()
+        {
+            let mut rc = RECT::default();
+            if unsafe { GetWindowRect(ch, &mut rc) }.is_ok()
+                && (rc.right - rc.left) >= 64
+                && (rc.bottom - rc.top) >= 64
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
 fn window_pid(h: HWND) -> u32 {
     let mut pid = 0u32;
     // SAFETY: plain window query.
@@ -95,9 +145,60 @@ fn window_pid(h: HWND) -> u32 {
     pid
 }
 
+/// Returns `true` if `h` belongs to a known live wallpaper process (Wallpaper Engine, Lively, etc.).
+pub fn is_wallpaper_app_window(h: HWND) -> bool {
+    let pid = window_pid(h);
+    if pid == 0 {
+        return false;
+    }
+    let Ok(hp) = (unsafe {
+        windows::Win32::System::Threading::OpenProcess(
+            windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            pid,
+        )
+    }) else {
+        return false;
+    };
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        windows::Win32::System::Threading::QueryFullProcessImageNameW(
+            hp,
+            windows::Win32::System::Threading::PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(hp) };
+    if !ok || len == 0 {
+        return false;
+    }
+    let p = String::from_utf16_lossy(&buf[..len as usize]);
+    let exe = std::path::Path::new(&p)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        exe.as_str(),
+        "wallpaper32.exe" | "wallpaper64.exe" | "webwallpaper32.exe" | "lively.exe" | "livelywpf.exe"
+    )
+}
+
 /// The desktop sits above a live wallpaper now.
 pub fn wallapps_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Primary visible top-level `WorkerW` container holding a live wallpaper (used by Task View
+/// so desktop thumbnails show the live Wallpaper Engine animation instead of an alpha-1 blank desktop!).
+pub fn primary_live_container() -> Option<HWND> {
+    if !wallapps_active() {
+        return None;
+    }
+    shown_tops().into_iter().next().map(hw)
 }
 
 /// Desktop window procedure hook. `Some` when the message was 0x052C.
@@ -117,16 +218,54 @@ fn shown_tops() -> Vec<isize> {
     st().tops.iter().copied().filter(|&w| visible(w)).collect()
 }
 
-/// Desktop WM_WINDOWPOSCHANGING: where a desktop window goes in the z-order. `None` = the bottom (normal);
-/// `Some(None)` = stay (already right above the live wallpaper); `Some(Some(w))` = right below `w`.
-pub fn wallapps_desk_z(desk: HWND) -> Option<Option<HWND>> {
-    if st().live != desk.0 as isize {
-        return None;
+/// Returns `true` if `h` is one of `wallapps`'s own managed layers (`holder`, `child`, `live`, or `tops`).
+pub fn is_wallapps_layer(h: HWND) -> bool {
+    let raw = h.0 as isize;
+    if raw == 0 {
+        return false;
     }
-    let w = hw(*shown_tops().first()?);
-    // SAFETY: plain window query.
-    let above = unsafe { GetWindow(w, GW_HWNDPREV) }.ok().filter(|a| !a.0.is_null())?;
-    Some(if above == desk { None } else { Some(above) })
+    let s = st();
+    raw == s.holder || raw == s.child || raw == s.live || s.tops.contains(&raw)
+}
+
+/// Desktop WM_WINDOWPOSCHANGING: where a desktop window goes in the z-order.
+/// When a live wallpaper is active, `live` MUST always sit strictly BELOW all visible desktop widgets
+/// and strictly ABOVE the live wallpaper `WorkerW` containers!
+pub fn wallapps_desk_z(desk: HWND) -> DeskZ {
+    if st().live != desk.0 as isize {
+        return DeskZ::Bottom;
+    }
+    if REORDERING.load(Ordering::Acquire) {
+        return DeskZ::Allow;
+    }
+    if let Some(lp) = super::core_c2::lowest_visible_widget_pill() {
+        return DeskZ::After(lp);
+    }
+    DeskZ::Bottom
+}
+
+/// Place `live` directly below `anchor` (the lowest desktop widget pill, or `HWND_TOP`/`HWND_BOTTOM`),
+/// every shown live wallpaper container directly below `live`, and `holder` at `HWND_BOTTOM`.
+pub fn wallapps_place_below(anchor: HWND) {
+    let (live, holder, tops) = {
+        let s = st();
+        (s.live, s.holder, s.tops.clone())
+    };
+    if live == 0 || !alive(live) {
+        return;
+    }
+    let _g = begin_reorder();
+    let live_h = hw(live);
+    let fl = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    let _ = unsafe { SetWindowPos(live_h, Some(anchor), 0, 0, 0, 0, fl) };
+    let mut prev = live_h;
+    for w in tops.into_iter().filter(|&x| visible(x)).map(hw) {
+        let _ = unsafe { SetWindowPos(w, Some(prev), 0, 0, 0, 0, fl) };
+        prev = w;
+    }
+    if alive(holder) {
+        let _ = unsafe { SetWindowPos(hw(holder), Some(HWND_BOTTOM), 0, 0, 0, 0, fl) };
+    }
 }
 
 /// Desktop WM_WINDOWPOSCHANGED: the shown containers go right below the interim desktop again.
@@ -134,14 +273,102 @@ pub fn wallapps_keep_below(desk: HWND) {
     if st().live != desk.0 as isize {
         return;
     }
-    for w in shown_tops().into_iter().rev().map(hw) {
-        if next_sibling(desk) != Some(w) {
+    let _g = begin_reorder();
+    let mut prev = desk;
+    for w in shown_tops().into_iter().map(hw) {
+        if next_sibling(prev) != Some(w) {
             // SAFETY: our own window; z-order only.
             let _ = unsafe {
-                SetWindowPos(w, Some(desk), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+                SetWindowPos(w, Some(prev), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
             };
         }
+        prev = w;
     }
+}
+
+/// Check whether the live Z-order invariant (`all visible widgets > live > all shown tops`) is violated.
+fn z_stack_needs_repair(live: HWND, attached: &[isize]) -> bool {
+    if live.0.is_null() {
+        return false;
+    }
+    let mut z_live: Option<usize> = None;
+    let mut min_z_top: Option<usize> = None;
+    let mut max_z_widget: Option<usize> = None;
+    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    let mut idx = 0usize;
+    while !cur.0.is_null() && idx < 512 {
+        let raw = cur.0 as isize;
+        if cur == live {
+            z_live = Some(idx);
+        } else if attached.contains(&raw) && unsafe { IsWindowVisible(cur) }.as_bool() {
+            min_z_top = Some(min_z_top.map_or(idx, |m| m.min(idx)));
+        } else if is_top_pill_wnd(cur) && unsafe { IsWindowVisible(cur) }.as_bool() {
+            max_z_widget = Some(max_z_widget.map_or(idx, |m| m.max(idx)));
+        }
+        cur = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
+        idx += 1;
+    }
+    if let (Some(zl), Some(zt)) = (z_live, min_z_top) {
+        if zt < zl {
+            return true; // Wallpaper Engine container rose above `live`!
+        }
+    }
+    if let Some(zw) = max_z_widget {
+        if let Some(zl) = z_live {
+            if zw > zl {
+                return true; // A visible desktop widget sank below `live`!
+            }
+        }
+        if let Some(zt) = min_z_top {
+            if zw > zt {
+                return true; // A visible desktop widget sank below Wallpaper Engine!
+            }
+        }
+    }
+    false
+}
+
+/// Log a compact 1-line Z-order snapshot for live wallpaper + desktop widgets (rate-limited).
+fn log_z_diagnostics(tag: &str, live: HWND) {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let prev = LAST_DIAG_TICK.load(Ordering::Relaxed);
+    if tag != "enter_live" && now.saturating_sub(prev) < 5000 {
+        return;
+    }
+    LAST_DIAG_TICK.store(now, Ordering::Relaxed);
+    let tops = st().tops.clone();
+    let mut z_live: i32 = -1;
+    let mut z_tops: Vec<String> = Vec::new();
+    let mut z_widgets: Vec<String> = Vec::new();
+    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    let mut idx = 0i32;
+    while !cur.0.is_null() && idx < 512 {
+        let raw = cur.0 as isize;
+        if cur == live {
+            z_live = idx;
+        } else if tops.contains(&raw) {
+            let vis = unsafe { IsWindowVisible(cur) }.as_bool();
+            let ch_vis = first_child(cur).map_or(false, |c| unsafe { IsWindowVisible(c) }.as_bool());
+            z_tops.push(format!("0x{:X}(z={},vis={},ch={})", raw, idx, vis, ch_vis));
+        } else if is_top_pill_wnd(cur) {
+            let vis = unsafe { IsWindowVisible(cur) }.as_bool();
+            let mut rc = RECT::default();
+            let _ = unsafe { GetWindowRect(cur, &mut rc) };
+            z_widgets.push(format!("0x{:X}(z={},v={},{}x{}@{},{})", raw, idx, vis, rc.right - rc.left, rc.bottom - rc.top, rc.left, rc.top));
+        }
+        cur = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
+        idx += 1;
+    }
+    log(&format!(
+        "wallpaper apps [{}]: live=0x{:X}(z={}) tops=[{}] widgets=[{}] desklayer={} fs={}",
+        tag,
+        live.0 as isize,
+        z_live,
+        z_tops.join(","),
+        z_widgets.join(","),
+        DESK_LAYER.get(),
+        FULLSCREEN.get()
+    ));
 }
 
 /// `[shell] wallpaperapps` changed (settings reload).
@@ -158,6 +385,31 @@ pub fn wallapps_leave_live() {
 unsafe extern "system" fn layer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
+    }
+    if m == WM_WINDOWPOSCHANGING && !REORDERING.load(Ordering::Acquire) {
+        let raw = h.0 as isize;
+        let (live, holder, is_top, is_holder) = {
+            let s = st();
+            (s.live, s.holder, s.tops.contains(&raw), raw == s.holder)
+        };
+        if is_top || is_holder {
+            let p = lp.0 as *mut WINDOWPOS;
+            // Never let Wallpaper Engine / Lively raise its WorkerW container above `live` or above desktop widgets!
+            let anchor = if is_holder {
+                HWND_BOTTOM
+            } else if live != 0 && alive(live) {
+                hw(live)
+            } else if holder != 0 && alive(holder) {
+                hw(holder)
+            } else {
+                HWND_BOTTOM
+            };
+            unsafe {
+                (*p).hwndInsertAfter = anchor;
+                (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
+            }
+            return LRESULT(0);
+        }
     }
     // SAFETY: default handling for our own window.
     unsafe { DefWindowProcW(h, m, wp, lp) }
@@ -232,9 +484,20 @@ fn offer_layers(progman: HWND) {
         x
     };
     let top = empty_top.unwrap_or_else(|| new_container(r));
-    if holder != 0 && top != 0 {
-        // SAFETY: our own windows; classic lookup = the next WorkerW after the DefView holder.
-        let _ = unsafe { SetWindowPos(hw(top), Some(hw(holder)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    {
+        let _g = begin_reorder();
+        // Place holder strictly at HWND_BOTTOM (never HWND_TOP over widgets!) and `top` right after it
+        // so classic `FindWindowEx(NULL, holder, "WorkerW", NULL)` finds `top` while both stay at the bottom.
+        if holder != 0 {
+            let _ = unsafe {
+                SetWindowPos(hw(holder), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+            };
+        }
+        if holder != 0 && top != 0 {
+            let _ = unsafe {
+                SetWindowPos(hw(top), Some(hw(holder)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+            };
+        }
     }
     // SAFETY: plain window query.
     let child = if alive(child) && unsafe { GetParent(hw(child)) }.ok() == Some(progman) {
@@ -265,8 +528,10 @@ unsafe extern "system" fn poll_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
     poll();
 }
 
-/// A child "WorkerW" that received an app window becomes a hidden top-level container (same screen area).
+/// A child "WorkerW" that received an app window becomes a hidden top-level container (same screen area),
+/// placed strictly at `HWND_BOTTOM` so it NEVER buries desktop widgets!
 fn lift(w: HWND, r: (i32, i32, i32, i32)) {
+    let _g = begin_reorder();
     // SAFETY: our own window; SetParent(None) makes it top-level, then the style follows (MSDN order).
     unsafe {
         let _ = ShowWindow(w, SW_HIDE);
@@ -274,7 +539,7 @@ fn lift(w: HWND, r: (i32, i32, i32, i32)) {
         SetWindowLongPtrW(w, GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN).0 as isize);
         let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 as isize;
         SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
-        let _ = SetWindowPos(w, None, r.0, r.1, r.2, r.3, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(w, Some(HWND_BOTTOM), r.0, r.1, r.2, r.3, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
     }
 }
 
@@ -326,7 +591,7 @@ fn poll() {
         let s = st();
         (s.tops.clone(), s.live)
     };
-    let attached: Vec<isize> = tops.iter().copied().filter(|&w| first_child(hw(w)).is_some()).collect();
+    let attached: Vec<isize> = tops.iter().copied().filter(|&w| has_live_child(hw(w))).collect();
     let want = enabled && !attached.is_empty();
     // Only from the shell window: during a UWP host hand-over the desktop already sits elsewhere.
     if want && live == 0 && DESK.get() == shell {
@@ -334,23 +599,39 @@ fn poll() {
     } else if !want && live != 0 {
         leave_live();
     }
-    // Containers with an app window show right below the interim desktop; the rest stay hidden.
+    // Containers with an active visible live wallpaper show strictly below the interim desktop;
+    // empty/hidden containers stay hidden so their BLACK_BRUSH never bleeds through.
     let live = st().live;
-    for &w in &tops {
-        if live != 0 && attached.contains(&w) {
-            if !visible(w) {
+    let mut z_touched = false;
+    {
+        let _g = begin_reorder();
+        for &w in &tops {
+            if live != 0 && attached.contains(&w) {
+                if !visible(w) {
+                    // SAFETY: our own window.
+                    let _ = unsafe {
+                        SetWindowPos(hw(w), Some(hw(live)), r.0, r.1, r.2, r.3, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER)
+                    };
+                    z_touched = true;
+                }
+            } else if visible(w) {
                 // SAFETY: our own window.
-                let _ = unsafe {
-                    SetWindowPos(hw(w), Some(hw(live)), r.0, r.1, r.2, r.3, SWP_NOACTIVATE | SWP_SHOWWINDOW)
-                };
+                let _ = unsafe { ShowWindow(hw(w), SW_HIDE) };
             }
-        } else if visible(w) {
-            // SAFETY: our own window.
-            let _ = unsafe { ShowWindow(hw(w), SW_HIDE) };
         }
     }
     if live != 0 {
-        wallapps_keep_below(hw(live));
+        let live_h = hw(live);
+        let needs_repair = z_touched || DESK_Z_DIRTY.get() || z_stack_needs_repair(live_h, &attached);
+        if needs_repair {
+            // Re-establish the full desktop stack: [Apps] > [Widgets] > [live] > [Wallpaper Engine tops] > [Progman].
+            pills_to_desk(Some(live_h));
+            apply_pills(false);
+            invalidate_pills(false, true);
+            log_z_diagnostics(if z_touched { "enter_live" } else { "repair" }, live_h);
+        } else {
+            wallapps_keep_below(live_h);
+        }
     }
     let idle = {
         let s = st();
@@ -359,30 +640,38 @@ fn poll() {
     if idle {
         // SAFETY: KillTimer on our own message window.
         let _ = unsafe { KillTimer(Some(MSG.get()), TIMER_ID) };
+    } else {
+        let interval = if live != 0 { POLL_LIVE_MS } else { POLL_MS };
+        unsafe { SetTimer(Some(MSG.get()), TIMER_ID, interval, Some(poll_tick)) };
     }
 }
 
 /// An app window arrived: the desktop moves to an interim window that renders see-through above it.
 fn enter_live() {
-    ACTIVE.store(true, Ordering::Relaxed);
-    match desk_move_to_new(false) {
+    super::tasks_ui::remember_static_wallpaper();
+    ACTIVE.store(true, Ordering::SeqCst);
+    match super::core_c3b::desk_move_to_live_worker() {
         Some(shell) => {
             let live = DESK.get();
             let mut s = st();
             s.live = live.0 as isize;
             s.shell = shell.0 as isize;
             drop(s);
-            log("wallpaper apps: a live wallpaper is attached; the desktop icons moved above it");
+            // Keep desktop widgets cleanly above the live wallpaper layer!
+            pills_to_desk(Some(live));
+            apply_pills(false);
+            invalidate_pills(true, true);
+            log("wallpaper apps: live wallpaper attached under WorkerW overlay (widgets preserved)");
         }
-        None => ACTIVE.store(false, Ordering::Relaxed),
+        None => ACTIVE.store(false, Ordering::SeqCst),
     }
 }
 
-/// No app window left (or the shell slot is needed): the desktop moves back to the shell window.
+/// No app window left (or the shell slot is needed): restore static wallpaper on shell desktop immediately.
 fn leave_live() {
-    let (live, shell, tops) = {
+    let (live, shell, tops, holder) = {
         let mut s = st();
-        let v = (s.live, s.shell, s.tops.clone());
+        let v = (s.live, s.shell, s.tops.clone(), s.holder);
         s.live = 0;
         s.shell = 0;
         v
@@ -390,19 +679,28 @@ fn leave_live() {
     if live == 0 {
         return;
     }
-    ACTIVE.store(false, Ordering::Relaxed);
+    ACTIVE.store(false, Ordering::SeqCst);
     for w in tops {
         if visible(w) {
             // SAFETY: our own window.
             let _ = unsafe { ShowWindow(hw(w), SW_HIDE) };
         }
     }
+    if visible(holder) {
+        let _ = unsafe { ShowWindow(hw(holder), SW_HIDE) };
+    }
     if alive(shell) && DESK.get() == hw(live) {
         desk_move_to(hw(shell));
+        let _ = unsafe { ShowWindow(hw(shell), SW_SHOWNA) };
     }
     if alive(live) && DESK.get() != hw(live) {
         // SAFETY: our own interim desktop window, no longer in use.
         let _ = unsafe { DestroyWindow(hw(live)) };
     }
-    log("wallpaper apps: the live wallpaper is gone; the desktop is back on the shell window");
+    // Restore static wallpaper backdrop, Mica tint, and desktop widget Z-order cleanly.
+    let _ = super::core_c4::mica_reload_wallpaper_if_changed(true, true);
+    pills_to_desk(None);
+    apply_pills(false);
+    invalidate_pills(true, true);
+    log("wallpaper apps: live wallpaper stopped; restored static wallpaper & widgets on shell desktop");
 }

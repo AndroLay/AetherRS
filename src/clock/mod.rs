@@ -150,6 +150,32 @@ enum Hit {
     DismissBanner,
 }
 
+struct ClockFonts {
+    scale: f32,
+    h1: Font,
+    big: Font,
+    med: Font,
+    body: Font,
+    sub: Font,
+    btn: Font,
+    ico: Font,
+}
+
+impl ClockFonts {
+    fn new(scale: f32) -> Self {
+        Self {
+            scale,
+            h1: Font::new("Segoe UI Variable Display", 22.0, 600, false, scale),
+            big: Font::new("Segoe UI Variable Display", 44.0, 600, true, scale),
+            med: Font::new("Segoe UI Variable Display", 24.0, 600, false, scale),
+            body: Font::new("Segoe UI Variable Text", 13.0, 500, false, scale),
+            sub: Font::new("Segoe UI Variable Text", 11.5, 400, false, scale),
+            btn: Font::new("Segoe UI Variable Text", 12.5, 600, true, scale),
+            ico: Font::new("Segoe Fluent Icons", 14.0, 400, true, scale),
+        }
+    }
+}
+
 struct AppState {
     hwnd: HWND,
     dark: bool,
@@ -158,6 +184,14 @@ struct AppState {
     w: f32,
     h: f32,
     page: Page,
+    // Cached DIB canvas & fonts (resized/rebuilt only on WM_SIZE / WM_DPICHANGED)
+    cv: Option<Canvas>,
+    fonts: ClockFonts,
+    // Adaptive timer tracking
+    timer_ms: u32,
+    last_min: (u16, u16),
+    island_active: bool,
+    island_last_sec: u64,
     // Focus session
     focus_mins: u64,
     focus_rem_ms: u64,
@@ -235,6 +269,63 @@ impl AppState {
         }
     }
 
+    /// Adjust TIMER_TICK cadence to match active work (~0% idle CPU when paused).
+    fn sync_timer(&mut self) {
+        let want_ms: u32 = if self.sw_running {
+            50
+        } else if self.focus_running || self.timers.iter().any(|t| t.running) {
+            1000
+        } else {
+            let lt = unsafe { GetLocalTime() };
+            let secs_left = (60u32).saturating_sub(lt.wSecond as u32).max(1);
+            secs_left * 1000
+        };
+        // For minute-aligned idle one-shot waits, always reprogram; for 50/1000 ms, only change on transition.
+        if want_ms > 1000 || self.timer_ms != want_ms {
+            self.timer_ms = want_ms;
+            unsafe {
+                let _ = SetTimer(Some(self.hwnd), TIMER_TICK, want_ms, None);
+            }
+        }
+    }
+
+    /// Publish active Focus/Timer countdown to Aether Island (best-effort, non-blocking).
+    fn sync_island(&mut self, force_end: bool) {
+        let active_info: Option<(&str, u64, u64)> = if force_end {
+            None
+        } else if self.focus_running {
+            Some(("Focus Session", self.focus_rem_ms, (self.focus_mins * 60_000).max(1)))
+        } else if let Some(t) = self.timers.iter().find(|t| t.running) {
+            Some((t.name.as_str(), t.rem_ms, t.total_ms.max(1)))
+        } else {
+            None
+        };
+
+        if let Some((title, rem_ms, total_ms)) = active_info {
+            let rem_sec = (rem_ms + 999) / 1000;
+            if !self.island_active || rem_sec != self.island_last_sec {
+                self.island_active = true;
+                self.island_last_sec = rem_sec;
+                let frac = (1.0 - (rem_ms as f32 / total_ms as f32)).clamp(0.0, 1.0);
+                let act = aether_island_sdk::Activity::new("aetherclock:timer", "Aether Clock", title)
+                    .category(aether_island_sdk::ActivityCategory::Timer)
+                    .priority(aether_island_sdk::ActivityPriority::High)
+                    .subtitle(format!("{} remaining", fmt_hms(rem_ms)))
+                    .badge(fmt_hms(rem_ms))
+                    .progress(frac)
+                    .transient_ms(4000)
+                    .deep_link("app:clock");
+                let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
+            }
+        } else if self.island_active {
+            self.island_active = false;
+            self.island_last_sec = u64::MAX;
+            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
+                id: "aetherclock:timer".into(),
+            });
+        }
+    }
+
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = false;
@@ -266,27 +357,39 @@ impl AppState {
         }
         let lt = unsafe { GetLocalTime() };
         for a in &mut self.alarms {
-            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond == 0 && a.last_fired_day != lt.wDay {
+            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond <= 1 && a.last_fired_day != lt.wDay {
                 a.last_fired_day = lt.wDay;
                 self.banner = Some(format!("Alarm {:02}:{:02} — {}", a.hour, a.minute, a.label));
                 ring_alert();
                 dirty = true;
             }
         }
-        if self.page == Page::World || self.page == Page::Alarm {
-            dirty = true;
+        let cur_min = (lt.wHour, lt.wMinute);
+        if cur_min != self.last_min {
+            self.last_min = cur_min;
+            if self.page == Page::World || self.page == Page::Alarm {
+                dirty = true;
+            }
         }
+        self.sync_island(false);
+        self.sync_timer();
         dirty
     }
 
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        if self.cv.as_ref().map_or(true, |cv| cv.w != pw || cv.h != ph || (cv.scale - self.scale).abs() > 0.001) {
+            self.cv = Canvas::new(pw, ph, self.scale);
+        }
+        if (self.fonts.scale - self.scale).abs() > 0.001 {
+            self.fonts = ClockFonts::new(self.scale);
+        }
+        let sw_cur = self.sw_current();
+        let Some(c) = self.cv.as_ref() else { return };
         c.set_mica(true);
         c.clear_transparent();
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
-        let sw_cur = self.sw_current();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
@@ -297,13 +400,13 @@ impl AppState {
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(240, 240, 245, 0.98) };
         let track = if dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
 
-        let f_h1 = Font::new("Segoe UI Variable Display", 22.0, 600, false, self.scale);
-        let f_big = Font::new("Segoe UI Variable Display", 44.0, 600, true, self.scale);
-        let f_med = Font::new("Segoe UI Variable Display", 24.0, 600, false, self.scale);
-        let f_body = Font::new("Segoe UI Variable Text", 13.0, 500, false, self.scale);
-        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
-        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, self.scale);
-        let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
+        let f_h1 = &self.fonts.h1;
+        let f_big = &self.fonts.big;
+        let f_med = &self.fonts.med;
+        let f_body = &self.fonts.body;
+        let f_sub = &self.fonts.sub;
+        let f_btn = &self.fonts.btn;
+        let f_ico = &self.fonts.ico;
 
         // Left navigation rail (180 DIP)
         let nav_w = 180.0f32;
@@ -552,7 +655,9 @@ impl AppState {
         }
 
         self.hits = hits;
-        c.blit(hdc);
+        if let Some(c) = self.cv.as_ref() {
+            c.blit(hdc);
+        }
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -582,6 +687,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
+            if wp.0 == 1 {
+                // SIZE_MINIMIZED: release backbuffer and compact freed heap blocks.
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.cv = None;
+                    }
+                });
+                if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
+                    let _ = windows::Win32::System::Memory::HeapCompact(
+                        heap,
+                        windows::Win32::System::Memory::HEAP_FLAGS(0),
+                    );
+                }
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
@@ -777,6 +897,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.sw_laps.clear();
                             }
                         }
+                        st.sync_island(false);
+                        st.sync_timer();
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
@@ -785,7 +907,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_CLOSE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow().as_ref() {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.sync_island(true);
                     if st.persist_state {
                         save_clock_state(&st.timers, &st.alarms, st.focus_mins);
                     }
@@ -930,7 +1053,6 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-        let _ = SetTimer(Some(hwnd), TIMER_TICK, 50, None);
     }
 
     let mut cr = RECT::default();
@@ -960,8 +1082,9 @@ pub fn run() -> i32 {
         )
     });
 
+    let lt0 = unsafe { GetLocalTime() };
     STATE.with(|c| {
-        *c.borrow_mut() = Some(Box::new(AppState {
+        let mut st = Box::new(AppState {
             hwnd,
             dark,
             accent: accent_color(),
@@ -969,6 +1092,12 @@ pub fn run() -> i32 {
             w: (cr.right as f32 / wdpi).max(1.0),
             h: (cr.bottom as f32 / wdpi).max(1.0),
             page: start_page,
+            cv: None,
+            fonts: ClockFonts::new(wdpi),
+            timer_ms: 0,
+            last_min: (lt0.wHour, lt0.wMinute),
+            island_active: false,
+            island_last_sec: u64::MAX,
             focus_mins: saved_focus,
             focus_rem_ms: saved_focus * 60_000,
             focus_running: false,
@@ -988,7 +1117,9 @@ pub fn run() -> i32 {
             tracking: false,
             persist_state: !no_session,
             msg_settings: settings_msg(),
-        }));
+        });
+        st.sync_timer();
+        *c.borrow_mut() = Some(st);
     });
 
     if !restore_window(hwnd, "ClockWindow") {

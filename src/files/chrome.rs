@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND,
 };
 
-use crate::files::app::{fm_active, fm_browse, fm_win_of, free_pidl};
+use crate::files::app::{fm_active, fm_browse, fm_with_win, free_pidl};
 use crate::files::state::{
     FmHit, FmWin, FM_CMDH_DIP, FM_HIT_ADDR, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_PLUS,
     FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_HIT_ZOOM, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
@@ -185,31 +185,24 @@ pub(crate) fn ui_font(dpi: i32) -> HFONT {
 
 fn fill(dc: HDC, r: &RECT, c: u32) {
     unsafe {
-        let b = CreateSolidBrush(rgb(c));
-        if b.0.is_null() {
-            return;
-        }
-        let _ = FillRect(dc, r, b);
-        let _ = DeleteObject(HGDIOBJ(b.0));
+        let brush = windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(windows::Win32::Graphics::Gdi::DC_BRUSH).0);
+        let _ = windows::Win32::Graphics::Gdi::SetDCBrushColor(dc, rgb(c));
+        let _ = FillRect(dc, r, brush);
     }
 }
 
-/// Rounded rectangle without an outline.
+/// Rounded rectangle without an outline (uses stock DC_BRUSH for zero GDI allocations per frame).
 fn round_fill(dc: HDC, r: &RECT, radius: i32, c: u32) {
     if r.right <= r.left || r.bottom <= r.top {
         return;
     }
     unsafe {
-        let b = CreateSolidBrush(rgb(c));
-        if b.0.is_null() {
-            return;
-        }
-        let ob = SelectObject(dc, HGDIOBJ(b.0));
+        let _ = windows::Win32::Graphics::Gdi::SetDCBrushColor(dc, rgb(c));
+        let ob = SelectObject(dc, GetStockObject(windows::Win32::Graphics::Gdi::DC_BRUSH));
         let op = SelectObject(dc, GetStockObject(NULL_PEN));
         let _ = RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
         let _ = SelectObject(dc, op);
         let _ = SelectObject(dc, ob);
-        let _ = DeleteObject(HGDIOBJ(b.0));
     }
 }
 
@@ -737,7 +730,13 @@ pub(crate) fn cap_tick(h: HWND) {
 }
 
 pub(crate) fn cap_forget(h: HWND) {
-    CAP_ANIM.with(|v| v.borrow_mut().retain(|c| c.h != h.0 as isize));
+    CAP_ANIM.with(|v| {
+        let mut v = v.borrow_mut();
+        v.retain(|c| c.h != h.0 as isize);
+        if v.is_empty() {
+            CHROME_CACHE.with(|c| c.borrow_mut().clear_all());
+        }
+    });
 }
 
 pub(crate) fn cap_refresh(h: HWND) {
@@ -845,11 +844,13 @@ pub(crate) unsafe fn nc_hittest(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return LRESULT(HTTOP as isize);
         }
     }
-    if let Some(w) = fm_win_of(h) {
+    if fm_with_win(h, |w| {
         let g = geo(w);
-        if pt.y < g.tab_h && hit_test(w, pt.x, pt.y).kind == FM_HIT_NONE {
-            return LRESULT(HTCAPTION as isize);
-        }
+        pt.y < g.tab_h && hit_test(w, pt.x, pt.y).kind == FM_HIT_NONE
+    })
+    .unwrap_or(false)
+    {
+        return LRESULT(HTCAPTION as isize);
     }
     LRESULT(HTCLIENT as isize)
 }
@@ -971,11 +972,168 @@ pub(crate) fn addr_edit(w: &mut FmWin, on: bool) {
 
 // ---- drawing ----
 
+#[derive(Clone, Copy)]
 struct Fonts {
     ui: HFONT,
     icon: HFONT,
     nav: HFONT,
     small: HFONT,
+}
+
+struct ChromeCache {
+    dpi: i32,
+    fonts: Option<Fonts>,
+    top_dc: HDC,
+    top_dib: windows::Win32::Graphics::Gdi::HBITMAP,
+    top_old: HGDIOBJ,
+    top_bits: *mut c_void,
+    top_w: i32,
+    top_h: i32,
+    stat_dc: HDC,
+    stat_bmp: windows::Win32::Graphics::Gdi::HBITMAP,
+    stat_old: HGDIOBJ,
+    stat_w: i32,
+    stat_h: i32,
+}
+
+impl ChromeCache {
+    const fn empty() -> Self {
+        Self {
+            dpi: 0,
+            fonts: None,
+            top_dc: HDC(std::ptr::null_mut()),
+            top_dib: windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut()),
+            top_old: HGDIOBJ(std::ptr::null_mut()),
+            top_bits: std::ptr::null_mut(),
+            top_w: 0,
+            top_h: 0,
+            stat_dc: HDC(std::ptr::null_mut()),
+            stat_bmp: windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut()),
+            stat_old: HGDIOBJ(std::ptr::null_mut()),
+            stat_w: 0,
+            stat_h: 0,
+        }
+    }
+
+    fn fonts_for(&mut self, dpi: i32) -> Fonts {
+        if self.dpi == dpi {
+            if let Some(f) = self.fonts {
+                return f;
+            }
+        }
+        if let Some(old) = self.fonts.take() {
+            fonts_free(&old);
+        }
+        let f = fonts(dpi);
+        self.dpi = dpi;
+        self.fonts = Some(f);
+        f
+    }
+
+    fn ensure_top(&mut self, dc: HDC, w: i32, h: i32) -> Option<(HDC, *mut c_void)> {
+        if self.top_w == w && self.top_h == h && !self.top_dc.0.is_null() && !self.top_bits.is_null() {
+            return Some((self.top_dc, self.top_bits));
+        }
+        self.free_top();
+        let mut bi: BITMAPINFO = unsafe { zeroed() };
+        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB.0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let dib = unsafe { CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+        if dib.0.is_null() || bits.is_null() {
+            return None;
+        }
+        let mem = unsafe { CreateCompatibleDC(Some(dc)) };
+        if mem.0.is_null() {
+            unsafe { let _ = DeleteObject(HGDIOBJ(dib.0)); }
+            return None;
+        }
+        let old = unsafe { SelectObject(mem, HGDIOBJ(dib.0)) };
+        self.top_dc = mem;
+        self.top_dib = dib;
+        self.top_old = old;
+        self.top_bits = bits;
+        self.top_w = w;
+        self.top_h = h;
+        Some((mem, bits))
+    }
+
+    fn ensure_stat(&mut self, dc: HDC, w: i32, h: i32) -> Option<HDC> {
+        if self.stat_w == w && self.stat_h == h && !self.stat_dc.0.is_null() {
+            return Some(self.stat_dc);
+        }
+        self.free_stat();
+        let mem = unsafe { CreateCompatibleDC(Some(dc)) };
+        if mem.0.is_null() {
+            return None;
+        }
+        let bmp = unsafe { CreateCompatibleBitmap(dc, w, h) };
+        if bmp.0.is_null() {
+            unsafe { let _ = DeleteDC(mem); }
+            return None;
+        }
+        let old = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
+        self.stat_dc = mem;
+        self.stat_bmp = bmp;
+        self.stat_old = old;
+        self.stat_w = w;
+        self.stat_h = h;
+        Some(mem)
+    }
+
+    fn free_top(&mut self) {
+        if !self.top_dc.0.is_null() {
+            unsafe {
+                let _ = SelectObject(self.top_dc, self.top_old);
+                let _ = DeleteObject(HGDIOBJ(self.top_dib.0));
+                let _ = DeleteDC(self.top_dc);
+            }
+        }
+        self.top_dc = HDC(std::ptr::null_mut());
+        self.top_dib = windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut());
+        self.top_old = HGDIOBJ(std::ptr::null_mut());
+        self.top_bits = std::ptr::null_mut();
+        self.top_w = 0;
+        self.top_h = 0;
+    }
+
+    fn free_stat(&mut self) {
+        if !self.stat_dc.0.is_null() {
+            unsafe {
+                let _ = SelectObject(self.stat_dc, self.stat_old);
+                let _ = DeleteObject(HGDIOBJ(self.stat_bmp.0));
+                let _ = DeleteDC(self.stat_dc);
+            }
+        }
+        self.stat_dc = HDC(std::ptr::null_mut());
+        self.stat_bmp = windows::Win32::Graphics::Gdi::HBITMAP(std::ptr::null_mut());
+        self.stat_old = HGDIOBJ(std::ptr::null_mut());
+        self.stat_w = 0;
+        self.stat_h = 0;
+    }
+
+    fn clear_all(&mut self) {
+        self.free_top();
+        self.free_stat();
+        if let Some(f) = self.fonts.take() {
+            fonts_free(&f);
+        }
+        self.dpi = 0;
+    }
+}
+
+impl Drop for ChromeCache {
+    fn drop(&mut self) {
+        self.clear_all();
+    }
+}
+
+thread_local! {
+    static CHROME_CACHE: std::cell::RefCell<ChromeCache> = const { std::cell::RefCell::new(ChromeCache::empty()) };
 }
 
 fn fonts(dpi: i32) -> Fonts {
@@ -1205,16 +1363,9 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
     if g.stat_h <= 0 || g.cw <= 0 || g.stat_top >= g.ch {
         return;
     }
-    let mem = unsafe { CreateCompatibleDC(Some(dc)) };
-    if mem.0.is_null() {
+    let Some(mem) = CHROME_CACHE.with(|c| c.borrow_mut().ensure_stat(dc, g.cw, g.stat_h)) else {
         return;
-    }
-    let bmp = unsafe { CreateCompatibleBitmap(dc, g.cw, g.stat_h) };
-    if bmp.0.is_null() {
-        let _ = unsafe { DeleteDC(mem) };
-        return;
-    }
-    let old = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
+    };
     // Draw with local coordinates (y minus stat_top).
     let mut lg = *g;
     lg.stat_top = 0;
@@ -1261,61 +1412,44 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
             round_fill(mem, &r, px(4, g.dpi), p.hover);
         }
         text(mem, &r, "\u{E756}", p.text, f.small, DT_CENTER | DT_VCENTER);
-        // Zoom slider: thin track, accent-filled part, round knob.
+        // Zoom slider: thin track, wallpaper-adaptive accent-filled part, round knob with outer ring on hover/drag.
         let z = zoom_rect(&lg);
         let pad = px(6, g.dpi);
         let cy = (z.top + z.bottom) / 2;
-        let th = px(2, g.dpi).max(2);
+        let th = px(3, g.dpi).max(2);
         let (x0, x1) = (z.left + pad, z.right - pad);
         let kx = x0 + ((x1 - x0) as f32 * zoom.clamp(0.0, 1.0)).round() as i32;
         round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: x1, bottom: cy - th / 2 + th }, th, p.sep);
         round_fill(mem, &RECT { left: x0, top: cy - th / 2, right: kx.max(x0 + th), bottom: cy - th / 2 + th }, th, w.accent.0);
-        let kr = if w.hot.kind == FM_HIT_ZOOM || w.press.kind == FM_HIT_ZOOM { px(7, g.dpi) } else { px(6, g.dpi) };
+        let active_zoom = w.hot.kind == FM_HIT_ZOOM || w.press.kind == FM_HIT_ZOOM;
+        let kr = if active_zoom { px(7, g.dpi) } else { px(6, g.dpi) };
+        let ring = kr + px(1, g.dpi).max(1);
+        round_fill(mem, &RECT { left: kx - ring, top: cy - ring, right: kx + ring, bottom: cy + ring }, ring, p.status);
         round_fill(mem, &RECT { left: kx - kr, top: cy - kr, right: kx + kr, bottom: cy + kr }, kr, w.accent.0);
         let x = (r.right + view_btn_rect(&lg, 0).left) / 2;
         vline(mem, x, r.top + px(4, g.dpi), r.bottom - px(4, g.dpi), p.sep);
     }
     unsafe {
         let _ = BitBlt(dc, 0, g.stat_top, g.cw, g.stat_h, Some(mem), 0, 0, SRCCOPY);
-        let _ = SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
-        let _ = DeleteDC(mem);
     }
 }
 
-/// Draw the top bar through a 32-bit DIB (alpha 0 under the window buttons, 255 elsewhere), then the status bar.
+/// Draw the top bar through a cached 32-bit DIB and cached DPI fonts (0 GDI allocations per steady frame).
 pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     let g = geo(w);
     if g.cw <= 0 || g.bar_h <= 0 {
         return;
     }
     let p = pal(w.dark);
-    let f = fonts(g.dpi);
-    let mut bi: BITMAPINFO = unsafe { zeroed() };
-    bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = g.cw;
-    bi.bmiHeader.biHeight = -g.bar_h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB.0;
-    let mut bits: *mut c_void = std::ptr::null_mut();
-    let dib = unsafe { CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) };
-    let dib = match dib {
-        Ok(b) if !b.0.is_null() && !bits.is_null() => b,
-        _ => {
-            fonts_free(&f);
-            return;
-        }
-    };
-    let mem = unsafe { CreateCompatibleDC(Some(dc)) };
-    if mem.0.is_null() {
-        unsafe {
-            let _ = DeleteObject(HGDIOBJ(dib.0));
-        }
-        fonts_free(&f);
+    let (f, mem, bits) = CHROME_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let f = cache.fonts_for(g.dpi);
+        let top = cache.ensure_top(dc, g.cw, g.bar_h);
+        (f, top.map(|t| t.0), top.map(|t| t.1))
+    });
+    let (Some(mem), Some(bits)) = (mem, bits) else {
         return;
-    }
-    let old = unsafe { SelectObject(mem, HGDIOBJ(dib.0)) };
+    };
     fill(mem, &RECT { left: 0, top: 0, right: g.cw, bottom: g.tab_h }, p.tabrow);
     paint_tabs(w, mem, &g, &p, &f);
     fill(mem, &RECT { left: 0, top: g.tab_h, right: g.cw, bottom: g.bar_h }, p.layer);
@@ -1328,16 +1462,13 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
     // Window buttons drawn here (covering the DWM buttons below).
     paint_caption(w.h, mem, w.dark, &p, &f);
     // Alpha: GDI writes alpha 0; the whole bar is made opaque.
-    // SAFETY: bits points to the DIB's cw*bar_h 32-bit pixels, still selected into mem.
+    // SAFETY: bits points to the cached DIB's cw*bar_h 32-bit pixels, selected into mem.
     unsafe {
         let px_all = std::slice::from_raw_parts_mut(bits as *mut u32, (g.cw * g.bar_h) as usize);
         for v in px_all.iter_mut() {
             *v |= 0xFF00_0000;
         }
         let _ = BitBlt(dc, 0, 0, g.cw, g.bar_h, Some(mem), 0, 0, SRCCOPY);
-        let _ = SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(dib.0));
-        let _ = DeleteDC(mem);
     }
     let zoom = crate::files::viewopts::zoom_pos(w);
     let free = crate::files::ops::free_label(w);
@@ -1348,5 +1479,4 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         fill(dc, &RECT { left: 0, top: g.split_top, right: g.cw, bottom: g.split_top + 1 }, p.line);
     }
     crate::files::split::paint(w, dc, COLORREF(p.layer), COLORREF(p.line), w.accent);
-    fonts_free(&f);
 }

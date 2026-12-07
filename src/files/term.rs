@@ -1,5 +1,5 @@
 //! aetherfiles F4 terminal panel (2026-11-19, user request: "like Dolphin"). Not a File Explorer feature.
-//! A real shell (pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
+//! A real shell (Nushell / pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
 //! is parsed by a lightweight VT emulator here and drawn with GDI (Cascadia Mono, colors follow the light/dark theme).
 //! The panel folder follows the active folder (automatic cd while the shell is idle). One session per window; F4 hides
 //! without closing the session; `exit` in the shell closes the panel.
@@ -12,12 +12,12 @@ use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC,
-    DeleteObject, EndPaint, ExtTextOutW, FillRect, FrameRect, GetDC, GetTextMetricsW, InvalidateRect, ReleaseDC,
-    SelectObject, SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, ETO_CLIPPED,
-    ETO_OPAQUE, FF_MODERN, FIXED_PITCH, FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
-    TEXTMETRICW,
+    DeleteObject, DrawTextW, EndPaint, ExtTextOutW, FillRect, FrameRect, GetDC, GetTextMetricsW, InvalidateRect,
+    ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE, DT_VCENTER, ETO_CLIPPED, ETO_OPAQUE, FF_MODERN, FIXED_PITCH,
+    FW_NORMAL, HDC, HFONT, HGDIOBJ, OPAQUE, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TEXTMETRICW, TRANSPARENT,
 };
-use windows::Win32::Storage::FileSystem::{ReadFile, SearchPathW, WriteFile};
+use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -160,7 +160,7 @@ struct Term {
     input: HANDLE,
     proc: HANDLE,
     pid: u32,
-    cmd_kind: u8, // 0 PowerShell, 1 cmd, 2 posix
+    cmd_kind: u8, // 0 PowerShell, 1 cmd, 2 other
     cols: usize,
     rows: usize,
     cells: Vec<Cell>,
@@ -177,6 +177,8 @@ struct Term {
     alt: Option<Saved>,
     sb: VecDeque<Vec<Cell>>,
     view: usize,
+    wheel_accum: i32,
+    sb_drag: Option<(i32, usize)>,
     st: St,
     params: Vec<i64>,
     cur: Option<i64>,
@@ -235,8 +237,18 @@ impl Term {
             return;
         }
         let mut cells = vec![BLANK; cols * rows];
-        // Keep the bottom lines (near the cursor) when the height shrinks.
+        // Keep the bottom lines (near the cursor) when the height shrinks, and preserve evicted top
+        // lines in scrollback so the user can always scroll up through prior output!
         let shift = if self.y >= rows { self.y + 1 - rows } else { 0 };
+        if shift > 0 && self.alt.is_none() {
+            for r in 0..shift.min(self.rows) {
+                let row = self.cells[r * self.cols..(r + 1) * self.cols].to_vec();
+                self.sb.push_back(row);
+                if self.sb.len() > SCROLLBACK {
+                    self.sb.pop_front();
+                }
+            }
+        }
         for y in 0..rows.min(self.rows.saturating_sub(shift)) {
             for x in 0..cols.min(self.cols) {
                 cells[y * cols + x] = self.cells[(y + shift) * self.cols + x];
@@ -247,6 +259,7 @@ impl Term {
         self.rows = rows;
         self.y = self.y.saturating_sub(shift).min(rows - 1);
         self.x = self.x.min(cols - 1);
+        self.view = 0;
         self.top = 0;
         self.bot = rows - 1;
         self.wrap = false;
@@ -768,10 +781,16 @@ impl Term {
         out
     }
 
+    fn hdr_h(&self) -> i32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) } as i32;
+        28 * dpi.max(96) / 96
+    }
+
     fn cell_at(&self, px: i32, py: i32) -> (usize, usize) {
         let pad = self.pad();
+        let top = self.hdr_h() + pad;
         let col = ((px - pad).max(0) / self.cw.max(1)) as usize;
-        let row = ((py - pad).max(0) / self.ch.max(1)) as usize;
+        let row = ((py - top).max(0) / self.ch.max(1)) as usize;
         (self.first_visible() + row.min(self.rows - 1), col.min(self.cols))
     }
 
@@ -829,12 +848,31 @@ fn make_font(dpi: i32) -> HFONT {
     mk("Cascadia Mono")
 }
 
-/// Shell command: `[files] terminal=` in settings.ini, then pwsh, then Windows PowerShell.
-fn shell_command() -> String {
-    let ini = std::env::current_exe()
+fn settings_ini_path() -> std::path::PathBuf {
+    std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn save_terminal_pref(val: &str) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
+    }
+    let p = settings_ini_path();
+    let app = to_wide_z("files");
+    let key = to_wide_z("terminal");
+    let v = to_wide_z(val);
+    let f = to_wide_z(&p.to_string_lossy());
+    unsafe {
+        let _ = WritePrivateProfileStringW(app.as_ptr(), key.as_ptr(), v.as_ptr(), f.as_ptr());
+    }
+}
+
+/// Shell command: `[files] terminal=` in settings.ini, then Nushell, pwsh, Windows PowerShell, and CMD.
+fn shell_command() -> String {
+    let ini = settings_ini_path();
     if let Ok(text) = std::fs::read_to_string(&ini) {
         let mut sect = String::new();
         for line in text.lines() {
@@ -842,21 +880,56 @@ fn shell_command() -> String {
             if l.starts_with('[') {
                 sect = l.to_ascii_lowercase();
             } else if sect == "[files]" {
-                if let Some(v) = l.strip_prefix("terminal=") {
-                    if !v.trim().is_empty() {
-                        return v.trim().to_string();
+                if let Some((k, v)) = l.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("terminal") {
+                        let v = v.trim();
+                        if !v.is_empty() {
+                            if v.eq_ignore_ascii_case("nu") || v.eq_ignore_ascii_case("nu.exe") {
+                                return nushell_command();
+                            }
+                            if v.eq_ignore_ascii_case("pwsh") || v.eq_ignore_ascii_case("pwsh.exe") {
+                                return crate::terminal_shell::find_program("pwsh.exe")
+                                    .map(|path| format!("\"{}\" -NoLogo", path))
+                                    .unwrap_or_else(windows_shell_command);
+                            }
+                            if v.eq_ignore_ascii_case("powershell") || v.eq_ignore_ascii_case("powershell.exe") {
+                                return if crate::terminal_shell::find_program("powershell.exe").is_some() {
+                                    "powershell.exe -NoLogo".to_string()
+                                } else {
+                                    crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string())
+                                };
+                            }
+                            if v.eq_ignore_ascii_case("cmd") || v.eq_ignore_ascii_case("cmd.exe") {
+                                return crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string());
+                            }
+                            return v.to_string();
+                        }
                     }
                 }
             }
         }
     }
-    let mut buf = [0u16; 512];
-    let name = to_wide_z("pwsh.exe");
-    let n = unsafe { SearchPathW(PCWSTR::null(), pcw(&name), PCWSTR::null(), Some(&mut buf), None) } as usize;
-    if n > 0 && n < buf.len() {
-        return format!("\"{}\" -NoLogo", String::from_utf16_lossy(&buf[..n]));
+    if let Some(path) = crate::terminal_shell::nushell_path() {
+        return format!("\"{}\"", path);
     }
-    "powershell.exe -NoLogo".to_string()
+    windows_shell_command()
+}
+
+fn windows_shell_command() -> String {
+    if let Some(path) = crate::terminal_shell::find_program("pwsh.exe") {
+        return format!("\"{}\" -NoLogo", path);
+    }
+    if crate::terminal_shell::find_program("powershell.exe").is_some() {
+        return "powershell.exe -NoLogo".to_string();
+    }
+    crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string())
+}
+
+/// Resolve an explicit or automatic Nushell choice, including the default per-user WinGet path.
+fn nushell_command() -> String {
+    crate::terminal_shell::nushell_path()
+        .map(|path| format!("\"{}\"", path))
+        .unwrap_or_else(windows_shell_command)
 }
 
 /// Decode %XX in a file:// URL (UTF-8).
@@ -924,9 +997,26 @@ fn kind_of(cmd: &str) -> u8 {
         0
     } else if l.contains("cmd") {
         1
+    } else if l.contains("nu.exe") || l.ends_with("nu\"") || l.ends_with("nu") {
+        3
     } else {
         2
     }
+}
+
+fn shell_pills() -> Vec<(&'static str, &'static str, u8)> {
+    let mut out = Vec::new();
+    if crate::terminal_shell::nushell_path().is_some() {
+        out.push(("nu", "Nushell", 3));
+    }
+    if crate::terminal_shell::find_program("pwsh.exe").is_some() {
+        out.push(("pwsh", "PowerShell 7", 0));
+    }
+    if crate::terminal_shell::find_program("powershell.exe").is_some() {
+        out.push(("powershell", "PowerShell", 0));
+    }
+    out.push(("cmd", "CMD", 1));
+    out
 }
 
 /// Create the terminal panel (child of `frame`) and run the shell in `cwd`. None when ConPTY/the process fails.
@@ -990,6 +1080,8 @@ pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
         alt: None,
         sb: VecDeque::new(),
         view: 0,
+        wheel_accum: 0,
+        sb_drag: None,
         st: St::Ground,
         params: Vec::new(),
         cur: None,
@@ -1180,7 +1272,8 @@ pub(crate) fn term_sync(h: HWND, path: &str) {
         let line = match t.cmd_kind {
             0 => format!("\x1bSet-Location -LiteralPath '{}'\r", path.replace('\'', "''")),
             1 => format!("\x1bcd /d \"{}\"\r", path),
-            _ => format!("cd '{}'\r", path.replace('\'', "'\\''")),
+            3 => format!("\x15cd \"{}\"\r", path.replace('\\', "\\\\").replace('"', "\\\"")),
+            _ => format!("\x15cd \"{}\"\r", path.replace('"', "\\\"")),
         };
         t.view = 0;
         t.write(line.as_bytes());
@@ -1227,6 +1320,48 @@ fn paint(t: &mut Term, dc: HDC) {
         FillRect(mem, &rc, bgb);
         let _ = DeleteObject(HGDIOBJ(bgb.0));
         let pad = t.pad();
+        let hdr = t.hdr_h();
+        let top_y = hdr + pad;
+
+        // Compact shell-switcher header bar (Nu | PowerShell 7 | PowerShell | CMD  ...  [x])
+        let hdr_bg = if t.dark { 0x161822 } else { 0xE9ECF2 };
+        let hdr_sep = if t.dark { 0x2A2D3D } else { 0xD2D7E2 };
+        let hb = CreateSolidBrush(rgb(hdr_bg));
+        FillRect(mem, &RECT { left: 0, top: 0, right: w, bottom: hdr }, hb);
+        let _ = DeleteObject(HGDIOBJ(hb.0));
+        let sb = CreateSolidBrush(rgb(hdr_sep));
+        FillRect(mem, &RECT { left: 0, top: hdr - 1, right: w, bottom: hdr }, sb);
+        let _ = DeleteObject(HGDIOBJ(sb.0));
+
+        let pills = shell_pills();
+        let mut px = pad;
+        for (id, label, kind) in &pills {
+            let pw = (label.len() as i32 * t.cw).max(44) + 14;
+            let active = (*kind == 3 && t.cmd_kind == 3)
+                || (*kind == 1 && t.cmd_kind == 1)
+                || (*kind == 0 && t.cmd_kind == 0 && ((*id == "pwsh") == crate::terminal_shell::find_program("pwsh.exe").is_some() && !shell_command().to_ascii_lowercase().contains("powershell.exe") || *id == "powershell" && shell_command().to_ascii_lowercase().contains("powershell.exe")));
+            let pr = RECT { left: px, top: 4, right: px + pw, bottom: hdr - 4 };
+            if active {
+                let ab = CreateSolidBrush(rgb(if t.dark { 0x2D3550 } else { 0xD5E2F8 }));
+                FillRect(mem, &pr, ab);
+                let _ = DeleteObject(HGDIOBJ(ab.0));
+            }
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, rgb(if active { if t.dark { 0xFFFFFF } else { 0x0B4F9C } } else { th.fg }));
+            let wl = to_wide_z(label);
+            let mut tr = pr;
+            let _ = DrawTextW(mem, &mut wl[..wl.len().saturating_sub(1)].to_vec(), &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            px += pw + 6;
+        }
+        // Close button [x] at far right
+        let cr = RECT { left: w - hdr, top: 2, right: w - 4, bottom: hdr - 2 };
+        SetBkMode(mem, TRANSPARENT);
+        SetTextColor(mem, rgb(th.fg));
+        let xw = to_wide_z("×");
+        let mut cr2 = cr;
+        let _ = DrawTextW(mem, &mut xw[..xw.len().saturating_sub(1)].to_vec(), &mut cr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetBkMode(mem, OPAQUE);
+
         let first = t.first_visible();
         let mut text: Vec<u16> = Vec::with_capacity(t.cols * 2);
         let mut dx: Vec<i32> = Vec::with_capacity(t.cols * 2);
@@ -1234,7 +1369,7 @@ fn paint(t: &mut Term, dc: HDC) {
             let abs = first + r;
             let Some(line) = t.line_abs(abs) else { break };
             let line: Vec<Cell> = line.to_vec();
-            let y = pad + r as i32 * t.ch;
+            let y = top_y + r as i32 * t.ch;
             let mut x = 0usize;
             while x < line.len().min(t.cols) {
                 let c0 = line[x];
@@ -1291,7 +1426,7 @@ fn paint(t: &mut Term, dc: HDC) {
         }
         if t.view == 0 && t.cursor_on {
             let cx = pad + t.x as i32 * t.cw;
-            let cy = pad + t.y as i32 * t.ch;
+            let cy = top_y + t.y as i32 * t.ch;
             let b = CreateSolidBrush(rgb(th.cursor));
             if t.focused {
                 let bw = (t.cw / 6).max(2);
@@ -1302,6 +1437,27 @@ fn paint(t: &mut Term, dc: HDC) {
                 FrameRect(mem, &r, b);
             }
             let _ = DeleteObject(HGDIOBJ(b.0));
+        }
+        // Subtle interactive scrollbar when scrollback exists
+        if t.alt.is_none() && !t.sb.is_empty() {
+            let total = t.sb.len() + t.rows;
+            let track_t = top_y;
+            let track_b = (hgt - pad).max(track_t + 24);
+            let track_h = (track_b - track_t).max(1);
+            let thumb_h = ((track_h as f64 * (t.rows as f64 / total as f64)).round() as i32).clamp(24, track_h);
+            let frac = 1.0 - (t.view as f64 / t.sb.len().max(1) as f64);
+            let thumb_y = track_t + ((track_h - thumb_h) as f64 * frac).round() as i32;
+            let sb_r = RECT { left: w - 8, top: thumb_y, right: w - 2, bottom: thumb_y + thumb_h };
+            let sb_col = if t.sb_drag.is_some() {
+                if t.dark { 0x8BA8FF } else { 0x2563EB }
+            } else if t.dark {
+                0x4A5068
+            } else {
+                0xB4BCCB
+            };
+            let sbr = CreateSolidBrush(rgb(sb_col));
+            FillRect(mem, &sb_r, sbr);
+            let _ = DeleteObject(HGDIOBJ(sbr.0));
         }
         let _ = BitBlt(dc, 0, 0, w, hgt, Some(mem), 0, 0, SRCCOPY);
         SelectObject(mem, of);
@@ -1441,7 +1597,11 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TERM_DATA => {
             if lp.0 != 0 {
                 let data = Box::from_raw(lp.0 as *mut Vec<u8>);
+                let was_at_bottom = t.view == 0;
                 t.feed(&data);
+                if was_at_bottom {
+                    t.view = 0;
+                }
                 invalidate(h);
             }
             LRESULT(0)
@@ -1462,8 +1622,9 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             let w = (lp.0 & 0xFFFF) as i32;
             let hh = ((lp.0 >> 16) & 0xFFFF) as i32;
             let pad = t.pad();
+            let hdr = t.hdr_h();
             let cols = ((w - pad * 2) / t.cw).max(2) as usize;
-            let rows = ((hh - pad * 2) / t.ch).max(1) as usize;
+            let rows = ((hh - hdr - pad * 2) / t.ch).max(1) as usize;
             t.resize(cols, rows);
             invalidate(h);
             LRESULT(0)
@@ -1474,7 +1635,13 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_KEYDOWN => {
+            t.skip_char = false;
             let vk = wp.0 as u32;
+            if vk == 0x73 {
+                // F4 toggles the Explorer terminal closed even while terminal has keyboard focus.
+                let _ = PostMessageW(Some(t.frame), WM_FM_TERM_CLOSED, WPARAM(2), LPARAM(h.0 as isize));
+                return LRESULT(0);
+            }
             let ctrl = key_down(VK_CONTROL.0);
             let shift = key_down(VK_SHIFT.0);
             if ctrl && vk == 'C' as u32 && (shift || t.sel_range().is_some()) {
@@ -1535,9 +1702,19 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
             if t.alt.is_none() {
-                let lines = (delta / 120 * 3).unsigned_abs() as usize;
-                t.view = if delta > 0 { (t.view + lines).min(t.sb.len()) } else { t.view.saturating_sub(lines) };
-                invalidate(h);
+                // Accumulate sub-120 precision touchpad / high-res wheel deltas so small scrolls always work!
+                if (delta > 0 && t.wheel_accum < 0) || (delta < 0 && t.wheel_accum > 0) {
+                    t.wheel_accum = 0;
+                }
+                t.wheel_accum += delta;
+                let step = 40; // 120 / 3 = 3 lines per standard notch, 1 line per 40-unit touchpad step
+                let lines = (t.wheel_accum / step).unsigned_abs() as usize;
+                if lines > 0 {
+                    let up = t.wheel_accum > 0;
+                    t.wheel_accum %= step;
+                    t.view = if up { (t.view + lines).min(t.sb.len()) } else { t.view.saturating_sub(lines) };
+                    invalidate(h);
+                }
             } else {
                 let seq = if delta > 0 { "\x1b[A\x1b[A\x1b[A" } else { "\x1b[B\x1b[B\x1b[B" };
                 t.write(seq.as_bytes());
@@ -1545,8 +1722,41 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let _ = SetFocus(Some(h));
             let (x, y) = ((lp.0 & 0xFFFF) as u16 as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32);
+            let hdr = t.hdr_h();
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            if y < hdr {
+                if x >= rc.right - hdr {
+                    let _ = PostMessageW(Some(t.frame), WM_FM_TERM_CLOSED, WPARAM(2), LPARAM(h.0 as isize));
+                    return LRESULT(0);
+                }
+                let pad = t.pad();
+                let mut px = pad;
+                for (id, label, _kind) in shell_pills() {
+                    let pw = (label.len() as i32 * t.cw).max(44) + 14;
+                    if x >= px && x < px + pw {
+                        save_terminal_pref(id);
+                        let _ = PostMessageW(Some(t.frame), WM_FM_TERM_CLOSED, WPARAM(1), LPARAM(h.0 as isize));
+                        return LRESULT(0);
+                    }
+                    px += pw + 6;
+                }
+                return LRESULT(0);
+            }
+            let _ = SetFocus(Some(h));
+            // Scrollbar click/drag on right edge (last 14px)
+            if t.alt.is_none() && !t.sb.is_empty() && x >= rc.right - 14 {
+                let pad = t.pad();
+                let track_t = hdr + pad;
+                let track_h = (rc.bottom - pad - track_t).max(1);
+                let frac = ((y - track_t) as f64 / track_h as f64).clamp(0.0, 1.0);
+                t.view = ((1.0 - frac) * t.sb.len() as f64).round() as usize;
+                t.sb_drag = Some((y, t.view));
+                SetCapture(h);
+                invalidate(h);
+                return LRESULT(0);
+            }
             let c = t.cell_at(x, y);
             t.sel_a = Some(c);
             t.sel_b = Some(c);
@@ -1556,6 +1766,17 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            if let Some((sy, sview)) = t.sb_drag {
+                let y = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+                let mut rc = RECT::default();
+                let _ = GetClientRect(h, &mut rc);
+                let track_h = (rc.bottom - t.hdr_h() - t.pad() * 2).max(1);
+                let dy = y - sy;
+                let delta_lines = (dy as f64 / track_h as f64 * t.sb.len().max(1) as f64).round() as isize;
+                t.view = (sview as isize - delta_lines).clamp(0, t.sb.len() as isize) as usize;
+                invalidate(h);
+                return LRESULT(0);
+            }
             if t.selecting {
                 let (x, y) = ((lp.0 & 0xFFFF) as u16 as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32);
                 t.sel_b = Some(t.cell_at(x, y));
@@ -1564,6 +1785,11 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            if t.sb_drag.take().is_some() {
+                let _ = ReleaseCapture();
+                invalidate(h);
+                return LRESULT(0);
+            }
             if t.selecting {
                 t.selecting = false;
                 let _ = ReleaseCapture();

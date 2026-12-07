@@ -1,0 +1,1324 @@
+﻿// ---------------------------------------------------------------- gambar (C++ 1854-2002)
+
+/// Crisp authentic Windows 11 4-pane Start button logo (pixel-aligned 2x2 grid with signature
+/// luminous sky-to-azure blue gradient across the four panes).
+pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
+    let sz = (s * 0.88).round().max(12.0);
+    let gap = (sz * 0.095).round().max(1.5);
+    let pane = ((sz - gap) * 0.5).floor().max(4.0);
+    let total = pane * 2.0 + gap;
+    let x0 = (cx - total * 0.5).round();
+    let y0 = (cy - total * 0.5).round();
+    let x1 = x0 + pane + gap;
+    let y1 = y0 + pane + gap;
+    let rad = (pane * 0.14).clamp(0.8, 2.0);
+
+    // Authentic Windows 11 4-pane blue gradient palette (top-left lightest sky -> bottom-right rich azure)
+    let c_tl = rgba(76, 206, 255, 1.0);
+    let c_tr = rgba(36, 178, 255, 1.0);
+    let c_bl = rgba(18, 150, 245, 1.0);
+    let c_br = rgba(0, 120, 212, 1.0);
+
+    fill_rr(x0, y0, x0 + pane, y0 + pane, rad, c_tl, 1.0);
+    fill_rr(x1, y0, x1 + pane, y0 + pane, rad, c_tr, 1.0);
+    fill_rr(x0, y1, x0 + pane, y1 + pane, rad, c_bl, 1.0);
+    fill_rr(x1, y1, x1 + pane, y1 + pane, rad, c_br, 1.0);
+}
+
+/// `DrawTaskView` (:1875-1887): tiga jendela sejajar (gaya Mission Control). Warna mengikuti `PALETTE.glyph`.
+pub fn draw_task_view(cx: f32, cy: f32, s: f32) {
+    let sz = s.round();
+    let x0 = (cx - s / 2.0).round();
+    let y0 = (cy - s / 2.0).round();
+    let rad = sz * 0.13;
+    let sw = (sz * 0.16).round();
+    let sr = rad.min(sw * 0.4);
+    let mx = (sz * 0.24).round();
+    let my = (sz * 0.20).round();
+    let sy = (sz * 0.30).round();
+    let c = PALETTE.borrow().glyph;
+    fill_rr(x0, y0 + sy, x0 + sw, y0 + sz - sy, sr, c, 0.45);
+    fill_rr(x0 + sz - sw, y0 + sy, x0 + sz, y0 + sz - sy, sr, c, 0.45);
+    fill_rr(x0 + mx, y0 + my, x0 + sz - mx, y0 + sz - my, rad, c, 1.0);
+}
+
+/// `DrawNet` (:1889-1902): ikon jaringan. LAN/keduanya = glyph kabel; Wi-Fi = batang sesuai `WIFI_Q`.
+pub fn draw_net(cx: f32, cy: f32) {
+    let net = NET.get();
+    let tf = TF_GLYPH.borrow();
+    let c = PALETTE.borrow().glyph;
+    if net == NET_ETH || net == NET_BOTH {
+        glyph(0xE839, tf.as_ref(), cx, cy, sf(16.0), c, 1.0);
+    } else if net == NET_WIFI {
+        let q = WIFI_Q.get();
+        let bars: usize = if q >= 75 {
+            4
+        } else if q >= 50 {
+            3
+        } else if q >= 25 {
+            2
+        } else {
+            1
+        };
+        const LV: [u16; 5] = [0, 0xE872, 0xE873, 0xE874, 0xE701];
+        if bars < 4 {
+            glyph(0xE701, tf.as_ref(), cx, cy, sf(16.0), c, 0.3);
+        }
+        glyph(LV[bars], tf.as_ref(), cx, cy, sf(16.0), c, 1.0);
+    } else {
+        glyph(0xF384, tf.as_ref(), cx, cy, sf(16.0), c, 1.0);
+    }
+}
+
+/// `VolGlyph` (:1904-1909): glyph volume sesuai status diam dan persentase.
+pub fn vol_glyph() -> u16 {
+    let v = VOL.get();
+    if v < 0 || MUTE.get() {
+        return 0xE74F;
+    }
+    if v == 0 {
+        return 0xE992;
+    }
+    if v < 34 {
+        0xE993
+    } else if v < 67 {
+        0xE994
+    } else {
+        0xE995
+    }
+}
+
+/// `DrawBattery` (:1914-1949): ikon baterai digambar sendiri (glyph font tampil blok di Windows ini).
+/// `bw` = lebar badan, (cx, cy) = pusat ikon. Merah bila <= 15% dan tidak mengisi daya; saat mengisi,
+/// petir dengan celah latar.
+pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR_F) {
+    let bw = bw.round();
+    let bh = (bw * 0.52).round();
+    let nub = if (bw * 0.08).round() < 2.0 { 2.0 } else { (bw * 0.08).round() };
+    let sw = if sf(1.0) < 1.0 { 1.0 } else { sf(1.0).round() };
+    let l = (cx - (bw + nub + 1.0) / 2.0).round();
+    let t = (cy - bh / 2.0).round();
+    let r = l + bw;
+    let b = t + bh;
+    let rad = (bh * 0.26).round();
+    let body = D2D1_ROUNDED_RECT {
+        rect: rf(l + sw / 2.0, t + sw / 2.0, r - sw / 2.0, b - sw / 2.0),
+        radiusX: rad,
+        radiusY: rad,
+    };
+    set_color(ink, 1.0);
+    {
+        let rt_g = RT.borrow();
+        let br_g = BR.borrow();
+        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+            let brush: &ID2D1Brush = br;
+            unsafe { rt.DrawRoundedRectangle(&body, brush, sw, None::<&ID2D1StrokeStyle>) };
+        }
+    }
+    fill_rr(r + 1.0, cy - (bh * 0.2).round(), r + 1.0 + nub, cy + (bh * 0.2).round(), nub * 0.5, ink, 1.0);
+    let bat = BAT.get();
+    let lv: i32 = if (0..=100).contains(&bat) { bat } else { 100 };
+    let charging = CHARGING.get();
+    let inset = sw + if bw >= sf(24.0) { sf(2.0) } else { sf(1.5) };
+    let x0 = l + inset;
+    let x1 = x0 + (r - inset - x0) * lv as f32 / 100.0;
+    let fill = if !charging && lv <= 15 { rgba(232, 72, 85, 1.0) } else { ink };
+    if x1 - x0 > 0.75 {
+        let fr = if rad > inset { rad - inset } else { 1.0 };
+        fill_rr(x0, t + inset, x1, b - inset, fr, fill, 1.0);
+    }
+    if !charging {
+        return;
+    }
+    // petir: celah selebar 2 px warna latar, lalu isi warna tinta (C++ :1931-1948)
+    let s = bh * 1.15;
+    let ox = cx - s * 0.36;
+    let oy = cy - s * 0.5;
+    const P: [[f32; 2]; 7] = [
+        [0.55, 0.0],
+        [0.08, 0.56],
+        [0.40, 0.56],
+        [0.30, 1.0],
+        [0.80, 0.42],
+        [0.48, 0.42],
+        [0.62, 0.0],
+    ];
+    let pt = |i: usize| Vec2 { X: ox + P[i][0] * s, Y: oy + P[i][1] * s };
+    let pg = {
+        let d = D2D.borrow();
+        let Some(f) = d.as_ref() else { return };
+        match unsafe { f.CreatePathGeometry() } {
+            Ok(p) => p,
+            Err(_) => return,
+        }
+    };
+    let Ok(sk) = (unsafe { pg.Open() }) else { return };
+    unsafe {
+        sk.BeginFigure(nv2!(pt(0)), D2D1_FIGURE_BEGIN_FILLED);
+        for i in 1..7 {
+            sk.AddLine(nv2!(pt(i)));
+        }
+        sk.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let _ = sk.Close();
+    }
+    let geo: &ID2D1Geometry = &pg;
+    set_color(bg, 1.0);
+    {
+        let rt_g = RT.borrow();
+        let br_g = BR.borrow();
+        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+            let brush: &ID2D1Brush = br;
+            unsafe { rt.DrawGeometry(geo, brush, sf(2.0), None::<&ID2D1StrokeStyle>) };
+        }
+    }
+    set_color(ink, 1.0);
+    {
+        let rt_g = RT.borrow();
+        let br_g = BR.borrow();
+        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+            let brush: &ID2D1Brush = br;
+            unsafe { rt.FillGeometry(geo, brush, None::<&ID2D1Brush>) };
+        }
+    }
+}
+
+/// `DrawArt` (:1951-1969): sampul media dalam kotak membulat. Tanpa bitmap: kotak redup + glyph musik.
+pub fn draw_art(x: f32, y: f32, s: f32) {
+    let bmp = {
+        let mut m = MEDIA.borrow_mut();
+        icon_bitmap(&mut m.art)
+    };
+    let art_px = ART_PX.get();
+    let b = match bmp {
+        Some(b) if art_px != 0 => b,
+        _ => {
+            let c = if LIGHT.get() { rgba(0, 0, 0, 0.07) } else { rgba(255, 255, 255, 0.10) };
+            fill_rr(x, y, x + s, y + s, sf(12.0), c, 1.0);
+            let sub = PALETTE.borrow().sub;
+            let tf = TF_GLYPH_MD.borrow();
+            glyph(0xE8D6, tf.as_ref(), (x + s / 2.0).round(), (y + s / 2.0).round(), s, sub, 1.0);
+            return;
+        }
+    };
+    let rt_g = RT.borrow();
+    let Some(rt) = rt_g.as_ref() else { return };
+    let Ok(bb) = (unsafe { rt.CreateBitmapBrush(&b, None, None) }) else { return };
+    let k = s / art_px as f32;
+    let mx = Mat32 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y };
+    unsafe {
+        bb.SetTransform(&mx as *const Mat32 as *const _);
+        bb.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+    let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, x + s, y + s), radiusX: sf(12.0), radiusY: sf(12.0) };
+    let brush: &ID2D1Brush = &bb;
+    unsafe { rt.FillRoundedRectangle(&rr, brush) };
+}
+
+/// `DrawBitmapAt` (:1971-1975): gambar bitmap ke kotak (x, y)-(x+size, y+size), opasitas penuh.
+pub fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
+    let rc = rf(x, y, x + size, y + size);
+    let rt_g = RT.borrow();
+    if let Some(rt) = rt_g.as_ref() {
+        unsafe {
+            rt.DrawBitmap(
+                b,
+                Some(&rc as *const D2D_RECT_F),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            )
+        };
+    }
+}
+
+/// Isi `buf` (= `px[start..]`) dengan skala Fant ke `b` px lalu konversi ke PBGRA (C :1993-1997).
+/// Mengembalikan false bila salah satu langkah WIC gagal; hasil gagal itu lalu di-cache oleh `icon_tile`.
+unsafe fn icon_tile_fill(
+    wic: &IWICImagingFactory,
+    src: &IWICBitmapSource,
+    b: i32,
+    n: i32,
+    buf: &mut [u8],
+) -> bool {
+    let Ok(sc) = wic.CreateBitmapScaler() else {
+        return false;
+    };
+    if sc.Initialize(src, b as u32, b as u32, WICBitmapInterpolationModeFant).is_err() {
+        return false;
+    }
+    let Ok(cv) = wic.CreateFormatConverter() else {
+        return false;
+    };
+    let init = cv.Initialize(
+        &*sc,
+        &GUID_WICPixelFormat32bppPBGRA,
+        WICBitmapDitherTypeNone,
+        None::<&IWICPalette>,
+        0.0,
+        WICBitmapPaletteTypeCustom,
+    );
+    if init.is_err() {
+        return false;
+    }
+    cv.CopyPixels(std::ptr::null(), (n * 4) as u32, buf).is_ok()
+}
+
+/// `IconTile` (aethershell.cpp:1980-2010): ubin PBGRA `b` px yang berbingkai `TileMargin()` di sekelilingnya.
+/// Hasil di-cache per `Icon` lewat (`tile_sz`, `tile_gen`), termasuk hasil gagal (None), seperti C (:1983, :2008).
+pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
+    let src = ic.src.as_ref()?;
+    let wic_g = WIC.borrow();
+    let wic = wic_g.as_ref()?;
+    let rt_g = RT.borrow();
+    let rt = rt_g.as_ref()?;
+    if b < 8 {
+        return None;
+    }
+    if ic.tile_gen == RT_GEN.get() && ic.tile_sz == b {
+        return ic.tile.clone();
+    }
+    ic.tile = None;
+    ic.tile_gen = RT_GEN.get();
+    ic.tile_sz = b;
+    let m = tile_margin();
+    let n = b + 2 * m;
+    let total = (n as usize) * (n as usize) * 4;
+    let start = ((m as usize) * (n as usize) + m as usize) * 4;
+    let mut px = vec![0u8; total];
+    let ok = unsafe { icon_tile_fill(wic, src, b, n, &mut px[start..]) };
+    let out = if ok {
+        d2d_bitmap_bgra(rt, n as u32, n as u32, &px, (n * 4) as u32)
+    } else {
+        None
+    };
+    ic.tile = out.clone();
+    out
+}
+
+/// `DrawIconTile` (aethershell.cpp:2013-2022): ikon asli Windows, badan `B` px berpusat di (cx, cy).
+/// Bila ubin tersedia digambar 1:1 dengan bingkai `TileMargin`; bila tidak, cadangan `draw_icon_at`.
+pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
+    let mut b = bb;
+    if b < 8 {
+        b = 8;
+    }
+    if b > src_px() {
+        b = src_px();
+    }
+    let m = tile_margin();
+    let bx = (cx - b as f32 / 2.0).round();
+    let by = (cy - b as f32 / 2.0).round();
+    match icon_tile(ic, b) {
+        Some(tb) => draw_bitmap_at(&tb, bx - m as f32, by - m as f32, (b + 2 * m) as f32),
+        None => draw_icon_at(ic, bx, by, b as f32, 1.0),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mica(b): tangkapan layar penuh dan posisi jendela (C++ 2166â€“2261)
+// ---------------------------------------------------------------------------
+
+/// `(HANDLE)(INT_PTR)(v)` untuk `SetPropW` (C++ 2250â€“2251). Hanya penanda bilangan bulat.
+fn prop_value(v: i32) -> HANDLE {
+    HANDLE((v as isize) as *mut std::ffi::c_void)
+}
+
+/// Salin piksel DIB 32-bit hasil `StretchBlt` dari layar (C++ 2173â€“2196). `None` bila gagal.
+/// Deviasi: C++ mengolah piksel DIB di tempat; port menyalinnya ke `Vec`, lalu DIB dibebaskan.
+fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let mut bi: BITMAPINFO = std::mem::zeroed(); // C++ `= {}`
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = tw;
+        bi.bmiHeader.biHeight = -th; // top-down: koordinat bitmap sama dengan layar
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB.0;
+
+        let screen = GetDC(None);
+        if screen.0.is_null() {
+            return None;
+        }
+        let sample = CreateCompatibleDC(Some(screen));
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let dib = match CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(d) => d,
+            Err(_) => {
+                if !sample.0.is_null() {
+                    let _ = DeleteDC(sample);
+                }
+                ReleaseDC(None, screen);
+                return None;
+            }
+        };
+        if sample.0.is_null() || bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(dib.0));
+            if !sample.0.is_null() {
+                let _ = DeleteDC(sample);
+            }
+            ReleaseDC(None, screen);
+            return None;
+        }
+
+        let old = SelectObject(sample, HGDIOBJ(dib.0));
+        SetStretchBltMode(sample, HALFTONE);
+        let _ = SetBrushOrgEx(sample, 0, 0, None);
+        let copied = StretchBlt(
+            sample,
+            0,
+            0,
+            tw,
+            th,
+            Some(screen),
+            0,
+            0,
+            mw,
+            mh,
+            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
+        )
+        .as_bool();
+        let out = if copied {
+            let n = tw as usize * th as usize * 4;
+            mica_alloc(n).map(|mut v| {
+                std::ptr::copy_nonoverlapping(bits as *const u8, v.as_mut_ptr(), n);
+                v
+            })
+        } else {
+            None
+        };
+        SelectObject(sample, old);
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        let _ = DeleteDC(sample);
+        ReleaseDC(None, screen);
+        out
+    }
+}
+
+/// `MicaCaptureFullscreen` (C++ 2166â€“2235): ambil wallpaper dari layar penuh sebagai kaca.
+/// `true` bila kaca diganti. Dipanggil saat mode layar penuh aktif.
+pub fn mica_capture_fullscreen() -> bool {
+    if !super::core_c1::glass_wanted() {
+        return false; // C++ 2168
+    }
+    let Some(wic) = WIC.borrow().as_ref().cloned() else {
+        return false;
+    };
+    let (mw, mh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let tw = (mw + MICA_K - 1) / MICA_K;
+    let th = (mh + MICA_K - 1) / MICA_K;
+    if mw <= 0 || mh <= 0 || tw <= 0 || th <= 0 {
+        return false;
+    }
+    let Some(mut px) = mica_grab(tw, th, mw, mh) else {
+        return false;
+    };
+    let (mut red, mut green, mut blue) = (0u64, 0u64, 0u64);
+    // Mode layar penuh eksklusif kadang memberi frame hitam melalui GDI (C++ 2202).
+    let mut has_signal = false;
+    for p in px.chunks_exact_mut(4) {
+        p[3] = 255;
+        blue += p[0] as u64;
+        green += p[1] as u64;
+        red += p[2] as u64;
+        if p[0] > 2 || p[1] > 2 || p[2] > 2 {
+            has_signal = true;
+        }
+    }
+    if !has_signal {
+        return false;
+    }
+    let tint = w12_average_rgb(red, green, blue, (tw * th) as u32);
+    mica_blur(&mut px, tw, th, 2);
+    let src = unsafe {
+        wic.CreateBitmapFromMemory(
+            tw as u32,
+            th as u32,
+            &GUID_WICPixelFormat32bppPBGRA,
+            (tw * 4) as u32,
+            &px,
+        )
+    };
+    let Ok(captured) = src else {
+        return false;
+    };
+    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc) lalu ganti sumber (C++ 2216â€“2224).
+    MICA_BR.replace(None);
+    MICA_BMP.replace(None);
+    MICA_SRC.replace(Some(captured));
+    MICA_GEN.set(-1);
+    MICA_MON.set(RECT {
+        left: 0,
+        top: 0,
+        right: mw,
+        bottom: mh,
+    });
+    WALLPAPER_TINT.set(tint);
+    apply_wallpaper_surface_tint();
+    true
+}
+
+/// `MicaRestoreWallpaper` (C++ 2237â€“2243): kembalikan kaca dari wallpaper setelah layar penuh selesai.
+pub fn mica_restore_wallpaper() {
+    if !MICA_FULLSCREEN_SNAPSHOT.get() {
+        return;
+    }
+    MICA_FULLSCREEN_SNAPSHOT.set(false);
+    GLASS_OK.set(mica_load());
+    apply_wallpaper_surface_tint();
+}
+
+/// `MicaBegin` (C++ 2246â€“2252): catat posisi layar jendela yang sedang dirender.
+pub fn mica_begin(h: HWND, wr: &RECT) {
+    MICA_ORG.set(POINT {
+        x: wr.left,
+        y: wr.top,
+    });
+    unsafe {
+        let _ = SetPropW(h, w!("w12mx"), Some(prop_value(wr.left + 0x40000)));
+        let _ = SetPropW(h, w!("w12my"), Some(prop_value(wr.top + 0x40000)));
+    }
+}
+
+/// `MicaMoved` (C++ 2255â€“2261): jendela pindah dari posisi render terakhir, jadi gambar ulang.
+pub fn mica_moved(h: HWND, lp: LPARAM) {
+    if !GLASS_OK.get() || lp.0 == 0 {
+        return;
+    }
+    // SAFETY: lp dari WM_WINDOWPOSCHANGED menunjuk ke WINDOWPOS yang valid selama pesan diproses.
+    let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
+    if (p.flags.0 & SWP_NOMOVE.0) != 0 {
+        return;
+    }
+    let mx = unsafe { GetPropW(h, w!("w12mx")) };
+    if mx.0.is_null() {
+        return;
+    }
+    let my = unsafe { GetPropW(h, w!("w12my")) };
+    if (mx.0 as isize) != ((p.x + 0x40000) as isize)
+        || (my.0 as isize) != ((p.y + 0x40000) as isize)
+    {
+        w12_invalidate(h, None, false);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sisa C2 (C++ 2264â€“2634): MicaFill, Surface, TextPair, MediaSourceName, DrawItem, DockRim,
+// LayerPresent, RenderPill, GlowUpdate, StartAnim, DragTargetX. Ditulis integrator (Tahap B).
+// ---------------------------------------------------------------------------
+
+/// `g_wgPill` (:1509): widget yang sedang ditekan/digeser; -1 = tidak ada.
+pub static WG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+/// `g_dragPill`, `g_dragFrom`, `g_dragTo`, `g_dragDownX`, `g_dragX` (:1517).
+pub static DRAG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+pub static DRAG_FROM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+pub static DRAG_TO: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+pub static DRAG_DOWN_X: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+pub static DRAG_X: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// `g_nslots`, `g_slots[MAXITEMS]` (:1517): urutan indeks item aplikasi yang bisa digeser.
+pub static NSLOTS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+pub static SLOTS: SyncCell<Cell<[i32; MAXITEMS as usize]>> = SyncCell::new(Cell::new([0; MAXITEMS as usize]));
+/// `g_glowApplied` (:2577).
+static GLOW_APPLIED: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+
+fn v2(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+fn gstop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
+    D2D1_GRADIENT_STOP { position, color }
+}
+
+fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad }
+}
+
+/// `PathFindFileNameW`: bagian setelah pemisah terakhir (`\`, `/`, `:`).
+pub fn path_file_part(p: &str) -> &str {
+    match p.rfind(['\\', '/', ':']) {
+        Some(i) => &p[i + 1..],
+        None => p,
+    }
+}
+
+/// `MicaFill` (C++ 2264â€“2292): isi bentuk dengan wallpaper buram sesuai posisi layarnya.
+pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
+    if !GLASS_OK.get() {
+        return false;
+    }
+    let Some(src) = MICA_SRC.borrow().as_ref().cloned() else { return false };
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return false };
+    if MICA_GEN.get() != RT_GEN.get() || MICA_BR.borrow().is_none() {
+        MICA_BR.replace(None);
+        MICA_BMP.replace(None);
+        let Ok(bmp) = (unsafe { rt.CreateBitmapFromWicBitmap(&src, None) }) else { return false };
+        MICA_BMP.replace(Some(bmp.clone()));
+        let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        };
+        let Ok(br) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&bp as *const _), None) }) else { return false };
+        MICA_BR.replace(Some(br));
+        MICA_GEN.set(RT_GEN.get());
+    }
+    let Some(br) = MICA_BR.borrow().as_ref().cloned() else { return false };
+    let mut m = Matrix3x2::default();
+    unsafe { rt.GetTransform(&mut m) };
+    if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
+        return false;
+    }
+    // ruang kuas -> dunia (B) -> perangkat (M) harus = piksel bitmap * K + monitor - asal jendela
+    let k = MICA_K as f32;
+    let mon = MICA_MON.get();
+    let org = MICA_ORG.get();
+    let bm = Matrix3x2 {
+        M11: k / m.M11,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k / m.M22,
+        M31: ((mon.left - org.x) as f32 - m.M31) / m.M11,
+        M32: ((mon.top - org.y) as f32 - m.M32) / m.M22,
+    };
+    unsafe {
+        br.SetTransform(&bm);
+        if rad > 0.0 {
+            rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &br);
+        } else {
+            rt.FillRectangle(&rf(l, t, r, b), &br);
+        }
+    }
+    true
+}
+
+/// Cached linear gradient brushes for `surface()` dark glass sheen & rim (bound to `RT_GEN`).
+static SURF_BRUSHES: SyncCell<
+    RefCell<(i32, Option<ID2D1LinearGradientBrush>, Option<ID2D1LinearGradientBrush>)>,
+> = SyncCell::new(RefCell::new((-1, None, None)));
+
+/// Whether the taskbar should paint the static wallpaper Mica bitmap beneath its tint.
+/// Automatically disables static wallpaper when Wallpaper Engine / live wallpapers are active (in Auto mode)
+/// or when user selects Live Screen Transparent or Solid.
+pub fn taskbar_wants_static_mica() -> bool {
+    match super::state::TB_STYLE.get() {
+        0 => !super::wallapps::wallapps_active(), // Auto: static Mica normally, true transparent over live wallpaper
+        1 => false,                               // Live screen transparent (shows windows & live wallpapers behind)
+        2 => true,                                // Always static wallpaper Mica
+        _ => false,                               // Solid color
+    }
+}
+
+/// Compute the taskbar surface fill color & alpha from user's Taskbar Appearance settings
+/// (`TB_STYLE`, `TB_OPACITY`, `TB_COLOR_MODE`, `TB_CUSTOM_COLOR`).
+pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
+    let pal = *PALETTE.borrow();
+    let style = super::state::TB_STYLE.get();
+    let mut base = match super::state::TB_COLOR_MODE.get() {
+        1 => THEME_VEIL_BASE.get(), // Neutral (no wallpaper tint)
+        2 => {
+            let hex = super::state::TB_CUSTOM_COLOR.get();
+            rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, 1.0)
+        }
+        _ => pal.veil, // Adaptive wallpaper tint
+    };
+    let alpha = if style == 3 {
+        1.0
+    } else {
+        (super::state::TB_OPACITY.get() as f32 / 100.0).clamp(0.0, 1.0)
+    };
+    base.a = alpha;
+    base
+}
+
+/// Render a taskbar pill / segment surface respecting Live Screen / Static Wallpaper / Solid + Opacity + Color Mode.
+pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
+    let fill = taskbar_backdrop_fill();
+    let use_mica = taskbar_wants_static_mica();
+    if use_mica {
+        mica_fill(l, t, r, b, rad);
+    }
+    if fill.a > 0.005 {
+        fill_rr(l, t, r, b, rad, fill, 1.0);
+    }
+    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if (GLASS_OK.get() || super::state::TB_STYLE.get() == 1 || super::wallapps::wallapps_active()) && !LIGHT.get() {
+        let gen = RT_GEN.get();
+        let (sh_br, rim_br) = {
+            let mut cache = SURF_BRUSHES.borrow_mut();
+            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
+                let sh = [gstop(0.0, rgba(255, 255, 255, 0.085)), gstop(1.0, rgba(255, 255, 255, 0.0))];
+                let rim = [gstop(0.0, rgba(255, 255, 255, 0.28)), gstop(1.0, rgba(255, 255, 255, 0.08))];
+                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
+                let b1 = unsafe {
+                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                let b2 = unsafe {
+                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                *cache = (gen, b1, b2);
+            }
+            (cache.1.clone(), cache.2.clone())
+        };
+        unsafe {
+            if let Some(lb) = sh_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, t + (b - t) * 0.52));
+                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
+            }
+            if let Some(lb) = rim_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, b));
+                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
+                return;
+            }
+        }
+    }
+    set_color(PALETTE.borrow().line, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+/// `Surface` (C++ 2295â€“2332): kaca Mica (bila aktif), lapisan warna, dan garis tepi 1 px.
+pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
+    mica_fill(l, t, r, b, rad);
+    fill_rr(l, t, r, b, rad, fill, 1.0);
+    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if GLASS_OK.get() && !LIGHT.get() {
+        let gen = RT_GEN.get();
+        let (sh_br, rim_br) = {
+            let mut cache = SURF_BRUSHES.borrow_mut();
+            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
+                let sh = [gstop(0.0, rgba(255, 255, 255, 0.055)), gstop(1.0, rgba(255, 255, 255, 0.0))];
+                let rim = [gstop(0.0, rgba(255, 255, 255, 0.20)), gstop(1.0, rgba(255, 255, 255, 0.06))];
+                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
+                let b1 = unsafe {
+                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                let b2 = unsafe {
+                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                *cache = (gen, b1, b2);
+            }
+            (cache.1.clone(), cache.2.clone())
+        };
+        unsafe {
+            if let Some(lb) = sh_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, t + (b - t) * 0.55));
+                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
+            }
+            if let Some(lb) = rim_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, b));
+                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
+                return;
+            }
+        }
+    }
+    set_color(PALETTE.borrow().line, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+/// `TextPair` (C++ 2335â€“2354): dua teks berbeda ukuran pada satu garis dasar ("21.41" besar + "WIB" kecil).
+#[allow(clippy::too_many_arguments)]
+pub fn text_pair(
+    a: &str,
+    fa: Option<&IDWriteTextFormat>,
+    b: &str,
+    fb: Option<&IDWriteTextFormat>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ca: D2D1_COLOR_F,
+    cb: D2D1_COLOR_F,
+) {
+    let (Some(fa), Some(fb)) = (fa, fb) else { return };
+    let Some(dw) = DW.borrow().as_ref().cloned() else { return };
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let s = to_wide(&copy_wide(&format!("{} {}", a, b), 96));
+    let n = s.len() as u32;
+    let la = (to_wide(a).len() as u32).min(n);
+    let Ok(l) = (unsafe { dw.CreateTextLayout(&s, fa, w, h) }) else { return };
+    let rb = DWRITE_TEXT_RANGE { startPosition: la, length: n - la };
+    unsafe {
+        let _ = l.SetFontSize(fb.GetFontSize(), rb);
+        let _ = l.SetFontWeight(fb.GetFontWeight(), rb);
+        if let Ok(b2) = rt.CreateSolidColorBrush(&cb, None) {
+            let _ = l.SetDrawingEffect(&b2, rb);
+        }
+    }
+    set_color(ca, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        unsafe { rt.DrawTextLayout(v2(x, y), &l, br, D2D1_DRAW_TEXT_OPTIONS_NONE) };
+    }
+}
+
+/// `MediaSourceName` (C++ 2357â€“2371): nama aplikasi sumber media ("Spotify"). Hasil dipotong ke `cch - 1` karakter.
+pub fn media_source_name(cch: usize) -> String {
+    let s = from_wide(&MEDIA.borrow().src);
+    if s.is_empty() {
+        return String::new();
+    }
+    let ls = s.to_lowercase();
+    for a in APPS.borrow().iter() {
+        if (!a.aumid.is_empty() && a.aumid.to_lowercase() == ls)
+            || (!a.exe.is_empty() && path_file_part(&a.exe).to_lowercase() == ls)
+        {
+            return copy_wide(&a.name, cch);
+        }
+    }
+    // Sumber video/musik umum yang AUMID-nya tidak terbaca manusia (browser memakai AUMID pendek atau hash).
+    let known: &[(&str, &str)] = &[
+        ("msedge", "Microsoft Edge"),
+        ("chrome", "Google Chrome"),
+        ("308046b0af4a39cb", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("vlc", "VLC"),
+        ("microsoft.zunevideo", "Film & TV"),
+        ("microsoft.zunemusic", "Media Player"),
+        ("microsoft.media.player", "Media Player"),
+    ];
+    for (k, name) in known {
+        if ls == *k || ls.starts_with(&format!("{}_", k)) || ls.starts_with(&format!("{}.exe", k)) {
+            return copy_wide(name, cch);
+        }
+    }
+    if ls.contains("zen") && (ls.len() == 16 || ls.ends_with("zen.exe")) {
+        return copy_wide("Zen", cch);
+    }
+    let base = match s.rfind('!') {
+        Some(i) => &s[i + 1..],
+        None => path_file_part(&s),
+    };
+    let mut out = copy_wide(base, cch);
+    if let Some(d) = out.rfind('.') {
+        if out[d..].eq_ignore_ascii_case(".exe") {
+            out.truncate(d);
+        }
+    }
+    if let Some(c) = out.chars().next() {
+        let up: String = c.to_uppercase().collect();
+        out.replace_range(..c.len_utf8(), &up);
+    }
+    out
+}
+
+/// `DrawItem` (C++ 2373â€“2469): gambar satu item bilah (aplikasi, Start, jam, media, ikon tray).
+pub fn draw_item(idx: i32, h: f32) {
+    let (it, prev, next) = {
+        let v = ITEMS.borrow();
+        let Some(it) = v.get(idx as usize).copied() else { return };
+        let prev = if idx > 0 { v.get(idx as usize - 1).copied() } else { None };
+        let next = v.get(idx as usize + 1).copied();
+        (it, prev, next)
+    };
+    let pal = *PALETTE.borrow();
+    let x = it.dx;
+    let w = it.w;
+    let cx = (x + w / 2.0).round();
+    let cy = (h / 2.0).round();
+    let ic = icon_size() as f32;
+    let top = it.pill >= P_TOP;
+    let pressed = PRESSED.get() == idx;
+    let dock = MODE.get() == MODE_DOCK && !top;
+    let ins = if top { sf(3.0) } else { sf(1.0) };
+    let vins = if dock { ((h - sf(42.0)) / 2.0).round() } else { sf(4.0) };
+    let bg = rf(x + ins, vins, x + w - ins, h - vins);
+    let rad = if dock { sf(12.0) } else { sf(5.0) };
+    if it.ty == IT_APP && APPS.borrow().get(it.app as usize).is_some_and(|a| a.flash) {
+        fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, pal.flash, 1.0);
+    }
+    let hover_bg = !top && (it.ty != IT_APP || dock);
+    if it.hov > 0.01 && hover_bg {
+        fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, if pressed { pal.press } else { pal.hover }, it.hov);
+    }
+    let small = SMALL.get();
+    match it.ty {
+        IT_APP => {
+            let Some((launch, nw)) = APPS.borrow().get(it.app as usize).map(|a| (a.launch.clone(), a.wins.len())) else {
+                return;
+            };
+            // efek dok: ikon membesar sedikit saat disorot (tetangga ikut sedikit), memantul saat aplikasi dibuka
+            let mut mag = 0.0f32;
+            if !small && it.pill < NBOTTOM {
+                // Dock: magnifikasi lebih terasa (ala macOS); mode lain tetap halus.
+                let (k0, k1) = if dock { (0.24, 0.09) } else { (0.16, 0.05) };
+                mag = it.hov * k0;
+                if let Some(p) = prev {
+                    if p.ty == IT_APP && p.pill == it.pill {
+                        mag = mag.max(p.hov * k1);
+                    }
+                }
+                if idx + 1 < NITEMS.get() {
+                    if let Some(n) = next {
+                        if n.ty == IT_APP && n.pill == it.pill {
+                            mag = mag.max(n.hov * k1);
+                        }
+                    }
+                }
+            }
+            if DRAG_ON.get() && idx == DRAG_ITEM.get() {
+                mag = mag.max(0.18);
+            } else if SETTLE_K.get() > 0.0 && it.app == SETTLE_APP.get() {
+                mag = mag.max(0.18 * SETTLE_K.get());
+            }
+            let mut s = ic * (1.0 + mag);
+            if pressed && !DRAG_ON.get() {
+                s -= sf(2.0);
+            }
+            let mut lift = (s - ic) * 0.55;
+            let bouncing = {
+                let bk = BOUNCE_KEY.borrow();
+                !bk.is_empty() && *bk == launch && nw == 0
+            };
+            if bouncing {
+                let t = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }.saturating_sub(BOUNCE_START.get());
+                if t < 1500 {
+                    lift += sf(8.0) * ((t as f32) * std::f32::consts::PI / 300.0).sin().abs() * (1.0 - t as f32 / 1500.0);
+                }
+            }
+            if let Some(a) = APPS.borrow_mut().get_mut(it.app as usize) {
+                draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
+            }
+            if nw > 0 {
+                // titik aplikasi berjalan; melebar menjadi garis aksen saat jendelanya fokus
+                let iw = sf(5.0) + (sf(14.0) - sf(5.0)) * it.act;
+                let ih = sf(5.0) - sf(1.5) * it.act;
+                let by = h - sf(if dock { 6.0 } else { 4.0 });
+                fill_rr(cx - iw / 2.0, by - ih, cx + iw / 2.0, by, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
+            }
+        }
+        IT_NOTE => {
+            let ix = x + sf(10.0);
+            let tx = ix + ic + sf(10.0);
+            draw_icon_tile(&mut NOTE_ICON.borrow_mut(), ix + ic / 2.0, cy, ic.round() as i32);
+            text(NOTE_T1, TF_TITLE.borrow().as_ref(), tx, cy - sf(17.0), x + w - sf(2.0), cy + sf(1.0), pal.text, 1.0);
+            text(NOTE_T2, TF_SUB.borrow().as_ref(), tx, cy - sf(1.0), x + w - sf(2.0), cy + sf(15.0), pal.sub, 1.0);
+        }
+        IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) }),
+        IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) }),
+        IT_NET => draw_net(cx, cy),
+        IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        IT_BAT => {
+            let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
+            draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
+            let pct = format!("{}%", if BAT.get() < 0 { 100 } else { BAT.get() });
+            text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+        }
+        IT_TCLOCK => {
+            // jam dua baris: "21.41 WIB" / "Kam, 5 Nov"
+            text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text, 1.0);
+            text(&DATE_SHORT.borrow(), TF_XS.borrow().as_ref(), x + sf(10.0), cy, x + w, cy + sf(17.0), pal.sub, 1.0);
+        }
+        IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        IT_CHEV => glyph(
+            if FLY_OPEN.get() { 0xE70D } else { 0xE70E },
+            TF_GLYPH_SM.borrow().as_ref(),
+            cx,
+            cy,
+            sf(12.0),
+            pal.glyph,
+            1.0,
+        ),
+        IT_CLOCK => {
+            // pil jam: "21.41" besar + "WIB", tanggal lengkap di bawahnya
+            let (time, tz) = (TIME.borrow().clone(), TZ.borrow().clone());
+            text_pair(
+                &time,
+                TF_HUGE.borrow().as_ref(),
+                &tz,
+                TF_TZ.borrow().as_ref(),
+                x + sf(22.0),
+                sf(10.0),
+                w - sf(30.0),
+                sf(50.0),
+                pal.text,
+                pal.sub,
+            );
+            text(&DATE.borrow(), TF_B.borrow().as_ref(), x + sf(22.0), sf(56.0), x + w - sf(12.0), sf(76.0), pal.sub, 1.0);
+        }
+        IT_MEDIA_MAIN => {
+            let art = sf(56.0);
+            let ax = x + sf(14.0);
+            let tx = ax + art + sf(14.0);
+            draw_art(ax, cy - art / 2.0, art);
+            let src = media_source_name(64);
+            let (artist, title) = {
+                let m = MEDIA.borrow();
+                (from_wide(&m.artist), from_wide(&m.title))
+            };
+            let sub = if !artist.is_empty() && !src.is_empty() {
+                copy_wide(&format!("{} \u{00B7} {}", artist, src), 300)
+            } else {
+                copy_wide(if !artist.is_empty() { &artist } else { &src }, 300)
+            };
+            text(&title, TF_T2.borrow().as_ref(), tx, cy - sf(21.0), x + w - sf(4.0), cy, pal.text, 1.0);
+            let sub_s: &str = if sub.is_empty() { " " } else { &sub };
+            text(sub_s, TF_S.borrow().as_ref(), tx, cy + sf(1.0), x + w - sf(4.0), cy + sf(20.0), pal.sub, 1.0);
+        }
+        IT_MEDIA_PREV | IT_MEDIA_NEXT => {
+            let r = sf(16.0);
+            if it.hov > 0.01 {
+                fill_rr(cx - r, cy - r, cx + r, cy + r, r, if pressed { pal.press } else { pal.hover }, it.hov);
+            }
+            let g = if it.ty == IT_MEDIA_PREV { 0xE892 } else { 0xE893 };
+            glyph(g, TF_GLYPH_MD.borrow().as_ref(), cx, cy, sf(14.0), pal.glyph, 1.0);
+        }
+        IT_MEDIA_PLAY => {
+            let r = sf(19.0);
+            fill_rr(cx - r, cy - r, cx + r, cy + r, r, mix_c(pal.accent, rgba(255, 255, 255, 1.0), it.hov * 0.12), 1.0);
+            let g = if MEDIA.borrow().status == 4 { 0xE769 } else { 0xE768 };
+            glyph(g, TF_GLYPH_MD.borrow().as_ref(), cx, cy, sf(14.0), rgba(255, 255, 255, 1.0), 1.0);
+        }
+        _ => {}
+    }
+}
+
+/// `DockRim` (C++ 2472â€“2507): kilau bibir dok mengikuti kursor, ditambah pendar lembut di dalam.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RimBrushKey {
+    gen: i32,
+    light: bool,
+    accent: (u8, u8, u8),
+    ink: (u8, u8, u8),
+}
+
+fn c_rgb(c: D2D1_COLOR_F) -> (u8, u8, u8) {
+    (
+        (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+/// Cached radial gradient brushes for `dock_rim()` (recreated only when RT_GEN, theme, or accent changes).
+static RIM_BRUSHES: SyncCell<
+    RefCell<Option<(RimBrushKey, Option<ID2D1RadialGradientBrush>, Option<ID2D1RadialGradientBrush>)>>,
+> = SyncCell::new(RefCell::new(None));
+
+pub fn dock_rim(w: f32, h: f32, rad: f32) {
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let pal = *PALETTE.borrow();
+    let light = LIGHT.get();
+    let hx = DOCK_HX.get();
+    let key = RimBrushKey {
+        gen: RT_GEN.get(),
+        light,
+        accent: c_rgb(pal.accent),
+        ink: c_rgb(pal.accent_ink),
+    };
+    let (rb_stroke, rb_glow) = {
+        let mut cache = RIM_BRUSHES.borrow_mut();
+        let hit = cache.as_ref().is_some_and(|(k, _, _)| *k == key);
+        if !hit {
+            let mut hot = if light { pal.accent } else { rgba(255, 255, 255, 1.0) };
+            hot.a = if light { 0.65 } else { 0.90 };
+            let mut mid = if light { pal.accent } else { pal.accent_ink };
+            mid.a = if light { 0.30 } else { 0.50 };
+            let mut transparent_accent = pal.accent_ink;
+            transparent_accent.a = 0.0;
+            let st = [gstop(0.0, hot), gstop(0.42, mid), gstop(1.0, transparent_accent)];
+            let mut glow = pal.accent_ink;
+            glow.a = if light { 0.10 } else { 0.16 };
+            let mut clear_glow = pal.accent_ink;
+            clear_glow.a = 0.0;
+            let s2 = [gstop(0.0, glow), gstop(1.0, clear_glow)];
+            let p0 = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: v2(0.0, 0.0),
+                gradientOriginOffset: v2(0.0, 0.0),
+                radiusX: 1.0,
+                radiusY: 1.0,
+            };
+            let b1 = unsafe {
+                rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .ok()
+                    .and_then(|sc| rt.CreateRadialGradientBrush(&p0, None, &sc).ok())
+            };
+            let b2 = unsafe {
+                rt.CreateGradientStopCollection(&s2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .ok()
+                    .and_then(|sc| rt.CreateRadialGradientBrush(&p0, None, &sc).ok())
+            };
+            *cache = Some((key, b1, b2));
+        }
+        cache.as_ref().map(|(_, b1, b2)| (b1.clone(), b2.clone())).unwrap_or((None, None))
+    };
+    unsafe {
+        if let Some(rb) = rb_stroke {
+            rb.SetCenter(v2(hx, 0.0));
+            rb.SetRadiusX(sf(130.0));
+            rb.SetRadiusY(sf(50.0));
+            let e = rrect(0.5, 0.5, w - 0.5, h - 0.5, rad - 0.5);
+            rt.DrawRoundedRectangle(&e, &rb, sf(1.2), None::<&ID2D1StrokeStyle>);
+        }
+        if let Some(rb) = rb_glow {
+            rb.SetCenter(v2(hx, 0.0));
+            rb.SetRadiusX(sf(150.0));
+            rb.SetRadiusY(sf(64.0));
+            rt.FillRoundedRectangle(&rrect(0.0, 0.0, w, h, rad), &rb);
+        }
+    }
+}
+
+/// `LayerPresent` (C++ 2510â€“2516): pasang isi DIB bersama (`MEMDC`) ke jendela berlapis. C++ default `alpha` = 255.
+pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
+    let src = POINT { x: 0, y: 0 };
+    let dst = POINT { x: wr.left, y: wr.top };
+    let sz = SIZE { cx: wr.right - wr.left, cy: wr.bottom - wr.top };
+    let bf = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: alpha,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    unsafe {
+        let _ = UpdateLayeredWindow(h, None, Some(&dst), Some(&sz), Some(MEMDC.get()), Some(&src), COLORREF(0), Some(&bf), ULW_ALPHA);
+    }
+}
+
+/// `RenderPill` (C++ 2518â€“2574): gambar satu pil (bilah, dok, pil atas, atau widget) ke jendela berlapisnya.
+pub fn render_pill(h: HWND, pi: i32) {
+    unsafe {
+        let _ = RemovePropW(h, w!("w12p"));
+    }
+    let mut wr = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut wr);
+    }
+    let w = wr.right - wr.left;
+    let ht = wr.bottom - wr.top;
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if w <= 0 || ht <= 0 || !unsafe { IsWindowVisible(h) }.as_bool() {
+        return;
+    }
+    ensure_mem(w, ht);
+    let brc = RECT { left: 0, top: 0, right: w, bottom: ht };
+    if unsafe { rt.BindDC(MEMDC.get(), &brc) }.is_err() {
+        return;
+    }
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+    }
+    let fw = w as f32;
+    let fh = ht as f32;
+    let widget = wg_idx(pi) >= 0;
+    // Lengkungan dok dan pil Segmented ~1/3 tinggi; Classic tetap bilah lurus tanpa sudut.
+    let classic = MODE.get() == MODE_CLASSIC && pi == 0;
+    let ws = if widget { wg_scale(pi) } else { 1.0 };
+    let wg_st = if widget { super::widgets::wg_style(pi) } else { Default::default() };
+    let rad = if widget {
+        sf(wg_st.corners.radius_dips()) * ws
+    } else if pi >= P_TOP {
+        sf(18.0)
+    } else if classic {
+        0.0
+    } else if MODE.get() == MODE_SEGMENTED {
+        (fh * 0.44).round()
+    } else {
+        (fh * 0.36).round()
+    };
+    mica_begin(h, &wr);
+    let pal = *PALETTE.borrow();
+    if classic {
+        let tb_fill = taskbar_backdrop_fill();
+        if taskbar_wants_static_mica() {
+            mica_fill(0.0, 0.0, fw, fh, 0.0);
+        }
+        if tb_fill.a > 0.005 {
+            fill_rr(0.0, 0.0, fw, fh, 0.0, tb_fill, 1.0);
+        }
+        let line = if !LIGHT.get() { rgba(255, 255, 255, 0.14) } else { pal.line };
+        fill_rr(0.0, 0.0, fw, 1.0, 0.0, line, 1.0);
+    } else if widget {
+        super::widgets::widget_draw_backdrop(pi, fw, fh, rad, WG_HOVER.get() == pi || WG_PILL.get() == pi);
+    } else if pi < NBOTTOM {
+        surface_taskbar(0.0, 0.0, fw, fh, rad);
+    } else {
+        surface(0.0, 0.0, fw, fh, rad, pal.veil);
+    }
+    if widget {
+        // Isi digambar pada ukuran dasar lalu diskalakan transformasi D2D: teks DirectWrite tetap tajam.
+        let sc = Matrix3x2 { M11: ws, M12: 0.0, M21: 0.0, M22: ws, M31: 0.0, M32: 0.0 };
+        let id = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
+        unsafe { rt.SetTransform(&sc) };
+        widget_draw(pi, fw / ws, fh / ws);
+        unsafe { rt.SetTransform(&id) };
+        if super::widgets::wg_is_edit_mode() {
+            // In Desktop Edit Mode: always show accent corner resize grip, plus top-right customize ("⚙") and hide ("×") badges.
+            let gx = fw - sf(9.0);
+            let gy = fh - sf(9.0);
+            for k in 0..3 {
+                for j in 0..=k {
+                    let dx = gx - (k - j) as f32 * sf(4.5);
+                    let dy = gy - j as f32 * sf(4.5);
+                    fill_rr(dx - sf(1.4), dy - sf(1.4), dx + sf(1.4), dy + sf(1.4), sf(1.4), pal.accent, 0.95);
+                }
+            }
+            let bs = sf(20.0);
+            let by = sf(6.0);
+            let bx_close = fw - bs - sf(6.0);
+            let bx_gear = bx_close - bs - sf(4.0);
+            fill_rr(bx_gear, by, bx_gear + bs, by + bs, bs * 0.5, pal.chip_hover, 0.92);
+            glyph(0xE713, TF_GLYPH.borrow().as_ref(), bx_gear + bs * 0.5, by + bs * 0.5, sf(9.0), pal.text, 1.0);
+            fill_rr(bx_close, by, bx_close + bs, by + bs, bs * 0.5, pal.chip_hover, 0.92);
+            text("\u{00D7}", TF_XSC.borrow().as_ref(), bx_close, by, bx_close + bs, by + bs, pal.text, 1.0);
+        }
+    } else {
+        let n = NITEMS.get();
+        let pills: Vec<i32> = {
+            let v = ITEMS.borrow();
+            (0..n).map(|i| v.get(i as usize).map_or(-1, |it| it.pill)).collect()
+        };
+        for i in 0..n {
+            if pills[i as usize] == pi && !(DRAG_ON.get() && i == DRAG_ITEM.get()) {
+                draw_item(i, fh);
+            }
+        }
+        if DRAG_ON.get() && DRAG_PILL.get() == pi && DRAG_ITEM.get() >= 0 {
+            draw_item(DRAG_ITEM.get(), fh); // ikon yang digeser di atas
+        }
+        if pi == 0 && MODE.get() == MODE_DOCK {
+            let sep = SEP_X.get();
+            for s in 0..NSEP.get() {
+                let sx = sep[s as usize].round();
+                fill_rr(sx, (fh * 0.25).round(), sx + 1.0, (fh * 0.75).round(), 0.0, pal.sep, 1.0);
+            }
+            if DOCK_HX.get() >= 0.0 {
+                dock_rim(fw, fh, rad);
+            }
+        }
+    }
+    if let Err(e) = unsafe { rt.EndDraw(None, None) } {
+        if e.code() == D2DERR_RECREATE_TARGET {
+            create_target();
+            w12_invalidate(h, None, false);
+            return;
+        }
+    }
+    layer_present(h, &wr, if widget { wg_st.window_alpha() } else { 255 });
+}
+
+/// `GlowUpdate` (C++ 2579â€“2615): cahaya lembut di belakang dok (jendela berlapis tembus klik di bawah dok).
+pub fn glow_update() {
+    let glow = GLOW.get();
+    if glow.0.is_null() {
+        return;
+    }
+    pills_ensure();
+    let d = PILLS.borrow()[0];
+    let vis = MODE.get() == MODE_DOCK && !d.h.0.is_null() && d.shown && !FULLSCREEN.get();
+    if !vis {
+        if unsafe { IsWindowVisible(glow) }.as_bool() {
+            unsafe {
+                let _ = ShowWindow(glow, SW_HIDE);
+            }
+        }
+        return;
+    }
+    // Cahaya hanya di area dok: jendela glow TOPMOST, jadi tidak boleh melewati tepi dok
+    // (tidak tembus ke aplikasi di sekitarnya; permintaan 2026-11-14, revisi kedua).
+    let r = RECT { left: d.x, top: d.y, right: d.x + d.w, bottom: d.y + d.ht };
+    if unsafe { IsWindowVisible(glow) }.as_bool() && rect_eq(&r, &GLOW_APPLIED.get()) && !GLOW_DIRTY.get() {
+        return;
+    }
+    let w = r.right - r.left;
+    let ht = r.bottom - r.top;
+    ensure_mem(w, ht);
+    let brc = RECT { left: 0, top: 0, right: w, bottom: ht };
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if unsafe { rt.BindDC(MEMDC.get(), &brc) }.is_err() {
+        return;
+    }
+    let c0 = PALETTE.borrow().glow;
+    let mut c1 = c0;
+    c1.a = 0.0;
+    let st = [gstop(0.0, c0), gstop(0.55, D2D1_COLOR_F { r: c0.r, g: c0.g, b: c0.b, a: c0.a * 0.45 }), gstop(1.0, c1)];
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        if let Ok(sc) = rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) {
+            // Pusat di tengah dok; radius = setengah dok, sehingga alpha sudah 0 di tepi jendela.
+            let cxg = w as f32 / 2.0;
+            let cyg = ht as f32 / 2.0;
+            let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: v2(cxg, cyg),
+                gradientOriginOffset: v2(0.0, 0.0),
+                radiusX: w as f32 / 2.0,
+                radiusY: ht as f32 / 2.0,
+            };
+            if let Ok(rb) = rt.CreateRadialGradientBrush(&p, None, &sc) {
+                let rad = (ht as f32 * 0.34).round();
+                rt.FillRoundedRectangle(&rrect(0.0, 0.0, w as f32, ht as f32, rad), &rb);
+            }
+        }
+        if rt.EndDraw(None, None).is_err() {
+            return;
+        }
+        let _ = SetWindowPos(glow, Some(d.h), r.left, r.top, w, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    layer_present(glow, &r, 255);
+    GLOW_APPLIED.set(r);
+    GLOW_DIRTY.set(false);
+}
+
+/// `StartAnim` (C++ 2618): jalankan timer animasi hover bila belum berjalan.
+pub fn start_anim() {
+    if !ANIM_ON.get() {
+        ANIM_ON.set(true);
+        set_timer(T_ANIM, 15);
+    }
+}
+
+/// `DragTargetX` (C++ 2621â€“2634): posisi tujuan item saat aplikasi digeser.
+pub fn drag_target_x(i: i32) -> f32 {
+    let items = ITEMS.borrow();
+    let xi = |k: i32| items.get(k as usize).map_or(0.0, |it| it.x);
+    let slots = SLOTS.get();
+    let ns = NSLOTS.get();
+    if i == DRAG_ITEM.get() {
+        if ns <= 0 {
+            return xi(i);
+        }
+        let lo = xi(slots[0]);
+        let hi = xi(slots[(ns - 1) as usize]);
+        let x = DRAG_X.get() as f32 - items.get(i as usize).map_or(0.0, |it| it.w) / 2.0;
+        return if x < lo { lo } else if x > hi { hi } else { x };
+    }
+    let mut k = -1;
+    for s in 0..ns {
+        if slots[s as usize] == i {
+            k = s;
+        }
+    }
+    if k < 0 {
+        return xi(i);
+    }
+    let mut e = k;
+    let (from, to) = (DRAG_FROM.get(), DRAG_TO.get());
+    if from < to && k > from && k <= to {
+        e = k - 1;
+    } else if from > to && k >= to && k < from {
+        e = k + 1;
+    }
+    xi(slots[e as usize])
+}
+

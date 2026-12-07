@@ -1,0 +1,282 @@
+//! `aether-core`: lightweight foundational primitives shared across AetherRS crates and apps.
+//!
+//! - `sync::SyncCell`: single-threaded UI-state wrapper with explicit safety contract.
+//! - `wide`: zero-bloat UTF-8 <-> UTF-16 helpers for Win32 APIs.
+//! - `crash`: local-only panic hook writing diagnostics to `%LOCALAPPDATA%\AetherRS\logs\crash.log`
+//!   (zero telemetry, zero network).
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod anim;
+pub mod app_frame;
+pub mod canvas;
+pub mod fmt;
+pub mod ini;
+pub mod log;
+pub mod reg;
+
+pub mod sync {
+    use std::ffi::c_void;
+    use std::marker::PhantomData;
+    use std::ops::Deref;
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering};
+
+    use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND};
+    use windows::Win32::UI::WindowsAndMessaging::HHOOK;
+
+    /// Thread-confined wrapper allowing `Cell`/`RefCell` UI state in `static` variables.
+    ///
+    /// # Safety Contract
+    /// All access MUST happen on the owning UI/main thread.
+    pub struct SyncCell<T>(T);
+
+    // SAFETY: Caller upholds single-threaded (UI thread) access for all globals wrapped in SyncCell.
+    unsafe impl<T> Sync for SyncCell<T> {}
+
+    impl<T> SyncCell<T> {
+        pub const fn new(v: T) -> Self {
+            Self(v)
+        }
+    }
+
+    impl<T> Deref for SyncCell<T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            &self.0
+        }
+    }
+
+    /// Cross-thread boolean flag with `.get()`/`.set()` API.
+    pub struct AtomicFlag(AtomicBool);
+
+    impl AtomicFlag {
+        pub const fn new(value: bool) -> Self {
+            Self(AtomicBool::new(value))
+        }
+        #[inline]
+        pub fn get(&self) -> bool {
+            self.0.load(Ordering::Acquire)
+        }
+        #[inline]
+        pub fn set(&self, value: bool) {
+            self.0.store(value, Ordering::Release);
+        }
+    }
+
+    /// Cross-thread `i32` cell with `.get()`/`.set()` API.
+    pub struct AtomicI32Cell(AtomicI32);
+
+    impl AtomicI32Cell {
+        pub const fn new(value: i32) -> Self {
+            Self(AtomicI32::new(value))
+        }
+        #[inline]
+        pub fn get(&self) -> i32 {
+            self.0.load(Ordering::Acquire)
+        }
+        #[inline]
+        pub fn set(&self, value: i32) {
+            self.0.store(value, Ordering::Release);
+        }
+    }
+
+    /// Cross-thread `u32` cell with `.get()`/`.set()` API.
+    pub struct AtomicU32Cell(AtomicU32);
+
+    impl AtomicU32Cell {
+        pub const fn new(value: u32) -> Self {
+            Self(AtomicU32::new(value))
+        }
+        #[inline]
+        pub fn get(&self) -> u32 {
+            self.0.load(Ordering::Acquire)
+        }
+        #[inline]
+        pub fn set(&self, value: u32) {
+            self.0.store(value, Ordering::Release);
+        }
+    }
+
+    /// Pointer-backed Win32 handle stored atomically as `isize`.
+    pub trait PtrHandle: Copy {
+        fn to_isize(self) -> isize;
+        fn from_isize(v: isize) -> Self;
+    }
+
+    impl PtrHandle for HWND {
+        #[inline]
+        fn to_isize(self) -> isize {
+            self.0 as isize
+        }
+        #[inline]
+        fn from_isize(v: isize) -> Self {
+            HWND(v as *mut c_void)
+        }
+    }
+
+    impl PtrHandle for HINSTANCE {
+        #[inline]
+        fn to_isize(self) -> isize {
+            self.0 as isize
+        }
+        #[inline]
+        fn from_isize(v: isize) -> Self {
+            HINSTANCE(v as *mut c_void)
+        }
+    }
+
+    impl PtrHandle for HHOOK {
+        #[inline]
+        fn to_isize(self) -> isize {
+            self.0 as isize
+        }
+        #[inline]
+        fn from_isize(v: isize) -> Self {
+            HHOOK(v as *mut c_void)
+        }
+    }
+
+    impl PtrHandle for HANDLE {
+        #[inline]
+        fn to_isize(self) -> isize {
+            self.0 as isize
+        }
+        #[inline]
+        fn from_isize(v: isize) -> Self {
+            HANDLE(v as *mut c_void)
+        }
+    }
+
+    /// Cross-thread Win32 handle cell with `.get()`/`.set()` API.
+    pub struct AtomicHandle<T: PtrHandle>(AtomicIsize, PhantomData<fn() -> T>);
+
+    impl<T: PtrHandle> AtomicHandle<T> {
+        pub const fn null() -> Self {
+            Self(AtomicIsize::new(0), PhantomData)
+        }
+        #[inline]
+        pub fn get(&self) -> T {
+            T::from_isize(self.0.load(Ordering::Acquire))
+        }
+        #[inline]
+        pub fn set(&self, value: T) {
+            self.0.store(value.to_isize(), Ordering::Release);
+        }
+    }
+}
+
+pub mod wide {
+    use windows::core::PCWSTR;
+
+    /// UTF-16 without NUL terminator.
+    pub fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// UTF-16 with trailing NUL terminator (for Win32 `PCWSTR`).
+    pub fn to_wide_z(s: &str) -> Vec<u16> {
+        let mut v: Vec<u16> = s.encode_utf16().collect();
+        v.push(0);
+        v
+    }
+
+    /// Zeroed wide buffer of length `n`.
+    pub fn buf(n: usize) -> Vec<u16> {
+        vec![0u16; n]
+    }
+
+    /// Truncate at the first NUL and decode to UTF-8 `String`.
+    pub fn from_wide(w: &[u16]) -> String {
+        let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+        String::from_utf16_lossy(&w[..end])
+    }
+
+    /// Read a NUL-terminated UTF-16 string from a raw pointer.
+    ///
+    /// # Safety
+    /// `p` must be null or point to a valid, readable, NUL-terminated UTF-16 buffer.
+    pub unsafe fn from_pcwstr(p: *const u16) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        // SAFETY: caller guarantees readable NUL-terminated UTF-16 memory.
+        while unsafe { *p.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: slice covers `len` readable u16 elements.
+        let slice = unsafe { std::slice::from_raw_parts(p, len) };
+        String::from_utf16_lossy(slice)
+    }
+
+    /// Borrow a NUL-terminated UTF-16 buffer as `PCWSTR`.
+    pub fn pcw(buf: &[u16]) -> PCWSTR {
+        PCWSTR(buf.as_ptr())
+    }
+}
+
+pub mod crash {
+    use std::fs::{create_dir_all, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Return `%LOCALAPPDATA%\AetherRS\logs\crash.log` (strictly local, zero telemetry).
+    pub fn crash_log_path() -> PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("AetherRS").join("logs").join("crash.log")
+    }
+
+    /// Install a lightweight panic hook that appends structured crash details to `crash.log`.
+    pub fn install_crash_hook(app_name: &'static str) {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let path = crash_log_path();
+            if let Some(dir) = path.parent() {
+                let _ = create_dir_all(dir);
+            }
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let thread = std::thread::current();
+            let tname = thread.name().unwrap_or("unnamed");
+            let loc = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_else(|| "unknown".into());
+            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "non-string panic payload".into()
+            };
+            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = writeln!(
+                    f,
+                    "[{ts}] app={app_name} version={} pid={} thread={tname} loc={loc} msg={msg}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::process::id()
+                );
+            }
+            prev(info);
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wide::*;
+
+    #[test]
+    fn wide_roundtrip_and_nul_truncation() {
+        let z = to_wide_z("AetherRS 0.2");
+        assert_eq!(*z.last().unwrap(), 0);
+        assert_eq!(from_wide(&z), "AetherRS 0.2");
+        let with_extra = [b'O' as u16, b'K' as u16, 0, b'X' as u16];
+        assert_eq!(from_wide(&with_extra), "OK");
+    }
+}

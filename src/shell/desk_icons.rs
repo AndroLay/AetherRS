@@ -322,7 +322,7 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
             virtual_visible(rest)
         } else {
             let parent = path.rsplit_once('\\').map(|(p, _)| p.to_lowercase()).unwrap_or_default();
-            dirs.iter().any(|d| *d == parent)
+            dirs.contains(&parent)
         };
         if !keep || out.len() >= MAX_ICONS {
             // SAFETY: pidl milik kita dan tidak dipakai.
@@ -1233,53 +1233,352 @@ const ID_VIEW_SHOW: i32 = 63;
 const ID_VIEW_AUTOARRANGE: i32 = 64;
 const ID_PASTE: i32 = 65;
 const ID_PASTE_LINK: i32 = 66;
+const ID_SORT_NAME: i32 = 67;
+const ID_SORT_SIZE: i32 = 68;
+const ID_SORT_TYPE: i32 = 69;
+const ID_SORT_DATE: i32 = 70;
+const ID_OPEN_TERMINAL: i32 = 71;
+const ID_EDIT_WIDGETS: i32 = 72;
+const ID_PERSONALIZE_AETHER: i32 = 73;
 
-/// Desktop background context menu: View, Refresh, Paste, New, wallpaper, Personalize, and more.
+#[derive(Clone, Copy)]
+enum DeskSortKey {
+    Name,
+    Size,
+    ItemType,
+    DateModified,
+}
+
+fn desk_icons_sort_by(key: DeskSortKey) {
+    let slots_copy = {
+        let mut st = DESK_STATE.borrow_mut();
+        st.icons.sort_by(|a, b| {
+            // Keep folders grouped first (Windows Explorer convention) for Name/Type.
+            let af = a.is_folder();
+            let bf = b.is_folder();
+            match key {
+                DeskSortKey::Name => bf
+                    .cmp(&af)
+                    .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase())),
+                DeskSortKey::ItemType => {
+                    let ext = |p: &str| {
+                        std::path::Path::new(p)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase()
+                    };
+                    bf.cmp(&af)
+                        .then_with(|| ext(&a.path).cmp(&ext(&b.path)))
+                        .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()))
+                }
+                DeskSortKey::Size => {
+                    let sz = |p: &str| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                    sz(&b.path)
+                        .cmp(&sz(&a.path))
+                        .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()))
+                }
+                DeskSortKey::DateModified => {
+                    let mt = |p: &str| {
+                        std::fs::metadata(p)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                    };
+                    mt(&b.path)
+                        .cmp(&mt(&a.path))
+                        .then_with(|| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()))
+                }
+            }
+        });
+        st.slots.clear();
+        if let Some(m) = st.m {
+            let wa = work_area();
+            let rows = (((wa.bottom - wa.top) - 2 * m.margin) / m.cell_h).max(1);
+            let keys: Vec<String> = st.icons.iter().map(icon_key).collect();
+            for (idx, k) in keys.into_iter().enumerate() {
+                let c = (idx as i32) / rows;
+                let r = (idx as i32) % rows;
+                st.slots.insert(k, (c, r));
+            }
+        }
+        st.slots.clone()
+    };
+    save_slots(&slots_copy);
+    desk_icons_layout();
+    invalidate_all();
+}
+
+fn open_desktop_terminal() {
+    let desktop_dir = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
+            .ok()
+            .map(|p| {
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const c_void));
+                s
+            })
+            .unwrap_or_default()
+    };
+    let dir_arg = if desktop_dir.is_empty() { ".".to_string() } else { desktop_dir };
+    if std::process::Command::new("wt.exe")
+        .args(["-d", &dir_arg])
+        .spawn()
+        .is_ok()
+    {
+        return;
+    }
+    let _ = std::process::Command::new("powershell.exe")
+        .args(["-NoExit", "-Command", &format!("Set-Location -LiteralPath '{}'", dir_arg.replace('\'', "''"))])
+        .spawn();
+}
+
+/// Public helpers consumed by `desk_menu_ui` (Windows 11 Fluent Desktop Context Menu).
+pub fn desk_current_icon_size() -> i32 {
+    desk_icon_size()
+}
+
+pub fn desk_current_icons_hidden() -> bool {
+    desk_icons_hidden()
+}
+
+pub fn desk_can_paste() -> bool {
+    can_paste()
+}
+
+pub fn desk_set_size_public(sz: i32) {
+    desk_set_icon_size(sz);
+}
+
+pub fn desk_toggle_hidden_public() {
+    desk_icons_set_hidden(!desk_icons_hidden());
+}
+
+static DESK_LAST_SORT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+
+pub fn desk_current_sort_public() -> i32 {
+    DESK_LAST_SORT.get()
+}
+
+pub fn desk_sort_public(kind: i32) {
+    DESK_LAST_SORT.set(kind);
+    match kind {
+        1 => desk_icons_sort_by(DeskSortKey::Size),
+        2 => desk_icons_sort_by(DeskSortKey::ItemType),
+        3 => desk_icons_sort_by(DeskSortKey::DateModified),
+        _ => desk_icons_sort_by(DeskSortKey::Name),
+    }
+}
+
+pub fn desk_do_paste_public(shortcut: bool) {
+    paste(if shortcut { "pastelink" } else { "paste" });
+}
+
+pub fn desk_open_terminal_public() {
+    open_desktop_terminal();
+}
+
+fn user_desktop_dir() -> String {
+    unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
+            .ok()
+            .map(|p| {
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const c_void));
+                s
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Create a new Folder or Text Document directly on the user's Desktop and trigger inline rename.
+pub fn desk_create_new_item(is_folder: bool) {
+    let base_dir = user_desktop_dir();
+    if base_dir.is_empty() {
+        return;
+    }
+    let dir = std::path::Path::new(&base_dir);
+    let mut chosen = None;
+    for n in 1..=999 {
+        let name = if is_folder {
+            if n == 1 { "New folder".to_string() } else { format!("New folder ({n})") }
+        } else if n == 1 {
+            "New Text Document.txt".to_string()
+        } else {
+            format!("New Text Document ({n}).txt")
+        };
+        let cand = dir.join(&name);
+        if !cand.exists() {
+            chosen = Some(cand);
+            break;
+        }
+    }
+    let Some(path) = chosen else { return };
+    let ok = if is_folder {
+        std::fs::create_dir(&path).is_ok()
+    } else {
+        std::fs::write(&path, b"").is_ok()
+    };
+    if ok {
+        DESK_STATE.borrow_mut().rename_path = Some(path.to_string_lossy().into_owned());
+        desk_icons_reload();
+    }
+}
+
+/// Launch the native Windows "Create Shortcut" wizard targeting the Desktop folder.
+pub fn desk_create_shortcut_wizard() {
+    let dir = user_desktop_dir();
+    if dir.is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("rundll32.exe")
+        .args(["appwiz.cpl,NewLinkHere", &dir])
+        .spawn();
+}
+
+/// Fallback: open the native Windows shell `NewMenu` popup for third-party file templates.
+pub fn desk_open_classic_new_menu(pt: POINT) {
+    let Some(cm) = new_menu() else { return };
+    let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
+    let added = unsafe { cm.QueryContextMenu(hm, 0, NEW_FIRST, NEW_LAST, CMF_NORMAL).is_ok() };
+    if added {
+        let c = track_shell_menu(hm, pt, Some(cm.clone()));
+        let _ = unsafe { DestroyMenu(hm) };
+        if c >= NEW_FIRST as i32 && c <= NEW_LAST as i32 {
+            DESK_STATE.borrow_mut().pending_new = Some(Instant::now());
+            let _ = invoke_id(&cm, (c as u32 - NEW_FIRST) as usize, Some(pt));
+        }
+    } else {
+        let _ = unsafe { DestroyMenu(hm) };
+    }
+}
+
+/// Desktop background context menu: opens our Windows 11-style Direct2D/Mica Fluent Context Menu.
 pub fn desk_background_menu(pt: POINT) {
+    super::desk_menu_ui::desk_menu_open(pt);
+}
+
+#[allow(dead_code)]
+fn _legacy_desk_background_menu(pt: POINT) {
+    sync_popup_menu_theme(!LIGHT.get());
     let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
     let size = desk_icon_size();
     let hidden = desk_icons_hidden();
+    let editing_widgets = super::widgets::wg_is_edit_mode();
     let chk = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+    let mut temp_bmps: Vec<HBITMAP> = Vec::with_capacity(14);
+    let mut attach_icon = |menu: HMENU, pos_or_id: u32, by_pos: bool, gl: u16, accent: bool| {
+        let hb = if accent {
+            glyph_bitmap_colored(gl, PALETTE.borrow().accent)
+        } else {
+            glyph_bitmap(gl)
+        };
+        if !hb.0.is_null() {
+            set_item_bitmap(menu, pos_or_id, by_pos, hb);
+            temp_bmps.push(hb);
+        }
+    };
+
     // SAFETY: semua menu valid; submenu dimiliki hm dan ikut dilepas DestroyMenu(hm).
     unsafe {
+        // 1. View >
         if let Ok(view) = CreatePopupMenu() {
             let _ = AppendMenuW(view, chk(size == 96), ID_VIEW_LARGE as usize, w!("Large icons"));
             let _ = AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Medium icons"));
             let _ = AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Small icons"));
             let _ = AppendMenuW(view, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(view, MF_STRING, ID_VIEW_AUTOARRANGE as usize, w!("Auto arrange icons (reset layout)"));
+            let _ = AppendMenuW(view, MF_STRING, ID_VIEW_AUTOARRANGE as usize, w!("Auto arrange icons"));
             let _ = AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Show desktop icons"));
+            let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
             let _ = AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("View"));
+            attach_icon(hm, pos, true, 0xE80A, false); // GridView
         }
+        // 2. Sort by >
+        if let Ok(sort) = CreatePopupMenu() {
+            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_NAME as usize, w!("Name"));
+            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_SIZE as usize, w!("Size"));
+            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_TYPE as usize, w!("Item type"));
+            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_DATE as usize, w!("Date modified"));
+            let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
+            let _ = AppendMenuW(hm, MF_POPUP, sort.0 as usize, w!("Sort by"));
+            attach_icon(hm, pos, true, 0xE8CB, false); // Sort
+        }
+        // 3. Refresh
         let _ = AppendMenuW(hm, MF_STRING, 4, w!("Refresh"));
+        attach_icon(hm, 4, false, 0xE72C, false); // Refresh
+
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+
+        // 4. Paste / Paste shortcut
         let pf = if can_paste() { MF_STRING } else { MF_STRING | MF_GRAYED };
-        let _ = AppendMenuW(hm, pf, ID_PASTE as usize, w!("Paste"));
-        let _ = AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Paste shortcut"));
-        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(hm, pf, ID_PASTE as usize, w!("Paste\tCtrl+V"));
+        attach_icon(hm, ID_PASTE as u32, false, 0xE77F, false); // Paste
+        if can_paste() {
+            let _ = AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Paste shortcut"));
+            attach_icon(hm, ID_PASTE_LINK as u32, false, 0xE71B, false); // Link
+        }
     }
+
+    // 5. Native Windows "New >" submenu (Folder, Shortcut, Text Document, etc.)
     let nm = new_menu();
     if let Some(cm) = &nm {
-        // SAFETY: NewMenu menyisipkan item "Baru" (dengan submenu) ke hm pada posisi akhir.
         unsafe {
             let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
             if cm.QueryContextMenu(hm, pos, NEW_FIRST, NEW_LAST, CMF_NORMAL).is_ok() {
-                let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+                attach_icon(hm, pos, true, 0xE710, false); // Add / New
             }
         }
     }
-    desk_wall_menu_add(hm);
-    // SAFETY: hm valid.
+
     unsafe {
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(hm, MF_STRING, 5, w!("Empty Recycle Bin"));
-        let _ = AppendMenuW(hm, MF_STRING, 1, w!("Personalize"));
-        let _ = AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
+
+        // 6. Desktop widgets Edit Mode + submenu
+        let edit_lbl = if editing_widgets {
+            w!("Done editing widgets")
+        } else {
+            w!("Edit desktop widgets")
+        };
+        let _ = AppendMenuW(hm, chk(editing_widgets), ID_EDIT_WIDGETS as usize, edit_lbl);
+        attach_icon(hm, ID_EDIT_WIDGETS as u32, false, 0xE70F, editing_widgets); // Edit
+
+        let wg_pos = GetMenuItemCount(Some(hm)).max(0) as u32;
+        super::widgets::wg_append_desktop_menu(hm);
+        attach_icon(hm, wg_pos, true, 0xF246, false); // Widgets / ViewDashboard
+
+        // 7. Open in Terminal
+        let _ = AppendMenuW(hm, MF_STRING, ID_OPEN_TERMINAL as usize, w!("Open in Terminal"));
+        attach_icon(hm, ID_OPEN_TERMINAL as u32, false, 0xE756, false); // CommandPrompt
+
         let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(hm, MF_STRING, 3, w!("AetherRS menu"));
+
+        // 8. Display settings & Personalize (Windows 11 style)
+        let _ = AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
+        attach_icon(hm, 2, false, 0xE7F4, false); // TVMonitor
+        let _ = AppendMenuW(hm, MF_STRING, ID_PERSONALIZE_AETHER as usize, w!("Personalize"));
+        attach_icon(hm, ID_PERSONALIZE_AETHER as u32, false, 0xE771, false); // Personalize / Brush
+
+        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+
+        // 9. Show more options > (Wallpaper, Empty Recycle Bin, Windows Personalization, AetherRS menu)
+        if let Ok(more) = CreatePopupMenu() {
+            desk_wall_menu_add(more);
+            let _ = AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(more, MF_STRING, 5, w!("Empty Recycle Bin"));
+            let _ = AppendMenuW(more, MF_STRING, 1, w!("Windows Personalization"));
+            let _ = AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(more, MF_STRING, 3, w!("AetherRS taskbar menu"));
+            let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
+            let _ = AppendMenuW(hm, MF_POPUP, more.0 as usize, w!("Show more options"));
+            attach_icon(hm, pos, true, 0xE712, false); // More
+        }
     }
+
     let c = track_shell_menu(hm, pt, nm.clone());
     let _ = unsafe { DestroyMenu(hm) };
+    for hb in temp_bmps {
+        let _ = unsafe { DeleteObject(HGDIOBJ(hb.0)) };
+    }
+
     if c >= NEW_FIRST as i32 && c <= NEW_LAST as i32 {
         if let Some(cm) = &nm {
             DESK_STATE.borrow_mut().pending_new = Some(Instant::now());
@@ -1292,14 +1591,24 @@ pub fn desk_background_menu(pt: POINT) {
     if desk_wall_cmd(c) {
         return;
     }
+    if super::widgets::wg_handle_desktop_cmd(c) {
+        return;
+    }
     match c {
         ID_VIEW_LARGE => desk_set_icon_size(96),
         ID_VIEW_MEDIUM => desk_set_icon_size(48),
         ID_VIEW_SMALL => desk_set_icon_size(32),
         ID_VIEW_AUTOARRANGE => desk_icons_auto_arrange(),
         ID_VIEW_SHOW => desk_icons_set_hidden(!hidden),
+        ID_SORT_NAME => desk_icons_sort_by(DeskSortKey::Name),
+        ID_SORT_SIZE => desk_icons_sort_by(DeskSortKey::Size),
+        ID_SORT_TYPE => desk_icons_sort_by(DeskSortKey::ItemType),
+        ID_SORT_DATE => desk_icons_sort_by(DeskSortKey::DateModified),
         ID_PASTE => paste("paste"),
         ID_PASTE_LINK => paste("pastelink"),
+        ID_OPEN_TERMINAL => open_desktop_terminal(),
+        ID_EDIT_WIDGETS => super::widgets::wg_toggle_edit_mode(),
+        ID_PERSONALIZE_AETHER => open_aether_settings(Some("--page=appearance")),
         1 => shell_open("ms-settings:personalization"),
         2 => shell_open("ms-settings:display"),
         3 => main_menu(MSG.get(), pt, false),

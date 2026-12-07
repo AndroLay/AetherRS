@@ -28,6 +28,209 @@ impl AppLike for App {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartSideCard {
+    Shortcuts,
+    NectarLink,
+    None,
+}
+
+fn start_side_card_mode() -> StartSideCard {
+    let raw = ini_string("start", "side_card", "shortcuts", 32);
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "nectarlink" | "phone" => StartSideCard::NectarLink,
+        "none" | "off" | "hidden" => StartSideCard::None,
+        _ => StartSideCard::Shortcuts,
+    }
+}
+
+#[derive(Clone)]
+struct QuickLinkItem {
+    label: String,
+    target: String,
+    glyph: u16,
+}
+
+static ST_QL_ITEMS: SyncCell<RefCell<Vec<QuickLinkItem>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+fn quick_links_path() -> String {
+    format!("{}\\start-links.ini", DIR.borrow())
+}
+
+fn default_quick_links() -> Vec<QuickLinkItem> {
+    vec![
+        QuickLinkItem { label: "Documents".into(), target: "%USERPROFILE%\\Documents".into(), glyph: 0xE8B7 },
+        QuickLinkItem { label: "Downloads".into(), target: "%USERPROFILE%\\Downloads".into(), glyph: 0xE896 },
+        QuickLinkItem { label: "Pictures".into(), target: "%USERPROFILE%\\Pictures".into(), glyph: 0xEB9F },
+        QuickLinkItem { label: "Terminal".into(), target: "wt.exe".into(), glyph: 0xE756 },
+        QuickLinkItem { label: "Task Manager".into(), target: "aethertaskmgr.exe".into(), glyph: 0xE9D9 },
+        QuickLinkItem { label: "AetherRS Settings".into(), target: "aethersettings.exe".into(), glyph: 0xE713 },
+    ]
+}
+
+fn guess_ql_glyph(target: &str) -> u16 {
+    let low = target.to_ascii_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        0xE774 // Globe
+    } else if low.starts_with("ms-settings:") || low.contains("settings") {
+        0xE713 // Gear
+    } else if low.contains("wt.exe") || low.contains("powershell") || low.contains("cmd") || low.contains("pwsh") {
+        0xE756 // Terminal
+    } else if low.ends_with(".exe") {
+        0xE71D // App
+    } else {
+        0xE8B7 // Folder
+    }
+}
+
+fn load_quick_links() {
+    let path = quick_links_path();
+    let items = if let Ok(text) = std::fs::read_to_string(&path) {
+        let mut parsed = Vec::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+                continue;
+            }
+            let mut parts = line.splitn(3, '|');
+            let label = parts.next().unwrap_or("").trim();
+            let target = parts.next().unwrap_or("").trim();
+            if label.is_empty() || target.is_empty() {
+                continue;
+            }
+            let glyph = parts
+                .next()
+                .and_then(|g| u16::from_str_radix(g.trim().trim_start_matches("0x"), 16).ok())
+                .unwrap_or_else(|| guess_ql_glyph(target));
+            parsed.push(QuickLinkItem {
+                label: label.to_string(),
+                target: target.to_string(),
+                glyph,
+            });
+            if parsed.len() >= 12 {
+                break;
+            }
+        }
+        parsed
+    } else {
+        default_quick_links()
+    };
+    *ST_QL_ITEMS.borrow_mut() = items;
+}
+
+fn save_quick_links(items: &[QuickLinkItem]) {
+    let mut out = String::from(
+        "# AetherRS Start Quick Access shortcuts (one per line: Label|Target|GlyphHex)\r\n\
+         # Targets can be folder paths, %USERPROFILE%\\..., executables, or https:// URLs.\r\n",
+    );
+    for it in items {
+        out.push_str(&format!("{}|{}|{:04X}\r\n", it.label, it.target, it.glyph));
+    }
+    let _ = std::fs::write(quick_links_path(), out);
+}
+
+fn expand_env_str(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let src = to_wide_z(s);
+    let mut buf = [0u16; 520];
+    let n = unsafe {
+        windows::Win32::System::Environment::ExpandEnvironmentStringsW(pcw(&src), Some(&mut buf[..]))
+    };
+    if n == 0 {
+        s.to_string()
+    } else {
+        let len = (n as usize).saturating_sub(1).min(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    }
+}
+
+fn open_quick_link(target: &str) {
+    let exp = expand_env_str(target.trim());
+    let dir = DIR.borrow().clone();
+    let local_exe = format!("{dir}\\{exp}");
+    if !exp.contains('\\') && !exp.contains('/') && !exp.contains(':') && std::path::Path::new(&local_exe).is_file() {
+        pan_uri(&local_exe);
+        return;
+    }
+    if std::path::Path::new(&exp).is_dir() {
+        panel_close();
+        open_folder_window(&exp);
+        return;
+    }
+    pan_uri(&exp);
+}
+
+fn add_quick_link_interactive() {
+    let owner = PAN.get();
+    panel_close();
+    let Some(label) = crate::app_frame::prompt_text(
+        owner,
+        "Add Start Shortcut",
+        "Display name (e.g. Projects, GitHub, Spotify):",
+        "",
+    ) else {
+        return;
+    };
+    let label = label.trim().replace('|', "-");
+    if label.is_empty() {
+        return;
+    }
+    let Some(target) = crate::app_frame::prompt_text(
+        owner,
+        "Add Start Shortcut",
+        "Target path, executable, or URL (e.g. D:\\Projects, wt.exe, https://github.com):",
+        "",
+    ) else {
+        return;
+    };
+    let target = target.trim().replace('|', "");
+    if target.is_empty() {
+        return;
+    }
+    let mut items = ST_QL_ITEMS.borrow().clone();
+    if items.is_empty() && !std::path::Path::new(&quick_links_path()).is_file() {
+        items = default_quick_links();
+    }
+    items.push(QuickLinkItem {
+        glyph: guess_ql_glyph(&target),
+        label,
+        target,
+    });
+    save_quick_links(&items);
+    *ST_QL_ITEMS.borrow_mut() = items;
+}
+
+fn remove_quick_link(idx: usize) {
+    let mut items = ST_QL_ITEMS.borrow().clone();
+    if idx < items.len() {
+        items.remove(idx);
+        save_quick_links(&items);
+        *ST_QL_ITEMS.borrow_mut() = items;
+        if !PAN.get().0.is_null() {
+            let _ = w12_invalidate(PAN.get(), None, false);
+        }
+    }
+}
+
+fn open_quick_links_editor() {
+    let path = quick_links_path();
+    if !std::path::Path::new(&path).is_file() {
+        let items = ST_QL_ITEMS.borrow().clone();
+        let defaults = default_quick_links();
+        save_quick_links(if items.is_empty() { &defaults } else { &items });
+    }
+    panel_close();
+    let dir = DIR.borrow().clone();
+    let np = format!("{dir}\\aethernotepad.exe");
+    if std::path::Path::new(&np).is_file() {
+        let _ = std::process::Command::new(np).arg(&path).spawn();
+    } else {
+        shell_open(&path);
+    }
+}
+
 /// Port `StartMeasure` (w12start.inc:758). Dipakai panel saat mengukur PN_START.
 pub fn start_measure(cw: &mut i32, ch: &mut i32) {
     *cw = s(START_W as f32);
@@ -38,10 +241,18 @@ pub fn start_measure(cw: &mut i32, ch: &mut i32) {
         let ok = unsafe { GetUserNameW(Some(PWSTR(buf.as_mut_ptr())), &mut n) }.is_ok();
         ST_USER_OK.set(ok);
     }
-    start_nl_check();
     st_all_apps_invalidate();
     start_lists_invalidate();
-    nl_api_open(); // API dibaca di thread; pembukaan panel tidak menunggu jaringan.
+    match start_side_card_mode() {
+        StartSideCard::NectarLink => {
+            start_nl_check();
+            nl_api_open(); // API dibaca di thread; pembukaan panel tidak menunggu jaringan.
+        }
+        StartSideCard::Shortcuts => {
+            load_quick_links();
+        }
+        StartSideCard::None => {}
+    }
     st_idx_refresh();
 }
 
@@ -423,6 +634,27 @@ pub fn start_activate(id: i32) {
         ST_POWER.set(1);
         return;
     }
+    if id == PAN_ID_START_QL_ADD {
+        add_quick_link_interactive();
+        return;
+    }
+    if id == PAN_ID_START_QL_EDIT {
+        open_quick_links_editor();
+        return;
+    }
+    if (PAN_ID_START_QL_OPEN..PAN_ID_START_QL_OPEN + 16).contains(&id) {
+        let idx = (id - PAN_ID_START_QL_OPEN) as usize;
+        let target = ST_QL_ITEMS.borrow().get(idx).map(|it| it.target.clone());
+        if let Some(t) = target {
+            open_quick_link(&t);
+        }
+        return;
+    }
+    if (PAN_ID_START_QL_DEL..PAN_ID_START_QL_DEL + 16).contains(&id) {
+        let idx = (id - PAN_ID_START_QL_DEL) as usize;
+        remove_quick_link(idx);
+        return;
+    }
     if id == PAN_ID_START_NL {
         let exe = ST_NL_EXE.borrow().clone();
         pan_uri(&exe);
@@ -565,6 +797,87 @@ fn nl_phone_info() -> PhoneInfo {
             battery: 0,
             charging: false,
         },
+    }
+}
+
+/// Default customizable Quick Access card on the right side of Start (replaces hardcoded NectarLink).
+fn start_quick_card(l: f32, t: f32, r: f32, b: f32) {
+    let p = PALETTE.borrow();
+    let inn = sf(16.0);
+    fill_rr(l, t, r, b, sf(18.0), p.chip, 1.0);
+    // Subtle accent header band
+    fill_rr(l, t, r, t + sf(56.0), sf(18.0), p.accent_soft, 1.0);
+    glyph(0xE734, TF_GLYPH.borrow().as_ref(), l + sf(26.0), t + sf(28.0), sf(10.0), p.accent, 1.0);
+    text("Quick access", TF_B.borrow().as_ref(), l + sf(44.0), t + sf(12.0), r - inn, t + sf(34.0), p.text, 1.0);
+    text("Customizable shortcuts", TF_XS.borrow().as_ref(), l + sf(44.0), t + sf(32.0), r - inn, t + sf(48.0), p.sub, 1.0);
+
+    let b2b = b - sf(14.0);
+    let b2t = b2b - sf(32.0);
+    let b1b = b2t - sf(6.0);
+    let b1t = b1b - sf(36.0);
+
+    let items = ST_QL_ITEMS.borrow().clone();
+    let mut y = t + sf(66.0);
+    let row_h = sf(38.0);
+    let row_gap = sf(4.0);
+    if items.is_empty() {
+        st_text_wrap(
+            "No shortcuts yet. Click \"+ Add shortcut\" below to add apps, folders, or links.",
+            &TF_S,
+            l + inn,
+            y + sf(8.0),
+            r - inn,
+            b1t - sf(10.0),
+            p.sub,
+        );
+    } else {
+        for (i, it) in items.iter().take(12).enumerate() {
+            if y + row_h > b1t - sf(8.0) {
+                break;
+            }
+            let open_id = PAN_ID_START_QL_OPEN + i as i32;
+            let del_id = PAN_ID_START_QL_DEL + i as i32;
+            let del_x0 = r - inn - sf(26.0);
+            let hovered = PAN_HOV.get() == open_id || PAN_HOV.get() == del_id;
+            pan_hover(l + inn - sf(4.0), y, del_x0 - sf(2.0), y + row_h, sf(10.0), open_id);
+            fill_rr(l + inn, y + sf(6.0), l + inn + sf(26.0), y + sf(32.0), sf(8.0), p.accent_soft, 1.0);
+            glyph(it.glyph, TF_GLYPH.borrow().as_ref(), l + inn + sf(13.0), y + sf(19.0), sf(9.0), p.accent, 1.0);
+            text(
+                &it.label,
+                TF_S.borrow().as_ref(),
+                l + inn + sf(34.0),
+                y,
+                del_x0 - sf(4.0),
+                y + row_h,
+                p.text,
+                1.0,
+            );
+            if hovered {
+                pan_hover(del_x0, y + sf(6.0), r - inn + sf(2.0), y + row_h - sf(6.0), sf(8.0), del_id);
+                text("\u{00D7}", TF_SC.borrow().as_ref(), del_x0, y + sf(6.0), r - inn + sf(2.0), y + row_h - sf(6.0), p.sub, 1.0);
+            } else {
+                // Keep hit area registered on hover transitions
+                pan_hover(del_x0, y + sf(6.0), r - inn + sf(2.0), y + row_h - sf(6.0), sf(8.0), del_id);
+            }
+            y += row_h + row_gap;
+        }
+    }
+
+    // "+ Add shortcut" primary button
+    fill_rr(l + inn, b1t, r - inn, b1b, sf(18.0), p.accent, 0.92);
+    pan_hover(l + inn, b1t, r - inn, b1b, sf(18.0), PAN_ID_START_QL_ADD);
+    text("+ Add shortcut", TF_SSC.borrow().as_ref(), l + inn, b1t, r - inn, b1b, p.accent_ink, 1.0);
+
+    // "Edit start-links.ini" secondary button
+    pan_hover(l + inn, b2t, r - inn, b2b, sf(16.0), PAN_ID_START_QL_EDIT);
+    text("Edit shortcuts file", TF_SC.borrow().as_ref(), l + inn, b2t, r - inn, b2b, p.sub, 1.0);
+}
+
+fn start_side_card(l: f32, t: f32, r: f32, b: f32) {
+    match start_side_card_mode() {
+        StartSideCard::NectarLink => start_phone_card(l, t, r, b),
+        StartSideCard::Shortcuts => start_quick_card(l, t, r, b),
+        StartSideCard::None => {}
     }
 }
 
@@ -1223,7 +1536,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
         let huruf = ((b'A' + i as u8) as char).to_string();
         text(&huruf, TF_XSC.borrow().as_ref(), letter_x, y, lx1, y + letter_h, p.sub, 1.0);
     }
-    start_phone_card(px0, top, px1, body_bot);
+    start_side_card(px0, top, px1, body_bot);
     start_footer(w, m, foot_t);
     if ST_POWER.get() != 0 {
         start_power_menu(w, h, m, foot_t);
@@ -1242,9 +1555,11 @@ pub fn start_draw(w: f32, h: f32) {
     let cg = sf(8.0);
     let top = sf(20.0);
     let col_gap = sf(22.0);
-    let phone_w = sf(272.0);
-    let lx1 = w - m - phone_w - col_gap; // sisi kanan kolom kiri
-    let px0 = w - m - phone_w; // kartu Ponsel
+    let side_mode = start_side_card_mode();
+    let show_side = side_mode != StartSideCard::None || ST_Q_LEN.get() != 0;
+    let phone_w = if show_side { sf(272.0) } else { 0.0 };
+    let lx1 = if show_side { w - m - phone_w - col_gap } else { w - m }; // sisi kanan kolom kiri
+    let px0 = w - m - phone_w; // kartu samping kanan
     let px1 = w - m;
     let body_bot = h - sf(72.0);
     let foot_t = h - sf(60.0);
@@ -1352,7 +1667,7 @@ pub fn start_draw(w: f32, h: f32) {
         let x0 = m + (i % 2) as f32 * (rw + cg);
         start_row(ai, PAN_ID_START_REC + ai, x0, y0, x0 + rw, y0 + row_h);
     }
-    start_phone_card(px0, top, px1, body_bot);
+    start_side_card(px0, top, px1, body_bot);
     start_footer(w, m, foot_t);
     if ST_POWER.get() != 0 {
         start_power_menu(w, h, m, foot_t);

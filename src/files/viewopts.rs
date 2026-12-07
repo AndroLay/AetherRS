@@ -4,7 +4,8 @@
 //!   so it can also be set from AetherRS Settings.
 
 use windows::core::Interface;
-use windows::Win32::UI::Shell::{IFolderView2, FOLDERVIEWMODE, FVM_ICON, FWF_AUTOCHECKSELECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Shell::{IFolderView2, FOLDERVIEWMODE, FVM_ICON, FVM_SMALLICON, FWF_AUTOCHECKSELECT};
 
 use crate::files::app::{fm_active, fm_current_view, fm_status};
 use crate::files::state::FmWin;
@@ -16,33 +17,51 @@ fn view2(w: &mut FmWin) -> Option<IFolderView2> {
     fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())
 }
 
-/// Slider position 0..1 from the active view's icon size (non-icon modes = far left).
+/// Slider position 0..1 from the active view's icon size (`FVM_SMALLICON` = 0.0, `FVM_ICON` = logarithmic 16..256, non-icon modes = 0.0).
 pub(crate) fn zoom_pos(w: &mut FmWin) -> f32 {
     let Some(fv) = view2(w) else { return 0.0 };
     let (mut vm, mut sz) = (FOLDERVIEWMODE(0), 0i32);
     // SAFETY: active view owned by the UI thread.
-    if unsafe { fv.GetViewModeAndIconSize(&mut vm, &mut sz) }.is_err() || vm != FVM_ICON {
+    if unsafe { fv.GetViewModeAndIconSize(&mut vm, &mut sz) }.is_err() {
+        return 0.0;
+    }
+    if vm == FVM_SMALLICON {
+        return 0.0;
+    }
+    if vm != FVM_ICON {
         return 0.0;
     }
     ((sz as f32).clamp(MIN, MAX) / MIN).ln() / (MAX / MIN).ln()
 }
 
-/// Set the icon size from the slider position (0..1); the view mode becomes icons.
+/// Set the icon size from the slider position (0..1); smoothly covers Small (16 px / FVM_SMALLICON) through Extra large (256 px / FVM_ICON).
 pub(crate) fn zoom_set(w: &mut FmWin, t: f32) {
     let t = t.clamp(0.0, 1.0);
-    let size = ((MIN * (MAX / MIN).powf(t)) / 4.0).round() as i32 * 4;
+    let size = (((MIN * (MAX / MIN).powf(t)) / 4.0).round() as i32 * 4).clamp(16, 256);
     let Some(fv) = view2(w) else { return };
     let (mut vm, mut cur) = (FOLDERVIEWMODE(0), 0i32);
     // SAFETY: active view owned by the UI thread.
     unsafe {
         let _ = fv.GetViewModeAndIconSize(&mut vm, &mut cur);
-        if vm == FVM_ICON && cur == size {
-            return;
+        if size <= 24 {
+            if vm != FVM_SMALLICON {
+                crate::files::bar::apply_folder_view_mode(&fv, FVM_SMALLICON, 16);
+            }
+        } else {
+            let eff = size.clamp(32, 256);
+            if vm != FVM_ICON || cur != eff {
+                crate::files::bar::apply_folder_view_mode(&fv, FVM_ICON, eff);
+            }
         }
-        let _ = fv.SetViewModeAndIconSize(FVM_ICON, size.clamp(16, 256));
+        let _ = InvalidateRect(Some(w.h), None, false);
     }
     crate::files::bar::fm_refresh_selection(w);
-    fm_status(w, &format!("Icon size {size} px"), false);
+    let label = if size <= 24 {
+        "Small icons (16 px)".to_string()
+    } else {
+        format!("Icon size {} px", size.clamp(32, 256))
+    };
+    fm_status(w, &label, false);
 }
 
 #[link(name = "kernel32")]

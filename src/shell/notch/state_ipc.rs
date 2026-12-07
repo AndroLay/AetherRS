@@ -1,0 +1,1150 @@
+﻿// Source: w12notch.inc (whole file). Status: code complete; cargo check lib+bins passed 2026-11-14; not runtime tested yet. Owner: H05.
+// Notch island: one layered window with per-pixel alpha; idle, peek, HUD, and open states.
+// Pomodoro uses a single one-shot timer; quick notes use notes.txt in the shell folder (UTF-8).
+use super::prelude::*;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
+};
+// PORT: GlobalFree lives in Win32::Foundation (already in the prelude), not System::Memory.
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Power::{
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimeAsFileTime, GetTickCount64};
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+
+// ---------------------------------------------------------------- constants and globals
+// Notch control IDs (the NI_* enum in the source). Used only in this file.
+const NI_PREV: i32 = 1;
+const NI_PLAY: i32 = 2;
+const NI_NEXT: i32 = 3;
+const NI_MEDIA: i32 = 4;
+const NI_TAB: i32 = 10;
+const NI_RING: i32 = 20;
+const NI_PM25: i32 = 21;
+const NI_PM5: i32 = 22;
+const NI_PMTOG: i32 = 23;
+const NI_PRESET: i32 = 24; // 24..29
+const NI_PMGO: i32 = 30;
+const NI_PMSTOP: i32 = 31;
+const NI_PMADJ_DN: i32 = 32; // custom timer: minus 5 minutes
+const NI_PMADJ_UP: i32 = 33; // custom timer: plus 5 minutes
+const NI_PMCUSTOM: i32 = 34; // custom timer: start with the NT_PM_CUSTOM duration
+const NI_NOTE: i32 = 40;
+const NI_NOTEFILE: i32 = 41;
+const NI_SEEK: i32 = 42; // click on the media progress bar: seek to position
+const NI_NOTEROW: i32 = 50; // 50..54
+const NI_SYS: i32 = 60;
+const NI_NET: i32 = 61;
+const NI_BAT: i32 = 62;
+const NI_MUTE: i32 = 63;
+const NI_VOLTRK: i32 = 64;
+const NI_SYS_MEDIA: i32 = 65; // "Media" chip on the System card: enable/disable the media island
+const NI_SYS_ALWAYS: i32 = 66; // "Auto-hide"/"Always show" chip on the System card: notchalways
+const NI_SYS_LYR: i32 = 67; // "Lyrics" chip in the notch Settings panel: notchlyrics
+const NI_SYS_MEDTEMP: i32 = 68; // "Keep"/"Temporary" chip in the notch Settings panel: notchmedtemp
+const NI_SET: i32 = 94; // gear button: open/close the notch Settings panel
+const NI_SET_NOTIF: i32 = 95; // Settings panel: open Windows Notification settings
+const NI_BODY: i32 = 70;
+const NI_NOTIF: i32 = 71; // notification card in the HUD: open its app
+const NI_NOTIF_ROW: i32 = 80; // 80..91: notification rows (single click expands wider, double click opens)
+const NI_NOTIF_DISMISS: i32 = 300; // 300..311: per-row dismiss / Delete buttons
+const NI_NOTIF_HUD_X: i32 = 315; // dismiss button on live HUD notification card
+const NI_NOTIF_SRC: i32 = 320; // 320..331: clickable App · Source badges
+const NI_NOTIF_OPEN: i32 = 340; // 340..351: expanded card Open buttons
+const NI_NOTIF_COPY: i32 = 360; // 360..371: expanded card Copy buttons
+const NT_NOTIF_VIS_MAX: usize = 12;
+const NI_ACT_OPEN: i32 = 130; // external Aether Island IPC v2 activity card: open validated deep_link
+const NI_ACT_DISMISS: i32 = 131; // dismiss active external Aether Island activity
+const NI_ACT_BTN: i32 = 132; // 132..134: up to 3 IPC v2 action callback buttons
+// Notch Drop Shelf (multi-file / app hold tray for drag-out, Copy, and Move)
+const NTT_SHELF: i32 = 5;
+const NI_SHELF_DRAG_ALL: i32 = 140;
+const NI_SHELF_COPY_ALL: i32 = 141;
+const NI_SHELF_CUT_ALL: i32 = 142;
+const NI_SHELF_CLEAR: i32 = 143;
+const NI_SHELF_ITEM: i32 = 150; // 150..213 (up to 64 items)
+const NI_SHELF_DEL: i32 = 220; // 220..283 (remove single item)
+const NT_SHELF_MAX: usize = 64;
+const NT_PRESETS: [i32; 6] = [5, 10, 15, 25, 45, 60];
+
+#[derive(Clone, Copy, Default)]
+struct NtGeo {
+    w: f32,
+    h: f32,
+    rad: f32,
+    e: f32,
+    a: f32,
+}
+const NT_GEO_ZERO: NtGeo = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 0.0 };
+
+// Notch state used by other files (hotkeys.rs). g_ntState and g_ntHud (state.rs:466).
+pub static NT_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
+pub static NT_HUD_KIND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(HUD_VOL));
+
+static NT_HOT_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_POLL_MS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+pub static NT_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+static NT_PREV_FG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+static NT_SHOWN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_HOVER_PEEK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// temporary peek (new song / play-pause change) uses the full view, not compact
+static NT_FULL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// previous media status (4 = playing, 5 = paused) to detect play/pause changes
+static NT_PLAY_PREV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_TRACK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_NO_HIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_BRI_INIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_PREV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
+static NT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NTT_HOME));
+// Notch Settings panel (gear button in the tab row); replaces the tab content while open.
+static NT_SET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_FROM: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
+static NT_TO: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
+static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));
+static NT_T: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
+static NT_BRI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+// Notch button records (like PAN_HIT in panel.rs). NT_HIT_EMPTY mirrors the private PAN_HIT_EMPTY in panel.rs.
+const NT_HIT_EMPTY: PanHitRec = PanHitRec { r: D2D_RECT_F { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, id: 0 };
+static NT_HIT: SyncCell<RefCell<[PanHitRec; NT_MAXHIT as usize]>> =
+    SyncCell::new(RefCell::new([NT_HIT_EMPTY; NT_MAXHIT as usize]));
+static NT_N_HIT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_HOV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static NT_DOWN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static NT_OX: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_OY: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_NOTE: SyncCell<RefCell<[u16; 301]>> = SyncCell::new(RefCell::new([0; 301]));
+static NT_NOTE_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_COPIED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static NT_SAVED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static NT_COPIED_T: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static NT_START: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static NT_LAST_TITLE: SyncCell<RefCell<[u16; 200]>> = SyncCell::new(RefCell::new([0; 200]));
+// Brightness notification registration (RegisterPowerSettingNotification); 0 when not registered.
+static NT_BRI_REG: SyncCell<Cell<HPOWERNOTIFY>> = SyncCell::new(Cell::new(HPOWERNOTIFY(0)));
+static NT_SEC: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+static NT_NOTES: SyncCell<RefCell<[[u16; 160]; 5]>> = SyncCell::new(RefCell::new([[0; 160]; 5]));
+static NT_NOTE_T: SyncCell<RefCell<[[u16; 20]; 5]>> = SyncCell::new(RefCell::new([[0; 20]; 5]));
+static NT_N_NOTES: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_ROUND: SyncCell<RefCell<Option<ID2D1StrokeStyle>>> = SyncCell::new(RefCell::new(None));
+static NT_GROW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_LAYER_AUTO: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+static NT_VOL_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_VOL_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_WHEEL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+// Last Caps Lock state (0 off, 1 on, -1 not read yet): message only on change.
+static NT_CAPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+// Pomodoro: 0 none, 1 running, 2 paused.
+static PM_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static PM_TOTAL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(25 * 60));
+static PM_PAUSED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static PM_END: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+// Media paused: the island stays visible for at most NT_PAUSE_MS since the pause started (GetTickCount64).
+static NT_PAUSE_T0: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+const NT_PAUSE_MS: u64 = 5 * 60 * 1000;
+// X of the last click (window coordinates) for seeking on the progress bar (NI_SEEK).
+static NT_CLICK_X: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+// Last drawn progress bar line: left, right, and center y (window pixels).
+static NT_TL_BAR: SyncCell<Cell<(f32, f32, f32)>> = SyncCell::new(Cell::new((0.0, 0.0, 0.0)));
+// Live drag-scrub state on the media timeline (-1.0 when idle, 0.0..=1.0 while dragging).
+static NT_SCRUB_FRAC: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
+static NT_SCRUB_LAST_MS: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+// Custom timer duration (minutes), limited to 5..180 and adjustable with the +/- buttons.
+static NT_PM_CUSTOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(25));
+
+#[derive(Clone)]
+struct ShelfItem {
+    path: String,
+    name: String,
+    meta: String,
+    is_dir: bool,
+    is_app: bool,
+}
+
+static NT_SHELF: SyncCell<RefCell<Vec<ShelfItem>>> = SyncCell::new(RefCell::new(Vec::new()));
+static NT_DROP_HOVER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_DROP_PEEK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_SHELF_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_SHELF_STATUS: SyncCell<RefCell<(String, u64)>> = SyncCell::new(RefCell::new((String::new(), 0)));
+static NT_SHELF_PRESS: SyncCell<Cell<(i32, i32, i32)>> = SyncCell::new(Cell::new((-1, 0, 0)));
+static NT_DROP_TARGET: SyncCell<RefCell<Option<windows::Win32::System::Ole::IDropTarget>>> =
+    SyncCell::new(RefCell::new(None));
+
+fn nt_tick64() -> u64 {
+    // SAFETY: GetTickCount64 has no arguments and no preconditions.
+    unsafe { GetTickCount64() }
+}
+
+fn nt_local_time() -> SYSTEMTIME {
+    // SAFETY: GetLocalTime has no arguments and no preconditions.
+    unsafe { GetLocalTime() }
+}
+
+// ---------------------------------------------------------------- Pomodoro
+fn pm_left() -> i32 {
+    let st = PM_STATE.get();
+    if st == 1 {
+        let d = PM_END.get() as i64 - nt_tick64() as i64;
+        return if d > 0 { ((d + 999) / 1000) as i32 } else { 0 };
+    }
+    if st == 2 {
+        PM_PAUSED.get()
+    } else {
+        PM_TOTAL.get()
+    }
+}
+
+// A single one-shot timer until the session ends; no ticking while the notch is closed.
+fn pm_arm() {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() {
+        return;
+    }
+    if PM_STATE.get() != 1 {
+        // SAFETY: wnd is not null (checked above); KillTimer only uses the handle.
+        unsafe {
+            let _ = KillTimer(Some(wnd), 4);
+        }
+        return;
+    }
+    let d = PM_END.get() as i64 - nt_tick64() as i64;
+    let ms = if d > 50 { d as u32 } else { 50 };
+    // SAFETY: wnd is not null; lptimerfunc None means WM_TIMER is sent to the window.
+    unsafe {
+        SetTimer(Some(wnd), 4, ms, None);
+    }
+}
+
+fn pm_start(min: i32) {
+    PM_TOTAL.set(min * 60);
+    PM_END.set(nt_tick64() + PM_TOTAL.get() as u64 * 1000);
+    PM_STATE.set(1);
+    pm_arm();
+}
+
+fn pm_toggle() {
+    let st = PM_STATE.get();
+    if st == 1 {
+        PM_PAUSED.set(pm_left());
+        PM_STATE.set(2);
+    } else if st == 2 {
+        PM_END.set(nt_tick64() + PM_PAUSED.get() as u64 * 1000);
+        PM_STATE.set(1);
+    } else {
+        let m = PM_TOTAL.get() / 60;
+        pm_start(if m > 0 { m } else { 25 });
+        return;
+    }
+    pm_arm();
+}
+
+fn pm_stop() {
+    PM_STATE.set(0);
+    pm_arm();
+}
+
+// ---------------------------------------------------------------- quick notes (notes.txt in the shell folder, UTF-8)
+fn nt_note_path() -> PathBuf {
+    PathBuf::from(DIR.borrow().as_str()).join("notes.txt")
+}
+
+// Last 5 lines, newest first; only the file tail (max. 16 KB) is read.
+fn nt_notes_load() {
+    NT_N_NOTES.set(0);
+    let Ok(mut f) = std::fs::File::open(nt_note_path()) else {
+        return;
+    };
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let want = size.min(16384);
+    let truncated = size > want;
+    if truncated && f.seek(SeekFrom::Start(size - want)).is_err() {
+        return;
+    }
+    let mut buf = Vec::new();
+    if (&mut f).take(want).read_to_end(&mut buf).is_err() {
+        return;
+    }
+    let st = nt_local_time();
+    let today: Vec<u16> = format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
+        .encode_utf16()
+        .collect();
+    let mut end = buf.len();
+    while end > 0 && NT_N_NOTES.get() < 5 {
+        let mut e = end;
+        while e > 0 && (buf[e - 1] == b'\n' || buf[e - 1] == b'\r') {
+            e -= 1;
+        }
+        let mut s = e;
+        while s > 0 && buf[s - 1] != b'\n' {
+            s -= 1;
+        }
+        let mut a = s;
+        if a + 3 <= e && buf[a] == 0xEF && buf[a + 1] == 0xBB && buf[a + 2] == 0xBF {
+            a += 3; // BOM
+        }
+        // The first line of the tail chunk may be cut: skipped.
+        if e > a && !(s == 0 && truncated) {
+            let line: Vec<u16> = String::from_utf8_lossy(&buf[a..e])
+                .encode_utf16()
+                .take(399)
+                .collect();
+            let k = NT_N_NOTES.get() as usize;
+            let mut tm = [0u16; 20];
+            let mut txt_from = 0usize;
+            if line.len() >= 18
+                && line[4] == '-' as u16
+                && line[10] == ' ' as u16
+                && line[16] == ' ' as u16
+                && line[17] == ' ' as u16
+            {
+                if line[..10] == today[..] {
+                    // Today: "18:30".
+                    tm[..5].copy_from_slice(&line[11..16]);
+                } else {
+                    // Otherwise: "06/11".
+                    tm[..5].copy_from_slice(&[line[8], line[9], '/' as u16, line[5], line[6]]);
+                }
+                txt_from = 18;
+            }
+            NT_NOTE_T.borrow_mut()[k] = tm;
+            let txt = &line[txt_from..];
+            if txt.first().copied().unwrap_or(0) != 0 {
+                let m = txt.len().min(159);
+                let mut row = [0u16; 160];
+                row[..m].copy_from_slice(&txt[..m]);
+                NT_NOTES.borrow_mut()[k] = row;
+                NT_N_NOTES.set(k as i32 + 1);
+            }
+        }
+        end = s;
+        if s == 0 {
+            break;
+        }
+    }
+}
+
+fn nt_note_save() -> bool {
+    let note: [u16; 301] = *NT_NOTE.borrow();
+    let mut b = 0usize;
+    let mut e = NT_NOTE_LEN.get().clamp(0, 300) as usize;
+    while b < e && note[b] == ' ' as u16 {
+        b += 1;
+    }
+    while e > b && note[e - 1] == ' ' as u16 {
+        e -= 1;
+    }
+    if e <= b {
+        return false;
+    }
+    let st = nt_local_time();
+    let text = String::from_utf16_lossy(&note[b..e]);
+    let line = format!(
+        "{:04}-{:02}-{:02} {:02}.{:02}  {}\r\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, text
+    );
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(nt_note_path())
+    else {
+        return false;
+    };
+    let empty = f.metadata().map(|m| m.len() == 0).unwrap_or(false);
+    if empty {
+        // New file: BOM so Notepad reads UTF-8.
+        let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
+    }
+    if f.write_all(line.as_bytes()).is_err() {
+        return false;
+    }
+    NT_NOTE.borrow_mut()[0] = 0;
+    NT_NOTE_LEN.set(0);
+    NT_SAVED.set(nt_tick64());
+    nt_notes_load();
+    true
+}
+
+fn nt_copy(s: &str) {
+    let wide = to_wide_z(s); // termasuk NUL
+    let bytes = wide.len() * 2;
+    let wnd = NT_WND.get();
+    // SAFETY: clipboard and global memory. After SetClipboardData succeeds, the system owns the memory.
+    unsafe {
+        if OpenClipboard(Some(wnd)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            let p = GlobalLock(g);
+            let locked = !p.is_null();
+            if locked {
+                std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, p as *mut u8, bytes);
+                let _ = GlobalUnlock(g);
+            }
+            if !locked || SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))).is_err() {
+                let _ = GlobalFree(Some(g));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+// ---------------------------------------------------------------- incoming clipboard (paste into notes)
+fn nt_paste() {
+    // SAFETY: the clipboard is opened on the notch window; data memory is locked and unlocked before CloseClipboard.
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
+            return;
+        }
+        if OpenClipboard(Some(NT_WND.get())).is_err() {
+            return;
+        }
+        if let Ok(hd) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let g = HGLOBAL(hd.0);
+            let p = GlobalLock(g) as *const u16;
+            if !p.is_null() {
+                {
+                    let mut note = NT_NOTE.borrow_mut();
+                    let mut n = NT_NOTE_LEN.get().clamp(0, 300) as usize;
+                    let mut i = 0usize;
+                    while n < 300 {
+                        let mut c = *p.add(i);
+                        if c == 0 {
+                            break;
+                        }
+                        i += 1;
+                        if c == '\r' as u16 || c == '\n' as u16 || c == '\t' as u16 {
+                            c = ' ' as u16;
+                        }
+                        if c < 32 {
+                            continue;
+                        }
+                        note[n] = c;
+                        n += 1;
+                    }
+                    note[n] = 0;
+                    NT_NOTE_LEN.set(n as i32);
+                }
+                let _ = GlobalUnlock(g);
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+// ---------------------------------------------------------------- media: track position (GSMTC timeline)
+// Replaces IMediaTimeline in the source: GSMTC gives a TimeSpan (Duration) and a DateTime (UniversalTime), both 100 ns.
+fn nt_filetime_now() -> i64 {
+    // SAFETY: GetSystemTimeAsFileTime has no arguments; it only reads the system clock.
+    let ft = unsafe { GetSystemTimeAsFileTime() };
+    (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as i64
+}
+
+// Position and duration in seconds; the position is extrapolated from the last update time while playing.
+fn nt_timeline(pos: &mut i32, dur: &mut i32) -> bool {
+    *pos = 0;
+    *dur = 0;
+    // 2026-11-15: the timeline is sent by the GSMTC worker (media_worker.rs) into MEDIA; no WinRT calls on the UI thread.
+    let (has, status, s0, e0, p0, u0) = {
+        let m = MEDIA.borrow();
+        (m.has, m.status, m.tl_start, m.tl_end, m.tl_pos, m.tl_upd)
+    };
+    if !has || e0 - s0 <= 10_000_000 {
+        return false;
+    }
+    let mut ps = (p0 - s0) as f64 / 1e7;
+    if status == 4 && u0 > 0 {
+        let el = (nt_filetime_now() - u0) as f64 / 1e7;
+        if el > 0.0 && el < 6.0 * 3600.0 {
+            ps += el;
+        }
+    }
+    *dur = ((e0 - s0) / 10_000_000) as i32;
+    *pos = if ps < 0.0 {
+        0
+    } else if ps > *dur as f64 {
+        *dur
+    } else {
+        ps as i32
+    };
+    true
+}
+
+fn nt_has_media() -> bool {
+    let m = MEDIA.borrow();
+    m.has && (m.title[0] != 0 || m.artist[0] != 0)
+}
+
+// Playback position in ms, extrapolated like nt_timeline (used by lyrics).
+fn nt_pos_ms() -> i64 {
+    let (has, status, s0, p0, u0) = {
+        let m = MEDIA.borrow();
+        (m.has, m.status, m.tl_start, m.tl_pos, m.tl_upd)
+    };
+    if !has {
+        return 0;
+    }
+    let mut ps = (p0 - s0) as f64 / 1e7;
+    if status == 4 && u0 > 0 {
+        let el = (nt_filetime_now() - u0) as f64 / 1e7;
+        if el > 0.0 && el < 6.0 * 3600.0 {
+            ps += el;
+        }
+    }
+    (ps * 1000.0).max(0.0) as i64
+}
+
+// Lyrics for the current position (lyrics.rs). None when lyrics are off, there is no media, or not available yet.
+fn nt_lyric_line() -> Option<String> {
+    if !NOTCH_LYRICS.get() || !nt_has_media() {
+        return None;
+    }
+    let k = super::lyrics::key(&nt_wstr(&MEDIA.borrow().artist), &nt_wstr(&MEDIA.borrow().title));
+    super::lyrics::line(&k, nt_pos_ms()).filter(|l| !l.trim().is_empty())
+}
+
+// Request lyrics for the song in MEDIA; non-blocking (search runs on a background thread, see lyrics.rs).
+fn nt_lyr_want() {
+    let (a, t, d) = {
+        let m = MEDIA.borrow();
+        (nt_wstr(&m.artist), nt_wstr(&m.title), (m.tl_end - m.tl_start) / 10_000_000)
+    };
+    super::lyrics::want(&a, &t, d as i32);
+}
+
+/// The idle line is always visible (notchalways=1), except over full-screen video/games.
+fn nt_always() -> bool {
+    NOTCH_ALWAYS.get() && NT_FS_MODE.get() == 0
+}
+
+// Media is playing (status 4), or paused (status 5) as long as NT_PAUSE_MS has not passed.
+// "Notifications only" full screen: the media island does not appear at all.
+fn nt_live_on() -> bool {
+    if nt_fs_quiet() || !(NOTCH_HUD.get() && NOTCH_LIVE.get() && nt_has_media()) {
+        return false;
+    }
+    match MEDIA.borrow().status {
+        4 => true,
+        5 => nt_tick64().wrapping_sub(NT_PAUSE_T0.get()) < NT_PAUSE_MS,
+        _ => false,
+    }
+}
+
+// Persistent compact island (only when notchcompact=1): media playing and not expanded by hover or peek.
+// Default: the full media island (title, artist, controls) whenever there is media, via the non-compact branch in nt_target.
+fn nt_compact() -> bool {
+    NOTCH_COMPACT.get() && nt_live_on() && !NT_HOVER_PEEK.get() && !NT_FULL.get() && !NT_DROP_HOVER.get() && !NT_DROP_PEEK.get()
+}
+
+// States that may accept hover to expand the island (idle, or compact without hover).
+fn nt_can_hover() -> bool {
+    let st = NT_STATE.get();
+    st == NT_IDLE || (st == NT_PEEK && !NT_HOVER_PEEK.get())
+}
+
+// ---------------------------------------------------------------- alerts and notifications through the notch (2026-11-15)
+
+/// HUD_MSG message glyph in red (network warnings, etc.). Reset on every nt_set_msg.
+static NT_ALERT_RED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+/// One Windows / NectarLink notification redirected to the notch (notif_worker.rs).
+#[derive(Clone, Default)]
+pub struct NtNotif {
+    pub app: String,
+    pub source: String,
+    pub title: String,
+    pub body: String,
+    pub aumid: String,
+    pub key: String,
+    pub time: String,
+    pub t: u64,
+}
+
+static NT_NOTIF_CUR: SyncCell<RefCell<Option<NtNotif>>> = SyncCell::new(RefCell::new(None));
+static NT_NOTIF_Q: SyncCell<RefCell<std::collections::VecDeque<NtNotif>>> =
+    SyncCell::new(RefCell::new(std::collections::VecDeque::new()));
+/// Recent notification history (newest first), shown on the Home card when the notch is open.
+static NT_NOTIF_RECENT: SyncCell<RefCell<std::collections::VecDeque<NtNotif>>> =
+    SyncCell::new(RefCell::new(std::collections::VecDeque::new()));
+static NT_NOTIF_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_NOTIF_MAX_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_NOTIF_EXPANDED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static NT_NOTIF_LAST_CLICK: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
+static NT_NOTIF_COPIED: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
+static NT_NOTIF_VIS: SyncCell<RefCell<Vec<u64>>> = SyncCell::new(RefCell::new(Vec::new()));
+const NT_NOTIF_MS: u32 = 5500;
+
+fn nt_notif_wheel(delta: i32) {
+    let max_sc = NT_NOTIF_MAX_SCROLL.get();
+    if max_sc <= 0.5 {
+        return;
+    }
+    let step = -(delta as f32 / 120.0) * sf(48.0);
+    NT_NOTIF_SCROLL.set((NT_NOTIF_SCROLL.get() + step).clamp(0.0, max_sc));
+    nt_inval();
+}
+
+/// One-line message in the island: `glyph` 0 = info icon, `red` = red glyph (warning).
+/// Does not override a notification that is showing; not shown in full screen (NT_SHOWN false).
+pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
+    if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
+        return;
+    }
+    if NT_STATE.get() == NT_HUD && NT_HUD_KIND.get() == HUD_NOTIF {
+        return;
+    }
+    nt_set_msg(text);
+    NT_ALERT_RED.set(red);
+    NT_MSG_WARN.set(false);
+    NT_MSG_GLYPH.set(glyph);
+    NT_HUD_KIND.set(HUD_MSG);
+    if NT_STATE.get() == NT_OPEN {
+        nt_inval();
+    } else {
+        nt_show_temp(NT_HUD, ms);
+    }
+}
+
+fn play_notif_sound() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if super::core_c1::ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
+        return;
+    }
+    // Respect fullscreen games / presentation / busy Focus Assist state.
+    if let Ok(q) = unsafe { windows::Win32::UI::Shell::SHQueryUserNotificationState() } {
+        use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP};
+        if q != QUNS_ACCEPTS_NOTIFICATIONS && q != QUNS_APP {
+            return;
+        }
+    }
+    static LAST_CHIME: AtomicU64 = AtomicU64::new(0);
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let prev = LAST_CHIME.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 1200 {
+        return;
+    }
+    LAST_CHIME.store(now, Ordering::Relaxed);
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(pszSound: *const u16, hmod: *mut core::ffi::c_void, fdwSound: u32) -> i32;
+    }
+    const SND_ASYNC: u32 = 0x0001;
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_ALIAS: u32 = 0x0001_0000;
+    const SND_FILENAME: u32 = 0x0002_0000;
+
+    let alias = crate::wide::to_wide_z("Notification.Default");
+    let ok = unsafe { PlaySoundW(alias.as_ptr(), std::ptr::null_mut(), SND_ALIAS | SND_ASYNC | SND_NODEFAULT) } != 0;
+    if !ok {
+        let wav = crate::wide::to_wide_z(r"C:\Windows\Media\Windows Notify System Generic.wav");
+        let ok2 =
+            unsafe { PlaySoundW(wav.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT) } != 0;
+        if !ok2 {
+            let _ = unsafe { MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
+        }
+    }
+}
+
+fn nt_notif_show(n: NtNotif) {
+    *NT_NOTIF_CUR.borrow_mut() = Some(n);
+    NT_HUD_KIND.set(HUD_NOTIF);
+    nt_show_temp(NT_HUD, NT_NOTIF_MS);
+}
+
+/// New Windows notification. Goes into history; plays notification chime; shown as a card in the island.
+pub fn notch_notify(n: NtNotif) {
+    {
+        let mut r = NT_NOTIF_RECENT.borrow_mut();
+        r.push_front(n.clone());
+        r.truncate(12);
+    }
+    play_notif_sound();
+    if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
+        return;
+    }
+    let st = NT_STATE.get();
+    if st == NT_OPEN {
+        nt_inval();
+        return;
+    }
+    if st == NT_HUD && NT_HUD_KIND.get() == HUD_NOTIF {
+        let mut q = NT_NOTIF_Q.borrow_mut();
+        if q.len() < 6 {
+            q.push_back(n);
+        }
+        return;
+    }
+    nt_notif_show(n);
+}
+
+/// Called when the HUD ends: show the next notification if any. true = something was shown.
+fn nt_notif_next() -> bool {
+    let next = NT_NOTIF_Q.borrow_mut().pop_front();
+    match next {
+        Some(n) => {
+            nt_notif_show(n);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Notification card: icon circle, app name, timestamp, title, body, and interactive dismiss `×`.
+fn nt_draw_notif(w: f32, h: f32) {
+    let p = *PALETTE.borrow();
+    let cur = NT_NOTIF_CUR.borrow().clone();
+    let Some(n) = cur else {
+        return;
+    };
+    let cx = sf(30.0);
+    let cy = h * 0.5;
+    let x_sz = sf(22.0);
+    let xl = w - sf(12.0) - x_sz;
+    let xt = (h - x_sz) * 0.5;
+    nt_hit(0.0, 0.0, xl - sf(4.0), h, NI_NOTIF);
+    nt_hit(xl, xt, xl + x_sz, xt + x_sz, NI_NOTIF_HUD_X);
+
+    fill_rr(cx - sf(16.0), cy - sf(16.0), cx + sf(16.0), cy + sf(16.0), sf(16.0), p.accent, 1.0);
+    glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(10.0), rgba(255, 255, 255, 1.0), 1.0);
+    let tx = sf(56.0);
+    let r = xl - sf(8.0);
+    let src = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+    let app = if !n.app.is_empty() && !src.eq_ignore_ascii_case(&n.app) {
+        format!("{} \u{00B7} {}", n.app, src)
+    } else if !n.app.is_empty() {
+        n.app.clone()
+    } else {
+        src
+    };
+    let when = super::notif_worker::format_notif_when(&n.time, n.t);
+    let aw = measure_text(&when, TF_XS.borrow().as_ref());
+    text(&app, TF_XS.borrow().as_ref(), tx, sf(8.0), r - aw - sf(8.0), sf(24.0), p.sub, 1.0);
+    nt_text_r(&when, TF_XS.borrow().as_ref(), r, sf(8.0), sf(24.0), p.sub);
+    let title = if n.title.is_empty() { app.clone() } else { n.title.clone() };
+    text(&title, TF_SS.borrow().as_ref(), tx, sf(23.0), r, sf(43.0), p.text, 1.0);
+    if !n.body.is_empty() {
+        text(&n.body, TF_XS.borrow().as_ref(), tx, sf(42.0), r, sf(60.0), p.sub, 1.0);
+    }
+    let hot_x = NT_HOV.get() == NI_NOTIF_HUD_X;
+    if hot_x {
+        fill_rr(xl, xt, xl + x_sz, xt + x_sz, sf(11.0), p.hover, 1.0);
+    }
+    glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), xl + x_sz * 0.5, xt + x_sz * 0.5, sf(7.0), if hot_x { p.text } else { p.sub }, 1.0);
+}
+
+fn nt_notif_row_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: f32) -> f32 {
+    if !expanded {
+        return sf(34.0);
+    }
+    let title_h = if n.title.is_empty() {
+        0.0
+    } else {
+        super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(40.0))
+    };
+    let body_h = if n.body.is_empty() {
+        0.0
+    } else {
+        super::core_c1::measure_text_wrap_h(&n.body, TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(76.0))
+    };
+    (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(32.0)).clamp(sf(98.0), sf(186.0))
+}
+
+/// Scrollable interactive notification list in the open notch:
+/// single-click expands wider/taller with full message + Open/Copy/Delete pills,
+/// double-click opens the app immediately, clickable App·Source badge opens source directly!
+fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
+    let p = *PALETTE.borrow();
+    let list = super::notif_worker::recent_notifications();
+    NT_NOTIF_VIS.borrow_mut().clear();
+    if list.is_empty() {
+        NT_NOTIF_SCROLL.set(0.0);
+        NT_NOTIF_MAX_SCROLL.set(0.0);
+        return false;
+    }
+    let exp_id = if allow_expand { NT_NOTIF_EXPANDED.get() } else { 0 };
+    let vp_h = (b - t).max(sf(32.0));
+    let gap = sf(4.0);
+    let text_w = (r - l - sf(28.0)).max(sf(160.0));
+    let heights: Vec<f32> = list
+        .iter()
+        .map(|n| nt_notif_row_h(n, exp_id != 0 && n.id == exp_id, text_w))
+        .collect();
+    let total_h: f32 = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+    let max_scroll = if allow_expand { (total_h - vp_h).max(0.0) } else { 0.0 };
+    if allow_expand {
+        NT_NOTIF_MAX_SCROLL.set(max_scroll);
+    }
+    let scroll = if allow_expand {
+        let sc = NT_NOTIF_SCROLL.get().clamp(0.0, max_scroll);
+        NT_NOTIF_SCROLL.set(sc);
+        sc
+    } else {
+        0.0
+    };
+    let has_sb = allow_expand && max_scroll > 1.0;
+    let cr = if has_sb { r - sf(9.0) } else { r };
+
+    {
+        let rt_g = RT.borrow();
+        if let Some(rt) = rt_g.as_ref() {
+            unsafe {
+                rt.PushAxisAlignedClip(
+                    &rf(l - sf(4.0), t, r + sf(4.0), b),
+                    D2D1_ANTIALIAS_MODE_ALIASED,
+                );
+            }
+        }
+    }
+
+    let hov = NT_HOV.get();
+    let now_ms = nt_tick64();
+    let (copied_id, copied_t) = NT_NOTIF_COPIED.get();
+    let nl_accent = rgba(56, 189, 248, 1.0);
+    let del_red = rgba(248, 113, 113, 1.0);
+    let white = rgba(255, 255, 255, 1.0);
+    let mut cur_y = t - scroll;
+    let mut vis: Vec<u64> = Vec::new();
+
+    for (i, n) in list.iter().enumerate() {
+        let rh = heights[i];
+        let y = cur_y;
+        let row_b = y + rh;
+        cur_y = row_b + gap;
+        if row_b <= t || y >= b {
+            continue;
+        }
+        if vis.len() >= NT_NOTIF_VIS_MAX {
+            break;
+        }
+        let slot = vis.len() as i32;
+        vis.push(n.id);
+
+        let exp = exp_id != 0 && n.id == exp_id;
+        let row_id = NI_NOTIF_ROW + slot;
+        let src_id = NI_NOTIF_SRC + slot;
+        let open_id = NI_NOTIF_OPEN + slot;
+        let copy_id = NI_NOTIF_COPY + slot;
+        let del_id = NI_NOTIF_DISMISS + slot;
+        let is_hot = hov == row_id || hov == src_id || hov == open_id || hov == copy_id || hov == del_id;
+        let bar_col = if n.nl_source { nl_accent } else { p.accent };
+
+        let hit_t = y.max(t);
+        let hit_b = row_b.min(b);
+        if exp {
+            let bg = if LIGHT.get() { rgba(0, 0, 0, 0.05) } else { rgba(255, 255, 255, 0.07) };
+            bt_card(l - sf(2.0), y, cr + sf(2.0), row_b, sf(9.0), &bg, &bar_col, 1.0);
+        } else if is_hot {
+            fill_rr(l - sf(2.0), y, cr + sf(2.0), row_b, sf(7.0), p.hover, 1.0);
+        }
+        fill_rr(l + sf(2.0), y + sf(6.0), l + sf(5.0), row_b - sf(6.0), sf(1.5), bar_col, 1.0);
+        if hit_b > hit_t {
+            nt_hit(l - sf(2.0), hit_t, cr + sf(2.0), hit_b, row_id);
+        }
+
+        let src_label = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+        let app_src = if !n.app.is_empty() && !src_label.eq_ignore_ascii_case(&n.app) {
+            format!("{} \u{00B7} {}", n.app, src_label)
+        } else if !n.app.is_empty() {
+            n.app.clone()
+        } else {
+            src_label.clone()
+        };
+        let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
+        let tw = measure_text(&when, TF_XS.borrow().as_ref()).min(sf(96.0));
+        let x_sz = sf(20.0);
+        let x_l = cr - x_sz;
+        let time_r = if exp { cr - sf(6.0) } else { x_l - sf(6.0) };
+
+        let badge_l = l + sf(10.0);
+        let badge_txt = format!("{app_src} \u{2197}");
+        let badge_max_w = ((time_r - tw - badge_l - sf(8.0)).max(sf(56.0))).min(if exp { sf(260.0) } else { sf(160.0) });
+        let bw = (measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0)).min(badge_max_w).max(sf(44.0));
+        let badge_t = if exp { y + sf(5.0) } else { y + (rh - sf(18.0)) * 0.5 };
+        let badge_b = badge_t + sf(18.0);
+        let badge_bg = D2D1_COLOR_F {
+            r: bar_col.r,
+            g: bar_col.g,
+            b: bar_col.b,
+            a: if hov == src_id { 0.30 } else { 0.17 },
+        };
+        fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
+        if badge_b > t && badge_t < b {
+            nt_hit(badge_l, badge_t.max(t), badge_l + bw, badge_b.min(b), src_id);
+        }
+        text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
+
+        if !exp {
+            let line = if n.body.is_empty() {
+                n.title.clone()
+            } else if n.title.is_empty() {
+                n.body.clone()
+            } else {
+                format!("{} \u{2014} {}", n.title, n.body)
+            };
+            let text_r = time_r - tw - sf(8.0);
+            text(&line, TF_XS.borrow().as_ref(), badge_l + bw + sf(8.0), y, text_r, row_b, p.text, 1.0);
+            nt_text_r(&when, TF_XS.borrow().as_ref(), time_r, y, row_b, p.sub);
+            let x_t = y + (rh - x_sz) * 0.5;
+            if hov == del_id {
+                fill_rr(x_l, x_t, cr, x_t + x_sz, sf(6.0), rgba(239, 68, 68, 0.24), 1.0);
+            }
+            glyph(
+                0xE711,
+                TF_GLYPH_SM.borrow().as_ref(),
+                x_l + x_sz * 0.5,
+                y + rh * 0.5,
+                sf(6.5),
+                if hov == del_id { del_red } else { p.sub },
+                if is_hot { 1.0 } else { 0.65 },
+            );
+            if x_t + x_sz > t && x_t < b {
+                nt_hit(x_l, x_t.max(t), cr + sf(2.0), (x_t + x_sz).min(b), del_id);
+            }
+        } else {
+            nt_text_r(&when, TF_XS.borrow().as_ref(), time_r, badge_t, badge_b, p.sub);
+            let mut ty = badge_b + sf(5.0);
+            let tr = cr - sf(8.0);
+            if !n.title.is_empty() {
+                let th = super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(40.0));
+                super::core_c1::text_wrap(&n.title, TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, p.text, 1.0);
+                ty += th + sf(3.0);
+            }
+            if !n.body.is_empty() {
+                let bh = (row_b - sf(32.0) - ty).max(sf(15.0));
+                super::core_c1::text_wrap(&n.body, TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, p.sub, 1.0);
+            }
+            // Expanded inline action bar: Open | Copy | Double-click hint | Delete
+            let ab_b = row_b - sf(6.0);
+            let ab_t = ab_b - sf(22.0);
+            let mut ax = badge_l;
+            let open_w = sf(62.0);
+            fill_rr(ax, ab_t, ax + open_w, ab_b, sf(7.0), bar_col, if hov == open_id { 1.0 } else { 0.90 });
+            if ab_b > t && ab_t < b {
+                nt_hit(ax, ab_t.max(t), ax + open_w, ab_b.min(b), open_id);
+            }
+            wf_text_c("Open", TF_XS.borrow().as_ref(), ax + open_w * 0.5, ab_t, ab_b, &white);
+            ax += open_w + sf(6.0);
+
+            let is_copied = copied_id == n.id && now_ms.saturating_sub(copied_t) < 1600;
+            let copy_w = sf(60.0);
+            let copy_bg = if hov == copy_id { p.hover } else { p.chip };
+            bt_card(ax, ab_t, ax + copy_w, ab_b, sf(7.0), &copy_bg, &p.line, 1.0);
+            if ab_b > t && ab_t < b {
+                nt_hit(ax, ab_t.max(t), ax + copy_w, ab_b.min(b), copy_id);
+            }
+            wf_text_c(if is_copied { "Copied" } else { "Copy" }, TF_XS.borrow().as_ref(), ax + copy_w * 0.5, ab_t, ab_b, if is_copied { &bar_col } else { &p.text });
+
+            let del_w = sf(64.0);
+            let del_l = tr - del_w;
+            let del_bg = rgba(239, 68, 68, if hov == del_id { 0.32 } else { 0.18 });
+            fill_rr(del_l, ab_t, tr, ab_b, sf(7.0), del_bg, 1.0);
+            if ab_b > t && ab_t < b {
+                nt_hit(del_l, ab_t.max(t), tr, ab_b.min(b), del_id);
+            }
+            wf_text_c("Delete", TF_XS.borrow().as_ref(), del_l + del_w * 0.5, ab_t, ab_b, &del_red);
+        }
+    }
+    *NT_NOTIF_VIS.borrow_mut() = vis;
+
+    {
+        let rt_g = RT.borrow();
+        if let Some(rt) = rt_g.as_ref() {
+            unsafe { rt.PopAxisAlignedClip() };
+        }
+    }
+
+    if has_sb {
+        let sb_l = r - sf(4.5);
+        let sb_r = r - sf(1.5);
+        let thumb_h = ((vp_h / total_h) * vp_h).clamp(sf(20.0), vp_h - sf(6.0));
+        let frac = (scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb_t = t + frac * (vp_h - thumb_h);
+        fill_rr(sb_l, t, sb_r, b, sf(1.5), p.line, 0.45);
+        fill_rr(sb_l, thumb_t, sb_r, thumb_t + thumb_h, sf(1.5), p.sub, 0.72);
+    }
+    true
+}
+
+/// Notifications tab in the open notch.
+const NTT_NOTIF: i32 = 3;
+const NI_NOTIF_CLEAR: i32 = 92;
+const NI_NOTIF_CENTER: i32 = 93;
+
+fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    nt_card(l, t, r, b);
+    let pad = sf(12.0);
+    let cnt = super::notif_worker::recent_notifications().len();
+    let hdr = if cnt > 0 { format!("Notifications ({cnt})") } else { "Notifications".to_string() };
+    text(&hdr, TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(156.0), t + pad + sf(18.0), p.text, 1.0);
+    nt_button(r - pad - sf(150.0), t + sf(8.0), r - pad - sf(78.0), t + sf(32.0), "Clear", NI_NOTIF_CLEAR, false);
+    nt_button(r - pad - sf(72.0), t + sf(8.0), r - pad, t + sf(32.0), "Center", NI_NOTIF_CENTER, false);
+    let top = t + sf(40.0);
+    let bot = b - sf(8.0);
+    if !nt_notif_list(l + pad, top, r - pad, bot, true) {
+        let cy = (top + b) * 0.5;
+        glyph(0xEA8F, TF_GLYPH_LG.borrow().as_ref(), (l + r) * 0.5, cy - sf(14.0), sf(14.0), p.sub, 1.0);
+        wf_text_c("No notifications yet", TF_S.borrow().as_ref(), (l + r) * 0.5, cy + sf(6.0), cy + sf(24.0), &p.sub);
+    }
+}
+
+fn nt_open_notif_source(app: &str, aumid: &str, source: &str) {
+    nt_close(false);
+    super::notif_worker::open_notification_source(app, aumid, source);
+}
+
+/// Calendar tab in the open notch: synced Google / Outlook / iCloud / local .ics schedule.
+const NTT_CAL: i32 = 4;
+const NI_CAL_SYNC: i32 = 120;
+const NI_CAL_FEEDS: i32 = 121;
+const NI_CAL_EV: i32 = 122; // 122..125 (up to 4 upcoming rows)
+const NI_CAL_GOOGLE: i32 = 126;
+const NI_CAL_MS: i32 = 127;
+const NI_CAL_SIGNOUT: i32 = 128;
+const NI_CAL_ICLOUD: i32 = 129;
+const NI_CAL_OTHER: i32 = 135;
+
+static NT_CAL_URLS: SyncCell<RefCell<[String; 4]>> = SyncCell::new(RefCell::new([
+    String::new(),
+    String::new(),
+    String::new(),
+    String::new(),
+]));
+
+fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    nt_card(l, t, r, b);
+    let pad = sf(12.0);
+    let feeds = super::cal_sync::feed_count();
+    let accts = super::cal_sync::account_labels();
+    let prov = super::cal_sync::connected_providers();
+    let auth_st = super::cal_sync::auth_status();
+    let has_oauth = !accts.is_empty();
+
+    let providers_row = [
+        (super::cal_sync::CalProvider::Google, prov.google, NI_CAL_GOOGLE),
+        (super::cal_sync::CalProvider::Microsoft, prov.outlook, NI_CAL_MS),
+        (super::cal_sync::CalProvider::ICloud, prov.icloud, NI_CAL_ICLOUD),
+        (super::cal_sync::CalProvider::Other, prov.other, NI_CAL_OTHER),
+    ];
+
+    // Right-aligned compact icon-only controls: [G] [O] [iCloud] [+] | Sync | (Sign out)
+    let ico_s = sf(28.0);
+    let ico_gap = sf(6.0);
+    let hcy = t + sf(22.0);
+    let mut rx_cur = r - pad;
+    if has_oauth {
+        let sx0 = rx_cur - ico_s;
+        bt_card(sx0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), &p.panel, &p.line, 0.9);
+        nt_hover(sx0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), NI_CAL_SIGNOUT);
+        glyph(0xF3B1, TF_GLYPH_SM.borrow().as_ref(), sx0 + ico_s * 0.5, hcy, sf(7.5), p.sub, 1.0);
+        rx_cur = sx0 - ico_gap;
+    }
+    // Sync icon button
+    let sy0 = rx_cur - ico_s;
+    bt_card(sy0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), &p.panel, &p.line, 0.9);
+    nt_hover(sy0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), NI_CAL_SYNC);
+    glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), sy0 + ico_s * 0.5, hcy, sf(7.5), p.glyph, 1.0);
+    rx_cur = sy0 - sf(10.0);
+
+    // Provider icon badges (in reverse right-to-left order so visual order is Google, Outlook, iCloud, Other)
+    for &(pr, conn, bid) in providers_row.iter().rev() {
+        let px0 = rx_cur - ico_s;
+        let py0 = hcy - ico_s * 0.5;
+        super::calendar::draw_cal_provider_badge(pr, px0 + ico_s * 0.5, hcy, ico_s, conn);
+        nt_hover(px0, py0, rx_cur, py0 + ico_s, sf(8.0), bid);
+        rx_cur = px0 - ico_gap;
+    }
+
+    let header = if let Some(ref msg) = auth_st {
+        msg.clone()
+    } else if !accts.is_empty() {
+        format!("Calendar \u{00B7} {}", accts.join(", "))
+    } else if feeds == 0 {
+        "Calendar".to_string()
+    } else if feeds == 1 {
+        "Calendar \u{00B7} 1 connected".to_string()
+    } else {
+        format!("Calendar \u{00B7} {feeds} connected")
+    };
+    let hdr_r = (rx_cur - sf(6.0)).max(l + pad + sf(60.0));
+    let hdr_fit = nt_fit(&header, TF_SS.borrow().as_ref(), hdr_r - (l + pad));
+    let hdr_c = if auth_st.is_some() { p.accent_ink } else { p.sub };
+    text(&hdr_fit, TF_SS.borrow().as_ref(), l + pad, t + sf(12.0), hdr_r, t + sf(32.0), hdr_c, 1.0);
+
+    {
+        let mut urls = NT_CAL_URLS.borrow_mut();
+        for u in urls.iter_mut() {
+            u.clear();
+        }
+    }
+
+    let top = t + sf(44.0);
+    if feeds == 0 {
+        let cy = (top + b) * 0.5;
+        let cx = (l + r) * 0.5;
+        let sub_line = auth_st.unwrap_or_else(|| "Choose a calendar app to sign in or connect".to_string());
+        let sub_fit = nt_fit(&sub_line, TF_S.borrow().as_ref(), (r - l - sf(32.0)).max(sf(120.0)));
+        wf_text_c(&sub_fit, TF_S.borrow().as_ref(), cx, cy - sf(52.0), cy - sf(30.0), &p.sub);
+
+        let tile = sf(52.0);
+        let tgap = sf(18.0);
+        let total_w = tile * 4.0 + tgap * 3.0;
+        let tx0 = cx - total_w * 0.5;
+        let tcy = cy + sf(4.0);
+        for (idx, &(pr, conn, bid)) in providers_row.iter().enumerate() {
+            let x0 = tx0 + idx as f32 * (tile + tgap);
+            let tcx = x0 + tile * 0.5;
+            super::calendar::draw_cal_provider_badge(pr, tcx, tcy, tile, conn);
+            nt_hover(x0, tcy - tile * 0.5, x0 + tile, tcy + tile * 0.5, sf(15.0), bid);
+            let lbl = match pr {
+                super::cal_sync::CalProvider::Other => "More",
+                _ => pr.label(),
+            };
+            wf_text_c(lbl, TF_XS.borrow().as_ref(), tcx, tcy + tile * 0.5 + sf(6.0), tcy + tile * 0.5 + sf(24.0), &p.sub);
+        }
+        return;
+    }
+
+    let list = super::cal_sync::upcoming_list(4);
+    if list.is_empty() {
+        let cy = (top + b) * 0.5;
+        let cx = (l + r) * 0.5;
+        glyph(0xE787, TF_GLYPH_LG.borrow().as_ref(), cx, cy - sf(14.0), sf(14.0), p.sub, 1.0);
+        wf_text_c("No upcoming events today or tomorrow", TF_S.borrow().as_ref(), cx, cy + sf(6.0), cy + sf(24.0), &p.sub);
+        return;
+    }
+
+    let row_h = ((b - pad - top) / 4.0).clamp(sf(26.0), sf(34.0));
+    let mut urls = NT_CAL_URLS.borrow_mut();
+    for (i, (ev, is_today)) in list.iter().enumerate() {
+        let ry = top + i as f32 * row_h;
+        let has_join = ev.meeting_url.is_some();
+        if let Some(u) = &ev.meeting_url {
+            urls[i] = u.clone();
+            nt_hover(l + pad - sf(4.0), ry, r - pad + sf(4.0), ry + row_h - sf(2.0), sf(8.0), NI_CAL_EV + i as i32);
+        }
+        let bar_c = if *is_today { p.accent } else { p.sub };
+        fill_rr(l + pad, ry + sf(5.0), l + pad + sf(3.0), ry + row_h - sf(7.0), sf(1.5), bar_c, 1.0);
+        let when = format!("{} \u{00B7} {}", if *is_today { "Today" } else { "Tomorrow" }, ev.time_label());
+        let when_w = sf(122.0);
+        text(&when, TF_XS.borrow().as_ref(), l + pad + sf(10.0), ry, l + pad + sf(10.0) + when_w, ry + row_h - sf(2.0), p.sub, 1.0);
+        let title_r = if has_join { r - pad - sf(64.0) } else { r - pad };
+        let title_l = l + pad + sf(14.0) + when_w;
+        let fitted = nt_fit(&ev.title, TF_S.borrow().as_ref(), (title_r - title_l).max(sf(40.0)));
+        text(&fitted, TF_S.borrow().as_ref(), title_l, ry, title_r, ry + row_h - sf(2.0), p.text, 1.0);
+        if has_join {
+            let white = rgba(255, 255, 255, 1.0);
+            fill_rr(r - pad - sf(56.0), ry + sf(4.0), r - pad, ry + row_h - sf(6.0), sf(8.0), p.accent, 1.0);
+            wf_text_c("Join", TF_XS.borrow().as_ref(), r - pad - sf(28.0), ry + sf(4.0), ry + row_h - sf(6.0), &white);
+        }
+    }
+}
+

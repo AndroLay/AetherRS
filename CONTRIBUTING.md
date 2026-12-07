@@ -53,7 +53,7 @@ See [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md) for the full wire schem
 
 1. **Stay Lightweight:** No Electron, WebView2, or heavy runtime dependencies in core apps. Keep idle CPU near 0% and memory strictly bounded.
 2. **Event-Driven over Polling:** Prefer Win32/WinRT callbacks, `WM_TIMECHANGE`, `WM_SETTINGCHANGE`, and one-shot timers over tight polling loops.
-3. **Harmonious Native UI:** Use `w12::app_frame::adaptive_accent` + `contrast_on_accent` so every app adapts automatically to the user's wallpaper/Windows accent color in both dark and light themes.
+3. **Harmonious Native UI:** Use `aether_rs::app_frame::adaptive_accent` + `contrast_on_accent` (and `aether_core` primitives) so every app adapts automatically to the user's wallpaper/Windows accent color in both dark and light themes.
 4. **Universal & Accessible:** Respect user Windows locale/region/timezone settings (`GetDateFormatEx`, `GetLocaleInfoEx`, `GetDynamicTimeZoneInformation`) and Per-Monitor DPI v2.
 5. **Verify Before Opening a PR:**
    - Run `cargo test --workspace`

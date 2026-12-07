@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::Graphics::Imaging::{
@@ -65,6 +65,7 @@ enum Hit {
     Settings,
     Timer,
     Thumb,
+    Retry,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,7 +99,10 @@ struct FrameBuf {
 struct Recorder {
     writer: IMFSinkWriter,
     stream: u32,
+    w: i32,
+    h: i32,
     start: Instant,
+    last_t: i64,
     path: PathBuf,
 }
 
@@ -271,6 +275,18 @@ fn crop_center(f: &FrameBuf, zoom: f32) -> FrameBuf {
     FrameBuf { w, h, px }
 }
 
+/// Flip a frame horizontally (matching mirrored preview).
+fn flip_h(f: &FrameBuf) -> FrameBuf {
+    let mut px = vec![0u32; (f.w * f.h) as usize];
+    for y in 0..f.h as usize {
+        let row = y * f.w as usize;
+        for x in 0..f.w as usize {
+            px[row + (f.w as usize - 1 - x)] = f.px[row + x];
+        }
+    }
+    FrameBuf { w: f.w, h: f.h, px }
+}
+
 /// Nearest-neighbour copy at most `max` pixels on the long side (thumbnail).
 fn shrink(f: &FrameBuf, max: i32) -> FrameBuf {
     let k = (max as f32 / f.w.max(f.h) as f32).min(1.0);
@@ -312,13 +328,16 @@ impl Recorder {
             inp.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1).ok()?;
             writer.SetInputMediaType(stream, &inp, None).ok()?;
             writer.BeginWriting().ok()?;
-            Some(Recorder { writer, stream, start: Instant::now(), path })
+            Some(Recorder { writer, stream, w, h, start: Instant::now(), last_t: 0, path })
         }
     }
 
-    fn write(&self, f: &FrameBuf) {
-        let (w, h) = (f.w & !1, f.h & !1);
+    fn write(&mut self, f: &FrameBuf, mirror: bool, zoom: f32) {
+        let (w, h) = (self.w, self.h);
         let len = (w * h * 4) as u32;
+        let z = zoom.clamp(1.0, 4.0);
+        let (zw, zh) = (((f.w as f32 / z) as i32).max(2), ((f.h as f32 / z) as i32).max(2));
+        let (x0, y0) = ((f.w - zw) / 2, (f.h - zh) / 2);
         // SAFETY: the buffer is locked for the copy of `h` rows of `w` pixels.
         unsafe {
             let Ok(buf) = MFCreateMemoryBuffer(len) else { return };
@@ -328,16 +347,32 @@ impl Recorder {
             }
             let dst = std::slice::from_raw_parts_mut(p as *mut u32, (w * h) as usize);
             for y in 0..h as usize {
-                let s = y * f.w as usize;
-                dst[y * w as usize..(y + 1) * w as usize].copy_from_slice(&f.px[s..s + w as usize]);
+                let sy = (y0 + (y as i32 * zh / h)).clamp(0, f.h - 1) as usize;
+                let srow = sy * f.w as usize;
+                let drow = y * w as usize;
+                if z <= 1.01 && !mirror && w <= f.w {
+                    dst[drow..drow + w as usize].copy_from_slice(&f.px[srow..srow + w as usize]);
+                } else {
+                    for x in 0..w as usize {
+                        let sx_unflipped = (x0 + (x as i32 * zw / w)).clamp(0, f.w - 1) as usize;
+                        let sx = if mirror { (f.w as usize - 1) - sx_unflipped } else { sx_unflipped };
+                        dst[drow + x] = f.px[srow + sx];
+                    }
+                }
             }
             let _ = buf.Unlock();
             let _ = buf.SetCurrentLength(len);
             let Ok(sample) = MFCreateSample() else { return };
             let _ = sample.AddBuffer(&buf);
             let t = (self.start.elapsed().as_nanos() / 100) as i64;
+            let dur = if self.last_t == 0 {
+                333_333
+            } else {
+                (t - self.last_t).clamp(100_000, 1_000_000)
+            };
+            self.last_t = t;
             let _ = sample.SetSampleTime(t);
-            let _ = sample.SetSampleDuration(333_333);
+            let _ = sample.SetSampleDuration(dur);
             let _ = self.writer.WriteSample(self.stream, &sample);
         }
     }
@@ -430,31 +465,57 @@ impl AppState {
             }
             let Some(sample) = sample else { return };
             let Ok(buf) = sample.ConvertToContiguousBuffer() else { return };
-            let mut ptr: *mut u8 = std::ptr::null_mut();
-            let mut cur_len = 0u32;
-            if buf.Lock(&mut ptr, None, Some(&mut cur_len)).is_ok() && !ptr.is_null() {
-                let n = (fbuf.w * fbuf.h) as usize;
-                if cur_len as usize >= n * 4 {
-                    let src = std::slice::from_raw_parts(ptr as *const u32, n);
-                    for (d, &s) in fbuf.px.iter_mut().zip(src.iter()) {
-                        *d = s | 0xFF00_0000;
+            let w = fbuf.w as usize;
+            let h = fbuf.h as usize;
+            // Prefer IMF2DBuffer::Lock2D so drivers with padded or negative (bottom-up) stride render cleanly.
+            let mut copied_2d = false;
+            if let Ok(b2d) = buf.cast::<IMF2DBuffer>() {
+                let mut scan0: *mut u8 = std::ptr::null_mut();
+                let mut pitch: i32 = 0;
+                if b2d.Lock2D(&mut scan0, &mut pitch).is_ok() && !scan0.is_null() && pitch.unsigned_abs() as usize >= w * 4 {
+                    for y in 0..h {
+                        let row_ptr = scan0.offset(y as isize * pitch as isize) as *const u32;
+                        let src_row = std::slice::from_raw_parts(row_ptr, w);
+                        let dst_row = &mut fbuf.px[y * w..(y + 1) * w];
+                        for (d, &s) in dst_row.iter_mut().zip(src_row.iter()) {
+                            *d = s | 0xFF00_0000;
+                        }
                     }
+                    let _ = b2d.Unlock2D();
+                    copied_2d = true;
                 }
-                let _ = buf.Unlock();
+            }
+            if !copied_2d {
+                let mut ptr: *mut u8 = std::ptr::null_mut();
+                let mut cur_len = 0u32;
+                if buf.Lock(&mut ptr, None, Some(&mut cur_len)).is_ok() && !ptr.is_null() {
+                    let n = w * h;
+                    if cur_len as usize >= n * 4 {
+                        let src = std::slice::from_raw_parts(ptr as *const u32, n);
+                        for (d, &s) in fbuf.px.iter_mut().zip(src.iter()) {
+                            *d = s | 0xFF00_0000;
+                        }
+                    }
+                    let _ = buf.Unlock();
+                }
             }
         }
-        if let (Some(r), Some(f)) = (&self.rec, &self.frame) {
-            r.write(f);
+        let mirror = self.mirror;
+        let zoom = self.zoom;
+        if let (Some(r), Some(f)) = (&mut self.rec, &self.frame) {
+            r.write(f, mirror, zoom);
         }
     }
 
     fn take_photo(&mut self) {
         let Some(f) = &self.frame else { return };
         let zoomed = (self.zoom > 1.0).then(|| crop_center(f, self.zoom));
-        let f = zoomed.as_ref().unwrap_or(f);
+        let f_z = zoomed.as_ref().unwrap_or(f);
+        let mirrored = self.mirror.then(|| flip_h(f_z));
+        let final_f = mirrored.as_ref().unwrap_or(f_z);
         let p = capture_path("jpg");
-        if save_jpeg(&p, f) {
-            self.last = Some((shrink(f, 160), p));
+        if save_jpeg(&p, final_f) {
+            self.last = Some((shrink(final_f, 160), p));
             self.flash = Some(Instant::now());
         } else {
             self.say("The photo couldn't be saved");
@@ -556,7 +617,13 @@ impl AppState {
     fn paint(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit(hdc);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         // The Windows Camera app is always dark.
         let bg = rgba(32, 32, 32, 1.0);
         c.clear(bg);
@@ -584,8 +651,7 @@ impl AppState {
 
         // Preview (uniform-to-fill, rounded corners), grid, or the error message.
         if let Some(f) = &self.frame {
-            let zoom = if self.mode == Mode::Photo { self.zoom } else { 1.0 };
-            c.image_fill(&f.px, f.w, f.h, area, self.mirror, false, true, 8.0, zoom);
+            c.image_fill(&f.px, f.w, f.h, area, self.mirror, false, true, 8.0, self.zoom);
             if self.grid {
                 let line = rgba(255, 255, 255, 0.5);
                 for i in 1..3 {
@@ -601,9 +667,9 @@ impl AppState {
             let l = (area.left + area.right - mw) / 2.0;
             let mut lines: Vec<String> = Vec::new();
             for para in b.split('\n') {
-                lines.extend(wrap(&c, para, &body, mw));
+                lines.extend(wrap(c, para, &body, mw));
             }
-            let total = 70.0 + 44.0 + lines.len() as f32 * 20.0;
+            let total = 70.0 + 44.0 + lines.len() as f32 * 20.0 + 48.0;
             let mut y = cy - total / 2.0;
             c.text("\u{E722}", &icons_huge, rect(l, y, l + mw, y + 60.0), dim);
             y += 70.0;
@@ -612,6 +678,15 @@ impl AppState {
             for ln in lines {
                 c.text(&ln, &body, rect(l, y, l + mw, y + 20.0), dim);
                 y += 20.0;
+            }
+            if !self.no_hw {
+                y += 16.0;
+                let mid = (area.left + area.right) / 2.0;
+                let rr = rect(mid - 64.0, y, mid + 64.0, y + 34.0);
+                c.fill(rr, 6.0, if pressed == Some(Hit::Retry) { press_bg } else if hover == Some(Hit::Retry) { rgba(255, 255, 255, 0.14) } else { rgba(255, 255, 255, 0.09) });
+                c.stroke(rr, 6.0, rgba(255, 255, 255, 0.16), 1.0);
+                c.text("Try again", &body, rr, white);
+                hits.push((rr, Hit::Retry));
             }
         }
 
@@ -668,6 +743,11 @@ impl AppState {
                 c.text(&d.to_string(), &badge, br, rgba(0, 0, 0, 1.0));
             }
             icon_btn(&mut hits, 24.0, ly + 20.0, "\u{E8A3}", Hit::Zoom, true);
+            if self.zoom > 1.01 && !self.zoom_open {
+                let zr = rect(4.0, ly + 36.0, 44.0, ly + 50.0);
+                c.fill(zr, 7.0, accent());
+                c.text(&format!("{:.1}x", self.zoom), &badge, zr, white);
+            }
             if self.zoom_open {
                 // Zoom flyout: vertical slider from 1x (bottom) to 4x (top).
                 let fr = rect(52.0, ly - 86.0, 100.0, ly + 106.0);
@@ -763,7 +843,6 @@ impl AppState {
         let _ = icons_s;
 
         self.hits = hits;
-        c.blit(hdc);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
@@ -913,11 +992,10 @@ fn activate(h: HWND, hit: Hit) {
                     s.open_camera(n);
                     s.redraw();
                 }
-                Hit::Timer => {
-                    s.delay_idx = (s.delay_idx + 1) % DELAYS.len();
-                    let _ = crate::reg::set_our_dword("CameraTimer", s.delay_idx as u32);
-                    let d = DELAYS[s.delay_idx];
-                    s.say(if d == 0 { "Photo timer off".to_string() } else { format!("Photo timer {d} seconds") });
+                Hit::Retry => {
+                    let cur = s.cam_idx;
+                    s.open_camera(cur);
+                    s.redraw();
                 }
                 _ => {}
             });
@@ -942,6 +1020,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         match msg {
             WM_ERASEBKGND => LRESULT(1),
             WM_SIZE => {
+                if wp.0 == 1 {
+                    Canvas::release_cached_and_trim();
+                    return LRESULT(0);
+                }
                 let pw = (lp.0 & 0xFFFF) as u16 as f32;
                 let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
                 with(|s| {
@@ -1030,7 +1112,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             WM_MOUSEWHEEL => {
                 let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
                 with(|s| {
-                    if s.mode == Mode::Photo && s.frame.is_some() {
+                    if s.frame.is_some() {
                         s.zoom = (((s.zoom + 0.1 * delta) * 10.0).round() / 10.0).clamp(1.0, 4.0);
                         s.redraw();
                     }
@@ -1165,7 +1247,9 @@ pub fn run() -> i32 {
     // SAFETY: our window.
     let wdpi = unsafe {
         let _ = GetClientRect(hwnd, &mut cr);
-        SetTimer(Some(hwnd), TIMER_FRAME, 33, None);
+        if !no_hw {
+            SetTimer(Some(hwnd), TIMER_FRAME, 33, None);
+        }
         GetDpiForWindow(hwnd).max(96) as f32 / 96.0
     };
     let mut st = Box::new(AppState {
