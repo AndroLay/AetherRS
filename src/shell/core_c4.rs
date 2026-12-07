@@ -1285,11 +1285,13 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            if pi == 0 && MODE.get() == MODE_DOCK {
-                // kilau bibir dok mengikuti kursor (render hanya saat bergerak > 2 px)
+            if (pi == 0 && MODE.get() == MODE_DOCK) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED) {
+                // kilau bibir dok/segmen mengikuti kursor (render hanya saat bergerak > 2 px)
                 let nx = lp_x(lp) as f32;
                 let hx = DOCK_HX.get();
-                if hx < 0.0 || (nx - hx).abs() > sf(2.0) {
+                let hp = super::state::DOCK_HPILL.get();
+                if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(2.0) {
+                    super::state::DOCK_HPILL.set(pi);
                     DOCK_HX.set(nx);
                     let _ = w12_invalidate(h, None, false);
                 }
@@ -1370,7 +1372,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 WG_HOVER.set(-1);
                 let _ = w12_invalidate(h, None, false);
             }
-            if pi == 0 && DOCK_HX.get() >= 0.0 {
+            if super::state::DOCK_HPILL.get() == pi && DOCK_HX.get() >= 0.0 {
+                super::state::DOCK_HPILL.set(-1);
                 DOCK_HX.set(-1.0);
                 let _ = w12_invalidate(h, None, false);
             }

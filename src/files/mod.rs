@@ -20,6 +20,7 @@ pub mod openwith;
 pub(crate) mod ctxmenu;
 pub(crate) mod details;
 pub(crate) mod sidebar;
+pub(crate) mod tags;
 pub mod term;
 pub mod thumbs;
 pub mod viewstate;

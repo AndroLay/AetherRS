@@ -39,6 +39,7 @@ enum Hit {
     Search,
     Row(usize),
     Opt(usize, usize),
+    Slider(usize, f32, f32),
     Reset,
 }
 
@@ -100,6 +101,7 @@ struct App {
     focus: Option<usize>,
     kb_focus: bool,
     hot: Option<Hit>,
+    drag_slider: Option<(usize, f32, f32)>,
     status: String,
     status_ok: bool,
     reset_armed: bool,
@@ -322,7 +324,9 @@ impl App {
             self.page_t0 = None;
             return;
         }
-        self.anim_t = Some(std::time::Instant::now());
+        if self.anim_t.is_none() {
+            self.anim_t = Some(std::time::Instant::now());
+        }
         if !self.anim_boost {
             self.anim_boost = true;
             aether_core::anim::boost_begin();
@@ -351,7 +355,8 @@ impl App {
         let dt = self
             .anim_t
             .map(|p| now.duration_since(p).as_secs_f32())
-            .unwrap_or(0.008);
+            .unwrap_or(0.008)
+            .clamp(0.001, 0.033);
         self.anim_t = Some(now);
 
         let mut active = false;
@@ -359,7 +364,7 @@ impl App {
         if d.abs() < 0.35 {
             self.scroll = self.scroll_to;
         } else {
-            self.scroll = aether_core::anim::exp_smooth(self.scroll, self.scroll_to, 20.0, dt);
+            self.scroll = aether_core::anim::exp_smooth(self.scroll, self.scroll_to, 13.5, dt);
             active = true;
         }
         if let Some(t0) = self.page_t0 {
@@ -515,6 +520,17 @@ impl App {
                         let next = opt.unwrap_or((cur + 1) % opts.len());
                         Err((model::set_live_choice(*id, next), true))
                     }
+                    Kind::Slider { min, max, unit, .. } => {
+                        let cur = self.store.slider(it);
+                        let next = opt.map(|v| v as i32).unwrap_or(cur).clamp(*min, *max);
+                        if next == cur {
+                            Ok(None)
+                        } else if self.store.set_slider(it, next) {
+                            Ok(Some(format!("{title}: {next}{unit}")))
+                        } else {
+                            Err((format!("Could not write {}", self.store.ini.display()), false))
+                        }
+                    }
                     Kind::Action(a) => Err((model::run_action(*a), true)),
                 }
             }
@@ -578,6 +594,11 @@ impl App {
             Kind::SmartPreset => {
                 let cur = model::smart_preset_state(&self.store) as i32;
                 let next = (cur + delta).clamp(0, 2) as usize;
+                self.activate(e, Some(next));
+            }
+            Kind::Slider { min, max, .. } => {
+                let cur = self.store.slider(self.item(p, i));
+                let next = (cur + delta * 5).clamp(*min, *max) as usize;
                 self.activate(e, Some(next));
             }
             _ => {}
@@ -748,11 +769,18 @@ impl App {
                 self.focus = Some(e);
                 self.activate(e, Some(o));
             }
+            Some(Hit::Slider(e, l, r)) => {
+                self.focus = Some(e);
+                self.drag_slider = Some((e, l, r));
+                self.apply_slider_x(e, l, r, x);
+                // SAFETY: capture mouse while dragging slider.
+                unsafe { let _ = SetCapture(self.h); }
+            }
             Some(Hit::Row(e)) => {
                 self.focus = Some(e);
                 let is_choice_only = matches!(
                     self.entries.get(e),
-                    Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset)
+                    Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset | Kind::Slider { .. })
                 );
                 if !is_choice_only {
                     self.activate(e, None);
@@ -763,12 +791,20 @@ impl App {
         }
     }
 
+    fn apply_slider_x(&mut self, e: usize, l: f32, r: f32, x: f32) {
+        let Some(&Entry::Row(p, i)) = self.entries.get(e) else { return };
+        let Kind::Slider { min, max, .. } = self.item(p, i).kind else { return };
+        let t = ((x - l) / (r - l).max(1.0)).clamp(0.0, 1.0);
+        let val = (min as f32 + t * (max - min) as f32).round() as i32;
+        self.activate(e, Some(val.clamp(min, max) as usize));
+    }
+
     /// Hand cursor only over clickable elements.
     fn hot_clickable(&self) -> bool {
         match self.hot {
             Some(Hit::Row(e)) => matches!(
                 self.entries.get(e),
-                Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset) && self.store.req_ok(self.item(*p, *i))
+                Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::Choice { .. } | Kind::LiveChoice { .. } | Kind::SmartPreset | Kind::Slider { .. }) && self.store.req_ok(self.item(*p, *i))
             ),
             Some(Hit::Search) | None => false,
             _ => true,
@@ -824,8 +860,7 @@ impl App {
         let Some(cv) = &self.cv else { return };
         cv.set_mica(true);
         cv.set_clip(None);
-        cv.clear_transparent();
-        cv.fill(rf(0.0, 0.0, w, h), 0.0, self.pal.bg);
+        cv.fill_clear(self.pal.bg);
         // Subtle elevated sidebar pane + crisp hairline divider
         let nav_tint = if self.dark {
             D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.16 }
@@ -926,7 +961,7 @@ impl App {
         self.fill(pill_r, 8.0, p.card);
         self.stroke(pill_r, 8.0, p.line, 1.0);
         self.circle(28.0, fy + 16.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
-        let s = if self.shell_ok { "AetherRS v0.4.0 · Active" } else { "AetherRS v0.4.0 · Standby" };
+        let s = if self.shell_ok { "AetherRS v0.4.2 · Active" } else { "AetherRS v0.4.2 · Standby" };
         self.text(s, &self.fonts.small, rf(40.0, fy, NAV_W - 20.0, fy + 32.0), p.sub);
     }
 
@@ -1017,6 +1052,7 @@ impl App {
                     + 44.0;
                 pill_w + 12.0 + 90.0
             }
+            Kind::Slider { .. } => 216.0,
             Kind::Action(_) => 120.0,
             _ => 104.0,
         };
@@ -1169,8 +1205,34 @@ impl App {
                     x += widths[o];
                 }
             }
+            Kind::Slider { min, max, unit, .. } => {
+                let val = self.store.slider(it);
+                let frac = ((val - *min) as f32 / (*max - *min).max(1) as f32).clamp(0.0, 1.0);
+                let lbl_w = 46.0;
+                let track_r = right - lbl_w - 8.0;
+                let track_l = track_r - 156.0;
+                let kx = track_l + (track_r - track_l) * frac;
+                let track_bg = rf(track_l, cy - 3.0, track_r, cy + 3.0);
+                let track_fg = rf(track_l, cy - 3.0, kx.max(track_l + 4.0), cy + 3.0);
+                self.fill(track_bg, 3.0, p.field);
+                self.fill(track_fg, 3.0, if enabled { p.accent } else { alpha(p.faint, 0.45) });
+                let is_hot = enabled
+                    && (matches!(self.hot, Some(Hit::Slider(j, _, _)) if j == e)
+                        || matches!(self.drag_slider, Some((j, _, _)) if j == e));
+                let kr = if is_hot { 9.0 } else { 7.5 };
+                self.circle(kx, cy, kr, if enabled { p.accent } else { p.faint });
+                self.circle(kx, cy, kr * 0.48, if enabled { p.on_accent } else { p.bg });
+                let vtxt = format!("{val}{unit}");
+                self.text(&vtxt, &self.fonts.center, rf(right - lbl_w, cy - 12.0, right, cy + 12.0), tc);
+                if enabled {
+                    self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 10.0, cy - 16.0, track_r + 10.0, cy + 16.0));
+                }
+            }
             Kind::Action(a) => {
                 let (label, glyph) = match a {
+                    model::Act::CheckUpdates => ("Check", '\u{E895}'),
+                    model::Act::ExportBackup => ("Export", '\u{E74E}'),
+                    model::Act::ImportBackup => ("Import", '\u{E8E5}'),
                     model::Act::ClearRunHistory => ("Clear", '\u{E74D}'),
                     model::Act::ShowDisplayInfo => ("Inspect", '\u{E7F4}'),
                     model::Act::ToggleMasterMute => ("Toggle", '\u{E767}'),
@@ -1349,6 +1411,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_MOUSEMOVE => {
             let changed = with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
+                if let Some((e, l, r)) = a.drag_slider {
+                    a.apply_slider_x(e, l, r, x);
+                    return true;
+                }
                 let hot = a.hit(x, y);
                 let c = hot != a.hot;
                 a.hot = hot;
@@ -1358,6 +1424,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut tme);
             if changed {
+                redraw(h);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let was = with_app(|a| a.drag_slider.take().is_some()).unwrap_or(false);
+            if was {
+                let _ = ReleaseCapture();
                 redraw(h);
             }
             LRESULT(0)
@@ -1384,7 +1458,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
-            with_app(|a| a.scroll_by(-delta / 120.0 * 96.0));
+            with_app(|a| {
+                a.scroll_by(-delta / 120.0 * 96.0);
+                let _ = a.anim_step();
+            });
+            redraw(h);
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -1414,7 +1493,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 T_ANIM => {
                     if !with_app(|a| a.anim_step()).unwrap_or(false) {
                         let _ = KillTimer(Some(h), T_ANIM);
+                        with_app(|a| a.anim_t = None);
                     }
+                    redraw(h);
+                    let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+                    return LRESULT(0);
                 }
                 T_CARET => {
                     // Only redraw when the text cursor is actually visible.
@@ -1487,7 +1570,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_ACTIVATE => {
             let active = (wp.0 & 0xFFFF) != 0;
             with_app(|a| {
-                // Back to the window: re-read the live shell/explorer/startup/governor status.
+                // Back to the window: refresh INI cache and live shell/explorer/startup/governor status.
+                a.store.clear_cache();
                 let sig = model::live_status_signature();
                 a.live_sig = sig;
                 a.shell_ok = sig.0;
@@ -1626,6 +1710,7 @@ pub fn run() -> i32 {
                 focus: None,
                 kb_focus: false,
                 hot: None,
+                drag_slider: None,
                 status: String::new(),
                 status_ok: true,
                 reset_armed: false,

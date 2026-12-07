@@ -1051,8 +1051,14 @@ pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
         ReleaseDC(Some(h), dc);
         (tm.tmAveCharWidth.max(1), tm.tmHeight.max(1))
     };
-    let cols = 120usize;
-    let rows = 24usize;
+    let mut prc = RECT::default();
+    let _ = unsafe { GetClientRect(frame, &mut prc) };
+    let init_w = (prc.right - prc.left).max(400);
+    let init_h = ((prc.bottom - prc.top) / 3).max(160);
+    let pad0 = (8 * dpi.max(96) + 48) / 96;
+    let hdr0 = (26 * dpi.max(96) + 48) / 96;
+    let cols = ((init_w - pad0 * 2) / cw).max(40) as usize;
+    let rows = ((init_h - hdr0 - pad0 * 2) / ch).clamp(4, 24) as usize;
     let cmd = shell_command();
     let kind = kind_of(&cmd);
     let cmd = with_cwd_report(cmd);
@@ -1310,6 +1316,15 @@ fn paint(t: &mut Term, dc: HDC) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(t.hwnd, &mut rc) };
     let (w, hgt) = (rc.right.max(1), rc.bottom.max(1));
+    let pad = t.pad();
+    let hdr = t.hdr_h();
+    if w > pad * 2 + t.cw && hgt > hdr + pad * 2 + t.ch {
+        let fit_cols = ((w - pad * 2) / t.cw).max(2) as usize;
+        let fit_rows = ((hgt - hdr - pad * 2) / t.ch).max(1) as usize;
+        if fit_cols != t.cols || fit_rows != t.rows {
+            t.resize(fit_cols, fit_rows);
+        }
+    }
     let th = theme(t.dark);
     unsafe {
         let mem = CreateCompatibleDC(Some(dc));
@@ -1597,9 +1612,9 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TERM_DATA => {
             if lp.0 != 0 {
                 let data = Box::from_raw(lp.0 as *mut Vec<u8>);
-                let was_at_bottom = t.view == 0;
                 t.feed(&data);
-                if was_at_bottom {
+                // Always keep the viewport pinned to the latest output / typing prompt unless the user is actively dragging the scrollbar.
+                if t.sb_drag.is_none() {
                     t.view = 0;
                 }
                 invalidate(h);

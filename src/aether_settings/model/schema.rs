@@ -210,6 +210,8 @@ pub enum Kind {
     SmartModule(ModuleId),
     /// 1-click Smart RAM Preset bar (`Max RAM Saver` | `Side by Side` | `Windows 11 Only`).
     SmartPreset,
+    /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
+    Slider { def: i32, min: i32, max: i32, unit: &'static str },
     /// Action button.
     Action(Act),
 }
@@ -260,6 +262,10 @@ pub enum Act {
     ApplyWidgetPreset(&'static str),
     /// Check GitHub Releases natively via WinHttp for a newer AetherRS version.
     CheckUpdates,
+    /// Export all AetherRS settings, widgets, tags, and session into a single backup file.
+    ExportBackup,
+    /// Restore all AetherRS settings, widgets, tags, and session from a backup file.
+    ImportBackup,
     /// Pick a desktop wallpaper image via Windows File Open dialog (updates Windows & AetherRS).
     ChooseWallpaper,
     /// Pick a slideshow folder via Windows Folder picker (writes Windows `SlideshowDirectoryPath1` & switches to Slideshow).
@@ -498,7 +504,19 @@ pub fn pages() -> Vec<Page> {
                     "Check for AetherRS updates",
                     "Query GitHub Releases natively via WinHttp and compare against the installed version",
                 )
-                .g("Updates"),
+                .g("Backup & Updates"),
+                act(
+                    Act::ExportBackup,
+                    "Export settings backup",
+                    "Save settings.ini, widgets.ini, file-tags.ini, and shortcuts into AetherRS-Backup.aether on Desktop",
+                )
+                .g("Backup & Updates"),
+                act(
+                    Act::ImportBackup,
+                    "Import settings backup",
+                    "Restore all AetherRS configuration files from Desktop\\AetherRS-Backup.aether",
+                )
+                .g("Backup & Updates"),
             ],
         },
         Page {
@@ -512,6 +530,18 @@ pub fn pages() -> Vec<Page> {
                     opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Follow Windows")],
                 })
                 .g("Colors"),
+                item("files", "surface", "File Explorer surface", "Choose Mica, Glassmorphism (Acrylic), or Solid backdrop for AetherRS File Explorer", Kind::Choice {
+                    def: "mica",
+                    opts: &[("mica", "Mica"), ("glass", "Glassmorphism"), ("solid", "Solid")],
+                })
+                .g("File Explorer"),
+                item("files", "opacity", "File Explorer opacity", "Drag freely from 20% translucent glass to 100% solid", Kind::Slider {
+                    def: 100,
+                    min: 20,
+                    max: 100,
+                    unit: "%",
+                })
+                .g("File Explorer"),
                 t("shell", "glass", "Glass effect", "Mica/glass background on the dock and panels (also off while Windows Transparency effects is off)", true).g("Effects"),
                 t("shell", "small", "Small icons", "More compact dock and pills", false).g("Effects"),
                 live_choice(
@@ -606,9 +636,11 @@ pub fn pages() -> Vec<Page> {
                     opts: &[("0", "Auto"), ("1", "Live screen"), ("2", "Static wallpaper"), ("3", "Solid")],
                 })
                 .g("Appearance"),
-                item("shell", "tbopacity", "Taskbar opacity", "Transparency strength of the taskbar (0% clear glass to 100% opaque)", Kind::Choice {
-                    def: "70",
-                    opts: &[("0", "0%"), ("25", "25%"), ("50", "50%"), ("70", "70%"), ("85", "85%"), ("100", "100%")],
+                item("shell", "tbopacity", "Taskbar opacity", "Drag freely from 0% clear glass to 100% solid opaque", Kind::Slider {
+                    def: 70,
+                    min: 0,
+                    max: 100,
+                    unit: "%",
                 })
                 .g("Appearance"),
                 item("shell", "tbcolormode", "Taskbar color", "Adapt color from wallpaper, keep neutral theme surface, or pick a custom solid tint", Kind::Choice {
@@ -707,9 +739,11 @@ pub fn pages() -> Vec<Page> {
                     opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent"), ("4", "Custom")],
                 })
                 .g("Appearance"),
-                item("shell", "notchopacity", "Notch opacity", "Transparency level for the Aether Island surface (synced with Notch settings)", Kind::Choice {
-                    def: "84",
-                    opts: &[("40", "40%"), ("60", "60%"), ("75", "75%"), ("84", "84%"), ("100", "100%")],
+                item("shell", "notchopacity", "Notch opacity", "Drag freely from 0% clear glass to 100% solid opaque (synced with Notch)", Kind::Slider {
+                    def: 84,
+                    min: 0,
+                    max: 100,
+                    unit: "%",
                 })
                 .g("Appearance"),
                 item("shell", "notchcolor", "Notch custom color", "Color tint when Notch appearance is set to Custom", Kind::Choice {

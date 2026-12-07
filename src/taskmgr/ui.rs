@@ -33,6 +33,7 @@ const T_SAMPLE: usize = 1;
 const T_STATUS: usize = 2;
 const T_INIT: usize = 3;
 const T_HEAVY: usize = 4;
+const T_SCROLL: usize = 5;
 const WM_TRAY: u32 = WM_APP + 10;
 const TRAY_ID: u32 = 1;
 const ID_SEARCH: usize = 100;
@@ -271,6 +272,8 @@ pub(super) struct App {
     pub filter: String,
     pub sel: [String; 8],
     pub scroll: [f32; 8],
+    pub scroll_to: [f32; 8],
+    pub scroll_t: Option<std::time::Instant>,
     pub sort: [(usize, bool); 8],
     pub expanded: HashSet<String>,
     pub collapsed_sections: HashSet<String>,
@@ -1028,6 +1031,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.filter = window_text(a.search);
                     let i = page_index(a.page);
                     a.scroll[i] = 0.0;
+                    a.scroll_to[i] = 0.0;
                 });
                 redraw(h);
             }
@@ -1051,6 +1055,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let max_s = (content - view).max(0.0);
                     let pi = page_index(a.page);
                     a.scroll[pi] = (sscroll + (y - sy) * max_s / span).clamp(0.0, max_s);
+                    a.scroll_to[pi] = a.scroll[pi];
                     return true;
                 }
                 let hot = a.hit(x, y);
@@ -1107,6 +1112,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         let pi = page_index(a.page);
                         let frac = ((y - track_top - thumb_h / 2.0) / span).clamp(0.0, 1.0);
                         a.scroll[pi] = frac * max_s;
+                        a.scroll_to[pi] = a.scroll[pi];
                         a.sb_drag = Some((y, a.scroll[pi]));
                         need_capture = true;
                         return;
@@ -1180,8 +1186,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
-            with_app(|a| a.scroll_by(-delta / 120.0 * 3.0 * ROW_H));
-            redraw(h);
+            let anim = with_app(|a| a.scroll_by(-delta / 120.0 * 3.0 * ROW_H)).unwrap_or(false);
+            if anim {
+                let _ = SetTimer(Some(h), T_SCROLL, aether_core::anim::frame_ms(), None);
+            } else {
+                redraw(h);
+            }
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -1216,6 +1226,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 T_STATUS => {
                     let _ = KillTimer(Some(h), T_STATUS);
                     with_app(|a| a.status.clear());
+                    redraw(h);
+                }
+                T_SCROLL => {
+                    let keep = with_app(|a| a.scroll_step()).unwrap_or(false);
+                    if !keep {
+                        let _ = KillTimer(Some(h), T_SCROLL);
+                    }
                     redraw(h);
                 }
                 _ => {}
@@ -1495,6 +1512,8 @@ pub fn run() -> i32 {
                 filter: String::new(),
                 sel: Default::default(),
                 scroll: [0.0; 8],
+                scroll_to: [0.0; 8],
+                scroll_t: None,
                 sort: [(0, false); 8],
                 expanded: HashSet::new(),
                 collapsed_sections: HashSet::new(),

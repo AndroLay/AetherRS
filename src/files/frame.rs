@@ -664,13 +664,30 @@ fn fm_run_loop() {
     }
 }
 
-/// FmOpenFromCommandLine (aetherfiles.cpp:621-627): parse "[/select,]<path>" then open a window. No path = Home.
+/// FmOpenFromCommandLine (aetherfiles.cpp:621-627): parse "[/select,]<path>" then open a window. No path = restore session or Home.
 pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
     let mut buf = [0u16; 1024];
     let mut sel = false;
     let n = w12_fm_parse_args(Some(cmd), &mut buf, Some(&mut sel));
-    let path = if n > 0 { Some(from_wide(&buf)) } else { None };
-    fm_open(path.as_deref(), sel).is_some()
+    if n > 0 {
+        let path = from_wide(&buf);
+        return fm_open(Some(path.as_str()), sel).is_some();
+    }
+    let saved = crate::files::tags::load_session();
+    let first = saved.first().map(|s| s.as_str());
+    let Some(hwnd) = fm_open(first, false) else {
+        return false;
+    };
+    if saved.len() > 1 {
+        for p in saved.iter().skip(1).take(6) {
+            let p_clone = p.clone();
+            crate::files::app::fm_with_win(hwnd, |w| {
+                fm_new_tab(w);
+                crate::files::app::fm_navigate_to(w, &p_clone, false);
+            });
+        }
+    }
+    true
 }
 
 /// Whether the `explorer.exe` process is running (process snapshot).

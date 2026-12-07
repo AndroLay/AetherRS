@@ -651,10 +651,33 @@ impl App {
 
     // ------------------------------------------------------------------ input
 
-    pub fn scroll_by(&mut self, d: f32) {
+    pub fn scroll_by(&mut self, d: f32) -> bool {
         let (view, content) = self.table_h.get();
         let i = page_index(self.page);
-        self.scroll[i] = (self.scroll[i] + d).clamp(0.0, (content - view).max(0.0));
+        let max_s = (content - view).max(0.0);
+        self.scroll_to[i] = (self.scroll_to[i] + d).clamp(0.0, max_s);
+        if aether_core::anim::is_enabled() {
+            self.scroll_t = Some(std::time::Instant::now());
+            true
+        } else {
+            self.scroll[i] = self.scroll_to[i];
+            false
+        }
+    }
+
+    pub fn scroll_step(&mut self) -> bool {
+        let i = page_index(self.page);
+        let now = std::time::Instant::now();
+        let dt = self.scroll_t.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(0.016).min(0.05);
+        self.scroll_t = Some(now);
+        self.scroll[i] = aether_core::anim::exp_smooth(self.scroll[i], self.scroll_to[i], 18.0, dt);
+        if (self.scroll[i] - self.scroll_to[i]).abs() < 0.5 {
+            self.scroll[i] = self.scroll_to[i];
+            self.scroll_t = None;
+            false
+        } else {
+            true
+        }
     }
 
     pub fn click(&mut self, x: f32, y: f32, dbl: bool) {

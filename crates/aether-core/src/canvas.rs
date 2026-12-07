@@ -210,6 +210,29 @@ impl Canvas {
         px.fill(0);
     }
 
+    /// Clear the entire canvas to a single premultiplied color in one fast `slice::fill` (ideal for Mica tints).
+    pub fn fill_clear(&self, c: Color) {
+        let a = c8(c.a);
+        let packed = if a == 0 {
+            0
+        } else if a >= 255 {
+            (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b)
+        } else if self.mica.get() {
+            let sr = (c8(c.r) * a + 128) >> 8;
+            let sg = (c8(c.g) * a + 128) >> 8;
+            let sb = (c8(c.b) * a + 128) >> 8;
+            (a << 24) | (sr << 16) | (sg << 8) | sb
+        } else {
+            let sr = (c8(c.r) * a + 128) >> 8;
+            let sg = (c8(c.g) * a + 128) >> 8;
+            let sb = (c8(c.b) * a + 128) >> 8;
+            (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb
+        };
+        // SAFETY: bits points to the DIB's w*h pixels.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
+        px.fill(packed);
+    }
+
     fn px(&self, v: f32) -> f32 {
         v * self.scale
     }
@@ -327,7 +350,19 @@ impl Canvas {
         let y1 = ((b + pad).ceil() as i32).min(cb);
         // Middle band without corners: pixels inside are fully filled (fill) or empty (outline).
         let inner = rad.max(sw.unwrap_or(0.0)) + 1.0;
-        let solid = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
+        let sr = c8(c.r);
+        let sg = c8(c.g);
+        let sb = c8(c.b);
+        let base_a = c8(c.a);
+        if base_a == 0 {
+            return;
+        }
+        let inv_base = 255 - base_a;
+        let sr_a = sr * base_a;
+        let sg_a = sg * base_a;
+        let sb_a = sb * base_a;
+        let mica = self.mica.get();
+        let solid = (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb;
         // Use precomputed quarter-corner alpha mask for filled rounded rects with common integer radii.
         let cached_rad = if sw.is_none() {
             let rounded = rad.round();
@@ -340,29 +375,47 @@ impl Canvas {
             None
         };
         let mask_opt = cached_rad.map(|r| (r + 2, Self::corner_mask(r)));
+        let mid_end = ((rr - inner).ceil() as i32).min(x1);
         for y in y0..y1 {
             let py = y as f32 + 0.5;
             let band = py > t + inner && py < b - inner;
             let row = (y * self.w) as usize;
-            let mut skip_to = x0;
-            for x in x0..x1 {
-                if x < skip_to {
-                    continue;
-                }
+            let mut x = x0;
+            while x < x1 {
                 let pxx = x as f32 + 0.5;
-                if band && pxx > l + inner && pxx < rr - inner {
+                if band && pxx > l + inner && x < mid_end {
                     if sw.is_none() {
-                        if c.a >= 1.0 {
-                            // Fill the row's middle span at once.
-                            let end = ((rr - inner).ceil() as i32).min(x1);
-                            // SAFETY: span [x, end) lies inside the clip and this row.
-                            let span = unsafe { std::slice::from_raw_parts_mut(self.bits.add(row + x as usize), (end - x) as usize) };
+                        // SAFETY: span [x, mid_end) lies inside the clip and this row.
+                        let span = unsafe { std::slice::from_raw_parts_mut(self.bits.add(row + x as usize), (mid_end - x) as usize) };
+                        if base_a >= 255 {
                             span.fill(solid);
-                            skip_to = end;
+                        } else if mica {
+                            for p in span.iter_mut() {
+                                let d = *p;
+                                let da = (d >> 24) & 0xFF;
+                                let dr = (d >> 16) & 0xFF;
+                                let dg = (d >> 8) & 0xFF;
+                                let db = d & 0xFF;
+                                let oa = (base_a + ((da * inv_base + 128) >> 8)).min(255);
+                                let or = ((sr_a + dr * inv_base + 128) >> 8).min(255);
+                                let og = ((sg_a + dg * inv_base + 128) >> 8).min(255);
+                                let ob = ((sb_a + db * inv_base + 128) >> 8).min(255);
+                                *p = (oa << 24) | (or << 16) | (og << 8) | ob;
+                            }
                         } else {
-                            self.blend(row + x as usize, c, 1.0);
+                            for p in span.iter_mut() {
+                                let d = *p;
+                                let dr = (d >> 16) & 0xFF;
+                                let dg = (d >> 8) & 0xFF;
+                                let db = d & 0xFF;
+                                let or = ((sr_a + dr * inv_base + 128) >> 8).min(255);
+                                let og = ((sg_a + dg * inv_base + 128) >> 8).min(255);
+                                let ob = ((sb_a + db * inv_base + 128) >> 8).min(255);
+                                *p = (0xFFu32 << 24) | (or << 16) | (og << 8) | ob;
+                            }
                         }
                     }
+                    x = mid_end;
                     continue;
                 }
                 let qx = (pxx - cx).abs() - hx;
@@ -391,6 +444,7 @@ impl Canvas {
                 if cov > 0.0 {
                     self.blend(row + x as usize, c, cov);
                 }
+                x += 1;
             }
         }
     }
@@ -480,17 +534,45 @@ impl Canvas {
             }
             return;
         }
-        // Translucent/Mica backdrop: save pixels, render white mask on black via GDI, restore and premultiplied-blend.
-        let rw = (x1 - x0) as usize;
+        // Translucent/Mica backdrop: tighten horizontal bounds to actual text extent so we don't
+        // save/zero/restore 650px of empty space for an 80px label, then blend with pure integer math.
+        let (tx0, tx1) = unsafe {
+            let old = SelectObject(self.dc, f.h_aa.0.into());
+            let mut sz = SIZE::default();
+            let ok = GetTextExtentPoint32W(self.dc, &u, &mut sz).as_bool();
+            SelectObject(self.dc, old);
+            if ok && sz.cx > 0 {
+                let tw = sz.cx + 6;
+                if f.center {
+                    let mid = (rc.left + rc.right) / 2;
+                    ((mid - tw / 2 - 2).max(x0), (mid + tw / 2 + 4).min(x1))
+                } else {
+                    (x0, (rc.left + tw).min(x1))
+                }
+            } else {
+                (x0, x1)
+            }
+        };
+        if tx1 <= tx0 {
+            return;
+        }
+        let rw = (tx1 - tx0) as usize;
         let rh = (y1 - y0) as usize;
         let mut saved = self.scratch.borrow_mut();
         saved.clear();
         saved.reserve(rw * rh);
-        // SAFETY: x0..x1, y0..y1 lie inside [0..w, 0..h).
+        let sr = c8(c.r);
+        let sg = c8(c.g);
+        let sb = c8(c.b);
+        let base_a = c8(c.a);
+        if base_a == 0 {
+            return;
+        }
+        // SAFETY: tx0..tx1, y0..y1 lie inside [0..w, 0..h).
         unsafe {
             for y in y0..y1 {
                 let row = (y * self.w) as usize;
-                let sl = std::slice::from_raw_parts_mut(self.bits.add(row + x0 as usize), rw);
+                let sl = std::slice::from_raw_parts_mut(self.bits.add(row + tx0 as usize), rw);
                 saved.extend_from_slice(sl);
                 sl.fill(0);
             }
@@ -500,25 +582,41 @@ impl Canvas {
             SetTextColor(self.dc, COLORREF(0x00FF_FFFF));
             DrawTextW(self.dc, &mut u, &mut rc, fmt);
             SelectObject(self.dc, old);
-            static GAMMA_LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
-            let lut = GAMMA_LUT.get_or_init(|| {
-                let mut t = [0.0f32; 256];
+            static GAMMA_U8: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+            let lut = GAMMA_U8.get_or_init(|| {
+                let mut t = [0u32; 256];
                 for (i, slot) in t.iter_mut().enumerate() {
-                    *slot = (i as f32 / 255.0).powf(0.94);
+                    *slot = ((i as f32 / 255.0).powf(0.94) * 255.0 + 0.5) as u32;
                 }
                 t
             });
             for (dy, y) in (y0..y1).enumerate() {
                 let row = (y * self.w) as usize;
-                for (dx, x) in (x0..x1).enumerate() {
-                    let idx = row + x as usize;
+                let srow = dy * rw;
+                for dx in 0..rw {
+                    let idx = row + tx0 as usize + dx;
                     let mask = *self.bits.add(idx);
-                    *self.bits.add(idx) = saved[dy * rw + dx];
-                    if (mask & 0x00FF_FFFF) != 0 {
-                        let g = ((mask >> 8) & 0xFF) as usize;
-                        let cov = lut[g];
-                        if cov > 0.004 {
-                            self.blend(idx, c, cov);
+                    let d = saved[srow + dx];
+                    if (mask & 0x00FF_FFFF) == 0 {
+                        *self.bits.add(idx) = d;
+                    } else {
+                        let cov = lut[((mask >> 8) & 0xFF) as usize];
+                        let a = (cov * base_a + 128) >> 8;
+                        if a == 0 {
+                            *self.bits.add(idx) = d;
+                        } else if a >= 255 {
+                            *self.bits.add(idx) = (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb;
+                        } else {
+                            let inv = 255 - a;
+                            let da = (d >> 24) & 0xFF;
+                            let dr = (d >> 16) & 0xFF;
+                            let dg = (d >> 8) & 0xFF;
+                            let db = d & 0xFF;
+                            let oa = (a + ((da * inv + 128) >> 8)).min(255);
+                            let or = ((sr * a + dr * inv + 128) >> 8).min(255);
+                            let og = ((sg * a + dg * inv + 128) >> 8).min(255);
+                            let ob = ((sb * a + db * inv + 128) >> 8).min(255);
+                            *self.bits.add(idx) = (oa << 24) | (or << 16) | (og << 8) | ob;
                         }
                     }
                 }

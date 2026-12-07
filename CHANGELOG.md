@@ -2,6 +2,31 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
+## [0.4.2] - 2026-12-08
+
+### Added
+- **Compact Centered 3-Island Segmented Taskbar**: refined compact floating pill geometry with balanced spacing across Start/Apps, Center Dock, and System Tray islands.
+- **File Explorer (`aetherfiles`) Power Features**:
+  - **File Tags**: color tags stored in `%LOCALAPPDATA%\AetherRS\file-tags.ini`, sidebar `Tags` tree section, right-click `Add / Remove tag...`, and direct in-Explorer file opening via `IExplorerBrowser::FillFromObject`.
+  - **Quick Look (`Space`)**: instant rounded Mica preview popup for selected files (`Enter` to open, `Space`/`Esc` to dismiss).
+  - **Native ZIP Compress / Extract**: right-click `Compress to ZIP` and `Extract here` via native `tar.exe` without flashing console windows.
+  - **Glassmorphism / Mica / Solid Surface + 20–100% Opacity**: customizable Explorer backdrop and transparency in Settings.
+  - **Tab Session Restore**: automatically restores open Explorer tabs across restarts when launched without explicit folder arguments.
+- **Universal 0–100% Opacity Sliders & 1-Click Backup/Restore (`aethersettings`)**:
+  - Smooth draggable sliders (`0–100%`) for Taskbar Opacity, Notch Opacity, and File Explorer Opacity (`20–100%`).
+  - Export/Import portable backup (`Desktop\AetherRS-Backup.aether`) covering `settings.ini`, `widgets.ini`, `file-tags.ini`, `start-links.ini`, and `files-session.txt`.
+- **Flexible Pomodoro Timer (`aetherclock`)**: unrestricted 1–999 min Focus & Rest durations, quick presets (`25/5`, `50/10`, `90/20`), phase switcher, and automatic Focus ↔ Rest transitions.
+- **Screen & Image Color Picker (`aethersnip`)**: `Pick` toolbar tool and `C` hotkey to sample pixels and copy `#RRGGBB` directly to clipboard.
+- **Comprehensive English Technical Overview**: added `docs/AETHERRS_OVERVIEW.md` covering architecture, safety guarantees, all 12 Settings pages, modules, benchmarks, and trade-offs.
+
+### Fixed & Optimized
+- **Taskbar Maximized Window Restore**: clicking a maximized app in the taskbar minimizes it and clicking again reliably restores it maximized (`SW_SHOWMAXIMIZED` via `GetWindowPlacement` / `WPF_RESTORETOMAXIMIZED`).
+- **Silky-Smooth Scrolling & Frame Pacing (`aether-core::Canvas`, `aethersettings`, `aetherfiles`, `aethertaskmgr`)**:
+  - Added `Canvas::fill_clear`, integer span blending for translucent rounded rects, hollow `stroke` interior skipping, and tight-bound integer Mica text compositing.
+  - Added in-memory INI cache in `Store` and 750 ms TTL cache for live process/startup status in `aethersettings` (eliminating per-frame disk reads and `CreateToolhelp32Snapshot` stalls).
+  - Added smooth kinetic wheel scrolling in `aetherfiles` sidebar and `aethertaskmgr` tables, plus immediate `UpdateWindow` frame presentation in `aethersettings`.
+- **File Explorer Embedded Terminal (`F4`)**: synced ConPTY initial and live row height with actual panel dimensions and pinned output viewport (`t.view = 0`) so the prompt and typing line stay visible at the bottom.
+
 ## [0.4.1] - 2026-12-07
 
 ### Release Readiness, Installer & Efficiency

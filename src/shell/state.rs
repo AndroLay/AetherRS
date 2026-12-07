@@ -446,6 +446,7 @@ pub static POP_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static QUIET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static PANEL_OPEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DOCK_HX: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
+pub static DOCK_HPILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static GLOW: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static FG_RECT: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));

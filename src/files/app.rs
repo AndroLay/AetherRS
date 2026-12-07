@@ -717,6 +717,21 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
 /// FmNavigateTo: translate the address text into a PIDL, then open it in the active tab.
 /// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
+    if let Some(tag) = text.trim().strip_prefix(crate::files::tags::TAG_URI_PREFIX) {
+        let tag = tag.trim();
+        let eb_opt = fm_active(w).and_then(|t| t.eb.clone());
+        if let Some(eb) = eb_opt {
+            let cnt = crate::files::tags::fill_browser_with_tag(&eb, tag);
+            let msg = if cnt > 0 {
+                format!("Tag '{}' · {} item(s) — double-click any file to open", tag, cnt)
+            } else {
+                format!("Tag '{}' has no files yet — right-click any file to add a tag", tag)
+            };
+            fm_status(w, &msg, false);
+            return true;
+        }
+        return false;
+    }
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
     // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (aetherfiles.cpp:328).
