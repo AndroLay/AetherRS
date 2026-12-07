@@ -63,6 +63,7 @@ enum Tool {
     RectShape,
     Arrow,
     Eraser,
+    PickColor,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -263,6 +264,29 @@ fn save_png_wic(path: &Path, img: &ImageBuf) -> bool {
     }
     let _ = unsafe { frame.Commit() };
     unsafe { enc.Commit() }.is_ok()
+}
+
+fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+            let _ = CloseClipboard();
+            return false;
+        };
+        let ptr = GlobalLock(hmem) as *mut u16;
+        if !ptr.is_null() {
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(hmem);
+            let _ = SetClipboardData(13u32 /* CF_UNICODETEXT */, Some(windows::Win32::Foundation::HANDLE(hmem.0)));
+        }
+        let _ = CloseClipboard();
+    }
+    true
 }
 
 fn copy_image_to_clipboard(hwnd: HWND, img: &ImageBuf) -> bool {
@@ -564,6 +588,7 @@ impl AppState {
             (Tool::RectShape, "Box", 42.0),
             (Tool::Arrow, "Arrow", 52.0),
             (Tool::Eraser, "Erase", 48.0),
+            (Tool::PickColor, "Pick", 44.0),
         ] {
             draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + w, bottom: 42.0 }, lbl, self.tool == t, Hit::Tool(t));
             x += w + 5.0;
@@ -770,6 +795,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                         img.px.copy_from_slice(&st.preview_base);
                                         img.draw_arrow(start.0, start.1, ix, iy, rad.max(2), rgb);
                                     }
+                                    Tool::PickColor => {}
                                 }
                             }
                             st.last_pt = (ix, iy);
@@ -850,6 +876,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         return;
                     }
                     if let Some((ix, iy)) = st.dip_to_img(dx, dy) {
+                        if st.tool == Tool::PickColor {
+                            if let Some(img) = &st.img {
+                                if ix >= 0 && iy >= 0 && ix < img.w && iy < img.h {
+                                    let idx = (iy * img.w + ix) as usize;
+                                    if let Some(&px) = img.px.get(idx) {
+                                        let r = ((px >> 16) & 0xFF) as u8;
+                                        let g = ((px >> 8) & 0xFF) as u8;
+                                        let b = (px & 0xFF) as u8;
+                                        let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                                        let _ = copy_text_to_clipboard(h, &hex);
+                                        st.status = format!("Picked {hex}  RGB({r}, {g}, {b}) — copied to clipboard");
+                                        let _ = InvalidateRect(Some(h), None, false);
+                                    }
+                                }
+                            }
+                            return;
+                        }
                         if let Some(img) = st.img.as_mut() {
                             st.undo.push(img.px.clone());
                             if st.undo.len() > 20 {
@@ -981,6 +1024,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 });
+                return LRESULT(0);
+            } else if !ctrl && vk == b'C' as u16 {
+                // Sample color directly under screen cursor and copy #RRGGBB to clipboard.
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() {
+                    let sdc = GetDC(None);
+                    let col = windows::Win32::Graphics::Gdi::GetPixel(sdc, pt.x, pt.y).0;
+                    let _ = ReleaseDC(None, sdc);
+                    let r = (col & 0xFF) as u8;
+                    let g = ((col >> 8) & 0xFF) as u8;
+                    let b = ((col >> 16) & 0xFF) as u8;
+                    let hex = format!("#{r:02X}{g:02X}{b:02X}");
+                    let _ = copy_text_to_clipboard(h, &hex);
+                    STATE.with(|c| {
+                        if let Some(st) = c.borrow_mut().as_mut() {
+                            st.status = format!("Screen color {hex}  RGB({r}, {g}, {b}) — copied");
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    });
+                }
                 return LRESULT(0);
             } else if ctrl && vk == b'C' as u16 {
                 STATE.with(|c| {

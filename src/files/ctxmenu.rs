@@ -113,6 +113,27 @@ fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
     openwith::activate_file(frame_hwnd, &path)
 }
 
+fn try_quick_look_selected(frame_hwnd: HWND) -> bool {
+    let focused = unsafe { GetFocus() };
+    if class_name(focused).eq_ignore_ascii_case("Edit") {
+        return false;
+    }
+    let sv = fm_with_win(frame_hwnd, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten();
+    let Some(sv) = sv else { return false };
+    let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
+    let item = unsafe { fv2.GetSelection(false) }
+        .ok()
+        .filter(|psia| unsafe { psia.GetCount() }.unwrap_or(0) == 1)
+        .and_then(|psia| unsafe { psia.GetItemAt(0) }.ok());
+    let Some(it) = item else { return false };
+    let Some(path) = fs_path(&it) else { return false };
+    if !path.is_file() {
+        return false;
+    }
+    crate::files::tags::quick_look_toggle(frame_hwnd, &path);
+    true
+}
+
 unsafe extern "system" fn items_subclass(
     h: HWND,
     msg: u32,
@@ -133,13 +154,17 @@ unsafe extern "system" fn items_subclass(
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
-            if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 {
-                let alt = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0;
-                let ctrl = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL.0 as i32) < 0;
-                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-                if !alt && !ctrl && !shift {
-                    let frame = HWND(ref_data as *mut c_void);
+            let alt = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0;
+            let ctrl = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL.0 as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            if !alt && !ctrl && !shift {
+                let frame = HWND(ref_data as *mut c_void);
+                if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 {
                     if try_activate_selected_file(frame) {
+                        return LRESULT(0);
+                    }
+                } else if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE.0 {
+                    if try_quick_look_selected(frame) {
                         return LRESULT(0);
                     }
                 }
@@ -222,6 +247,9 @@ enum ModAction {
     Delete,
     Open,
     OpenWith,
+    QuickLook,
+    TagFile,
+    ZipAction,
     OpenNewTab,
     OpenTerminal,
     CopyPath,
@@ -1018,9 +1046,24 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     rows.push(ModRow { action: ModAction::Open, glyph: "\u{E8E5}", label: "Open", shortcut: "Enter", sep: false });
     if single_file.is_some() {
         rows.push(ModRow { action: ModAction::OpenWith, glyph: "\u{E7AC}", label: "Open with...", shortcut: "", sep: false });
+        rows.push(ModRow { action: ModAction::QuickLook, glyph: "\u{E890}", label: "Quick Look", shortcut: "Space", sep: false });
     }
     if single_dir.is_some() {
         rows.push(ModRow { action: ModAction::OpenNewTab, glyph: "\u{E737}", label: "Open in new tab", shortcut: "", sep: false });
+    }
+    if single_file.is_some() || single_dir.is_some() {
+        rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false });
+        let is_zip = single_file
+            .as_ref()
+            .and_then(|p| p.extension().and_then(|e| e.to_str()))
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        rows.push(ModRow {
+            action: ModAction::ZipAction,
+            glyph: "\u{F012}",
+            label: if is_zip { "Extract here" } else { "Compress to ZIP" },
+            shortcut: "",
+            sep: false,
+        });
     }
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true });
     rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false });
@@ -1054,6 +1097,89 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             if let Some(ref fp) = single_file {
                 let pdo = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
                 openwith::show_dialog(frame_hwnd, fp, pdo);
+            }
+            true
+        }
+        ModAction::QuickLook => {
+            if let Some(ref fp) = single_file {
+                crate::files::tags::quick_look_toggle(frame_hwnd, fp);
+            }
+            true
+        }
+        ModAction::TagFile => {
+            if let Some(target) = single_file.as_ref().or(single_dir.as_ref()) {
+                let existing = crate::files::tags::list_tags();
+                let hint: Vec<String> = existing
+                    .iter()
+                    .map(|t| {
+                        if crate::files::tags::has_tag(&t.name, target) {
+                            format!("*{}", t.name)
+                        } else {
+                            t.name.clone()
+                        }
+                    })
+                    .collect();
+                let prompt = format!("Toggle or create tag (current: {}):", hint.join(", "));
+                if let Some(name) = crate::app_frame::prompt_text(frame_hwnd, "File Tag", &prompt, "Important") {
+                    let clean = name.trim();
+                    if !clean.is_empty() {
+                        let added = if existing.iter().any(|t| t.name.eq_ignore_ascii_case(clean)) {
+                            let canonical = existing
+                                .iter()
+                                .find(|t| t.name.eq_ignore_ascii_case(clean))
+                                .map(|t| t.name.as_str())
+                                .unwrap_or(clean);
+                            crate::files::tags::toggle_tag(canonical, target)
+                        } else {
+                            crate::files::tags::add_custom_tag(clean, target)
+                        };
+                        fm_with_win(frame_hwnd, |w| {
+                            crate::files::sidebar::refresh_drives(w.sidebar);
+                            let msg = if added {
+                                format!("Tagged with '{clean}'")
+                            } else {
+                                format!("Removed tag '{clean}'")
+                            };
+                            crate::files::app::fm_status(w, &msg, false);
+                        });
+                    }
+                }
+            }
+            true
+        }
+        ModAction::ZipAction => {
+            if let Some(target) = single_file.as_ref().or(single_dir.as_ref()) {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+                let is_zip = target
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+                let ok = if is_zip {
+                    std::process::Command::new("tar.exe")
+                        .args(["-xf", &target.to_string_lossy(), "-C", &parent.to_string_lossy()])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                        .is_ok_and(|s| s.success())
+                } else {
+                    let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("archive");
+                    let out_zip = parent.join(format!("{stem}.zip"));
+                    let name = target.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    std::process::Command::new("tar.exe")
+                        .args(["-a", "-c", "-f", &out_zip.to_string_lossy(), "-C", &parent.to_string_lossy(), name])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                        .is_ok_and(|s| s.success())
+                };
+                fm_with_win(frame_hwnd, |w| {
+                    let msg = if ok {
+                        if is_zip { "Extracted archive" } else { "Compressed to ZIP" }
+                    } else {
+                        "Archive operation failed"
+                    };
+                    crate::files::app::fm_status(w, msg, !ok);
+                });
             }
             true
         }

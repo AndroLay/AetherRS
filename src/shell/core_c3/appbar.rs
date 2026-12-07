@@ -592,13 +592,31 @@ pub fn take_dock_zoomed(h: HWND) -> bool {
 /// Sumber: `ActivateWindow` (:2791). Memulihkan jendela yang diminimalkan, lalu memaksa fokus.
 pub fn activate_window(h: HWND) {
     unsafe {
+        let mut wp = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        let has_wp = GetWindowPlacement(h, &mut wp).is_ok();
+        let restore_max = take_dock_zoomed(h)
+            || (has_wp && (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0);
         if IsIconic(h).as_bool() {
-            // Maksimal sebelum diminimalkan dari dok: pulihkan maksimal, bukan ukuran normal.
-            let cmd = if take_dock_zoomed(h) { SW_MAXIMIZE } else { SW_RESTORE };
+            // Hormati state Maximized sebelumnya (baik diminimize dari dok, titlebar, maupun Win+D).
+            let cmd = if restore_max { SW_SHOWMAXIMIZED } else { SW_RESTORE };
             let _ = ShowWindowAsync(h, cmd);
+            let _ = SetForegroundWindow(h);
+            let _ = BringWindowToTop(h);
+            if !restore_max && GetForegroundWindow() != h {
+                SwitchToThisWindow(h, true);
+            }
+            return;
         }
         if !SetForegroundWindow(h).as_bool() || GetForegroundWindow() != h {
-            SwitchToThisWindow(h, true);
+            if IsZoomed(h).as_bool() {
+                let _ = BringWindowToTop(h);
+                let _ = SetForegroundWindow(h);
+            } else {
+                SwitchToThisWindow(h, true);
+            }
         }
     }
 }

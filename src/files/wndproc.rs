@@ -388,13 +388,62 @@ fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
 }
 
 /// WM_DESTROY: stop timers, release all tabs, then release the small icon that was set.
+fn apply_files_surface(h: HWND) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE};
+    let st = crate::aether_settings::model::Store::new();
+    let surf = st.get("files", "surface").unwrap_or_else(|| "mica".into()).to_ascii_lowercase();
+    let backdrop: u32 = match surf.as_str() {
+        "glass" | "acrylic" => 3, // DWMSBT_TRANSIENTWINDOW (Acrylic glassmorphism)
+        "solid" => 1,             // DWMSBT_NONE
+        _ => 2,                   // DWMSBT_MAINWINDOW (Mica)
+    };
+    let opacity: i32 = st
+        .get("files", "opacity")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .unwrap_or(100)
+        .clamp(20, 100);
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
+    };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if opacity < 100 {
+            let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+            let alpha = ((opacity as f32 / 100.0) * 255.0).round().clamp(51.0, 255.0) as u8;
+            let _ = SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), alpha, LWA_ALPHA);
+        } else if (ex & WS_EX_LAYERED.0 as isize) != 0 {
+            let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+        }
+    }
+}
+
 fn on_destroy(h: HWND) -> LRESULT {
     // SAFETY: h is the frame window being destroyed.
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
     }
+    crate::files::tags::quick_look_close();
     fm_with_win(h, |w| {
         let n = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
+        let paths: Vec<String> = w.tab.iter().take(n).filter_map(|t| {
+            if t.cur.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 260];
+            if unsafe { windows::Win32::UI::Shell::SHGetPathFromIDListW(t.cur as *const _, &mut buf).as_bool() } {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                let s = String::from_utf16_lossy(&buf[..len]);
+                if !s.is_empty() { return Some(s); }
+            }
+            None
+        }).collect();
+        crate::files::tags::save_session(&paths);
         for t in w.tab.iter_mut().take(n) {
             fm_tab_destroy(t);
         }
@@ -578,7 +627,11 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             None
         }
-        WM_CREATE => Some(on_create(h)),
+        WM_CREATE => {
+            let r = on_create(h);
+            apply_files_surface(h);
+            Some(r)
+        }
         WM_NCDESTROY => on_nc_destroy(h),
         WM_DESTROY => Some(on_destroy(h)),
         WM_SIZE => {

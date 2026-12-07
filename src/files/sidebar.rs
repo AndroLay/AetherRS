@@ -35,10 +35,10 @@ use windows::Win32::UI::Shell::{
     SHGetPathFromIDListW, StrRetToStrW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, LoadCursorW, RegisterClassExW, SetCursor,
-    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR,
-    WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, RegisterClassExW, SetCursor,
+    SetTimer, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, WINDOW_EX_STYLE, WM_ERASEBKGND,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
 use crate::files::chrome;
@@ -89,6 +89,9 @@ struct SbState {
     hover_split: bool,
     drag_split: bool,
     scroll: i32,
+    scroll_f: f32,
+    scroll_to: f32,
+    scroll_t: Option<std::time::Instant>,
     tracking: bool,
     dark: bool,
     accent: COLORREF,
@@ -437,6 +440,36 @@ fn build_roots() -> Vec<TreeNode> {
             expanded: false,
             loaded: false,
             children: Vec::new(),
+        });
+    }
+
+    // 5. File Tags (local lightweight tags in file-tags.ini)
+    let tag_defs = crate::files::tags::list_tags();
+    let tag_kids: Vec<TreeNode> = tag_defs
+        .into_iter()
+        .map(|t| TreeNode {
+            label: if t.count > 0 { format!("{} ({})", t.name, t.count) } else { t.name.clone() },
+            glyph: "\u{E8EC}",
+            path: Some(format!("{}{}", crate::files::tags::TAG_URI_PREFIX, t.name)),
+            pidl: None,
+            drive_space: None,
+            has_children: false,
+            expanded: false,
+            loaded: true,
+            children: Vec::new(),
+        })
+        .collect();
+    if !tag_kids.is_empty() {
+        roots.push(TreeNode {
+            label: "Tags".into(),
+            glyph: "\u{E8EC}",
+            path: None,
+            pidl: None,
+            drive_space: None,
+            has_children: true,
+            expanded: true,
+            loaded: true,
+            children: tag_kids,
         });
     }
 
@@ -908,15 +941,48 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
-            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
             let dpi = dpi_of(h);
             let mut rc = RECT::default();
             let _ = GetClientRect(h, &mut rc);
             let ch = rc.bottom - rc.top;
+            let mut start_timer = false;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                let max_s = (total_height(&st.flat, dpi) - ch).max(0);
-                let step = px(36, dpi);
-                st.scroll = (st.scroll - (delta / 120) * step).clamp(0, max_s);
+                let max_s = (total_height(&st.flat, dpi) - ch).max(0) as f32;
+                let step = px(48, dpi) as f32;
+                st.scroll_to = (st.scroll_to - (delta / 120.0) * step).clamp(0.0, max_s);
+                if aether_core::anim::is_enabled() {
+                    st.scroll_t = Some(std::time::Instant::now());
+                    start_timer = true;
+                } else {
+                    st.scroll_f = st.scroll_to;
+                    st.scroll = st.scroll_f.round() as i32;
+                }
+            }
+            if start_timer {
+                let _ = SetTimer(Some(h), 77, aether_core::anim::frame_ms(), None);
+            } else {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == 77 => {
+            let mut keep = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let now = std::time::Instant::now();
+                let dt = st.scroll_t.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(0.016).min(0.05);
+                st.scroll_t = Some(now);
+                st.scroll_f = aether_core::anim::exp_smooth(st.scroll_f, st.scroll_to, 18.0, dt);
+                if (st.scroll_f - st.scroll_to).abs() < 0.5 {
+                    st.scroll_f = st.scroll_to;
+                    st.scroll_t = None;
+                } else {
+                    keep = true;
+                }
+                st.scroll = st.scroll_f.round() as i32;
+            }
+            if !keep {
+                let _ = KillTimer(Some(h), 77);
             }
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
@@ -1048,6 +1114,9 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
             hover_split: false,
             drag_split: false,
             scroll: 0,
+            scroll_f: 0.0,
+            scroll_to: 0.0,
+            scroll_t: None,
             tracking: false,
             dark,
             accent,

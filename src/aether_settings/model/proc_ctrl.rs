@@ -66,31 +66,50 @@ fn running_shell_dir() -> Option<PathBuf> {
     }
 }
 
-/// settings.ini access.
+/// settings.ini access with an in-memory read cache so WM_PAINT never hits disk per frame.
 pub struct Store {
     pub ini: PathBuf,
+    cache: std::cell::RefCell<std::collections::HashMap<(String, String), Option<String>>>,
 }
 
 impl Store {
     pub fn new() -> Self {
-        Store { ini: install_dir().join("settings.ini") }
+        Store {
+            ini: install_dir().join("settings.ini"),
+            cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+        }
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.borrow_mut().clear();
     }
 
     pub fn get(&self, sec: &str, key: &str) -> Option<String> {
+        let k_key = (sec.to_ascii_lowercase(), key.to_ascii_lowercase());
+        if let Some(hit) = self.cache.borrow().get(&k_key) {
+            return hit.clone();
+        }
         let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
         let marker = to_wide_z("\u{1}");
         let mut buf = vec![0u16; 2048];
         // SAFETY: all strings are NUL-terminated; buffer sized to n.
         let n = unsafe { GetPrivateProfileStringW(s.as_ptr(), k.as_ptr(), marker.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
         let v = String::from_utf16_lossy(&buf[..n as usize]);
-        (v != "\u{1}").then_some(v)
+        let out = (v != "\u{1}").then_some(v);
+        self.cache.borrow_mut().insert(k_key, out.clone());
+        out
     }
 
     pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
         let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
         let v = val.map(to_wide_z);
         // SAFETY: NUL-terminated strings; a null value deletes the key.
-        unsafe { WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ref().map_or(std::ptr::null(), |x| x.as_ptr()), f.as_ptr()) != 0 }
+        let ok = unsafe { WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ref().map_or(std::ptr::null(), |x| x.as_ptr()), f.as_ptr()) != 0 };
+        if ok {
+            let k_key = (sec.to_ascii_lowercase(), key.to_ascii_lowercase());
+            self.cache.borrow_mut().insert(k_key, val.map(str::to_string));
+        }
+        ok
     }
 
     /// Whether the row's condition is met (no condition = always).
@@ -159,11 +178,26 @@ impl Store {
         self.set(it.sec, it.key, (!v.is_empty()).then_some(*v))
     }
 
+    pub fn slider(&self, it: &Item) -> i32 {
+        let Kind::Slider { def, min, max, .. } = &it.kind else { return 0 };
+        self.get(it.sec, it.key)
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(*def)
+            .clamp(*min, *max)
+    }
+
+    pub fn set_slider(&self, it: &Item, val: i32) -> bool {
+        let Kind::Slider { min, max, .. } = &it.kind else { return false };
+        let clamped = val.clamp(*min, *max).to_string();
+        self.set(it.sec, it.key, Some(&clamped))
+    }
+
     /// Whether the row's value differs from its default.
     pub fn is_custom(&self, it: &Item) -> bool {
         match &it.kind {
             Kind::Toggle { def } => self.toggle(it) != *def,
             Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
+            Kind::Slider { def, .. } => self.slider(it) != *def,
             Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
                 let (on, mode) = module_state(self, *m);
                 !on || mode != ModuleMode::Replace
@@ -172,7 +206,7 @@ impl Store {
         }
     }
 
-    /// Reset all toggles, choices, and app/file smart modules on a page to default. Returns how many changed.
+    /// Reset all toggles, choices, sliders, and app/file smart modules on a page to default. Returns how many changed.
     pub fn reset_page(&self, page: &Page) -> usize {
         let mut n = 0;
         for it in page.items.iter().filter(|i| i.resettable()) {
@@ -180,6 +214,10 @@ impl Store {
                 let ok = match &it.kind {
                     Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
                     Kind::Choice { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
+                    Kind::Slider { def, .. } => {
+                        let s = def.to_string();
+                        self.set(it.sec, it.key, Some(&s))
+                    }
                     Kind::SmartModule(ModuleId::Files) => {
                         self.set("files", "own", Some("1")) && self.set("files", "mode", Some("replace"))
                     }
@@ -308,6 +346,8 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
         Act::CheckUpdates => check_aether_updates(),
+        Act::ExportBackup => export_aether_backup(&dir),
+        Act::ImportBackup => import_aether_backup(&dir),
         Act::CalSignInGoogle => {
             let mut sent = false;
             unsafe {
@@ -471,16 +511,37 @@ pub fn run_action(a: Act) -> String {
     }
 }
 
+thread_local! {
+    static LIVE_SW_CACHE: std::cell::RefCell<std::collections::HashMap<u8, (std::time::Instant, bool)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 pub fn live_switch_state(sw: LiveSwitch) -> bool {
-    match sw {
+    let key = match sw {
+        LiveSwitch::Startup => 0,
+        LiveSwitch::Governor => 1,
+        LiveSwitch::SlideshowShuffle => 2,
+    };
+    let now = std::time::Instant::now();
+    if let Some(v) = LIVE_SW_CACHE.with(|c| {
+        c.borrow().get(&key).and_then(|&(t, val)| (now.duration_since(t).as_millis() < 750).then_some(val))
+    }) {
+        return v;
+    }
+    let val = match sw {
         LiveSwitch::Startup => startup_enabled(),
         LiveSwitch::Governor => is_process_running("aethergov.exe"),
         LiveSwitch::SlideshowShuffle => crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Shuffle").unwrap_or(0) != 0,
-    }
+    };
+    LIVE_SW_CACHE.with(|c| {
+        c.borrow_mut().insert(key, (now, val));
+    });
+    val
 }
 
 /// Apply a unified single On/Off switch and return a concise user status string.
 pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
+    LIVE_SW_CACHE.with(|c| c.borrow_mut().clear());
     let dir = install_dir();
     match sw {
         LiveSwitch::Startup => set_startup_enabled(on, &dir),
@@ -497,7 +558,24 @@ pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
 pub fn module_state(store: &Store, m: ModuleId) -> (bool, ModuleMode) {
     match m {
         ModuleId::Shell => {
-            let running = shell_running() || is_process_running("aethershell.exe");
+            thread_local! {
+                static SHELL_RUN_CACHE: std::cell::Cell<(Option<std::time::Instant>, bool)> =
+                    const { std::cell::Cell::new((None, false)) };
+            }
+            let now = std::time::Instant::now();
+            let running = if let (Some(t), val) = SHELL_RUN_CACHE.with(|c| c.get()) {
+                if now.duration_since(t).as_millis() < 750 {
+                    val
+                } else {
+                    let v = shell_running() || is_process_running("aethershell.exe");
+                    SHELL_RUN_CACHE.with(|c| c.set((Some(now), v)));
+                    v
+                }
+            } else {
+                let v = shell_running() || is_process_running("aethershell.exe");
+                SHELL_RUN_CACHE.with(|c| c.set((Some(now), v)));
+                v
+            };
             let saved = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
             let mode = if running {
                 if !is_explorer_shell() {
@@ -1416,6 +1494,81 @@ fn check_aether_updates() -> String {
         format!("Update available: {latest_tag} (installed: v{cur}) — opened Releases page")
     } else {
         format!("AetherRS v{cur} is up to date (latest release: {latest_tag})")
+    }
+}
+
+fn backup_file_path() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(|u| PathBuf::from(u).join("Desktop").join("AetherRS-Backup.aether"))
+        .unwrap_or_else(|| install_dir().join("AetherRS-Backup.aether"))
+}
+
+const BACKUP_FILES: &[&str] = &[
+    "settings.ini",
+    "widgets.ini",
+    "file-tags.ini",
+    "start-links.ini",
+    "files-session.txt",
+];
+
+fn export_aether_backup(dir: &Path) -> String {
+    let mut bundle = String::from("AETHER_BACKUP_V1\n");
+    let mut count = 0usize;
+    for name in BACKUP_FILES {
+        let p = dir.join(name);
+        if let Ok(content) = std::fs::read_to_string(&p) {
+            bundle.push_str(&format!("===FILE:{name}:{}===\n", content.len()));
+            bundle.push_str(&content);
+            if !content.ends_with('\n') {
+                bundle.push('\n');
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return "No configuration files found to export.".into();
+    }
+    let out = backup_file_path();
+    match std::fs::write(&out, bundle) {
+        Ok(_) => format!("Exported {count} config files to {}", out.display()),
+        Err(e) => format!("Failed to write backup: {e}"),
+    }
+}
+
+fn import_aether_backup(dir: &Path) -> String {
+    let src = backup_file_path();
+    let Ok(raw) = std::fs::read_to_string(&src) else {
+        return format!("Backup file not found at {}", src.display());
+    };
+    if !raw.starts_with("AETHER_BACKUP_V1\n") {
+        return "Invalid backup format.".into();
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let mut rest = &raw["AETHER_BACKUP_V1\n".len()..];
+    let mut count = 0usize;
+    while let Some(hdr_end) = rest.find("===\n") {
+        let hdr = &rest[..hdr_end];
+        rest = &rest[hdr_end + 4..];
+        let Some(meta) = hdr.strip_prefix("===FILE:") else { break };
+        let Some((name, len_s)) = meta.rsplit_once(':') else { break };
+        let Ok(len) = len_s.parse::<usize>() else { break };
+        if !BACKUP_FILES.contains(&name) || len > rest.len() {
+            break;
+        }
+        let body = &rest[..len];
+        if std::fs::write(dir.join(name), body).is_ok() {
+            count += 1;
+        }
+        rest = &rest[len..];
+        if let Some(after_nl) = rest.strip_prefix('\n') {
+            rest = after_nl;
+        }
+    }
+    if count > 0 {
+        notify_shell();
+        format!("Restored {count} config files from {} (reloaded)", src.display())
+    } else {
+        "No valid config entries restored.".into()
     }
 }
 

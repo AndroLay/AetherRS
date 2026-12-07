@@ -641,14 +641,16 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     }
     let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
     let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
+    let inner_ed = rrect(l + 1.5, t + 1.5, r - 1.5, b - 1.5, (rad - 1.5).max(0.0));
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let is_seg = MODE.get() == MODE_SEGMENTED;
     if (GLASS_OK.get() || super::state::TB_STYLE.get() == 1 || super::wallapps::wallapps_active()) && !LIGHT.get() {
         let gen = RT_GEN.get();
         let (sh_br, rim_br) = {
             let mut cache = SURF_BRUSHES.borrow_mut();
             if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
-                let sh = [gstop(0.0, rgba(255, 255, 255, 0.085)), gstop(1.0, rgba(255, 255, 255, 0.0))];
-                let rim = [gstop(0.0, rgba(255, 255, 255, 0.28)), gstop(1.0, rgba(255, 255, 255, 0.08))];
+                let sh = [gstop(0.0, rgba(255, 255, 255, 0.105)), gstop(1.0, rgba(255, 255, 255, 0.0))];
+                let rim = [gstop(0.0, rgba(255, 255, 255, 0.34)), gstop(1.0, rgba(255, 255, 255, 0.09))];
                 let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
                 let b1 = unsafe {
                     rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
@@ -667,16 +669,40 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
         unsafe {
             if let Some(lb) = sh_br {
                 lb.SetStartPoint(v2(l, t));
-                lb.SetEndPoint(v2(l, t + (b - t) * 0.52));
+                lb.SetEndPoint(v2(l, t + (b - t) * 0.48));
                 rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
             }
-            if let Some(lb) = rim_br {
+            if is_seg {
+                // Subtle outer dark hairline + crisp top specular glass highlight for 3D floating depth
+                set_color(rgba(0, 0, 0, 0.24), 1.0);
+                if let Some(br) = BR.borrow().as_ref() {
+                    rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>);
+                }
+                if let Some(lb) = rim_br {
+                    lb.SetStartPoint(v2(l, t));
+                    lb.SetEndPoint(v2(l, b));
+                    rt.DrawRoundedRectangle(&inner_ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
+                    return;
+                }
+            } else if let Some(lb) = rim_br {
                 lb.SetStartPoint(v2(l, t));
                 lb.SetEndPoint(v2(l, b));
                 rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
                 return;
             }
         }
+    }
+    if LIGHT.get() && is_seg {
+        // Crisp light-mode floating glass: soft white inner rim + delicate outer hairline
+        set_color(rgba(255, 255, 255, 0.72), 1.0);
+        if let Some(br) = BR.borrow().as_ref() {
+            unsafe { rt.DrawRoundedRectangle(&inner_ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+        }
+        set_color(rgba(0, 0, 0, 0.11), 1.0);
+        if let Some(br) = BR.borrow().as_ref() {
+            unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+        }
+        return;
     }
     set_color(PALETTE.borrow().line, 1.0);
     if let Some(br) = BR.borrow().as_ref() {
@@ -1132,7 +1158,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     } else if classic {
         0.0
     } else if MODE.get() == MODE_SEGMENTED {
-        (fh * 0.44).round()
+        (fh * 0.34).round()
     } else {
         (fh * 0.36).round()
     };
@@ -1196,15 +1222,18 @@ pub fn render_pill(h: HWND, pi: i32) {
         if DRAG_ON.get() && DRAG_PILL.get() == pi && DRAG_ITEM.get() >= 0 {
             draw_item(DRAG_ITEM.get(), fh); // ikon yang digeser di atas
         }
-        if pi == 0 && MODE.get() == MODE_DOCK {
+        if (pi == 0 && MODE.get() == MODE_DOCK) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
             let sep = SEP_X.get();
             for s in 0..NSEP.get() {
                 let sx = sep[s as usize].round();
-                fill_rr(sx, (fh * 0.25).round(), sx + 1.0, (fh * 0.75).round(), 0.0, pal.sep, 1.0);
+                fill_rr(sx, (fh * 0.24).round(), sx + 1.0, (fh * 0.76).round(), 0.0, pal.sep, 1.0);
             }
-            if DOCK_HX.get() >= 0.0 {
-                dock_rim(fw, fh, rad);
-            }
+        }
+        if ((pi == 0 && MODE.get() == MODE_DOCK) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
+            && super::state::DOCK_HPILL.get() == pi
+            && DOCK_HX.get() >= 0.0
+        {
+            dock_rim(fw, fh, rad);
         }
     }
     if let Err(e) = unsafe { rt.EndDraw(None, None) } {

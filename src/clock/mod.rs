@@ -133,6 +133,12 @@ enum Hit {
     Nav(Page),
     FocusMinus,
     FocusPlus,
+    FocusEdit,
+    RestMinus,
+    RestPlus,
+    RestEdit,
+    FocusPhaseSwitch,
+    FocusPreset(u64, u64),
     FocusToggle,
     FocusReset,
     TimerToggle(usize),
@@ -192,8 +198,10 @@ struct AppState {
     last_min: (u16, u16),
     island_active: bool,
     island_last_sec: u64,
-    // Focus session
+    // Focus session (Pomodoro: flexible focus + rest minutes)
     focus_mins: u64,
+    rest_mins: u64,
+    focus_is_rest: bool,
     focus_rem_ms: u64,
     focus_running: bool,
     focus_last: Option<Instant>,
@@ -294,7 +302,9 @@ impl AppState {
         let active_info: Option<(&str, u64, u64)> = if force_end {
             None
         } else if self.focus_running {
-            Some(("Focus Session", self.focus_rem_ms, (self.focus_mins * 60_000).max(1)))
+            let mins = if self.focus_is_rest { self.rest_mins } else { self.focus_mins };
+            let title = if self.focus_is_rest { "Rest Break" } else { "Focus Session" };
+            Some((title, self.focus_rem_ms, (mins * 60_000).max(1)))
         } else if let Some(t) = self.timers.iter().find(|t| t.running) {
             Some((t.name.as_str(), t.rem_ms, t.total_ms.max(1)))
         } else {
@@ -333,10 +343,19 @@ impl AppState {
             let dt = self.focus_last.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
             self.focus_last = Some(now);
             if dt >= self.focus_rem_ms {
-                self.focus_rem_ms = 0;
                 self.focus_running = false;
-                self.focus_done_today += 1;
-                self.banner = Some("Focus session complete! Great work.".into());
+                if self.focus_is_rest {
+                    self.focus_is_rest = false;
+                    self.focus_rem_ms = self.focus_mins * 60_000;
+                    self.banner = Some("Rest break finished! Ready for next focus session.".into());
+                } else {
+                    self.focus_done_today += 1;
+                    self.focus_is_rest = true;
+                    self.focus_rem_ms = self.rest_mins * 60_000;
+                    self.banner = Some(format!("Focus complete! Starting {} min rest break.", self.rest_mins));
+                    self.focus_running = true;
+                    self.focus_last = Some(now);
+                }
                 ring_alert();
             } else {
                 self.focus_rem_ms -= dt;
@@ -465,33 +484,53 @@ impl AppState {
                 c.stroke(card_r, 10.0, border, 1.0);
 
                 let mid_x = (card_r.left + card_r.right) * 0.5;
-                let ring_y = card_r.top + 145.0;
-                let total = (self.focus_mins * 60 * 1000).max(1) as f32;
+                let ring_y = card_r.top + 122.0;
+                let phase_mins = if self.focus_is_rest { self.rest_mins } else { self.focus_mins };
+                let total = (phase_mins * 60 * 1000).max(1) as f32;
                 let frac = self.focus_rem_ms as f32 / total;
-                draw_ring(&c, mid_x, ring_y, 96.0, frac, track, self.accent);
+                let ring_col = if self.focus_is_rest { rgba(46, 196, 128, 1.0) } else { self.accent };
+                draw_ring(&c, mid_x, ring_y, 88.0, frac, track, ring_col);
+                c.text(
+                    if self.focus_is_rest { "REST" } else { "FOCUS" },
+                    &f_sub,
+                    Rect { left: mid_x - 60.0, top: ring_y - 46.0, right: mid_x + 60.0, bottom: ring_y - 26.0 },
+                    ring_col,
+                );
                 c.text(
                     &fmt_hms(self.focus_rem_ms),
                     &f_big,
-                    Rect { left: mid_x - 100.0, top: ring_y - 30.0, right: mid_x + 100.0, bottom: ring_y + 30.0 },
+                    Rect { left: mid_x - 100.0, top: ring_y - 26.0, right: mid_x + 100.0, bottom: ring_y + 30.0 },
                     text,
                 );
 
-                // Duration +/- pills
-                let dur_y = ring_y + 118.0;
-                draw_btn(&mut hits, Rect { left: mid_x - 135.0, top: dur_y, right: mid_x - 75.0, bottom: dur_y + 32.0 }, "-5m", false, Hit::FocusMinus);
-                c.text(
-                    &format!("{} min", self.focus_mins),
-                    &f_btn,
-                    Rect { left: mid_x - 70.0, top: dur_y, right: mid_x + 70.0, bottom: dur_y + 32.0 },
-                    sub,
-                );
-                draw_btn(&mut hits, Rect { left: mid_x + 75.0, top: dur_y, right: mid_x + 135.0, bottom: dur_y + 32.0 }, "+5m", false, Hit::FocusPlus);
+                // Focus & Rest flexible controls (click value to type any duration 1..999m)
+                let dur_y = ring_y + 104.0;
+                draw_btn(&mut hits, Rect { left: mid_x - 210.0, top: dur_y, right: mid_x - 166.0, bottom: dur_y + 30.0 }, "-5m", false, Hit::FocusMinus);
+                draw_btn(&mut hits, Rect { left: mid_x - 162.0, top: dur_y, right: mid_x - 56.0, bottom: dur_y + 30.0 }, &format!("Focus {}m", self.focus_mins), false, Hit::FocusEdit);
+                draw_btn(&mut hits, Rect { left: mid_x - 52.0, top: dur_y, right: mid_x - 8.0, bottom: dur_y + 30.0 }, "+5m", false, Hit::FocusPlus);
 
-                let act_y = dur_y + 44.0;
+                draw_btn(&mut hits, Rect { left: mid_x + 8.0, top: dur_y, right: mid_x + 52.0, bottom: dur_y + 30.0 }, "-1m", false, Hit::RestMinus);
+                draw_btn(&mut hits, Rect { left: mid_x + 56.0, top: dur_y, right: mid_x + 162.0, bottom: dur_y + 30.0 }, &format!("Rest {}m", self.rest_mins), false, Hit::RestEdit);
+                draw_btn(&mut hits, Rect { left: mid_x + 166.0, top: dur_y, right: mid_x + 210.0, bottom: dur_y + 30.0 }, "+1m", false, Hit::RestPlus);
+
+                // Quick presets + phase toggle
+                let pre_y = dur_y + 38.0;
+                draw_btn(&mut hits, Rect { left: mid_x - 180.0, top: pre_y, right: mid_x - 98.0, bottom: pre_y + 26.0 }, "25 / 5", false, Hit::FocusPreset(25, 5));
+                draw_btn(&mut hits, Rect { left: mid_x - 90.0, top: pre_y, right: mid_x - 8.0, bottom: pre_y + 26.0 }, "50 / 10", false, Hit::FocusPreset(50, 10));
+                draw_btn(&mut hits, Rect { left: mid_x + 0.0, top: pre_y, right: mid_x + 82.0, bottom: pre_y + 26.0 }, "90 / 20", false, Hit::FocusPreset(90, 20));
+                draw_btn(
+                    &mut hits,
+                    Rect { left: mid_x + 90.0, top: pre_y, right: mid_x + 180.0, bottom: pre_y + 26.0 },
+                    if self.focus_is_rest { "To Focus" } else { "To Rest" },
+                    false,
+                    Hit::FocusPhaseSwitch,
+                );
+
+                let act_y = pre_y + 36.0;
                 draw_btn(
                     &mut hits,
                     Rect { left: mid_x - 135.0, top: act_y, right: mid_x + 15.0, bottom: act_y + 36.0 },
-                    if self.focus_running { "Pause focus" } else { "Start focus session" },
+                    if self.focus_running { "Pause" } else if self.focus_is_rest { "Start rest" } else { "Start focus" },
                     true,
                     Hit::FocusToggle,
                 );
@@ -792,22 +831,80 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             Hit::DismissBanner => st.banner = None,
                             Hit::FocusMinus => {
                                 if !st.focus_running {
-                                    st.focus_mins = st.focus_mins.saturating_sub(5).max(5);
-                                    st.focus_rem_ms = st.focus_mins * 60_000;
+                                    st.focus_mins = st.focus_mins.saturating_sub(5).max(1);
+                                    if !st.focus_is_rest {
+                                        st.focus_rem_ms = st.focus_mins * 60_000;
+                                    }
                                 }
                             }
                             Hit::FocusPlus => {
                                 if !st.focus_running {
-                                    st.focus_mins = (st.focus_mins + 5).min(120);
-                                    st.focus_rem_ms = st.focus_mins * 60_000;
+                                    st.focus_mins = (st.focus_mins + 5).min(999);
+                                    if !st.focus_is_rest {
+                                        st.focus_rem_ms = st.focus_mins * 60_000;
+                                    }
                                 }
+                            }
+                            Hit::FocusEdit => {
+                                if !st.focus_running {
+                                    let cur = st.focus_mins.to_string();
+                                    if let Some(val) = crate::app_frame::prompt_text(st.hwnd, "Focus Duration", "Enter focus minutes (1-999):", &cur) {
+                                        if let Ok(m) = val.trim().parse::<u64>() {
+                                            st.focus_mins = m.clamp(1, 999);
+                                            if !st.focus_is_rest {
+                                                st.focus_rem_ms = st.focus_mins * 60_000;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Hit::RestMinus => {
+                                if !st.focus_running {
+                                    st.rest_mins = st.rest_mins.saturating_sub(1).max(1);
+                                    if st.focus_is_rest {
+                                        st.focus_rem_ms = st.rest_mins * 60_000;
+                                    }
+                                }
+                            }
+                            Hit::RestPlus => {
+                                if !st.focus_running {
+                                    st.rest_mins = (st.rest_mins + 1).min(999);
+                                    if st.focus_is_rest {
+                                        st.focus_rem_ms = st.rest_mins * 60_000;
+                                    }
+                                }
+                            }
+                            Hit::RestEdit => {
+                                if !st.focus_running {
+                                    let cur = st.rest_mins.to_string();
+                                    if let Some(val) = crate::app_frame::prompt_text(st.hwnd, "Rest Duration", "Enter rest minutes (1-999):", &cur) {
+                                        if let Ok(m) = val.trim().parse::<u64>() {
+                                            st.rest_mins = m.clamp(1, 999);
+                                            if st.focus_is_rest {
+                                                st.focus_rem_ms = st.rest_mins * 60_000;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Hit::FocusPhaseSwitch => {
+                                st.focus_running = false;
+                                st.focus_is_rest = !st.focus_is_rest;
+                                st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
+                            }
+                            Hit::FocusPreset(f, r) => {
+                                st.focus_running = false;
+                                st.focus_is_rest = false;
+                                st.focus_mins = f;
+                                st.rest_mins = r;
+                                st.focus_rem_ms = f * 60_000;
                             }
                             Hit::FocusToggle => {
                                 if st.focus_running {
                                     st.focus_running = false;
                                 } else {
                                     if st.focus_rem_ms == 0 {
-                                        st.focus_rem_ms = st.focus_mins * 60_000;
+                                        st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
                                     }
                                     st.focus_running = true;
                                     st.focus_last = Some(Instant::now());
@@ -815,7 +912,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             Hit::FocusReset => {
                                 st.focus_running = false;
-                                st.focus_rem_ms = st.focus_mins * 60_000;
+                                st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
                             }
                             Hit::TimerAdd(secs) => {
                                 let lbl = format!("{} min timer", secs / 60);
@@ -1099,6 +1196,8 @@ pub fn run() -> i32 {
             island_active: false,
             island_last_sec: u64::MAX,
             focus_mins: saved_focus,
+            rest_mins: 5,
+            focus_is_rest: false,
             focus_rem_ms: saved_focus * 60_000,
             focus_running: false,
             focus_last: None,

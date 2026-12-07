@@ -459,8 +459,8 @@ pub fn net_slot_w() -> f32 {
 /// Sumber: `BuildBottom` (:1548). Mengisi item dok bawah sesuai mode dan daftar app.
 pub fn build_bottom() {
     let seg = MODE.get() == MODE_SEGMENTED;
-    // Dock/Classic: Start, Search, Task View paling kiri (seperti gambar referensi)
-    let gs = if seg { G_CENTER } else { G_NOTE };
+    // Start, Search, Task View: di kiri bawah pada Segmented (pulau kiri) dan kiri pada Dock/Classic.
+    let gs = G_NOTE;
     let slot = slot_w();
     add_item(IT_START, -1, gs, slot);
     if SEARCH.get() {
@@ -469,23 +469,23 @@ pub fn build_bottom() {
     add_item(IT_TASKVIEW, -1, gs, slot);
     let napps = apps_count();
     if seg {
+        // 3-Island Floating Segmented Taskbar:
+        // - Pulau kiri (G_NOTE): Start · Search · Task View
+        // - Pulau tengah (G_LEFT | G_RUN): Pinned Apps + separator halus + Running Apps
+        // - Pulau kanan (G_TRAY): Tray · Quick Settings · Bell · Clock
+        let seg_split = super::core_c1::ini_int("shell", "segrun", 1) != 0;
         for i in 0..napps {
-            if app_pin_nw(i).0 == 0 {
+            let (pin, nw) = app_pin_nw(i);
+            if pin >= 0 || (nw > 0 && !seg_split) {
                 add_item(IT_APP, i, G_LEFT, slot);
             }
         }
-        for i in 0..napps {
-            if app_pin_nw(i).0 == 1 {
-                add_item(IT_APP, i, G_RIGHT, slot);
-            }
-        }
-        // 2026-11-15: pengelompokan segmented. `[shell] segrun=1` (bawaan): aplikasi berjalan yang tidak disematkan
-        // mendapat pil sendiri (G_RUN, seperti C++ :1558). segrun=0: digabung ke pil kanan (perilaku port sebelumnya).
-        let run_group = if super::core_c1::ini_int("shell", "segrun", 1) != 0 { super::state::G_RUN } else { G_RIGHT };
-        for i in 0..napps {
-            let (pin, nw) = app_pin_nw(i);
-            if pin < 0 && nw > 0 {
-                add_item(IT_APP, i, run_group, slot);
+        if seg_split {
+            for i in 0..napps {
+                let (pin, nw) = app_pin_nw(i);
+                if pin < 0 && nw > 0 {
+                    add_item(IT_APP, i, super::state::G_RUN, slot);
+                }
             }
         }
     } else {
@@ -639,34 +639,88 @@ pub fn place_bottom() {
         return;
     }
     if mode == MODE_SEGMENTED {
-        let mut total = gap * (ng - 1) as f32;
-        for g in 0..gc {
-            if has[g] {
-                total += (gw[g] + 2.0 * pad).ceil();
-            }
+        // Centered 3-Island Floating Segmented Dock:
+        // Island 0 (Start · Search · Task View) + 8 DIP gap + Island 1 (Pinned | Running Apps) + 8 DIP gap + Island 2 (Tray & Clock),
+        // grouped tightly and centered horizontally as a cohesive dock.
+        let seg_pad = sf(10.0);
+        let sepw = sf(15.0);
+        let seg_gap = sf(8.0).round() as i32;
+
+        let left_w = if has[G_NOTE as usize] { (gw[G_NOTE as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };
+        let tray_w = if has[G_TRAY as usize] { (gw[G_TRAY as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };
+
+        let has_pinned = has[G_LEFT as usize];
+        let has_run = has[super::state::G_RUN as usize];
+        let mut center_inner = 0.0f32;
+        if has_pinned {
+            center_inner += gw[G_LEFT as usize];
         }
-        let mut x = mx as f32 + ((sw as f32 - total) / 2.0).floor();
-        let mut p = 0usize;
-        for g in 0..gc {
-            if p >= NBOTTOM as usize {
-                break;
-            }
-            if !has[g] {
-                continue;
-            }
-            let pw = (gw[g] + 2.0 * pad).ceil() as i32;
+        if has_pinned && has_run {
+            center_inner += sepw;
+        }
+        if has_run {
+            center_inner += gw[super::state::G_RUN as usize];
+        }
+        let center_w = if center_inner > 0.0 { (center_inner + 2.0 * seg_pad).ceil() as i32 } else { 0 };
+
+        let count = (left_w > 0) as i32 + (center_w > 0) as i32 + (tray_w > 0) as i32;
+        let total_w = left_w + center_w + tray_w + seg_gap * (count - 1).max(0);
+        let mut cur_x = mx + ((sw - total_w) / 2).max(sf(8.0).round() as i32);
+
+        if left_w > 0 {
             {
                 let mut pills = PILLS.borrow_mut();
-                let pl = &mut pills[p];
-                pl.x = x as i32;
+                let pl = &mut pills[0];
+                pl.x = cur_x;
                 pl.y = y;
-                pl.w = pw;
+                pl.w = left_w;
                 pl.ht = h;
                 pl.want = true;
             }
-            place_group(g as i32, p as i32, pad);
-            x += pw as f32 + gap;
-            p += 1;
+            place_group(G_NOTE, 0, seg_pad);
+            cur_x += left_w + seg_gap;
+        }
+
+        let mut sep_x = SEP_X.get();
+        let mut nsep = 0usize;
+        if center_w > 0 {
+            {
+                let mut pills = PILLS.borrow_mut();
+                let pl = &mut pills[1];
+                pl.x = cur_x;
+                pl.y = y;
+                pl.w = center_w;
+                pl.ht = h;
+                pl.want = true;
+            }
+            let mut ix = seg_pad;
+            if has_pinned {
+                ix = place_group(G_LEFT, 1, ix);
+            }
+            if has_pinned && has_run {
+                sep_x[0] = ix + sepw * 0.5;
+                nsep = 1;
+                ix += sepw;
+            }
+            if has_run {
+                let _ = place_group(super::state::G_RUN, 1, ix);
+            }
+            cur_x += center_w + seg_gap;
+        }
+        SEP_X.set(sep_x);
+        NSEP.set(nsep as i32);
+
+        if tray_w > 0 {
+            {
+                let mut pills = PILLS.borrow_mut();
+                let pl = &mut pills[2];
+                pl.x = cur_x;
+                pl.y = y;
+                pl.w = tray_w;
+                pl.ht = h;
+                pl.want = true;
+            }
+            place_group(G_TRAY, 2, seg_pad);
         }
         return;
     }
