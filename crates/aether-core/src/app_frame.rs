@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Theme from AetherRS Settings (`[shell] theme`: dark by default, or light, or follow Windows).
 pub fn want_dark() -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = crate::ini::IniStore::new();
     match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
@@ -67,11 +67,24 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
     if v.len() != 5 || v[2] - v[0] < 300 || v[3] - v[1] < 200 {
         return false;
     }
-    let r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
+    let mut r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
     // SAFETY: local rect; window owned by this process.
     unsafe {
-        if MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null() {
+        let mon = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
+        if mon.0.is_null() {
             return false;
+        }
+        // Clamp saved size and position into the target monitor's work area (safe across 1280..8K transitions).
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let wa = mi.rcWork;
+            let ww = (wa.right - wa.left).max(320);
+            let wh = (wa.bottom - wa.top).max(240);
+            let w = (r.right - r.left).clamp(320, ww);
+            let h_px = (r.bottom - r.top).clamp(240, wh);
+            let left = r.left.clamp(wa.left, (wa.right - w).max(wa.left));
+            let top = r.top.clamp(wa.top, (wa.bottom - h_px).max(wa.top));
+            r = RECT { left, top, right: left + w, bottom: top + h_px };
         }
         let wp = WINDOWPLACEMENT {
             length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
@@ -213,4 +226,241 @@ pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
 
     // 4. Default Windows accent blue.
     if dark { (96, 205, 255) } else { (0, 95, 184) }
+}
+
+/// Pure Win32 native modal single-line text prompt dialog (0 `.NET`, 0 `powershell.exe`, instant popup).
+/// Must be called outside any active `RefCell` mutable borrow of owner window state.
+pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Option<String> {
+    use std::cell::RefCell;
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::Graphics::Gdi::{GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN};
+    use crate::wide::{pcw, to_wide_z};
+
+    const ID_EDIT: usize = 101;
+    const ID_OK: usize = 102;
+    const ID_CANCEL: usize = 103;
+    const EM_SETSEL: u32 = 0x00B1;
+
+    struct PromptState {
+        edit: HWND,
+        done: bool,
+        accepted: bool,
+        value: String,
+    }
+
+    thread_local! {
+        static PROMPT: RefCell<Option<PromptState>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match msg {
+            WM_COMMAND => {
+                let id = wp.0 & 0xFFFF;
+                if id == ID_OK || id == ID_CANCEL {
+                    PROMPT.with(|c| {
+                        if let Some(st) = c.borrow_mut().as_mut() {
+                            if id == ID_OK && !st.edit.0.is_null() {
+                                let len = unsafe { GetWindowTextLengthW(st.edit) }.max(0) as usize;
+                                let mut buf = vec![0u16; len + 1];
+                                let got = unsafe { GetWindowTextW(st.edit, &mut buf) } as usize;
+                                st.value = String::from_utf16_lossy(&buf[..got.min(len)]);
+                                st.accepted = true;
+                            }
+                            st.done = true;
+                        }
+                    });
+                    let _ = unsafe { DestroyWindow(h) };
+                    return LRESULT(0);
+                }
+            }
+            WM_CLOSE => {
+                PROMPT.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.done = true;
+                    }
+                });
+                let _ = unsafe { DestroyWindow(h) };
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        unsafe { DefWindowProcW(h, msg, wp, lp) }
+    }
+
+    let cls = to_wide_z("AetherNativePromptDlg");
+    let hi = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(prompt_proc),
+        hInstance: hi.into(),
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
+        hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
+        lpszClassName: pcw(&cls),
+        ..Default::default()
+    };
+    unsafe {
+        let _ = RegisterClassExW(&wc);
+    }
+
+    let mut orc = RECT::default();
+    let (dw, dh) = (440i32, 168i32);
+    let (dx, dy) = if unsafe { GetWindowRect(owner, &mut orc) }.is_ok() {
+        (orc.left + (orc.right - orc.left - dw) / 2, orc.top + (orc.bottom - orc.top - dh) / 2)
+    } else {
+        (300, 260)
+    };
+
+    let title_w = to_wide_z(title);
+    let dlg = unsafe {
+        CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            pcw(&cls),
+            pcw(&title_w),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            dx,
+            dy,
+            dw,
+            dh,
+            Some(owner),
+            None,
+            Some(hi.into()),
+            None,
+        )
+    }
+    .ok()?;
+
+    apply_frame(dlg, want_dark(), false);
+    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+
+    let lbl_w = to_wide_z(label);
+    let init_w = to_wide_z(initial);
+    let static_cls = to_wide_z("STATIC");
+    let edit_cls = to_wide_z("EDIT");
+    let btn_cls = to_wide_z("BUTTON");
+    let ok_w = to_wide_z("OK");
+    let cancel_w = to_wide_z("Cancel");
+
+    let edit = unsafe {
+        let lbl = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&static_cls),
+            pcw(&lbl_w),
+            WS_CHILD | WS_VISIBLE,
+            16,
+            14,
+            396,
+            22,
+            Some(dlg),
+            None,
+            Some(hi.into()),
+            None,
+        )
+        .unwrap_or_default();
+        let ed = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&edit_cls),
+            pcw(&init_w),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            16,
+            42,
+            396,
+            26,
+            Some(dlg),
+            Some(HMENU(ID_EDIT as *mut _)),
+            Some(hi.into()),
+            None,
+        )
+        .unwrap_or_default();
+        let ok_b = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&btn_cls),
+            pcw(&ok_w),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            242,
+            84,
+            80,
+            28,
+            Some(dlg),
+            Some(HMENU(ID_OK as *mut _)),
+            Some(hi.into()),
+            None,
+        )
+        .unwrap_or_default();
+        let ca_b = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&btn_cls),
+            pcw(&cancel_w),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            332,
+            84,
+            80,
+            28,
+            Some(dlg),
+            Some(HMENU(ID_CANCEL as *mut _)),
+            Some(hi.into()),
+            None,
+        )
+        .unwrap_or_default();
+        for ch in [lbl, ed, ok_b, ca_b] {
+            if !ch.0.is_null() {
+                let _ = SendMessageW(ch, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            }
+        }
+        if !ed.0.is_null() {
+            let _ = SendMessageW(ed, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        ed
+    };
+
+    PROMPT.with(|c| {
+        *c.borrow_mut() = Some(PromptState {
+            edit,
+            done: false,
+            accepted: false,
+            value: String::new(),
+        });
+    });
+
+    unsafe {
+        let _ = EnableWindow(owner, false);
+        let _ = SetFocus(Some(edit));
+    }
+
+    let mut msg = MSG::default();
+    loop {
+        let done = PROMPT.with(|c| c.borrow().as_ref().map_or(true, |s| s.done));
+        if done {
+            break;
+        }
+        let r = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+        if r.0 <= 0 {
+            break;
+        }
+        if msg.message == WM_KEYDOWN {
+            if msg.wParam.0 == VK_RETURN.0 as usize {
+                unsafe {
+                    let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_OK), LPARAM(0));
+                }
+                continue;
+            } else if msg.wParam.0 == VK_ESCAPE.0 as usize {
+                unsafe {
+                    let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_CANCEL), LPARAM(0));
+                }
+                continue;
+            }
+        }
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    unsafe {
+        let _ = EnableWindow(owner, true);
+        let _ = SetForegroundWindow(owner);
+    }
+
+    PROMPT.with(|c| c.borrow_mut().take().filter(|s| s.accepted).map(|s| s.value))
 }

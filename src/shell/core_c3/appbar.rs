@@ -1,9 +1,9 @@
-//! Sumber: aethershell.cpp:2636-3337 (AnimStep s.d. AppBarRemove). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+﻿// Sumber: aethershell.cpp:2636-3337 (AnimStep s.d. AppBarRemove). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
 use super::prelude::*;
 use crate::wide::to_wide_z;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::UI::Controls::{
     TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
     WM_MOUSELEAVE,
@@ -130,6 +130,33 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
             }
         }
 
+        // RAII guard ensures the global WH_MOUSE_LL hook and WS_EX_NOACTIVATE style are ALWAYS
+        // restored even on early return or panic unwind.
+        struct MenuHookGuard {
+            owner: HWND,
+            orig_ex: isize,
+            had_noact: bool,
+            hook: Option<HHOOK>,
+        }
+        impl Drop for MenuHookGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    if let Some(h) = self.hook {
+                        let _ = UnhookWindowsHookEx(h);
+                    }
+                    MENU_MOUSE_HOOK.store(0, Ordering::Relaxed);
+                    MENU_OWNER_HWND.store(0, Ordering::Relaxed);
+                    let _ = PostMessageW(Some(self.owner), WM_NULL, WPARAM(0), LPARAM(0));
+                    if self.had_noact {
+                        SetWindowLongPtrW(self.owner, GWL_EXSTYLE, self.orig_ex);
+                    }
+                    if is_top_pill_wnd(self.owner) {
+                        pills_to_desk(None);
+                    }
+                }
+            }
+        }
+
         // Dock pills have WS_EX_NOACTIVATE; temporarily remove it so Win32 allows foreground focus
         // and native outside-click / Esc dismissal of TrackPopupMenuEx.
         let orig_ex = GetWindowLongPtrW(real_owner, GWL_EXSTYLE);
@@ -137,6 +164,13 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
         if had_noact {
             SetWindowLongPtrW(real_owner, GWL_EXSTYLE, orig_ex & !(WS_EX_NOACTIVATE.0 as isize));
         }
+
+        let mut guard = MenuHookGuard {
+            owner: real_owner,
+            orig_ex,
+            had_noact,
+            hook: None,
+        };
 
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let fg = GetForegroundWindow();
@@ -158,24 +192,11 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
         let hk = SetWindowsHookExW(WH_MOUSE_LL, Some(menu_mouse_hook), Some(HI.get()), 0).ok();
         if let Some(h) = hk {
             MENU_MOUSE_HOOK.store(h.0 as isize, Ordering::Relaxed);
+            guard.hook = Some(h);
         }
 
         let cmd = TrackPopupMenuEx(m, fl, pt.x, pt.y, real_owner, None).0;
-
-        if let Some(h) = hk {
-            let _ = UnhookWindowsHookEx(h);
-        }
-        MENU_MOUSE_HOOK.store(0, Ordering::Relaxed);
-        MENU_OWNER_HWND.store(0, Ordering::Relaxed);
-
-        let _ = PostMessageW(Some(real_owner), WM_NULL, WPARAM(0), LPARAM(0));
-        if had_noact {
-            SetWindowLongPtrW(real_owner, GWL_EXSTYLE, orig_ex);
-        }
-        // SetForegroundWindow di atas bisa menaikkan widget lapisan desktop ke atas jendela app: kembalikan ke desktop.
-        if is_top_pill_wnd(real_owner) {
-            pills_to_desk(None);
-        }
+        drop(guard);
         cmd
     }
 }
@@ -290,7 +311,7 @@ pub fn anim_step() {
 
     // pantulan ikon saat aplikasi dibuka
     if !BOUNCE_KEY.borrow().is_empty() {
-        let elapsed = unsafe { GetTickCount() }.wrapping_sub(BOUNCE_START.get());
+        let elapsed = unsafe { GetTickCount64() }.saturating_sub(BOUNCE_START.get());
         if elapsed < 1500 {
             busy = true;
         } else {
@@ -301,14 +322,12 @@ pub fn anim_step() {
         }
     }
 
-    // salinan dulu: UpdateWindow mengirim WM_PAINT secara sinkron dan handler-nya bisa membaca PILLS
+    // salinan dulu: w12_update mengirim WM_PAINT secara sinkron dan handler-nya bisa membaca PILLS
     let pills: Vec<Pill> = PILLS.borrow().to_vec();
     for (p, pl) in pills.iter().enumerate().take(MAXPILLS as usize) {
         if dirty[p] && !pl.h.0.is_null() && pl.shown {
             w12_invalidate(pl.h, None, false);
-            unsafe {
-                let _ = UpdateWindow(pl.h);
-            }
+            w12_update(pl.h);
         }
     }
 
@@ -620,7 +639,7 @@ pub fn click_app(ai: i32, new_instance: bool) {
         launch_app(&launch);
         let key: Vec<u16> = launch.encode_utf16().take(599).collect();
         *BOUNCE_KEY.borrow_mut() = String::from_utf16_lossy(&key);
-        BOUNCE_START.set(unsafe { GetTickCount() });
+        BOUNCE_START.set(unsafe { GetTickCount64() });
         start_anim();
         return;
     }
@@ -855,972 +874,6 @@ pub fn restore_native_taskbar() {
     let _ = ini_delete("state", "OrigAutoHide");
 }
 
-// ---------------------------------------------------------------- ikon tray (notification area) milik AetherRS
-// Sumber: aethershell.cpp:2946-3095 (NID32, TrayRemove, TrayChanged, TrayApply, TrayHostProc, TrayHostCreate,
-// TrayClick, FlyoutLayout). Aplikasi mendaftar ikon lewat Shell_NotifyIcon -> WM_COPYDATA ke "Shell_TrayWnd" milik kita.
-
-/// Sumber: `NID32` (aethershell.cpp:2951). Format tetap di dalam WM_COPYDATA, juga untuk aplikasi 64-bit.
-/// Offset sama dengan C++: tip 24, state 280, info 288, guid 936.
-#[repr(C)]
-pub struct Nid32 {
-    pub cb_size: u32,
-    pub hwnd: u32,
-    pub uid: u32,
-    pub flags: u32,
-    pub callback_msg: u32,
-    pub hicon: u32,
-    pub tip: [u16; 128],
-    pub state: u32,
-    pub state_mask: u32,
-    pub info: [u16; 256],
-    pub version: u32,
-    pub info_title: [u16; 64],
-    pub info_flags: u32,
-    pub guid: GUID,
-    pub balloon_icon: u32,
-}
-
-/// Sumber: `TrayIcon` (aethershell.cpp:2965). C++ memakai array tetap; di sini `Vec` dengan batas `MAX_TRAY`.
-pub struct TrayIcon {
-    pub hwnd: HWND,
-    pub uid: u32,
-    pub cb_msg: u32,
-    pub version: u32,
-    pub guid: GUID,
-    pub has_guid: bool,
-    pub hidden: bool,
-    pub hicon: HICON,
-    pub icon: Icon,
-    pub tip: String,
-    /// PID proses pemilik ikon (dari hwnd pengirim), dipakai untuk mencegah ikon ganda.
-    pub pid: u32,
-}
-
-/// Sumber: `MAXTRAY` (aethershell.cpp:2966).
-pub const MAX_TRAY: usize = 64;
-
-pub static TRAY_ICONS: SyncCell<RefCell<Vec<TrayIcon>>> = SyncCell::new(RefCell::new(Vec::new()));
-pub static TRAY_LOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-pub static FLY_RECT: SyncCell<Cell<RECT>> =
-    SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-pub static FLY_SLIDE: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-pub static FLY_HOT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-pub static FLY_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static FLY_COLS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
-pub static FLY_ANCHOR_X: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static FLY_BOTTOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static FLY_MAP: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
-pub static FLY_TRACKING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-
-/// Sumber: `TrayRemove` (aethershell.cpp:2973).
-pub(crate) fn tray_remove(v: &mut Vec<TrayIcon>, i: usize) {
-    let hic = v[i].hicon;
-    if !hic.0.is_null() {
-        let _ = unsafe { DestroyIcon(hic) };
-    }
-    icon_free(&mut v[i].icon);
-    v.remove(i);
-}
-
-/// Sumber: `TrayChanged` (aethershell.cpp:2982).
-fn tray_changed() {
-    if FLY_OPEN.get() {
-        fly_layout();
-        let _ = w12_invalidate(FLY.get(), None, false);
-    }
-}
-
-/// Sumber: `TrayApply` (aethershell.cpp:2987). Memperbarui daftar ikon dari satu pesan Shell_NotifyIcon.
-fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
-    let use_guid = (n.flags & NIF_GUID.0) != 0
-        && cb >= std::mem::offset_of!(Nid32, guid) + std::mem::size_of::<GUID>();
-    let hw = HWND(n.hwnd as usize as *mut c_void);
-    let mut owner_pid: u32 = 0;
-    // SAFETY: hw hanya dipakai untuk membaca PID pemiliknya; hwnd tidak valid menghasilkan 0.
-    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hw, Some(&mut owner_pid as *mut u32)) };
-    let new_tip: String = if n.flags & NIF_TIP.0 != 0 {
-        let cap: usize = if cb >= std::mem::offset_of!(Nid32, state) { 128 } else { 64 };
-        nul_str(&n.tip[..cap])
-    } else {
-        String::new()
-    };
-    let changed = {
-        let mut v = TRAY_ICONS.borrow_mut();
-        let mut idx = v.iter().position(|t| {
-            if use_guid {
-                t.has_guid && t.guid == n.guid
-            } else {
-                t.hwnd.0 == hw.0 && t.uid == n.uid
-            }
-        });
-        // Ikon dari proses yang sama dengan tooltip yang sama dianggap pendaftaran ulang (NIM_ADD berulang
-        // dengan hwnd/uid/GUID baru), bukan ikon baru. Tanpa ini ikon menumpuk selama proses itu berjalan.
-        if idx.is_none() && msg == NIM_ADD.0 && !new_tip.is_empty() {
-            if let Some(k) = v.iter().position(|t| t.pid == owner_pid && t.tip == new_tip) {
-                let t = &mut v[k];
-                t.hwnd = hw;
-                t.uid = n.uid;
-                t.has_guid = use_guid;
-                t.guid = if use_guid { n.guid } else { unsafe { std::mem::zeroed() } };
-                idx = Some(k);
-            }
-        }
-        if msg == NIM_DELETE.0 {
-            match idx {
-                Some(k) => {
-                    tray_remove(&mut v, k);
-                    true
-                }
-                None => false,
-            }
-        } else if msg == NIM_SETVERSION.0 {
-            if let Some(k) = idx {
-                v[k].version = n.version;
-            }
-            false
-        } else if msg != NIM_ADD.0 && msg != NIM_MODIFY.0 {
-            false
-        } else {
-            let k = match idx {
-                Some(k) => k,
-                None => {
-                    if msg != NIM_ADD.0 || v.len() >= MAX_TRAY {
-                        return;
-                    }
-                    v.push(TrayIcon {
-                        hwnd: hw,
-                        uid: n.uid,
-                        cb_msg: 0,
-                        version: 0,
-                        guid: if use_guid { n.guid } else { unsafe { std::mem::zeroed() } },
-                        has_guid: use_guid,
-                        hidden: false,
-                        hicon: HICON(std::ptr::null_mut()),
-                        icon: Icon::new(),
-                        tip: String::new(),
-                        pid: owner_pid,
-                    });
-                    crate::log::log(&format!(
-                        "tray: ikon baru pid={} uid={} guid={} tip={:?} (total {})",
-                        owner_pid,
-                        n.uid,
-                        use_guid,
-                        new_tip,
-                        v.len() + 1
-                    ));
-                    v.len() - 1
-                }
-            };
-            let t = &mut v[k];
-            if use_guid && t.hwnd.0.is_null() {
-                t.hwnd = hw;
-            }
-            if n.flags & NIF_MESSAGE.0 != 0 {
-                t.cb_msg = n.callback_msg;
-            }
-            if n.flags & NIF_ICON.0 != 0 {
-                if !t.hicon.0.is_null() {
-                    let _ = unsafe { DestroyIcon(t.hicon) };
-                }
-                t.hicon = if n.hicon != 0 {
-                    unsafe { CopyIcon(HICON(n.hicon as usize as *mut c_void)) }
-                        .unwrap_or(HICON(std::ptr::null_mut()))
-                } else {
-                    HICON(std::ptr::null_mut())
-                };
-                icon_free(&mut t.icon);
-                t.icon.src = if t.hicon.0.is_null() {
-                    None
-                } else {
-                    icon_from_hicon(t.hicon, s(16.0))
-                };
-            }
-            if n.flags & NIF_TIP.0 != 0 {
-                let cap: usize = if cb >= std::mem::offset_of!(Nid32, state) { 128 } else { 64 };
-                t.tip = nul_str(&n.tip[..cap]);
-            }
-            if n.flags & NIF_STATE.0 != 0
-                && cb >= std::mem::offset_of!(Nid32, info)
-                && (n.state_mask & NIS_HIDDEN.0) != 0
-            {
-                t.hidden = (n.state & NIS_HIDDEN.0) != 0;
-            }
-            true
-        }
-    };
-    if changed {
-        tray_changed();
-    }
-}
-
-/// Sumber: `TrayHostProc` (aethershell.cpp:3020). Menangkap WM_COPYDATA Shell_NotifyIcon dan meneruskannya ke Explorer.
-pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if m == WM_COPYDATA && lp.0 != 0 {
-        let cds = &*(lp.0 as usize as *const COPYDATASTRUCT);
-        let mut r: usize = 0;
-        let ex = tray_wnd();
-        let fwd = !ex.0.is_null()
-            && SendMessageTimeoutW(ex, WM_COPYDATA, wp, lp, SMTO_ABORTIFHUNG, 4000, Some(&mut r as *mut usize)).0 != 0;
-        if cds.dwData == 1 && cds.cbData >= 8 && !cds.lpData.is_null() {
-            let p = cds.lpData as *const u8;
-            if std::ptr::read_unaligned(p as *const u32) == 0x3475_3423 {
-                let msg = std::ptr::read_unaligned(p.add(4) as *const u32);
-                let cb = (cds.cbData - 8) as usize;
-                let mut n: Nid32 = std::mem::zeroed();
-                let copy = cb.min(std::mem::size_of::<Nid32>());
-                std::ptr::copy_nonoverlapping(p.add(8), &mut n as *mut Nid32 as *mut u8, copy);
-                tray_apply(msg, &n, cb);
-                return LRESULT(1);
-            }
-        }
-        // K1/K2 (2026-11-18): tanpa Explorer (mode shell), AetherRS sendiri yang menjawab pesan AppBar (dwData 0,
-        // SHAppBarMessage) dan posisi ikon tray (dwData 3, Shell_NotifyIconGetRect). Dengan Explorer hidup, jawabannya
-        // tetap dari Explorer (diteruskan di atas).
-        if !fwd {
-            if cds.dwData == 0 {
-                return LRESULT(compat_appbar(cds));
-            }
-            if cds.dwData == 3 {
-                return LRESULT(compat_icon_rect(cds));
-            }
-        }
-        return LRESULT(if fwd { r as isize } else { 0 });
-    }
-    DefWindowProcW(h, m, wp, lp)
-}
-
-// ---------------------------------------------------------------- K1/K2: layanan Shell_TrayWnd tanpa Explorer
-
-/// APPBARDATA versi tetap 32/64-bit yang dikirim shell32 di dalam WM_COPYDATA (handle 32-bit, lParam 32-bit + pad).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct AppBarData3264 {
-    cb_size: u32,
-    hwnd: u32,
-    cb_msg: u32,
-    edge: u32,
-    rc: RECT,
-    lparam: u32,
-    pad: u32,
-}
-
-/// Bungkus pesan AppBar: data, kode ABM_*, handle memori bersama (diisi balik untuk ABM_GETTASKBARPOS), PID pengirim.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct AppBarMsg3264 {
-    abd: AppBarData3264,
-    msg: u32,
-    pad1: u32,
-    shared: u64,
-    src_pid: u32,
-    pad3: u32,
-}
-
-/// Bit per jenis pesan yang sudah dicatat sekali ke log (diagnosis tanpa membanjiri boot.log).
-static COMPAT_LOGGED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
-
-fn compat_log_once(bit: u32, msg: &str) {
-    let m = COMPAT_LOGGED.get();
-    if bit < 64 && m & (1u64 << bit) == 0 {
-        COMPAT_LOGGED.set(m | (1u64 << bit));
-        log(msg);
-    }
-}
-
-/// Daerah "taskbar" AetherRS: pita di bawah area kerja layar utama. Bila area kerja tidak dikurangi bilah, pita
-/// setinggi 48 px (diskalakan) di tepi bawah.
-fn compat_taskbar_rect() -> RECT {
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let mut wa = RECT::default();
-    // SAFETY: wa adalah RECT yang ditulis SystemParametersInfoW.
-    let ok = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-            windows::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
-            0,
-            Some(&mut wa as *mut RECT as *mut c_void),
-            windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    }
-    .is_ok();
-    let top = if ok && wa.bottom > 0 && wa.bottom < sh { wa.bottom } else { sh - s(48.0) };
-    RECT { left: 0, top, right: sw, bottom: sh }
-}
-
-/// Jawaban SHAppBarMessage. Nilai kembali = hasil SHAppBarMessage di aplikasi pengirim.
-unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
-    if cds.lpData.is_null() || (cds.cbData as usize) < std::mem::size_of::<AppBarMsg3264>() {
-        compat_log_once(63, &format!("appbar: ukuran data tak dikenal ({} B), diabaikan", cds.cbData));
-        return 0;
-    }
-    let am: AppBarMsg3264 = std::ptr::read_unaligned(cds.lpData as *const AppBarMsg3264);
-    compat_log_once(am.msg.min(40), &format!("appbar: pesan ABM {} dari pid {} dijawab AetherRS", am.msg, am.src_pid));
-    match am.msg {
-        // ABM_GETSTATE: selalu di atas, tidak sembunyi otomatis (bilah AetherRS memakan area kerja).
-        4 => 2,
-        // ABM_GETTASKBARPOS: tulis rect dan tepi ke memori bersama milik pengirim.
-        5 => {
-            if am.shared == 0 {
-                return 0;
-            }
-            let hs = HANDLE(am.shared as usize as *mut c_void);
-            let pv = windows::Win32::UI::Shell::SHLockShared(hs, am.src_pid);
-            if pv.is_null() {
-                return 0;
-            }
-            let mut abd: AppBarData3264 = std::ptr::read_unaligned(pv as *const AppBarData3264);
-            abd.rc = compat_taskbar_rect();
-            abd.edge = 3; // ABE_BOTTOM
-            std::ptr::write_unaligned(pv as *mut AppBarData3264, abd);
-            let _ = windows::Win32::UI::Shell::SHUnlockShared(pv);
-            1
-        }
-        // ABM_GETAUTOHIDEBAR / ABM_GETAUTOHIDEBAREX: tidak ada bilah sembunyi otomatis.
-        7 | 11 => 0,
-        // ABM_SETAUTOHIDEBAR / EX: ditolak (AetherRS tidak mengelola bilah sembunyi otomatis pihak ketiga).
-        8 | 12 => 0,
-        // ABM_NEW, REMOVE, QUERYPOS, SETPOS, ACTIVATE, WINDOWPOSCHANGED, SETSTATE: diterima. Posisi yang diminta
-        // dibiarkan apa adanya (area kerja tidak dikurangi untuk bilah pihak ketiga).
-        0 | 1 | 2 | 3 | 6 | 9 | 10 => 1,
-        _ => 0,
-    }
-}
-
-/// Rect layar ikon tray: sel di flyout bila flyout terbuka, selain itu tombol chevron (^) di bilah.
-fn compat_tray_icon_screen_rect(idx: usize) -> Option<RECT> {
-    if FLY_OPEN.get() {
-        let map = FLY_MAP.borrow();
-        if let Some(k) = map.iter().position(|&i| i == idx) {
-            let cell = s(40.0);
-            let pad = s(8.0);
-            let cols = FLY_COLS.get().max(1) as usize;
-            let fr = FLY_RECT.get();
-            let l = fr.left + pad + (k % cols) as i32 * cell;
-            let t = fr.top + pad + (k / cols) as i32 * cell;
-            return Some(RECT { left: l, top: t, right: l + cell, bottom: t + cell });
-        }
-    }
-    let items = ITEMS.borrow();
-    let pills = PILLS.borrow();
-    let it = items.iter().find(|it| it.ty == IT_CHEV)?;
-    let p = pills.get(it.pill as usize)?;
-    if !p.shown {
-        return None;
-    }
-    let l = p.x + it.x as i32;
-    Some(RECT { left: l, top: p.y, right: l + it.w as i32, bottom: p.y + p.ht })
-}
-
-/// Jawaban Shell_NotifyIconGetRect. Pesan 1 = MAKELONG(kiri, atas), pesan 2 = MAKELONG(kanan, bawah); 0 = gagal.
-unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
-    let n = cds.cbData as usize;
-    if cds.lpData.is_null() || n < 40 {
-        return 0;
-    }
-    let p = cds.lpData as *const u8;
-    if std::ptr::read_unaligned(p as *const u32) != 0x3475_3423 {
-        return 0;
-    }
-    let which = std::ptr::read_unaligned(p.add(4) as *const u32);
-    // Tata letak: magic, pesan, cbSize, pad, lalu hWnd. hWnd 32-bit (40 B) atau 64-bit (48 B).
-    let (hwnd, uid, guid) = if n >= 48 {
-        (
-            std::ptr::read_unaligned(p.add(16) as *const u64) as usize,
-            std::ptr::read_unaligned(p.add(24) as *const u32),
-            std::ptr::read_unaligned(p.add(28) as *const GUID),
-        )
-    } else {
-        (
-            std::ptr::read_unaligned(p.add(16) as *const u32) as usize,
-            std::ptr::read_unaligned(p.add(20) as *const u32),
-            std::ptr::read_unaligned(p.add(24) as *const GUID),
-        )
-    };
-    compat_log_once(41, &format!("ikon tray: permintaan posisi ({} B) dijawab AetherRS", n));
-    let idx = {
-        let v = TRAY_ICONS.borrow();
-        let has_guid = guid != GUID::zeroed();
-        v.iter().position(|t| {
-            if has_guid {
-                t.has_guid && t.guid == guid
-            } else {
-                t.hwnd.0 as usize as u32 == hwnd as u32 && t.uid == uid
-            }
-        })
-    };
-    let Some(idx) = idx else { return 0 };
-    let Some(r) = compat_tray_icon_screen_rect(idx) else { return 0 };
-    let pack = |x: i32, y: i32| ((x as u32 & 0xFFFF) | ((y as u32 & 0xFFFF) << 16)) as isize;
-    match which {
-        1 => pack(r.left, r.top),
-        2 => pack(r.right, r.bottom),
-        _ => 0,
-    }
-}
-
-/// Sumber: `TrayHostCreate` (aethershell.cpp:3043). Jendela penerima Shell_NotifyIcon milik AetherRS.
-pub fn tray_host_create() {
-    let ex = tray_wnd();
-    let mut r = RECT { left: 0, top: 0, right: 1, bottom: 1 };
-    if !ex.0.is_null() {
-        let _ = unsafe { GetWindowRect(ex, &mut r) };
-    }
-    let hi = HI.get();
-    let host = match unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("Shell_TrayWnd"),
-            w!(""),
-            WS_POPUP,
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top,
-            None,
-            None,
-            Some(hi),
-            None,
-        )
-    } {
-        Ok(h) => h,
-        Err(_) => return,
-    };
-    TRAY_HOST.set(host);
-    let _ = unsafe { ChangeWindowMessageFilterEx(host, WM_COPYDATA, MSGFLT_ALLOW, None) };
-    let _ = unsafe {
-        SetWindowPos(host, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-    };
-    // lalu minta semua aplikasi mendaftarkan ulang ikon tray-nya
-    set_timer(T_TRAYSYNC, 400);
-}
-
-/// Sumber: `TrayClick` (aethershell.cpp:3057). Kirim klik ke aplikasi pemilik ikon sesuai versi NOTIFYICON-nya.
-fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
-    let (hwnd, cb_msg, uid, version) = {
-        let v = TRAY_ICONS.borrow();
-        let Some(t) = v.get(i) else { return };
-        (t.hwnd, t.cb_msg, t.uid, t.version)
-    };
-    if cb_msg == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-        return;
-    }
-    let mut pid: u32 = 0;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
-    }
-    // agar jendela/menu aplikasi boleh tampil di depan
-    let _ = unsafe { AllowSetForegroundWindow(pid) };
-    let down: u32 = if mouse_msg == WM_RBUTTONUP {
-        WM_RBUTTONDOWN
-    } else if mouse_msg == WM_LBUTTONUP {
-        WM_LBUTTONDOWN
-    } else {
-        0
-    };
-    let post = |wp: WPARAM, lp: LPARAM| {
-        let _ = unsafe { PostMessageW(Some(hwnd), cb_msg, wp, lp) };
-    };
-    if version >= 4 {
-        let w = WPARAM(((pt.x as u16) as usize) | (((pt.y as u16) as usize) << 16));
-        if down != 0 {
-            post(w, make_lparam(down as i32, uid as i32));
-        }
-        post(w, make_lparam(mouse_msg as i32, uid as i32));
-        if mouse_msg == WM_LBUTTONUP {
-            post(w, make_lparam(NIN_SELECT as i32, uid as i32));
-        }
-        if mouse_msg == WM_RBUTTONUP {
-            post(w, make_lparam(WM_CONTEXTMENU as i32, uid as i32));
-        }
-    } else {
-        let w = WPARAM(uid as usize);
-        if down != 0 {
-            post(w, LPARAM(down as isize));
-        }
-        post(w, LPARAM(mouse_msg as isize));
-        if version == 3 && mouse_msg == WM_LBUTTONUP {
-            post(w, LPARAM(NIN_SELECT as isize));
-        }
-        if version == 3 && mouse_msg == WM_RBUTTONUP {
-            post(w, LPARAM(WM_CONTEXTMENU as isize));
-        }
-    }
-}
-
-/// Sumber: `FlyoutLayout` (aethershell.cpp:3081). Menyusun ikon yang tampil di flyout beserta ukuran dan posisinya.
-pub fn fly_layout() {
-    // Bar tidak menggambar ikon tray (tidak ada IT_TRAY), jadi flyout ini satu-satunya tempat ikon tray tampil.
-    // Ikon NIS_HIDDEN tetap ditampilkan, tetapi setelah ikon biasa (urutan overflow Windows). Deviasi dari C++
-    // yang hanya menampilkan ikon tidak tersembunyi: tanpa ini ikon tersembunyi tidak tampil di mana pun.
-    let map: Vec<usize> = {
-        let v = TRAY_ICONS.borrow();
-        let mut idx: Vec<usize> = v
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.icon.src.is_some() && unsafe { IsWindow(Some(t.hwnd)) }.as_bool())
-            .map(|(i, _)| i)
-            .collect();
-        // sort_by_key stabil: ikon biasa (false) lebih dulu, urutan asal dipertahankan di dalam tiap kelompok.
-        idx.sort_by_key(|&i| v[i].hidden);
-        idx
-    };
-    let n = map.len() as i32;
-    let cols: i32 = if n >= 5 {
-        5
-    } else if n > 0 {
-        n
-    } else {
-        1
-    };
-    let rows = if n > 0 { (n + cols - 1) / cols } else { 1 };
-    let cell = s(40.0);
-    let pad = s(8.0);
-    let w = if n > 0 { cols * cell + 2 * pad } else { s(160.0) };
-    let h = rows * cell + 2 * pad;
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let mut x = FLY_ANCHOR_X.get() - w / 2;
-    if x + w > sw - s(6.0) {
-        x = sw - s(6.0) - w;
-    }
-    if x < s(6.0) {
-        x = s(6.0);
-    }
-    let bottom = FLY_BOTTOM.get();
-    let top = bottom - h;
-    FLY_RECT.set(RECT { left: x, top, right: x + w, bottom });
-    FLY_N.set(n);
-    FLY_COLS.set(cols);
-    *FLY_MAP.borrow_mut() = map;
-    let _ = unsafe {
-        SetWindowPos(
-            FLY.get(),
-            Some(HWND_TOPMOST),
-            x,
-            top + FLY_SLIDE.get() as i32,
-            w,
-            h,
-            SWP_NOACTIVATE,
-        )
-    };
-}
-
-/// Geser flyout saat muncul (dipanggil dari anim_step). Sumber: `FlySlideStep` (aethershell.cpp:3098).
-fn fly_slide_step() -> bool {
-    if FLY_SLIDE.get() <= 0.0 {
-        return false;
-    }
-    if !FLY_OPEN.get() || FLY.get().0.is_null() {
-        FLY_SLIDE.set(0.0);
-        return false;
-    }
-    let mut slide = FLY_SLIDE.get() * 0.6;
-    if slide < 0.5 {
-        slide = 0.0;
-    }
-    FLY_SLIDE.set(slide);
-    let r = FLY_RECT.get();
-    let _ = unsafe {
-        SetWindowPos(
-            FLY.get(),
-            Some(HWND_TOPMOST),
-            r.left,
-            r.top + slide as i32,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOSIZE,
-        )
-    };
-    slide > 0.0
-}
-
-/// Sumber: `FlyoutClose` (aethershell.cpp:3108).
-pub fn flyout_close() {
-    if !FLY_OPEN.get() {
-        return;
-    }
-    FLY_OPEN.set(false);
-    FLY_HOT.set(-1);
-    let _ = unsafe { ShowWindow(FLY.get(), SW_HIDE) };
-    tip_hide();
-    invalidate_pills(true, false);
-}
-
-/// Sumber: `ToggleTrayFlyout` (aethershell.cpp:3118).
-pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
-    let fly = FLY.get();
-    if fly.0.is_null() {
-        return;
-    }
-    if FLY_OPEN.get() {
-        flyout_close();
-        return;
-    }
-    if TRAY_LOST.get() {
-        TRAY_LOST.set(false);
-        let _ = unsafe {
-            SendNotifyMessageW(HWND_BROADCAST, WM_TASKBARCREATED.get(), WPARAM(0), LPARAM(0))
-        };
-    }
-    FLY_ANCHOR_X.set(ax);
-    FLY_BOTTOM.set(bar_top - s(8.0));
-    FLY_HOT.set(-1);
-    FLY_OPEN.set(true);
-    FLY_SLIDE.set(s(10.0) as f32);
-    fly_layout();
-    let _ = unsafe { ShowWindow(fly, SW_SHOW) };
-    // Fokus flyout: tanpa fokus, klik di luar tidak menutupnya (WM_ACTIVATE). Bila SetForegroundWindow
-    // gagal, pakai SwitchToThisWindow seperti ActivateWindow (baris ~431). C++ 3130 tidak mengecek hasilnya.
-    unsafe {
-        if !SetForegroundWindow(fly).as_bool() || GetForegroundWindow() != fly {
-            SwitchToThisWindow(fly, true);
-        }
-    }
-    let _ = w12_invalidate(fly, None, false);
-    invalidate_pills(true, false);
-    apply_pills(false);
-    start_anim();
-}
-
-/// Sumber: `FlyHit` (aethershell.cpp:3137). Mengembalikan indeks sel (-1 bila di luar).
-fn fly_hit(x: i32, y: i32) -> i32 {
-    let cell = s(40.0);
-    let pad = s(8.0);
-    if x < pad || y < pad {
-        return -1;
-    }
-    let cols = FLY_COLS.get().max(1);
-    let col = (x - pad) / cell;
-    let row = (y - pad) / cell;
-    if col >= cols {
-        return -1;
-    }
-    let k = row * cols + col;
-    if k < FLY_N.get() {
-        k
-    } else {
-        -1
-    }
-}
-
-/// Sumber: `TipText` (aethershell.cpp:3147). Tooltip flyout di atas sel.
-fn tip_text(msg: &str, cx: i32, top: i32) {
-    let tip = TIP.get();
-    if tip.0.is_null() || msg.is_empty() {
-        tip_hide();
-        return;
-    }
-    let mut wtext = to_wide_z(msg);
-    let mut ti = TTTOOLINFOW::default();
-    ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
-    ti.hwnd = MSG.get();
-    ti.uId = 1;
-    ti.lpszText = PWSTR(wtext.as_mut_ptr());
-    let ti_lp = LPARAM(&ti as *const TTTOOLINFOW as isize);
-    unsafe {
-        SendMessageW(tip, TTM_UPDATETIPTEXTW, Some(WPARAM(0)), Some(ti_lp));
-        let sz = SendMessageW(tip, TTM_GETBUBBLESIZE, Some(WPARAM(0)), Some(ti_lp)).0 as usize;
-        let tw = (sz & 0xFFFF) as i32;
-        let th = ((sz >> 16) & 0xFFFF) as i32;
-        SendMessageW(
-            tip,
-            TTM_TRACKPOSITION,
-            Some(WPARAM(0)),
-            Some(make_lparam(cx - tw / 2, top - th - s(6.0))),
-        );
-        SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(ti_lp));
-    }
-}
-
-/// Sumber: `RenderFlyout` (aethershell.cpp:3160). Dipanggil lewat WM_W12_RENDER.
-fn render_flyout(h: HWND) {
-    let _ = unsafe { RemovePropW(h, w!("w12p")) };
-    let mut wr = RECT::default();
-    let _ = unsafe { GetWindowRect(h, &mut wr) };
-    let w = wr.right - wr.left;
-    let ht = wr.bottom - wr.top;
-    let Some(rt) = RT.borrow().as_ref().cloned() else {
-        return;
-    };
-    if w <= 0 || ht <= 0 || !unsafe { IsWindowVisible(h) }.as_bool() {
-        return;
-    }
-    ensure_mem(w, ht);
-    let br = RECT { left: 0, top: 0, right: w, bottom: ht };
-    if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
-        return;
-    }
-    let pal = *PALETTE.borrow();
-    let wf = w as f32;
-    let hf = ht as f32;
-    unsafe {
-        rt.BeginDraw();
-        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-    }
-    mica_begin(h, &wr);
-    surface(0.0, 0.0, wf, hf, sf(16.0), pal.panel);
-    let cell = sf(40.0);
-    let pad = sf(8.0);
-    let ic = sf(16.0);
-    let n = FLY_N.get();
-    if n == 0 {
-        text("No hidden icons", TF_SC.borrow().as_ref(), 0.0, 0.0, wf, hf, pal.sub, 1.0);
-    }
-    let cols = FLY_COLS.get().max(1);
-    let hot = FLY_HOT.get();
-    for k in 0..n {
-        let x = pad + (k % cols) as f32 * cell;
-        let y = pad + (k / cols) as f32 * cell;
-        if k == hot {
-            fill_rr(
-                x + sf(2.0),
-                y + sf(2.0),
-                x + cell - sf(2.0),
-                y + cell - sf(2.0),
-                sf(10.0),
-                pal.hover,
-                1.0,
-            );
-        }
-        let idx = FLY_MAP.borrow().get(k as usize).copied();
-        if let Some(idx) = idx {
-            let mut tray = TRAY_ICONS.borrow_mut();
-            if let Some(t) = tray.get_mut(idx) {
-                draw_icon_tile(&mut t.icon, x + cell / 2.0, y + cell / 2.0, ic.round() as i32);
-            }
-        }
-    }
-    let hr = unsafe { rt.EndDraw(None, None) };
-    if let Err(e) = hr {
-        if e.code() == D2DERR_RECREATE_TARGET {
-            create_target();
-            let _ = w12_invalidate(h, None, false);
-            return;
-        }
-    }
-    layer_present(h, &wr, 255);
-}
-
-fn fly_lp_x(lp: LPARAM) -> i32 {
-    (lp.0 & 0xFFFF) as u16 as i16 as i32
-}
-
-fn fly_lp_y(lp: LPARAM) -> i32 {
-    ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32
-}
-
-/// Indeks `TRAY_ICONS` untuk sel flyout `k` (lewat `FLY_MAP`).
-fn fly_tray_index(k: i32) -> Option<usize> {
-    FLY_MAP.borrow().get(k as usize).copied()
-}
-
-fn fly_tip_of(k: i32) -> String {
-    let Some(idx) = fly_tray_index(k) else {
-        return String::new();
-    };
-    let v = TRAY_ICONS.borrow();
-    let tip = v.get(idx).map(|t| t.tip.clone()).unwrap_or_default();
-    tip
-}
-
-/// Sumber: `FlyoutProc` (aethershell.cpp:3187).
-pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if m == WM_WINDOWPOSCHANGED {
-        mica_moved(h, lp);
-    }
-    match m {
-        WM_NCCALCSIZE => {
-            if wp.0 != 0 {
-                return LRESULT(0);
-            }
-        }
-        WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-        WM_NCACTIVATE => return DefWindowProcW(h, m, WPARAM(1), lp),
-        WM_GETMINMAXINFO => {
-            let mm = lp.0 as *mut MINMAXINFO;
-            (*mm).ptMinTrackSize = POINT { x: 1, y: 1 };
-            return LRESULT(0);
-        }
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(h, &mut ps);
-            let _ = EndPaint(h, &ps);
-            return LRESULT(0);
-        }
-        WM_W12_RENDER => {
-            render_flyout(h);
-            return LRESULT(0);
-        }
-        WM_ACTIVATE => {
-            // klik di luar = tutup (light dismiss)
-            if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
-                flyout_close();
-            }
-            return LRESULT(0);
-        }
-        WM_KEYDOWN => {
-            if wp.0 == VK_ESCAPE.0 as usize {
-                flyout_close();
-            }
-            return LRESULT(0);
-        }
-        WM_MOUSEMOVE => {
-            if !FLY_TRACKING.get() {
-                let mut t = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: h,
-                    dwHoverTime: 0,
-                };
-                let _ = TrackMouseEvent(&mut t);
-                FLY_TRACKING.set(true);
-            }
-            let hit = fly_hit(fly_lp_x(lp), fly_lp_y(lp));
-            if hit != FLY_HOT.get() {
-                FLY_HOT.set(hit);
-                let _ = w12_invalidate(h, None, false);
-                if hit >= 0 {
-                    let mut wr = RECT::default();
-                    let _ = GetWindowRect(h, &mut wr);
-                    let cell = s(40.0);
-                    let pad = s(8.0);
-                    let cols = FLY_COLS.get().max(1);
-                    let cx = wr.left + pad + (hit % cols) * cell + cell / 2;
-                    tip_text(&fly_tip_of(hit), cx, wr.top);
-                } else {
-                    tip_hide();
-                }
-            }
-            return LRESULT(0);
-        }
-        WM_MOUSELEAVE => {
-            FLY_TRACKING.set(false);
-            FLY_HOT.set(-1);
-            tip_hide();
-            let _ = w12_invalidate(h, None, false);
-            return LRESULT(0);
-        }
-        WM_LBUTTONUP | WM_RBUTTONUP | WM_LBUTTONDBLCLK => {
-            let hit = fly_hit(fly_lp_x(lp), fly_lp_y(lp));
-            if hit < 0 {
-                return LRESULT(0);
-            }
-            tip_hide();
-            let mut wr = RECT::default();
-            let _ = GetWindowRect(h, &mut wr);
-            let cell = s(40.0);
-            let pad = s(8.0);
-            let cols = FLY_COLS.get().max(1);
-            let pt = POINT {
-                x: wr.left + pad + (hit % cols) * cell + cell / 2,
-                y: wr.top + pad + (hit / cols) * cell + cell / 2,
-            };
-            if let Some(idx) = fly_tray_index(hit) {
-                tray_click(idx, m, pt);
-            }
-            return LRESULT(0);
-        }
-        _ => {}
-    }
-    DefWindowProcW(h, m, wp, lp)
-}
-
-/// Sumber: `CreateFlyout` (aethershell.cpp:3255). Kelas "AetherRSShellFlyout" didaftarkan di core_c4 (T15).
-pub fn create_flyout() -> HWND {
-    let hi = HI.get();
-    let created = unsafe {
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            w!("AetherRSShellFlyout"),
-            w!(""),
-            WS_POPUP,
-            0,
-            0,
-            10,
-            10,
-            None,
-            None,
-            Some(hi),
-            None,
-        )
-    };
-    let Ok(h) = created else {
-        return HWND(std::ptr::null_mut());
-    };
-    let _ = unsafe {
-        SetPropW(h, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void)))
-    };
-    h
-}
-
-fn hide_tray_bar(hw: HWND) {
-    if unsafe { IsWindowEnabled(hw) }.as_bool() {
-        let _ = unsafe { EnableWindow(hw, false) };
-    }
-    if unsafe { IsWindowVisible(hw) }.as_bool() {
-        let _ = unsafe { ShowWindowAsync(hw, SW_HIDE) };
-    }
-}
-
-/// Sumber: `TrayCheck` (aethershell.cpp:3265). Tiap 500 ms: taskbar bawaan tetap tersembunyi, jendela tray kita
-/// tetap di atas milik Explorer, ikon mati dibuang.
-pub fn tray_check() {
-    let tray = tray_wnd();
-    if !tray.0.is_null() {
-        hide_tray_bar(tray);
-    }
-    let mut sec: Option<HWND> = None;
-    loop {
-        let next = unsafe {
-            FindWindowExW(None, sec, w!("Shell_SecondaryTrayWnd"), PCWSTR::null())
-        }
-        .ok();
-        match next {
-            Some(sw) => {
-                hide_tray_bar(sw);
-                sec = Some(sw);
-            }
-            None => break,
-        }
-    }
-    let host = TRAY_HOST.get();
-    if !host.0.is_null() {
-        let found = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
-        if found != Some(host) {
-            let _ = unsafe {
-                SetWindowPos(
-                    host,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
-            TRAY_LOST.set(true);
-        }
-    }
-    let mut changed = false;
-    {
-        let mut v = TRAY_ICONS.borrow_mut();
-        let mut i = 0usize;
-        while i < v.len() {
-            if !unsafe { IsWindow(Some(v[i].hwnd)) }.as_bool() {
-                tray_remove(&mut v, i);
-                changed = true;
-            } else {
-                i += 1;
-            }
-        }
-    }
-    if changed {
-        tray_changed();
-    }
-}
-
-/// Tinggi area kerja yang dicadangkan di bawah layar (px). Juga tinggi alas adaptif.
-/// Sumber: `ReserveH` (aethershell.cpp:3286).
 pub fn reserve_h() -> i32 {
     if MODE.get() == MODE_CLASSIC {
         bar_h()
@@ -2019,9 +1072,8 @@ static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0
 /// Tidak menyiarkan bila tidak berubah: WM_SETTINGCHANGE memicu Relayout.
 /// Sumber: `ShellWorkArea` (aethershell.cpp:3290).
 pub(crate) fn shell_work_area(reserve: bool) {
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let mut r = RECT { left: 0, top: 0, right: sw, bottom: sh };
+    let mon = super::monitors::target_monitor().monitor;
+    let mut r = mon;
     if reserve {
         r.bottom -= reserve_h();
     }
@@ -2096,20 +1148,20 @@ pub(crate) fn app_bar_set_pos() {
     // Terukur sebelumnya: QUERYPOS menggeser rect 36 px ke atas (bottom 1164), AppBar memberi area 1092 sementara SPI
     // memaksa 1128, sehingga keduanya bolak-balik dan jendela maksimal terus berubah ukuran. Sekarang geseran itu
     // dikompensasi: rect diperpendek sebesar geseran agar puncaknya tetap di sh - reserve.
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    let mon = super::monitors::target_monitor().monitor;
+    let sh = mon.bottom;
     let reserve = reserve_h();
     let mut ab = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: MSG.get(),
         uEdge: ABE_BOTTOM,
-        rc: RECT { left: 0, top: sh - reserve, right: sw, bottom: sh },
+        rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
         ..Default::default()
     };
     unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
     let shift = (sh - ab.rc.bottom).max(0);
     let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
-    let want = RECT { left: 0, top: want_top, right: sw, bottom: want_bottom };
+    let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
     let last = AB_LAST_RC.get();
     if unsafe { EqualRect(&last, &want) }.as_bool() {
         return;
@@ -2179,4 +1231,5 @@ pub fn app_bar_remove() {
     // PORT: area kerja mungkin dicadangkan lewat SPI_SETWORKAREA (app_bar_set_pos); kembalikan saat keluar.
     shell_work_area(false);
 }
+
 

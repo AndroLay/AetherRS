@@ -1,0 +1,371 @@
+﻿// ---------------------------------------------------------------- geometry and animation
+fn nt_msg_string() -> String {
+    // PORT: the canonical NT_MSG is a String (state.rs), also used by hotkeys.rs and usb.rs.
+    NT_MSG.borrow().clone()
+}
+
+fn nt_target(st: i32) -> NtGeo {
+    let mut g = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 1.0 };
+    match st {
+        NT_IDLE => {
+            // hidden: a thin fading line; notchalways=1: the line stays visible
+            g.w = sf(160.0);
+            g.h = sf(10.0);
+            g.rad = sf(5.0);
+            g.a = if nt_always() { 1.0 } else { 0.0 };
+        }
+        NT_PEEK => {
+            if nt_compact() {
+                // persistent compact: icon-only pill (cover + equalizer + optional shelf count)
+                let shelf_extra = if NT_SHELF.borrow().is_empty() { 0.0 } else { sf(26.0) };
+                g.w = sf(120.0) + shelf_extra;
+                g.h = sf(30.0);
+                g.rad = sf(15.0);
+            } else {
+                if NT_DROP_HOVER.get() || NT_DROP_PEEK.get() {
+                    g.w = sf(360.0);
+                    g.h = sf(54.0);
+                } else if nt_has_media() {
+                    g.w = sf(420.0);
+                    g.h = sf(56.0);
+                } else {
+                    g.w = sf(320.0);
+                    g.h = sf(44.0);
+                }
+                g.rad = sf(22.0);
+            }
+        }
+        NT_HUD => {
+            g.h = sf(44.0);
+            g.rad = sf(22.0);
+            g.w = sf(300.0);
+            if NT_HUD_KIND.get() == HUD_NOTIF {
+                g.w = sf(420.0);
+                g.h = sf(66.0);
+                g.rad = sf(26.0);
+            } else if NT_HUD_KIND.get() == HUD_MSG {
+                let txt = nt_msg_string();
+                let tf = TF_S.borrow();
+                let f: Option<&IDWriteTextFormat> = tf.as_ref();
+                let w = sf(64.0) + measure_text(&txt, f);
+                let w = if w < sf(240.0) {
+                    sf(240.0)
+                } else if w > sf(480.0) {
+                    sf(480.0)
+                } else {
+                    w
+                };
+                g.w = w.ceil();
+            }
+        }
+        NT_OPEN => {
+            // width follows narrow screens; smoothly widens & grows taller when a notification is expanded!
+            // SAFETY: GetSystemMetrics only reads screen metrics.
+            let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            let sw = cx as f32 - sf(32.0);
+            let notif_exp = !NT_SET.get() && NT_TAB.get() == NTT_NOTIF && NT_NOTIF_EXPANDED.get() != 0;
+            let want_w = if notif_exp { sf(740.0) } else { sf(660.0) };
+            let want_h = if notif_exp { sf(392.0) } else { sf(320.0) };
+            g.w = if sw < want_w { sw.floor() } else { want_w };
+            g.h = want_h;
+            g.rad = sf(22.0);
+            g.e = 1.0;
+        }
+        _ => {}
+    }
+    g
+}
+
+// Shrinking: quartic ease-out. Growing: "back" ease-out with c = 0.9 (overshoots Â±3.7% around 2/3 of the time, then
+// settles back), giving a spring feel without extra frames.
+fn nt_ease(t: f32) -> f32 {
+    let u = t - 1.0;
+    if NT_GROW.get() {
+        let c = 0.9f32;
+        return 1.0 + (c + 1.0) * u * u * u + c * u * u;
+    }
+    1.0 - u * u * u * u
+}
+
+fn nt_cur() -> NtGeo {
+    if NT_T.get() >= 1.0 {
+        return NT_TO.get();
+    }
+    let k = nt_ease(NT_T.get());
+    let kc = if k > 1.0 { 1.0 } else { k }; // opacity and shadow do not overshoot the target
+    let f = NT_FROM.get();
+    let t = NT_TO.get();
+    NtGeo {
+        w: f.w + (t.w - f.w) * k,
+        h: f.h + (t.h - f.h) * k,
+        rad: f.rad + (t.rad - f.rad) * k,
+        e: f.e + (t.e - f.e) * kc,
+        a: f.a + (t.a - f.a) * kc,
+    }
+}
+
+static NT_ANIM_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+pub(super) fn nt_boost_set(on: bool) {
+    let was = NT_ANIM_BOOST.get();
+    if on && !was {
+        NT_ANIM_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        NT_ANIM_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
+
+// Switch state (or new size in the same state) with animation.
+fn nt_go(st: i32) {
+    NT_FROM.set(nt_cur());
+    NT_PREV.set(NT_STATE.get());
+    NT_STATE.set(st);
+    // the progress bar and lyrics are only visible in peek/open: only then are timeline events processed right away
+    super::media_worker::set_tl_hot(st == NT_PEEK || st == NT_OPEN);
+    let to = nt_target(st);
+    NT_TO.set(to);
+    let from = NT_FROM.get();
+    NT_GROW.set(to.w * to.h > from.w * from.h + 1.0);
+    let wnd = NT_WND.get();
+    // SAFETY: GetCapture and ReleaseCapture only read and release this thread's mouse capture.
+    unsafe {
+        if !wnd.0.is_null() && GetCapture() == wnd {
+            let _ = ReleaseCapture(); // volume drag interrupted by the state change
+        }
+    }
+    if st == NT_OPEN {
+        crate::shell::desk_menu_ui::desk_menu_close();
+    }
+    NT_HOV.set(-1);
+    NT_DOWN.set(-1);
+    NT_SCRUB_FRAC.set(-1.0);
+    NT_SHELF_PRESS.set((-1, 0, 0));
+    if wnd.0.is_null() || !NT_SHOWN.get() || !aether_core::anim::is_enabled() {
+        NT_T.set(1.0);
+        if !wnd.0.is_null() && NT_SHOWN.get() {
+            notch_render();
+            unsafe {
+                if st != NT_IDLE && !IsWindowVisible(wnd).as_bool() {
+                    let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
+                } else if st == NT_IDLE && !nt_always() {
+                    let _ = ShowWindow(wnd, SW_HIDE);
+                }
+            }
+        }
+        return;
+    }
+    NT_T.set(0.0);
+    // SAFETY: wnd is not null; the QPC pointer points to a valid local variable.
+    unsafe {
+        let mut t0: i64 = 0;
+        let _ = QueryPerformanceCounter(&mut t0);
+        NT_T0.set(t0);
+        nt_boost_set(true);
+        SetTimer(Some(wnd), 1, aether_core::anim::frame_ms(), None);
+    }
+    notch_render();
+    // SAFETY: wnd is not null. Leaving hidden: the first frame is already in place (alpha ~0).
+    unsafe {
+        if st != NT_IDLE && !IsWindowVisible(wnd).as_bool() {
+            let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                wnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+// Apply notchalways to the idle state: show (animate to the visible line) or hide (fade, then nt_tick hides it).
+// Other states (peek, HUD, open) already show the window and follow this rule when they return to idle.
+fn nt_idle_apply() {
+    let h = NT_WND.get();
+    if h.0.is_null() || !NT_SHOWN.get() || NT_STATE.get() != NT_IDLE {
+        return;
+    }
+    if nt_always() {
+        // SAFETY: h is a valid notch window.
+        unsafe {
+            if !IsWindowVisible(h).as_bool() {
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+    nt_go(NT_IDLE);
+}
+
+fn nt_tick() {
+    let mut now: i64 = 0;
+    let mut fq: i64 = 0;
+    // SAFETY: pointer to a valid local variable.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut now);
+        let _ = QueryPerformanceFrequency(&mut fq);
+    }
+    let base_dur = (if NT_GROW.get() { NT_GROW_MS } else { NT_ANIM_MS }) as f32;
+    let dur = aether_core::anim::scale_ms(base_dur).max(1.0) as f64;
+    let t = ((now - NT_T0.get()) as f64 * 1000.0 / fq as f64 / dur) as f32;
+    let done = t >= 1.0;
+    NT_T.set(if done { 1.0 } else { t });
+    let wnd = NT_WND.get();
+    // SAFETY: KillTimer and ShowWindow only use the notch window handle.
+    unsafe {
+        if done {
+            let _ = KillTimer(Some(wnd), 1);
+            nt_boost_set(false);
+        }
+        if done && NT_STATE.get() == NT_IDLE && !nt_always() {
+            // fully hidden: no window, no drawing
+            let _ = ShowWindow(wnd, SW_HIDE);
+        } else {
+            notch_render();
+        }
+    }
+    // Leaving the open state: the shared DIB was as large as the panel; recreated small on the next render.
+    if done && NT_PREV.get() == NT_OPEN && NT_STATE.get() != NT_OPEN && PANEL_OPEN.get() < 0 {
+        release_mem();
+        trim_soon();
+    }
+}
+
+/// Forget the cached notchnotif/notchonly so they are re-read from settings.ini (AetherRS Settings).
+pub fn notch_cfg_reset() {
+    NT_CFG_NOTIF.set(-1);
+    NT_CFG_ONLY.set(-1);
+}
+
+// Redraw; when the content size changes (e.g. the equalizer appears), the island animates to the new size.
+pub fn notch_invalidate() {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() || !NT_SHOWN.get() {
+        return;
+    }
+    if NT_T.get() >= 1.0 {
+        let t = nt_target(NT_STATE.get());
+        let to = NT_TO.get();
+        if (t.w - to.w).abs() > 0.5 || (t.h - to.h).abs() > 0.5 {
+            nt_go(NT_STATE.get());
+            return;
+        }
+    }
+    // wnd is not null; w12_invalidate posts WM_W12_RENDER for layered windows.
+    let _ = w12_invalidate(wnd, None, false);
+}
+
+// Temporary peek/HUD; never overrides the open state (w12notch.inc:350-359).
+pub fn nt_show_temp(st: i32, ms: u32) {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() || !NT_SHOWN.get() || NT_STATE.get() == NT_OPEN {
+        return;
+    }
+    NT_HOVER_PEEK.set(false);
+    NT_FULL.set(st == NT_PEEK); // song peek uses the full view
+    let t = nt_target(st);
+    let to = NT_TO.get();
+    if NT_STATE.get() != st || (t.w - to.w).abs() > 0.5 || (t.h - to.h).abs() > 0.5 {
+        nt_go(st);
+    } else {
+        let _ = w12_invalidate(wnd, None, false);
+    }
+    unsafe { SetTimer(Some(wnd), 2, ms, None) };
+}
+
+// Open the notch to Shelf during an OLE drag-over WITHOUT stealing foreground focus from the drag source.
+fn nt_open_for_drop() {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() || !NT_SHOWN.get() {
+        return;
+    }
+    NT_TAB.set(NTT_SHELF);
+    NT_SET.set(false);
+    NT_DROP_PEEK.set(false);
+    let _ = unsafe { KillTimer(Some(wnd), 2) };
+    if NT_STATE.get() != NT_OPEN {
+        nt_go(NT_OPEN);
+    } else {
+        let _ = w12_invalidate(wnd, None, false);
+    }
+}
+
+// Open the panel (NTT_* tab), activate the window so typing goes in, then start per-second updates (w12notch.inc:361-385).
+fn nt_open(tab: i32) {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() || !NT_SHOWN.get() {
+        return;
+    }
+    if NT_STATE.get() != NT_OPEN {
+        let fg = unsafe { GetForegroundWindow() };
+        NT_PREV_FG.set(if fg != wnd { fg } else { HWND(std::ptr::null_mut()) });
+    }
+    NT_TAB.set(tab);
+    if tab == NTT_NOTES {
+        nt_notes_load();
+    }
+    let _ = unsafe { KillTimer(Some(wnd), 2) };
+    let ex = unsafe { GetWindowLongPtrW(wnd, GWL_EXSTYLE) };
+    unsafe { SetWindowLongPtrW(wnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize)) };
+    if !SYS_TIMER.get() {
+        sys_sample(); // the System widget is not sampling: start our own while open
+    }
+    if NT_STATE.get() != NT_OPEN {
+        nt_go(NT_OPEN);
+    } else {
+        let _ = w12_invalidate(wnd, None, false);
+    }
+    let _ = unsafe {SetForegroundWindow(wnd) }; // active: typing goes to the notes; clicking outside closes (WM_ACTIVATE)
+    let fg_now = unsafe { GetForegroundWindow() };
+    if fg_now != wnd {
+        let fg = unsafe { GetForegroundWindow() };
+        let ft = if fg.0.is_null() { 0 } else { unsafe { GetWindowThreadProcessId(fg, None) } };
+        let me = unsafe { GetCurrentThreadId() };
+        let attached = ft != 0 && ft != me && unsafe { AttachThreadInput(me, ft, true) }.as_bool();
+        if attached {
+            let _ = unsafe {SetForegroundWindow(wnd) };
+            let _ = unsafe {AttachThreadInput(me, ft, false) };
+        }
+    }
+    NT_SEC.set(0);
+    unsafe { SetTimer(Some(wnd), 3, 1000, None) };
+}
+
+// Close the open panel; return focus to the previous window when requested (w12notch.inc:387-401).
+fn nt_close(restore_focus: bool) {
+    let wnd = NT_WND.get();
+    if wnd.0.is_null() {
+        return;
+    }
+    if NT_STATE.get() == NT_OPEN {
+        NT_NOTIF_EXPANDED.set(0);
+        NT_NOTIF_SCROLL.set(0.0);
+        let _ = unsafe { KillTimer(Some(wnd), 3) };
+        let ex = unsafe { GetWindowLongPtrW(wnd, GWL_EXSTYLE) };
+        unsafe { SetWindowLongPtrW(wnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize) };
+        if !SYS_TIMER.get() {
+            sys_release(); // the PDH query is closed again when the System widget does not use it either
+        }
+        let back = NT_PREV_FG.get();
+        NT_PREV_FG.set(HWND(std::ptr::null_mut()));
+        nt_go(if nt_live_on() { NT_PEEK } else { NT_IDLE });
+        nt_viz_sync();
+        let fg_now = unsafe { GetForegroundWindow() };
+        let back_ok = !back.0.is_null() && unsafe { IsWindow(Some(back)) }.as_bool();
+        if restore_focus && back_ok && fg_now == wnd {
+            let _ = unsafe {SetForegroundWindow(back) };
+        }
+        return;
+    }
+    if NT_STATE.get() != NT_IDLE {
+        nt_go(if nt_live_on() { NT_PEEK } else { NT_IDLE });
+        nt_viz_sync();
+    }
+}
+
+

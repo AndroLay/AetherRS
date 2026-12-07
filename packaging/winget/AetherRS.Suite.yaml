@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+PackageIdentifier: AetherRS.Suite
+PackageVersion: 0.4.0
+PackageLocale: en-US
+Publisher: AetherRS
+PublisherUrl: https://github.com/AndroLay/AetherRS
+PublisherSupportUrl: https://github.com/AndroLay/AetherRS/issues
+Author: AndroLay
+PackageName: AetherRS Desktop Shell & Apps
+PackageUrl: https://github.com/AndroLay/AetherRS
+License: Apache-2.0
+LicenseUrl: https://github.com/AndroLay/AetherRS/blob/master/LICENSE
+ShortDescription: Ultra-lightweight, modular Windows desktop ecosystem written in 100% native Rust.
+Description: >-
+  Native Win32 & Direct2D desktop shell, standalone Aether Island activity hub (IPC v2 + Privacy HUD),
+  desktop widgets, wallpaper-adaptive UI, and 16 standalone system apps — zero Electron, WebView2, or .NET.
+Moniker: aetherrs
+Tags:
+  - rust
+  - desktop
+  - shell
+  - taskbar
+  - widgets
+  - utility
+Installers:
+  - Architecture: x64
+    Scope: user
+    InstallerType: exe
+    InstallerUrl: https://github.com/AndroLay/AetherRS/releases/download/v0.4.0/AetherRS-Setup.exe
+    InstallerSha256: F0F2CB64C7D1E6B46358F8C01BC06E96C1AB789908BEE466A981029078C1A945
+    InstallerSwitches:
+      Silent: --silent
+      SilentWithProgress: --silent
+ManifestType: singleton
+ManifestVersion: 1.6.0

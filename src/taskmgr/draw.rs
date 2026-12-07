@@ -584,7 +584,7 @@ impl App {
         ];
         for d in m.disks.iter() {
             let (num, letters) = d.name.split_once(' ').unwrap_or((d.name.as_str(), ""));
-            let name = if letters.is_empty() { format!("Disk {num}") } else { format!("Disk {num} ({})", letters.replace(' ', " ")) };
+            let name = if letters.is_empty() { format!("Disk {num}") } else { format!("Disk {num} ({})", letters.trim()) };
             let kind_sub = if d.spec.kind.is_empty() { format!("{:.0}%", d.active) } else { format!("{}\n{:.0}%", d.spec.kind, d.active) };
             v.push(PerfItem { kind: 2, name, sub: kind_sub, hist: d.hist.0.iter().map(|x| x / 100.0).collect() });
         }
@@ -1073,12 +1073,16 @@ impl App {
         let pi = page_index(Page::Settings);
         let area = rf(x0 + 16.0, DIV_Y + 4.0, w - 12.0, h - 12.0);
         let view = (area.bottom - area.top).max(1.0);
-        let content_h = 840.0f32;
+        // Exact total content height matching the rendered card stack (eliminates dead scroll space when maximized).
+        let content_h = 28.0 + 62.0 + 64.0 + (168.0 + 6.0) * 3.0 + 70.0 + 42.0;
         self.table_h.set((view, content_h));
         let scroll = self.scroll[pi].clamp(0.0, (content_h - view).max(0.0));
 
-        let card_l = area.left + 4.0;
-        let card_r = (area.right - 16.0).min(card_l + 960.0);
+        // Fill wide / maximized windows cleanly with responsive centered layout (up to 1240 DIP wide).
+        let avail_w = (area.right - area.left - 24.0).max(320.0);
+        let card_w = avail_w.min(1240.0);
+        let card_l = area.left + ((avail_w - card_w) * 0.5).max(4.0);
+        let card_r = card_l + card_w;
         let mut y = area.top - scroll;
         let clip_t = area.top;
         let clip_b = area.bottom;

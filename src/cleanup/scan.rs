@@ -66,24 +66,7 @@ pub struct CleanReport {
 }
 
 /// Format a byte count cleanly ("0 B", "12.4 KB", "348.2 MB", "14.8 GB").
-pub fn fmt_bytes(b: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    const TB: f64 = GB * 1024.0;
-    let f = b as f64;
-    if f >= TB {
-        format!("{:.2} TB", f / TB)
-    } else if f >= GB {
-        format!("{:.1} GB", f / GB)
-    } else if f >= MB {
-        format!("{:.1} MB", f / MB)
-    } else if f >= KB {
-        format!("{:.1} KB", f / KB)
-    } else {
-        format!("{b} B")
-    }
-}
+pub use aether_core::fmt::fmt_bytes;
 
 /// Enumerate fixed and removable drives with capacity and volume label.
 pub fn list_drives() -> Vec<DriveInfo> {

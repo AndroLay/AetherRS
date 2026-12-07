@@ -3,7 +3,11 @@ name = "aether-island-sdk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
-description = "Zero-dependency Activity Engine and local Named Pipe SDK for Aether Island"
+description = "Zero-dependency Activity Engine and local Named Pipe IPC v2 SDK for Aether Island"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["windows", "ipc", "named-pipe", "desktop", "aether-island"]
+categories = ["os::windows-apis", "gui"]
 
 [dependencies]

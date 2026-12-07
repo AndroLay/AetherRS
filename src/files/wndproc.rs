@@ -32,11 +32,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::fm_logic::{w12_edit_next_word, w12_edit_prev_word, W12FM_MAXTABS};
-use crate::files::app::{dpi_of, fm_layout, fm_tab_destroy, fm_win_of, px};
+use crate::files::app::{
+    dpi_of, fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed, fm_win_rc, fm_with_win, free_pidl, px,
+};
 use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection, fm_rgb};
-use crate::files::frame::{fm_count, fm_hinstance, fm_open_from_command_line, fm_take_by_hwnd};
+use crate::files::frame::{fm_bind_hwnd, fm_count, fm_hinstance, fm_open_from_command_line, fm_take_by_hwnd};
 use crate::files::search_ui::{fm_search_discard, fm_search_done};
-use crate::files::state::{FmWin, COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_SEARCH_DONE};
+use crate::files::state::{
+    COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED, MSG_SEARCH_DONE,
+};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
 const EDIT_SUBCLASS_ID: usize = 0x5731_4544;
@@ -253,7 +257,7 @@ fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
 
 /// WM_CREATE (aetherfiles.cpp:541-566): two EDITs, the default font, then fill the bar.
 fn on_create(h: HWND) -> LRESULT {
-    if fm_win_of(h).is_none() {
+    if fm_win_rc(h).is_none() {
         return LRESULT(-1);
     }
     let inst = fm_hinstance();
@@ -263,15 +267,15 @@ fn on_create(h: HWND) -> LRESULT {
         (Some(a), Some(s)) => (a, s),
         _ => return LRESULT(-1),
     };
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         w.addr = addr;
         w.search = search;
-    }
+    });
     // Segoe UI 9 pt like Explorer; deleted in WM_NCDESTROY.
     let font = crate::files::chrome::ui_font(dpi_of(h));
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         w.font = font;
-    }
+    });
     // SAFETY: addr and search were just created above and are still valid.
     unsafe {
         let _ = SendMessageW(addr, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
@@ -284,9 +288,9 @@ fn on_create(h: HWND) -> LRESULT {
     unsafe {
         let _ = ShowWindow(addr, SW_HIDE);
     }
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         fm_init_bar(w);
-    }
+    });
     // Tabs in the title bar: recompute the non-client area, then extend the DWM frame.
     unsafe {
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -297,9 +301,8 @@ fn on_create(h: HWND) -> LRESULT {
 
 /// WM_SIZE: redo the layout, then invalidate the top bar area.
 fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
-    match fm_win_of(h) {
-        Some(w) => fm_layout(w),
-        None => return LRESULT(0),
+    if fm_with_win(h, |w| fm_layout(w)).is_none() {
+        return LRESULT(0);
     }
     let _ = lp;
     crate::files::chrome::extend_frame(h);
@@ -328,7 +331,7 @@ fn on_dpi_changed(h: HWND, lp: LPARAM) -> LRESULT {
             );
         }
     }
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         let font = crate::files::chrome::ui_font(dpi_of(h));
         unsafe {
             let _ = SendMessageW(w.addr, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
@@ -339,7 +342,14 @@ fn on_dpi_changed(h: HWND, lp: LPARAM) -> LRESULT {
         }
         w.font = font;
         fm_layout(w);
-    }
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+        if !w.sidebar.0.is_null() {
+            let _ = unsafe { InvalidateRect(Some(w.sidebar), None, false) };
+        }
+        if !w.details_pane.0.is_null() {
+            let _ = unsafe { InvalidateRect(Some(w.details_pane), None, false) };
+        }
+    });
     LRESULT(0)
 }
 
@@ -348,9 +358,9 @@ fn on_paint(h: HWND) -> LRESULT {
     let mut ps: PAINTSTRUCT = unsafe { zeroed() };
     // SAFETY: ps lives for the call; h is the frame window.
     let dc = unsafe { BeginPaint(h, &mut ps) };
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         fm_paint(w, dc);
-    }
+    });
     // SAFETY: BeginPaint/EndPaint pair for h.
     unsafe {
         let _ = EndPaint(h, &ps);
@@ -360,19 +370,21 @@ fn on_paint(h: HWND) -> LRESULT {
 
 /// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet (C++ breaks to DefWindowProc).
 fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
-    let w = fm_win_of(h)?;
-    if w.edit_brush.0.is_null() {
-        return None;
-    }
-    let hdc = HDC(wp.0 as *mut c_void);
-    let text = fm_rgb(w.pal.text);
-    let panel = fm_rgb(crate::files::chrome::box_color(w.dark));
-    // SAFETY: wp holds the HDC given by the system for WM_CTLCOLOREDIT.
-    unsafe {
-        let _ = SetTextColor(hdc, text);
-        let _ = SetBkColor(hdc, panel);
-    }
-    Some(LRESULT(w.edit_brush.0 as isize))
+    fm_with_win(h, |w| {
+        if w.edit_brush.0.is_null() {
+            return None;
+        }
+        let hdc = HDC(wp.0 as *mut c_void);
+        let text = fm_rgb(w.pal.text);
+        let panel = fm_rgb(crate::files::chrome::box_color(w.dark));
+        // SAFETY: wp holds the HDC given by the system for WM_CTLCOLOREDIT.
+        unsafe {
+            let _ = SetTextColor(hdc, text);
+            let _ = SetBkColor(hdc, panel);
+        }
+        Some(LRESULT(w.edit_brush.0 as isize))
+    })
+    .flatten()
 }
 
 /// WM_DESTROY: stop timers, release all tabs, then release the small icon that was set.
@@ -381,12 +393,12 @@ fn on_destroy(h: HWND) -> LRESULT {
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
     }
-    if let Some(w) = fm_win_of(h) {
+    fm_with_win(h, |w| {
         let n = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
         for t in w.tab.iter_mut().take(n) {
             fm_tab_destroy(t);
         }
-    }
+    });
     // SAFETY: WM_SETICON with ICON_SMALL only returns the old icon.
     let icon = unsafe { SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0))) };
     if icon.0 != 0 {
@@ -400,20 +412,24 @@ fn on_destroy(h: HWND) -> LRESULT {
 
 /// WM_NCDESTROY: release FmWin and the edit brush. If this is the last window, exit the message loop.
 fn on_nc_destroy(h: HWND) -> Option<LRESULT> {
-    if let Some(boxed) = fm_take_by_hwnd(h) {
-        if !boxed.font.0.is_null() {
-            // SAFETY: the font is created in on_create/on_dpi_changed and only released here.
-            unsafe {
-                let _ = DeleteObject(HGDIOBJ(boxed.font.0));
+    if let Some(rc) = fm_take_by_hwnd(h) {
+        if let Ok(mut w) = rc.try_borrow_mut() {
+            if !w.font.0.is_null() {
+                // SAFETY: the font is created in on_create/on_dpi_changed and only released here.
+                unsafe {
+                    let _ = DeleteObject(HGDIOBJ(w.font.0));
+                }
+                w.font = windows::Win32::Graphics::Gdi::HFONT(std::ptr::null_mut());
+            }
+            if !w.edit_brush.0.is_null() {
+                // SAFETY: the brush is created by FmInitBar and only released here.
+                unsafe {
+                    let _ = DeleteObject(HGDIOBJ(w.edit_brush.0));
+                }
+                w.edit_brush = windows::Win32::Graphics::Gdi::HBRUSH(std::ptr::null_mut());
             }
         }
-        if !boxed.edit_brush.0.is_null() {
-            // SAFETY: the brush is created by FmInitBar and only released here.
-            unsafe {
-                let _ = DeleteObject(HGDIOBJ(boxed.edit_brush.0));
-            }
-        }
-        drop(boxed);
+        drop(rc);
     }
     if fm_count() == 0 {
         // SAFETY: PostQuitMessage is safe to call from a window proc.
@@ -432,80 +448,76 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
         return LRESULT(0);
     }
     if wp.0 == crate::files::watch::FM_TIMER_WATCH {
-        if let Some(w) = fm_win_of(h) {
-            crate::files::watch::on_timer(w);
-        } else {
+        if fm_with_win(h, |w| crate::files::watch::on_timer(w)).is_none() && fm_win_rc(h).is_none() {
             let _ = unsafe { KillTimer(Some(h), crate::files::watch::FM_TIMER_WATCH) };
         }
         return LRESULT(0);
     }
     if wp.0 == crate::files::viewstate::FM_TIMER_FILL {
         let _ = unsafe { KillTimer(Some(h), crate::files::viewstate::FM_TIMER_FILL) };
-        if let Some(w) = fm_win_of(h) {
+        fm_with_win(h, |w| {
             if let Some(t) = crate::files::app::fm_active(w) {
                 crate::files::viewstate::fill_columns(t);
             }
-        }
+        });
         return LRESULT(0);
     }
     if wp.0 == crate::files::filter::FM_TIMER_FILTER {
-        match fm_win_of(h) {
-            Some(w) => crate::files::filter::on_timer(w),
-            None => {
-                let _ = unsafe { KillTimer(Some(h), crate::files::filter::FM_TIMER_FILTER) };
-            }
+        if fm_with_win(h, |w| crate::files::filter::on_timer(w)).is_none() && fm_win_rc(h).is_none() {
+            let _ = unsafe { KillTimer(Some(h), crate::files::filter::FM_TIMER_FILTER) };
         }
         return LRESULT(0);
     }
     if wp.0 == FM_TIMER_SEL {
-        if let Some(w) = fm_win_of(h) {
-            fm_refresh_selection(w);
-        }
+        fm_with_win(h, |w| fm_refresh_selection(w));
     }
     LRESULT(0)
 }
 
 /// MSG_SEARCH_DONE: search results from the search thread. Without a window, the results are discarded.
 fn on_search_done(h: HWND, lp: LPARAM) -> LRESULT {
-    match fm_win_of(h) {
-        // SAFETY: lp is the search result sent by the search thread for this window.
-        Some(w) => unsafe { fm_search_done(w, lp) },
+    if fm_with_win(h, |w| unsafe { fm_search_done(w, lp) }).is_none() {
         // SAFETY: lp is still ours and must be freed if the window no longer exists.
-        None => unsafe { fm_search_discard(lp) },
+        unsafe { fm_search_discard(lp) };
     }
     LRESULT(0)
 }
 
 const FM_TIMER_TRIM: usize = 7;
 
-/// Release the aetherfiles process working set (SetProcessWorkingSetSize -1,-1 = EmptyWorkingSet).
+/// Release unused COM DLLs and compact freed heap blocks without forcing active pages into Memory Compression.
 fn fm_trim() {
-    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+    use windows::Win32::System::Com::CoFreeUnusedLibraries;
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    unsafe {
+        CoFreeUnusedLibraries();
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
+    }
 }
 
 /// WM_COMMAND from the EDIT boxes: address loses focus = back to the breadcrumb; search focus = accent line.
 fn on_command(h: HWND, wp: WPARAM) {
     let id = (wp.0 & 0xFFFF) as u32;
     let code = ((wp.0 >> 16) & 0xFFFF) as u32;
-    let Some(w) = fm_win_of(h) else {
-        return;
-    };
     if id == 102 && code == 0x0300 {
         // Search box EN_CHANGE: Dolphin-style instant filter.
         crate::files::filter::on_edit_change(h);
         return;
     }
-    if id == 101 && code == EN_KILLFOCUS {
-        if !focus_is_autosuggest_dropdown() {
-            crate::files::ops::rename_cancel(w);
-            crate::files::chrome::addr_edit(w, false);
+    fm_with_win(h, |w| {
+        if id == 101 && code == EN_KILLFOCUS {
+            if !focus_is_autosuggest_dropdown() {
+                crate::files::ops::rename_cancel(w);
+                crate::files::chrome::addr_edit(w, false);
+            }
+        } else if id == 102 && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
+            unsafe {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
         }
-    } else if id == 102 && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
-        unsafe {
-            let _ = InvalidateRect(Some(h), None, false);
-        }
-    }
+    });
 }
 
 /// Window proc frame file manager (FmWndProc, aetherfiles.cpp:518-618).
@@ -558,13 +570,10 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             None
         }
         WM_NCCREATE => {
-            // lpCreateParams = the FmWin* set by FmOpen before CreateWindowExW.
+            // lpCreateParams = Rc::as_ptr(&rc) set by FmOpen before CreateWindowExW.
             let cs = lp.0 as *const CREATESTRUCTW;
-            if !cs.is_null() {
-                let p = (*cs).lpCreateParams as *mut FmWin;
-                if !p.is_null() {
-                    (*p).h = h;
-                }
+            if !cs.is_null() && !(*cs).lpCreateParams.is_null() {
+                fm_bind_hwnd((*cs).lpCreateParams, h);
             }
             None
         }
@@ -588,21 +597,46 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             None
         }
         WM_DPICHANGED => Some(on_dpi_changed(h, lp)),
+        0x0219 /* WM_DEVICECHANGE */ => {
+            fm_with_win(h, |w| crate::files::sidebar::refresh_drives(w.sidebar));
+            None
+        }
         WM_ERASEBKGND => Some(LRESULT(1)),
         WM_PAINT => Some(on_paint(h)),
         WM_CTLCOLOREDIT => on_ctl_color_edit(h, wp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | 0x0205 => {
-            if let Some(w) = fm_win_of(h) {
-                fm_mouse(w, msg, lp);
+            fm_with_win(h, |w| fm_mouse(w, msg, lp));
+            Some(LRESULT(0))
+        }
+        MSG_NAV_COMPLETE => {
+            let pidl = lp.0 as *mut windows::Win32::UI::Shell::Common::ITEMIDLIST;
+            if !pidl.is_null() {
+                let id = wp.0 as i32;
+                fm_with_win(h, |w| {
+                    let pos = (0..w.tabs.n.max(0) as usize).find(|&i| i < W12FM_MAXTABS && w.tabs.id[i] == id);
+                    let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
+                    fm_tab_navigated(w, id, pidl);
+                    if flat {
+                        crate::files::app::fm_status(
+                            w,
+                            "Flat view: everything in the folder and its subfolders · Esc to go back",
+                            false,
+                        );
+                    }
+                });
+                free_pidl(pidl);
             }
+            Some(LRESULT(0))
+        }
+        MSG_NAV_FAILED => {
+            fm_with_win(h, |w| fm_tab_navigation_failed(w, wp.0 as i32));
             Some(LRESULT(0))
         }
         MSG_SEARCH_DONE => Some(on_search_done(h, lp)),
         crate::files::ops::MSG_SELSIZE => {
-            match fm_win_of(h) {
-                Some(w) => crate::files::ops::on_msg(w, wp, lp),
+            if fm_with_win(h, |w| crate::files::ops::on_msg(w, wp, lp)).is_none() {
                 // The window is gone: free the message payload.
-                None => crate::files::ops::drop_msg(lp),
+                crate::files::ops::drop_msg(lp);
             }
             Some(LRESULT(0))
         }
@@ -612,53 +646,58 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             if lp.0 != 0 {
                 // SAFETY: the sender (term.rs osc_done) hands over a Box<String> via LPARAM.
                 let path: String = *unsafe { Box::from_raw(lp.0 as *mut String) };
-                if let Some(w) = fm_win_of(h) {
-                    crate::files::extras::term_cwd(w, &path);
-                }
+                fm_with_win(h, |w| crate::files::extras::term_cwd(w, &path));
             }
             Some(LRESULT(0))
         }
         crate::files::term::WM_FM_TERM_CLOSED => {
-            if let Some(w) = fm_win_of(h) {
-                crate::files::extras::term_closed(w, HWND(lp.0 as *mut c_void));
+            if wp.0 == 2 {
+                // F4 or close button [x]: hide terminal panel cleanly.
+                fm_with_win(h, crate::files::extras::term_toggle);
+            } else if wp.0 == 1 {
+                // Shell switcher pill clicked: recreate terminal with newly chosen shell in current folder.
+                fm_with_win(h, |w| {
+                    crate::files::extras::term_closed(w, HWND(lp.0 as *mut c_void));
+                    crate::files::extras::term_toggle(w);
+                });
+            } else {
+                fm_with_win(h, |w| crate::files::extras::term_closed(w, HWND(lp.0 as *mut c_void)));
             }
             Some(LRESULT(0))
         }
         // Keyboard/mouse browser buttons (WM_APPCOMMAND): Back, Forward, Refresh, Search, Home.
         0x0319 => {
             let cmd = ((lp.0 as usize >> 16) & 0x0FFF) as u32;
-            match fm_win_of(h) {
-                Some(w) => match cmd {
-                    1 => {
-                        crate::files::bar::fm_hist_go(w, -1);
-                        Some(LRESULT(1))
-                    }
-                    2 => {
-                        crate::files::bar::fm_hist_go(w, 1);
-                        Some(LRESULT(1))
-                    }
-                    3 => {
-                        crate::files::frame::fm_command(w, crate::fm_logic::W12FA_REFRESH, -1);
-                        Some(LRESULT(1))
-                    }
-                    5 => {
-                        crate::files::frame::fm_command(w, crate::fm_logic::W12FA_FOCUS_SEARCH, -1);
-                        Some(LRESULT(1))
-                    }
-                    7 => {
-                        crate::files::bar::fm_navigate_home(w);
-                        Some(LRESULT(1))
-                    }
-                    _ => None,
-                },
-                None => None,
-            }
+            fm_with_win(h, |w| match cmd {
+                1 => {
+                    crate::files::bar::fm_hist_go(w, -1);
+                    Some(LRESULT(1))
+                }
+                2 => {
+                    crate::files::bar::fm_hist_go(w, 1);
+                    Some(LRESULT(1))
+                }
+                3 => {
+                    crate::files::frame::fm_command(w, crate::fm_logic::W12FA_REFRESH, -1);
+                    Some(LRESULT(1))
+                }
+                5 => {
+                    crate::files::frame::fm_command(w, crate::fm_logic::W12FA_FOCUS_SEARCH, -1);
+                    Some(LRESULT(1))
+                }
+                7 => {
+                    crate::files::bar::fm_navigate_home(w);
+                    Some(LRESULT(1))
+                }
+                _ => None,
+            })
+            .flatten()
         }
         // Resize cursor over the terminal panel splitter.
         0x0020 => {
             let hit_client = (lp.0 & 0xFFFF) as u32 == 1;
-            match fm_win_of(h) {
-                Some(w) if hit_client && wp.0 as isize == h.0 as isize => {
+            fm_with_win(h, |w| {
+                if hit_client && wp.0 as isize == h.0 as isize {
                     let mut pt = windows::Win32::Foundation::POINT::default();
                     let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
                     let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
@@ -672,16 +711,46 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                         ) {
                             windows::Win32::UI::WindowsAndMessaging::SetCursor(Some(c));
                         }
-                        Some(LRESULT(1))
-                    } else {
-                        None
+                        return Some(LRESULT(1));
                     }
                 }
-                _ => None,
-            }
+                None
+            })
+            .flatten()
         }
         WM_TIMER => Some(on_timer(h, wp)),
-        _ => None,
+        // Live wallpaper / Windows theme / AetherRS Settings accent changes: re-sync adaptive accent immediately.
+        0x001A | 0x0320 => {
+            fm_with_win(h, |w| {
+                crate::files::bar::fm_refresh_theme(w);
+                let _ = InvalidateRect(Some(h), None, false);
+            });
+            None
+        }
+        _ => {
+            let settings_msg = {
+                static MSG_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let cached = MSG_ID.load(std::sync::atomic::Ordering::Relaxed);
+                if cached != 0 {
+                    cached
+                } else {
+                    let id = windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(
+                        windows::core::w!("AetherRS.SettingsChanged"),
+                    );
+                    MSG_ID.store(id, std::sync::atomic::Ordering::Relaxed);
+                    id
+                }
+            };
+            if settings_msg != 0 && msg == settings_msg {
+                fm_with_win(h, |w| {
+                    crate::files::bar::fm_refresh_theme(w);
+                    let _ = InvalidateRect(Some(h), None, false);
+                });
+                Some(LRESULT(0))
+            } else {
+                None
+            }
+        }
     };
     match handled {
         Some(r) => r,

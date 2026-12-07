@@ -70,6 +70,8 @@ fn sw_group_items() {
         return;
     }
     let mut items = OV_ITEMS.borrow_mut();
+    let mut group_cards: Vec<(usize, OvItem)> = Vec::new();
+    let mut mem_snapshot: Vec<OvItem> = Vec::new();
     for g in groups {
         let pos: Vec<usize> = g.iter().filter_map(|(h, _)| items.iter().position(|it| it.h == *h && it.gn == 0)).collect();
         if pos.len() < 2 {
@@ -88,6 +90,9 @@ fn sw_group_items() {
             it.gh[k] = *h;
             it.gf[k] = *f;
             it.gn += 1;
+            if let Some(mi_item) = items.iter().find(|x| x.h == *h && x.gn == 0) {
+                mem_snapshot.push(*mi_item);
+            }
         }
         // Rasio kartu = rasio area kerja monitor.
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -98,21 +103,16 @@ fn sw_group_items() {
                 it.asp = (w / h).clamp(0.6, 2.4);
             }
         }
-        items[first] = it;
-        let gh = it.gh;
-        let n = it.gn as usize;
-        let mut k = 0;
-        let mut gone = Vec::new();
-        items.retain(|x| {
-            let keep = k == first || x.gn > 0 || !gh[..n].contains(&x.h);
-            if !keep {
-                gone.push(*x);
-            }
-            k += 1;
-            keep
-        });
-        SW_MEMBERS.borrow_mut().extend(gone);
+        group_cards.push((first, it));
     }
+    // Pertahankan SEMUA kartu jendela individual DAN tampilkan pula kartu Grup Snap di sampingnya (seperti Windows 11)
+    // sehingga pengguna dapat memilih 1 aplikasi saja ATAU seluruh grup snap sekaligus!
+    group_cards.sort_by(|a, b| b.0.cmp(&a.0));
+    for (pos, gcard) in group_cards {
+        let insert_at = pos.min(items.len());
+        items.insert(insert_at, gcard);
+    }
+    SW_MEMBERS.borrow_mut().extend(mem_snapshot);
 }
 
 /// Item anggota grup yang kartunya digabung (untuk ikon dan nama). Dikosongkan `ov_close`.
@@ -191,6 +191,16 @@ const SW_FADE_STEP_MS: u32 = 16;
 const TKT_SWFADE: i32 = 5;
 /// Timer animasi sorotan Alt+Tab (`SW_GLIDE`).
 const TKT_SWGLIDE: i32 = 6;
+/// Timer animasi masuk/keluar/pindah-desktop Task View (`TV_ANIM`).
+const TKT_TVANIM: i32 = 7;
+/// Task View animation phase: 0 = idle, 1 = entering, 2 = exiting.
+static TV_PHASE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+static TV_ANIM_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
+static TV_ANIM_FROM: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static TV_ANIM_P: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
+static TV_CLOSE_ACTIVATE: SyncCell<Cell<Option<HWND>>> = SyncCell::new(Cell::new(None));
+static TV_SW_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
+static TV_SW_DIR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Durasi animasi sorotan (ms) dan jeda antar langkah timer.
 const SW_GLIDE_MS: u128 = 140;
 const SW_GLIDE_STEP_MS: u32 = 16;
@@ -207,6 +217,19 @@ struct SwGlide {
     t0: Instant,
 }
 static SW_GLIDE: SyncCell<Cell<Option<SwGlide>>> = SyncCell::new(Cell::new(None));
+static SW_FADE_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
+static SW_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+fn sw_boost_set(on: bool) {
+    let was = SW_BOOST.get();
+    if on && !was {
+        SW_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        SW_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
 /// Latar panel Alt+Tab yang sudah diburamkan (BGRA premultiplied, ukuran `OV_RC`). Kosong = tanpa blur.
 static SW_BLUR: SyncCell<RefCell<Vec<u8>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// Ikon besar per kunci (exe aplikasi, atau `#<hwnd>` untuk jendela tanpa aplikasi). Diisi saat overlay dibuka; bila tidak ada, pakai ikon taskbar `App.icon`.
@@ -370,8 +393,8 @@ fn ov_offset(dx: i32, dy: i32) {
     }
 }
 
-/// `OvThumbProps`: atur thumbnail DWM. `fit` = letterbox ke ukuran sumber (menjaga rasio).
-fn ov_thumb_props(th: isize, mut dst: RECT, src: Option<&RECT>, fit: bool, visible: bool) {
+/// `OvThumbPropsAlpha`: atur thumbnail DWM dengan opasitas kustom (untuk transisi halus Task View).
+fn ov_thumb_props_alpha(th: isize, mut dst: RECT, src: Option<&RECT>, fit: bool, visible: bool, opacity: u8) {
     if fit {
         if let Ok(sz) = unsafe { DwmQueryThumbnailSourceSize(th) } {
             if sz.cx > 0 && sz.cy > 0 {
@@ -399,10 +422,199 @@ fn ov_thumb_props(th: isize, mut dst: RECT, src: Option<&RECT>, fit: bool, visib
     if let Some(s) = src {
         p.rcSource = *s;
     }
-    p.fVisible = BOOL::from(visible);
-    p.opacity = 255;
+    p.fVisible = BOOL::from(visible && opacity > 0);
+    p.opacity = opacity;
     p.fSourceClientAreaOnly = BOOL(0);
     let _ = unsafe { DwmUpdateThumbnailProperties(th, &p) };
+}
+
+/// `OvThumbProps`: atur thumbnail DWM. `fit` = letterbox ke ukuran sumber (menjaga rasio).
+fn ov_thumb_props(th: isize, dst: RECT, src: Option<&RECT>, fit: bool, visible: bool) {
+    ov_thumb_props_alpha(th, dst, src, fit, visible, 255);
+}
+
+/// Best desktop HWND for Task View wallpaper & virtual desktop preview thumbnails:
+/// uses Wallpaper Engine's live `WorkerW` container when active, otherwise AetherRS `DESK`.
+fn tv_desktop_source() -> HWND {
+    if let Some(live_we) = super::wallapps::primary_live_container() {
+        return live_we;
+    }
+    DESK.get()
+}
+
+/// Compute eased animation parameters `(bg_p, strip_dy, card_scale, card_dy, card_dx, alpha_f)` for Task View.
+fn tv_anim_params(card_idx: usize) -> (f32, f32, f32, f32, f32, f32) {
+    let p = TV_ANIM_P.get().clamp(0.0, 1.0);
+    let phase = TV_PHASE.get();
+    let quality = aether_core::anim::preset() == aether_core::anim::AnimPreset::Quality;
+    let eased = if phase == 2 {
+        // Smooth ease-in-out on exit
+        p * p * (3.0 - 2.0 * p)
+    } else if quality {
+        // Crisp quintic ease-out on enter
+        let inv = 1.0 - p;
+        1.0 - inv * inv * inv * inv * inv
+    } else {
+        let inv = 1.0 - p;
+        1.0 - inv * inv * inv
+    };
+    let card_p = if phase == 1 && quality && p < 0.999 {
+        let delay = (card_idx.min(8) as f32) * 0.032;
+        let local = ((p - delay) / (1.0 - delay).max(0.1)).clamp(0.0, 1.0);
+        let inv = 1.0 - local;
+        1.0 - inv * inv * inv * inv
+    } else {
+        eased
+    };
+    let strip_dy = -(1.0 - eased) * sf(24.0);
+    let card_scale = 0.91 + 0.09 * card_p;
+    let card_dy = (1.0 - card_p) * sf(22.0);
+    let mut card_dx = 0.0f32;
+    let mut sw_alpha = 1.0f32;
+    if let Some(st0) = TV_SW_T0.get() {
+        let sw_dur = if quality { 190.0 } else { 115.0 };
+        let sp = (st0.elapsed().as_secs_f32() * 1000.0 / sw_dur).clamp(0.0, 1.0);
+        let inv = 1.0 - sp;
+        let se = 1.0 - inv * inv * inv;
+        card_dx = TV_SW_DIR.get() as f32 * (1.0 - se) * sf(38.0);
+        sw_alpha = 0.30 + 0.70 * se;
+    }
+    (eased, strip_dy, card_scale, card_dy, card_dx, (card_p * sw_alpha).clamp(0.0, 1.0))
+}
+
+/// Transform a Task View rect around monitor center `(cx, cy)` using scale + offsets.
+fn tv_xform_rect(r: RECT, cx: f32, cy: f32, scale: f32, dx: f32, dy: f32) -> RECT {
+    let map_x = |x: i32| (cx + (x as f32 - cx) * scale + dx).round() as i32;
+    let map_y = |y: i32| (cy + (y as f32 - cy) * scale + dy).round() as i32;
+    RECT {
+        left: map_x(r.left),
+        top: map_y(r.top),
+        right: map_x(r.right),
+        bottom: map_y(r.bottom),
+    }
+}
+
+/// Update all Task View DWM thumbnail rects & opacities to match the current animation frame.
+fn tv_sync_thumbs() {
+    if OV_MODE.get() != OV_TV {
+        return;
+    }
+    let rc = OV_RC.get();
+    let wi = rc.right - rc.left;
+    let hi = rc.bottom - rc.top;
+    let (cx, cy) = (wi as f32 * 0.5, hi as f32 * 0.5);
+    let (bg_p, strip_dy, _, _, _, _) = tv_anim_params(0);
+    let bg_alpha = (bg_p * 255.0).round().clamp(0.0, 255.0) as u8;
+
+    let desk_src = tv_desktop_source();
+    let mut ds = RECT::default();
+    if !desk_src.0.is_null() {
+        let _ = unsafe { GetWindowRect(desk_src, &mut ds) };
+    }
+    let src = ov_rc(rc.left - ds.left, rc.top - ds.top, rc.right - ds.left, rc.bottom - ds.top);
+
+    let bg_th = OV_BG_TH.get();
+    if bg_th != 0 {
+        let dst = ov_rc(0, 0, wi, hi);
+        ov_thumb_props_alpha(bg_th, dst, Some(&src), false, true, bg_alpha);
+    }
+
+    let lim = VD_COUNT.get().min(VD_MAX).max(0) as usize;
+    let strip_sc = 0.96 + 0.04 * bg_p;
+    for k in 0..lim {
+        let th_k = OV_DK_TH.borrow()[k];
+        if th_k == 0 {
+            continue;
+        }
+        let mut d = OV_DK.borrow()[k];
+        d.left += s(6.0);
+        d.top += s(6.0);
+        d.right -= s(6.0);
+        d.bottom -= s(30.0);
+        let ad = tv_xform_rect(d, cx, d.top as f32, strip_sc, 0.0, strip_dy);
+        ov_thumb_props_alpha(th_k, ad, Some(&src), false, true, bg_alpha);
+    }
+
+    let items = OV_ITEMS.borrow();
+    for (i, it) in items.iter().enumerate() {
+        if it.th == 0 {
+            continue;
+        }
+        let (_, _, sc, dy, dx, af) = tv_anim_params(i);
+        let a = (af * 255.0).round().clamp(0.0, 255.0) as u8;
+        let td = tv_xform_rect(it.thumb, cx, cy, sc, dx, dy);
+        ov_thumb_props_alpha(it.th, td, None, true, true, a);
+    }
+}
+
+/// Start or update the Task View enter/exit/desktop-switch animation timer.
+fn tv_anim_kick() {
+    let tk = TK_MSG.get();
+    if tk.0.is_null() {
+        return;
+    }
+    sw_boost_set(true);
+    unsafe {
+        let _ = SetTimer(Some(tk), TKT_TVANIM as usize, aether_core::anim::frame_ms(), None);
+    }
+}
+
+/// Advance Task View enter/exit/desktop-switch animation one frame.
+fn tv_anim_tick() {
+    if OV_MODE.get() != OV_TV {
+        sw_boost_set(false);
+        return;
+    }
+    let quality = aether_core::anim::preset() == aether_core::anim::AnimPreset::Quality;
+    let mut keep_going = false;
+
+    let phase = TV_PHASE.get();
+    if phase == 1 || phase == 2 {
+        let dur = if phase == 1 {
+            if quality { 235.0 } else { 130.0 }
+        } else if quality {
+            165.0
+        } else {
+            95.0
+        };
+        let elapsed = TV_ANIM_T0.get().map_or(dur, |t0| t0.elapsed().as_secs_f32() * 1000.0);
+        let t = (elapsed / dur).clamp(0.0, 1.0);
+        let from = TV_ANIM_FROM.get();
+        let target = if phase == 1 { 1.0 } else { 0.0 };
+        let p = from + (target - from) * t;
+        TV_ANIM_P.set(p);
+        if t < 1.0 {
+            keep_going = true;
+        } else {
+            TV_PHASE.set(0);
+            TV_ANIM_T0.set(None);
+            if phase == 2 {
+                let target_win = TV_CLOSE_ACTIVATE.get();
+                TV_CLOSE_ACTIVATE.set(None);
+                tv_finish_close(target_win);
+                return;
+            }
+        }
+    }
+
+    if let Some(st0) = TV_SW_T0.get() {
+        let sw_dur = if quality { 190.0 } else { 115.0 };
+        if st0.elapsed().as_secs_f32() * 1000.0 < sw_dur {
+            keep_going = true;
+        } else {
+            TV_SW_T0.set(None);
+            TV_SW_DIR.set(0);
+        }
+    }
+
+    tv_sync_thumbs();
+    ov_render();
+
+    if keep_going {
+        tv_anim_kick();
+    } else {
+        sw_boost_set(false);
+    }
 }
 
 /// `OvThumbs`: daftarkan dan posisikan thumbnail jendela; pada Task View juga thumbnail desktop.
@@ -458,8 +670,9 @@ fn ov_thumbs() {
     if OV_MODE.get() != OV_TV {
         return;
     }
-    let desk = DESK.get();
-    if desk.0.is_null() {
+    let desk = tv_desktop_source();
+    let bg = OV_BG.get();
+    if desk.0.is_null() || bg.0.is_null() {
         return;
     }
     let mut ds = RECT::default();
@@ -470,7 +683,9 @@ fn ov_thumbs() {
     for k in 0..lim {
         let mut th_k = OV_DK_TH.borrow()[k];
         if th_k == 0 {
-            match unsafe { DwmRegisterThumbnail(th, desk) } {
+            // Register per-desktop live wallpaper preview on OV_BG so OV_UI can paint crisp
+            // scaled mini-window previews + app icons cleanly ON TOP of each desktop wallpaper!
+            match unsafe { DwmRegisterThumbnail(bg, desk) } {
                 Ok(v) => th_k = v,
                 Err(_) => {
                     OV_DK_TH.borrow_mut()[k] = 0;
@@ -483,9 +698,10 @@ fn ov_thumbs() {
         d.left += s(6.0);
         d.top += s(6.0);
         d.right -= s(6.0);
-        d.bottom -= s(28.0);
+        d.bottom -= s(30.0);
         ov_thumb_props(th_k, d, Some(&src), false, true);
     }
+    tv_sync_thumbs();
 }
 
 /// `OvCloseRect`: area tombol X (pojok kanan atas kartu).
@@ -551,9 +767,15 @@ fn ov_render() {
     let mode = OV_MODE.get();
     let sel = OV_SEL.get();
     let hot_i = OV_HOT.get();
+    let (cx, cy) = (wf * 0.5, hf * 0.5);
+    let (tv_bg_p, tv_strip_dy, _, _, _, _) = if mode == OV_TV {
+        tv_anim_params(0)
+    } else {
+        (1.0, 0.0, 1.0, 0.0, 0.0, 1.0)
+    };
     if mode == OV_TV {
         let bg_fill = if OV_BG_TH.get() != 0 {
-            if light { rgba(238, 238, 238, 0.45) } else { rgba(0, 0, 0, 0.42) }
+            if light { rgba(235, 238, 246, 0.50) } else { rgba(8, 10, 16, 0.54) }
         } else {
             panel
         };
@@ -563,46 +785,214 @@ fn ov_render() {
         let dk_hot = OV_DK_HOT.get();
         let dk_hot_x = OV_DK_HOT_X.get();
         let cur = VD_CUR.get();
+        let strip_sc = 0.96 + 0.04 * tv_bg_p;
+
+        // Snapshot all virtual desktop windows once so each desktop preview card displays
+        // real proportional mini-window silhouettes + app icons over its live wallpaper!
+        let vd_snap: Vec<(i32, HWND, RECT, i32)> = {
+            let vd = VD.borrow();
+            let n = VD_N.get().clamp(0, VD_WINS) as usize;
+            let mut v = Vec::new();
+            for i in 0..n {
+                let e = vd[i];
+                if !e.h.0.is_null() && unsafe { IsWindow(Some(e.h)) }.as_bool() && !unsafe { IsIconic(e.h) }.as_bool() {
+                    let mut wr = RECT::default();
+                    if unsafe { GetWindowRect(e.h, &mut wr) }.is_ok()
+                        && (wr.right - wr.left) >= 60
+                        && (wr.bottom - wr.top) >= 40
+                    {
+                        v.push((e.d, e.h, wr, ov_app_of(e.h)));
+                    }
+                }
+            }
+            v
+        };
+
         for k in 0..nd.max(0) as usize {
-            let r = OV_DK.borrow()[k];
+            let raw_r = OV_DK.borrow()[k];
+            let r = tv_xform_rect(raw_r, cx, raw_r.top as f32, strip_sc, 0.0, tv_strip_dy);
             let is_new = k as i32 == cnt;
-            let fill = if k as i32 == dk_hot {
-                if light { rgba(255, 255, 255, 0.95) } else { rgba(60, 60, 60, 0.95) }
+            let is_cur = !is_new && k as i32 == cur;
+            let is_hot = k as i32 == dk_hot;
+            let fill = if is_hot {
+                if light { rgba(255, 255, 255, 0.96) } else { rgba(52, 56, 68, 0.95) }
+            } else if is_cur {
+                if light { rgba(250, 252, 255, 0.96) } else { rgba(38, 42, 54, 0.96) }
             } else {
-                panel
+                if light { rgba(242, 244, 248, 0.88) } else { rgba(28, 30, 38, 0.90) }
             };
             fill_rr(
                 r.left as f32,
                 r.top as f32,
                 r.right as f32,
                 r.bottom as f32,
-                sf(10.0),
+                sf(11.0),
                 fill,
-                if is_new { 0.75 } else { 1.0 },
+                if is_new { 0.82 } else { 1.0 },
             );
-            if !is_new && k as i32 == cur {
+
+            if !is_new {
+                // Live desktop wallpaper portal: clear OV_UI alpha inside preview rect so OV_BG's
+                // live desktop/Wallpaper Engine thumbnail shines crisply at full brightness!
+                let pv_l = r.left as f32 + sf(6.0);
+                let pv_t = r.top as f32 + sf(6.0);
+                let pv_r = r.right as f32 - sf(6.0);
+                let pv_b = r.bottom as f32 - sf(30.0);
+                let pv_w = (pv_r - pv_l).max(1.0);
+                let pv_h = (pv_b - pv_t).max(1.0);
+                if OV_DK_TH.borrow()[k] != 0 {
+                    unsafe {
+                        rt.PushAxisAlignedClip(
+                            &rf(pv_l, pv_t, pv_r, pv_b),
+                            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
+                        );
+                        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+                        rt.PopAxisAlignedClip();
+                    }
+                } else {
+                    let fallback_bg = if light { rgba(215, 224, 240, 0.92) } else { rgba(20, 24, 34, 0.92) };
+                    fill_rr(pv_l, pv_t, pv_r, pv_b, sf(6.0), fallback_bg, 1.0);
+                }
+
+                // Draw scaled proportional mini-window previews + real app icons for desktop `k`!
+                let mut desk_win_cnt = 0usize;
+                let mon_w = (rc.right - rc.left).max(1) as f32;
+                let mon_h = (rc.bottom - rc.top).max(1) as f32;
+                unsafe {
+                    rt.PushAxisAlignedClip(
+                        &rf(pv_l, pv_t, pv_r, pv_b),
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                }
+                for &(wd, _wh, wr, app_i) in vd_snap.iter().rev() {
+                    if wd != k as i32 {
+                        continue;
+                    }
+                    desk_win_cnt += 1;
+                    if desk_win_cnt > 8 {
+                        continue;
+                    }
+                    let fx0 = ((wr.left - rc.left) as f32 / mon_w).clamp(0.0, 0.92);
+                    let fy0 = ((wr.top - rc.top) as f32 / mon_h).clamp(0.0, 0.88);
+                    let fx1 = ((wr.right - rc.left) as f32 / mon_w).clamp(fx0 + 0.14, 1.0);
+                    let fy1 = ((wr.bottom - rc.top) as f32 / mon_h).clamp(fy0 + 0.16, 1.0);
+                    let ml = pv_l + fx0 * pv_w;
+                    let mt = pv_t + fy0 * pv_h;
+                    let mr = pv_l + fx1 * pv_w;
+                    let mb = pv_t + fy1 * pv_h;
+                    let win_bg = if light { rgba(248, 250, 255, 0.90) } else { rgba(30, 34, 46, 0.88) };
+                    let bar_bg = if light { rgba(226, 232, 244, 0.95) } else { rgba(48, 54, 72, 0.94) };
+                    let rim = if light { rgba(0, 0, 0, 0.18) } else { rgba(255, 255, 255, 0.24) };
+                    fill_rr(ml, mt, mr, mb, sf(3.0), win_bg, 1.0);
+                    fill_rr(ml, mt, mr, (mt + sf(4.5)).min(mb), sf(2.0), bar_bg, 1.0);
+                    set_color(rim, 1.0);
+                    ov_outline(&ov_rr(ml + 0.5, mt + 0.5, mr - 0.5, mb - 0.5, sf(3.0)), 1.0);
+                    if app_i >= 0 {
+                        let isz = ((mr - ml).min(mb - mt) * 0.44).clamp(sf(10.0), sf(18.0));
+                        if let Some(app) = APPS.borrow_mut().get_mut(app_i as usize) {
+                            draw_icon_at(
+                                &mut app.icon,
+                                (ml + mr - isz) * 0.5,
+                                (mt + sf(3.5) + mb - isz) * 0.5,
+                                isz,
+                                0.96,
+                            );
+                        }
+                    }
+                }
+                // Mini taskbar hint strip at bottom of desktop preview
+                fill_rr(
+                    pv_l + pv_w * 0.24,
+                    pv_b - sf(4.5),
+                    pv_r - pv_w * 0.24,
+                    pv_b - sf(1.5),
+                    sf(1.5),
+                    if light { rgba(255, 255, 255, 0.72) } else { rgba(255, 255, 255, 0.32) },
+                    1.0,
+                );
+                unsafe { rt.PopAxisAlignedClip() };
+
+                // Subtle inner preview frame rim
+                let pv_rim = if is_cur { c.accent } else if light { rgba(0, 0, 0, 0.14) } else { rgba(255, 255, 255, 0.16) };
+                set_color(pv_rim, if is_cur { 0.85 } else { 1.0 });
+                ov_outline(&ov_rr(pv_l + 0.5, pv_t + 0.5, pv_r - 0.5, pv_b - 0.5, sf(5.0)), 1.0);
+
+                // Active desktop glowing accent ring
+                if is_cur {
+                    let rr = ov_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                    );
+                    set_color(c.accent, 1.0);
+                    ov_outline(&rr, sf(2.2));
+                } else if is_hot {
+                    let rr = ov_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                    );
+                    set_color(c.line, 1.0);
+                    ov_outline(&rr, sf(1.2));
+                }
+
+                let label = if desk_win_cnt > 0 {
+                    format!("Desktop {} \u{00B7} {}", k + 1, desk_win_cnt)
+                } else {
+                    format!("Desktop {}", k + 1)
+                };
+                let tf_label = if is_cur { TF_SS.borrow() } else { TF_SC.borrow() };
+                text(
+                    &label,
+                    tf_label.as_ref(),
+                    r.left as f32 + sf(10.0),
+                    r.bottom as f32 - sf(28.0),
+                    r.right as f32 - if is_hot && cnt > 1 { sf(28.0) } else { sf(10.0) },
+                    r.bottom as f32 - sf(4.0),
+                    if is_cur { c.accent } else { c.text },
+                    1.0,
+                );
+                if is_hot && cnt > 1 {
+                    let xb_l = r.right as f32 - sf(25.0);
+                    let xb_t = r.bottom as f32 - sf(25.0);
+                    if dk_hot_x {
+                        fill_rr(xb_l, xb_t, xb_l + sf(20.0), xb_t + sf(20.0), sf(6.0), rgba(196, 43, 28, 0.92), 1.0);
+                    }
+                    glyph(
+                        0xE711,
+                        TF_GLYPH_SM.borrow().as_ref(),
+                        xb_l + sf(10.0),
+                        xb_t + sf(10.0),
+                        sf(9.0),
+                        if dk_hot_x { rgba(255, 255, 255, 1.0) } else { c.sub },
+                        1.0,
+                    );
+                }
+            } else {
                 let rr = ov_rr(
                     r.left as f32 + 1.0,
                     r.top as f32 + 1.0,
                     r.right as f32 - 1.0,
                     r.bottom as f32 - 1.0,
-                    sf(10.0),
+                    sf(11.0),
                 );
-                set_color(c.accent, 1.0);
-                ov_outline(&rr, sf(2.0));
-            }
-            if is_new {
+                set_color(if is_hot { c.accent } else { c.line }, 0.8);
+                ov_outline(&rr, sf(1.2));
                 glyph(
                     0xE710,
                     TF_GLYPH.borrow().as_ref(),
                     (r.left + r.right) as f32 / 2.0,
-                    (r.top + r.bottom) as f32 / 2.0 - sf(10.0),
-                    sf(16.0),
-                    c.text,
+                    (r.top + r.bottom) as f32 / 2.0 - sf(12.0),
+                    sf(18.0),
+                    if is_hot { c.accent } else { c.text },
                     1.0,
                 );
                 text(
-                    "Desktop baru",
+                    "New desktop",
                     TF_SC.borrow().as_ref(),
                     r.left as f32,
                     r.bottom as f32 - sf(30.0),
@@ -611,29 +1001,6 @@ fn ov_render() {
                     c.text,
                     1.0,
                 );
-            } else {
-                let label = format!("Desktop {}", k + 1);
-                text(
-                    &label,
-                    TF_SC.borrow().as_ref(),
-                    r.left as f32 + sf(8.0),
-                    r.bottom as f32 - sf(28.0),
-                    r.right as f32 - sf(8.0),
-                    r.bottom as f32 - sf(4.0),
-                    c.text,
-                    1.0,
-                );
-                if k as i32 == dk_hot && cnt > 1 {
-                    glyph(
-                        0xE711,
-                        TF_GLYPH_SM.borrow().as_ref(),
-                        r.right as f32 - sf(15.0),
-                        r.bottom as f32 - sf(16.0),
-                        sf(10.0),
-                        if dk_hot_x { c.accent } else { c.sub },
-                        1.0,
-                    );
-                }
             }
         }
         if OV_ITEMS.borrow().is_empty() {
@@ -642,11 +1009,11 @@ fn ov_render() {
                 "No windows on this desktop",
                 TF_SC.borrow().as_ref(),
                 0.0,
-                hf / 2.0 - sf(20.0),
+                hf / 2.0 - sf(20.0) + (1.0 - tv_bg_p) * sf(12.0),
                 wf,
-                hf / 2.0 + sf(20.0),
+                hf / 2.0 + sf(20.0) + (1.0 - tv_bg_p) * sf(12.0),
                 col,
-                1.0,
+                tv_bg_p,
             );
         }
     } else {
@@ -658,18 +1025,30 @@ fn ov_render() {
     let items_n = OV_ITEMS.borrow().len();
     for i in 0..items_n {
         let it = OV_ITEMS.borrow()[i];
-        let cr = it.card;
+        let (cr, trc, af) = if mode == OV_TV {
+            let (_, _, sc, dy, dx, a) = tv_anim_params(i);
+            (
+                tv_xform_rect(it.card, cx, cy, sc, dx, dy),
+                tv_xform_rect(it.thumb, cx, cy, sc, dx, dy),
+                a,
+            )
+        } else {
+            (it.card, it.thumb, 1.0)
+        };
+        if af <= 0.01 {
+            continue;
+        }
         let is_sel = i as i32 == sel;
         let hv = i as i32 == hot_i;
         // Alt+Tab: pilihan = isian tipis + cincin netral; Task View tetap aksen.
         let sw = mode == OV_SWITCH;
         if mode == OV_TV {
-            let mul = if is_sel || hv { 1.0 } else { 0.92 };
+            let mul = (if is_sel || hv { 1.0 } else { 0.92 }) * af;
             fill_rr(cr.left as f32, cr.top as f32, cr.right as f32, cr.bottom as f32, sf(10.0), panel, mul);
         }
         if is_sel || hv {
             let fill = if is_sel && !sw { c.accent_soft } else { hot };
-            fill_rr(cr.left as f32, cr.top as f32, cr.right as f32, cr.bottom as f32, sf(10.0), fill, 1.0);
+            fill_rr(cr.left as f32, cr.top as f32, cr.right as f32, cr.bottom as f32, sf(10.0), fill, af);
         }
         if is_sel {
             let inset = if sw { sf(1.5) } else { 1.0 };
@@ -685,13 +1064,13 @@ fn ov_render() {
             } else {
                 c.accent
             };
-            set_color(col, 1.0);
+            set_color(col, af);
             ov_outline(&rr, if sw { sf(3.0) } else { sf(2.0) });
         }
         let mut tx = cr.left as f32 + sf(10.0);
         if it.app >= 0 {
             if let Some(app) = APPS.borrow_mut().get_mut(it.app as usize) {
-                draw_icon_at(&mut app.icon, tx, cr.top as f32 + sf(9.0), sf(16.0), 1.0);
+                draw_icon_at(&mut app.icon, tx, cr.top as f32 + sf(9.0), sf(16.0), af);
             }
             tx += sf(22.0);
         }
@@ -705,13 +1084,13 @@ fn ov_render() {
             tr,
             cr.top as f32 + sf(30.0),
             c.text,
-            1.0,
+            af,
         );
         if mode == OV_TV && hv {
             let x = ov_close_rect(&cr);
             let hx = OV_HOT_X.get();
             if hx {
-                fill_rr(x.left as f32, x.top as f32, x.right as f32, x.bottom as f32, sf(5.0), rgba(196, 43, 28, 1.0), 1.0);
+                fill_rr(x.left as f32, x.top as f32, x.right as f32, x.bottom as f32, sf(5.0), rgba(196, 43, 28, 1.0), af);
             }
             let gc = if hx { rgba(255, 255, 255, 1.0) } else { c.text };
             glyph(
@@ -721,13 +1100,13 @@ fn ov_render() {
                 (x.top + x.bottom) as f32 / 2.0,
                 sf(10.0),
                 gc,
-                1.0,
+                af,
             );
         }
         // Diminimalkan atau thumbnail tidak tersedia: ikon besar.
         if it.th == 0 {
-            let t = it.thumb;
-            fill_rr(t.left as f32, t.top as f32, t.right as f32, t.bottom as f32, sf(6.0), hot, 1.0);
+            let t = trc;
+            fill_rr(t.left as f32, t.top as f32, t.right as f32, t.bottom as f32, sf(6.0), hot, af);
             let sz = sf(48.0);
             if it.app >= 0 {
                 if let Some(app) = APPS.borrow_mut().get_mut(it.app as usize) {
@@ -736,14 +1115,19 @@ fn ov_render() {
                         ((t.left + t.right) as f32 - sz) / 2.0,
                         ((t.top + t.bottom) as f32 - sz) / 2.0,
                         sz,
-                        1.0,
+                        af,
                     );
                 }
             }
         }
     }
     let _ = unsafe { rt.EndDraw(None, None) };
-    layer_present(ui, &rc, 255);
+    let ui_alpha = if mode == OV_TV {
+        (tv_bg_p * 255.0).round().clamp(0.0, 255.0) as u8
+    } else {
+        255
+    };
+    layer_present(ui, &rc, ui_alpha);
 }
 
 /// `OvMakeWnd`: jendela overlay (WS_POPUP) seukuran area overlay.
@@ -777,8 +1161,17 @@ fn ov_close() {
             let _ = KillTimer(Some(tk), TKT_SWFADE as usize);
             let _ = KillTimer(Some(tk), TKT_SWGLIDE as usize);
             let _ = KillTimer(Some(tk), TKT_TVREBUILD as usize);
+            let _ = KillTimer(Some(tk), TKT_TVANIM as usize);
         }
     }
+    SW_FADE_T0.set(None);
+    TV_PHASE.set(0);
+    TV_ANIM_T0.set(None);
+    TV_ANIM_P.set(1.0);
+    TV_CLOSE_ACTIVATE.set(None);
+    TV_SW_T0.set(None);
+    TV_SW_DIR.set(0);
+    sw_boost_set(false);
     SW_ALPHA.set(255);
     SW_GLIDE.set(None);
     SW_BLUR.borrow_mut().clear();
@@ -831,6 +1224,8 @@ fn ov_key_input(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 
 /// `SwShow`: buat jendela overlay Alt+Tab dan tampilkan.
 fn sw_show() {
+    super::desk_menu_ui::desk_menu_close();
+    panel_close();
     if OV_MODE.get() != OV_SWITCH || OV_SHOWN.get() {
         return;
     }
@@ -879,36 +1274,58 @@ fn sw_show() {
         let _ = ShowWindow(th, SW_SHOWNA);
         let _ = SetWindowPos(th, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
-    let armed = unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, SW_FADE_STEP_MS, None) } != 0;
+    if !aether_core::anim::is_enabled() {
+        SW_ALPHA.set(255);
+        layer_present(ui, &OV_RC.get(), 255);
+        sw_thumb_alpha(255);
+        return;
+    }
+    SW_FADE_T0.set(Some(Instant::now()));
+    sw_boost_set(true);
+    let armed = unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, aether_core::anim::frame_ms(), None) } != 0;
     if !armed {
+        SW_FADE_T0.set(None);
+        sw_boost_set(false);
         SW_ALPHA.set(255);
         layer_present(ui, &OV_RC.get(), 255);
         sw_thumb_alpha(255);
     }
 }
 
-/// Satu langkah fade-in Alt+Tab (`TKT_SWFADE`): naikkan alpha dan tampilkan ulang bitmap yang sudah digambar.
-/// Tidak menggambar ulang isi panel. Timer dipasang ulang sampai alpha penuh.
+/// Satu langkah fade-in Alt+Tab (`TKT_SWFADE`): naikkan alpha berbasis waktu (cubic ease-out) pada refresh rate monitor.
 fn sw_fade_tick() {
     if !OV_SHOWN.get() || OV_MODE.get() != OV_SWITCH {
+        SW_FADE_T0.set(None);
+        if SW_GLIDE.get().is_none() {
+            sw_boost_set(false);
+        }
         return;
     }
     let ui = OV_UI.get();
     if ui.0.is_null() {
         return;
     }
-    let step = (255 * SW_FADE_STEP_MS / SW_FADE_MS).max(1) as u8;
-    let a = SW_ALPHA.get().saturating_add(step);
+    let dur = aether_core::anim::scale_ms(SW_FADE_MS as f32).max(1.0);
+    let elapsed_ms = SW_FADE_T0.get().map_or(dur, |t0| t0.elapsed().as_secs_f32() * 1000.0);
+    let p = (elapsed_ms / dur).clamp(0.0, 1.0);
+    let a = (255.0 * aether_core::anim::ease_out_cubic(p)).round() as u8;
     SW_ALPHA.set(a);
     layer_present(ui, &OV_RC.get(), a);
     sw_thumb_alpha(a);
-    if a < 255 {
-        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, SW_FADE_STEP_MS, None) };
+    if p < 1.0 {
+        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, aether_core::anim::frame_ms(), None) };
+    } else {
+        SW_FADE_T0.set(None);
+        if SW_GLIDE.get().is_none() {
+            sw_boost_set(false);
+        }
     }
 }
 
 /// `SwStep`: langkah pilihan Alt+Tab (`dir` = +1 / -1). `kb` = dipicu keyboard (tampil tertunda 110 ms).
 fn sw_step(dir: i32, kb: bool) {
+    super::desk_menu_ui::desk_menu_close();
+    panel_close();
     let mode = OV_MODE.get();
     if mode == OV_TV {
         // Alt+Tab di Task View: pindahkan pilihan.
@@ -965,8 +1382,11 @@ fn sw_select(to: i32) {
     }
     let items = OV_ITEMS.borrow();
     if let (Some(a), Some(b)) = (items.get(from as usize), items.get(to as usize)) {
-        SW_GLIDE.set(Some(SwGlide { from: a.card, to: b.card, t0: Instant::now() }));
-        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, SW_GLIDE_STEP_MS, None) };
+        if aether_core::anim::is_enabled() {
+            SW_GLIDE.set(Some(SwGlide { from: a.card, to: b.card, t0: Instant::now() }));
+            sw_boost_set(true);
+            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+        }
     }
 }
 
@@ -1040,10 +1460,14 @@ fn sw_glide_tick() {
         SW_GLIDE.set(None);
         return;
     }
-    if g.t0.elapsed().as_millis() >= SW_GLIDE_MS {
+    let glide_ms = aether_core::anim::scale_ms(SW_GLIDE_MS as f32) as u128;
+    if glide_ms == 0 || g.t0.elapsed().as_millis() >= glide_ms {
         SW_GLIDE.set(None);
+        if SW_FADE_T0.get().is_none() {
+            sw_boost_set(false);
+        }
     } else {
-        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, SW_GLIDE_STEP_MS, None) };
+        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
     }
     ov_render();
 }
@@ -1613,14 +2037,15 @@ fn tv_relayout() {
     let rc = OV_RC.get();
     let wi = rc.right - rc.left;
     let hi = rc.bottom - rc.top;
-    let cw = s(176.0);
-    let gap = s(14.0);
-    let ih = ((cw - s(12.0)) as f32 * hi as f32 / wi as f32) as i32;
-    let ch = ih + s(6.0) + s(28.0);
     let cnt = VD_COUNT.get();
     let nd = if cnt < VD_MAX { cnt + 1 } else { cnt };
+    let gap = s(16.0);
+    let max_cw = ((wi - s(80.0) - (nd - 1).max(0) * gap) / nd.max(1)).clamp(s(132.0), s(212.0));
+    let cw = max_cw;
+    let ih = ((cw - s(12.0)) as f32 * hi as f32 / wi.max(1) as f32) as i32;
+    let ch = ih + s(6.0) + s(30.0);
     let mut x = (wi - (nd * cw + (nd - 1) * gap)) / 2;
-    let y = s(26.0);
+    let y = s(24.0);
     {
         let mut dk = OV_DK.borrow_mut();
         for r in dk.iter_mut() {
@@ -1650,11 +2075,21 @@ fn tv_relayout() {
 
 /// `TvOpen`: buka Task View pada monitor jendela aktif.
 fn tv_open() {
+    super::desk_menu_ui::desk_menu_close();
+    panel_close();
     if OV_MODE.get() == OV_SWITCH {
         ov_close();
         at_reset_sticky(); // Win+Tab menutup panel Alt+Tab tetap: status mode tetap ikut diatur ulang
     }
     if OV_MODE.get() == OV_TV {
+        if TV_PHASE.get() == 2 {
+            // Re-open smoothly mid-exit animation!
+            TV_PHASE.set(1);
+            TV_ANIM_FROM.set(TV_ANIM_P.get());
+            TV_ANIM_T0.set(Some(Instant::now()));
+            TV_CLOSE_ACTIVATE.set(None);
+            tv_anim_kick();
+        }
         return;
     }
     let mut mi = MONITORINFO {
@@ -1670,6 +2105,15 @@ fn tv_open() {
     OV_SEL.set(0);
     OV_HOT.set(-1);
     OV_DK_HOT.set(-1);
+    let anim_on = aether_core::anim::is_enabled();
+    TV_PHASE.set(if anim_on { 1 } else { 0 });
+    TV_ANIM_FROM.set(0.0);
+    TV_ANIM_P.set(if anim_on { 0.0 } else { 1.0 });
+    TV_ANIM_T0.set(anim_on.then(Instant::now));
+    TV_CLOSE_ACTIVATE.set(None);
+    TV_SW_T0.set(None);
+    TV_SW_DIR.set(0);
+
     let bg = ov_make_wnd(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
     let ui = ov_make_wnd(WS_EX_LAYERED);
     let th = ov_make_wnd(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
@@ -1680,7 +2124,7 @@ fn tv_open() {
         ov_close();
         return;
     }
-    let desk = DESK.get();
+    let desk = tv_desktop_source();
     let mut bg_th: isize = 0;
     if !bg.0.is_null() && !desk.0.is_null() {
         if let Ok(v) = unsafe { DwmRegisterThumbnail(bg, desk) } {
@@ -1694,7 +2138,7 @@ fn tv_open() {
         let rc = OV_RC.get();
         let src = ov_rc(rc.left - ds.left, rc.top - ds.top, rc.right - ds.left, rc.bottom - ds.top);
         let dst = ov_rc(0, 0, rc.right - rc.left, rc.bottom - rc.top);
-        ov_thumb_props(bg_th, dst, Some(&src), false, true);
+        ov_thumb_props_alpha(bg_th, dst, Some(&src), false, true, if anim_on { 0 } else { 255 });
     }
     if !bg.0.is_null() {
         let _ = unsafe { ShowWindow(bg, SW_SHOWNA) };
@@ -1703,13 +2147,18 @@ fn tv_open() {
     unsafe {
         let _ = ShowWindow(ui, SW_SHOW);
         let _ = ShowWindow(th, SW_SHOWNA);
-        let _ = SetWindowPos(th, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         let _ = SetForegroundWindow(ui); // Esc, panah, Enter
+        let _ = SetWindowPos(th, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if !bg.0.is_null() {
+            let _ = SetWindowPos(bg, Some(ui), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    if anim_on {
+        tv_anim_kick();
     }
 }
 
-/// `TvClose`: tutup overlay; fokus ke `activate` bila ada, atau ke jendela sebelumnya (TKT_FOCUS).
-fn tv_close(activate: Option<HWND>) {
+fn tv_finish_close(activate: Option<HWND>) {
     ov_close();
     match activate {
         Some(a) if !a.0.is_null() && unsafe { IsWindow(Some(a)) }.as_bool() => activate_window(a),
@@ -1720,6 +2169,28 @@ fn tv_close(activate: Option<HWND>) {
             }
         }
     }
+}
+
+/// `TvClose`: tutup overlay dengan transisi keluar halus; fokus ke `activate` bila ada.
+fn tv_close(activate: Option<HWND>) {
+    if OV_MODE.get() != OV_TV {
+        return;
+    }
+    if !aether_core::anim::is_enabled() {
+        tv_finish_close(activate);
+        return;
+    }
+    if TV_PHASE.get() == 2 {
+        if activate.is_some() {
+            TV_CLOSE_ACTIVATE.set(activate);
+        }
+        return;
+    }
+    TV_PHASE.set(2);
+    TV_ANIM_FROM.set(TV_ANIM_P.get());
+    TV_ANIM_T0.set(Some(Instant::now()));
+    TV_CLOSE_ACTIVATE.set(activate);
+    tv_anim_kick();
 }
 
 /// `TvToggle`: buka/tutup Task View (dipanggil dari core_c3 saat tombol Win+Tab / gestur).
@@ -1794,44 +2265,53 @@ fn sw_close_member(i: i32, k: i32) {
     unsafe {
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
-    // Lepas thumbnail kartu ini; kartu baru dibuat dari anggota yang tersisa.
-    for t in std::iter::once(it.th).chain(it.gth.iter().copied()) {
-        if t != 0 {
-            let _ = unsafe { DwmUnregisterThumbnail(t) };
-        }
-    }
-    let rest: Vec<HWND> = if it.gn > 0 { it.gh[..it.gn as usize].iter().copied().filter(|x| *x != h).collect() } else { Vec::new() };
+    super::snap::snap_on_window_closed(h);
+    // Lepas thumbnail kartu-kartu terkait lalu bersihkan `h` dari kartu individual maupun grup snap.
     {
         let mut items = OV_ITEMS.borrow_mut();
-        let idx = i as usize;
-        if rest.len() >= 2 {
-            let mut g = items[idx];
-            let mut n = 0usize;
-            let (oh, of) = (g.gh, g.gf);
-            g.gh = [HWND(std::ptr::null_mut()); 4];
-            g.gth = [0; 4];
-            g.th = 0;
-            for m in 0..it.gn as usize {
-                if oh[m] != h {
-                    g.gh[n] = oh[m];
-                    g.gf[n] = of[m];
-                    n += 1;
+        let mut updated: Vec<OvItem> = Vec::with_capacity(items.len());
+        for mut item in items.drain(..) {
+            if item.gn > 0 {
+                let members: Vec<(HWND, [f32; 4])> = (0..item.gn as usize)
+                    .filter(|&m| item.gh[m] != h)
+                    .map(|m| (item.gh[m], item.gf[m]))
+                    .collect();
+                if members.len() != item.gn as usize {
+                    for t in std::iter::once(item.th).chain(item.gth.iter().copied()) {
+                        if t != 0 {
+                            let _ = unsafe { DwmUnregisterThumbnail(t) };
+                        }
+                    }
+                    item.th = 0;
+                    item.gth = [0; 4];
+                    if members.len() >= 2 {
+                        item.gh = [HWND(std::ptr::null_mut()); 4];
+                        item.gf = [[0.0; 4]; 4];
+                        for (idx_m, (mh, mf)) in members.iter().enumerate() {
+                            item.gh[idx_m] = *mh;
+                            item.gf[idx_m] = *mf;
+                        }
+                        item.gn = members.len() as u8;
+                        item.h = item.gh[0];
+                        if let Some(mm) = SW_MEMBERS.borrow().iter().find(|m| m.h == item.h) {
+                            item.title = mm.title;
+                            item.app = mm.app;
+                        }
+                        updated.push(item);
+                    }
+                    // If group dropped to <2 members, drop the redundant group card (individual window card remains).
+                } else {
+                    updated.push(item);
                 }
+            } else if item.h == h {
+                if item.th != 0 {
+                    let _ = unsafe { DwmUnregisterThumbnail(item.th) };
+                }
+            } else {
+                updated.push(item);
             }
-            g.gn = n as u8;
-            let first = g.gh[0];
-            g.h = first;
-            if let Some(mm) = SW_MEMBERS.borrow().iter().find(|m| m.h == first) {
-                g.title = mm.title;
-                g.app = mm.app;
-            }
-            items[idx] = g;
-        } else if rest.len() == 1 {
-            items[idx] = SW_MEMBERS.borrow().iter().find(|m| m.h == rest[0]).copied().unwrap_or_else(|| ov_item_new(rest[0]));
-            items[idx].th = 0;
-        } else {
-            items.remove(idx);
         }
+        *items = updated;
     }
     let n = OV_ITEMS.borrow().len() as i32;
     if n == 0 {
@@ -2040,8 +2520,18 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
             return;
         }
         if hd >= 0 {
-            vd_go(hd, false);
-            tv_relayout();
+            let old_d = VD_CUR.get();
+            if hd != old_d {
+                vd_go(hd, false);
+                if aether_core::anim::is_enabled() {
+                    TV_SW_DIR.set(if hd > old_d { 1 } else { -1 });
+                    TV_SW_T0.set(Some(Instant::now()));
+                }
+                tv_relayout();
+                if aether_core::anim::is_enabled() {
+                    tv_anim_kick();
+                }
+            }
             return;
         }
         tv_close(None);
@@ -2107,11 +2597,21 @@ fn tk_task(k: i32, lp: isize) {
             }
         }
         TK_DESK_GO => {
-            let n = w12_vd_step(VD_CUR.get(), VD_COUNT.get(), lp as i32);
+            let old_d = VD_CUR.get();
+            let n = w12_vd_step(old_d, VD_COUNT.get(), lp as i32);
             if tv_is_open() {
-                vd_go(n, false);
-                tv_relayout();
-            } else if n != VD_CUR.get() {
+                if n != old_d {
+                    vd_go(n, false);
+                    if aether_core::anim::is_enabled() {
+                        TV_SW_DIR.set(if n > old_d { 1 } else { -1 });
+                        TV_SW_T0.set(Some(Instant::now()));
+                    }
+                    tv_relayout();
+                    if aether_core::anim::is_enabled() {
+                        tv_anim_kick();
+                    }
+                }
+            } else if n != old_d {
                 vd_go(n, true);
             } else {
                 vd_hud();
@@ -2575,6 +3075,8 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
             } else if id == TKT_TVREBUILD as usize {
                 tv_relayout();
+            } else if id == TKT_TVANIM as usize {
+                tv_anim_tick();
             }
             return LRESULT(0);
         }

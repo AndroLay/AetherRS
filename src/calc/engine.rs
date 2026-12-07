@@ -1,10 +1,13 @@
-//! Pure calculation engine for AetherRS Calculator (Standard, Scientific, Programmer, Unit Converter).
+//! Pure calculation engine for AetherRS Calculator
+//! (Standard, Scientific, Graphing, Programmer, Date Calculation, and all 13 Windows Converters).
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Standard,
     Scientific,
+    Graphing,
     Programmer,
+    DateCalc,
     Converter,
 }
 
@@ -13,13 +16,36 @@ impl Mode {
         match self {
             Mode::Standard => "Standard",
             Mode::Scientific => "Scientific",
+            Mode::Graphing => "Graphing",
             Mode::Programmer => "Programmer",
+            Mode::DateCalc => "Date calculation",
             Mode::Converter => "Converter",
         }
     }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Mode::Standard => "\u{E8EF}",
+            Mode::Scientific => "\u{F196}",
+            Mode::Graphing => "\u{E9D2}",
+            Mode::Programmer => "\u{ECCE}",
+            Mode::DateCalc => "\u{E787}",
+            Mode::Converter => "\u{ECC6}",
+        }
+    }
+
+    pub fn all_calc() -> &'static [Mode] {
+        &[
+            Mode::Standard,
+            Mode::Scientific,
+            Mode::Graphing,
+            Mode::Programmer,
+            Mode::DateCalc,
+        ]
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Op {
     Add,
     Sub,
@@ -30,6 +56,8 @@ pub enum Op {
     BitAnd,
     BitOr,
     BitXor,
+    BitNand,
+    BitNor,
     Shl,
     Shr,
 }
@@ -46,13 +74,15 @@ impl Op {
             Op::BitAnd => "AND",
             Op::BitOr => "OR",
             Op::BitXor => "XOR",
+            Op::BitNand => "NAND",
+            Op::BitNor => "NOR",
             Op::Shl => "<<",
             Op::Shr => ">>",
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Radix {
     Hex = 16,
     Dec = 10,
@@ -60,55 +90,405 @@ pub enum Radix {
     Bin = 2,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ConvKind {
-    Length,
-    Mass,
-    Temperature,
-    Data,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WordSize {
+    Qword = 64,
+    Dword = 32,
+    Word = 16,
+    Byte = 8,
 }
 
-impl ConvKind {
+impl WordSize {
     pub fn label(self) -> &'static str {
         match self {
-            ConvKind::Length => "Length",
-            ConvKind::Mass => "Weight & Mass",
-            ConvKind::Temperature => "Temperature",
-            ConvKind::Data => "Data",
+            WordSize::Qword => "QWORD",
+            WordSize::Dword => "DWORD",
+            WordSize::Word => "WORD",
+            WordSize::Byte => "BYTE",
         }
     }
 
+    pub fn next(self) -> Self {
+        match self {
+            WordSize::Qword => WordSize::Dword,
+            WordSize::Dword => WordSize::Word,
+            WordSize::Word => WordSize::Byte,
+            WordSize::Byte => WordSize::Qword,
+        }
+    }
+
+    pub fn mask_signed(self, v: i64) -> i64 {
+        match self {
+            WordSize::Qword => v,
+            WordSize::Dword => (v as i32) as i64,
+            WordSize::Word => (v as i16) as i64,
+            WordSize::Byte => (v as i8) as i64,
+        }
+    }
+
+    pub fn mask_unsigned(self, v: i64) -> u64 {
+        match self {
+            WordSize::Qword => v as u64,
+            WordSize::Dword => (v as u32) as u64,
+            WordSize::Word => (v as u16) as u64,
+            WordSize::Byte => (v as u8) as u64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ConvKind {
+    Currency,
+    Volume,
+    Length,
+    Mass,
+    Temperature,
+    Energy,
+    Area,
+    Speed,
+    Time,
+    Power,
+    Data,
+    Pressure,
+    Angle,
+}
+
+impl ConvKind {
+    pub fn all() -> &'static [ConvKind] {
+        &[
+            ConvKind::Currency,
+            ConvKind::Volume,
+            ConvKind::Length,
+            ConvKind::Mass,
+            ConvKind::Temperature,
+            ConvKind::Energy,
+            ConvKind::Area,
+            ConvKind::Speed,
+            ConvKind::Time,
+            ConvKind::Power,
+            ConvKind::Data,
+            ConvKind::Pressure,
+            ConvKind::Angle,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConvKind::Currency => "Currency",
+            ConvKind::Volume => "Volume",
+            ConvKind::Length => "Length",
+            ConvKind::Mass => "Weight and mass",
+            ConvKind::Temperature => "Temperature",
+            ConvKind::Energy => "Energy",
+            ConvKind::Area => "Area",
+            ConvKind::Speed => "Speed",
+            ConvKind::Time => "Time",
+            ConvKind::Power => "Power",
+            ConvKind::Data => "Data",
+            ConvKind::Pressure => "Pressure",
+            ConvKind::Angle => "Angle",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            ConvKind::Currency => "\u{EB0F}",
+            ConvKind::Volume => "\u{F158}",
+            ConvKind::Length => "\u{ECC6}",
+            ConvKind::Mass => "\u{F4C1}",
+            ConvKind::Temperature => "\u{E7A3}",
+            ConvKind::Energy => "\u{ECAD}",
+            ConvKind::Area => "\u{E809}",
+            ConvKind::Speed => "\u{EADA}",
+            ConvKind::Time => "\u{E917}",
+            ConvKind::Power => "\u{E945}",
+            ConvKind::Data => "\u{F20F}",
+            ConvKind::Pressure => "\u{EC4A}",
+            ConvKind::Angle => "\u{E890}",
+        }
+    }
+
+    /// `(display_name, factor_to_base_unit)`. For Temperature, factor is an index (0=C, 1=F, 2=K).
     pub fn units(self) -> &'static [(&'static str, f64)] {
         match self {
+            // Reference FX rates expressed in USD per 1 unit of currency.
+            ConvKind::Currency => &[
+                ("US Dollar (USD)", 1.0),
+                ("Indonesian Rupiah (IDR)", 1.0 / 16200.0),
+                ("Euro (EUR)", 1.08),
+                ("British Pound (GBP)", 1.27),
+                ("Japanese Yen (JPY)", 1.0 / 154.0),
+                ("Chinese Yuan (CNY)", 1.0 / 7.25),
+                ("Singapore Dollar (SGD)", 0.745),
+                ("Australian Dollar (AUD)", 0.655),
+                ("South Korean Won (KRW)", 1.0 / 1380.0),
+                ("Malaysian Ringgit (MYR)", 1.0 / 4.45),
+                ("Indian Rupee (INR)", 1.0 / 84.0),
+                ("Canadian Dollar (CAD)", 0.72),
+            ],
+            // Base: liters
+            ConvKind::Volume => &[
+                ("Milliliters (mL)", 0.001),
+                ("Liters (L)", 1.0),
+                ("Cubic centimeters (cm\u{00B3})", 0.001),
+                ("Cubic meters (m\u{00B3})", 1000.0),
+                ("Teaspoons (US)", 0.00492892159375),
+                ("Tablespoons (US)", 0.01478676478125),
+                ("Fluid ounces (US)", 0.0295735295625),
+                ("Cups (US)", 0.2365882365),
+                ("Pints (US)", 0.473176473),
+                ("Quarts (US)", 0.946352946),
+                ("Gallons (US)", 3.785411784),
+            ],
+            // Base: meters
             ConvKind::Length => &[
+                ("Nanometers (nm)", 1e-9),
+                ("Microns (\u{00B5}m)", 1e-6),
+                ("Millimeters (mm)", 0.001),
+                ("Centimeters (cm)", 0.01),
                 ("Meters (m)", 1.0),
                 ("Kilometers (km)", 1000.0),
-                ("Centimeters (cm)", 0.01),
-                ("Millimeters (mm)", 0.001),
                 ("Inches (in)", 0.0254),
                 ("Feet (ft)", 0.3048),
+                ("Yards (yd)", 0.9144),
                 ("Miles (mi)", 1609.344),
+                ("Nautical miles (nmi)", 1852.0),
             ],
+            // Base: kilograms
             ConvKind::Mass => &[
-                ("Kilograms (kg)", 1.0),
-                ("Grams (g)", 0.001),
+                ("Carats (ct)", 0.0002),
                 ("Milligrams (mg)", 1e-6),
-                ("Pounds (lb)", 0.45359237),
+                ("Centigrams (cg)", 1e-5),
+                ("Decigrams (dg)", 1e-4),
+                ("Grams (g)", 0.001),
+                ("Kilograms (kg)", 1.0),
+                ("Metric tonnes (t)", 1000.0),
                 ("Ounces (oz)", 0.028349523125),
+                ("Pounds (lb)", 0.45359237),
+                ("Stone (st)", 6.35029318),
+                ("Short tons (US)", 907.18474),
             ],
             ConvKind::Temperature => &[
                 ("Celsius (\u{00B0}C)", 0.0),
                 ("Fahrenheit (\u{00B0}F)", 1.0),
                 ("Kelvin (K)", 2.0),
             ],
+            // Base: joules
+            ConvKind::Energy => &[
+                ("Electron volts (eV)", 1.602176634e-19),
+                ("Joules (J)", 1.0),
+                ("Kilojoules (kJ)", 1000.0),
+                ("Thermal calories (cal)", 4.184),
+                ("Food calories (kcal)", 4184.0),
+                ("Foot-pounds (ft\u{00B7}lb)", 1.3558179483314),
+                ("British thermal units (BTU)", 1055.05585262),
+                ("Kilowatt-hours (kWh)", 3_600_000.0),
+            ],
+            // Base: square meters
+            ConvKind::Area => &[
+                ("Square millimeters (mm\u{00B2})", 1e-6),
+                ("Square centimeters (cm\u{00B2})", 1e-4),
+                ("Square meters (m\u{00B2})", 1.0),
+                ("Hectares (ha)", 10_000.0),
+                ("Square kilometers (km\u{00B2})", 1_000_000.0),
+                ("Square inches (in\u{00B2})", 0.00064516),
+                ("Square feet (ft\u{00B2})", 0.09290304),
+                ("Square yards (yd\u{00B2})", 0.83612736),
+                ("Acres (ac)", 4046.8564224),
+                ("Square miles (mi\u{00B2})", 2_589_988.110336),
+            ],
+            // Base: meters per second
+            ConvKind::Speed => &[
+                ("Centimeters per second (cm/s)", 0.01),
+                ("Meters per second (m/s)", 1.0),
+                ("Kilometers per hour (km/h)", 1.0 / 3.6),
+                ("Feet per second (ft/s)", 0.3048),
+                ("Miles per hour (mph)", 0.44704),
+                ("Knots (kn)", 1852.0 / 3600.0),
+                ("Mach (sea level)", 340.29),
+            ],
+            // Base: seconds
+            ConvKind::Time => &[
+                ("Microseconds (\u{00B5}s)", 1e-6),
+                ("Milliseconds (ms)", 0.001),
+                ("Seconds (s)", 1.0),
+                ("Minutes (min)", 60.0),
+                ("Hours (h)", 3600.0),
+                ("Days (d)", 86400.0),
+                ("Weeks (wk)", 604800.0),
+                ("Years (yr)", 31_557_600.0),
+            ],
+            // Base: watts
+            ConvKind::Power => &[
+                ("Watts (W)", 1.0),
+                ("Kilowatts (kW)", 1000.0),
+                ("Megawatts (MW)", 1_000_000.0),
+                ("Horsepower (US)", 745.69987158227),
+                ("Foot-pounds/minute", 0.0225969658055),
+                ("BTUs/minute", 17.5842642103),
+            ],
+            // Base: bytes
             ConvKind::Data => &[
+                ("Bits (b)", 0.125),
                 ("Bytes (B)", 1.0),
-                ("Kilobytes (KB)", 1024.0),
-                ("Megabytes (MB)", 1048576.0),
-                ("Gigabytes (GB)", 1073741824.0),
-                ("Terabytes (TB)", 1099511627776.0),
+                ("Kilobytes (KB)", 1_000.0),
+                ("Kibibytes (KiB)", 1024.0),
+                ("Megabytes (MB)", 1_000_000.0),
+                ("Mebibytes (MiB)", 1_048_576.0),
+                ("Gigabytes (GB)", 1_000_000_000.0),
+                ("Gibibytes (GiB)", 1_073_741_824.0),
+                ("Terabytes (TB)", 1_000_000_000_000.0),
+                ("Tebibytes (TiB)", 1_099_511_627_776.0),
+                ("Petabytes (PB)", 1_000_000_000_000_000.0),
+            ],
+            // Base: pascals
+            ConvKind::Pressure => &[
+                ("Atmospheres (atm)", 101_325.0),
+                ("Bars (bar)", 100_000.0),
+                ("Kilopascals (kPa)", 1000.0),
+                ("Millimeters of mercury (mmHg)", 133.322387415),
+                ("Pascals (Pa)", 1.0),
+                ("Pounds per sq. inch (PSI)", 6894.757293168),
+            ],
+            // Base: degrees
+            ConvKind::Angle => &[
+                ("Degrees (\u{00B0})", 1.0),
+                ("Radians (rad)", 180.0 / std::f64::consts::PI),
+                ("Gradians (grad)", 0.9),
             ],
         }
+    }
+}
+
+/// Simple Gregorian civil date `(year, month 1..=12, day 1..=31)`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SimpleDate {
+    pub y: i32,
+    pub m: u32,
+    pub d: u32,
+}
+
+impl SimpleDate {
+    pub fn is_leap(y: i32) -> bool {
+        (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+    }
+
+    pub fn days_in_month(y: i32, m: u32) -> u32 {
+        match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => if Self::is_leap(y) { 29 } else { 28 },
+            _ => 30,
+        }
+    }
+
+    pub fn clamp(y: i32, m: u32, d: u32) -> Self {
+        let y = y.clamp(1, 9999);
+        let m = m.clamp(1, 12);
+        let max_d = Self::days_in_month(y, m);
+        Self { y, m, d: d.clamp(1, max_d) }
+    }
+
+    /// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
+    pub fn to_days(self) -> i64 {
+        let y = self.y as i64 - if self.m <= 2 { 1 } else { 0 };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = (y - era * 400) as u64;
+        let m = self.m as u64;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + self.d as u64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe as i64 - 719468
+    }
+
+    /// Inverse of `to_days`.
+    pub fn from_days(z: i64) -> Self {
+        let z = z + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = (z - era * 146097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe as i64 + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = y + if m <= 2 { 1 } else { 0 };
+        Self::clamp(y as i32, m as u32, d as u32)
+    }
+
+    pub fn weekday_name(self) -> &'static str {
+        // 1970-01-01 was Thursday (4)
+        let idx = (self.to_days() + 4).rem_euclid(7);
+        match idx {
+            0 => "Sunday",
+            1 => "Monday",
+            2 => "Tuesday",
+            3 => "Wednesday",
+            4 => "Thursday",
+            5 => "Friday",
+            _ => "Saturday",
+        }
+    }
+
+    pub fn month_name(m: u32) -> &'static str {
+        match m {
+            1 => "January",
+            2 => "February",
+            3 => "March",
+            4 => "April",
+            5 => "May",
+            6 => "June",
+            7 => "July",
+            8 => "August",
+            9 => "September",
+            10 => "October",
+            11 => "November",
+            _ => "December",
+        }
+    }
+
+    pub fn fmt_long(self) -> String {
+        format!("{}, {} {}, {}", self.weekday_name(), Self::month_name(self.m), self.d, self.y)
+    }
+
+    pub fn fmt_short(self) -> String {
+        format!("{} {}, {}", Self::month_name(self.m), self.d, self.y)
+    }
+
+    pub fn add_ymd(self, dy: i32, dm: i32, dd: i32) -> Self {
+        let total_months = (self.y - 1) * 12 + (self.m as i32 - 1) + dy * 12 + dm;
+        let ny = (total_months.div_euclid(12) + 1).clamp(1, 9999);
+        let nm = (total_months.rem_euclid(12) + 1) as u32;
+        let base = Self::clamp(ny, nm, self.d);
+        Self::from_days(base.to_days() + dd as i64)
+    }
+
+    pub fn diff_summary(a: Self, b: Self) -> (String, i64) {
+        let total_days = (b.to_days() - a.to_days()).abs();
+        if total_days == 0 {
+            return ("Same dates".into(), 0);
+        }
+        let (start, end) = if a.to_days() <= b.to_days() { (a, b) } else { (b, a) };
+        let mut y = end.y - start.y;
+        let mut m = end.m as i32 - start.m as i32;
+        let mut d = end.d as i32 - start.d as i32;
+        if d < 0 {
+            m -= 1;
+            let prev_m = if end.m == 1 { 12 } else { end.m - 1 };
+            let prev_y = if end.m == 1 { end.y - 1 } else { end.y };
+            d += Self::days_in_month(prev_y, prev_m) as i32;
+        }
+        if m < 0 {
+            y -= 1;
+            m += 12;
+        }
+        let w = d / 7;
+        let rem_d = d % 7;
+        let mut parts: Vec<String> = Vec::new();
+        if y > 0 { parts.push(format!("{y} {}", if y == 1 { "year" } else { "years" })); }
+        if m > 0 { parts.push(format!("{m} {}", if m == 1 { "month" } else { "months" })); }
+        if w > 0 { parts.push(format!("{w} {}", if w == 1 { "week" } else { "weeks" })); }
+        if rem_d > 0 { parts.push(format!("{rem_d} {}", if rem_d == 1 { "day" } else { "days" })); }
+        (parts.join(", "), total_days)
     }
 }
 
@@ -122,7 +502,10 @@ pub struct CalcEngine {
     pub error: Option<String>,
     pub memory: Option<f64>,
     pub deg_mode: bool,
+    pub sci_second: bool,
+    pub sci_fe: bool,
     pub radix: Radix,
+    pub word_size: WordSize,
     pub prog_val: i64,
     pub prog_acc: Option<i64>,
     pub history: Vec<(String, String)>,
@@ -130,6 +513,21 @@ pub struct CalcEngine {
     pub conv_kind: ConvKind,
     pub conv_from: usize,
     pub conv_to: usize,
+    // Date calculation
+    pub date_add_mode: bool,
+    pub date_from: SimpleDate,
+    pub date_to: SimpleDate,
+    pub date_add_op: bool, // true = Add, false = Subtract
+    pub date_delta_y: u32,
+    pub date_delta_m: u32,
+    pub date_delta_d: u32,
+    // Graphing
+    pub graph_exprs: [String; 3],
+    pub graph_active: usize,
+    pub graph_xmin: f64,
+    pub graph_xmax: f64,
+    pub graph_ymin: f64,
+    pub graph_ymax: f64,
 }
 
 pub fn fmt_num(v: f64) -> String {
@@ -139,8 +537,7 @@ pub fn fmt_num(v: f64) -> String {
     let v = if v == 0.0 { 0.0 } else { v };
     let abs = v.abs();
     if abs != 0.0 && (abs >= 1e14 || abs < 1e-9) {
-        let s = format!("{v:.8e}");
-        return s;
+        return format!("{v:.8e}");
     }
     let s = format!("{v:.12}");
     if s.contains('.') {
@@ -183,6 +580,7 @@ pub fn fmt_with_commas(s: &str) -> String {
 
 impl CalcEngine {
     pub fn new() -> Self {
+        let today = SimpleDate { y: 2026, m: 12, d: 7 };
         Self {
             mode: Mode::Standard,
             display: "0".into(),
@@ -193,13 +591,43 @@ impl CalcEngine {
             error: None,
             memory: None,
             deg_mode: true,
+            sci_second: false,
+            sci_fe: false,
             radix: Radix::Dec,
+            word_size: WordSize::Qword,
             prog_val: 0,
             prog_acc: None,
             history: Vec::new(),
             conv_kind: ConvKind::Length,
-            conv_from: 0,
-            conv_to: 1,
+            conv_from: 4, // Meters
+            conv_to: 5,   // Kilometers
+            date_add_mode: false,
+            date_from: today,
+            date_to: today,
+            date_add_op: true,
+            date_delta_y: 0,
+            date_delta_m: 0,
+            date_delta_d: 0,
+            graph_exprs: ["sin(x)".into(), "x^2/4 - 1".into(), String::new()],
+            graph_active: 0,
+            graph_xmin: -10.0,
+            graph_xmax: 10.0,
+            graph_ymin: -6.0,
+            graph_ymax: 6.0,
+        }
+    }
+
+    pub fn set_today(&mut self, y: i32, m: u32, d: u32) {
+        let dt = SimpleDate::clamp(y, m, d);
+        self.date_from = dt;
+        self.date_to = dt;
+    }
+
+    pub fn title(&self) -> &'static str {
+        if self.mode == Mode::Converter {
+            self.conv_kind.label()
+        } else {
+            self.mode.label()
         }
     }
 
@@ -214,15 +642,124 @@ impl CalcEngine {
         if self.mode == Mode::Programmer {
             return self.fmt_radix(self.prog_val, self.radix);
         }
+        if self.mode == Mode::Scientific && self.sci_fe {
+            let v = self.cur_val();
+            return format!("{v:.6e}");
+        }
         fmt_with_commas(&self.display)
     }
 
+    pub fn copy_value(&self) -> String {
+        match self.mode {
+            Mode::Graphing => self.graph_exprs[self.graph_active].clone(),
+            Mode::DateCalc => {
+                if self.date_add_mode {
+                    self.date_add_result().fmt_long()
+                } else {
+                    let (summary, days) = SimpleDate::diff_summary(self.date_from, self.date_to);
+                    if days == 0 { summary } else { format!("{summary} ({days} days)") }
+                }
+            }
+            Mode::Converter => fmt_with_commas(&fmt_num(self.convert_result())),
+            Mode::Programmer => self.fmt_radix(self.prog_val, self.radix),
+            Mode::Standard | Mode::Scientific => {
+                if self.error.is_some() {
+                    String::new()
+                } else {
+                    self.display.clone()
+                }
+            }
+        }
+    }
+
+    pub fn date_add_result(&self) -> SimpleDate {
+        let sign = if self.date_add_op { 1 } else { -1 };
+        self.date_from.add_ymd(
+            sign * self.date_delta_y as i32,
+            sign * self.date_delta_m as i32,
+            sign * self.date_delta_d as i32,
+        )
+    }
+
     pub fn fmt_radix(&self, v: i64, r: Radix) -> String {
+        let signed = self.word_size.mask_signed(v);
+        let unsigned = self.word_size.mask_unsigned(v);
         match r {
-            Radix::Hex => format!("{:X}", v),
-            Radix::Dec => fmt_with_commas(&v.to_string()),
-            Radix::Oct => format!("{:o}", v),
-            Radix::Bin => format!("{:b}", v),
+            Radix::Hex => format!("{unsigned:X}"),
+            Radix::Dec => fmt_with_commas(&signed.to_string()),
+            Radix::Oct => format!("{unsigned:o}"),
+            Radix::Bin => format!("{unsigned:b}"),
+        }
+    }
+
+    pub fn paste_str(&mut self, raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.mode == Mode::Graphing {
+            let clean: String = trimmed
+                .chars()
+                .map(|c| if c == '\u{2212}' { '-' } else { c })
+                .filter(|c| c.is_ascii_alphanumeric() || "+-*/^(). ".contains(*c))
+                .take(64)
+                .collect();
+            if clean.is_empty() {
+                return false;
+            }
+            self.graph_exprs[self.graph_active] = clean;
+            return true;
+        }
+        if self.mode == Mode::Programmer {
+            let s = trimmed
+                .replace([',', ' ', '_'], "")
+                .replace('\u{2212}', "-");
+            let parsed = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                u64::from_str_radix(h, 16).map(|u| u as i64).ok()
+            } else if let Some(b) = s.strip_prefix("0b").or_else(|| s.strip_prefix("0B")) {
+                u64::from_str_radix(b, 2).map(|u| u as i64).ok()
+            } else if let Some(o) = s.strip_prefix("0o").or_else(|| s.strip_prefix("0O")) {
+                u64::from_str_radix(o, 8).map(|u| u as i64).ok()
+            } else {
+                match self.radix {
+                    Radix::Dec => s.parse::<i64>().ok(),
+                    _ => u64::from_str_radix(&s, self.radix as u32).map(|u| u as i64).ok(),
+                }
+            };
+            if let Some(v) = parsed {
+                self.error = None;
+                self.prog_val = self.word_size.mask_signed(v);
+                self.display = self.prog_val.to_string();
+                self.fresh_input = false;
+                return true;
+            }
+            return false;
+        }
+        // Standard / Scientific / Converter
+        let cleaned: String = trimmed
+            .replace('\u{2212}', "-")
+            .chars()
+            .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+            .collect();
+        if let Ok(v) = cleaned.parse::<f64>() {
+            if v.is_finite() {
+                self.error = None;
+                self.display = fmt_num(v);
+                self.fresh_input = false;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn set_display_raw(&mut self, s: String) {
+        self.error = None;
+        if s.is_empty() || s == "-" {
+            self.display = "0".into();
+            self.fresh_input = true;
+        } else {
+            self.display = s;
+            self.fresh_input = false;
         }
     }
 
@@ -245,13 +782,18 @@ impl CalcEngine {
     }
 
     pub fn backspace(&mut self) {
+        if self.mode == Mode::Graphing {
+            self.graph_exprs[self.graph_active].pop();
+            return;
+        }
         if self.error.is_some() {
             self.clear_all();
             return;
         }
         if self.mode == Mode::Programmer {
-            let r = self.radix as i64;
-            self.prog_val /= r;
+            let r = self.radix as u64;
+            let u = self.word_size.mask_unsigned(self.prog_val) / r;
+            self.prog_val = self.word_size.mask_signed(u as i64);
             self.display = self.prog_val.to_string();
             return;
         }
@@ -271,15 +813,25 @@ impl CalcEngine {
         }
         if self.mode == Mode::Programmer {
             let Some(d) = ch.to_digit(self.radix as u32) else { return };
-            if self.fresh_input {
-                self.prog_val = d as i64;
+            let r = self.radix as u64;
+            let next_u = if self.fresh_input {
                 self.fresh_input = false;
+                d as u64
             } else {
-                let r = self.radix as i64;
-                if let Some(next) = self.prog_val.checked_mul(r).and_then(|v| v.checked_add(d as i64)) {
-                    self.prog_val = next;
+                let cur_u = self.word_size.mask_unsigned(self.prog_val);
+                let Some(n) = cur_u.checked_mul(r).and_then(|v| v.checked_add(d as u64)) else { return };
+                let max_u = match self.word_size {
+                    WordSize::Qword => u64::MAX,
+                    WordSize::Dword => u32::MAX as u64,
+                    WordSize::Word => u16::MAX as u64,
+                    WordSize::Byte => u8::MAX as u64,
+                };
+                if n > max_u {
+                    return;
                 }
-            }
+                n
+            };
+            self.prog_val = self.word_size.mask_signed(next_u as i64);
             self.display = self.prog_val.to_string();
             return;
         }
@@ -311,7 +863,7 @@ impl CalcEngine {
 
     pub fn negate(&mut self) {
         if self.mode == Mode::Programmer {
-            self.prog_val = self.prog_val.wrapping_neg();
+            self.prog_val = self.word_size.mask_signed(self.prog_val.wrapping_neg());
             self.display = self.prog_val.to_string();
             return;
         }
@@ -333,7 +885,7 @@ impl CalcEngine {
             if let (Some(a), Some(prev)) = (self.prog_acc, self.pending) {
                 if !self.fresh_input {
                     let b = self.prog_val;
-                    self.prog_val = eval_int(a, b, prev);
+                    self.prog_val = self.word_size.mask_signed(eval_int(a, b, prev));
                     self.display = self.prog_val.to_string();
                 }
             }
@@ -374,7 +926,7 @@ impl CalcEngine {
         if self.mode == Mode::Programmer {
             let (Some(a), Some(op)) = (self.prog_acc, self.pending) else { return };
             let b = self.prog_val;
-            let res = eval_int(a, b, op);
+            let res = self.word_size.mask_signed(eval_int(a, b, op));
             let e = format!("{} {} {} =", self.fmt_radix(a, self.radix), op.sym(), self.fmt_radix(b, self.radix));
             let r = self.fmt_radix(res, self.radix);
             self.history.insert(0, (e.clone(), r));
@@ -412,12 +964,13 @@ impl CalcEngine {
             self.clear_all();
         }
         if self.mode == Mode::Programmer && kind == "not" {
-            self.prog_val = !self.prog_val;
+            self.prog_val = self.word_size.mask_signed(!self.prog_val);
             self.display = self.prog_val.to_string();
             return;
         }
         let x = self.cur_val();
         let angle = if self.deg_mode { x.to_radians() } else { x };
+        let from_rad = |r: f64| if self.deg_mode { r.to_degrees() } else { r };
         let res: Result<(String, f64), &'static str> = match kind {
             "pct" => {
                 let base = self.acc.unwrap_or(1.0);
@@ -425,13 +978,21 @@ impl CalcEngine {
             }
             "inv" => if x == 0.0 { Err("Cannot divide by zero") } else { Ok((format!("1/({x})"), 1.0 / x)) },
             "sqr" => Ok((format!("sqr({x})"), x * x)),
+            "cube" => Ok((format!("cube({x})"), x * x * x)),
             "sqrt" => if x < 0.0 { Err("Invalid input") } else { Ok((format!("\u{221A}({x})"), x.sqrt())) },
+            "cbrt" => Ok((format!("\u{221B}({x})"), x.cbrt())),
             "sin" => Ok((format!("sin({x})"), angle.sin())),
             "cos" => Ok((format!("cos({x})"), angle.cos())),
             "tan" => Ok((format!("tan({x})"), angle.tan())),
+            "asin" => if !(-1.0..=1.0).contains(&x) { Err("Invalid input") } else { Ok((format!("sin\u{207B}\u{00B9}({x})"), from_rad(x.asin()))) },
+            "acos" => if !(-1.0..=1.0).contains(&x) { Err("Invalid input") } else { Ok((format!("cos\u{207B}\u{00B9}({x})"), from_rad(x.acos()))) },
+            "atan" => Ok((format!("tan\u{207B}\u{00B9}({x})"), from_rad(x.atan()))),
             "log" => if x <= 0.0 { Err("Invalid input") } else { Ok((format!("log({x})"), x.log10())) },
+            "log2" => if x <= 0.0 { Err("Invalid input") } else { Ok((format!("log\u{2082}({x})"), x.log2())) },
             "ln" => if x <= 0.0 { Err("Invalid input") } else { Ok((format!("ln({x})"), x.ln())) },
             "pow10" => Ok((format!("10^({x})"), 10f64.powf(x))),
+            "pow2" => Ok((format!("2^({x})"), 2f64.powf(x))),
+            "exp" => Ok((format!("e^({x})"), x.exp())),
             "abs" => Ok((format!("|{x}|"), x.abs())),
             "fact" => {
                 if x < 0.0 || x > 170.0 || x.fract() != 0.0 {
@@ -500,6 +1061,24 @@ impl CalcEngine {
             base / units[t].1
         }
     }
+
+    pub fn graph_zoom(&mut self, factor: f64) {
+        let cx = (self.graph_xmin + self.graph_xmax) * 0.5;
+        let cy = (self.graph_ymin + self.graph_ymax) * 0.5;
+        let hx = ((self.graph_xmax - self.graph_xmin) * 0.5 * factor).clamp(0.25, 5000.0);
+        let hy = ((self.graph_ymax - self.graph_ymin) * 0.5 * factor).clamp(0.25, 5000.0);
+        self.graph_xmin = cx - hx;
+        self.graph_xmax = cx + hx;
+        self.graph_ymin = cy - hy;
+        self.graph_ymax = cy + hy;
+    }
+
+    pub fn graph_reset(&mut self) {
+        self.graph_xmin = -10.0;
+        self.graph_xmax = 10.0;
+        self.graph_ymin = -6.0;
+        self.graph_ymax = 6.0;
+    }
 }
 
 fn eval_f64(a: f64, b: f64, op: Op) -> Result<f64, String> {
@@ -525,8 +1104,252 @@ fn eval_int(a: i64, b: i64, op: Op) -> i64 {
         Op::BitAnd => a & b,
         Op::BitOr => a | b,
         Op::BitXor => a ^ b,
+        Op::BitNand => !(a & b),
+        Op::BitNor => !(a | b),
         Op::Shl => a.wrapping_shl((b & 63) as u32),
         Op::Shr => a.wrapping_shr((b & 63) as u32),
         Op::Pow => a.wrapping_pow(b.clamp(0, 62) as u32),
+    }
+}
+
+/// Safe recursive-descent math evaluator for Graphing mode (`f(x)`).
+/// Supports `+ - * / ^ ( )`, implicit multiplication (`2x`, `3(x+1)`, `2sin(x)`),
+/// constants (`x`, `pi`, `e`), and functions (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
+/// `sqrt`, `abs`, `ln`, `log`, `exp`, `floor`, `ceil`).
+pub fn eval_graph_expr(expr: &str, x: f64) -> Option<f64> {
+    let bytes = expr.as_bytes();
+    let mut p = ExprParser { bytes, pos: 0, x };
+    p.skip_ws();
+    if p.pos >= p.bytes.len() {
+        return None;
+    }
+    let v = p.parse_add()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() || !v.is_finite() {
+        return None;
+    }
+    Some(v)
+}
+
+struct ExprParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    x: f64,
+}
+
+impl<'a> ExprParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_add(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_mul()?;
+        while let Some(b) = self.peek() {
+            match b {
+                b'+' => {
+                    self.pos += 1;
+                    lhs += self.parse_mul()?;
+                }
+                b'-' => {
+                    self.pos += 1;
+                    lhs -= self.parse_mul()?;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_mul(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_unary()?;
+        loop {
+            match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    lhs *= self.parse_unary()?;
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let rhs = self.parse_unary()?;
+                    if rhs == 0.0 {
+                        return None;
+                    }
+                    lhs /= rhs;
+                }
+                // Implicit multiplication: `2x`, `2(x+1)`, `(x+1)(x-1)`, `2sin(x)`
+                Some(b'(') | Some(b'a'..=b'z') | Some(b'A'..=b'Z') => {
+                    lhs *= self.parse_unary()?;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        match self.peek() {
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            Some(b'-') => {
+                self.pos += 1;
+                Some(-self.parse_unary()?)
+            }
+            _ => self.parse_pow(),
+        }
+    }
+
+    fn parse_pow(&mut self) -> Option<f64> {
+        let base = self.parse_primary()?;
+        if self.peek() == Some(b'^') {
+            self.pos += 1;
+            let exp = self.parse_unary()?;
+            let r = base.powf(exp);
+            if r.is_finite() { Some(r) } else { None }
+        } else {
+            Some(base)
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        let b = self.peek()?;
+        if b == b'(' {
+            self.pos += 1;
+            let v = self.parse_add()?;
+            if self.peek() != Some(b')') {
+                return None;
+            }
+            self.pos += 1;
+            return Some(v);
+        }
+        if b.is_ascii_digit() || b == b'.' {
+            let start = self.pos;
+            let mut dot = false;
+            while self.pos < self.bytes.len() {
+                let c = self.bytes[self.pos];
+                if c.is_ascii_digit() {
+                    self.pos += 1;
+                } else if c == b'.' && !dot {
+                    dot = true;
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            let s = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+            return s.parse::<f64>().ok();
+        }
+        if b.is_ascii_alphabetic() {
+            let start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_alphabetic() {
+                self.pos += 1;
+            }
+            let ident = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.to_ascii_lowercase();
+            match ident.as_str() {
+                "x" => return Some(self.x),
+                "pi" => return Some(std::f64::consts::PI),
+                "e" => return Some(std::f64::consts::E),
+                _ => {}
+            }
+            let arg = if self.peek() == Some(b'(') {
+                self.pos += 1;
+                let v = self.parse_add()?;
+                if self.peek() != Some(b')') {
+                    return None;
+                }
+                self.pos += 1;
+                v
+            } else {
+                self.parse_unary()?
+            };
+            let v = match ident.as_str() {
+                "sin" => arg.sin(),
+                "cos" => arg.cos(),
+                "tan" => arg.tan(),
+                "asin" => arg.asin(),
+                "acos" => arg.acos(),
+                "atan" => arg.atan(),
+                "sqrt" => arg.sqrt(),
+                "abs" => arg.abs(),
+                "ln" => arg.ln(),
+                "log" => arg.log10(),
+                "exp" => arg.exp(),
+                "floor" => arg.floor(),
+                "ceil" => arg.ceil(),
+                _ => return None,
+            };
+            return if v.is_finite() { Some(v) } else { None };
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_standard_and_paste() {
+        let mut e = CalcEngine::new();
+        assert!(e.paste_str("1,234.5"));
+        assert_eq!(e.display, "1234.5");
+        e.apply_op(Op::Add);
+        assert!(e.paste_str("65.5"));
+        e.equals();
+        assert_eq!(e.display, "1300");
+    }
+
+    #[test]
+    fn test_programmer_word_sizes() {
+        let mut e = CalcEngine::new();
+        e.mode = Mode::Programmer;
+        e.word_size = WordSize::Byte;
+        e.radix = Radix::Hex;
+        assert!(e.paste_str("FF"));
+        assert_eq!(e.prog_val, -1);
+        assert_eq!(e.fmt_radix(e.prog_val, Radix::Hex), "FF");
+        assert_eq!(e.fmt_radix(e.prog_val, Radix::Dec), "-1");
+    }
+
+    #[test]
+    fn test_date_calc_exact() {
+        let a = SimpleDate::clamp(2024, 1, 1);
+        let b = SimpleDate::clamp(2025, 1, 1);
+        let (summary, days) = SimpleDate::diff_summary(a, b);
+        assert_eq!(days, 366); // 2024 is leap year
+        assert_eq!(summary, "1 year");
+        let c = a.add_ymd(0, 1, 28);
+        assert_eq!(c, SimpleDate::clamp(2024, 2, 29));
+    }
+
+    #[test]
+    fn test_graph_parser() {
+        let v = eval_graph_expr("2x^2 + 3(x - 1)", 2.0).unwrap();
+        assert!((v - 11.0).abs() < 1e-9);
+        let s = eval_graph_expr("sin(pi/2)", 0.0).unwrap();
+        assert!((s - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_all_13_converters_valid() {
+        let mut e = CalcEngine::new();
+        e.mode = Mode::Converter;
+        e.display = "100".into();
+        assert_eq!(ConvKind::all().len(), 13);
+        for &k in ConvKind::all() {
+            e.conv_kind = k;
+            e.conv_from = 0;
+            e.conv_to = 1;
+            let r = e.convert_result();
+            assert!(r.is_finite(), "converter {:?} produced non-finite", k);
+        }
     }
 }

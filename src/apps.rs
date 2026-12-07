@@ -244,8 +244,49 @@ pub fn launch_taskmgr(page: Option<&str>) {
     let _ = cmd.spawn();
 }
 
-/// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, ms-settings:)
+/// Resolve a `.lnk` shortcut's target executable path via `IShellLinkW` + `IPersistFile`.
+fn resolve_lnk_target(path: &str) -> Option<String> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let p = std::path::Path::new(path);
+    if !p.is_file() {
+        return None;
+    }
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = link.cast().ok()?;
+        let w = crate::wide::to_wide_z(path);
+        pf.Load(PCWSTR(w.as_ptr()), STGM_READ).ok()?;
+        let mut buf = [0u16; 520];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        if n > 0 {
+            Some(String::from_utf16_lossy(&buf[..n]))
+        } else {
+            None
+        }
+    }
+}
+
+/// Look up an AetherRS app descriptor by its executable leaf name (e.g. `"aethertaskmgr.exe"`).
+pub fn app_by_exe(exe: &str) -> Option<&'static App> {
+    ALL_APPS.iter().copied().find(|a| a.exe.eq_ignore_ascii_case(exe))
+}
+
+/// Whether an explicit `"AetherRS <App>"` Start Search entry should be shown:
+/// - `Side-by-side` (`enabled && !is_replace_mode`): `true` (user sees both Windows app & AetherRS app)
+/// - `AetherRS only` (`replaces_windows`): `false` (no duplicate; the standard name already opens AetherRS)
+/// - `Off` (`!enabled`): `false`
+pub fn show_side_by_side_entry(exe: &str) -> bool {
+    let Some(app) = app_by_exe(exe) else { return true };
+    enabled(app) && !is_replace_mode(app)
+}
+
+/// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)
 /// and route them to the corresponding switched-on AetherRS replacement app (when in `AetherRS only` mode).
+/// Direct `aether*.exe` launches work whenever that app is enabled (including `Side-by-side` mode).
 pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     let t = target.trim().trim_matches('"');
     let low = t.to_ascii_lowercase();
@@ -254,8 +295,44 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         .and_then(|n| n.to_str())
         .unwrap_or(low.as_str());
 
+    // Direct AetherRS binary launches (from Start Search Side-by-side entries, Settings, dock, etc.)
+    if leaf == "aethersettings.exe" {
+        let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+        if p.is_file() {
+            return std::process::Command::new(p).spawn().is_ok();
+        }
+    }
+    if let Some(app) = app_by_exe(leaf) {
+        if enabled(app) {
+            let mut cmd = std::process::Command::new(exe_path(app));
+            if let Some(a) = args {
+                let a = a.trim().trim_matches('"');
+                if !a.is_empty() {
+                    cmd.arg(a);
+                }
+            }
+            return cmd.spawn().is_ok();
+        }
+        return false;
+    }
+
+    // If launching a Start Menu / Desktop `.lnk` shortcut, resolve its target `.exe`/`.msc` and check that too!
+    let resolved_low = if low.ends_with(".lnk") {
+        resolve_lnk_target(t).map(|s| s.to_ascii_lowercase())
+    } else {
+        None
+    };
+    let rleaf = resolved_low
+        .as_deref()
+        .and_then(|s| std::path::Path::new(s).file_name().and_then(|n| n.to_str()))
+        .unwrap_or("");
+    let is_leaf = |cand: &str| leaf == cand || rleaf == cand;
+
     // Task Manager
-    if (leaf == "taskmgr.exe" || leaf == "taskmgr" || low.contains("microsoft.windows.taskmanager"))
+    if (is_leaf("taskmgr.exe")
+        || is_leaf("taskmgr")
+        || is_leaf("task manager.lnk")
+        || low.contains("microsoft.windows.taskmanager"))
         && replaces_windows(&TASKMGR)
     {
         let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
@@ -273,8 +350,9 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Disk Cleanup + Storage
-    if (leaf == "cleanmgr.exe"
-        || leaf == "cleanmgr"
+    if (is_leaf("cleanmgr.exe")
+        || is_leaf("cleanmgr")
+        || is_leaf("disk cleanup.lnk")
         || low.starts_with("ms-settings:storagesense")
         || low.starts_with("ms-settings:storagepolicies")
         || low.starts_with("ms-settings:storagerecommendations"))
@@ -292,7 +370,10 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Notepad
-    if (leaf == "notepad.exe" || leaf == "notepad" || low.contains("microsoft.windowsnotepad"))
+    if (is_leaf("notepad.exe")
+        || is_leaf("notepad")
+        || is_leaf("notepad.lnk")
+        || low.contains("microsoft.windowsnotepad"))
         && replaces_windows(&NOTEPAD)
     {
         let mut cmd = std::process::Command::new(exe_path(&NOTEPAD));
@@ -306,8 +387,9 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Calculator
-    if (leaf == "calc.exe"
-        || leaf == "calc"
+    if (is_leaf("calc.exe")
+        || is_leaf("calc")
+        || is_leaf("calculator.lnk")
         || low.starts_with("calculator:")
         || low.contains("microsoft.windowscalculator"))
         && replaces_windows(&CALC)
@@ -316,13 +398,16 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Clock / Alarms
-    if (low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms")) && replaces_windows(&CLOCK) {
+    if (is_leaf("clock.lnk") || low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms"))
+        && replaces_windows(&CLOCK)
+    {
         return std::process::Command::new(exe_path(&CLOCK)).spawn().is_ok();
     }
 
     // Snipping Tool
-    if (leaf == "snippingtool.exe"
-        || leaf == "snippingtool"
+    if (is_leaf("snippingtool.exe")
+        || is_leaf("snippingtool")
+        || is_leaf("snipping tool.lnk")
         || low.starts_with("ms-screenclip:")
         || low.contains("microsoft.screensketch"))
         && replaces_windows(&SNIP)
@@ -331,7 +416,12 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Paint
-    if (leaf == "mspaint.exe" || leaf == "mspaint" || low.contains("microsoft.paint")) && replaces_windows(&PAINT) {
+    if (is_leaf("mspaint.exe")
+        || is_leaf("mspaint")
+        || is_leaf("paint.lnk")
+        || low.contains("microsoft.paint"))
+        && replaces_windows(&PAINT)
+    {
         let mut cmd = std::process::Command::new(exe_path(&PAINT));
         if let Some(a) = args {
             let a = a.trim().trim_matches('"');
@@ -342,21 +432,53 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         return cmd.spawn().is_ok();
     }
 
+    // Photos
+    if (is_leaf("photos.lnk") || low.starts_with("ms-photos:") || low.contains("microsoft.windows.photos"))
+        && replaces_windows(&PHOTOS)
+    {
+        return std::process::Command::new(exe_path(&PHOTOS)).spawn().is_ok();
+    }
+
+    // Media Player
+    if (is_leaf("wmplayer.exe")
+        || is_leaf("media player.lnk")
+        || is_leaf("windows media player.lnk")
+        || low.starts_with("mswindowsvideo:")
+        || low.starts_with("mswindowsmusic:")
+        || low.contains("microsoft.zunevideo")
+        || low.contains("microsoft.zunemusic")
+        || low.contains("microsoft.windowsmediaplayer"))
+        && replaces_windows(&MEDIA)
+    {
+        return std::process::Command::new(exe_path(&MEDIA)).spawn().is_ok();
+    }
+
     // Volume Mixer
-    if (leaf == "sndvol.exe" || leaf == "sndvol" || low.starts_with("ms-settings:apps-volume")) && replaces_windows(&VOLMIXER) {
+    if (is_leaf("sndvol.exe")
+        || is_leaf("sndvol")
+        || is_leaf("volume mixer.lnk")
+        || low.starts_with("ms-settings:apps-volume"))
+        && replaces_windows(&VOLMIXER)
+    {
         return std::process::Command::new(exe_path(&VOLMIXER)).spawn().is_ok();
     }
 
     // System / MMC tools
     if replaces_windows(&ADMIN) {
-        let page = match leaf {
-            "services.msc" => Some("services"),
-            "eventvwr.msc" | "eventvwr.exe" => Some("events"),
-            "regedit.exe" | "regedit" => Some("regedit"),
-            "devmgmt.msc" => Some("devmgmt"),
-            "diskmgmt.msc" => Some("diskmgmt"),
-            "compmgmt.msc" => Some("services"),
-            _ => None,
+        let page = if is_leaf("services.msc") || is_leaf("services.lnk") {
+            Some("services")
+        } else if is_leaf("eventvwr.msc") || is_leaf("eventvwr.exe") || is_leaf("event viewer.lnk") {
+            Some("events")
+        } else if is_leaf("regedit.exe") || is_leaf("regedit") || is_leaf("registry editor.lnk") {
+            Some("regedit")
+        } else if is_leaf("devmgmt.msc") || is_leaf("device manager.lnk") {
+            Some("devmgmt")
+        } else if is_leaf("diskmgmt.msc") || is_leaf("disk management.lnk") {
+            Some("diskmgmt")
+        } else if is_leaf("compmgmt.msc") || is_leaf("computer management.lnk") {
+            Some("services")
+        } else {
+            None
         };
         if let Some(p) = page {
             return std::process::Command::new(exe_path(&ADMIN))
@@ -367,25 +489,10 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
 
     // Camera
-    if (low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera")) && replaces_windows(&CAMERA) {
+    if (is_leaf("camera.lnk") || low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera"))
+        && replaces_windows(&CAMERA)
+    {
         return std::process::Command::new(exe_path(&CAMERA)).spawn().is_ok();
-    }
-
-    // Direct AetherRS binary launches (e.g., from Start Search catalog)
-    if leaf == "aethersettings.exe" {
-        let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
-        if p.is_file() {
-            return std::process::Command::new(p).spawn().is_ok();
-        }
-    }
-    if leaf == "aethersearch.exe" && enabled(&SEARCH) {
-        return std::process::Command::new(exe_path(&SEARCH)).spawn().is_ok();
-    }
-    if leaf == "aetherphotos.exe" && enabled(&PHOTOS) {
-        return std::process::Command::new(exe_path(&PHOTOS)).spawn().is_ok();
-    }
-    if leaf == "aethermedia.exe" && enabled(&MEDIA) {
-        return std::process::Command::new(exe_path(&MEDIA)).spawn().is_ok();
     }
 
     false

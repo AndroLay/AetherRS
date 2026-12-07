@@ -166,7 +166,13 @@ impl AppState {
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit(hdc);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
         c.clear_transparent();
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -379,7 +385,6 @@ impl AppState {
         c.set_clip(None);
 
         self.hits = hits;
-        c.blit(hdc);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -392,24 +397,9 @@ impl AppState {
     }
 }
 
-/// Lightweight centered input prompt for editing a registry value.
+/// Pure native Win32 modal input dialog for editing a registry value (zero PowerShell / zero .NET).
 fn prompt_reg_value(owner: HWND, name: &str, kind: &str, initial: &str) -> Option<String> {
-    let script = format!(
-        "Add-Type -AssemblyName Microsoft.VisualBasic;\
-         $v=[Microsoft.VisualBasic.Interaction]::InputBox('Edit {kind} value for {name}:','Edit Registry Value','{}');\
-         if($v -ne $null){{Write-Output $v}}",
-        initial.replace('\'', "''")
-    );
-    let _ = owner;
-    let out = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let txt = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
-    (!txt.is_empty() || initial.is_empty()).then_some(txt)
+    crate::app_frame::prompt_text(owner, "Edit Registry Value", &format!("Edit {kind} value for {name}:"), initial)
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -429,6 +419,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
+            if wp.0 == 1 {
+                Canvas::release_cached_and_trim();
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {

@@ -196,7 +196,13 @@ impl AppState {
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit(hdc);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
         c.clear_transparent();
         self.hits.clear();
@@ -478,8 +484,6 @@ impl AppState {
             c.text(if self.dry_run { "Run dry-run" } else { "Delete files" }, &f_btn, del_r, rgba(255, 255, 255, 1.0));
             self.hits.push((del_r, Hit::ConfirmDelete));
         }
-
-        c.blit(hdc);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Hit {
@@ -510,8 +514,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
-                use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                Canvas::release_cached_and_trim();
                 return LRESULT(0);
             }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;

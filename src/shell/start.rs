@@ -21,7 +21,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
@@ -120,7 +120,7 @@ pub static ST_ALL_VIEW_HEIGHT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0))
 pub static ST_QUERY_ALL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static ST_IDX: SyncCell<RefCell<Vec<StIdx>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_IDX_BUSY: AtomicBool = AtomicBool::new(false);
-pub static ST_IDX_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+pub static ST_IDX_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static ST_IDX_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Indeks perlu dipindai ulang: ada perubahan Start Menu/AppsFolder yang belum tercermin (2026-11-24).
 pub static ST_IDX_DIRTY: AtomicBool = AtomicBool::new(false);
@@ -176,8 +176,21 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "Snipping Tool", keywords: "snipping tool screenshot screen capture annotate snip", uri: "snippingtool.exe" },
     StSetting { name: "Paint", keywords: "paint mspaint draw image editor sketch", uri: "mspaint.exe" },
     StSetting { name: "Camera", keywords: "camera webcam kamera photo video", uri: "microsoft.windows.camera:" },
-    StSetting { name: "Photos", keywords: "photos foto picture image gallery viewer", uri: "aetherphotos.exe" },
-    StSetting { name: "Media Player", keywords: "media player music video mp3 mp4 audio", uri: "aethermedia.exe" },
+    StSetting { name: "Photos", keywords: "photos foto picture image gallery viewer", uri: "ms-photos:" },
+    StSetting { name: "Media Player", keywords: "media player music video mp3 mp4 audio", uri: "mswindowsvideo:" },
+    // Explicit Side-by-side AetherRS entries (shown automatically alongside Windows apps when set to Side-by-side)
+    StSetting { name: "AetherRS Task Manager", keywords: "aetherrs task manager taskmgr processes cpu ram", uri: "aethertaskmgr.exe" },
+    StSetting { name: "AetherRS Disk Cleanup", keywords: "aetherrs disk cleanup cleanmgr storage temp", uri: "aethercleanup.exe" },
+    StSetting { name: "AetherRS Volume Mixer", keywords: "aetherrs volume mixer sndvol audio sound", uri: "aethervolmixer.exe" },
+    StSetting { name: "AetherRS Notepad", keywords: "aetherrs notepad text editor catatan", uri: "aethernotepad.exe" },
+    StSetting { name: "AetherRS Calculator", keywords: "aetherrs calculator calc kalkulator", uri: "aethercalc.exe" },
+    StSetting { name: "AetherRS Clock", keywords: "aetherrs clock jam alarm timer stopwatch", uri: "aetherclock.exe" },
+    StSetting { name: "AetherRS Snipping Tool", keywords: "aetherrs snipping tool screenshot capture", uri: "aethersnip.exe" },
+    StSetting { name: "AetherRS Paint", keywords: "aetherrs paint mspaint draw image editor", uri: "aetherpaint.exe" },
+    StSetting { name: "AetherRS Camera", keywords: "aetherrs camera webcam kamera", uri: "aethercam.exe" },
+    StSetting { name: "AetherRS Photos", keywords: "aetherrs photos foto picture gallery", uri: "aetherphotos.exe" },
+    StSetting { name: "AetherRS Media Player", keywords: "aetherrs media player music video mp4", uri: "aethermedia.exe" },
+    StSetting { name: "AetherRS System Tools", keywords: "aetherrs system tools services event viewer regedit device disk", uri: "aetheradmin.exe" },
     StSetting { name: "Services", keywords: "services.msc service manager background daemon", uri: "services.msc" },
     StSetting { name: "Event Viewer", keywords: "event viewer eventvwr logs errors warnings", uri: "eventvwr.msc" },
     StSetting { name: "Registry Editor", keywords: "registry editor regedit hkcu hklm", uri: "regedit.exe" },
@@ -508,8 +521,8 @@ fn st_idx_thread(host: isize) {
 /// dimuat ulang bila daftarnya berubah (lihat `st_idx_install`).
 pub fn st_idx_refresh() {
     // SAFETY: GetTickCount tidak punya prasyarat.
-    let now = unsafe { GetTickCount() };
-    if ST_IDX_LOADED.get() && now.wrapping_sub(ST_IDX_TICK.get()) < 3_000 {
+    let now = unsafe { GetTickCount64() };
+    if ST_IDX_LOADED.get() && now.saturating_sub(ST_IDX_TICK.get()) < 3_000 {
         return;
     }
     st_idx_spawn();
@@ -621,7 +634,7 @@ pub fn st_idx_install(lp: LPARAM) {
         };
         if same {
             // SAFETY: GetTickCount tidak punya prasyarat.
-            ST_IDX_TICK.set(unsafe { GetTickCount() });
+            ST_IDX_TICK.set(unsafe { GetTickCount64() });
             return;
         }
     }
@@ -644,7 +657,7 @@ pub fn st_idx_install(lp: LPARAM) {
     ST_IDX_LOADED.set(true);
     ST_IDX_GEN.set(ST_IDX_GEN.get() + 1);
     // SAFETY: GetTickCount tidak punya prasyarat.
-    ST_IDX_TICK.set(unsafe { GetTickCount() });
+    ST_IDX_TICK.set(unsafe { GetTickCount64() });
     ST_N_HITS.set(0);
     crate::log::log(&format!("appidx: daftar berubah, {n} aplikasi (enumerasi {ms} ms)"));
     st_search();
@@ -1049,6 +1062,18 @@ pub fn st_search() {
         {
             let sfs = ST_SETTING_FIELDS.borrow();
             for (i, f) in sfs.iter().enumerate() {
+                if let Some(st) = ST_SETTINGS.get(i) {
+                    // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
+                    if st.name.starts_with("AetherRS ")
+                        && st.uri.ends_with(".exe")
+                        && !crate::apps::show_side_by_side_entry(st.uri)
+                    {
+                        continue;
+                    }
+                    if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
+                        continue;
+                    }
+                }
                 let sc = w12_search_score(&f.lower, &f.initials, Some(&wq), None, None);
                 if sc != 0 {
                     st_add_hit(st_make_hit(

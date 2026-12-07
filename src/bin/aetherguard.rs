@@ -12,10 +12,11 @@ use std::time::Duration;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
-use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
-    CreateMutexW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, OpenProcess,
-    SetProcessWorkingSetSize, WaitForSingleObject, INFINITE, PROCESS_ACCESS_RIGHTS,
+    CreateMutexW, CreateProcessW, GetExitCodeProcess, OpenProcess,
+    WaitForSingleObject, INFINITE, PROCESS_ACCESS_RIGHTS,
     PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, ShowWindowAsync, SW_SHOWNA};
@@ -110,6 +111,7 @@ fn show_tray(cls: &[u16]) {
 }
 
 fn main() {
+    aether_rs::crash::install_crash_hook("aetherguard");
     // Mutex tunggal: bila sudah ada pengawas lain, keluar tanpa tindakan.
     let mname = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&mname)) };
@@ -131,13 +133,15 @@ fn main() {
         p = unsafe { OpenProcess(access, false, pid) }.ok();
     }
 
-    // Sekali saat mulai: kecilkan working set pengawas sendiri (hanya prosesnya sendiri).
+    // Compact freed startup heap blocks without forcing pages into Windows Memory Compression.
     unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
     }
 
     let mut restarts: u32 = 0;
-    let mut window_start: u32 = unsafe { GetTickCount() };
+    let mut window_start: u64 = unsafe { GetTickCount64() };
     while let Some(ph) = p {
         let mut code: u32 = 0;
         unsafe {
@@ -152,10 +156,10 @@ fn main() {
         append_crash(&dir, code, restarts + 1);
         show_tray(&tray_cls);
 
-        let now = unsafe { GetTickCount() };
-        if now.wrapping_sub(window_start) > WINDOW_MS {
+        let now = unsafe { GetTickCount64() };
+        if now.saturating_sub(window_start) > u64::from(WINDOW_MS) {
             restarts = 0;
-            window_start = unsafe { GetTickCount() };
+            window_start = unsafe { GetTickCount64() };
         }
         restarts += 1;
         if restarts > MAX_RESTARTS {

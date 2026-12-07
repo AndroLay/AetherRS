@@ -382,7 +382,7 @@ pub fn image_exts() -> &'static [String] {
 
 pub fn is_image(path: &str) -> bool {
     let e = ext_of(path);
-    !e.is_empty() && image_exts().iter().any(|x| *x == e)
+    !e.is_empty() && image_exts().contains(&e)
 }
 
 /// Pictures in the folder of `file`, in Explorer name order, and the index of `file` in that list.

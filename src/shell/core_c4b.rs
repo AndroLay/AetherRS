@@ -17,7 +17,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64, GetWindowsDirectoryW};
 // PORT: RegisterShellHookWindow/DeregisterShellHookWindow ada di UI::WindowsAndMessaging (prelude).
 use windows::Win32::UI::Shell::{ShellExecuteW, ABN_POSCHANGED};
 // Impor tambahan untuk crash_filter dan w_win_main (port wWinMain, C++ 5108-5284).
@@ -72,9 +72,11 @@ pub fn on_timer(id: i32) {
                 super::calendar::cal_today();
                 invalidate_pan();
             }
+            super::nightlight::tick_schedule();
             if let Some(msg) = super::cal_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
             }
+            super::widgets::widgets_on_clock_tick();
             notch_invalidate();
         }
         T_STATUS => {
@@ -99,6 +101,7 @@ pub fn on_timer(id: i32) {
             }
             // Fase 4 Task 7: stopHosts= hanya mode shell; ikut tick 10 dtk ini (tanpa timer baru).
             stop_hosts_tick();
+            super::widgets::widgets_on_status_tick();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
             {
                 static CAL_SYNC_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -108,27 +111,29 @@ pub fn on_timer(id: i32) {
                     super::cal_sync::sync_async();
                 }
             }
-            // Gentle idle RAM trim every 60s (6 x 10s) when all panels/flyouts are closed so
-            // background slideshow, file-search index, and icon caches never leave working set bloated.
+            // Gentle idle heap/COM cleanup every 60s (6 x 10s) when all panels/flyouts are closed:
+            // releases large offscreen scratch DIBs & unused COM DLLs without evicting active working set
+            // into Windows Memory Compression.
             if PANEL_OPEN.get() < 0 {
                 static IDLE_TRIM_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 let n = IDLE_TRIM_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if n >= 6 {
                     IDLE_TRIM_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
-                    release_mem();
+                    if (MEMW.get() as i64) * (MEMH.get() as i64) > 512 * 512 {
+                        release_mem();
+                    }
                     unsafe {
                         windows::Win32::System::Com::CoFreeUnusedLibraries();
                         if let Ok(heap) = GetProcessHeap() {
                             HeapCompact(heap, HEAP_FLAGS(0));
                         }
                     }
-                    trim_working_set(true);
                 }
             }
         }
         T_TRIM => {
             kill_timer(T_TRIM);
-            if PANEL_OPEN.get() < 0 {
+            if PANEL_OPEN.get() < 0 && (MEMW.get() as i64) * (MEMH.get() as i64) > 512 * 512 {
                 release_mem();
             }
             unsafe {
@@ -137,7 +142,7 @@ pub fn on_timer(id: i32) {
                     HeapCompact(heap, HEAP_FLAGS(0));
                 }
             }
-            trim_working_set(true);
+            deactivate_native_start_processes();
         }
         T_START_TRIM => {
             kill_timer(T_START_TRIM);
@@ -306,6 +311,18 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 return LRESULT(1);
             }
 
+            // Ctrl+Shift+Esc: route to AetherRS Task Manager when Task Manager is set to "AetherRS only".
+            if vk == 0x1B
+                && down
+                && ak(0x11) < 0
+                && ak(0x10) < 0
+                && ak(0x12) >= 0
+                && crate::apps::replaces_windows(&crate::apps::TASKMGR)
+            {
+                let _ = std::thread::spawn(|| crate::apps::launch_taskmgr(None));
+                return LRESULT(1);
+            }
+
             if SHELL_MODE.get() {
                 let r = tasks_key(k, wp.0, KB_WIN_DOWN.get());
                 if r == 2 {
@@ -427,34 +444,37 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     KB_WIN_SS_SWALLOWED.set(true);
                     return LRESULT(1);
                 }
-                // Fase 5 Task 5 (ruling 5m): Win+Shift+S di mode shell. Kait hanya memposting pesan; ShellKey menjalankan ms-screenclip.
-                if SHELL_MODE.get()
-                    && vk == 'S' as u32
-                    && ak(VK_SHIFT.0 as u32) < 0
-                    && ak(VK_CONTROL.0 as u32) >= 0
-                    && ak(VK_MENU.0 as u32) >= 0
-                {
-                    KB_WIN_COMBO.set(true); // pelepasan Win sesudahnya tidak membuka Start
+                // Fase 5 Task 5 (ruling 5m): Win+Shift+S di mode shell.
+                let sh_down = ak(VK_SHIFT.0 as u32) < 0;
+                let ct_down = ak(VK_CONTROL.0 as u32) < 0;
+                let al_down = ak(VK_MENU.0 as u32) < 0;
+                let mods: usize = (usize::from(sh_down)) | (usize::from(ct_down) << 1) | (usize::from(al_down) << 2);
+
+                if SHELL_MODE.get() && vk == 'S' as u32 && mods == 1 {
+                    KB_WIN_COMBO.set(true);
                     KB_WIN_SEARCH.set(false);
-                    KB_WIN_SS_SWALLOWED.set(true); // pelepasan S berikutnya ditelan blok S di atas
+                    KB_WIN_SS_SWALLOWED.set(true);
                     kb_mask_start_key();
-                    let _ = PostMessageW(Some(MSG.get()), WM_W12_SHELLKEY, WPARAM('S' as usize), LPARAM(0));
+                    let _ = PostMessageW(Some(MSG.get()), WM_W12_SHELLKEY, WPARAM('S' as usize), LPARAM(1));
                     return LRESULT(1);
                 }
-                // Mode shell: pintasan yang biasanya ditangani Explorer. Win+E/R/I/D/A/X/V/., angka 1-9, atau panah.
-                let shell_vk = matches!(vk, 0x45 | 0x52 | 0x49 | 0x44 | 0x41 | 0x58 | 0x56 | 0xBE) // E R I D A X V .
-                    || ('1' as u32..='9' as u32).contains(&vk)
-                    || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk);
-                if SHELL_MODE.get()
-                    && shell_vk
-                    && ak(VK_CONTROL.0 as u32) >= 0
-                    && ak(VK_SHIFT.0 as u32) >= 0
-                    && ak(VK_MENU.0 as u32) >= 0
-                {
-                    KB_WIN_COMBO.set(true); // pelepasan Win sesudahnya tidak membuka Start
+                // Intercept all supported Win+<key> combos reliably in shell mode (never intercept Win+L lock screen).
+                let bare_win = mods == 0
+                    && (matches!(
+                        vk,
+                        0x45 | 0x52 | 0x49 | 0x44 | 0x4D | 0x41 | 0x4E | 0x58 | 0x56 | 0xBE | 0xBA
+                        | 0x5A | 0x50 | 0x4B | 0x57 | 0x24 | 0x13 | 0x2C
+                    ) // E R I D M A N X V . ; Z P K W Home Pause PrtScn
+                        || ('1' as u32..='9' as u32).contains(&vk)
+                        || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk));
+                let shift_win = mods == 1 && matches!(vk, 0x4D | 0x25 | 0x27); // Win+Shift+M / Left / Right
+                let ctrl_win = mods == 2 && matches!(vk, 0x4C | 0x43 | 0x4F); // Win+Ctrl+L / C / O
+                let alt_win = mods == 4 && matches!(vk, 0x54 | 0x44); // Win+Alt+T / D
+                if SHELL_MODE.get() && (bare_win || shift_win || ctrl_win || alt_win) {
+                    KB_WIN_COMBO.set(true);
                     KB_WIN_SEARCH.set(false);
                     kb_mask_start_key();
-                    let _ = PostMessageW(Some(MSG.get()), WM_W12_SHELLKEY, WPARAM(vk as usize), LPARAM(0));
+                    let _ = PostMessageW(Some(MSG.get()), WM_W12_SHELLKEY, WPARAM(vk as usize), LPARAM(mods as isize));
                     return LRESULT(1);
                 }
                 KB_WIN_COMBO.set(true);
@@ -1000,6 +1020,22 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 
     let set_msg = WM_AETHER_SETTINGS.get();
     if set_msg != 0 && m == set_msg {
+        if wp.0 == 0x5747 {
+            super::widgets::wg_toggle_edit_mode();
+            return LRESULT(1);
+        }
+        if wp.0 == 0x4347 {
+            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+            return LRESULT(1);
+        }
+        if wp.0 == 0x434D {
+            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+            return LRESULT(1);
+        }
+        if wp.0 == 0x4358 {
+            super::cal_sync::sign_out_all();
+            return LRESULT(1);
+        }
         settings_reload();
         return LRESULT(1);
     }
@@ -1087,6 +1123,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_MEDIAEV => {
             // sesi/status/judul media berubah
             media_event();
+            invalidate_pills(false, true);
             return LRESULT(0);
         }
         WM_W12_NOTIF => {
@@ -1100,15 +1137,25 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_LYRIC => {
-            // lirik lagu aktif sudah diambil (lyrics.rs): gambar ulang pulau/notch
+            // lirik lagu aktif sudah diambil (lyrics.rs): gambar ulang pulau/notch & widget Now Playing
             super::notch::notch_invalidate();
+            invalidate_pills(false, true);
             return LRESULT(0);
         }
         WM_W12_CALSYNC => {
             if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
                 let _ = w12_invalidate(PAN.get(), None, false);
             }
+            super::widgets::widgets_on_calsync();
             super::notch::notch_invalidate();
+            return LRESULT(0);
+        }
+        WM_W12_WIDGET_IPC => {
+            super::widgets::widgets_handle_ipc();
+            return LRESULT(0);
+        }
+        WM_W12_ISLAND => {
+            super::island_host::handle_ipc();
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -1333,12 +1380,12 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_WINKEY => {
-            WIN_KEY_TICK.set(unsafe { GetTickCount() });
+            WIN_KEY_TICK.set(unsafe { GetTickCount64() });
             start_from_key(wp.0 as i32);
             return LRESULT(0);
         }
         WM_W12_SHELLKEY => {
-            shell_key(wp.0 as i32);
+            shell_key_ex(wp.0 as i32, lp.0 as u32);
             return LRESULT(0);
         }
         WM_W12_TASKMGR => {
@@ -1587,14 +1634,30 @@ pub fn w_win_main() -> i32 {
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
     }
-    // C++ 5147: --shell hanya bila Progman (Explorer) tidak berjalan.
-    let progman_absent =
+    // --shell: wait up to 2.5 s for an exiting Explorer's `Progman` to disappear before falling back
+    // to non-shell mode (prevents the race where Explorer exits 100 ms later, leaving the desktop
+    // without either Explorer or AetherRS shell mode / Alt+Tab / Win+D).
+    let mut progman_absent =
         unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.map_or(true, |h| h.0.is_null());
+    if has("--shell") && !progman_absent {
+        for attempt in 1..=50 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            progman_absent = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }
+                .map_or(true, |h| h.0.is_null());
+            if progman_absent {
+                log(&format!(
+                    "--shell: Progman (Explorer) selesai keluar setelah {} ms; masuk mode shell penuh",
+                    attempt * 50
+                ));
+                break;
+            }
+        }
+    }
     let shell_mode = has("--shell") && progman_absent;
     SHELL_MODE.set(shell_mode);
     if has("--shell") && !progman_absent {
         // PORT: log tambahan (2026-11-14) agar boot.log menunjukkan sebab mode shell tidak aktif.
-        log("--shell diabaikan: Progman (Explorer) masih berjalan; berjalan tanpa mode shell");
+        log("--shell diabaikan: Progman (Explorer) masih berjalan setelah 2500 ms; berjalan tanpa mode shell");
     }
 
     // C++ 5149-5154: DPI dan folder program.
@@ -1787,7 +1850,7 @@ pub fn w_win_main() -> i32 {
     HK_WEV_FG.set(hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND));
     HK_WEV_MIN.set(hook(22, 23)); // EVENT_SYSTEM_MINIMIZESTART..MINIMIZEEND
     HK_WEV_CLOAK.set(hook(0x8017, 0x8018)); // EVENT_OBJECT_CLOAKED..UNCLOAKED
-    HK_WEV_LOC.set(hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND));
+    HK_WEV_LOC.set(hook(0x000A, EVENT_SYSTEM_MOVESIZEEND)); // EVENT_SYSTEM_MOVESIZESTART..MOVESIZEEND
     HK_WEV_LIFE.set(hook(0x8001, 0x8002)); // EVENT_OBJECT_DESTROY..SHOW
     kb_hook_start();
     set_timer(T_START_TRIM, 5000);
@@ -1830,6 +1893,7 @@ pub fn w_win_main() -> i32 {
     super::net_watch::start();
     super::notif_worker::start(MSG.get());
     super::cal_sync::init_and_sync();
+    super::nightlight::init();
     set_timer(T_TRIM, 4000);
     set_timer(T_FGPOLL, 500);
     set_timer(T_WALLPAPER, 15000);

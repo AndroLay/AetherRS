@@ -1,0 +1,1298 @@
+﻿//! Process lifecycle, settings.ini Store, Smart RAM Presets, startup registration, and Settings action dispatcher.
+
+use crate::wide::{from_wide, pcw, to_wide_z};
+use std::path::{Path, PathBuf};
+use windows::core::{w, BOOL, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, FindWindowExW, FindWindowW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
+    HWND_MESSAGE, WM_CLOSE,
+};
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetPrivateProfileStringW(app: *const u16, key: *const u16, def: *const u16, out: *mut u16, n: u32, file: *const u16) -> u32;
+    fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
+}
+
+use super::schema::*;
+use super::sys_actions::{open, query_display_info, query_power_status, set_power_plan, toggle_master_mute, toggle_radio};
+use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, pick_and_set_wallpaper, WIN_SLIDESHOW_KEY};
+
+const DEFAULT_STOP_HOSTS: &str =
+    "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
+pub fn install_dir() -> PathBuf {
+    let own = crate::log::exe_dir();
+    if own.join("settings.ini").is_file() || own.join("aethershell.exe").is_file() {
+        return own;
+    }
+    running_shell_dir().unwrap_or(own)
+}
+
+fn running_shell_dir() -> Option<PathBuf> {
+    // SAFETY: snapshot and process handles are closed; local buffer.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if from_wide(&pe.szExeFile).eq_ignore_ascii_case("aethershell.exe") {
+                    if let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID) {
+                        let mut buf = [0u16; 1024];
+                        let mut n = buf.len() as u32;
+                        if QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
+                            found = Path::new(&String::from_utf16_lossy(&buf[..n as usize])).parent().map(Path::to_path_buf);
+                        }
+                        let _ = CloseHandle(hp);
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+/// settings.ini access.
+pub struct Store {
+    pub ini: PathBuf,
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Store { ini: install_dir().join("settings.ini") }
+    }
+
+    pub fn get(&self, sec: &str, key: &str) -> Option<String> {
+        let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
+        let marker = to_wide_z("\u{1}");
+        let mut buf = vec![0u16; 2048];
+        // SAFETY: all strings are NUL-terminated; buffer sized to n.
+        let n = unsafe { GetPrivateProfileStringW(s.as_ptr(), k.as_ptr(), marker.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
+        let v = String::from_utf16_lossy(&buf[..n as usize]);
+        (v != "\u{1}").then_some(v)
+    }
+
+    pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
+        let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
+        let v = val.map(to_wide_z);
+        // SAFETY: NUL-terminated strings; a null value deletes the key.
+        unsafe { WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ref().map_or(std::ptr::null(), |x| x.as_ptr()), f.as_ptr()) != 0 }
+    }
+
+    /// Whether the row's condition is met (no condition = always).
+    pub fn req_ok(&self, it: &Item) -> bool {
+        let Some(r) = it.req else { return true };
+        let v = self.get(r.sec, r.key).unwrap_or_else(|| r.def.to_string());
+        let v = v.trim();
+        // Toggle values: any non-zero number counts as "1".
+        if r.want == "1" || r.want == "0" {
+            if let Ok(n) = v.parse::<i32>() {
+                return (n != 0) == (r.want == "1");
+            }
+        }
+        v.eq_ignore_ascii_case(r.want)
+    }
+
+    pub fn toggle(&self, it: &Item) -> bool {
+        match it.kind {
+            Kind::Toggle { def } => match self.get(it.sec, it.key) {
+                Some(v) => v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(def),
+                None => def,
+            },
+            Kind::ListMember { item } => self.list(it).iter().any(|x| x.eq_ignore_ascii_case(item)),
+            _ => false,
+        }
+    }
+
+    fn list(&self, it: &Item) -> Vec<String> {
+        self.get(it.sec, it.key)
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    pub fn set_toggle(&self, it: &Item, on: bool) -> bool {
+        match it.kind {
+            Kind::Toggle { .. } => self.set(it.sec, it.key, Some(if on { "1" } else { "0" })),
+            Kind::ListMember { item } => {
+                let mut l = self.list(it);
+                l.retain(|x| !x.eq_ignore_ascii_case(item));
+                if on {
+                    l.push(item.to_string());
+                }
+                self.set(it.sec, it.key, Some(&l.join(",")))
+            }
+            _ => false,
+        }
+    }
+
+    /// Index of the active option for `Choice` (unknown value = default).
+    pub fn choice(&self, it: &Item) -> usize {
+        let Kind::Choice { def, opts } = &it.kind else { return 0 };
+        let cur = self.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
+        opts.iter()
+            .position(|(v, _)| v.eq_ignore_ascii_case(cur.trim()))
+            .or_else(|| opts.iter().position(|(v, _)| v == def))
+            .unwrap_or(0)
+    }
+
+    pub fn set_choice(&self, it: &Item, idx: usize) -> bool {
+        let Kind::Choice { opts, .. } = &it.kind else { return false };
+        let Some((v, _)) = opts.get(idx) else { return false };
+        // Empty value = delete the key so the shell uses its automatic behavior.
+        self.set(it.sec, it.key, (!v.is_empty()).then_some(*v))
+    }
+
+    /// Whether the row's value differs from its default.
+    pub fn is_custom(&self, it: &Item) -> bool {
+        match &it.kind {
+            Kind::Toggle { def } => self.toggle(it) != *def,
+            Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
+            Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
+                let (on, mode) = module_state(self, *m);
+                !on || mode != ModuleMode::Replace
+            }
+            _ => false,
+        }
+    }
+
+    /// Reset all toggles, choices, and app/file smart modules on a page to default. Returns how many changed.
+    pub fn reset_page(&self, page: &Page) -> usize {
+        let mut n = 0;
+        for it in page.items.iter().filter(|i| i.resettable()) {
+            if self.is_custom(it) {
+                let ok = match &it.kind {
+                    Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
+                    Kind::Choice { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
+                    Kind::SmartModule(ModuleId::Files) => {
+                        self.set("files", "own", Some("1")) && self.set("files", "mode", Some("replace"))
+                    }
+                    Kind::SmartModule(ModuleId::App(a)) => {
+                        let mk = format!("{}_mode", a.key());
+                        self.set("apps", a.key(), Some("1")) && self.set("apps", &mk, Some("replace"))
+                    }
+                    _ => false,
+                };
+                n += ok as usize;
+            }
+        }
+        n
+    }
+}
+
+/// The shell's message window (class `AetherRSShellMsg`), if the shell is running.
+fn shell_window() -> Option<HWND> {
+    // SAFETY: only looks up a window by class name.
+    unsafe {
+        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
+        if !h.0.is_null() {
+            return Some(h);
+        }
+        let h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
+        (!h.0.is_null()).then_some(h)
+    }
+}
+
+pub fn shell_running() -> bool {
+    shell_window().is_some()
+}
+
+/// Zero-snapshot check for `aethergov.exe` via its named mutex (O(1) kernel object lookup).
+pub fn governor_running() -> bool {
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let h = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\AetherRS-ResourceGovernor-Running")) };
+    if let Ok(m) = h {
+        unsafe { let _ = CloseHandle(m); }
+        true
+    } else {
+        false
+    }
+}
+
+/// Compact live-state snapshot for zero-overhead UI auto-refresh on Home / Performance pages.
+/// Uses O(1) FindWindowW + OpenMutexW instead of CreateToolhelp32Snapshot.
+pub fn live_status_signature() -> (bool, bool, bool, bool) {
+    (
+        shell_running(),
+        is_explorer_shell(),
+        startup_enabled(),
+        governor_running(),
+    )
+}
+
+/// Ask the running shell to reload settings.ini. Returns false when the shell is not found.
+pub fn notify_shell() -> bool {
+    let Some(h) = shell_window() else { return false };
+    // SAFETY: static message name; PostMessageW does not wait.
+    unsafe {
+        let msg = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+        msg != 0 && PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
+
+/// Run a button action. Returns a status message to display.
+pub fn run_action(a: Act) -> String {
+    let dir = install_dir();
+    match a {
+        Act::ClearRunHistory => {
+            if crate::reg::delete_value(crate::reg::OUR_KEY, "RunHistory") {
+                "Run history cleared".into()
+            } else {
+                "Run history is already empty".into()
+            }
+        }
+        Act::OpenInstallFolder => {
+            open(&dir.to_string_lossy());
+            "Install folder opened".into()
+        }
+        Act::OpenLog => {
+            let log = dir.join("boot.log");
+            if log.is_file() {
+                open(&log.to_string_lossy());
+                "boot.log opened".into()
+            } else {
+                "boot.log not found".into()
+            }
+        }
+        Act::DefaultApps(key) => {
+            crate::apps::sync();
+            let app = crate::apps::APPS.iter().copied().find(|a| a.key == key).unwrap_or(&crate::apps::PHOTOS);
+            let uri = crate::apps::default_apps_uri(app);
+            if !crate::shell_ipc::ask_shell_open(&uri) {
+                open(&uri);
+            }
+            "Default apps opened".into()
+        }
+        Act::OpenWindowsSettings => {
+            // In full shell mode only the shell can open the Settings app (through its UWP host).
+            if !crate::shell_ipc::ask_shell_open("ms-settings:") {
+                open("ms-settings:");
+            }
+            "Windows Settings opened".into()
+        }
+        Act::LaunchTarget(target) => {
+            if target.ends_with(".exe") {
+                let exe = dir.join(target);
+                if exe.is_file() {
+                    let _ = std::process::Command::new(exe).spawn();
+                    return format!("Opened {target}");
+                }
+            }
+            if !crate::shell_ipc::ask_shell_open(target) {
+                open(target);
+            }
+            format!("Opened {target}")
+        }
+        Act::ShowDisplayInfo => query_display_info(),
+        Act::ToggleMasterMute => toggle_master_mute(),
+        Act::ToggleRadio(kind) => toggle_radio(kind),
+        Act::ShowPowerStatus => query_power_status(),
+        Act::SetPowerPlan(plan) => set_power_plan(plan),
+        Act::ShowSystemMode => query_system_mode(&dir),
+        Act::GovApplyNow => gov_apply_now(&dir),
+        Act::GovRestore => gov_restore_now(&dir),
+        Act::CalSignInGoogle => {
+            let mut sent = false;
+            unsafe {
+                let m = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+                if m != 0 {
+                    if let Some(h) = shell_window() {
+                        sent |= PostMessageW(Some(h), m, WPARAM(0x4347), LPARAM(0)).is_ok();
+                    }
+                }
+            }
+            if sent {
+                "Opening Google Calendar sign-in...".into()
+            } else {
+                "Start AetherRS shell first to sign in to Google Calendar".into()
+            }
+        }
+        Act::CalSignInMicrosoft => {
+            let mut sent = false;
+            unsafe {
+                let m = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+                if m != 0 {
+                    if let Some(h) = shell_window() {
+                        sent |= PostMessageW(Some(h), m, WPARAM(0x434D), LPARAM(0)).is_ok();
+                    }
+                }
+            }
+            if sent {
+                "Opening Microsoft Outlook sign-in...".into()
+            } else {
+                "Start AetherRS shell first to sign in to Microsoft Outlook".into()
+            }
+        }
+        Act::OpenCalendarOAuth => {
+            let cfg = crate::shell::cal_oauth::ensure_oauth_config_file(&dir);
+            let np = dir.join("aethernotepad.exe");
+            if np.is_file() {
+                let _ = std::process::Command::new(np).arg(&cfg).spawn();
+            } else {
+                open(&cfg.to_string_lossy());
+            }
+            "calendar-login.ini opened — paste Google/Microsoft Client ID and save".into()
+        }
+        Act::CalSignOut => {
+            let mut sent = false;
+            unsafe {
+                let m = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+                if m != 0 {
+                    if let Some(h) = shell_window() {
+                        sent |= PostMessageW(Some(h), m, WPARAM(0x4358), LPARAM(0)).is_ok();
+                    }
+                }
+            }
+            if !sent {
+                let _ = crate::shell::cal_oauth::remove_account(&dir, None);
+            }
+            "Signed out of connected calendar accounts".into()
+        }
+        Act::OpenCalendarFeeds => {
+            let feeds = dir.join("calendars.txt");
+            if !feeds.is_file() {
+                let tpl = "\
+# AetherRS Calendar Feeds (Google Calendar, Microsoft Outlook/365, Apple iCloud, Nextcloud, or local .ics)\r\n\
+# Paste one HTTPS iCal (.ics) link or local .ics file path per line. Lines starting with # are ignored.\r\n\
+#\r\n\
+# How to get your private iCal link (stays 100% local on your PC):\r\n\
+# - Google Calendar: Settings -> your calendar -> Integrate calendar -> Secret address in iCal format\r\n\
+# - Microsoft Outlook / 365: Settings -> Calendar -> Shared calendars -> Publish a calendar -> ICS link\r\n\
+# - Apple iCloud / Nextcloud / Fastmail: Calendar share -> Public/Private Webcal (.ics) URL\r\n\
+#\r\n\
+# After saving this file, click 'Sync calendars now' in AetherRS Settings (or wait for auto-sync).\r\n\
+\r\n";
+                let _ = std::fs::write(&feeds, tpl);
+            }
+            let np = dir.join("aethernotepad.exe");
+            if np.is_file() {
+                let _ = std::process::Command::new(np).arg(&feeds).spawn();
+            } else {
+                open(&feeds.to_string_lossy());
+            }
+            "calendars.txt opened â€” paste Google/Outlook/iCloud .ics URL and save".into()
+        }
+        Act::SyncCalendars => {
+            if notify_shell() {
+                "Calendar sync triggered in AetherRS shell".into()
+            } else {
+                "Start AetherRS shell to sync calendars".into()
+            }
+        }
+        Act::EditDesktopWidgets => {
+            let mut sent = false;
+            unsafe {
+                let m = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+                if m != 0 {
+                    if let Some(h) = shell_window() {
+                        sent |= PostMessageW(Some(h), m, WPARAM(0x5747), LPARAM(0)).is_ok();
+                    }
+                    if let Ok(wh) = FindWindowW(w!("AetherRSStandaloneWidgets"), PCWSTR::null()) {
+                        if !wh.0.is_null() {
+                            sent |= PostMessageW(Some(wh), m, WPARAM(0x5747), LPARAM(0)).is_ok();
+                        }
+                    }
+                }
+            }
+            if sent {
+                "Toggled Desktop Widget Edit Mode — drag/resize on desktop, then click Done".into()
+            } else {
+                "Start AetherRS Shell or Standalone Widgets first to edit desktop widgets".into()
+            }
+        }
+        Act::OpenWidgetsIni => {
+            let ini = dir.join("widgets.ini");
+            if !ini.is_file() {
+                let mut board = crate::widget_sdk::WidgetBoard::new();
+                board.ensure("system", true);
+                board.ensure("calendar", true);
+                let _ = std::fs::write(&ini, board.format_ini());
+            }
+            let np = dir.join("aethernotepad.exe");
+            if np.is_file() {
+                let _ = std::process::Command::new(np).arg(&ini).spawn();
+            } else {
+                open(&ini.to_string_lossy());
+            }
+            "widgets.ini opened â€” save changes and reload settings".into()
+        }
+        Act::ApplyWidgetPreset(preset) => {
+            let ini = dir.join("widgets.ini");
+            let all_ids = ["system", "calendar", "clock", "agenda", "battery", "notes", "shortcuts"];
+            let mut board = match std::fs::read_to_string(&ini) {
+                Ok(text) => crate::widget_sdk::WidgetBoard::parse_ini(&text),
+                Err(_) => crate::widget_sdk::WidgetBoard::new(),
+            };
+            let msg = match preset {
+                "minimal" => {
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Minimal, &all_ids);
+                    "Applied Minimal widget layout"
+                }
+                "productivity" => {
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Productivity, &all_ids);
+                    "Applied Productivity widget layout"
+                }
+                "power" => {
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Power, &all_ids);
+                    "Applied Power widget layout"
+                }
+                _ => {
+                    board = crate::widget_sdk::WidgetBoard::new();
+                    for (i, id) in all_ids.iter().enumerate() {
+                        board.ensure(id, i < 2);
+                    }
+                    "Desktop widget layout reset to defaults"
+                }
+            };
+            let _ = std::fs::write(&ini, board.format_ini());
+            let _ = notify_shell();
+            msg.into()
+        }
+        Act::ChooseWallpaper => pick_and_set_wallpaper(),
+        Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
+        Act::NextBackground => advance_background_now(),
+    }
+}
+
+pub fn live_switch_state(sw: LiveSwitch) -> bool {
+    match sw {
+        LiveSwitch::Startup => startup_enabled(),
+        LiveSwitch::Governor => is_process_running("aethergov.exe"),
+        LiveSwitch::SlideshowShuffle => crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Shuffle").unwrap_or(0) != 0,
+    }
+}
+
+/// Apply a unified single On/Off switch and return a concise user status string.
+pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
+    let dir = install_dir();
+    match sw {
+        LiveSwitch::Startup => set_startup_enabled(on, &dir),
+        LiveSwitch::Governor => set_governor_running(on, &dir),
+        LiveSwitch::SlideshowShuffle => {
+            crate::reg::set_dword(WIN_SLIDESHOW_KEY, "Shuffle", if on { 1 } else { 0 });
+            let _ = notify_shell();
+            format!("Slideshow shuffle {} (synced with Windows Personalization)", if on { "On" } else { "Off" })
+        }
+    }
+}
+
+/// Live `(enabled, mode)` state of a smart module (`AetherRS only` vs `Side by Side` + `On/Off`).
+pub fn module_state(store: &Store, m: ModuleId) -> (bool, ModuleMode) {
+    match m {
+        ModuleId::Shell => {
+            let running = shell_running() || is_process_running("aethershell.exe");
+            let saved = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
+            let mode = if running {
+                if !is_explorer_shell() {
+                    ModuleMode::Replace
+                } else {
+                    ModuleMode::SideBySide
+                }
+            } else {
+                saved
+            };
+            (running, mode)
+        }
+        ModuleId::Files => {
+            let on = store
+                .get("files", "own")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|n| n != 0)
+                .unwrap_or(true);
+            let mode = ModuleMode::from_ini(store.get("files", "mode").as_deref());
+            (on, mode)
+        }
+        ModuleId::App(a) => {
+            let on = store
+                .get("apps", a.key())
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|n| n != 0)
+                .unwrap_or(true);
+            let mode = ModuleMode::from_ini(store.get("apps", &format!("{}_mode", a.key())).as_deref());
+            (on, mode)
+        }
+    }
+}
+
+/// Toggle a smart module On or Off with smart bidirectional counterpart cleanup for lower RAM usage.
+pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
+    let dir = install_dir();
+    match m {
+        ModuleId::Shell => {
+            if on {
+                let mode = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
+                match mode {
+                    ModuleMode::Replace => start_aether_shell(&dir),
+                    ModuleMode::SideBySide => start_aether_side_by_side(&dir),
+                }
+            } else {
+                stop_all_aether_safely(&dir)
+            }
+        }
+        ModuleId::Files => {
+            let _ = store.set("files", "own", Some(if on { "1" } else { "0" }));
+            let _ = notify_shell();
+            if on {
+                let mode = ModuleMode::from_ini(store.get("files", "mode").as_deref());
+                if mode == ModuleMode::Replace {
+                    let closed = close_cabinet_windows();
+                    if closed > 0 {
+                        format!("File Explorer On (AetherRS only) Â· closed {closed} Windows Explorer window(s)")
+                    } else {
+                        "File Explorer On (AetherRS only â€” replaces Windows Explorer)".into()
+                    }
+                } else {
+                    "File Explorer On (Side by Side with Windows Explorer)".into()
+                }
+            } else {
+                let closed = close_windows_for_exe("aetherfiles.exe");
+                if closed > 0 {
+                    "File Explorer Off Â· switched to Windows Explorer & closed AetherRS Files".into()
+                } else {
+                    "File Explorer Off Â· using Windows File Explorer".into()
+                }
+            }
+        }
+        ModuleId::App(a) => {
+            let _ = store.set("apps", a.key(), Some(if on { "1" } else { "0" }));
+            crate::apps::sync();
+            let _ = notify_shell();
+            if on {
+                let mode = ModuleMode::from_ini(store.get("apps", &format!("{}_mode", a.key())).as_deref());
+                if mode == ModuleMode::Replace {
+                    let closed = stop_windows_counterparts(a);
+                    if closed > 0 {
+                        format!("{} On (AetherRS only) Â· closed Windows counterpart to save RAM", a.label())
+                    } else {
+                        format!("{} On (AetherRS only â€” replaces Windows app)", a.label())
+                    }
+                } else {
+                    format!("{} On (Side by Side with Windows app)", a.label())
+                }
+            } else {
+                let closed = close_windows_for_exe(a.aether_exe());
+                if closed > 0 {
+                    format!("{} Off Â· switched to Windows app & closed AetherRS process", a.label())
+                } else {
+                    format!("{} Off Â· using built-in Windows app", a.label())
+                }
+            }
+        }
+    }
+}
+
+/// Switch a smart module between `AetherRS only` (replace & stop Windows counterpart) and `Side by Side`.
+pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
+    let dir = install_dir();
+    match m {
+        ModuleId::Shell => {
+            let full = mode == ModuleMode::Replace;
+            let _ = store.set("shell", "shell_mode", Some(mode.as_ini()));
+            let _ = store.set("shell", "startup_full", Some(if full { "1" } else { "0" }));
+            sync_startup_if_enabled();
+            let running = shell_running() || is_process_running("aethershell.exe");
+            if running {
+                if full {
+                    start_aether_shell(&dir)
+                } else {
+                    start_aether_side_by_side(&dir)
+                }
+            } else {
+                format!("Shell mode set to {} â€” turn switch On to start", mode.label())
+            }
+        }
+        ModuleId::Files => {
+            let _ = store.set("files", "mode", Some(mode.as_ini()));
+            let (on, _) = module_state(store, ModuleId::Files);
+            let _ = notify_shell();
+            if on && mode == ModuleMode::Replace {
+                let closed = close_cabinet_windows();
+                if closed > 0 {
+                    return format!("File Explorer: AetherRS only Â· closed {closed} Windows Explorer window(s)");
+                }
+            }
+            if on {
+                format!("File Explorer: {}", mode.label())
+            } else {
+                format!("File Explorer mode: {} (turn switch On to activate)", mode.label())
+            }
+        }
+        ModuleId::App(a) => {
+            let mk = format!("{}_mode", a.key());
+            let _ = store.set("apps", &mk, Some(mode.as_ini()));
+            let (on, _) = module_state(store, ModuleId::App(a));
+            crate::apps::sync();
+            let _ = notify_shell();
+            if on && mode == ModuleMode::Replace {
+                let closed = stop_windows_counterparts(a);
+                if closed > 0 {
+                    return format!("{}: AetherRS only Â· closed Windows counterpart to save RAM", a.label());
+                }
+            }
+            if on {
+                format!("{}: {}", a.label(), mode.label())
+            } else {
+                format!("{} mode: {} (turn switch On to activate)", a.label(), mode.label())
+            }
+        }
+    }
+}
+
+/// Active index of the 1-click Smart RAM Preset bar (`0` = Max RAM Saver, `1` = Side by Side, `2` = Windows 11 Only).
+pub fn smart_preset_state(store: &Store) -> usize {
+    let (shell_on, shell_mode) = module_state(store, ModuleId::Shell);
+    let (files_on, files_mode) = module_state(store, ModuleId::Files);
+    if !shell_on && !files_on {
+        return 2;
+    }
+    if shell_mode == ModuleMode::SideBySide || (files_on && files_mode == ModuleMode::SideBySide) {
+        return 1;
+    }
+    0
+}
+
+/// Apply one of the 3 beginner-friendly Smart RAM Presets (`0` Max RAM Saver, `1` Side by Side, `2` Windows 11 Only).
+pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
+    let dir = install_dir();
+    match idx {
+        0 => {
+            let _ = store.set("shell", "shell_mode", Some("replace"));
+            let _ = store.set("shell", "startup_full", Some("1"));
+            let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
+            let _ = store.set("files", "own", Some("1"));
+            let _ = store.set("files", "mode", Some("replace"));
+            let _ = store.set("governor", "profile", Some("aggressive"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("1"));
+                let _ = store.set("apps", &format!("{}_mode", a.key()), Some("replace"));
+                let _ = stop_windows_counterparts(a);
+            }
+            let _ = close_cabinet_windows();
+            crate::apps::sync();
+            sync_startup_if_enabled();
+            let _ = set_governor_running(true, &dir);
+            let _ = start_aether_shell(&dir);
+            "Max RAM Saver applied Â· AetherRS replaces Explorer, background hosts & built-in apps".into()
+        }
+        1 => {
+            let _ = store.set("shell", "shell_mode", Some("sidebyside"));
+            let _ = store.set("shell", "startup_full", Some("0"));
+            let _ = store.set("files", "own", Some("1"));
+            let _ = store.set("files", "mode", Some("sidebyside"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("1"));
+                let _ = store.set("apps", &format!("{}_mode", a.key()), Some("sidebyside"));
+            }
+            crate::apps::sync();
+            sync_startup_if_enabled();
+            let _ = start_aether_side_by_side(&dir);
+            "Side by Side applied Â· AetherRS runs alongside Windows Explorer & built-in apps".into()
+        }
+        _ => {
+            let (stopped, _) = stop_all_aether_processes(&dir, true);
+            let _ = store.set("files", "own", Some("0"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("0"));
+            }
+            crate::apps::sync();
+            format!("Windows 11 Only applied Â· restored Windows 11 desktop first & stopped {stopped} process(es)")
+        }
+    }
+}
+
+/// Gracefully close stock Windows File Explorer folder windows (`CabinetWClass`) without killing the desktop shell.
+fn close_cabinet_windows() -> usize {
+    let cls = to_wide_z("CabinetWClass");
+    let mut after: Option<HWND> = None;
+    let mut closed = 0usize;
+    for _ in 0..32 {
+        let h = unsafe { FindWindowExW(None, after, pcw(&cls), PCWSTR::null()) }.unwrap_or_default();
+        if h.0.is_null() {
+            break;
+        }
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        closed += 1;
+        after = Some(h);
+    }
+    closed
+}
+
+/// Gracefully post `WM_CLOSE` to top-level windows belonging to `exe_name` so unsaved documents are never lost.
+fn close_windows_for_exe(exe_name: &str) -> usize {
+    let mut pids: Vec<u32> = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                        pids.push(pe.th32ProcessID);
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    if pids.is_empty() {
+        return 0;
+    }
+    struct Ctx {
+        pids: Vec<u32>,
+        closed: usize,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && ctx.pids.contains(&pid) {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            ctx.closed += 1;
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { pids, closed: 0 };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.closed
+}
+
+fn stop_windows_counterparts(a: AppMod) -> usize {
+    let mut n = 0usize;
+    for &exe in a.win_exes() {
+        if exe.eq_ignore_ascii_case("SearchHost.exe") {
+            n += terminate_by_name(exe);
+        } else {
+            n += close_windows_for_exe(exe);
+        }
+    }
+    n
+}
+
+fn start_aether_side_by_side(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // If currently in Full Shell mode (Explorer stopped), restore Windows 11 Explorer FIRST,
+    // then run aethershell.exe alongside Explorer.
+    if !explorer_taskbar_ready() {
+        let _ = crate::reg::set_our_dword("StopRequested", 1);
+        let shell_exe = dir.join("aethershell.exe");
+        if is_process_running("aethershell.exe") && shell_exe.is_file() {
+            if let Ok(mut c) = std::process::Command::new(&shell_exe)
+                .arg("--exit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                let _ = c.wait();
+            }
+            for _ in 0..25 {
+                if !is_process_running("aethershell.exe") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        if !explorer_taskbar_ready() {
+            let exp_path = std::env::var("SystemRoot")
+                .map(|r| PathBuf::from(r).join("explorer.exe"))
+                .ok()
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+            let _ = std::process::Command::new(&exp_path).spawn();
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if explorer_taskbar_ready() {
+                    break;
+                }
+            }
+        }
+        let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+    }
+
+    if shell_running() || is_process_running("aethershell.exe") {
+        return "AetherRS is already running Side by Side with Windows Explorer".into();
+    }
+    let shell_exe = dir.join("aethershell.exe");
+    if !shell_exe.is_file() {
+        return format!("aethershell.exe not found in {}", dir.display());
+    }
+    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+        Ok(_) => "AetherRS started Side by Side with Windows Explorer".into(),
+        Err(_) => "Could not launch aethershell.exe".into(),
+    }
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VAL: &str = "AetherRS";
+
+/// Pure helper: build the per-user `HKCU\...\Run\AetherRS` startup command line.
+pub fn startup_command_for(dir: &Path, full_shell: bool) -> String {
+    if full_shell {
+        format!("\"{}\" --switch --login", dir.join("aetherboot.exe").display())
+    } else {
+        format!("\"{}\"", dir.join("aethershell.exe").display())
+    }
+}
+
+/// Sync the existing `Run\AetherRS` startup entry when the user changes Shell mode.
+pub fn sync_startup_if_enabled() {
+    if crate::reg::get_string(RUN_KEY, RUN_VAL).is_some() {
+        let dir = install_dir();
+        let _ = set_startup_enabled(true, &dir);
+    }
+}
+
+fn startup_enabled() -> bool {
+    crate::reg::get_string(RUN_KEY, RUN_VAL).is_some_and(|v| !v.trim().is_empty())
+}
+
+fn set_startup_enabled(enable: bool, dir: &Path) -> String {
+    if !enable {
+        if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
+            return "Start with Windows: Off â€” AetherRS only runs when you turn it on here".into();
+        }
+        return "Start with Windows is already Off".into();
+    }
+    let store = Store::new();
+    let full = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref()) == ModuleMode::Replace;
+    let exe = dir.join(if full { "aetherboot.exe" } else { "aethershell.exe" });
+    if !exe.is_file() {
+        return format!("{} not found in {}", exe.file_name().and_then(|n| n.to_str()).unwrap_or("AetherRS"), dir.display());
+    }
+    let cmd = startup_command_for(dir, full);
+    if crate::reg::set_string(RUN_KEY, RUN_VAL, &cmd) {
+        if full {
+            "Start with Windows: On (AetherRS only / Full Shell mode)".into()
+        } else {
+            "Start with Windows: On (Side by Side mode)".into()
+        }
+    } else {
+        "Could not update Windows sign-in startup entry".into()
+    }
+}
+
+fn start_aether_shell(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
+        return "AetherRS Full Shell is already running".into();
+    }
+
+    // Seed lightweight Windows background host trimming on first run (honors explicit user edits).
+    let store = Store::new();
+    if store.get("shell", "stopHosts").is_none() {
+        let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
+    }
+    let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+
+    // Start background Resource Governor if configured and not already running.
+    let gov_exe = dir.join("aethergov.exe");
+    let gov_cfg = crate::gov_logic::GovernorConfig::load_from_ini(&dir.join("settings.ini"));
+    if gov_exe.is_file()
+        && gov_cfg.profile != crate::gov_logic::GovernorProfile::Off
+        && !is_process_running("aethergov.exe")
+    {
+        let _ = std::process::Command::new(&gov_exe)
+            .args(["run", "--tersembunyi"])
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+
+    // Prefer aetherboot.exe in Full Shell mode so Explorer and redundant Windows background hosts
+    // are replaced cleanly for maximum RAM savings.
+    let boot_exe = dir.join("aetherboot.exe");
+    if boot_exe.is_file() {
+        let arg = if is_explorer_shell() { "--switch" } else { "--no-startup" };
+        return match std::process::Command::new(&boot_exe).arg(arg).current_dir(dir).spawn() {
+            Ok(_) => "Starting AetherRS Full Shell (stopping Windows Explorer & background hosts)...".into(),
+            Err(_) => "Could not launch aetherboot.exe".into(),
+        };
+    }
+
+    let shell_exe = dir.join("aethershell.exe");
+    if !shell_exe.is_file() {
+        return format!("aethershell.exe not found in {}", dir.display());
+    }
+    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+        Ok(_) => "AetherRS started".into(),
+        Err(_) => "Could not launch aethershell.exe".into(),
+    }
+}
+
+fn explorer_taskbar_ready() -> bool {
+    if !is_explorer_shell() {
+        return false;
+    }
+    let tray = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default() };
+    !tray.0.is_null()
+}
+
+fn terminate_by_name(exe_name: &str) -> usize {
+    use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
+    let mut n = 0usize;
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                        if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pe.th32ProcessID) {
+                            if TerminateProcess(hp, 0).is_ok() {
+                                n += 1;
+                            }
+                            let _ = CloseHandle(hp);
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    n
+}
+
+/// Restore normal Windows 11 desktop & taskbar FIRST, and only then cleanly stop all
+/// running AetherRS processes (keeping this control window alive when `keep_self` is true).
+pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let my_pid = std::process::id();
+    let mut stopped = 0usize;
+
+    // Signal aetherboot.exe that this is an intentional stop so it immediately restores
+    // Windows 11 Explorer instead of treating a short session as a crash-restart.
+    let _ = crate::reg::set_our_dword("StopRequested", 1);
+
+    // 1. Release AetherRS shell cleanly first so "Progman" is freed for Windows 11 explorer.exe
+    //    (and aetherboot.exe immediately starts explorer.exe & waits for Shell_TrayWnd).
+    let shell_exe = dir.join("aethershell.exe");
+    if is_process_running("aethershell.exe") {
+        if shell_exe.is_file() {
+            if let Ok(mut child) = std::process::Command::new(&shell_exe)
+                .arg("--exit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
+                let _ = child.wait();
+            }
+            for _ in 0..25 {
+                if !is_process_running("aethershell.exe") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        // Only if aethershell.exe hung while holding Progman, terminate it so explorer.exe can claim the desktop.
+        if is_process_running("aethershell.exe") && !explorer_taskbar_ready() {
+            let _ = terminate_by_name("aethershell.exe");
+        }
+        stopped += 1;
+    }
+
+    // 2. Restore normal Windows 11 Explorer & wait until desktop + taskbar (Shell_TrayWnd) are visibly back
+    //    BEFORE stopping any remaining AetherRS background processes.
+    if !explorer_taskbar_ready() {
+        if is_process_running("aetherboot.exe") {
+            for _ in 0..15 {
+                if explorer_taskbar_ready() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        if !explorer_taskbar_ready() {
+            let exp_path = std::env::var("SystemRoot")
+                .map(|r| PathBuf::from(r).join("explorer.exe"))
+                .ok()
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+            let _ = std::process::Command::new(&exp_path).spawn();
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if explorer_taskbar_ready() {
+                    break;
+                }
+            }
+        }
+    }
+    let explorer_ok = explorer_taskbar_ready() || is_explorer_shell() || is_process_running("explorer.exe");
+
+    // 3. Now that Windows 11 normal desktop & taskbar are back, let aetherboot finish exiting cleanly,
+    //    restore normal process priorities from Resource Governor, and stop all remaining AetherRS processes.
+    for _ in 0..10 {
+        if !is_process_running("aetherboot.exe") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    let gov_exe = dir.join("aethergov.exe");
+    if is_process_running("aethergov.exe") && gov_exe.is_file() {
+        let _ = std::process::Command::new(&gov_exe)
+            .arg("restore")
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+
+    const RELATED: &[&str] = &[
+        "aetherboot.exe",
+        "aethershell.exe",
+        "aetherguard.exe",
+        "aethergov.exe",
+        "aetherfiles.exe",
+        "aethertaskmgr.exe",
+        "aetherphotos.exe",
+        "aethermedia.exe",
+        "aethercleanup.exe",
+        "aethernotepad.exe",
+        "aethercalc.exe",
+        "aetherclock.exe",
+        "aethersnip.exe",
+        "aetherpaint.exe",
+        "aethervolmixer.exe",
+        "aethercopy.exe",
+        "aetheradmin.exe",
+        "aethersearch.exe",
+        "aethercam.exe",
+        "aethersettings.exe",
+    ];
+    // Ask editor apps to close gracefully via WM_CLOSE first so unsaved work is protected.
+    let mut asked_editors = false;
+    for ed in ["aethernotepad.exe", "aetherpaint.exe"] {
+        if close_windows_for_exe(ed) > 0 {
+            asked_editors = true;
+        }
+    }
+    if asked_editors {
+        for _ in 0..10 {
+            if !is_process_running("aethernotepad.exe") && !is_process_running("aetherpaint.exe") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let pid = pe.th32ProcessID;
+                    let name = from_wide(&pe.szExeFile);
+                    let skip = keep_self && pid == my_pid;
+                    if !skip && RELATED.iter().any(|r| name.eq_ignore_ascii_case(r)) {
+                        if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                            if TerminateProcess(hp, 0).is_ok() {
+                                stopped += 1;
+                            }
+                            let _ = CloseHandle(hp);
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+    (stopped, explorer_ok)
+}
+
+fn stop_all_aether_safely(dir: &Path) -> String {
+    let (stopped, explorer_ok) = stop_all_aether_processes(dir, true);
+    let desk = if explorer_ok {
+        "Windows 11 desktop & taskbar restored first"
+    } else {
+        "started Windows 11 Explorer"
+    };
+    if stopped == 0 {
+        format!("{desk} Â· AetherRS is already stopped")
+    } else {
+        format!("{desk} Â· stopped {stopped} AetherRS process(es)")
+    }
+}
+
+fn is_process_running(exe_name: &str) -> bool {
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = false;
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+fn is_explorer_shell() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    unsafe {
+        let sw = GetShellWindow();
+        if sw.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(sw, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = [0u16; 512];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(hp);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        path.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
+    }
+}
+
+fn query_system_mode(dir: &Path) -> String {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let ram = if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() && ms.ullTotalPhys > 0 {
+        let total = ms.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0);
+        let used = (ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys)) as f64 / (1024.0 * 1024.0 * 1024.0);
+        format!("{used:.1}/{total:.1} GB ({}%)", ms.dwMemoryLoad)
+    } else {
+        "n/a".into()
+    };
+    let exp = if is_explorer_shell() {
+        "Active"
+    } else if is_process_running("explorer.exe") {
+        "Running (background)"
+    } else {
+        "Disabled (Full Shell)"
+    };
+    let store = Store::new();
+    let fe = if store.get("files", "own").and_then(|v| v.trim().parse::<i32>().ok()).map(|n| n != 0).unwrap_or(true) {
+        "AetherRS"
+    } else {
+        "Windows"
+    };
+    let tm = if store.get("apps", "taskmgr").and_then(|v| v.trim().parse::<i32>().ok()).map(|n| n != 0).unwrap_or(true) {
+        "AetherRS"
+    } else {
+        "Windows"
+    };
+    let gov_cfg = crate::gov_logic::GovernorConfig::load_from_ini(&dir.join("settings.ini"));
+    let gov = if is_process_running("aethergov.exe") {
+        format!("Running ({})", gov_cfg.profile.label())
+    } else {
+        format!("Stopped ({})", gov_cfg.profile.label())
+    };
+    let st_lbl = if startup_enabled() { "On" } else { "Off" };
+    format!("RAM: {ram} | Explorer: {exp} | Startup: {st_lbl} | Files: {fe} | TaskMgr: {tm} | Governor: {gov}")
+}
+
+fn set_governor_running(enable: bool, dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("aethergov.exe");
+    if !gov.is_file() {
+        return "aethergov.exe not found in install folder".into();
+    }
+    if !enable {
+        let _ = terminate_by_name("aethergov.exe");
+        let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
+        return "Resource Governor: Off Â· normal Windows process priorities restored".into();
+    }
+    let store = Store::new();
+    if store.get("governor", "profile").is_some_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        let _ = store.set("governor", "profile", Some("balanced"));
+    }
+    if is_process_running("aethergov.exe") {
+        return "Resource Governor is already running".into();
+    }
+    match std::process::Command::new(&gov)
+        .args(["run", "--tersembunyi"])
+        .current_dir(dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(_) => "Resource Governor: On (background RAM & EcoQoS optimizer active)".into(),
+        Err(_) => "Could not start aethergov.exe".into(),
+    }
+}
+
+fn gov_apply_now(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("aethergov.exe");
+    if !gov.is_file() {
+        return "aethergov.exe not found in install folder".into();
+    }
+    match std::process::Command::new(&gov).arg("apply").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => {
+            let line = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("RAM optimization pass finished").trim().to_string();
+            if line.is_empty() { "RAM optimization pass finished".into() } else { line }
+        }
+        Err(_) => "Could not run aethergov.exe".into(),
+    }
+}
+
+fn gov_restore_now(dir: &Path) -> String {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let gov = dir.join("aethergov.exe");
+    if !gov.is_file() {
+        return "aethergov.exe not found in install folder".into();
+    }
+    let ok = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
+    if ok {
+        "Restored normal EcoQoS, RAM, and GPU priorities for all user processes".into()
+    } else {
+        "Could not run aethergov.exe restore".into()
+    }
+}
+
+

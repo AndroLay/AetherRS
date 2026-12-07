@@ -3,16 +3,24 @@
 //! Pause/Resume, Cancel, ETA, items remaining, and expandable details.
 
 use std::cell::RefCell;
-use std::io::{Read, Write};
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::core::{BOOL, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, HDC, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+};
+use windows::Win32::Storage::FileSystem::{
+    CopyFileExW, MoveFileExW, MoveFileWithProgressW, COPYFILE_FLAGS, COPYPROGRESSROUTINE_PROGRESS,
+    LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING,
+    PROGRESS_CANCEL, PROGRESS_CONTINUE,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
@@ -31,6 +39,34 @@ const TIMER_UI: usize = 1;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
+}
+
+fn fmt_speed(bps: f64) -> String {
+    if !bps.is_finite() || bps <= 0.5 {
+        return "0 B/s".into();
+    }
+    const GB: f64 = 1_073_741_824.0;
+    const MB: f64 = 1_048_576.0;
+    const KB: f64 = 1_024.0;
+    if bps >= GB {
+        format!("{:.2} GB/s", bps / GB)
+    } else if bps >= 100.0 * MB {
+        format!("{:.0} MB/s", bps / MB)
+    } else if bps >= MB {
+        format!("{:.1} MB/s", bps / MB)
+    } else if bps >= KB {
+        format!("{:.1} KB/s", bps / KB)
+    } else {
+        format!("{:.0} B/s", bps)
+    }
+}
+
+fn same_volume(a: &Path, b: &Path) -> bool {
+    let ap = a.to_string_lossy();
+    let bp = b.to_string_lossy();
+    let ab = ap.as_bytes();
+    let bb = bp.as_bytes();
+    ab.len() >= 2 && bb.len() >= 2 && ab[1] == b':' && bb[1] == b':' && ab[0].eq_ignore_ascii_case(&bb[0])
 }
 
 #[derive(Clone)]
@@ -64,9 +100,16 @@ struct AppState {
     w: f32,
     h: f32,
     details: bool,
+    demo: bool,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
+    live_bytes: Arc<AtomicU64>,
     snap: Arc<Mutex<ProgressSnap>>,
+    started_at: Instant,
+    last_sample_t: Instant,
+    last_sample_b: u64,
+    last_island_t: Instant,
+    finished_at: Option<Instant>,
     hover: Option<usize>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
@@ -77,15 +120,63 @@ thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
-fn collect_files(sources: &[PathBuf], dest_root: &Path) -> Vec<(PathBuf, PathBuf, u64)> {
+fn unique_dest(dest_root: &Path, name: &std::ffi::OsStr, is_dir: bool) -> PathBuf {
+    let base = dest_root.join(name);
+    if !base.exists() {
+        return base;
+    }
+    let name_s = name.to_string_lossy();
+    let (stem, ext) = if is_dir {
+        (name_s.as_ref(), "")
+    } else if let Some(dot) = name_s.rfind('.') {
+        if dot > 0 {
+            (&name_s[..dot], &name_s[dot..])
+        } else {
+            (name_s.as_ref(), "")
+        }
+    } else {
+        (name_s.as_ref(), "")
+    };
+    let first = dest_root.join(format!("{stem} - Copy{ext}"));
+    if !first.exists() {
+        return first;
+    }
+    for k in 2..=9999 {
+        let cand = dest_root.join(format!("{stem} - Copy ({k}){ext}"));
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    base
+}
+
+fn collect_files(sources: &[PathBuf], dest_root: &Path, is_move: bool) -> Vec<(PathBuf, PathBuf, u64)> {
     let mut out = Vec::new();
     for s in sources {
         let Some(name) = s.file_name() else { continue };
+        let dest_s = dest_root.to_string_lossy();
+        let same_dir = s.parent().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dest_s));
         if s.is_file() {
+            if is_move && same_dir {
+                continue;
+            }
+            let target = if !is_move && same_dir {
+                unique_dest(dest_root, name, false)
+            } else {
+                dest_root.join(name)
+            };
             let sz = s.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((s.clone(), dest_root.join(name), sz));
+            out.push((s.clone(), target, sz));
         } else if s.is_dir() {
-            let mut stack = vec![(s.clone(), dest_root.join(name))];
+            if is_move && same_dir {
+                continue;
+            }
+            let target_dir = if !is_move && same_dir {
+                unique_dest(dest_root, name, true)
+            } else {
+                dest_root.join(name)
+            };
+            let mut stack = vec![(s.clone(), target_dir)];
             while let Some((src_d, dst_d)) = stack.pop() {
                 let Ok(rd) = std::fs::read_dir(&src_d) else { continue };
                 for ent in rd.flatten() {
@@ -104,95 +195,229 @@ fn collect_files(sources: &[PathBuf], dest_root: &Path) -> Vec<(PathBuf, PathBuf
     out
 }
 
+struct ProgressCtx {
+    paused: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    live_bytes: Arc<AtomicU64>,
+    base_bytes: u64,
+}
+
+fn publish_island_transfer_async(is_move: bool, name: String, done: u64, total: u64, bps: f64) {
+    std::thread::spawn(move || {
+        let frac = if total > 0 { (done as f64 / total as f64).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let pct = (frac * 100.0).round() as u32;
+        let verb = if is_move { "Moving" } else { "Copying" };
+        let speed = if bps > 1.0 { fmt_speed(bps) } else { format!("{pct}%") };
+        let act = aether_island_sdk::Activity::new("aethercopy:transfer", "Aether Copy", format!("{verb} {name}"))
+            .category(aether_island_sdk::ActivityCategory::Transfer)
+            .priority(aether_island_sdk::ActivityPriority::High)
+            .subtitle(format!("{} / {} · {}", fmt_bytes(done), fmt_bytes(total), speed))
+            .badge(format!("{pct}%"))
+            .progress(frac)
+            .transient_ms(5000);
+        let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
+    });
+}
+
+fn notify_shell_dir(dir: &Path) {
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_UPDATEDIR, SHCNF_PATHW};
+    let w = to_wide_z(&dir.to_string_lossy());
+    unsafe {
+        SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Some(w.as_ptr() as *const c_void), None);
+    }
+}
+
+unsafe extern "system" fn copy_progress_cb(
+    _total_file_size: i64,
+    total_bytes_transferred: i64,
+    _stream_size: i64,
+    _stream_bytes_transferred: i64,
+    _stream_number: u32,
+    _callback_reason: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+    _source_file: HANDLE,
+    _dest_file: HANDLE,
+    data: *const c_void,
+) -> COPYPROGRESSROUTINE_PROGRESS {
+    if data.is_null() {
+        return PROGRESS_CONTINUE;
+    }
+    let ctx = &*(data as *const ProgressCtx);
+    if ctx.cancelled.load(Ordering::Relaxed) {
+        return PROGRESS_CANCEL;
+    }
+    while ctx.paused.load(Ordering::Relaxed) && !ctx.cancelled.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    if ctx.cancelled.load(Ordering::Relaxed) {
+        return PROGRESS_CANCEL;
+    }
+    // Lock-free atomic store (~2 ns): zero mutex contention and zero blocking IPC on the I/O hot path!
+    let done = ctx.base_bytes.saturating_add(total_bytes_transferred.max(0) as u64);
+    ctx.live_bytes.store(done, Ordering::Relaxed);
+    PROGRESS_CONTINUE
+}
+
 fn spawn_transfer(
     sources: Vec<PathBuf>,
     dest: PathBuf,
     is_move: bool,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
+    live_bytes: Arc<AtomicU64>,
     snap: Arc<Mutex<ProgressSnap>>,
 ) {
     std::thread::spawn(move || {
-        let jobs = collect_files(&sources, &dest);
-        let total_files = jobs.len();
+        let mut remaining_sources: Vec<PathBuf> = Vec::new();
+        let mut fast_moved_count: usize = 0;
+        let mut move_src_dirs: Vec<PathBuf> = Vec::new();
+
+        // Fast-path O(1) atomic directory rename when moving folders on the SAME volume!
+        if is_move {
+            let _ = std::fs::create_dir_all(&dest);
+            for s in &sources {
+                if cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some(name) = s.file_name() else { continue };
+                let dest_s = dest.to_string_lossy();
+                let same_dir = s.parent().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dest_s));
+                if same_dir {
+                    continue;
+                }
+                if s.is_dir() && same_volume(s, &dest) {
+                    let target = dest.join(name);
+                    if !target.exists() {
+                        let sw = to_wide_z(&s.to_string_lossy());
+                        let dw = to_wide_z(&target.to_string_lossy());
+                        if unsafe { MoveFileExW(pcw(&sw), pcw(&dw), MOVEFILE_REPLACE_EXISTING) }.is_ok() {
+                            fast_moved_count += 1;
+                            if let Ok(mut st) = snap.lock() {
+                                st.current_name = name.to_string_lossy().into_owned();
+                                st.done_files = fast_moved_count;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if s.is_dir() {
+                    move_src_dirs.push(s.clone());
+                }
+                remaining_sources.push(s.clone());
+            }
+        } else {
+            remaining_sources = sources.clone();
+        }
+
+        let jobs = collect_files(&remaining_sources, &dest, is_move);
+        let total_files = fast_moved_count + jobs.len();
         let total_bytes: u64 = jobs.iter().map(|j| j.2).sum();
         if let Ok(mut s) = snap.lock() {
-            s.total_files = total_files;
+            s.total_files = total_files.max(1);
             s.total_bytes = total_bytes;
+            s.done_files = fast_moved_count;
         }
-        let mut buf = vec![0u8; 512 * 1024];
         let mut done_bytes = 0u64;
-        let mut last_t = Instant::now();
-        let mut last_b = 0u64;
+        let mut ctx = ProgressCtx {
+            paused: Arc::clone(&paused),
+            cancelled: Arc::clone(&cancelled),
+            live_bytes: Arc::clone(&live_bytes),
+            base_bytes: 0,
+        };
 
-        for (idx, (src, dst, _sz)) in jobs.iter().enumerate() {
+        for (idx, (src, dst, sz)) in jobs.iter().enumerate() {
             if cancelled.load(Ordering::Relaxed) {
                 break;
             }
+            while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            if cancelled.load(Ordering::Relaxed) {
+                break;
+            }
+            let cur_name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            ctx.base_bytes = done_bytes;
             if let Ok(mut s) = snap.lock() {
-                s.current_name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                s.done_files = idx;
+                s.current_name = cur_name;
+                s.done_files = fast_moved_count + idx;
             }
             if let Some(parent) = dst.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let Ok(mut rf) = std::fs::File::open(src) else {
-                if let Ok(mut s) = snap.lock() {
-                    s.error = Some(format!("Could not read {}", src.display()));
+            let src_w = to_wide_z(&src.to_string_lossy());
+            let dst_w = to_wide_z(&dst.to_string_lossy());
+            let data_ptr = &ctx as *const ProgressCtx as *const c_void;
+
+            // Native Win32 kernel-cached transfer: NO WRITE_THROUGH / NO_BUFFERING so SSD/NVMe runs at full speed!
+            let ok = if is_move {
+                unsafe {
+                    MoveFileWithProgressW(
+                        pcw(&src_w),
+                        pcw(&dst_w),
+                        Some(copy_progress_cb),
+                        Some(data_ptr),
+                        MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING,
+                    )
                 }
-                continue;
+                .is_ok()
+            } else {
+                let mut cancel_flag = BOOL(0);
+                unsafe {
+                    CopyFileExW(
+                        pcw(&src_w),
+                        pcw(&dst_w),
+                        Some(copy_progress_cb),
+                        Some(data_ptr),
+                        Some(&mut cancel_flag),
+                        COPYFILE_FLAGS(0),
+                    )
+                }
+                .is_ok()
             };
-            let Ok(mut wf) = std::fs::File::create(dst) else {
+
+            if ok {
+                done_bytes = done_bytes.saturating_add(*sz);
+                live_bytes.store(done_bytes, Ordering::Relaxed);
                 if let Ok(mut s) = snap.lock() {
-                    s.error = Some(format!("Could not write {}", dst.display()));
+                    s.done_bytes = done_bytes;
+                    s.done_files = fast_moved_count + idx + 1;
                 }
-                continue;
-            };
-            loop {
-                if cancelled.load(Ordering::Relaxed) {
-                    let _ = std::fs::remove_file(dst);
-                    break;
+            } else if !cancelled.load(Ordering::Relaxed) {
+                if let Ok(mut s) = snap.lock() {
+                    s.error = Some(format!(
+                        "Could not {} {}",
+                        if is_move { "move" } else { "copy" },
+                        src.display()
+                    ));
                 }
-                while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(80));
-                    last_t = Instant::now();
-                    last_b = done_bytes;
-                }
-                match rf.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if wf.write_all(&buf[..n]).is_err() {
-                            break;
-                        }
-                        done_bytes += n as u64;
-                        let dt = last_t.elapsed().as_secs_f64();
-                        if dt >= 0.25 {
-                            let bps = (done_bytes.saturating_sub(last_b)) as f64 / dt;
-                            last_t = Instant::now();
-                            last_b = done_bytes;
-                            if let Ok(mut s) = snap.lock() {
-                                s.done_bytes = done_bytes;
-                                s.speed_bps = bps;
-                                s.history.push((bps / 1_048_576.0) as f32);
-                                if s.history.len() > 60 {
-                                    s.history.remove(0);
-                                }
-                            }
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            drop(wf);
-            drop(rf);
-            if is_move && !cancelled.load(Ordering::Relaxed) {
-                let _ = std::fs::remove_file(src);
             }
         }
 
+        // Remove empty source folders after a clean cross-volume move.
+        if is_move && !cancelled.load(Ordering::Relaxed) {
+            let has_err = snap.lock().is_ok_and(|s| s.error.is_some());
+            if !has_err {
+                for d in &move_src_dirs {
+                    let _ = std::fs::remove_dir_all(d);
+                }
+            }
+        }
+
+        notify_shell_dir(&dest);
+        if is_move {
+            if let Some(sp) = sources.first().and_then(|p| p.parent()) {
+                notify_shell_dir(sp);
+            }
+        }
+
+        std::thread::spawn(|| {
+            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
+                id: "aethercopy:transfer".into(),
+            });
+        });
+
         if let Ok(mut s) = snap.lock() {
             s.done_bytes = done_bytes;
-            s.done_files = if cancelled.load(Ordering::Relaxed) { s.done_files } else { total_files };
+            s.done_files = if cancelled.load(Ordering::Relaxed) { s.done_files } else { total_files.max(1) };
             s.cancelled = cancelled.load(Ordering::Relaxed);
             s.finished = true;
         }
@@ -203,7 +428,13 @@ impl AppState {
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit(hdc);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
         c.clear_transparent();
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -278,41 +509,84 @@ impl AppState {
             hits.push((r, h));
         }
 
-        // Speed graph + progress bar card (classic Win11 Explorer green area graph!)
-        let gr = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: 196.0 };
-        c.fill(gr, 8.0, card);
-        c.stroke(gr, 8.0, border, 1.0);
+        // Speed graph + progress bar card (crisp Win11 Explorer live green area graph)
+        let gr = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: 204.0 };
+        c.fill(gr, 9.0, card);
+        c.stroke(gr, 9.0, border, 1.0);
 
-        let speed_mb = snap.speed_bps / 1_048_576.0;
-        let spd_lbl = format!("Speed: {:.1} MB/s", speed_mb);
-        c.text(&spd_lbl, &f_sub, Rect { left: gr.left + 12.0, top: gr.top + 8.0, right: gr.right - 12.0, bottom: gr.top + 26.0 }, sub);
+        let spd_str = if paused {
+            "Paused".to_string()
+        } else if snap.speed_bps > 0.5 {
+            fmt_speed(snap.speed_bps)
+        } else if snap.finished {
+            "Complete".to_string()
+        } else {
+            "Calculating...".to_string()
+        };
+        let spd_lbl = format!("Speed: {spd_str}");
+        c.text(&spd_lbl, &f_body, Rect { left: gr.left + 12.0, top: gr.top + 8.0, right: gr.right - 110.0, bottom: gr.top + 26.0 }, text);
 
-        let plot = Rect { left: gr.left + 10.0, top: gr.top + 28.0, right: gr.right - 10.0, bottom: gr.bottom - 18.0 };
-        let max_v = snap.history.iter().copied().fold(10.0f32, f32::max);
+        // Auto-scaling Y-axis peak label on top-right of graph
+        let peak_mb = snap.history.iter().copied().fold(0.0f32, f32::max);
+        let max_v = (peak_mb * 1.18).max(0.25);
+        let peak_lbl = fmt_speed(max_v as f64 * 1_048_576.0);
+        c.text(&peak_lbl, &f_sub, Rect { left: gr.right - 108.0, top: gr.top + 9.0, right: gr.right - 12.0, bottom: gr.top + 26.0 }, sub);
+
+        let plot = Rect { left: gr.left + 10.0, top: gr.top + 30.0, right: gr.right - 10.0, bottom: gr.bottom - 20.0 };
+        // Subtle horizontal reference gridlines
+        let grid_c = if dark { rgba(255, 255, 255, 0.06) } else { rgba(15, 23, 42, 0.06) };
+        let mid_y = (plot.top + plot.bottom) * 0.5;
+        c.line(plot.left, plot.top, plot.right, plot.top, grid_c, 1.0);
+        c.line(plot.left, mid_y, plot.right, mid_y, grid_c, 1.0);
+        c.line(plot.left, plot.bottom, plot.right, plot.bottom, grid_c, 1.0);
+
         let norm: Vec<f32> = if snap.history.len() >= 2 {
             snap.history.iter().map(|&v| (v / max_v).clamp(0.0, 1.0)).collect()
+        } else if let Some(&v) = snap.history.first() {
+            let nv = (v / max_v).clamp(0.0, 1.0);
+            vec![nv * 0.5, nv]
         } else {
             vec![0.0, 0.0]
         };
         c.area_grad(plot, 4.0, &norm, green_top, green_bot, green, 2.0);
 
-        // Progress bar at bottom of graph card
-        let bar = Rect { left: gr.left + 10.0, top: gr.bottom - 12.0, right: gr.right - 10.0, bottom: gr.bottom - 6.0 };
-        c.fill(bar, 3.0, if dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) });
+        // Crisp progress bar at bottom of graph card
+        let bar = Rect { left: gr.left + 10.0, top: gr.bottom - 13.0, right: gr.right - 10.0, bottom: gr.bottom - 6.0 };
+        c.fill(bar, 3.5, if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.10) });
         let fw = (bar.right - bar.left) * frac;
         if fw > 1.0 {
-            c.fill(Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom }, 3.0, if paused { rgba(234, 178, 42, 1.0) } else { green });
+            c.fill(
+                Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom },
+                3.5,
+                if snap.error.is_some() {
+                    rgba(239, 68, 68, 1.0)
+                } else if paused {
+                    rgba(234, 178, 42, 1.0)
+                } else {
+                    green
+                },
+            );
         }
 
-        // Expandable details
-        let det_r = Rect { left: pad, top: 204.0, right: pad + 116.0, bottom: 230.0 };
+        // Expandable details + inline transfer bytes summary on the right
+        let det_r = Rect { left: pad, top: 214.0, right: pad + 118.0, bottom: 240.0 };
         let di = hits.len();
         c.fill(det_r, 5.0, if self.hover == Some(di) { btn_hov } else { btn_bg });
         c.stroke(det_r, 5.0, border, 1.0);
         c.text(if self.details { "\u{25B4} Fewer details" } else { "\u{25BE} More details" }, &f_btn, det_r, text);
         hits.push((det_r, Hit::ToggleDetails));
 
-        if self.details {
+        if snap.total_bytes > 0 {
+            let sum_s = format!("{} / {}", fmt_bytes(snap.done_bytes), fmt_bytes(snap.total_bytes));
+            c.text(&sum_s, &f_sub, Rect { left: det_r.right + 12.0, top: det_r.top + 4.0, right: self.w - pad, bottom: det_r.bottom }, sub);
+        }
+
+        if let Some(ref err) = snap.error {
+            let er = Rect { left: pad, top: 248.0, right: self.w - pad, bottom: 280.0 };
+            c.fill(er, 6.0, rgba(239, 68, 68, if dark { 0.22 } else { 0.12 }));
+            c.stroke(er, 6.0, rgba(239, 68, 68, 0.55), 1.0);
+            c.text(err, &f_sub, Rect { left: er.left + 10.0, top: er.top + 6.0, right: er.right - 10.0, bottom: er.bottom - 6.0 }, rgba(248, 113, 113, 1.0));
+        } else if self.details {
             let rem_bytes = snap.total_bytes.saturating_sub(snap.done_bytes);
             let rem_items = snap.total_files.saturating_sub(snap.done_files);
             let eta = if snap.speed_bps > 1024.0 && rem_bytes > 0 {
@@ -328,7 +602,7 @@ impl AppState {
                 ("Time remaining:", eta.as_str()),
             ];
             let rem_s = format!("{rem_items} ({})", fmt_bytes(rem_bytes));
-            let mut dy = 240.0;
+            let mut dy = 248.0;
             for (k, v) in rows {
                 c.text(k, &f_sub, Rect { left: pad, top: dy, right: pad + 115.0, bottom: dy + 20.0 }, sub);
                 c.text(v, &f_body, Rect { left: pad + 120.0, top: dy - 1.0, right: self.w - pad, bottom: dy + 20.0 }, text);
@@ -339,7 +613,6 @@ impl AppState {
         }
 
         self.hits = hits;
-        c.blit(hdc);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -367,7 +640,34 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        0x02E0 /* WM_DPICHANGED */ => {
+            let dpi = ((wp.0 & 0xFFFF) as u32).max(96);
+            let scale = dpi as f32 / 96.0;
+            if lp.0 != 0 {
+                let rc = *(lp.0 as *const RECT);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(200),
+                    (rc.bottom - rc.top).max(160),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.scale = scale;
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
         WM_SIZE => {
+            if wp.0 == 1 {
+                Canvas::release_cached_and_trim();
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
@@ -381,7 +681,69 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_TIMER => {
             if wp.0 == TIMER_UI {
-                let _ = InvalidateRect(Some(h), None, false);
+                let mut should_close = false;
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        if !st.demo {
+                            let paused = st.paused.load(Ordering::Relaxed);
+                            let live = st.live_bytes.load(Ordering::Relaxed);
+                            let dt = st.last_sample_t.elapsed().as_secs_f64();
+                            if let Ok(mut s) = st.snap.lock() {
+                                if live > s.done_bytes {
+                                    s.done_bytes = live;
+                                }
+                                if !s.finished && !paused && dt >= 0.10 {
+                                    let delta = s.done_bytes.saturating_sub(st.last_sample_b);
+                                    let inst = delta as f64 / dt;
+                                    let ema = if s.speed_bps <= 1.0 {
+                                        inst
+                                    } else {
+                                        s.speed_bps * 0.50 + inst * 0.50
+                                    };
+                                    s.speed_bps = ema;
+                                    s.history.push((ema / 1_048_576.0) as f32);
+                                    if s.history.len() > 60 {
+                                        s.history.remove(0);
+                                    }
+                                    st.last_sample_t = Instant::now();
+                                    st.last_sample_b = s.done_bytes;
+                                    if st.last_island_t.elapsed() >= Duration::from_millis(400) {
+                                        st.last_island_t = Instant::now();
+                                        publish_island_transfer_async(
+                                            s.is_move,
+                                            s.current_name.clone(),
+                                            s.done_bytes,
+                                            s.total_bytes,
+                                            ema,
+                                        );
+                                    }
+                                } else if paused {
+                                    st.last_sample_t = Instant::now();
+                                    st.last_sample_b = s.done_bytes;
+                                }
+                                if s.finished {
+                                    if s.speed_bps <= 1.0 && s.done_bytes > 0 {
+                                        let tot_dt = st.started_at.elapsed().as_secs_f64().max(0.01);
+                                        let spd = s.done_bytes as f64 / tot_dt;
+                                        s.speed_bps = spd;
+                                        s.history.push((spd / 1_048_576.0) as f32);
+                                    }
+                                    if !s.cancelled && s.error.is_none() {
+                                        let fin_t = *st.finished_at.get_or_insert_with(Instant::now);
+                                        if fin_t.elapsed() >= Duration::from_millis(380) {
+                                            should_close = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+                if should_close {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                } else {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
             }
             return LRESULT(0);
         }
@@ -511,6 +873,20 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
+    let pw = (530.0 * scale).round() as i32;
+    let ph = (372.0 * scale).round() as i32;
+    let (wx, wy) = unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let wa = mi.rcWork;
+            (wa.left + ((wa.right - wa.left) - pw) / 2, wa.top + ((wa.bottom - wa.top) - ph) / 2)
+        } else {
+            (CW_USEDEFAULT, CW_USEDEFAULT)
+        }
+    };
     let title_w = to_wide_z(if is_move { "Moving files" } else { "Copying files" });
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
@@ -518,10 +894,10 @@ pub fn run() -> i32 {
             pcw(&cls_w),
             pcw(&title_w),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            (520.0 * scale).round() as i32,
-            (360.0 * scale).round() as i32,
+            wx,
+            wy,
+            pw,
+            ph,
             None,
             None,
             Some(inst.into()),
@@ -536,7 +912,7 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-        let _ = SetTimer(Some(hwnd), TIMER_UI, 150, None);
+        let _ = SetTimer(Some(hwnd), TIMER_UI, 120, None);
     }
 
     let mut cr = RECT::default();
@@ -545,8 +921,10 @@ pub fn run() -> i32 {
 
     let paused = Arc::new(AtomicBool::new(false));
     let cancelled = Arc::new(AtomicBool::new(false));
+    let live_bytes = Arc::new(AtomicU64::new(0));
+    let is_demo = demo || sources.is_empty() || dest.is_none();
 
-    let init_snap = if demo || sources.is_empty() || dest.is_none() {
+    let init_snap = if is_demo {
         ProgressSnap {
             is_move,
             from_label: "Downloads".into(),
@@ -586,7 +964,7 @@ pub fn run() -> i32 {
             total_bytes: 0,
             done_bytes: 0,
             speed_bps: 0.0,
-            history: Vec::new(),
+            history: vec![0.0],
             finished: false,
             cancelled: false,
             error: None,
@@ -594,12 +972,21 @@ pub fn run() -> i32 {
     };
 
     let snap = Arc::new(Mutex::new(init_snap));
-    if !demo && !sources.is_empty() {
+    if !is_demo {
         if let Some(d) = dest {
-            spawn_transfer(sources, d, is_move, Arc::clone(&paused), Arc::clone(&cancelled), Arc::clone(&snap));
+            spawn_transfer(
+                sources,
+                d,
+                is_move,
+                Arc::clone(&paused),
+                Arc::clone(&cancelled),
+                Arc::clone(&live_bytes),
+                Arc::clone(&snap),
+            );
         }
     }
 
+    let now = Instant::now();
     STATE.with(|c| {
         *c.borrow_mut() = Some(Box::new(AppState {
             hwnd,
@@ -608,9 +995,16 @@ pub fn run() -> i32 {
             w: (cr.right as f32 / wdpi).max(1.0),
             h: (cr.bottom as f32 / wdpi).max(1.0),
             details: true,
+            demo: is_demo,
             paused,
             cancelled,
+            live_bytes,
             snap,
+            started_at: now,
+            last_sample_t: now,
+            last_sample_b: 0,
+            last_island_t: now - Duration::from_secs(1),
+            finished_at: None,
             hover: None,
             hits: Vec::new(),
             tracking: false,

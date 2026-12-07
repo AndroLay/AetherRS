@@ -367,10 +367,12 @@ pub(super) fn redraw(h: HWND) {
 }
 
 fn trim_working_set() {
-    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    // SAFETY: asking Windows to trim idle pages of the current process is always safe.
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    // SAFETY: compact freed heap blocks without forcing active pages into Windows Memory Compression.
     unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
     }
 }
 
@@ -1272,8 +1274,27 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         if !mem.is_invalid() {
             if let Ok(bmp) = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
                 let old = SelectObject(mem, bmp.into());
+                // Pre-fill DIB with the field background color (alpha 0xFF) so un-erased regions never go black.
+                if !bits.is_null() {
+                    let bg = with_app(|a| {
+                        let c = a.pal.field;
+                        0xFF00_0000u32
+                            | (((c.r * 255.0).round() as u32 & 0xFF) << 16)
+                            | (((c.g * 255.0).round() as u32 & 0xFF) << 8)
+                            | ((c.b * 255.0).round() as u32 & 0xFF)
+                    })
+                    .unwrap_or(0xFF202020);
+                    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
+                    px.fill(bg);
+                }
                 // Call the original EDIT proc to paint into our 32-bit DIB, then force alpha = 0xFF.
-                CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, WM_PRINTCLIENT, WPARAM(mem.0 as usize), LPARAM(PRF_CLIENT as isize));
+                CallWindowProcW(
+                    std::mem::transmute::<isize, WNDPROC>(prev),
+                    h,
+                    WM_PRINTCLIENT,
+                    WPARAM(mem.0 as usize),
+                    LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize),
+                );
                 if !bits.is_null() {
                     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
                     for p in px.iter_mut() {
@@ -1322,7 +1343,30 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         return LRESULT(0);
     }
     // SAFETY: the original procedure was stored when the subclass was installed.
-    CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, m, wp, lp)
+    let res = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, m, wp, lp);
+    // Win32 EDIT updates selection highlights (double-click, drag, Ctrl+A, focus, typing) directly via GetDC,
+    // which zeroes alpha on DWM Mica surfaces and turns selection into an opaque black block over text.
+    // Force an immediate alpha-clean WM_PAINT right after any selection/text/focus event.
+    if matches!(
+        m,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_MOUSEMOVE
+            | WM_KEYDOWN
+            | WM_KEYUP
+            | WM_CHAR
+            | WM_SETFOCUS
+            | WM_KILLFOCUS
+            | WM_PASTE
+            | WM_CUT
+            | WM_CLEAR
+            | 0x00B1 // EM_SETSEL
+    ) {
+        let _ = InvalidateRect(Some(h), None, false);
+        let _ = UpdateWindow(h);
+    }
+    res
 }
 
 fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
@@ -1332,7 +1376,7 @@ fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
             WINDOW_EX_STYLE(0),
             w!("EDIT"),
             PCWSTR::null(),
-            WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             0,
             0,
             10,
@@ -1343,6 +1387,7 @@ fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
             None,
         )
         .unwrap_or_default();
+        let _ = windows::Win32::UI::Controls::SetWindowTheme(e, w!("DarkMode_Explorer"), PCWSTR::null());
         let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
         let c = crate::wide::to_wide_z(cue);
         let _ = SendMessageW(e, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(c.as_ptr() as isize)));

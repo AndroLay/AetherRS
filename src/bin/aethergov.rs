@@ -52,13 +52,29 @@ extern "system" {
 }
 
 const ACCESS: u32 = 0x1600; // SET_INFORMATION | QUERY_INFORMATION | QUERY_LIMITED_INFORMATION
-const TURUN_SETELAH: u32 = 3; // putaran tenang berturut-turut sebelum tingkat diturunkan
-const NAMA_TINGKAT: [&str; 3] = ["normal", "tekanan", "darurat"];
-const NAMA_TUGAS: &str = "Andro-Penjaga-Sumber-Daya";
+const TURUN_SETELAH: u32 = 3; // consecutive quiet rounds before stepping down
+const NAMA_TINGKAT: [&str; 3] = ["normal", "pressure", "emergency"];
+const NAMA_TUGAS: &str = "AetherRS-ResourceGovernor";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn ini_path() -> PathBuf {
+    exe_dir().join("settings.ini")
+}
+
 fn load_config() -> GovernorConfig {
-    GovernorConfig::load_from_ini(&exe_dir().join("settings.ini"))
+    GovernorConfig::load_from_ini(&ini_path())
+}
+
+fn is_fullscreen_busy() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    unsafe {
+        matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_RUNNING_D3D_FULL_SCREEN) | Ok(QUNS_BUSY)
+        )
+    }
 }
 
 // Tidak pernah dibatasi (nama proses huruf kecil tanpa .exe)
@@ -126,11 +142,11 @@ const TEMPLATE_TUGAS: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
 // ---------- utilitas ----------
 
 fn dir_kerja() -> PathBuf {
-    let dir = std::env::var_os("USERPROFILE")
+    let dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Documents")
-        .join("optimasi-backup");
+        .unwrap_or_else(exe_dir)
+        .join("AetherRS")
+        .join("logs");
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -139,7 +155,7 @@ fn catat(teks: &str) {
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir_kerja().join("governor-log.txt"))
+        .open(dir_kerja().join("governor.log"))
     {
         let _ = writeln!(f, "{} | {}", timestamp(), teks);
     }
@@ -359,16 +375,18 @@ struct Hasil {
     ditolak: u32,
 }
 
-fn putaran(cache: &mut HashMap<String, String>, tingkat: usize, cfg: &GovernorConfig) -> Hasil {
+fn putaran(cache: &mut HashMap<(u32, u64), (u8, u8, u8)>, tingkat: usize, cfg: &GovernorConfig) -> Hasil {
     let daftar = daftar_proses();
     let fokus = nama_fokus(&daftar);
+    let fs_busy = is_fullscreen_busy();
     let saya = std::process::id();
-    let mut baru: HashMap<String, String> = HashMap::new();
+    let mut baru: HashMap<(u32, u64), (u8, u8, u8)> = HashMap::with_capacity(cache.len().max(32));
     let mut hasil = Hasil { diatur: 0, ditolak: 0 };
-    let flags_sig = format!("{}{}{}", cfg.eco_qos as u8, cfg.mem_priority as u8, cfg.gpu_priority as u8);
+    let flags_bits: u8 = (cfg.eco_qos as u8) | ((cfg.mem_priority as u8) << 1) | ((cfg.gpu_priority as u8) << 2);
     for p in daftar.iter().filter(|p| p.pid != saya) {
-        // Semua proses dengan nama sama dengan jendela fokus dianggap satu aplikasi (mis. proses konten Zen)
-        let peran = if p.nama == fokus || KEBAL.contains(&p.nama.as_str()) { "aktif" } else { "latar" };
+        // Protect focused apps, fullscreen games/video (D3D/QUNS_BUSY), and exempt system/launcher processes.
+        let is_active = p.nama == fokus || (fs_busy && p.nama == fokus) || KEBAL.contains(&p.nama.as_str());
+        let peran = if is_active { "aktif" } else { "latar" };
         let Some(h) = buka(p.pid) else {
             hasil.ditolak += 1;
             continue;
@@ -377,8 +395,8 @@ fn putaran(cache: &mut HashMap<String, String>, tingkat: usize, cfg: &GovernorCo
             tutup(h);
             continue;
         };
-        let kunci = format!("{}:{}", p.pid, mulai);
-        let cek = format!("{peran}|{tingkat}|{flags_sig}");
+        let kunci = (p.pid, mulai);
+        let cek = (u8::from(is_active), tingkat as u8, flags_bits);
         let sama = cache.get(&kunci) == Some(&cek);
         baru.insert(kunci, cek);
         if !sama {
@@ -429,7 +447,7 @@ fn cmd_status() {
     );
     let status_tugas = if tugas_ada() { "terpasang" } else { "belum dipasang" };
     println!("Tugas saat logon           : {status_tugas}");
-    if let Ok(isi) = fs::read_to_string(dir_kerja().join("governor-log.txt")) {
+    if let Ok(isi) = fs::read_to_string(dir_kerja().join("governor.log")) {
         let baris: Vec<&str> = isi.lines().collect();
         if !baris.is_empty() {
             println!("Log terakhir:");
@@ -544,13 +562,31 @@ fn cmd_run(tersembunyi: bool) {
     if tersembunyi {
         sembunyikan_konsol();
     }
+    // Single-instance mutex (also probed cheaply via OpenMutexW from AetherRS Settings).
+    let _gov_mutex = unsafe {
+        let name: Vec<u16> = "Local\\AetherRS-ResourceGovernor-Running\0".encode_utf16().collect();
+        let h = windows::Win32::System::Threading::CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr()));
+        if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
+            if let Ok(m) = h {
+                let _ = CloseHandle(m);
+            }
+            return;
+        }
+        h.ok()
+    };
     catat(&format!("Run mulai (PID {})", std::process::id()));
     let mut tingkat = 0usize;
     let mut tenang = 0u32;
     let mut galat_akhir = String::new();
-    let mut cache: HashMap<String, String> = HashMap::new();
+    let mut cache: HashMap<(u32, u64), (u8, u8, u8)> = HashMap::new();
+    let mut cfg = load_config();
+    let mut last_ini_mtime = fs::metadata(ini_path()).and_then(|m| m.modified()).ok();
     loop {
-        let cfg = load_config();
+        let cur_mtime = fs::metadata(ini_path()).and_then(|m| m.modified()).ok();
+        if cur_mtime != last_ini_mtime {
+            last_ini_mtime = cur_mtime;
+            cfg = load_config();
+        }
         if cfg.profile == GovernorProfile::Off {
             if !cache.is_empty() {
                 let n = pulihkan_semua();
@@ -654,6 +690,7 @@ fn cmd_uninstall() {
 }
 
 fn main() {
+    aether_rs::crash::install_crash_hook("aethergov");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let perintah = args.first().map(|s| s.as_str()).unwrap_or("status");
     let tersembunyi = args.iter().any(|a| a == "--tersembunyi");

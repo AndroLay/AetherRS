@@ -23,10 +23,11 @@ use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY,
     KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, RRF_RT_REG_BINARY,
 };
-use windows::Win32::System::SystemInformation::{GetTickCount, GetWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
+use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
-    CreateMutexW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, OpenProcess,
-    QueryFullProcessImageNameW, SetProcessWorkingSetSize, Sleep, WaitForSingleObject,
+    CreateMutexW, CreateProcessW, GetExitCodeProcess, OpenProcess,
+    QueryFullProcessImageNameW, Sleep, WaitForSingleObject,
     INFINITE, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
     PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW, TerminateProcess,
 };
@@ -779,7 +780,7 @@ fn temp_explorer_session() -> bool {
         }
     }
     log("explorer sementara: menunggu semua app UWP ditutup");
-    let start = unsafe { GetTickCount() };
+    let start: u64 = unsafe { GetTickCount64() };
     let mut seen = false;
     let mut idle_ms: u32 = 0;
     loop {
@@ -801,7 +802,7 @@ fn temp_explorer_session() -> bool {
         } else {
             idle_ms += 2000;
         }
-        let elapsed = unsafe { GetTickCount() }.wrapping_sub(start);
+        let elapsed = unsafe { GetTickCount64() }.saturating_sub(start);
         if (seen && idle_ms >= 20_000) || (!seen && elapsed >= 60_000) {
             break;
         }
@@ -819,6 +820,7 @@ fn temp_explorer_session() -> bool {
 
 /// Titik masuk (`wWinMain`, aetherboot.c 348–415): peluncur login untuk mode shell penuh.
 fn main() {
+    aether_rs::crash::install_crash_hook("aetherboot");
     let name = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&name)) };
     let last = unsafe { GetLastError() };
@@ -874,7 +876,7 @@ fn main() {
         }
     ));
     let mut restarts: u32 = 0;
-    let mut window_start = unsafe { GetTickCount() };
+    let mut window_start: u64 = unsafe { GetTickCount64() };
     loop {
         wait_while_updating();
         let mut shell_proc = adopt_running_shell();
@@ -894,7 +896,7 @@ fn main() {
             start_explorer("shell gagal dijalankan");
             break;
         };
-        let shell_started = unsafe { GetTickCount() };
+        let shell_started: u64 = unsafe { GetTickCount64() };
         if !startup_done {
             startup_done = true;
             let mut i: u32 = 0;
@@ -911,9 +913,12 @@ fn main() {
                 i += 1;
             }
         }
-        // Always trim boot supervisor's working set before sleeping on WaitForSingleObject
-        // (previously skipped on --switch / --switch --login, leaving ~8 MB resident).
-        let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+        // Compact freed heap segments before blocking on WaitForSingleObject without spiking Memory Compression.
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                let _ = HeapCompact(heap, HEAP_FLAGS(0));
+            }
+        }
         let _ = unsafe { WaitForSingleObject(p, INFINITE) };
         // Dibaca SEGERA: deploy memasang file dalam < 1 dtk lalu menghapus penanda; dulu dibaca setelah Sleep(500)
         // dan sering sudah 0, sehingga deploy terbaca "ditutup pengguna" dan Explorer dijalankan (2026-11-19).
@@ -926,7 +931,7 @@ fn main() {
         if shutting_down != 0 {
             break;
         }
-        let alive_ms = unsafe { GetTickCount() }.wrapping_sub(shell_started);
+        let alive_ms = unsafe { GetTickCount64() }.saturating_sub(shell_started);
         log(&format!(
             "shell berakhir: kode=0x{:08X}, hidup {} dtk, Updating={}, deploy={}",
             code,
@@ -952,7 +957,7 @@ fn main() {
                 del_value(OUR_KEY, "TempExplorer");
                 if temp_explorer_session() {
                     restarts = 0;
-                    window_start = unsafe { GetTickCount() };
+                    window_start = unsafe { GetTickCount64() };
                     continue; // kembali ke mode shell penuh: loop menjalankan aethershell --shell
                 }
                 break; // tetap di Explorer (peralihan balik gagal atau sesi berakhir)
@@ -968,10 +973,10 @@ fn main() {
             log(&format!("shell keluar kode 0 setelah {alive_ms} ms (terlalu cepat); dianggap gagal start"));
         }
         log(&format!("shell keluar kode=0x{:08X} setelah {} ms", code, alive_ms));
-        let now = unsafe { GetTickCount() };
-        if now.wrapping_sub(window_start) > 120_000 {
+        let now = unsafe { GetTickCount64() };
+        if now.saturating_sub(window_start) > 120_000 {
             restarts = 0;
-            window_start = unsafe { GetTickCount() };
+            window_start = unsafe { GetTickCount64() };
         }
         restarts += 1;
         if restarts > 3 {

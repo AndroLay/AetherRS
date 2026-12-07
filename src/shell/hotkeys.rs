@@ -11,7 +11,7 @@ use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
 use windows::Win32::System::Threading::{CreateThread, GetProcessId, OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS, THREAD_CREATION_FLAGS};
 use windows::Win32::UI::Shell::{AssocQueryStringW, ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem, SHGetKnownFolderPath, ShellExecuteW, AO_NONE, ASSOCF_IS_PROTOCOL, ASSOCSTR_APPID, FOLDERID_Screenshots, KF_FLAG_CREATE, SIGDN_NORMALDISPLAY};
 use windows::Win32::Graphics::Dwm::{DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE};
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::Media::Audio::{eCapture, eCommunications, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Graphics::Imaging::{GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapEncoderNoCache};
@@ -518,6 +518,27 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     true
 }
 
+static LAST_OPENED_FILE: std::sync::Mutex<(String, u64)> = std::sync::Mutex::new((String::new(), 0));
+
+/// Record a file path that the shell is about to open so `hijack_broken_openwith` can recover it
+/// if Windows COM-activates `OpenWith.exe -Embedding` without passing the path on the command line.
+pub fn record_opened_file(path: &str) {
+    if let Ok(mut g) = LAST_OPENED_FILE.lock() {
+        *g = (path.to_string(), unsafe { windows::Win32::System::SystemInformation::GetTickCount64() });
+    }
+}
+
+/// Return the most recently opened file path if recorded within `max_age_ms`.
+pub fn recent_opened_file(max_age_ms: u64) -> Option<String> {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let g = LAST_OPENED_FILE.lock().ok()?;
+    if !g.0.is_empty() && now.saturating_sub(g.1) <= max_age_ms && std::path::Path::new(&g.0).is_file() {
+        Some(g.0.clone())
+    } else {
+        None
+    }
+}
+
 /// `ShellOpen(target)` without arguments (used by Rust callers). An empty target is ignored.
 pub fn shell_open(target: &str) {
     shell_open_with(target, None);
@@ -528,9 +549,38 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     if target.is_empty() {
         return;
     }
-    // Pictures, text files, and other types with a switched-on AetherRS app open there (AetherRS Settings > Apps).
-    if args.is_none() && crate::apps::open_file(target) {
+    if target.eq_ignore_ascii_case("ms-settings:nightlight") {
+        crate::shell::nightlight::open_settings();
         return;
+    }
+    // Pictures, text files, and other types: honor user's explicit "Always" default first,
+    // then enabled AetherRS replacement apps, then silent ShellExecuteExW(NO_UI) -> AetherRS Open With picker.
+    let mut is_plain_file = false;
+    if args.is_none() {
+        let p = std::path::Path::new(target);
+        if p.is_file() {
+            record_opened_file(target);
+            let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+            is_plain_file = !matches!(
+                ext.as_str(),
+                "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr"
+            );
+            if is_plain_file {
+                if crate::files::openwith::open_with_user_default(HWND::default(), p) {
+                    return;
+                }
+                if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(target) {
+                    return;
+                }
+                if !crate::files::openwith::has_default_assoc(p) {
+                    let exe = crate::log::exe_dir().join("aetherfiles.exe");
+                    if exe.is_file() {
+                        let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
+                        return;
+                    }
+                }
+            }
+        }
     }
     // Built-in Windows apps replaced by switched-on AetherRS apps (Task Manager, Disk Cleanup, Notepad, Calculator, Clock).
     if crate::apps::open_builtin(target, args) {
@@ -544,6 +594,29 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
         return;
     }
     if SHELL_MODE.get() && shell_mode_open(target, args) {
+        return;
+    }
+    if is_plain_file {
+        // Use SEE_MASK_FLAG_NO_UI so broken/stale defaults never spawn broken Windows 11 OpenWith.exe.
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+        let verb = to_wide_z("open");
+        let file_w = to_wide_z(target);
+        let dir = std::path::Path::new(target).parent().map(|d| to_wide_z(&d.to_string_lossy()));
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+            lpVerb: pcw(&verb),
+            lpFile: pcw(&file_w),
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if unsafe { ShellExecuteExW(&mut sei) }.is_err() {
+            let exe = crate::log::exe_dir().join("aetherfiles.exe");
+            if exe.is_file() {
+                let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
+            }
+        }
         return;
     }
     let r = shell_exec(None, target, args, None);
@@ -906,7 +979,7 @@ fn hk_calendar() {
 // Topmost window holding a DWM thumbnail of the AetherRS desktop (DESK). Source: g_hkPeekWnd, g_hkPeekTh, g_hkPeekT0.
 static HK_PEEK_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static HK_PEEK_TH: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
-static HK_PEEK_T0: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+static HK_PEEK_T0: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 static HK_PEEK_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
 /// HkPeekEnd: release the DWM thumbnail then destroy the peek window.
@@ -929,7 +1002,7 @@ fn hk_peek_end() {
 unsafe extern "system" fn hk_peek_tick(h: HWND, _msg: u32, id: usize, _time: u32) {
     // SAFETY: GetAsyncKeyState and GetTickCount have no preconditions.
     let held = unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } < 0 || unsafe { GetAsyncKeyState(VK_RWIN.0 as i32) } < 0;
-    if held && unsafe { GetTickCount() }.wrapping_sub(HK_PEEK_T0.get()) < 20000 {
+    if held && unsafe { GetTickCount64() }.saturating_sub(HK_PEEK_T0.get()) < 20000 {
         return;
     }
     // SAFETY: h and id come from SetTimer in hk_peek.
@@ -1030,7 +1103,7 @@ fn hk_peek() {
     // SAFETY: hwnd is the window just created.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     // SAFETY: GetTickCount has no preconditions.
-    HK_PEEK_T0.set(unsafe { GetTickCount() });
+    HK_PEEK_T0.set(unsafe { GetTickCount64() });
     // SAFETY: hwnd is valid; hk_peek_tick is compatible with TIMERPROC.
     let _ = unsafe { SetTimer(Some(hwnd), 1, 50, Some(hk_peek_tick)) };
 }
@@ -1390,8 +1463,8 @@ fn hk_color_filter() {
 /// Ignored when the hook just handled it (less than 600 ms ago).
 pub fn hk_task_list() {
     // SAFETY: GetTickCount has no preconditions.
-    let now = unsafe { GetTickCount() };
-    if now.wrapping_sub(WIN_KEY_TICK.get()) < 600 {
+    let now = unsafe { GetTickCount64() };
+    if now.saturating_sub(WIN_KEY_TICK.get()) < 600 {
         return;
     }
     let a = w12_start_shortcut_action(
@@ -1656,7 +1729,7 @@ pub fn hotkey_run(id: i32) -> bool {
         }
         HK_START => {
             // SAFETY: GetTickCount has no preconditions.
-            WIN_KEY_TICK.set(unsafe { GetTickCount() });
+            WIN_KEY_TICK.set(unsafe { GetTickCount64() });
             // PORT: start_from_key takes an i32 (core_c4b.rs:431).
             start_from_key(def.arg as i32);
         }

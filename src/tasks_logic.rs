@@ -396,7 +396,7 @@ pub fn w12_snap_next(state: i32, key: i32) -> i32 {
         [W12SN_LEFT, W12SN_RESTORED, W12SN_TL, W12SN_BL],     // LEFT
         [W12SN_RESTORED, W12SN_RIGHT, W12SN_TR, W12SN_BR],    // RIGHT
         [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_RESTORED], // MAX
-        [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_MIN],      // MIN (sama dengan RESTORED)
+        [W12SN_LEFT, W12SN_RIGHT, W12SN_RESTORED, W12SN_MIN], // MIN -> Up restores first like Windows 11
         [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_LEFT],          // TL
         [W12SN_BL, W12SN_BR, W12SN_LEFT, W12SN_MIN],          // BL
         [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_RIGHT],         // TR

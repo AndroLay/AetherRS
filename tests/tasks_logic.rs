@@ -170,7 +170,7 @@ fn snap_next() {
         (W12SN_MAX, W12SK_DOWN, W12SN_RESTORED),
         (W12SN_MIN, W12SK_LEFT, W12SN_LEFT),
         (W12SN_MIN, W12SK_RIGHT, W12SN_RIGHT),
-        (W12SN_MIN, W12SK_UP, W12SN_MAX),
+        (W12SN_MIN, W12SK_UP, W12SN_RESTORED),
         (W12SN_MIN, W12SK_DOWN, W12SN_MIN),
     ];
     for (state, key, expect) in kasus {

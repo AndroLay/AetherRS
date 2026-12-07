@@ -83,18 +83,291 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
     s
 }
 
-/// Returns `true` if Windows currently has a default association registered for `file_path`'s extension.
+/// Returns `true` if `file_path` should be opened by an AetherRS replacement app on default `open`,
+/// respecting any 3rd-party default app the user explicitly configured (e.g. mpv, VLC, Photoshop).
+pub fn should_aether_handle_open(file_path: &Path) -> bool {
+    let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
+        return false;
+    };
+    let Some(def) = default_app_name(&format!(".{ext}")) else {
+        return true;
+    };
+    let low = def.trim().to_ascii_lowercase();
+    low.is_empty()
+        || low.starts_with("aetherrs")
+        || low == "photos"
+        || low == "microsoft photos"
+        || low == "windows photo viewer"
+        || low == "media player"
+        || low == "windows media player"
+        || low == "windows media player legacy"
+        || low == "movies & tv"
+        || low == "films & tv"
+        || low == "notepad"
+        || low == "paint"
+}
+
+/// Expand `%ENVVAR%` in a Windows path string.
+fn expand_env_str(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let w = to_wide_z(s);
+    let mut buf = [0u16; 1024];
+    let n = unsafe {
+        windows::Win32::System::Environment::ExpandEnvironmentStringsW(pcw(&w), Some(&mut buf))
+    } as usize;
+    if n > 1 && n <= buf.len() {
+        String::from_utf16_lossy(&buf[..n - 1])
+    } else {
+        s.to_string()
+    }
+}
+
+/// Parse `"C:\path\app.exe",0` or `%SystemRoot%\app.exe,-101` into `(clean_path, optional_index)`.
+fn split_icon_spec(raw: &str) -> (String, Option<i32>) {
+    let expanded = expand_env_str(raw.trim());
+    let s = expanded.trim();
+    if let Some((left, right)) = s.rsplit_once(',') {
+        if let Ok(idx) = right.trim().parse::<i32>() {
+            return (left.trim().trim_matches('"').to_string(), Some(idx));
+        }
+    }
+    (s.trim_matches('"').to_string(), None)
+}
+
+/// Resolve the real executable path for an `AssocApp` from `raw_name`, `icon_path`, App Paths,
+/// `Applications\<name>\shell\open\command`, or `PATH`.
+fn resolve_app_exe(raw_name: &str, icon_path: &str) -> Option<String> {
+    let raw = expand_env_str(raw_name.trim().trim_matches('"'));
+    if !raw.is_empty() && Path::new(&raw).is_file() {
+        return Some(raw);
+    }
+    let (icon_clean, _) = split_icon_spec(icon_path);
+    if !icon_clean.is_empty()
+        && icon_clean.to_ascii_lowercase().ends_with(".exe")
+        && Path::new(&icon_clean).is_file()
+    {
+        return Some(icon_clean);
+    }
+    let exe_leaf = Path::new(&raw).file_name().and_then(|n| n.to_str()).unwrap_or(&raw);
+    if exe_leaf.to_ascii_lowercase().ends_with(".exe") {
+        // 1. App Paths in HKCU / HKLM
+        let sub = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_leaf}");
+        let sub_w = to_wide_z(&sub);
+        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            let mut hk = HKEY::default();
+            if unsafe { RegOpenKeyExW(root, pcw(&sub_w), Some(0), KEY_READ, &mut hk) }.is_ok() {
+                let p = reg_read_default_str(hk);
+                let _ = unsafe { RegCloseKey(hk) };
+                if let Some(p) = p {
+                    let ep = expand_env_str(p.trim().trim_matches('"'));
+                    if Path::new(&ep).is_file() {
+                        return Some(ep);
+                    }
+                }
+            }
+        }
+        // 2. HKCR\Applications\<exe>\shell\open\command
+        let app_cmd = format!(r"Applications\{exe_leaf}\shell\open\command");
+        let app_cmd_w = to_wide_z(&app_cmd);
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(windows::Win32::System::Registry::HKEY_CLASSES_ROOT, pcw(&app_cmd_w), Some(0), KEY_READ, &mut hk) }.is_ok() {
+            let cmd = reg_read_default_str(hk);
+            let _ = unsafe { RegCloseKey(hk) };
+            if let Some(cmd) = cmd {
+                let c = cmd.trim();
+                let exe = if let Some(rest) = c.strip_prefix('"') {
+                    rest.split('"').next().unwrap_or("")
+                } else {
+                    c.split_whitespace().next().unwrap_or("")
+                };
+                let ep = expand_env_str(exe);
+                if Path::new(&ep).is_file() {
+                    return Some(ep);
+                }
+            }
+        }
+        // 3. Search PATH (handles scoop/winget/choco apps like mpv.exe)
+        if let Ok(path_env) = std::env::var("PATH") {
+            for dir in path_env.split(';') {
+                let d = dir.trim();
+                if d.is_empty() {
+                    continue;
+                }
+                let cand = Path::new(d).join(exe_leaf);
+                if cand.is_file() {
+                    return Some(cand.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+const USER_ASSOC_KEY: &str = r"Software\AetherRS\FileAssoc";
+
+/// Read our per-user "Always" override for `file_path`'s extension (`HKCU\Software\AetherRS\FileAssoc\.ext`).
+/// Returns `(exe_path, ui_name)` when the saved executable still exists on disk.
+fn user_default_exe(file_path: &Path) -> Option<(String, String)> {
+    let ext = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty())?;
+    let val = crate::reg::get_string(USER_ASSOC_KEY, &format!(".{}", ext.to_ascii_lowercase()))?;
+    let (exe, ui) = val.split_once('|').unwrap_or((val.as_str(), ""));
+    let exe = exe.trim();
+    if !exe.is_empty() && Path::new(exe).is_file() {
+        Some((exe.to_string(), ui.trim().to_string()))
+    } else {
+        None
+    }
+}
+
+/// Persist the user's explicit "Always" default app choice so changing defaults works reliably
+/// for ALL file types even when Windows 11's UserChoice hash blocks HKCU\Software\Classes writes.
+fn save_user_default(file_path: &Path, exe_path: &str, ui_name: &str) {
+    let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
+        return;
+    };
+    let val = format!("{exe_path}|{ui_name}");
+    let _ = crate::reg::set_string(USER_ASSOC_KEY, &format!(".{}", ext.to_ascii_lowercase()), &val);
+}
+
+/// Open `file_path` using the user's saved AetherRS "Always" default app, if one is set.
+pub fn open_with_user_default(owner: HWND, file_path: &Path) -> bool {
+    let Some((exe, _)) = user_default_exe(file_path) else {
+        return false;
+    };
+    launch_exe_with_file(owner, &exe, file_path)
+}
+
+/// Returns `true` if AetherRS shell is currently active (either explorer.exe is not running
+/// or AetherRS taskbar/desktop windows exist).
+fn aether_shell_active() -> bool {
+    if !crate::files::frame::explorer_process_running() {
+        return true;
+    }
+    let cls = to_wide_z("AetherRSTaskbar");
+    unsafe { FindWindowW(pcw(&cls), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null())
+}
+
+/// Launch `file_path` with its registered Windows handler silently (`SEE_MASK_FLAG_NO_UI`)
+/// so Windows NEVER pops up its broken UWP `OpenWith.exe` dialog on failure.
+fn shell_exec_no_ui(owner: HWND, file_path: &Path) -> bool {
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    };
+    let verb = to_wide_z("open");
+    let file_w = to_wide_z(&file_path.to_string_lossy());
+    let dir = file_path.parent().map(|d| to_wide_z(&d.to_string_lossy()));
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        hwnd: owner,
+        lpVerb: pcw(&verb),
+        lpFile: pcw(&file_w),
+        lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut sei) }.is_ok()
+}
+
+/// Unified file activation for Explorer, Details pane, Context Menu, and Shell/Desktop:
+/// 1. Leaves folders & executable/script types to Windows.
+/// 2. Honors the user's explicit AetherRS "Always" default app override first.
+/// 3. Routes built-in Windows/UWP or unassociated media/photo/text types to enabled AetherRS apps.
+/// 4. Executes valid desktop defaults silently (`SEE_MASK_FLAG_NO_UI`); on ANY failure or missing/broken
+///    association (including UWP `AppX*` without Explorer), opens our crisp AetherRS Open With picker.
+/// Returns `true` if handled, `false` to let Windows open executables/folders directly.
+pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
+    if !file_path.is_file() {
+        return false;
+    }
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        ext.as_str(),
+        "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr"
+    ) {
+        return false;
+    }
+    if open_with_user_default(owner, file_path) {
+        return true;
+    }
+    if should_aether_handle_open(file_path) && crate::apps::open_file(&file_path.to_string_lossy()) {
+        return true;
+    }
+    if has_default_assoc(file_path) && shell_exec_no_ui(owner, file_path) {
+        return true;
+    }
+    let pdo = data_object_for_path(file_path);
+    show_dialog(owner, file_path, pdo);
+    true
+}
+
+/// Query Windows's `UserChoice` ProgId for `ext` (e.g. `".jpg"`).
+fn user_choice_progid(ext: &str) -> Option<String> {
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice");
+    crate::reg::get_string(&key, "ProgId").filter(|s| !s.trim().is_empty())
+}
+
+/// Query the resolved executable path for `ext` via `AssocQueryStringW(ASSOCSTR_EXECUTABLE)`.
+fn assoc_executable(ext: &str) -> Option<String> {
+    let e = to_wide_z(ext);
+    let mut n: u32 = 520;
+    let mut buf = vec![0u16; 520];
+    let hr = unsafe {
+        windows::Win32::UI::Shell::AssocQueryStringW(
+            windows::Win32::UI::Shell::ASSOCF_NONE,
+            windows::Win32::UI::Shell::ASSOCSTR_EXECUTABLE,
+            pcw(&e),
+            PCWSTR::null(),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut n,
+        )
+    };
+    if hr.is_err() {
+        return None;
+    }
+    let s = from_wide(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
+    let s = s.trim().trim_matches('"').to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Returns `true` if Windows currently has a *working* default association for `file_path`'s extension.
+/// Rejects missing executables, `OpenWith.exe`, and UWP `AppX...` handlers when explorer.exe is not running.
 pub fn has_default_assoc(file_path: &Path) -> bool {
     let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
         return false;
     };
+    let ext_low = ext.to_ascii_lowercase();
     if matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1"
+        ext_low.as_str(),
+        "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr"
     ) {
         return true;
     }
-    default_app_name(&format!(".{ext}")).is_some()
+    if user_default_exe(file_path).is_some() {
+        return true;
+    }
+    let dot_ext = format!(".{ext_low}");
+    // UWP AppX handlers (like Microsoft Photos AppX43hnxt...) frequently fail or fall back to broken OpenWith.exe
+    // when AetherRS shell is active / explorer.exe is not running; treat them as needing our handler or Open With dialog.
+    if let Some(pid) = user_choice_progid(&dot_ext) {
+        if pid.starts_with("AppX") && aether_shell_active() {
+            return false;
+        }
+    }
+    if let Some(exe) = assoc_executable(&dot_ext) {
+        let low = exe.to_ascii_lowercase();
+        if low.ends_with("openwith.exe") || low.ends_with("shell32.dll") {
+            return false;
+        }
+        return Path::new(&exe).is_file();
+    }
+    false
 }
 
 fn clean_subtitle(raw: &str, recommended: bool) -> String {
@@ -149,7 +422,7 @@ fn enum_sh_assoc(ext: &str, mark_recommended: bool, rec: &mut Vec<AssocApp>, oth
             subtitle,
             handler: Some(h),
         };
-        if seen.iter().any(|k| *k == key) {
+        if seen.contains(&key) {
             if app.recommended {
                 if let Some(oi) = other.iter().position(|a| a.ui_name.eq_ignore_ascii_case(&app.ui_name)) {
                     other.remove(oi);
@@ -260,32 +533,258 @@ fn skip_helper_exe(stem_low: &str) -> bool {
         || stem_low.contains("service")
 }
 
+/// Read an executable path from a shell open command string (handles quotes & `%1` args).
+fn extract_exe_from_command(cmd: &str) -> Option<String> {
+    let s = cmd.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let raw = if let Some(rest) = s.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        s.split_whitespace().next().unwrap_or("")
+    };
+    let expanded = expand_env_vars(raw);
+    let p = Path::new(&expanded);
+    if p.is_file() && expanded.to_ascii_lowercase().ends_with(".exe") {
+        return Some(expanded);
+    }
+    if let Some(found) = crate::terminal_shell::find_program(&expanded) {
+        return Some(found);
+    }
+    None
+}
+
+fn expand_env_vars(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_string();
+    }
+    let wide = to_wide_z(input);
+    let mut buf = [0u16; 520];
+    let n = unsafe {
+        windows::Win32::System::Environment::ExpandEnvironmentStringsW(pcw(&wide), Some(&mut buf))
+    } as usize;
+    if n > 1 && n <= buf.len() {
+        from_wide(&buf[..n - 1])
+    } else {
+        input.to_string()
+    }
+}
+
+fn push_exe_candidate(
+    exe_str: String,
+    recommended: bool,
+    rec: &mut Vec<AssocApp>,
+    other: &mut Vec<AssocApp>,
+    seen: &mut Vec<String>,
+) {
+    let exe_p = Path::new(&exe_str);
+    if !exe_p.is_file() {
+        return;
+    }
+    let stem_low = exe_p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if stem_low.is_empty() || skip_helper_exe(&stem_low) {
+        return;
+    }
+    let ui_name = friendly_name_for_exe(exe_p);
+    let key = ui_name.to_ascii_lowercase();
+    if seen.contains(&key) {
+        return;
+    }
+    seen.push(key);
+    let kname = exe_p.file_name().and_then(|s| s.to_str()).unwrap_or("app.exe").to_string();
+    let app = AssocApp {
+        ui_name,
+        raw_name: exe_str.clone(),
+        icon_path: exe_str,
+        icon_idx: 0,
+        recommended,
+        subtitle: kname,
+        handler: None,
+    };
+    if recommended {
+        rec.push(app);
+    } else {
+        other.push(app);
+    }
+}
+
+/// Direct registry fallback reading `OpenWithProgids`, `OpenWithList`, and `Applications`
+/// so extensions whose `SHAssocEnumHandlers` or UWP `AppX` handler fails still get every real desktop app.
+fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+    let mut progids: Vec<String> = Vec::new();
+    let mut app_exes: Vec<String> = Vec::new();
+
+    let ext_paths = [
+        (HKEY_CURRENT_USER, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids")),
+        (HKEY_CLASSES_ROOT, format!(r"{ext}\OpenWithProgids")),
+    ];
+    for (root, sub) in ext_paths {
+        let sw = to_wide_z(&sub);
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_ok() {
+            for idx in 0..64u32 {
+                let mut nb = [0u16; 260];
+                let mut nl = nb.len() as u32;
+                if unsafe {
+                    windows::Win32::System::Registry::RegEnumValueW(
+                        hk,
+                        idx,
+                        Some(PWSTR(nb.as_mut_ptr())),
+                        &mut nl,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .is_err()
+                {
+                    break;
+                }
+                let name = String::from_utf16_lossy(&nb[..nl as usize]);
+                if !name.is_empty() && !name.starts_with("AppX") && !progids.contains(&name) {
+                    progids.push(name);
+                }
+            }
+            let _ = unsafe { RegCloseKey(hk) };
+        }
+    }
+
+    let owl_paths = [
+        (HKEY_CURRENT_USER, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithList")),
+        (HKEY_CLASSES_ROOT, format!(r"{ext}\OpenWithList")),
+    ];
+    for (root, sub) in owl_paths {
+        let sw = to_wide_z(&sub);
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_ok() {
+            for idx in 0..32u32 {
+                let mut nb = [0u16; 64];
+                let mut nl = nb.len() as u32;
+                let mut data = [0u16; 260];
+                let mut dl = (data.len() * 2) as u32;
+                let mut ty = REG_VALUE_TYPE(0);
+                if unsafe {
+                    windows::Win32::System::Registry::RegEnumValueW(
+                        hk,
+                        idx,
+                        Some(PWSTR(nb.as_mut_ptr())),
+                        &mut nl,
+                        None,
+                        Some(&mut ty.0),
+                        Some(data.as_mut_ptr() as *mut u8),
+                        Some(&mut dl),
+                    )
+                }
+                .is_err()
+                {
+                    break;
+                }
+                if ty == REG_SZ && dl >= 2 {
+                    let s = from_wide(&data[..(dl as usize / 2).min(data.len())]);
+                    if s.to_ascii_lowercase().ends_with(".exe") && !app_exes.contains(&s) {
+                        app_exes.push(s);
+                    }
+                }
+            }
+            let _ = unsafe { RegCloseKey(hk) };
+        }
+    }
+
+    for pid in progids {
+        let cmd_key = to_wide_z(&format!(r"{pid}\shell\open\command"));
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, pcw(&cmd_key), Some(0), KEY_READ, &mut hk) }.is_ok() {
+            if let Some(cmd) = reg_read_default_str(hk) {
+                if let Some(exe) = extract_exe_from_command(&cmd) {
+                    push_exe_candidate(exe, true, rec, other, seen);
+                }
+            }
+            let _ = unsafe { RegCloseKey(hk) };
+        }
+    }
+
+    for exe_name in app_exes {
+        let cmd_key = to_wide_z(&format!(r"Applications\{exe_name}\shell\open\command"));
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, pcw(&cmd_key), Some(0), KEY_READ, &mut hk) }.is_ok() {
+            if let Some(cmd) = reg_read_default_str(hk) {
+                if let Some(exe) = extract_exe_from_command(&cmd) {
+                    push_exe_candidate(exe, true, rec, other, seen);
+                }
+            }
+            let _ = unsafe { RegCloseKey(hk) };
+        }
+    }
+
+    // Always include well-known built-in / common desktop apps appropriate for the extension
+    let ext_low = ext.trim_start_matches('.').to_ascii_lowercase();
+    let is_img = matches!(ext_low.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif" | "ico" | "tif" | "tiff" | "jfif" | "heic" | "svg");
+    let is_txt = matches!(ext_low.as_str(), "txt" | "md" | "log" | "ini" | "cfg" | "json" | "toml" | "yaml" | "yml" | "xml" | "csv" | "rs" | "py" | "js" | "ts" | "html" | "css" | "ps1" | "bat" | "sh" | "nu");
+    let builtin_candidates: [(&str, bool); 6] = [
+        ("mspaint.exe", is_img),
+        ("notepad.exe", is_txt),
+        ("msedge.exe", is_img || ext_low == "pdf" || ext_low == "html" || ext_low == "htm"),
+        ("chrome.exe", is_img || ext_low == "pdf" || ext_low == "html" || ext_low == "htm"),
+        ("firefox.exe", is_img || ext_low == "pdf" || ext_low == "html" || ext_low == "htm"),
+        ("vlc.exe", matches!(ext_low.as_str(), "mp4" | "mkv" | "webm" | "mov" | "avi" | "mp3" | "flac" | "wav")),
+    ];
+    for (bin, is_rec) in builtin_candidates {
+        if let Some(p) = crate::terminal_shell::find_program(bin) {
+            push_exe_candidate(p, is_rec, rec, other, seen);
+        }
+    }
+}
+
 /// Add AetherRS native file-capable apps + registered desktop App Paths so the Open With picker
 /// always offers a comprehensive, selectable, scrollable list of real installed apps.
-fn append_installed_apps(other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
-    let dir = crate::log::exe_dir();
+fn append_installed_apps(ext_hint: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
+    append_registry_ext_apps(ext_hint, rec, other, seen);
+    // Always check AetherRS install dir in addition to current exe_dir so apps are found regardless of launch path.
+    let mut app_dirs = vec![crate::log::exe_dir()];
+    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+        let inst = PathBuf::from(la).join("AetherRS");
+        if inst.is_dir() && !app_dirs.contains(&inst) {
+            app_dirs.push(inst);
+        }
+    }
     let aether_apps = [
-        ("AetherRS Notepad", "aethernotepad.exe"),
-        ("AetherRS Photos", "aetherphotos.exe"),
-        ("AetherRS Media Player", "aethermedia.exe"),
-        ("AetherRS Paint", "aetherpaint.exe"),
-        ("AetherRS Snipping Tool", "aethersnip.exe"),
+        ("AetherRS Notepad", "aethernotepad.exe", &["txt", "md", "log", "ini", "cfg", "json", "toml", "yaml", "yml", "xml", "csv", "rs", "py", "js", "ts", "html", "css", "ps1", "bat", "cmd", "sh", "nu"][..]),
+        ("AetherRS Photos", "aetherphotos.exe", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico", "tif", "tiff", "heic", "heif", "jfif"][..]),
+        ("AetherRS Media Player", "aethermedia.exe", &["mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac"][..]),
+        ("AetherRS Paint", "aetherpaint.exe", &["png", "jpg", "jpeg", "bmp", "webp", "gif", "ico"][..]),
+        ("AetherRS Snipping Tool", "aethersnip.exe", &["png", "jpg", "jpeg"][..]),
     ];
-    for (ui, exe) in aether_apps {
+    let cur_ext = ext_hint.trim_start_matches('.').to_ascii_lowercase();
+    for (ui, exe, exts) in aether_apps {
         let key = ui.to_ascii_lowercase();
-        let p = dir.join(exe);
-        if p.is_file() && !seen.iter().any(|k| *k == key) {
-            seen.push(key);
-            let ps = p.to_string_lossy().into_owned();
-            other.push(AssocApp {
-                ui_name: ui.into(),
-                raw_name: ps.clone(),
-                icon_path: ps,
-                icon_idx: 0,
-                recommended: false,
-                subtitle: exe.into(),
-                handler: None,
-            });
+        let found = app_dirs.iter().map(|d| d.join(exe)).find(|p| p.is_file());
+        if let Some(p) = found {
+            if !seen.contains(&key) {
+                seen.push(key);
+                let ps = p.to_string_lossy().into_owned();
+                let is_rec = !cur_ext.is_empty() && exts.contains(&cur_ext.as_str());
+                let app = AssocApp {
+                    ui_name: ui.into(),
+                    raw_name: ps.clone(),
+                    icon_path: ps,
+                    icon_idx: 0,
+                    recommended: is_rec,
+                    subtitle: if is_rec { "AetherRS app".into() } else { exe.into() },
+                    handler: None,
+                };
+                if is_rec {
+                    rec.push(app);
+                } else {
+                    other.push(app);
+                }
+            }
         }
     }
 
@@ -339,7 +838,7 @@ fn append_installed_apps(other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
             }
             let ui_name = friendly_name_for_exe(exe_p);
             let key = ui_name.to_ascii_lowercase();
-            if seen.iter().any(|k| *k == key) {
+            if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
@@ -376,7 +875,7 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
     if rec.len() + other.len() < 8 && !ext.eq_ignore_ascii_case(".txt") {
         enum_sh_assoc(".txt", false, &mut rec, &mut other, &mut seen);
     }
-    append_installed_apps(&mut other, &mut seen);
+    append_installed_apps(&ext, &mut rec, &mut other, &mut seen);
 
     other.sort_by(|a, b| a.ui_name.to_ascii_lowercase().cmp(&b.ui_name.to_ascii_lowercase()));
     rec.extend(other);
@@ -446,14 +945,18 @@ fn resolve_image_path(path: &str) -> Option<PathBuf> {
     let stem = p.file_stem()?.to_str()?;
     let dir = p.parent()?;
     for suffix in [
-        ".targetsize-24_altform-unplated",
-        ".targetsize-32_altform-unplated",
-        ".targetsize-24",
-        ".targetsize-32",
+        ".targetsize-48_altform-unplated",
+        ".targetsize-48",
+        ".targetsize-64_altform-unplated",
+        ".targetsize-64",
+        ".scale-200",
         ".scale-150",
+        ".targetsize-32_altform-unplated",
+        ".targetsize-32",
         ".scale-125",
         ".scale-100",
-        ".scale-200",
+        ".targetsize-24_altform-unplated",
+        ".targetsize-24",
     ] {
         let cand = dir.join(format!("{stem}{suffix}.{ext}"));
         if cand.is_file() {
@@ -462,12 +965,35 @@ fn resolve_image_path(path: &str) -> Option<PathBuf> {
     }
     if let Ok(rd) = std::fs::read_dir(dir) {
         let prefix = format!("{}.", stem.to_ascii_lowercase());
+        let ext_dot = format!(".{}", ext.to_ascii_lowercase());
+        let mut best: Option<(i32, PathBuf)> = None;
         for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().into_owned();
             let low = name.to_ascii_lowercase();
-            if low.starts_with(&prefix) && low.ends_with(&format!(".{}", ext.to_ascii_lowercase())) {
-                return Some(ent.path());
+            if low.starts_with(&prefix) && low.ends_with(&ext_dot) {
+                let score = if low.contains("unplated") { 20 } else { 0 }
+                    + if low.contains("48") || low.contains("scale-200") {
+                        100
+                    } else if low.contains("64") || low.contains("scale-150") {
+                        90
+                    } else if low.contains("32") || low.contains("scale-125") {
+                        70
+                    } else if low.contains("256") || low.contains("scale-400") {
+                        60
+                    } else if low.contains("scale-100") {
+                        40
+                    } else if low.contains("24") {
+                        20
+                    } else {
+                        10
+                    };
+                if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    best = Some((score, ent.path()));
+                }
             }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
         }
     }
     None
@@ -587,14 +1113,64 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
     Some(bmp)
 }
 
-/// Load a file's shell icon at 32px for the dialog header.
-fn load_file_hicon(file_path: &Path) -> Option<HICON> {
+/// Extract a crisp shell icon via `SHGetImageList` at the best native resolution for `size` px.
+fn shell_imagelist_hicon(target: &str, use_attrs: bool, size: i32) -> Option<HICON> {
+    use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+    use windows::Win32::UI::Shell::{
+        SHGetImageList, SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL,
+    };
+    let w = to_wide_z(target);
+    let mut sfi = SHFILEINFOW::default();
+    let flags = SHGFI_SYSICONINDEX | if use_attrs { SHGFI_USEFILEATTRIBUTES } else { Default::default() };
+    let attrs = if use_attrs {
+        windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL
+    } else {
+        windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0)
+    };
+    let r = unsafe {
+        SHGetFileInfoW(pcw(&w), attrs, Some(&mut sfi), std::mem::size_of::<SHFILEINFOW>() as u32, flags)
+    };
+    if r == 0 {
+        return None;
+    }
+    let list_id = if size > 48 {
+        SHIL_JUMBO as i32
+    } else if size > 32 {
+        SHIL_EXTRALARGE as i32
+    } else if size > 20 {
+        SHIL_LARGE as i32
+    } else {
+        SHIL_SMALL as i32
+    };
+    let il: IImageList = unsafe { SHGetImageList::<IImageList>(list_id) }.ok()?;
+    let h = unsafe { il.GetIcon(sfi.iIcon, ILD_TRANSPARENT.0) }.ok()?;
+    (!h.is_invalid()).then_some(h)
+}
+
+/// Extract an icon at exact `size x size` pixels directly from an EXE/DLL/ICO resource using `PrivateExtractIconsW`.
+fn extract_exact_hicon(path: &str, idx: i32, size: i32) -> Option<HICON> {
+    let w = to_wide_z(path);
+    if w.len() > 260 {
+        return None;
+    }
+    let mut fixed = [0u16; 260];
+    fixed[..w.len()].copy_from_slice(&w);
+    let mut icons = [HICON::default()];
+    let n = unsafe { PrivateExtractIconsW(&fixed, idx, size, size, Some(&mut icons), None, 0) };
+    (n > 0 && !icons[0].is_invalid()).then_some(icons[0])
+}
+
+/// Load a file's shell icon at crisp native DPI resolution (`size` px) for the dialog header.
+fn load_file_hicon(file_path: &Path, size: i32) -> Option<HICON> {
     let ext = file_path
         .extension()
         .and_then(|e| e.to_str())
         .filter(|e| !e.is_empty())
         .map(|e| format!(".{e}"))
         .unwrap_or_else(|| ".txt".into());
+    if let Some(hi) = shell_imagelist_hicon(&ext, true, size) {
+        return Some(hi);
+    }
     let w = to_wide_z(&ext);
     let mut sfi = SHFILEINFOW::default();
     let r = unsafe {
@@ -609,8 +1185,9 @@ fn load_file_hicon(file_path: &Path) -> Option<HICON> {
     (r != 0 && !sfi.hIcon.is_invalid()).then_some(sfi.hIcon)
 }
 
-/// Extract an HICON for an `AssocApp` at `size` px (supports both Win32 EXE/DLL icons and UWP PNG logos).
+/// Extract a razor-sharp HICON for an `AssocApp` at exact `size` px (supports UWP PNG logos & Win32 EXE/DLL icons).
 pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
+    let size = size.clamp(16, 128);
     if let Some(img) = resolve_image_path(&app.icon_path) {
         let ext = img.extension().and_then(|e| e.to_str()).unwrap_or("");
         if ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("bmp") {
@@ -623,16 +1200,23 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
             }
         }
     }
-    let src = if !app.icon_path.is_empty() { &app.icon_path } else { &app.raw_name };
-    let clean = src.trim().trim_matches('"');
+    let raw_src = if !app.icon_path.is_empty() { &app.icon_path } else { &app.raw_name };
+    let (clean, parsed_idx) = split_icon_spec(raw_src);
+    let icon_idx = parsed_idx.unwrap_or(app.icon_idx);
     if !clean.is_empty() {
-        let w = to_wide_z(clean);
+        if let Some(hi) = extract_exact_hicon(&clean, icon_idx, size) {
+            return Some(hi);
+        }
+        if let Some(hi) = shell_imagelist_hicon(&clean, false, size) {
+            return Some(hi);
+        }
+        let w = to_wide_z(&clean);
         let mut small = HICON::default();
         let mut large = HICON::default();
         let n = unsafe {
             ExtractIconExW(
                 pcw(&w),
-                app.icon_idx,
+                icon_idx,
                 if size >= 24 { Some(&mut large) } else { None },
                 if size < 24 { Some(&mut small) } else { None },
                 1,
@@ -642,38 +1226,33 @@ pub fn load_app_hicon(app: &AssocApp, size: i32) -> Option<HICON> {
         if n > 0 && !picked.is_invalid() {
             return Some(picked);
         }
-        let mut sfi = SHFILEINFOW::default();
-        let flags = SHGFI_ICON | if size < 24 { SHGFI_SMALLICON } else { Default::default() };
-        let r = unsafe {
-            SHGetFileInfoW(
+    }
+    if let Some(resolved_exe) = resolve_app_exe(&app.raw_name, &app.icon_path) {
+        if let Some(hi) = extract_exact_hicon(&resolved_exe, 0, size) {
+            return Some(hi);
+        }
+        if let Some(hi) = shell_imagelist_hicon(&resolved_exe, false, size) {
+            return Some(hi);
+        }
+        let w = to_wide_z(&resolved_exe);
+        let mut small = HICON::default();
+        let mut large = HICON::default();
+        let n = unsafe {
+            ExtractIconExW(
                 pcw(&w),
-                windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
-                Some(&mut sfi),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                flags,
+                0,
+                if size >= 24 { Some(&mut large) } else { None },
+                if size < 24 { Some(&mut small) } else { None },
+                1,
             )
         };
-        if r != 0 && !sfi.hIcon.is_invalid() {
-            return Some(sfi.hIcon);
+        let picked = if size >= 24 { large } else { small };
+        if n > 0 && !picked.is_invalid() {
+            return Some(picked);
         }
     }
-    let raw = app.raw_name.trim().trim_matches('"');
-    if !raw.is_empty() && raw != clean && Path::new(raw).is_file() {
-        let w = to_wide_z(raw);
-        let mut sfi = SHFILEINFOW::default();
-        let flags = SHGFI_ICON | if size < 24 { SHGFI_SMALLICON } else { Default::default() };
-        let r = unsafe {
-            SHGetFileInfoW(
-                pcw(&w),
-                windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
-                Some(&mut sfi),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                flags,
-            )
-        };
-        if r != 0 && !sfi.hIcon.is_invalid() {
-            return Some(sfi.hIcon);
-        }
+    if let Some(hi) = shell_imagelist_hicon(".exe", true, size) {
+        return Some(hi);
     }
     let mut sfi = SHFILEINFOW::default();
     let exe_w = to_wide_z(".exe");
@@ -819,7 +1398,8 @@ pub fn data_object_for_path(path: &Path) -> Option<IDataObject> {
     unsafe { item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) }.ok()
 }
 
-/// Invoke `app` on `file_path` (tries `IAssocHandler::Invoke` first, then direct exe launch).
+/// Invoke `app` on `file_path` (tries `IAssocHandler::Invoke` first, then resolved desktop EXE launch).
+/// Never falls back to `ask_shell_open(file_path)` because that would launch the wrong app!
 pub fn invoke_handler(owner: HWND, app: &AssocApp, data_obj: Option<&IDataObject>, file_path: &Path) -> bool {
     if let Some(ref handler) = app.handler {
         let owned_do;
@@ -836,11 +1416,16 @@ pub fn invoke_handler(owner: HWND, app: &AssocApp, data_obj: Option<&IDataObject
             }
         }
     }
+    if let Some(exe) = resolve_app_exe(&app.raw_name, &app.icon_path) {
+        if launch_exe_with_file(owner, &exe, file_path) {
+            return true;
+        }
+    }
     let raw = app.raw_name.trim().trim_matches('"');
-    if !raw.is_empty() && Path::new(raw).is_file() && launch_exe_with_file(owner, raw, file_path) {
+    if !raw.is_empty() && launch_exe_with_file(owner, raw, file_path) {
         return true;
     }
-    crate::shell_ipc::ask_shell_open(&file_path.to_string_lossy())
+    false
 }
 
 /// Register a per-user HKCU `Applications\<exe>` + `OpenWithProgids` entry for a direct desktop EXE
@@ -866,7 +1451,8 @@ fn register_user_exe_default(exe_path: &str, ui_name: &str, file_path: &Path) {
     }
 }
 
-/// Set `app` as default handler (when Windows permits `MakeDefault`) and invoke it on `file_path`.
+/// Set `app` as default handler (when Windows permits `MakeDefault` + our reliable per-user override)
+/// and invoke it on `file_path`.
 pub fn make_default_and_invoke(
     owner: HWND,
     app: &AssocApp,
@@ -876,11 +1462,24 @@ pub fn make_default_and_invoke(
     if let Some(ref handler) = app.handler {
         let desc = to_wide_z(&app.ui_name);
         let _ = unsafe { handler.MakeDefault(pcw(&desc)) };
+    }
+    if let Some(exe) = resolve_app_exe(&app.raw_name, &app.icon_path) {
+        register_user_exe_default(&exe, &app.ui_name, file_path);
+        save_user_default(file_path, &exe, &app.ui_name);
     } else {
         let raw = app.raw_name.trim().trim_matches('"');
         if !raw.is_empty() && Path::new(raw).is_file() {
             register_user_exe_default(raw, &app.ui_name, file_path);
+            save_user_default(file_path, raw, &app.ui_name);
         }
+    }
+    unsafe {
+        windows::Win32::UI::Shell::SHChangeNotify(
+            windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED,
+            windows::Win32::UI::Shell::SHCNF_IDLIST,
+            None,
+            None,
+        );
     }
     invoke_handler(owner, app, data_obj, file_path)
 }
@@ -1048,6 +1647,30 @@ impl DlgState {
                 action: 5,
             });
         } else {
+            let hdr = if !self.filter.trim().is_empty() {
+                format!("No matches for \"{}\"", self.filter.trim())
+            } else if !self.ext_label.is_empty() {
+                format!("No installed app registered for {}", self.ext_label)
+            } else {
+                "No compatible app found".into()
+            };
+            self.rows.push(header(hdr));
+            self.rows.push(RowEntry {
+                app_idx: None,
+                label: "Browse apps in the Microsoft Store".into(),
+                sub: if self.ext_label.is_empty() {
+                    "Find compatible apps in Microsoft Store".into()
+                } else {
+                    format!("Find compatible apps for {} files in Store", self.ext_label)
+                },
+                action: 5,
+            });
+            self.rows.push(RowEntry {
+                app_idx: None,
+                label: "Choose an app on your PC...".into(),
+                sub: "Browse for any executable (.exe)".into(),
+                action: 2,
+            });
             if !self.filter.trim().is_empty() {
                 self.rows.push(RowEntry {
                     app_idx: None,
@@ -1056,12 +1679,6 @@ impl DlgState {
                     action: 6,
                 });
             }
-            self.rows.push(RowEntry {
-                app_idx: None,
-                label: "Choose an app on your PC...".into(),
-                sub: "Browse for any executable (.exe)".into(),
-                action: 2,
-            });
         }
 
         let sel_ok = self.selected.is_some_and(|s| self.rows.iter().any(|r| r.app_idx == Some(s)));
@@ -1076,7 +1693,7 @@ impl DlgState {
     }
 
     fn list_start_offset(&self) -> f32 {
-        if self.is_empty_state() { 268.0 } else { 4.0 }
+        4.0
     }
 
     fn close_rect(&self) -> Rect {
@@ -1244,11 +1861,11 @@ impl DlgState {
         let f_glyph_lg = Font::new("Segoe Fluent Icons", 20.0, 400, true, self.scale);
 
         // Header: file icon badge + title + filename + ext pill + close button
-        let fplate = Rect { left: 20.0, top: 16.0, right: 60.0, bottom: 56.0 };
+        let fplate = Rect { left: 20.0, top: 14.0, right: 62.0, bottom: 56.0 };
         c.fill(fplate, 10.0, card_bg);
         c.stroke(fplate, 10.0, border, 1.0);
         if let Some(fi) = self.file_icon {
-            c.icon(fi, 26.0, 22.0, 28.0);
+            c.icon(fi, fplate.left + 5.0, fplate.top + 5.0, 32.0);
         } else {
             c.text("\u{E8A5}", &f_glyph_lg, fplate, acc_pill);
         }
@@ -1287,56 +1904,9 @@ impl DlgState {
         // Subtle divider under header
         c.line(0.0, HEADER_H - 0.5, self.w_dip, HEADER_H - 0.5, border, 1.0);
 
-        // Scrollable App List (or Empty-State Hero Card when no app is available/matched)
+        // Scrollable App List (uniform Open With list style for both populated & missing-app states)
         let lr = self.list_rect();
         c.set_clip(Some(lr));
-        if self.is_empty_state() {
-            let f_above = Font::new("Segoe UI Variable Display", 15.5, 600, false, self.scale);
-            let f_card_h = Font::new("Segoe UI Variable Display", 15.0, 600, true, self.scale);
-            let f_card_p = Font::new("Segoe UI Variable Text", 12.0, 400, true, self.scale);
-            let f_glyph_xl = Font::new("Segoe Fluent Icons", 24.0, 400, true, self.scale);
-
-            let top0 = lr.top - self.scroll;
-            // Refined headline & caption directly above the card
-            let above_title = if !self.filter.trim().is_empty() {
-                format!("No matching app for \"{}\"", self.filter.trim())
-            } else if !self.ext_label.is_empty() {
-                format!("No compatible app found for {} files", self.ext_label)
-            } else {
-                "No compatible app found on this PC".to_string()
-            };
-            let above_sub = if !self.filter.trim().is_empty() {
-                "Try clearing your search or find a compatible app in the Microsoft Store."
-            } else {
-                "Find a trusted app in the Microsoft Store or select one manually below."
-            };
-            c.text(&above_title, &f_above, Rect { left: 22.0, top: top0 + 18.0, right: self.w_dip - 22.0, bottom: top0 + 42.0 }, text);
-            c.text(above_sub, &f_sub, Rect { left: 22.0, top: top0 + 44.0, right: self.w_dip - 22.0, bottom: top0 + 62.0 }, sub);
-
-            // Elevated empty-state card
-            let card = Rect { left: 20.0, top: top0 + 72.0, right: self.w_dip - 20.0, bottom: top0 + 252.0 };
-            c.fill(card, 12.0, card_bg);
-            c.stroke(card, 12.0, acc_edge, 1.1);
-            // Subtle accent top highlight bar inside card
-            c.fill(Rect { left: card.left + 16.0, top: card.top, right: card.right - 16.0, bottom: card.top + 2.5 }, 1.2, acc_pill);
-
-            let cx = (card.left + card.right) * 0.5;
-            let badge = Rect { left: cx - 26.0, top: card.top + 20.0, right: cx + 26.0, bottom: card.top + 72.0 };
-            c.fill(badge, 14.0, acc_soft);
-            c.stroke(badge, 14.0, acc_edge, 1.0);
-            c.text("\u{E719}", &f_glyph_xl, badge, acc_pill);
-
-            let card_title = if !self.ext_label.is_empty() {
-                format!("Get an app to open {} files", self.ext_label)
-            } else {
-                "Get an app from the Microsoft Store".to_string()
-            };
-            c.text(&card_title, &f_card_h, Rect { left: card.left + 20.0, top: card.top + 84.0, right: card.right - 20.0, bottom: card.top + 108.0 }, text);
-            let line1 = format!("Windows doesn't have a matching app ready for \"{}\".", self.file_name);
-            let line2 = "Choose Browse Microsoft Store below, or close this dialog.";
-            c.text(&line1, &f_card_p, Rect { left: card.left + 20.0, top: card.top + 112.0, right: card.right - 20.0, bottom: card.top + 134.0 }, sub);
-            c.text(line2, &f_card_p, Rect { left: card.left + 20.0, top: card.top + 134.0, right: card.right - 20.0, bottom: card.top + 156.0 }, sub);
-        }
 
         let mut ry = lr.top + self.list_start_offset() - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {
@@ -1358,10 +1928,10 @@ impl DlgState {
                         } else {
                             c.fill(rr, 8.0, card_bg);
                         }
-                        let iplate = Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.left + 50.0, bottom: rr.top + 46.0 };
+                        let iplate = Rect { left: rr.left + 10.0, top: rr.top + 7.0, right: rr.left + 50.0, bottom: rr.top + 47.0 };
                         c.fill(iplate, 8.0, if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(15, 23, 42, 0.04) });
                         if let Some(Some(ic)) = self.icons.get(ai) {
-                            c.icon(*ic, iplate.left + 5.0, iplate.top + 5.0, 28.0);
+                            c.icon(*ic, iplate.left + 4.0, iplate.top + 4.0, 32.0);
                         }
                         let text_r = rr.right - if is_sel { 38.0 } else { 14.0 };
                         c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: text_r, bottom: rr.top + 28.0 }, text);
@@ -1373,9 +1943,17 @@ impl DlgState {
                         }
                     }
                     (None, 2) | (None, 5) | (None, 6) => {
-                        c.fill(rr, 8.0, if is_hov { card_hot } else { card_bg });
-                        c.stroke(rr, 8.0, if is_hov { acc_edge } else { border }, 1.0);
-                        let iplate = Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.left + 50.0, bottom: rr.top + 46.0 };
+                        let highlight_primary = self.is_empty_state() && row.action == 5;
+                        if highlight_primary {
+                            c.fill(rr, 8.0, if is_hov { acc_soft } else { Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.13 } else { 0.08 } } });
+                            c.stroke(rr, 8.0, acc_edge, 1.15);
+                            let my = (rr.top + rr.bottom) * 0.5;
+                            c.fill(Rect { left: rr.left + 2.0, top: my - 11.0, right: rr.left + 5.5, bottom: my + 11.0 }, 2.0, acc_pill);
+                        } else {
+                            c.fill(rr, 8.0, if is_hov { card_hot } else { card_bg });
+                            c.stroke(rr, 8.0, if is_hov { acc_edge } else { border }, 1.0);
+                        }
+                        let iplate = Rect { left: rr.left + 10.0, top: rr.top + 7.0, right: rr.left + 50.0, bottom: rr.top + 47.0 };
                         c.fill(iplate, 8.0, acc_soft);
                         let glyph = match row.action {
                             2 => "\u{E8E5}",
@@ -1517,6 +2095,48 @@ fn dlg_trigger_action(action: i32) {
 unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        0x02E0 /* WM_DPICHANGED */ => {
+            let dpi = ((wp.0 & 0xFFFF) as u32).max(96);
+            let scale = dpi as f32 / 96.0;
+            if lp.0 != 0 {
+                let rc = *(lp.0 as *const RECT);
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    h,
+                    None,
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(320),
+                    (rc.bottom - rc.top).max(360),
+                    windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                );
+            }
+            ACTIVE_DLG.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    if (st.scale - scale).abs() > 0.01 {
+                        st.scale = scale;
+                        let icon_px = (32.0 * scale).round() as i32;
+                        if let Some(old) = st.file_icon.take() {
+                            let _ = DestroyIcon(old);
+                        }
+                        st.file_icon = load_file_hicon(&st.file_path, icon_px);
+                        for ic in st.icons.drain(..) {
+                            if let Some(old) = ic {
+                                let _ = DestroyIcon(old);
+                            }
+                        }
+                        st.icons = st.apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
+                    }
+                    let mut rc = RECT::default();
+                    if GetClientRect(h, &mut rc).is_ok() {
+                        st.w_dip = (rc.right - rc.left).max(320) as f32 / scale;
+                        st.h_dip = (rc.bottom - rc.top).max(360) as f32 / scale;
+                    }
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
@@ -1869,7 +2489,7 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
     let apps = if force_empty { Vec::new() } else { enumerate_handlers(file_path) };
     let icon_px = (32.0 * scale).round() as i32;
     let icons: Vec<Option<HICON>> = apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
-    let file_icon = load_file_hicon(file_path);
+    let file_icon = load_file_hicon(file_path, icon_px);
     let file_name = file_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -1953,9 +2573,20 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
 }
 
 /// Friendly name of the current default app for `ext` (".mp3"), if one is set.
+/// Honors our reliable per-user override (`HKCU\Software\AetherRS\FileAssoc\.ext`) first.
 fn default_app_name(ext: &str) -> Option<String> {
     if ext.is_empty() {
         return None;
+    }
+    if let Some(val) = crate::reg::get_string(USER_ASSOC_KEY, &ext.to_ascii_lowercase()) {
+        let (exe, ui) = val.split_once('|').unwrap_or((val.as_str(), ""));
+        if !exe.trim().is_empty() && Path::new(exe.trim()).is_file() {
+            let name = ui.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+            return Some(friendly_name_for_exe(Path::new(exe.trim())));
+        }
     }
     let e = to_wide_z(ext);
     let mut n: u32 = 260;

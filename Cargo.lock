@@ -3,28 +3,38 @@
 version = 4
 
 [[package]]
+name = "aether-core"
+version = "0.4.0"
+dependencies = [
+ "aether-theme",
+ "windows",
+]
+
+[[package]]
 name = "aether-ical"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "aether-island-ctl"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "aether-island-sdk",
 ]
 
 [[package]]
 name = "aether-island-sdk"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "aether-rs"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
+ "aether-core",
  "aether-ical",
  "aether-island-sdk",
  "aether-theme",
  "aether-tz",
+ "aether-widget-sdk",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -32,11 +42,15 @@ dependencies = [
 
 [[package]]
 name = "aether-theme"
-version = "0.1.0"
+version = "0.4.0"
 
 [[package]]
 name = "aether-tz"
-version = "0.1.0"
+version = "0.4.0"
+
+[[package]]
+name = "aether-widget-sdk"
+version = "0.4.0"
 
 [[package]]
 name = "proc-macro2"

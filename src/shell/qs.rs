@@ -42,7 +42,7 @@ const QS_PAD: i32 = 16;
 const QS_HEADH: i32 = 32;
 const QS_ROWH: i32 = 36;
 const QS_VGAP: i32 = 12;
-const QS_VPH: i32 = 268;
+const QS_VPH: i32 = 340;
 const QS_AUDH: i32 = 52;
 const QS_TILEH: i32 = 72;
 const QS_TGAP: i32 = 8;
@@ -63,6 +63,8 @@ const QK_NEARBY: i32 = 8;
 const QK_SAVER: i32 = 9;
 const QK_MIC: i32 = 10;
 const QK_LOC: i32 = 11;
+const QK_SUB: i32 = 12;
+const QK_CAPTIONS: i32 = 13;
 
 // Sumber status on/off ubin (QST_*, w12qs.inc:14).
 const QST_NONE: i32 = 0;
@@ -78,6 +80,8 @@ const QST_NEARBY: i32 = 9;
 const QST_MIC: i32 = 10;
 const QST_LOC: i32 = 11;
 const QST_CAST: i32 = 12;
+const QST_VPN: i32 = 13;
+const QST_CAPTIONS: i32 = 14;
 
 // Kode virtual-key untuk pintasan ubin (VK_LWIN, VK_CONTROL di C++).
 const QS_VK_LWIN: u16 = 0x5B;
@@ -106,20 +110,20 @@ static G_QS_TILES: [QsTileDef; QS_NTILE] = [
     QsTileDef { label: "Bluetooth", glyph: 0xE702, kind: QK_RADIO, st: QST_BT, uri: Some("ms-settings:bluetooth"), k1: 3, k2: 0, k3: 0 },
     QsTileDef { label: "Airplane mode", glyph: 0xE709, kind: QK_AIRPLANE, st: QST_AIRPLANE, uri: Some("ms-settings:network-airplanemode"), k1: 0, k2: 0, k3: 0 },
     QsTileDef { label: "Mobile hotspot", glyph: 0xE704, kind: QK_HOTSPOT, st: QST_HOTSPOT, uri: Some("ms-settings:network-mobilehotspot"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "VPN", glyph: 0xE705, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:network-vpn"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "VPN", glyph: 0xE705, kind: QK_SUB, st: QST_VPN, uri: Some("ms-settings:network-vpn"), k1: super::qs_sub::SUB_VPN as u16, k2: 0, k3: 0 },
     QsTileDef { label: "Night light", glyph: 0xE708, kind: QK_NIGHT, st: QST_NIGHT, uri: Some("ms-settings:nightlight"), k1: 0, k2: 0, k3: 0 },
     QsTileDef { label: "Dark mode", glyph: 0xE793, kind: QK_DARK, st: QST_DARK, uri: Some("ms-settings:colors"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Display", glyph: 0xE7F4, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:display"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Cast", glyph: 0xE7F3, kind: QK_KEYS, st: QST_CAST, uri: None, k1: QS_VK_LWIN, k2: b'K' as u16, k3: 0 },
-    QsTileDef { label: "Project", glyph: 0xE7F8, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: b'P' as u16, k3: 0 },
+    QsTileDef { label: "Display", glyph: 0xE7F4, kind: QK_SUB, st: QST_NONE, uri: Some("ms-settings:display"), k1: super::qs_sub::SUB_DISPLAY as u16, k2: 0, k3: 0 },
+    QsTileDef { label: "Cast", glyph: 0xE7F3, kind: QK_SUB, st: QST_CAST, uri: Some("ms-settings-connectabledevices:devicediscovery"), k1: super::qs_sub::SUB_CAST as u16, k2: 0, k3: 0 },
+    QsTileDef { label: "Project", glyph: 0xE7F8, kind: QK_SUB, st: QST_NONE, uri: Some("ms-settings:display"), k1: super::qs_sub::SUB_PROJECT as u16, k2: 0, k3: 0 },
     QsTileDef { label: "Do not disturb", glyph: 0xE7ED, kind: QK_DND, st: QST_DND, uri: Some("ms-settings:quiethours"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Accessibility", glyph: 0xE776, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:easeofaccess"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Accessibility", glyph: 0xE776, kind: QK_SUB, st: QST_NONE, uri: Some("ms-settings:easeofaccess"), k1: super::qs_sub::SUB_ACCESS as u16, k2: 0, k3: 0 },
     QsTileDef { label: "Nearby sharing", glyph: 0xE72D, kind: QK_NEARBY, st: QST_NEARBY, uri: Some("ms-settings:crossdevice"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Devices", glyph: 0xE770, kind: QK_URI, st: QST_NONE, uri: Some("ms-settings:devices"), k1: 0, k2: 0, k3: 0 },
+    QsTileDef { label: "Devices", glyph: 0xE770, kind: QK_SUB, st: QST_NONE, uri: Some("ms-settings:devices"), k1: super::qs_sub::SUB_DEVICES as u16, k2: 0, k3: 0 },
     QsTileDef { label: "Battery saver", glyph: 0, kind: QK_SAVER, st: QST_SAVER, uri: Some("ms-settings:batterysaver"), k1: 0, k2: 0, k3: 0 },
     QsTileDef { label: "Microphone", glyph: 0xE720, kind: QK_MIC, st: QST_MIC, uri: Some("ms-settings:privacy-microphone"), k1: 0, k2: 0, k3: 0 },
     QsTileDef { label: "Location", glyph: 0xE81D, kind: QK_LOC, st: QST_LOC, uri: Some("ms-settings:privacy-location"), k1: 0, k2: 0, k3: 0 },
-    QsTileDef { label: "Live captions", glyph: 0xE7F0, kind: QK_KEYS, st: QST_NONE, uri: None, k1: QS_VK_LWIN, k2: QS_VK_CONTROL, k3: b'L' as u16 },
+    QsTileDef { label: "Live captions", glyph: 0xE7F0, kind: QK_CAPTIONS, st: QST_CAPTIONS, uri: Some("ms-settings:easeofaccess-closedcaptioning"), k1: 0, k2: 0, k3: 0 },
 ];
 
 // Status Pengaturan Cepat (w12qs.inc:40-52). Hanya diakses dari thread UI, kecuali BriJob.
@@ -144,7 +148,7 @@ static BRI_JOB: SyncCell<RefCell<Option<Arc<BriJob>>>> = SyncCell::new(RefCell::
 /// Generasi pekerja; pesan dari pekerja lama diabaikan (g_briGen di C++).
 static BRI_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Status Bluetooth dari pekerja radio (RAD_BT di C++); -1 = belum dibaca.
-static RAD_BT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+pub(crate) static RAD_BT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
 /// Skala int dip ke px (S(v) di C++).
 fn sd(v: i32) -> i32 {
@@ -559,32 +563,14 @@ fn qs_night_data() -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// Lampu malam menyala bila byte ke-18 bernilai 0x13 (QsIsNightLightOn di C++).
+/// Native Night Light state (src/shell/nightlight.rs).
 fn qs_is_night_light_on() -> bool {
-    qs_night_data().is_some_and(|d| d.len() > 18 && d[18] == 0x13)
+    crate::shell::nightlight::is_on()
 }
 
-/// Menukar byte ke-18 antara 0x13 (nyala) dan 0x15 (mati). Nilai harus sudah ada (QsToggleNightLight di C++).
+/// Toggle native Night Light immediately (SetDeviceGammaRamp + Magnification fallback).
 fn qs_toggle_night_light() {
-    let Some(mut data) = qs_night_data() else {
-        return;
-    };
-    if data.len() <= 18 {
-        return;
-    }
-    data[18] = if data[18] == 0x13 { 0x15 } else { 0x13 };
-    let sub = to_wide_z(QS_NIGHT_SUB);
-    let nm = to_wide_z("Data");
-    let _ = unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            pcw(&sub),
-            pcw(&nm),
-            REG_BINARY.0,
-            Some(data.as_ptr() as *const c_void),
-            data.len() as u32,
-        )
-    };
+    let _ = crate::shell::nightlight::toggle();
 }
 
 /// Izin akses perangkat: `Deny` berarti diblokir; kunci atau nilai yang hilang berarti diizinkan (QsIsMicOn/QsIsLocOn di C++).
@@ -647,31 +633,29 @@ fn qs_is_casting_active() -> bool {
 fn qs_toggle_airplane() {
     let on = !QS_AIRPLANE.get();
     QS_AIRPLANE.set(on);
-    if on {
-        rad_start(1, false);
-        rad_start(3, false);
-        qs_show_toast("Airplane mode: On");
-    } else {
-        rad_start(1, true);
-        qs_show_toast("Airplane mode: Off");
-    }
+    // kind == 99 switches both Wi-Fi and Bluetooth radios together in one worker pass
+    rad_start(99, !on);
+    qs_show_toast(if on { "Airplane mode: On" } else { "Airplane mode: Off" });
 }
 
 fn qs_toggle_hotspot() {
-    let on = !QS_HOTSPOT.get();
+    let on = !super::qs_ops::hotspot_is_on();
     QS_HOTSPOT.set(on);
-    qs_show_toast(if on { "Mobile hotspot: On" } else { "Mobile hotspot: Off" });
+    super::qs_ops::hotspot_toggle_async(on);
+    qs_show_toast(if on { "Mobile hotspot: Turning on..." } else { "Mobile hotspot: Turning off..." });
 }
 
 fn qs_toggle_dnd() {
-    let on = !QS_DND.get();
+    let on = !super::qs_ops::dnd_is_on();
     QS_DND.set(on);
+    super::qs_ops::dnd_set(on);
     qs_show_toast(if on { "Do not disturb: On" } else { "Do not disturb: Off" });
 }
 
 fn qs_toggle_saver() {
     let on = !QS_SAVER.get();
     QS_SAVER.set(on);
+    super::qs_ops::apply_battery_saver(on);
     qs_show_toast(if on { "Battery saver: On" } else { "Battery saver: Off" });
 }
 
@@ -712,6 +696,9 @@ pub(crate) fn qs_toggle_mute() {
 
 /// Seret slider: `lx` dalam koordinat isi (panel sudah mengurangi margin); PAN_DOWN menentukan slider (QsDrag di C++).
 pub fn qs_drag(lx: f32) {
+    if super::qs_sub::drag(lx) {
+        return;
+    }
     let (l, r) = (QS_TRK_L.get(), QS_TRK_R.get());
     if r <= l {
         return;
@@ -793,7 +780,7 @@ fn rad_work(kind: i32, on: bool, wifi: &mut i32, bt: &mut i32) {
             continue;
         };
         let k = r.Kind().map(|k| k.0).unwrap_or(0);
-        if k == kind {
+        if k == kind || (kind == 99 && (k == 1 || k == 3)) {
             if let Ok(so) = r.SetStateAsync(RadioState(if on { 1 } else { 2 })) {
                 rad_wait(&so);
             }
@@ -886,8 +873,12 @@ fn qs_tile_act(d: &QsTileDef) {
         QK_AIRPLANE => qs_toggle_airplane(),
         QK_HOTSPOT => qs_toggle_hotspot(),
         QK_NIGHT => {
-            qs_toggle_night_light();
-            qs_show_toast(if qs_is_night_light_on() { "Night light: On" } else { "Night light: Off" });
+            let on = crate::shell::nightlight::toggle();
+            if on {
+                qs_show_toast(&format!("Night light: On ({}K)", crate::shell::nightlight::current_kelvin()));
+            } else {
+                qs_show_toast("Night light: Off");
+            }
         }
         QK_DND => qs_toggle_dnd(),
         QK_NEARBY => {
@@ -897,11 +888,20 @@ fn qs_tile_act(d: &QsTileDef) {
         QK_SAVER => qs_toggle_saver(),
         QK_MIC => {
             qs_toggle_consent(QS_MIC_SUB);
-            qs_show_toast(if qs_consent_allowed(QS_MIC_SUB) { "Microphone access: Allowed" } else { "Microphone access: Blocked" });
+            let allowed = qs_consent_allowed(QS_MIC_SUB);
+            super::qs_ops::set_mic_endpoint_mute(!allowed);
+            qs_show_toast(if allowed { "Microphone: Active" } else { "Microphone: Muted & blocked" });
         }
         QK_LOC => {
             qs_toggle_consent(QS_LOC_SUB);
             qs_show_toast(if qs_consent_allowed(QS_LOC_SUB) { "Location access: Allowed" } else { "Location access: Blocked" });
+        }
+        QK_SUB => {
+            super::qs_sub::open(d.k1 as i32);
+        }
+        QK_CAPTIONS => {
+            let on = super::qs_ops::toggle_live_captions();
+            qs_show_toast(if on { "Live captions: On" } else { "Live captions: Off" });
         }
         QK_KEYS => pan_keys(d.k1, d.k2, d.k3),
         QK_RADIO => {
@@ -937,12 +937,34 @@ pub fn qs_is_tile(id: i32) -> bool {
     id >= PAN_ID_QS_TILE && (id - PAN_ID_QS_TILE) < QS_NTILE as i32
 }
 
-/// Tahan ubin: buka halaman pengaturannya; ubin tanpa halaman menjalankan aksinya (QsTileHold di C++).
+/// Tahan ubin: buka sub-halaman in-place (Bluetooth / Night light) atau halaman pengaturannya.
 pub fn qs_tile_hold(id: i32) {
     if !qs_is_tile(id) {
         return;
     }
     let d = &G_QS_TILES[(id - PAN_ID_QS_TILE) as usize];
+    if d.st == QST_WIFI {
+        let anchor = PAN_ANCHOR.get();
+        let bar = PAN_BAR.get();
+        panel_open(PN_WIFI, anchor, bar);
+        return;
+    }
+    if d.st == QST_BT {
+        super::qs_sub::open(super::qs_sub::SUB_BT);
+        return;
+    }
+    if d.st == QST_NIGHT {
+        super::qs_sub::open(super::qs_sub::SUB_NIGHT);
+        return;
+    }
+    if d.st == QST_NEARBY {
+        super::qs_sub::open(super::qs_sub::SUB_NEARBY);
+        return;
+    }
+    if d.kind == QK_SUB {
+        super::qs_sub::open(d.k1 as i32);
+        return;
+    }
     match d.uri {
         Some(u) => pan_uri(u),
         None => qs_tile_act(d),
@@ -951,6 +973,9 @@ pub fn qs_tile_hold(id: i32) {
 
 /// Klik pada elemen Pengaturan Cepat (QsActivate di C++).
 pub fn qs_activate(id: i32) {
+    if super::qs_sub::activate(id) {
+        return;
+    }
     if qs_is_tile(id) {
         qs_tile_act(&G_QS_TILES[(id - PAN_ID_QS_TILE) as usize]);
         return;
@@ -959,11 +984,7 @@ pub fn qs_activate(id: i32) {
         PAN_ID_VOL_MUTE => qs_toggle_mute(),
         PAN_ID_QS_SET => pan_uri("ms-settings:"),
         PAN_ID_QS_AUDIO => {
-            if crate::apps::enabled(&crate::apps::VOLMIXER) {
-                pan_uri("ms-settings:apps-volume");
-            } else {
-                pan_uri("ms-settings:sound");
-            }
+            super::qs_sub::open(super::qs_sub::SUB_AUDIO);
         }
         PAN_ID_BRI_ICON => pan_uri("ms-settings:display"), // kecerahan, lampu malam, dan HDR
         _ => {} // PAN_ID_VOL_TRACK dan PAN_ID_BRI_TRACK: klik pada trek sudah ditangani qs_drag
@@ -1007,10 +1028,16 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
     let mut sps = SYSTEM_POWER_STATUS::default();
     let ok = unsafe { GetSystemPowerStatus(&mut sps) }.is_ok();
     QS_SAVER.set(ok && (sps.SystemStatusFlag & 1) != 0);
+    QS_DND.set(super::qs_ops::dnd_is_on());
     qs_bri_read();
     qs_audio_name();
+    super::qs_sub::refresh_bt();
+    super::qs_ops::vpn_refresh();
+    super::qs_ops::hotspot_refresh_async();
     rad_start(0, false); // status radio dibaca di latar; ubin diperbarui saat hasilnya tiba
-    *ch = qs_vp_bot()
+    let work = super::monitors::target_monitor().work;
+    let max_h = (work.bottom - work.top - s(24.0)).max(s(420.0));
+    *ch = (qs_vp_bot()
         + sd(QS_VGAP)
         + 1
         + sd(QS_VGAP)
@@ -1018,12 +1045,38 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
         + qs_bri_h()
         + sd(QS_VGAP)
         + sd(QS_AUDH)
-        + sd(QS_PAD);
+        + sd(QS_PAD))
+    .min(max_h);
+    QS_SCROLL.set(0);
+    QS_SCROLL_CUR.set(0.0);
     qs_clamp_scroll();
 }
 
 /// Akumulator roda tetikus untuk volume dan kecerahan (`static int acc` di QsWheel C++).
 static QS_WHEEL_ACC: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static QS_SCROLL_CUR: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static QS_SCROLL_T: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
+
+pub fn qs_scroll_tick() -> bool {
+    if super::qs_sub::is_open() {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let dt = QS_SCROLL_T
+        .get()
+        .map(|p| now.duration_since(p).as_secs_f32())
+        .unwrap_or(0.008);
+    QS_SCROLL_T.set(Some(now));
+    let tgt = QS_SCROLL.get() as f32;
+    let cur = QS_SCROLL_CUR.get();
+    if (tgt - cur).abs() > 0.35 {
+        QS_SCROLL_CUR.set(aether_core::anim::exp_smooth(cur, tgt, 20.0, dt));
+        true
+    } else {
+        QS_SCROLL_CUR.set(tgt);
+        false
+    }
+}
 
 /// Roda tetikus (QsWheel di C++). Di atas baris Volume/Kecerahan mengubah nilai 2% per takik (touchpad presisi
 /// diakumulasi), di tempat lain menggulir ubin. `ly` = y dalam koordinat isi.
@@ -1059,6 +1112,8 @@ pub fn qs_wheel(delta: i32, ly: i32) {
     let steps = (delta as f64 * sd(40) as f64 / WHEEL_DELTA as f64).round() as i32;
     QS_SCROLL.set(QS_SCROLL.get() - steps);
     qs_clamp_scroll();
+    QS_SCROLL_T.set(Some(std::time::Instant::now()));
+    super::panel::panel_sub_anim_kick();
     PAN_HOV.set(-1); // kotak klik lama tidak lagi sesuai posisi gulir
 }
 
@@ -1097,13 +1152,15 @@ fn qs_on(d: &QsTileDef) -> bool {
         QST_DARK => QS_DARK.get(),
         QST_SAVER => QS_SAVER.get(),
         QST_AIRPLANE => QS_AIRPLANE.get(),
-        QST_HOTSPOT => QS_HOTSPOT.get(),
+        QST_HOTSPOT => super::qs_ops::hotspot_is_on(),
         QST_NIGHT => qs_is_night_light_on(),
-        QST_DND => QS_DND.get(),
+        QST_DND => super::qs_ops::dnd_is_on(),
         QST_NEARBY => qs_is_nearby_on(),
         QST_MIC => qs_consent_allowed(QS_MIC_SUB),
         QST_LOC => qs_consent_allowed(QS_LOC_SUB),
         QST_CAST => qs_is_casting_active(),
+        QST_VPN => super::qs_ops::vpn_is_any_connected(),
+        QST_CAPTIONS => super::qs_ops::live_captions_on(),
         _ => false,
     }
 }
@@ -1227,7 +1284,7 @@ fn qs_audio_row(cw: i32, t: i32, b: i32) {
     pan_hover(l, tf, r, bf, sf(12.0), PAN_ID_QS_AUDIO);
     glyph(0xE7F5, TF_GLYPH_MD.borrow().as_ref(), l + sf(22.0), cy, sf(10.0), c.glyph, 1.0);
     text(
-        "Keluaran audio",
+        "Audio output",
         TF_SUB.borrow().as_ref(),
         l + sf(44.0),
         tf + sf(6.0),
@@ -1291,8 +1348,15 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
         let gc = if on { QS_ON_INK } else { c.glyph };
         draw_battery(mid, y0 + sf(25.0), sf(20.0), gc, bg);
     }
+    let dyn_lbl;
+    let lbl = if d.st == QST_BT {
+        dyn_lbl = super::qs_sub::bt_tile_label(on);
+        dyn_lbl.as_str()
+    } else {
+        d.label
+    };
     text(
-        d.label,
+        lbl,
         TF_SC.borrow().as_ref(),
         x0 + sf(6.0),
         y1 - sf(31.0),
@@ -1309,12 +1373,12 @@ fn qs_tiles(cw: i32, vp_t: i32, vp_b: i32) {
     let gap = sd(QS_TGAP);
     let th = sd(QS_TILEH);
     let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS; // lebar sama untuk semua ubin
-    let scroll = QS_SCROLL.get();
+    let scroll = QS_SCROLL_CUR.get();
     for i in 0..QS_NTILE {
         let r = i as i32 / QS_TCOLS;
         let c = i as i32 % QS_TCOLS;
         let x0 = (pad + c * (tw + gap)) as f32;
-        let y0 = (vp_t + r * (th + gap) - scroll) as f32;
+        let y0 = (vp_t + r * (th + gap)) as f32 - scroll;
         qs_tile(i, x0, y0, x0 + tw as f32, y0 + th as f32, vp_t as f32, vp_b as f32);
     }
 }
@@ -1332,7 +1396,7 @@ fn qs_scroll_bar(w: f32, vp_t: i32, vp_b: i32) {
     if th < sf(28.0) {
         th = sf(28.0);
     }
-    let ty = vp_t as f32 + (vh - th) * QS_SCROLL.get() as f32 / m as f32;
+    let ty = vp_t as f32 + (vh - th) * QS_SCROLL_CUR.get() / m as f32;
     let x0 = w - sf(9.0);
     let x1 = w - sf(6.0);
     fill_rr(x0, ty, x1, ty + th, (x1 - x0) * 0.5, c.sub2, 0.8);
@@ -1381,7 +1445,11 @@ fn qs_clip_pop() {
 }
 
 /// Gambar seluruh panel Pengaturan Cepat (QsDraw di C++). Dipanggil dari `panel_content` (panel.rs).
-pub fn qs_draw(w: f32, _h: f32) {
+pub fn qs_draw(w: f32, h: f32) {
+    if super::qs_sub::is_open() {
+        super::qs_sub::draw(w, h);
+        return;
+    }
     let cw = (w + 0.5) as i32;
     let c = *PALETTE.borrow();
     let pad = sd(QS_PAD);

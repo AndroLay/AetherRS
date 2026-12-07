@@ -2,5 +2,6 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
+    aether_rs::crash::install_crash_hook("aethersettings");
     std::process::exit(aether_rs::aether_settings::run());
 }

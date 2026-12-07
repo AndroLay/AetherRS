@@ -3,7 +3,11 @@ name = "aether-ical"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
-description = "Zero-dependency RFC 5545 iCalendar (.ics) parser for Google Calendar, Microsoft Outlook, and Apple iCloud feeds"
+description = "Zero-dependency RFC 5545 iCalendar (.ics) parser with VTIMEZONE/TZID/EXDATE/BYDAY support"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["ical", "icalendar", "ics", "calendar", "rfc5545"]
+categories = ["date-and-time", "parser-implementations"]
 
 [dependencies]

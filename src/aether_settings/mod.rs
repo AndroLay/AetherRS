@@ -2,7 +2,7 @@
 //! Separate from Windows Settings; it only reads/writes AetherRS configuration and then asks the shell
 //! to reload through the registered message `AetherRS.SettingsChanged`.
 
-pub mod canvas;
+pub use aether_core::canvas;
 pub mod model;
 pub mod ui;
 

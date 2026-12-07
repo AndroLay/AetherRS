@@ -3,7 +3,11 @@ name = "aether-tz"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
 description = "Zero-dependency universal Windows time-zone abbreviation resolver and locale-aware clock formatter"
+repository = "https://github.com/AndroLay/AetherRS"
+homepage = "https://github.com/AndroLay/AetherRS"
+readme = "../../README.md"
+keywords = ["timezone", "windows", "clock", "i18n", "formatting"]
+categories = ["date-and-time", "internationalization"]
 
 [dependencies]

@@ -1,0 +1,1098 @@
+//! Windows Explorer-style expandable navigation tree sidebar with Dolphin-style disk usage bars,
+//! OneDrive integration, live USB/MTP connected devices (phones, flashdrives), and a draggable
+//! right-edge resize splitter.
+//!
+//! Works 100% standalone without AetherRS shell or explorer.exe, using minimal memory.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::os::windows::fs::MetadataExt;
+use std::path::Path;
+
+use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, RoundRect,
+    ScreenToClient, SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, HGDIOBJ, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
+};
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
+use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+use windows::Win32::UI::Shell::{
+    FOLDERID_ComputerFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+    FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_Videos, IEnumIDList, ILCombine, ILGetSize, IShellFolder,
+    KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL, SHGetKnownFolderIDList, SHGetKnownFolderPath,
+    SHGetPathFromIDListW, StrRetToStrW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, LoadCursorW, RegisterClassExW, SetCursor,
+    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR,
+    WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
+};
+
+use crate::files::chrome;
+use crate::files::state::HOME_ADDRESS;
+use crate::sync::SyncCell;
+use crate::wide::{pcw, to_wide, to_wide_z};
+
+const CLASS_NAME: &str = "AetherRSFilesSidebar";
+pub(crate) const SIDEBAR_W_DEFAULT_DIP: i32 = 228;
+pub(crate) const SIDEBAR_W_MIN_DIP: i32 = 152;
+pub(crate) const SIDEBAR_W_MAX_DIP: i32 = 460;
+pub(crate) const SIDEBAR_MIN_WIN_DIP: i32 = 520;
+const SPLITTER_HIT_DIP: i32 = 6;
+
+#[derive(Clone)]
+struct TreeNode {
+    label: String,
+    glyph: &'static str,
+    path: Option<String>,
+    /// Serialized absolute PIDL bytes (supports virtual folders & MTP USB phones/cameras).
+    pidl: Option<Vec<u8>>,
+    /// For drives/flashdrives: `(used_bytes, total_bytes)` -> draws Dolphin-style thin usage bar.
+    drive_space: Option<(u64, u64)>,
+    has_children: bool,
+    expanded: bool,
+    loaded: bool,
+    children: Vec<TreeNode>,
+}
+
+struct FlatRow {
+    /// Path of indices into `roots` tree (e.g. `[2, 0, 3]`).
+    index_path: Vec<usize>,
+    depth: i32,
+    label: String,
+    glyph: &'static str,
+    path: Option<String>,
+    has_children: bool,
+    expanded: bool,
+    drive_space: Option<(u64, u64)>,
+}
+
+struct SbState {
+    frame: HWND,
+    roots: Vec<TreeNode>,
+    flat: Vec<FlatRow>,
+    active_path: String,
+    hover: i32,
+    hover_split: bool,
+    drag_split: bool,
+    scroll: i32,
+    tracking: bool,
+    dark: bool,
+    accent: COLORREF,
+}
+
+static STATES: SyncCell<RefCell<BTreeMap<isize, SbState>>> = SyncCell::new(RefCell::new(BTreeMap::new()));
+
+fn dpi_of(h: HWND) -> i32 {
+    let d = unsafe { GetDpiForWindow(h) } as i32;
+    if d == 0 { 96 } else { d }
+}
+
+fn px(dip: i32, dpi: i32) -> i32 {
+    (dip as i64 * dpi as i64 + 48) as i32 / 96
+}
+
+fn rgb(c: u32) -> COLORREF {
+    COLORREF(((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16))
+}
+
+unsafe fn pidl_to_bytes(pidl: *const ITEMIDLIST) -> Option<Vec<u8>> {
+    if pidl.is_null() {
+        return None;
+    }
+    let sz = ILGetSize(Some(pidl)) as usize;
+    if sz < 2 || sz > 65536 {
+        return None;
+    }
+    let slice = std::slice::from_raw_parts(pidl as *const u8, sz);
+    Some(slice.to_vec())
+}
+
+unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
+    if bytes.len() < 2 {
+        return std::ptr::null_mut();
+    }
+    let mem = CoTaskMemAlloc(bytes.len());
+    if mem.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), mem as *mut u8, bytes.len());
+    mem as *mut ITEMIDLIST
+}
+
+fn pidl_fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
+    if pidl.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 260];
+    if unsafe { SHGetPathFromIDListW(pidl, &mut buf) }.as_bool() && buf[0] != 0 {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        return Some(String::from_utf16_lossy(&buf[..n]));
+    }
+    None
+}
+
+fn known_folder_path(id: &GUID) -> Option<String> {
+    let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+    let s = unsafe { p.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
+    s.filter(|v| !v.is_empty() && Path::new(v).is_dir())
+}
+
+fn known_folder_pidl_bytes(id: &GUID) -> Option<Vec<u8>> {
+    let p = unsafe { SHGetKnownFolderIDList(id, 0, None) }.ok()?;
+    let b = unsafe { pidl_to_bytes(p) };
+    unsafe { CoTaskMemFree(Some(p as *const c_void)) };
+    b
+}
+
+fn query_drive_space(root: &str) -> Option<(u64, u64)> {
+    let w = to_wide_z(root);
+    let mut free_avail = 0u64;
+    let mut total = 0u64;
+    let mut free_total = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(pcw(&w), Some(&mut free_avail), Some(&mut total), Some(&mut free_total))
+    }
+    .is_ok();
+    if ok && total > 0 {
+        Some((total.saturating_sub(free_total), total))
+    } else {
+        None
+    }
+}
+
+fn dir_has_subdirs(dir: &str) -> bool {
+    const HIDDEN_SYS: u32 = 0x2 | 0x4;
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    for e in rd.flatten().take(64) {
+        if let Ok(md) = e.metadata() {
+            if md.is_dir() && (md.file_attributes() & HIDDEN_SYS == 0) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn load_fs_children(dir: &str) -> Vec<TreeNode> {
+    const HIDDEN_SYS: u32 = 0x2 | 0x4;
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut dirs: Vec<(String, String)> = Vec::new();
+    for e in rd.flatten().take(400) {
+        let Ok(md) = e.metadata() else { continue };
+        if !md.is_dir() || (md.file_attributes() & HIDDEN_SYS != 0) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('$') {
+            continue;
+        }
+        let full = e.path().to_string_lossy().into_owned();
+        dirs.push((name, full));
+    }
+    dirs.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    dirs.into_iter()
+        .map(|(label, path)| {
+            let has_children = dir_has_subdirs(&path);
+            TreeNode {
+                label,
+                glyph: "\u{E8B7}",
+                path: Some(path),
+                pidl: None,
+                drive_space: None,
+                has_children,
+                expanded: false,
+                loaded: false,
+                children: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// Enumerate children of a Shell folder PIDL (supports This PC drives, USB flashdrives, MTP phones, Network).
+fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
+    let mut out = Vec::new();
+    unsafe {
+        let parent_pidl = bytes_to_cotask_pidl(parent_bytes);
+        if parent_pidl.is_null() {
+            return out;
+        }
+        let sf_res: windows::core::Result<IShellFolder> = SHBindToObject(None, parent_pidl, None);
+        if let Ok(sf) = sf_res {
+            let mut enum_obj: Option<IEnumIDList> = None;
+            if sf.EnumObjects(HWND::default(), SHCONTF_FOLDERS.0 as u32, &mut enum_obj).is_ok() {
+                if let Some(en) = enum_obj {
+                    for _ in 0..128 {
+                        let mut rel: [*mut ITEMIDLIST; 1] = [std::ptr::null_mut()];
+                        let mut got = 0u32;
+                        if en.Next(&mut rel, Some(&mut got)).is_err() || got == 0 || rel[0].is_null() {
+                            break;
+                        }
+                        let mut sr = STRRET::default();
+                        let label = if sf.GetDisplayNameOf(rel[0], SHGDN_NORMAL, &mut sr).is_ok() {
+                            let mut p = PWSTR::null();
+                            if StrRetToStrW(&mut sr, Some(rel[0]), &mut p).is_ok() {
+                                let s = p.to_string().unwrap_or_default();
+                                CoTaskMemFree(Some(p.0 as *const c_void));
+                                s
+                            } else {
+                                String::new()
+                            }
+                        } else {
+                            String::new()
+                        };
+                        let full_pidl = ILCombine(Some(parent_pidl), Some(rel[0]));
+                        CoTaskMemFree(Some(rel[0] as *const c_void));
+                        if full_pidl.is_null() || label.trim().is_empty() {
+                            if !full_pidl.is_null() {
+                                CoTaskMemFree(Some(full_pidl as *const c_void));
+                            }
+                            continue;
+                        }
+                        let fs_path = pidl_fs_path(full_pidl);
+                        let bytes = pidl_to_bytes(full_pidl);
+                        CoTaskMemFree(Some(full_pidl as *const c_void));
+
+                        let (glyph, drive_space, has_children) = if let Some(ref p) = fs_path {
+                            let is_root = p.len() <= 3 && p.ends_with('\\');
+                            if is_root {
+                                let wz = to_wide_z(p);
+                                let dtype = GetDriveTypeW(pcw(&wz));
+                                let g = match dtype {
+                                    2 => "\u{E88E}", // USB / removable flashdrive
+                                    4 => "\u{E8CE}", // Network drive
+                                    5 => "\u{E958}", // Optical CD/DVD
+                                    _ => "\u{EDA2}", // Local HDD/SSD
+                                };
+                                (g, query_drive_space(p), true)
+                            } else {
+                                ("\u{E8B7}", None, dir_has_subdirs(p))
+                            }
+                        } else if is_this_pc {
+                            // Virtual device under This PC -> MTP/WPD phone, tablet, or camera over USB!
+                            ("\u{E8EA}", None, true)
+                        } else {
+                            ("\u{E8B7}", None, true)
+                        };
+
+                        out.push(TreeNode {
+                            label,
+                            glyph,
+                            path: fs_path,
+                            pidl: bytes,
+                            drive_space,
+                            has_children,
+                            expanded: false,
+                            loaded: false,
+                            children: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        CoTaskMemFree(Some(parent_pidl as *const c_void));
+    }
+    // Sort This PC nicely: local/removable drives first (by drive letter), then MTP/USB phones & virtual devices
+    if is_this_pc {
+        out.sort_by(|a, b| {
+            let a_drv = a.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
+            let b_drv = b.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
+            b_drv
+                .cmp(&a_drv)
+                .then_with(|| a.path.as_deref().unwrap_or(&a.label).to_ascii_lowercase().cmp(&b.path.as_deref().unwrap_or(&b.label).to_ascii_lowercase()))
+        });
+    } else {
+        out.sort_by(|a, b| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()));
+    }
+    out
+}
+
+fn detect_onedrive_dirs() -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Ok(val) = std::env::var(var) {
+            let v = val.trim().to_string();
+            if !v.is_empty() && Path::new(&v).is_dir() {
+                let low = v.to_ascii_lowercase();
+                if !seen.contains(&low) {
+                    seen.push(low);
+                    let lbl = Path::new(&v)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("OneDrive")
+                        .to_string();
+                    found.push((lbl, v));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        if let Ok(prof) = std::env::var("USERPROFILE") {
+            let cand = Path::new(&prof).join("OneDrive");
+            if cand.is_dir() {
+                found.push(("OneDrive".into(), cand.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    found
+}
+
+fn build_roots() -> Vec<TreeNode> {
+    let mut roots = Vec::new();
+
+    // 1. Quick access / Home (expanded)
+    let mut qa_kids = Vec::new();
+    let places: [(&str, &GUID, &str); 6] = [
+        ("Desktop", &FOLDERID_Desktop, "\u{E7F4}"),
+        ("Downloads", &FOLDERID_Downloads, "\u{E896}"),
+        ("Documents", &FOLDERID_Documents, "\u{E8A5}"),
+        ("Pictures", &FOLDERID_Pictures, "\u{EB9F}"),
+        ("Music", &FOLDERID_Music, "\u{E8D6}"),
+        ("Videos", &FOLDERID_Videos, "\u{E714}"),
+    ];
+    for (label, guid, glyph) in places {
+        if let Some(p) = known_folder_path(guid) {
+            let has_children = dir_has_subdirs(&p);
+            qa_kids.push(TreeNode {
+                label: label.into(),
+                glyph,
+                path: Some(p),
+                pidl: None,
+                drive_space: None,
+                has_children,
+                expanded: false,
+                loaded: false,
+                children: Vec::new(),
+            });
+        }
+    }
+    roots.push(TreeNode {
+        label: "Home".into(),
+        glyph: "\u{E80F}",
+        path: Some(HOME_ADDRESS.into()),
+        pidl: None,
+        drive_space: None,
+        has_children: !qa_kids.is_empty(),
+        expanded: true,
+        loaded: true,
+        children: qa_kids,
+    });
+
+    // 2. OneDrive (Personal / Work)
+    for (label, path) in detect_onedrive_dirs() {
+        let has_children = dir_has_subdirs(&path);
+        roots.push(TreeNode {
+            label,
+            glyph: "\u{E753}", // Cloud icon
+            path: Some(path),
+            pidl: None,
+            drive_space: None,
+            has_children,
+            expanded: false,
+            loaded: false,
+            children: Vec::new(),
+        });
+    }
+
+    // 3. This PC (expanded: Local Disks + USB Flashdrives + MTP/USB Phones & Cameras)
+    if let Some(pc_bytes) = known_folder_pidl_bytes(&FOLDERID_ComputerFolder) {
+        let kids = load_shell_children(&pc_bytes, true);
+        roots.push(TreeNode {
+            label: "This PC".into(),
+            glyph: "\u{E7F4}",
+            path: None,
+            pidl: Some(pc_bytes),
+            drive_space: None,
+            has_children: !kids.is_empty(),
+            expanded: true,
+            loaded: true,
+            children: kids,
+        });
+    }
+
+    // 4. Network
+    if let Some(net_bytes) = known_folder_pidl_bytes(&FOLDERID_NetworkFolder) {
+        roots.push(TreeNode {
+            label: "Network".into(),
+            glyph: "\u{E968}",
+            path: None,
+            pidl: Some(net_bytes),
+            drive_space: None,
+            has_children: true,
+            expanded: false,
+            loaded: false,
+            children: Vec::new(),
+        });
+    }
+
+    roots
+}
+
+fn flatten_nodes(nodes: &[TreeNode], depth: i32, prefix: &mut Vec<usize>, out: &mut Vec<FlatRow>) {
+    for (i, n) in nodes.iter().enumerate() {
+        prefix.push(i);
+        out.push(FlatRow {
+            index_path: prefix.clone(),
+            depth,
+            label: n.label.clone(),
+            glyph: n.glyph,
+            path: n.path.clone(),
+            has_children: n.has_children,
+            expanded: n.expanded,
+            drive_space: n.drive_space,
+        });
+        if n.expanded && !n.children.is_empty() {
+            flatten_nodes(&n.children, depth + 1, prefix, out);
+        }
+        prefix.pop();
+    }
+}
+
+fn rebuild_flat(st: &mut SbState) {
+    st.flat.clear();
+    let mut prefix = Vec::new();
+    flatten_nodes(&st.roots, 0, &mut prefix, &mut st.flat);
+}
+
+fn node_mut<'a>(roots: &'a mut [TreeNode], path: &[usize]) -> Option<&'a mut TreeNode> {
+    let (&first, rest) = path.split_first()?;
+    let mut cur = roots.get_mut(first)?;
+    for &idx in rest {
+        cur = cur.children.get_mut(idx)?;
+    }
+    Some(cur)
+}
+
+fn toggle_expand(st: &mut SbState, row_idx: usize) {
+    let Some(idx_path) = st.flat.get(row_idx).map(|r| r.index_path.clone()) else { return };
+    if let Some(n) = node_mut(&mut st.roots, &idx_path) {
+        if !n.has_children {
+            return;
+        }
+        if !n.expanded && !n.loaded {
+            n.children = if let Some(ref p) = n.path {
+                if p.starts_with("shell:::") {
+                    Vec::new()
+                } else {
+                    load_fs_children(p)
+                }
+            } else if let Some(ref pb) = n.pidl {
+                load_shell_children(pb, false)
+            } else {
+                Vec::new()
+            };
+            n.loaded = true;
+            n.has_children = !n.children.is_empty();
+        }
+        if n.has_children {
+            n.expanded = !n.expanded;
+        }
+    }
+    rebuild_flat(st);
+}
+
+fn fmt_gb(bytes: u64) -> String {
+    const TB: f64 = 1099511627776.0;
+    const GB: f64 = 1073741824.0;
+    const MB: f64 = 1048576.0;
+    let b = bytes as f64;
+    if b >= TB {
+        format!("{:.1} TB", b / TB)
+    } else if b >= GB {
+        format!("{:.0} GB", b / GB)
+    } else {
+        format!("{:.0} MB", b / MB)
+    }
+}
+
+fn row_h(row: &FlatRow, dpi: i32) -> i32 {
+    if row.drive_space.is_some() {
+        px(42, dpi) // Label + sleek Dolphin-style thin bar + compact free info
+    } else {
+        px(30, dpi) // Windows 11 Explorer tree row height
+    }
+}
+
+fn total_height(flat: &[FlatRow], dpi: i32) -> i32 {
+    px(8, dpi) + flat.iter().map(|r| row_h(r, dpi)).sum::<i32>() + px(8, dpi)
+}
+
+fn hit_row(st: &SbState, y: i32, dpi: i32) -> i32 {
+    let mut cy = px(6, dpi) - st.scroll;
+    for (i, r) in st.flat.iter().enumerate() {
+        let h = row_h(r, dpi);
+        if y >= cy && y < cy + h {
+            return i as i32;
+        }
+        cy += h;
+    }
+    -1
+}
+
+fn path_matches(active: &str, item: Option<&str>) -> bool {
+    let Some(item) = item else { return false };
+    if active.is_empty() || item.is_empty() {
+        return false;
+    }
+    let a = active.trim().trim_end_matches('\\');
+    let b = item.trim().trim_end_matches('\\');
+    a.eq_ignore_ascii_case(b)
+}
+
+fn fill_round(dc: HDC, r: &RECT, radius: i32, color: u32) {
+    let br = unsafe { CreateSolidBrush(rgb(color)) };
+    let old_b = unsafe { SelectObject(dc, HGDIOBJ(br.0)) };
+    let old_p = unsafe { SelectObject(dc, GetStockObject(NULL_PEN)) };
+    let _ = unsafe { RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius) };
+    unsafe {
+        SelectObject(dc, old_p);
+        SelectObject(dc, old_b);
+    }
+    let _ = unsafe { DeleteObject(HGDIOBJ(br.0)) };
+}
+
+fn draw_text(dc: HDC, r: &mut RECT, s: &str, color: u32, font: HFONT, fmt: DRAW_TEXT_FORMAT) {
+    let mut w = to_wide(s);
+    let old_f = unsafe { SelectObject(dc, HGDIOBJ(font.0)) };
+    unsafe { SetTextColor(dc, rgb(color)) };
+    let _ = unsafe { DrawTextW(dc, &mut w, r, fmt) };
+    unsafe { SelectObject(dc, old_f) };
+}
+
+fn paint(h: HWND, dc: HDC) {
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(h, &mut rc) };
+    let cw = rc.right - rc.left;
+    let ch = rc.bottom - rc.top;
+    if cw <= 0 || ch <= 0 {
+        return;
+    }
+    let dpi = dpi_of(h);
+
+    let states = STATES.borrow();
+    let Some(st) = states.get(&(h.0 as isize)) else { return };
+    let dark = st.dark;
+    let p = chrome::pal(dark);
+
+    let mem = unsafe { CreateCompatibleDC(Some(dc)) };
+    let bmp = unsafe { CreateCompatibleBitmap(dc, cw, ch) };
+    if mem.0.is_null() || bmp.0.is_null() {
+        if !bmp.0.is_null() {
+            let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+        }
+        if !mem.0.is_null() {
+            let _ = unsafe { DeleteDC(mem) };
+        }
+        return;
+    }
+    let old_bmp = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
+    unsafe { SetBkMode(mem, TRANSPARENT) };
+
+    let bg_col = if dark { 0x1E1E1E } else { 0xF3F4F6 };
+    let br_bg = unsafe { CreateSolidBrush(rgb(bg_col)) };
+    unsafe { FillRect(mem, &rc, br_bg) };
+    let _ = unsafe { DeleteObject(HGDIOBJ(br_bg.0)) };
+
+    let acc_u32 = {
+        let c = st.accent.0;
+        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+    };
+
+    // Right border / splitter highlight
+    let sep_col = if st.drag_split || st.hover_split { acc_u32 } else { p.sep };
+    let sep_w = if st.drag_split || st.hover_split { px(2, dpi).max(2) } else { 1 };
+    let sep_pen = unsafe { CreatePen(PS_SOLID, sep_w, rgb(sep_col)) };
+    let old_pen = unsafe { SelectObject(mem, HGDIOBJ(sep_pen.0)) };
+    unsafe {
+        let _ = MoveToEx(mem, cw - 1, 0, None);
+        let _ = LineTo(mem, cw - 1, ch);
+    }
+    unsafe { SelectObject(mem, old_pen) };
+    let _ = unsafe { DeleteObject(HGDIOBJ(sep_pen.0)) };
+
+    let f_lbl = chrome::font(dpi, 9, "Segoe UI Variable Text");
+    let f_sub = chrome::font(dpi, 7, "Segoe UI Variable Text");
+    let f_ico = chrome::font(dpi, 11, "Segoe Fluent Icons");
+    let f_chev = chrome::font(dpi, 7, "Segoe Fluent Icons");
+
+    let pad_x = px(6, dpi);
+    let rad = px(5, dpi);
+    let indent_step = px(14, dpi);
+    let mut cy = px(6, dpi) - st.scroll;
+
+    for (i, row) in st.flat.iter().enumerate() {
+        let rh = row_h(row, dpi);
+        if cy + rh < 0 {
+            cy += rh;
+            continue;
+        }
+        if cy > ch {
+            break;
+        }
+        let is_hot = st.hover == i as i32 && !st.hover_split;
+        let active = path_matches(&st.active_path, row.path.as_deref());
+        let box_r = RECT {
+            left: pad_x,
+            top: cy + px(1, dpi),
+            right: cw - pad_x - px(2, dpi),
+            bottom: cy + rh - px(1, dpi),
+        };
+        if active || is_hot {
+            let fill_c = if active {
+                if dark { 0x2F3239 } else { 0xE4E8F0 }
+            } else if dark {
+                0x282A30
+            } else {
+                0xEAECEF
+            };
+            fill_round(mem, &box_r, rad, fill_c);
+        }
+        if active {
+            let pill = RECT {
+                left: box_r.left + px(2, dpi),
+                top: box_r.top + px(6, dpi),
+                right: box_r.left + px(5, dpi),
+                bottom: box_r.bottom - px(6, dpi),
+            };
+            fill_round(mem, &pill, px(2, dpi), acc_u32);
+        }
+
+        let x_base = box_r.left + px(6, dpi) + row.depth * indent_step;
+        let top_row_h = if row.drive_space.is_some() { px(22, dpi) } else { box_r.bottom - box_r.top };
+
+        // Expand/collapse chevron (> / v) like Windows Explorer
+        if row.has_children {
+            let chev_glyph = if row.expanded { "\u{E70D}" } else { "\u{E76C}" };
+            let mut cr = RECT {
+                left: x_base,
+                top: box_r.top,
+                right: x_base + px(14, dpi),
+                bottom: box_r.top + top_row_h,
+            };
+            draw_text(mem, &mut cr, chev_glyph, p.dim, f_chev, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+
+        // Folder / Drive / OneDrive / Phone icon
+        let ico_x = x_base + px(16, dpi);
+        let mut ir = RECT {
+            left: ico_x,
+            top: box_r.top,
+            right: ico_x + px(18, dpi),
+            bottom: box_r.top + top_row_h,
+        };
+        let ico_col = if active {
+            acc_u32
+        } else if row.glyph == "\u{E753}" {
+            0x2B88D8 // OneDrive blue
+        } else if row.glyph == "\u{E8B7}" {
+            if dark { 0xE6B94D } else { 0xD49B27 } // Classic Explorer folder gold
+        } else {
+            p.dim
+        };
+        draw_text(mem, &mut ir, row.glyph, ico_col, f_ico, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        // Label
+        let txt_x = ico_x + px(22, dpi);
+        let mut tr = RECT {
+            left: txt_x,
+            top: box_r.top,
+            right: box_r.right - px(6, dpi),
+            bottom: box_r.top + top_row_h,
+        };
+        draw_text(
+            mem,
+            &mut tr,
+            &row.label,
+            p.text,
+            f_lbl,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+
+        // Dolphin-style thin storage usage bar under drives (blends seamlessly with Windows Explorer tree)
+        if let Some((used, total)) = row.drive_space {
+            if total > 0 {
+                let frac = (used as f64 / total as f64).clamp(0.0, 1.0);
+                let bar_l = txt_x;
+                let bar_r = (box_r.right - px(8, dpi)).max(bar_l + px(24, dpi));
+                let bar_t = box_r.top + px(22, dpi);
+                let bar_h = px(3, dpi).max(3);
+                let track_r = RECT { left: bar_l, top: bar_t, right: bar_r, bottom: bar_t + bar_h };
+                let track_c = if dark { 0x3A3D45 } else { 0xD2D6DE };
+                fill_round(mem, &track_r, bar_h, track_c);
+
+                let fill_w = (((bar_r - bar_l) as f64) * frac).round() as i32;
+                if fill_w > 0 {
+                    let fill_c = if frac >= 0.90 {
+                        0xE5484D
+                    } else if frac >= 0.80 {
+                        0xE59838
+                    } else {
+                        acc_u32
+                    };
+                    let fill_r = RECT {
+                        left: bar_l,
+                        top: bar_t,
+                        right: (bar_l + fill_w.max(bar_h)).min(bar_r),
+                        bottom: bar_t + bar_h,
+                    };
+                    fill_round(mem, &fill_r, bar_h, fill_c);
+                }
+
+                let free_b = total.saturating_sub(used);
+                let cap_txt = format!("{} free / {}", fmt_gb(free_b), fmt_gb(total));
+                let mut sr = RECT {
+                    left: bar_l,
+                    top: bar_t + bar_h + px(1, dpi),
+                    right: bar_r,
+                    bottom: box_r.bottom,
+                };
+                draw_text(
+                    mem,
+                    &mut sr,
+                    &cap_txt,
+                    p.dim,
+                    f_sub,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+            }
+        }
+        cy += rh;
+    }
+
+    let _ = unsafe { BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY) };
+    unsafe { SelectObject(mem, old_bmp) };
+    let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+    let _ = unsafe { DeleteDC(mem) };
+    for f in [f_lbl, f_sub, f_ico, f_chev] {
+        if !f.0.is_null() {
+            let _ = unsafe { DeleteObject(HGDIOBJ(f.0)) };
+        }
+    }
+}
+
+fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Option<Vec<u8>>, new_tab: bool) {
+    crate::files::app::fm_with_win(frame, |w| {
+        if let Some(ref p) = path {
+            if new_tab {
+                crate::files::bar::fm_new_tab_at(w, p);
+            } else {
+                let _ = crate::files::app::fm_navigate_to(w, p, false);
+            }
+            return;
+        }
+        if let Some(ref bytes) = pidl_bytes {
+            let pidl = unsafe { bytes_to_cotask_pidl(bytes) };
+            if !pidl.is_null() {
+                if let Some(t) = crate::files::app::fm_active(w) {
+                    let _ = crate::files::app::fm_browse(t, pidl);
+                }
+                crate::files::app::free_pidl(pidl);
+            }
+        }
+    });
+}
+
+fn save_sidebar_width(dip: i32) {
+    let _ = crate::reg::set_dword(r"Software\AetherRS\Files", "SidebarW", dip.max(SIDEBAR_W_MIN_DIP) as u32);
+}
+
+pub(crate) fn load_sidebar_width() -> i32 {
+    crate::reg::get_dword(r"Software\AetherRS\Files", "SidebarW")
+        .map(|v| (v as i32).clamp(SIDEBAR_W_MIN_DIP, SIDEBAR_W_MAX_DIP))
+        .unwrap_or(SIDEBAR_W_DEFAULT_DIP)
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            paint(h, dc);
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_SETCURSOR => {
+            let on_split = STATES
+                .borrow()
+                .get(&(h.0 as isize))
+                .is_some_and(|st| st.hover_split || st.drag_split);
+            if on_split {
+                if let Ok(cur) = LoadCursorW(None, IDC_SIZEWE) {
+                    let _ = SetCursor(Some(cur));
+                    return LRESULT(1);
+                }
+            }
+        }
+        WM_MOUSEMOVE => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let dpi = dpi_of(h);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let cw = rc.right - rc.left;
+            let split_zone = px(SPLITTER_HIT_DIP, dpi);
+
+            let drag_frame = STATES
+                .borrow()
+                .get(&(h.0 as isize))
+                .and_then(|st| st.drag_split.then_some(st.frame));
+            if let Some(frame) = drag_frame {
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() && ScreenToClient(frame, &mut pt).as_bool() {
+                    let new_dip = ((pt.x as i64 * 96) / dpi.max(96) as i64) as i32;
+                    let clamped = new_dip.clamp(SIDEBAR_W_MIN_DIP, SIDEBAR_W_MAX_DIP);
+                    crate::files::app::fm_with_win(frame, |w| {
+                        if w.sidebar_w != clamped {
+                            w.sidebar_w = clamped;
+                            crate::files::app::fm_layout(w);
+                        }
+                    });
+                }
+                return LRESULT(0);
+            }
+
+            let mut changed = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                if !st.tracking {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: h,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut tme);
+                    st.tracking = true;
+                }
+                let on_split = cw > 0 && x >= cw - split_zone;
+                let hit = if on_split { -1 } else { hit_row(st, y, dpi) };
+                if on_split != st.hover_split || hit != st.hover {
+                    st.hover_split = on_split;
+                    st.hover = hit;
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            let mut changed = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                st.tracking = false;
+                if st.hover != -1 || st.hover_split {
+                    st.hover = -1;
+                    st.hover_split = false;
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let dpi = dpi_of(h);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let ch = rc.bottom - rc.top;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let max_s = (total_height(&st.flat, dpi) - ch).max(0);
+                let step = px(36, dpi);
+                st.scroll = (st.scroll - (delta / 120) * step).clamp(0, max_s);
+            }
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let mut done_frame = None;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                if st.drag_split {
+                    st.drag_split = false;
+                    done_frame = Some(st.frame);
+                }
+            }
+            if let Some(frame) = done_frame {
+                if GetCapture() == h {
+                    let _ = ReleaseCapture();
+                }
+                crate::files::app::fm_with_win(frame, |w| save_sidebar_width(w.sidebar_w));
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+        }
+        WM_LBUTTONDBLCLK => {
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let dpi = dpi_of(h);
+            let mut toggled = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let idx = hit_row(st, y, dpi);
+                if idx >= 0 {
+                    toggle_expand(st, idx as usize);
+                    toggled = true;
+                }
+            }
+            if toggled {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let dpi = dpi_of(h);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let cw = rc.right - rc.left;
+            if msg == WM_LBUTTONDOWN && cw > 0 && x >= cw - px(SPLITTER_HIT_DIP, dpi) {
+                if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                    st.drag_split = true;
+                }
+                let _ = SetCapture(h);
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+
+            let mut toggled_only = false;
+            let mut nav_target: Option<(HWND, Option<String>, Option<Vec<u8>>)> = None;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let idx = hit_row(st, y, dpi);
+                if idx >= 0 {
+                    if let Some(row) = st.flat.get(idx as usize) {
+                        let chev_left = px(6, dpi) + px(6, dpi) + row.depth * px(14, dpi);
+                        let chev_right = chev_left + px(18, dpi);
+                        if msg == WM_LBUTTONDOWN && row.has_children && x >= chev_left - px(4, dpi) && x <= chev_right {
+                            toggle_expand(st, idx as usize);
+                            toggled_only = true;
+                        } else {
+                            let idx_path = row.index_path.clone();
+                            let frame = st.frame;
+                            if let Some(n) = node_mut(&mut st.roots, &idx_path) {
+                                nav_target = Some((frame, n.path.clone(), n.pidl.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            if toggled_only {
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+            if let Some((frame, path, pidl_bytes)) = nav_target {
+                navigate_node(frame, path, pidl_bytes, msg == WM_MBUTTONDOWN);
+            }
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            STATES.borrow_mut().remove(&(h.0 as isize));
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls = to_wide_z(CLASS_NAME);
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls),
+        ..Default::default()
+    };
+    let _ = unsafe { RegisterClassExW(&wc) };
+    let h = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls),
+            PCWSTR::null(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+            0,
+            0,
+            0,
+            0,
+            Some(frame),
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }
+    .unwrap_or_default();
+    if !h.0.is_null() {
+        let mut st = SbState {
+            frame,
+            roots: build_roots(),
+            flat: Vec::new(),
+            active_path: String::new(),
+            hover: -1,
+            hover_split: false,
+            drag_split: false,
+            scroll: 0,
+            tracking: false,
+            dark,
+            accent,
+        };
+        rebuild_flat(&mut st);
+        STATES.borrow_mut().insert(h.0 as isize, st);
+    }
+    h
+}
+
+pub(crate) fn set_theme(h: HWND, dark: bool, accent: COLORREF) {
+    if h.0.is_null() {
+        return;
+    }
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        st.dark = dark;
+        st.accent = accent;
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+pub(crate) fn set_active_path(h: HWND, path: &str) {
+    if h.0.is_null() {
+        return;
+    }
+    let mut changed = false;
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        if !st.active_path.eq_ignore_ascii_case(path) {
+            st.active_path = path.to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    }
+}
+
+/// Rebuild drives / MTP connected devices / OneDrive (called on F5 and WM_DEVICECHANGE).
+pub(crate) fn refresh_drives(h: HWND) {
+    if h.0.is_null() {
+        return;
+    }
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        st.roots = build_roots();
+        rebuild_flat(st);
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}

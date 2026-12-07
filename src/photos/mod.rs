@@ -483,10 +483,11 @@ impl View {
             let is_cur = active_path.as_deref() == Some(c.path.as_str());
             is_cur || (c.px.is_empty() && !c.thumb.is_empty())
         });
-        if self.cache.len() > 16 {
-            let keep_from = self.cache.len().saturating_sub(16);
+        if self.cache.len() > 8 {
+            let keep_from = self.cache.len().saturating_sub(8);
             self.cache.drain(..keep_from);
         }
+        self.cache.shrink_to_fit();
         self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
     }
 
@@ -527,7 +528,7 @@ impl View {
     }
 
     pub fn decoded(&mut self, d: Decoded) {
-        if !self.list.iter().any(|p| *p == d.path) {
+        if !self.list.contains(&d.path) {
             return;
         }
         let d = Rc::new(d);

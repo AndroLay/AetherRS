@@ -1,24 +1,28 @@
 [workspace]
 members = [
     ".",
+    "crates/aether-core",
     "crates/aether-island-sdk",
     "crates/aether-theme",
     "crates/aether-tz",
     "crates/aether-ical",
+    "crates/aether-widget-sdk",
     "apps/aether-island-ctl",
 ]
 default-members = [
     ".",
+    "crates/aether-core",
     "crates/aether-island-sdk",
     "crates/aether-theme",
     "crates/aether-tz",
     "crates/aether-ical",
+    "crates/aether-widget-sdk",
     "apps/aether-island-ctl",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -31,10 +35,12 @@ publish = false
 description = "AetherRS: lightweight modular Windows desktop ecosystem written in Rust (Shell, Aether Island, File Manager, Task Manager, Photos, Search, and native apps)"
 
 [dependencies]
+aether-core = { path = "crates/aether-core" }
 aether-island-sdk = { path = "crates/aether-island-sdk" }
 aether-theme = { path = "crates/aether-theme" }
 aether-tz = { path = "crates/aether-tz" }
 aether-ical = { path = "crates/aether-ical" }
+aether-widget-sdk = { path = "crates/aether-widget-sdk" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
     "Devices_Radios",

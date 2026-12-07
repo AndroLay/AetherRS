@@ -1,0 +1,295 @@
+﻿//! Two-way Windows Personalization synchronization (Wallpaper, Solid color, Slideshow, Fit mode).
+
+use crate::wide::{pcw, to_wide_z};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
+
+use super::proc_ctrl::notify_shell;
+use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, LiveChoiceId};
+const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
+pub(super) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";
+const WIN_DESK_KEY: &str = r"Control Panel\Desktop";
+const WIN_COLORS_KEY: &str = r"Control Panel\Colors";
+
+fn apply_windows_wallpaper(path: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+    };
+    let mut wz = crate::wide::to_wide_z(path);
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wz.as_mut_ptr() as *mut std::ffi::c_void),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        );
+    }
+}
+
+fn apply_solid_color_rgb(rgb_str: &str) {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Gdi::{SetSysColors, COLOR_DESKTOP};
+    let mut c = [15u8, 17u8, 23u8];
+    for (i, part) in rgb_str.split_whitespace().take(3).enumerate() {
+        if let Ok(v) = part.parse::<u8>() {
+            c[i] = v;
+        }
+    }
+    crate::reg::set_string(WIN_COLORS_KEY, "Background", &format!("{} {} {}", c[0], c[1], c[2]));
+    let col = COLORREF((c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16));
+    let elem = [COLOR_DESKTOP.0];
+    let vals = [col];
+    unsafe {
+        let _ = SetSysColors(1, elem.as_ptr(), vals.as_ptr());
+    }
+}
+
+/// Read the active option index for a live Windows Personalization HKCU Registry choice.
+pub fn live_choice_state(id: LiveChoiceId) -> usize {
+    match id {
+        LiveChoiceId::BackgroundType => {
+            let t = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
+            BG_TYPE_OPTS.iter().position(|(v, _)| v.parse::<u32>().ok() == Some(t)).unwrap_or(0)
+        }
+        LiveChoiceId::WallpaperFit => {
+            let st = crate::reg::get_string(WIN_DESK_KEY, "WallpaperStyle")
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .unwrap_or(10);
+            let tile = crate::reg::get_string(WIN_DESK_KEY, "TileWallpaper")
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .unwrap_or(0);
+            let eff = if st == 0 && tile == 1 { -1 } else { st };
+            BG_FIT_OPTS.iter().position(|(v, _)| v.parse::<i32>().ok() == Some(eff)).unwrap_or(0)
+        }
+        LiveChoiceId::SolidBgColor => {
+            let cur = crate::reg::get_string(WIN_COLORS_KEY, "Background").unwrap_or_default();
+            BG_SOLID_OPTS.iter().position(|(v, _)| *v == cur.trim()).unwrap_or(0)
+        }
+        LiveChoiceId::SlideshowInterval => {
+            let ms = crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Interval").unwrap_or(1_800_000);
+            // Pick closest preset interval.
+            BG_INTERVAL_OPTS
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (v, _))| {
+                    let target = v.parse::<u64>().unwrap_or(1_800_000);
+                    target.abs_diff(u64::from(ms))
+                })
+                .map_or(2, |(i, _)| i)
+        }
+    }
+}
+
+/// Write a live Windows Personalization HKCU Registry choice and notify both Windows and AetherRS.
+pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
+    match id {
+        LiveChoiceId::BackgroundType => {
+            let Some((val, label)) = BG_TYPE_OPTS.get(idx) else { return "Invalid background mode".into() };
+            let code = val.parse::<u32>().unwrap_or(0);
+            if code == 1 {
+                // Remember current picture before clearing WallPaper for Solid color.
+                if let Some(cur) = crate::reg::get_string(WIN_DESK_KEY, "WallPaper") {
+                    if !cur.trim().is_empty() && std::path::Path::new(&cur).is_file() {
+                        crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", &cur);
+                    }
+                }
+                crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 1);
+                crate::reg::set_string(WIN_DESK_KEY, "WallPaper", "");
+                apply_windows_wallpaper("");
+                let cur_rgb = crate::reg::get_string(WIN_COLORS_KEY, "Background").unwrap_or_else(|| "15 17 23".into());
+                apply_solid_color_rgb(&cur_rgb);
+            } else {
+                crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", code);
+                if code == 0 {
+                    let cur = crate::reg::get_string(WIN_DESK_KEY, "WallPaper").unwrap_or_default();
+                    let restore = if !cur.trim().is_empty() && std::path::Path::new(&cur).is_file() {
+                        cur
+                    } else {
+                        crate::reg::get_string(crate::reg::OUR_KEY, "LastWallpaper").unwrap_or_default()
+                    };
+                    if !restore.is_empty() {
+                        crate::reg::set_string(WIN_DESK_KEY, "WallPaper", &restore);
+                        apply_windows_wallpaper(&restore);
+                    }
+                }
+            }
+            let _ = notify_shell();
+            format!("Background set to {label} (synced with Windows Personalization)")
+        }
+        LiveChoiceId::WallpaperFit => {
+            let Some((val, label)) = BG_FIT_OPTS.get(idx) else { return "Invalid fit".into() };
+            let code = val.parse::<i32>().unwrap_or(10);
+            let style = code.max(0);
+            let tile = if code == -1 { "1" } else { "0" };
+            crate::reg::set_string(WIN_DESK_KEY, "WallpaperStyle", &style.to_string());
+            crate::reg::set_string(WIN_DESK_KEY, "TileWallpaper", tile);
+            let cur = crate::reg::get_string(WIN_DESK_KEY, "WallPaper").unwrap_or_default();
+            if !cur.is_empty() {
+                apply_windows_wallpaper(&cur);
+            }
+            let _ = notify_shell();
+            format!("Wallpaper fit set to {label} (synced with Windows Personalization)")
+        }
+        LiveChoiceId::SolidBgColor => {
+            let Some((rgb, label)) = BG_SOLID_OPTS.get(idx) else { return "Invalid color".into() };
+            if let Some(cur) = crate::reg::get_string(WIN_DESK_KEY, "WallPaper") {
+                if !cur.trim().is_empty() && std::path::Path::new(&cur).is_file() {
+                    crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", &cur);
+                }
+            }
+            crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 1);
+            crate::reg::set_string(WIN_DESK_KEY, "WallPaper", "");
+            apply_solid_color_rgb(rgb);
+            apply_windows_wallpaper("");
+            let _ = notify_shell();
+            format!("Solid background set to {label} (synced with Windows Personalization)")
+        }
+        LiveChoiceId::SlideshowInterval => {
+            let Some((val, label)) = BG_INTERVAL_OPTS.get(idx) else { return "Invalid interval".into() };
+            let ms = val.parse::<u32>().unwrap_or(1_800_000);
+            crate::reg::set_dword(WIN_SLIDESHOW_KEY, "Interval", ms);
+            let _ = notify_shell();
+            format!("Slideshow interval set to {label} (synced with Windows Personalization)")
+        }
+    }
+}
+
+pub(super) fn pick_and_set_wallpaper() -> String {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+
+    let Ok(dlg) = (unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }) else {
+        return "Could not open picture picker".into();
+    };
+    let filt = [COMDLG_FILTERSPEC {
+        pszName: w!("Images"),
+        pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.jxr;*.heic;*.webp;*.avif"),
+    }];
+    let mut picked: Option<String> = None;
+    unsafe {
+        let _ = dlg.SetFileTypes(&filt);
+        let _ = dlg.SetTitle(w!("Choose desktop background picture"));
+        if dlg.Show(None).is_ok() {
+            if let Ok(si) = dlg.GetResult() {
+                if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
+                    if !p.0.is_null() {
+                        let mut n = 0usize;
+                        while *p.0.add(n) != 0 {
+                            n += 1;
+                        }
+                        picked = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n)));
+                        CoTaskMemFree(Some(p.0 as *const std::ffi::c_void));
+                    }
+                }
+            }
+        }
+    }
+    let Some(path) = picked else {
+        return "No picture selected".into();
+    };
+    crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
+    crate::reg::set_string(WIN_DESK_KEY, "WallPaper", &path);
+    crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", &path);
+    apply_windows_wallpaper(&path);
+    let _ = notify_shell();
+    let name = path.rsplit('\\').next().unwrap_or(&path);
+    format!("Wallpaper set to {name} (synced with Windows)")
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[((n >> 18) & 63) as usize] as char);
+        out.push(TBL[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TBL[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TBL[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Encode a filesystem folder path into Windows' native `SlideshowDirectoryPath1` value
+/// (exact inverse of `slideshow.rs::decode_folder`: `[u16 len][PIDL]` -> byte reverse -> Base64 -> char reverse).
+fn encode_windows_slideshow_folder(folder: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, ILGetSize};
+    let wide = crate::wide::to_wide_z(folder);
+    let pidl = unsafe { ILCreateFromPathW(crate::wide::pcw(&wide)) };
+    if pidl.is_null() {
+        return None;
+    }
+    let size = unsafe { ILGetSize(Some(pidl as *const _)) } as usize;
+    if size < 2 || size > 32 * 1024 {
+        unsafe { ILFree(Some(pidl as *const _)) };
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(pidl as *const u8, size) };
+    let mut raw = Vec::with_capacity(2 + size);
+    raw.extend_from_slice(&(size as u16).to_le_bytes());
+    raw.extend_from_slice(slice);
+    unsafe { ILFree(Some(pidl as *const _)) };
+    raw.reverse();
+    let b64 = base64_encode(&raw);
+    Some(b64.chars().rev().collect())
+}
+
+pub(super) fn pick_and_set_slideshow_folder() -> String {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+
+    let Ok(dlg) = (unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }) else {
+        return "Could not open folder picker".into();
+    };
+    let mut picked: Option<String> = None;
+    unsafe {
+        if let Ok(opts) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        }
+        let _ = dlg.SetTitle(w!("Choose slideshow picture folder"));
+        if dlg.Show(None).is_ok() {
+            if let Ok(si) = dlg.GetResult() {
+                if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
+                    if !p.0.is_null() {
+                        let mut n = 0usize;
+                        while *p.0.add(n) != 0 {
+                            n += 1;
+                        }
+                        picked = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n)));
+                        CoTaskMemFree(Some(p.0 as *const std::ffi::c_void));
+                    }
+                }
+            }
+        }
+    }
+    let Some(folder) = picked else {
+        return "No slideshow folder selected".into();
+    };
+    let Some(enc) = encode_windows_slideshow_folder(&folder) else {
+        return "Could not encode slideshow folder for Windows".into();
+    };
+    crate::reg::set_string(WIN_WALLPAPERS_KEY, "SlideshowDirectoryPath1", &enc);
+    crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 2);
+    crate::reg::set_our_dword("SlideshowAt", 0);
+    let _ = notify_shell();
+    let name = folder.rsplit('\\').next().unwrap_or(&folder);
+    format!("Slideshow folder set to {name} (synced with Windows Personalization)")
+}
+
+pub(super) fn advance_background_now() -> String {
+    let t = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
+    if t != 2 && t != 3 {
+        return "Switch background to Slideshow or Spotlight first".into();
+    }
+    crate::reg::set_our_dword("SlideshowAt", 0);
+    if notify_shell() {
+        "Advancing to next desktop background...".into()
+    } else {
+        "Start AetherRS shell to advance background".into()
+    }
+}

@@ -19,11 +19,8 @@ const CLP_VIS: usize = 8;
 const CLP_PASTE_MS: u32 = 120;
 /// Id timer (tanpa jendela) untuk pengiriman Ctrl+V.
 const CLP_PASTE_ID: usize = 0x5C50;
-/// Warna dalam COLORREF (0x00BBGGRR): latar #202020, sorot #0078D4, teks putih, teks redup abu-abu.
+/// Dark-mode fallback background COLORREF (#202020); active palette colors come from `PALETTE`.
 const CLP_BG: u32 = 0x0020_2020;
-const CLP_SEL: u32 = 0x00D4_7800;
-const CLP_FG: u32 = 0x00FF_FFFF;
-const CLP_DIM: u32 = 0x00A0_A0A0;
 
 static CLP_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static CLP_PREV: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -97,8 +94,15 @@ fn clp_open() {
         return;
     };
     CLP_WND.set(hwnd);
-    // SAFETY: hwnd baru dibuat di atas dan belum dipakai pihak lain.
+    // Apply Windows 11 DWM rounded corners so the Win+V popup matches the shell design language.
     unsafe {
+        let pref: u32 = 2; // DWMWCP_ROUND
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -290,59 +294,99 @@ unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     }
 }
 
-/// Gambar latar, judul, dan baris riwayat (atau pesan kosong). Semua objek GDI dihapus sebelum EndPaint.
+/// Direct2D + DirectWrite + Mica renderer for the Win+V clipboard history popup (adaptive `PALETTE`).
 fn clp_paint(h: HWND) {
-    // SAFETY: PAINTSTRUCT dan RECT nol-kan lalu diisi sistem; BeginPaint dan EndPaint dipasangkan di bawah.
     let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
     let mut rc: RECT = unsafe { std::mem::zeroed() };
+    let mut wr: RECT = unsafe { std::mem::zeroed() };
+    let dc = unsafe { BeginPaint(h, &mut ps) };
     unsafe {
-        let dc = BeginPaint(h, &mut ps);
         let _ = GetClientRect(h, &mut rc);
-        let bg = CreateSolidBrush(COLORREF(CLP_BG));
-        let sel = CreateSolidBrush(COLORREF(CLP_SEL));
-        let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = FillRect(dc, &rc, bg);
-
-        let items = CLP_ITEMS.borrow();
-        let top = CLP_TOP.get();
-        let cur = CLP_SEL_IDX.get();
-        clp_text(dc, "Clipboard history", RECT { left: 12, top: 0, right: rc.right - 12, bottom: CLP_HEAD }, CLP_DIM);
-        if items.is_empty() {
-            let r = RECT { left: 12, top: CLP_HEAD, right: rc.right - 12, bottom: CLP_HEAD + CLP_ROW };
-            clp_text(dc, "No history yet. Copy some text first.", r, CLP_DIM);
-        }
-        for (i, text) in items.iter().enumerate().skip(top).take(CLP_VIS) {
-            let y0 = CLP_HEAD + ((i - top) as i32) * CLP_ROW;
-            if i == cur {
-                let row = RECT { left: 4, top: y0 + 2, right: rc.right - 4, bottom: y0 + CLP_ROW - 2 };
-                let _ = FillRect(dc, &row, sel);
-            }
-            let r = RECT { left: 12, top: y0, right: rc.right - 12, bottom: y0 + CLP_ROW };
-            clp_text(dc, text, r, CLP_FG);
-        }
-        drop(items);
-
-        SelectObject(dc, old);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
-        let _ = DeleteObject(HGDIOBJ(sel.0));
-        let _ = EndPaint(h, &ps);
+        let _ = GetWindowRect(h, &mut wr);
     }
-}
+    let w = (rc.right - rc.left).max(1);
+    let ht = (rc.bottom - rc.top).max(1);
+    let Some(rt) = RT.borrow().as_ref().cloned() else {
+        unsafe { let _ = EndPaint(h, &ps); }
+        return;
+    };
+    ensure_mem(w, ht);
+    let br = RECT { left: 0, top: 0, right: w, bottom: ht };
+    if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
+        unsafe { let _ = EndPaint(h, &ps); }
+        return;
+    }
 
-/// Gambar satu baris teks (satu baris, terpotong dengan elipsis). Kontrol karakter diganti spasi.
-fn clp_text(dc: HDC, s: &str, mut rc: RECT, col: u32) {
-    let mut buf: Vec<u16> = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .encode_utf16()
-        .collect();
-    let fmt = DRAW_TEXT_FORMAT(DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0 | DT_NOPREFIX.0);
-    // SAFETY: dc adalah HDC sah dari BeginPaint; buf dan rc hidup selama pemanggilan.
+    let p = *PALETTE.borrow();
     unsafe {
-        let _ = SetTextColor(dc, COLORREF(col));
-        let _ = DrawTextW(dc, &mut buf, &mut rc, fmt);
+        rt.BeginDraw();
+        rt.Clear(Some(&p.panel));
+    }
+    mica_begin(h, &wr);
+    surface(0.0, 0.0, w as f32, ht as f32, 0.0, p.panel);
+
+    let items = CLP_ITEMS.borrow();
+    let top = CLP_TOP.get();
+    let cur = CLP_SEL_IDX.get();
+    text(
+        "Clipboard history",
+        TF_SS.borrow().as_ref(),
+        14.0,
+        0.0,
+        (w - 14) as f32,
+        CLP_HEAD as f32,
+        p.sub,
+        1.0,
+    );
+    if items.is_empty() {
+        text(
+            "No history yet. Copy some text first.",
+            TF_S.borrow().as_ref(),
+            14.0,
+            CLP_HEAD as f32,
+            (w - 14) as f32,
+            (CLP_HEAD + CLP_ROW) as f32,
+            p.sub,
+            1.0,
+        );
+    }
+    for (i, raw) in items.iter().enumerate().skip(top).take(CLP_VIS) {
+        let y0 = (CLP_HEAD + ((i - top) as i32) * CLP_ROW) as f32;
+        let row_fg = if i == cur {
+            fill_rr(8.0, y0 + 2.0, (w - 8) as f32, y0 + CLP_ROW as f32 - 2.0, 8.0, p.accent, 0.92);
+            p.accent_ink
+        } else {
+            fill_rr(8.0, y0 + 2.0, (w - 8) as f32, y0 + CLP_ROW as f32 - 2.0, 8.0, p.chip, 0.45);
+            p.text
+        };
+        let clean: String = raw
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(120)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        text(
+            &clean,
+            TF_S.borrow().as_ref(),
+            16.0,
+            y0,
+            (w - 16) as f32,
+            y0 + CLP_ROW as f32,
+            row_fg,
+            1.0,
+        );
+    }
+    drop(items);
+
+    let hr = unsafe { rt.EndDraw(None, None) };
+    if let Err(e) = hr {
+        if e.code() == D2DERR_RECREATE_TARGET {
+            create_target();
+        }
+    }
+    unsafe {
+        let _ = BitBlt(dc, 0, 0, w, ht, Some(MEMDC.get()), 0, 0, SRCCOPY);
+        let _ = EndPaint(h, &ps);
     }
 }

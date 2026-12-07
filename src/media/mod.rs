@@ -75,6 +75,34 @@ pub enum Repeat {
     One,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Aspect {
+    Fit,
+    Fill,
+    Wide16x9,
+    Std4x3,
+}
+
+impl Aspect {
+    pub fn label(self) -> &'static str {
+        match self {
+            Aspect::Fit => "Fit (Original)",
+            Aspect::Fill => "Fill (Zoom)",
+            Aspect::Wide16x9 => "16:9",
+            Aspect::Std4x3 => "4:3",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Aspect::Fit => Aspect::Fill,
+            Aspect::Fill => Aspect::Wide16x9,
+            Aspect::Wide16x9 => Aspect::Std4x3,
+            Aspect::Std4x3 => Aspect::Fit,
+        }
+    }
+}
+
 pub struct Player {
     pub hwnd: HWND,
     pub gpu: Gpu,
@@ -108,6 +136,8 @@ pub struct Player {
     pub scale: f32,
     pub full: bool,
     pub mini: bool,
+    pub aspect: Aspect,
+    pub tb: Option<windows::Win32::UI::Shell::ITaskbarList3>,
     pub queue_open: bool,
     pub queue_scroll: f32,
     pub lib_open: bool,
@@ -176,6 +206,8 @@ impl Player {
             scale: 1.0,
             full: false,
             mini: false,
+            aspect: Aspect::Fit,
+            tb: None,
             queue_open: false,
             queue_scroll: 0.0,
             lib_open: false,
@@ -457,8 +489,23 @@ impl Player {
     }
 
     pub fn sync_timeline(&self) {
+        let t = self.time();
+        let d = self.duration();
         if let Some(s) = &self.smtc {
-            s.timeline(self.time(), self.duration());
+            s.timeline(t, d);
+        }
+        if let Some(tb) = &self.tb {
+            use windows::Win32::UI::Shell::{TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED};
+            unsafe {
+                if !self.loaded || d <= 0.0 || self.err.is_some() {
+                    let _ = tb.SetProgressState(self.hwnd, TBPF_NOPROGRESS);
+                } else {
+                    let _ = tb.SetProgressState(self.hwnd, if self.playing { TBPF_NORMAL } else { TBPF_PAUSED });
+                    let cur = (t.clamp(0.0, d) * 1000.0) as u64;
+                    let tot = (d * 1000.0).max(1.0) as u64;
+                    let _ = tb.SetProgressValue(self.hwnd, cur, tot);
+                }
+            }
         }
     }
 

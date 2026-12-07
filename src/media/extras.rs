@@ -47,10 +47,24 @@ fn strip_tags(s: &str) -> String {
 
 /// Parse SRT or WebVTT subtitle text into sorted cues.
 pub fn parse_subtitles(raw: &str) -> Vec<SubCue> {
-    let text = raw.trim_start_matches('\u{FEFF}').replace("\r\n", "\n");
+    let text = raw.trim_start_matches('\u{FEFF}').replace("\r\n", "\n").replace('\r', "\n");
     let mut cues = Vec::new();
-    for block in text.split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut cur: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !cur.is_empty() {
+                blocks.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(trimmed);
+        }
+    }
+    if !cur.is_empty() {
+        blocks.push(cur);
+    }
+    for lines in blocks {
         if lines.is_empty() || lines[0].starts_with("WEBVTT") || lines[0].starts_with("NOTE") {
             continue;
         }
@@ -83,6 +97,20 @@ pub fn active_subtitle(cues: &[SubCue], t: f64) -> Option<&str> {
     cues.iter()
         .find(|c| t >= c.start && t <= c.end)
         .map(|c| c.text.as_str())
+}
+
+/// Active subtitle text at playback timestamp `t` seconds (joins overlapping cues cleanly).
+pub fn active_subtitles_joined(cues: &[SubCue], t: f64) -> Option<String> {
+    let mut out = String::new();
+    for c in cues {
+        if t >= c.start && t <= c.end {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&c.text);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Auto-load `<video_stem>.srt` or `<video_stem>.vtt` beside `media_path`.

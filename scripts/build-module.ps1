@@ -19,6 +19,8 @@ $root = Split-Path -Parent $PSScriptRoot
 # Catalog of standalone downloadable AetherRS modules.
 $catalog = [ordered]@{
     "shell"      = @{ Name = "AetherRS-Shell";      Pkg = "aether-rs";               Bins = @("aethershell", "aetherboot", "aetherguard", "aethergov"); Desc = "Desktop taskbar, dock, Start, Notch, widgets, and Resource Governor" }
+    "island"     = @{ Name = "AetherRS-Island";     Pkg = "aether-rs";               Bins = @("aetherisland"); Desc = "Standalone Aether Island floating Activity Hub & Privacy HUD (works with stock Windows taskbar)" }
+    "widgets"    = @{ Name = "AetherRS-Widgets";    Pkg = "aether-rs";               Bins = @("aetherwidgets"); Desc = "Standalone Desktop Widgets host (7 built-in widgets + SDK pipe, works with stock Windows taskbar)" }
     "settings"   = @{ Name = "AetherRS-Settings";   Pkg = "aether-rs";               Bins = @("aethersettings"); Desc = "Unified settings hub for AetherRS modules" }
     "files"      = @{ Name = "AetherRS-Files";      Pkg = "aether-rs";               Bins = @("aetherfiles", "aethercopy"); Desc = "Multi-tab File Manager + embedded ConPTY terminal + Copy dialog" }
     "taskmgr"    = @{ Name = "AetherRS-TaskMgr";    Pkg = "aether-rs";               Bins = @("aethertaskmgr"); Desc = "Lightweight native Task Manager (CPU, GPU, RAM, Processes, Startup, Services)" }

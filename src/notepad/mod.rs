@@ -1028,6 +1028,7 @@ fn pick_save_file(owner: HWND, suggested: &str) -> Option<PathBuf> {
 
 fn run_command(id: usize) {
     let mut open_dlg_owner: Option<HWND> = None;
+    let mut goto_owner: Option<(HWND, usize)> = None;
     STATE.with(|c| {
         if let Some(st) = c.borrow_mut().as_mut() {
             match id {
@@ -1082,31 +1083,7 @@ fn run_command(id: usize) {
                     let _ = unsafe { SendMessageW(st.editor, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(sw.as_ptr() as isize))) };
                 }
                 CMD_GOTO => {
-                    let cur = st.ln;
-                    let script = format!(
-                        "Add-Type -AssemblyName Microsoft.VisualBasic;\
-                         $v=[Microsoft.VisualBasic.Interaction]::InputBox('Line number:','Go To Line','{cur}');\
-                         if($v){{Write-Output $v}}"
-                    );
-                    if let Ok(out) = std::process::Command::new("powershell.exe")
-                        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-                        .output()
-                    {
-                        if let Ok(line1) = String::from_utf8_lossy(&out.stdout).trim().parse::<usize>() {
-                            let idx = unsafe {
-                                SendMessageW(st.editor, EM_LINEINDEX, Some(WPARAM(line1.saturating_sub(1))), Some(LPARAM(0))).0
-                            };
-                            if idx >= 0 {
-                                unsafe {
-                                    let _ = SendMessageW(st.editor, EM_SETSEL, Some(WPARAM(idx as usize)), Some(LPARAM(idx)));
-                                    let _ = SendMessageW(st.editor, EM_SCROLLCARET, Some(WPARAM(0)), Some(LPARAM(0)));
-                                    let _ = SetFocus(Some(st.editor));
-                                }
-                                st.update_caret_stats();
-                                let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
-                            }
-                        }
-                    }
+                    goto_owner = Some((st.hwnd, st.ln));
                 }
                 CMD_WRAP => {
                     st.word_wrap = !st.word_wrap;
@@ -1150,6 +1127,28 @@ fn run_command(id: usize) {
                     st.open_path(&p);
                 }
             });
+        }
+    }
+    if let Some((owner, cur)) = goto_owner {
+        if let Some(val) = crate::app_frame::prompt_text(owner, "Go To Line", "Line number:", &cur.to_string()) {
+            if let Ok(line1) = val.trim().parse::<usize>() {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        let idx = unsafe {
+                            SendMessageW(st.editor, EM_LINEINDEX, Some(WPARAM(line1.saturating_sub(1))), Some(LPARAM(0))).0
+                        };
+                        if idx >= 0 {
+                            unsafe {
+                                let _ = SendMessageW(st.editor, EM_SETSEL, Some(WPARAM(idx as usize)), Some(LPARAM(idx)));
+                                let _ = SendMessageW(st.editor, EM_SCROLLCARET, Some(WPARAM(0)), Some(LPARAM(0)));
+                                let _ = SetFocus(Some(st.editor));
+                            }
+                            st.update_caret_stats();
+                            let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
+                        }
+                    }
+                });
+            }
         }
     }
 }
