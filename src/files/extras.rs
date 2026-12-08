@@ -127,17 +127,51 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     };
     let mut done = false;
     if let Some(target) = target {
-        ACTIVE_MENU.with(|c| *c.borrow_mut() = Some(cm.clone()));
-        let pt = screen_pt(w.h, anchor.left, anchor.bottom);
-        let id = unsafe {
-            TrackPopupMenu(target, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, w.h, None)
+        use crate::files::popup::{show_animated_menu, FmMenuItem};
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuStringW, MF_BYPOSITION};
+        let mut items = Vec::new();
+        let count = unsafe { GetMenuItemCount(Some(target)) };
+        for i in 0..count {
+            let cmd_id = unsafe { GetMenuItemID(target, i) };
+            if cmd_id == 0 || cmd_id == u32::MAX {
+                if !items.is_empty() && !matches!(items.last(), Some(FmMenuItem::Sep)) {
+                    items.push(FmMenuItem::sep());
+                }
+                continue;
+            }
+            let mut buf = [0u16; 256];
+            let n = unsafe { GetMenuStringW(target, i as u32, Some(&mut buf), MF_BYPOSITION) };
+            if n == 0 {
+                continue;
+            }
+            let raw = String::from_utf16_lossy(&buf[..n as usize]).replace('&', "");
+            let low = raw.to_ascii_lowercase();
+            let glyph = if low.contains("folder") {
+                "\u{E8F4}"
+            } else if low.contains("shortcut") {
+                "\u{E71B}"
+            } else if low.contains("zip") || low.contains("compress") {
+                "\u{F012}"
+            } else {
+                "\u{E8A5}"
+            };
+            items.push(FmMenuItem::action(cmd_id as usize, glyph, raw, "", false, true));
         }
-        .0;
-        ACTIVE_MENU.with(|c| *c.borrow_mut() = None);
-        if id > 0 {
-            done = invoke(&cm, (id - 1) as u32, w.h);
-            if !done {
-                fm_status(w, "The new item could not be created", true);
+        let pt0 = screen_pt(w.h, anchor.left, anchor.top);
+        let pt1 = screen_pt(w.h, anchor.right, anchor.bottom);
+        let chosen = show_animated_menu(
+            w.h,
+            w.dark,
+            w.accent,
+            RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y },
+            items,
+        );
+        if let Some(id) = chosen {
+            if id > 0 {
+                done = invoke(&cm, (id - 1) as u32, w.h);
+                if !done {
+                    fm_status(w, "The new item could not be created", true);
+                }
             }
         } else {
             done = true;
@@ -764,85 +798,76 @@ fn compress_zip(w: &mut FmWin) {
 
 /// "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
 pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+    use crate::files::popup::{show_animated_menu, FmMenuItem};
     let has_sel = w.has_sel;
     let fs = !cur_path(w).is_empty();
     let sel = if has_sel { selected_paths(w) } else { Vec::new() };
     let all_ext = |set: &[&str]| !sel.is_empty() && sel.iter().all(|p| set.contains(&ext_of(p).as_str()));
     let zips = all_ext(&["zip"]);
     let images = all_ext(&IMAGE_EXTS);
-    add(menu, 20, "Undo\tCtrl+Z", false, true);
-    sep(menu);
-    add(menu, 21, "Share", false, has_sel);
-    add(menu, 22, "Compress to ZIP file", false, fs && !sel.is_empty());
-    add(menu, 23, "Extract all...", false, zips && sel.len() == 1);
+
+    let mut items = vec![
+        FmMenuItem::action(20, "\u{E7A7}", "Undo", "Ctrl+Z", false, true),
+        FmMenuItem::sep(),
+        FmMenuItem::action(21, "\u{E72D}", "Share", "", false, has_sel),
+        FmMenuItem::action(22, "\u{F012}", "Compress to ZIP file", "", false, fs && !sel.is_empty()),
+        FmMenuItem::action(23, "\u{E8DE}", "Extract all...", "", false, zips && sel.len() == 1),
+    ];
     if images {
-        add(menu, 24, "Set as desktop background", false, sel.len() == 1);
-        add(menu, 25, "Rotate right", false, true);
-        add(menu, 26, "Rotate left", false, true);
+        items.push(FmMenuItem::action(24, "\u{EB9F}", "Set as desktop background", "", false, sel.len() == 1));
+        items.push(FmMenuItem::action(25, "\u{E7AD}", "Rotate right", "", false, true));
+        items.push(FmMenuItem::action(26, "\u{E7A7}", "Rotate left", "", false, true));
     }
-    sep(menu);
-    add(menu, 1, "Pin / unpin from Quick access\tCtrl+B", false, true);
-    // Rating, tags, services, flat view (Dolphin).
-    let rate = unsafe { CreatePopupMenu() }.ok();
-    if let Some(rm) = rate {
-        for s in 0..=5usize {
-            let label = if s == 0 { "Clear rating\tAlt+0".to_string() } else { format!("{}\tAlt+{s}", "★".repeat(s)) };
-            add(rm, 40 + s, &label, false, has_sel);
-        }
-        let t = to_wide_z("Rating");
-        let _ = unsafe { AppendMenuW(menu, windows::Win32::UI::WindowsAndMessaging::MF_POPUP, rm.0 as usize, pcw(&t)) };
-    }
-    add(menu, 46, "Tags...\tCtrl+Shift+K", false, has_sel);
-    crate::files::services::append_submenu(menu, 60);
-    add(menu, 47, "Flat view (all subfolders)\tCtrl+Shift+F", false, fs);
-    add(menu, 48, "Split view\tCtrl+Shift+S", crate::files::split::visible_pair(w).is_some(), true);
-    add(menu, 49, "Duplicate here\tCtrl+Shift+D", false, fs && has_sel);
-    add(menu, 50, "Full screen\tF11", w.ops.full.is_some(), true);
-    sep(menu);
-    add(menu, 2, "Select all\tCtrl+A", false, true);
-    add(menu, 3, "Select none", false, has_sel);
-    add(menu, 4, "Invert selection", false, true);
-    sep(menu);
-    add(menu, 5, "Copy path\tCtrl+Shift+C", false, true);
-    add(menu, 6, "Open in Terminal", false, fs);
-    add(menu, 7, "Terminal panel\tF4", w.term_on, true);
-    sep(menu);
-    add(menu, 8, "Details pane\tAlt+P", pane_on(true), true);
-    sep(menu);
-    add(menu, 10, "Properties\tAlt+Enter", false, true);
-    add(menu, 11, "Options", false, true);
-    let pt = screen_pt(w.h, anchor.right, anchor.bottom);
-    let id = unsafe {
-        TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | windows::Win32::UI::WindowsAndMessaging::TPM_RIGHTALIGN | TPM_TOPALIGN,
-            pt.x,
-            pt.y,
-            None,
-            w.h,
-            None,
-        )
-    }
-    .0;
-    let _ = unsafe { DestroyMenu(menu) };
+    items.extend([
+        FmMenuItem::sep(),
+        FmMenuItem::action(1, "\u{E718}", "Pin / unpin from Quick access", "Ctrl+B", false, true),
+        FmMenuItem::action(47, "\u{E8FD}", "Flat view (all subfolders)", "Ctrl+Shift+F", false, fs),
+        FmMenuItem::action(48, "\u{E89F}", "Split view", "Ctrl+Shift+S", crate::files::split::visible_pair(w).is_some(), true),
+        FmMenuItem::action(49, "\u{E8C8}", "Duplicate here", "Ctrl+Shift+D", false, fs && has_sel),
+        FmMenuItem::action(50, "\u{E740}", "Full screen", "F11", w.ops.full.is_some(), true),
+        FmMenuItem::sep(),
+        FmMenuItem::action(2, "\u{E8B3}", "Select all", "Ctrl+A", false, true),
+        FmMenuItem::action(3, "\u{E8E6}", "Select none", "", false, has_sel),
+        FmMenuItem::action(4, "\u{E8AB}", "Invert selection", "", false, true),
+        FmMenuItem::sep(),
+        FmMenuItem::action(5, "\u{E8C8}", "Copy path", "Ctrl+Shift+C", false, true),
+        FmMenuItem::action(6, "\u{E756}", "Open in Terminal", "", false, fs),
+        FmMenuItem::action(7, "\u{E756}", "Terminal panel", "F4", w.term_on, true),
+        FmMenuItem::action(51, "\u{E8EC}", "Top toolbar Tags button", "", w.tags_bar, true),
+        FmMenuItem::sep(),
+        FmMenuItem::action(10, "\u{E946}", "Properties", "Alt+Enter", false, true),
+        FmMenuItem::action(11, "\u{E713}", "Options", "", false, true),
+    ]);
+
+    let pt0 = screen_pt(w.h, anchor.left, anchor.top);
+    let pt1 = screen_pt(w.h, anchor.right, anchor.bottom);
+    let Some(id) = show_animated_menu(
+        w.h,
+        w.dark,
+        w.accent,
+        RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y },
+        items,
+    ) else {
+        return;
+    };
     match id {
         1 => crate::files::ops::toggle_pin(w),
-        40..=45 => crate::files::props::set_rating(w, (id - 40) as u32),
-        46 => crate::files::props::tags_begin(w),
         47 => crate::files::flat::start(w),
         48 => crate::files::split::toggle(w),
         49 => crate::files::ops::duplicate(w),
         50 => crate::files::viewopts::toggle_fullscreen(w),
-        60..=99 => crate::files::services::run(w, (id - 60) as usize),
+        51 => {
+            w.tags_bar = !w.tags_bar;
+            let st = crate::aether_settings::model::Store::new();
+            let _ = st.set("files", "tags_bar", Some(if w.tags_bar { "1" } else { "0" }));
+            let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
+        }
         2 => select_all(w, 0),
         3 => select_all(w, 1),
         4 => select_all(w, 2),
         5 => copy_path(w),
         6 => open_external_terminal(w),
         7 => term_toggle(w),
-        8 => pane_toggle(w, false),
-        9 => pane_toggle(w, true),
         10 => {
             let bg = !w.has_sel;
             crate::files::bar::fm_run_verb(w, bg, &crate::wide::to_wide("properties"));
@@ -856,6 +881,66 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         25 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.rotateright")),
         26 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.rotateleft")),
         _ => {}
+    }
+}
+
+/// Top-toolbar Tags dropdown menu (synced 100% with sidebar Tags and `%LOCALAPPDATA%\AetherRS\file-tags.ini`).
+pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
+    use crate::files::popup::{show_animated_menu, FmMenuItem};
+    let all_tags = crate::files::tags::list_tags();
+    let mut items = Vec::new();
+    items.push(FmMenuItem::header("Open tagged files"));
+    for (i, td) in all_tags.iter().enumerate() {
+        items.push(FmMenuItem::tag(100 + i, td.color, &td.name, td.count));
+    }
+    items.push(FmMenuItem::sep());
+    let sel = selected_paths(w);
+    items.push(FmMenuItem::action(200, "\u{E8EC}", "Add / Remove tag on selected...", "", false, !sel.is_empty()));
+    items.push(FmMenuItem::action(201, "\u{E710}", "New custom tag on selected...", "", false, !sel.is_empty()));
+    items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::action(202, "\u{ED1A}", "Hide Tags button", "", false, true));
+
+    let pt0 = screen_pt(w.h, anchor.left, anchor.top);
+    let pt1 = screen_pt(w.h, anchor.right, anchor.bottom);
+    let Some(id) = show_animated_menu(
+        w.h,
+        w.dark,
+        w.accent,
+        RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y },
+        items,
+    ) else {
+        return;
+    };
+    if id >= 100 && id < 100 + all_tags.len() {
+        let tag_url = format!("aether-tag://{}", all_tags[id - 100].name);
+        crate::files::app::fm_navigate_to(w, &tag_url, true);
+    } else if id == 200 {
+        if let Some(first) = sel.first() {
+            let names: Vec<String> = all_tags.iter().map(|t| t.name.clone()).collect();
+            let hint = format!("Available: {}", names.join(", "));
+            if let Some(tag) = crate::app_frame::prompt_text(w.h, "Add / Remove Tag", &hint, "Work") {
+                let tag = tag.trim();
+                if !tag.is_empty() {
+                    let _ = crate::files::tags::toggle_tag(tag, std::path::Path::new(first));
+                    crate::files::sidebar::refresh_drives(w.sidebar);
+                }
+            }
+        }
+    } else if id == 201 {
+        if let Some(first) = sel.first() {
+            if let Some(name) = crate::app_frame::prompt_text(w.h, "New Custom Tag", "Enter tag name:", "") {
+                let name = name.trim();
+                if !name.is_empty() {
+                    let _ = crate::files::tags::add_custom_tag(name, std::path::Path::new(first));
+                    crate::files::sidebar::refresh_drives(w.sidebar);
+                }
+            }
+        }
+    } else if id == 202 {
+        w.tags_bar = false;
+        let st = crate::aether_settings::model::Store::new();
+        let _ = st.set("files", "tags_bar", Some("0"));
+        let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
     }
 }
 

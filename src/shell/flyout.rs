@@ -1641,32 +1641,32 @@ pub fn wifi_draw(w: f32, h: f32) {
     let con = !off && r.is_some_and(|x| x.con);
     let need_login = con && r.is_some_and(|x| x.need_login || !x.con_sec);
 
-    // kepala: judul, status, pindai ulang, sakelar
+    // header: title, status, rescan, toggle
     let hy = sf(34.0);
     let title = if eth { "Ethernet & Wi-Fi" } else { "Wi-Fi" };
     text(title, TF_BS.borrow().as_ref(), lx, sf(14.0), rx - sf(110.0), sf(34.0), pal.text, 1.0);
     let st: &str = if eth && con {
-        "Keduanya terhubung"
+        "Both connected"
     } else if eth {
         if con {
-            "LAN & Wi-Fi terhubung"
+            "LAN & Wi-Fi connected"
         } else if on {
-            "LAN terhubung"
+            "LAN connected"
         } else {
-            "LAN terhubung \u{00B7} Wi-Fi mati"
+            "LAN connected \u{00B7} Wi-Fi off"
         }
     } else if RAD_PEND_KIND.get() == 1 {
         if RAD_PEND_ON.get() != 0 {
             "Turning on\u{2026}"
         } else {
-            "Mematikan\u{2026}"
+            "Turning off\u{2026}"
         }
     } else if off {
-        "Mati"
+        "Off"
     } else if con || NET.get() == NET_WIFI {
-        "Terhubung"
+        "Connected"
     } else {
-        "Tidak terhubung"
+        "Not connected"
     };
     text(st, TF_S.borrow().as_ref(), lx, sf(34.0), rx - sf(110.0), sf(52.0), pal.sub, 1.0);
     wf_toggle(rx, hy, on, PAN_ID_WIFI_TOG);
@@ -1679,7 +1679,7 @@ pub fn wifi_draw(w: f32, h: f32) {
 
     let mut y = sf(66.0);
 
-    // kartu koneksi Ethernet / LAN (bila tersambung)
+    // Ethernet / LAN connection card (when connected)
     if eth {
         let e0 = y;
         let e1 = y + sf(62.0);
@@ -1690,7 +1690,7 @@ pub fn wifi_draw(w: f32, h: f32) {
         let name = ETH_NAME.borrow().clone();
         let name_s = if name.is_empty() { "Ethernet".to_string() } else { name };
         text(&name_s, TF_BS.borrow().as_ref(), lx + sf(48.0), e0 + sf(8.0), rx - sf(14.0), e0 + sf(28.0), pal.text, 1.0);
-        text("Terhubung", TF_S.borrow().as_ref(), lx + sf(48.0), e0 + sf(27.0), rx - sf(14.0), e0 + sf(44.0), pal.accent_ink, 1.0);
+        text("Connected", TF_S.borrow().as_ref(), lx + sf(48.0), e0 + sf(27.0), rx - sf(14.0), e0 + sf(44.0), pal.accent_ink, 1.0);
         let mut parts: Vec<String> = Vec::new();
         let speed = ETH_SPEED.get();
         if speed > 0 {
@@ -1710,7 +1710,7 @@ pub fn wifi_draw(w: f32, h: f32) {
         y = e1 + sf(10.0);
     }
 
-    // kartu koneksi Wi-Fi: SSID, keamanan, pita, kecepatan, IP, tombol putuskan
+    // Wi-Fi connection card: SSID, security, band, speed, IP, disconnect button
     if let (true, Some(rv)) = (con, r) {
         let c0 = y;
         let c1 = y + sf(72.0);
@@ -1719,22 +1719,22 @@ pub fn wifi_draw(w: f32, h: f32) {
         pan_hover(lx, c0, rx, c1, sf(12.0), PAN_ID_WIFI_ROW);
         wf_bars(lx + sf(24.0), cy, rv.con_sig, pal.accent_ink);
         let br = rx - sf(12.0);
-        let bl = br - measure_text("Putuskan", TF_S.borrow().as_ref()) - sf(28.0);
+        let bl = br - measure_text("Disconnect", TF_S.borrow().as_ref()) - sf(28.0);
         let tr = bl - sf(8.0);
         let ssid: &str = if rv.con_ssid.is_empty() { "Wi-Fi" } else { rv.con_ssid.as_str() };
         text(ssid, TF_BS.borrow().as_ref(), lx + sf(48.0), c0 + sf(9.0), tr, c0 + sf(29.0), pal.text, 1.0);
         let disc = busy && run == WL_DISC;
         let stc: &str = if disc {
-            "Memutuskan\u{2026}"
+            "Disconnecting\u{2026}"
         } else if rv.con_sec {
-            "Terhubung, aman"
+            "Connected, secured"
         } else {
-            "Terhubung, terbuka"
+            "Connected, open"
         };
         text(stc, TF_S.borrow().as_ref(), lx + sf(48.0), c0 + sf(29.0), tr, c0 + sf(46.0), pal.accent_ink, 1.0);
         let mut parts: Vec<String> = Vec::new();
         if rv.con_band == 24 {
-            parts.push("2,4 GHz".to_string());
+            parts.push("2.4 GHz".to_string());
         } else if rv.con_band != 0 {
             parts.push(format!("{} GHz", rv.con_band));
         }
@@ -1745,12 +1745,12 @@ pub fn wifi_draw(w: f32, h: f32) {
             parts.push(rv.ip.clone());
         }
         let det = if parts.is_empty() {
-            format!("Sinyal {}%", rv.con_sig)
+            format!("Signal {}%", rv.con_sig)
         } else {
             parts.join(" \u{00B7} ")
         };
         text(&det, TF_SUB.borrow().as_ref(), lx + sf(48.0), c0 + sf(46.0), tr, c0 + sf(63.0), pal.sub, 1.0);
-        wf_button(bl, cy - sf(14.0), br, cy + sf(14.0), "Putuskan", PAN_ID_WIFI_DISC, false);
+        wf_button(bl, cy - sf(14.0), br, cy + sf(14.0), "Disconnect", PAN_ID_WIFI_DISC, false);
         y = c1 + sf(10.0);
         if need_login {
             let l0 = y;
@@ -1760,7 +1760,7 @@ pub fn wifi_draw(w: f32, h: f32) {
             pan_hover(lx, l0, rx, l1, sf(10.0), PAN_ID_WIFI_LOGIN);
             glyph(0xE774, TF_GLYPH.borrow().as_ref(), lx + sf(20.0), lcy, sf(9.0), QS_ON_INK, 1.0);
             text(
-                "Tindakan diperlukan \u{00B7} Masuk ke jaringan",
+                "Action needed \u{00B7} Sign in to network",
                 TF_S.borrow().as_ref(),
                 lx + sf(36.0),
                 l0,
@@ -1769,18 +1769,18 @@ pub fn wifi_draw(w: f32, h: f32) {
                 QS_ON_INK,
                 1.0,
             );
-            wf_button(rx - sf(68.0), lcy - sf(13.0), rx - sf(8.0), lcy + sf(13.0), "Masuk", PAN_ID_WIFI_LOGIN, false);
+            wf_button(rx - sf(68.0), lcy - sf(13.0), rx - sf(8.0), lcy + sf(13.0), "Sign in", PAN_ID_WIFI_LOGIN, false);
             y = l1 + sf(10.0);
         }
     }
 
-    // daftar jaringan terdeteksi
+    // detected networks list
     let fy0 = h - sf(56.0);
     let fy1 = h - sf(16.0);
     if !off {
         text("Available networks", TF_B.borrow().as_ref(), lx, y, rx - sf(100.0), y + sf(20.0), pal.sub, 1.0);
         if scanning {
-            bt_text_r("Mencari\u{2026}", TF_S.borrow().as_ref(), rx, y, y + sf(20.0), pal.sub);
+            bt_text_r("Scanning\u{2026}", TF_S.borrow().as_ref(), rx, y, y + sf(20.0), pal.sub);
         }
     }
     let vt = y + sf(26.0);
@@ -1790,9 +1790,9 @@ pub fn wifi_draw(w: f32, h: f32) {
     WL_SCROLL_MAX.set(0);
     if off {
         glyph(0xE701, TF_GLYPH.borrow().as_ref(), vcx, vcy - sf(34.0), sf(10.0), pal.glyph, 0.45);
-        wf_text_c("Wi-Fi mati", TF_BS.borrow().as_ref(), vcx, vcy - sf(14.0), vcy + sf(6.0), &pal.text);
+        wf_text_c("Wi-Fi is off", TF_BS.borrow().as_ref(), vcx, vcy - sf(14.0), vcy + sf(6.0), &pal.text);
         wf_text_c(
-            "Nyalakan untuk melihat jaringan di sekitar",
+            "Turn on to see nearby networks",
             TF_S.borrow().as_ref(),
             vcx,
             vcy + sf(8.0),
@@ -1800,9 +1800,9 @@ pub fn wifi_draw(w: f32, h: f32) {
             &pal.sub,
         );
     } else if r.is_some_and(|x| x.err == ERROR_ACCESS_DENIED) {
-        wf_text_c("Izinkan akses lokasi", TF_BS.borrow().as_ref(), vcx, vcy - sf(56.0), vcy - sf(36.0), &pal.text);
+        wf_text_c("Allow location access", TF_BS.borrow().as_ref(), vcx, vcy - sf(56.0), vcy - sf(36.0), &pal.text);
         wf_text_c(
-            "Windows hanya memberi daftar jaringan sekitar",
+            "Windows only provides nearby network lists",
             TF_S.borrow().as_ref(),
             vcx,
             vcy - sf(30.0),
@@ -1810,7 +1810,7 @@ pub fn wifi_draw(w: f32, h: f32) {
             &pal.sub,
         );
         wf_text_c(
-            "ke aplikasi yang diizinkan memakai lokasi.",
+            "to apps allowed to access location.",
             TF_S.borrow().as_ref(),
             vcx,
             vcy - sf(12.0),
@@ -1818,20 +1818,20 @@ pub fn wifi_draw(w: f32, h: f32) {
             &pal.sub,
         );
         wf_button(lx + sf(8.0), vcy + sf(20.0), vcx - sf(5.0), vcy + sf(52.0), "Open location settings", PAN_ID_WIFI_PERM, true);
-        wf_button(vcx + sf(5.0), vcy + sf(20.0), rx - sf(8.0), vcy + sf(52.0), "Daftar Windows", PAN_ID_WIFI_MORE, false);
+        wf_button(vcx + sf(5.0), vcy + sf(20.0), rx - sf(8.0), vcy + sf(52.0), "Windows list", PAN_ID_WIFI_MORE, false);
     } else if let Some(rv) = r.filter(|x| x.err != ERROR_SUCCESS) {
         let no_ad = rv.err == ERROR_NOT_FOUND || rv.err == ERROR_SERVICE_NOT_ACTIVE;
         let (t1, t2) = if no_ad {
-            ("Adaptor Wi-Fi tidak ditemukan", "Periksa driver atau layanan WLAN AutoConfig")
+            ("Wi-Fi adapter not found", "Check driver or WLAN AutoConfig service")
         } else {
-            ("Daftar jaringan tidak tersedia", "Coba pindai ulang atau buka daftar Windows")
+            ("Network list unavailable", "Try rescanning or open Windows list")
         };
         wf_text_c(t1, TF_BS.borrow().as_ref(), vcx, vcy - sf(34.0), vcy - sf(14.0), &pal.text);
         wf_text_c(t2, TF_S.borrow().as_ref(), vcx, vcy - sf(12.0), vcy + sf(6.0), &pal.sub);
-        wf_button(vcx - sf(80.0), vcy + sf(20.0), vcx + sf(80.0), vcy + sf(52.0), "Daftar Windows", PAN_ID_WIFI_MORE, false);
+        wf_button(vcx - sf(80.0), vcy + sf(20.0), vcx + sf(80.0), vcy + sf(52.0), "Windows list", PAN_ID_WIFI_MORE, false);
     } else if r.map_or(true, |x| x.net.is_empty()) {
         let msg = if r.is_none() || busy {
-            "Mencari jaringan\u{2026}"
+            "Scanning for networks\u{2026}"
         } else if con {
             "No other networks detected"
         } else {
@@ -1859,7 +1859,7 @@ pub fn wifi_draw(w: f32, h: f32) {
                 continue;
             }
             let id = PAN_ID_WIFI_NET + i as i32;
-            wf_hit(lx, t.max(vt), rx, b.min(vb), id); // kotak klik dipotong ke area daftar
+            wf_hit(lx, t.max(vt), rx, b.min(vb), id);
             if PAN_DOWN.get() == id {
                 fill_rr(lx, t + sf(2.0), rx, b - sf(2.0), sf(10.0), pal.press, 1.0);
             } else if PAN_HOV.get() == id {
@@ -1869,16 +1869,15 @@ pub fn wifi_draw(w: f32, h: f32) {
             wf_bars(lx + sf(24.0), cy, n.sig, pal.glyph);
             let is_join = !WL_JOIN.borrow().is_empty() && *WL_JOIN.borrow() == n.ssid;
             let is_fail = !is_join && !WL_FAIL.borrow().is_empty() && *WL_FAIL.borrow() == n.ssid;
-            let saved_s = if n.saved { " \u{00B7} tersimpan" } else { "" };
+            let saved_s = if n.saved { " \u{00B7} saved" } else { "" };
             let sub = if is_join {
-                "Menghubungkan\u{2026}".to_string()
+                "Connecting\u{2026}".to_string()
             } else if is_fail {
-                "Tidak dapat tersambung".to_string()
+                "Unable to connect".to_string()
             } else if !n.sec {
-                format!("Terbuka \u{00B7} Perlu login web{}", saved_s)
+                format!("Open \u{00B7} Web sign-in required{}", saved_s)
             } else {
-                // cabang ini hanya tercapai bila n.sec benar, jadi teks "Aman"
-                format!("Aman{}", saved_s)
+                format!("Secured{}", saved_s)
             };
             text(&n.ssid, TF_BS.borrow().as_ref(), lx + sf(48.0), t + sf(6.0), rx - sf(14.0), t + sf(26.0), pal.text, 1.0);
             let sc = if is_join { pal.accent_ink } else { pal.sub };

@@ -128,7 +128,7 @@ fn fm_move_tab(w: &mut FmWin, from: i32, to: i32) {
 pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     // The active tab's view has selected items: IFolderView::ItemCount(SVGIO_SELECTION) > 0.
     let mut has = false;
-    let (mut n_sel, mut n_all, mut details) = (0, 0, w.details);
+    let (mut n_sel, mut n_all, mut details, mut vm_val, mut vm_sz) = (0, 0, w.details, w.view_mode, w.view_icon_sz);
     if let Some(t) = fm_active(w) {
         if let Some(fv) = fm_current_view(t).and_then(|sv| sv.cast::<IFolderView>().ok()) {
             if let Ok(n) = unsafe { fv.ItemCount(SVGIO_SELECTION) } {
@@ -141,15 +141,19 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
                 let mut sz = 0i32;
                 if unsafe { fv2.GetViewModeAndIconSize(&mut vm, &mut sz) }.is_ok() {
                     details = vm == FVM_DETAILS;
+                    vm_val = vm.0;
+                    vm_sz = sz;
                 }
             }
         }
     }
-    if has != w.has_sel || n_sel != w.n_sel || n_all != w.n_items || details != w.details {
+    if has != w.has_sel || n_sel != w.n_sel || n_all != w.n_items || details != w.details || vm_val != w.view_mode || vm_sz != w.view_icon_sz {
         w.has_sel = has;
         w.n_sel = n_sel;
         w.n_items = n_all;
         w.details = details;
+        w.view_mode = vm_val;
+        w.view_icon_sz = vm_sz;
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
@@ -1087,6 +1091,17 @@ fn fm_bar_command(w: &mut FmWin, c: i32) {
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
         return;
     }
+    if c == chrome::CMD_TAGS {
+        let r = chrome::cmd_rect(w, c as usize);
+        crate::files::extras::tags_menu(w, r);
+        let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+        return;
+    }
+    if c == chrome::CMD_DETAILS {
+        crate::files::extras::pane_toggle(w, true);
+        let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+        return;
+    }
     if c < 0 || (c as usize) >= W12FC_COUNT || !w12_fm_cmd_enabled(c, w.has_sel) {
         return;
     }
@@ -1132,11 +1147,10 @@ fn fm_popup(w: &FmWin, c: i32, labels: &[&str], checked: i32, base: i32) -> i32 
 /// Sort column menu; the choice is applied to the active folder right away (FmBarCommand SORT).
 /// 2026-11-24: like Windows 11 Explorer, plus Ascending/Descending and a "Group by" submenu (IFolderView2::SetGroupBy).
 fn fm_sort_menu(w: &mut FmWin) {
-    use windows::Win32::UI::WindowsAndMessaging::{MF_POPUP, MF_SEPARATOR};
+    use crate::files::popup::{show_animated_menu, FmMenuItem};
     let Some(t) = fm_active(w) else { return };
     let sort = t.sort;
     let fv = fm_folder_view(t);
-    // Active grouping: SORT_LABEL column index, -1 = not grouped (PKEY_Null) or another column.
     let mut group = -1i32;
     if let Some(fv) = fv.as_ref() {
         let mut key = PROPERTYKEY::default();
@@ -1145,38 +1159,32 @@ fn fm_sort_menu(w: &mut FmWin) {
             group = (0..SORT_LABEL.len() as i32).find(|&c| fm_sort_key(c) == key).unwrap_or(-1);
         }
     }
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-    let Ok(gm) = (unsafe { CreatePopupMenu() }) else {
-        let _ = unsafe { DestroyMenu(menu) };
+    let mut items = Vec::new();
+    for (i, label) in SORT_LABEL.iter().enumerate() {
+        items.push(FmMenuItem::action(100 + i, "\u{E8CB}", *label, "", i as i32 == sort.col, true));
+    }
+    items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::action(110, "\u{E74A}", "Ascending", "", sort.col >= 0 && !sort.desc, true));
+    items.push(FmMenuItem::action(111, "\u{E74B}", "Descending", "", sort.col >= 0 && sort.desc, true));
+    items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::header("Group by"));
+    for (i, label) in SORT_LABEL.iter().enumerate() {
+        items.push(FmMenuItem::action(120 + i, "", *label, "", i as i32 == group, true));
+    }
+    items.push(FmMenuItem::action(124, "", "(None)", "", group < 0, true));
+
+    let r = chrome::cmd_rect(w, W12FC_SORT as usize);
+    let mut pt0 = POINT { x: r.left, y: r.top };
+    let mut pt1 = POINT { x: r.right, y: r.bottom };
+    let _ = unsafe { ClientToScreen(w.h, &mut pt0) };
+    let _ = unsafe { ClientToScreen(w.h, &mut pt1) };
+    let Some(id) = show_animated_menu(w.h, w.dark, w.accent, RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y }, items) else {
         return;
     };
-    let add = |m: HMENU, id: usize, label: &str, on: bool| {
-        let t = to_wide_z(label);
-        let f = if on { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = unsafe { AppendMenuW(m, f, id, pcw(&t)) };
-    };
-    for (i, label) in SORT_LABEL.iter().enumerate() {
-        add(menu, 100 + i, label, i as i32 == sort.col);
-        add(gm, 120 + i, label, i as i32 == group);
-    }
-    let _ = unsafe { AppendMenuW(gm, MF_SEPARATOR, 0, PCWSTR::null()) };
-    add(gm, 124, "(None)", group < 0);
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    add(menu, 110, "Ascending", sort.col >= 0 && !sort.desc);
-    add(menu, 111, "Descending", sort.col >= 0 && sort.desc);
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let gt = to_wide_z("Group by");
-    let _ = unsafe { AppendMenuW(menu, MF_POPUP, gm.0 as usize, pcw(&gt)) };
-    let r = chrome::cmd_rect(w, W12FC_SORT as usize);
-    let mut pt = POINT { x: r.left, y: r.bottom };
-    let _ = unsafe { ClientToScreen(w.h, &mut pt) };
-    let id = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, w.h, None) }.0;
-    // DestroyMenu on the parent menu also destroys the group submenu.
-    let _ = unsafe { DestroyMenu(menu) };
+    let id = id as i32;
     match id {
         100..=103 => {
             if let Some(t) = fm_active(w) {
-                // Pick a column from the menu: the direction stays (Explorer); a new column starts Ascending.
                 let col = id - 100;
                 t.sort = if col == t.sort.col { t.sort } else { w12_fm_sort_next(t.sort, col) };
             }
@@ -1203,23 +1211,21 @@ fn fm_sort_menu(w: &mut FmWin) {
     }
 }
 
-/// View mode menu (FmBarCommand VIEW).
-/// Since 2026-11-19 the same as the Windows 11 Explorer View menu: 8 modes, Compact view, Show submenu.
+/// View mode menu (FmBarCommand VIEW) using smooth animated Win11 Fluent popup.
 fn fm_view_menu(w: &mut FmWin) {
-    use crate::files::extras::{adv_on, pane_on, ADV_CHECK, ADV_COMPACT, ADV_EXT, ADV_HIDDEN};
+    use crate::files::extras::{adv_on, ADV_CHECK, ADV_COMPACT, ADV_EXT, ADV_HIDDEN};
+    use crate::files::popup::{show_animated_menu, FmMenuItem};
     use windows::Win32::UI::Shell::{FVM_CONTENT, FVM_SMALLICON};
-    use windows::Win32::UI::WindowsAndMessaging::{MF_POPUP, MF_SEPARATOR};
-    const MODES: [(&str, FOLDERVIEWMODE, i32); 8] = [
-        ("Extra large icons", FVM_ICON, 256),
-        ("Large icons", FVM_ICON, 96),
-        ("Medium icons", FVM_ICON, 48),
-        ("Small icons", FVM_SMALLICON, 16),
-        ("List", FVM_LIST, 16),
-        ("Details", FVM_DETAILS, 16),
-        ("Tiles", FVM_TILE, 48),
-        ("Content", FVM_CONTENT, 32),
+    const MODES: [(&str, &str, FOLDERVIEWMODE, i32); 8] = [
+        ("Extra large icons", "\u{E80A}", FVM_ICON, 256),
+        ("Large icons", "\u{E80A}", FVM_ICON, 96),
+        ("Medium icons", "\u{E80A}", FVM_ICON, 48),
+        ("Small icons", "\u{E80A}", FVM_SMALLICON, 16),
+        ("List", "\u{EA37}", FVM_LIST, 16),
+        ("Details", "\u{E8FD}", FVM_DETAILS, 16),
+        ("Tiles", "\u{ECA5}", FVM_TILE, 48),
+        ("Content", "\u{E8B3}", FVM_CONTENT, 32),
     ];
-    let dpi = dpi_of(w.h);
     let fv = fm_active(w).and_then(|t| fm_folder_view(t));
     let (cur_mode, cur_size) = match fv.as_ref() {
         Some(fv) => {
@@ -1230,9 +1236,8 @@ fn fm_view_menu(w: &mut FmWin) {
         }
         None => (FOLDERVIEWMODE(0), 0),
     };
-    // Active mode: match mode, and for FVM_ICON classify logical pixel size (16=Small, 48=Medium, 96=Large, 256=Extra large).
     let mut checked = -1i32;
-    for (i, (_, m, sz)) in MODES.iter().enumerate() {
+    for (i, (_, _, m, sz)) in MODES.iter().enumerate() {
         if cur_mode == FVM_ICON {
             if cur_size <= 24 && *m == FVM_SMALLICON {
                 checked = i as i32;
@@ -1250,47 +1255,40 @@ fn fm_view_menu(w: &mut FmWin) {
             break;
         }
     }
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-    let Ok(show) = (unsafe { CreatePopupMenu() }) else {
-        let _ = unsafe { DestroyMenu(menu) };
+    let mut items = Vec::new();
+    for (i, (label, glyph, _, _)) in MODES.iter().enumerate() {
+        items.push(FmMenuItem::action(200 + i, glyph, *label, "", i as i32 == checked, true));
+    }
+    items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::action(220, "\u{E71D}", "Compact view", "", adv_on(ADV_COMPACT), true));
+    items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::header("Show"));
+    items.push(FmMenuItem::action(232, "", "Item check boxes", "", adv_on(ADV_CHECK), true));
+    items.push(FmMenuItem::action(233, "", "File name extensions", "", adv_on(ADV_EXT), true));
+    items.push(FmMenuItem::action(234, "", "Hidden items", "", adv_on(ADV_HIDDEN), true));
+
+    let r = chrome::cmd_rect(w, W12FC_VIEW as usize);
+    let mut pt0 = POINT { x: r.left, y: r.top };
+    let mut pt1 = POINT { x: r.right, y: r.bottom };
+    let _ = unsafe { ClientToScreen(w.h, &mut pt0) };
+    let _ = unsafe { ClientToScreen(w.h, &mut pt1) };
+    let Some(id) = show_animated_menu(w.h, w.dark, w.accent, RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y }, items) else {
         return;
     };
-    let add = |m: HMENU, id: usize, label: &str, on: bool| {
-        let t = to_wide_z(label);
-        let f = if on { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = unsafe { AppendMenuW(m, f, id, pcw(&t)) };
-    };
-    for (i, (label, _, _)) in MODES.iter().enumerate() {
-        add(menu, 200 + i, label, i as i32 == checked);
-    }
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    add(menu, 220, "Compact view", adv_on(ADV_COMPACT));
-    add(show, 230, "Details pane\tAlt+P", pane_on(true));
-    let _ = unsafe { AppendMenuW(show, MF_SEPARATOR, 0, PCWSTR::null()) };
-    add(show, 232, "Item check boxes", adv_on(ADV_CHECK));
-    add(show, 233, "File name extensions", adv_on(ADV_EXT));
-    add(show, 234, "Hidden items", adv_on(ADV_HIDDEN));
-    let st = to_wide_z("Show");
-    let _ = unsafe { AppendMenuW(menu, MF_POPUP, show.0 as usize, pcw(&st)) };
-    let r = chrome::cmd_rect(w, W12FC_VIEW as usize);
-    let mut pt = POINT { x: r.left, y: r.bottom };
-    let _ = unsafe { ClientToScreen(w.h, &mut pt) };
-    let id = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, w.h, None) }.0;
-    // DestroyMenu on the parent menu also destroys the "Show" submenu.
-    let _ = unsafe { DestroyMenu(menu) };
+    let id = id as i32;
     match id {
         200..=207 => {
-            let (_, m, sz) = MODES[(id - 200) as usize];
+            let (_, _, m, sz) = MODES[(id - 200) as usize];
             if let Some(fv) = fv {
                 apply_folder_view_mode(&fv, m, sz);
             }
+            w.view_mode = m.0;
+            w.view_icon_sz = sz;
             fm_refresh_selection(w);
             crate::files::viewstate::fill_soon(w.h);
             let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
         }
         220 => crate::files::extras::toggle_adv(w, ADV_COMPACT),
-        230 => crate::files::extras::pane_toggle(w, true),
-        231 => crate::files::extras::pane_toggle(w, false),
         232 => crate::files::extras::toggle_adv(w, ADV_CHECK),
         233 => crate::files::extras::toggle_adv(w, ADV_EXT),
         234 => crate::files::extras::toggle_adv(w, ADV_HIDDEN),

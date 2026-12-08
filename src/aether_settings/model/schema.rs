@@ -499,10 +499,18 @@ pub fn pages() -> Vec<Page> {
                     "Inspect live CPU, RAM, GPU, disk, network, processes, and startup apps",
                 )
                 .g("Quick Launch"),
+                t(
+                    "shell",
+                    "autoupdate",
+                    "Automatic updates",
+                    "Automatically check GitHub Releases on startup and download/install newer AetherRS versions",
+                    true,
+                )
+                .g("Backup & Updates"),
                 act(
                     Act::CheckUpdates,
-                    "Check for AetherRS updates",
-                    "Query GitHub Releases natively via WinHttp and compare against the installed version",
+                    "Check & install updates",
+                    "Query GitHub Releases natively via WinHttp and download/launch AetherRS-Setup.exe if a newer version exists",
                 )
                 .g("Backup & Updates"),
                 act(
@@ -541,6 +549,14 @@ pub fn pages() -> Vec<Page> {
                     max: 100,
                     unit: "%",
                 })
+                .g("File Explorer"),
+                t(
+                    "files",
+                    "tags_bar",
+                    "Top toolbar Tags button",
+                    "Show a synced Tags dropdown button on the File Explorer top toolbar (can be turned on/off)",
+                    true,
+                )
                 .g("File Explorer"),
                 t("shell", "glass", "Glass effect", "Mica/glass background on the dock and panels (also off while Windows Transparency effects is off)", true).g("Effects"),
                 t("shell", "small", "Small icons", "More compact dock and pills", false).g("Effects"),

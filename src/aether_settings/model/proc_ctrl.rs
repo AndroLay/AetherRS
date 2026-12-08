@@ -1396,8 +1396,42 @@ fn extract_json_tag_name(body: &str) -> Option<String> {
     (!tag.is_empty()).then(|| tag.to_string())
 }
 
-/// Native WinHttp check against GitHub Releases (`AndroLay/AetherRS`), capped at 32 KB and 4s timeout.
-fn check_aether_updates() -> String {
+#[link(name = "urlmon")]
+extern "system" {
+    fn URLDownloadToFileW(
+        caller: *mut std::ffi::c_void,
+        sz_url: *const u16,
+        sz_filename: *const u16,
+        dw_reserved: u32,
+        lpfn_cb: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+/// Download `AetherRS-Setup.exe` for `tag` from GitHub Releases and launch it (silently if `silent == true`).
+pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, String> {
+    let clean_tag = tag.trim().trim_matches('"');
+    let url = format!("https://github.com/AndroLay/AetherRS/releases/download/{clean_tag}/AetherRS-Setup.exe");
+    let dst = std::env::temp_dir().join(format!("AetherRS-Update-{clean_tag}.exe"));
+    let _ = std::fs::remove_file(&dst);
+    let url_w = to_wide_z(&url);
+    let dst_w = to_wide_z(&dst.to_string_lossy());
+    // SAFETY: NUL-terminated UTF-16 strings live for the duration of URLDownloadToFileW.
+    let hr = unsafe {
+        URLDownloadToFileW(std::ptr::null_mut(), url_w.as_ptr(), dst_w.as_ptr(), 0, std::ptr::null_mut())
+    };
+    if hr != 0 || dst.metadata().map(|m| m.len()).unwrap_or(0) < 256 * 1024 {
+        let _ = std::fs::remove_file(&dst);
+        return Err(format!("Failed to download AetherRS-Setup.exe for {clean_tag} (hr=0x{hr:08X})"));
+    }
+    let mut cmd = std::process::Command::new(&dst);
+    if silent {
+        cmd.arg("--silent");
+    }
+    cmd.spawn().map_err(|e| format!("Failed to launch installer: {e}"))?;
+    Ok(format!("Downloaded & launched AetherRS {clean_tag} updater"))
+}
+
+fn fetch_latest_github_tag() -> Option<String> {
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
         WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
@@ -1479,19 +1513,67 @@ fn check_aether_updates() -> String {
             got
         }
     };
-
     if !ok || body.is_empty() {
-        return format!("Could not reach GitHub Releases (current: v{cur}). Check your internet connection.");
+        return None;
     }
-    let text = String::from_utf8_lossy(&body);
-    let Some(latest_tag) = extract_json_tag_name(&text) else {
-        return format!("AetherRS v{cur} installed · No published GitHub Release found yet.");
+    extract_json_tag_name(&String::from_utf8_lossy(&body))
+}
+
+/// Non-blocking background auto-updater spawned at `aethershell` startup.
+/// Respects `[shell] autoupdate` (default `1`) and checks GitHub Releases at most once every 12 hours.
+pub fn spawn_background_auto_update() {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(18));
+        let st = Store::new();
+        let enabled = st
+            .get("shell", "autoupdate")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .map(|n| n != 0)
+            .unwrap_or(true);
+        if !enabled {
+            return;
+        }
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if now_secs.saturating_sub(last) < 12 * 3600 {
+            return;
+        }
+        let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
+        let Some(latest_tag) = fetch_latest_github_tag() else {
+            return;
+        };
+        let cur_v = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
+        let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
+        if lat_v > cur_v {
+            let act = aether_island_sdk::Activity::new("aether:update", "AetherRS", format!("Updating to {latest_tag}..."))
+                .subtitle("Downloading latest GitHub Release")
+                .transient_ms(6000);
+            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
+            let _ = download_and_launch_update(&latest_tag, true);
+        }
+    });
+}
+
+fn check_aether_updates() -> String {
+    let cur = env!("CARGO_PKG_VERSION");
+    let Some(latest_tag) = fetch_latest_github_tag() else {
+        return format!("Could not reach GitHub Releases (current: v{cur}). Check your internet connection.");
     };
     let cur_v = parse_semver(cur).unwrap_or((0, 0, 0));
     let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
     if lat_v > cur_v {
-        open("https://github.com/AndroLay/AetherRS/releases/latest");
-        format!("Update available: {latest_tag} (installed: v{cur}) — opened Releases page")
+        match download_and_launch_update(&latest_tag, false) {
+            Ok(msg) => format!("Update {latest_tag} found (current: v{cur}) — {msg}"),
+            Err(_) => {
+                open("https://github.com/AndroLay/AetherRS/releases/latest");
+                format!("Update available: {latest_tag} (installed: v{cur}) — opened Releases page")
+            }
+        }
     } else {
         format!("AetherRS v{cur} is up to date (latest release: {latest_tag})")
     }

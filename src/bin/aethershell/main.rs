@@ -4,5 +4,6 @@
 
 fn main() {
     aether_rs::crash::install_crash_hook("aethershell");
+    aether_rs::aether_settings::model::spawn_background_auto_update();
     std::process::exit(aether_rs::shell::core_c4b::w_win_main());
 }
