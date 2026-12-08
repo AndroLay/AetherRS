@@ -41,7 +41,7 @@ aether-theme = { path = "crates/aether-theme" }
 aether-tz = { path = "crates/aether-tz" }
 aether-ical = { path = "crates/aether-ical" }
 aether-widget-sdk = { path = "crates/aether-widget-sdk" }
-windows = { version = "0.61", features = [
+windows = { version = "0.101", features = [
     "ApplicationModel",
     "Devices_Radios",
     "UI",
