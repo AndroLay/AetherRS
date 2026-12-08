@@ -42,17 +42,20 @@ use crate::wide::{pcw, to_wide, to_wide_z};
 
 // ---- bar commands (index 0..7 = W12FC_*, 8 = See more) ----
 
-/// Number of command row buttons: 8 W12FC_* codes plus "See more".
-pub(crate) const CMD_N: usize = 9;
+/// Number of command row buttons: 8 W12FC_* codes + See more + optional right-side Tags + right-pinned Details.
+pub(crate) const CMD_N: usize = 11;
 pub(crate) const CMD_MORE: i32 = 8;
-const CMD_W_DIP: [i32; CMD_N] = [84, 40, 40, 40, 40, 40, 104, 110, 40];
+pub(crate) const CMD_TAGS: i32 = 9;
+pub(crate) const CMD_DETAILS: i32 = 10;
+const CMD_W_DIP: [i32; CMD_N] = [94, 38, 38, 38, 38, 38, 98, 100, 38, 92, 96];
 const CMD_GLYPH: [&str; CMD_N] = [
-    "\u{E710}", "\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E8CB}", "\u{E80A}", "\u{E712}",
+    "\u{E710}", "\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E8CB}", "\u{E8FD}", "\u{E712}",
+    "\u{E8EC}", "\u{E946}",
 ];
-const CMD_TEXT: [&str; CMD_N] = ["New", "", "", "", "", "", "Sort", "View", ""];
-const CMD_CARET: [bool; CMD_N] = [false, false, false, false, false, false, true, true, false];
+const CMD_TEXT: [&str; CMD_N] = ["New", "", "", "", "", "", "Sort", "View", "", "Tags", "Details"];
+const CMD_CARET: [bool; CMD_N] = [true, false, false, false, false, false, true, true, false, true, false];
 pub(crate) const CMD_TIP2: [&str; CMD_N] = [
-    "New folder (Ctrl+Shift+N)",
+    "New item (Ctrl+Shift+N)",
     "Cut (Ctrl+X)",
     "Copy (Ctrl+C)",
     "Paste (Ctrl+V)",
@@ -61,9 +64,23 @@ pub(crate) const CMD_TIP2: [&str; CMD_N] = [
     "Sort",
     "View",
     "See more",
+    "Tags (synced with sidebar)",
+    "Toggle Details pane (Alt+P)",
 ];
 /// Separator after this button (New | edit | sort-view | See more).
-const CMD_SEP_AFTER: [bool; CMD_N] = [true, false, false, false, false, true, false, true, false];
+const CMD_SEP_AFTER: [bool; CMD_N] = [true, false, false, false, false, true, false, true, false, false, false];
+
+/// Dynamic Fluent icon glyph for the View dropdown matching the active Windows Explorer view mode.
+fn view_mode_glyph(vm: i32) -> &'static str {
+    match vm {
+        1 | 2 => "\u{E80A}", // FVM_ICON / FVM_SMALLICON (Grid icons)
+        3 => "\u{EA37}",     // FVM_LIST
+        4 => "\u{E8FD}",     // FVM_DETAILS
+        6 => "\u{ECA5}",     // FVM_TILE
+        8 => "\u{E8B3}",     // FVM_CONTENT
+        _ => "\u{E8FD}",
+    }
+}
 const NAV_GLYPH: [&str; 4] = ["\u{E72B}", "\u{E72A}", "\u{E74A}", "\u{E72C}"];
 const VIEW_GLYPH: [&str; 2] = ["\u{E8FD}", "\u{E80A}"];
 pub(crate) const VIEW_TIP: [&str; 2] = ["Details", "Large icons"];
@@ -396,8 +413,26 @@ pub(crate) fn edit_rect(g: &Geo, boxr: &RECT, right_pad_dip: i32) -> RECT {
     }
 }
 
-fn cmd_rect_g(g: &Geo, c: usize) -> RECT {
+fn cmd_rect_g(g: &Geo, c: usize, tags_bar: bool) -> RECT {
     let (t, b) = row_box(g, g.cmd_top, g.cmd_h);
+    if c == CMD_DETAILS as usize {
+        let bw = px(CMD_W_DIP[c], g.dpi);
+        let right = g.cw - px(12, g.dpi);
+        return RECT { left: right - bw, top: t, right, bottom: b };
+    }
+    if c == CMD_TAGS as usize {
+        if !tags_bar {
+            return RECT::default();
+        }
+        let det = cmd_rect_g(g, CMD_DETAILS as usize, tags_bar);
+        let bw = px(CMD_W_DIP[c], g.dpi);
+        let right = det.left - px(8, g.dpi);
+        let left_end = cmd_rect_g(g, CMD_MORE as usize, tags_bar).right + px(14, g.dpi);
+        if right - bw < left_end {
+            return RECT::default();
+        }
+        return RECT { left: right - bw, top: t, right, bottom: b };
+    }
     let mut left = px(12, g.dpi);
     for k in 0..c {
         left += px(CMD_W_DIP[k], g.dpi) + px(2, g.dpi);
@@ -410,7 +445,7 @@ fn cmd_rect_g(g: &Geo, c: usize) -> RECT {
 
 /// Box of command button c (for popup menu placement).
 pub(crate) fn cmd_rect(w: &FmWin, c: usize) -> RECT {
-    cmd_rect_g(&geo(w), c.min(CMD_N - 1))
+    cmd_rect_g(&geo(w), c.min(CMD_N - 1), w.tags_bar)
 }
 
 fn view_btn_rect(g: &Geo, i: i32) -> RECT {
@@ -496,7 +531,8 @@ pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
     }
     if y < g.bar_h {
         for c in 0..CMD_N {
-            if inside(&cmd_rect_g(&g, c), x, y) {
+            let r = cmd_rect_g(&g, c, w.tags_bar);
+            if r.right > r.left && inside(&r, x, y) {
                 hit.kind = FM_HIT_CMD;
                 hit.index = c as i32;
                 return hit;
@@ -1340,24 +1376,49 @@ fn paint_search(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
 }
 
 fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
+    let det_open = crate::files::extras::pane_on(true);
     for c in 0..CMD_N {
         let idx = c as i32;
-        let r = cmd_rect_g(g, c);
-        let enabled = idx == CMD_MORE || w12_fm_cmd_enabled(idx, w.has_sel);
+        let r = cmd_rect_g(g, c, w.tags_bar);
+        if r.right <= r.left {
+            continue;
+        }
+        let enabled = idx == CMD_MORE || idx == CMD_TAGS || idx == CMD_DETAILS || w12_fm_cmd_enabled(idx, w.has_sel);
         let hot = w.hot.kind == FM_HIT_CMD && w.hot.index == idx;
         let pressed = w.press.kind == FM_HIT_CMD && w.press.index == idx;
+        let active_toggle = idx == CMD_DETAILS && det_open;
+        let accent_rgb = ((w.accent.0 & 0xFF) << 16) | (w.accent.0 & 0xFF00) | ((w.accent.0 >> 16) & 0xFF);
         if enabled {
-            btn_fill(dc, &r, hot, pressed, p, g.dpi);
+            if active_toggle && !pressed {
+                btn_fill(dc, &r, true, hot, p, g.dpi);
+                // Subtle accent bottom indicator bar when Details pane is active
+                let ind = RECT {
+                    left: r.left + px(14, g.dpi),
+                    top: r.bottom - px(2, g.dpi),
+                    right: r.right - px(14, g.dpi),
+                    bottom: r.bottom,
+                };
+                round_fill(dc, &ind, px(1, g.dpi), accent_rgb);
+            } else {
+                btn_fill(dc, &r, hot, pressed, p, g.dpi);
+            }
         }
-        let tc = if enabled { p.text } else { p.dim };
-        if CMD_TEXT[c].is_empty() {
-            text(dc, &r, CMD_GLYPH[c], tc, f.icon, DT_CENTER | DT_VCENTER);
+        let tc = if !enabled {
+            p.dim
+        } else if active_toggle {
+            accent_rgb
         } else {
-            let gr = RECT { left: r.left + px(8, g.dpi), top: r.top, right: r.left + px(30, g.dpi), bottom: r.bottom };
-            text(dc, &gr, CMD_GLYPH[c], tc, f.icon, DT_CENTER | DT_VCENTER);
+            p.text
+        };
+        let glyph = if c == 7 { view_mode_glyph(w.view_mode) } else { CMD_GLYPH[c] };
+        if CMD_TEXT[c].is_empty() {
+            text(dc, &r, glyph, tc, f.icon, DT_CENTER | DT_VCENTER);
+        } else {
+            let gr = RECT { left: r.left + px(8, g.dpi), top: r.top, right: r.left + px(28, g.dpi), bottom: r.bottom };
+            text(dc, &gr, glyph, tc, f.icon, DT_CENTER | DT_VCENTER);
             let caret_w = if CMD_CARET[c] { px(18, g.dpi) } else { px(6, g.dpi) };
-            let tr = RECT { left: gr.right + px(6, g.dpi), top: r.top, right: r.right - caret_w, bottom: r.bottom };
-            text(dc, &tr, CMD_TEXT[c], tc, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            let tr = RECT { left: gr.right + px(5, g.dpi), top: r.top, right: r.right - caret_w, bottom: r.bottom };
+            text(dc, &tr, CMD_TEXT[c], if active_toggle { p.text } else { tc }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
             if CMD_CARET[c] {
                 let kr = RECT { left: r.right - px(20, g.dpi), top: r.top, right: r.right - px(4, g.dpi), bottom: r.bottom };
                 text(dc, &kr, "\u{E70D}", tc, f.small, DT_CENTER | DT_VCENTER);
@@ -1367,6 +1428,13 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             let x = r.right + px(9, g.dpi);
             let cy = (r.top + r.bottom) / 2;
             vline(dc, x, cy - px(10, g.dpi), cy + px(10, g.dpi), p.sep);
+        }
+        if idx == CMD_DETAILS {
+            let x = r.left - px(6, g.dpi);
+            let cy = (r.top + r.bottom) / 2;
+            if !w.tags_bar {
+                vline(dc, x, cy - px(10, g.dpi), cy + px(10, g.dpi), p.sep);
+            }
         }
     }
 }

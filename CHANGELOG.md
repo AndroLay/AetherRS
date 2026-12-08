@@ -17,6 +17,18 @@ All notable changes to **AetherRS** are documented in this file.
   - Export/Import portable backup (`Desktop\AetherRS-Backup.aether`) covering `settings.ini`, `widgets.ini`, `file-tags.ini`, `start-links.ini`, and `files-session.txt`.
 - **Flexible Pomodoro Timer (`aetherclock`)**: unrestricted 1–999 min Focus & Rest durations, quick presets (`25/5`, `50/10`, `90/20`), phase switcher, and automatic Focus ↔ Rest transitions.
 - **Screen & Image Color Picker (`aethersnip`)**: `Pick` toolbar tool and `C` hotkey to sample pixels and copy `#RRGGBB` directly to clipboard.
+- **Built-in GitHub Releases Updater & Auto-Update (`aethersettings` + `aethershell`)**:
+  - Added `[shell] autoupdate` toggle (*Automatic updates*) that checks GitHub Releases natively via WinHTTP on startup (at most once per 12h), downloads `AetherRS-Setup.exe` via Win32 `URLDownloadToFileW`, notifies Aether Island, and applies updates seamlessly.
+  - Upgraded *Check & install updates* in Settings to download and launch the latest installer directly.
+- **Redesigned Modern Fluent Installer (`aethersetup.exe`)**:
+  - Widened 720×624 DIP centered Glassmorphism wizard with dynamic non-overlapping version badge, full-width 2-row package/path card, interactive 2×2 Fluent module cards, pill toggles, and real-time animated threaded progress bars for both **Install** and **Uninstall**.
+- **File Explorer (`aetherfiles`) Command Bar & Modern Animated Dropdowns**:
+  - Moved **`Details`** toggle button to the far right of the top command bar with active accent indicator (matching Windows 11 File Explorer).
+  - Replaced legacy Win32 popup menus for **`New v`**, **`Sort v`**, **`View v`**, **`Tags v`**, and **`...` More** with a unified dark/light rounded Win11 Fluent animated popup (`popup.rs`) featuring smooth slide+fade animation, Fluent icons, and checkmarks.
+  - Made the **`View`** toolbar icon dynamically change to reflect the active folder view mode (Icons, List, Details, Tiles, Content).
+  - Added optional right-aligned **`Tags v`** dropdown pill on the top toolbar (synced 100% with sidebar Tags; toggleable from Settings or Explorer menus).
+- **English Localization & Filename Standardization**:
+  - Translated remaining Indonesian UI strings in the Wi-Fi Quick Settings flyout (`src/shell/flyout.rs`) to English and renamed Indonesian documentation files under `docs/port/` to English.
 - **Comprehensive English Technical Overview**: added `docs/AETHERRS_OVERVIEW.md` covering architecture, safety guarantees, all 12 Settings pages, modules, benchmarks, and trade-offs.
 
 ### Fixed & Optimized

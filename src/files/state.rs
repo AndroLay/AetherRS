@@ -143,6 +143,11 @@ pub struct FmWin {
     pub n_items: i32,
     pub n_sel: i32,
     pub details: bool,
+    /// Current IFolderView2 view mode (`FVM_*`) and logical icon size so top toolbar View icon updates dynamically.
+    pub view_mode: i32,
+    pub view_icon_sz: i32,
+    /// Optional synced Tags dropdown pill on top command bar (controlled by `[files] tags_bar`).
+    pub tags_bar: bool,
     /// F4 terminal panel (null when not opened yet), visible or not, height in DIP.
     pub term: HWND,
     pub term_on: bool,

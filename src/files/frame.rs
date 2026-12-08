@@ -98,6 +98,13 @@ fn fm_win_new() -> Box<FmWin> {
         sidebar_w: crate::files::sidebar::load_sidebar_width(),
         details_pane: HWND::default(),
         details_w: crate::files::details::load_details_width(),
+        view_mode: 4, // FVM_DETAILS default
+        view_icon_sz: 16,
+        tags_bar: crate::aether_settings::model::Store::new()
+            .get("files", "tags_bar")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .map(|n| n != 0)
+            .unwrap_or(true),
     })
 }
 
