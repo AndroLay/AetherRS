@@ -385,32 +385,25 @@ pub(crate) fn fm_reopen_closed_tab(w: &mut FmWin) {
 
 /// Tab context menu, like Windows 11 Explorer (plus reopen closed tab).
 fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
-    use windows::Win32::UI::WindowsAndMessaging::MF_SEPARATOR;
+    use crate::files::popup::{show_animated_menu, FmMenuItem};
     let n = w.tabs.n;
     let path = fm_tab_path(w, index);
     let has_closed = CLOSED_TABS.with(|c| !c.borrow().is_empty());
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-    let add = |id: usize, label: &str, on: bool| {
-        let t = to_wide_z(label);
-        let f = if on { MF_STRING } else { MF_STRING | MF_GRAYED };
-        let _ = unsafe { AppendMenuW(menu, f, id, pcw(&t)) };
-    };
-    let sep = || {
-        let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    };
-    add(1, "New tab\tCtrl+T", true);
-    add(2, "Duplicate tab", path.is_some());
-    add(3, "Move to new window", path.is_some());
-    sep();
-    add(4, "Close tab\tCtrl+W", true);
-    add(5, "Close other tabs", n > 1);
-    add(6, "Close tabs to the right", index < n - 1);
-    sep();
-    add(7, "Reopen closed tab\tCtrl+Shift+T", has_closed);
+    let items = vec![
+        FmMenuItem::action(1, "\u{E710}", "New tab", "Ctrl+T", false, true),
+        FmMenuItem::action(2, "\u{E8C8}", "Duplicate tab", "", false, path.is_some()),
+        FmMenuItem::action(3, "\u{E8A7}", "Move to new window", "", false, path.is_some()),
+        FmMenuItem::sep(),
+        FmMenuItem::action(4, "\u{E711}", "Close tab", "Ctrl+W", false, true),
+        FmMenuItem::action(5, "", "Close other tabs", "", false, n > 1),
+        FmMenuItem::action(6, "", "Close tabs to the right", "", false, index < n - 1),
+        FmMenuItem::sep(),
+        FmMenuItem::action(7, "\u{E7A7}", "Reopen closed tab", "Ctrl+Shift+T", false, has_closed),
+    ];
     let mut pt = POINT { x, y };
     let _ = unsafe { ClientToScreen(w.h, &mut pt) };
-    let id = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, w.h, None) }.0;
-    let _ = unsafe { DestroyMenu(menu) };
+    let anchor = RECT { left: pt.x, top: pt.y, right: pt.x + 1, bottom: pt.y + 1 };
+    let Some(id) = show_animated_menu(w.h, w.dark, w.accent, anchor, items) else { return };
     match id {
         1 => fm_new_tab(w),
         2 => {
