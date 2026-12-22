@@ -174,21 +174,37 @@ fn panel_place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let wa = mi.rcWork;
     let m = pan_m();
     let edge = s(PAN_EDGE as f32);
-    let bottom = bar - s(PAN_GAP as f32);
-    let mut x = if PANEL_OPEN.get() == PN_START {
-        (wa.left + wa.right - cw) / 2
-    } else {
-        anchor - cw / 2
-    };
-    if x < wa.left + edge {
-        x = wa.left + edge;
+    let gap = s(PAN_GAP as f32);
+    let centered = PANEL_OPEN.get() == PN_START;
+    place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, bar, (cw, ch), centered, edge, gap, m)
+}
+
+/// Pure placement behind `panel_place`: `wa` is the work area (left, top, right, bottom), `anchor` the
+/// trigger x, `bar` the taskbar top, `size` the content size. Returns the window rect (x, y, w, h).
+#[allow(clippy::too_many_arguments)]
+pub fn place_panel_rect(
+    wa: (i32, i32, i32, i32),
+    anchor: i32,
+    bar: i32,
+    size: (i32, i32),
+    centered: bool,
+    edge: i32,
+    gap: i32,
+    m: i32,
+) -> (i32, i32, i32, i32) {
+    let (cw, ch) = size;
+    let (wl, wt, wr, _wb) = wa;
+    let bottom = bar - gap;
+    let mut x = if centered { (wl + wr - cw) / 2 } else { anchor - cw / 2 };
+    if x < wl + edge {
+        x = wl + edge;
     }
-    if x + cw > wa.right - edge {
-        x = wa.right - edge - cw;
+    if x + cw > wr - edge {
+        x = wr - edge - cw;
     }
     let mut y = bottom - ch;
-    if y < wa.top + edge {
-        y = wa.top + edge;
+    if y < wt + edge {
+        y = wt + edge;
     }
     (x - m, y - m, cw + 2 * m, ch + 2 * m)
 }
