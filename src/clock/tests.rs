@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn running_timer(secs: u64, base: Instant) -> TimerItem {
+fn running_timer(secs: u64, base: u64) -> TimerItem {
     let mut t = TimerItem::new("test", secs);
     t.running = true;
     t.last_tick = Some(base);
@@ -28,31 +28,71 @@ fn stopwatch_format() {
 
 #[test]
 fn timer_counts_down_and_finishes_once() {
-    let base = Instant::now();
+    let base = 50_000u64;
     let mut t = running_timer(2, base);
-    assert!(!t.tick(base + Duration::from_secs(1)));
+    assert!(!t.tick(base + (1) * 1000));
     assert_eq!(t.rem_ms, 1000);
-    assert!(t.tick(base + Duration::from_secs(3)));
+    assert!(t.tick(base + (3) * 1000));
     assert!(t.finished && !t.running && t.rem_ms == 0);
     // A finished timer must not fire again on later ticks.
-    assert!(!t.tick(base + Duration::from_secs(4)));
+    assert!(!t.tick(base + (4) * 1000));
 }
 
 #[test]
 fn timer_finishes_after_long_gap_such_as_sleep() {
     // The wall-clock deadline has passed while the machine slept: it must end, not resume.
-    let base = Instant::now();
+    let base = 50_000u64;
     let mut t = running_timer(600, base);
-    assert!(t.tick(base + Duration::from_secs(11 * 3600)));
+    assert!(t.tick(base + (11 * 3600) * 1000));
     assert_eq!(t.rem_ms, 0);
 }
 
 #[test]
 fn paused_timer_does_not_move() {
-    let base = Instant::now();
+    let base = 50_000u64;
     let mut t = running_timer(5, base);
     t.running = false;
-    assert!(!t.tick(base + Duration::from_secs(10)));
+    assert!(!t.tick(base + (10) * 1000));
     assert_eq!(t.rem_ms, 5000);
     assert!(!t.finished);
+}
+
+const DAY: u32 = 20261222;
+const NEXT_DAY: u32 = 20261223;
+
+#[test]
+fn alarm_rings_once_at_its_minute() {
+    assert!(alarm_due(450, Some(449), 450, 0, DAY));
+    assert!(!alarm_due(450, Some(450), 450, DAY, DAY));
+    assert!(!alarm_due(450, Some(450), 451, DAY, DAY));
+}
+
+#[test]
+fn alarm_rings_when_a_check_skips_its_minute() {
+    assert!(alarm_due(450, Some(449), 451, 0, DAY));
+}
+
+#[test]
+fn alarm_does_not_ring_before_its_time_or_on_startup() {
+    assert!(!alarm_due(450, Some(400), 401, 0, DAY));
+    assert!(!alarm_due(450, None, 600, 0, DAY));
+}
+
+#[test]
+fn alarm_in_a_dst_gap_rings_after_the_jump() {
+    // Spring forward: 02:00 is followed by 03:00, so 02:30 never shows on the clock.
+    assert!(alarm_due(150, Some(119), 180, 0, DAY));
+}
+
+#[test]
+fn alarm_in_a_repeated_hour_rings_once() {
+    // Fall back: 01:30 happens twice. The first pass sets last_fired, so the second does nothing.
+    assert!(alarm_due(90, Some(89), 90, 0, DAY));
+    assert!(!alarm_due(90, Some(120), 90, DAY, DAY));
+}
+
+#[test]
+fn alarm_at_midnight_rings_on_the_next_day() {
+    assert!(alarm_due(0, Some(1439), 0, DAY, NEXT_DAY));
+    assert!(!alarm_due(0, Some(1439), 0, NEXT_DAY, NEXT_DAY));
 }
