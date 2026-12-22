@@ -211,6 +211,43 @@ fn cancel_halfway_leaves_no_partial_file() {
 }
 
 #[test]
+fn cancel_while_replacing_keeps_old_file() {
+    let s = Scratch::new("cancel_replace");
+    let src = s.path().join("big.bin");
+    write_pattern(&src, 200 * MB);
+    let dst = s.path().join("out");
+    std::fs::create_dir_all(&dst).unwrap();
+    let old = dst.join("big.bin");
+    std::fs::write(&old, b"OLD CONTENT").unwrap();
+    let run = Run::new();
+    let (cancel, live) = (Arc::clone(&run.cancelled), Arc::clone(&run.live));
+    let watcher = std::thread::spawn(move || {
+        for _ in 0..10_000 {
+            if live.load(Ordering::Relaxed) >= 8 * MB {
+                cancel.store(true, Ordering::Relaxed);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    run.go(std::slice::from_ref(&src), &dst, false, false, None);
+    watcher.join().unwrap();
+    let cancelled = run.snap.lock().unwrap().cancelled;
+    if cancelled {
+        assert_eq!(std::fs::read(&old).unwrap(), b"OLD CONTENT", "old file was damaged");
+    } else {
+        assert_eq!(std::fs::metadata(&old).unwrap().len(), 200 * MB);
+    }
+    let leftovers: Vec<_> = std::fs::read_dir(&dst)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".aethertmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "temporary file left behind: {leftovers:?}");
+}
+
+#[test]
 fn copy_200mb_file_is_complete() {
     let s = Scratch::new("copy_200mb");
     let src = s.path().join("big.bin");
