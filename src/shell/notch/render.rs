@@ -187,7 +187,135 @@ fn nt_ring(cx: f32, cy: f32, r: f32, sw: f32, frac: f32, c: D2D1_COLOR_F) {
     }
 }
 
-// ---------------------------------------------------------------- text, network, volume (w12notch.inc:499-575)
+// ---------------------------------------------------------------- look: cover colour, tints and small parts
+
+/// Strongest colour of a picture (BGRA pixels): colourful pixels count more than grey ones. `None` for grey covers.
+pub fn art_tone(px: &[u8]) -> Option<(f32, f32, f32)> {
+    let (mut r, mut g, mut b, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for c in px.chunks_exact(4).step_by(7) {
+        let (cb, cg, cr) = (c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
+        let hi = cr.max(cg).max(cb);
+        let sat = hi - cr.min(cg).min(cb);
+        let w = sat * sat;
+        r += cr * w;
+        g += cg * w;
+        b += cb * w;
+        n += w;
+    }
+    let count = (px.len() / 28).max(1) as f32;
+    if n / count < 0.004 {
+        return None;
+    }
+    let (r, g, b) = (r / n, g / n, b / n);
+    let hi = r.max(g).max(b).max(0.001);
+    Some((r / hi, g / hi, b / hi))
+}
+
+thread_local! {
+    // Colour of the current cover: (cover number, colour). Computed once per cover.
+    static NT_TONE: Cell<(u32, Option<(f32, f32, f32)>)> = const { Cell::new((0, None)) };
+}
+
+/// Accent for media: the cover's own colour, adjusted to stay readable on the current theme; else the accent.
+fn nt_tone() -> D2D1_COLOR_F {
+    let accent = PALETTE.borrow().accent;
+    let m = MEDIA.borrow();
+    if !m.has || m.art_seq == 0 {
+        return accent;
+    }
+    let mut c = NT_TONE.get();
+    if c.0 != m.art_seq {
+        c = (m.art_seq, None);
+        if let Some(src) = m.art.src.as_ref() {
+            let (mut w, mut h) = (0u32, 0u32);
+            // SAFETY: both pointers live for the call; the buffer matches the stride and height passed.
+            unsafe {
+                if src.GetSize(&mut w, &mut h).is_ok() && w > 0 && h > 0 && w <= 1024 && h <= 1024 {
+                    let mut px = vec![0u8; (w * h * 4) as usize];
+                    if src.CopyPixels(std::ptr::null(), w * 4, &mut px).is_ok() {
+                        c.1 = art_tone(&px);
+                    }
+                }
+            }
+        }
+        NT_TONE.set(c);
+    }
+    let Some((r, g, b)) = c.1 else { return accent };
+    let col = D2D1_COLOR_F { r, g, b, a: 1.0 };
+    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if LIGHT.get() {
+        // dark enough on a light card
+        mix_c(col, rgba(0, 0, 0, 1.0), if lum > 0.5 { 0.52 } else { 0.22 })
+    } else {
+        mix_c(col, rgba(255, 255, 255, 1.0), if lum < 0.4 { 0.34 } else { 0.10 })
+    }
+}
+
+/// Fill a rounded rectangle with `c`, fading from alpha `a0` at the top left to `a1` at the bottom right.
+fn nt_tint(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, a0: f32, a1: f32) {
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let stops = [
+        D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: a0, ..c } },
+        D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: a1, ..c } },
+    ];
+    // SAFETY: rt is valid and between BeginDraw and EndDraw; the arrays and structs live for the calls.
+    unsafe {
+        let Ok(sc) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+        let lp = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: Vector2 { X: l, Y: t },
+            endPoint: Vector2 { X: r, Y: b },
+        };
+        let Ok(br) = rt.CreateLinearGradientBrush(&lp, None, &sc) else { return };
+        let rr = D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad };
+        rt.FillRoundedRectangle(&rr, &br);
+    }
+}
+
+/// Round slider handle that grows a little while hot.
+fn nt_knob(x: f32, y: f32, hot: bool, down: bool, c: D2D1_COLOR_F) {
+    let p = *PALETTE.borrow();
+    let o = if down { sf(8.0) } else if hot { sf(7.0) } else { sf(5.5) };
+    fill_rr(x - o, y - o + sf(1.0), x + o, y + o + sf(1.0), o, p.shadow, 0.6);
+    fill_rr(x - o, y - o, x + o, y + o, o, rgba(255, 255, 255, 1.0), 1.0);
+    let i = o * 0.52;
+    fill_rr(x - i, y - i, x + i, y + i, i, c, 1.0);
+}
+
+/// Ink for text on a filled accent shape: dark on bright colours, white on dark ones.
+fn nt_on(c: &D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.58 { rgba(16, 18, 34, 1.0) } else { rgba(255, 255, 255, 1.0) }
+}
+
+/// Previous, play/pause and next around `cx`; `big` = radius of the filled play button, `gap` = distance between centers.
+fn nt_transport(cx: f32, cy: f32, big: f32, small: f32, gap: f32, tone: D2D1_COLOR_F) {
+    let p = *PALETTE.borrow();
+    for i in 0..3i32 {
+        let x = cx + (i - 1) as f32 * gap;
+        let mid = i == 1;
+        nt_round_btn(x, cy, if mid { big } else { small }, NI_PREV + i, if mid { Some(tone) } else { None });
+        let g: u16 = match i {
+            0 => 0xF8AC,
+            2 => 0xF8AD,
+            _ if MEDIA.borrow().status == 4 => 0xF8AE,
+            _ => 0xF5B0,
+        };
+        let c = if mid { nt_on(&tone) } else { p.glyph };
+        glyph(g, TF_GLYPH_MD.borrow().as_ref(), x, cy, sf(11.0), c, 1.0);
+    }
+}
+
+/// Load colour for the system bars: calm, then amber, then red.
+fn nt_load_color(v: f32) -> D2D1_COLOR_F {
+    if v >= 90.0 {
+        rgba(232, 72, 85, 1.0)
+    } else if v >= 75.0 {
+        rgba(245, 166, 35, 1.0)
+    } else {
+        PALETTE.borrow().accent
+    }
+}
+
+// ---------------------------------------------------------------- text, network, volume
 
 // Right-aligned text at the edge of r (BtTextR; bt_text_r in flyout.rs is private).
 fn nt_text_r(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: D2D1_COLOR_F) {
@@ -294,23 +422,6 @@ fn nt_fit(s: &str, f: Option<&IDWriteTextFormat>, maxw: f32) -> String {
     out
 }
 
-// Thin, faint progress bar at the bottom edge of the pill, only while lyrics show. Does not shift the text.
-fn nt_lyr_progress(l: f32, r: f32, h: f32) {
-    let mut pos = 0i32;
-    let mut dur = 0i32;
-    if r <= l || !nt_timeline(&mut pos, &mut dur) || dur <= 0 {
-        return;
-    }
-    let p = *PALETTE.borrow();
-    let th = sf(2.0);
-    let cy = h - sf(3.0);
-    let frac = (pos as f32 / dur as f32).clamp(0.0, 1.0);
-    fill_rr(l, cy - th * 0.5, r, cy + th * 0.5, th * 0.5, p.track, 0.35);
-    if frac > 0.005 {
-        fill_rr(l, cy - th * 0.5, l + (r - l) * frac, cy + th * 0.5, th * 0.5, p.sub, 0.7);
-    }
-}
-
 // Network glyph; NET_BOTH is shown as wired (w12notch.inc:510-511).
 fn nt_net_glyph() -> u16 {
     if NET.get() == NET_WIFI {
@@ -402,8 +513,8 @@ fn nt_vol_row(l: f32, r: f32, cy: f32) {
     let mute = MUTE.get();
     let mc = if mute { p.sub } else { p.glyph };
     glyph(vol_glyph(), TF_GLYPH_SM.borrow().as_ref(), l + br, cy, sf(8.0), mc, 1.0);
-    let tl = l + 2.0 * br + sf(10.0);
-    let tr = r - sf(40.0);
+    let tl = l + 2.0 * br + sf(8.0);
+    let tr = r - sf(38.0);
     NT_VOL_L.set(tl);
     NT_VOL_R.set(tr);
     let vol = VOL.get();
@@ -412,23 +523,14 @@ fn nt_vol_row(l: f32, r: f32, cy: f32) {
         nt_hit(tl - sf(8.0), cy - sf(12.0), tr + sf(8.0), cy + sf(12.0), NI_VOLTRK);
     }
     let frac = if live && !mute { vol as f32 / 100.0 } else { 0.0 };
-    nt_bar(tl, cy, tr, sf(4.0), frac, p.accent);
-    if live {
-        let press = NT_DOWN.get() == NI_VOLTRK;
-        let hot = press || NT_HOV.get() == NI_VOLTRK;
-        let kx = (tl + frac * (tr - tl)).round();
-        let ko = if hot { sf(8.0) } else { sf(6.0) };
-        let ki = if press { sf(3.0) } else { sf(4.0) };
-        fill_rr(kx - ko, cy - ko + sf(1.0), kx + ko, cy + ko + sf(1.0), ko, p.shadow, 0.6);
-        let knob = if LIGHT.get() { rgba(255, 255, 255, 1.0) } else { rgba(66, 72, 110, 1.0) };
-        fill_rr(kx - ko, cy - ko, kx + ko, cy + ko, ko, knob, 1.0);
-        if hot {
-            fill_rr(kx - ki, cy - ki, kx + ki, cy + ki, ki, p.accent, 1.0);
-        }
+    let down = NT_DOWN.get() == NI_VOLTRK;
+    let hot = down || NT_HOV.get() == NI_VOLTRK;
+    nt_bar(tl, cy, tr, sf(5.0), frac, if mute { p.sub } else { p.accent });
+    if live && hot {
+        nt_knob((tl + frac * (tr - tl)).round(), cy, hot, down, p.accent);
     }
     let pct = if live { format!("{}%", if mute { 0 } else { vol }) } else { "--".to_string() };
-    let pc = if NT_DOWN.get() == NI_VOLTRK { p.text } else { p.sub };
-    nt_text_r(&pct, TF_XS.borrow().as_ref(), r, cy - sf(9.0), cy + sf(9.0), pc);
+    nt_text_r(&pct, TF_XS.borrow().as_ref(), r, cy - sf(9.0), cy + sf(9.0), if down { p.text } else { p.sub });
 }
 
 // ---------------------------------------------------------------- drawing: small states and HUD (w12notch.inc:577-627)
@@ -453,12 +555,13 @@ fn nt_draw_live(w: f32, h: f32) {
     }
     let t = nt_tick64() as f32 / 1000.0;
     let playing = MEDIA.borrow().status == 4;
+    let tone = nt_tone();
     for i in 0..4 {
         let k = i as f32;
         let amp = if playing { ((t * (4.0 + k * 1.3)) + k * 1.7).sin().abs() } else { 0.0 };
         let bh = sf(4.0) + amp * sf(11.0);
         let x = x_end - bw - (3.0 - k) * (bw + gap);
-        fill_rr(x, cy - bh * 0.5, x + bw, cy + bh * 0.5, bw * 0.5, p.accent, 1.0);
+        fill_rr(x, cy - bh * 0.5, x + bw, cy + bh * 0.5, bw * 0.5, tone, 1.0);
     }
     // Live privacy dots inside compact pill if camera/mic is active.
     let _ = nt_draw_privacy_dots(x_end - 4.0 * (bw + gap) - sf(4.0), cy);
@@ -487,10 +590,10 @@ fn nt_draw_peek(w: f32, h: f32) {
     let cy = h * 0.5;
     if !nt_has_media() {
         // no media: clock, active external Aether Island activity OR upcoming synced calendar event OR date, status
-        let mut x = sf(18.0);
-        let tz = TIME_TZ.borrow().clone();
-        let tw = measure_text(&tz, TF_BS.borrow().as_ref());
-        text(&tz, TF_BS.borrow().as_ref(), x, 0.0, x + tw + sf(2.0), h, p.text, 1.0);
+        let mut x = sf(20.0);
+        let tz = TIME.borrow().clone();
+        let tw = measure_text(&tz, TF_MED.borrow().as_ref());
+        text(&tz, TF_MED.borrow().as_ref(), x, 0.0, x + tw + sf(2.0), h, p.text, 1.0);
         x += tw + sf(12.0);
         let right_lim = w - sf(108.0);
         if let Some(act) = super::island_host::primary_activity() {
@@ -531,45 +634,29 @@ fn nt_draw_peek(w: f32, h: f32) {
         nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
         return;
     }
-    let art = sf(38.0);
-    let ax = sf(9.0);
-    nt_hit(ax, cy - art / 2.0, ax + art, cy + art / 2.0, NI_MEDIA);
+    let tone = nt_tone();
+    nt_tint(0.0, 0.0, w, h, h * 0.5, tone, if LIGHT.get() { 0.24 } else { 0.32 }, 0.0);
+    let art = sf(44.0);
+    let ax = sf(10.0);
     draw_art(ax, cy - art / 2.0, art);
-    let bx = w - sf(8.0) - sf(30.0) * 3.0 - sf(4.0) * 2.0;
-    let tx = ax + art + sf(10.0);
-    let max_tw = (bx - sf(8.0) - tx).max(sf(40.0));
+    let (big, gap) = (sf(17.0), sf(38.0));
+    let bx = w - sf(20.0) - 2.0 * gap - 2.0 * sf(14.0);
+    let tx = ax + art + sf(12.0);
+    let tr = bx - sf(10.0);
+    nt_hit(ax, cy - art / 2.0, tr, cy + art / 2.0, NI_MEDIA);
+    let max_tw = (tr - tx).max(sf(40.0));
     let lyr_on = nt_lyric_line().is_some();
-    let sub = nt_media_sub();
-    let sub_show = {
-        let fx = TF_XS.borrow();
-        let fitted = nt_fit(&sub, fx.as_ref(), max_tw);
-        if fitted.is_empty() { " ".to_string() } else { fitted }
-    };
     let raw_title = nt_wstr(&MEDIA.borrow().title);
-    let title_show = {
-        let fs = TF_SS.borrow();
-        let t_src = if raw_title.is_empty() { nt_media_meta() } else { raw_title };
-        nt_fit(&t_src, fs.as_ref(), max_tw)
-    };
-    text(&title_show, TF_SS.borrow().as_ref(), tx, cy - sf(18.0), bx - sf(8.0), cy, p.text, 1.0);
-    let sub_c = if lyr_on { p.accent_ink } else { p.sub };
-    text(&sub_show, TF_XS.borrow().as_ref(), tx, cy, bx - sf(8.0), cy + sf(16.0), sub_c, 1.0);
-    nt_lyr_progress(tx, bx - sf(8.0), h);
-    for i in 0..3i32 {
-        let cx = bx + sf(15.0) + i as f32 * sf(34.0);
-        let fill = if i == 1 { Some(p.chip_hover) } else { None };
-        nt_round_btn(cx, cy, sf(15.0), NI_PREV + i, fill);
-        let g: u16 = if i == 0 {
-            0xE892
-        } else if i == 2 {
-            0xE893
-        } else if MEDIA.borrow().status == 4 {
-            0xE769
-        } else {
-            0xE768
-        };
-        glyph(g, TF_GLYPH_MD.borrow().as_ref(), cx, cy, sf(12.0), p.glyph, 1.0);
+    let title = if raw_title.is_empty() { nt_media_meta() } else { raw_title };
+    let title = nt_fit(&title, TF_BS.borrow().as_ref(), max_tw);
+    let sub = nt_fit(&nt_media_sub(), TF_XS.borrow().as_ref(), max_tw);
+    text(&title, TF_BS.borrow().as_ref(), tx, sf(8.0), tr, sf(27.0), p.text, 1.0);
+    text(&sub, TF_XS.borrow().as_ref(), tx, sf(26.0), tr, sf(43.0), if lyr_on { tone } else { p.sub }, 1.0);
+    let (mut pos, mut dur) = (0i32, 0i32);
+    if nt_timeline(&mut pos, &mut dur) && dur > 0 {
+        nt_bar(tx, h - sf(12.0), tr, sf(3.0), (pos as f32 / dur as f32).clamp(0.0, 1.0), tone);
     }
+    nt_transport(bx + sf(14.0) + gap, cy, big, sf(14.0), gap, tone);
 }
 
 // NT_MSG_GLYPH value for the charger connected message (not a real glyph code).
@@ -609,284 +696,273 @@ fn nt_draw_hud(w: f32, h: f32) {
     let raw = if vol { if MUTE.get() { 0 } else { VOL.get() } } else { NT_BRI.get() };
     let v = raw.max(0);
     let g: u16 = if vol { vol_glyph() } else { 0xE706 };
-    glyph(g, TF_GLYPH.borrow().as_ref(), sf(26.0), cy, sf(10.0), p.glyph, 1.0);
-    let pct = format!("{}%", v);
-    nt_text_r(&pct, TF_S.borrow().as_ref(), w - sf(18.0), 0.0, h, p.sub);
-    let bc = if vol && MUTE.get() { p.sub } else { p.accent };
-    nt_bar(sf(48.0), cy, w - sf(62.0), sf(4.0), v as f32 / 100.0, bc);
+    let off = vol && MUTE.get();
+    glyph(g, TF_GLYPH.borrow().as_ref(), sf(26.0), cy, sf(10.0), if off { p.sub } else { p.glyph }, 1.0);
+    let label = if off { "Muted".to_string() } else { v.to_string() };
+    nt_text_r(&label, TF_BS.borrow().as_ref(), w - sf(20.0), 0.0, h, if off { p.sub } else { p.text });
+    nt_bar(sf(48.0), cy, w - sf(66.0), sf(8.0), v as f32 / 100.0, if off { p.sub } else { p.accent });
 }
 
 // ---------------------------------------------------------------- drawing: open cards (w12notch.inc:629-715)
 
-// Media card: cover, title, timeline, and three buttons (NtHomeMedia, w12notch.inc:630-666).
+// Media card: cover, title, timeline and buttons in the cover's colour. Without media: a clock with the date.
 fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
-    let pad = sf(12.0);
-    let cx = (l + r) * 0.5;
-    nt_vol_row(l + pad - sf(4.0), r - pad, b - pad - sf(10.0)); // volume is always there, also without media
-    let b = b - sf(30.0); // rest of the card for media
-    if !nt_has_media() {
-        if let Some(act) = super::island_host::primary_activity() {
-            let accent = act
-                .accent_rgb
-                .map(|(cr, cg, cb)| rgba(cr as i32, cg as i32, cb as i32, 1.0))
-                .unwrap_or(p.accent);
-            // Header: app badge + dismiss button
-            let app_lbl = nt_fit(&act.app, TF_XS.borrow().as_ref(), (r - l - 2.0 * pad - sf(32.0)).max(sf(40.0)));
-            text(&app_lbl, TF_XS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(26.0), t + pad + sf(16.0), accent, 1.0);
-            let dx = r - pad - sf(10.0);
-            let dy = t + pad + sf(8.0);
-            nt_round_btn(dx, dy, sf(10.0), NI_ACT_DISMISS, None);
-            glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), dx, dy, sf(7.0), p.sub, 1.0);
-
-            // Clickable body for validated deep_link
-            let title_y = t + pad + sf(20.0);
-            if act.deep_link.is_some() {
-                nt_hit(l + pad, title_y, r - pad, title_y + sf(42.0), NI_ACT_OPEN);
-            }
-            let title_show = nt_fit(&act.title, TF_SS.borrow().as_ref(), (r - l - 2.0 * pad).max(sf(40.0)));
-            text(&title_show, TF_SS.borrow().as_ref(), l + pad, title_y, r - pad, title_y + sf(22.0), p.text, 1.0);
-            let sub_line = if !act.subtitle.is_empty() {
-                act.subtitle.clone()
-            } else if let Some(bd) = &act.badge {
-                bd.clone()
-            } else {
-                String::new()
-            };
-            if !sub_line.is_empty() {
-                let sub_show = nt_fit(&sub_line, TF_XS.borrow().as_ref(), (r - l - 2.0 * pad).max(sf(40.0)));
-                text(&sub_show, TF_XS.borrow().as_ref(), l + pad, title_y + sf(22.0), r - pad, title_y + sf(38.0), p.sub, 1.0);
-            }
-            // Optional progress bar
-            if let Some(pr) = act.progress {
-                let py = title_y + sf(50.0);
-                let pct = format!("{}%", (pr.clamp(0.0, 1.0) * 100.0).round() as i32);
-                nt_text_r(&pct, TF_XS.borrow().as_ref(), r - pad, py - sf(8.0), py + sf(8.0), p.sub);
-                nt_bar(l + pad, py, r - pad - sf(36.0), sf(4.0), pr.clamp(0.0, 1.0), accent);
-            }
-            // IPC v2 interactive action buttons (up to 3)
-            if !act.actions.is_empty() {
-                let n = act.actions.len().min(3);
-                let gap = sf(6.0);
-                let bw = ((r - l - 2.0 * pad - gap * (n as f32 - 1.0)) / n as f32).max(sf(44.0));
-                let by0 = b - pad - sf(26.0);
-                let by1 = b - pad;
-                for (i, a) in act.actions.iter().take(n).enumerate() {
-                    let bx0 = l + pad + i as f32 * (bw + gap);
-                    let bx1 = bx0 + bw;
-                    let bid = NI_ACT_BTN + i as i32;
-                    let fill = if i == 0 { p.chip_hover } else { p.chip };
-                    fill_rr(bx0, by0, bx1, by1, sf(8.0), fill, 1.0);
-                    nt_hover(bx0, by0, bx1, by1, sf(8.0), bid);
-                    let lbl = nt_fit(&a.label, TF_XS.borrow().as_ref(), (bw - sf(10.0)).max(sf(20.0)));
-                    wf_text_c(&lbl, TF_XS.borrow().as_ref(), (bx0 + bx1) * 0.5, by0, by1, &p.text);
-                }
-            }
+    let pad = sf(14.0);
+    let media = nt_has_media();
+    let tone = nt_tone();
+    if media {
+        nt_tint(l, t, r, b, sf(16.0), tone, if LIGHT.get() { 0.26 } else { 0.34 }, 0.03);
+    }
+    nt_vol_row(l + pad - sf(5.0), r - pad, b - sf(24.0)); // volume is always there, also without media
+    let b = b - sf(40.0); // rest of the card for the content
+    if !media {
+        if nt_home_activity(l, t, r, b) {
             return;
         }
-        glyph(0xE8D6, TF_GLYPH_LG.borrow().as_ref(), cx, (t + b) * 0.5 - sf(16.0), sf(14.0), p.sub, 1.0);
-        wf_text_c("No media playing", TF_S.borrow().as_ref(), cx, (t + b) * 0.5 + sf(4.0), (t + b) * 0.5 + sf(22.0), &p.sub);
+        nt_home_clock(l, t, r, b);
         return;
     }
-    let art = sf(54.0);
+    let art = sf(64.0);
     nt_hit(l + pad, t + pad, r - pad, t + pad + art, NI_MEDIA); // cover and title: open the source app
     draw_art(l + pad, t + pad, art);
-    let tx = l + pad + art + sf(10.0);
+    let tx = l + pad + art + sf(12.0);
     let max_tw = (r - pad - tx).max(sf(40.0));
     let raw_title = nt_wstr(&MEDIA.borrow().title);
-    let meta = nt_media_meta();
-    let title_show = {
-        let fs = TF_SS.borrow();
-        let t_src = if raw_title.is_empty() { meta.clone() } else { raw_title };
-        nt_fit(&t_src, fs.as_ref(), max_tw)
+    let artist = nt_wstr(&MEDIA.borrow().artist);
+    let src = media_source_name(64);
+    let playing = MEDIA.borrow().status == 4;
+    let line = |s: &str, f: Option<&IDWriteTextFormat>, y: f32, h: f32, c: D2D1_COLOR_F| {
+        text(&nt_fit(s, f, max_tw), f, tx, t + pad + y, r - pad, t + pad + y + h, c, 1.0);
     };
-    let meta_show = {
-        let fx = TF_XS.borrow();
-        let m_src = if meta.is_empty() {
-            if MEDIA.borrow().status == 4 { "Playing".to_string() } else { "Paused".to_string() }
-        } else {
-            meta
-        };
-        nt_fit(&m_src, fx.as_ref(), max_tw)
-    };
-    text(&title_show, TF_SS.borrow().as_ref(), tx, t + pad + sf(6.0), r - pad, t + pad + sf(26.0), p.text, 1.0);
-    text(&meta_show, TF_XS.borrow().as_ref(), tx, t + pad + sf(27.0), r - pad, t + pad + sf(45.0), p.sub, 1.0);
+    let title = if raw_title.is_empty() { nt_media_meta() } else { raw_title };
+    line(if src.is_empty() { if playing { "Playing" } else { "Paused" } } else { &src }, TF_XS.borrow().as_ref(), sf(3.0), sf(16.0), p.sub);
+    line(&title, TF_TZ.borrow().as_ref(), sf(20.0), sf(22.0), p.text);
+    line(&artist, TF_S.borrow().as_ref(), sf(42.0), sf(18.0), p.sub);
 
-    // Overflow-safe synced lyrics pill (always cleanly fitted inside card bounds)
-    let mut after_y = t + pad + art + sf(8.0);
+    // one synced lyric line, always inside the card
+    let mut y = t + pad + art + sf(14.0);
     if let Some(lyr) = nt_lyric_line() {
-        let ly0 = after_y;
-        let ly1 = ly0 + sf(22.0);
-        fill_rr(l + pad, ly0, r - pad, ly1, sf(8.0), p.accent_soft, 0.9);
-        glyph(0xE8D6, TF_GLYPH_SM.borrow().as_ref(), l + pad + sf(11.0), (ly0 + ly1) * 0.5, sf(6.5), p.accent, 1.0);
-        let lyr_x = l + pad + sf(22.0);
-        let lyr_max = (r - pad - sf(6.0) - lyr_x).max(sf(30.0));
-        let lyr_fit = nt_fit(lyr.trim(), TF_XS.borrow().as_ref(), lyr_max);
-        text(&lyr_fit, TF_XS.borrow().as_ref(), lyr_x, ly0, r - pad - sf(6.0), ly1, p.accent_ink, 1.0);
-        after_y = ly1 + sf(8.0);
+        let y1 = y + sf(20.0);
+        let fit = nt_fit(lyr.trim(), TF_SS.borrow().as_ref(), r - l - 2.0 * pad);
+        text(&fit, TF_SS.borrow().as_ref(), l + pad, y - sf(4.0), r - pad, y1 - sf(4.0), tone, 1.0);
+        y = y1 + sf(4.0);
     }
 
-    // Interactive scrubbable timeline: elapsed/total duration (supports m:ss and h:mm:ss) + drag knob
+    // timeline across the whole card; the times sit under its ends, beside the buttons
     let (mut pos, mut dur) = (0i32, 0i32);
+    let cy = (y + b) * 0.5 + sf(4.0);
     if nt_timeline(&mut pos, &mut dur) && dur > 0 {
         let scrub = NT_SCRUB_FRAC.get();
         let dragging = NT_DOWN.get() == NI_SEEK && scrub >= 0.0;
-        let frac = if dragging {
-            scrub.clamp(0.0, 1.0)
-        } else {
-            (pos as f32 / dur as f32).clamp(0.0, 1.0)
-        };
+        let frac = if dragging { scrub.clamp(0.0, 1.0) } else { (pos as f32 / dur as f32).clamp(0.0, 1.0) };
         let show_pos = if dragging { (frac * dur as f32).round() as i32 } else { pos };
-        let a = nt_mmss(show_pos);
-        let z = nt_mmss(dur);
-        let py = (after_y + sf(8.0)).min(b - pad - sf(48.0));
-        let fx = TF_XS.borrow();
-        let lw_a = measure_text(&a, fx.as_ref()).max(sf(28.0)) + sf(4.0);
-        let lw_z = measure_text(&z, fx.as_ref()).max(sf(28.0)) + sf(4.0);
-        let tc = if dragging { p.text } else { p.sub };
-        text(&a, fx.as_ref(), l + pad, py - sf(9.0), l + pad + lw_a, py + sf(9.0), tc, 1.0);
-        nt_text_r(&z, fx.as_ref(), r - pad, py - sf(9.0), py + sf(9.0), p.sub);
-        drop(fx);
-        let bl = l + pad + lw_a + sf(4.0);
-        let br = r - pad - lw_z - sf(4.0);
-        if br > bl + sf(16.0) {
-            let hot = dragging || NT_HOV.get() == NI_SEEK;
-            nt_bar(bl, py, br, if hot { sf(4.0) } else { sf(3.0) }, frac, p.accent);
-            if hot {
-                let kx = (bl + frac * (br - bl)).round();
-                let ko = if dragging { sf(7.0) } else { sf(5.5) };
-                let knob = if LIGHT.get() { rgba(255, 255, 255, 1.0) } else { rgba(66, 72, 110, 1.0) };
-                fill_rr(kx - ko, py - ko + sf(1.0), kx + ko, py + ko + sf(1.0), ko, p.shadow, 0.55);
-                fill_rr(kx - ko, py - ko, kx + ko, py + ko, ko, knob, 1.0);
-                let ki = sf(3.0);
-                fill_rr(kx - ki, py - ki, kx + ki, py + ki, ki, p.accent, 1.0);
-            }
-            NT_TL_BAR.set((bl, br, py));
-            nt_hit(bl - sf(6.0), py - sf(10.0), br + sf(6.0), py + sf(10.0), NI_SEEK);
+        let (bl, br) = (l + pad, r - pad);
+        let hot = dragging || NT_HOV.get() == NI_SEEK;
+        nt_bar(bl, y, br, if hot { sf(5.0) } else { sf(4.0) }, frac, tone);
+        if hot {
+            nt_knob((bl + frac * (br - bl)).round(), y, hot, dragging, tone);
         }
+        NT_TL_BAR.set((bl, br, y));
+        nt_hit(bl - sf(6.0), y - sf(10.0), br + sf(6.0), y + sf(10.0), NI_SEEK);
+        let fx = TF_XS.borrow();
+        let ty = y + sf(8.0);
+        text(&nt_mmss(show_pos), fx.as_ref(), bl, ty, bl + sf(60.0), ty + sf(16.0), if dragging { p.text } else { p.sub }, 1.0);
+        nt_text_r(&nt_mmss(dur), fx.as_ref(), br, ty, ty + sf(16.0), p.sub);
     }
-    let cy = b - pad - sf(18.0);
-    for i in 0..3i32 {
-        let x = cx + (i - 1) as f32 * sf(48.0);
-        let rb = if i == 1 { sf(18.0) } else { sf(15.0) };
-        let fill = if i == 1 { Some(p.text) } else { None };
-        nt_round_btn(x, cy, rb, NI_PREV + i, fill);
-        let g: u16 = if i == 0 {
-            0xE892
-        } else if i == 2 {
-            0xE893
-        } else if MEDIA.borrow().status == 4 {
-            0xE769
-        } else {
-            0xE768
-        };
-        let gc = if i == 1 {
-            if LIGHT.get() { rgba(255, 255, 255, 1.0) } else { rgba(18, 22, 58, 1.0) }
-        } else {
-            p.glyph
-        };
-        glyph(g, TF_GLYPH_MD.borrow().as_ref(), x, cy, sf(11.0), gc, 1.0);
+    nt_transport((l + r) * 0.5, cy + sf(6.0), sf(19.0), sf(15.0), sf(46.0), tone);
+}
+
+/// Greeting for the clock card.
+pub fn greeting(hour: u16) -> &'static str {
+    match hour {
+        5..=10 => "Good morning",
+        11..=16 => "Good afternoon",
+        _ => "Good evening",
     }
 }
 
-// Pomodoro card: ring, remaining time, and duration chips (NtHomeTimer, w12notch.inc:668-690).
+// Nothing is playing: the time, the date and the next calendar event.
+fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    nt_tint(l, t, r, b + sf(40.0), sf(16.0), p.accent, if LIGHT.get() { 0.16 } else { 0.26 }, 0.02);
+    let pad = sf(16.0);
+    let x = l + pad;
+    let maxw = r - pad - x;
+    text(greeting(nt_local_time().wHour), TF_SS.borrow().as_ref(), x, t + sf(16.0), r - pad, t + sf(34.0), p.accent_ink, 1.0);
+    let time = nt_fit(&TIME.borrow(), TF_HUGE.borrow().as_ref(), maxw);
+    text(&time, TF_HUGE.borrow().as_ref(), x, t + sf(34.0), r - pad + sf(6.0), t + sf(84.0), p.text, 1.0);
+    let date = nt_fit(&DATE.borrow(), TF_S.borrow().as_ref(), maxw);
+    text(&date, TF_S.borrow().as_ref(), x, t + sf(84.0), r - pad, t + sf(104.0), p.sub, 1.0);
+    let y = b - sf(30.0);
+    let (icon, line) = match super::cal_sync::next_imminent() {
+        Some((ev, delta)) => (0xE787, format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title)),
+        None => (0xE8D6, "Nothing playing".to_string()),
+    };
+    glyph(icon, TF_GLYPH_SM.borrow().as_ref(), x + sf(7.0), y + sf(10.0), sf(8.0), p.sub, 1.0);
+    let line = nt_fit(&line, TF_S.borrow().as_ref(), maxw - sf(22.0));
+    text(&line, TF_S.borrow().as_ref(), x + sf(22.0), y, r - pad, y + sf(20.0), p.sub, 1.0);
+}
+
+// Activity sent by another app (Aether Island IPC). false = there is none.
+fn nt_home_activity(l: f32, t: f32, r: f32, b: f32) -> bool {
+    let p = *PALETTE.borrow();
+    let pad = sf(14.0);
+    let Some(act) = super::island_host::primary_activity() else { return false };
+    let accent = act
+        .accent_rgb
+        .map(|(cr, cg, cb)| rgba(cr as i32, cg as i32, cb as i32, 1.0))
+        .unwrap_or(p.accent);
+    // Header: app badge + dismiss button
+    let app_lbl = nt_fit(&act.app, TF_XS.borrow().as_ref(), (r - l - 2.0 * pad - sf(32.0)).max(sf(40.0)));
+    text(&app_lbl, TF_XS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(26.0), t + pad + sf(16.0), accent, 1.0);
+    let dx = r - pad - sf(10.0);
+    let dy = t + pad + sf(8.0);
+    nt_round_btn(dx, dy, sf(10.0), NI_ACT_DISMISS, None);
+    glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), dx, dy, sf(7.0), p.sub, 1.0);
+
+    // Clickable body for validated deep_link
+    let title_y = t + pad + sf(20.0);
+    if act.deep_link.is_some() {
+        nt_hit(l + pad, title_y, r - pad, title_y + sf(42.0), NI_ACT_OPEN);
+    }
+    let title_show = nt_fit(&act.title, TF_SS.borrow().as_ref(), (r - l - 2.0 * pad).max(sf(40.0)));
+    text(&title_show, TF_SS.borrow().as_ref(), l + pad, title_y, r - pad, title_y + sf(22.0), p.text, 1.0);
+    let sub_line = if !act.subtitle.is_empty() {
+        act.subtitle.clone()
+    } else if let Some(bd) = &act.badge {
+        bd.clone()
+    } else {
+        String::new()
+    };
+    if !sub_line.is_empty() {
+        let sub_show = nt_fit(&sub_line, TF_XS.borrow().as_ref(), (r - l - 2.0 * pad).max(sf(40.0)));
+        text(&sub_show, TF_XS.borrow().as_ref(), l + pad, title_y + sf(22.0), r - pad, title_y + sf(38.0), p.sub, 1.0);
+    }
+    // Optional progress bar
+    if let Some(pr) = act.progress {
+        let py = title_y + sf(50.0);
+        let pct = format!("{}%", (pr.clamp(0.0, 1.0) * 100.0).round() as i32);
+        nt_text_r(&pct, TF_XS.borrow().as_ref(), r - pad, py - sf(8.0), py + sf(8.0), p.sub);
+        nt_bar(l + pad, py, r - pad - sf(36.0), sf(4.0), pr.clamp(0.0, 1.0), accent);
+    }
+    // IPC v2 interactive action buttons (up to 3)
+    if !act.actions.is_empty() {
+        let n = act.actions.len().min(3);
+        let gap = sf(6.0);
+        let bw = ((r - l - 2.0 * pad - gap * (n as f32 - 1.0)) / n as f32).max(sf(44.0));
+        let by0 = b - pad - sf(26.0);
+        let by1 = b - pad;
+        for (i, a) in act.actions.iter().take(n).enumerate() {
+            let bx0 = l + pad + i as f32 * (bw + gap);
+            let bx1 = bx0 + bw;
+            let bid = NI_ACT_BTN + i as i32;
+            let fill = if i == 0 { p.chip_hover } else { p.chip };
+            fill_rr(bx0, by0, bx1, by1, sf(8.0), fill, 1.0);
+            nt_hover(bx0, by0, bx1, by1, sf(8.0), bid);
+            let lbl = nt_fit(&a.label, TF_XS.borrow().as_ref(), (bw - sf(10.0)).max(sf(20.0)));
+            wf_text_c(&lbl, TF_XS.borrow().as_ref(), (bx0 + bx1) * 0.5, by0, by1, &p.text);
+        }
+    }
+    true
+}
+
+// Focus card: ring with the remaining time, two common lengths, and Start/Pause.
 fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
     let cx = (l + r) * 0.5;
-    let cy = t + sf(76.0);
-    text("Focus (Pomodoro)", TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad, t + pad + sf(16.0), p.sub, 1.0);
-    let left = pm_left();
     let pm = PM_STATE.get();
-    let frac = if pm != 0 { left as f32 / PM_TOTAL.get().max(1) as f32 } else { 0.0 };
-    let ring_c = if pm == 2 { p.sub } else { p.accent };
-    nt_ring(cx, cy, sf(42.0), sf(6.0), frac, ring_c);
-    nt_hit(cx - sf(46.0), cy - sf(46.0), cx + sf(46.0), cy + sf(46.0), NI_RING);
-    let tm = nt_mmss(left);
-    wf_text_c(&tm, TF_BIG.borrow().as_ref(), cx, cy - sf(13.0), cy + sf(13.0), &p.text);
-    // chips: 25 m, 5 m, then Pause/Resume/Start
-    let third = if pm == 1 {
-        "Pause"
-    } else if pm == 2 {
-        "Resume"
-    } else {
-        "Start"
+    text("Focus", TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
+    let mode = match pm {
+        1 => "Running",
+        2 => "Paused",
+        _ => "",
     };
-    let w1 = measure_text("25 m", TF_XS.borrow().as_ref()) + sf(20.0);
-    let w2 = measure_text("5 m", TF_XS.borrow().as_ref()) + sf(20.0);
-    let w3 = measure_text(third, TF_XS.borrow().as_ref()) + sf(20.0);
-    let mut x = cx - (w1 + w2 + w3 + sf(12.0)) * 0.5;
-    let c0 = b - pad - sf(22.0);
+    nt_text_r(mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(10.0), t + sf(30.0), p.accent_ink);
     let c1 = b - pad;
-    nt_chip(x, c0, x + w1, c1, "25 m", NI_PM25, pm != 0 && PM_TOTAL.get() == 25 * 60);
-    x += w1 + sf(6.0);
-    nt_chip(x, c0, x + w2, c1, "5 m", NI_PM5, pm != 0 && PM_TOTAL.get() == 5 * 60);
-    x += w2 + sf(6.0);
-    nt_chip(x, c0, x + w3, c1, third, NI_PMTOG, false);
+    let c0 = c1 - sf(28.0);
+    let rad = sf(50.0).min((c0 - t - sf(48.0)) * 0.5);
+    let cy = (t + sf(32.0) + c0) * 0.5;
+    let left = pm_left();
+    let frac = if pm != 0 { left as f32 / PM_TOTAL.get().max(1) as f32 } else { 0.0 };
+    nt_ring(cx, cy, rad, sf(7.0), frac, if pm == 2 { p.sub } else { p.accent });
+    nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
+    wf_text_c(&nt_mmss(left), TF_BIG.borrow().as_ref(), cx, cy - sf(14.0), cy + sf(14.0), &p.text);
+    let go = match pm {
+        1 => "Pause",
+        2 => "Resume",
+        _ => "Start",
+    };
+    // 25 | 5 | Start: the last one is the main action and takes the remaining width
+    let cw = sf(34.0);
+    let gap = sf(6.0);
+    let x = l + pad;
+    nt_chip(x, c0, x + cw, c1, "25", NI_PM25, pm != 0 && PM_TOTAL.get() == 25 * 60);
+    nt_chip(x + cw + gap, c0, x + 2.0 * cw + gap, c1, "5", NI_PM5, pm != 0 && PM_TOTAL.get() == 5 * 60);
+    nt_button(x + 2.0 * (cw + gap), c0, r - pad, c1, go, NI_PMTOG, true);
 }
 
-// System card: CPU, RAM, GPU, and battery when present; clean header + bottom action pills (zero overlap).
+// System card: processor, memory, graphics, and the battery when there is one. A click opens Task Manager.
 fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
-    nt_hover(l, t, r, b, sf(16.0), NI_SYS); // click: Task Manager
-    let pad = sf(12.0);
-    text("System", TF_SS.borrow().as_ref(), l + pad, t + sf(10.0), l + pad + sf(68.0), t + sf(26.0), p.text, 1.0);
-    let nt = if NET.get() == NET_WIFI {
+    nt_hover(l, t, r, b, sf(16.0), NI_SYS);
+    let pad = sf(14.0);
+    text("System", TF_BS.borrow().as_ref(), l + pad, t + sf(10.0), l + pad + sf(68.0), t + sf(30.0), p.text, 1.0);
+    let net = if NET.get() == NET_WIFI {
         "Wi-Fi"
     } else if NET.get() == NET_NONE {
         "Offline"
     } else {
         "Ethernet"
     };
-    let bat = HAS_BAT.get() && BAT.get() >= 0;
-    let low = bat && !CHARGING.get() && BAT.get() <= 15;
-    let net_lbl = if bat && CHARGING.get() { format!("{nt} \u{26A1}") } else { nt.to_string() };
     // the network label shares the header row with the title: shorten it instead of overlapping
     let net_max = sys_net_label_max(l, r, pad, sf(68.0), sf(6.0));
-    let net_show = nt_fit(&net_lbl, TF_XS.borrow().as_ref(), net_max);
-    nt_text_r(&net_show, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(26.0), p.sub);
+    let net = nt_fit(net, TF_XS.borrow().as_ref(), net_max);
+    nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(30.0), p.sub);
 
-    let lb = ["CPU", "RAM", "GPU", "Bat"];
-    let val = [CPU.get(), RAM.get(), GPU.get(), if bat { BAT.get() as f32 } else { -1.0 }];
-    let n: usize = if bat { 4 } else { 3 };
-    let row_step = if bat { sf(21.0) } else { sf(25.0) };
-    let y0 = t + sf(40.0);
-    for i in 0..n {
-        let y = y0 + i as f32 * row_step;
-        text(lb[i], TF_XS.borrow().as_ref(), l + pad, y - sf(8.0), l + pad + sf(30.0), y + sf(8.0), p.sub, 1.0);
-        let v = if val[i] >= 0.0 { format!("{}%", (val[i] + 0.5) as i32) } else { "\u{2014}".to_string() };
-        nt_text_r(&v, TF_XS.borrow().as_ref(), r - pad, y - sf(8.0), y + sf(8.0), p.text);
-        let bc = if i == 3 && low { rgba(232, 72, 85, 1.0) } else { p.accent };
-        nt_bar(l + pad + sf(32.0), y, r - pad - sf(34.0), sf(4.5), val[i] / 100.0, bc);
+    let bat = HAS_BAT.get() && BAT.get() >= 0;
+    let mut rows = vec![("CPU", CPU.get()), ("Memory", RAM.get()), ("GPU", GPU.get())];
+    if bat {
+        rows.push((if CHARGING.get() { "Charging" } else { "Battery" }, BAT.get() as f32));
     }
-
-    // Bottom split chips (50/50 width inside card — guaranteed never to collide with "System" or overflow left edge).
-    let chip_t = b - pad - sf(22.0);
-    let chip_b = b - pad;
-    let gap = sf(6.0);
-    let al = if NOTCH_ALWAYS.get() { "Pinned" } else { "Auto-hide" };
-    let chips = sys_chip_cols(l, r, pad, gap);
-    nt_chip(chips[0].0, chip_t, chips[0].1, chip_b, al, NI_SYS_ALWAYS, NOTCH_ALWAYS.get());
-    nt_chip(chips[1].0, chip_t, chips[1].1, chip_b, "Media", NI_SYS_MEDIA, NOTCH_LIVE.get());
+    let y0 = t + sf(38.0);
+    let step = (b - sf(8.0) - y0) / rows.len() as f32;
+    for (i, (name, v)) in rows.iter().enumerate() {
+        let y = y0 + i as f32 * step + (step - sf(26.0)) * 0.5;
+        text(name, TF_XS.borrow().as_ref(), l + pad, y, r - pad - sf(36.0), y + sf(16.0), p.sub, 1.0);
+        let val = if *v >= 0.0 { format!("{}%", (v + 0.5) as i32) } else { "\u{2014}".to_string() };
+        nt_text_r(&val, TF_SS.borrow().as_ref(), r - pad, y, y + sf(16.0), p.text);
+        let c = if i < 3 {
+            nt_load_color(*v)
+        } else if CHARGING.get() {
+            rgba(52, 199, 89, 1.0)
+        } else if *v <= 15.0 {
+            rgba(232, 72, 85, 1.0)
+        } else {
+            p.accent
+        };
+        nt_bar(l + pad, y + sf(22.0), r - pad, sf(5.0), v / 100.0, c);
+    }
 }
 
-// Timer tab: large ring, remaining time, duration, and Start/Stop button (NtTimerTab, w12notch.inc:717-749).
+// Timer tab: large ring on the left; length, start and stop on the right.
 fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
-    let pad = sf(14.0);
-    let cx = l + sf(98.0);
+    let pad = sf(18.0);
+    let rad = sf(84.0).min((b - t) * 0.5 - sf(24.0));
+    let cx = l + sf(126.0);
     let cy = (t + b) * 0.5;
     let pm = PM_STATE.get();
     let left = pm_left();
     let frac = if pm != 0 { left as f32 / PM_TOTAL.get().max(1) as f32 } else { 0.0 };
-    nt_ring(cx, cy, sf(62.0), sf(8.0), frac, if pm == 2 { p.sub } else { p.accent });
-    nt_hit(cx - sf(66.0), cy - sf(66.0), cx + sf(66.0), cy + sf(66.0), NI_RING);
-    let tm = nt_mmss(left);
-    wf_text_c(&tm, TF_PCT.borrow().as_ref(), cx, cy - sf(24.0), cy + sf(14.0), &p.text);
+    nt_ring(cx, cy, rad, sf(9.0), frac, if pm == 2 { p.sub } else { p.accent });
+    nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
+    wf_text_c(&nt_mmss(left), TF_HUGE.borrow().as_ref(), cx, cy - sf(32.0), cy + sf(16.0), &p.text);
     let mode = if pm == 2 {
         "Paused"
     } else if pm == 0 {
@@ -896,28 +972,38 @@ fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     } else {
         "Focus"
     };
-    wf_text_c(mode, TF_XS.borrow().as_ref(), cx, cy + sf(16.0), cy + sf(32.0), &p.sub);
-    let x0 = l + sf(196.0);
+    wf_text_c(mode, TF_S.borrow().as_ref(), cx, cy + sf(18.0), cy + sf(36.0), &p.sub);
+    let x0 = l + sf(252.0);
     let x1 = r - pad;
-    text("Duration", TF_SS.borrow().as_ref(), x0, t + pad, x1, t + pad + sf(18.0), p.sub, 1.0);
-    // custom duration on the right of the "Duration" row: [-] [N m] [+]; the middle chip starts the timer with that duration
-    let up_l = x1 - sf(30.0);
-    let mid_r = up_l - sf(6.0);
-    let mid_l = mid_r - sf(56.0);
-    let dn_r = mid_l - sf(6.0);
-    let dn_l = dn_r - sf(30.0);
-    let cm = NT_PM_CUSTOM.get();
-    let cm_on = pm != 0 && PM_TOTAL.get() == cm * 60;
-    nt_chip(dn_l, t + sf(8.0), dn_r, t + sf(38.0), "-", NI_PMADJ_DN, false);
-    nt_chip(mid_l, t + sf(8.0), mid_r, t + sf(38.0), &format!("{} m", cm), NI_PMCUSTOM, cm_on);
-    nt_chip(up_l, t + sf(8.0), x1, t + sf(38.0), "+", NI_PMADJ_UP, false);
-    let cw = (x1 - x0 - 5.0 * sf(8.0)) / 6.0;
-    for i in 0..6usize {
-        let s = format!("{} m", NT_PRESETS[i]);
-        let cl = x0 + i as f32 * (cw + sf(8.0));
-        let on = pm != 0 && PM_TOTAL.get() == NT_PRESETS[i] * 60;
-        nt_chip(cl, t + sf(42.0), cl + cw, t + sf(72.0), &s, NI_PRESET + i as i32, on);
+    let top = (t + b) * 0.5 - sf(110.0);
+    text("Focus timer", TF_MED.borrow().as_ref(), x0, top, x1, top + sf(24.0), p.text, 1.0);
+    let info = if pm == 1 {
+        let st = nt_local_time();
+        let end_min = (st.wHour as i32 * 60 + st.wMinute as i32 + (left + st.wSecond as i32 + 59) / 60) % (24 * 60);
+        format!("Ends at {:02}:{:02}", end_min / 60, end_min % 60)
+    } else if pm == 2 {
+        "Paused. Press Resume to continue".to_string()
+    } else {
+        "Pick a length to start right away".to_string()
+    };
+    text(&info, TF_S.borrow().as_ref(), x0, top + sf(24.0), x1, top + sf(44.0), p.sub, 1.0);
+    let gap = sf(8.0);
+    let cw = (x1 - x0 - 2.0 * gap) / 3.0;
+    let ch = sf(34.0);
+    let gy = top + sf(56.0);
+    for (i, m) in NT_PRESETS.iter().enumerate() {
+        let cl = x0 + (i % 3) as f32 * (cw + gap);
+        let ct = gy + (i / 3) as f32 * (ch + gap);
+        nt_chip(cl, ct, cl + cw, ct + ch, &format!("{m} min"), NI_PRESET + i as i32, pm != 0 && PM_TOTAL.get() == m * 60);
     }
+    // own length: minus, minutes, plus; the middle one starts the timer
+    let cm = NT_PM_CUSTOM.get();
+    let y = gy + 2.0 * (ch + gap);
+    text("Own length", TF_S.borrow().as_ref(), x0, y, x0 + cw, y + ch, p.sub, 1.0);
+    let (ml, mr) = (x0 + cw + gap + sf(40.0), x1 - sf(40.0));
+    nt_chip(ml - sf(40.0), y, ml - sf(6.0), y + ch, "\u{2212}", NI_PMADJ_DN, false);
+    nt_chip(ml, y, mr, y + ch, &format!("{cm} min"), NI_PMCUSTOM, pm != 0 && PM_TOTAL.get() == cm * 60 && !NT_PRESETS.contains(&cm));
+    nt_chip(mr + sf(6.0), y, x1, y + ch, "+", NI_PMADJ_UP, false);
     let go = if pm == 1 {
         "Pause"
     } else if pm == 2 {
@@ -925,19 +1011,12 @@ fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     } else {
         "Start"
     };
-    nt_button(x0, t + sf(86.0), x0 + sf(120.0), t + sf(118.0), go, NI_PMGO, true);
+    let y = y + ch + sf(14.0);
+    let half = if pm != 0 { x0 + (x1 - x0 - gap) * 0.5 } else { x1 };
+    nt_button(x0, y, half, y + sf(36.0), go, NI_PMGO, true);
     if pm != 0 {
-        nt_button(x0 + sf(128.0), t + sf(86.0), x0 + sf(248.0), t + sf(118.0), "Stop", NI_PMSTOP, false);
+        nt_button(half + gap, y, x1, y + sf(36.0), "Stop", NI_PMSTOP, false);
     }
-    let mut info = String::from("Pick a duration to start");
-    if pm == 1 {
-        let st = nt_local_time();
-        let end_min = (st.wHour as i32 * 60 + st.wMinute as i32 + (left + st.wSecond as i32 + 59) / 60) % (24 * 60);
-        info = format!("Ends at {:02}:{:02}", end_min / 60, end_min % 60);
-    } else if pm == 2 {
-        info = "Paused \u{00B7} press Resume to continue".to_string();
-    }
-    text(&info, TF_S.borrow().as_ref(), x0, t + sf(128.0), x1, t + sf(148.0), p.sub, 1.0);
 }
 
 // Notes tab: up to five recent notes and a button that opens notes.txt (NtNotesTab, w12notch.inc:751-771).
@@ -1030,6 +1109,9 @@ const NI_ST_FSG: i32 = 113; // 113..115: notchfsgame 0/1/2
 const NI_ST_STYLE: i32 = 116; // 116..120: notchstyle 0..4
 const NI_ST_OP: i32 = 121; // 121..125: notchopacity 40/60/75/84/100
 const NI_ST_COL: i32 = 126; // 126..130: notchcolor 5 presets
+const NI_ST_HOLD: i32 = 135; // 135..138: notchhold
+/// Rest time on the top edge in ms, in the order of the control; 0 = never.
+const NOTCH_HOLD_VALS: [u32; 4] = [250, 500, 1000, 0];
 const NOTCH_OP_VALS: [i32; 5] = [40, 60, 75, 84, 100];
 const NOTCH_COL_VALS: [(&str, u32); 5] = [
     ("141828", 0x141828),
@@ -1157,8 +1239,15 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
             nt_switch(sw_r, y + rh0 * 0.5, NOTCH_ALWAYS.get(), NI_SYS_ALWAYS);
             y += rh0;
             row_sep(y);
-            nt_set_row(cl, y, tr, rh0, "System status HUD", "");
+            nt_set_row(cl, y, tr, rh0, "Volume, brightness, and battery", "");
             nt_switch(sw_r, y + rh0 * 0.5, NOTCH_HUD.get(), NI_ST_HUD);
+            y += rh0;
+            row_sep(y);
+            const HOLD: [&str; 4] = ["Quick", "Normal", "Slow", "Never"];
+            let hold = super::state::NOTCH_HOLD.get();
+            let hs = NOTCH_HOLD_VALS.iter().position(|&v| v == hold).unwrap_or(1);
+            nt_set_row(cl, y, cl + sf(120.0), rh0, "Open at top edge", "");
+            nt_segment(cl + sf(124.0), y + sf(4.0), cr, y + rh0 - sf(4.0), &HOLD, hs, NI_ST_HOLD);
             y += rh0;
             row_sep(y);
             const STYLES: [&str; 5] = ["Default", "Clear", "Solid", "Accent", "Custom"];
@@ -1196,11 +1285,11 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
             }
         }
         1 => {
-            nt_set_row(cl, y, tr, rh, "Media island", "Cover, title, and controls while music plays");
+            nt_set_row(cl, y, tr, rh, "Show media by itself", "Off: music only appears when you open the notch");
             nt_switch(sw_r, y + rh * 0.5, NOTCH_LIVE.get(), NI_SYS_MEDIA);
             y += rh;
             row_sep(y);
-            nt_set_row(cl, y, tr, rh, "Show only briefly", "Peek for 3 seconds when the song changes or pauses");
+            nt_set_row(cl, y, tr, rh, "Only for a moment", "Show media when the track changes, then hide it");
             nt_switch(sw_r, y + rh * 0.5, NOTCH_MEDIA_TEMP.get(), NI_SYS_MEDTEMP);
             y += rh;
             row_sep(y);
@@ -1243,70 +1332,94 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
     }
 }
 
+/// The quick note field shows where notes belong, and anywhere else once something is typed.
+fn nt_note_visible() -> bool {
+    !NT_SET.get() && (NT_TAB.get() == NTT_HOME || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
+}
+
 fn nt_draw_open(w: f32, h: f32) {
     let p = *PALETTE.borrow();
     let pad = sf(12.0);
     let t0 = pad;
-    let t1 = pad + sf(30.0);
-    // Compact icon-only tab strip to save horizontal space: Home, Shelf, Timer, Notes, Notifications, Calendar.
-    const TABS: [(i32, u16); 6] = [
-        (NTT_HOME, 0xE80F),
-        (NTT_SHELF, 0xE8B7),
-        (NTT_TIMER, 0xE916),
-        (NTT_NOTES, 0xE70B),
-        (NTT_NOTIF, 0xEA8F),
-        (NTT_CAL, 0xE787),
+    let t1 = pad + sf(32.0);
+    let cy = (t0 + t1) * 0.5;
+    // the open tab shows its name; the others are icons
+    const TABS: [(i32, u16, &str); 6] = [
+        (NTT_HOME, 0xE80F, "Home"),
+        (NTT_SHELF, 0xE8B7, "Shelf"),
+        (NTT_TIMER, 0xE916, "Timer"),
+        (NTT_NOTES, 0xE70B, "Notes"),
+        (NTT_NOTIF, 0xEA8F, "Notifications"),
+        (NTT_CAL, 0xE787, "Calendar"),
     ];
     let tab = NT_TAB.get();
     let on_set = NT_SET.get();
     let shelf_n = NT_SHELF.borrow().len();
     // badge follows the worker history, so dismissed items stop counting
     let notif_n = super::notif_worker::history_len();
+    let rad = sf(16.0);
     let mut x = pad;
-    let btn_w = sf(34.0);
-    for &(tid, g) in &TABS {
+    for &(tid, g, name) in &TABS {
         let on = !on_set && tab == tid;
-        let tw = if tid == NTT_SHELF && shelf_n > 0 { sf(46.0) } else { btn_w };
+        let badge = match tid {
+            NTT_SHELF if shelf_n > 99 => "99+".to_string(),
+            NTT_SHELF if shelf_n > 0 => shelf_n.to_string(),
+            _ => String::new(),
+        };
+        let mut tw = sf(34.0);
         if on {
-            bt_card(x, t0, x + tw, t1, sf(15.0), &p.accent_soft, &p.accent_line, 1.0);
+            tw += measure_text(name, TF_SS.borrow().as_ref()) + sf(8.0);
         }
-        nt_hover(x, t0, x + tw, t1, sf(15.0), NI_TAB + tid);
+        if !badge.is_empty() {
+            tw += measure_text(&badge, TF_XS.borrow().as_ref()) + sf(8.0);
+        }
+        if on {
+            fill_rr(x, t0, x + tw, t1, rad, p.accent_soft, 1.0);
+        }
+        nt_hover(x, t0, x + tw, t1, rad, NI_TAB + tid);
         let c = if on { p.accent_ink } else { p.sub };
-        if tid == NTT_SHELF && shelf_n > 0 {
-            glyph(g, TF_GLYPH_SM.borrow().as_ref(), x + sf(15.0), (t0 + t1) * 0.5, sf(8.0), c, 1.0);
-            let badge = if shelf_n > 99 { "99+".to_string() } else { shelf_n.to_string() };
-            wf_text_c(&badge, TF_XS.borrow().as_ref(), x + sf(33.0), t0, t1, &p.accent_ink);
-        } else {
-            glyph(g, TF_GLYPH_SM.borrow().as_ref(), x + tw * 0.5, (t0 + t1) * 0.5, sf(8.0), c, 1.0);
-            if tid == NTT_NOTIF && notif_n > 0 && !on {
-                let dr = sf(2.8);
-                fill_rr(x + tw - sf(9.0), t0 + sf(6.0), x + tw - sf(9.0) + dr * 2.0, t0 + sf(6.0) + dr * 2.0, dr, p.accent, 1.0);
-            }
+        glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sf(17.0), cy, sf(9.0), c, 1.0);
+        if on {
+            text(name, TF_SS.borrow().as_ref(), x + sf(31.0), t0, x + tw, t1, p.text, 1.0);
         }
-        x += tw + sf(5.0);
+        if !badge.is_empty() {
+            nt_text_r(&badge, TF_XS.borrow().as_ref(), x + tw - sf(9.0), t0, t1, p.accent_ink);
+        } else if tid == NTT_NOTIF && notif_n > 0 && !on {
+            let dr = sf(3.0);
+            let (dx, dy) = (x + sf(23.0), t0 + sf(6.0));
+            fill_rr(dx, dy, dx + dr * 2.0, dy + dr * 2.0, dr, p.accent, 1.0);
+        }
+        x += tw + sf(4.0);
     }
-    // gear button: opens/closes the notch Settings panel (icon-only)
+    // right side: status, time, date, then the gear
     let gs = sf(32.0);
+    let gl = w - pad - gs;
     if on_set {
-        bt_card(x, t0, x + gs, t1, sf(15.0), &p.accent_soft, &p.accent_line, 1.0);
+        fill_rr(gl, t0, gl + gs, t1, rad, p.accent_soft, 1.0);
     }
-    nt_hover(x, t0, x + gs, t1, sf(15.0), NI_SET);
-    glyph(0xE713, TF_GLYPH_SM.borrow().as_ref(), x + gs * 0.5, (t0 + t1) * 0.5, sf(8.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
-    x += gs + sf(6.0);
-    let ds = DATE_SHORT.borrow().clone();
-    let tz = TIME_TZ.borrow().clone();
-    let dw = measure_text(&ds, TF_S.borrow().as_ref());
-    let tw = measure_text(&tz, TF_SS.borrow().as_ref());
-    nt_text_r(&ds, TF_S.borrow().as_ref(), w - pad - sf(4.0), t0, t1, p.sub);
-    nt_text_r(&tz, TF_SS.borrow().as_ref(), w - pad - sf(4.0) - dw - sf(10.0), t0, t1, p.text);
-    let sx = w - pad - sf(4.0) - dw - sf(10.0) - tw - sf(14.0);
-    if sx - sf(110.0) > x {
+    nt_hover(gl, t0, gl + gs, t1, rad, NI_SET);
+    glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), gl + gs * 0.5, cy, sf(9.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
+    let mut rx = gl - sf(10.0);
+    // the clock card on Home already shows the time and date
+    if on_set || tab != NTT_HOME || nt_has_media() || super::island_host::primary_activity().is_some() {
+        let ds = DATE_SHORT.borrow().clone();
+        let tm = TIME.borrow().clone();
+        let dw = measure_text(&ds, TF_S.borrow().as_ref());
+        let tw = measure_text(&tm, TF_BS.borrow().as_ref());
+        if rx - dw - tw - sf(18.0) > x {
+            nt_text_r(&ds, TF_S.borrow().as_ref(), rx, t0, t1, p.sub);
+            nt_text_r(&tm, TF_BS.borrow().as_ref(), rx - dw - sf(8.0), t0, t1, p.text);
+            rx -= dw + tw + sf(24.0);
+        }
+    }
+    if rx - sf(110.0) > x {
         // narrow screen: the status cluster is skipped
-        nt_status(sx, (t0 + t1) * 0.5, TF_XS.borrow().as_ref(), p.panel, true);
+        nt_status(rx, cy, TF_XS.borrow().as_ref(), p.panel, true);
     }
     let b0 = t1 + sf(10.0);
-    let b1 = h - pad - sf(34.0) - sf(10.0);
-    if NT_SET.get() {
+    let note = nt_note_visible();
+    let b1 = if note { h - pad - sf(34.0) - sf(10.0) } else { h - pad };
+    if on_set {
         nt_settings_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_HOME {
         let cols = home_columns(w, pad, sf(10.0));
@@ -1324,7 +1437,9 @@ fn nt_draw_open(w: f32, h: f32) {
     } else {
         nt_notes_tab(pad, b0, w - pad, b1);
     }
-    nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
+    if note {
+        nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
+    }
 }
 
 // Card content per state; NT_IDLE is not drawn (hidden). (w12notch.inc:830-838)
@@ -1356,7 +1471,7 @@ fn notch_render() {
     };
     let p = *PALETTE.borrow();
     let g = nt_cur();
-    let m = sf(18.0) * g.e; // shadow room, only while open
+    let m = sf(NT_SHADOW) * g.e; // shadow room, only while open
     let mon = super::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
     let shape_x = mon.left as f32 + (sw as f32 - g.w) * 0.5;
@@ -1484,7 +1599,8 @@ fn notch_render() {
                 // SAFETY: lp lives for the call; ly None means D2D uses an internal layer.
                 unsafe { rt.PushLayer(&lp, ly.as_ref()) };
             }
-            let oc = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: sx + (g.w - sz.w) * 0.5, M32: sy };
+            let rise = if old { 0.0 } else { -sf(8.0) * (1.0 - op) * (1.0 - op) };
+            let oc = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: sx + (g.w - sz.w) * 0.5, M32: sy + rise };
             unsafe { rt.SetTransform(&oc) };
             nt_content(st, sz.w, sz.h);
             unsafe { rt.SetTransform(&o) };
@@ -1513,11 +1629,10 @@ fn notch_render() {
     layer_present(h, &wr, (255.0 * a + 0.5) as u8);
 }
 
-// Hot zone: the very top edge, center of the target monitor (multi-monitor aware).
-fn nt_hot_zone(pt: POINT) -> bool {
+// Pointer relative to the top center of the notch monitor.
+fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     let mon = super::monitors::target_monitor().monitor;
-    let cx = mon.left + (mon.right - mon.left) / 2;
-    pt.y >= mon.top && pt.y <= mon.top + 1 && (pt.x - cx).abs() <= s(110.0)
+    (pt.x - (mon.left + (mon.right - mon.left) / 2), pt.y - mon.top)
 }
 
 // Cursor polling schedule (timer id 5), only when the period changes (w12notch.inc:925-931).
@@ -1537,14 +1652,14 @@ fn nt_poll_arm(ms: u32) {
     }
 }
 
-// Peek trigger: the cursor rests in the hot zone for about 300 ms with no mouse button down (w12notch.inc:933-948).
+// Peek trigger: the pointer rests on the first pixel row, near the center, for the time set in Settings (EdgeHold).
 fn nt_poll() {
     let h = NT_WND.get();
     let mut pt = POINT::default();
     // SAFETY: GetCursorPos only writes to pt, which lives for the call.
     let got = unsafe { GetCursorPos(&mut pt) }.is_ok();
     if !NT_SHOWN.get() || !got {
-        NT_HOT_N.set(0);
+        NT_EDGE.set(EdgeHold::default());
         return;
     }
     // Caps Lock: GetKeyState toggle bit. The message appears only when the state changes, not on the first read.
@@ -1560,36 +1675,44 @@ fn nt_poll() {
     // tight only near the top edge
     nt_poll_arm(if pt.y >= 0 && pt.y < s(80.0) && pt.x >= 0 && pt.x < sw { 100 } else { 400 });
     if NT_STATE.get() != NT_IDLE {
-        NT_HOT_N.set(0);
+        NT_EDGE.set(EdgeHold::default());
         return;
     }
-    // mouse button held: if moving a window (Snap Layouts), ignore; if dragging files/apps near top center, reveal drop zone
     // SAFETY: GetAsyncKeyState only reads key state.
     let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32) };
-    let drag = ((down as u16) & 0x8000) != 0;
-    if drag {
-        let mon = super::monitors::target_monitor().monitor;
-        let cx = mon.left + (mon.right - mon.left) / 2;
-        let in_drop_edge = pt.y >= mon.top && pt.y <= mon.top + s(20.0) && (pt.x - cx).abs() <= s(150.0);
-        if in_drop_edge && !nt_is_window_movesize() {
-            NT_HOT_N.set(0);
-            NT_DROP_PEEK.set(true);
-            NT_HOVER_PEEK.set(false);
-            nt_go(NT_PEEK);
-            unsafe { SetTimer(Some(h), 2, 1800, None) };
-            return;
-        }
+    let (x, y) = nt_edge_pos(pt);
+    let p = EdgeSample {
+        now: nt_tick64(),
+        x,
+        y,
+        half: s(80.0),
+        drift: s(24.0),
+        down: ((down as u16) & 0x8000) != 0,
+        hold: super::state::NOTCH_HOLD.get(),
+    };
+    let mut drop = NT_DROP_HOLD.get();
+    let want_drop = drop.step(p) && !nt_is_window_movesize();
+    NT_DROP_HOLD.set(drop);
+    if want_drop {
+        NT_EDGE.set(EdgeHold::default());
+        NT_DROP_PEEK.set(true);
+        NT_HOVER_PEEK.set(false);
+        nt_go(NT_PEEK);
+        // SAFETY: h is the notch window already created (NT_SHOWN is true).
+        unsafe { SetTimer(Some(h), 2, 1800, None) };
+        return;
     }
-    NT_HOT_N.set(if nt_hot_zone(pt) && !drag { NT_HOT_N.get() + 1 } else { 0 });
-    if NT_HOT_N.get() < 3 {
-        return; // cursor rests Â±300 ms in the zone: sweeping to a browser tab does not trigger it
+    let mut edge = NT_EDGE.get();
+    let open = edge.step(p);
+    NT_EDGE.set(edge);
+    if !open {
+        return;
     }
-    NT_HOT_N.set(0);
     NT_HOVER_PEEK.set(true);
     nt_go(NT_PEEK);
-    // shown for a few seconds; extended while the cursor is over it or in the zone
+    // leaves soon after the pointer does; timer 2 keeps extending while the pointer is on the notch
     // SAFETY: h is the notch window already created (NT_SHOWN is true).
-    unsafe { SetTimer(Some(h), 2, 3000, None) };
+    unsafe { SetTimer(Some(h), 2, 900, None) };
 }
 
 // Refresh the whole notch client (equivalent of InvalidateRect(g_nt, nullptr, FALSE)).
@@ -1824,6 +1947,13 @@ fn nt_act(id: i32) {
     }
     if id == NI_SET {
         NT_SET.set(!NT_SET.get());
+        nt_inval();
+        return;
+    }
+    if (NI_ST_HOLD..NI_ST_HOLD + 4).contains(&id) {
+        let v = NOTCH_HOLD_VALS[(id - NI_ST_HOLD) as usize];
+        super::state::NOTCH_HOLD.set(v);
+        let _ = ini_write("shell", "notchhold", &v.to_string());
         nt_inval();
         return;
     }
@@ -2087,10 +2217,12 @@ fn nt_timer(id: usize) {
             let mut wr = RECT::default();
             // SAFETY: GetWindowRect writes to wr, which lives for the call.
             let got_wr = unsafe { GetWindowRect(h, &mut wr) }.is_ok();
-            let in_win = got_wr && pt.x >= wr.left && pt.x < wr.right && pt.y >= wr.top && pt.y < wr.bottom;
-            if got && (in_win || nt_hot_zone(pt)) {
+            // the gap between the screen edge and the island counts as part of it
+            let top = wr.top.min(super::monitors::target_monitor().monitor.top);
+            let in_win = got_wr && pt.x >= wr.left && pt.x < wr.right && pt.y >= top && pt.y < wr.bottom;
+            if got && in_win {
                 // SAFETY: h is the notch window already created.
-                unsafe { SetTimer(Some(h), 2, 800, None) };
+                unsafe { SetTimer(Some(h), 2, 400, None) };
                 return;
             }
             if st == NT_HUD && nt_notif_next() {
@@ -2319,7 +2451,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             }
             if NT_STATE.get() == NT_PEEK || NT_STATE.get() == NT_HUD {
                 // cursor left: disappears Â±1 second later
-                let _ = unsafe { SetTimer(Some(h), 2, 1200, None) };
+                let _ = unsafe { SetTimer(Some(h), 2, if NT_HOVER_PEEK.get() { 500 } else { 1200 }, None) };
             }
             return LRESULT(0);
         }
@@ -2576,7 +2708,7 @@ pub fn notch_sync() {
     NT_T.set(1.0);
     NT_HOV.set(-1);
     NT_DOWN.set(-1);
-    NT_HOT_N.set(0);
+    NT_EDGE.set(EdgeHold::default());
     NT_TO.set(nt_target(NT_IDLE));
     // SAFETY: h is a valid notch window.
     if want && NOTCH_ALWAYS.get() && mode == 0 {
@@ -2630,7 +2762,9 @@ pub fn notch_media() {
     if status == 5 && prev != 5 {
         NT_PAUSE_T0.set(nt_tick64());
     }
+    // only when media may show by itself (notchlive); otherwise it waits until the notch is opened
     if NOTCH_HUD.get()
+        && NOTCH_LIVE.get()
         && !nt_fs_quiet()
         && ((new_track && status == 4) || toggled)
         && nt_tick64().wrapping_sub(NT_START.get()) > 8000

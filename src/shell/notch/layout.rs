@@ -11,15 +11,92 @@ pub fn home_columns(w: f32, pad: f32, gap: f32) -> [(f32, f32); 3] {
     [(pad, r0), (l1, r1), (r1 + gap, w - pad)]
 }
 
-/// Left and right chip rectangles along the bottom of the System card (card left `l`, right `r`).
-pub fn sys_chip_cols(l: f32, r: f32, pad: f32, gap: f32) -> [(f32, f32); 2] {
-    let cw = ((r - l) - pad * 2.0 - gap) * 0.5;
-    [(l + pad, l + pad + cw), (l + pad + cw + gap, r - pad)]
-}
-
 /// Max width for the network label on the System card header, right of the "System" title.
 pub fn sys_net_label_max(l: f32, r: f32, pad: f32, title_w: f32, gap: f32) -> f32 {
     (r - l - 2.0 * pad - title_w - gap).max(0.0)
+}
+
+/// Decides when the hidden notch may open from the top edge, so passing or clicking there never triggers it.
+/// The pointer must touch the very first pixel row near the center and stay there, almost still, for `hold` ms.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EdgeHold {
+    /// Tick and x where the pointer started resting on the edge; `None` while it is elsewhere.
+    since: Option<(u64, i32)>,
+    /// A button was pressed on the edge (a click on a browser tab): wait until the pointer leaves it.
+    blocked: bool,
+}
+
+/// One pointer sample for [`EdgeHold`]. `x` and `y` are relative to the top center of the monitor.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeSample {
+    pub now: u64,
+    pub x: i32,
+    pub y: i32,
+    /// Half width of the zone, and how far the pointer may drift while resting.
+    pub half: i32,
+    pub drift: i32,
+    /// A mouse button is held.
+    pub down: bool,
+    /// Rest time in ms; 0 = never open from the edge.
+    pub hold: u32,
+}
+
+impl EdgeHold {
+    /// Feed one sample; true = open now.
+    pub fn step(&mut self, p: EdgeSample) -> bool {
+        // `y < 0`: the pointer is on another monitor above this one
+        if p.hold == 0 || p.y != 0 || p.x.abs() > p.half {
+            *self = EdgeHold::default();
+            return false;
+        }
+        if p.down || self.blocked {
+            *self = EdgeHold { since: None, blocked: true };
+            return false;
+        }
+        match self.since {
+            Some((t, x0)) if (p.x - x0).abs() <= p.drift => {
+                if p.now.saturating_sub(t) < p.hold as u64 {
+                    return false;
+                }
+                *self = EdgeHold::default();
+                true
+            }
+            _ => {
+                self.since = Some((p.now, p.x));
+                false
+            }
+        }
+    }
+}
+
+/// Files dragged to the top edge open the drop area: the drag must have started elsewhere and rest on the first row.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DropHold {
+    /// The button went down away from the edge, so this is a drag and not a click there.
+    dragging: bool,
+    since: Option<u64>,
+}
+
+impl DropHold {
+    pub fn step(&mut self, p: EdgeSample) -> bool {
+        if !p.down {
+            *self = DropHold::default();
+            return false;
+        }
+        if p.y != 0 || p.x.abs() > p.half {
+            *self = DropHold { dragging: true, since: None };
+            return false;
+        }
+        if !self.dragging {
+            return false;
+        }
+        let t = *self.since.get_or_insert(p.now);
+        if p.now.saturating_sub(t) < 300 {
+            return false;
+        }
+        *self = DropHold::default();
+        true
+    }
 }
 
 fn nt_msg_string() -> String {
@@ -49,23 +126,23 @@ fn nt_target(st: i32) -> NtGeo {
                     g.w = sf(360.0);
                     g.h = sf(54.0);
                 } else if nt_has_media() {
-                    g.w = sf(420.0);
-                    g.h = sf(56.0);
+                    g.w = sf(430.0);
+                    g.h = sf(62.0);
                 } else {
-                    g.w = sf(320.0);
-                    g.h = sf(44.0);
+                    g.w = sf(300.0);
+                    g.h = sf(46.0);
                 }
-                g.rad = sf(22.0);
+                g.rad = g.h * 0.5;
             }
         }
         NT_HUD => {
             g.h = sf(44.0);
             g.rad = sf(22.0);
-            g.w = sf(300.0);
+            g.w = sf(270.0);
             if NT_HUD_KIND.get() == HUD_NOTIF {
                 g.w = sf(420.0);
-                g.h = sf(66.0);
-                g.rad = sf(26.0);
+                g.h = sf(74.0);
+                g.rad = sf(24.0);
             } else if NT_HUD_KIND.get() == HUD_MSG {
                 let txt = nt_msg_string();
                 let tf = TF_S.borrow();
@@ -91,7 +168,7 @@ fn nt_target(st: i32) -> NtGeo {
             let want_h = if notif_exp { sf(392.0) } else { sf(320.0) };
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
-            g.rad = sf(22.0);
+            g.rad = sf(26.0);
             g.e = 1.0;
         }
         _ => {}

@@ -4,6 +4,16 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Notch
+- It only opens from the very top edge: the pointer must touch the first row of pixels in the middle and rest there for half a second. Passing by, clicking a browser tab or dragging a tab no longer opens it. Settings > Notch > **Open from the top edge** has Quick, Normal, Slow and Never.
+- Music no longer opens the notch by itself unless **Show media by itself** is on.
+- New look: media in the colour of its cover, a clock with the date and next event when nothing plays, names on the open tab, bigger Focus and Timer views, and clearer system bars that turn amber and red under load.
+- The note field shows on Home and Notes only, so the other tabs have more room. Typing still starts a note anywhere.
+
+### Settings
+- Wi-Fi, Bluetooth and Sound are switches that show whether they are on. They were buttons without a state.
+- Screen size, refresh rate, scaling and battery level are shown in place instead of behind a button.
+
 ### Stability
 - Task View no longer crashes when a window sits at the right or bottom edge, or on a monitor further right or down.
 - A frozen app can no longer freeze the taskbar, the switcher or the menus when it is clicked, switched to or right-clicked.

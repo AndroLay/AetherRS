@@ -337,6 +337,7 @@ pub fn load_settings() {
     NOTCH_HUD.set(ini_int("shell", "notchhud", 1) != 0);
     // 2026-11-15: default 0 = notch auto-hide (permintaan pengguna). Media hanya mengintip 3 dtk saat lagu berganti
     // atau putar/jeda, lalu hilang; muncul lagi saat kursor ke tepi atas tengah. notchlive=1: pulau media menetap.
+    super::state::NOTCH_HOLD.set(ini_int("shell", "notchhold", 500).clamp(0, 3000) as u32);
     NOTCH_LIVE.set(ini_int("shell", "notchlive", 0) != 0);
     // notchalways=1: garis notch tetap terlihat di tepi atas tengah (tidak auto-hide).
     NOTCH_ALWAYS.set(ini_int("shell", "notchalways", 0) != 0);

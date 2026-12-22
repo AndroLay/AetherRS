@@ -1,0 +1,173 @@
+// ---------------------------------------------------------------- offscreen preview (debug builds only)
+// `aetherisland.exe --preview <dir>` draws every notch view into <dir>\*.bmp with sample data.
+// Nothing is shown on screen: the layered window is created but never made visible.
+
+/// Save the shared DIB (premultiplied BGRA) over a soft gradient as a 32-bit BMP.
+#[cfg(debug_assertions)]
+fn preview_save(path: &std::path::Path, w: i32, h: i32) {
+    use windows::Win32::Graphics::Gdi::{GetCurrentObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, OBJ_BITMAP};
+    let mut bi = BITMAPINFO::default();
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    let bmp = HBITMAP(unsafe { GetCurrentObject(MEMDC.get(), OBJ_BITMAP) }.0);
+    let _ = unsafe { GetDIBits(MEMDC.get(), bmp, 0, 0, None, &mut bi, DIB_RGB_COLORS) };
+    let (bw, bh) = (bi.bmiHeader.biWidth, bi.bmiHeader.biHeight.abs());
+    bi.bmiHeader.biHeight = -bh;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = 0;
+    let mut px = vec![0u8; (bw * bh * 4) as usize];
+    let _ = unsafe { GetDIBits(MEMDC.get(), bmp, 0, bh as u32, Some(px.as_mut_ptr().cast()), &mut bi, DIB_RGB_COLORS) };
+    let mut out = Vec::with_capacity((w * h * 4 + 54) as usize);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((w * h * 4 + 54) as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&w.to_le_bytes());
+    out.extend_from_slice(&(-h).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * bw + x) * 4) as usize;
+            let f = (x + y) as f32 / (w + h) as f32;
+            let back = [150.0 + 60.0 * f, 120.0 - 20.0 * f, 70.0 + 90.0 * f];
+            let a = px[i + 3] as f32 / 255.0;
+            for k in 0..3 {
+                out.push((px[i + k] as f32 + back[k] * (1.0 - a)).min(255.0) as u8);
+            }
+            out.push(255);
+        }
+    }
+    let _ = std::fs::write(path, out);
+}
+
+/// Made-up 96x96 cover: warm sky over a dark sea.
+#[cfg(debug_assertions)]
+fn preview_cover() -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSource> {
+    use windows::core::Interface;
+    let mut px = Vec::with_capacity(96 * 96 * 4);
+    for y in 0..96 {
+        for x in 0..96 {
+            let f = y as f32 / 96.0;
+            let sun = ((x - 62) * (x - 62) + (y - 40) * (y - 40)) < 260;
+            let c = if sun { [150.0, 215.0, 255.0] } else if y > 62 { [70.0, 30.0, 40.0] } else { [90.0 + 40.0 * f, 60.0 + 90.0 * f, 235.0] };
+            px.extend([c[0] as u8, c[1] as u8, c[2] as u8, 255]);
+        }
+    }
+    let wic = WIC.borrow().as_ref()?.clone();
+    let fmt = windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppPBGRA;
+    unsafe { wic.CreateBitmapFromMemory(96, 96, &fmt, 96 * 4, &px) }.ok()?.cast().ok()
+}
+
+#[cfg(debug_assertions)]
+unsafe extern "system" fn preview_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, wp, lp) }
+}
+
+#[cfg(debug_assertions)]
+pub fn notch_preview(dir: &str, light: bool) {
+    let dir = std::path::Path::new(dir);
+    let _ = std::fs::create_dir_all(dir);
+    let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
+    wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+    wc.lpfnWndProc = Some(preview_proc);
+    wc.hInstance = HI.get();
+    wc.lpszClassName = w!("AetherNotchPreview");
+    let _ = unsafe { RegisterClassExW(&wc) };
+    let Ok(h) = (unsafe {
+        CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("AetherNotchPreview"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, Some(HI.get()), None)
+    }) else {
+        return;
+    };
+    NT_WND.set(h);
+    NT_SHOWN.set(true);
+    NOTCH_LYRICS.set(false);
+    let set_media = |on: bool| {
+        let mut m = MEDIA.borrow_mut();
+        m.has = on;
+        m.status = if on { 4 } else { 0 };
+        m.title = [0; 200];
+        m.artist = [0; 200];
+        if on {
+            for (d, c) in m.title.iter_mut().zip("Northern Lights (Live at the Harbour)".encode_utf16()) {
+                *d = c;
+            }
+            for (d, c) in m.artist.iter_mut().zip("The Paper Boats".encode_utf16()) {
+                *d = c;
+            }
+            m.art_seq = 1;
+            m.art.src = preview_cover();
+            ART_PX.set(96);
+            m.tl_start = 0;
+            m.tl_end = 254 * 10_000_000;
+            m.tl_pos = 97 * 10_000_000;
+            m.tl_upd = 0;
+        }
+    };
+    VOL.set(62);
+    CPU.set(23.0);
+    RAM.set(61.0);
+    GPU.set(8.0);
+    NT_BRI.set(70);
+    let tag = if light { "l" } else { "d" };
+    let shoot = |name: &str, st: i32| {
+        NT_STATE.set(st);
+        NT_PREV.set(st);
+        NT_T.set(1.0);
+        NT_TO.set(nt_target(st));
+        notch_render();
+        // same frame size as notch_render: the shape plus room for the shadow
+        let g = nt_target(st);
+        let m = sf(NT_SHADOW) * g.e;
+        let (w, hh) = ((g.w + 2.0 * m).ceil() as i32 + 1, (g.h + 2.0 * m).ceil() as i32 + 1);
+        preview_save(&dir.join(format!("{tag}-{name}.bmp")), w, hh);
+    };
+    set_media(false);
+    shoot("peek-clock", NT_PEEK);
+    set_media(true);
+    shoot("peek-media", NT_PEEK);
+    NT_DROP_PEEK.set(true);
+    shoot("peek-drop", NT_PEEK);
+    NT_DROP_PEEK.set(false);
+    NT_HUD_KIND.set(HUD_VOL);
+    shoot("hud-volume", NT_HUD);
+    NT_HUD_KIND.set(HUD_MSG);
+    nt_set_msg("Caps Lock on");
+    NT_MSG_GLYPH.set(0xE765);
+    shoot("hud-message", NT_HUD);
+    *NT_NOTIF_CUR.borrow_mut() = Some(NtNotif {
+        app: "Mail".into(),
+        title: "Design review moved to 14:00".into(),
+        body: "The room changed too: it is now on the second floor, next to the library.".into(),
+        time: "now".into(),
+        ..Default::default()
+    });
+    NT_HUD_KIND.set(HUD_NOTIF);
+    shoot("hud-notification", NT_HUD);
+    NT_HOV.set(NI_TAB + NTT_TIMER);
+    for (name, tab) in [("home", NTT_HOME), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notif", NTT_NOTIF), ("calendar", NTT_CAL)] {
+        NT_TAB.set(tab);
+        shoot(&format!("open-{name}"), NT_OPEN);
+        NT_HOV.set(-1);
+    }
+    NT_TAB.set(NTT_HOME);
+    set_media(false);
+    shoot("open-home-quiet", NT_OPEN);
+    NT_SET.set(true);
+    for sec in 0..4 {
+        NT_SET_SEC.set(sec);
+        shoot(&format!("open-settings{sec}"), NT_OPEN);
+    }
+    NT_SET.set(false);
+    HAS_BAT.set(true);
+    BAT.set(84);
+    PM_TOTAL.set(25 * 60);
+    PM_STATE.set(2);
+    PM_PAUSED.set(17 * 60 + 42);
+    set_media(true);
+    shoot("open-home-battery", NT_OPEN);
+    NT_TAB.set(NTT_TIMER);
+    shoot("open-timer-paused", NT_OPEN);
+    let _ = unsafe { DestroyWindow(h) };
+}

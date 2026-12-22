@@ -21,6 +21,8 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 
 // ---------------------------------------------------------------- constants and globals
 // Notch control IDs (the NI_* enum in the source). Used only in this file.
+/// Room around the open panel for its shadow (96-DPI units).
+const NT_SHADOW: f32 = 18.0;
 const NI_PREV: i32 = 1;
 const NI_PLAY: i32 = 2;
 const NI_NEXT: i32 = 3;
@@ -88,7 +90,8 @@ const NT_GEO_ZERO: NtGeo = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 0.0 };
 pub static NT_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 pub static NT_HUD_KIND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(HUD_VOL));
 
-static NT_HOT_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_EDGE: SyncCell<Cell<EdgeHold>> = SyncCell::new(Cell::new(EdgeHold { since: None, blocked: false }));
+static NT_DROP_HOLD: SyncCell<Cell<DropHold>> = SyncCell::new(Cell::new(DropHold { dragging: false, since: None }));
 static NT_POLL_MS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 pub static NT_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static NT_PREV_FG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -542,10 +545,9 @@ fn nt_compact() -> bool {
     NOTCH_COMPACT.get() && nt_live_on() && !NT_HOVER_PEEK.get() && !NT_FULL.get() && !NT_DROP_HOVER.get() && !NT_DROP_PEEK.get()
 }
 
-// States that may accept hover to expand the island (idle, or compact without hover).
+// States that may accept hover to expand the island. The idle line does not: only the screen edge or a click opens it.
 fn nt_can_hover() -> bool {
-    let st = NT_STATE.get();
-    st == NT_IDLE || (st == NT_PEEK && !NT_HOVER_PEEK.get())
+    NT_STATE.get() == NT_PEEK && !NT_HOVER_PEEK.get()
 }
 
 // ---------------------------------------------------------------- alerts and notifications through the notch (2026-11-15)
@@ -700,7 +702,7 @@ fn nt_draw_notif(w: f32, h: f32) {
     let Some(n) = cur else {
         return;
     };
-    let cx = sf(30.0);
+    let cx = sf(34.0);
     let cy = h * 0.5;
     let x_sz = sf(22.0);
     let xl = w - sf(12.0) - x_sz;
@@ -708,9 +710,9 @@ fn nt_draw_notif(w: f32, h: f32) {
     nt_hit(0.0, 0.0, xl - sf(4.0), h, NI_NOTIF);
     nt_hit(xl, xt, xl + x_sz, xt + x_sz, NI_NOTIF_HUD_X);
 
-    fill_rr(cx - sf(16.0), cy - sf(16.0), cx + sf(16.0), cy + sf(16.0), sf(16.0), p.accent, 1.0);
-    glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(10.0), rgba(255, 255, 255, 1.0), 1.0);
-    let tx = sf(56.0);
+    fill_rr(cx - sf(18.0), cy - sf(18.0), cx + sf(18.0), cy + sf(18.0), sf(12.0), p.accent_soft, 1.0);
+    glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(10.0), p.accent_ink, 1.0);
+    let tx = sf(62.0);
     let r = xl - sf(8.0);
     let src = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
     let app = if !n.app.is_empty() && !src.eq_ignore_ascii_case(&n.app) {
@@ -722,12 +724,12 @@ fn nt_draw_notif(w: f32, h: f32) {
     };
     let when = super::notif_worker::format_notif_when(&n.time, n.t);
     let aw = measure_text(&when, TF_XS.borrow().as_ref());
-    text(&app, TF_XS.borrow().as_ref(), tx, sf(8.0), r - aw - sf(8.0), sf(24.0), p.sub, 1.0);
-    nt_text_r(&when, TF_XS.borrow().as_ref(), r, sf(8.0), sf(24.0), p.sub);
+    text(&app, TF_XS.borrow().as_ref(), tx, sf(10.0), r - aw - sf(8.0), sf(27.0), p.sub, 1.0);
+    nt_text_r(&when, TF_XS.borrow().as_ref(), r, sf(10.0), sf(27.0), p.sub);
     let title = if n.title.is_empty() { app.clone() } else { n.title.clone() };
-    text(&title, TF_SS.borrow().as_ref(), tx, sf(23.0), r, sf(43.0), p.text, 1.0);
+    text(&title, TF_BS.borrow().as_ref(), tx, sf(26.0), r, sf(46.0), p.text, 1.0);
     if !n.body.is_empty() {
-        text(&n.body, TF_XS.borrow().as_ref(), tx, sf(42.0), r, sf(60.0), p.sub, 1.0);
+        text(&n.body, TF_XS.borrow().as_ref(), tx, sf(45.0), r, sf(63.0), p.sub, 1.0);
     }
     let hot_x = NT_HOV.get() == NI_NOTIF_HUD_X;
     if hot_x {
