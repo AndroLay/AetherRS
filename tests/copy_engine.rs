@@ -346,6 +346,29 @@ fn undo_journal_only_when_given() {
     assert!(text.contains("ITEM\t"));
 }
 
+/// A move that fails half way must still journal the items that really moved, so Ctrl+Z can restore them.
+#[test]
+fn failed_move_journals_moved_items() {
+    let s = Scratch::new("undo_journal_partial");
+    let a = s.path().join("a.txt");
+    let missing = s.path().join("missing.txt");
+    let b = s.path().join("b.txt");
+    write(&a, b"a");
+    write(&b, b"b");
+    let dst = s.path().join("out");
+    let journal = s.path().join("copy-undo.txt");
+    let run = Run::new();
+    run.go(&[a.clone(), missing.clone(), b.clone()], &dst, true, false, Some(&journal));
+    assert!(dst.join("a.txt").exists());
+    assert!(dst.join("b.txt").exists());
+    assert!(!a.exists() && !b.exists());
+    let text = String::from_utf8(read(&journal)).unwrap();
+    assert!(text.contains("\tmove\n"), "{text}");
+    assert!(text.contains(&format!("ITEM\t{}\t{}", a.display(), dst.join("a.txt").display())), "{text}");
+    assert!(text.contains(&format!("ITEM\t{}\t{}", b.display(), dst.join("b.txt").display())), "{text}");
+    assert!(!text.contains("missing.txt"), "{text}");
+}
+
 /// Writes `len` bytes in 1 MB chunks so the test never holds the whole file in memory.
 fn write_pattern(path: &Path, len: u64) {
     if let Some(parent) = path.parent() {
