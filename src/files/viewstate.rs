@@ -25,8 +25,8 @@ const VIEWS_KEY: &str = r"Software\AetherRS\Files\Views";
 pub(crate) const FM_TIMER_FILL: usize = 8;
 /// FVM_AUTO (-1): let the folder pick its type's default view.
 pub(crate) const FVM_AUTO_U32: u32 = 0xFFFF_FFFF;
-/// FWF_NOHEADERINALLVIEWS: column headers only in Details.
-pub(crate) const FWF_NOHEADERINALLVIEWS_U32: u32 = 0x1000_0000;
+/// FWF_NOHEADERINALLVIEWS (column headers only in Details) with FWF_NOBROWSERVIEWSTATE (we keep our own view state).
+pub(crate) const FWF_NOHEADERINALLVIEWS_U32: u32 = 0x0100_0000 | 0x1000_0000;
 
 /// Folder key: parsing path (C:\..., ::{CLSID} for This PC, etc.), lowercase.
 pub(crate) fn key_of_pidl(pidl: *const ITEMIDLIST) -> Option<String> {

@@ -31,9 +31,9 @@ pub const COPY_TAG: usize = 0x5731_4631;
 pub const FM_MAX_WINDOWS: usize = 16;
 pub const FM_TABH_DIP: i32 = 40;
 pub const FM_NAVH_DIP: i32 = 48;
-pub const FM_CMDH_DIP: i32 = 48;
+pub const FM_CMDH_DIP: i32 = 44;
 /// Height of the bottom status bar (chrome.rs).
-pub const FM_STATH_DIP: i32 = 26;
+pub const FM_STATH_DIP: i32 = 32;
 pub const FM_HISTMAX: usize = 50;
 
 // PIDL alias. Not in the windows 0.61.3 crate (shtypes.h). Its base type is ITEMIDLIST.
@@ -163,6 +163,9 @@ pub struct FmWin {
     /// Native Dolphin-style left sidebar (Places + Disks with thin usage bars) & user-resized width (DIP).
     pub sidebar: HWND,
     pub sidebar_w: i32,
+    /// Laid-out sidebar and details pane widths in pixels (0 = hidden), set by fm_layout.
+    pub side_px: i32,
+    pub det_px: i32,
     /// Native right-side Details & Live Preview pane & user-resized width (DIP).
     pub details_pane: HWND,
     pub details_w: i32,
@@ -184,6 +187,8 @@ pub const MSG_NAV_FAILED: u32 = WM_APP + 22;
 
 /// FM_TIMER_SEL: selection status sync timer id (300 ms). usize type to match nIDEvent.
 pub const FM_TIMER_SEL: usize = 1;
+/// One-shot repaint after a WM_PAINT that arrived while the window state was in use.
+pub const FM_TIMER_REPAINT: usize = 0xCB1;
 /// FM_TOOL_ID: tooltip tool id (one tool for the whole client). usize type to match TTTOOLINFOW.uId.
 pub const FM_TOOL_ID: usize = 1;
 

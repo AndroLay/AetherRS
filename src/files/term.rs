@@ -41,6 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS,
 };
 
+use crate::files::chrome;
 use crate::wide::{pcw, to_wide_z};
 
 const CLASS: &str = "AetherRSFilesTerm";
@@ -783,7 +784,7 @@ impl Term {
 
     fn hdr_h(&self) -> i32 {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) } as i32;
-        28 * dpi.max(96) / 96
+        36 * dpi.max(96) / 96
     }
 
     fn cell_at(&self, px: i32, py: i32) -> (usize, usize) {
@@ -1055,7 +1056,7 @@ pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
     let init_w = (prc.right - prc.left).max(400);
     let init_h = ((prc.bottom - prc.top) / 3).max(160);
     let pad0 = (8 * dpi.max(96) + 48) / 96;
-    let hdr0 = (26 * dpi.max(96) + 48) / 96;
+    let hdr0 = (36 * dpi.max(96) + 48) / 96;
     let cols = ((init_w - pad0 * 2) / cw).max(40) as usize;
     let rows = ((init_h - hdr0 - pad0 * 2) / ch).clamp(4, 24) as usize;
     let cmd = shell_command();
@@ -1311,6 +1312,11 @@ fn resolve(c: u32, fg: bool, bold: bool, th: &Theme) -> u32 {
     c & 0xFF_FFFF
 }
 
+/// Width of a shell switcher button; `cw` is the terminal cell width.
+fn pill_w(label: &str, cw: i32) -> i32 {
+    (label.len() as i32 * cw).max(44) + 14
+}
+
 fn paint(t: &mut Term, dc: HDC) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(t.hwnd, &mut rc) };
@@ -1337,44 +1343,41 @@ fn paint(t: &mut Term, dc: HDC) {
         let hdr = t.hdr_h();
         let top_y = hdr + pad;
 
-        // Compact shell-switcher header bar (Nu | PowerShell 7 | PowerShell | CMD  ...  [x])
-        let hdr_bg = if t.dark { 0x161822 } else { 0xE9ECF2 };
-        let hdr_sep = if t.dark { 0x2A2D3D } else { 0xD2D7E2 };
-        let hb = CreateSolidBrush(rgb(hdr_bg));
-        FillRect(mem, &RECT { left: 0, top: 0, right: w, bottom: hdr }, hb);
-        let _ = DeleteObject(HGDIOBJ(hb.0));
-        let sb = CreateSolidBrush(rgb(hdr_sep));
-        FillRect(mem, &RECT { left: 0, top: hdr - 1, right: w, bottom: hdr }, sb);
-        let _ = DeleteObject(HGDIOBJ(sb.0));
-
-        let pills = shell_pills();
-        let mut px = pad;
-        for (id, label, kind) in &pills {
-            let pw = (label.len() as i32 * t.cw).max(44) + 14;
-            let active = (*kind == 3 && t.cmd_kind == 3)
-                || (*kind == 1 && t.cmd_kind == 1)
-                || (*kind == 0 && t.cmd_kind == 0 && ((*id == "pwsh") == crate::terminal_shell::find_program("pwsh.exe").is_some() && !shell_command().to_ascii_lowercase().contains("powershell.exe") || *id == "powershell" && shell_command().to_ascii_lowercase().contains("powershell.exe")));
-            let pr = RECT { left: px, top: 4, right: px + pw, bottom: hdr - 4 };
-            if active {
-                let ab = CreateSolidBrush(rgb(if t.dark { 0x2D3550 } else { 0xD5E2F8 }));
-                FillRect(mem, &pr, ab);
-                let _ = DeleteObject(HGDIOBJ(ab.0));
+        // Shell switcher (Nushell | PowerShell 7 | PowerShell | CMD) and the close button, in the Explorer style.
+        if let Some(sf) = chrome::Surface::new(w, hdr) {
+            let p = chrome::pal(t.dark);
+            let dpi = (GetDpiForWindow(t.hwnd) as i32).max(96);
+            let d = |v: i32| v * dpi / 96;
+            let ui = chrome::ui_font(dpi);
+            let ico = chrome::font(dpi, 8, "Segoe Fluent Icons");
+            chrome::fill(sf.dc, &RECT { left: 0, top: 0, right: w, bottom: hdr }, p.tabrow);
+            let center = DT_CENTER | DT_VCENTER;
+            let mut px = pad;
+            for (id, label, kind) in &shell_pills() {
+                let pw = pill_w(label, t.cw);
+                let legacy = shell_command().to_ascii_lowercase().contains("powershell.exe");
+                let active = match kind {
+                    0 if t.cmd_kind == 0 => {
+                        let core = crate::terminal_shell::find_program("pwsh.exe").is_some() && !legacy;
+                        ((*id == "pwsh") == core && !legacy) || (*id == "powershell" && legacy)
+                    }
+                    1 | 3 => t.cmd_kind == *kind,
+                    _ => false,
+                };
+                let r = RECT { left: px, top: d(4), right: px + pw, bottom: hdr - d(4) };
+                if active {
+                    chrome::round_fill(sf.dc, &r, d(6), p.box_line);
+                    let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
+                    chrome::round_fill(sf.dc, &inner, d(6) - 1, p.box_fill);
+                }
+                chrome::text(sf.dc, &r, label, if active { p.text } else { p.sub }, ui, center);
+                px += pw + 6;
             }
-            SetBkMode(mem, TRANSPARENT);
-            SetTextColor(mem, rgb(if active { if t.dark { 0xFFFFFF } else { 0x0B4F9C } } else { th.fg }));
-            let wl = to_wide_z(label);
-            let mut tr = pr;
-            let _ = DrawTextW(mem, &mut wl[..wl.len().saturating_sub(1)].to_vec(), &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            px += pw + 6;
+            chrome::text(sf.dc, &RECT { left: w - hdr, top: 0, right: w, bottom: hdr }, "\u{E711}", p.sub, ico, center);
+            let _ = BitBlt(mem, 0, 0, w, hdr, Some(sf.dc), 0, 0, SRCCOPY);
+            let _ = DeleteObject(HGDIOBJ(ui.0));
+            let _ = DeleteObject(HGDIOBJ(ico.0));
         }
-        // Close button [x] at far right
-        let cr = RECT { left: w - hdr, top: 2, right: w - 4, bottom: hdr - 2 };
-        SetBkMode(mem, TRANSPARENT);
-        SetTextColor(mem, rgb(th.fg));
-        let xw = to_wide_z("×");
-        let mut cr2 = cr;
-        let _ = DrawTextW(mem, &mut xw[..xw.len().saturating_sub(1)].to_vec(), &mut cr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SetBkMode(mem, OPAQUE);
 
         let first = t.first_visible();
         let mut text: Vec<u16> = Vec::with_capacity(t.cols * 2);
@@ -1748,7 +1751,7 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 let pad = t.pad();
                 let mut px = pad;
                 for (id, label, _kind) in shell_pills() {
-                    let pw = (label.len() as i32 * t.cw).max(44) + 14;
+                    let pw = pill_w(label, t.cw);
                     if x >= px && x < px + pw {
                         save_terminal_pref(id);
                         let _ = PostMessageW(Some(t.frame), WM_FM_TERM_CLOSED, WPARAM(1), LPARAM(h.0 as isize));

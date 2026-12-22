@@ -249,6 +249,8 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let sr = crate::files::chrome::edit_rect(&g, &crate::files::chrome::search_box(&g), 34);
     unsafe {
         let _ = MoveWindow(w.addr, ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top, true);
+        // The sidebar and details widths below decide where the card goes; its rim is painted by the frame.
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
         let _ = MoveWindow(w.search, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, true);
     }
     let mut body = fm_body_rect(w);
@@ -284,6 +286,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
         }
     }
     body.left += sb_w;
+    w.side_px = sb_w;
 
     // Right Details & Live Preview pane (stops above F4 terminal; SWP_NOCOPYBITS prevents white drag flash)
     let det_on = crate::files::extras::pane_on(true) || crate::files::extras::pane_on(false);
@@ -313,18 +316,21 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
             }
         }
     }
-    body.right = (body.right - det_w).max(body.left);
+    w.det_px = det_w;
+    let card = crate::files::chrome::card_rect(w);
+    let view = crate::files::chrome::card_inner(w, &card);
 
     let active = w.tabs.active;
     // Split view (Ctrl+Shift+S): the tab pair is shown side by side.
     let pair = crate::files::split::visible_pair(w);
-    let (lr, rr, _) = crate::files::split::pane_rects(w, body);
+    let (lc, rc) = crate::files::split::pane_rects(w, card);
+    let (lr, rr) = (crate::files::chrome::card_inner(w, &lc), crate::files::chrome::card_inner(w, &rc));
     for (i, t) in w.tab.iter_mut().enumerate() {
         if let Some(eb) = &t.eb {
             let r = match pair {
                 Some((l, _)) if i == l => lr,
                 Some((_, r)) if i == r => rr,
-                _ if i as i32 == active => body,
+                _ if i as i32 == active => view,
                 _ => rect0(),
             };
             let _ = unsafe { eb.SetRect(None, r) };
@@ -584,14 +590,15 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     };
     // 2026-11-19: FVO_VISTALAYOUT (SysListView32, for thumbs.rs) was tried and then removed: the user found it
     // ugly. The view is back to the built-in Windows 11 DirectUI ItemsView.
-    if unsafe { eb.Initialize(w.h, &body, Some(&fs as *const FOLDERSETTINGS)) }.is_err() {
-        return false;
-    }
+    // EBO_NOBORDER only counts when it is set before Initialize creates the view window.
     let _ = unsafe {
         eb.SetOptions(EXPLORER_BROWSER_OPTIONS(
             EBO_SHOWFRAMES.0 | EBO_NOBORDER.0 | EBO_ALWAYSNAVIGATE.0,
         ))
     };
+    if unsafe { eb.Initialize(w.h, &body, Some(&fs as *const FOLDERSETTINGS)) }.is_err() {
+        return false;
+    }
     let id = w.tabs.id[pos];
     let events: IExplorerBrowserEvents = FmEvents {
         hwnd: w.h.0 as isize,

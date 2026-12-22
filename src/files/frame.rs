@@ -96,6 +96,8 @@ fn fm_win_new() -> Box<FmWin> {
         chev_rects: Vec::new(),
         sidebar: HWND::default(),
         sidebar_w: crate::files::sidebar::load_sidebar_width(),
+        side_px: 0,
+        det_px: 0,
         details_pane: HWND::default(),
         details_w: crate::files::details::load_details_width(),
         view_mode: 4, // FVM_DETAILS default
@@ -794,6 +796,9 @@ fn command_line_units() -> &'static [u16] {
     unsafe { from_raw_parts(p, n + 1) }
 }
 
+/// This process was started with `--separate`: it must not replace the saved session.
+pub(crate) static SEPARATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// wWinMain (aetherfiles.cpp:704-749): the file manager entry point. Returns the process exit code.
 pub fn fm_main() -> i32 {
     // SAFETY: called once at process start, before any window is created.
@@ -837,6 +842,14 @@ pub fn fm_main() -> i32 {
     } else {
         None
     };
+    // `--separate <path>`: a window in its own process that leaves the saved tabs alone (used for previews).
+    let separate = if first_arg.as_deref() == Some("--separate") {
+        SEPARATE.store(true, std::sync::atomic::Ordering::Relaxed);
+        args.next().and_then(|a| a.into_string().ok())
+    } else {
+        None
+    };
+    let own_process = pick.is_some() || separate.is_some();
     crate::files::extras::pane_settings_load();
     let icc = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -853,7 +866,7 @@ pub fn fm_main() -> i32 {
     let empty = to_wide_z("");
 
     // SAFETY: mutex_name lives until the end of the function.
-    let created = if pick.is_some() {
+    let created = if own_process {
         Err(windows::core::Error::empty())
     } else {
         unsafe { CreateMutexW(None, false, pcw(&mutex_name)) }
@@ -930,7 +943,7 @@ pub fn fm_main() -> i32 {
     }
     // SAFETY: the message class name is already registered; the buffer lives for the call.
     // The picker has none, so folders opened meanwhile still go to the real File Explorer.
-    let msg_wnd = if pick.is_some() { None } else { unsafe {
+    let msg_wnd = if own_process { None } else { unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             pcw(&msg_cls),
@@ -960,6 +973,16 @@ pub fn fm_main() -> i32 {
             }
             None => return 1,
         }
+    } else if let Some(path) = &separate {
+        // A file opens its folder with the file selected.
+        let Some(h) = fm_open(Some(path.as_str()), std::path::Path::new(path).is_file()) else {
+            return 1;
+        };
+        // `--split`: start in split view.
+        if args.next().is_some_and(|a| a == "--split") {
+            crate::files::app::fm_with_win(h, crate::files::split::toggle);
+        }
+        fm_run_loop();
     } else if fm_open_from_command_line(&cmd) {
         fm_run_loop();
     } else {
