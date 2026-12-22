@@ -263,6 +263,7 @@ pub fn start_reset() {
     ST_QUERY_ALL.set(false);
     ST_POWER.set(0);
     ST_SEL.set(0);
+    ST_HOME_SEL.set(-1);
     ST_ALL_APPS_MODE.set(false);
     all_scroll_reset();
     ST_ALL_SELECTED.set(-1);
@@ -281,6 +282,11 @@ pub fn start_char(ch: u16) {
     if ch < 32 || ch == 127 {
         return;
     }
+    // Menu Daya terbuka: mengetik menutupnya saja, tidak mengubah kueri.
+    if ST_POWER.get() != 0 {
+        ST_POWER.set(0);
+        return;
+    }
     super::run_mode::run_mode_typed();
     let len = {
         let mut q = ST_QUERY.borrow_mut();
@@ -289,6 +295,177 @@ pub fn start_char(ch: u16) {
     ST_Q_LEN.set(len);
     ST_QUERY_ALL.set(false);
     ST_SEL.set(0);
+}
+
+/// Fokus keyboard pada halaman Beranda: indeks 0..pins adalah Disematkan, lalu Terbaru. -1 = tanpa fokus.
+pub static ST_HOME_SEL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+
+/// Kolom kisi Disematkan dan kolom serta jumlah Terbaru, sama dengan yang digambar `start_home`.
+pub const HOME_PIN_COLS: i32 = 6;
+pub const HOME_REC_COLS: i32 = 2;
+pub const HOME_REC_MAX: i32 = 4;
+
+/// Arah gerak fokus pada halaman Beranda.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum HomeDir {
+    Left,
+    Right,
+    Up,
+    Down,
+    First,
+    Last,
+}
+
+/// Gerak fokus Beranda (fungsi murni). `pins` = jumlah Disematkan, `recs` = jumlah Terbaru yang tampil.
+/// Baris terakhir kisi Disematkan yang tidak penuh: Bawah memilih item terakhir. Kolom Terbaru
+/// dijaga agar tidak keluar baris. `cur` di luar rentang dianggap tanpa fokus.
+pub fn home_nav(cur: i32, pins: i32, recs: i32, dir: HomeDir) -> i32 {
+    let total = pins + recs;
+    if total <= 0 {
+        return -1;
+    }
+    match dir {
+        HomeDir::First => return 0,
+        HomeDir::Last => return total - 1,
+        _ => {}
+    }
+    if cur < 0 || cur >= total {
+        return 0;
+    }
+    if cur < pins {
+        let row = cur / HOME_PIN_COLS;
+        let col = cur % HOME_PIN_COLS;
+        match dir {
+            HomeDir::Left => if col > 0 { cur - 1 } else { cur },
+            HomeDir::Right => if col < HOME_PIN_COLS - 1 && cur + 1 < pins { cur + 1 } else { cur },
+            HomeDir::Up => if row > 0 { cur - HOME_PIN_COLS } else { cur },
+            HomeDir::Down => {
+                let below = cur + HOME_PIN_COLS;
+                if below < pins {
+                    below
+                } else if (row + 1) * HOME_PIN_COLS < pins {
+                    pins - 1
+                } else if recs > 0 {
+                    pins
+                } else {
+                    cur
+                }
+            }
+            _ => cur,
+        }
+    } else {
+        let k = cur - pins;
+        let row = k / HOME_REC_COLS;
+        let col = k % HOME_REC_COLS;
+        match dir {
+            HomeDir::Left => if col > 0 { cur - 1 } else { cur },
+            HomeDir::Right => if col < HOME_REC_COLS - 1 && cur + 1 < total { cur + 1 } else { cur },
+            HomeDir::Up => {
+                if row > 0 {
+                    cur - HOME_REC_COLS
+                } else if pins > 0 {
+                    let start = ((pins - 1) / HOME_PIN_COLS) * HOME_PIN_COLS;
+                    (start + col).min(pins - 1)
+                } else {
+                    cur
+                }
+            }
+            HomeDir::Down => if cur + HOME_REC_COLS < total { cur + HOME_REC_COLS } else { cur },
+            _ => cur,
+        }
+    }
+}
+
+/// Indeks aplikasi (`APPS`) untuk fokus Beranda `sel`, atau None bila di luar daftar.
+fn home_app_at(sel: i32) -> Option<i32> {
+    let pins = ST_PIN.borrow();
+    if sel < 0 {
+        return None;
+    }
+    if (sel as usize) < pins.len() {
+        return Some(pins[sel as usize]);
+    }
+    let recs = ST_REC.borrow();
+    let k = sel as usize - pins.len();
+    recs.iter().take(HOME_REC_MAX as usize).nth(k).copied()
+}
+
+/// Empat garis tipis di tepi kotak sebagai cincin fokus.
+fn home_focus_ring(x0: f32, y0: f32, x1: f32, y1: f32, c: D2D1_COLOR_F) {
+    let w = sf(2.0);
+    fill_rr(x0, y0, x1, y0 + w, 0.0, c, 1.0);
+    fill_rr(x0, y1 - w, x1, y1, 0.0, c, 1.0);
+    fill_rr(x0, y0, x0 + w, y1, 0.0, c, 1.0);
+    fill_rr(x1 - w, y0, x1, y1, 0.0, c, 1.0);
+}
+
+#[cfg(test)]
+mod home_nav_tests {
+    use super::{home_nav, HomeDir};
+
+    #[test]
+    fn empty_home_has_no_focus() {
+        assert_eq!(home_nav(-1, 0, 0, HomeDir::Down), -1);
+    }
+
+    #[test]
+    fn first_arrow_focuses_first_item() {
+        assert_eq!(home_nav(-1, 8, 3, HomeDir::Down), 0);
+        assert_eq!(home_nav(-1, 0, 3, HomeDir::Right), 0);
+        assert_eq!(home_nav(-1, 8, 3, HomeDir::Last), 10);
+    }
+
+    #[test]
+    fn pinned_grid_moves_within_rows() {
+        // 8 pins: rows 0..5 and a partial row 6..7
+        assert_eq!(home_nav(5, 8, 0, HomeDir::Right), 5);
+        assert_eq!(home_nav(6, 8, 0, HomeDir::Left), 6);
+        assert_eq!(home_nav(0, 8, 0, HomeDir::Left), 0);
+        assert_eq!(home_nav(4, 8, 0, HomeDir::Right), 5);
+        assert_eq!(home_nav(6, 8, 0, HomeDir::Right), 7);
+        assert_eq!(home_nav(7, 8, 0, HomeDir::Right), 7);
+        assert_eq!(home_nav(7, 8, 0, HomeDir::Up), 1);
+    }
+
+    #[test]
+    fn down_into_partial_last_row_lands_on_last_pin() {
+        assert_eq!(home_nav(4, 8, 0, HomeDir::Down), 7);
+        assert_eq!(home_nav(0, 8, 0, HomeDir::Down), 6);
+        assert_eq!(home_nav(6, 8, 0, HomeDir::Down), 6);
+    }
+
+    #[test]
+    fn down_from_last_pin_row_goes_to_recent() {
+        assert_eq!(home_nav(6, 8, 3, HomeDir::Down), 8);
+        assert_eq!(home_nav(3, 6, 3, HomeDir::Down), 6);
+        assert_eq!(home_nav(6, 8, 0, HomeDir::Down), 6);
+    }
+
+    #[test]
+    fn recent_list_two_columns_and_partial_row() {
+        // 3 recent items at indices 8, 9, 10: 8/9 on row 0, 10 alone on row 1.
+        assert_eq!(home_nav(8, 8, 3, HomeDir::Right), 9);
+        assert_eq!(home_nav(9, 8, 3, HomeDir::Right), 9);
+        assert_eq!(home_nav(9, 8, 3, HomeDir::Left), 8);
+        assert_eq!(home_nav(8, 8, 3, HomeDir::Down), 10);
+        assert_eq!(home_nav(10, 8, 3, HomeDir::Down), 10);
+        assert_eq!(home_nav(10, 8, 3, HomeDir::Right), 10);
+        assert_eq!(home_nav(9, 8, 3, HomeDir::Up), 7);
+        assert_eq!(home_nav(10, 8, 3, HomeDir::Up), 8);
+    }
+
+    #[test]
+    fn recent_up_without_pins_stays() {
+        assert_eq!(home_nav(0, 0, 3, HomeDir::Up), 0);
+        assert_eq!(home_nav(2, 0, 3, HomeDir::Down), 2);
+    }
+
+    #[test]
+    fn home_and_end_and_out_of_range() {
+        assert_eq!(home_nav(7, 8, 3, HomeDir::First), 0);
+        assert_eq!(home_nav(0, 8, 3, HomeDir::Last), 10);
+        assert_eq!(home_nav(99, 8, 3, HomeDir::Down), 0);
+    }
 }
 
 /// Port `StartBuildLists` (w12start.inc:797). Isi daftar Disematkan, Terbaru, dan hasil cari.
@@ -494,6 +671,36 @@ pub fn start_key(vk: i32) -> bool {
     if ST_POWER.get() == 0 && super::run_mode::run_mode_key(vk) {
         return true;
     }
+    // Halaman Beranda: panah, Home, End memindahkan fokus pada Disematkan dan Terbaru; Enter membuka.
+    if ST_Q_LEN.get() == 0 && ST_POWER.get() == 0 && !ST_ALL_APPS_MODE.get() {
+        let dir = if is(VK_LEFT) {
+            Some(HomeDir::Left)
+        } else if is(VK_RIGHT) {
+            Some(HomeDir::Right)
+        } else if is(VK_UP) {
+            Some(HomeDir::Up)
+        } else if is(VK_DOWN) {
+            Some(HomeDir::Down)
+        } else if is(VK_HOME) {
+            Some(HomeDir::First)
+        } else if is(VK_END) {
+            Some(HomeDir::Last)
+        } else {
+            None
+        };
+        if let Some(dir) = dir {
+            let pins = ST_PIN.borrow().len() as i32;
+            let recs = (ST_REC.borrow().len() as i32).min(HOME_REC_MAX);
+            ST_HOME_SEL.set(home_nav(ST_HOME_SEL.get(), pins, recs, dir));
+            return true;
+        }
+        if is(VK_RETURN) && ST_HOME_SEL.get() >= 0 {
+            if let Some(ai) = home_app_at(ST_HOME_SEL.get()) {
+                start_pick(ai);
+            }
+            return PANEL_OPEN.get() == PN_START;
+        }
+    }
     if ST_Q_LEN.get() == 0 || ST_POWER.get() != 0 {
         return false;
     }
@@ -508,6 +715,8 @@ pub fn start_key(vk: i32) -> bool {
     }
     if is(VK_RETURN) {
         st_open_hit(ST_SEL.get());
+        // Panel tertutup bila hasil dibuka; bila tetap terbuka, minta gambar ulang.
+        return PANEL_OPEN.get() == PN_START;
     }
     false
 }
@@ -1657,6 +1866,9 @@ pub fn start_draw(w: f32, h: f32) {
         let x0 = m + (i % 6) as f32 * (cell_w + cg);
         let y0 = list_y + (i / 6) as f32 * (cell_h + cg);
         start_pin_cell(ai, x0, y0, x0 + cell_w, y0 + cell_h);
+        if ST_HOME_SEL.get() == i as i32 {
+            home_focus_ring(x0, y0, x0 + cell_w, y0 + cell_h, p.accent);
+        }
     }
     text("Recent", TF_SS.borrow().as_ref(), m, rec_lbl, lx1, rec_lbl + sf(18.0), p.sub, 1.0);
     let recs: Vec<i32> = ST_REC.borrow().clone();
@@ -1667,6 +1879,9 @@ pub fn start_draw(w: f32, h: f32) {
         let y0 = rec_y + (i / 2) as f32 * (row_h + row_gap);
         let x0 = m + (i % 2) as f32 * (rw + cg);
         start_row(ai, PAN_ID_START_REC + ai, x0, y0, x0 + rw, y0 + row_h);
+        if ST_HOME_SEL.get() == (pins.len() + i) as i32 {
+            home_focus_ring(x0, y0, x0 + rw, y0 + row_h, p.accent);
+        }
     }
     start_side_card(px0, top, px1, body_bot);
     start_footer(w, m, foot_t);
