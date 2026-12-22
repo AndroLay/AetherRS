@@ -96,3 +96,88 @@ fn ansi_plain_text_stays_ansi() {
     assert_eq!(enc, Encoding::Ansi);
     assert_eq!(out, b"abc");
 }
+
+/// A scratch folder that only these tests use.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aether-notepad-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn has_temp_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".tmp-save"))
+}
+
+#[test]
+fn eol_keeps_cr_only_and_lf_files() {
+    let (text, _, eol) = decode_bytes(b"one\rtwo\rthree");
+    assert_eq!(eol, Eol::Cr);
+    assert_eq!(encode_text(&text, Encoding::Utf8, eol).0, b"one\rtwo\rthree");
+    same_bytes(b"a\nb\nc");
+}
+
+#[test]
+fn mixed_eol_uses_the_dominant_ending() {
+    // Two CRLF against one LF: the file is saved with CRLF everywhere.
+    let (text, _, eol) = decode_bytes(b"a\r\nb\r\nc\n");
+    assert_eq!(eol, Eol::Crlf);
+    assert_eq!(encode_text(&text, Encoding::Utf8, eol).0, b"a\r\nb\r\nc\r\n");
+    // Three LF against one CRLF: the file is saved with LF everywhere.
+    let (text, _, eol) = decode_bytes(b"a\nb\nc\r\nd\n");
+    assert_eq!(eol, Eol::Lf);
+    assert_eq!(encode_text(&text, Encoding::Utf8, eol).0, b"a\nb\nc\nd\n");
+}
+
+#[test]
+fn save_keeps_hidden_attribute_and_leaves_no_temp() {
+    let dir = scratch("attr");
+    let file = dir.join("note.txt");
+    std::fs::write(&file, b"old").unwrap();
+    let status = std::process::Command::new("attrib").arg("+h").arg(&file).status().unwrap();
+    assert!(status.success());
+    write_atomic(&file, b"new text").unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"new text");
+    let attrs = std::fs::metadata(&file).unwrap();
+    use std::os::windows::fs::MetadataExt;
+    assert!(attrs.file_attributes() & 0x2 != 0, "hidden attribute was lost");
+    assert!(!has_temp_files(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_with_hard_link_updates_both_names() {
+    let dir = scratch("hardlink");
+    let file = dir.join("note.txt");
+    let other = dir.join("other.txt");
+    std::fs::write(&file, b"old").unwrap();
+    std::fs::hard_link(&file, &other).unwrap();
+    write_atomic(&file, b"new text").unwrap();
+    assert_eq!(std::fs::read(&other).unwrap(), b"new text");
+    assert!(!has_temp_files(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_save_keeps_original_and_leaves_no_temp() {
+    let dir = scratch("failed");
+    let file = dir.join("note.txt");
+    std::fs::write(&file, b"keep me").unwrap();
+    let mut perm = std::fs::metadata(&file).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&file, perm.clone()).unwrap();
+    assert!(write_atomic(&file, b"replacement").is_err());
+    perm.set_readonly(false);
+    std::fs::set_permissions(&file, perm).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+    assert!(!has_temp_files(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_into_missing_folder_is_an_error() {
+    let dir = scratch("missing");
+    let file = dir.join("no-such-folder").join("note.txt");
+    assert!(write_atomic(&file, b"text").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

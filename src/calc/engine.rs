@@ -534,8 +534,11 @@ pub struct CalcEngine {
 }
 
 pub fn fmt_num(v: f64) -> String {
-    if !v.is_finite() {
-        return "Cannot divide by zero".into();
+    if v.is_nan() {
+        return "Result is undefined".into();
+    }
+    if v.is_infinite() {
+        return "Overflow".into();
     }
     let v = if v == 0.0 { 0.0 } else { v };
     let abs = v.abs();
