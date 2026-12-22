@@ -1224,6 +1224,20 @@ fn run_command(id: usize) {
     }
 }
 
+/// Asks about every tab with unsaved changes. Returns false if the user cancels one of them.
+fn confirm_all_tabs() -> bool {
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            for i in 0..st.tabs.len() {
+                if !st.confirm_close_tab(i) {
+                    return false;
+                }
+            }
+        }
+        true
+    })
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // A text box repainting during a resize asks for its colors while the state is in use.
     if msg == WM_CTLCOLOREDIT && STATE.with(|c| c.try_borrow().is_err()) {
@@ -1237,6 +1251,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
+        // Do not let the session end while unsaved tabs may be waiting for an answer.
+        if msg == WM_QUERYENDSESSION {
+            return LRESULT(0);
+        }
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
@@ -1447,17 +1465,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
-        WM_CLOSE => {
-            let can_close = STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    for i in 0..st.tabs.len() {
-                        if !st.confirm_close_tab(i) {
-                            return false;
+        WM_QUERYENDSESSION => {
+            // Logoff or shutdown does not send WM_CLOSE, so ask about unsaved tabs here.
+            // Returning 0 cancels the shutdown.
+            let ok = confirm_all_tabs();
+            if ok {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow().as_ref() {
+                        if st.persist_session {
+                            save_notepad_session(&st.tabs);
                         }
                     }
-                }
-                true
-            });
+                });
+            }
+            return LRESULT(ok as isize);
+        }
+        WM_CLOSE => {
+            let can_close = confirm_all_tabs();
             if can_close {
                 STATE.with(|c| {
                     if let Some(st) = c.borrow().as_ref() {
