@@ -2,14 +2,14 @@
 
 use std::cmp::Ordering;
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions;
 use super::model::{Group, Kind};
 use super::ui::{
-    page_index, redraw, with_app, App, Btn, Hit, Page, COL_CPU, COL_DISK, COL_GPU, COL_GPU_ENG, COL_MEM, COL_NET,
+    page_index, redraw, with_app, App, Btn, Hit, Page, WM_END_CONFIRM, COL_CPU, COL_DISK, COL_GPU, COL_GPU_ENG, COL_MEM, COL_NET,
     COL_PID, COL_POWER, COL_STATUS, HEAD_H, PAGES, REG_ALL_HIST, REG_EFF_CONFIRM, REG_FULL_ACCT, REG_HIDE_MIN,
     REG_MIN_USE, REG_PROC_COLS, ROW_H,
 };
@@ -528,20 +528,32 @@ impl App {
         self.selected_pids().first().and_then(|p| self.m.proc(*p)).and_then(|p| p.meta.path.clone())
     }
 
+    /// True if any selected process is a Windows one (not just the first), so the warning applies.
+    fn selected_has_windows(&self) -> bool {
+        self.selected_pids().iter().any(|p| self.m.proc(*p).is_some_and(|x| x.kind == Kind::Windows))
+    }
+
     pub fn end_task(&mut self, tree: bool) {
-        let pids = self.selected_pids();
-        if pids.is_empty() {
+        if self.selected_pids().is_empty() {
             self.set_status("Select a process first", false);
             return;
         }
-        if self.selected_kind() == Some(Kind::Windows) {
-            let msg = crate::wide::to_wide_z("Ending a Windows process can make Windows unstable or shut it down, and unsaved data may be lost.\n\nEnd this process anyway?");
-            let cap = crate::wide::to_wide_z("Task Manager");
-            // SAFETY: local string lives for the duration of the dialog.
-            let r = unsafe { MessageBoxW(Some(self.h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
-            if r != IDYES {
-                return;
+        if self.selected_has_windows() {
+            // The dialog pumps messages, so it must not run inside the app borrow; ui.rs shows it and then calls end_task_confirmed.
+            // SAFETY: the window belongs to this thread.
+            unsafe {
+                let _ = PostMessageW(Some(self.h), WM_END_CONFIRM, WPARAM(tree as usize), LPARAM(0));
             }
+            return;
+        }
+        self.end_task_confirmed(tree);
+    }
+
+    /// Ends the selected processes after any confirmation has been given.
+    pub fn end_task_confirmed(&mut self, tree: bool) {
+        let pids = self.selected_pids();
+        if pids.is_empty() {
+            return;
         }
         let all: Vec<(u32, u32, i64)> = self.m.procs.iter().map(|p| (p.pid, p.ppid, p.create)).collect();
         let mut res = Ok(());
