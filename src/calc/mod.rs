@@ -587,7 +587,7 @@ impl AppState {
                 draw_btn(
                     &mut hits,
                     Rect { left: pad, top: 48.0, right: pad + half, bottom: 78.0 },
-                    "Difference between dates",
+                    "Days between dates",
                     if !self.eng.date_add_mode { BtnStyle::Accent } else { BtnStyle::Func },
                     BtnAct::DateSubMode(false),
                     true,
