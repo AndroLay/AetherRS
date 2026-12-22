@@ -768,6 +768,9 @@ pub(crate) fn load_wic(path: &Path) -> Option<Img> {
     Some(Img { w: w as i32, h: h as i32, px })
 }
 
+/// Saves the picture atomically: encode into a temporary file in the same folder, then
+/// replace the target only when encoding fully succeeded. On any failure (for example a
+/// full disk) the old file is left untouched and the temporary file is removed.
 pub(crate) fn save_image(path: &Path, img: &Img) -> bool {
     let ext = path
         .extension()
@@ -779,6 +782,20 @@ pub(crate) fn save_image(path: &Path, img: &Img) -> bool {
         "bmp" => GUID_ContainerFormatBmp,
         _ => GUID_ContainerFormatPng,
     };
+    let tmp = super::logic::save_temp_path(path);
+    if !write_encoded(&tmp, img, container) {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    // std::fs::rename replaces an existing target on Windows (MoveFileEx with replace).
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+fn write_encoded(path: &Path, img: &Img, container: windows::core::GUID) -> bool {
     let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }) else {
         return false;
     };

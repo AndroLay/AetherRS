@@ -6,6 +6,7 @@
 
 mod color_picker;
 mod img;
+pub mod logic;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -286,9 +287,10 @@ impl AppState {
 
     fn push_undo(&mut self) {
         self.undo.push((self.img.w, self.img.h, self.img.px.clone()));
-        if self.undo.len() > 28 {
-            self.undo.remove(0);
-        }
+        // Bound history by count and by bytes, so big pictures do not exhaust memory.
+        let sizes: Vec<usize> = self.undo.iter().map(|(_, _, px)| px.len() * 4).collect();
+        let drop_n = logic::undo_drop_count(&sizes, logic::UNDO_MAX_ENTRIES, logic::UNDO_MAX_BYTES);
+        self.undo.drain(..drop_n);
         self.redo.clear();
         self.dirty = true;
     }
@@ -1002,6 +1004,23 @@ fn apply_effects(h: HWND, eff: WinEffects) {
     if let Some(ui) = eff.deferred {
         run_deferred_ui(h, ui);
     }
+}
+
+/// Unsaved-changes prompt before closing. Returns true when the window may close.
+/// The state borrow is released before MessageBox, which pumps messages.
+fn confirm_discard(h: HWND) -> bool {
+    if !with_state(|st| st.dirty).unwrap_or(true) {
+        return true;
+    }
+    let msg = to_wide_z("Save changes to this picture?");
+    let cap = to_wide_z("Paint");
+    let r = unsafe { MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_YESNOCANCEL | MB_ICONQUESTION) };
+    if r == IDYES {
+        run_deferred_ui(h, DeferredUi::Save);
+        // Still dirty means the save was cancelled or failed; keep the window open.
+        return !with_state(|st| st.dirty).unwrap_or(true);
+    }
+    r == IDNO
 }
 
 fn run_deferred_ui(h: HWND, ui: DeferredUi) {
@@ -1941,7 +1960,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
         }
+        WM_QUERYENDSESSION => {
+            // Refuse Windows shutdown while there are unsaved changes; the user closes
+            // the window first and gets the save prompt there. Unknown state counts as dirty.
+            let dirty = with_state(|st| st.dirty).unwrap_or(true);
+            return LRESULT(if logic::blocks_session_end(dirty) { 0 } else { 1 });
+        }
         WM_CLOSE => {
+            if !confirm_discard(h) {
+                return LRESULT(0);
+            }
             save_window(h, "PaintWindow", None);
             let _ = DestroyWindow(h);
             return LRESULT(0);
