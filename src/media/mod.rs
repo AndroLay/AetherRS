@@ -9,7 +9,7 @@ mod dialogs;
 mod draw;
 mod engine;
 pub mod extras;
-mod meta;
+pub mod meta;
 mod render;
 mod smtc;
 mod win;
