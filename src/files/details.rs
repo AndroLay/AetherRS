@@ -929,7 +929,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         let many = st.sel_count > 1;
         match &st.place_icon {
             Some(i) if !many => draw_bitmap(mem, (i.bmp, i.w, i.h, i.alpha), &card),
-            _ => chrome::text(mem, &card, if many { "\u{E762}" } else { "\u{E8B7}" }, if many { acc } else { p.dim }, f.big_icon, mid),
+            _ => chrome::text(mem, &card, if many { "\u{E762}" } else if st.place.0.starts_with("Results for ") { "\u{E721}" } else { "\u{E8B7}" }, if many { acc } else { p.dim }, f.big_icon, mid),
         }
         y = card.bottom + d(14);
         let n = st.folder_items.max(0);
