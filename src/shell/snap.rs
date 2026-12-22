@@ -1434,13 +1434,14 @@ pub fn snap_drag_end(w: HWND) {
     }
     if let Some((frac, work)) = drop_target {
         if !drag_h.0.is_null() && unsafe { IsWindow(Some(drag_h)) }.as_bool() {
-            snap_to_frac(drag_h, work, frac);
-            // Guard against Windows's own top-edge drag-maximize firing immediately after MOVESIZEEND.
-            // Compute the frame inset on the UI thread: monitor_and_frame uses the thread-local glide state.
-            let raw = drag_h.0 as isize;
+            // The frame inset is read here, not in the thread below (the glide state is per thread), and before
+            // the snap (reading it finishes a running glide, which would skip the animation).
             let inset = monitor_and_frame(drag_h)
                 .map(|(_, wr, fr)| [fr.left - wr.left, fr.top - wr.top, wr.right - fr.right, wr.bottom - fr.bottom])
                 .unwrap_or([0; 4]);
+            snap_to_frac(drag_h, work, frac);
+            // Guard against Windows's own top-edge drag-maximize firing immediately after MOVESIZEEND.
+            let raw = drag_h.0 as isize;
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(40));
                 let hw = HWND(raw as *mut c_void);
