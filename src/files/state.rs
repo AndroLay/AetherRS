@@ -55,6 +55,8 @@ pub struct FmTab {
     pub cur: PIDLIST_ABSOLUTE,
     /// Item selected after navigating to the parent (/select,).
     pub pending: LPITEMIDLIST,
+    /// Attempts left to select `pending`: a big folder lists its files after navigation has finished.
+    pub pending_try: u8,
     pub hist: W12Hist,
     pub hpidl: [PIDLIST_ABSOLUTE; FM_HISTMAX],
     pub hist_pending: bool,

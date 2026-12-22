@@ -553,6 +553,7 @@ pub(crate) fn fm_tab_empty() -> FmTab {
         title: [0u16; 128],
         cur: null_mut(),
         pending: null_mut(),
+        pending_try: 0,
         hist,
         hpidl: [null_mut(); FM_HISTMAX],
         hist_pending: false,
@@ -644,6 +645,29 @@ pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
 }
 
 /// Called from OnNavigationComplete (or deferred MSG_NAV_COMPLETE): sync the tab's PIDL, history, title, and selected item.
+/// Select the item to reveal. Kept until it is really selected (`fm_refresh_selection` tries again).
+pub(crate) fn select_pending(t: &mut FmTab) {
+    if let Some(sv) = fm_current_view(t) {
+        let flags = (SVSI_SELECT.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
+        // SAFETY: pending is a child PIDL owned by the tab.
+        let _ = unsafe { sv.SelectItem(t.pending, flags) };
+    }
+}
+
+/// Runs with every selection check: finish or repeat a pending selection.
+pub(crate) fn retry_pending(t: &mut FmTab, selected: i32) {
+    if t.pending.is_null() || t.hist_pending {
+        return;
+    }
+    if selected > 0 || t.pending_try == 0 {
+        free_pidl(t.pending);
+        t.pending = null_mut();
+        return;
+    }
+    t.pending_try -= 1;
+    select_pending(t);
+}
+
 pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) {
     let Some(pos) = tab_pos(w, id) else {
         return;
@@ -687,12 +711,8 @@ pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) 
         }
         // Item selected after going up to the parent (/select,).
         if !t.pending.is_null() {
-            if let Some(sv) = fm_current_view(t) {
-                let flags = (SVSI_SELECT.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
-                let _ = unsafe { sv.SelectItem(t.pending, flags) };
-            }
-            free_pidl(t.pending);
-            t.pending = null_mut();
+            t.pending_try = 14;
+            select_pending(t);
         }
     }
     if w_himl != 0 {
