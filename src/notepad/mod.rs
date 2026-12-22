@@ -417,6 +417,11 @@ fn editor_sel(ed: HWND) -> (usize, usize) {
     (s0 as usize, s1 as usize)
 }
 
+/// Number of characters in UTF-16 text: a surrogate pair counts once.
+fn count_chars(units: &[u16]) -> usize {
+    units.iter().filter(|&&u| !(0xDC00..=0xDFFF).contains(&u)).count()
+}
+
 /// Zero-based line for a one-based Go To Line number, clamped to the last line.
 /// Zero and bad input map to the first line.
 fn goto_line_index(line1: usize, line_count: usize) -> usize {
@@ -777,7 +782,12 @@ impl AppState {
             let line = SendMessageW(self.editor, EM_LINEFROMCHAR, Some(WPARAM(s1 as usize)), Some(LPARAM(0))).0 as usize;
             let idx = SendMessageW(self.editor, EM_LINEINDEX, Some(WPARAM(line)), Some(LPARAM(0))).0 as usize;
             self.ln = line + 1;
-            self.col = (s1 as usize).saturating_sub(idx) + 1;
+            // The column counts characters, not UTF-16 units, so an emoji is one column.
+            // Only the text up to the caret is read, which keeps this cheap on long files.
+            let mut prefix = vec![0u16; s1 as usize + 1];
+            let got = GetWindowTextW(self.editor, &mut prefix).max(0) as usize;
+            let start = idx.min(got);
+            self.col = count_chars(&prefix[start..got]) + 1;
             self.char_count = GetWindowTextLengthW(self.editor).max(0) as usize;
         }
     }
