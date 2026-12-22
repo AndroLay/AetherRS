@@ -509,6 +509,9 @@ pub struct CalcEngine {
     pub prog_val: i64,
     pub prog_acc: Option<i64>,
     pub history: Vec<(String, String)>,
+    /// Last operator and operand, reused when `=` is pressed again.
+    pub repeat: Option<(Op, f64)>,
+    pub prog_repeat: Option<(Op, i64)>,
     // Converter
     pub conv_kind: ConvKind,
     pub conv_from: usize,
@@ -598,6 +601,8 @@ impl CalcEngine {
             prog_val: 0,
             prog_acc: None,
             history: Vec::new(),
+            repeat: None,
+            prog_repeat: None,
             conv_kind: ConvKind::Length,
             conv_from: 4, // Meters
             conv_to: 5,   // Kilometers
@@ -772,6 +777,8 @@ impl CalcEngine {
         self.error = None;
         self.prog_val = 0;
         self.prog_acc = None;
+        self.repeat = None;
+        self.prog_repeat = None;
     }
 
     pub fn clear_entry(&mut self) {
@@ -841,7 +848,7 @@ impl CalcEngine {
         if self.fresh_input || self.display == "0" {
             self.display = ch.to_string();
             self.fresh_input = false;
-        } else if self.display.len() < 16 {
+        } else if self.display.bytes().filter(u8::is_ascii_digit).count() < 16 {
             self.display.push(ch);
         }
     }
@@ -881,6 +888,8 @@ impl CalcEngine {
         if self.error.is_some() {
             self.clear_all();
         }
+        self.repeat = None;
+        self.prog_repeat = None;
         if self.mode == Mode::Programmer {
             if let (Some(a), Some(prev)) = (self.prog_acc, self.pending) {
                 if !self.fresh_input {
@@ -924,8 +933,18 @@ impl CalcEngine {
             return;
         }
         if self.mode == Mode::Programmer {
-            let (Some(a), Some(op)) = (self.prog_acc, self.pending) else { return };
-            let b = self.prog_val;
+            let (a, op, b) = match (self.prog_acc, self.pending) {
+                (Some(a), Some(op)) => (a, op, self.prog_val),
+                _ => match self.prog_repeat {
+                    Some((op, b)) => (self.prog_val, op, b),
+                    None => return,
+                },
+            };
+            if matches!(op, Op::Div | Op::Mod) && b == 0 {
+                self.error = Some("Cannot divide by zero".into());
+                return;
+            }
+            self.prog_repeat = Some((op, b));
             let res = self.word_size.mask_signed(eval_int(a, b, op));
             let e = format!("{} {} {} =", self.fmt_radix(a, self.radix), op.sym(), self.fmt_radix(b, self.radix));
             let r = self.fmt_radix(res, self.radix);
@@ -939,10 +958,17 @@ impl CalcEngine {
             self.fresh_input = true;
             return;
         }
-        let (Some(a), Some(op)) = (self.acc, self.pending) else { return };
-        let b = self.cur_val();
+        // Pressing = again repeats the last operation on the current value.
+        let (a, op, b) = match (self.acc, self.pending) {
+            (Some(a), Some(op)) => (a, op, self.cur_val()),
+            _ => match self.repeat {
+                Some((op, b)) => (self.cur_val(), op, b),
+                None => return,
+            },
+        };
         match eval_f64(a, b, op) {
             Ok(res) => {
+                self.repeat = Some((op, b));
                 let res_s = fmt_num(res);
                 let e = format!("{} {} {} =", fmt_with_commas(&fmt_num(a)), op.sym(), fmt_with_commas(&fmt_num(b)));
                 self.history.insert(0, (e.clone(), fmt_with_commas(&res_s)));
@@ -973,7 +999,11 @@ impl CalcEngine {
         let from_rad = |r: f64| if self.deg_mode { r.to_degrees() } else { r };
         let res: Result<(String, f64), &'static str> = match kind {
             "pct" => {
-                let base = self.acc.unwrap_or(1.0);
+                // Like Windows: only + and - take a share of the left operand; * / % use x/100.
+                let base = match self.pending {
+                    Some(Op::Add) | Some(Op::Sub) => self.acc.unwrap_or(1.0),
+                    _ => 1.0,
+                };
                 Ok((format!("{x}%"), base * x / 100.0))
             }
             "inv" => if x == 0.0 { Err("Cannot divide by zero") } else { Ok((format!("1/({x})"), 1.0 / x)) },
@@ -1086,7 +1116,9 @@ fn eval_f64(a: f64, b: f64, op: Op) -> Result<f64, String> {
         Op::Add => a + b,
         Op::Sub => a - b,
         Op::Mul => a * b,
-        Op::Div => if b == 0.0 { return Err("Cannot divide by zero".into()); } else { a / b },
+        Op::Div => if b == 0.0 {
+            return Err(if a == 0.0 { "Result is undefined" } else { "Cannot divide by zero" }.into());
+        } else { a / b },
         Op::Pow => a.powf(b),
         Op::Mod => if b == 0.0 { return Err("Cannot divide by zero".into()); } else { a % b },
         _ => a,

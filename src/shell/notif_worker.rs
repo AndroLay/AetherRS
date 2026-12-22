@@ -141,14 +141,14 @@ pub fn clean_source_label(app: &str, aumid: &str, source: &str) -> String {
         return app.trim().to_string();
     }
     if !aumid.trim().is_empty() {
-        let leaf = aumid
-            .rsplit(['\\', '/', '!'])
-            .next()
-            .unwrap_or(aumid)
-            .split('.')
-            .last()
-            .unwrap_or(aumid)
-            .trim();
+        let raw_leaf = aumid.rsplit(['\\', '/', '!']).next().unwrap_or(aumid).trim();
+        // a path AUMID ends in ".exe": keep the file stem, not the extension
+        let leaf = match raw_leaf.len().checked_sub(4) {
+            Some(n) if raw_leaf.is_char_boundary(n) && raw_leaf[n..].eq_ignore_ascii_case(".exe") && n > 0 => {
+                raw_leaf[..n].trim()
+            }
+            _ => raw_leaf.split('.').last().unwrap_or(raw_leaf).trim(),
+        };
         if !leaf.is_empty() {
             return leaf.to_string();
         }
@@ -159,6 +159,11 @@ pub fn clean_source_label(app: &str, aumid: &str, source: &str) -> String {
 /// Return recent notifications (newest first) shared between Taskbar Notification Center and Notch.
 pub fn recent_notifications() -> Vec<NotifRecord> {
     HISTORY.lock().map(|h| h.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Number of history entries, without cloning them (used by per-frame drawing).
+pub fn history_len() -> usize {
+    HISTORY.lock().map(|h| h.len()).unwrap_or(0)
 }
 
 /// Dismiss a single notification by its monotonic record `id` (syncs Taskbar, Notch, and Windows Action Center).

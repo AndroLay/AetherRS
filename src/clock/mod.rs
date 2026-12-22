@@ -109,7 +109,8 @@ struct AlarmItem {
     minute: u16,
     label: String,
     enabled: bool,
-    last_fired_day: u16,
+    /// Year, month and day (YYYYMMDD) of the last firing, so the same day is not repeated.
+    last_fired: u32,
 }
 
 struct WorldCity {
@@ -378,9 +379,10 @@ impl AppState {
             dirty = true;
         }
         let lt = unsafe { GetLocalTime() };
+        let today_key = lt.wYear as u32 * 10000 + lt.wMonth as u32 * 100 + lt.wDay as u32;
         for a in &mut self.alarms {
-            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond <= 1 && a.last_fired_day != lt.wDay {
-                a.last_fired_day = lt.wDay;
+            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond <= 1 && a.last_fired != today_key {
+                a.last_fired = today_key;
                 self.banner = Some(format!("Alarm {:02}:{:02} — {}", a.hour, a.minute, a.label));
                 ring_alert();
                 dirty = true;
@@ -966,7 +968,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     minute: st.new_alarm_m,
                                     label: format!("Alarm {n}"),
                                     enabled: true,
-                                    last_fired_day: 0,
+                                    last_fired: 0,
                                 });
                             }
                             Hit::AlarmToggle(i) => {
@@ -1081,7 +1083,7 @@ fn load_clock_state() -> Option<(Vec<TimerItem>, Vec<AlarmItem>, u64)> {
                         minute: mm % 60,
                         label: (*label).to_string(),
                         enabled: *en == "1",
-                        last_fired_day: 0,
+                        last_fired: 0,
                     });
                 }
             }
@@ -1181,8 +1183,8 @@ pub fn run() -> i32 {
         (
             vec![TimerItem::new("5 min timer", 300), TimerItem::new("15 min timer", 900)],
             vec![
-                AlarmItem { hour: 7, minute: 0, label: "Good morning".into(), enabled: false, last_fired_day: 0 },
-                AlarmItem { hour: 9, minute: 0, label: "Standup".into(), enabled: false, last_fired_day: 0 },
+                AlarmItem { hour: 7, minute: 0, label: "Good morning".into(), enabled: false, last_fired: 0 },
+                AlarmItem { hour: 9, minute: 0, label: "Standup".into(), enabled: false, last_fired: 0 },
             ],
             25u64,
         )
@@ -1245,3 +1247,6 @@ pub fn run() -> i32 {
     STATE.with(|c| *c.borrow_mut() = None);
     0
 }
+
+#[cfg(test)]
+mod tests;

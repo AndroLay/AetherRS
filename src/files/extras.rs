@@ -877,7 +877,7 @@ fn compress_zip(w: &mut FmWin) {
         let p = std::path::Path::new(&paths[0]);
         p.file_stem().or_else(|| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     } else {
-        std::path::Path::new(&dir).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Arsip".into())
+        std::path::Path::new(&dir).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Archive".into())
     };
     let mut zip = std::path::Path::new(&dir).join(format!("{base}.zip"));
     let mut k = 2;
@@ -1049,6 +1049,8 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         FmMenuItem::action(51, "\u{E8EC}", "Top toolbar Tags button", "", w.tags_bar, true),
         FmMenuItem::sep(),
         FmMenuItem::action(10, "\u{E946}", "Properties", "Alt+Enter", false, true),
+        FmMenuItem::action(12, "\u{E8CE}", "Map network drive...", "", false, true),
+        FmMenuItem::action(13, "\u{E8CD}", "Disconnect network drive...", "", false, true),
         FmMenuItem::action(11, "\u{E713}", "Options", "", false, true),
     ]);
 
@@ -1086,6 +1088,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
             crate::files::bar::fm_run_verb(w, bg, &crate::wide::to_wide("properties"));
         }
         11 => folder_options(w),
+        12 | 13 => crate::files::navdrop::network_drive_dialog(w.h, id == 12),
         60..=63 => {
             recycle_cmd(w, id as i64);
         }

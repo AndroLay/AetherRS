@@ -180,8 +180,6 @@ struct DetState {
     /// Name and icon of the open place when it has no folder on disk (This PC, Home, ...).
     place: (String, String),
     place_icon: Option<PlaceIcon>,
-    /// Open, Copy path, Properties.
-    act_rects: [RECT; 3],
 }
 
 static STATES: SyncCell<RefCell<BTreeMap<isize, DetState>>> = SyncCell::new(RefCell::new(BTreeMap::new()));
@@ -568,7 +566,7 @@ fn preview_host_rect(h: HWND) -> RECT {
     let dpi = dpi_of(h);
     let pad = px(12, dpi);
     let top = px(48, dpi);
-    let bot = (rc.bottom - px(122, dpi)).max(top + px(80, dpi));
+    let bot = (rc.bottom - px(78, dpi)).max(top + px(80, dpi));
     RECT {
         left: pad,
         top,
@@ -740,7 +738,6 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     };
     chrome::fill(mem, &RECT { left: 0, top: 0, right: cw, bottom: ch }, p.tabrow);
     st.load_btn_rect = RECT::default();
-    st.act_rects = [RECT::default(); 3];
 
     let (l, r) = (d(12), cw - d(12));
     // Header: view switch and close button.
@@ -799,7 +796,6 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     }
 
     let has_com = st.com_preview.is_some() && st.mode == PaneMode::Details;
-    let sel = st.sel_count > 0;
     let Some(info) = &st.info else { return };
     if has_com {
         // The document preview fills `st.host`; the facts go below it.
@@ -842,32 +838,6 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     chrome::text(mem, &RECT { left: l, top: y, right: r, bottom: y + d(18) }, &kind, p.sub, f.value, left);
     y += d(28);
 
-    // Actions. A folder that is only being viewed is open already.
-    let acts: &[(usize, &str, &str)] = if sel {
-        &[(0, "\u{E8E5}", "Open"), (1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
-    } else {
-        &[(1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
-    };
-    let gap = d(6);
-    let aw = (r - l - gap * (acts.len() as i32 - 1)) / acts.len() as i32;
-    let with_icon = aw >= d(94);
-    for (k, (id, glyph, label)) in acts.iter().enumerate() {
-        let x = l + k as i32 * (aw + gap);
-        let b = RECT { left: x, top: y, right: x + aw, bottom: y + d(32) };
-        st.act_rects[*id] = b;
-        let hot = st.hover_btn == 40 + *id as i32;
-        chrome::round_fill(mem, &b, d(7), p.box_line);
-        chrome::round_fill(mem, &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 }, d(7) - 1, if hot { p.press } else { p.box_fill });
-        if with_icon {
-            let tw = chrome::text_width(mem, &to_wide(label), f.button);
-            let x0 = b.left + (aw - tw - d(20)) / 2;
-            chrome::text(mem, &RECT { left: x0, right: x0 + d(14), ..b }, glyph, p.sub, f.icon, mid);
-            chrome::text(mem, &RECT { left: x0 + d(20), ..b }, label, p.text, f.button, DT_LEFT | DT_VCENTER);
-        } else {
-            chrome::text(mem, &b, label, p.text, f.button, mid | DT_END_ELLIPSIS);
-        }
-    }
-    y += d(44);
     if has_com {
         splitter(st, mem, ch, acc, dpi);
         return;
@@ -1027,11 +997,6 @@ fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
     let lb = st.load_btn_rect;
     if lb.right > lb.left && x >= lb.left && x <= lb.right && y >= lb.top && y <= lb.bottom {
         return 20;
-    }
-    for (i, r) in st.act_rects.iter().enumerate() {
-        if r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
-            return 40 + i as i32;
-        }
     }
     0
 }
@@ -1249,15 +1214,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut mode_switched = None;
             let mut load_heavy_req = None;
             let mut close_frame = None;
-            let mut act = None;
             {
                 let mut states = STATES.borrow_mut();
                 if let Some(st) = states.get_mut(&(h.0 as isize)) {
                     let hit = hit_any(st, x, y);
                     if hit == 30 {
                         close_frame = Some(st.frame);
-                    } else if hit >= 40 {
-                        act = st.info.as_ref().map(|i| (st.frame, hit - 40, i.path.clone(), st.sel_count > 0));
                     } else if hit == 20 {
                         if let Some(info) = &st.info {
                             load_heavy_req = Some((info.path.clone(), st.sel_count, st.folder_items));
@@ -1275,16 +1237,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if let Some(frame) = close_frame {
                 crate::files::app::fm_with_win(frame, |w| crate::files::extras::pane_set(w, false));
-                return LRESULT(0);
-            }
-            if let Some((frame, which, path, selected)) = act {
-                crate::files::app::fm_with_win(frame, |w| match which {
-                    0 => {
-                        crate::files::app::fm_address_run(w, &path);
-                    }
-                    1 => crate::files::extras::copy_path(w),
-                    _ => crate::files::bar::fm_run_verb(w, !selected, &to_wide("properties")),
-                });
                 return LRESULT(0);
             }
             if let Some((p, sel, items)) = load_heavy_req {
@@ -1390,7 +1342,6 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 mode_rects: [RECT::default(); 2],
                 close_rect: RECT::default(),
                 load_btn_rect: RECT::default(),
-                act_rects: [RECT::default(); 3],
                 place: Default::default(),
                 place_icon: None,
             },
