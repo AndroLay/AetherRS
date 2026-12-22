@@ -24,6 +24,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::UI::Controls::{EM_SETCUEBANNER, MARGINS, SetWindowTheme, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -90,11 +91,14 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Encoding {
     Utf8,
     Utf8Bom,
     Utf16Le,
+    Utf16Be,
+    /// System code page (CP_ACP), used for files that are not valid UTF-8 or UTF-16.
+    Ansi,
 }
 
 impl Encoding {
@@ -103,11 +107,13 @@ impl Encoding {
             Encoding::Utf8 => "UTF-8",
             Encoding::Utf8Bom => "UTF-8 with BOM",
             Encoding::Utf16Le => "UTF-16 LE",
+            Encoding::Utf16Be => "UTF-16 BE",
+            Encoding::Ansi => "ANSI",
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Eol {
     Crlf,
     Lf,
@@ -222,44 +228,105 @@ thread_local! {
     static EDIT_LOOK: std::cell::Cell<[(isize, u32, u32, isize); 2]> = const { std::cell::Cell::new([(0, 0, 0, 0); 2]) };
 }
 
+/// Decodes file bytes. Bytes are never replaced silently: anything that is not valid
+/// UTF-8 or UTF-16 is read as ANSI, which saves back to the same bytes.
 fn decode_bytes(raw: &[u8]) -> (String, Encoding, Eol) {
-    let (decoded, enc) = if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        (String::from_utf8_lossy(&raw[3..]).into_owned(), Encoding::Utf8Bom)
-    } else if raw.starts_with(&[0xFF, 0xFE]) && raw.len() >= 2 {
-        let u16s: Vec<u16> = raw[2..]
+    let utf16 = |body: &[u8], be: bool| -> Option<String> {
+        if body.len() % 2 != 0 {
+            return None;
+        }
+        let units: Vec<u16> = body
             .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
             .collect();
-        (String::from_utf16_lossy(&u16s), Encoding::Utf16Le)
-    } else {
-        (String::from_utf8_lossy(raw).into_owned(), Encoding::Utf8)
+        String::from_utf16(&units).ok()
     };
+    let decoded = if let Some(body) = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        std::str::from_utf8(body).ok().map(|s| (s.to_string(), Encoding::Utf8Bom))
+    } else if let Some(body) = raw.strip_prefix(&[0xFF, 0xFE]) {
+        utf16(body, false).map(|s| (s, Encoding::Utf16Le))
+    } else if let Some(body) = raw.strip_prefix(&[0xFE, 0xFF]) {
+        utf16(body, true).map(|s| (s, Encoding::Utf16Be))
+    } else {
+        std::str::from_utf8(raw).ok().map(|s| (s.to_string(), Encoding::Utf8))
+    };
+    let (decoded, enc) = decoded.unwrap_or_else(|| (ansi_to_string(raw), Encoding::Ansi));
     let eol = if decoded.contains("\r\n") || !decoded.contains('\n') { Eol::Crlf } else { Eol::Lf };
     // Normalize to \r\n for Win32 EDIT.
     let norm = decoded.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
     (norm, enc, eol)
 }
 
-fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> Vec<u8> {
+fn ansi_to_string(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    // Each byte yields at most one UTF-16 unit, so a buffer of raw.len() is enough.
+    let mut wide = vec![0u16; raw.len()];
+    let n = unsafe { MultiByteToWideChar(CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), raw, Some(&mut wide)) };
+    if n <= 0 {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    String::from_utf16_lossy(&wide[..n as usize])
+}
+
+/// Returns None when a character has no ANSI form, so the caller can keep the text intact.
+fn ansi_from_str(text: &str) -> Option<Vec<u8>> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = vec![0u8; wide.len() * 2];
+    let mut used = windows::core::BOOL(0);
+    let n = unsafe {
+        WideCharToMultiByte(CP_ACP, 0, &wide, Some(&mut out), windows::core::PCSTR::null(), Some(&mut used as *mut windows::core::BOOL))
+    };
+    if n <= 0 || used.0 != 0 {
+        return None;
+    }
+    out.truncate(n as usize);
+    Some(out)
+}
+
+/// Encodes the text for saving and returns the encoding actually used. ANSI falls back to
+/// UTF-8 when the text has characters that ANSI cannot hold.
+fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) {
     let normalized = match eol {
         Eol::Crlf => text_crlf.to_string(),
         Eol::Lf => text_crlf.replace("\r\n", "\n"),
     };
+    let utf16 = |bom: [u8; 2], be: bool| {
+        let mut out = bom.to_vec();
+        for u in normalized.encode_utf16() {
+            out.extend_from_slice(&if be { u.to_be_bytes() } else { u.to_le_bytes() });
+        }
+        out
+    };
     match enc {
-        Encoding::Utf8 => normalized.into_bytes(),
+        Encoding::Utf8 => (normalized.clone().into_bytes(), Encoding::Utf8),
         Encoding::Utf8Bom => {
             let mut out = vec![0xEF, 0xBB, 0xBF];
             out.extend_from_slice(normalized.as_bytes());
-            out
+            (out, Encoding::Utf8Bom)
         }
-        Encoding::Utf16Le => {
-            let mut out = vec![0xFF, 0xFE];
-            for u in normalized.encode_utf16() {
-                out.extend_from_slice(&u.to_le_bytes());
-            }
-            out
-        }
+        Encoding::Utf16Le => (utf16([0xFF, 0xFE], false), Encoding::Utf16Le),
+        Encoding::Utf16Be => (utf16([0xFE, 0xFF], true), Encoding::Utf16Be),
+        Encoding::Ansi => match ansi_from_str(&normalized) {
+            Some(bytes) => (bytes, Encoding::Ansi),
+            None => (normalized.clone().into_bytes(), Encoding::Utf8),
+        },
     }
+}
+
+/// Writes through a temporary file so a failed save never leaves a truncated file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp-save");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 fn read_edit_text(edit: HWND) -> String {
@@ -649,10 +716,11 @@ impl AppState {
             }
         };
         let doc = &mut self.tabs[self.active];
-        let bytes = encode_text(&doc.text, doc.encoding, doc.eol);
-        if std::fs::write(&path, &bytes).is_ok() {
+        let (bytes, used) = encode_text(&doc.text, doc.encoding, doc.eol);
+        if write_atomic(&path, &bytes).is_ok() {
             doc.path = Some(path);
             doc.dirty = false;
+            doc.encoding = used;
             self.update_title();
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
             true
@@ -1156,6 +1224,20 @@ fn run_command(id: usize) {
     }
 }
 
+/// Asks about every tab with unsaved changes. Returns false if the user cancels one of them.
+fn confirm_all_tabs() -> bool {
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            for i in 0..st.tabs.len() {
+                if !st.confirm_close_tab(i) {
+                    return false;
+                }
+            }
+        }
+        true
+    })
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // A text box repainting during a resize asks for its colors while the state is in use.
     if msg == WM_CTLCOLOREDIT && STATE.with(|c| c.try_borrow().is_err()) {
@@ -1169,6 +1251,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
+        // Do not let the session end while unsaved tabs may be waiting for an answer.
+        if msg == WM_QUERYENDSESSION {
+            return LRESULT(0);
+        }
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
@@ -1379,17 +1465,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
-        WM_CLOSE => {
-            let can_close = STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    for i in 0..st.tabs.len() {
-                        if !st.confirm_close_tab(i) {
-                            return false;
+        WM_QUERYENDSESSION => {
+            // Logoff or shutdown does not send WM_CLOSE, so ask about unsaved tabs here.
+            // Returning 0 cancels the shutdown.
+            let ok = confirm_all_tabs();
+            if ok {
+                STATE.with(|c| {
+                    if let Some(st) = c.borrow().as_ref() {
+                        if st.persist_session {
+                            save_notepad_session(&st.tabs);
                         }
                     }
-                }
-                true
-            });
+                });
+            }
+            return LRESULT(ok as isize);
+        }
+        WM_CLOSE => {
+            let can_close = confirm_all_tabs();
             if can_close {
                 STATE.with(|c| {
                     if let Some(st) = c.borrow().as_ref() {
@@ -1724,3 +1816,6 @@ pub fn run() -> i32 {
     unsafe { CoUninitialize() };
     0
 }
+
+#[cfg(test)]
+mod tests;
