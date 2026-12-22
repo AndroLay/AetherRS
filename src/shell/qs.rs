@@ -209,6 +209,13 @@ pub fn qs_vlayout(dpi: i32, work_h: i32, has_bri: bool) -> QsVLayout {
     QsVLayout { vp_top, vp_h, content_h, tail, total_h: vp_top + vp_h + tail }
 }
 
+/// Slider track (left, right) in px for a row of content width `cw`; the label sits left of it
+/// and the percent text in the last 50 px. Drawing and hit testing both use these columns.
+pub fn qs_slider_cols(dpi: i32, cw: i32) -> (i32, i32) {
+    let p = |v: i32| (v as f32 * dpi as f32 / 96.0).round() as i32;
+    (p(QS_PAD) + p(118), cw - p(QS_PAD) - p(50))
+}
+
 fn qs_clamp_scroll() {
     let m = qs_max_scroll();
     QS_SCROLL.set(QS_SCROLL.get().clamp(0, m));
@@ -1221,8 +1228,9 @@ fn qs_slider(
         c.text,
         1.0,
     );
-    let trk_l = (pad + sd(118)) as f32;
-    let trk_r = (cw - pad - sd(50)) as f32;
+    let (trk_li, trk_ri) = qs_slider_cols(s(96.0), cw);
+    let trk_l = trk_li as f32;
+    let trk_r = trk_ri as f32;
     QS_TRK_L.set(trk_l);
     QS_TRK_R.set(trk_r);
     pan_hit(trk_l - sf(10.0), tf, trk_r + sf(10.0), bf, track_id);

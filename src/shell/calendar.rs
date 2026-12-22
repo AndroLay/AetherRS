@@ -746,7 +746,9 @@ pub fn cal_activate(id: i32) {
                 CAL_NOTIF_LAST_CLICK.set((0, 0));
                 if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
                     super::panel::panel_close();
-                    super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+                    if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+                super::notch::notch_missing_app(&n.app);
+            }
                     return;
                 }
             } else {
@@ -762,7 +764,9 @@ pub fn cal_activate(id: i32) {
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
             super::panel::panel_close();
-            super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+            if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+                super::notch::notch_missing_app(&n.app);
+            }
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_OPEN..PAN_ID_CAL_NOTIF_OPEN + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -770,7 +774,9 @@ pub fn cal_activate(id: i32) {
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
             super::panel::panel_close();
-            super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source);
+            if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+                super::notch::notch_missing_app(&n.app);
+            }
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_COPY..PAN_ID_CAL_NOTIF_COPY + CAL_NOTIF_VIS_MAX).contains(&id) {

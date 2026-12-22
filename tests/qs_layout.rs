@@ -69,3 +69,21 @@ fn grid_height_matches_six_rows_at_every_scale() {
         assert!((l.content_h - expect).abs() <= 6, "dpi {dpi}: grid {} expected about {expect}", l.content_h);
     }
 }
+
+// Slider rows: label, track and percent text must not overlap and must fit the panel width.
+#[test]
+fn slider_track_sits_between_label_and_percent() {
+    use aether_rs::shell::qs::qs_slider_cols;
+    // 340 and 420 logical px: narrow and wide panel content widths
+    for dpi in DPIS {
+        for w in [340, 420] {
+            let cw = px(w, dpi);
+            let (l, r) = qs_slider_cols(dpi, cw);
+            let label_end = px(16, dpi) + px(112, dpi);
+            let pct_start = cw - px(16, dpi) - px(50, dpi);
+            assert!(l >= label_end, "dpi {dpi} w {w}: track {l} starts inside label ending at {label_end}");
+            assert!(r <= pct_start, "dpi {dpi} w {w}: track {r} overlaps percent at {pct_start}");
+            assert!(r - l >= px(80, dpi), "dpi {dpi} w {w}: track too short ({})", r - l);
+        }
+    }
+}

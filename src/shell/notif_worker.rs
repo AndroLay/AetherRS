@@ -70,8 +70,41 @@ pub struct NotifRecord {
 const MAX_HISTORY: usize = 50;
 static NEXT_NOTIF_ID: AtomicU64 = AtomicU64::new(1);
 static HISTORY: Mutex<VecDeque<NotifRecord>> = Mutex::new(VecDeque::new());
-static DISMISSED_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static DISMISSED_KEYS: LazyLock<Mutex<DismissedKeys>> = LazyLock::new(|| Mutex::new(DismissedKeys::default()));
 static PENDING_WIN_REMOVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Upper bound for remembered dismissals; the oldest entry is dropped first when full.
+const MAX_DISMISSED_KEYS: usize = 512;
+
+/// Dismissed notification keys, bounded and ordered so old entries age out first.
+#[derive(Default)]
+pub struct DismissedKeys {
+    order: VecDeque<String>,
+    set: HashSet<String>,
+}
+
+impl DismissedKeys {
+    pub fn insert(&mut self, key: String) {
+        if key.is_empty() || self.set.contains(&key) {
+            return;
+        }
+        if self.order.len() >= MAX_DISMISSED_KEYS {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        self.set.insert(key.clone());
+        self.order.push_back(key);
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.set.contains(key)
+    }
+
+    pub fn snapshot(&self) -> HashSet<String> {
+        self.set.clone()
+    }
+}
 
 /// Convert Unix epoch milliseconds into Windows FILETIME (100ns UTC ticks since 1601-01-01) and local stamp.
 fn epoch_ms_to_stamp(epoch_ms: i64) -> String {
@@ -266,7 +299,9 @@ pub fn clear_notifications() {
     }
     if !keys.is_empty() {
         if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            dk.extend(keys);
+            for k in keys {
+                dk.insert(k);
+            }
         }
     }
     if !win_ids.is_empty() {
@@ -350,17 +385,19 @@ fn exe_stem_of_pid(pid: u32) -> Option<String> {
 /// Interactively focus or launch the source application of a notification.
 /// Handles NectarLink desktop/tray activation, running Win32/UWP/Electron windows, Windows Security,
 /// and `shell:AppsFolder\<aumid>` cleanly — never falling back to broken `ms-actioncenter:`.
-pub fn open_notification_app(app: &str, aumid: &str) {
-    open_notification_source(app, aumid, "");
+pub fn open_notification_app(app: &str, aumid: &str) -> bool {
+    open_notification_source(app, aumid, "")
 }
 
-pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
+/// Returns false when there is no running window and no launch target left,
+/// so the caller can tell the user the app is no longer installed.
+pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
     let is_nl = source.eq_ignore_ascii_case("nectarlink")
         || aumid.to_ascii_lowercase().contains("nectarlink")
         || app.to_ascii_lowercase().contains("nectarlink");
     if is_nl {
         launch_nectarlink();
-        return;
+        return true;
     }
 
     let app_low = app.trim().to_ascii_lowercase();
@@ -406,7 +443,7 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
                         let _ = unsafe { ShowWindow(h, SW_RESTORE) };
                     }
                     super::core_c3::activate_window(h);
-                    return;
+                    return true;
                 }
             }
             h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
@@ -416,19 +453,21 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
     // 2. Special Windows Security toast handler.
     if aumid_low.contains("securitycenter") || aumid_low.contains("defender") || app_low.contains("windows security") {
         super::hotkeys::shell_open("windowsdefender:");
-        return;
+        return true;
     }
 
     // 3. Launch via AppsFolder AUMID if available.
     if !aumid.is_empty() {
         super::hotkeys::shell_open(&format!("shell:AppsFolder\\{aumid}"));
-        return;
+        return true;
     }
 
     // 4. Fallback: try direct launch if app string looks like a path or URI.
     if !app.trim().is_empty() && (app.contains('\\') || app.contains(':')) {
         super::hotkeys::shell_open(app.trim());
+        return true;
     }
+    false
 }
 
 fn wake() {
@@ -1032,7 +1071,7 @@ fn poll_nectarlink_history(
     if parsed.is_empty() {
         return;
     }
-    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.clone()).unwrap_or_default();
+    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot()).unwrap_or_default();
     if initial {
         if let Ok(mut hist) = HISTORY.lock() {
             for item in parsed {
