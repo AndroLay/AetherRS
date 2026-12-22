@@ -103,6 +103,10 @@ struct SbState {
     scroll_to: f32,
     scroll_t: Option<std::time::Instant>,
     tracking: bool,
+    /// Row under a drag, -1 for none.
+    drop_row: i32,
+    /// Row the keyboard is on while the sidebar has focus.
+    key_row: i32,
     /// System image list with the small icons (HIMAGELIST).
     himl: isize,
     dark: bool,
@@ -136,7 +140,7 @@ unsafe fn pidl_to_bytes(pidl: *const ITEMIDLIST) -> Option<Vec<u8>> {
     Some(slice.to_vec())
 }
 
-unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
+pub(crate) unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
     if bytes.len() < 2 {
         return std::ptr::null_mut();
     }
@@ -560,6 +564,50 @@ fn detect_cloud_dirs() -> Vec<(String, String)> {
     found
 }
 
+/// Posted to the sidebar when the pinned folders turn out to differ from the remembered ones.
+const MSG_PINS: u32 = 0x8000 + 0x31;
+
+static PINS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Pinned folders as last seen. Asking Windows takes up to 0.3 s, so windows open with the remembered list
+/// and `check_pins` corrects it in the background.
+fn known_pins() -> Vec<String> {
+    let mut g = PINS.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(|| {
+        crate::reg::get_string(r"Software\AetherRS\Files", "Pins")
+            .unwrap_or_default()
+            .split('|')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .clone()
+}
+
+fn check_pins(h: HWND) {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    let h = h.0 as isize;
+    std::thread::spawn(move || {
+        // SAFETY: COM is initialized and released on this thread; posting to a closed window just fails.
+        let now = unsafe {
+            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+                return;
+            }
+            let v = crate::files::ops::pinned_folders();
+            CoUninitialize();
+            v
+        };
+        if now == known_pins() {
+            return;
+        }
+        let _ = crate::reg::set_string(r"Software\AetherRS\Files", "Pins", &now.join("|"));
+        *PINS.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(h as *mut c_void)), MSG_PINS, WPARAM(0), LPARAM(0))
+        };
+    });
+}
+
 fn build_roots() -> Vec<TreeNode> {
     let mut roots = Vec::new();
 
@@ -590,6 +638,27 @@ fn build_roots() -> Vec<TreeNode> {
                 children: Vec::new(),
             });
         }
+    }
+    // Folders the user pinned to Quick access, after the standard ones.
+    for p in known_pins() {
+        let known = qa_kids.iter().any(|k| k.path.as_deref().is_some_and(|q| q.eq_ignore_ascii_case(p.trim_end_matches('\\'))));
+        let path = Path::new(&p);
+        if known || !path.is_dir() {
+            continue;
+        }
+        qa_kids.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
+            label: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone()),
+            glyph: "\u{E8B7}",
+            has_children: dir_has_subdirs(&p),
+            path: Some(p),
+            pidl: None,
+            drive_space: None,
+            expanded: false,
+            loaded: false,
+            children: Vec::new(),
+        });
     }
     roots.push(TreeNode {
             icon: ICON_UNSET,
@@ -826,32 +895,201 @@ fn node_mut<'a>(roots: &'a mut [TreeNode], path: &[usize]) -> Option<&'a mut Tre
     Some(cur)
 }
 
+/// Read a node's subfolders the first time it is opened.
+fn load_children(n: &mut TreeNode) {
+    if n.loaded || !n.has_children {
+        return;
+    }
+    n.children = match (&n.path, &n.pidl) {
+        (Some(p), _) if p.starts_with("shell:::") => Vec::new(),
+        (Some(p), _) => load_fs_children(p),
+        (None, Some(pb)) => load_shell_children(pb, false),
+        _ => Vec::new(),
+    };
+    n.loaded = true;
+    n.has_children = !n.children.is_empty();
+}
+
 fn toggle_expand(st: &mut SbState, row_idx: usize) {
     let Some(idx_path) = st.flat.get(row_idx).map(|r| r.index_path.clone()) else { return };
     if let Some(n) = node_mut(&mut st.roots, &idx_path) {
-        if !n.has_children {
-            return;
-        }
-        if !n.expanded && !n.loaded {
-            n.children = if let Some(ref p) = n.path {
-                if p.starts_with("shell:::") {
-                    Vec::new()
-                } else {
-                    load_fs_children(p)
-                }
-            } else if let Some(ref pb) = n.pidl {
-                load_shell_children(pb, false)
-            } else {
-                Vec::new()
-            };
-            n.loaded = true;
-            n.has_children = !n.children.is_empty();
-        }
+        load_children(n);
         if n.has_children {
             n.expanded = !n.expanded;
         }
     }
     rebuild_flat(st);
+}
+
+/// Build the tree again but keep the branches the user opened or closed.
+fn rebuild_roots(st: &mut SbState) {
+    fn key(parent: &str, n: &TreeNode) -> String {
+        // Tag labels carry a count that changes; their path does not.
+        format!("{parent}/{}", n.path.as_deref().unwrap_or(&n.label))
+    }
+    fn collect(nodes: &[TreeNode], parent: &str, out: &mut BTreeMap<String, bool>) {
+        for n in nodes.iter().filter(|n| n.has_children) {
+            let k = key(parent, n);
+            collect(&n.children, &k, out);
+            out.insert(k, n.expanded);
+        }
+    }
+    fn apply(nodes: &mut [TreeNode], parent: &str, open: &BTreeMap<String, bool>) {
+        for n in nodes.iter_mut() {
+            let k = key(parent, n);
+            if let Some(&e) = open.get(&k) {
+                if e {
+                    load_children(n);
+                }
+                n.expanded = e && n.has_children;
+            }
+            apply(&mut n.children, &k, open);
+        }
+    }
+    let mut open = BTreeMap::new();
+    collect(&st.roots, "", &mut open);
+    st.roots = build_roots();
+    apply(&mut st.roots, "", &open);
+    rebuild_flat(st);
+}
+
+/// A sidebar row as seen by drag and drop and the right-click menu.
+pub(crate) struct Node {
+    pub index: i32,
+    pub label: String,
+    pub path: Option<String>,
+    pub pidl: Option<Vec<u8>>,
+    pub has_children: bool,
+    pub expanded: bool,
+    pub removable: bool,
+    pub is_pc: bool,
+    pub is_network: bool,
+}
+
+fn node_of(st: &mut SbState, index: i32) -> Option<Node> {
+    let row = st.flat.get(usize::try_from(index).ok()?)?;
+    let (ip, depth) = (row.index_path.clone(), row.depth);
+    let n = node_mut(&mut st.roots, &ip)?;
+    Some(Node {
+        index,
+        label: n.label.clone(),
+        path: n.path.clone(),
+        pidl: n.pidl.clone(),
+        has_children: n.has_children,
+        expanded: n.expanded,
+        removable: matches!(n.glyph, "\u{E88E}" | "\u{E958}"),
+        is_pc: depth == 0 && n.glyph == "\u{E7F4}",
+        is_network: n.glyph == "\u{E968}",
+    })
+}
+
+/// The row at client height `y`.
+pub(crate) fn node_at(h: HWND, y: i32) -> Option<Node> {
+    let mut states = STATES.borrow_mut();
+    let st = states.get_mut(&(h.0 as isize))?;
+    let i = hit_row(st, y, dpi_of(h));
+    node_of(st, i)
+}
+
+pub(crate) fn set_drop_row(h: HWND, row: i32) {
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        if st.drop_row == row {
+            return;
+        }
+        st.drop_row = row;
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+pub(crate) fn toggle_row(h: HWND, row: i32) {
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        toggle_expand(st, row.max(0) as usize);
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+pub(crate) fn expand_row(h: HWND, row: i32) {
+    let closed = STATES.borrow().get(&(h.0 as isize)).is_some_and(|st| st.flat.get(row.max(0) as usize).is_some_and(|r| !r.expanded));
+    if closed {
+        toggle_row(h, row);
+    }
+}
+
+/// Give the sidebar the keyboard, starting on the open folder.
+pub(crate) fn focus(h: HWND) {
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        let at = st.flat.iter().position(|r| path_matches(&st.active_path, r.path.as_deref()));
+        st.key_row = at.unwrap_or(0) as i32;
+    }
+    // SAFETY: h is our window.
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(h));
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// Keys the sidebar uses itself while it has the focus.
+pub(crate) fn wants_key(vk: u32) -> bool {
+    // Enter, Space, End, Home, arrows, and the menu key.
+    matches!(vk, 0x0D | 0x20 | 0x23 | 0x24 | 0x25..=0x28 | 0x5D)
+}
+
+/// Explorer's tree keys: Up/Down move, Right/Left open and close, Enter goes there.
+fn on_key(h: HWND, vk: u32) {
+    let dpi = dpi_of(h);
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(h, &mut rc) };
+    let mut go = None;
+    let mut menu = None;
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        let last = st.flat.len() as i32 - 1;
+        if last < 0 {
+            return;
+        }
+        let cur = st.key_row.clamp(0, last);
+        let row = &st.flat[cur as usize];
+        let (depth, has, open) = (row.depth, row.has_children, row.expanded);
+        st.key_row = match vk {
+            0x26 => (cur - 1).max(0),
+            0x28 => (cur + 1).min(last),
+            0x24 => 0,
+            0x23 => last,
+            0x27 if has && !open => {
+                toggle_expand(st, cur as usize);
+                cur
+            }
+            0x27 if has => (cur + 1).min(last),
+            0x25 if has && open => {
+                toggle_expand(st, cur as usize);
+                cur
+            }
+            // Left on a closed row: its parent.
+            0x25 => (0..cur).rev().find(|&i| st.flat[i as usize].depth < depth).unwrap_or(cur),
+            _ => cur,
+        };
+        // Keep the row in view.
+        let top: i32 = px(6, dpi) + st.flat[..st.key_row as usize].iter().map(|r| row_h(r, dpi)).sum::<i32>();
+        let bottom = top + row_h(&st.flat[st.key_row as usize], dpi);
+        let max = (total_height(&st.flat, dpi) - rc.bottom).max(0);
+        let s = if top < st.scroll { top - px(6, dpi) } else if bottom > st.scroll + rc.bottom { bottom - rc.bottom + px(6, dpi) } else { st.scroll };
+        st.scroll = s.clamp(0, max);
+        st.scroll_f = st.scroll as f32;
+        st.scroll_to = st.scroll_f;
+        let frame = st.frame;
+        let key_row = st.key_row;
+        match vk {
+            0x0D | 0x20 => go = node_of(st, key_row).map(|n| (frame, n)),
+            0x5D => menu = node_of(st, key_row).map(|n| (frame, n, POINT { x: px(40, dpi), y: bottom - st.scroll })),
+            _ => {}
+        }
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    if let Some((frame, n)) = go {
+        navigate_node(frame, n.path, n.pidl, false);
+    }
+    if let Some((frame, n, at)) = menu {
+        crate::files::navdrop::sidebar_menu(h, frame, n, at);
+    }
 }
 
 pub(crate) fn fmt_gb(bytes: u64) -> String {
@@ -936,6 +1174,7 @@ fn paint(h: HWND, dc: HDC) {
         let _ = unsafe { ImageList_GetIconSize(HIMAGELIST(st.himl), Some(&mut iw), Some(&mut ih)) };
     }
 
+    let focused = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == h;
     let pad_x = px(8, dpi);
     let left_mid = DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS;
     let mut cy = px(6, dpi) - st.scroll;
@@ -966,6 +1205,17 @@ fn paint(h: HWND, dc: HDC) {
             chrome::round_fill(mem, &bx, px(7, dpi), chrome::blend(p.tabrow, acc, if dark { 0.20 } else { 0.14 }));
         } else if is_hot {
             chrome::round_fill(mem, &bx, px(7, dpi), p.hover);
+        }
+        let ring = |c: u32, inner: u32| {
+            chrome::round_fill(mem, &bx, px(7, dpi), c);
+            let e = px(2, dpi).max(1);
+            let r = RECT { left: bx.left + e, top: bx.top + e, right: bx.right - e, bottom: bx.bottom - e };
+            chrome::round_fill(mem, &r, px(7, dpi) - e, inner);
+        };
+        if st.drop_row == i as i32 {
+            ring(acc, chrome::blend(p.tabrow, acc, 0.28));
+        } else if focused && st.key_row == i as i32 {
+            ring(p.sub, if active { chrome::blend(p.tabrow, acc, if dark { 0.20 } else { 0.14 }) } else { p.tabrow });
         }
         if active {
             let mid = (bx.top + bx.bottom) / 2;
@@ -1048,7 +1298,7 @@ fn paint(h: HWND, dc: HDC) {
     }
 }
 
-fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Option<Vec<u8>>, new_tab: bool) {
+pub(crate) fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Option<Vec<u8>>, new_tab: bool) {
     crate::files::app::fm_with_win(frame, |w| {
         if let Some(ref p) = path {
             if new_tab {
@@ -1301,6 +1551,34 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
+        0x0205 /* WM_RBUTTONUP */ => {
+            let at = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let frame = STATES.borrow().get(&(h.0 as isize)).map(|st| st.frame);
+            if let (Some(frame), Some(n)) = (frame, node_at(h, at.y)) {
+                crate::files::navdrop::sidebar_menu(h, frame, n, at);
+            }
+            return LRESULT(0);
+        }
+        0x0100 /* WM_KEYDOWN */ => {
+            on_key(h, wp.0 as u32);
+            return LRESULT(0);
+        }
+        0x0007 | 0x0008 /* WM_SETFOCUS, WM_KILLFOCUS */ => {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+        MSG_PINS => {
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                rebuild_roots(st);
+            }
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        0x0002 /* WM_DESTROY */ => crate::files::navdrop::revoke(h),
+        0x002B | 0x002C | 0x0117 | 0x0120 => {
+            if let Some(r) = crate::files::navdrop::menu_msg(msg, wp, lp) {
+                return r;
+            }
+        }
         WM_NCDESTROY => {
             STATES.borrow_mut().remove(&(h.0 as isize));
         }
@@ -1353,12 +1631,16 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
             scroll_to: 0.0,
             scroll_t: None,
             tracking: false,
+            drop_row: -1,
+            key_row: -1,
             himl: 0,
             dark,
             accent,
         };
         rebuild_flat(&mut st);
         STATES.borrow_mut().insert(h.0 as isize, st);
+        crate::files::navdrop::register(h, true);
+        check_pins(h);
     }
     h
 }
@@ -1396,8 +1678,137 @@ pub(crate) fn refresh_drives(h: HWND) {
         return;
     }
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-        st.roots = build_roots();
-        rebuild_flat(st);
+        rebuild_roots(st);
     }
+    check_pins(h);
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::POINTL;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::System::Ole::{OleInitialize, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, DispatchMessageW, PeekMessageW, SetWindowPos, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOZORDER, WS_POPUP};
+
+    fn dir_node(label: &str, path: &Path) -> TreeNode {
+        let p = path.to_string_lossy().into_owned();
+        TreeNode {
+            icon: -1,
+            tint: 0,
+            label: label.into(),
+            glyph: "\u{E8B7}",
+            has_children: dir_has_subdirs(&p),
+            path: Some(p),
+            pidl: None,
+            drive_space: None,
+            expanded: false,
+            loaded: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// A never shown sidebar holding only `nodes`.
+    fn sidebar_with(nodes: Vec<TreeNode>) -> (HWND, HWND) {
+        unsafe {
+            let _ = OleInitialize(None);
+            let frame = CreateWindowExW(
+                WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 400, 400, None, None, None, None,
+            )
+            .unwrap();
+            let h = create(frame, true, COLORREF(0));
+            let _ = SetWindowPos(h, None, 0, 0, 300, 400, SWP_NOZORDER | SWP_NOACTIVATE);
+            let mut s = STATES.borrow_mut();
+            let st = s.get_mut(&(h.0 as isize)).unwrap();
+            st.roots = nodes;
+            rebuild_flat(st);
+            (frame, h)
+        }
+    }
+
+    fn screen_of_row(h: HWND, row: i32) -> POINTL {
+        let dpi = dpi_of(h);
+        let mut p = POINT { x: px(60, dpi), y: px(6, dpi) + px(32, dpi) * row + px(16, dpi) };
+        let _ = unsafe { ClientToScreen(h, &mut p) };
+        POINTL { x: p.x, y: p.y }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("aether-side-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn dropping_a_file_on_a_row_copies_it_there() {
+        let d = scratch("drop");
+        let (a, b, src) = (d.join("a"), d.join("b"), d.join("note.txt"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(&src, b"hello").unwrap();
+        let (frame, h) = sidebar_with(vec![dir_node("a", &a), dir_node("b", &b)]);
+        let t = crate::files::navdrop::new_target(h, true);
+        let data = crate::files::openwith::data_object_for_path(&src).unwrap();
+        let both = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0);
+        const CTRL_LEFT: MODIFIERKEYS_FLAGS = MODIFIERKEYS_FLAGS(0x0008 | 0x0001);
+        unsafe {
+            let mut e = both;
+            t.DragEnter(&data, CTRL_LEFT, screen_of_row(h, 0), &mut e).unwrap();
+            assert_eq!(e, DROPEFFECT_COPY);
+            assert_eq!(STATES.borrow().get(&(h.0 as isize)).unwrap().drop_row, 0);
+            e = both;
+            t.DragOver(CTRL_LEFT, screen_of_row(h, 1), &mut e).unwrap();
+            assert_eq!(STATES.borrow().get(&(h.0 as isize)).unwrap().drop_row, 1);
+            // Below the last row nothing accepts the drop.
+            e = both;
+            t.DragOver(CTRL_LEFT, screen_of_row(h, 8), &mut e).unwrap();
+            assert_eq!(e.0, 0);
+            e = both;
+            t.DragOver(CTRL_LEFT, screen_of_row(h, 1), &mut e).unwrap();
+            e = both;
+            t.Drop(&data, MODIFIERKEYS_FLAGS(0x0008), screen_of_row(h, 1), &mut e).unwrap();
+            // The shell copies in the background.
+            for _ in 0..100 {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                if b.join("note.txt").exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert_eq!(std::fs::read(b.join("note.txt")).unwrap(), b"hello");
+            assert!(src.exists() && !a.join("note.txt").exists());
+            assert_eq!(STATES.borrow().get(&(h.0 as isize)).unwrap().drop_row, -1);
+            let _ = DestroyWindow(frame);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn arrow_keys_open_and_close_branches() {
+        let d = scratch("keys");
+        std::fs::create_dir_all(d.join("a").join("inner")).unwrap();
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        let (frame, h) = sidebar_with(vec![dir_node("a", &d.join("a")), dir_node("b", &d.join("b"))]);
+        let state = || STATES.borrow().get(&(h.0 as isize)).map(|s| (s.key_row, s.flat.len())).unwrap();
+        STATES.borrow_mut().get_mut(&(h.0 as isize)).unwrap().key_row = 0;
+        on_key(h, 0x27); // Right opens
+        assert_eq!(state(), (0, 3));
+        on_key(h, 0x27); // Right again enters
+        assert_eq!(state(), (1, 3));
+        on_key(h, 0x25); // Left goes to the parent
+        assert_eq!(state(), (0, 3));
+        on_key(h, 0x25); // Left closes
+        assert_eq!(state(), (0, 2));
+        on_key(h, 0x23);
+        on_key(h, 0x28); // Down stops at the end
+        assert_eq!(state(), (1, 2));
+        let _ = unsafe { DestroyWindow(frame) };
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -394,6 +394,22 @@ fn fm_handle_key(msg: &MSG) -> bool {
         }
         return false;
     }
+    // F6 moves between the sidebar and the file list. The sidebar keeps its own keys, and commands that act on
+    // the selected files (Delete, F2, ...) must not run while it has the focus.
+    let in_side = !w.sidebar.0.is_null() && msg.hwnd == w.sidebar;
+    if vk == 0x75 && plain {
+        if in_side {
+            if let Some(t) = fm_active(w) {
+                fm_focus_view(t);
+            }
+        } else if w.side_px > 0 {
+            crate::files::sidebar::focus(w.sidebar);
+        }
+        return true;
+    }
+    if in_side && plain && (crate::files::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
+        return !crate::files::sidebar::wants_key(vk);
+    }
     // Explorer shortcuts take precedence (2026-11-26): F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
     // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
     // split view Ctrl+Shift+S, duplicate Ctrl+Shift+D, rating Alt+0..5.
@@ -590,6 +606,9 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if in_edit {
+        return false;
+    }
+    if in_side {
         return false;
     }
     match fm_active(w) {

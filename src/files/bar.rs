@@ -935,6 +935,7 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
     }
 
     w.sidebar = crate::files::sidebar::create(w.h, w.dark, w.accent);
+    crate::files::navdrop::register(w.h, false);
     w.details_pane = crate::files::details::create(w.h, w.dark, w.accent);
 
     unsafe {
