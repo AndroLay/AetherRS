@@ -698,9 +698,13 @@ fn capabilities_key(app: &App) -> String {
     format!(r"Software\AetherRS\{}\Capabilities", app.name.trim_start_matches("AetherRS ").replace(' ', ""))
 }
 
+/// Command line Windows runs to open a file with the app.
+fn open_command(app: &App) -> String {
+    format!("\"{}\" \"%1\"", exe_path(app).display())
+}
+
 fn register(app: &App) {
-    let exe = exe_path(app).to_string_lossy().into_owned();
-    let cmd = format!("\"{exe}\" \"%1\"");
+    let cmd = open_command(app);
     let set = crate::reg::set_string;
     for t in app.types {
         let pid = format!(r"{CLASSES}\{}", t.progid);
@@ -743,7 +747,12 @@ pub fn sync() {
     let dir = crate::aether_settings::model::install_dir();
     let state: Vec<String> = APPS.iter().map(|a| format!("{}={}", a.key, enabled(a) as u8)).collect();
     let stamp = format!("3|{}|{}", dir.display(), state.join(","));
-    if crate::reg::get_string(crate::reg::OUR_KEY, STAMP).as_deref() == Some(stamp.as_str()) {
+    // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later.
+    let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {
+        let cmd = crate::reg::get_string(&format!(r"{CLASSES}\Applications\{}\shell\open\command", a.exe), "");
+        cmd.is_some_and(|c| c.eq_ignore_ascii_case(&open_command(a)))
+    });
+    if intact && crate::reg::get_string(crate::reg::OUR_KEY, STAMP).as_deref() == Some(stamp.as_str()) {
         return;
     }
     for a in APPS {

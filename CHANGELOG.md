@@ -22,6 +22,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Volume Mixer** listed real apps as "System Sounds" with a generic icon. It now shows each app's name and icon.
 - **Animations "Off"** now also applies to the desktop menu fade, taskbar hover, and scrolling in Start's app list.
 - **Idle CPU**: the shell opened every visible window's process twice a second to look for stuck Windows dialogs; it now does so every 3 seconds, and still checks new windows right away.
+- **Open With started old copies**: when another AetherRS folder had taken over the Photos, Media Player, or Notepad handlers, they were never corrected. The shell now verifies them at startup and repairs them.
 - **Diagonal lines** in app icons were drawn as solid blocks.
 - **Layout**: Calculator keys scale with the window, Task Manager's name column uses the free width, and the Clock's Focus label is centered.
 - **Settings "Reset this page"** skipped sliders (opacity), so those pages never went back to default.
