@@ -35,6 +35,8 @@ const T_INIT: usize = 3;
 const T_HEAVY: usize = 4;
 const T_SCROLL: usize = 5;
 const WM_TRAY: u32 = WM_APP + 10;
+/// Posted by End task when Windows processes are selected; wparam = 1 for the tree.
+pub(super) const WM_END_CONFIRM: u32 = WM_APP + 11;
 const TRAY_ID: u32 = 1;
 const ID_SEARCH: usize = 100;
 const ID_RUN: usize = 101;
@@ -952,6 +954,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.nav_wide = false;
                 }
             });
+            redraw(h);
+            LRESULT(0)
+        }
+        WM_END_CONFIRM => {
+            // Shown here, outside any app borrow, because the modal dialog pumps messages.
+            let msg = crate::wide::to_wide_z("Ending a Windows process can make Windows unstable or shut it down, and unsaved data may be lost.\n\nEnd this process anyway?");
+            let cap = crate::wide::to_wide_z("Task Manager");
+            // SAFETY: local strings live for the duration of the dialog.
+            let r = unsafe { MessageBoxW(Some(h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+            if r == IDYES {
+                let tree = wp.0 != 0;
+                with_app(|a| a.end_task_confirmed(tree));
+            }
             redraw(h);
             LRESULT(0)
         }
