@@ -1,7 +1,8 @@
 //! File search matching (`fastsearch`) with realistic names. Pure: no index, no disk.
 //! Run with `cargo test --test search_rank`.
 
-use aether_rs::fastsearch::{filter_query_matches, filter_query_matches_with_size};
+use aether_rs::fastsearch::{filter_query_matches, filter_query_matches_with_size, name_relevance};
+use aether_rs::search::{w12_search_build_fields, w12_search_make_query, w12_search_score, W12SearchQuery};
 
 /// Matches `name` in folder `dir` for `query`, with the same lowercasing the window applies.
 fn hit(name: &str, dir: &str, query: &str) -> bool {
@@ -84,4 +85,58 @@ fn quoted_phrase_keeps_word_order() {
 fn size_operator_uses_stored_size() {
     assert!(filter_query_matches_with_size("disk.iso", r"C:\", 2 * 1024 * 1024 * 1024, "size:>1gb"));
     assert!(!filter_query_matches_with_size("note.txt", r"C:\", 512, "size:>1mb"));
+}
+
+/// Start-menu score (`search.rs`) of an app or setting name for `query`; 0 means no match.
+fn app_score(name: &str, query: &str) -> i32 {
+    let fields = w12_search_build_fields(name).unwrap_or_default();
+    let mut q = W12SearchQuery::default();
+    w12_search_make_query(query, &mut q);
+    w12_search_score(&fields.lower, &fields.initials, Some(&q), None, None)
+}
+
+#[test]
+fn app_tiers_order_exact_prefix_word_start_acronym_contains() {
+    let exact = app_score("Code", "code");
+    let prefix = app_score("Code Runner", "code");
+    let word = app_score("Visual Studio Code", "code");
+    let acronym = app_score("Visual Studio Code", "vsc");
+    let contains = app_score("Visual Studio Code", "ual");
+    assert!(exact > prefix, "exact {exact} prefix {prefix}");
+    assert!(prefix > word, "prefix {prefix} word {word}");
+    assert!(word > acronym, "word {word} acronym {acronym}");
+    assert!(acronym > contains, "acronym {acronym} contains {contains}");
+    assert!(contains > 0);
+}
+
+#[test]
+fn acronym_matches_initials_of_words() {
+    assert!(app_score("Visual Studio Code", "vsc") > 0);
+    assert!(app_score("Microsoft Edge", "me") > 0);
+    assert_eq!(app_score("Notepad", "xyz"), 0);
+}
+
+#[test]
+fn app_names_fold_latin_accents_both_ways() {
+    assert!(app_score("Résumé Builder", "resume") > 0);
+    assert!(app_score("Resume Builder", "résumé") > 0);
+    assert!(app_score("Ñandú Tools", "nandu") > 0);
+    assert!(app_score("Café", "cafe") > 0);
+}
+
+#[test]
+fn app_names_match_indonesian_words_and_numbers() {
+    assert!(app_score("Laporan Keuangan 2026", "laporan keu") > 0);
+    assert!(app_score("Pengaturan Tampilan", "tampilan") > 0);
+    assert!(app_score("Windows Update 2026", "2026") > 0);
+}
+
+#[test]
+fn file_name_relevance_orders_exact_prefix_word_substring() {
+    assert_eq!(name_relevance("readme", "readme"), 0);
+    assert_eq!(name_relevance("readme.md", "readme"), 1);
+    assert_eq!(name_relevance("my readme", "readme"), 2);
+    assert_eq!(name_relevance("myreadme", "readme"), 3);
+    assert_eq!(name_relevance("notes", "readme"), 4);
+    assert_eq!(name_relevance("anything", ""), 1);
 }

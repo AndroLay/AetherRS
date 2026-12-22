@@ -687,7 +687,7 @@ pub fn snap_key(vk: i32) {
     }
 
     // Multi-monitor wrap: dari sisi kiri tekan ← -> pindah ke sisi kanan monitor kiri (dan sebaliknya).
-    if matches!(cur, W12SN_LEFT | W12SN_TL | W12SN_BL) && key == W12SK_LEFT {
+    if matches!(cur, W12SN_LEFT | W12SN_LEFT_THIRD | W12SN_TL | W12SN_BL) && key == W12SK_LEFT {
         let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
         if let Some(dst_work) = adjacent_monitor(hm, -1) {
             let next_m = match cur {
@@ -699,7 +699,7 @@ pub fn snap_key(vk: i32) {
             snap_set(w, next_m, w12_snap_frac(next_m));
             return;
         }
-    } else if matches!(cur, W12SN_RIGHT | W12SN_TR | W12SN_BR) && key == W12SK_RIGHT {
+    } else if matches!(cur, W12SN_RIGHT | W12SN_RIGHT_THIRD | W12SN_TR | W12SN_BR) && key == W12SK_RIGHT {
         let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
         if let Some(dst_work) = adjacent_monitor(hm, 1) {
             let next_m = match cur {
@@ -714,7 +714,9 @@ pub fn snap_key(vk: i32) {
     }
 
     let next = w12_snap_next(cur, key);
-    if cur == W12SN_RESTORED && next != W12SN_RESTORED {
+    // Keep the original restore rect while the window sits in a snap zone; capture it only from a free window.
+    let zoned = saved_frac.is_some() && snap_with(w, |sl| sl.has_restore);
+    if cur == W12SN_RESTORED && next != W12SN_RESTORED && !zoned {
         let mut rc = RECT::default();
         unsafe {
             let _ = GetWindowRect(w, &mut rc);
@@ -1176,18 +1178,24 @@ fn snap_paint_preview(prev: HWND, wr: RECT) {
     layer_present(prev, &wr, 235);
 }
 
-fn snap_hide_overlays(st: &mut DragSnapState) {
+/// Reset the overlay flags and return the handles to hide. Callers pass them to
+/// `snap_hide_windows` after dropping the `DRAG_SNAP` borrow, since ShowWindow sends messages.
+fn snap_reset_overlays(st: &mut DragSnapState) -> (HWND, HWND) {
     st.bar_visible = false;
     st.hover = None;
     st.anim_t = 0.0;
-    if !st.bar.0.is_null() {
+    (st.bar, st.prev)
+}
+
+fn snap_hide_windows(bar: HWND, prev: HWND) {
+    if !bar.0.is_null() {
         unsafe {
-            let _ = ShowWindow(st.bar, SW_HIDE);
+            let _ = ShowWindow(bar, SW_HIDE);
         }
     }
-    if !st.prev.0.is_null() {
+    if !prev.0.is_null() {
         unsafe {
-            let _ = ShowWindow(st.prev, SW_HIDE);
+            let _ = ShowWindow(prev, SW_HIDE);
         }
     }
 }
@@ -1226,27 +1234,21 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
     rc.right += wr.right - fr.right;
     rc.bottom += wr.bottom - fr.bottom;
     aether_core::motion::glide_to(w, Some(HWND_TOP), rc.left, rc.top, (rc.right - rc.left).max(160), (rc.bottom - rc.top).max(120), SWP_NOACTIVATE);
-    let next = if (frac[2] - 0.5).abs() < 0.02 && (frac[3] - 0.5).abs() < 0.02 {
-        W12SN_TL
-    } else if (frac[0] - 0.5).abs() < 0.02 && (frac[3] - 0.5).abs() < 0.02 {
-        W12SN_TR
-    } else if (frac[2] - 0.5).abs() < 0.02 && (frac[1] - 0.5).abs() < 0.02 {
-        W12SN_BL
-    } else if (frac[0] - 0.5).abs() < 0.02 && (frac[1] - 0.5).abs() < 0.02 {
-        W12SN_BR
-    } else if frac[0] >= 0.45 {
-        W12SN_RIGHT
-    } else {
-        W12SN_LEFT
-    };
+    let next = w12_snap_state_for_frac(frac);
     snap_set(w, next, Some(frac));
     snap_restack_siblings(w);
 }
 
-fn snap_ensure_windows(st: &mut DragSnapState) {
+/// Create the overlay windows that do not exist yet and return `(bar, prev)`.
+/// No `DRAG_SNAP` borrow may be held here: CreateWindowExW sends messages synchronously.
+fn snap_ensure_windows() -> (HWND, HWND) {
     let hi = HI.get();
-    if st.prev.0.is_null() {
-        st.prev = unsafe {
+    let (mut bar, mut prev) = {
+        let st = DRAG_SNAP.borrow();
+        (st.bar, st.prev)
+    };
+    if prev.0.is_null() {
+        prev = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 SNAP_PREV_CLS,
@@ -1264,8 +1266,8 @@ fn snap_ensure_windows(st: &mut DragSnapState) {
             .unwrap_or_default()
         };
     }
-    if st.bar.0.is_null() {
-        st.bar = unsafe {
+    if bar.0.is_null() {
+        bar = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 SNAP_BAR_CLS,
@@ -1283,6 +1285,12 @@ fn snap_ensure_windows(st: &mut DragSnapState) {
             .unwrap_or_default()
         };
     }
+    {
+        let mut st = DRAG_SNAP.borrow_mut();
+        st.bar = bar;
+        st.prev = prev;
+    }
+    (bar, prev)
 }
 
 fn snap_drag_tick() {
@@ -1374,7 +1382,9 @@ fn snap_drag_tick() {
             }
         }
     } else if st.bar_visible {
-        snap_hide_overlays(&mut st);
+        let (bar, prev) = snap_reset_overlays(&mut st);
+        drop(st);
+        snap_hide_windows(bar, prev);
     }
 }
 
@@ -1389,14 +1399,14 @@ pub fn snap_drag_start(w: HWND) {
         return;
     }
     snap_ensure_classes();
-    let bar_h = {
+    let (bar_h, _) = snap_ensure_windows();
+    let (old_bar, old_prev) = {
         let mut st = DRAG_SNAP.borrow_mut();
-        snap_ensure_windows(&mut st);
         st.active = true;
         st.hwnd = w;
-        snap_hide_overlays(&mut st);
-        st.bar
+        snap_reset_overlays(&mut st)
     };
+    snap_hide_windows(old_bar, old_prev);
     if !bar_h.0.is_null() {
         unsafe {
             let _ = SetTimer(Some(bar_h), T_SNAP_DRAG, aether_core::anim::frame_ms().max(12), None);
@@ -1407,7 +1417,7 @@ pub fn snap_drag_start(w: HWND) {
 /// Finish window drag (`EVENT_SYSTEM_MOVESIZEEND` or mouse release): if dropped over a Snap Layouts zone,
 /// snap the window precisely into that zone and restack its snap siblings!
 pub fn snap_drag_end(w: HWND) {
-    let (was_active, drag_h, bar_h, drop_target) = {
+    let (was_active, drag_h, bar_h, drop_target, hide_bar, hide_prev) = {
         let mut st = DRAG_SNAP.borrow_mut();
         if !st.active {
             return;
@@ -1418,15 +1428,15 @@ pub fn snap_drag_end(w: HWND) {
             None
         };
         let dh = if !w.0.is_null() && w == st.hwnd { w } else { st.hwnd };
-        let bh = st.bar;
         st.active = false;
         st.hwnd = HWND(std::ptr::null_mut());
-        snap_hide_overlays(&mut st);
-        (true, dh, bh, target)
+        let (hb, hp) = snap_reset_overlays(&mut st);
+        (true, dh, hb, target, hb, hp)
     };
     if !was_active {
         return;
     }
+    snap_hide_windows(hide_bar, hide_prev);
     if !bar_h.0.is_null() {
         unsafe {
             let _ = KillTimer(Some(bar_h), T_SNAP_DRAG);
