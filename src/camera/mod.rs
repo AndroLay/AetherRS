@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, E_ACCESSDENIED};
 use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGR,
@@ -66,6 +66,7 @@ enum Hit {
     Timer,
     Thumb,
     Retry,
+    Privacy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,6 +132,8 @@ struct AppState {
     flash: Option<Instant>,
     /// Error shown instead of the preview (title, body).
     error: Option<(String, String)>,
+    /// The error is Windows privacy (E_ACCESSDENIED): the card offers the settings page.
+    privacy_block: bool,
     toast: Option<(String, Instant)>,
     no_hw: bool,
     /// `--test-frame`: a synthetic still preview instead of a camera (tests and screenshots).
@@ -189,25 +192,55 @@ fn enum_video_devices() -> Vec<(String, IMFActivate)> {
     out
 }
 
-fn open_reader(act: &IMFActivate) -> Option<(IMFSourceReader, i32, i32)> {
+fn open_reader(act: &IMFActivate) -> windows::core::Result<(IMFSourceReader, i32, i32)> {
     // SAFETY: Media Foundation objects created and used on the UI thread.
     unsafe {
-        let src: IMFMediaSource = act.ActivateObject().ok()?;
+        let src: IMFMediaSource = act.ActivateObject()?;
         let mut attrs = None;
         let _ = MFCreateAttributes(&mut attrs, 1);
         if let Some(a) = &attrs {
             let _ = a.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
         }
-        let reader = MFCreateSourceReaderFromMediaSource(&src, attrs.as_ref()).ok()?;
-        let mt = MFCreateMediaType().ok()?;
+        let reader = MFCreateSourceReaderFromMediaSource(&src, attrs.as_ref())?;
+        let mt = MFCreateMediaType()?;
         let _ = mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video);
         let _ = mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32);
-        reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &mt).ok()?;
-        let cur = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32).ok()?;
+        reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &mt)?;
+        let cur = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)?;
         let sz = cur.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or((640 << 32) | 480);
         let w = (sz >> 32) as i32;
         let h = (sz & 0xFFFF_FFFF) as i32;
-        Some((reader, w.max(160), h.max(120)))
+        Ok((reader, w.max(160), h.max(120)))
+    }
+}
+
+/// Open device `idx` and redraw. The RefCell borrow is released while COM runs.
+fn reopen(idx: usize) {
+    if let Some(idx) = with(|s| s.begin_open(idx)).flatten() {
+        let opened = open_device(idx);
+        with(|s| s.apply_open(opened));
+    }
+    with(|s| s.redraw());
+}
+
+/// Outcome of opening a device. Built without touching AppState so no RefCell borrow is held across COM.
+enum Opened {
+    NoDevices,
+    Failed { names: Vec<String>, idx: usize, denied: bool },
+    Ready { names: Vec<String>, idx: usize, reader: IMFSourceReader, w: i32, h: i32 },
+}
+
+fn open_device(idx: usize) -> Opened {
+    let devs = enum_video_devices();
+    if devs.is_empty() {
+        return Opened::NoDevices;
+    }
+    let names: Vec<String> = devs.iter().map(|(n, _)| n.clone()).collect();
+    let idx = idx % devs.len();
+    match open_reader(&devs[idx].1) {
+        Ok((reader, w, h)) => Opened::Ready { names, idx, reader, w, h },
+        // Windows privacy settings refuse desktop apps with E_ACCESSDENIED.
+        Err(e) => Opened::Failed { names, idx, denied: e.code() == E_ACCESSDENIED },
     }
 }
 
@@ -402,10 +435,20 @@ impl AppState {
     }
 
     fn open_camera(&mut self, idx: usize) {
+        if let Some(idx) = self.begin_open(idx) {
+            let opened = open_device(idx);
+            self.apply_open(opened);
+        }
+    }
+
+    /// Reset the preview before opening. Returns the device to open over COM, if any;
+    /// the test and no-camera paths finish here.
+    fn begin_open(&mut self, idx: usize) -> Option<usize> {
         self.stop_recording();
         self.reader = None;
         self.frame = None;
         self.error = None;
+        self.privacy_block = false;
         if self.test_frame {
             // Sky-to-floor gradient with a mid-grey subject; 16:9 like most webcams.
             let (w, h) = (1280, 720);
@@ -425,32 +468,46 @@ impl AppState {
             }
             self.frame = Some(FrameBuf { w, h, px });
             self.cam_names = vec!["Front camera".into(), "Rear camera".into()];
-            return;
+            return None;
         }
         if self.no_hw {
             self.error = Some(("Camera is off".into(), "The preview was started without a camera (--no-hw).".into()));
-            return;
+            return None;
         }
-        let devs = enum_video_devices();
-        self.cam_names = devs.iter().map(|(n, _)| n.clone()).collect();
-        if devs.is_empty() {
-            self.error = Some((
-                "We can't find your camera".into(),
-                "Check that it's connected and installed properly, that it isn't being blocked by antivirus software, and that your camera drivers are up-to-date.\n\nIf you need it, here's the error code: 0xA00F4244 <NoCamerasAreAttached>".into(),
-            ));
-            return;
-        }
-        self.cam_idx = idx % devs.len();
-        match open_reader(&devs[self.cam_idx].1) {
-            Some((reader, w, h)) => {
+        Some(idx)
+    }
+
+    /// Store the result of `open_device`. Runs under the borrow, so it must not call COM.
+    fn apply_open(&mut self, opened: Opened) {
+        match opened {
+            Opened::NoDevices => {
+                self.cam_names.clear();
+                self.error = Some((
+                    "We can't find your camera".into(),
+                    "Check that it's connected and installed properly, that it isn't being blocked by antivirus software, and that your camera drivers are up-to-date.\n\nIf you need it, here's the error code: 0xA00F4244 <NoCamerasAreAttached>".into(),
+                ));
+            }
+            Opened::Failed { names, idx, denied } => {
+                self.cam_names = names;
+                self.cam_idx = idx;
+                self.privacy_block = denied;
+                self.error = Some(if denied {
+                    (
+                        "Camera access is turned off".into(),
+                        "Windows privacy settings block camera access for desktop apps. Turn on \"Let desktop apps access your camera\", then try again.\n\nIf you need it, here's the error code: 0x80070005 <E_ACCESSDENIED>".into(),
+                    )
+                } else {
+                    (
+                        "Close other apps".into(),
+                        "It looks like another app is using the camera already, or Windows privacy settings block camera access for desktop apps.\n\nIf you need it, here's the error code: 0xA00F4243 <CameraReservedByAnotherApp>".into(),
+                    )
+                });
+            }
+            Opened::Ready { names, idx, reader, w, h } => {
+                self.cam_names = names;
+                self.cam_idx = idx;
                 self.reader = Some(reader);
                 self.frame = Some(FrameBuf { w, h, px: vec![0xFF00_0000; (w * h) as usize] });
-            }
-            None => {
-                self.error = Some((
-                    "Close other apps".into(),
-                    "It looks like another app is using the camera already, or Windows privacy settings block camera access for desktop apps.\n\nIf you need it, here's the error code: 0xA00F4243 <CameraReservedByAnotherApp>".into(),
-                ));
             }
         }
     }
@@ -549,14 +606,9 @@ impl AppState {
         true
     }
 
-    /// Restored: open the camera again. Returns true when a preview is running again.
-    fn resume_capture(&mut self) -> bool {
-        if !std::mem::take(&mut self.resume_cam) {
-            return false;
-        }
-        let idx = self.cam_idx;
-        self.open_camera(idx);
-        self.reader.is_some()
+    /// Restored: the device index to reopen, if a preview was running before minimizing.
+    fn take_resume(&mut self) -> Option<usize> {
+        std::mem::take(&mut self.resume_cam).then_some(self.cam_idx)
     }
 
     fn stop_recording(&mut self) {
@@ -705,7 +757,18 @@ impl AppState {
             if !self.no_hw {
                 y += 16.0;
                 let mid = (area.left + area.right) / 2.0;
-                let rr = rect(mid - 64.0, y, mid + 64.0, y + 34.0);
+                let rr = if self.privacy_block {
+                    rect(mid + 6.0, y, mid + 150.0, y + 34.0)
+                } else {
+                    rect(mid - 64.0, y, mid + 64.0, y + 34.0)
+                };
+                if self.privacy_block {
+                    let sr = rect(mid - 150.0, y, mid - 6.0, y + 34.0);
+                    c.fill(sr, 6.0, if pressed == Some(Hit::Privacy) { press_bg } else if hover == Some(Hit::Privacy) { rgba(255, 255, 255, 0.14) } else { rgba(255, 255, 255, 0.09) });
+                    c.stroke(sr, 6.0, rgba(255, 255, 255, 0.16), 1.0);
+                    c.text("Privacy settings", &body, sr, white);
+                    hits.push((sr, Hit::Privacy));
+                }
                 c.fill(rr, 6.0, if pressed == Some(Hit::Retry) { press_bg } else if hover == Some(Hit::Retry) { rgba(255, 255, 255, 0.14) } else { rgba(255, 255, 255, 0.09) });
                 c.stroke(rr, 6.0, rgba(255, 255, 255, 0.16), 1.0);
                 c.text("Try again", &body, rr, white);
@@ -890,6 +953,15 @@ fn wrap(c: &Canvas, s: &str, f: &Font, max: f32) -> Vec<String> {
     out
 }
 
+/// Windows Settings page for camera access for desktop apps.
+fn open_privacy_settings() {
+    let uri = HSTRING::from("ms-settings:privacy-webcam");
+    // SAFETY: NUL-terminated strings that live for the call.
+    unsafe {
+        let _ = ShellExecuteW(None, &HSTRING::from("open"), &uri, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 /// Open a capture in the default (or AetherRS) app for its type.
 fn open_capture(p: &PathBuf) {
     let s = p.to_string_lossy().into_owned();
@@ -949,10 +1021,7 @@ fn settings_menu(h: HWND, at: POINT) {
             }
         }
         x if x >= M_CAM => {
-            with(|s| {
-                s.open_camera(x - M_CAM);
-                s.redraw();
-            });
+            reopen(x - M_CAM);
         }
         _ => {}
     }
@@ -995,6 +1064,15 @@ fn activate(h: HWND, hit: Hit) {
                 });
             }
         }
+        Hit::Privacy => open_privacy_settings(),
+        Hit::Switch => {
+            let n = with(|s| s.cam_idx + 1).unwrap_or(1);
+            reopen(n);
+        }
+        Hit::Retry => {
+            let cur = with(|s| s.cam_idx).unwrap_or(0);
+            reopen(cur);
+        }
         Hit::Thumb => {
             if let Some(p) = with(|s| s.last.as_ref().map(|l| l.1.clone())).flatten() {
                 open_capture(&p);
@@ -1008,16 +1086,6 @@ fn activate(h: HWND, hit: Hit) {
                 Hit::ModeIcon(i) => s.set_mode(MODES[i.min(MODES.len() - 1)]),
                 Hit::Zoom => {
                     s.zoom_open = !s.zoom_open;
-                    s.redraw();
-                }
-                Hit::Switch => {
-                    let n = s.cam_idx + 1;
-                    s.open_camera(n);
-                    s.redraw();
-                }
-                Hit::Retry => {
-                    let cur = s.cam_idx;
-                    s.open_camera(cur);
                     s.redraw();
                 }
                 _ => {}
@@ -1053,16 +1121,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 let pw = (lp.0 & 0xFFFF) as u16 as f32;
                 let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
-                let resumed = with(|s| {
+                let resume = with(|s| {
                     s.w = (pw / s.scale).max(1.0);
                     s.h = (ph / s.scale).max(1.0);
-                    let on = s.resume_capture();
-                    s.redraw();
-                    on
-                });
-                if resumed == Some(true) {
-                    SetTimer(Some(h), TIMER_FRAME, 33, None);
+                    s.take_resume()
+                })
+                .flatten();
+                if let Some(idx) = resume {
+                    // COM runs with no RefCell borrow held; the result is stored afterwards.
+                    let opened = open_device(idx);
+                    let on = with(|s| {
+                        s.apply_open(opened);
+                        s.reader.is_some()
+                    });
+                    if on == Some(true) {
+                        SetTimer(Some(h), TIMER_FRAME, 33, None);
+                    }
                 }
+                with(|s| s.redraw());
                 LRESULT(0)
             }
             WM_DPICHANGED => {
@@ -1305,6 +1381,7 @@ pub fn run() -> i32 {
         last: None,
         flash: None,
         error: None,
+        privacy_block: false,
         toast: None,
         no_hw,
         test_frame,
