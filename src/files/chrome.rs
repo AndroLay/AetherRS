@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::files::app::{fm_active, fm_browse, fm_with_win, free_pidl};
 use crate::files::state::{
     FmHit, FmWin, FM_CMDH_DIP, FM_HIT_ADDR, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_PLUS,
-    FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_HIT_ZOOM, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
+    FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_HIT_ZOOM, FM_HIT_FIND, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
 };
 use crate::fm_logic::w12_fm_cmd_enabled;
 use crate::wide::{pcw, to_wide, to_wide_z};
@@ -589,6 +589,13 @@ pub(crate) fn search_box(g: &Geo) -> RECT {
     RECT { left: (right - width).max(0), top: t, right, bottom: b }
 }
 
+/// The magnifier button at the right end of the search box.
+pub(crate) fn find_rect(g: &Geo) -> RECT {
+    let b = search_box(g);
+    let m = px(3, g.dpi);
+    RECT { left: b.right - px(32, g.dpi), top: b.top + m, right: b.right - m, bottom: b.bottom - m }
+}
+
 pub(crate) fn addr_box(g: &Geo) -> RECT {
     let (t, b) = row_box(g, g.nav_top, g.nav_h);
     let left = nav_rect(g, 3).right + px(8, g.dpi);
@@ -729,6 +736,11 @@ pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
                 return hit;
             }
         }
+        if inside(&find_rect(&g), x, y) {
+            hit.kind = FM_HIT_FIND;
+            hit.index = 0;
+            return hit;
+        }
         if !w.editing && inside(&addr_box(&g), x, y) {
             for (idx, r) in &w.chev_rects {
                 if inside(r, x, y) {
@@ -808,6 +820,7 @@ pub(crate) fn update_tip(w: &FmWin, hit: FmHit) {
         FM_HIT_TABCLOSE => "Close tab (Ctrl+W)",
         FM_HIT_VIEWBTN => VIEW_TIP[hit.index.clamp(0, 1) as usize],
         FM_HIT_TERMBTN => "Terminal (Ctrl+Shift+`)",
+        FM_HIT_FIND => "Search filters",
         FM_HIT_ZOOM => "Icon size (drag, or Ctrl+scroll)",
         _ => "",
     };
@@ -1619,7 +1632,8 @@ fn paint_search(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let sb = search_box(g);
     let focused = !w.search.0.is_null() && unsafe { GetFocus() } == w.search;
     paint_box(dc, &sb, p, focused, w.accent, g.dpi);
-    let gr = RECT { left: sb.right - px(32, g.dpi), top: sb.top, right: sb.right, bottom: sb.bottom };
+    let gr = find_rect(g);
+    btn_fill(dc, &gr, w.hot.kind == FM_HIT_FIND, w.press.kind == FM_HIT_FIND, p, g.dpi);
     text(dc, &gr, "\u{E721}", p.sub, f.tiny, DT_CENTER | DT_VCENTER);
 }
 
