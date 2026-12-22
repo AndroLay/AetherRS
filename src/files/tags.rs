@@ -58,6 +58,8 @@ fn session_path() -> PathBuf {
 struct TagStore {
     colors: BTreeMap<String, u32>,
     items: BTreeMap<String, Vec<String>>,
+    /// The file exists but could not be read: nothing may be saved from this.
+    unreadable: bool,
 }
 
 fn load_store() -> TagStore {
@@ -66,8 +68,14 @@ fn load_store() -> TagStore {
         st.colors.insert(n.to_string(), col);
         st.items.entry(n.to_string()).or_default();
     }
-    let Ok(raw) = std::fs::read_to_string(tags_path()) else {
-        return st;
+    let raw = match std::fs::read_to_string(tags_path()) {
+        Ok(r) => r,
+        Err(e) => {
+            // Only a missing file means "no tags yet". After any other error (file in use, disk trouble) saving
+            // would replace every tag with this empty start.
+            st.unreadable = e.kind() != std::io::ErrorKind::NotFound;
+            return st;
+        }
     };
     let mut sec = String::new();
     for line in raw.lines() {
@@ -102,6 +110,9 @@ fn load_store() -> TagStore {
 }
 
 fn save_store(st: &TagStore) {
+    if st.unreadable {
+        return;
+    }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let mut out = String::from("# AetherRS File Tags\r\n[colors]\r\n");
@@ -118,7 +129,11 @@ fn save_store(st: &TagStore) {
             out.push_str("\r\n");
         }
     }
-    let _ = std::fs::write(tags_path(), out);
+    // Through a temporary file, so a crash or a full disk keeps the old tags.
+    let tmp = tags_path().with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&tmp, out).is_err() || std::fs::rename(&tmp, tags_path()).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 pub fn list_tags() -> Vec<TagDef> {

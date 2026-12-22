@@ -440,6 +440,20 @@ fn nav_complete(h: HWND, id: i32, pidl: *const windows::Win32::UI::Shell::Common
     .is_some()
 }
 
+/// Status text from a background job: lParam = Box<(text, is an error)>.
+const MSG_NOTE: u32 = 0x8000 + 0x35;
+
+pub(crate) fn post_note(frame: isize, text: String, error: bool) {
+    let raw = Box::into_raw(Box::new((text, error)));
+    // SAFETY: the window takes ownership; if it is gone the box is freed here.
+    unsafe {
+        let h = HWND(frame as *mut c_void);
+        if windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), MSG_NOTE, WPARAM(0), LPARAM(raw as isize)).is_err() {
+            drop(Box::from_raw(raw));
+        }
+    }
+}
+
 /// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet (C++ breaks to DefWindowProc).
 fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
     fm_with_win(h, |w| {
@@ -722,7 +736,14 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_DPICHANGED => Some(on_dpi_changed(h, lp)),
         0x0219 /* WM_DEVICECHANGE */ => {
-            fm_with_win(h, |w| crate::files::sidebar::refresh_drives(w.sidebar));
+            // Found by class, not through the window state: that may be in use (an open menu), and a drive that
+            // was plugged in would stay missing.
+            let side = windows::Win32::UI::WindowsAndMessaging::FindWindowExW(
+                Some(h), None, windows::core::w!("AetherRSFilesSidebar"), windows::core::PCWSTR::null(),
+            );
+            if let Ok(side) = side {
+                crate::files::sidebar::refresh_drives(side);
+            }
             None
         }
         WM_ERASEBKGND => Some(LRESULT(1)),
@@ -747,6 +768,12 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_CTLCOLOREDIT => on_ctl_color_edit(h, wp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | 0x0205 => {
             fm_with_win(h, |w| fm_mouse(w, msg, lp));
+            Some(LRESULT(0))
+        }
+        MSG_NOTE => {
+            // SAFETY: the pointer comes from Box::into_raw in `post_note`.
+            let note = Box::from_raw(lp.0 as *mut (String, bool));
+            fm_with_win(h, |w| crate::files::app::fm_status(w, &note.0, note.1));
             Some(LRESULT(0))
         }
         MSG_NAV_COMPLETE => {

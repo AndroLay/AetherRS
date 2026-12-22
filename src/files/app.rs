@@ -641,6 +641,8 @@ pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
     let Some(eb) = t.eb.clone() else {
         return false;
     };
+    // The name filter belongs to the folder being left.
+    crate::files::filter::clear_silent(t);
     unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE).is_ok() }
 }
 
@@ -748,6 +750,8 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
         }
         free_pidl(t.pending);
         t.pending = null_mut();
+        // Or the next ordinary folder would be taken for a result list.
+        t.filter.flat_pending.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     if active {
         fm_status(w, "Windows can't access that location", true);

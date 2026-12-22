@@ -572,7 +572,7 @@ pub(crate) fn delete_selection(w: &mut FmWin, permanent: bool) {
 /// Undo the newest File Explorer action (`Delete`, `Move`, `Copy`/`Create`, `Rename`) via `UNDO_STACK`
 /// or `aethercopy` journal. Returns `false` if an untracked DefView action is newer or stack is empty.
 pub(crate) fn undo_tracked(w: &mut FmWin) -> bool {
-    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, FOFX_RECYCLEONDELETE, FOF_NOCONFIRMATION, FILEOPERATION_FLAGS};
+    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, FOFX_RECYCLEONDELETE, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING, FILEOPERATION_FLAGS};
     ingest_copy_journal();
     let last_shell = LAST_SHELL_OP_MS.load(Ordering::Relaxed);
     let rec = UNDO_STACK.with(|s| {
@@ -647,13 +647,20 @@ pub(crate) fn undo_tracked(w: &mut FmWin) -> bool {
                 (|| -> windows::core::Result<()> {
                     let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
                     op.SetOwnerWindow(w.h)?;
-                    op.SetOperationFlags(FILEOPERATION_FLAGS(FOFX_RECYCLEONDELETE.0 | FOF_NOCONFIRMATION.0))?;
+                    op.SetOperationFlags(FILEOPERATION_FLAGS(
+                        // Where there is no Recycle Bin (USB sticks, network), Windows asks before deleting for good.
+                        FOFX_RECYCLEONDELETE.0 | FOF_NOCONFIRMATION.0 | FOF_WANTNUKEWARNING.0,
+                    ))?;
                     for p in &existing {
                         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(p.as_os_str()), None) {
                             op.DeleteItem(&item, None)?;
                         }
                     }
-                    op.PerformOperations()
+                    op.PerformOperations()?;
+                    if op.GetAnyOperationsAborted()?.as_bool() {
+                        return Err(windows::core::Error::empty());
+                    }
+                    Ok(())
                 })()
             }
             .is_ok();
@@ -1003,7 +1010,11 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
     })();
     match res {
         Ok(()) => {
-            let done: Vec<(PathBuf, PathBuf)> = rename_pairs.into_iter().filter(|(_, np)| np.exists()).collect();
+            let done: Vec<(PathBuf, PathBuf)> = rename_pairs
+                .into_iter()
+                // Skipped items keep their old name; the new name then belongs to another file.
+                .filter(|(old, np)| np.exists() && !old.exists())
+                .collect();
             if !done.is_empty() {
                 push_undo(now_ms(), UndoOp::Rename { pairs: done });
             }
@@ -1031,6 +1042,17 @@ pub(crate) fn invoke_verb(owner: HWND, target: &str, verb: &str) -> bool {
 }
 
 /// Folders pinned to Quick access (`System.Home.IsPinned`), as parsing paths without a trailing `\`.
+/// `dir\\stem+ext`, or with " (2)", " (3)", ... when that is taken.
+pub(crate) fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let mut p = dir.join(format!("{stem}{ext}"));
+    let mut k = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({k}){ext}"));
+        k += 1;
+    }
+    p
+}
+
 pub(crate) fn pinned_folders() -> Vec<String> {
     use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;

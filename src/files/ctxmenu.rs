@@ -1181,29 +1181,38 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                     .extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-                let ok = if is_zip {
-                    std::process::Command::new("tar.exe")
-                        .args(["-xf", &target.to_string_lossy(), "-C", &parent.to_string_lossy()])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status()
-                        .is_ok_and(|s| s.success())
+                // Never into something that exists: a new folder for the files, a free name for the archive.
+                let whole = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let stem = if target.is_dir() {
+                    whole.clone()
                 } else {
-                    let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("archive");
-                    let out_zip = parent.join(format!("{stem}.zip"));
-                    let name = target.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                    std::process::Command::new("tar.exe")
-                        .args(["-a", "-c", "-f", &out_zip.to_string_lossy(), "-C", &parent.to_string_lossy(), name])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status()
-                        .is_ok_and(|s| s.success())
+                    target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| whole.clone())
                 };
-                fm_with_win(frame_hwnd, |w| {
-                    let msg = if ok {
-                        if is_zip { "Extracted archive" } else { "Compressed to ZIP" }
-                    } else {
-                        "Archive operation failed"
+                let ext = if is_zip { "" } else { ".zip" };
+                let out = crate::files::ops::free_name(parent, &stem, ext);
+                let args: Vec<std::ffi::OsString> = if is_zip {
+                    vec!["-xf".into(), target.clone().into(), "-C".into(), out.clone().into()]
+                } else {
+                    vec!["-a".into(), "-c".into(), "-f".into(), out.clone().into(), "-C".into(), parent.into(), whole.into()]
+                };
+                let frame = frame_hwnd.0 as isize;
+                let busy = if is_zip { "Extracting..." } else { "Compressing..." };
+                fm_with_win(frame_hwnd, |w| crate::files::app::fm_status(w, busy, false));
+                // On a thread: a big archive takes minutes.
+                std::thread::spawn(move || {
+                    let ok = (!is_zip || std::fs::create_dir(&out).is_ok())
+                        && std::process::Command::new("tar.exe")
+                            .args(&args)
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .status()
+                            .is_ok_and(|s| s.success());
+                    let name = out.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let text = match (ok, is_zip) {
+                        (true, true) => format!("Extracted to {name}"),
+                        (true, false) => format!("Compressed to {name}"),
+                        _ => "The archive could not be processed".to_string(),
                     };
-                    crate::files::app::fm_status(w, msg, !ok);
+                    crate::files::wndproc::post_note(frame, text, !ok);
                 });
             }
             true

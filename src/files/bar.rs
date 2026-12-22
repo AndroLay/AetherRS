@@ -188,7 +188,13 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     let note = if n_sel > 1 { crate::files::ops::sel_label(w).unwrap_or_default() } else { String::new() };
     crate::files::details::set_note(w.details_pane, &note);
     // Nothing selected: the pane describes the open folder itself.
-    let shown = sel_path.or_else(|| (n_sel == 0 && std::path::Path::new(&side_dir).is_dir()).then(|| side_dir.clone()));
+    let shown = sel_path.or_else(|| {
+        // By shape only: this runs three times a second, and asking a disconnected network drive would freeze
+        // the window. The background loader finds out whether the folder is there.
+        let b = side_dir.as_bytes();
+        let on_disk = (b.len() >= 3 && b[1] == b':') || side_dir.starts_with(r"\\\\");
+        (n_sel == 0 && on_disk).then(|| side_dir.clone())
+    });
     crate::files::details::update(w.details_pane, shown.as_deref(), n_sel, n_all, false);
     crate::files::ops::sel_changed(w);
 }
@@ -459,6 +465,19 @@ pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
             }
             c.push(p);
         });
+    }
+    if n == 1 {
+        // Last tab: close like the window's own X, after this call lets go of the window state. Destroying it
+        // here would skip saving the tabs and the window position.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(w.h),
+                windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            )
+        };
+        return;
     }
     let idx = index as usize;
     let last = (n - 1) as usize;
