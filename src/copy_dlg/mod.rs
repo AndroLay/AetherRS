@@ -160,6 +160,7 @@ struct AppState {
     started_at: Instant,
     last_sample_t: Instant,
     last_sample_b: u64,
+    sampled: bool,
     last_island_t: Instant,
     finished_at: Option<Instant>,
     hover: Option<usize>,
@@ -960,6 +961,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 if live > s.done_bytes {
                                     s.done_bytes = live;
                                 }
+                                // Bytes already finished before the first tick (folder renames) are not transfer speed.
+                                if !st.sampled && !paused {
+                                    st.sampled = true;
+                                    st.last_sample_b = s.done_bytes;
+                                }
                                 if !s.finished && !paused && dt >= 0.10 {
                                     let delta = s.done_bytes.saturating_sub(st.last_sample_b);
                                     let inst = delta as f64 / dt;
@@ -1291,6 +1297,7 @@ pub fn run() -> i32 {
             started_at: now,
             last_sample_t: now,
             last_sample_b: 0,
+            sampled: false,
             last_island_t: now - Duration::from_secs(1),
             finished_at: None,
             hover: None,
