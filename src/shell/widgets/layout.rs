@@ -140,7 +140,24 @@ pub fn widgets_load() {
 /// Persist the current widget board layout and visual customization to `widgets.ini`.
 pub fn widgets_save() {
     let text = BOARD.borrow().format_ini();
-    let _ = std::fs::write(widgets_ini_path(), text);
+    let _ = write_atomic(&widgets_ini_path(), &text);
+}
+
+/// Write to a temp file, flush it to disk, then replace the target. A crash mid-write keeps the old layout.
+fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = format!("{path}.tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+    }
+    // std::fs::rename replaces an existing file on Windows (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
+    let res = std::fs::rename(&tmp, path);
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
 
 /// Reload widget configuration when `AetherRS.SettingsChanged` fires.
@@ -225,7 +242,10 @@ pub fn widgets_place(sw: i32, sh: i32) {
         DESK_Z_DIRTY.set(true);
     }
 
-    let primary_wa = monitor_work_area_for(sw / 2, sh / 2, 1, 1);
+    // Target monitor origin: the board may live on an extended monitor, so anchor all offsets to it.
+    let mon = crate::shell::monitors::target_monitor().monitor;
+    let (ox, oy) = (mon.left, mon.top);
+    let primary_wa = monitor_work_area_for(ox + sw / 2, oy + sh / 2, 1, 1);
     let mut occupied: Vec<SdkRect> = Vec::new();
     if media.want {
         occupied.push(SdkRect::new(media.x, media.y, media.x + media.w, media.y + media.ht));
@@ -269,12 +289,12 @@ pub fn widgets_place(sw: i32, sh: i32) {
         }
         let id = ids_snap[slot].as_deref().unwrap_or("");
         let (nx, ny) = if id == "system" {
-            let tx = sw - s(22.0) - w;
-            let ty = if media.want { media.y + media.ht + s(12.0) } else { s(22.0) };
+            let tx = ox + sw - s(22.0) - w;
+            let ty = if media.want { media.y + media.ht + s(12.0) } else { oy + s(22.0) };
             WidgetBoard::clamp_to_work_area(tx, ty, w, h, primary_wa)
         } else if id == "calendar" {
-            let tx = s(22.0);
-            let ty = (sh as f32 * 0.40) as i32;
+            let tx = ox + s(22.0);
+            let ty = oy + (sh as f32 * 0.40) as i32;
             WidgetBoard::clamp_to_work_area(tx, ty, w, h, primary_wa)
         } else {
             board_snap.auto_place(w, h, primary_wa, &occupied, s(22.0), s(14.0))
