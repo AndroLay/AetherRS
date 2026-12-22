@@ -2,7 +2,8 @@
 //! Win11 Mica Clock app with Focus Sessions, Timers, Alarms, Stopwatch (with Laps), and World Clock.
 
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -67,12 +68,31 @@ impl Page {
     }
 }
 
+/// Whether an alarm rings at this check. It rings once per day (`last_fired`), at its minute or on the
+/// first check after its minute was passed. The second case covers a minute skipped by a slow tick and
+/// a time that a DST change jumped over.
+fn alarm_due(alarm_min: u32, prev_min: Option<u32>, now_min: u32, last_fired: u32, today: u32) -> bool {
+    if last_fired == today {
+        return false;
+    }
+    if now_min == alarm_min {
+        return true;
+    }
+    matches!(prev_min, Some(p) if p < alarm_min && alarm_min < now_min)
+}
+
+/// Milliseconds since boot. Unlike Instant, this keeps counting through sleep, so a timer that
+/// spans a sleep finishes on wake.
+fn now_ms() -> u64 {
+    unsafe { GetTickCount64() }
+}
+
 struct TimerItem {
     name: String,
     total_ms: u64,
     rem_ms: u64,
     running: bool,
-    last_tick: Option<Instant>,
+    last_tick: Option<u64>,
     finished: bool,
 }
 
@@ -87,11 +107,11 @@ impl TimerItem {
             finished: false,
         }
     }
-    fn tick(&mut self, now: Instant) -> bool {
+    fn tick(&mut self, now: u64) -> bool {
         if !self.running {
             return false;
         }
-        let dt = self.last_tick.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
+        let dt = self.last_tick.map(|t| now.saturating_sub(t)).unwrap_or(0);
         self.last_tick = Some(now);
         if dt >= self.rem_ms {
             self.rem_ms = 0;
@@ -208,7 +228,9 @@ struct AppState {
     focus_is_rest: bool,
     focus_rem_ms: u64,
     focus_running: bool,
-    focus_last: Option<Instant>,
+    focus_last: Option<u64>,
+    // Minute of the previous alarm check, to see whether an alarm time was jumped over.
+    alarm_prev_min: Option<u32>,
     focus_done_today: u32,
     // Timers
     timers: Vec<TimerItem>,
@@ -219,7 +241,7 @@ struct AppState {
     // Stopwatch
     sw_elapsed: Duration,
     sw_running: bool,
-    sw_started: Option<Instant>,
+    sw_started: Option<u64>,
     sw_laps: Vec<(Duration, Duration)>, // (split, total)
     // Banner when timer/alarm completes
     banner: Option<String>,
@@ -275,7 +297,7 @@ fn draw_ring(c: &Canvas, cx: f32, cy: f32, r: f32, frac: f32, track: Color, fill
 impl AppState {
     fn sw_current(&self) -> Duration {
         if self.sw_running {
-            self.sw_elapsed + self.sw_started.map(|s| s.elapsed()).unwrap_or_default()
+            self.sw_elapsed + self.sw_started.map(|s| Duration::from_millis(now_ms().saturating_sub(s))).unwrap_or_default()
         } else {
             self.sw_elapsed
         }
@@ -341,10 +363,10 @@ impl AppState {
     }
 
     fn tick(&mut self) -> bool {
-        let now = Instant::now();
+        let now = now_ms();
         let mut dirty = false;
         if self.focus_running {
-            let dt = self.focus_last.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
+            let dt = self.focus_last.map(|t| now.saturating_sub(t)).unwrap_or(0);
             self.focus_last = Some(now);
             if dt >= self.focus_rem_ms {
                 self.focus_running = false;
@@ -380,8 +402,11 @@ impl AppState {
         }
         let lt = unsafe { GetLocalTime() };
         let today_key = lt.wYear as u32 * 10000 + lt.wMonth as u32 * 100 + lt.wDay as u32;
+        let now_min = lt.wHour as u32 * 60 + lt.wMinute as u32;
+        let prev_min = self.alarm_prev_min.replace(now_min);
         for a in &mut self.alarms {
-            if a.enabled && a.hour == lt.wHour && a.minute == lt.wMinute && lt.wSecond <= 1 && a.last_fired != today_key {
+            let alarm_min = a.hour as u32 * 60 + a.minute as u32;
+            if a.enabled && alarm_due(alarm_min, prev_min, now_min, a.last_fired, today_key) {
                 a.last_fired = today_key;
                 self.banner = Some(format!("Alarm {:02}:{:02} — {}", a.hour, a.minute, a.label));
                 ring_alert();
@@ -918,7 +943,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                         st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
                                     }
                                     st.focus_running = true;
-                                    st.focus_last = Some(Instant::now());
+                                    st.focus_last = Some(now_ms());
                                 }
                             }
                             Hit::FocusReset => {
@@ -939,7 +964,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                             t.finished = false;
                                         }
                                         t.running = true;
-                                        t.last_tick = Some(Instant::now());
+                                        t.last_tick = Some(now_ms());
                                     }
                                 }
                             }
@@ -988,7 +1013,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     st.sw_started = None;
                                 } else {
                                     st.sw_running = true;
-                                    st.sw_started = Some(Instant::now());
+                                    st.sw_started = Some(now_ms());
                                 }
                             }
                             Hit::SwLap => {
@@ -1212,6 +1237,7 @@ pub fn run() -> i32 {
             focus_rem_ms: saved_focus * 60_000,
             focus_running: false,
             focus_last: None,
+            alarm_prev_min: None,
             focus_done_today: 0,
             timers: saved_timers,
             alarms: saved_alarms,
