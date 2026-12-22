@@ -232,3 +232,10 @@ fn goto_line_clamps_to_last_line() {
     assert_eq!(goto_line_index(0, 10), 0);
     assert_eq!(goto_line_index(5, 1), 0);
 }
+
+#[test]
+fn column_counts_characters() {
+    assert_eq!(count_chars(&units("ab")), 2);
+    assert_eq!(count_chars(&units("a\u{1F600}b")), 3);
+    assert_eq!(count_chars(&[]), 0);
+}
