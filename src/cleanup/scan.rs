@@ -441,6 +441,26 @@ pub fn scan_storage(drive: &DriveInfo, temp_bytes: u64) -> Vec<StorageBucket> {
     out
 }
 
+/// Roots that must never be emptied: drive roots, the user profile and its document folders, and any
+/// root reached through a junction or symlink (its target is someone else's data).
+fn is_protected_root(d: &Path) -> bool {
+    if std::fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink()) {
+        return true;
+    }
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    let dn = norm(d);
+    if dn.len() <= 2 {
+        return true;
+    }
+    let Some(home) = env_path("USERPROFILE").map(|h| norm(&h)) else { return false };
+    if dn == home || home.starts_with(&format!("{dn}\\")) {
+        return true;
+    }
+    ["documents", "desktop", "pictures", "videos", "music", "downloads"]
+        .iter()
+        .any(|f| dn == format!("{home}\\{f}") || dn.starts_with(&format!("{home}\\{f}\\")))
+}
+
 fn remove_dir_contents(dir: &Path, dry_run: bool, rep: &mut CleanReport) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for ent in rd.flatten() {
@@ -489,6 +509,10 @@ pub fn clean_selected(cats: &[CleanCategory], dry_run: bool) -> CleanReport {
             }
             CleanKind::Dirs(ds) => {
                 for d in ds {
+                    if is_protected_root(d) {
+                        rep.skipped_files += 1;
+                        continue;
+                    }
                     remove_dir_contents(d, dry_run, &mut rep);
                 }
             }
