@@ -393,7 +393,7 @@ impl App {
             .collect();
         let fixed: f32 = eff_w.iter().sum();
         let flex = eff_w.iter().filter(|&&w| w == 0.0).count().max(1) as f32;
-        let flex_w = ((area.right - area.left - fixed) / flex).clamp(140.0, 300.0);
+        let flex_w = ((area.right - area.left - fixed) / flex).clamp(140.0, 620.0);
         let mut xs = Vec::with_capacity(cols.len() + 1);
         let mut x = area.left;
         for w in eff_w {

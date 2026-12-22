@@ -224,7 +224,9 @@ fn window_text(h: HWND) -> String {
 
 /// Sumber: `AnimStep` (:2636). Dipanggil timer `T_ANIM`; mematikan timer bila animasi sudah selesai.
 pub fn anim_step() {
-    let step: f32 = 15.0 / 110.0;
+    // Animations off: every value jumps straight to its target.
+    let anim = aether_core::anim::is_enabled();
+    let step: f32 = if anim { 15.0 / 110.0 } else { 1.0 };
     let mut busy = false;
     let mut dirty = [false; MAXPILLS as usize];
     let n = NITEMS.get().max(0) as usize;
@@ -285,7 +287,7 @@ pub fn anim_step() {
                 }
                 continue;
             }
-            if (it.dx - target).abs() > 0.3 {
+            if anim && (it.dx - target).abs() > 0.3 {
                 it.dx += (target - it.dx) * 0.35;
                 busy = true;
                 mark(&mut dirty, it.pill);
@@ -299,7 +301,7 @@ pub fn anim_step() {
     // ikon yang baru dilepas: skala kembali normal dengan meluruh cepat, lalu berhenti
     let mut k = SETTLE_K.get();
     if k > 0.0 {
-        k *= 0.7;
+        k *= if anim { 0.7 } else { 0.0 };
         if k < 0.01 {
             k = 0.0;
         } else {
@@ -312,7 +314,7 @@ pub fn anim_step() {
     // pantulan ikon saat aplikasi dibuka
     if !BOUNCE_KEY.borrow().is_empty() {
         let elapsed = unsafe { GetTickCount64() }.saturating_sub(BOUNCE_START.get());
-        if elapsed < 1500 {
+        if anim && elapsed < 1500 {
             busy = true;
         } else {
             BOUNCE_KEY.borrow_mut().clear();

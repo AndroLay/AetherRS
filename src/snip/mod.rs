@@ -623,6 +623,8 @@ impl AppState {
 
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_hint = Font::new("Segoe UI Variable Text", 13.0, 400, true, self.scale);
+        let f_ico = Font::new("Segoe Fluent Icons", 16.0, 400, true, self.scale);
         let f_h1 = Font::new("Segoe UI Variable Display", 18.0, 600, true, self.scale);
 
         // Top toolbar (y: 0..52)
@@ -631,6 +633,9 @@ impl AppState {
 
         let hover = self.hover;
         let accent = self.accent;
+        let (ar, ag, ab) = ((accent.r * 255.0) as u8, (accent.g * 255.0) as u8, (accent.b * 255.0) as u8);
+        let (or, og, ob) = crate::app_frame::contrast_on_accent(ar, ag, ab);
+        let on_accent = rgba(or, og, ob, 1.0);
         let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, active: bool, hit: Hit| {
             let idx = hits.len();
             let bg = if active { accent } else if hover == Some(idx) { btn_hov } else { btn_bg };
@@ -638,52 +643,86 @@ impl AppState {
             if !active {
                 c.stroke(r, 6.0, border, 1.0);
             }
-            c.text(lbl, &f_btn, r, if active { rgba(255, 255, 255, 1.0) } else { text });
+            c.text(lbl, &f_btn, r, if active { on_accent } else { text });
             hits.push((r, hit));
         };
 
-        let mut x = 10.0f32;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 56.0, bottom: 42.0 }, "+ New", true, Hit::NewCapture);
-        x += 61.0;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "Window", false, Hit::CaptureWindow);
-        x += 69.0;
-        let d_lbl = if self.delay_sec == 0 { "0s".into() } else { format!("{}s", self.delay_sec) };
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 36.0, bottom: 42.0 }, &d_lbl, self.delay_sec > 0, Hit::DelayNext);
-        x += 41.0;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 48.0, bottom: 42.0 }, "Open", false, Hit::OpenFile);
-        x += 54.0;
+        // Icon button; its name shows in the status bar while the pointer is on it.
+        let draw_ico = |hits: &mut Vec<(Rect, Hit)>, x: f32, glyph: &str, active: bool, hit: Hit| {
+            let r = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
+            let idx = hits.len();
+            if active {
+                c.fill(r, 6.0, accent);
+            } else if hover == Some(idx) {
+                c.fill(r, 6.0, btn_hov);
+            }
+            let ink = if active { on_accent } else { text };
+            let (cx, cy) = (x + 18.0, 26.0);
+            match hit {
+                Hit::Tool(Tool::RectShape) => c.stroke(Rect { left: cx - 8.0, top: cy - 6.0, right: cx + 8.0, bottom: cy + 6.0 }, 1.5, ink, 1.6),
+                Hit::Tool(Tool::Arrow) => {
+                    c.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, ink, 1.6);
+                    c.line(cx + 7.0, cy - 7.0, cx - 0.5, cy - 7.0, ink, 1.6);
+                    c.line(cx + 7.0, cy - 7.0, cx + 7.0, cy + 0.5, ink, 1.6);
+                }
+                _ => c.text(glyph, &f_ico, r, ink),
+            }
+            hits.push((r, hit));
+        };
+        let sep = |x: f32| c.line(x, 16.0, x, 36.0, border, 1.0);
 
-        for (t, lbl, w) in [
-            (Tool::Pen, "Pen", 44.0),
-            (Tool::Highlighter, "Mark", 50.0),
-            (Tool::RectShape, "Box", 42.0),
-            (Tool::Arrow, "Arrow", 52.0),
-            (Tool::Eraser, "Erase", 48.0),
-            (Tool::PickColor, "Pick", 44.0),
-        ] {
-            draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + w, bottom: 42.0 }, lbl, self.tool == t, Hit::Tool(t));
-            x += w + 5.0;
+        let mut x = 10.0f32;
+        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "+  New", true, Hit::NewCapture);
+        x += 70.0;
+        draw_ico(&mut hits, x, "\u{E737}", false, Hit::CaptureWindow);
+        x += 38.0;
+        if self.delay_sec > 0 {
+            draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 36.0, bottom: 42.0 }, &format!("{} s", self.delay_sec), true, Hit::DelayNext);
+        } else {
+            draw_ico(&mut hits, x, "\u{E916}", false, Hit::DelayNext);
         }
-        x += 4.0;
+        x += 38.0;
+        draw_ico(&mut hits, x, "\u{E8E5}", false, Hit::OpenFile);
+        x += 43.0;
+        sep(x);
+        x += 6.0;
+        for (t, glyph) in [
+            (Tool::Pen, "\u{ED63}"),
+            (Tool::Highlighter, "\u{E7E6}"),
+            (Tool::RectShape, ""),
+            (Tool::Arrow, ""),
+            (Tool::Eraser, "\u{E75C}"),
+            (Tool::PickColor, "\u{EF3C}"),
+        ] {
+            draw_ico(&mut hits, x, glyph, self.tool == t, Hit::Tool(t));
+            x += 38.0;
+        }
+        x += 5.0;
+        sep(x);
+        x += 10.0;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
-            let sr = Rect { left: x, top: 15.0, right: x + 20.0, bottom: 37.0 };
-            c.circle(x + 10.0, 26.0, 8.5, rgba(r, g, b, 1.0));
+            let sr = Rect { left: x, top: 14.0, right: x + 24.0, bottom: 38.0 };
+            c.circle(x + 12.0, 26.0, 9.0, border);
+            c.circle(x + 12.0, 26.0, 8.0, rgba(r, g, b, 1.0));
             if self.color_idx == i {
-                c.stroke(Rect { left: x - 1.0, top: 14.0, right: x + 21.0, bottom: 38.0 }, 11.0, text, 2.0);
+                c.stroke(Rect { left: x + 0.5, top: 14.5, right: x + 23.5, bottom: 37.5 }, 11.5, accent, 2.0);
             }
             hits.push((sr, Hit::Color(i)));
-            x += 23.0;
+            x += 26.0;
         }
-        x += 4.0;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 44.0, bottom: 42.0 }, &format!("{}px", SIZES[self.size_idx]), false, Hit::SizeNext);
+        x += 6.0;
+        // Line width, shown as a dot of that size.
+        let zr = Rect { left: x, top: 9.0, right: x + 36.0, bottom: 43.0 };
+        if hover == Some(hits.len()) {
+            c.fill(zr, 6.0, btn_hov);
+        }
+        c.circle(x + 18.0, 26.0, 1.5 + self.size_idx as f32 * 2.2, text);
+        hits.push((zr, Hit::SizeNext));
 
         // Right-aligned Undo / Copy / Save
-        let save_r = Rect { left: self.w - 74.0, top: 10.0, right: self.w - 12.0, bottom: 42.0 };
-        let copy_r = Rect { left: save_r.left - 66.0, top: 10.0, right: save_r.left - 6.0, bottom: 42.0 };
-        let undo_r = Rect { left: copy_r.left - 66.0, top: 10.0, right: copy_r.left - 6.0, bottom: 42.0 };
-        draw_btn(&mut hits, undo_r, "Undo", false, Hit::Undo);
-        draw_btn(&mut hits, copy_r, "Copy", false, Hit::Copy);
-        draw_btn(&mut hits, save_r, "Save", false, Hit::Save);
+        draw_ico(&mut hits, self.w - 124.0, "\u{E7A7}", false, Hit::Undo);
+        draw_ico(&mut hits, self.w - 86.0, "\u{E8C8}", false, Hit::Copy);
+        draw_ico(&mut hits, self.w - 48.0, "\u{E74E}", false, Hit::Save);
 
         // Landing state when no image is loaded
         if self.img.is_none() {
@@ -691,13 +730,33 @@ impl AppState {
             c.fill(card, 10.0, if dark { rgba(40, 40, 46, 0.78) } else { rgba(255, 255, 255, 0.86) });
             c.stroke(card, 10.0, border, 1.0);
             c.text("Snipping Tool", &f_h1, Rect { left: card.left + 16.0, top: card.top + 32.0, right: card.right - 16.0, bottom: card.top + 62.0 }, text);
-            c.text("Click + New to capture the screen, or Open / drop an image to annotate.", &f_sub, Rect { left: card.left + 26.0, top: card.top + 74.0, right: card.right - 26.0, bottom: card.top + 112.0 }, sub);
+            c.text("Press New to capture your screen,", &f_hint, Rect { left: card.left + 16.0, top: card.top + 70.0, right: card.right - 16.0, bottom: card.top + 90.0 }, sub);
+            c.text("or open or drop a picture to mark it up.", &f_hint, Rect { left: card.left + 16.0, top: card.top + 90.0, right: card.right - 16.0, bottom: card.top + 110.0 }, sub);
         }
 
         // Status bar
         c.fill(Rect { left: 0.0, top: self.h - 26.0, right: self.w, bottom: self.h }, 0.0, bar);
         c.line(0.0, self.h - 25.5, self.w, self.h - 25.5, border, 1.0);
-        let st_txt = if !self.status.is_empty() {
+        let hint = self.hover.and_then(|i| hits.get(i)).map(|(_, h)| match h {
+            Hit::NewCapture => "New screenshot",
+            Hit::CaptureWindow => "Capture a window",
+            Hit::DelayNext => "Wait before capturing (off, 3 or 5 seconds)",
+            Hit::OpenFile => "Open a picture",
+            Hit::Tool(Tool::Pen) => "Pen",
+            Hit::Tool(Tool::Highlighter) => "Highlighter",
+            Hit::Tool(Tool::RectShape) => "Rectangle",
+            Hit::Tool(Tool::Arrow) => "Arrow",
+            Hit::Tool(Tool::Eraser) => "Eraser",
+            Hit::Tool(Tool::PickColor) => "Pick a color from the picture",
+            Hit::Color(_) => "Color",
+            Hit::SizeNext => "Line width",
+            Hit::Undo => "Undo",
+            Hit::Copy => "Copy",
+            Hit::Save => "Save as",
+        });
+        let st_txt = if let Some(h) = hint {
+            h.to_string()
+        } else if !self.status.is_empty() {
             self.status.clone()
         } else if let Some(img) = &self.img {
             format!("{} x {} px", img.w, img.h)
@@ -765,6 +824,11 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {

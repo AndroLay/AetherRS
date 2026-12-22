@@ -461,11 +461,36 @@ impl Canvas {
         self.rrect(Rect { left: cx - rad, top: cy - rad, right: cx + rad, bottom: cy + rad }, rad, c, None);
     }
 
-    /// Straight horizontal/vertical line (the only kind the UI uses).
+    /// Straight line. Horizontal and vertical lines are crisp rectangles; slanted ones are anti-aliased
+    /// with round ends.
     pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, w: f32) {
+        if x0 != x1 && y0 != y1 {
+            return self.slanted_line(x0, y0, x1, y1, c, w);
+        }
         let h = w / 2.0;
         let r = Rect { left: x0.min(x1) - if x0 == x1 { h } else { 0.0 }, top: y0.min(y1) - if y0 == y1 { h } else { 0.0 }, right: x0.max(x1) + if x0 == x1 { h } else { 0.0 }, bottom: y0.max(y1) + if y0 == y1 { h } else { 0.0 } };
         self.rrect(r, 0.0, c, None);
+    }
+
+    fn slanted_line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, w: f32) {
+        let (ax, ay, bx, by) = (self.px(x0), self.px(y0), self.px(x1), self.px(y1));
+        let half = (self.px(w) / 2.0).max(0.5);
+        let (dx, dy) = (bx - ax, by - ay);
+        let len2 = dx * dx + dy * dy;
+        let (cl, ct, cr, cb) = self.clip.get();
+        let pad = half + 1.0;
+        for y in ((ay.min(by) - pad).floor() as i32).max(ct)..((ay.max(by) + pad).ceil() as i32).min(cb) {
+            for x in ((ax.min(bx) - pad).floor() as i32).max(cl)..((ax.max(bx) + pad).ceil() as i32).min(cr) {
+                let (px, py) = (x as f32 + 0.5 - ax, y as f32 + 0.5 - ay);
+                // Distance from the pixel center to the segment.
+                let t = ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
+                let d = ((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt();
+                let cov = (half + 0.5 - d).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend((y * self.w + x) as usize, c, cov);
+                }
+            }
+        }
     }
 
     /// Single-line text, vertically centered, truncated with "…" when it does not fit.

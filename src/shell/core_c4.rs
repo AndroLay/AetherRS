@@ -985,6 +985,17 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     }
 }
 
+/// Safety net for stuck Windows dialogs, at most every 3 seconds: it opens the process of every visible
+/// window. New windows are checked right when they appear (EVENT_OBJECT_SHOW), so nothing waits for this.
+pub(crate) unsafe fn sweep_dialogs_if_due() {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = GetTickCount64();
+    if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) >= 3000 {
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        sweep_stuck_system_dialogs();
+    }
+}
+
 /// Sweep top-level windows for stuck/off-screen OpenWith / system picker dialogs (including the
 /// hidden/minimized OpenWith dummy owner) that resized after EVENT_OBJECT_SHOW without stealing foreground.
 pub(crate) unsafe fn sweep_stuck_system_dialogs() {

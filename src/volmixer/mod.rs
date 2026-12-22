@@ -99,7 +99,8 @@ thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
-fn proc_info(pid: u32) -> (String, Option<HICON>) {
+/// Friendly name (the program's description, else its file name) and icon at `px` pixels.
+fn proc_info(pid: u32, px: i32) -> (String, Option<HICON>) {
     if pid == 0 {
         return ("System Sounds".into(), None);
     }
@@ -114,14 +115,22 @@ fn proc_info(pid: u32) -> (String, Option<HICON>) {
         return (format!("Process {pid}"), None);
     }
     let path = String::from_utf16_lossy(&buf[..len as usize]);
-    let name = std::path::Path::new(&path)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
+    let desc = crate::taskmgr::model::version_field(&path, "FileDescription").map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+    let name = desc
+        .or_else(|| std::path::Path::new(&path).file_stem()
+        .map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| format!("Process {pid}"));
-    let pw = to_wide_z(&path);
-    let mut small = HICON::default();
-    let n = unsafe { ExtractIconExW(pcw(&pw), 0, None, Some(&mut small), 1) };
-    let icon = if n > 0 && !small.is_invalid() { Some(small) } else { None };
+    let mut file = [0u16; 260];
+    let mut out = [HICON::default(); 1];
+    let w: Vec<u16> = path.encode_utf16().collect();
+    if w.len() < file.len() {
+        file[..w.len()].copy_from_slice(&w);
+        // SAFETY: fixed-size, zero-terminated path; the icon is destroyed when the row is dropped.
+        unsafe {
+            let _ = PrivateExtractIconsW(&file, 0, px, px, Some(&mut out), None, 0);
+        }
+    }
+    let icon = (!out[0].is_invalid()).then_some(out[0]);
     (name, icon)
 }
 
@@ -158,11 +167,12 @@ impl AppState {
                     let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
                     let Ok(simple) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
                     let pid = unsafe { ctrl2.GetProcessId() }.unwrap_or(0);
-                    let is_sys = unsafe { ctrl2.IsSystemSoundsSession() }.is_ok();
+                    // S_OK = yes, S_FALSE = no; both count as success, so compare with S_OK.
+                    let is_sys = unsafe { ctrl2.IsSystemSoundsSession() } == windows::Win32::Foundation::S_OK;
                     let (mut name, icon) = if is_sys {
                         ("System Sounds".into(), None)
                     } else {
-                        proc_info(pid)
+                        proc_info(pid, (26.0 * self.scale).round() as i32)
                     };
                     if let Ok(dn) = unsafe { ctrl.GetDisplayName() } {
                         if !dn.0.is_null() {
@@ -255,26 +265,26 @@ impl AppState {
         };
 
         // Master output device card
-        let mr = Rect { left: pad, top: 54.0, right: self.w - pad, bottom: 132.0 };
+        let mr = Rect { left: pad, top: 54.0, right: self.w - pad, bottom: 142.0 };
         c.fill(mr, 8.0, card);
         c.stroke(mr, 8.0, border, 1.0);
         c.text("System", &f_sec, Rect { left: mr.left + 14.0, top: mr.top + 10.0, right: mr.left + 120.0, bottom: mr.top + 28.0 }, text);
         c.text(&self.device_name, &f_sub, Rect { left: mr.left + 14.0, top: mr.top + 28.0, right: mr.right - 80.0, bottom: mr.top + 46.0 }, sub);
         let mpct = format!("{}%", (self.master_vol * 100.0).round() as i32);
         let mpw = c.text_w(&mpct, &f_sec) + 6.0;
-        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 48.0, right: mr.right - 14.0, bottom: mr.top + 68.0 }, text);
+        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 57.0, right: mr.right - 14.0, bottom: mr.top + 77.0 }, text);
 
-        let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 44.0, right: mr.left + 44.0, bottom: mr.top + 72.0 };
+        let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 53.0, right: mr.left + 44.0, bottom: mr.top + 81.0 };
         let mmi = hits.len();
         c.fill(mm_r, 6.0, if self.hover == Some(mmi) { btn_hov } else { btn_bg });
         c.text(if self.master_muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, mm_r, if self.master_muted { rgba(224, 82, 82, 1.0) } else { text });
         hits.push((mm_r, Hit::MasterMute));
 
-        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 46.0, right: mr.right - 64.0, bottom: mr.top + 70.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
+        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 55.0, right: mr.right - 64.0, bottom: mr.top + 79.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
 
         // Apps section
-        c.text("Apps", &f_sec, Rect { left: pad, top: 146.0, right: self.w - pad, bottom: 168.0 }, sub);
-        let list_r = Rect { left: pad, top: 172.0, right: self.w - pad, bottom: self.h - 16.0 };
+        c.text("Apps", &f_sec, Rect { left: pad, top: 154.0, right: self.w - pad, bottom: 176.0 }, sub);
+        let list_r = Rect { left: pad, top: 180.0, right: self.w - pad, bottom: self.h - 16.0 };
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
         c.set_clip(Some(list_r));
@@ -287,9 +297,9 @@ impl AppState {
                 let rr = Rect { left: list_r.left + 10.0, top: y, right: list_r.right - 10.0, bottom: y + 60.0 };
                 if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
                     if let Some(ic) = s.icon {
-                        c.icon(ic, rr.left + 6.0, rr.top + 18.0, 22.0);
+                        c.icon(ic, rr.left + 2.0, rr.top + 17.0, 26.0);
                     } else {
-                        c.text("\u{E8D6}", &f_ico, Rect { left: rr.left + 4.0, top: rr.top + 16.0, right: rr.left + 28.0, bottom: rr.top + 42.0 }, sub);
+                        c.text(if s.pid == 0 || s.name == "System Sounds" { "\u{E7F5}" } else { "\u{E8D6}" }, &f_ico, Rect { left: rr.left + 4.0, top: rr.top + 16.0, right: rr.left + 28.0, bottom: rr.top + 42.0 }, sub);
                     }
                     c.text(&s.name, &f_body, Rect { left: rr.left + 36.0, top: rr.top + 6.0, right: rr.right - 60.0, bottom: rr.top + 24.0 }, text);
                     let pct = format!("{}%", (s.vol * 100.0).round() as i32);
@@ -324,6 +334,11 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
@@ -436,7 +451,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
-                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 200.0)).max(0.0);
+                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 208.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 40.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
                 }

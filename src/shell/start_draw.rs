@@ -546,8 +546,10 @@ pub fn all_scroll_reset() {
 /// Mulai animasi masuk daftar (dipanggil saat beralih ke "Semua aplikasi").
 fn all_enter_start() {
     all_scroll_reset();
-    ST_ALL_ENTER.set(Some(std::time::Instant::now()));
-    set_timer(T_ALLSCROLL, 16);
+    if aether_core::anim::is_enabled() {
+        ST_ALL_ENTER.set(Some(std::time::Instant::now()));
+        set_timer(T_ALLSCROLL, 16);
+    }
 }
 
 /// Timer T_ALLSCROLL.
@@ -561,7 +563,7 @@ pub fn all_apps_tick() {
     let cur = ST_ALL_SCROLL.get();
     let tgt = ST_ALL_TGT.get().clamp(0, st_all_apps_max_scroll());
     let diff = tgt - cur;
-    let next = if diff.abs() <= 1 {
+    let next = if diff.abs() <= 1 || !aether_core::anim::is_enabled() {
         tgt
     } else {
         let stepv = ((diff as f32) * 0.28).round() as i32;

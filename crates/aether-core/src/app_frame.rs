@@ -492,3 +492,19 @@ pub fn prompt_text(owner: HWND, title: &str, label: &str, initial: &str) -> Opti
 
     PROMPT.with(|c| c.borrow_mut().take().filter(|s| s.accepted).map(|s| s.value))
 }
+
+/// Handling for a message that arrives while the app's state is already in use by an outer message.
+/// Closing still ends the app; painting is left to the outer message's own refresh.
+pub fn busy_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    // SAFETY: default processing of a message for a window of this thread.
+    unsafe {
+        match msg {
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                windows::Win32::Foundation::LRESULT(0)
+            }
+            WM_ERASEBKGND => windows::Win32::Foundation::LRESULT(1),
+            _ => DefWindowProcW(h, msg, wp, lp),
+        }
+    }
+}

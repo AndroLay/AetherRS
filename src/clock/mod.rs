@@ -163,6 +163,8 @@ struct ClockFonts {
     med: Font,
     body: Font,
     sub: Font,
+    /// Centered label inside the focus ring.
+    ring: Font,
     btn: Font,
     ico: Font,
 }
@@ -176,6 +178,7 @@ impl ClockFonts {
             med: Font::new("Segoe UI Variable Display", 24.0, 600, false, scale),
             body: Font::new("Segoe UI Variable Text", 13.0, 500, false, scale),
             sub: Font::new("Segoe UI Variable Text", 11.5, 400, false, scale),
+            ring: Font::new("Segoe UI Variable Text", 11.5, 400, true, scale),
             btn: Font::new("Segoe UI Variable Text", 12.5, 600, true, scale),
             ico: Font::new("Segoe Fluent Icons", 14.0, 400, true, scale),
         }
@@ -424,6 +427,7 @@ impl AppState {
         let f_med = &self.fonts.med;
         let f_body = &self.fonts.body;
         let f_sub = &self.fonts.sub;
+        let f_ring = &self.fonts.ring;
         let f_btn = &self.fonts.btn;
         let f_ico = &self.fonts.ico;
 
@@ -492,7 +496,7 @@ impl AppState {
                 draw_ring(&c, mid_x, ring_y, 88.0, frac, track, ring_col);
                 c.text(
                     if self.focus_is_rest { "REST" } else { "FOCUS" },
-                    &f_sub,
+                    f_ring,
                     Rect { left: mid_x - 60.0, top: ring_y - 46.0, right: mid_x + 60.0, bottom: ring_y - 26.0 },
                     ring_col,
                 );
@@ -710,6 +714,11 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {

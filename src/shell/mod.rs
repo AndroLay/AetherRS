@@ -27,6 +27,7 @@ pub mod nightlight;
 pub mod hotkeys;
 pub mod shot_area;
 pub mod screen_rec;
+pub mod rec_encode;
 pub mod cliphist;
 pub mod cliphist_ui;
 pub mod emoji_data;
