@@ -4,6 +4,7 @@
 //! plus Copy/Paste (Ctrl+C/V + toolbar + context menu) and clickable inline-editable readout.
 
 pub mod engine;
+pub mod keys;
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -1697,6 +1698,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                         return;
                     }
+                    if let Some(act) = keys::char_action(ch, st.eng.mode) {
+                        st.clear_edit();
+                        apply_key(st, act);
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
                     st.clear_edit();
                     match ch {
                         '0'..='9' => st.eng.input_digit(ch),
@@ -1820,17 +1827,38 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             _ => {}
                         }
                     }
-                    match vk {
-                        x if x == VK_RETURN.0 => st.eng.equals(),
-                        x if x == VK_BACK.0 => st.eng.backspace(),
-                        x if x == VK_ESCAPE.0 => st.eng.clear_all(),
-                        x if x == VK_DELETE.0 => st.eng.clear_entry(),
-                        _ => return,
-                    }
+                    let Some(act) = keys::key_action(vk, ctrl, false, st.eng.mode) else {
+                        return;
+                    };
+                    st.clear_edit();
+                    apply_key(st, act);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
             return LRESULT(0);
+        }
+        WM_SYSKEYDOWN => {
+            // Alt+1..5 switch modes; other Alt keys (Alt+F4) go to DefWindowProc.
+            let vk = wp.0 as u16;
+            let handled = STATE.with(|c| {
+                let mut b = c.borrow_mut();
+                let Some(st) = b.as_mut() else { return false };
+                if st.nav_open {
+                    return false;
+                }
+                match keys::key_action(vk, false, true, st.eng.mode) {
+                    Some(act) => {
+                        st.clear_edit();
+                        apply_key(st, act);
+                        let _ = InvalidateRect(Some(h), None, false);
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if handled {
+                return LRESULT(0);
+            }
         }
         WM_CLOSE => {
             save_window(h, "CalcWindow", None);
@@ -1844,6 +1872,38 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+fn apply_key(st: &mut AppState, act: keys::KeyAction) {
+    use keys::KeyAction;
+    match act {
+        KeyAction::Op(op) => st.eng.apply_op(op),
+        KeyAction::Unary(k) => st.eng.unary(k),
+        KeyAction::Mem(m) => st.eng.mem(m),
+        KeyAction::Negate => st.eng.negate(),
+        KeyAction::Equals => st.eng.equals(),
+        KeyAction::Backspace => st.eng.backspace(),
+        KeyAction::ClearAll => st.eng.clear_all(),
+        KeyAction::ClearEntry => st.eng.clear_entry(),
+        KeyAction::Radix(r) => {
+            if st.eng.mode == Mode::Programmer {
+                st.eng.radix = r;
+            }
+        }
+        KeyAction::ToggleHistory => {
+            if matches!(st.eng.mode, Mode::Standard | Mode::Scientific | Mode::Programmer) {
+                st.hist_open = !st.hist_open;
+            }
+        }
+        KeyAction::Mode(m) => {
+            st.eng.mode = m;
+            st.nav_open = false;
+            st.hist_open = false;
+            if m == Mode::Programmer {
+                st.eng.prog_val = st.eng.word_size.mask_signed(st.eng.cur_val() as i64);
+            }
+        }
+    }
 }
 
 pub fn run() -> i32 {
