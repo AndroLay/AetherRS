@@ -422,7 +422,9 @@ impl View {
         self.idx = i;
         if !same {
             let path = self.list[i].clone();
-            self.cur = self.cache.iter().find(|c| c.path == path).cloned();
+            // A cached 96x68 filmstrip thumbnail is not the picture: keep `cur` empty until the full decode
+            // arrives, otherwise `decoded` never replaces it and the window stays blank.
+            self.cur = self.cache.iter().find(|c| c.path == path && (c.w > 0 || c.err.is_some())).cloned();
             self.bmp = None;
             self.anim_idx = 0;
             self.kill(T_ANIM);
