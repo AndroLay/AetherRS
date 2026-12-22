@@ -48,15 +48,14 @@ pub(crate) fn visible_pair(w: &FmWin) -> Option<(usize, usize)> {
     Some((pos_of(w, a)?, pos_of(w, b)?))
 }
 
-/// Left and right pane boxes inside `body`, plus the height of the marker line above them.
-pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT, i32) {
+/// Left and right cards inside the content card `body`.
+pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT) {
     let dpi = dpi_of(w.h);
-    let gap = px(6, dpi);
-    let strip = px(2, dpi);
+    let gap = px(8, dpi);
     let mid = (body.left + body.right) / 2;
-    let l = RECT { left: body.left, top: body.top + strip, right: mid - gap / 2, bottom: body.bottom };
-    let r = RECT { left: mid + gap - gap / 2, top: body.top + strip, right: body.right, bottom: body.bottom };
-    (l, r, strip)
+    let l = RECT { left: body.left, top: body.top, right: mid - gap / 2, bottom: body.bottom };
+    let r = RECT { left: mid + gap - gap / 2, top: body.top, right: body.right, bottom: body.bottom };
+    (l, r)
 }
 
 /// Ctrl+Shift+S: open or close the split view.
@@ -254,25 +253,4 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
         }
         Err(e) => fm_status(w, &format!("Failed: {}", e.message()), true),
     }
-}
-
-/// Draw the gap between panes and the accent line above the active pane.
-pub(crate) fn paint(w: &FmWin, dc: HDC, bg: COLORREF, line: COLORREF, accent: COLORREF) {
-    let Some((lp, _)) = visible_pair(w) else { return };
-    let body = crate::files::chrome::body_rect(w);
-    let (l, r, strip) = pane_rects(w, body);
-    let fill = |rc: RECT, c: COLORREF| {
-        // SAFETY: temporary brush deleted after use.
-        unsafe {
-            let b = CreateSolidBrush(c);
-            FillRect(dc, &rc, b);
-            let _ = DeleteObject(b.into());
-        }
-    };
-    fill(RECT { left: body.left, top: body.top, right: body.right, bottom: body.top + strip }, bg);
-    fill(RECT { left: l.right, top: body.top, right: r.left, bottom: body.bottom }, bg);
-    let mid = (l.right + r.left) / 2;
-    fill(RECT { left: mid, top: body.top, right: mid + 1, bottom: body.bottom }, line);
-    let act = if w.tabs.active as usize == lp { l } else { r };
-    fill(RECT { left: act.left, top: body.top, right: act.right, bottom: body.top + strip }, accent);
 }

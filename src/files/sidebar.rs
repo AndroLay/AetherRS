@@ -55,6 +55,10 @@ const SPLITTER_HIT_DIP: i32 = 6;
 
 #[derive(Clone)]
 struct TreeNode {
+    /// Index in the system image list; ICON_UNSET until `resolve_icons` runs, negative = draw `glyph`.
+    icon: i32,
+    /// Tag color (0xRRGGBB), 0 for everything else.
+    tint: u32,
     label: String,
     glyph: &'static str,
     path: Option<String>,
@@ -68,7 +72,13 @@ struct TreeNode {
     children: Vec<TreeNode>,
 }
 
+const ICON_UNSET: i32 = -2;
+
 struct FlatRow {
+    icon: i32,
+    tint: u32,
+    /// First row of a new section: a thin divider is drawn above it.
+    gap: bool,
     /// Path of indices into `roots` tree (e.g. `[2, 0, 3]`).
     index_path: Vec<usize>,
     depth: i32,
@@ -93,6 +103,8 @@ struct SbState {
     scroll_to: f32,
     scroll_t: Option<std::time::Instant>,
     tracking: bool,
+    /// System image list with the small icons (HIMAGELIST).
+    himl: isize,
     dark: bool,
     accent: COLORREF,
 }
@@ -162,7 +174,7 @@ fn known_folder_pidl_bytes(id: &GUID) -> Option<Vec<u8>> {
     b
 }
 
-fn query_drive_space(root: &str) -> Option<(u64, u64)> {
+pub(crate) fn query_drive_space(root: &str) -> Option<(u64, u64)> {
     let w = to_wide_z(root);
     let mut free_avail = 0u64;
     let mut total = 0u64;
@@ -212,6 +224,8 @@ fn load_fs_children(dir: &str) -> Vec<TreeNode> {
         .map(|(label, path)| {
             let has_children = dir_has_subdirs(&path);
             TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
                 label,
                 glyph: "\u{E8B7}",
                 path: Some(path),
@@ -293,6 +307,8 @@ fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
                         };
 
                         out.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
                             label,
                             glyph,
                             path: fs_path,
@@ -561,6 +577,8 @@ fn build_roots() -> Vec<TreeNode> {
         if let Some(p) = known_folder_path(guid) {
             let has_children = dir_has_subdirs(&p);
             qa_kids.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
                 label: label.into(),
                 glyph,
                 path: Some(p),
@@ -574,6 +592,8 @@ fn build_roots() -> Vec<TreeNode> {
         }
     }
     roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
         label: "Home".into(),
         glyph: "\u{E80F}",
         path: Some(HOME_ADDRESS.into()),
@@ -589,6 +609,8 @@ fn build_roots() -> Vec<TreeNode> {
     for (label, path) in detect_cloud_dirs() {
         let has_children = dir_has_subdirs(&path);
         roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
             label,
             glyph: "\u{E753}", // Cloud icon
             path: Some(path),
@@ -605,6 +627,8 @@ fn build_roots() -> Vec<TreeNode> {
     if let Some(pc_bytes) = known_folder_pidl_bytes(&FOLDERID_ComputerFolder) {
         let kids = load_shell_children(&pc_bytes, true);
         roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
             label: "This PC".into(),
             glyph: "\u{E7F4}",
             path: None,
@@ -620,6 +644,8 @@ fn build_roots() -> Vec<TreeNode> {
     // 4. Network
     if let Some(net_bytes) = known_folder_pidl_bytes(&FOLDERID_NetworkFolder) {
         roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
             label: "Network".into(),
             glyph: "\u{E968}",
             path: None,
@@ -635,6 +661,8 @@ fn build_roots() -> Vec<TreeNode> {
     // 5. Recycle Bin (always visible in Explorer navigation pane)
     let rb_pidl = known_folder_pidl_bytes(&FOLDERID_RecycleBinFolder);
     roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
         label: "Recycle Bin".into(),
         glyph: "\u{E74D}",
         path: Some("shell:::{645FF040-5081-101B-9F08-00AA002F954E}".into()),
@@ -651,6 +679,8 @@ fn build_roots() -> Vec<TreeNode> {
     let tag_kids: Vec<TreeNode> = tag_defs
         .into_iter()
         .map(|t| TreeNode {
+            icon: ICON_UNSET,
+            tint: t.color,
             label: if t.count > 0 { format!("{} ({})", t.name, t.count) } else { t.name.clone() },
             glyph: "\u{E8EC}",
             path: Some(format!("{}{}", crate::files::tags::TAG_URI_PREFIX, t.name)),
@@ -664,6 +694,8 @@ fn build_roots() -> Vec<TreeNode> {
         .collect();
     if !tag_kids.is_empty() {
         roots.push(TreeNode {
+            icon: ICON_UNSET,
+            tint: 0,
             label: "Tags".into(),
             glyph: "\u{E8EC}",
             path: Some(crate::files::tags::TAG_URI_PREFIX.to_string()),
@@ -683,6 +715,9 @@ fn flatten_nodes(nodes: &[TreeNode], depth: i32, prefix: &mut Vec<usize>, out: &
     for (i, n) in nodes.iter().enumerate() {
         prefix.push(i);
         out.push(FlatRow {
+            icon: n.icon,
+            tint: n.tint,
+            gap: false,
             index_path: prefix.clone(),
             depth,
             label: n.label.clone(),
@@ -699,10 +734,87 @@ fn flatten_nodes(nodes: &[TreeNode], depth: i32, prefix: &mut Vec<usize>, out: &
     }
 }
 
+/// Same colored icons as the file list, from the system image list. Only new nodes are looked up.
+fn resolve_icons(nodes: &mut [TreeNode], himl: &mut isize) {
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHParseDisplayName, SHFILEINFOW, SHGFI_FLAGS, SHGFI_PIDL, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
+        SHGFI_USEFILEATTRIBUTES,
+    };
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES};
+    let mut look = |name: PCWSTR, attrs: u32, flags: SHGFI_FLAGS| -> i32 {
+        let mut fi = SHFILEINFOW::default();
+        // SAFETY: name is a NUL-terminated string or a PIDL (SHGFI_PIDL) that outlives the call.
+        let il = unsafe {
+            SHGetFileInfoW(
+                name,
+                FILE_FLAGS_AND_ATTRIBUTES(attrs),
+                Some(&mut fi),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                flags | SHGFI_SYSICONINDEX | SHGFI_SMALLICON,
+            )
+        };
+        if il == 0 {
+            return -1;
+        }
+        *himl = il as isize;
+        fi.iIcon
+    };
+    let mut todo: Vec<&mut TreeNode> = nodes.iter_mut().collect();
+    while let Some(n) = todo.pop() {
+        if n.icon == ICON_UNSET {
+            n.icon = if n.glyph == "\u{E8EC}" {
+                -1
+            } else if n.glyph == "\u{E8B7}" && n.path.is_some() {
+                // Plain subfolders: the generic icon, without touching the disk.
+                look(windows::core::w!("folder"), FILE_ATTRIBUTE_DIRECTORY.0, SHGFI_USEFILEATTRIBUTES)
+            } else if let Some(b) = &n.pidl {
+                // SAFETY: the PIDL copy is freed right after the lookup.
+                unsafe {
+                    let pidl = bytes_to_cotask_pidl(b);
+                    let i = if pidl.is_null() { -1 } else { look(PCWSTR(pidl as *const u16), 0, SHGFI_PIDL) };
+                    CoTaskMemFree(Some(pidl as *const c_void));
+                    i
+                }
+            } else if let Some(p) = n.path.as_deref() {
+                let wz = to_wide_z(p);
+                if p.starts_with("shell:") {
+                    let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                    // SAFETY: SHParseDisplayName allocates the PIDL; it is freed here.
+                    unsafe {
+                        let ok = SHParseDisplayName(pcw(&wz), None, &mut pidl, 0, None).is_ok() && !pidl.is_null();
+                        let i = if ok { look(PCWSTR(pidl as *const u16), 0, SHGFI_PIDL) } else { -1 };
+                        CoTaskMemFree(Some(pidl as *const c_void));
+                        i
+                    }
+                } else {
+                    look(pcw(&wz), 0, SHGFI_FLAGS(0))
+                }
+            } else {
+                -1
+            };
+        }
+        todo.extend(n.children.iter_mut());
+    }
+}
+
 fn rebuild_flat(st: &mut SbState) {
+    resolve_icons(&mut st.roots, &mut st.himl);
     st.flat.clear();
     let mut prefix = Vec::new();
     flatten_nodes(&st.roots, 0, &mut prefix, &mut st.flat);
+    // Sections: Home, cloud drives, this PC (with Network and Recycle Bin), tags.
+    let section = |g: &str| match g {
+        "\u{E80F}" => 0,
+        "\u{E753}" => 1,
+        "\u{E8EC}" => 3,
+        _ => 2,
+    };
+    let mut last = None;
+    for r in st.flat.iter_mut().filter(|r| r.depth == 0) {
+        let now = section(r.glyph);
+        r.gap = last.is_some_and(|l| l != now);
+        last = Some(now);
+    }
 }
 
 fn node_mut<'a>(roots: &'a mut [TreeNode], path: &[usize]) -> Option<&'a mut TreeNode> {
@@ -742,7 +854,7 @@ fn toggle_expand(st: &mut SbState, row_idx: usize) {
     rebuild_flat(st);
 }
 
-fn fmt_gb(bytes: u64) -> String {
+pub(crate) fn fmt_gb(bytes: u64) -> String {
     const TB: f64 = 1099511627776.0;
     const GB: f64 = 1073741824.0;
     const MB: f64 = 1048576.0;
@@ -750,18 +862,24 @@ fn fmt_gb(bytes: u64) -> String {
     if b >= TB {
         format!("{:.1} TB", b / TB)
     } else if b >= GB {
-        format!("{:.0} GB", b / GB)
+        format!("{:.0} GB", (b / GB).floor()) // rounded down, like Windows
     } else {
         format!("{:.0} MB", b / MB)
     }
 }
 
+/// Space above a section's first row, holding its divider.
+fn gap_h(row: &FlatRow, dpi: i32) -> i32 {
+    if row.gap { px(13, dpi) } else { 0 }
+}
+
 fn row_h(row: &FlatRow, dpi: i32) -> i32 {
-    if row.drive_space.is_some() {
-        px(42, dpi) // Label + sleek Dolphin-style thin bar + compact free info
-    } else {
-        px(30, dpi) // Windows 11 Explorer tree row height
-    }
+    gap_h(row, dpi)
+        + if row.drive_space.is_some() {
+            px(50, dpi) // Label, usage bar and free space
+        } else {
+            px(32, dpi)
+        }
 }
 
 fn total_height(flat: &[FlatRow], dpi: i32) -> i32 {
@@ -792,89 +910,38 @@ fn path_matches(active: &str, item: Option<&str>) -> bool {
     norm(active).eq_ignore_ascii_case(norm(item))
 }
 
-fn fill_round(dc: HDC, r: &RECT, radius: i32, color: u32) {
-    let br = unsafe { CreateSolidBrush(rgb(color)) };
-    let old_b = unsafe { SelectObject(dc, HGDIOBJ(br.0)) };
-    let old_p = unsafe { SelectObject(dc, GetStockObject(NULL_PEN)) };
-    let _ = unsafe { RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius) };
-    unsafe {
-        SelectObject(dc, old_p);
-        SelectObject(dc, old_b);
-    }
-    let _ = unsafe { DeleteObject(HGDIOBJ(br.0)) };
-}
-
-fn draw_text(dc: HDC, r: &mut RECT, s: &str, color: u32, font: HFONT, fmt: DRAW_TEXT_FORMAT) {
-    let mut w = to_wide(s);
-    let old_f = unsafe { SelectObject(dc, HGDIOBJ(font.0)) };
-    unsafe { SetTextColor(dc, rgb(color)) };
-    let _ = unsafe { DrawTextW(dc, &mut w, r, fmt) };
-    unsafe { SelectObject(dc, old_f) };
-}
-
 fn paint(h: HWND, dc: HDC) {
+    use windows::Win32::UI::Controls::{ImageList_Draw, ImageList_GetIconSize, HIMAGELIST, ILD_TRANSPARENT};
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
-    let cw = rc.right - rc.left;
-    let ch = rc.bottom - rc.top;
-    if cw <= 0 || ch <= 0 {
-        return;
-    }
+    let (cw, ch) = (rc.right, rc.bottom);
     let dpi = dpi_of(h);
-
     let states = STATES.borrow();
     let Some(st) = states.get(&(h.0 as isize)) else { return };
     let dark = st.dark;
     let p = chrome::pal(dark);
-
-    let mem = unsafe { CreateCompatibleDC(Some(dc)) };
-    let bmp = unsafe { CreateCompatibleBitmap(dc, cw, ch) };
-    if mem.0.is_null() || bmp.0.is_null() {
-        if !bmp.0.is_null() {
-            let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
-        }
-        if !mem.0.is_null() {
-            let _ = unsafe { DeleteDC(mem) };
-        }
-        return;
-    }
-    let old_bmp = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
-    unsafe { SetBkMode(mem, TRANSPARENT) };
-
-    let bg_col = if dark { 0x1E1E1E } else { 0xF3F4F6 };
-    let br_bg = unsafe { CreateSolidBrush(rgb(bg_col)) };
-    unsafe { FillRect(mem, &rc, br_bg) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(br_bg.0)) };
-
-    let acc_u32 = {
-        let c = st.accent.0;
-        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
-    };
-
-    // Right border / splitter highlight
-    let sep_col = if st.drag_split || st.hover_split { acc_u32 } else { p.sep };
-    let sep_w = if st.drag_split || st.hover_split { px(2, dpi).max(2) } else { 1 };
-    let sep_pen = unsafe { CreatePen(PS_SOLID, sep_w, rgb(sep_col)) };
-    let old_pen = unsafe { SelectObject(mem, HGDIOBJ(sep_pen.0)) };
-    unsafe {
-        let _ = MoveToEx(mem, cw - 1, 0, None);
-        let _ = LineTo(mem, cw - 1, ch);
-    }
-    unsafe { SelectObject(mem, old_pen) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(sep_pen.0)) };
+    let Some(sf) = chrome::Surface::new(cw, ch) else { return };
+    let mem = sf.dc;
+    chrome::fill(mem, &rc, p.tabrow);
+    let acc = chrome::accent_rgb(st.accent);
 
     let f_lbl = chrome::font(dpi, 9, "Segoe UI Variable Text");
-    let f_sub = chrome::font(dpi, 7, "Segoe UI Variable Text");
+    let f_on = chrome::font_w(dpi, 9, "Segoe UI Variable Text", 600);
+    let f_sub = chrome::font(dpi, 8, "Segoe UI Variable Small");
     let f_ico = chrome::font(dpi, 11, "Segoe Fluent Icons");
     let f_chev = chrome::font(dpi, 7, "Segoe Fluent Icons");
+    let (mut iw, mut ih) = (px(16, dpi), px(16, dpi));
+    if st.himl != 0 {
+        // SAFETY: the system image list lives as long as the process.
+        let _ = unsafe { ImageList_GetIconSize(HIMAGELIST(st.himl), Some(&mut iw), Some(&mut ih)) };
+    }
 
-    let pad_x = px(6, dpi);
-    let rad = px(5, dpi);
-    let indent_step = px(14, dpi);
+    let pad_x = px(8, dpi);
+    let left_mid = DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS;
     let mut cy = px(6, dpi) - st.scroll;
-
     for (i, row) in st.flat.iter().enumerate() {
         let rh = row_h(row, dpi);
+        let gap = gap_h(row, dpi);
         if cy + rh < 0 {
             cy += rh;
             continue;
@@ -882,143 +949,101 @@ fn paint(h: HWND, dc: HDC) {
         if cy > ch {
             break;
         }
+        if row.gap {
+            let y = cy + gap / 2;
+            chrome::fill(mem, &RECT { left: pad_x + px(8, dpi), top: y, right: cw - pad_x - px(8, dpi), bottom: y + 1 }, p.line);
+        }
         let is_hot = st.hover == i as i32 && !st.hover_split;
-        let active = path_matches(&st.active_path, row.path.as_deref());
-        let box_r = RECT {
-            left: pad_x,
-            top: cy + px(1, dpi),
-            right: cw - pad_x - px(2, dpi),
-            bottom: cy + rh - px(1, dpi),
+        // This PC and Network are opened by PIDL and have no path of their own.
+        let place = match row.glyph {
+            "\u{E7F4}" if row.depth == 0 => Some("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"),
+            "\u{E968}" => Some("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"),
+            _ => None,
         };
-        if active || is_hot {
-            let fill_c = if active {
-                if dark { 0x2F3239 } else { 0xE4E8F0 }
-            } else if dark {
-                0x282A30
-            } else {
-                0xEAECEF
-            };
-            fill_round(mem, &box_r, rad, fill_c);
+        let active = path_matches(&st.active_path, row.path.as_deref().or(place));
+        let bx = RECT { left: pad_x, top: cy + gap + px(1, dpi), right: cw - pad_x, bottom: cy + rh - px(1, dpi) };
+        if active {
+            chrome::round_fill(mem, &bx, px(7, dpi), chrome::blend(p.tabrow, acc, if dark { 0.20 } else { 0.14 }));
+        } else if is_hot {
+            chrome::round_fill(mem, &bx, px(7, dpi), p.hover);
         }
         if active {
-            let pill = RECT {
-                left: box_r.left + px(2, dpi),
-                top: box_r.top + px(6, dpi),
-                right: box_r.left + px(5, dpi),
-                bottom: box_r.bottom - px(6, dpi),
-            };
-            fill_round(mem, &pill, px(2, dpi), acc_u32);
+            let mid = (bx.top + bx.bottom) / 2;
+            let half = px(8, dpi);
+            chrome::round_fill(
+                mem,
+                &RECT { left: bx.left, top: mid - half, right: bx.left + px(3, dpi), bottom: mid + half },
+                px(2, dpi),
+                acc,
+            );
         }
 
-        let x_base = box_r.left + px(6, dpi) + row.depth * indent_step;
-        let top_row_h = if row.drive_space.is_some() { px(22, dpi) } else { box_r.bottom - box_r.top };
-
-        // Expand/collapse chevron (> / v) like Windows Explorer
+        let x0 = bx.left + px(6, dpi) + row.depth * px(14, dpi);
+        let line_b = if row.drive_space.is_some() { bx.top + px(25, dpi) } else { bx.bottom };
         if row.has_children {
-            let chev_glyph = if row.expanded { "\u{E70D}" } else { "\u{E76C}" };
-            let mut cr = RECT {
-                left: x_base,
-                top: box_r.top,
-                right: x_base + px(14, dpi),
-                bottom: box_r.top + top_row_h,
-            };
-            draw_text(mem, &mut cr, chev_glyph, p.dim, f_chev, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            let glyph = if row.expanded { "\u{E70D}" } else { "\u{E76C}" };
+            let r = RECT { left: x0, top: bx.top, right: x0 + px(14, dpi), bottom: line_b };
+            chrome::text(mem, &r, glyph, if is_hot { p.text } else { p.dim }, f_chev, DT_CENTER | DT_VCENTER);
         }
 
-        // Folder / Drive / OneDrive / Phone icon
-        let ico_x = x_base + px(16, dpi);
-        let mut ir = RECT {
-            left: ico_x,
-            top: box_r.top,
-            right: ico_x + px(18, dpi),
-            bottom: box_r.top + top_row_h,
-        };
-        let ico_col = if active {
-            acc_u32
-        } else if row.glyph == "\u{E753}" {
-            0x2B88D8 // OneDrive blue
-        } else if row.glyph == "\u{E8B7}" {
-            if dark { 0xE6B94D } else { 0xD49B27 } // Classic Explorer folder gold
+        let ix = x0 + px(18, dpi);
+        let mid = (bx.top + line_b) / 2;
+        if row.icon >= 0 && st.himl != 0 {
+            // SAFETY: valid image list and memory DC.
+            let _ = unsafe { ImageList_Draw(HIMAGELIST(st.himl), row.icon, mem, ix, mid - ih / 2, ILD_TRANSPARENT) };
+        } else if row.tint != 0 {
+            let d = px(10, dpi);
+            let l = ix + (iw - d) / 2;
+            chrome::round_fill(mem, &RECT { left: l, top: mid - d / 2, right: l + d, bottom: mid - d / 2 + d }, d / 2, row.tint);
         } else {
-            p.dim
-        };
-        draw_text(mem, &mut ir, row.glyph, ico_col, f_ico, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            let r = RECT { left: ix, top: bx.top, right: ix + iw, bottom: line_b };
+            chrome::text(mem, &r, row.glyph, p.sub, f_ico, DT_CENTER | DT_VCENTER);
+        }
 
-        // Label
-        let txt_x = ico_x + px(22, dpi);
-        let mut tr = RECT {
-            left: txt_x,
-            top: box_r.top,
-            right: box_r.right - px(6, dpi),
-            bottom: box_r.top + top_row_h,
-        };
-        draw_text(
-            mem,
-            &mut tr,
-            &row.label,
-            p.text,
-            f_lbl,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
+        let tx = ix + iw + px(9, dpi);
+        let tr = RECT { left: tx, top: bx.top, right: bx.right - px(8, dpi), bottom: line_b };
+        chrome::text(mem, &tr, &row.label, p.text, if active { f_on } else { f_lbl }, left_mid);
 
-        // Dolphin-style thin storage usage bar under drives (blends seamlessly with Windows Explorer tree)
-        if let Some((used, total)) = row.drive_space {
-            if total > 0 {
-                let frac = (used as f64 / total as f64).clamp(0.0, 1.0);
-                let bar_l = txt_x;
-                let bar_r = (box_r.right - px(8, dpi)).max(bar_l + px(24, dpi));
-                let bar_t = box_r.top + px(22, dpi);
-                let bar_h = px(3, dpi).max(3);
-                let track_r = RECT { left: bar_l, top: bar_t, right: bar_r, bottom: bar_t + bar_h };
-                let track_c = if dark { 0x3A3D45 } else { 0xD2D6DE };
-                fill_round(mem, &track_r, bar_h, track_c);
-
-                let fill_w = (((bar_r - bar_l) as f64) * frac).round() as i32;
-                if fill_w > 0 {
-                    let fill_c = if frac >= 0.90 {
-                        0xE5484D
-                    } else if frac >= 0.80 {
-                        0xE59838
-                    } else {
-                        acc_u32
-                    };
-                    let fill_r = RECT {
-                        left: bar_l,
-                        top: bar_t,
-                        right: (bar_l + fill_w.max(bar_h)).min(bar_r),
-                        bottom: bar_t + bar_h,
-                    };
-                    fill_round(mem, &fill_r, bar_h, fill_c);
-                }
-
-                let free_b = total.saturating_sub(used);
-                let cap_txt = format!("{} free / {}", fmt_gb(free_b), fmt_gb(total));
-                let mut sr = RECT {
-                    left: bar_l,
-                    top: bar_t + bar_h + px(1, dpi),
-                    right: bar_r,
-                    bottom: box_r.bottom,
-                };
-                draw_text(
-                    mem,
-                    &mut sr,
-                    &cap_txt,
-                    p.dim,
-                    f_sub,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
+        // Usage bar and free space under drives.
+        if let Some((used, total)) = row.drive_space.filter(|d| d.1 > 0) {
+            let frac = (used as f64 / total as f64).clamp(0.0, 1.0);
+            let bh = px(4, dpi).max(3);
+            let bar = RECT {
+                left: tx,
+                top: line_b,
+                right: (bx.right - px(10, dpi)).max(tx + px(24, dpi)),
+                bottom: line_b + bh,
+            };
+            chrome::round_fill(mem, &bar, bh / 2, p.sep);
+            let fw = (((bar.right - bar.left) as f64) * frac).round() as i32;
+            if fw > 0 {
+                let c = if frac >= 0.90 { 0xE5484D } else if frac >= 0.80 { 0xE59838 } else { acc };
+                chrome::round_fill(mem, &RECT { right: (bar.left + fw.max(bh)).min(bar.right), ..bar }, bh / 2, c);
             }
+            // "169 of 475 GB free": the unit is only repeated when the two differ.
+            let (free, all) = (fmt_gb(total.saturating_sub(used)), fmt_gb(total));
+            let free = match (free.split_once(' '), all.split_once(' ')) {
+                (Some((n, a)), Some((_, b))) if a == b => n.to_string(),
+                _ => free,
+            };
+            let cap = format!("{free} of {all} free");
+            let sr = RECT { left: tx, top: bar.bottom + px(1, dpi), right: bar.right, bottom: bx.bottom - px(1, dpi) };
+            chrome::text(mem, &sr, &cap, p.sub, f_sub, left_mid);
         }
         cy += rh;
     }
 
-    let _ = unsafe { BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY) };
-    unsafe { SelectObject(mem, old_bmp) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
-    let _ = unsafe { DeleteDC(mem) };
-    for f in [f_lbl, f_sub, f_ico, f_chev] {
-        if !f.0.is_null() {
-            let _ = unsafe { DeleteObject(HGDIOBJ(f.0)) };
+    // The splitter is invisible until the pointer reaches it.
+    if st.drag_split || st.hover_split {
+        let w = px(3, dpi).max(2);
+        chrome::round_fill(mem, &RECT { left: cw - w, top: px(10, dpi), right: cw, bottom: ch - px(10, dpi) }, w / 2, acc);
+    }
+
+    // SAFETY: both DCs are valid; the fonts were created above.
+    unsafe {
+        let _ = BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY);
+        for f in [f_lbl, f_on, f_sub, f_ico, f_chev] {
+            let _ = DeleteObject(HGDIOBJ(f.0));
         }
     }
 }
@@ -1328,6 +1353,7 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
             scroll_to: 0.0,
             scroll_t: None,
             tracking: false,
+            himl: 0,
             dark,
             accent,
         };

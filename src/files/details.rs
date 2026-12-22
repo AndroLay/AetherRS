@@ -21,7 +21,8 @@ use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDIBits, GetObjectW, GetStockObject,
     InvalidateRect, LineTo, MoveToEx, RoundRect, ScreenToClient, SelectObject, SetBkMode, SetStretchBltMode,
     SetTextColor, StretchBlt, AC_SRC_ALPHA, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS,
+    DT_RIGHT, DT_VCENTER,
     DT_WORDBREAK, HALFTONE, HBITMAP, HDC, HFONT, HGDIOBJ, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::Graphics::Imaging::{
@@ -104,6 +105,9 @@ struct DetailInfo {
     modified: String,
     created: String,
     dims: Option<(u32, u32)>,
+    /// (used, total) bytes when the item is a drive.
+    space: Option<(u64, u64)>,
+    tags: Vec<(String, u32)>,
     text_lines: Vec<String>,
     /// True when the file is large/heavy and preview is deferred until the user clicks "Load preview".
     deferred_heavy: bool,
@@ -119,6 +123,37 @@ impl Drop for DetailInfo {
             let _ = unsafe { DeleteObject(HGDIOBJ(self.thumb.0)) };
             self.thumb = HBITMAP::default();
         }
+    }
+}
+
+struct PlaceIcon {
+    bmp: HBITMAP,
+    w: i32,
+    h: i32,
+    alpha: bool,
+}
+
+impl Drop for PlaceIcon {
+    fn drop(&mut self) {
+        let _ = unsafe { DeleteObject(HGDIOBJ(self.bmp.0)) };
+    }
+}
+
+/// Tell the pane which place is open; `parse` is its parsing name.
+pub(crate) fn set_place(h: HWND, title: &str, parse: &str) {
+    let dpi = dpi_of(h);
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        if st.place.0 == title && st.place.1 == parse {
+            return;
+        }
+        st.place = (title.to_string(), parse.to_string());
+        // Only virtual places need it; real folders go through `build_detail`.
+        st.place_icon = parse
+            .starts_with("::")
+            .then(|| load_shell_thumb(Path::new(parse), px(96, dpi), true))
+            .flatten()
+            .map(|(bmp, w, h, alpha)| PlaceIcon { bmp, w, h, alpha });
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
     }
 }
 
@@ -142,6 +177,11 @@ struct DetState {
     mode_rects: [RECT; 2],
     close_rect: RECT,
     load_btn_rect: RECT,
+    /// Name and icon of the open place when it has no folder on disk (This PC, Home, ...).
+    place: (String, String),
+    place_icon: Option<PlaceIcon>,
+    /// Open, Copy path, Properties.
+    act_rects: [RECT; 3],
 }
 
 static STATES: SyncCell<RefCell<BTreeMap<isize, DetState>>> = SyncCell::new(RefCell::new(BTreeMap::new()));
@@ -208,10 +248,18 @@ fn fmt_time(t: Option<SystemTime>) -> String {
         if windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&ft, &mut lft).is_ok()
             && windows::Win32::System::Time::FileTimeToSystemTime(&lft, &mut st).is_ok()
         {
-            return format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}",
-                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute
-            );
+            // The user's own short date and time format, as in the file list.
+            use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
+            let (mut a, mut b) = ([0u16; 64], [0u16; 64]);
+            let n = GetDateFormatEx(None, DATE_SHORTDATE, Some(&st), None, Some(&mut a), None);
+            let m = GetTimeFormatEx(None, TIME_NOSECONDS, Some(&st), None, Some(&mut b));
+            if n > 1 && m > 1 {
+                return format!(
+                    "{} {}",
+                    String::from_utf16_lossy(&a[..n as usize - 1]),
+                    String::from_utf16_lossy(&b[..m as usize - 1])
+                );
+            }
         }
     }
     "-".into()
@@ -519,8 +567,8 @@ fn preview_host_rect(h: HWND) -> RECT {
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let dpi = dpi_of(h);
     let pad = px(12, dpi);
-    let top = px(52, dpi);
-    let bot = (rc.bottom - px(74, dpi)).max(top + px(80, dpi));
+    let top = px(48, dpi);
+    let bot = (rc.bottom - px(122, dpi)).max(top + px(80, dpi));
     RECT {
         left: pad,
         top,
@@ -606,6 +654,12 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         modified,
         created,
         dims,
+        space: (path_str.len() <= 3).then(|| crate::files::sidebar::query_drive_space(path_str)).flatten(),
+        tags: crate::files::tags::list_tags()
+            .into_iter()
+            .filter(|t| t.count > 0 && crate::files::tags::has_tag(&t.name, &path))
+            .map(|t| (t.name, t.color))
+            .collect(),
         text_lines,
         deferred_heavy,
         thumb,
@@ -615,283 +669,348 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
     })
 }
 
-fn fill_round(dc: HDC, r: &RECT, radius: i32, color: u32) {
-    let br = unsafe { CreateSolidBrush(rgb(color)) };
-    let old_b = unsafe { SelectObject(dc, HGDIOBJ(br.0)) };
-    let old_p = unsafe { SelectObject(dc, GetStockObject(NULL_PEN)) };
-    let _ = unsafe { RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius) };
-    unsafe {
-        SelectObject(dc, old_p);
-        SelectObject(dc, old_b);
+/// Multi-line text, cut off with "..." when it does not fit. Returns the height used.
+fn draw_wrapped(dc: HDC, r: &RECT, s: &str, color: u32, font: HFONT) -> i32 {
+    if s.is_empty() {
+        return 0; // DrawTextW reads past an empty buffer
     }
-    let _ = unsafe { DeleteObject(HGDIOBJ(br.0)) };
+    let mut w = to_wide(s);
+    let fmt = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_END_ELLIPSIS;
+    let mut m = RECT { left: 0, top: 0, right: r.right - r.left, bottom: 0 };
+    let mut out = *r;
+    // SAFETY: valid memory DC and font; DT_END_ELLIPSIS without DT_MODIFYSTRING never grows the buffer.
+    unsafe {
+        let old = SelectObject(dc, HGDIOBJ(font.0));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, rgb(color));
+        let _ = DrawTextW(dc, &mut w, &mut m, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_CALCRECT);
+        let _ = DrawTextW(dc, &mut w, &mut out, fmt);
+        SelectObject(dc, old);
+    }
+    m.bottom.min(r.bottom - r.top)
 }
 
-fn draw_text(dc: HDC, r: &mut RECT, s: &str, color: u32, font: HFONT, fmt: DRAW_TEXT_FORMAT) {
-    let mut w = to_wide(s);
-    let old_f = unsafe { SelectObject(dc, HGDIOBJ(font.0)) };
-    unsafe { SetTextColor(dc, rgb(color)) };
-    let _ = unsafe { DrawTextW(dc, &mut w, r, fmt) };
-    unsafe { SelectObject(dc, old_f) };
+struct PaneFonts {
+    title: HFONT,
+    label: HFONT,
+    value: HFONT,
+    code: HFONT,
+    button: HFONT,
+    icon: HFONT,
+    big_icon: HFONT,
 }
 
 fn paint(h: HWND, dc: HDC) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
-    let cw = rc.right - rc.left;
-    let ch = rc.bottom - rc.top;
-    if cw <= 0 || ch <= 0 {
-        return;
-    }
     let dpi = dpi_of(h);
-
     let mut states = STATES.borrow_mut();
     let Some(st) = states.get_mut(&(h.0 as isize)) else { return };
-    let dark = st.dark;
-    let p = chrome::pal(dark);
+    let Some(sf) = chrome::Surface::new(rc.right, rc.bottom) else { return };
+    let text = "Segoe UI Variable Text";
+    let f = PaneFonts {
+        title: chrome::font_w(dpi, 12, "Segoe UI Variable Display", 600),
+        label: chrome::font(dpi, 8, "Segoe UI Variable Small"),
+        value: chrome::font(dpi, 9, text),
+        code: chrome::font(dpi, 8, "Cascadia Mono"),
+        button: chrome::font(dpi, 8, text),
+        icon: chrome::font(dpi, 9, "Segoe Fluent Icons"),
+        big_icon: chrome::font(dpi, 30, "Segoe Fluent Icons"),
+    };
+    draw_pane(h, st, sf.dc, rc.right, rc.bottom, dpi, &f);
+    // SAFETY: both DCs are valid; the fonts were created above.
+    unsafe {
+        let _ = BitBlt(dc, 0, 0, rc.right, rc.bottom, Some(sf.dc), 0, 0, SRCCOPY);
+        for x in [f.title, f.label, f.value, f.code, f.button, f.icon, f.big_icon] {
+            let _ = DeleteObject(HGDIOBJ(x.0));
+        }
+    }
+}
 
-    let mem = unsafe { CreateCompatibleDC(Some(dc)) };
-    let bmp = unsafe { CreateCompatibleBitmap(dc, cw, ch) };
-    if mem.0.is_null() || bmp.0.is_null() {
-        if !bmp.0.is_null() {
-            let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
+fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f: &PaneFonts) {
+    let p = chrome::pal(st.dark);
+    let acc = chrome::accent_rgb(st.accent);
+    let d = |v: i32| px(v, dpi);
+    let mid = DT_CENTER | DT_VCENTER;
+    let left = DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS;
+    // A raised block with a hairline edge.
+    let block = |r: &RECT, rad: i32| {
+        chrome::round_fill(mem, r, rad, p.card_line);
+        chrome::round_fill(mem, &RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }, rad - 1, p.raised);
+    };
+    chrome::fill(mem, &RECT { left: 0, top: 0, right: cw, bottom: ch }, p.tabrow);
+    st.load_btn_rect = RECT::default();
+    st.act_rects = [RECT::default(); 3];
+
+    let (l, r) = (d(12), cw - d(12));
+    // Header: view switch and close button.
+    let close = RECT { left: r - d(30), top: d(2), right: r, bottom: d(32) };
+    st.close_rect = close;
+    if st.hover_btn == 30 {
+        chrome::round_fill(mem, &close, d(6), p.press);
+    }
+    chrome::text(mem, &close, "\u{E711}", if st.hover_btn == 30 { p.text } else { p.sub }, f.icon, mid);
+    let seg = RECT { left: l, top: d(2), right: close.left - d(8), bottom: d(32) };
+    chrome::round_fill(mem, &seg, d(8), p.hover);
+    let half = (seg.right - seg.left) / 2;
+    for (i, (label, mode)) in [("Details", PaneMode::Details), ("Icon", PaneMode::Icon)].into_iter().enumerate() {
+        let i = i as i32;
+        let b = RECT {
+            left: seg.left + d(2) + i * half,
+            top: seg.top + d(2),
+            right: seg.left + (i + 1) * half - d(2),
+            bottom: seg.bottom - d(2),
+        };
+        st.mode_rects[i as usize] = b;
+        let on = st.mode == mode;
+        if on {
+            chrome::round_fill(mem, &b, d(6), p.box_line);
+            chrome::round_fill(mem, &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 }, d(6) - 1, if st.dark { p.press } else { p.raised });
         }
-        if !mem.0.is_null() {
-            let _ = unsafe { DeleteDC(mem) };
+        let c = if on || st.hover_btn == 10 + i { p.text } else { p.sub };
+        chrome::text(mem, &b, label, c, f.button, mid);
+    }
+    let mut y = d(48);
+
+    if st.sel_count > 1 || st.info.is_none() {
+        let card = RECT { left: l, top: y, right: r, bottom: y + d(132) };
+        block(&card, d(10));
+        let many = st.sel_count > 1;
+        match &st.place_icon {
+            Some(i) if !many => draw_bitmap(mem, (i.bmp, i.w, i.h, i.alpha), &card),
+            _ => chrome::text(mem, &card, if many { "\u{E762}" } else { "\u{E8B7}" }, if many { acc } else { p.dim }, f.big_icon, mid),
         }
+        y = card.bottom + d(14);
+        let n = st.folder_items.max(0);
+        let title = if many {
+            format!("{} items selected", st.sel_count)
+        } else {
+            st.place.0.clone()
+        };
+        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(44) }, &title, p.text, f.title) + d(4);
+        let hint = if many {
+            "Select a single item to see its preview and details.".to_string()
+        } else {
+            format!("{n} item{}. Select one to see its preview and details.", if n == 1 { "" } else { "s" })
+        };
+        draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(48) }, &hint, p.sub, f.value);
+        splitter(st, mem, ch, acc, dpi);
         return;
     }
-    let old_bmp = unsafe { SelectObject(mem, HGDIOBJ(bmp.0)) };
-    unsafe { SetBkMode(mem, TRANSPARENT) };
 
-    let bg_col = if dark { 0x1E1E1E } else { 0xF5F6F8 };
-    let card_col = if dark { 0x26282F } else { 0xFFFFFF };
-    let pill_bg = if dark { 0x282A32 } else { 0xE6E9EF };
-    let br_bg = unsafe { CreateSolidBrush(rgb(bg_col)) };
-    unsafe { FillRect(mem, &rc, br_bg) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(br_bg.0)) };
-
-    let acc_u32 = {
-        let c = st.accent.0;
-        ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
-    };
-
-    // Left separator line / splitter highlight
-    let sep_col = if st.drag_split || st.hover_split { acc_u32 } else { p.sep };
-    let sep_w = if st.drag_split || st.hover_split { px(2, dpi).max(2) } else { 1 };
-    let sep_pen = unsafe { CreatePen(PS_SOLID, sep_w, rgb(sep_col)) };
-    let old_pen = unsafe { SelectObject(mem, HGDIOBJ(sep_pen.0)) };
-    unsafe {
-        let _ = MoveToEx(mem, 0, 0, None);
-        let _ = LineTo(mem, 0, ch);
-    }
-    unsafe { SelectObject(mem, old_pen) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(sep_pen.0)) };
-
-    let f_title = chrome::font(dpi, 10, "Segoe UI Variable Display");
-    let f_lbl = chrome::font(dpi, 8, "Segoe UI Variable Text");
-    let f_val = chrome::font(dpi, 9, "Segoe UI Variable Text");
-    let f_code = chrome::font(dpi, 8, "Cascadia Mono");
-    let f_btn = chrome::font(dpi, 8, "Segoe UI Variable Text");
-
-    let pad = px(12, dpi);
-    let mut y = px(10, dpi);
-    st.load_btn_rect = RECT::default();
-
-    // Top 2-mode segmented switcher [ Details | Icon ] + crisp Close [×] toggle button
-    let close_sz = px(28, dpi);
-    let close_r = RECT {
-        left: cw - pad - close_sz,
-        top: y + px(1, dpi),
-        right: cw - pad,
-        bottom: y + px(1, dpi) + close_sz,
-    };
-    st.close_rect = close_r;
-    if st.hover_btn == 30 {
-        fill_round(mem, &close_r, px(6, dpi), if dark { 0x353946 } else { 0xDCE1EA });
-    }
-    let mut cr_t = close_r;
-    draw_text(
-        mem,
-        &mut cr_t,
-        "\u{00D7}",
-        if st.hover_btn == 30 { p.text } else { p.dim },
-        f_title,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-    );
-
-    let seg_r = RECT { left: pad, top: y, right: close_r.left - px(8, dpi), bottom: y + px(30, dpi) };
-    fill_round(mem, &seg_r, px(8, dpi), pill_bg);
-    let seg_w = ((seg_r.right - seg_r.left - px(6, dpi)) / 2).max(px(44, dpi));
-    let labels = ["Details", "Icon"];
-    let modes = [PaneMode::Details, PaneMode::Icon];
-    for i in 0..2 {
-        let r = RECT {
-            left: seg_r.left + px(3, dpi) + (i as i32) * seg_w,
-            top: seg_r.top + px(3, dpi),
-            right: if i == 1 { seg_r.right - px(3, dpi) } else { seg_r.left + px(3, dpi) + ((i + 1) as i32) * seg_w },
-            bottom: seg_r.bottom - px(3, dpi),
-        };
-        st.mode_rects[i] = r;
-        let is_cur = st.mode == modes[i];
-        let is_hot = st.hover_btn == 10 + i as i32;
-        if is_cur {
-            fill_round(mem, &r, px(6, dpi), acc_u32);
-        } else if is_hot {
-            fill_round(mem, &r, px(6, dpi), if dark { 0x343844 } else { 0xD8DCE4 });
-        }
-        let mut tr = r;
-        draw_text(
-            mem,
-            &mut tr,
-            labels[i],
-            if is_cur { 0xFFFFFF } else { p.text },
-            f_btn,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
-    }
-    y = seg_r.bottom + px(12, dpi);
-
-    if st.sel_count > 1 {
-        let msg = format!("{} items selected", st.sel_count);
-        let mut mr = RECT { left: pad, top: y + px(16, dpi), right: cw - pad, bottom: y + px(42, dpi) };
-        draw_text(mem, &mut mr, &msg, p.text, f_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    } else if let Some(info) = &st.info {
-        let has_com = st.com_preview.is_some() && st.mode == PaneMode::Details;
-        if has_com {
-            // COM IPreviewHandler renders directly inside `st.host`; draw clean footer metadata below it.
-            let hr = preview_host_rect(h);
-            y = hr.bottom + px(10, dpi);
-            let mut nr = RECT { left: pad, top: y, right: cw - pad, bottom: y + px(22, dpi) };
-            draw_text(mem, &mut nr, &info.name, p.text, f_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            y += px(24, dpi);
-            let sub = format!("{} \u{00B7} {} \u{00B7} {}", info.kind, info.size_str, info.modified);
-            let mut sr = RECT { left: pad, top: y, right: cw - pad, bottom: y + px(18, dpi) };
-            draw_text(mem, &mut sr, &sub, p.dim, f_lbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        } else {
-            // Details mode = generous live preview + full metadata; Icon mode = clean crisp icon + metadata
-            let card_h = match st.mode {
-                PaneMode::Details => (ch - y - px(210, dpi)).clamp(px(150, dpi), px(340, dpi)),
-                PaneMode::Icon => px(112, dpi),
-            };
-            let card = RECT { left: pad, top: y, right: cw - pad, bottom: y + card_h };
-            // Subtle border + elevated card surface (for Icon mode blend smoothly with pane so transparent icons float cleanly)
-            let card_surface = if st.mode == PaneMode::Icon {
-                if dark { 0x24262E } else { 0xECEEF3 }
-            } else {
-                card_col
-            };
-            fill_round(mem, &card, px(10, dpi), card_surface);
-
-            if st.mode == PaneMode::Details && !info.text_lines.is_empty() {
-                let line_h = px(15, dpi).max(12);
-                let visible = ((card_h - px(16, dpi)) / line_h).max(1) as usize;
-                let max_scroll = info.text_lines.len().saturating_sub(visible);
-                let start = st.text_scroll.min(max_scroll);
-                let snippet = info.text_lines[start..(start + visible).min(info.text_lines.len())].join("\n");
-                let mut tr = RECT {
-                    left: card.left + px(10, dpi),
-                    top: card.top + px(8, dpi),
-                    right: card.right - px(10, dpi),
-                    bottom: card.bottom - px(8, dpi),
-                };
-                draw_text(mem, &mut tr, &snippet, p.text, f_code, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
-            } else if !info.thumb.0.is_null() && info.thumb_w > 0 && info.thumb_h > 0 {
-                let inner_w = (card.right - card.left - px(16, dpi)).max(16);
-                let inner_h = (card.bottom - card.top - px(16, dpi)).max(16);
-                let scale = (inner_w as f64 / info.thumb_w as f64)
-                    .min(inner_h as f64 / info.thumb_h as f64)
-                    .min(1.0);
-                let dw = ((info.thumb_w as f64 * scale).round() as i32).max(1);
-                let dh = ((info.thumb_h as f64 * scale).round() as i32).max(1);
-                let dx = card.left + (card.right - card.left - dw) / 2;
-                let dy = card.top + (card.bottom - card.top - dh) / 2;
-                let tdc = unsafe { CreateCompatibleDC(Some(mem)) };
-                if !tdc.0.is_null() {
-                    let old_t = unsafe { SelectObject(tdc, HGDIOBJ(info.thumb.0)) };
-                    if info.thumb_alpha {
-                        let bf = BLENDFUNCTION {
-                            BlendOp: 0,
-                            BlendFlags: 0,
-                            SourceConstantAlpha: 255,
-                            AlphaFormat: AC_SRC_ALPHA as u8,
-                        };
-                        let _ = unsafe { AlphaBlend(mem, dx, dy, dw, dh, tdc, 0, 0, info.thumb_w, info.thumb_h, bf) };
-                    } else {
-                        unsafe { SetStretchBltMode(mem, HALFTONE) };
-                        let _ = unsafe { StretchBlt(mem, dx, dy, dw, dh, Some(tdc), 0, 0, info.thumb_w, info.thumb_h, SRCCOPY) };
-                    }
-                    unsafe { SelectObject(tdc, old_t) };
-                    let _ = unsafe { DeleteDC(tdc) };
-                }
-            }
-            if info.deferred_heavy && st.mode == PaneMode::Details {
-                let bh = px(28, dpi);
-                let bw = px(150, dpi).min((card.right - card.left - px(24, dpi)).max(px(90, dpi)));
-                let bx = card.left + (card.right - card.left - bw) / 2;
-                let by = card.bottom - bh - px(10, dpi);
-                let lbr = RECT { left: bx, top: by, right: bx + bw, bottom: by + bh };
-                st.load_btn_rect = lbr;
-                fill_round(mem, &lbr, px(7, dpi), if st.hover_btn == 20 { acc_u32 } else if dark { 0x323642 } else { 0xDCE1EA });
-                let mut lr = lbr;
-                let lbl = format!("Load preview ({})", info.size_str);
-                draw_text(
-                    mem,
-                    &mut lr,
-                    &lbl,
-                    if st.hover_btn == 20 { 0xFFFFFF } else { p.text },
-                    f_btn,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-            }
-            y = card.bottom + px(12, dpi);
-
-            let mut nr = RECT { left: pad, top: y, right: cw - pad, bottom: y + px(24, dpi) };
-            draw_text(mem, &mut nr, &info.name, p.text, f_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            y += px(28, dpi);
-
-            let mut rows: Vec<(&str, String)> = vec![
-                ("Type", info.kind.clone()),
-                ("Size", info.size_str.clone()),
-                ("Modified", info.modified.clone()),
-            ];
-            if let Some((ow, oh)) = info.dims {
-                rows.push(("Dimensions", format!("{ow} \u{00D7} {oh} px")));
-            }
-            if st.mode == PaneMode::Details {
-                rows.push(("Created", info.created.clone()));
-                rows.push(("Location", info.path.clone()));
-            }
-
-            for (k, v) in rows {
-                if y + px(32, dpi) > ch {
-                    break;
-                }
-                let mut kr = RECT { left: pad, top: y, right: cw - pad, bottom: y + px(14, dpi) };
-                draw_text(mem, &mut kr, k, p.dim, f_lbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-                let mut vr = RECT { left: pad, top: y + px(14, dpi), right: cw - pad, bottom: y + px(31, dpi) };
-                draw_text(mem, &mut vr, &v, p.text, f_val, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-                y += px(34, dpi);
-            }
-        }
+    let has_com = st.com_preview.is_some() && st.mode == PaneMode::Details;
+    let sel = st.sel_count > 0;
+    let Some(info) = &st.info else { return };
+    if has_com {
+        // The document preview fills `st.host`; the facts go below it.
+        y = preview_host_rect(h).bottom + d(10);
     } else {
-        let msg = if st.folder_items > 0 {
-            format!("{} items in folder\n\nSelect any file to preview or inspect details.", st.folder_items)
-        } else {
-            "Select any file to preview or inspect details.".into()
-        };
-        let mut mr = RECT { left: pad, top: y + px(12, dpi), right: cw - pad, bottom: ch - pad };
-        draw_text(mem, &mut mr, &msg, p.dim, f_val, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        let live = st.mode == PaneMode::Details && (info.dims.is_some() || !info.text_lines.is_empty());
+        let card_h = if live { (ch - y - d(290)).clamp(d(150), d(340)) } else { d(132) };
+        let card = RECT { left: l, top: y, right: r, bottom: y + card_h };
+        block(&card, d(10));
+        let inner = RECT { left: card.left + d(8), top: card.top + d(8), right: card.right - d(8), bottom: card.bottom - d(8) };
+        if live && !info.text_lines.is_empty() {
+            let line_h = d(15).max(12);
+            let visible = ((inner.bottom - inner.top) / line_h).max(1) as usize;
+            let start = st.text_scroll.min(info.text_lines.len().saturating_sub(visible));
+            let snippet = info.text_lines[start..(start + visible).min(info.text_lines.len())].join("\n");
+            draw_wrapped(mem, &RECT { left: inner.left + d(4), ..inner }, &snippet, p.text, f.code);
+        } else if !info.thumb.0.is_null() && info.thumb_w > 0 && info.thumb_h > 0 {
+            draw_bitmap(mem, (info.thumb, info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
+        }
+        if info.deferred_heavy && st.mode == PaneMode::Details {
+            let bw = d(170).min(inner.right - inner.left);
+            let bx = (card.left + card.right - bw) / 2;
+            let b = RECT { left: bx, top: card.bottom - d(40), right: bx + bw, bottom: card.bottom - d(10) };
+            st.load_btn_rect = b;
+            let hot = st.hover_btn == 20;
+            chrome::round_fill(mem, &b, d(7), if hot { acc } else { p.press });
+            chrome::text(mem, &b, &format!("Load preview ({})", info.size_str), if hot { chrome::on_color(acc) } else { p.text }, f.button, mid);
+        }
+        y = card.bottom + d(14);
     }
 
-    let _ = unsafe { BitBlt(dc, 0, 0, cw, ch, Some(mem), 0, 0, SRCCOPY) };
-    unsafe { SelectObject(mem, old_bmp) };
-    let _ = unsafe { DeleteObject(HGDIOBJ(bmp.0)) };
-    let _ = unsafe { DeleteDC(mem) };
-    for f in [f_title, f_lbl, f_val, f_code, f_btn] {
-        if !f.0.is_null() {
-            let _ = unsafe { DeleteObject(HGDIOBJ(f.0)) };
+    // Name and kind.
+    let name_h = if has_com { d(22) } else { d(44) };
+    y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + name_h }, &info.name, p.text, f.title) + d(2);
+    let kind = if has_com {
+        format!("{} \u{00B7} {} \u{00B7} {}", info.kind, info.size_str, info.modified)
+    } else {
+        info.kind.clone()
+    };
+    chrome::text(mem, &RECT { left: l, top: y, right: r, bottom: y + d(18) }, &kind, p.sub, f.value, left);
+    y += d(28);
+
+    // Actions. A folder that is only being viewed is open already.
+    let acts: &[(usize, &str, &str)] = if sel {
+        &[(0, "\u{E8E5}", "Open"), (1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
+    } else {
+        &[(1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
+    };
+    let gap = d(6);
+    let aw = (r - l - gap * (acts.len() as i32 - 1)) / acts.len() as i32;
+    let with_icon = aw >= d(94);
+    for (k, (id, glyph, label)) in acts.iter().enumerate() {
+        let x = l + k as i32 * (aw + gap);
+        let b = RECT { left: x, top: y, right: x + aw, bottom: y + d(32) };
+        st.act_rects[*id] = b;
+        let hot = st.hover_btn == 40 + *id as i32;
+        chrome::round_fill(mem, &b, d(7), p.box_line);
+        chrome::round_fill(mem, &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 }, d(7) - 1, if hot { p.press } else { p.box_fill });
+        if with_icon {
+            let tw = chrome::text_width(mem, &to_wide(label), f.button);
+            let x0 = b.left + (aw - tw - d(20)) / 2;
+            chrome::text(mem, &RECT { left: x0, right: x0 + d(14), ..b }, glyph, p.sub, f.icon, mid);
+            chrome::text(mem, &RECT { left: x0 + d(20), ..b }, label, p.text, f.button, DT_LEFT | DT_VCENTER);
+        } else {
+            chrome::text(mem, &b, label, p.text, f.button, mid | DT_END_ELLIPSIS);
         }
+    }
+    y += d(44);
+    if has_com {
+        splitter(st, mem, ch, acc, dpi);
+        return;
+    }
+
+    // Tags as colored chips.
+    if !info.tags.is_empty() {
+        let mut x = l;
+        for (name, color) in &info.tags {
+            let w = (chrome::text_width(mem, &to_wide(name), f.button) + d(30)).min(r - l);
+            if x + w > r && x > l {
+                x = l;
+                y += d(30);
+            }
+            let b = RECT { left: x, top: y, right: x + w, bottom: y + d(24) };
+            chrome::round_fill(mem, &b, d(12), chrome::blend(p.tabrow, *color, 0.24));
+            let (cy, dot) = ((b.top + b.bottom) / 2, d(4));
+            chrome::round_fill(mem, &RECT { left: b.left + d(9), top: cy - dot, right: b.left + d(9) + dot * 2, bottom: cy + dot }, dot, *color);
+            chrome::text(mem, &RECT { left: b.left + d(22), ..b }, name, p.text, f.button, left);
+            x += w + d(6);
+        }
+        y += d(36);
+    }
+
+    // Facts, grouped in one block.
+    let mut rows: Vec<(&str, String)> = Vec::new();
+    if let Some((used, total)) = info.space {
+        use crate::files::sidebar::fmt_gb;
+        rows.push(("Free", fmt_gb(total.saturating_sub(used))));
+        rows.push(("Used", fmt_gb(used)));
+        rows.push(("Capacity", fmt_gb(total)));
+    } else {
+        rows.push((if info.is_dir { "Contains" } else { "Size" }, info.size_str.clone()));
+        if let Some((ow, oh)) = info.dims {
+            rows.push(("Dimensions", format!("{ow} \u{00D7} {oh}")));
+        }
+        rows.push(("Modified", info.modified.clone()));
+        rows.push(("Created", info.created.clone()));
+    }
+    let row = d(32);
+    let loc_h = d(54);
+    let room = ((ch - d(10) - y) / row).clamp(0, rows.len() as i32) as usize;
+    rows.truncate(room);
+    if rows.is_empty() {
+        splitter(st, mem, ch, acc, dpi);
+        return;
+    }
+    let mut hgt = row * rows.len() as i32;
+    let with_loc = y + hgt + loc_h <= ch - d(8);
+    if with_loc {
+        hgt += loc_h;
+    }
+    block(&RECT { left: l, top: y, right: r, bottom: y + hgt }, d(10));
+    let (il, ir) = (l + d(12), r - d(12));
+    for (k, (key, val)) in rows.iter().enumerate() {
+        if k > 0 {
+            chrome::fill(mem, &RECT { left: il, top: y, right: ir, bottom: y + 1 }, p.card_line);
+        }
+        let kw = chrome::text_width(mem, &to_wide(key), f.value);
+        chrome::text(mem, &RECT { left: il, top: y, right: ir, bottom: y + row }, key, p.sub, f.value, left);
+        chrome::text(mem, &RECT { left: il + kw + d(10), top: y, right: ir, bottom: y + row }, val, p.text, f.value, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        y += row;
+    }
+    if with_loc {
+        chrome::fill(mem, &RECT { left: il, top: y, right: ir, bottom: y + 1 }, p.card_line);
+        chrome::text(mem, &RECT { left: il, top: y + d(7), right: ir, bottom: y + d(25) }, "Location", p.sub, f.value, left);
+        chrome::text(mem, &RECT { left: il, top: y + d(26), right: ir, bottom: y + d(46) }, &info.path, p.text, f.value, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+    }
+    splitter(st, mem, ch, acc, dpi);
+}
+
+/// The resize handle, only visible while the pointer is on it.
+fn splitter(st: &DetState, mem: HDC, ch: i32, acc: u32, dpi: i32) {
+    if st.drag_split || st.hover_split {
+        let w = px(3, dpi).max(2);
+        chrome::round_fill(mem, &RECT { left: 0, top: px(10, dpi), right: w, bottom: ch - px(10, dpi) }, w / 2, acc);
+    }
+}
+
+/// The thumbnail or icon, centered in `r` and never enlarged. Shrinks by averaging pixels: GDI's own
+/// alpha stretch skips them and leaves jagged edges.
+fn draw_bitmap(mem: HDC, (bmp, bw, bh, alpha): (HBITMAP, i32, i32, bool), r: &RECT) {
+    let (rw, rh) = ((r.right - r.left).max(16), (r.bottom - r.top).max(16));
+    let k = (rw as f64 / bw as f64).min(rh as f64 / bh as f64).min(1.0);
+    let dw = ((bw as f64 * k).round() as i32).max(1);
+    let dh = ((bh as f64 * k).round() as i32).max(1);
+    let (dx, dy) = (r.left + (rw - dw) / 2, r.top + (rh - dh) / 2);
+    let mut bi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: bw,
+            biHeight: -bh,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut src = vec![0u32; (bw * bh) as usize];
+    // SAFETY: src holds bw*bh 32-bit pixels, matching the header.
+    let got = unsafe { GetDIBits(mem, bmp, 0, bh as u32, Some(src.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS) };
+    if got == 0 {
+        return;
+    }
+    let (sx, sy) = (bw as f64 / dw as f64, bh as f64 / dh as f64);
+    let mut out = vec![0u32; (dw * dh) as usize];
+    for y in 0..dh {
+        let (y0, y1) = (y as f64 * sy, ((y + 1) as f64 * sy).min(bh as f64));
+        for x in 0..dw {
+            let (x0, x1) = (x as f64 * sx, ((x + 1) as f64 * sx).min(bw as f64));
+            let (mut sum, mut area) = ([0.0f64; 4], 0.0);
+            let mut py = y0.floor() as i32;
+            while (py as f64) < y1 && py < bh {
+                let hy = (y1.min(py as f64 + 1.0) - y0.max(py as f64)).max(0.0);
+                let mut qx = x0.floor() as i32;
+                while (qx as f64) < x1 && qx < bw {
+                    let a = hy * (x1.min(qx as f64 + 1.0) - x0.max(qx as f64)).max(0.0);
+                    let v = src[(py * bw + qx) as usize];
+                    for (c, s) in sum.iter_mut().enumerate() {
+                        *s += a * ((v >> (c * 8)) & 0xFF) as f64;
+                    }
+                    area += a;
+                    qx += 1;
+                }
+                py += 1;
+            }
+            if area > 0.0 {
+                let ch = |c: usize| ((sum[c] / area).round().clamp(0.0, 255.0) as u32) << (c * 8);
+                out[(y * dw + x) as usize] = ch(0) | ch(1) | ch(2) | if alpha { ch(3) } else { 0xFF00_0000 };
+            }
+        }
+    }
+    bi.bmiHeader.biWidth = dw;
+    bi.bmiHeader.biHeight = -dh;
+    let Some(tmp) = chrome::Surface::new(dw, dh) else { return };
+    let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+    // SAFETY: out holds dw*dh pixels; both DCs are valid.
+    unsafe {
+        windows::Win32::Graphics::Gdi::SetDIBitsToDevice(
+            tmp.dc, 0, 0, dw as u32, dh as u32, 0, 0, 0, dh as u32, out.as_ptr() as *const c_void, &bi, DIB_RGB_COLORS,
+        );
+        let _ = AlphaBlend(mem, dx, dy, dw, dh, tmp.dc, 0, 0, dw, dh, bf);
     }
 }
 
@@ -908,6 +1027,11 @@ fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
     let lb = st.load_btn_rect;
     if lb.right > lb.left && x >= lb.left && x <= lb.right && y >= lb.top && y <= lb.bottom {
         return 20;
+    }
+    for (i, r) in st.act_rects.iter().enumerate() {
+        if r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+            return 40 + i as i32;
+        }
     }
     0
 }
@@ -1125,12 +1249,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut mode_switched = None;
             let mut load_heavy_req = None;
             let mut close_frame = None;
+            let mut act = None;
             {
                 let mut states = STATES.borrow_mut();
                 if let Some(st) = states.get_mut(&(h.0 as isize)) {
                     let hit = hit_any(st, x, y);
                     if hit == 30 {
                         close_frame = Some(st.frame);
+                    } else if hit >= 40 {
+                        act = st.info.as_ref().map(|i| (st.frame, hit - 40, i.path.clone(), st.sel_count > 0));
                     } else if hit == 20 {
                         if let Some(info) = &st.info {
                             load_heavy_req = Some((info.path.clone(), st.sel_count, st.folder_items));
@@ -1148,6 +1275,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if let Some(frame) = close_frame {
                 crate::files::app::fm_with_win(frame, |w| crate::files::extras::pane_set(w, false));
+                return LRESULT(0);
+            }
+            if let Some((frame, which, path, selected)) = act {
+                crate::files::app::fm_with_win(frame, |w| match which {
+                    0 => {
+                        crate::files::app::fm_address_run(w, &path);
+                    }
+                    1 => crate::files::extras::copy_path(w),
+                    _ => crate::files::bar::fm_run_verb(w, !selected, &to_wide("properties")),
+                });
                 return LRESULT(0);
             }
             if let Some((p, sel, items)) = load_heavy_req {
@@ -1253,6 +1390,9 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 mode_rects: [RECT::default(); 2],
                 close_rect: RECT::default(),
                 load_btn_rect: RECT::default(),
+                act_rects: [RECT::default(); 3],
+                place: Default::default(),
+                place_icon: None,
             },
         );
     }

@@ -349,14 +349,5 @@ pub fn fm_update_cue(w: &mut FmWin) {
         Some(t) if t.title[0] != 0 => format!("Search {}", from_wide(until_nul(&t.title[..]))),
         _ => "Search".to_string(),
     };
-    let wide = to_wide_z(&cue);
-    // SAFETY: wide is NUL-terminated and lives for SendMessageW (synchronous call).
-    unsafe {
-        SendMessageW(
-            w.search,
-            EM_SETCUEBANNER,
-            Some(WPARAM(1)),
-            Some(LPARAM(wide.as_ptr() as isize)),
-        )
-    };
+    crate::files::wndproc::set_hint(w.search, &cue);
 }

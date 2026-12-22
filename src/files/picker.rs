@@ -526,9 +526,9 @@ fn draw(c: &Canvas, b: &Bar, w: f32, s: f32) {
     let (ar, ag, ab) = crate::app_frame::adaptive_accent(dark);
     let (or, og, ob) = crate::app_frame::contrast_on_accent(ar, ag, ab);
     let (bg, line, text, sub, btn, btn_hot) = if dark {
-        (col(38, 38, 42, 1.0), col(255, 255, 255, 0.09), col(245, 246, 249, 1.0), col(170, 176, 188, 1.0), col(56, 57, 63, 1.0), col(68, 69, 76, 1.0))
+        (col(32, 32, 35, 1.0), col(255, 255, 255, 0.09), col(245, 246, 249, 1.0), col(170, 176, 188, 1.0), col(56, 57, 63, 1.0), col(68, 69, 76, 1.0))
     } else {
-        (col(246, 247, 250, 1.0), col(0, 0, 0, 0.10), col(22, 26, 34, 1.0), col(92, 100, 115, 1.0), col(255, 255, 255, 1.0), col(238, 240, 245, 1.0))
+        (col(241, 242, 245, 1.0), col(0, 0, 0, 0.10), col(22, 26, 34, 1.0), col(92, 100, 115, 1.0), col(255, 255, 255, 1.0), col(238, 240, 245, 1.0))
     };
     let body = Font::new("Segoe UI Variable Text", 14.0, 400, false, s);
     let small = Font::new("Segoe UI Variable Text", 12.0, 400, false, s);

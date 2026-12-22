@@ -4,6 +4,17 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### File Explorer redesign
+- New look: the file list sits on a rounded card, tabs are floating pills, and the hard grey frame and divider lines are gone. Every corner is anti-aliased, in light and dark.
+- Sidebar: the same colored icons as the file list, tags as colored dots, sections, and drive usage with readable text. This PC and Network are highlighted when open.
+- Details pane: larger name, Open / Copy path / Properties buttons, tag chips, facts grouped in one block, and information about the open folder when nothing is selected. Image previews are no longer jagged. Dates follow the Windows format.
+- Narrow windows: Sort, View and Details shrink to icons instead of overlapping.
+- Split view: each side is its own card, and the active one has an accent outline.
+- Search hint is readable, and the icon size slider uses the accent color (red and blue were swapped).
+- Fixed: a white strip or misplaced panes when the window was resized while busy.
+- Fixed: tabs that kept the name "New tab" after their folder loaded.
+- Fixed: column headers showing in icon and tile views.
+
 ### Added
 - **Tags as virtual folders**: opening a tag shows its files in a real folder view (`Tags › <tag>` breadcrumb; sort, group, preview, Open, Open file location), backed by shortcuts in `%LOCALAPPDATA%\AetherRS\Tags`. Deleting a shortcut there removes the tag. The sidebar `Tags` header opens an overview of every tag. (The old `FillFromObject` view returned `E_FAIL` on this host.)
 - **Cloud storage in the sidebar**: besides OneDrive, every provider Windows shows in its navigation pane (namespace folders pinned to the tree, such as pCloud, MEGA, Dropbox, Box, iCloud, and Google Drive mirror, plus Cloud Files sync roots), with native sync-status icons. Virtual drives (Google Drive `G:`, pCloud `P:`) stay under This PC.

@@ -208,11 +208,61 @@ unsafe extern "system" fn path_edit_subclass(
             EDIT_SEL.with(|m| {
                 m.borrow_mut().remove(&(h.0 as isize));
             });
+            HINTS.with(|m| {
+                m.borrow_mut().remove(&(h.0 as isize));
+            });
             let _ = RemoveWindowSubclass(h, Some(path_edit_subclass), EDIT_SUBCLASS_ID);
+        }
+        WM_PAINT => {
+            let r = DefSubclassProc(h, msg, wp, lp);
+            paint_hint(h);
+            return r;
         }
         _ => {}
     }
-    DefSubclassProc(h, msg, wp, lp)
+    // Only messages that can change the text (asking for its length is itself a message to this proc).
+    const TEXT_MSGS: [u32; 8] = [WM_CHAR, WM_KEYDOWN, 0x000C /* WM_SETTEXT */, 0x0300 /* CUT */, 0x0302 /* PASTE */, 0x0303 /* CLEAR */, 0x0304 /* UNDO */, 0x00C2 /* EM_REPLACESEL */];
+    if !TEXT_MSGS.contains(&msg) {
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    let was_empty = GetWindowTextLengthW(h) == 0;
+    let r = DefSubclassProc(h, msg, wp, lp);
+    if was_empty != (GetWindowTextLengthW(h) == 0) {
+        // The hint appears or goes away.
+        let _ = InvalidateRect(Some(h), None, true);
+    }
+    r
+}
+
+thread_local! {
+    /// Hint text of our edit boxes. Windows' own cue banner is too faint to read on a dark box.
+    static HINTS: RefCell<HashMap<isize, String>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_hint(h: HWND, s: &str) {
+    let changed = HINTS.with(|m| m.borrow_mut().insert(h.0 as isize, s.to_string()).as_deref() != Some(s));
+    if changed {
+        let _ = unsafe { InvalidateRect(Some(h), None, true) };
+    }
+}
+
+fn paint_hint(h: HWND) {
+    use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HFONT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_GETFONT};
+    if unsafe { GetWindowTextLengthW(h) } != 0 {
+        return;
+    }
+    let Some(s) = HINTS.with(|m| m.borrow().get(&(h.0 as isize)).cloned()) else { return };
+    let sub = crate::files::chrome::pal(crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed)).sub;
+    // SAFETY: the DC is released here; the font belongs to the edit box.
+    unsafe {
+        let mut rc = RECT::default();
+        let _ = GetClientRect(h, &mut rc);
+        let f = HFONT(SendMessageW(h, WM_GETFONT, None, None).0 as *mut c_void);
+        let dc = GetDC(Some(h));
+        crate::files::chrome::text(dc, &rc, &s, sub, f, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+        ReleaseDC(Some(h), dc);
+    }
 }
 
 /// True when focus moved to Windows' `SHAutoComplete` dropdown popup so we don't hide the address bar.
@@ -302,6 +352,8 @@ fn on_create(h: HWND) -> LRESULT {
 /// WM_SIZE: redo the layout, then invalidate the top bar area.
 fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     if fm_with_win(h, |w| fm_layout(w)).is_none() {
+        // Resized while the state is in use: lay out as soon as it is free, or the panes stay misplaced.
+        unsafe { SetTimer(Some(h), crate::files::state::FM_TIMER_REPAINT, 30, None) };
         return LRESULT(0);
     }
     let _ = lp;
@@ -358,14 +410,38 @@ fn on_paint(h: HWND) -> LRESULT {
     let mut ps: PAINTSTRUCT = unsafe { zeroed() };
     // SAFETY: ps lives for the call; h is the frame window.
     let dc = unsafe { BeginPaint(h, &mut ps) };
-    fm_with_win(h, |w| {
-        fm_paint(w, dc);
-    });
+    if fm_with_win(h, |w| fm_paint(w, dc)).is_none() {
+        // The state is in use (a paint during a nested message loop). EndPaint would mark the window as
+        // painted and leave white strips behind, so try again shortly.
+        unsafe { SetTimer(Some(h), crate::files::state::FM_TIMER_REPAINT, 30, None) };
+    }
     // SAFETY: BeginPaint/EndPaint pair for h.
     unsafe {
         let _ = EndPaint(h, &ps);
     }
     LRESULT(0)
+}
+
+thread_local! {
+    /// Finished navigations (window, tab id, owned PIDL) that arrived while the window state was in use.
+    static NAV_WAITING: RefCell<Vec<(isize, i32, isize)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Update a tab after its navigation finished. False when the window state is in use.
+fn nav_complete(h: HWND, id: i32, pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> bool {
+    fm_with_win(h, |w| {
+        let pos = (0..w.tabs.n.max(0) as usize).find(|&i| i < W12FM_MAXTABS && w.tabs.id[i] == id);
+        let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
+        fm_tab_navigated(w, id, pidl);
+        if flat {
+            crate::files::app::fm_status(
+                w,
+                "Flat view: everything in the folder and its subfolders · Esc to go back",
+                false,
+            );
+        }
+    })
+    .is_some()
 }
 
 /// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet (C++ breaks to DefWindowProc).
@@ -446,7 +522,7 @@ fn on_destroy(h: HWND) -> LRESULT {
         // Choosing a file for another app must not replace the tabs of the real File Explorer.
         if crate::files::picker::active() {
             crate::files::picker::frame_closed();
-        } else {
+        } else if !crate::files::frame::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
             crate::files::tags::save_session(&paths);
         }
         for t in w.tab.iter_mut().take(n) {
@@ -661,6 +737,23 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             None
         }
         WM_ERASEBKGND => Some(LRESULT(1)),
+        WM_TIMER if wp.0 == crate::files::state::FM_TIMER_REPAINT => {
+            if fm_with_win(h, |w| fm_layout(w)).is_some() {
+                let _ = KillTimer(Some(h), wp.0);
+                let _ = InvalidateRect(Some(h), None, false);
+                let mine = NAV_WAITING.with(|v| {
+                    let (mine, rest): (Vec<_>, Vec<_>) = v.borrow_mut().drain(..).partition(|n| n.0 == h.0 as isize);
+                    *v.borrow_mut() = rest;
+                    mine
+                });
+                for (_, id, pidl) in mine {
+                    let pidl = pidl as *mut windows::Win32::UI::Shell::Common::ITEMIDLIST;
+                    nav_complete(h, id, pidl);
+                    free_pidl(pidl);
+                }
+            }
+            Some(LRESULT(0))
+        }
         WM_PAINT => Some(on_paint(h)),
         WM_CTLCOLOREDIT => on_ctl_color_edit(h, wp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | 0x0205 => {
@@ -670,20 +763,13 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         MSG_NAV_COMPLETE => {
             let pidl = lp.0 as *mut windows::Win32::UI::Shell::Common::ITEMIDLIST;
             if !pidl.is_null() {
-                let id = wp.0 as i32;
-                fm_with_win(h, |w| {
-                    let pos = (0..w.tabs.n.max(0) as usize).find(|&i| i < W12FM_MAXTABS && w.tabs.id[i] == id);
-                    let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
-                    fm_tab_navigated(w, id, pidl);
-                    if flat {
-                        crate::files::app::fm_status(
-                            w,
-                            "Flat view: everything in the folder and its subfolders · Esc to go back",
-                            false,
-                        );
-                    }
-                });
-                free_pidl(pidl);
+                if nav_complete(h, wp.0 as i32, pidl) {
+                    free_pidl(pidl);
+                } else {
+                    // Still in use: keep it, or the tab would stay named "New tab".
+                    NAV_WAITING.with(|v| v.borrow_mut().push((h.0 as isize, wp.0 as i32, pidl as isize)));
+                    SetTimer(Some(h), crate::files::state::FM_TIMER_REPAINT, 30, None);
+                }
             }
             Some(LRESULT(0))
         }
