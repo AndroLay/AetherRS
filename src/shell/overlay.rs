@@ -874,8 +874,10 @@ fn ov_render() {
                     }
                     let fx0 = ((wr.left - rc.left) as f32 / mon_w).clamp(0.0, 0.92);
                     let fy0 = ((wr.top - rc.top) as f32 / mon_h).clamp(0.0, 0.88);
-                    let fx1 = ((wr.right - rc.left) as f32 / mon_w).clamp(fx0 + 0.14, 1.0);
-                    let fy1 = ((wr.bottom - rc.top) as f32 / mon_h).clamp(fy0 + 0.16, 1.0);
+                    // Not clamp(): it panics when the minimum is above the maximum, which happens for windows at
+                    // the right or bottom edge and on a monitor further right or down.
+                    let fx1 = ((wr.right - rc.left) as f32 / mon_w).max(fx0 + 0.14).min(1.0);
+                    let fy1 = ((wr.bottom - rc.top) as f32 / mon_h).max(fy0 + 0.16).min(1.0);
                     let ml = pv_l + fx0 * pv_w;
                     let mt = pv_t + fy0 * pv_h;
                     let mr = pv_l + fx1 * pv_w;
@@ -1624,7 +1626,7 @@ fn sw_restack(target: HWND, others: &[HWND]) {
             if !IsWindow(Some(g)).as_bool() || IsIconic(g).as_bool() {
                 continue;
             }
-            let _ = SetWindowPos(g, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(g, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
         }
         after = g;
     }
@@ -1647,7 +1649,8 @@ fn sw_commit(alt_vk: usize) {
     for &g in group.iter().skip(1).rev() {
         if unsafe { IsWindow(Some(g)) }.as_bool() {
             unsafe {
-                let _ = SetWindowPos(g, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // Async: a frozen member must not freeze the shell.
+                let _ = SetWindowPos(g, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
             }
         }
     }

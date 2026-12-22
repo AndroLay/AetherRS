@@ -264,6 +264,10 @@ fn wall_place(
     base: *mut u8,
     stride: i32,
 ) {
+    // The monitors may have changed since the bitmap was made; writing outside it would crash.
+    if m.left < virt.left || m.top < virt.top || m.right > virt.right || m.bottom > virt.bottom {
+        return;
+    }
     let mw = m.right - m.left;
     let mh = m.bottom - m.top;
     let (mut dw, mut dh, mut dx, mut dy) = (0i32, 0i32, 0i32, 0i32);

@@ -625,6 +625,8 @@ unsafe fn fix_openwith_owner(h: HWND) -> bool {
     if !already {
         wp.rcNormalPosition = RECT { left: cx, top: cy, right: cx + 1, bottom: cy + 1 };
         wp.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+        // Async like the call below: the dialog's program may still be starting or be frozen.
+        wp.flags |= windows::Win32::UI::WindowsAndMessaging::WPF_ASYNCWINDOWPLACEMENT;
         let _ = SetWindowPlacement(h, &wp);
         let _ = SetWindowPos(
             h,
@@ -961,6 +963,7 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
     };
     if GetWindowPlacement(h, &mut wp).is_ok() {
         wp.rcNormalPosition = RECT { left: nx, top: ny, right: nx + w, bottom: ny + ht };
+        wp.flags |= windows::Win32::UI::WindowsAndMessaging::WPF_ASYNCWINDOWPLACEMENT;
         let _ = SetWindowPlacement(h, &wp);
     }
     let _ = SetWindowPos(
@@ -1040,7 +1043,7 @@ pub unsafe extern "system" fn win_event_proc(
                 || cls == "Shell_TrayWnd"
                 || cls == "Shell_SecondaryTrayWnd"
             {
-                let _ = EnableWindow(h, false);
+                super::core_c3::disable_async(h);
                 let _ = ShowWindowAsync(h, SW_HIDE);
                 return;
             }

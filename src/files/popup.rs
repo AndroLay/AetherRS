@@ -617,7 +617,12 @@ pub(crate) fn show_animated_menu(
             let _ = SetTimer(Some(hwnd), T_OPEN, aether_core::anim::frame_ms(), None);
         }
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        loop {
+            if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                // The program is closing: hand the quit on to the main loop, or it would wait forever.
+                windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(msg.wParam.0 as i32);
+                break;
+            }
             let _ = TranslateMessage(&msg);
             let _ = DispatchMessageW(&msg);
             let done = POPUP.with(|c| c.borrow().as_ref().is_none_or(|s| s.closed));

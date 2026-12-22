@@ -897,9 +897,7 @@ pub fn create_flyout() -> HWND {
 }
 
 fn hide_tray_bar(hw: HWND) {
-    if unsafe { IsWindowEnabled(hw) }.as_bool() {
-        let _ = unsafe { EnableWindow(hw, false) };
-    }
+    disable_async(hw);
     if unsafe { IsWindowVisible(hw) }.as_bool() {
         let _ = unsafe { ShowWindowAsync(hw, SW_HIDE) };
     }

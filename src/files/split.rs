@@ -210,12 +210,14 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     } else {
         None
     };
+    // Only names that are free now: undo must never touch a file that was there before the operation.
     let expected_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = dst_dir
         .as_ref()
         .map(|d| {
             src_paths
                 .iter()
                 .filter_map(|s| Some((s.clone(), d.join(s.file_name()?))))
+                .filter(|(_, d)| !d.exists())
                 .collect()
         })
         .unwrap_or_default();

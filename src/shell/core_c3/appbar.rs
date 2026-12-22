@@ -180,7 +180,13 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
         } else {
             0
         };
-        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+        // Joining the input of the foreground app makes activation wait for that app, so a frozen one would freeze
+        // the shell. Only join when Windows refuses the plain way, and never with an app that is hung.
+        let _ = SetForegroundWindow(real_owner);
+        let refused = GetForegroundWindow() != real_owner
+            && !windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow(fg).as_bool();
+        let attached =
+            refused && fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
         let _ = BringWindowToTop(real_owner);
         let _ = SetForegroundWindow(real_owner);
         let _ = SetActiveWindow(real_owner);
@@ -606,7 +612,7 @@ pub fn activate_window(h: HWND) {
             let cmd = if restore_max { SW_SHOWMAXIMIZED } else { SW_RESTORE };
             let _ = ShowWindowAsync(h, cmd);
             let _ = SetForegroundWindow(h);
-            let _ = BringWindowToTop(h);
+            raise_async(h);
             if !restore_max && GetForegroundWindow() != h {
                 SwitchToThisWindow(h, true);
             }
@@ -614,7 +620,7 @@ pub fn activate_window(h: HWND) {
         }
         if !SetForegroundWindow(h).as_bool() || GetForegroundWindow() != h {
             if IsZoomed(h).as_bool() {
-                let _ = BringWindowToTop(h);
+                raise_async(h);
                 let _ = SetForegroundWindow(h);
             } else {
                 SwitchToThisWindow(h, true);
@@ -825,15 +831,43 @@ fn save_orig_auto_hide(v: bool) {
 /// WITHOUT modifying the user's Windows taskbar auto-hide setting (`StuckRects3` / `ABS_AUTOHIDE`).
 /// Works seamlessly with stock Windows defaults and leaves zero modified OS personalization if stopped
 /// or interrupted unexpectedly.
+/// BringWindowToTop for another app's window without waiting for that app.
+fn raise_async(h: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    // SAFETY: only changes the z-order; a dead window just fails.
+    let _ = unsafe {
+        SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+    };
+}
+
+/// Disable a window of Explorer. EnableWindow waits for Explorer to answer, which can take seconds while it is
+/// starting, so it runs on a thread of its own, one at a time.
+pub fn disable_async(h: HWND) {
+    use std::sync::atomic::AtomicBool;
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h) }.as_bool()
+        || BUSY.swap(true, Ordering::AcqRel)
+    {
+        return; // disabled already, or tried again by the next check
+    }
+    let raw = h.0 as isize;
+    std::thread::spawn(move || {
+        let _ = unsafe { EnableWindow(HWND(raw as *mut c_void), false) };
+        BUSY.store(false, Ordering::Release);
+    });
+}
+
 pub fn hide_native_taskbar() {
     let tray = tray_wnd();
     if tray.0.is_null() {
         return;
     }
-    let _ = unsafe { EnableWindow(tray, false) };
+    disable_async(tray);
     show_tray_windows(false);
     for s in find_top_windows("Shell_SecondaryTrayWnd") {
-        let _ = unsafe { EnableWindow(s, false) };
+        disable_async(s);
     }
     let mut pid: u32 = 0;
     unsafe { GetWindowThreadProcessId(tray, Some(&mut pid as *mut u32)) };
