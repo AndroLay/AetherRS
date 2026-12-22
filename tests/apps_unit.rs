@@ -331,6 +331,30 @@ interval=10
 }
 
 #[test]
+fn settings_search_synonyms_and_schema_defaults() {
+    use aether_rs::aether_settings::model::{matches, pages, Kind};
+
+    let all = pages();
+    let found = |q: &str| -> Vec<&'static str> {
+        all.iter()
+            .flat_map(|p| p.items.iter().filter(move |i| matches(p, i, q)).map(|i| i.title))
+            .collect()
+    };
+    assert!(found("dark mode").contains(&"Theme"));
+    assert!(found("startup").contains(&"Start with Windows"));
+    assert!(found("screenshot folder").contains(&"Save screenshots to"));
+    assert!(found("transparency").contains(&"Opacity"));
+    assert!(found("xyzzy plugh").is_empty());
+
+    // Defaults must match what the shell reads when the key is missing.
+    let notch = all.iter().find(|p| p.id == "notch").expect("notch page exists");
+    let only = notch.items.iter().find(|i| i.key == "notchonly").expect("notchonly row");
+    assert!(matches!(only.kind, Kind::Toggle { def: true }));
+    let op = notch.items.iter().find(|i| i.key == "notchopacity").expect("notchopacity row");
+    assert!(matches!(op.kind, Kind::Slider { min: 20, .. }));
+}
+
+#[test]
 fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     use aether_rs::aether_settings::model::{
         pages, startup_command_for, AppMod, Kind, LiveSwitch, ModuleId, ModuleMode, ALL_APP_MODS,
