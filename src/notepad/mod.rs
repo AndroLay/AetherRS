@@ -117,6 +117,7 @@ impl Encoding {
 enum Eol {
     Crlf,
     Lf,
+    Cr,
 }
 
 impl Eol {
@@ -124,6 +125,7 @@ impl Eol {
         match self {
             Eol::Crlf => "Windows (CRLF)",
             Eol::Lf => "Unix (LF)",
+            Eol::Cr => "Old Mac (CR)",
         }
     }
 }
@@ -251,7 +253,24 @@ fn decode_bytes(raw: &[u8]) -> (String, Encoding, Eol) {
         std::str::from_utf8(raw).ok().map(|s| (s.to_string(), Encoding::Utf8))
     };
     let (decoded, enc) = decoded.unwrap_or_else(|| (ansi_to_string(raw), Encoding::Ansi));
-    let eol = if decoded.contains("\r\n") || !decoded.contains('\n') { Eol::Crlf } else { Eol::Lf };
+    // The dominant line ending is kept on save; minority line endings are normalized to it.
+    let (mut crlf, mut lf, mut cr) = (0usize, 0usize, 0usize);
+    let bytes = decoded.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            if i > 0 && bytes[i - 1] == b'\r' { crlf += 1 } else { lf += 1 }
+        } else if b == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+            cr += 1;
+        }
+    }
+    // Ties go to CRLF, the Windows default; files with no line breaks are saved as CRLF.
+    let eol = if crlf >= lf && crlf >= cr {
+        Eol::Crlf
+    } else if lf >= cr {
+        Eol::Lf
+    } else {
+        Eol::Cr
+    };
     // Normalize to \r\n for Win32 EDIT.
     let norm = decoded.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
     (norm, enc, eol)
@@ -294,6 +313,7 @@ fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) 
     let normalized = match eol {
         Eol::Crlf => text_crlf.to_string(),
         Eol::Lf => text_crlf.replace("\r\n", "\n"),
+        Eol::Cr => text_crlf.replace("\r\n", "\r"),
     };
     let utf16 = |bom: [u8; 2], be: bool| {
         let mut out = bom.to_vec();
@@ -318,15 +338,111 @@ fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) 
     }
 }
 
-/// Writes through a temporary file so a failed save never leaves a truncated file.
+/// Saves through a temporary file in the same folder and swaps it in with ReplaceFileW, which keeps
+/// the target's attributes, ACLs and alternate streams. Symlinks are resolved first so the link keeps
+/// pointing at the same file. A file with other hard links is written in place, because a swap would
+/// leave the other links on the old content. If the swap is refused (read-only folder, network share)
+/// the file is also written in place. The temp file never outlives the call.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    if !target.exists() || hard_link_count(&target) > 1 {
+        return std::fs::write(&target, bytes);
+    }
+    let mut tmp = target.as_os_str().to_owned();
     tmp.push(".tmp-save");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let swapped = std::fs::write(&tmp, bytes).and_then(|_| replace_file(&target, &tmp));
+    let _ = std::fs::remove_file(&tmp);
+    match swapped {
+        Ok(()) => Ok(()),
+        Err(_) => std::fs::write(&target, bytes),
+    }
+}
+
+fn replace_file(target: &Path, replacement: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+    let t = wide(target);
+    let r = wide(replacement);
+    unsafe {
+        windows::Win32::Storage::FileSystem::ReplaceFileW(
+            windows::core::PCWSTR(t.as_ptr()),
+            windows::core::PCWSTR(r.as_ptr()),
+            windows::core::PCWSTR::null(),
+            windows::Win32::Storage::FileSystem::REPLACE_FILE_FLAGS(0),
+            None,
+            None,
+        )
+    }
+    .map_err(std::io::Error::other)
+}
+
+/// Number of directory entries pointing at the file; 1 when it cannot be read.
+fn hard_link_count(path: &Path) -> u32 {
+    use std::os::windows::io::AsRawHandle;
+    let Ok(file) = std::fs::File::open(path) else { return 1 };
+    let mut info = windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
+    let handle = windows::Win32::Foundation::HANDLE(file.as_raw_handle());
+    match unsafe { windows::Win32::Storage::FileSystem::GetFileInformationByHandle(handle, &mut info) } {
+        Ok(()) => info.nNumberOfLinks,
+        Err(_) => 1,
+    }
+}
+
+/// Selection as UTF-16 unit offsets (start, end).
+fn editor_sel(ed: HWND) -> (usize, usize) {
+    let mut s0 = 0u32;
+    let mut s1 = 0u32;
+    unsafe {
+        let _ = SendMessageW(
+            ed,
+            EM_GETSEL,
+            Some(WPARAM(&mut s0 as *mut u32 as usize)),
+            Some(LPARAM(&mut s1 as *mut u32 as isize)),
+        );
+    }
+    (s0 as usize, s1 as usize)
+}
+
+/// Case-folded form of one UTF-16 unit. Surrogate halves stay as they are, so they never match each other by accident.
+fn fold_unit(u: u16) -> u32 {
+    match char::from_u32(u as u32) {
+        Some(c) => c.to_lowercase().next().unwrap_or(c) as u32,
+        None => u as u32,
+    }
+}
+
+fn same_units(a: &[u16], b: &[u16]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| fold_unit(x) == fold_unit(y))
+}
+
+/// Start positions of every case-insensitive match, overlapping ones included.
+fn find_all(text: &[u16], q: &[u16]) -> Vec<usize> {
+    if q.is_empty() || q.len() > text.len() {
+        return Vec::new();
+    }
+    (0..=text.len() - q.len()).filter(|&i| same_units(&text[i..i + q.len()], q)).collect()
+}
+
+/// Replaces the non-overlapping matches in one pass, so the replacement is never matched again.
+fn replace_all_units(text: &[u16], q: &[u16], repl: &[u16]) -> (Vec<u16>, usize) {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    let mut count = 0;
+    for h in find_all(text, q) {
+        if h < at {
+            continue;
+        }
+        out.extend_from_slice(&text[at..h]);
+        out.extend_from_slice(repl);
+        at = h + q.len();
+        count += 1;
+    }
+    out.extend_from_slice(&text[at..]);
+    (out, count)
 }
 
 fn read_edit_text(edit: HWND) -> String {
@@ -781,18 +897,7 @@ impl AppState {
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
             return;
         }
-        let eq_ci = |a: &[u16], b: &[u16]| {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b.iter())
-                    .all(|(&x, &y)| (x as u32).to_le() == (y as u32).to_le() || char::from_u32(x as u32).map(|c| c.to_ascii_lowercase()) == char::from_u32(y as u32).map(|c| c.to_ascii_lowercase()))
-        };
-        let mut matches = Vec::new();
-        for i in 0..=(t_u16.len() - q_u16.len()) {
-            if eq_ci(&t_u16[i..i + q_u16.len()], &q_u16) {
-                matches.push(i);
-            }
-        }
+        let matches = find_all(&t_u16, &q_u16);
         if matches.is_empty() {
             self.find_status = "No matches".into();
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
@@ -839,7 +944,12 @@ impl AppState {
                 Some(LPARAM(&mut s1 as *mut u32 as isize)),
             );
         }
-        if s1 > s0 {
+        let sel_is_match = {
+            let text: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
+            let q_u16: Vec<u16> = q.encode_utf16().collect();
+            (s1 as usize) <= text.len() && s0 < s1 && same_units(&text[s0 as usize..s1 as usize], &q_u16)
+        };
+        if sel_is_match {
             let rw = to_wide_z(&repl);
             unsafe {
                 let _ = SendMessageW(self.editor, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(rw.as_ptr() as isize)));
@@ -854,10 +964,12 @@ impl AppState {
             return;
         }
         let repl = read_edit_text(self.repl_edit);
-        let cur = read_edit_text(self.editor);
-        let count = cur.matches(&q).count();
+        let cur: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
+        let q_u16: Vec<u16> = q.encode_utf16().collect();
+        let r_u16: Vec<u16> = repl.encode_utf16().collect();
+        let (next, count) = replace_all_units(&cur, &q_u16, &r_u16);
         if count > 0 {
-            let next = cur.replace(&q, &repl);
+            let next = String::from_utf16_lossy(&next);
             let tw = to_wide_z(&next);
             let _ = unsafe { SetWindowTextW(self.editor, pcw(&tw)) };
             self.tabs[self.active].dirty = true;
@@ -1157,8 +1269,15 @@ fn run_command(id: usize) {
                     goto_owner = Some((st.hwnd, st.ln));
                 }
                 CMD_WRAP => {
+                    // Recreating the edit control loses the caret, so put it back where it was.
+                    let (s0, s1) = editor_sel(st.editor);
                     st.word_wrap = !st.word_wrap;
                     st.create_editor_control();
+                    unsafe {
+                        let _ = SendMessageW(st.editor, EM_SETSEL, Some(WPARAM(s0)), Some(LPARAM(s1 as isize)));
+                        let _ = SendMessageW(st.editor, EM_SCROLLCARET, Some(WPARAM(0)), Some(LPARAM(0)));
+                    }
+                    st.update_caret_stats();
                 }
                 CMD_ZOOM_IN => {
                     st.zoom_pct = (st.zoom_pct + 10).min(300);
