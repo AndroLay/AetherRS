@@ -4,7 +4,8 @@
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{
-    GetPriorityClass, OpenProcess, SetPriorityClass, SetProcessInformation, TerminateProcess, ProcessPowerThrottling,
+    GetPriorityClass, OpenProcess, QueryFullProcessImageNameW, SetPriorityClass, SetProcessInformation, TerminateProcess,
+    ProcessPowerThrottling, PROCESS_NAME_WIN32,
     IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
@@ -23,13 +24,37 @@ fn err_text(e: windows::core::Error) -> String {
     }
 }
 
+/// Core Windows processes; ending any of them logs off the session or crashes the machine.
+const CRITICAL_IMAGES: &[&str] = &[
+    "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe", "services.exe", "lsass.exe", "system", "registry",
+];
+
+/// Image name of an open process handle, lowercased (empty when the query fails).
+fn image_name(h: windows::Win32::Foundation::HANDLE) -> String {
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    // SAFETY: `len` is the capacity of `buf`, which outlives the call.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok()
+    };
+    if !ok {
+        return String::new();
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    path.rsplit('\\').next().unwrap_or("").to_ascii_lowercase()
+}
+
 pub fn terminate(pid: u32) -> Res {
     if pid <= 4 {
         return Err("System processes cannot be ended".into());
     }
     // SAFETY: the handle is closed before returning.
     unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(err_text)?;
+        let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(err_text)?;
+        if CRITICAL_IMAGES.contains(&image_name(h).as_str()) {
+            let _ = CloseHandle(h);
+            return Err("This is a critical Windows process and cannot be ended".into());
+        }
         let r = TerminateProcess(h, 1).map_err(err_text);
         let _ = CloseHandle(h);
         r
