@@ -168,6 +168,12 @@ pub fn cal_wheel(delta: i32) {
     CAL_NOTIF_SCROLL.set(next);
 }
 
+/// True when a grid cell is the given local date (year, month, day). Only cells of the shown
+/// month count, so the leading and trailing days of neighbouring months never get the marker.
+pub fn cal_is_today(day: &W12Day, today: (i32, i32, i32)) -> bool {
+    day.in_month && (day.y, day.m, day.d) == today
+}
+
 /// LOCALE_IFIRSTDAYOFWEEK: 0 = Senin ... 6 = Minggu (sama dengan w12_month_grid).
 fn cal_first_dow() -> i32 {
     let mut b = [0u16; 4];
@@ -536,10 +542,8 @@ pub fn cal_draw(w: f32, h: f32) {
         let c = (i % 7) as f32;
         let cx = lx + c * cw7 + cw7 * 0.5;
         let cy = top + r * cell + cell * 0.5;
-        let today = day.in_month
-            && day.y == lt.wYear as i32
-            && day.m == lt.wMonth as i32
-            && day.d == lt.wDay as i32;
+        // GetLocalTime runs on every draw, so the marker moves as soon as the date changes.
+        let today = cal_is_today(day, (lt.wYear as i32, lt.wMonth as i32, lt.wDay as i32));
         let selected = day.y == sy && day.m == sm && day.d == sd;
         pan_hover(cx - sf(14.0), cy - sf(14.0), cx + sf(14.0), cy + sf(14.0), sf(14.0), PAN_ID_CAL_DAY + i as i32);
         if today {
