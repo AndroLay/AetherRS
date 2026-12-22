@@ -66,6 +66,7 @@ pub(crate) const DETAILS_W_MAX_DIP: i32 = 560;
 pub(crate) const DETAILS_MIN_WIN_DIP: i32 = 740;
 const SPLITTER_HIT_DIP: i32 = 6;
 const TIMER_PREVIEW: usize = 77;
+const TIMER_REPAINT: usize = 78;
 const PREVIEW_DEBOUNCE_MS: u32 = 420;
 const MAX_AUTO_DOC_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_AUTO_IMG_BYTES: u64 = 30 * 1024 * 1024;
@@ -145,20 +146,22 @@ impl Drop for PlaceIcon {
 
 /// Tell the pane which place is open; `parse` is its parsing name.
 pub(crate) fn set_place(h: HWND, title: &str, parse: &str) {
-    let dpi = dpi_of(h);
-    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-        if st.place.0 == title && st.place.1 == parse {
-            return;
-        }
-        st.place = (title.to_string(), parse.to_string());
-        // Only virtual places need it; real folders go through `build_detail`.
-        st.place_icon = parse
-            .starts_with("::")
-            .then(|| load_shell_thumb(Path::new(parse), px(96, dpi), true))
-            .flatten()
-            .map(|(bmp, w, h, alpha)| PlaceIcon { bmp, w, h, alpha });
-        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    let known = STATES.borrow().get(&(h.0 as isize)).is_none_or(|st| st.place.0 == title && st.place.1 == parse);
+    if known {
+        return;
     }
+    // Only virtual places need it; real folders go through `build_detail`. Loaded before the state is borrowed:
+    // the shell may deliver window messages while it works.
+    let icon = parse
+        .starts_with("::")
+        .then(|| load_shell_thumb(Path::new(parse), px(96, dpi_of(h)), true))
+        .flatten()
+        .map(|(bmp, w, h, alpha)| PlaceIcon { bmp, w, h, alpha });
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        st.place = (title.to_string(), parse.to_string());
+        st.place_icon = icon;
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 struct DetState {
@@ -563,13 +566,66 @@ fn attach_com_preview(host: HWND, path_str: &str, host_rc: RECT) -> Option<IPrev
     Some(handler)
 }
 
-fn unload_com_preview(st: &mut DetState) {
-    if let Some(h) = st.com_preview.take() {
-        let _ = unsafe { h.Unload() };
-    }
+/// Take the document preview out of the state. The caller passes the result to `release` once the state is no
+/// longer borrowed: a preview handler runs in another process, so every call to it delivers window messages
+/// (paints, timers) that need the state again.
+fn detach(st: &mut DetState) -> (Option<IPreviewHandler>, HWND) {
     st.com_preview_path.clear();
-    if !st.host.0.is_null() {
-        let _ = unsafe { ShowWindow(st.host, SW_HIDE) };
+    (st.com_preview.take(), st.host)
+}
+
+fn release((handler, host): (Option<IPreviewHandler>, HWND)) {
+    // SAFETY: host is our child window or null; Unload has no preconditions.
+    unsafe {
+        if let Some(h) = handler {
+            let _ = h.Unload();
+        }
+        if !host.0.is_null() {
+            let _ = ShowWindow(host, SW_HIDE);
+        }
+    }
+}
+
+/// Let go of a preview from code that runs while the File Explorer window itself is in use (`update`, layout).
+/// Hiding is immediate; the call into the other process waits for its own turn in the message queue, or a slow
+/// document viewer would hold up the whole window.
+fn release_later(h: HWND, (handler, host): (Option<IPreviewHandler>, HWND)) {
+    if !host.0.is_null() {
+        let _ = unsafe { ShowWindow(host, SW_HIDE) };
+    }
+    if let Some(p) = handler {
+        let raw = Box::into_raw(Box::new(p));
+        // SAFETY: the window procedure takes ownership; if posting fails it is taken back here.
+        unsafe {
+            if post(h, MSG_RELEASE, raw as isize).is_err() {
+                drop(Box::from_raw(raw));
+            }
+        }
+    }
+}
+
+fn post(h: HWND, msg: u32, lp: isize) -> windows::core::Result<()> {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), msg, WPARAM(0), LPARAM(lp)) }
+}
+
+/// lParam = Box<IPreviewHandler> to unload.
+const MSG_RELEASE: u32 = 0x8000 + 0x33;
+/// Fit the preview to the pane; lParam 1 = also show it again.
+const MSG_FIT: u32 = 0x8000 + 0x34;
+
+/// Fit the document preview to the pane. Same rule as `release`: never called with the state borrowed.
+fn fit_preview(h: HWND, show: bool) {
+    let found = STATES.borrow().get(&(h.0 as isize)).and_then(|st| st.com_preview.clone().map(|p| (p, st.host)));
+    let Some((prev, host)) = found else { return };
+    let r = preview_host_rect(h);
+    let (w, hh) = ((r.right - r.left).max(40), (r.bottom - r.top).max(40));
+    // SAFETY: host is our child window; the handler is kept alive by the clone.
+    unsafe {
+        let _ = MoveWindow(host, r.left, r.top, w, hh, true);
+        if show {
+            let _ = ShowWindow(host, SW_SHOW);
+        }
+        let _ = prev.SetRect(&RECT { left: 0, top: 0, right: w, bottom: hh });
     }
 }
 
@@ -856,7 +912,11 @@ fn paint(h: HWND, dc: HDC) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let dpi = dpi_of(h);
-    let mut states = STATES.borrow_mut();
+    // A paint may arrive while the state is in use; paint again shortly instead of ending the program.
+    let Ok(mut states) = STATES.try_borrow_mut() else {
+        let _ = unsafe { SetTimer(Some(h), TIMER_REPAINT, 30, None) };
+        return;
+    };
     let Some(st) = states.get_mut(&(h.0 as isize)) else { return };
     let Some(sf) = chrome::Surface::new(rc.right, rc.bottom) else { return };
     let text = "Segoe UI Variable Text";
@@ -1173,22 +1233,36 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             on_detail(h, wp.0 as u32, *info);
             return LRESULT(0);
         }
+        MSG_RELEASE => {
+            // SAFETY: the pointer comes from Box::into_raw in `release_later`; ownership moves here.
+            let p = Box::from_raw(lp.0 as *mut IPreviewHandler);
+            release((Some(*p), HWND::default()));
+            return LRESULT(0);
+        }
+        MSG_FIT => {
+            // Several sizes may be waiting; only the last one matters.
+            use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE};
+            let mut m = MSG::default();
+            let mut show = lp.0 != 0;
+            while PeekMessageW(&mut m, Some(h), MSG_FIT, MSG_FIT, PM_REMOVE).as_bool() {
+                show |= m.lParam.0 != 0;
+            }
+            fit_preview(h, show);
+            return LRESULT(0);
+        }
         WM_SIZE => {
-            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                if !st.drag_split {
-                    if let Some(ref prev) = st.com_preview {
-                        let hr = preview_host_rect(h);
-                        let w = (hr.right - hr.left).max(40);
-                        let hh = (hr.bottom - hr.top).max(40);
-                        let _ = MoveWindow(st.host, hr.left, hr.top, w, hh, true);
-                        let lrc = RECT { left: 0, top: 0, right: w, bottom: hh };
-                        let _ = prev.SetRect(&lrc);
-                    }
-                }
+            let dragging = STATES.borrow().get(&(h.0 as isize)).is_some_and(|st| st.drag_split);
+            if !dragging {
+                let _ = post(h, MSG_FIT, 0);
             }
             return LRESULT(0);
         }
         WM_TIMER => {
+            if wp.0 == TIMER_REPAINT {
+                let _ = KillTimer(Some(h), TIMER_REPAINT);
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
             if wp.0 == TIMER_PREVIEW {
                 let _ = KillTimer(Some(h), TIMER_PREVIEW);
                 let pending = {
@@ -1206,21 +1280,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let hr = preview_host_rect(h);
                     let prev_res = std::panic::catch_unwind(|| attach_com_preview(host, &p, hr)).ok().flatten();
                     if let Some(prev) = prev_res {
-                        if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                            if st.mode == PaneMode::Details && st.info.as_ref().is_some_and(|i| i.path == p) {
-                                // Release an older handler only: `unload_com_preview` would also hide the host
-                                // window the new preview was just drawn into.
-                                if let Some(old) = st.com_preview.take() {
-                                    let _ = old.Unload();
-                                }
-                                st.com_preview = Some(prev);
+                        // Handler to let go of: an older one, or the new one when something else was selected
+                        // while it was loading.
+                        let (old, hide) = match STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                            Some(st) if st.mode == PaneMode::Details && st.wanted.as_deref() == Some(p.as_str()) => {
                                 st.com_preview_path = p;
-                                let _ = InvalidateRect(Some(h), None, false);
-                            } else {
-                                let _ = prev.Unload();
-                                let _ = ShowWindow(host, SW_HIDE);
+                                (st.com_preview.replace(prev), HWND::default())
                             }
-                        }
+                            _ => (Some(prev), host),
+                        };
+                        release((old, hide));
+                        let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
                 return LRESULT(0);
@@ -1344,18 +1414,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if st.drag_split {
                     st.drag_split = false;
                     done_frame = Some(st.frame);
-                    if let Some(ref prev) = st.com_preview {
-                        let hr = preview_host_rect(h);
-                        let w = (hr.right - hr.left).max(40);
-                        let hh = (hr.bottom - hr.top).max(40);
-                        let _ = MoveWindow(st.host, hr.left, hr.top, w, hh, true);
-                        let _ = ShowWindow(st.host, SW_SHOW);
-                        let lrc = RECT { left: 0, top: 0, right: w, bottom: hh };
-                        let _ = prev.SetRect(&lrc);
-                    }
                 }
             }
             if let Some(frame) = done_frame {
+                fit_preview(h, true);
                 if GetCapture() == h {
                     let _ = ReleaseCapture();
                 }
@@ -1369,11 +1431,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
             let dpi = dpi_of(h);
             if x <= px(SPLITTER_HIT_DIP, dpi) {
-                if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let hide = STATES.borrow_mut().get_mut(&(h.0 as isize)).and_then(|st| {
                     st.drag_split = true;
-                    if st.com_preview.is_some() && !st.host.0.is_null() {
-                        let _ = ShowWindow(st.host, SW_HIDE);
-                    }
+                    (st.com_preview.is_some() && !st.host.0.is_null()).then_some(st.host)
+                });
+                if let Some(host) = hide {
+                    let _ = ShowWindow(host, SW_HIDE);
                 }
                 let _ = SetCapture(h);
                 let _ = InvalidateRect(Some(h), None, false);
@@ -1419,8 +1482,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_NCDESTROY => {
-            if let Some(mut st) = STATES.borrow_mut().remove(&(h.0 as isize)) {
-                unload_com_preview(&mut st);
+            // In its own statement: inside `if let` the borrow would last through the release.
+            let gone = STATES.borrow_mut().remove(&(h.0 as isize));
+            if let Some(mut st) = gone {
+                release(detach(&mut st));
             }
         }
         _ => {}
@@ -1544,6 +1609,7 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
     let dpi = dpi_of(h);
     let max_thumb = px(320, dpi).clamp(180, 640);
     let mut changed = false;
+    let mut old = None;
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         if st.sel_count != sel_count || st.folder_items != folder_items {
             st.sel_count = sel_count;
@@ -1553,7 +1619,7 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
         if force || st.wanted.as_deref() != path {
             st.text_scroll = 0;
             st.pending_preview_path = None;
-            unload_com_preview(st);
+            old = Some(detach(st));
             // Only when the file changes: this function also runs on every selection check, and stopping the
             // timer there kept document previews from ever starting.
             let _ = unsafe { KillTimer(Some(h), TIMER_PREVIEW) };
@@ -1573,6 +1639,9 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
             }
             changed = true;
         }
+    }
+    if let Some(o) = old {
+        release_later(h, o);
     }
     if changed {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };

@@ -73,6 +73,7 @@ struct TreeNode {
 }
 
 const ICON_UNSET: i32 = -2;
+const T_REPAINT: usize = 78;
 
 struct FlatRow {
     icon: i32,
@@ -910,19 +911,41 @@ fn load_children(n: &mut TreeNode) {
     n.has_children = !n.children.is_empty();
 }
 
+/// Open or close a row whose subfolders are loaded already.
 fn toggle_expand(st: &mut SbState, row_idx: usize) {
     let Some(idx_path) = st.flat.get(row_idx).map(|r| r.index_path.clone()) else { return };
     if let Some(n) = node_mut(&mut st.roots, &idx_path) {
-        load_children(n);
-        if n.has_children {
+        if n.loaded && n.has_children {
             n.expanded = !n.expanded;
         }
     }
     rebuild_flat(st);
 }
 
-/// Build the tree again but keep the branches the user opened or closed.
-fn rebuild_roots(st: &mut SbState) {
+/// Load a row's subfolders before it is opened. Runs without holding the state: reading shell folders can
+/// deliver window messages (paints, timers) that need it.
+fn preload(h: HWND, row: i32) {
+    let key = h.0 as isize;
+    let found = STATES.borrow_mut().get_mut(&key).and_then(|st| {
+        let ip = st.flat.get(usize::try_from(row).ok()?)?.index_path.clone();
+        let n = node_mut(&mut st.roots, &ip)?;
+        (!n.loaded && n.has_children).then(|| (ip.clone(), n.clone(), st.himl))
+    });
+    let Some((ip, mut n, mut himl)) = found else { return };
+    load_children(&mut n);
+    resolve_icons(&mut n.children, &mut himl);
+    if let Some(st) = STATES.borrow_mut().get_mut(&key) {
+        st.himl = himl;
+        // The tree may have been rebuilt meanwhile; then the row is simply opened again by the user.
+        if let Some(slot) = node_mut(&mut st.roots, &ip).filter(|s| s.path == n.path && s.label == n.label) {
+            *slot = n;
+        }
+        rebuild_flat(st);
+    }
+}
+
+/// Build the tree again but keep the branches the user opened or closed. Never called with the state borrowed.
+fn rebuild_roots(h: HWND) {
     fn key(parent: &str, n: &TreeNode) -> String {
         // Tag labels carry a count that changes; their path does not.
         format!("{parent}/{}", n.path.as_deref().unwrap_or(&n.label))
@@ -947,10 +970,22 @@ fn rebuild_roots(st: &mut SbState) {
         }
     }
     let mut open = BTreeMap::new();
-    collect(&st.roots, "", &mut open);
-    st.roots = build_roots();
-    apply(&mut st.roots, "", &open);
-    rebuild_flat(st);
+    let mut himl = match STATES.borrow().get(&(h.0 as isize)) {
+        Some(st) => {
+            collect(&st.roots, "", &mut open);
+            st.himl
+        }
+        None => return,
+    };
+    let mut roots = build_roots();
+    apply(&mut roots, "", &open);
+    resolve_icons(&mut roots, &mut himl);
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        st.roots = roots;
+        st.himl = himl;
+        rebuild_flat(st);
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 /// A sidebar row as seen by drag and drop and the right-click menu.
@@ -1002,6 +1037,7 @@ pub(crate) fn set_drop_row(h: HWND, row: i32) {
 }
 
 pub(crate) fn toggle_row(h: HWND, row: i32) {
+    preload(h, row);
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         toggle_expand(st, row.max(0) as usize);
     }
@@ -1041,6 +1077,10 @@ fn on_key(h: HWND, vk: u32) {
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let mut go = None;
     let mut menu = None;
+    if vk == 0x27 {
+        let row = STATES.borrow().get(&(h.0 as isize)).map_or(-1, |st| st.key_row);
+        preload(h, row);
+    }
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         let last = st.flat.len() as i32 - 1;
         if last < 0 {
@@ -1154,7 +1194,11 @@ fn paint(h: HWND, dc: HDC) {
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let (cw, ch) = (rc.right, rc.bottom);
     let dpi = dpi_of(h);
-    let states = STATES.borrow();
+    // A paint may arrive while the state is in use; paint again shortly instead of ending the program.
+    let Ok(states) = STATES.try_borrow() else {
+        let _ = unsafe { SetTimer(Some(h), T_REPAINT, 30, None) };
+        return;
+    };
     let Some(st) = states.get(&(h.0 as isize)) else { return };
     let dark = st.dark;
     let p = chrome::pal(dark);
@@ -1493,6 +1537,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
             let dpi = dpi_of(h);
             let mut toggled = false;
+            if let Some(n) = node_at(h, y) {
+                preload(h, n.index);
+            }
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
                 let idx = hit_row(st, y, dpi);
                 if idx >= 0 {
@@ -1522,6 +1569,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
 
             let mut toggled_only = false;
+            let mut open_row = None;
             let mut nav_target: Option<(HWND, Option<String>, Option<Vec<u8>>)> = None;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
                 let idx = hit_row(st, y, dpi);
@@ -1530,7 +1578,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let chev_left = px(6, dpi) + px(6, dpi) + row.depth * px(14, dpi);
                         let chev_right = chev_left + px(18, dpi);
                         if msg == WM_LBUTTONDOWN && row.has_children && x >= chev_left - px(4, dpi) && x <= chev_right {
-                            toggle_expand(st, idx as usize);
+                            open_row = Some(idx);
                             toggled_only = true;
                         } else {
                             let idx_path = row.index_path.clone();
@@ -1541,6 +1589,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 }
+            }
+            if let Some(i) = open_row {
+                toggle_row(h, i);
             }
             if toggled_only {
                 let _ = InvalidateRect(Some(h), None, false);
@@ -1566,11 +1617,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         0x0007 | 0x0008 /* WM_SETFOCUS, WM_KILLFOCUS */ => {
             let _ = InvalidateRect(Some(h), None, false);
         }
-        MSG_PINS => {
-            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                rebuild_roots(st);
-            }
+        WM_TIMER if wp.0 == T_REPAINT => {
+            let _ = KillTimer(Some(h), T_REPAINT);
             let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        MSG_PINS => {
+            rebuild_roots(h);
             return LRESULT(0);
         }
         0x0002 /* WM_DESTROY */ => crate::files::navdrop::revoke(h),
@@ -1677,11 +1730,8 @@ pub(crate) fn refresh_drives(h: HWND) {
     if h.0.is_null() {
         return;
     }
-    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-        rebuild_roots(st);
-    }
+    rebuild_roots(h);
     check_pins(h);
-    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 #[cfg(test)]
