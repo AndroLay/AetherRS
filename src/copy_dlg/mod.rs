@@ -69,21 +69,73 @@ fn same_volume(a: &Path, b: &Path) -> bool {
     ab.len() >= 2 && bb.len() >= 2 && ab[1] == b':' && bb[1] == b':' && ab[0].eq_ignore_ascii_case(&bb[0])
 }
 
-#[derive(Clone)]
-struct ProgressSnap {
-    is_move: bool,
-    from_label: String,
-    to_label: String,
-    current_name: String,
-    total_files: usize,
-    done_files: usize,
-    total_bytes: u64,
-    done_bytes: u64,
-    speed_bps: f64,
-    history: Vec<f32>,
-    finished: bool,
-    cancelled: bool,
-    error: Option<String>,
+#[derive(Clone, Default)]
+pub struct ProgressSnap {
+    pub is_move: bool,
+    pub from_label: String,
+    pub to_label: String,
+    pub current_name: String,
+    pub total_files: usize,
+    pub done_files: usize,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub speed_bps: f64,
+    pub history: Vec<f32>,
+    pub finished: bool,
+    pub cancelled: bool,
+    pub error: Option<String>,
+}
+
+/// True when `dest` is `src` or lies below it (junction targets resolved), so a folder
+/// cannot be copied or moved into itself.
+pub fn is_into_self(src: &Path, dest: &Path) -> bool {
+    let norm = |p: &Path| -> String {
+        let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = c.to_string_lossy().replace('/', "\\");
+        s.strip_prefix(r"\\?\").unwrap_or(&s).trim_end_matches('\\').to_ascii_lowercase()
+    };
+    let (s, d) = (norm(src), norm(dest));
+    d == s || d.starts_with(&format!("{s}\\"))
+}
+
+/// Symlinks and junctions are never followed or copied; their targets are other data.
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// File count and byte total under `dir`, without following links.
+fn tree_stats(dir: &Path) -> (usize, u64) {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for ent in rd.flatten() {
+            let Ok(ft) = ent.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(ent.path());
+            } else if ft.is_file() {
+                files += 1;
+                bytes += ent.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    (files, bytes)
+}
+
+/// Win32 paths longer than MAX_PATH need the `\\?\` prefix; std adds it itself, raw calls do not.
+pub fn long_path_wide(p: &Path) -> Vec<u16> {
+    let s = p.to_string_lossy().replace('/', "\\");
+    let full = if s.len() < 240 || s.starts_with(r"\\?\") {
+        s
+    } else if let Some(rest) = s.strip_prefix(r"\\") {
+        format!(r"\\?\UNC\{rest}")
+    } else {
+        format!(r"\\?\{s}")
+    };
+    to_wide_z(&full)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,7 +248,8 @@ fn numbered_dest(dest_root: &Path, name: &std::ffi::OsStr, is_dir: bool) -> Path
     dest_root.join(name)
 }
 
-fn collect_files(plan: &[(PathBuf, PathBuf, bool)]) -> Vec<(PathBuf, PathBuf, u64)> {
+/// Expands the plan into file jobs. Links found inside folders are counted in `links`, not followed.
+fn collect_files(plan: &[(PathBuf, PathBuf, bool)], links: &mut usize) -> Vec<(PathBuf, PathBuf, u64)> {
     let mut out = Vec::new();
     for (s, target, _) in plan {
         if s.is_file() {
@@ -210,10 +263,16 @@ fn collect_files(plan: &[(PathBuf, PathBuf, bool)]) -> Vec<(PathBuf, PathBuf, u6
                 for ent in rd.flatten() {
                     let p = ent.path();
                     let t = dst_d.join(ent.file_name());
-                    if p.is_dir() {
+                    // DirEntry::file_type does not follow links, so loops through junctions cannot happen.
+                    let Ok(ft) = ent.file_type() else { continue };
+                    if ft.is_symlink() {
+                        *links += 1;
+                        continue;
+                    }
+                    if ft.is_dir() {
                         let _ = std::fs::create_dir_all(&t);
                         stack.push((p, t));
-                    } else if p.is_file() {
+                    } else if ft.is_file() {
                         let sz = ent.metadata().map(|m| m.len()).unwrap_or(0);
                         out.push((p, t, sz));
                     }
@@ -235,7 +294,7 @@ pub fn undo_journal_path() -> PathBuf {
         .join("copy-undo.txt")
 }
 
-fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool) {
+fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool, path: &Path) {
     use std::io::Write;
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -252,7 +311,6 @@ fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool) {
     if !any {
         return;
     }
-    let path = undo_journal_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -405,10 +463,70 @@ fn spawn_transfer(
     snap: Arc<Mutex<ProgressSnap>>,
 ) {
     std::thread::spawn(move || {
-        let _ = std::fs::create_dir_all(&dest);
-        let plan = plan_targets(&sources, &dest, is_move, keep_both);
-        let mut remaining: Plan = Plan::new();
+        run_transfer(
+            &sources,
+            &dest,
+            is_move,
+            keep_both,
+            &paused,
+            &cancelled,
+            &live_bytes,
+            &snap,
+            Some(&undo_journal_path()),
+        );
+        std::thread::spawn(|| {
+            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
+                id: "aethercopy:transfer".into(),
+            });
+        });
+    });
+}
+
+/// The transfer engine. Runs synchronously; `spawn_transfer` calls it on a worker thread.
+/// `undo_journal` is the file Ctrl+Z reads; `None` leaves no journal (used by tests).
+#[allow(clippy::too_many_arguments)]
+pub fn run_transfer(
+    sources: &[PathBuf],
+    dest: &Path,
+    is_move: bool,
+    keep_both: bool,
+    paused: &Arc<AtomicBool>,
+    cancelled: &Arc<AtomicBool>,
+    live_bytes: &Arc<AtomicU64>,
+    snap: &Arc<Mutex<ProgressSnap>>,
+    undo_journal: Option<&Path>,
+) {
+    let fail = |msg: String| {
+        if let Ok(mut s) = snap.lock() {
+            s.error = Some(msg);
+            s.finished = true;
+        }
+    };
+    if let Some(bad) = sources.iter().find(|s| s.is_dir() && !is_link(s) && is_into_self(s, dest)) {
+        fail(format!("Cannot {} {} into itself", if is_move { "move" } else { "copy" }, bad.display()));
+        return;
+    }
+    let _ = std::fs::create_dir_all(dest);
+    let mut skipped_links = 0usize;
+    let sources: Vec<PathBuf> = sources
+        .iter()
+        .filter(|s| {
+            let link = is_link(s);
+            skipped_links += usize::from(link);
+            !link
+        })
+        .cloned()
+        .collect();
+    let sources = &sources[..];
+    let plan = plan_targets(sources, dest, is_move, keep_both);
+    let dest = dest.to_path_buf();
+    let paused = Arc::clone(paused);
+    let cancelled = Arc::clone(cancelled);
+    let live_bytes = Arc::clone(live_bytes);
+    let snap = Arc::clone(snap);
+    let mut remaining: Plan = Plan::new();
         let mut fast_moved_count: usize = 0;
+        let mut fast_bytes: u64 = 0;
         let mut move_src_dirs: Vec<PathBuf> = Vec::new();
 
         // Fast-path O(1) atomic directory rename when moving folders on the SAME volume!
@@ -417,13 +535,17 @@ fn spawn_transfer(
                 break;
             }
             if is_move && s.is_dir() && !target.exists() && same_volume(s, &dest) {
-                let sw = to_wide_z(&s.to_string_lossy());
-                let dw = to_wide_z(&target.to_string_lossy());
+                let sw = long_path_wide(s);
+                let dw = long_path_wide(target);
+                // Count the tree first so progress reports real files and bytes, not one "folder".
+                let (n, b) = tree_stats(s);
                 if unsafe { MoveFileExW(pcw(&sw), pcw(&dw), MOVE_FILE_FLAGS(0)) }.is_ok() {
-                    fast_moved_count += 1;
+                    fast_moved_count += n;
+                    fast_bytes += b;
                     if let Ok(mut st) = snap.lock() {
                         st.current_name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         st.done_files = fast_moved_count;
+                        st.done_bytes = fast_bytes;
                     }
                     continue;
                 }
@@ -434,15 +556,15 @@ fn spawn_transfer(
             remaining.push((s.clone(), target.clone(), *existed));
         }
 
-        let jobs = collect_files(&remaining);
+        let jobs = collect_files(&remaining, &mut skipped_links);
         let total_files = fast_moved_count + jobs.len();
         let total_bytes: u64 = jobs.iter().map(|j| j.2).sum();
         if let Ok(mut s) = snap.lock() {
             s.total_files = total_files.max(1);
-            s.total_bytes = total_bytes;
+            s.total_bytes = total_bytes + fast_bytes;
             s.done_files = fast_moved_count;
         }
-        let mut done_bytes = 0u64;
+        let mut done_bytes = fast_bytes;
         let mut ctx = ProgressCtx {
             paused: Arc::clone(&paused),
             cancelled: Arc::clone(&cancelled),
@@ -469,8 +591,10 @@ fn spawn_transfer(
             if let Some(parent) = dst.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let src_w = to_wide_z(&src.to_string_lossy());
-            let dst_w = to_wide_z(&dst.to_string_lossy());
+            let src_w = long_path_wide(src);
+            let dst_w = long_path_wide(dst);
+            // Remember whether the destination existed, so a failed attempt can drop only its own partial file.
+            let dst_preexisted = dst.exists();
             let data_ptr = &ctx as *const ProgressCtx as *const c_void;
 
             // Native Win32 kernel-cached transfer: NO WRITE_THROUGH / NO_BUFFERING so SSD/NVMe runs at full speed!
@@ -507,13 +631,28 @@ fn spawn_transfer(
                     s.done_bytes = done_bytes;
                     s.done_files = fast_moved_count + idx + 1;
                 }
-            } else if !cancelled.load(Ordering::Relaxed) {
-                if let Ok(mut s) = snap.lock() {
-                    s.error = Some(format!(
-                        "Could not {} {}",
-                        if is_move { "move" } else { "copy" },
-                        src.display()
-                    ));
+            } else {
+                // The source is still intact, so a partial copy we created is safe to drop.
+                if !dst_preexisted && src.exists() {
+                    let _ = std::fs::remove_file(dst);
+                }
+                if !cancelled.load(Ordering::Relaxed) {
+                    if let Ok(mut s) = snap.lock() {
+                        s.error = Some(format!(
+                            "Could not {} {}",
+                            if is_move { "move" } else { "copy" },
+                            src.display()
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Links were not copied, so the source tree must stay: report it before any source folder is removed.
+        if skipped_links > 0 {
+            if let Ok(mut s) = snap.lock() {
+                if s.error.is_none() {
+                    s.error = Some(format!("Skipped {skipped_links} junction(s) or symbolic link(s)"));
                 }
             }
         }
@@ -535,15 +674,9 @@ fn spawn_transfer(
             }
         }
 
-        std::thread::spawn(|| {
-            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
-                id: "aethercopy:transfer".into(),
-            });
-        });
-
         let clean = !cancelled.load(Ordering::Relaxed) && snap.lock().is_ok_and(|s| s.error.is_none());
-        if clean {
-            write_undo_journal(&plan, is_move);
+        if let (true, Some(journal)) = (clean, undo_journal) {
+            write_undo_journal(&plan, is_move, journal);
         }
 
         if let Ok(mut s) = snap.lock() {
@@ -551,8 +684,7 @@ fn spawn_transfer(
             s.done_files = if cancelled.load(Ordering::Relaxed) { s.done_files } else { total_files.max(1) };
             s.cancelled = cancelled.load(Ordering::Relaxed);
             s.finished = true;
-        }
-    });
+        };
 }
 
 impl AppState {
