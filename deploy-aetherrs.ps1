@@ -30,7 +30,7 @@ $newFiles  = Join-Path $src 'aetherfiles.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
 # AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
-$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aetherpaint.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aethersetup.exe')
+$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aetherpaint.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe')
 $ourKey    = 'HKCU:\Software\AetherRS'
 $stage     = 'init'
 # Full shell mode: aetherboot.exe is the login shell and launches "aethershell.exe --shell".
@@ -275,7 +275,7 @@ try {
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).
     if ($KeepBackups -gt 0) {
-        foreach ($pfx in @('aethershell-before-deploy-rust-*.exe', 'aetherfiles-before-deploy-rust-*.exe', 'aetherboot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe', 'aethercleanup-before-deploy-rust-*.exe', 'aethernotepad-before-deploy-rust-*.exe', 'aethercalc-before-deploy-rust-*.exe', 'aetherclock-before-deploy-rust-*.exe', 'aethersnip-before-deploy-rust-*.exe', 'aetherpaint-before-deploy-rust-*.exe', 'aethervolmixer-before-deploy-rust-*.exe', 'aethercopy-before-deploy-rust-*.exe', 'aetheradmin-before-deploy-rust-*.exe', 'aethersearch-before-deploy-rust-*.exe', 'aethercam-before-deploy-rust-*.exe', 'aethersetup-before-deploy-rust-*.exe')) {
+        foreach ($pfx in @('aethershell-before-deploy-rust-*.exe', 'aetherfiles-before-deploy-rust-*.exe', 'aetherboot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe', 'aethercleanup-before-deploy-rust-*.exe', 'aethernotepad-before-deploy-rust-*.exe', 'aethercalc-before-deploy-rust-*.exe', 'aetherclock-before-deploy-rust-*.exe', 'aethersnip-before-deploy-rust-*.exe', 'aetherpaint-before-deploy-rust-*.exe', 'aethervolmixer-before-deploy-rust-*.exe', 'aethercopy-before-deploy-rust-*.exe', 'aetheradmin-before-deploy-rust-*.exe', 'aethersearch-before-deploy-rust-*.exe', 'aethercam-before-deploy-rust-*.exe', 'aethersetup-before-deploy-rust-*.exe', 'aetherisland-before-deploy-rust-*.exe', 'aetherwidgets-before-deploy-rust-*.exe', 'aether-island-ctl-before-deploy-rust-*.exe')) {
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -Skip $KeepBackups |

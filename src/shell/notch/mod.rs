@@ -4,4 +4,5 @@ include!("state_ipc.rs");
 include!("render.rs");
 include!("layout.rs");
 include!("shelf.rs");
+include!("preview.rs");
 

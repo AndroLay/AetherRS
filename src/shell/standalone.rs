@@ -172,6 +172,20 @@ pub fn run_standalone_island() -> i32 {
         send_exit_to(ISLAND_CLS);
         return 0;
     }
+    #[cfg(debug_assertions)]
+    if let Some(i) = args.iter().position(|a| a == "--preview") {
+        let light = args.iter().any(|a| a == "--light");
+        if !init_d2d_runtime() {
+            return 1;
+        }
+        load_settings();
+        THEME_PREF.set(if light { 2 } else { 1 });
+        load_theme();
+        create_formats();
+        clock_update();
+        super::notch::notch_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
+        return 0;
+    }
     if full_shell_running() {
         return 0;
     }

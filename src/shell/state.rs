@@ -299,6 +299,8 @@ pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true)
 pub static GLASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static DESK_LAYER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static NOTCH_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// [shell] notchhold: ms the pointer must rest on the top edge before the notch opens; 0 = never (Win+Alt+N only).
+pub static NOTCH_HOLD: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(500));
 pub static NOTCH_HUD: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // [shell] notchlive: pulau ringkas menetap saat media diputar (default aktif)
 pub static NOTCH_LIVE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));

@@ -255,7 +255,7 @@ pub fn media_apply() {
         }
     }
     if sn.has && sn.art_seq != MEDIA.borrow().art_seq {
-        ART_PX.set(s(56.0));
+        ART_PX.set(s(64.0));
         let src = if sn.art_seq == 0 {
             None
         } else {
