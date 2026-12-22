@@ -187,7 +187,7 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
 
     // Transport buttons, centered.
     let cy = top + 70.0 * s;
-    let (bw, pw, gap) = (40.0 * s, 48.0 * s, 8.0 * s);
+    let (bw, pw, gap) = (40.0 * s, 44.0 * s, 8.0 * s);
     let total = 4.0 * bw + pw + 4.0 * gap;
     // Keep the centred group clear of the right-hand buttons (mute, queue, full screen, more) on narrow windows.
     let right_w = 28.0 * s + 4.0 * bw;
@@ -300,6 +300,36 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, dark: bool) {
     pen.text("Open folder", &pen.f.center, b2, pl.text);
     p.hits.push((b1, Hit::OpenFile));
     p.hits.push((b2, Hit::OpenFolder));
+
+    // Recent files, then a Clear entry; only the rows that fit below the buttons.
+    if !p.recent.is_empty() {
+        let rh = 26.0 * s;
+        let rw = 360.0 * s;
+        let rl = mx - rw / 2.0;
+        let top = cy + 92.0 * s;
+        let fit = ((area.bottom - 12.0 * s - top) / rh).floor().max(0.0) as usize;
+        let n = p.recent.len().min(fit.saturating_sub(1));
+        for i in 0..n {
+            let y = top + i as f32 * rh;
+            let r = rect(rl, y, rl + rw, y + rh);
+            if p.hot == Some(Hit::Recent(i)) {
+                pen.fill(r, 4.0 * s, pl.hover);
+            }
+            let name = std::path::Path::new(&p.recent[i]).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            let shown: String = if name.chars().count() > 52 { name.chars().take(51).chain(std::iter::once('\u{2026}')).collect() } else { name };
+            pen.text(&shown, &pen.f.text, rect(rl + 10.0 * s, y, rl + rw - 10.0 * s, y + rh), pl.text);
+            p.hits.push((r, Hit::Recent(i)));
+        }
+        if n > 0 {
+            let y = top + n as f32 * rh;
+            let r = rect(rl, y, rl + rw, y + rh);
+            if p.hot == Some(Hit::ClearRecent) {
+                pen.fill(r, 4.0 * s, pl.hover);
+            }
+            pen.text("Clear recent files", &pen.f.center, r, pl.dim);
+            p.hits.push((r, Hit::ClearRecent));
+        }
+    }
 }
 
 fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {

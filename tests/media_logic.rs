@@ -92,3 +92,27 @@ fn seek_bar_maps_pointer_to_fraction_and_clamps() {
     assert_eq!(Player::frac(&track, 50.0), 0.0);
     assert_eq!(Player::frac(&track, 400.0), 1.0);
 }
+
+#[test]
+fn recent_list_moves_dedupes_and_caps() {
+    use aether_rs::media::recent::{add, existing, parse, save_to, load_from, MAX_RECENT};
+    let mut list = Vec::new();
+    for i in 0..10 {
+        add(&mut list, &format!(r"C:\Videos\clip{i}.mp4"));
+    }
+    assert_eq!(list.len(), MAX_RECENT);
+    assert_eq!(list[0], r"C:\Videos\clip9.mp4");
+    add(&mut list, r"c:\videos\CLIP5.mp4");
+    assert_eq!(list[0], r"c:\videos\CLIP5.mp4");
+    assert_eq!(list.iter().filter(|p| p.eq_ignore_ascii_case(r"C:\Videos\clip5.mp4")).count(), 1);
+    assert_eq!(parse("a.mp4\r\n\r\n b.mp4 \n"), vec!["a.mp4".to_string(), "b.mp4".to_string()]);
+    let kept = existing(&["x.mp4".to_string(), "gone.mp4".to_string()], |p| p == "x.mp4");
+    assert_eq!(kept, vec!["x.mp4".to_string()]);
+
+    let dir = std::env::temp_dir().join(format!("aether-recent-{}", std::process::id()));
+    let file = dir.join("recent.txt");
+    assert!(load_from(&file).is_empty(), "missing file reads as empty");
+    save_to(&file, &list).expect("save recent list");
+    assert_eq!(load_from(&file), list);
+    let _ = std::fs::remove_dir_all(&dir);
+}
