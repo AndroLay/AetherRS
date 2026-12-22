@@ -43,7 +43,7 @@ use crate::files::app::{
 use crate::files::bar::{
     fm_activate_tab, fm_close_tab, fm_hist_go, fm_nav_refresh, fm_nav_up, fm_navigate_home, fm_new_tab, fm_run_verb,
 };
-use crate::files::search_ui::{fm_search_cancel, fm_search_init, fm_search_shutdown, fm_search_start};
+use crate::files::search_ui::{fm_search_cancel, fm_search_start};
 use crate::files::state::{CLASS_FRAME, CLASS_MSG, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
 use crate::wide::{from_wide, pcw, to_wide, to_wide_z};
@@ -491,10 +491,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text {
-        if crate::files::flat::leave(w) {
-            return true;
-        }
-        if fm_active(w).is_some_and(|t| t.searching) {
+        if fm_active(w).is_some_and(|t| t.filter.flat.load(std::sync::atomic::Ordering::Relaxed)) {
             fm_search_cancel(w);
             return true;
         }
@@ -981,7 +978,6 @@ pub fn fm_main() -> i32 {
     .ok()
     .filter(|h| !h.0.is_null()) };
 
-    fm_search_init();
     let cmd = from_wide(command_line_units());
     if let Some(folder) = &pick {
         match fm_open(Some(folder.as_str()), false) {
@@ -998,8 +994,24 @@ pub fn fm_main() -> i32 {
             return 1;
         };
         // `--split`: start in split view.
-        if args.next().is_some_and(|a| a == "--split") {
+        let extra = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+        if extra == "--split" {
             crate::files::app::fm_with_win(h, crate::files::split::toggle);
+        } else if let Some(q) = extra.strip_prefix("--search=") {
+            crate::files::app::fm_with_win(h, |w| {
+                // The folder is still loading, so name it as the place to search.
+                if let Some(t) = fm_active(w) {
+                    t.filter.flat.store(true, std::sync::atomic::Ordering::Relaxed);
+                    if let Ok(mut r) = t.filter.root.lock() {
+                        *r = path.clone();
+                    }
+                }
+                if q.is_empty() {
+                    crate::files::flat::start(w)
+                } else {
+                    fm_search_start(w, q)
+                }
+            });
         }
         fm_run_loop();
     } else if fm_open_from_command_line(&cmd) {
@@ -1007,7 +1019,6 @@ pub fn fm_main() -> i32 {
     } else {
         fm_fallback_explorer(&cmd);
     }
-    fm_search_shutdown();
 
     if let Some(h) = msg_wnd {
         // SAFETY: h is the message window created above.
