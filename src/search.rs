@@ -93,9 +93,23 @@ fn lower_units(buf: &mut [u16]) {
     }
     // SAFETY: CharLowerBuffW hanya membaca dan menulis di dalam batas `buf`.
     let _ = unsafe { CharLowerBuffW(buf) };
+}
+
+/// Lowercase and without accents: the form names and queries are compared in.
+fn fold_units(buf: &mut [u16]) {
+    lower_units(buf);
     for c in buf.iter_mut() {
         *c = fold_latin1_accent(*c);
     }
+}
+
+/// A lowercase name from the file index in comparison form. The index keeps accents, so names that have
+/// some are copied; all others are used as they are.
+pub fn fold_name(lower: &[u16]) -> std::borrow::Cow<'_, [u16]> {
+    if lower.iter().all(|&c| fold_latin1_accent(c) == c) {
+        return std::borrow::Cow::Borrowed(lower);
+    }
+    std::borrow::Cow::Owned(lower.iter().map(|&c| fold_latin1_accent(c)).collect())
 }
 
 /// Lowercase Latin-1 letter with an accent mapped to its base letter ("e" for U+00E9), so "resume"
@@ -139,7 +153,7 @@ pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
     if lower.is_empty() {
         return None;
     }
-    lower_units(&mut lower);
+    fold_units(&mut lower);
     let initials: Vec<u16> = lower
         .iter()
         .enumerate()
@@ -155,7 +169,7 @@ pub fn w12_search_make_query(query: &str, out: &mut W12SearchQuery) {
     *out = W12SearchQuery::default();
     let mut units = units_until_nul(query, W12_SEARCH_QUERY_MAX as usize);
     let n = units.len();
-    lower_units(&mut units);
+    fold_units(&mut units);
     out.lower[..n].copy_from_slice(&units);
     out.length = n as i32;
 
