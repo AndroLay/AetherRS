@@ -282,8 +282,40 @@ fn numbered_dest(dest_root: &Path, name: &std::ffi::OsStr, is_dir: bool) -> Path
     dest_root.join(name)
 }
 
+/// Removes folders bottom-up, but only the ones that are empty. A folder that still holds
+/// anything (a file added during the move, an unreadable item, a link we did not move) stays.
+/// Links are never followed, so nothing outside the source tree is touched.
+fn remove_empty_tree(dir: &Path) {
+    if !is_link(dir) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if ent.file_type().is_ok_and(|t| t.is_dir()) && !is_link(&p) {
+                    remove_empty_tree(&p);
+                }
+            }
+        }
+    }
+    if std::fs::remove_dir(dir).is_err() {
+        // Folders with a custom icon are marked read-only, which blocks removal even when they are empty.
+        if let Ok(m) = std::fs::metadata(dir) {
+            let mut p = m.permissions();
+            if p.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                p.set_readonly(false);
+                let _ = std::fs::set_permissions(dir, p);
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+    }
+}
+
 /// Expands the plan into file jobs. Links found inside folders are counted in `links`, not followed.
-fn collect_files(plan: &[(PathBuf, PathBuf, bool)], links: &mut usize) -> Vec<(PathBuf, PathBuf, u64)> {
+fn collect_files(
+    plan: &[(PathBuf, PathBuf, bool)],
+    links: &mut usize,
+    unreadable: &mut usize,
+) -> Vec<(PathBuf, PathBuf, u64)> {
     let mut out = Vec::new();
     for (s, target, _) in plan {
         if s.is_file() {
@@ -293,12 +325,23 @@ fn collect_files(plan: &[(PathBuf, PathBuf, bool)], links: &mut usize) -> Vec<(P
             let _ = std::fs::create_dir_all(target);
             let mut stack = vec![(s.clone(), target.clone())];
             while let Some((src_d, dst_d)) = stack.pop() {
-                let Ok(rd) = std::fs::read_dir(&src_d) else { continue };
-                for ent in rd.flatten() {
+                // A folder or entry we cannot list is not copied, so the source must be kept.
+                let Ok(rd) = std::fs::read_dir(&src_d) else {
+                    *unreadable += 1;
+                    continue;
+                };
+                for ent in rd {
+                    let Ok(ent) = ent else {
+                        *unreadable += 1;
+                        continue;
+                    };
                     let p = ent.path();
                     let t = dst_d.join(ent.file_name());
                     // DirEntry::file_type does not follow links, so loops through junctions cannot happen.
-                    let Ok(ft) = ent.file_type() else { continue };
+                    let Ok(ft) = ent.file_type() else {
+                        *unreadable += 1;
+                        continue;
+                    };
                     if ft.is_symlink() {
                         *links += 1;
                         continue;
@@ -602,7 +645,15 @@ pub fn run_transfer(
             remaining.push((s.clone(), target.clone(), *existed));
         }
 
-        let jobs = collect_files(&remaining, &mut skipped_links);
+        let mut unreadable = 0usize;
+        let jobs = collect_files(&remaining, &mut skipped_links, &mut unreadable);
+        if unreadable > 0 {
+            if let Ok(mut s) = snap.lock() {
+                s.error.get_or_insert(format!(
+                    "{unreadable} folder(s) or item(s) could not be read; the source was kept"
+                ));
+            }
+        }
         let total_files = fast_moved_count + jobs.len();
         let total_bytes: u64 = jobs.iter().map(|j| j.2).sum();
         if let Ok(mut s) = snap.lock() {
@@ -719,7 +770,7 @@ pub fn run_transfer(
             let has_err = snap.lock().is_ok_and(|s| s.error.is_some());
             if !has_err {
                 for d in &move_src_dirs {
-                    let _ = std::fs::remove_dir_all(d);
+                    remove_empty_tree(d);
                 }
             }
         }
@@ -732,6 +783,12 @@ pub fn run_transfer(
         }
 
         if let Some(journal) = undo_journal {
+            // After a complete transfer undo works on whole items, so a copied folder goes away as one; after a
+            // cancelled or failed one only on what really arrived.
+            let clean = !cancelled.load(Ordering::Relaxed) && snap.lock().is_ok_and(|s| s.error.is_none());
+            if clean {
+                done_pairs = plan.iter().filter(|p| !p.2).map(|p| (p.0.clone(), p.1.clone())).collect();
+            }
             write_undo_journal(&done_pairs, is_move, journal);
         }
 
