@@ -1,4 +1,27 @@
 ﻿// ---------------------------------------------------------------- geometry and animation
+/// Home tab columns (media, timer, system) as [left, right) pairs inside a panel `w` wide.
+/// Pure so the layout can be unit-tested; render.rs uses the same split.
+pub fn home_columns(w: f32, pad: f32, gap: f32) -> [(f32, f32); 3] {
+    let avail = w - 2.0 * pad - 2.0 * gap;
+    let w1 = avail * 1.42 / 3.42;
+    let w2 = avail / 3.42;
+    let r0 = pad + w1;
+    let l1 = r0 + gap;
+    let r1 = l1 + w2;
+    [(pad, r0), (l1, r1), (r1 + gap, w - pad)]
+}
+
+/// Left and right chip rectangles along the bottom of the System card (card left `l`, right `r`).
+pub fn sys_chip_cols(l: f32, r: f32, pad: f32, gap: f32) -> [(f32, f32); 2] {
+    let cw = ((r - l) - pad * 2.0 - gap) * 0.5;
+    [(l + pad, l + pad + cw), (l + pad + cw + gap, r - pad)]
+}
+
+/// Max width for the network label on the System card header, right of the "System" title.
+pub fn sys_net_label_max(l: f32, r: f32, pad: f32, title_w: f32, gap: f32) -> f32 {
+    (r - l - 2.0 * pad - title_w - gap).max(0.0)
+}
+
 fn nt_msg_string() -> String {
     // PORT: the canonical NT_MSG is a String (state.rs), also used by hotkeys.rs and usb.rs.
     NT_MSG.borrow().clone()

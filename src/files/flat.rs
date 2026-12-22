@@ -27,10 +27,66 @@ fn key(name: &str) -> Option<PROPERTYKEY> {
     unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)
 }
 
+/// Columns of a result list: the folder matters as much as the name.
+pub(crate) fn columns() -> Vec<PROPERTYKEY> {
+    ["System.ItemNameDisplay", "System.ItemFolderPathDisplay", "System.DateModified", "System.Size"]
+        .iter()
+        .filter_map(|n| key(n))
+        .collect()
+}
+
+/// Folder the results belong to: the open folder, or the one a flat view or search started from.
+pub(crate) fn origin(w: &mut FmWin) -> Option<String> {
+    let from = fm_active(w).and_then(|t| {
+        let on = t.filter.flat.load(Ordering::Relaxed);
+        on.then(|| t.filter.root.lock().map(|s| s.clone()).unwrap_or_default())
+    });
+    from.filter(|s| !s.is_empty()).or_else(|| crate::files::bar::fm_tab_path(w, w.tabs.active))
+}
+
+/// Show the result folder `pidl` in the active tab. `query` is empty for the flat view.
+pub(crate) fn go(w: &mut FmWin, pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST, root: &str, query: &str) -> bool {
+    // A second search replaces the first one's results, so one Esc still returns to the folder.
+    let again = fm_active(w).is_some_and(|t| t.filter.flat.load(Ordering::Relaxed));
+    let Some(t) = fm_active(w) else { return false };
+    let Some(eb) = t.eb.clone() else { return false };
+    crate::files::filter::clear_silent(t);
+    for (slot, v) in [(&t.filter.root, root), (&t.filter.query, query)] {
+        if let Ok(mut s) = slot.lock() {
+            *s = v.to_string();
+        }
+    }
+    t.filter.flat_pending.store(true, Ordering::Relaxed);
+    if again {
+        t.hist_from = t.hist.cur;
+        t.hist_pending = true;
+    }
+    // SAFETY: absolute PIDL that lives for the call.
+    let ok = unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE) }.is_ok();
+    if !ok {
+        t.filter.flat_pending.store(false, Ordering::Relaxed);
+        t.hist_pending = false;
+    }
+    ok
+}
+
+/// Status bar text for a flat view or search.
+pub(crate) fn banner(t: &FmTab) -> String {
+    let q = t.filter.query.lock().map(|s| s.clone()).unwrap_or_default();
+    if q.is_empty() {
+        return "Flat view: everything in the folder and its subfolders · Esc to go back".into();
+    }
+    let root = t.filter.root.lock().map(|s| s.clone()).unwrap_or_default();
+    let name = std::path::Path::new(&root).file_name().map(|s| s.to_string_lossy().into_owned());
+    match name.filter(|_| !root.starts_with("::")) {
+        Some(n) => format!("Results for \"{q}\" in {n} and its subfolders · Esc to go back"),
+        None => format!("Results for \"{q}\" · Esc to go back"),
+    }
+}
+
 /// Ctrl+Shift+F.
 pub(crate) fn start(w: &mut FmWin) {
-    let Some(dir) = crate::files::bar::fm_tab_path(w, w.tabs.active)
-        .filter(|p| p.len() >= 2 && (p.as_bytes()[1] == b':' || p.starts_with("\\\\")))
+    let Some(dir) = origin(w).filter(|p| p.len() >= 2 && (p.as_bytes()[1] == b':' || p.starts_with("\\\\")))
     else {
         fm_status(w, "Flat view only works for folders on disk", true);
         return;
@@ -44,12 +100,7 @@ pub(crate) fn start(w: &mut FmWin) {
             let root: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(dir.as_str()), None)?;
             let scope: IShellItemArray = SHCreateShellItemArrayFromShellItem(&root)?;
             f.SetScope(&scope)?;
-            let cols: Vec<PROPERTYKEY> =
-                ["System.ItemNameDisplay", "System.ItemFolderPathDisplay", "System.DateModified", "System.Size"]
-                    .iter()
-                    .filter_map(|n| key(n))
-                    .collect();
-            let _ = f.SetVisibleColumns(&cols);
+            let _ = f.SetVisibleColumns(&columns());
             f.GetIDList()
         })()
     };
@@ -60,15 +111,8 @@ pub(crate) fn start(w: &mut FmWin) {
             return;
         }
     };
-    if let Some(t) = fm_active(w) {
-        crate::files::filter::clear_silent(t);
-        t.filter.flat_pending.store(true, Ordering::Relaxed);
-        if let Some(eb) = t.eb.clone() {
-            // SAFETY: absolute pidl owned by this function.
-            if unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE) }.is_err() {
-                t.filter.flat_pending.store(false, Ordering::Relaxed);
-            }
-        }
+    if !go(w, pidl, &dir, "") {
+        fm_status(w, "Could not open the flat view", true);
     }
     // SAFETY: BrowseToIDList copies the PIDL.
     unsafe { CoTaskMemFree(Some(pidl as *const _)) };

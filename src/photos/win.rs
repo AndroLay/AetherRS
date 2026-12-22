@@ -509,6 +509,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         v.bmp = None;
                         v.thumb_bmps.clear();
                         v.gfx.lost();
+                        v.hide_timers();
                     });
                     use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
                     if let Ok(heap) = GetProcessHeap() {
@@ -520,6 +521,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 with(|v| {
                     v.gfx.resize(w, ht);
                     v.layout_zoom();
+                    v.show_timers();
                     v.redraw();
                 });
             }

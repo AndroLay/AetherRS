@@ -55,14 +55,14 @@ use crate::fm_logic::{
 };
 use crate::files::state::{
     FmHit, FmTab, FmWin, COPY_TAG, CLASS_FRAME, CLASS_MSG, FM_CMDH_DIP, FM_HISTMAX, FM_MAX_WINDOWS, FM_NAVH_DIP,
-    FM_SEARCH_PATH, FM_TABH_DIP, FM_TIMER_SEL, HOME_ADDRESS, MSG_SEARCH_DONE, MUTEX_NAME, WINS,
+    FM_SEARCH_PATH, FM_TABH_DIP, FM_TIMER_SEL, HOME_ADDRESS, MUTEX_NAME, WINS,
 };
 use crate::files::bar::{
     fm_activate_tab, fm_apply_sort, fm_close_tab, fm_hist_go, fm_hist_record, fm_init_bar, fm_mouse, fm_new_tab,
     fm_navigate_home, fm_paint, fm_refresh_selection, fm_run_verb,
 };
 use crate::files::search_ui::{
-    fm_search_cancel, fm_search_done, fm_search_init, fm_search_shutdown, fm_search_start, fm_update_cue,
+    fm_search_cancel, fm_search_start, fm_update_cue,
 };
 
 // ---- util (aetherfiles.cpp:121-154; pengganti MulDiv, lstrcpynW, lstrcatW) ----
@@ -493,7 +493,8 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
                 fm_tab_navigated(w, self.id, pidlfolder);
                 if flat {
-                    fm_status(w, "Flat view: everything in the folder and its subfolders · Esc to go back", false);
+                    let s = tab_pos(w, self.id).map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
+                    fm_status(w, &s, false);
                 }
             } else if !pidlfolder.is_null() {
                 // Reentrant COM callback while caller still holds RefMut<FmWin>: defer via PostMessageW.

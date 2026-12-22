@@ -877,7 +877,7 @@ fn compress_zip(w: &mut FmWin) {
         let p = std::path::Path::new(&paths[0]);
         p.file_stem().or_else(|| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     } else {
-        std::path::Path::new(&dir).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Arsip".into())
+        std::path::Path::new(&dir).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Archive".into())
     };
     let mut zip = std::path::Path::new(&dir).join(format!("{base}.zip"));
     let mut k = 2;
