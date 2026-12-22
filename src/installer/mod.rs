@@ -1023,6 +1023,11 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {

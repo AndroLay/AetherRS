@@ -218,6 +218,8 @@ impl Drop for AppState {
 
 thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
+    /// Last colors given to the find and editor boxes: (window, text, background, brush).
+    static EDIT_LOOK: std::cell::Cell<[(isize, u32, u32, isize); 2]> = const { std::cell::Cell::new([(0, 0, 0, 0); 2]) };
 }
 
 fn decode_bytes(raw: &[u8]) -> (String, Encoding, Eol) {
@@ -385,6 +387,7 @@ impl AppState {
     }
 
     fn rebuild_brushes_and_fonts(&mut self) {
+        EDIT_LOOK.with(|l| l.set([(0, 0, 0, 0); 2])); // the old brushes are about to go
         if !self.edit_font.0.is_null() {
             let _ = unsafe { DeleteObject(HGDIOBJ(self.edit_font.0)) };
         }
@@ -1154,6 +1157,20 @@ fn run_command(id: usize) {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // A text box repainting during a resize asks for its colors while the state is in use.
+    if msg == WM_CTLCOLOREDIT && STATE.with(|c| c.try_borrow().is_err()) {
+        if let Some(l) = EDIT_LOOK.with(|l| l.get()).into_iter().find(|l| l.0 == lp.0 && l.3 != 0) {
+            let hdc = HDC(wp.0 as *mut c_void);
+            SetTextColor(hdc, COLORREF(l.1));
+            SetBkColor(hdc, COLORREF(l.2));
+            return LRESULT(l.3);
+        }
+    }
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
@@ -1213,7 +1230,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         };
                         SetTextColor(hdc, fg);
                         SetBkColor(hdc, bg);
-                        return LRESULT((if is_ed { st.edit_brush.0 } else { st.find_brush.0 }) as isize);
+                        let brush = (if is_ed { st.edit_brush.0 } else { st.find_brush.0 }) as isize;
+                        EDIT_LOOK.with(|l| {
+                            let mut v = l.get();
+                            v[is_ed as usize] = (ctrl.0 as isize, fg.0, bg.0, brush);
+                            l.set(v);
+                        });
+                        return LRESULT(brush);
                     }
                 }
                 LRESULT(0)

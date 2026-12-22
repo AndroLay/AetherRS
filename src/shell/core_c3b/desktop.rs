@@ -678,6 +678,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         0x53 => super::shot_area::shot_area_start(),     // Win+Shift+S
         0x25 | 0x26 | 0x27 | 0x28 => snap_key(vk), // Win+Arrows
         0x31..=0x39 => dock_number(vk - 0x30),     // Win+1..9
+        0x30 => dock_number(10),                   // Win+0: tenth app
         _ => {}
     }
 }
@@ -872,7 +873,8 @@ pub fn update_foreground(force: bool) {
     if ada_fg {
         unsafe { center_stuck_system_dialog(fg) };
     }
-    unsafe { super::core_c4::sweep_stuck_system_dialogs() };
+    // SAFETY: only reads window state and moves stuck system dialogs.
+    unsafe { super::core_c4::sweep_dialogs_if_due() };
     if ada_fg && is_our_window(fg) {
         // flyout dok diatur POP_OPEN; popup sistem sudah tertutup
         if POP_OPEN.get() {

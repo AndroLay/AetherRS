@@ -3,9 +3,10 @@
 //! A small bar sits above the chosen area: Start, then a 3-2-1 countdown, then a timer with Stop and
 //! Discard. A thin red outline marks the area. The bar and the outline are excluded from capture, so
 //! they never show up in the video. Frames are grabbed on a worker thread at 30 fps (with the mouse
-//! pointer drawn in) and encoded by Media Foundation. Files go to Videos\Screen Recordings, like Windows.
+//! pointer drawn in) and encoded by Media Foundation, with system sound and/or the microphone. Files go to Videos\Screen Recordings, like Windows.
 
 use super::prelude::*;
+use super::rec_encode::{clock_now, Encoder, Mixer};
 use crate::aether_settings::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -19,14 +20,17 @@ use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize,
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Videos, KNOWN_FOLDER_FLAG};
 
-const BAR_W: f32 = 236.0;
+const BAR_W: f32 = 316.0;
 const BAR_H: f32 = 48.0;
 const TICK: usize = 1;
 const WM_REC_DONE: u32 = WM_APP + 0x3A1;
 
-/// Button ids: 1 = Start / Stop, 2 = Cancel / Discard.
+/// Button ids: 1 = Start / Stop, 2 = Cancel / Discard, 3 = system sound, 4 = microphone.
 const BTN_MAIN: i32 = 1;
 const BTN_SIDE: i32 = 2;
+const BTN_SOUND: i32 = 3;
+const BTN_MIC: i32 = 4;
+const BUTTONS: [i32; 4] = [BTN_MAIN, BTN_SIDE, BTN_SOUND, BTN_MIC];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -43,6 +47,9 @@ struct Rec {
     scale: f32,
     phase: Phase,
     hover: i32,
+    /// What to record besides the picture; remembered in settings.ini (`[capture] rec_sound`, `rec_mic`).
+    sound: bool,
+    mic: bool,
     started: Option<Instant>,
     stop: Arc<AtomicBool>,
     discard: Arc<AtomicBool>,
@@ -54,8 +61,8 @@ thread_local! {
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static REGISTERED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Worker result: Ok(path) when saved, Err(message) when it failed. None after a discard.
-static RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+/// Worker result: Ok((path, sound that couldn't be recorded)) when saved, Err(message) when it failed. None after a discard.
+static RESULT: Mutex<Option<Result<(String, Option<&'static str>), String>>> = Mutex::new(None);
 
 /// True while the recording bar is open (prevents a second overlay or recording).
 pub fn is_active() -> bool {
@@ -206,6 +213,8 @@ fn open_bar(area: RECT) -> bool {
             scale,
             phase: Phase::Ready,
             hover: 0,
+            sound: super::core_c1::ini_int("capture", "rec_sound", 1) != 0,
+            mic: super::core_c1::ini_int("capture", "rec_mic", 0) != 0,
             started: None,
             stop: Arc::new(AtomicBool::new(false)),
             discard: Arc::new(AtomicBool::new(false)),
@@ -225,17 +234,19 @@ fn with_rec<R>(f: impl FnOnce(&mut Rec) -> R) -> Option<R> {
 }
 
 fn btn_rect(id: i32) -> CRect {
-    if id == BTN_MAIN {
-        CRect { left: 6.0, top: 6.0, right: 46.0, bottom: BAR_H - 6.0 }
-    } else {
-        CRect { left: BAR_W - 46.0, top: 6.0, right: BAR_W - 6.0, bottom: BAR_H - 6.0 }
-    }
+    let l = match id {
+        BTN_MAIN => 6.0,
+        BTN_SOUND => BAR_W - 130.0,
+        BTN_MIC => BAR_W - 88.0,
+        _ => BAR_W - 46.0,
+    };
+    CRect { left: l, top: 6.0, right: l + 40.0, bottom: BAR_H - 6.0 }
 }
 
 fn hit(scale: f32, lp: LPARAM) -> i32 {
     let x = (lp.0 & 0xFFFF) as u16 as i16 as f32 / scale;
     let y = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as f32 / scale;
-    for id in [BTN_MAIN, BTN_SIDE] {
+    for id in BUTTONS {
         let r = btn_rect(id);
         if x >= r.left && x < r.right && y >= r.top && y < r.bottom {
             return id;
@@ -325,6 +336,20 @@ fn press(h: HWND, id: i32) {
             with_rec(|r| r.phase = Phase::Countdown(3));
             unsafe { SetTimer(Some(h), TICK, 1000, None) };
         }
+        (Some(Phase::Ready), BTN_SOUND | BTN_MIC) => {
+            let set = with_rec(|r| {
+                if id == BTN_SOUND {
+                    r.sound = !r.sound;
+                    ("rec_sound", r.sound)
+                } else {
+                    r.mic = !r.mic;
+                    ("rec_mic", r.mic)
+                }
+            });
+            if let Some((key, on)) = set {
+                let _ = super::core_c1::ini_write("capture", key, if on { "1" } else { "0" });
+            }
+        }
         (Some(Phase::Ready | Phase::Countdown(_)), BTN_SIDE) => {
             let _ = unsafe { DestroyWindow(h) };
             return;
@@ -357,13 +382,13 @@ fn tick(h: HWND) {
             let begun = with_rec(|r| {
                 r.phase = Phase::Recording;
                 r.started = Some(Instant::now());
-                (r.area, r.stop.clone(), r.discard.clone())
+                (r.area, r.stop.clone(), r.discard.clone(), r.sound, r.mic)
             });
-            if let Some((area, stop, discard)) = begun {
+            if let Some((area, stop, discard, sound, mic)) = begun {
                 let bar = h.0 as isize;
                 let spawned = std::thread::Builder::new()
                     .name("aether-screen-rec".into())
-                    .spawn(move || worker(area, stop, discard, bar));
+                    .spawn(move || worker(area, stop, discard, bar, sound, mic));
                 if spawned.is_err() {
                     let _ = unsafe { DestroyWindow(h) };
                     hk_toast("Couldn't start the recording", 0xE783);
@@ -382,14 +407,17 @@ fn finish(h: HWND) {
     let result = RESULT.lock().ok().and_then(|mut g| g.take());
     let _ = unsafe { DestroyWindow(h) };
     match result {
-        Some(Ok(path)) => {
+        Some(Ok((path, missing))) => {
             let folder = std::path::Path::new(&path)
                 .parent()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             log(&format!("screen_rec: saved {path}"));
-            hk_toast(&format!("Screen recording saved to {folder}"), 0xE714);
+            match missing {
+                Some(m) => hk_toast(&format!("Saved to {folder}, but without {m}"), 0xE7BA),
+                None => hk_toast(&format!("Screen recording saved to {folder}"), 0xE714),
+            }
         }
         Some(Err(e)) => {
             log(&format!("screen_rec: failed: {e}"));
@@ -408,8 +436,8 @@ fn paint(h: HWND) {
     let hdc = unsafe { BeginPaint(h, &mut ps) };
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
-    let snap = with_rec(|r| (r.scale, r.phase, r.hover, r.started));
-    if let Some((scale, phase, hover, started)) = snap {
+    let snap = with_rec(|r| (r.scale, r.phase, r.hover, r.started, r.sound, r.mic));
+    if let Some((scale, phase, hover, started, sound, mic)) = snap {
         if let Some(c) = Canvas::new(rc.right, rc.bottom, scale) {
             c.clear(c_rgba(36, 36, 36, 1.0));
             let ink = c_rgba(255, 255, 255, 0.92);
@@ -417,9 +445,13 @@ fn paint(h: HWND) {
             let f_glyph = CFont::new("Segoe Fluent Icons", 16.0, 400, true, scale);
             let f_text = CFont::new("Segoe UI Variable Text", 14.0, 400, true, scale);
             let f_num = CFont::new("Segoe UI Variable Display", 18.0, 600, true, scale);
-            for id in [BTN_MAIN, BTN_SIDE] {
+            for id in BUTTONS {
                 let r = btn_rect(id);
-                let live = !matches!(phase, Phase::Saving) && !(id == BTN_MAIN && matches!(phase, Phase::Countdown(_)));
+                let live = match id {
+                    BTN_MAIN => matches!(phase, Phase::Ready | Phase::Recording),
+                    BTN_SIDE => !matches!(phase, Phase::Saving),
+                    _ => matches!(phase, Phase::Ready),
+                };
                 if hover == id && live {
                     c.fill(r, 4.0, c_rgba(255, 255, 255, 0.10));
                 }
@@ -435,8 +467,18 @@ fn paint(h: HWND) {
             if !matches!(phase, Phase::Saving) {
                 let side = if matches!(phase, Phase::Recording) { "\u{E74D}" } else { "\u{E711}" };
                 c.text(side, &f_glyph, btn_rect(BTN_SIDE), ink);
+                // Sound and microphone: a slash through the icon means it isn't recorded.
+                for (id, glyph, on) in [(BTN_SOUND, "\u{E767}", sound), (BTN_MIC, "\u{E720}", mic)] {
+                    let b = btn_rect(id);
+                    let a = if matches!(phase, Phase::Ready) { 0.92 } else { 0.6 };
+                    let col = if on { c_rgba(255, 255, 255, a) } else { c_rgba(150, 150, 150, a) };
+                    c.text(glyph, &f_glyph, b, col);
+                    if !on {
+                        c.line(b.left + 11.0, b.top + 9.0, b.right - 11.0, b.bottom - 9.0, col, 1.6);
+                    }
+                }
             }
-            let mid = CRect { left: 50.0, top: 0.0, right: BAR_W - 50.0, bottom: BAR_H };
+            let mid = CRect { left: 50.0, top: 0.0, right: BAR_W - 132.0, bottom: BAR_H };
             match phase {
                 Phase::Ready => c.text("Start recording", &f_text, mid, ink),
                 Phase::Countdown(n) => c.text(&n.to_string(), &f_num, mid, ink),
@@ -495,48 +537,11 @@ fn output_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-fn make_writer(path: &PathBuf, w: i32, h: i32) -> Option<(IMFSinkWriter, u32)> {
-    let url = HSTRING::from(path.to_string_lossy().as_ref());
-    let size = ((w as u64) << 32) | h as u64;
-    let rate = (30u64 << 32) | 1;
-    let bitrate = ((w as u64 * h as u64 * 30) / 10).clamp(2_000_000, 20_000_000) as u32;
-    // SAFETY: COM/MF objects used on this worker thread only.
-    unsafe {
-        let mut attrs: Option<IMFAttributes> = None;
-        if MFCreateAttributes(&mut attrs, 1).is_ok() {
-            if let Some(a) = attrs.as_ref() {
-                let _ = a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
-            }
-        }
-        let writer = MFCreateSinkWriterFromURL(&url, None, attrs.as_ref()).ok()?;
-        let out = MFCreateMediaType().ok()?;
-        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
-        out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).ok()?;
-        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate).ok()?;
-        out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).ok()?;
-        out.SetUINT64(&MF_MT_FRAME_SIZE, size).ok()?;
-        out.SetUINT64(&MF_MT_FRAME_RATE, rate).ok()?;
-        out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1).ok()?;
-        let stream = writer.AddStream(&out).ok()?;
-        let inp = MFCreateMediaType().ok()?;
-        inp.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
-        inp.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).ok()?;
-        inp.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).ok()?;
-        inp.SetUINT32(&MF_MT_DEFAULT_STRIDE, (w * 4) as u32).ok()?;
-        inp.SetUINT64(&MF_MT_FRAME_SIZE, size).ok()?;
-        inp.SetUINT64(&MF_MT_FRAME_RATE, rate).ok()?;
-        inp.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1).ok()?;
-        writer.SetInputMediaType(stream, &inp, None).ok()?;
-        writer.BeginWriting().ok()?;
-        Some((writer, stream))
-    }
-}
-
-fn worker(area: RECT, stop: Arc<AtomicBool>, discard: Arc<AtomicBool>, bar: isize) {
+fn worker(area: RECT, stop: Arc<AtomicBool>, discard: Arc<AtomicBool>, bar: isize, sound: bool, mic: bool) {
     let result = unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let mf = MFStartup(MF_VERSION, MFSTARTUP_FULL).is_ok();
-        let r = if mf { record(area, &stop) } else { Err("Media Foundation is unavailable".to_string()) };
+        let r = if mf { record(area, &stop, sound, mic) } else { Err("Media Foundation is unavailable".to_string()) };
         if mf {
             let _ = MFShutdown();
         }
@@ -544,7 +549,7 @@ fn worker(area: RECT, stop: Arc<AtomicBool>, discard: Arc<AtomicBool>, bar: isiz
         r
     };
     let result = match result {
-        Ok(path) if discard.load(Ordering::SeqCst) => {
+        Ok((path, _)) if discard.load(Ordering::SeqCst) => {
             let _ = std::fs::remove_file(&path);
             None
         }
@@ -558,19 +563,21 @@ fn worker(area: RECT, stop: Arc<AtomicBool>, discard: Arc<AtomicBool>, bar: isiz
     }
 }
 
-/// Capture `area` until `stop` is set. Returns the saved file path.
-fn record(area: RECT, stop: &AtomicBool) -> Result<String, String> {
+/// Capture `area` until `stop` is set. Returns the saved file path and any sound that couldn't be recorded.
+fn record(area: RECT, stop: &AtomicBool, sound: bool, mic: bool) -> Result<(String, Option<&'static str>), String> {
     let (w, h) = (area.right - area.left, area.bottom - area.top);
+    let mut mixer = Mixer::open(sound, mic);
     let mut chosen = None;
     for p in output_paths() {
-        if let Some(wr) = make_writer(&p, w, h) {
-            chosen = Some((wr, p));
+        if let Some(e) = Encoder::open(&p, w, h, !mixer.is_empty()) {
+            chosen = Some((e, p));
             break;
         }
         let _ = std::fs::remove_file(&p);
     }
-    let Some(((writer, stream), path)) = chosen else { return Err(format!("no writable folder for {w}x{h}")) };
-    let len = (w * h * 4) as u32;
+    let Some((mut enc, path)) = chosen else { return Err(format!("no writable folder for {w}x{h}")) };
+    let len = (w * h * 4) as usize;
+    let missing = mixer.missing.or((!mixer.is_empty() && !enc.has_audio()).then_some("sound"));
     // SAFETY: GDI objects are created and released on this thread; the DIB stays selected while used.
     unsafe {
         let sdc = GetDC(None);
@@ -587,12 +594,14 @@ fn record(area: RECT, stop: &AtomicBool) -> Result<String, String> {
         let Ok(dib) = dib else {
             let _ = DeleteDC(mdc);
             let _ = ReleaseDC(None, sdc);
-            let _ = writer.Finalize();
+            let _ = enc.finish();
             let _ = std::fs::remove_file(&path);
             return Err("CreateDIBSection failed".into());
         };
         let old = SelectObject(mdc, HGDIOBJ(dib.0));
+        mixer.start();
         let t0 = Instant::now();
+        let clock0 = clock_now();
         let frame = Duration::from_nanos(33_333_333);
         let mut n: u32 = 0;
         let mut last_t: i64 = -1;
@@ -602,21 +611,14 @@ fn record(area: RECT, stop: &AtomicBool) -> Result<String, String> {
             let _ = GdiFlush();
             let t = (t0.elapsed().as_nanos() / 100) as i64;
             if t > last_t {
-                if let (Ok(buf), false) = (MFCreateMemoryBuffer(len), bits.is_null()) {
-                    let mut p: *mut u8 = std::ptr::null_mut();
-                    if buf.Lock(&mut p, None, None).is_ok() && !p.is_null() {
-                        std::ptr::copy_nonoverlapping(bits as *const u8, p, len as usize);
-                        let _ = buf.Unlock();
-                        let _ = buf.SetCurrentLength(len);
-                        if let Ok(sample) = MFCreateSample() {
-                            let _ = sample.AddBuffer(&buf);
-                            let _ = sample.SetSampleTime(t);
-                            let _ = sample.SetSampleDuration(333_333);
-                            let _ = writer.WriteSample(stream, &sample);
-                            last_t = t;
-                        }
-                    }
+                // SAFETY: `bits` is the w*h 32bpp DIB created above; GdiFlush finished drawing into it.
+                if enc.video(std::slice::from_raw_parts(bits as *const u8, len), t) {
+                    last_t = t;
                 }
+            }
+            if enc.has_audio() {
+                let pcm = mixer.next(clock0, t, false);
+                enc.audio(&pcm);
             }
             n += 1;
             // Pace to 30 fps against the start time so slow frames don't accumulate drift.
@@ -632,11 +634,15 @@ fn record(area: RECT, stop: &AtomicBool) -> Result<String, String> {
         let _ = DeleteObject(HGDIOBJ(dib.0));
         let _ = DeleteDC(mdc);
         let _ = ReleaseDC(None, sdc);
-        if writer.Finalize().is_err() {
+        if enc.has_audio() {
+            let pcm = mixer.next(clock0, (t0.elapsed().as_nanos() / 100) as i64, true);
+            enc.audio(&pcm);
+        }
+        if !enc.finish() {
             return Err("Finalize failed".into());
         }
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok((path.to_string_lossy().into_owned(), missing))
 }
 
 /// Draw the mouse pointer into the frame at its screen position.

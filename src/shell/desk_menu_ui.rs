@@ -511,15 +511,22 @@ fn open_sub(sub: SubId, main_row_idx: usize) {
         st.sub_items = items;
         st.active_sub = Some(sub);
         st.sub_hover = -1;
-        st.sub_alpha = 165;
+        st.sub_alpha = fade_from(165);
         st.sub_track = false;
     }
     unsafe {
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 165, LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), fade_from(165), LWA_ALPHA);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
-        let _ = SetTimer(Some(hwnd), T_FADE_SUB, aether_core::anim::frame_ms(), None);
+        if aether_core::anim::is_enabled() {
+            let _ = SetTimer(Some(hwnd), T_FADE_SUB, aether_core::anim::frame_ms(), None);
+        }
     }
+}
+
+/// First opacity of the fade-in; fully opaque right away when animations are off.
+fn fade_from(a: u8) -> u8 {
+    if aether_core::anim::is_enabled() { a } else { 255 }
 }
 
 /// Show the Windows 11 Fluent 2 Desktop Context Menu at screen coordinates `pt`.
@@ -578,11 +585,11 @@ pub fn desk_menu_open(pt: POINT) {
         st.main_hover = -1;
         st.sub_hover = -1;
         st.active_sub = None;
-        st.main_alpha = 155;
+        st.main_alpha = fade_from(155);
         st.main_track = false;
     }
     unsafe {
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 155, LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), fade_from(155), LWA_ALPHA);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
@@ -595,7 +602,9 @@ pub fn desk_menu_open(pt: POINT) {
             }
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
-        let _ = SetTimer(Some(hwnd), T_FADE_MAIN, aether_core::anim::frame_ms(), None);
+        if aether_core::anim::is_enabled() {
+            let _ = SetTimer(Some(hwnd), T_FADE_MAIN, aether_core::anim::frame_ms(), None);
+        }
         OPEN_FG.with(|c| c.set(GetForegroundWindow().0 as isize));
         let _ = SetTimer(Some(hwnd), T_WATCH, 120, None);
     }

@@ -368,6 +368,10 @@ impl AppState {
         let f_med = Font::new("Segoe UI Variable Display", 25.0, 600, false, self.scale);
         let f_key = Font::new("Segoe UI Variable Text", 15.0, 500, true, self.scale);
         let f_fn = Font::new("Segoe UI Variable Text", 13.0, 400, true, self.scale);
+        // Labels of the large keypad grow with the window, like Windows Calculator.
+        let key_size = (self.h / 34.0).min(self.w / 20.0).clamp(15.0, 24.0);
+        let f_key_l = Font::new("Segoe UI Variable Text", key_size, 500, true, self.scale);
+        let f_fn_l = Font::new("Segoe UI Variable Text", (key_size - 3.0).max(13.0), 400, true, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
 
@@ -483,7 +487,13 @@ impl AppState {
             } else {
                 text
             };
-            let font = if matches!(style, BtnStyle::Num | BtnStyle::Accent) { &f_key } else { &f_fn };
+            let big = r.bottom - r.top >= 40.0 && r.right - r.left >= 44.0 && lbl.chars().count() <= 4;
+            let font = match (matches!(style, BtnStyle::Num | BtnStyle::Accent), big) {
+                (true, true) => &f_key_l,
+                (true, false) => &f_key,
+                (false, true) => &f_fn_l,
+                (false, false) => &f_fn,
+            };
             c.text(lbl, font, r, fg);
             if enabled {
                 hits.push((r, act));
@@ -1450,6 +1460,11 @@ fn nice_step(raw: f64) -> f64 {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Windows can send a message while an earlier one is still using the state (a resize that repaints a
+    // child, for example). It gets the default handling instead of ending the app.
+    if STATE.with(|c| c.try_borrow().is_err()) {
+        return crate::app_frame::busy_message(h, msg, wp, lp);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
