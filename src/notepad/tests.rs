@@ -223,3 +223,12 @@ fn replace_all_with_no_match_is_unchanged() {
     assert_eq!(String::from_utf16_lossy(&out), "text");
     assert_eq!(n, 0);
 }
+
+#[test]
+fn goto_line_clamps_to_last_line() {
+    assert_eq!(goto_line_index(1, 10), 0);
+    assert_eq!(goto_line_index(10, 10), 9);
+    assert_eq!(goto_line_index(999, 10), 9);
+    assert_eq!(goto_line_index(0, 10), 0);
+    assert_eq!(goto_line_index(5, 1), 0);
+}

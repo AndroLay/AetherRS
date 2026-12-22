@@ -76,6 +76,7 @@ const CMD_EOL_LF: usize = 1206;
 const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_LINEFROMCHAR: u32 = 0x00C9;
+const EM_GETLINECOUNT: u32 = 0x00BA;
 const EM_LINEINDEX: u32 = 0x00BB;
 const EM_SCROLLCARET: u32 = 0x00B7;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
@@ -414,6 +415,12 @@ fn editor_sel(ed: HWND) -> (usize, usize) {
         );
     }
     (s0 as usize, s1 as usize)
+}
+
+/// Zero-based line for a one-based Go To Line number, clamped to the last line.
+/// Zero and bad input map to the first line.
+fn goto_line_index(line1: usize, line_count: usize) -> usize {
+    line1.saturating_sub(1).min(line_count.saturating_sub(1))
 }
 
 /// Case-folded form of one UTF-16 unit. Surrogate halves stay as they are, so they never match each other by accident.
@@ -1333,8 +1340,11 @@ fn run_command(id: usize) {
             if let Ok(line1) = val.trim().parse::<usize>() {
                 STATE.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
+                        // Like Windows Notepad, a line number past the end goes to the last line.
+                        let count = unsafe { SendMessageW(st.editor, EM_GETLINECOUNT, Some(WPARAM(0)), Some(LPARAM(0))).0 };
+                        let line0 = goto_line_index(line1, count.max(1) as usize);
                         let idx = unsafe {
-                            SendMessageW(st.editor, EM_LINEINDEX, Some(WPARAM(line1.saturating_sub(1))), Some(LPARAM(0))).0
+                            SendMessageW(st.editor, EM_LINEINDEX, Some(WPARAM(line0)), Some(LPARAM(0))).0
                         };
                         if idx >= 0 {
                             unsafe {
