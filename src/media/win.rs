@@ -223,6 +223,7 @@ fn open_paths(paths: Vec<String>, append: bool) {
         with(|p| p.say("There's nothing here that Media Player can play"));
         return;
     }
+    let first = list.first().cloned();
     with(|p| {
         if append {
             p.append(list);
@@ -230,6 +231,10 @@ fn open_paths(paths: Vec<String>, append: bool) {
             p.set_queue(list, 0, true);
         }
     });
+    if let (false, Some(f)) = (append, first) {
+        let shown = super::recent::record(&f);
+        with(|p| p.recent = shown);
+    }
 }
 
 fn command(h: HWND, id: u32) {
@@ -397,6 +402,18 @@ fn activate(h: HWND, hit: Hit) {
         Hit::Full => command(h, C_FULL),
         Hit::OpenFile => command(h, C_OPEN_FILE),
         Hit::OpenFolder => command(h, C_OPEN_FOLDER),
+        Hit::Recent(i) => {
+            if let Some(path) = with(|p| p.recent.get(i).cloned()).flatten() {
+                open_paths(vec![path], false);
+            }
+        }
+        Hit::ClearRecent => {
+            super::recent::clear();
+            with(|p| {
+                p.recent.clear();
+                p.redraw();
+            });
+        }
         Hit::QueueClear => command(h, C_CLEAR),
         Hit::Row(i) => {
             with(|p| {

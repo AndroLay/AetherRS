@@ -10,6 +10,7 @@ mod draw;
 mod engine;
 pub mod extras;
 pub mod meta;
+pub mod recent;
 mod render;
 mod smtc;
 mod win;
@@ -62,6 +63,8 @@ pub enum Hit {
     More,
     OpenFile,
     OpenFolder,
+    Recent(usize),
+    ClearRecent,
     Row(usize),
     LibRow(usize),
     QueueClear,
@@ -139,6 +142,8 @@ pub struct Player {
     pub aspect: Aspect,
     pub tb: Option<windows::Win32::UI::Shell::ITaskbarList3>,
     pub queue_open: bool,
+    /// Recent files shown on the empty screen.
+    pub recent: Vec<String>,
     pub queue_scroll: f32,
     pub lib_open: bool,
     pub lib_items: Vec<String>,
@@ -209,6 +214,7 @@ impl Player {
             aspect: Aspect::Fit,
             tb: None,
             queue_open: false,
+            recent: recent::load(),
             queue_scroll: 0.0,
             lib_open: false,
             lib_items: Vec::new(),
@@ -838,7 +844,6 @@ fn queue_file() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("AetherRS").join("Media Player").join("queue.txt"))
 }
 
-/// Save the queue, the current item, and its position (first lines: `pos`, `seconds`; then one path per line).
 /// Idle time before the bar fades while a video plays.
 pub const FADE_AFTER_SECS: f32 = 2.5;
 
@@ -848,6 +853,7 @@ pub fn fade_due(idle_secs: f32, playing: bool, held: bool) -> bool {
     playing && !held && idle_secs >= FADE_AFTER_SECS
 }
 
+/// Save the queue, the current item, and its position (first lines: `pos`, `seconds`; then one path per line).
 pub fn save_queue(p: &Player) {
     let Some(f) = queue_file() else { return };
     if p.queue.is_empty() {
