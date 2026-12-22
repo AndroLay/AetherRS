@@ -147,6 +147,10 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
             }
         }
     }
+    if crate::files::picker::active() {
+        let sel = if has { crate::files::extras::selected_paths(w) } else { Vec::new() };
+        crate::files::picker::selection_changed(&sel);
+    }
     if has != w.has_sel || n_sel != w.n_sel || n_all != w.n_items || details != w.details || vm_val != w.view_mode || vm_sz != w.view_icon_sz {
         w.has_sel = has;
         w.n_sel = n_sel;

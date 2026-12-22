@@ -193,7 +193,7 @@ fn open_overlay(record: bool) -> bool {
     }
     // SAFETY: hwnd was just created; paint it before showing so the first frame is complete.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        aether_core::motion::popup_show(hwnd, true, 0);
         let _ = UpdateWindow(hwnd);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));

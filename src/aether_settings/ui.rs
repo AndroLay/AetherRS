@@ -29,6 +29,7 @@ const DROP_ROW: f32 = 36.0;
 const SECTION_GAP: f32 = 10.0;
 const CONTENT_TOP: f32 = 96.0;
 const TOGGLE_MS: f32 = 150.0;
+const DROP_MS: f32 = 130.0;
 const VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"));
 /// How an AetherRS module lives next to its Windows counterpart (index = `ModuleMode::as_index`).
 const MODE_LABELS: [&str; 2] = ["Replaces Windows", "Side by side"];
@@ -144,6 +145,8 @@ struct App {
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
     drop: Option<(usize, usize)>,
+    /// When the dropdown was opened, while it unfolds.
+    drop_t: Option<std::time::Instant>,
     /// Dropdown button of the open list, set while painting.
     drop_at: std::cell::Cell<D2D_RECT_F>,
     /// Switch being animated: entry and start time.
@@ -405,6 +408,7 @@ impl App {
             self.scroll = self.scroll_to;
             self.page_t0 = None;
             self.tog = None;
+            self.drop_t = None;
             return;
         }
         if self.anim_t.is_none() {
@@ -456,6 +460,13 @@ impl App {
                 active = true;
             } else {
                 self.page_t0 = None;
+            }
+        }
+        if let Some(t0) = self.drop_t {
+            if now.duration_since(t0).as_secs_f32() * 1000.0 < DROP_MS {
+                active = true;
+            } else {
+                self.drop_t = None;
             }
         }
         if let Some((_, t0)) = self.tog {
@@ -693,6 +704,10 @@ impl App {
             Some((j, _)) if j == e => None,
             _ => self.drop_items(e).map(|(l, cur)| (e, cur.min(l.len() - 1))),
         };
+        if self.drop.is_some() {
+            self.drop_t = Some(std::time::Instant::now());
+            self.kick_anim();
+        }
     }
 
     fn pick_drop(&mut self, o: usize) {
@@ -1742,6 +1757,13 @@ impl App {
         let r = rf(a.left, top, a.right, top + mh);
         // Any click outside the list closes it.
         self.push_hit(Hit::DropClose, rf(0.0, 0.0, 1.0e5, 1.0e5));
+        // Unfold away from the button.
+        if let (Some(t0), Some(cv)) = (self.drop_t, &self.cv) {
+            let k = aether_core::anim::ease_out_cubic((t0.elapsed().as_secs_f32() * 1000.0 / DROP_MS).clamp(0.0, 1.0));
+            let shown = mh * (0.35 + 0.65 * k);
+            let clip = if top > a.top { rf(r.left - 12.0, r.top - 12.0, r.right + 12.0, r.top + shown) } else { rf(r.left - 12.0, r.bottom - shown, r.right + 12.0, r.bottom + 14.0) };
+            cv.set_clip(Some(clip));
+        }
         for i in (1..=6).rev() {
             let g = i as f32 * 1.5;
             self.fill(rf(r.left - g, r.top - g + 3.0, r.right + g, r.bottom + g + 3.0), 8.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.045 });
@@ -1759,6 +1781,9 @@ impl App {
             }
             self.text(label, &self.fonts.body, rf(ir.left + 10.0, y, ir.right - 6.0, y + DROP_ROW), p.text);
             self.push_hit(Hit::DropItem(o), ir);
+        }
+        if let Some(cv) = &self.cv {
+            cv.set_clip(None);
         }
     }
 
@@ -1925,9 +1950,7 @@ fn restore_window(h: HWND) -> bool {
             rcNormalPosition: r,
             ..Default::default()
         };
-        let mut ok = false;
-        crate::app_frame::reveal(h, || ok = SetWindowPlacement(h, &wp).is_ok());
-        ok
+        crate::app_frame::show_placed(h, &wp)
     }
 }
 
@@ -2312,6 +2335,7 @@ pub fn run() -> i32 {
                 reset_armed: false,
                 arm: None,
                 drop: None,
+                drop_t: None,
                 drop_at: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
                 tog: None,
                 mem: memory_gb(),
@@ -2340,9 +2364,7 @@ pub fn run() -> i32 {
             let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
-            crate::app_frame::reveal(h, || {
-                let _ = ShowWindow(h, SW_SHOWNORMAL);
-            });
+            crate::app_frame::show_first(h);
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

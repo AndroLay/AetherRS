@@ -13,6 +13,7 @@ pub mod canvas;
 pub mod fmt;
 pub mod ini;
 pub mod log;
+pub mod motion;
 pub mod reg;
 
 pub mod sync {

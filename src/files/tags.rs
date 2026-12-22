@@ -528,7 +528,7 @@ pub fn quick_look_toggle(owner: HWND, path: &Path) {
     });
 
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        crate::app_frame::show_first(hwnd);
         let _ = SetForegroundWindow(hwnd);
     }
 }

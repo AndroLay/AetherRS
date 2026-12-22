@@ -253,6 +253,9 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     }
     let mut body = fm_body_rect(w);
     let body_h = (body.bottom - body.top).max(0);
+    if crate::files::picker::active() {
+        crate::files::picker::layout(g.cw, body.bottom, px(crate::files::picker::BAR_DIP, g.dpi));
+    }
     // Left Windows-Explorer-style expandable sidebar with Dolphin disk bars (stops above F4 terminal!)
     let sb_min = px(crate::files::sidebar::SIDEBAR_MIN_WIN_DIP, g.dpi);
     let sb_w = if !w.sidebar.0.is_null() && g.cw >= sb_min {

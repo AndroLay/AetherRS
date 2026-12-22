@@ -120,7 +120,7 @@ fn emo_open() {
     EMO_WND.set(hwnd);
     // SAFETY: hwnd baru dibuat di atas dan belum dipakai pihak lain.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        aether_core::motion::popup_show(hwnd, true, 12);
         let _ = SetForegroundWindow(hwnd);
     }
 }

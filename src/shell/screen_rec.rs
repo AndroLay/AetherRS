@@ -221,7 +221,7 @@ fn open_bar(area: RECT) -> bool {
         });
     });
     unsafe {
-        let _ = ShowWindow(bar, SW_SHOW);
+        aether_core::motion::popup_show(bar, true, -12);
         let _ = UpdateWindow(bar);
         let _ = SetForegroundWindow(bar);
         let _ = SetFocus(Some(bar));
