@@ -390,7 +390,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let editing_wg = super::widgets::wg_is_edit_mode();
-    let edit_lbl = if editing_wg { w!("Done editing desktop widgets") } else { w!("Edit desktop widgets") };
+    let edit_lbl = if editing_wg { w!("Done editing") } else { w!("Edit") };
     let _ = unsafe {
         AppendMenuW(
             m,
