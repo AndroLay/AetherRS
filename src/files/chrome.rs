@@ -1179,6 +1179,31 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
 }
 
 /// Click on breadcrumb segment `idx`: go up to the matching ancestor.
+/// Folder behind breadcrumb `idx` (parsing name), for drops onto the address bar.
+pub(crate) fn crumb_path(w: &FmWin, idx: i32) -> Option<String> {
+    use windows::Win32::UI::Shell::SIGDN_DESKTOPABSOLUTEPARSING;
+    let ups = w.crumbs.len() as i32 - 1 - idx;
+    let cur = w.tab.get(usize::try_from(w.tabs.active).ok()?)?.cur;
+    if idx < 0 || ups < 0 || cur.is_null() {
+        return None;
+    }
+    // SAFETY: works on a private copy of the tab's PIDL; the name is freed after it is copied.
+    unsafe {
+        let p = ILClone(cur);
+        if p.is_null() {
+            return None;
+        }
+        let ok = (0..ups).all(|_| ILRemoveLastID(Some(p)).as_bool());
+        let name = if ok { SHGetNameFromIDList(p, SIGDN_DESKTOPABSOLUTEPARSING).ok() } else { None };
+        free_pidl(p);
+        name.map(|n| {
+            let s = String::from_utf16_lossy(n.as_wide());
+            CoTaskMemFree(Some(n.0 as *const c_void));
+            s
+        })
+    }
+}
+
 pub(crate) fn crumb_go(w: &mut FmWin, idx: i32) {
     let n = w.crumbs.len() as i32;
     if idx < 0 || idx >= n - 1 {

@@ -500,6 +500,7 @@ fn apply_files_surface(h: HWND) {
 }
 
 fn on_destroy(h: HWND) -> LRESULT {
+    crate::files::navdrop::revoke(h);
     // SAFETY: h is the frame window being destroyed.
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
