@@ -134,6 +134,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
             if let Ok(n) = unsafe { fv.ItemCount(SVGIO_SELECTION) } {
                 has = n > 0;
                 n_sel = n;
+                crate::files::app::retry_pending(t, n);
             }
             n_all = unsafe { fv.ItemCount(SVGIO_ALLVIEW) }.unwrap_or(0);
             if let Ok(fv2) = fv.cast::<IFolderView2>() {
