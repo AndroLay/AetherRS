@@ -1710,6 +1710,9 @@ mod tests {
         }
     }
 
+    /// The sidebar state belongs to one UI thread, so these tests take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A never shown sidebar holding only `nodes`.
     fn sidebar_with(nodes: Vec<TreeNode>) -> (HWND, HWND) {
         unsafe {
@@ -1744,6 +1747,7 @@ mod tests {
 
     #[test]
     fn dropping_a_file_on_a_row_copies_it_there() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let d = scratch("drop");
         let (a, b, src) = (d.join("a"), d.join("b"), d.join("note.txt"));
         std::fs::create_dir(&a).unwrap();
@@ -1791,6 +1795,7 @@ mod tests {
 
     #[test]
     fn arrow_keys_open_and_close_branches() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let d = scratch("keys");
         std::fs::create_dir_all(d.join("a").join("inner")).unwrap();
         std::fs::create_dir_all(d.join("b")).unwrap();
