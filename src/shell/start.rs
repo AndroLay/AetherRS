@@ -1513,6 +1513,19 @@ fn start_keyboard_context_hit() -> Option<i32> {
     if ST_Q_LEN.get() != 0 && sel >= 0 && sel < ST_N_HITS.get() {
         return Some(PAN_ID_START_RES + sel);
     }
+    // Fokus Beranda: Disematkan atau Terbaru, sesuai urutan di start_draw::home_app_at.
+    let home = ST_HOME_SEL.get();
+    if ST_Q_LEN.get() == 0 && home >= 0 {
+        let pins = ST_PIN.borrow().len() as i32;
+        if home < pins {
+            return Some(PAN_ID_START_PIN + ST_PIN.borrow()[home as usize]);
+        }
+        let k = home - pins;
+        let rec = ST_REC.borrow().get(k as usize).copied();
+        if k < HOME_REC_MAX {
+            return rec.map(|ai| PAN_ID_START_REC + ai);
+        }
+    }
     None
 }
 
