@@ -31,6 +31,9 @@ pub struct SiteState {
     /// The tab is showing the flat view (flat.rs) / navigation to it is in progress.
     pub flat: AtomicBool,
     pub flat_pending: AtomicBool,
+    /// Folder the results came from, and the search text (empty for the flat view).
+    pub root: Mutex<String>,
+    pub query: Mutex<String>,
     /// View state kept when the same folder is reloaded (reload).
     keep: Mutex<Option<String>>,
 }
@@ -43,6 +46,8 @@ pub(crate) fn new_text() -> FilterText {
     Arc::new(SiteState { text: Mutex::new(String::new()), no_nav: AtomicBool::new(false),
         flat: AtomicBool::new(false),
         flat_pending: AtomicBool::new(false),
+        root: Mutex::new(String::new()),
+        query: Mutex::new(String::new()),
         keep: Mutex::new(None),
     })
 }
@@ -178,7 +183,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
 /// Apply `text` as the active tab's filter.
 pub(crate) fn apply(w: &mut FmWin, text: &str) {
     let Some(t) = fm_active(w) else { return };
-    if t.searching {
+    if t.filter.flat.load(std::sync::atomic::Ordering::Relaxed) {
         return; // deep search results are not filtered again
     }
     let old = get(&t.filter);

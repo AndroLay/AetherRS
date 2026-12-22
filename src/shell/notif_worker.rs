@@ -161,6 +161,11 @@ pub fn recent_notifications() -> Vec<NotifRecord> {
     HISTORY.lock().map(|h| h.iter().cloned().collect()).unwrap_or_default()
 }
 
+/// Number of history entries, without cloning them (used by per-frame drawing).
+pub fn history_len() -> usize {
+    HISTORY.lock().map(|h| h.len()).unwrap_or(0)
+}
+
 /// Dismiss a single notification by its monotonic record `id` (syncs Taskbar, Notch, and Windows Action Center).
 pub fn dismiss_notification(id: u64) {
     let mut removed_win_id = 0u32;
