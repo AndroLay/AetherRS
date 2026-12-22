@@ -354,7 +354,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = target.as_os_str().to_owned();
     tmp.push(".tmp-save");
     let tmp = PathBuf::from(tmp);
-    let swapped = std::fs::write(&tmp, bytes).and_then(|_| replace_file(&target, &tmp));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        // Only a folder that refuses new files justifies writing in place. On a full disk that would
+        // empty the original first and then fail.
+        if e.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(e);
+        }
+        return std::fs::write(&target, bytes);
+    }
+    let swapped = replace_file(&target, &tmp);
     let _ = std::fs::remove_file(&tmp);
     match swapped {
         Ok(()) => Ok(()),
