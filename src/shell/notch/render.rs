@@ -1672,7 +1672,6 @@ fn nt_act(id: i32) {
     }
     if id == NI_NOTIF_CLEAR {
         super::notif_worker::clear_notifications();
-        NT_NOTIF_RECENT.borrow_mut().clear();
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_NOTIF_EXPANDED.set(0);
         NT_NOTIF_SCROLL.set(0.0);
