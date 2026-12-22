@@ -5,7 +5,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 
 use super::proc_ctrl::notify_shell;
-use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, LiveChoiceId};
+use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, POWER_PLAN_OPTS, LiveChoiceId};
 const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
 pub(super) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";
 const WIN_DESK_KEY: &str = r"Control Panel\Desktop";
@@ -44,6 +44,32 @@ fn apply_solid_color_rgb(rgb_str: &str) {
     }
 }
 
+/// GUID (lowercase, no braces) and display name of the active Windows power plan.
+fn active_power_plan() -> Option<(String, String)> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::System::Power::{PowerGetActiveScheme, PowerReadFriendlyName};
+    let mut p: *mut windows::core::GUID = std::ptr::null_mut();
+    // SAFETY: Windows allocates the GUID with LocalAlloc; it is copied, then freed once. The name buffer
+    // and its size in bytes match.
+    unsafe {
+        if PowerGetActiveScheme(None, &mut p).0 != 0 || p.is_null() {
+            return None;
+        }
+        let g = *p;
+        let _ = LocalFree(Some(HLOCAL(p as _)));
+        let mut buf = [0u16; 256];
+        let mut n = (buf.len() * 2) as u32;
+        let ok = PowerReadFriendlyName(None, Some(&g), None, None, Some(buf.as_mut_ptr() as *mut u8), &mut n).0 == 0;
+        let name = if ok { crate::wide::from_wide(&buf) } else { String::new() };
+        Some((format!("{g:?}").to_ascii_lowercase(), name))
+    }
+}
+
+/// Name of the active power plan, for plans the list doesn't have.
+pub fn active_power_plan_name() -> String {
+    active_power_plan().map(|(_, n)| n).filter(|n| !n.is_empty()).unwrap_or_else(|| "Custom plan".into())
+}
+
 /// Read the active option index for a live Windows Personalization HKCU Registry choice.
 pub fn live_choice_state(id: LiveChoiceId) -> usize {
     match id {
@@ -63,7 +89,7 @@ pub fn live_choice_state(id: LiveChoiceId) -> usize {
         }
         LiveChoiceId::SolidBgColor => {
             let cur = crate::reg::get_string(WIN_COLORS_KEY, "Background").unwrap_or_default();
-            BG_SOLID_OPTS.iter().position(|(v, _)| *v == cur.trim()).unwrap_or(0)
+            BG_SOLID_OPTS.iter().position(|(v, _)| *v == cur.trim()).unwrap_or(BG_SOLID_OPTS.len())
         }
         LiveChoiceId::SlideshowInterval => {
             let ms = crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Interval").unwrap_or(1_800_000);
@@ -77,12 +103,21 @@ pub fn live_choice_state(id: LiveChoiceId) -> usize {
                 })
                 .map_or(2, |(i, _)| i)
         }
+        // A plan that isn't in the list (for example a vendor plan) selects nothing.
+        LiveChoiceId::PowerPlan => active_power_plan()
+            .and_then(|(g, name)| POWER_PLAN_OPTS.iter().position(|(v, l)| v.eq_ignore_ascii_case(&g) || l.eq_ignore_ascii_case(&name)))
+            .unwrap_or(POWER_PLAN_OPTS.len()),
     }
 }
 
 /// Write a live Windows Personalization HKCU Registry choice and notify both Windows and AetherRS.
 pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
     match id {
+        LiveChoiceId::PowerPlan => super::sys_actions::set_power_plan(match idx {
+            0 => "saver",
+            2 => "high",
+            _ => "balanced",
+        }),
         LiveChoiceId::BackgroundType => {
             let Some((val, label)) = BG_TYPE_OPTS.get(idx) else { return "Invalid background mode".into() };
             let code = val.parse::<u32>().unwrap_or(0);

@@ -158,7 +158,12 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     }
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
     let cur_dir = crate::files::extras::cur_path(w);
-    crate::files::sidebar::set_active_path(w.sidebar, &cur_dir);
+    let side_dir = if !cur_dir.is_empty() {
+        cur_dir
+    } else {
+        fm_tab_path(w, w.tabs.active).unwrap_or_default()
+    };
+    crate::files::sidebar::set_active_path(w.sidebar, &side_dir);
     let sel_path = if n_sel == 1 {
         fm_active(w)
             .and_then(|t| fm_folder_view(t))
@@ -568,10 +573,20 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
 /// FmRunVerb (w12fm_bar.inc:353-388): run a canonical verb (cut, copy, paste, delete, rename, NewFolder)
 /// through the shell context menu. `background` = the folder background menu; otherwise = the selected items.
 pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
-    if background && String::from_utf16_lossy(verb).trim_end_matches('\0').eq_ignore_ascii_case("paste") {
+    let verb_s = String::from_utf16_lossy(verb).trim_end_matches('\0').to_string();
+    if background && verb_s.eq_ignore_ascii_case("paste") {
         if try_aethercopy_paste(w) {
             return;
         }
+    }
+    if !background && verb_s.eq_ignore_ascii_case("delete") && !crate::files::extras::in_recycle_bin(w) {
+        let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) } < 0;
+        crate::files::ops::delete_selection(w, shift);
+        return;
+    }
+    // Non-mutating verbs (cut/copy/properties/undelete) must not invalidate newer entries on the undo stack.
+    if !matches!(verb_s.to_ascii_lowercase().as_str(), "copy" | "cut" | "properties" | "undelete") {
+        crate::files::ops::mark_shell_op();
     }
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else {
         return;
@@ -1108,7 +1123,11 @@ fn fm_bar_command(w: &mut FmWin, c: i32) {
     match c {
         W12FC_NEWFOLDER => {
             let r = chrome::cmd_rect(w, c as usize);
-            crate::files::extras::new_menu(w, r);
+            if crate::files::extras::in_recycle_bin(w) {
+                crate::files::extras::recycle_menu(w, r);
+            } else {
+                crate::files::extras::new_menu(w, r);
+            }
         }
         W12FC_CUT => fm_run_verb(w, false, &to_wide("cut")),
         W12FC_COPY => fm_run_verb(w, false, &to_wide("copy")),

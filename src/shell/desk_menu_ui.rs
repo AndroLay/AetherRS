@@ -15,7 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TR
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, KillTimer, LoadCursorW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
     ShowWindow, IDC_ARROW, LWA_ALPHA, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED,
+    WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WS_EX_LAYERED,
 };
 
 const MAIN_CLS: PCWSTR = w!("AetherRSDeskMenuMain");
@@ -23,6 +23,13 @@ const SUB_CLS: PCWSTR = w!("AetherRSDeskMenuSub");
 const WM_MOUSELEAVE_ID: u32 = 0x02A3;
 const T_FADE_MAIN: usize = 0xD101;
 const T_FADE_SUB: usize = 0xD102;
+/// Watchdog: closes the menu when another window takes the foreground (Alt+Tab, Win+Tab, a toast, ...).
+const T_WATCH: usize = 0xD103;
+
+thread_local! {
+    /// Foreground window when the menu opened (a failed SetForegroundWindow must not close it at once).
+    static OPEN_FG: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SubId {
@@ -419,6 +426,7 @@ pub fn desk_menu_close() {
         }
         if !h_main.0.is_null() {
             let _ = KillTimer(Some(h_main), T_FADE_MAIN);
+            let _ = KillTimer(Some(h_main), T_WATCH);
             let _ = DestroyWindow(h_main);
         }
     }
@@ -588,6 +596,8 @@ pub fn desk_menu_open(pt: POINT) {
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
         let _ = SetTimer(Some(hwnd), T_FADE_MAIN, aether_core::anim::frame_ms(), None);
+        OPEN_FG.with(|c| c.set(GetForegroundWindow().0 as isize));
+        let _ = SetTimer(Some(hwnd), T_WATCH, 120, None);
     }
 }
 
@@ -1029,6 +1039,20 @@ unsafe extern "system" fn dm_main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if other != sub_h {
                     desk_menu_close();
                 }
+            }
+            LRESULT(0)
+        }
+        // Alt (Alt+Tab, Alt+F4, ...) and system cancel requests close the menu, like a native menu.
+        WM_SYSKEYDOWN | WM_CANCELMODE => {
+            desk_menu_close();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_WATCH => {
+            let fg = GetForegroundWindow();
+            let sub_h = DM_ST.borrow().sub_hwnd;
+            let open_fg = OPEN_FG.with(|c| c.get());
+            if !fg.0.is_null() && fg != h && fg != sub_h && fg.0 as isize != open_fg {
+                desk_menu_close();
             }
             LRESULT(0)
         }

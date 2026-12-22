@@ -1612,7 +1612,7 @@ pub fn run() -> i32 {
     spawn_indexer(roots, false, shared, hwnd.0 as usize);
 
     if !restore_window(hwnd, "SearchWindow") {
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        crate::app_frame::show_first(hwnd);
     }
     unsafe {
         let _ = SetForegroundWindow(hwnd);

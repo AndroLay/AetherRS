@@ -30,9 +30,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
     FOLDERID_ComputerFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-    FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_Videos, IEnumIDList, ILCombine, ILGetSize, IShellFolder,
-    KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL, SHGetKnownFolderIDList, SHGetKnownFolderPath,
-    SHGetPathFromIDListW, StrRetToStrW,
+    FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_RecycleBinFolder, FOLDERID_Videos, IEnumIDList,
+    ILCombine, ILGetSize, IShellFolder, KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL,
+    SHGetKnownFolderIDList, SHGetKnownFolderPath, SHGetPathFromIDListW, StrRetToStrW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, RegisterClassExW, SetCursor,
@@ -355,6 +355,195 @@ fn detect_onedrive_dirs() -> Vec<(String, String)> {
     found
 }
 
+// ---- Cloud storage providers (2026-12-13) ----
+//
+// Same sources as the Windows navigation pane: OneDrive (environment), namespace folders pinned to the tree
+// (`Desktop\NameSpace` CLSIDs with `System.IsPinnedToNameSpaceTree=1` and a `TargetFolderPath`, used by
+// pCloud, MEGA, Dropbox, Box, iCloud, Google Drive mirror, ...) and Cloud Files sync roots
+// (`SyncRootManager`). Entries are real folders, so the built-in view shows the provider's sync-status icons
+// and "Always keep on this device" / "Free up space" verbs. Virtual drives (Google Drive G:, pCloud P:)
+// appear under This PC.
+
+mod cloud_reg {
+    use std::ffi::c_void;
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ,
+        RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+
+    fn wz(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn str_val(root: HKEY, sub: &str, name: Option<&str>) -> Option<String> {
+        let sub_w = wz(sub);
+        let name_w = name.map(wz);
+        let mut buf = vec![0u16; 2048];
+        let mut cb = (buf.len() * 2) as u32;
+        // SAFETY: buffers outlive the call; cb is the buffer size in bytes.
+        let r = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(sub_w.as_ptr()),
+                name_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut c_void),
+                Some(&mut cb),
+            )
+        };
+        if r != ERROR_SUCCESS {
+            return None;
+        }
+        let n = (cb as usize / 2).min(buf.len());
+        let v = String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').trim().to_string();
+        (!v.is_empty()).then_some(v)
+    }
+
+    pub fn dword_val(root: HKEY, sub: &str, name: &str) -> Option<u32> {
+        let (sub_w, name_w) = (wz(sub), wz(name));
+        let mut v = 0u32;
+        let mut cb = 4u32;
+        // SAFETY: v and cb are locals that outlive the call.
+        let r = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(sub_w.as_ptr()),
+                PCWSTR(name_w.as_ptr()),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut v as *mut u32 as *mut c_void),
+                Some(&mut cb),
+            )
+        };
+        (r == ERROR_SUCCESS).then_some(v)
+    }
+
+    fn open(root: HKEY, sub: &str) -> Option<HKEY> {
+        let sub_w = wz(sub);
+        let mut k = HKEY::default();
+        // SAFETY: k receives an opened key that the caller closes.
+        (unsafe { RegOpenKeyExW(root, PCWSTR(sub_w.as_ptr()), Some(0), KEY_READ, &mut k) } == ERROR_SUCCESS).then_some(k)
+    }
+
+    pub fn subkeys(root: HKEY, sub: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(k) = open(root, sub) else { return out };
+        for i in 0..256u32 {
+            let mut name = [0u16; 260];
+            let mut len = name.len() as u32;
+            // SAFETY: name/len are locals; k is open.
+            let r = unsafe { RegEnumKeyExW(k, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        // SAFETY: k was opened above.
+        let _ = unsafe { RegCloseKey(k) };
+        out
+    }
+
+    /// String values of a key as `(name, data)`.
+    pub fn values(root: HKEY, sub: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let Some(k) = open(root, sub) else { return out };
+        for i in 0..64u32 {
+            let mut name = [0u16; 260];
+            let mut nlen = name.len() as u32;
+            let mut data = [0u16; 1024];
+            let mut dlen = (data.len() * 2) as u32;
+            let mut ty = 0u32;
+            // SAFETY: all buffers are locals sized as declared.
+            let r = unsafe {
+                RegEnumValueW(
+                    k,
+                    i,
+                    Some(windows::core::PWSTR(name.as_mut_ptr())),
+                    &mut nlen,
+                    None,
+                    Some(&mut ty as *mut u32),
+                    Some(data.as_mut_ptr() as *mut u8),
+                    Some(&mut dlen),
+                )
+            };
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            let n = (dlen as usize / 2).min(data.len());
+            let d = String::from_utf16_lossy(&data[..n]).trim_end_matches('\0').to_string();
+            out.push((String::from_utf16_lossy(&name[..nlen as usize]), d));
+        }
+        // SAFETY: k was opened above.
+        let _ = unsafe { RegCloseKey(k) };
+        out
+    }
+}
+
+/// Resolve `@dll,-id` style display names.
+fn indirect_name(s: &str) -> String {
+    if !s.starts_with('@') {
+        return s.to_string();
+    }
+    let src = crate::wide::to_wide_z(s);
+    let mut out = [0u16; 260];
+    // SAFETY: src is NUL-terminated; out is a local buffer.
+    if unsafe { windows::Win32::UI::Shell::SHLoadIndirectString(crate::wide::pcw(&src), &mut out, None) }.is_ok() {
+        let n = out.iter().position(|&c| c == 0).unwrap_or(out.len());
+        return String::from_utf16_lossy(&out[..n]);
+    }
+    String::new()
+}
+
+/// Every cloud storage folder Windows would show in its navigation pane: `(label, folder path)`.
+fn detect_cloud_dirs() -> Vec<(String, String)> {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let mut found = detect_onedrive_dirs();
+    let mut seen: Vec<String> = found.iter().map(|(_, p)| p.trim_end_matches('\\').to_ascii_lowercase()).collect();
+    let mut push = |label: String, path: String, found: &mut Vec<(String, String)>| {
+        let key = path.trim_end_matches('\\').to_ascii_lowercase();
+        if label.trim().is_empty() || !Path::new(&path).is_dir() || seen.contains(&key) {
+            return;
+        }
+        seen.push(key);
+        found.push((label.trim().to_string(), path));
+    };
+    const NS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for clsid in cloud_reg::subkeys(hive, NS) {
+            if !clsid.starts_with('{') {
+                continue;
+            }
+            let ck = format!(r"CLSID\{clsid}");
+            if cloud_reg::dword_val(HKEY_CLASSES_ROOT, &ck, "System.IsPinnedToNameSpaceTree") != Some(1) {
+                continue;
+            }
+            let Some(target) = cloud_reg::str_val(HKEY_CLASSES_ROOT, &format!(r"{ck}\Instance\InitPropertyBag"), Some("TargetFolderPath")) else {
+                continue;
+            };
+            let label = cloud_reg::str_val(HKEY_CLASSES_ROOT, &ck, None)
+                .map(|s| indirect_name(&s))
+                .or_else(|| cloud_reg::str_val(hive, &format!(r"{NS}\{clsid}"), None))
+                .unwrap_or_default();
+            push(label, target, &mut found);
+        }
+    }
+    const SRM: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
+    for id in cloud_reg::subkeys(HKEY_LOCAL_MACHINE, SRM) {
+        let base = format!(r"{SRM}\{id}");
+        let label = cloud_reg::str_val(HKEY_LOCAL_MACHINE, &base, Some("DisplayNameResource"))
+            .map(|s| indirect_name(&s))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| id.split('!').next().unwrap_or(&id).to_string());
+        for (_, path) in cloud_reg::values(HKEY_LOCAL_MACHINE, &format!(r"{base}\UserSyncRoots")) {
+            push(label.clone(), path, &mut found);
+        }
+    }
+    found
+}
+
 fn build_roots() -> Vec<TreeNode> {
     let mut roots = Vec::new();
 
@@ -396,8 +585,8 @@ fn build_roots() -> Vec<TreeNode> {
         children: qa_kids,
     });
 
-    // 2. OneDrive (Personal / Work)
-    for (label, path) in detect_onedrive_dirs() {
+    // 2. Cloud storage: OneDrive, pCloud, MEGA, Dropbox, Google Drive, iCloud, Box, ...
+    for (label, path) in detect_cloud_dirs() {
         let has_children = dir_has_subdirs(&path);
         roots.push(TreeNode {
             label,
@@ -443,7 +632,21 @@ fn build_roots() -> Vec<TreeNode> {
         });
     }
 
-    // 5. File Tags (local lightweight tags in file-tags.ini)
+    // 5. Recycle Bin (always visible in Explorer navigation pane)
+    let rb_pidl = known_folder_pidl_bytes(&FOLDERID_RecycleBinFolder);
+    roots.push(TreeNode {
+        label: "Recycle Bin".into(),
+        glyph: "\u{E74D}",
+        path: Some("shell:::{645FF040-5081-101B-9F08-00AA002F954E}".into()),
+        pidl: rb_pidl,
+        drive_space: None,
+        has_children: false,
+        expanded: false,
+        loaded: true,
+        children: Vec::new(),
+    });
+
+    // 6. File Tags (local lightweight tags in file-tags.ini)
     let tag_defs = crate::files::tags::list_tags();
     let tag_kids: Vec<TreeNode> = tag_defs
         .into_iter()
@@ -463,7 +666,7 @@ fn build_roots() -> Vec<TreeNode> {
         roots.push(TreeNode {
             label: "Tags".into(),
             glyph: "\u{E8EC}",
-            path: None,
+            path: Some(crate::files::tags::TAG_URI_PREFIX.to_string()),
             pidl: None,
             drive_space: None,
             has_children: true,
@@ -582,9 +785,11 @@ fn path_matches(active: &str, item: Option<&str>) -> bool {
     if active.is_empty() || item.is_empty() {
         return false;
     }
-    let a = active.trim().trim_end_matches('\\');
-    let b = item.trim().trim_end_matches('\\');
-    a.eq_ignore_ascii_case(b)
+    fn norm(s: &str) -> &str {
+        let t = s.trim().trim_end_matches('\\');
+        t.strip_prefix("shell:").unwrap_or(t)
+    }
+    norm(active).eq_ignore_ascii_case(norm(item))
 }
 
 fn fill_round(dc: HDC, r: &RECT, radius: i32, color: u32) {
@@ -890,12 +1095,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if GetCursorPos(&mut pt).is_ok() && ScreenToClient(frame, &mut pt).as_bool() {
                     let new_dip = ((pt.x as i64 * 96) / dpi.max(96) as i64) as i32;
                     let clamped = new_dip.clamp(SIDEBAR_W_MIN_DIP, SIDEBAR_W_MAX_DIP);
-                    crate::files::app::fm_with_win(frame, |w| {
-                        if w.sidebar_w != clamped {
+                    let moved = crate::files::app::fm_with_win(frame, |w| {
+                        let moved = w.sidebar_w != clamped;
+                        if moved {
                             w.sidebar_w = clamped;
                             crate::files::app::fm_layout(w);
                         }
+                        moved
                     });
+                    if moved == Some(true) {
+                        crate::files::app::fm_flush_paint(frame);
+                    }
                 }
                 return LRESULT(0);
             }

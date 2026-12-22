@@ -3,8 +3,8 @@
 
 use windows::core::{w, BOOL, PCSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::{UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -92,7 +92,35 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
             rcNormalPosition: r,
             ..Default::default()
         };
-        SetWindowPlacement(h, &wp).is_ok()
+        let mut ok = false;
+        reveal(h, || ok = SetWindowPlacement(h, &wp).is_ok());
+        ok
+    }
+}
+
+/// Show a new top-level window already painted (see `reveal`). Use instead of `ShowWindow(h, SW_SHOW)`
+/// for the first show of an app window.
+pub fn show_first(h: HWND) {
+    reveal(h, || {
+        // SAFETY: h is a window owned by the calling thread.
+        let _ = unsafe { ShowWindow(h, SW_SHOW) };
+    });
+}
+
+/// Cloak `h`, run `show` (ShowWindow / SetWindowPlacement), paint the first frame synchronously, then
+/// uncloak. The window appears in one step at its final size, with no blank or white client and no
+/// resize jump while it opens.
+pub fn reveal(h: HWND, show: impl FnOnce()) {
+    // SAFETY: DWM attribute with a pointer to a local value; h is owned by the calling thread.
+    unsafe {
+        let on = BOOL(1);
+        let cloaked = DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const BOOL as _, 4).is_ok();
+        show();
+        let _ = UpdateWindow(h);
+        if cloaked {
+            let off = BOOL(0);
+            let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &off as *const BOOL as _, 4);
+        }
     }
 }
 

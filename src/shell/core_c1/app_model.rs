@@ -218,21 +218,24 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
         let si: IShellItem = unsafe { SHCreateItemFromParsingName(pcw(&wl), None::<&IBindCtx>) }.ok()?;
         app_from_shell_item(&si, &mut a);
         if entry.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
-            // PORT: pin Explorer dialihkan ke aetherfiles.exe (native) bila ada. explorer.exe tidak dipakai di sini
-            // karena akan menyalakan shell Explorer (taskbar/desktop) saat AetherRS menjadi shell.
+            // PORT: pin Explorer dialihkan ke aetherfiles.exe (native) bila ada dalam mode AetherRS-only.
+            // Simpan `icon_name` tetap sebagai parsing name Explorer agar reload_icons() dapat mengembalikannya di mode Side-by-side.
             let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
             let wwf = to_wide_z(&wf);
             // SAFETY: wwf berakhir NUL dan hidup selama pemanggilan.
-            if FILES_OWN.get() && unsafe { GetFileAttributesW(pcw(&wwf)) } != INVALID_FILE_ATTRIBUTES {
+            if crate::apps::files_replace_mode()
+                && unsafe { GetFileAttributesW(pcw(&wwf)) } != INVALID_FILE_ATTRIBUTES
+            {
                 a.launch = copy_wide(&wf, 600);
-                a.icon_name = copy_wide(&wf, 600);
                 a.exe = copy_wide(&wf, MAX_PATH);
                 a.name = copy_wide("File Explorer", 128);
-                if let Some(src) = icon_from_exe_file(&wf, src_px()) {
-                    a.icon.src = Some(src);
-                }
             } else if a.exe.is_empty() {
                 a.exe = copy_wide(&format!("{}\\explorer.exe", windows_directory()), MAX_PATH);
+            }
+        }
+        if let Some(repl) = crate::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
+            if let Some(src) = icon_from_exe_file(&repl.to_string_lossy(), src_px()) {
+                a.icon.src = Some(src);
             }
         }
         a.exe = lower(&a.exe);
@@ -259,10 +262,9 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
     }
     a.icon.src = icon_from_parsing_name(&path, src_px());
     a.exe = lower(&a.exe);
-    // Pin berupa jalur explorer.exe (atau pintasannya) diperlakukan sama dengan pin AUMID Explorer: jendela
-    // aetherfiles masuk ke ikon yang sama, dan klik membuka aetherfiles (bukan shell Explorer).
+    // Pin berupa jalur explorer.exe (atau pintasannya) diperlakukan sama dengan pin AUMID Explorer saat replace mode aktif.
     let explorer = lower(&format!("{}\\explorer.exe", windows_directory()));
-    if a.exe == explorer && FILES_OWN.get() {
+    if a.exe == explorer && crate::apps::files_replace_mode() {
         let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
         let wwf = to_wide_z(&wf);
         // SAFETY: wwf berakhir NUL dan hidup selama pemanggilan.
@@ -271,6 +273,11 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
             a.launch = copy_wide(&wf, 600);
             a.exe = lower(&wf);
             a.name = copy_wide("File Explorer", 128);
+        }
+    }
+    if let Some(repl) = crate::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
+        if let Some(src) = icon_from_exe_file(&repl.to_string_lossy(), src_px()) {
+            a.icon.src = Some(src);
         }
     }
     Some(a)
@@ -800,16 +807,40 @@ pub fn window_icon_src(h: HWND, px: i32) -> Option<IWICBitmapSource> {
 
 /// Muat ulang ikon aplikasi yang punya `icon_name` dan ikon catatan (`ReloadIcons`).
 pub fn reload_icons() {
-    // Ambil daftar nama dulu agar tidak ada borrow APPS saat membuat ikon.
-    let names: Vec<(usize, String)> = APPS
+    // Snapshot metadata dulu agar tidak ada borrow APPS saat membuat ikon, dan agar perubahan mode AetherRS-only <-> Side-by-side langsung memperbarui ikon.
+    let entries: Vec<(usize, String, String, String, String, String)> = APPS
         .borrow()
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.icon_name.is_empty())
-        .map(|(i, a)| (i, a.icon_name.clone()))
+        .filter(|(_, a)| !a.icon_name.is_empty() || !a.aumid.is_empty() || !a.launch.is_empty())
+        .map(|(i, a)| {
+            (
+                i,
+                a.icon_name.clone(),
+                a.aumid.clone(),
+                a.launch.clone(),
+                a.exe.clone(),
+                a.name.clone(),
+            )
+        })
         .collect();
-    for (i, name) in names {
-        let src = icon_from_parsing_name(&name, src_px());
+    for (i, icon_name, aumid, launch, exe, title) in entries {
+        let target = if !aumid.is_empty() {
+            format!("shell:AppsFolder\\{aumid}")
+        } else if !launch.is_empty() {
+            launch
+        } else {
+            icon_name.clone()
+        };
+        let repl_src = crate::apps::icon_exe_for_entry(&target, &exe, Some(&title))
+            .and_then(|p| icon_from_exe_file(&p.to_string_lossy(), src_px()));
+        let src = repl_src.or_else(|| {
+            if !icon_name.is_empty() {
+                icon_from_parsing_name(&icon_name, src_px())
+            } else {
+                icon_from_parsing_name(&target, src_px())
+            }
+        });
         let mut apps = APPS.borrow_mut();
         if let Some(a) = apps.get_mut(i) {
             icon_free(&mut a.icon);

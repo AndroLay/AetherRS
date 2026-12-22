@@ -157,6 +157,7 @@ pub static ST_NL_EXE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(Str
 pub static ST_NL_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
 pub static ST_SETTINGS_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static ST_SETTING_FIELDS: SyncCell<RefCell<Vec<W12SearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
+static ST_SETTING_ICONS: SyncCell<RefCell<Vec<(bool, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_APP_SEARCH: SyncCell<RefCell<Vec<StAppSearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// Penangan menu konteks yang sedang aktif (dipakai saat WM_MENUCHAR/WM_INITMENUPOPUP lewat HandleMenuMsg).
 pub static ST_CONTEXT_MENU2: SyncCell<RefCell<Option<IContextMenu2>>> = SyncCell::new(RefCell::new(None));
@@ -190,6 +191,7 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "AetherRS Camera", keywords: "aetherrs camera webcam kamera", uri: "aethercam.exe" },
     StSetting { name: "AetherRS Photos", keywords: "aetherrs photos foto picture gallery", uri: "aetherphotos.exe" },
     StSetting { name: "AetherRS Media Player", keywords: "aetherrs media player music video mp4", uri: "aethermedia.exe" },
+    StSetting { name: "AetherRS File Explorer", keywords: "aetherrs files file explorer manager", uri: "aetherfiles.exe" },
     StSetting { name: "AetherRS System Tools", keywords: "aetherrs system tools services event viewer regedit device disk", uri: "aetheradmin.exe" },
     StSetting { name: "Services", keywords: "services.msc service manager background daemon", uri: "services.msc" },
     StSetting { name: "Event Viewer", keywords: "event viewer eventvwr logs errors warnings", uri: "eventvwr.msc" },
@@ -1073,6 +1075,13 @@ pub fn st_search() {
                     if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
                         continue;
                     }
+                    if !st.uri.starts_with("ms-settings:")
+                        && !st.name.starts_with("AetherRS ")
+                        && st.uri != "aethersearch.exe"
+                        && st_has_hit_named(st.name)
+                    {
+                        continue;
+                    }
                 }
                 let sc = w12_search_score(&f.lower, &f.initials, Some(&wq), None, None);
                 if sc != 0 {
@@ -1311,16 +1320,39 @@ pub fn st_open_hit(k: i32) {
     }
 }
 
-/// Membebaskan seluruh cache ikon `ST_IDX` saat panel Start tertutup (hemat RAM bitmap tanpa menghapus indeks teks).
-pub fn start_trim_icons() {
-    if PANEL_OPEN.get() == PN_START {
-        return;
-    }
+fn start_clear_cached_icons() {
     let mut list = ST_IDX.borrow_mut();
     for e in list.iter_mut() {
         icon_free(&mut e.icon);
         e.icon_tried = false;
     }
+    let mut settings = ST_SETTING_ICONS.borrow_mut();
+    for (tried, ic) in settings.iter_mut() {
+        icon_free(ic);
+        *tried = false;
+    }
+}
+
+/// Membebaskan seluruh cache ikon `ST_IDX` saat panel Start tertutup (hemat RAM bitmap tanpa menghapus indeks teks).
+pub fn start_trim_icons() {
+    if PANEL_OPEN.get() == PN_START {
+        return;
+    }
+    start_clear_cached_icons();
+}
+
+/// Invalidates cached Start Search icons and search results immediately (e.g. when app replace vs side-by-side mode changes).
+pub fn start_icons_invalidate() {
+    start_clear_cached_icons();
+    ST_LISTS_READY.set(false);
+    ST_HITS_GEN.set(-1);
+}
+
+/// True when a `ST_SETTINGS` entry is an app/system tool rather than a `ms-settings:` Windows Settings page.
+pub fn st_setting_is_app(index: usize) -> bool {
+    ST_SETTINGS
+        .get(index)
+        .is_some_and(|st| !st.uri.starts_with("ms-settings:"))
 }
 
 /// Pesan menu konteks (IContextMenu3, lalu IContextMenu2) yang diteruskan dari WndProc panel Start
@@ -1649,15 +1681,47 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                 }
             }
         }
+        ST_HIT_SETTING => {
+            if h.reference >= 0 {
+                let idx = h.reference as usize;
+                if let Some(st) = ST_SETTINGS.get(idx) {
+                    let mut cache = ST_SETTING_ICONS.borrow_mut();
+                    if cache.len() < ST_SETTINGS.len() {
+                        cache.resize_with(ST_SETTINGS.len(), || (false, Icon::new()));
+                    }
+                    if let Some((tried, ic)) = cache.get_mut(idx) {
+                        if !*tried {
+                            *tried = true;
+                            ic.src = crate::apps::icon_exe_for_entry(st.uri, "", Some(st.name))
+                                .and_then(|p| st_exe_icon(&p.to_string_lossy(), px));
+                            if ic.src.is_none() && !st.uri.starts_with("ms-settings:") && !st.uri.ends_with(':') {
+                                let sys_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+                                let sys_path = if st.uri.eq_ignore_ascii_case("regedit.exe") {
+                                    format!("{sys_dir}\\regedit.exe")
+                                } else {
+                                    format!("{sys_dir}\\System32\\{}", st.uri)
+                                };
+                                ic.src = st_exe_icon(&sys_path, px)
+                                    .or_else(|| icon_from_parsing_name(&sys_path, px));
+                            }
+                        }
+                        return f(ic);
+                    }
+                }
+            }
+        }
         ST_HIT_APP_INDEX => {
             let mut list = ST_IDX.borrow_mut();
             if h.reference >= 0 {
                 if let Some(e) = list.get_mut(h.reference as usize) {
                     if !e.icon_tried {
                         e.icon_tried = true;
-                        let name = st_idx_target(&e.id);
-                        // Ikon dari exe di disk dulu (selalu terkini); bila tidak ada, jalur shell lama.
-                        e.icon.src = st_exe_icon(&e.exe, px).or_else(|| icon_from_parsing_name(&name, px));
+                        let target = st_idx_target(&e.id);
+                        // Use replacement AetherRS app icon in `AetherRS only` mode; preserve Windows icon in `Side-by-side` / `Off` mode.
+                        e.icon.src = crate::apps::icon_exe_for_entry(&target, &e.exe, Some(&e.name))
+                            .and_then(|p| st_exe_icon(&p.to_string_lossy(), px))
+                            .or_else(|| st_exe_icon(&e.exe, px))
+                            .or_else(|| icon_from_parsing_name(&target, px));
                     }
                     return f(&mut e.icon);
                 }

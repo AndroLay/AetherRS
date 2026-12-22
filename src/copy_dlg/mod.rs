@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::FileSystem::{
     CopyFileExW, MoveFileExW, MoveFileWithProgressW, COPYFILE_FLAGS, COPYPROGRESSROUTINE_PROGRESS,
-    LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING,
+    LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_COPY_ALLOWED, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING,
     PROGRESS_CANCEL, PROGRESS_CONTINUE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -150,39 +150,68 @@ fn unique_dest(dest_root: &Path, name: &std::ffi::OsStr, is_dir: bool) -> PathBu
     base
 }
 
-fn collect_files(sources: &[PathBuf], dest_root: &Path, is_move: bool) -> Vec<(PathBuf, PathBuf, u64)> {
-    let mut out = Vec::new();
+/// Top-level transfer plan: `(source, final target, target existed before)`. Computed once, so the
+/// progress worker and the undo journal agree on every "- Copy" / "(2)" name.
+type Plan = Vec<(PathBuf, PathBuf, bool)>;
+
+fn plan_targets(sources: &[PathBuf], dest_root: &Path, is_move: bool, keep_both: bool) -> Plan {
+    let mut out = Plan::new();
+    let dest_s = dest_root.to_string_lossy();
     for s in sources {
         let Some(name) = s.file_name() else { continue };
-        let dest_s = dest_root.to_string_lossy();
+        let is_dir = s.is_dir();
+        if !is_dir && !s.is_file() {
+            continue;
+        }
         let same_dir = s.parent().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dest_s));
+        if is_move && same_dir {
+            continue;
+        }
+        let target = if same_dir {
+            unique_dest(dest_root, name, is_dir)
+        } else if keep_both && dest_root.join(name).exists() {
+            numbered_dest(dest_root, name, is_dir)
+        } else {
+            dest_root.join(name)
+        };
+        let existed = target.exists();
+        out.push((s.clone(), target, existed));
+    }
+    out
+}
+
+/// "name (2).ext", "name (3).ext", ... like Windows "Keep both files".
+fn numbered_dest(dest_root: &Path, name: &std::ffi::OsStr, is_dir: bool) -> PathBuf {
+    let name_s = name.to_string_lossy();
+    let (stem, ext) = match name_s.rfind('.') {
+        Some(dot) if dot > 0 && !is_dir => (&name_s[..dot], &name_s[dot..]),
+        _ => (name_s.as_ref(), ""),
+    };
+    for k in 2..=9999 {
+        let cand = dest_root.join(format!("{stem} ({k}){ext}"));
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    dest_root.join(name)
+}
+
+fn collect_files(plan: &[(PathBuf, PathBuf, bool)]) -> Vec<(PathBuf, PathBuf, u64)> {
+    let mut out = Vec::new();
+    for (s, target, _) in plan {
         if s.is_file() {
-            if is_move && same_dir {
-                continue;
-            }
-            let target = if !is_move && same_dir {
-                unique_dest(dest_root, name, false)
-            } else {
-                dest_root.join(name)
-            };
             let sz = s.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((s.clone(), target, sz));
+            out.push((s.clone(), target.clone(), sz));
         } else if s.is_dir() {
-            if is_move && same_dir {
-                continue;
-            }
-            let target_dir = if !is_move && same_dir {
-                unique_dest(dest_root, name, true)
-            } else {
-                dest_root.join(name)
-            };
-            let mut stack = vec![(s.clone(), target_dir)];
+            let _ = std::fs::create_dir_all(target);
+            let mut stack = vec![(s.clone(), target.clone())];
             while let Some((src_d, dst_d)) = stack.pop() {
                 let Ok(rd) = std::fs::read_dir(&src_d) else { continue };
                 for ent in rd.flatten() {
                     let p = ent.path();
                     let t = dst_d.join(ent.file_name());
                     if p.is_dir() {
+                        let _ = std::fs::create_dir_all(&t);
                         stack.push((p, t));
                     } else if p.is_file() {
                         let sz = ent.metadata().map(|m| m.len()).unwrap_or(0);
@@ -193,6 +222,113 @@ fn collect_files(sources: &[PathBuf], dest_root: &Path, is_move: bool) -> Vec<(P
         }
     }
     out
+}
+
+/// Undo journal read by File Explorer's Ctrl+Z: blocks of `OP\t<epoch_ms>\t<move|copy>`
+/// followed by `ITEM\t<source>\t<target>` for every item created/moved.
+/// Replaced items are omitted (their old content cannot be restored automatically).
+pub fn undo_journal_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("AetherRS")
+        .join("copy-undo.txt")
+}
+
+fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool) {
+    use std::io::Write;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let mut text = format!("OP\t{ms}\t{}\n", if is_move { "move" } else { "copy" });
+    let mut any = false;
+    for (s, t, existed) in plan {
+        if !existed && t.exists() {
+            text.push_str(&format!("ITEM\t{}\t{}\n", s.display(), t.display()));
+            any = true;
+        }
+    }
+    if !any {
+        return;
+    }
+    let path = undo_journal_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // Keep file bounded if nobody runs File Explorer Ctrl+Z for a long time.
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 256 * 1024 {
+        let _ = std::fs::write(&path, text);
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Clash {
+    Replace,
+    KeepBoth,
+    Skip,
+    Cancel,
+}
+
+/// Items whose name already exists in another destination folder (same-folder copies get "- Copy").
+fn clashing(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
+    let dest_s = dest.to_string_lossy();
+    sources
+        .iter()
+        .filter(|s| {
+            let same_dir = s.parent().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dest_s));
+            !same_dir && s.file_name().is_some_and(|n| dest.join(n).exists())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Ask once, like Explorer's "Replace or Skip Files". Falls back to "Keep both" (never loses data).
+fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::Controls::{
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
+        TDF_USE_COMMAND_LINKS,
+    };
+    let first = clash.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
+    let main = HSTRING::from(if clash.len() == 1 {
+        format!("The destination already has an item named \"{first}\"")
+    } else {
+        format!("The destination has {} items with the same names", clash.len())
+    });
+    let content = HSTRING::from(format!("{} to \"{folder}\".", if is_move { "Moving" } else { "Copying" }));
+    let buttons = [
+        TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: w!("Replace the files in the destination") },
+        TASKDIALOG_BUTTON { nButtonID: 101, pszButtonText: w!("Keep both\nNew items get a number, like \"name (2)\"") },
+        TASKDIALOG_BUTTON { nButtonID: 102, pszButtonText: w!("Skip these files") },
+    ];
+    #[allow(clippy::field_reassign_with_default)]
+    let mut cfg = TASKDIALOGCONFIG::default();
+    cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS;
+    cfg.pszWindowTitle = if is_move { w!("Moving files") } else { w!("Copying files") };
+    cfg.pszMainInstruction = PCWSTR(main.as_ptr());
+    cfg.pszContent = PCWSTR(content.as_ptr());
+    cfg.cButtons = buttons.len() as u32;
+    cfg.pButtons = buttons.as_ptr();
+    cfg.nDefaultButton = 101;
+    cfg.Anonymous1.pszMainIcon = windows::Win32::UI::WindowsAndMessaging::IDI_WARNING;
+    let mut pressed = 0i32;
+    // SAFETY: cfg and every string it points to outlive the modal call.
+    if unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, None) }.is_err() {
+        return Clash::KeepBoth;
+    }
+    match pressed {
+        100 => Clash::Replace,
+        101 => Clash::KeepBoth,
+        102 => Clash::Skip,
+        _ => Clash::Cancel,
+    }
 }
 
 struct ProgressCtx {
@@ -257,58 +393,48 @@ unsafe extern "system" fn copy_progress_cb(
     PROGRESS_CONTINUE
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_transfer(
     sources: Vec<PathBuf>,
     dest: PathBuf,
     is_move: bool,
+    keep_both: bool,
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     live_bytes: Arc<AtomicU64>,
     snap: Arc<Mutex<ProgressSnap>>,
 ) {
     std::thread::spawn(move || {
-        let mut remaining_sources: Vec<PathBuf> = Vec::new();
+        let _ = std::fs::create_dir_all(&dest);
+        let plan = plan_targets(&sources, &dest, is_move, keep_both);
+        let mut remaining: Plan = Plan::new();
         let mut fast_moved_count: usize = 0;
         let mut move_src_dirs: Vec<PathBuf> = Vec::new();
 
         // Fast-path O(1) atomic directory rename when moving folders on the SAME volume!
-        if is_move {
-            let _ = std::fs::create_dir_all(&dest);
-            for s in &sources {
-                if cancelled.load(Ordering::Relaxed) {
-                    break;
-                }
-                let Some(name) = s.file_name() else { continue };
-                let dest_s = dest.to_string_lossy();
-                let same_dir = s.parent().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dest_s));
-                if same_dir {
+        for (s, target, existed) in &plan {
+            if cancelled.load(Ordering::Relaxed) {
+                break;
+            }
+            if is_move && s.is_dir() && !target.exists() && same_volume(s, &dest) {
+                let sw = to_wide_z(&s.to_string_lossy());
+                let dw = to_wide_z(&target.to_string_lossy());
+                if unsafe { MoveFileExW(pcw(&sw), pcw(&dw), MOVE_FILE_FLAGS(0)) }.is_ok() {
+                    fast_moved_count += 1;
+                    if let Ok(mut st) = snap.lock() {
+                        st.current_name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        st.done_files = fast_moved_count;
+                    }
                     continue;
                 }
-                if s.is_dir() && same_volume(s, &dest) {
-                    let target = dest.join(name);
-                    if !target.exists() {
-                        let sw = to_wide_z(&s.to_string_lossy());
-                        let dw = to_wide_z(&target.to_string_lossy());
-                        if unsafe { MoveFileExW(pcw(&sw), pcw(&dw), MOVEFILE_REPLACE_EXISTING) }.is_ok() {
-                            fast_moved_count += 1;
-                            if let Ok(mut st) = snap.lock() {
-                                st.current_name = name.to_string_lossy().into_owned();
-                                st.done_files = fast_moved_count;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if s.is_dir() {
-                    move_src_dirs.push(s.clone());
-                }
-                remaining_sources.push(s.clone());
             }
-        } else {
-            remaining_sources = sources.clone();
+            if is_move && s.is_dir() {
+                move_src_dirs.push(s.clone());
+            }
+            remaining.push((s.clone(), target.clone(), *existed));
         }
 
-        let jobs = collect_files(&remaining_sources, &dest, is_move);
+        let jobs = collect_files(&remaining);
         let total_files = fast_moved_count + jobs.len();
         let total_bytes: u64 = jobs.iter().map(|j| j.2).sum();
         if let Ok(mut s) = snap.lock() {
@@ -414,6 +540,11 @@ fn spawn_transfer(
                 id: "aethercopy:transfer".into(),
             });
         });
+
+        let clean = !cancelled.load(Ordering::Relaxed) && snap.lock().is_ok_and(|s| s.error.is_none());
+        if clean {
+            write_undo_journal(&plan, is_move);
+        }
 
         if let Ok(mut s) = snap.lock() {
             s.done_bytes = done_bytes;
@@ -855,6 +986,25 @@ pub fn run() -> i32 {
         }
     }
 
+    // Name clashes: ask once instead of overwriting silently (Explorer's "Replace or Skip Files").
+    let mut keep_both = false;
+    if !demo {
+        if let Some(d) = dest.as_deref() {
+            let clash = clashing(&sources, d);
+            if !clash.is_empty() {
+                match ask_clash(&clash, d, is_move) {
+                    Clash::Replace => {}
+                    Clash::KeepBoth => keep_both = true,
+                    Clash::Skip => sources.retain(|s| !clash.contains(s)),
+                    Clash::Cancel => return 0,
+                }
+                if sources.is_empty() {
+                    return 0;
+                }
+            }
+        }
+    }
+
     let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     let cls_w = to_wide_z(CLASS);
     let (big, small) = crate::app_frame::load_app_icons();
@@ -978,6 +1128,7 @@ pub fn run() -> i32 {
                 sources,
                 d,
                 is_move,
+                keep_both,
                 Arc::clone(&paused),
                 Arc::clone(&cancelled),
                 Arc::clone(&live_bytes),

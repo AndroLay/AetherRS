@@ -564,6 +564,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         // Win+Shift+<key>
         match vk {
             0x53 => super::shot_area::shot_area_start(), // Win+Shift+S
+            0x52 => super::shot_area::shot_area_start_record(), // Win+Shift+R: record the screen
             0x4D => {
                 // Win+Shift+M: pulihkan jendela yang diminimalkan
                 for w in snap_visible_windows_for_restore() {
@@ -673,7 +674,8 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             }
         }
         0x13 => shell_open("ms-settings:about"), // Win+Pause: System Info
-        0x2C | 0x53 => super::shot_area::shot_area_start(), // Win+PrtScn / Win+Shift+S
+        0x2C => crate::shell::hotkeys::hk_screenshot(), // Win+PrtScn: save the full screen
+        0x53 => super::shot_area::shot_area_start(),     // Win+Shift+S
         0x25 | 0x26 | 0x27 | 0x28 => snap_key(vk), // Win+Arrows
         0x31..=0x39 => dock_number(vk - 0x30),     // Win+1..9
         _ => {}

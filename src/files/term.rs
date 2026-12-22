@@ -1,5 +1,5 @@
 //! aetherfiles F4 terminal panel (2026-11-19, user request: "like Dolphin"). Not a File Explorer feature.
-//! A real shell (Nushell / pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
+//! A real shell (pwsh / powershell / cmd, or `[files] terminal=` in settings.ini) runs via ConPTY; its output
 //! is parsed by a lightweight VT emulator here and drawn with GDI (Cascadia Mono, colors follow the light/dark theme).
 //! The panel folder follows the active folder (automatic cd while the shell is idle). One session per window; F4 hides
 //! without closing the session; `exit` in the shell closes the panel.
@@ -870,7 +870,7 @@ fn save_terminal_pref(val: &str) {
     }
 }
 
-/// Shell command: `[files] terminal=` in settings.ini, then Nushell, pwsh, Windows PowerShell, and CMD.
+/// Shell command: `[files] terminal=` in settings.ini, then pwsh, Windows PowerShell, and CMD.
 fn shell_command() -> String {
     let ini = settings_ini_path();
     if let Ok(text) = std::fs::read_to_string(&ini) {
@@ -909,9 +909,8 @@ fn shell_command() -> String {
             }
         }
     }
-    if let Some(path) = crate::terminal_shell::nushell_path() {
-        return format!("\"{}\"", path);
-    }
+    // Default: native Windows shells only (pwsh, then Windows PowerShell, then CMD).
+    // Nushell is used only when chosen explicitly with `[files] terminal=nu`.
     windows_shell_command()
 }
 

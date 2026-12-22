@@ -168,9 +168,32 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
         );
         if let Some(id) = chosen {
             if id > 0 {
+                let dir_before = cur_path(w);
+                let before_entries: std::collections::HashSet<std::ffi::OsString> = if !dir_before.is_empty() {
+                    std::fs::read_dir(&dir_before)
+                        .ok()
+                        .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+                        .unwrap_or_default()
+                } else {
+                    Default::default()
+                };
                 done = invoke(&cm, (id - 1) as u32, w.h);
                 if !done {
                     fm_status(w, "The new item could not be created", true);
+                } else if !dir_before.is_empty() {
+                    if let Ok(rd) = std::fs::read_dir(&dir_before) {
+                        let created: Vec<(std::path::PathBuf, std::path::PathBuf)> = rd
+                            .flatten()
+                            .filter(|e| !before_entries.contains(&e.file_name()))
+                            .map(|e| {
+                                let p = e.path();
+                                (p.clone(), p)
+                            })
+                            .collect();
+                        if !created.is_empty() {
+                            crate::files::ops::record_transfer(false, created);
+                        }
+                    }
                 }
             }
         } else {
@@ -219,9 +242,50 @@ fn item_name(it: &IShellItem) -> Vec<u16> {
 }
 
 fn item_icon(it: &IShellItem, px: i32) -> HBITMAP {
-    match it.cast::<IShellItemImageFactory>() {
+    let bmp = match it.cast::<IShellItemImageFactory>() {
         Ok(f) => unsafe { f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY) }.unwrap_or_default(),
         Err(_) => HBITMAP::default(),
+    };
+    if !bmp.is_invalid() {
+        menu_bmp_premultiply(bmp);
+    }
+    bmp
+}
+
+/// Win32 menus draw `hbmpItem` as premultiplied BGRA. Shell image factories may hand back straight alpha
+/// (dark halos) or no alpha at all (black box around the glyph), so fix the DIB in place.
+pub(crate) fn menu_bmp_premultiply(bmp: HBITMAP) {
+    use windows::Win32::Graphics::Gdi::{GetObjectW, DIBSECTION};
+    let mut ds = DIBSECTION::default();
+    let sz = std::mem::size_of::<DIBSECTION>() as i32;
+    // SAFETY: ds is a local DIBSECTION; GetObjectW writes at most sz bytes.
+    let got = unsafe { GetObjectW(HGDIOBJ(bmp.0), sz, Some(&mut ds as *mut DIBSECTION as *mut c_void)) };
+    if got != sz || ds.dsBm.bmBitsPixel != 32 || ds.dsBm.bmBits.is_null() {
+        return;
+    }
+    let n = (ds.dsBm.bmWidth.max(0) as usize).saturating_mul(ds.dsBm.bmHeight.unsigned_abs() as usize);
+    // SAFETY: a 32-bpp DIB section holds width*height u32 pixels at bmBits.
+    let px = unsafe { std::slice::from_raw_parts_mut(ds.dsBm.bmBits as *mut u32, n) };
+    if !px.iter().any(|&p| (p >> 24) != 0) {
+        for p in px.iter_mut() {
+            if *p & 0x00FF_FFFF != 0 {
+                *p |= 0xFF00_0000;
+            }
+        }
+        return;
+    }
+    let straight = px.iter().any(|&p| {
+        let a = p >> 24;
+        ((p >> 16) & 0xFF) > a || ((p >> 8) & 0xFF) > a || (p & 0xFF) > a
+    });
+    if straight {
+        for p in px.iter_mut() {
+            let a = *p >> 24;
+            let r = (((*p >> 16) & 0xFF) * a + 127) / 255;
+            let g = (((*p >> 8) & 0xFF) * a + 127) / 255;
+            let b = ((*p & 0xFF) * a + 127) / 255;
+            *p = (a << 24) | (r << 16) | (g << 8) | b;
+        }
     }
 }
 
@@ -723,9 +787,13 @@ fn ext_of(p: &str) -> String {
 
 const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "jfif", "webp"];
 
-/// Undo (Ctrl+Z) via the DefView "Undo" command (SFVIDM_EDIT_UNDO), same as the old Explorer Edit menu.
-fn undo(w: &mut FmWin) {
+/// Undo (Ctrl+Z): undo tracked File Explorer actions (Delete via Recycle Bin, Move, Copy, Rename, New)
+/// first, or fall back to DefView's built-in "Undo" command (SFVIDM_EDIT_UNDO).
+pub(crate) fn undo(w: &mut FmWin) {
     use windows::Win32::System::Ole::IOleWindow;
+    if crate::files::ops::undo_tracked(w) {
+        return;
+    }
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else { return };
     let Ok(h) = sv.cast::<IOleWindow>().and_then(|o| unsafe { o.GetWindow() }) else { return };
     // SAFETY: h is a DefView window owned by this process.
@@ -796,7 +864,91 @@ fn compress_zip(w: &mut FmWin) {
     }
 }
 
-/// "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
+// "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
+// ---- Recycle Bin (2026-12-13): Restore selected / Restore all / Empty, like Windows 11 Explorer ----
+
+const RECYCLE_BIN_PARSE: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+thread_local! {
+    /// (pidl pointer, pidl size, result) of the last check, so painting does not query the shell each frame.
+    static BIN_CACHE: std::cell::Cell<(usize, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
+}
+
+/// The active tab shows the Recycle Bin.
+pub(crate) fn in_recycle_bin(w: &FmWin) -> bool {
+    use windows::Win32::UI::Shell::{ILGetSize, SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
+    if w.tabs.n <= 0 || w.tabs.active < 0 {
+        return false;
+    }
+    let Some(t) = w.tab.get(w.tabs.active as usize) else { return false };
+    if t.cur.is_null() {
+        return false;
+    }
+    let key = (t.cur as usize, unsafe { ILGetSize(Some(t.cur)) });
+    let (p, n, hit) = BIN_CACHE.with(|c| c.get());
+    if (p, n) == key {
+        return hit;
+    }
+    // SAFETY: t.cur is a valid absolute pidl owned by the tab; the returned string is freed below.
+    let hit = unsafe { SHGetNameFromIDList(t.cur, SIGDN_DESKTOPABSOLUTEPARSING) }
+        .map(|s| {
+            let v = String::from_utf16_lossy(unsafe { s.as_wide() });
+            unsafe { CoTaskMemFree(Some(s.0 as *const c_void)) };
+            v.eq_ignore_ascii_case(RECYCLE_BIN_PARSE)
+        })
+        .unwrap_or(false);
+    BIN_CACHE.with(|c| c.set((key.0, key.1, hit)));
+    hit
+}
+
+fn recycle_items(has_sel: bool) -> Vec<crate::files::popup::FmMenuItem> {
+    use crate::files::popup::FmMenuItem;
+    vec![
+        FmMenuItem::action(60, "\u{E7A7}", "Restore the selected items", "", false, has_sel),
+        FmMenuItem::action(61, "\u{E777}", "Restore all items", "", false, true),
+        FmMenuItem::sep(),
+        FmMenuItem::action(62, "\u{E74D}", "Empty Recycle Bin", "", false, true),
+        FmMenuItem::action(63, "\u{E946}", "Recycle Bin properties", "", false, true),
+    ]
+}
+
+/// Run a Recycle Bin command (ids 60..=63). Returns false for other ids.
+fn recycle_cmd(w: &mut FmWin, id: i64) -> bool {
+    use crate::wide::to_wide;
+    match id {
+        60 => crate::files::bar::fm_run_verb(w, false, &to_wide("undelete")),
+        61 => {
+            crate::files::ops::select_all(w, false);
+            crate::files::bar::fm_run_verb(w, false, &to_wide("undelete"));
+        }
+        62 => {
+            crate::files::ops::mark_shell_op();
+            // SAFETY: w.h is our window; null root = every drive. Windows shows its own confirmation and progress.
+            let _ = unsafe { windows::Win32::UI::Shell::SHEmptyRecycleBinW(Some(w.h), PCWSTR::null(), 0) };
+            crate::files::bar::fm_nav_refresh(w);
+        }
+        63 => crate::files::bar::fm_run_verb(w, true, &to_wide("properties")),
+        _ => return false,
+    }
+    true
+}
+
+/// Toolbar "Restore" dropdown shown in place of "New" inside the Recycle Bin.
+pub(crate) fn recycle_menu(w: &mut FmWin, anchor: RECT) {
+    let items = recycle_items(w.has_sel);
+    let pt0 = screen_pt(w.h, anchor.left, anchor.top);
+    let pt1 = screen_pt(w.h, anchor.right, anchor.bottom);
+    if let Some(id) = crate::files::popup::show_animated_menu(
+        w.h,
+        w.dark,
+        w.accent,
+        RECT { left: pt0.x, top: pt0.y, right: pt1.x, bottom: pt1.y },
+        items,
+    ) {
+        recycle_cmd(w, id as i64);
+    }
+}
+
 pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     use crate::files::popup::{show_animated_menu, FmMenuItem};
     let has_sel = w.has_sel;
@@ -806,13 +958,20 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     let zips = all_ext(&["zip"]);
     let images = all_ext(&IMAGE_EXTS);
 
-    let mut items = vec![
+    let mut items = if in_recycle_bin(w) {
+        let mut v = recycle_items(has_sel);
+        v.push(FmMenuItem::sep());
+        v
+    } else {
+        Vec::new()
+    };
+    items.extend([
         FmMenuItem::action(20, "\u{E7A7}", "Undo", "Ctrl+Z", false, true),
         FmMenuItem::sep(),
         FmMenuItem::action(21, "\u{E72D}", "Share", "", false, has_sel),
         FmMenuItem::action(22, "\u{F012}", "Compress to ZIP file", "", false, fs && !sel.is_empty()),
         FmMenuItem::action(23, "\u{E8DE}", "Extract all...", "", false, zips && sel.len() == 1),
-    ];
+    ]);
     if images {
         items.push(FmMenuItem::action(24, "\u{EB9F}", "Set as desktop background", "", false, sel.len() == 1));
         items.push(FmMenuItem::action(25, "\u{E7AD}", "Rotate right", "", false, true));
@@ -873,6 +1032,9 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
             crate::files::bar::fm_run_verb(w, bg, &crate::wide::to_wide("properties"));
         }
         11 => folder_options(w),
+        60..=63 => {
+            recycle_cmd(w, id as i64);
+        }
         20 => undo(w),
         21 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.ModernShare")),
         22 => compress_zip(w),

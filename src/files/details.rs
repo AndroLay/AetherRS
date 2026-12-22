@@ -1,11 +1,9 @@
 //! Flexible native right-side Preview & Details pane for AetherRS File Explorer.
 //!
-//! Includes a user-friendly 3-mode switcher at the top (persisted in registry):
-//! - `Preview`: Interactive live preview — hosts Windows `IPreviewHandler` (for PDF, DOCX, XLSX,
-//!   PPTX, RTF, HTML, SVG, etc. so you can scroll/select/interact right inside the pane!),
-//!   scrollable live text/code preview, or crisp WIC image preview.
-//! - `Details`: Rich thumbnail + full file metadata + quick action buttons (Open, Open with, Copy path).
-//! - `Icon`: Ultra-lightweight icon + essential info only (minimal RAM, no previewer loaded).
+//! Two modes, switched at the top and persisted in the registry:
+//! - `Details`: live preview (Windows `IPreviewHandler` for PDF, DOCX, XLSX, PPTX, RTF, HTML, SVG, etc.,
+//!   scrollable text/code, or a WIC image) plus full file metadata.
+//! - `Icon`: a crisp transparent icon plus essential info only (no previewer loaded, minimal RAM).
 //!
 //! Features a draggable left-edge resize splitter (`↔`) and works 100% standalone.
 
@@ -1028,12 +1026,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let want_px = frc.right - pt.x;
                     let new_dip = ((want_px as i64 * 96) / dpi.max(96) as i64) as i32;
                     let clamped = new_dip.clamp(DETAILS_W_MIN_DIP, DETAILS_W_MAX_DIP);
-                    crate::files::app::fm_with_win(frame, |w| {
-                        if w.details_w != clamped {
+                    let moved = crate::files::app::fm_with_win(frame, |w| {
+                        let moved = w.details_w != clamped;
+                        if moved {
                             w.details_w = clamped;
                             crate::files::app::fm_layout(w);
                         }
+                        moved
                     });
+                    if moved == Some(true) {
+                        crate::files::app::fm_flush_paint(frame);
+                    }
                 }
                 return LRESULT(0);
             }

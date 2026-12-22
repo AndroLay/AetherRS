@@ -233,7 +233,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             fm_navigate_to(&mut w, s, select);
         }
     }
-    let _ = unsafe { ShowWindow(h, SW_SHOW) };
+    crate::app_frame::show_first(h);
     if let Ok(mut w) = rc.try_borrow_mut() {
         fm_focus(&w);
         if let Some(t) = fm_active(&mut w) {
@@ -486,6 +486,20 @@ fn fm_handle_key(msg: &MSG) -> bool {
         crate::files::viewopts::toggle_checks(w);
         return true;
     }
+    // Del / Shift+Del outside Recycle Bin goes through tracked IFileOperation so Ctrl+Z restores cleanly.
+    if vk == 0x2E && !ctrl && !alt && !in_text && !crate::files::extras::in_recycle_bin(w) {
+        crate::files::ops::delete_selection(w, shift);
+        return true;
+    }
+    // Single-item F2 inline rename inside DefView is handled by DefView directly.
+    if vk == 0x71 && plain && !in_text && w.n_sel <= 1 {
+        crate::files::ops::mark_shell_op();
+    }
+    if vk == 'Z' as u32 && ctrl && !shift && !alt && !in_text {
+        // Undo the last file operation (copy, move, rename, delete, new) like Explorer.
+        crate::files::extras::undo(w);
+        return true;
+    }
     if vk == 'A' as u32 && ctrl && !alt && !in_text {
         crate::files::ops::select_all(w, shift);
         return true;
@@ -562,7 +576,8 @@ fn fm_handle_key(msg: &MSG) -> bool {
         key_down(VK_CONTROL.0),
         key_down(VK_SHIFT.0),
         key_down(VK_MENU.0),
-        in_edit,
+        // Any text box (address, search, in-place rename): Backspace edits text instead of going Back.
+        in_text,
         Some(&mut tab_n),
     );
     if cmd != W12FA_NONE {
@@ -797,6 +812,11 @@ pub fn fm_main() -> i32 {
         let is_real_file = p.is_file();
         if !is_real_file {
             force_empty = true;
+            // Windows can start Open With several times for one request; never stack a second
+            // file-less dialog on top of the first (closing one would just reveal the next).
+            if crate::files::openwith::focus_existing_dialog() {
+                return 0;
+            }
         }
         let _ = unsafe { OleInitialize(None) };
         let pdo = is_real_file.then(|| crate::files::openwith::data_object_for_path(&p)).flatten();

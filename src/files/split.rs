@@ -203,6 +203,24 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
         fm_status(w, "Select files or folders first", true);
         return;
     };
+    let src_paths = crate::files::ops::selected(w);
+    let mut dst_buf = [0u16; 260];
+    let dst_dir = if unsafe { windows::Win32::UI::Shell::SHGetPathFromIDListW(dest_pidl, &mut dst_buf) }.as_bool() {
+        let len = dst_buf.iter().position(|&c| c == 0).unwrap_or(dst_buf.len());
+        Some(std::path::PathBuf::from(String::from_utf16_lossy(&dst_buf[..len])))
+    } else {
+        None
+    };
+    let expected_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = dst_dir
+        .as_ref()
+        .map(|d| {
+            src_paths
+                .iter()
+                .filter_map(|s| Some((s.clone(), d.join(s.file_name()?))))
+                .collect()
+        })
+        .unwrap_or_default();
+
     // SAFETY: COM on the UI thread (STA); the progress dialog is owned by this window.
     let res = unsafe {
         (|| -> windows::core::Result<bool> {
@@ -226,7 +244,14 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     let verb = if mv { "moved" } else { "copied" };
     match res {
         Ok(true) => fm_status(w, "Canceled", false),
-        Ok(false) => fm_status(w, &format!("{n} item(s) {verb} to the other pane"), false),
+        Ok(false) => {
+            let done_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> =
+                expected_pairs.into_iter().filter(|(_, d)| d.exists()).collect();
+            if !done_pairs.is_empty() {
+                crate::files::ops::record_transfer(mv, done_pairs);
+            }
+            fm_status(w, &format!("{n} item(s) {verb} to the other pane"), false);
+        }
         Err(e) => fm_status(w, &format!("Failed: {}", e.message()), true),
     }
 }

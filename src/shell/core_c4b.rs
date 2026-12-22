@@ -471,7 +471,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     ) // E R I D M A N X V . ; Z P K W Home Pause PrtScn
                         || ('1' as u32..='9' as u32).contains(&vk)
                         || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk));
-                let shift_win = mods == 1 && matches!(vk, 0x4D | 0x25 | 0x27); // Win+Shift+M / Left / Right
+                let shift_win = mods == 1 && matches!(vk, 0x4D | 0x25 | 0x27 | 0x52); // Win+Shift+M / Left / Right / R
                 let ctrl_win = mods == 2 && matches!(vk, 0x4C | 0x43 | 0x4F); // Win+Ctrl+L / C / O
                 let alt_win = mods == 4 && matches!(vk, 0x54 | 0x44); // Win+Alt+T / D
                 if SHELL_MODE.get() && (bare_win || shift_win || ctrl_win || alt_win) {

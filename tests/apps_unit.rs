@@ -376,10 +376,16 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert_eq!(startup_command_for(dir, true), r#""C:\AetherRS\aetherboot.exe" --switch --login"#);
 
     let perf = all.iter().find(|p| p.id == "performance").expect("performance page exists");
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartPreset)));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Shell))));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Files))));
-    assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::App(AppMod::TaskMgr)))));
+    // Module rows live on one page each (plus the essentials on Home), so search never lists them twice there.
+    assert!(!perf.items.iter().any(|i| matches!(i.kind, Kind::SmartPreset | Kind::SmartModule(_))));
+    let files = all.iter().find(|p| p.id == "files").expect("files page exists");
+    assert!(files.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Files))));
+    // Every page has unique rows, and sliders take part in "Reset this page".
+    for p in &all {
+        let mut seen = std::collections::HashSet::new();
+        assert!(p.items.iter().all(|i| seen.insert(i.title)), "duplicate row title on {}", p.id);
+        assert!(p.items.iter().filter(|i| matches!(i.kind, Kind::Slider { .. })).all(|i| i.resettable()));
+    }
     assert!(perf.items.iter().any(|i| matches!(i.kind, Kind::LiveToggle(LiveSwitch::Governor))));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "profile"));
     assert!(perf.items.iter().any(|i| i.sec == "governor" && i.key == "eco_qos"));
