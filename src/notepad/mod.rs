@@ -392,6 +392,44 @@ fn hard_link_count(path: &Path) -> u32 {
     }
 }
 
+/// Case-folded form of one UTF-16 unit. Surrogate halves stay as they are, so they never match each other by accident.
+fn fold_unit(u: u16) -> u32 {
+    match char::from_u32(u as u32) {
+        Some(c) => c.to_lowercase().next().unwrap_or(c) as u32,
+        None => u as u32,
+    }
+}
+
+fn same_units(a: &[u16], b: &[u16]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| fold_unit(x) == fold_unit(y))
+}
+
+/// Start positions of every case-insensitive match, overlapping ones included.
+fn find_all(text: &[u16], q: &[u16]) -> Vec<usize> {
+    if q.is_empty() || q.len() > text.len() {
+        return Vec::new();
+    }
+    (0..=text.len() - q.len()).filter(|&i| same_units(&text[i..i + q.len()], q)).collect()
+}
+
+/// Replaces the non-overlapping matches in one pass, so the replacement is never matched again.
+fn replace_all_units(text: &[u16], q: &[u16], repl: &[u16]) -> (Vec<u16>, usize) {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    let mut count = 0;
+    for h in find_all(text, q) {
+        if h < at {
+            continue;
+        }
+        out.extend_from_slice(&text[at..h]);
+        out.extend_from_slice(repl);
+        at = h + q.len();
+        count += 1;
+    }
+    out.extend_from_slice(&text[at..]);
+    (out, count)
+}
+
 fn read_edit_text(edit: HWND) -> String {
     if edit.0.is_null() {
         return String::new();
@@ -844,18 +882,7 @@ impl AppState {
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
             return;
         }
-        let eq_ci = |a: &[u16], b: &[u16]| {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b.iter())
-                    .all(|(&x, &y)| (x as u32).to_le() == (y as u32).to_le() || char::from_u32(x as u32).map(|c| c.to_ascii_lowercase()) == char::from_u32(y as u32).map(|c| c.to_ascii_lowercase()))
-        };
-        let mut matches = Vec::new();
-        for i in 0..=(t_u16.len() - q_u16.len()) {
-            if eq_ci(&t_u16[i..i + q_u16.len()], &q_u16) {
-                matches.push(i);
-            }
-        }
+        let matches = find_all(&t_u16, &q_u16);
         if matches.is_empty() {
             self.find_status = "No matches".into();
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
@@ -902,7 +929,12 @@ impl AppState {
                 Some(LPARAM(&mut s1 as *mut u32 as isize)),
             );
         }
-        if s1 > s0 {
+        let sel_is_match = {
+            let text: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
+            let q_u16: Vec<u16> = q.encode_utf16().collect();
+            (s1 as usize) <= text.len() && s0 < s1 && same_units(&text[s0 as usize..s1 as usize], &q_u16)
+        };
+        if sel_is_match {
             let rw = to_wide_z(&repl);
             unsafe {
                 let _ = SendMessageW(self.editor, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(rw.as_ptr() as isize)));
@@ -917,10 +949,12 @@ impl AppState {
             return;
         }
         let repl = read_edit_text(self.repl_edit);
-        let cur = read_edit_text(self.editor);
-        let count = cur.matches(&q).count();
+        let cur: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
+        let q_u16: Vec<u16> = q.encode_utf16().collect();
+        let r_u16: Vec<u16> = repl.encode_utf16().collect();
+        let (next, count) = replace_all_units(&cur, &q_u16, &r_u16);
         if count > 0 {
-            let next = cur.replace(&q, &repl);
+            let next = String::from_utf16_lossy(&next);
             let tw = to_wide_z(&next);
             let _ = unsafe { SetWindowTextW(self.editor, pcw(&tw)) };
             self.tabs[self.active].dirty = true;
