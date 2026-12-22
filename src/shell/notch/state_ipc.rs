@@ -569,9 +569,6 @@ pub struct NtNotif {
 static NT_NOTIF_CUR: SyncCell<RefCell<Option<NtNotif>>> = SyncCell::new(RefCell::new(None));
 static NT_NOTIF_Q: SyncCell<RefCell<std::collections::VecDeque<NtNotif>>> =
     SyncCell::new(RefCell::new(std::collections::VecDeque::new()));
-/// Recent notification history (newest first), shown on the Home card when the notch is open.
-static NT_NOTIF_RECENT: SyncCell<RefCell<std::collections::VecDeque<NtNotif>>> =
-    SyncCell::new(RefCell::new(std::collections::VecDeque::new()));
 static NT_NOTIF_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static NT_NOTIF_MAX_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static NT_NOTIF_EXPANDED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
@@ -660,11 +657,6 @@ fn nt_notif_show(n: NtNotif) {
 
 /// New Windows notification. Goes into history; plays notification chime; shown as a card in the island.
 pub fn notch_notify(n: NtNotif) {
-    {
-        let mut r = NT_NOTIF_RECENT.borrow_mut();
-        r.push_front(n.clone());
-        r.truncate(12);
-    }
     play_notif_sound();
     if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return;

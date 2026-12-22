@@ -161,14 +161,6 @@ fn sdf(v: i32) -> f32 {
     sf(v as f32)
 }
 
-fn qs_bri_h() -> i32 {
-    if BRI_VAL.get() >= 0 {
-        sd(4) + sd(QS_ROWH)
-    } else {
-        0
-    }
-}
-
 fn qs_vp_top() -> i32 {
     sd(QS_PAD) + sd(QS_HEADH) + sd(QS_VGAP)
 }
@@ -191,6 +183,30 @@ fn qs_content_h() -> i32 {
 
 fn qs_max_scroll() -> i32 {
     (qs_content_h() - qs_vp_h()).max(0)
+}
+
+/// Vertical layout of the Quick Settings panel in px at `dpi` (96 = 100%). Pure, so tests can check it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QsVLayout {
+    pub vp_top: i32,
+    pub vp_h: i32,
+    pub content_h: i32,
+    pub tail: i32,
+    pub total_h: i32,
+}
+
+/// `work_h` is the work-area height in px; `has_bri` is true when the brightness slider is shown.
+pub fn qs_vlayout(dpi: i32, work_h: i32, has_bri: bool) -> QsVLayout {
+    let p = |v: i32| (v as f32 * dpi as f32 / 96.0).round() as i32;
+    let vp_top = p(QS_PAD) + p(QS_HEADH) + p(QS_VGAP);
+    let bri = if has_bri { p(4) + p(QS_ROWH) } else { 0 };
+    // everything below the tiles is fixed; the tile viewport takes the rest
+    let tail = p(QS_VGAP) + 1 + p(QS_VGAP) + p(QS_ROWH) + bri + p(QS_VGAP) + p(QS_AUDH) + p(QS_PAD);
+    let max_h = (work_h - p(24)).max(p(420));
+    let content_h = QS_TROWS * p(QS_TILEH) + (QS_TROWS - 1) * p(QS_TGAP);
+    let room = (max_h - vp_top - tail).max(p(QS_TILEH));
+    let vp_h = p(QS_VPH).min(room);
+    QsVLayout { vp_top, vp_h, content_h, tail, total_h: vp_top + vp_h + tail }
 }
 
 fn qs_clamp_scroll() {
@@ -1045,20 +1061,9 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
     super::qs_ops::hotspot_refresh_async();
     rad_start(0, false); // status radio dibaca di latar; ubin diperbarui saat hasilnya tiba
     let work = super::monitors::target_monitor().work;
-    let max_h = (work.bottom - work.top - s(24.0)).max(s(420.0));
-    // everything below the tiles is fixed; the tile viewport takes the rest (scrolls only when short of room)
-    let tail = sd(QS_VGAP)
-        + 1
-        + sd(QS_VGAP)
-        + sd(QS_ROWH)
-        + qs_bri_h()
-        + sd(QS_VGAP)
-        + sd(QS_AUDH)
-        + sd(QS_PAD);
-    let room = (max_h - qs_vp_top() - tail).max(sd(QS_TILEH));
-    let vp = sd(QS_VPH).min(room);
-    QS_VP_H.set(vp);
-    *ch = qs_vp_top() + vp + tail;
+    let lay = qs_vlayout(s(96.0), work.bottom - work.top, BRI_VAL.get() >= 0);
+    QS_VP_H.set(lay.vp_h);
+    *ch = lay.total_h;
     QS_SCROLL.set(0);
     QS_SCROLL_CUR.set(0.0);
     qs_clamp_scroll();
