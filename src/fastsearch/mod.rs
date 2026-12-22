@@ -205,6 +205,8 @@ struct AppState {
     sort_asc: bool,
     shared: Arc<Mutex<SharedIndex>>,
     matched: Vec<usize>,
+    /// Matches beyond `SHOW_LIMIT` that are not listed.
+    hidden_hits: usize,
     total_indexed: usize,
     index_done: bool,
     index_ms: u64,
@@ -463,6 +465,27 @@ pub fn filter_query_matches(name_low: &str, dir_low: &str, query: &str) -> bool 
 
 /// Fast NTFS MFT / USN journal volume indexer (`FSCTL_ENUM_USN_DATA`, requires elevated handle).
 /// Returns `Some((dirs, entries))` on success, or `None` when not elevated / non-NTFS so caller falls back cleanly.
+/// Result rank for a file name against the main query word (lower is better): exact, prefix,
+/// word start, substring, other. Both arguments must already be lowercase.
+pub fn name_relevance(name_low: &str, needle_low: &str) -> u8 {
+    if needle_low.is_empty() {
+        return 1;
+    }
+    if name_low == needle_low {
+        return 0;
+    }
+    if name_low.starts_with(needle_low) {
+        return 1;
+    }
+    match name_low.find(needle_low) {
+        Some(pos) => {
+            let word_start = name_low[..pos].chars().last().map_or(true, |c| !c.is_alphanumeric());
+            if word_start { 2 } else { 3 }
+        }
+        None => 4,
+    }
+}
+
 fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<(Vec<Box<str>>, Vec<FileEntry>)> {
     #[repr(C)]
     #[derive(Default)]
@@ -647,6 +670,10 @@ fn try_index_ntfs_mft(drive_letter: char, max_entries: usize) -> Option<(Vec<Box
     Some((dir_list, entries))
 }
 
+/// Rows shown in the result list; matches beyond it are counted in the footer.
+pub const SHOW_LIMIT: usize = 1500;
+/// Upper bound on matches kept in memory per query before sorting.
+const COLLECT_LIMIT: usize = 200_000;
 const IDX_MAGIC: &[u8; 8] = b"AIDX0001";
 
 fn cache_idx_path() -> Option<PathBuf> {
@@ -892,6 +919,13 @@ impl AppState {
             s.starts_with("size:") || s.starts_with("modified:") || s.starts_with("date:")
         });
         self.matched.clear();
+        let mut total_hits = 0usize;
+        // Main word for relevance order: the first plain token (not a negation, field or wildcard).
+        let needle = all_tokens
+            .iter()
+            .find(|t| !t.starts_with(['-', '!']) && !t.contains([':', '*']))
+            .map(|t| t.trim_matches('"').to_string())
+            .unwrap_or_default();
         if let Ok(g) = self.shared.lock() {
             self.total_indexed = g.entries.len();
             self.index_done = g.done;
@@ -909,13 +943,20 @@ impl AppState {
                         && slow_toks.iter().all(|t| match_token_core(&e.name, dir, e.is_dir, e.size, t, true))
                 };
                 if hit {
-                    self.matched.push(i);
-                    if self.matched.len() >= 1500 {
-                        break;
+                    total_hits += 1;
+                    if self.matched.len() < COLLECT_LIMIT {
+                        self.matched.push(i);
                     }
                 }
             }
-            if self.sort_col != SortCol::None {
+            if self.sort_col == SortCol::None {
+                if !needle.is_empty() {
+                    self.matched.sort_by_cached_key(|&i| {
+                        let e = &g.entries[i];
+                        (name_relevance(&e.name.to_ascii_lowercase(), &needle), e.name.len())
+                    });
+                }
+            } else {
                 let col = self.sort_col;
                 let asc = self.sort_asc;
                 self.matched.sort_by(|&a, &b| {
@@ -935,6 +976,9 @@ impl AppState {
                 });
             }
         }
+        // Cut only after sorting, so the shown rows are the best ones; report how many were left out.
+        self.matched.truncate(SHOW_LIMIT);
+        self.hidden_hits = total_hits.saturating_sub(self.matched.len());
         if self.selected >= self.matched.len() {
             self.selected = 0;
         }
@@ -1180,7 +1224,12 @@ impl AppState {
 
         // Status footer
         let st_txt = if self.index_done {
-            format!("{} matches  |  {} items indexed in {} ms ({})", self.matched.len(), self.total_indexed, self.index_ms, self.index_mode)
+            let shown = if self.hidden_hits > 0 {
+                format!("Top {} of {} matches", self.matched.len(), self.matched.len() + self.hidden_hits)
+            } else {
+                format!("{} matches", self.matched.len())
+            };
+            format!("{}  |  {} items indexed in {} ms ({})", shown, self.total_indexed, self.index_ms, self.index_mode)
         } else {
             format!("Indexing... {} items so far ({} matches)", self.total_indexed, self.matched.len())
         };
@@ -1622,6 +1671,7 @@ pub fn run() -> i32 {
             sort_asc: true,
             shared: Arc::clone(&shared),
             matched: Vec::new(),
+            hidden_hits: 0,
             total_indexed: 0,
             index_done: false,
             index_ms: 0,

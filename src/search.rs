@@ -93,6 +93,26 @@ fn lower_units(buf: &mut [u16]) {
     }
     // SAFETY: CharLowerBuffW hanya membaca dan menulis di dalam batas `buf`.
     let _ = unsafe { CharLowerBuffW(buf) };
+    for c in buf.iter_mut() {
+        *c = fold_latin1_accent(*c);
+    }
+}
+
+/// Lowercase Latin-1 letter with an accent mapped to its base letter ("e" for U+00E9), so "resume"
+/// finds "Resume" with an accent. Other units are returned unchanged.
+fn fold_latin1_accent(c: u16) -> u16 {
+    let base = match c {
+        0xE0..=0xE5 => b'a',
+        0xE7 => b'c',
+        0xE8..=0xEB => b'e',
+        0xEC..=0xEF => b'i',
+        0xF1 => b'n',
+        0xF2..=0xF6 | 0xF8 => b'o',
+        0xF9..=0xFC => b'u',
+        0xFD | 0xFF => b'y',
+        _ => return c,
+    };
+    base as u16
 }
 
 /// `Better` di C: skor lebih tinggi menang; skor sama, `order` lebih kecil menang.
