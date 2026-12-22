@@ -468,6 +468,21 @@ fn capture_window_buf(target: HWND, delay_sec: u32) -> Option<ImageBuf> {
     }
 }
 
+/// Capture the main screen, or one window, into a PNG without opening the app. Returns the picture size.
+pub fn capture_to(window: Option<HWND>, path: &Path) -> Result<(i32, i32), String> {
+    let img = match window {
+        Some(h) => capture_window_buf(h, 0),
+        None => capture_screen_buf(HWND::default(), 0),
+    }
+    .ok_or("Windows did not deliver a picture")?;
+    if save_png_wic(path, &img) { Ok((img.w, img.h)) } else { Err(format!("{} could not be written", path.display())) }
+}
+
+/// Folder for captures from the settings.
+pub fn capture_dir() -> String {
+    screenshot_dir(&settings_capture_folder())
+}
+
 fn pick_open(owner: HWND) -> Option<PathBuf> {
     let dlg: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
     let n1 = to_wide_z("Images (*.png;*.jpg;*.bmp)");

@@ -44,7 +44,7 @@ use crate::files::bar::{
     fm_activate_tab, fm_close_tab, fm_hist_go, fm_nav_refresh, fm_nav_up, fm_navigate_home, fm_new_tab, fm_run_verb,
 };
 use crate::files::search_ui::{fm_search_cancel, fm_search_start};
-use crate::files::state::{CLASS_FRAME, CLASS_MSG, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
+use crate::files::state::{CLASS_FRAME, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
 use crate::wide::{from_wide, pcw, to_wide, to_wide_z};
 
@@ -747,7 +747,7 @@ pub(crate) fn explorer_process_running() -> bool {
 }
 
 /// Whether a process named `exe` (case-insensitive) is running.
-pub(crate) fn process_running(exe: &str) -> bool {
+pub fn process_running(exe: &str) -> bool {
     // SAFETY: the process snapshot is created, read, and closed in this function.
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return false;
@@ -884,7 +884,7 @@ pub fn fm_main() -> i32 {
     }
 
     let frame_cls = to_wide_z(CLASS_FRAME);
-    let msg_cls = to_wide_z(CLASS_MSG);
+    let msg_cls = to_wide_z(&crate::agent::link::files_class());
     let mutex_name = to_wide_z(MUTEX_NAME);
     let empty = to_wide_z("");
 
@@ -966,7 +966,7 @@ pub fn fm_main() -> i32 {
     }
     // SAFETY: the message class name is already registered; the buffer lives for the call.
     // The picker has none, so folders opened meanwhile still go to the real File Explorer.
-    let msg_wnd = if own_process { None } else { unsafe {
+    let msg_wnd = if own_process && !crate::agent::link::testing() { None } else { unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             pcw(&msg_cls),

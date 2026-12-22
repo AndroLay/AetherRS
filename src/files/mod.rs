@@ -18,6 +18,8 @@ pub(crate) mod services;
 pub(crate) mod flat;
 pub mod openwith;
 pub mod picker;
+pub(crate) mod control;
+pub mod takeover;
 pub(crate) mod ctxmenu;
 pub(crate) mod details;
 pub(crate) mod sidebar;

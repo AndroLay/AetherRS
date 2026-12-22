@@ -99,6 +99,29 @@ thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
+/// Full path of a running program.
+pub fn program_path(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed below; `len` is the capacity of the buffer.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        (ok && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// Friendly name of a running program: its description, else its file name.
+pub fn program_name(pid: u32) -> String {
+    let Some(path) = program_path(pid) else { return format!("Process {pid}") };
+    crate::taskmgr::model::version_field(&path, "FileDescription")
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .or_else(|| std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| format!("Process {pid}"))
+}
+
 /// Friendly name (the program's description, else its file name) and icon at `px` pixels.
 fn proc_info(pid: u32, px: i32) -> (String, Option<HICON>) {
     if pid == 0 {

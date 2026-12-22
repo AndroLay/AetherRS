@@ -942,7 +942,15 @@ fn on_copy_data(lp: LPARAM) -> LRESULT {
 /// Window proc of the hidden message window (FmMsgProc, aetherfiles.cpp:642-653).
 pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
+        // requests from AI agents and scripts (crate::agent), else a second instance
+        if crate::files::control::take(h, wp, lp) {
+            return LRESULT(1);
+        }
         return on_copy_data(lp);
+    }
+    if msg == crate::files::control::MSG_ASK {
+        crate::files::control::run(lp);
+        return LRESULT(0);
     }
     DefWindowProcW(h, msg, wp, lp)
 }

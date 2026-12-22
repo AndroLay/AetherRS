@@ -345,25 +345,7 @@ fn nt_note_save() -> bool {
     if e <= b {
         return false;
     }
-    let st = nt_local_time();
-    let text = String::from_utf16_lossy(&note[b..e]);
-    let line = format!(
-        "{:04}-{:02}-{:02} {:02}.{:02}  {}\r\n",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, text
-    );
-    let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(nt_note_path())
-    else {
-        return false;
-    };
-    let empty = f.metadata().map(|m| m.len() == 0).unwrap_or(false);
-    if empty {
-        // New file: BOM so Notepad reads UTF-8.
-        let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
-    }
-    if f.write_all(line.as_bytes()).is_err() {
+    if note_append(&nt_note_path(), &String::from_utf16_lossy(&note[b..e])).is_err() {
         return false;
     }
     NT_NOTE.borrow_mut()[0] = 0;
@@ -371,6 +353,18 @@ fn nt_note_save() -> bool {
     NT_SAVED.set(nt_tick64());
     nt_notes_load();
     true
+}
+
+/// Add one line with the time to the quick notes file.
+pub fn note_append(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let st = nt_local_time();
+    let line = format!("{:04}-{:02}-{:02} {:02}.{:02}  {}\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, text);
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
+    if f.metadata().is_ok_and(|m| m.len() == 0) {
+        // New file: BOM so Notepad reads UTF-8.
+        let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
+    }
+    f.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn nt_copy(s: &str) {

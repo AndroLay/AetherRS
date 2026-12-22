@@ -2128,3 +2128,30 @@ pub fn run() -> i32 {
     unsafe { CoUninitialize() };
     0
 }
+
+/// Convert, resize and turn a picture without opening the app. A missing side keeps the shape. Returns the size.
+pub fn export(from: &std::path::Path, to: &std::path::Path, w: Option<i32>, h: Option<i32>, turns: i32) -> Result<(i32, i32), String> {
+    let mut img = img::load_wic(from).ok_or_else(|| format!("{} is not a picture Windows can read", from.display()))?;
+    for _ in 0..turns.rem_euclid(4) {
+        img.rotate90_cw();
+    }
+    let scale = |a: i32, b: i32, n: i32| ((a as f64 * n as f64 / b.max(1) as f64).round() as i32).max(1);
+    let (nw, nh) = match (w, h) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, scale(img.h, img.w, w)),
+        (None, Some(h)) => (scale(img.w, img.h, h), h),
+        (None, None) => (img.w, img.h),
+    };
+    if !(1..=16384).contains(&nw) || !(1..=16384).contains(&nh) {
+        return Err("The size must be 1 to 16384 pixels".to_string());
+    }
+    if (nw, nh) != (img.w, img.h) {
+        img = img::resize_img_bilinear(&img, nw, nh);
+    }
+    if img::save_image(to, &img) { Ok((img.w, img.h)) } else { Err(format!("{} could not be written", to.display())) }
+}
+
+/// Size of a picture as Windows reads it.
+pub fn picture_size(p: &std::path::Path) -> Option<(u32, u32)> {
+    img::load_wic(p).map(|i| (i.w as u32, i.h as u32))
+}

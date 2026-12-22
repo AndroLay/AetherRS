@@ -130,6 +130,15 @@ static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// Explorer runs as the hidden shell (Releasing..Retaking). Readable from any thread.
 static EXPLORER_UP: AtomicBool = AtomicBool::new(false);
+/// Tick until which folder windows of a replacement Explorer are closed.
+static CLEAN_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Explorer is being started, stopped or cleaned up: folder windows it opens by itself are not wanted.
+pub fn explorer_in_transit() -> bool {
+    let h = HOST.get();
+    let fresh = h.st == St::Ready && now().saturating_sub(h.ready_at) < 5_000;
+    fresh || !matches!(h.st, St::Off | St::Ready) || now() < CLEAN_UNTIL.load(Ordering::Relaxed)
+}
 
 fn now() -> u64 {
     // SAFETY: no parameters.
@@ -715,7 +724,7 @@ fn close_cabinet_windows(pid: u32) {
         let mut owner: u32 = 0;
         // SAFETY: owner is an output parameter.
         unsafe { GetWindowThreadProcessId(h, Some(&mut owner)) };
-        if owner == pid {
+        if owner == pid && !crate::files::takeover::handling(h) {
             // SAFETY: WM_CLOSE without pointer parameters.
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
@@ -932,6 +941,7 @@ fn finish_retake() {
 /// the desktop) and only opens a File Explorer window, so those windows are closed for 40 s; the replacement
 /// then exits by itself.
 fn spawn_replacement_cleanup() {
+    CLEAN_UNTIL.store(now() + 41_000, Ordering::Relaxed);
     let _ = std::thread::Builder::new().name("w12-uwphost-clean".into()).spawn(|| {
         for _ in 0..40 {
             std::thread::sleep(std::time::Duration::from_millis(1000));
@@ -984,7 +994,7 @@ fn close_foreign_cabinets() {
         let mut owner: u32 = 0;
         // SAFETY: owner is an output parameter.
         unsafe { GetWindowThreadProcessId(h, Some(&mut owner)) };
-        if process_name(owner).eq_ignore_ascii_case("explorer.exe") {
+        if process_name(owner).eq_ignore_ascii_case("explorer.exe") && !crate::files::takeover::handling(h) {
             // SAFETY: WM_CLOSE without pointer parameters.
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

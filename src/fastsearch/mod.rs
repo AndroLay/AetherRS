@@ -463,6 +463,133 @@ pub fn filter_query_matches(name_low: &str, dir_low: &str, query: &str) -> bool 
     filter_query_matches_with_size(name_low, dir_low, 0, query)
 }
 
+/// Result of `find_live`.
+pub struct Found {
+    /// Best matches first: (path, is folder, size).
+    pub hits: Vec<(String, bool, u64)>,
+    /// All matches, also those left out.
+    pub total: usize,
+    /// false = the time ran out before every folder was read.
+    pub complete: bool,
+    /// Caches, packages and build folders were not read, because there were results without them.
+    pub skipped: bool,
+}
+
+/// Folders that only add noise: version control, packages, Windows' own stores.
+fn is_noise(name: &str) -> bool {
+    [".git", "node_modules", "$recycle.bin", "system volume information", "winsxs"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Big folders of caches, packages and build output. They are read last, so what people look for comes first.
+fn is_bulk(name: &str) -> bool {
+    const BULK: [&str; 14] = [
+        "appdata", "target", "build", "dist", "venv", "site-packages", ".cargo", ".rustup", ".gradle", ".npm", ".cache", ".nuget", "windowsapps",
+        "__pycache__",
+    ];
+    BULK.iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Where a search of the whole PC looks: every fixed drive without Windows and the program folders.
+pub fn pc_roots() -> Vec<PathBuf> {
+    const SKIP: [&str; 6] = ["windows", "program files", "program files (x86)", "programdata", "recovery", "msocache"];
+    let mut out = Vec::new();
+    for d in fixed_drive_letters() {
+        let Ok(rd) = std::fs::read_dir(format!("{d}:\\")) else { continue };
+        out.extend(rd.flatten().map(|e| e.path()).filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            p.is_dir() && !is_noise(&n) && !SKIP.contains(&n.as_str())
+        }));
+    }
+    out
+}
+
+/// Search names on disk right now, without an index or a window, on several threads for at most `budget`.
+/// `skip_bulk`: read caches and build folders only when nothing else was found.
+pub fn find_live(roots: Vec<PathBuf>, query: &str, limit: usize, budget: std::time::Duration, skip_bulk: bool) -> Found {
+    let tokens = split_query_tokens(&query.trim().to_ascii_lowercase());
+    let needle = tokens.iter().find(|t| !t.starts_with(['-', '!']) && !t.contains([':', '*'])).map(|t| t.trim_matches('"').to_string()).unwrap_or_default();
+    let slow = |t: &str| ["size:", "modified:", "date:"].iter().any(|p| t.trim_start_matches(['-', '!']).starts_with(p));
+    let end = Instant::now() + budget;
+    // folders still to read, big ones for the end, and how many threads are reading one
+    let todo = Mutex::new((roots, Vec::<PathBuf>::new(), 0usize));
+    let hits = Mutex::new((Vec::<(u8, usize, String, bool, u64)>::new(), 0usize));
+    let late = std::sync::atomic::AtomicBool::new(false);
+    let work = || loop {
+        if Instant::now() > end {
+            late.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+        let next = {
+            let mut t = todo.lock().unwrap_or_else(|e| e.into_inner());
+            // the big ones only once nothing else is left or being read
+            let d = t.0.pop().or_else(|| {
+                if t.2 > 0 || (skip_bulk && hits.lock().is_ok_and(|h| h.1 > 0)) { None } else { t.1.pop() }
+            });
+            match d {
+                Some(d) => {
+                    t.2 += 1;
+                    Some(d)
+                }
+                None if t.2 == 0 => return,
+                None => None,
+            }
+        };
+        let Some(dir) = next else {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        };
+        let (mut folders, mut bulk, mut found) = (Vec::new(), Vec::new(), Vec::new());
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            let shown = dir.to_string_lossy();
+            for e in rd.flatten() {
+                let Ok(ft) = e.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                if ft.is_dir() && is_noise(&name) {
+                    continue;
+                }
+                // Windows delivers the size together with the name
+                let size = if ft.is_dir() { 0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
+                let hit = |lazy: bool| tokens.iter().filter(|t| slow(t) == lazy).all(|t| match_token_core(&name, &shown, ft.is_dir(), size, t, lazy));
+                if hit(false) && hit(true) {
+                    found.push((name_relevance(&name.to_ascii_lowercase(), &needle), name.len(), e.path().to_string_lossy().into_owned(), ft.is_dir(), size));
+                }
+                if ft.is_dir() {
+                    if is_bulk(&name) { &mut bulk } else { &mut folders }.push(e.path());
+                }
+            }
+        }
+        {
+            let mut t = todo.lock().unwrap_or_else(|e| e.into_inner());
+            t.0.extend(folders);
+            t.1.extend(bulk);
+            t.2 -= 1;
+        }
+        if !found.is_empty() {
+            let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
+            h.1 += found.len();
+            h.0.extend(found);
+            // keep only what can still be shown
+            if h.0.len() > 20_000 {
+                h.0.sort();
+                h.0.truncate(limit);
+            }
+        }
+    };
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+    std::thread::scope(|s| {
+        for _ in 0..n {
+            s.spawn(work);
+        }
+    });
+    let (mut v, total) = hits.into_inner().unwrap_or_else(|e| e.into_inner());
+    v.sort();
+    v.truncate(limit);
+    Found { hits: v.into_iter().map(|(_, _, p, d, n)| (p, d, n)).collect(), total, complete: !late.into_inner(), skipped: todo.into_inner().is_ok_and(|t| !t.1.is_empty()) }
+}
+
 /// Fast NTFS MFT / USN journal volume indexer (`FSCTL_ENUM_USN_DATA`, requires elevated handle).
 /// Returns `Some((dirs, entries))` on success, or `None` when not elevated / non-NTFS so caller falls back cleanly.
 /// Result rank for a file name against the main query word (lower is better): exact, prefix,
@@ -777,9 +904,11 @@ fn spawn_indexer(roots: Vec<PathBuf>, all_drives: bool, shared: Arc<Mutex<Shared
     std::thread::spawn(move || {
         let t0 = Instant::now();
         let max_entries = 220_000usize;
+        // the saved index belongs to the usual folders; a search of one folder must not use or replace it
+        let usual = !all_drives && roots == default_roots();
 
         // Warm-load cached index immediately for instant results while fresh scan runs in background.
-        if !all_drives {
+        if usual {
             if let Some((cdirs, cents)) = load_index_cache() {
                 if !cents.is_empty() {
                     if let Ok(mut g) = shared.lock() {
@@ -877,7 +1006,7 @@ fn spawn_indexer(roots: Vec<PathBuf>, all_drives: bool, shared: Arc<Mutex<Shared
         }
         full_dirs.shrink_to_fit();
         full_entries.shrink_to_fit();
-        if !all_drives {
+        if usual {
             save_index_cache(&full_dirs, &full_entries);
         }
         if let Ok(mut g) = shared.lock() {
@@ -894,13 +1023,31 @@ fn spawn_indexer(roots: Vec<PathBuf>, all_drives: bool, shared: Arc<Mutex<Shared
 }
 
 fn default_roots() -> Vec<PathBuf> {
-    let mut r = Vec::new();
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, SHGetKnownFolderPath,
+        KF_FLAG_DEFAULT,
+    };
+    let mut r: Vec<PathBuf> = Vec::new();
+    let mut add = |p: PathBuf| {
+        // not twice, and not inside one that is there already
+        if p.is_dir() && !r.iter().any(|x| p.starts_with(x)) {
+            r.retain(|x| !x.starts_with(&p));
+            r.push(p);
+        }
+    };
+    // where Windows really keeps them: OneDrive moves Desktop, Documents and Pictures
+    for id in [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Videos, FOLDERID_Music] {
+        // SAFETY: the returned string is freed with CoTaskMemFree.
+        unsafe {
+            if let Ok(p) = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) {
+                add(PathBuf::from(p.to_string().unwrap_or_default()));
+                windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            }
+        }
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music"] {
-            let p = home.join(sub);
-            if p.is_dir() {
-                r.push(p);
-            }
+            add(home.join(sub));
         }
     }
     if r.is_empty() {
