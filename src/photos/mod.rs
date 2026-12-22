@@ -85,6 +85,8 @@ pub struct View {
     pub info_rows: Vec<(String, String)>,
     pub full: bool,
     pub slideshow: bool,
+    /// Window minimized: the GIF and slideshow timers are stopped until it is restored.
+    pub hidden_timers: bool,
     /// Full screen was entered by the slideshow (left again when it stops).
     pub full_by_show: bool,
     pub hot: Option<Hit>,
@@ -126,6 +128,7 @@ impl View {
             info_rows: Vec::new(),
             full: false,
             slideshow: false,
+            hidden_timers: false,
             full_by_show: false,
             hot: None,
             pressed: None,
@@ -480,6 +483,10 @@ impl View {
     pub fn start_anim(&mut self) {
         self.kill(T_ANIM);
         self.anim_idx = 0;
+        // While minimized the timer waits for show_timers.
+        if self.hidden_timers {
+            return;
+        }
         if let Some(d) = self.shown() {
             if d.anim.len() > 1 {
                 let ms = d.anim[0].1.max(20);
@@ -642,8 +649,30 @@ impl View {
         self.redraw();
     }
 
+    /// Minimized: stop the GIF and slideshow timers, they would decode pictures nobody sees.
+    pub fn hide_timers(&mut self) {
+        if !self.hidden_timers {
+            self.hidden_timers = true;
+            self.kill(T_ANIM);
+            self.kill(T_SLIDE);
+        }
+    }
+
+    /// Restored: run the timers again from where they stopped.
+    pub fn show_timers(&mut self) {
+        if !std::mem::take(&mut self.hidden_timers) {
+            return;
+        }
+        self.slide_timer(self.slideshow);
+        if let Some(d) = self.shown() {
+            if let Some((_, ms)) = d.anim.get(self.anim_idx).filter(|_| d.anim.len() > 1) {
+                self.timer(T_ANIM, (*ms).max(20));
+            }
+        }
+    }
+
     pub fn slide_timer(&self, on: bool) {
-        if on {
+        if on && !self.hidden_timers {
             self.timer(T_SLIDE, SLIDE_MS);
         } else {
             self.kill(T_SLIDE);
