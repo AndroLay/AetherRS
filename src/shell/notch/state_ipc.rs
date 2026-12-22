@@ -989,7 +989,18 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
 
 fn nt_open_notif_source(app: &str, aumid: &str, source: &str) {
     nt_close(false);
-    super::notif_worker::open_notification_source(app, aumid, source);
+    if !super::notif_worker::open_notification_source(app, aumid, source) {
+        notch_notify(NtNotif {
+            app: app.trim().to_string(),
+            source: String::new(),
+            title: "This app is no longer installed".to_string(),
+            body: String::new(),
+            aumid: String::new(),
+            key: String::new(),
+            time: String::new(),
+            t: 0,
+        });
+    }
 }
 
 /// Calendar tab in the open notch: synced Google / Outlook / iCloud / local .ics schedule.
