@@ -403,6 +403,78 @@ fn hard_link_count(path: &Path) -> u32 {
 }
 
 /// Selection as UTF-16 unit offsets (start, end).
+/// Request from an AI agent or script (crate::agent), handled between messages.
+const MSG_AGENT: u32 = WM_APP + 0x61;
+
+impl AppState {
+    /// What agents can ask: `read` the open text with the selection, `insert` at the selection (Ctrl+Z undoes it),
+    /// or `goto` a line.
+    fn agent(&mut self, q: &crate::agent::json::Json) -> Result<crate::agent::json::Json, String> {
+        use crate::agent::json::Json;
+        self.sync_active_from_editor();
+        match q.get("cmd").str().unwrap_or("") {
+            "read" => {
+                let i = q.get("tab").int().unwrap_or(self.active as i64);
+                let d = usize::try_from(i).ok().and_then(|i| self.tabs.get(i)).ok_or_else(|| format!("There is no tab {i}"))?;
+                let text = d.text.replace("\r\n", "\n");
+                let units: Vec<u16> = d.text.encode_utf16().collect();
+                let (a, b) = ((d.sel_start as usize).min(units.len()), (d.sel_end as usize).min(units.len()));
+                let from = q.get("start").int().unwrap_or(0).max(0) as usize;
+                let max = q.get("max").int().unwrap_or(4000).clamp(1, 200_000) as usize;
+                let part: String = text.chars().skip(from).take(max).collect();
+                let tabs: Vec<Json> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(n, t)| {
+                        Json::obj([
+                            ("tab", (n as i64).into()),
+                            ("file", t.path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| t.title()).into()),
+                            ("unsaved", t.dirty.into()),
+                            ("active", (n == self.active).into()),
+                        ])
+                    })
+                    .collect();
+                Ok(Json::obj([
+                    ("tabs", Json::Arr(tabs)),
+                    ("length", (text.chars().count() as i64).into()),
+                    ("selection", String::from_utf16_lossy(&units[a.min(b)..b.max(a)]).replace("\r\n", "\n").into()),
+                    ("text", part.into()),
+                ]))
+            }
+            "insert" => {
+                let t = q.get("text").str().ok_or("Text is needed")?.replace("\r\n", "\n").replace('\n', "\r\n");
+                if t.contains('\0') {
+                    return Err("The text has a zero character".to_string());
+                }
+                let w = to_wide_z(&t);
+                // SAFETY: NUL-terminated text that lives for the call; WPARAM 1 = can be undone.
+                unsafe { SendMessageW(self.editor, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(w.as_ptr() as isize))) };
+                self.tabs[self.active].dirty = true;
+                self.sync_active_from_editor();
+                self.update_title();
+                self.update_caret_stats();
+                let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+                Ok(Json::obj([("inserted", (t.replace("\r\n", "\n").chars().count() as i64).into()), ("file", self.tabs[self.active].title().into())]))
+            }
+            "goto" => {
+                let line = q.get("line").int().unwrap_or(1).max(1) as usize;
+                // SAFETY: messages to our own edit control.
+                unsafe {
+                    let n = SendMessageW(self.editor, EM_GETLINECOUNT, None, None).0.max(1) as usize;
+                    let at = SendMessageW(self.editor, EM_LINEINDEX, Some(WPARAM(goto_line_index(line, n))), None).0;
+                    let _ = SendMessageW(self.editor, EM_SETSEL, Some(WPARAM(at.max(0) as usize)), Some(LPARAM(at)));
+                    let _ = SendMessageW(self.editor, EM_SCROLLCARET, None, None);
+                }
+                self.sync_active_from_editor();
+                self.update_caret_stats();
+                Ok(Json::obj([("line", (self.ln as i64).into())]))
+            }
+            other => Err(format!("Unknown request '{other}'")),
+        }
+    }
+}
+
 fn editor_sel(ed: HWND) -> (usize, usize) {
     let mut s0 = 0u32;
     let mut s1 = 0u32;
@@ -1497,7 +1569,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
         }
+        MSG_AGENT => {
+            crate::agent::link::run(lp, |q| STATE.with(|c| c.borrow_mut().as_mut().ok_or("Notepad is starting".to_string())?.agent(q)));
+            return LRESULT(0);
+        }
         WM_COPYDATA => {
+            if crate::agent::link::take(h, wp, lp, MSG_AGENT) {
+                return LRESULT(1);
+            }
             let cds = &*(lp.0 as *const COPYDATASTRUCT);
             if cds.dwData == COPY_OPEN_TAG && !cds.lpData.is_null() && cds.cbData >= 2 {
                 let slice = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize) / 2);

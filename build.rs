@@ -162,6 +162,7 @@ fn main() {
         ("aethergov", "AetherRS Governor"),
         ("aetherisland", "Aether Island"),
         ("aetherwidgets", "AetherRS Desktop Widgets"),
+        ("aether", "AetherRS command for terminals and AI agents"),
     ] {
         let rc = out_dir.join(format!("{bin}_ver.rc"));
         // File Explorer gets the authentic Windows File Explorer folder icon; other shell binaries get the AetherRS logo.

@@ -7,7 +7,7 @@
 //! - `win`: window procedure, commands, keyboard and mouse.
 
 pub mod geom;
-mod actions;
+pub(crate) mod actions;
 mod gfx;
 mod img;
 mod win;

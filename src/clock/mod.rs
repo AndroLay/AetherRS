@@ -303,6 +303,44 @@ impl AppState {
         }
     }
 
+    /// What agents can ask: `list`, `timer` (starts at once) or `alarm`.
+    fn agent(&mut self, q: &crate::agent::json::Json) -> Result<crate::agent::json::Json, String> {
+        use crate::agent::json::Json;
+        let name = q.get("name").str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty());
+        match q.get("cmd").str().unwrap_or("") {
+            "list" => {}
+            "timer" => {
+                let min = q.get("minutes").int().filter(|m| (1..=1440).contains(m)).ok_or("A timer takes 1 to 1440 minutes")? as u64;
+                let mut t = TimerItem::new(&name.unwrap_or_else(|| format!("{min} min timer")), min * 60);
+                t.running = true;
+                t.last_tick = Some(now_ms());
+                self.timers.push(t);
+                self.page = Page::Timer;
+            }
+            "alarm" => {
+                let (hour, minute) = q.get("time").str().and_then(parse_time).ok_or("Give the time as 07:30 or 19:05")?;
+                let label = name.unwrap_or_else(|| format!("Alarm {}", self.alarms.len() + 1));
+                self.alarms.push(AlarmItem { hour, minute, label, enabled: true, last_fired: 0 });
+                self.page = Page::Alarm;
+            }
+            other => return Err(format!("Unknown request '{other}'")),
+        }
+        save_clock_state(&self.timers, &self.alarms, self.focus_mins);
+        self.sync_timer();
+        let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+        let timers = self.timers.iter().map(|t| {
+            Json::obj([("name", t.name.as_str().into()), ("seconds_left", ((t.rem_ms / 1000) as i64).into()), ("running", t.running.into())])
+        });
+        let alarms = self.alarms.iter().map(|a| {
+            Json::obj([("time", format!("{:02}:{:02}", a.hour, a.minute).into()), ("name", a.label.as_str().into()), ("on", a.enabled.into())])
+        });
+        Ok(Json::obj([
+            ("clock_open", true.into()),
+            ("timers", Json::Arr(timers.collect())),
+            ("alarms", Json::Arr(alarms.collect())),
+        ]))
+    }
+
     /// Adjust TIMER_TICK cadence to match active work (~0% idle CPU when paused).
     fn sync_timer(&mut self) {
         let want_ms: u32 = if self.sw_running {
@@ -746,6 +784,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
+    if msg == WM_COPYDATA && crate::agent::link::take(h, wp, lp, MSG_AGENT) {
+        return LRESULT(1);
+    }
+    if msg == MSG_AGENT {
+        crate::agent::link::run(lp, |q| STATE.with(|c| c.borrow_mut().as_mut().ok_or("Clock is starting".to_string())?.agent(q)));
+        return LRESULT(0);
+    }
     let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
@@ -1059,6 +1104,25 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+/// Request from an AI agent or script (crate::agent), handled between messages.
+const MSG_AGENT: u32 = WM_APP + 0x61;
+
+/// Saved timers (name, seconds) and alarms (time, label, on), for reading without the app.
+pub fn saved() -> (Vec<(String, u64)>, Vec<(String, String, bool)>) {
+    let (t, a, _) = load_clock_state().unwrap_or_default();
+    (
+        t.into_iter().map(|t| (t.name, t.total_ms / 1000)).collect(),
+        a.into_iter().map(|a| (format!("{:02}:{:02}", a.hour, a.minute), a.label, a.enabled)).collect(),
+    )
+}
+
+/// "7:30" or "19:05" as hour and minute.
+pub fn parse_time(s: &str) -> Option<(u16, u16)> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
 }
 
 fn state_file() -> Option<std::path::PathBuf> {

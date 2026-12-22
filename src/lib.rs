@@ -17,6 +17,7 @@ pub use aether_core::reg;
 pub use aether_core::sync;
 pub use aether_core::wide;
 pub mod shell_ipc;
+pub mod agent;
 /// Prelaunched/cloaked UWP splash window dismissal before Explorer teardown.
 pub mod uwp_cleanup;
 

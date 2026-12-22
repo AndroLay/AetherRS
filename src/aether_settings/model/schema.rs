@@ -764,6 +764,10 @@ pub fn pages() -> Vec<Page> {
                     .i('\u{E898}')
                     .g("General")
                     .req("files", "own", "1", "1"),
+                t("files", "catch", "Open folders from other apps", "'Show in folder', explorer and start commands open here", true)
+                    .i('\u{E838}')
+                    .g("General")
+                    .req("files", "own", "1", "1"),
                 item("files", "surface", "Window background", "Mica is subtle, Glass is see-through, Solid is plain", Kind::Choice {
                     def: "mica",
                     opts: &[("mica", "Mica"), ("glass", "Glass"), ("solid", "Solid")],

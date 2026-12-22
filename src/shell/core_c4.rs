@@ -665,6 +665,12 @@ fn is_openwith_title(h: HWND) -> bool {
         || t.contains("microsoft store")
 }
 
+/// Command line of process `pid`.
+pub fn process_cmdline(pid: u32) -> Option<String> {
+    // SAFETY: the reader only opens the process for reading and closes its handle.
+    unsafe { read_process_cmdline(pid) }
+}
+
 /// Read another process's command line directly from its PEB (64-bit) using `NtQueryInformationProcess`
 /// + `ReadProcessMemory`. Fast (~0.2 ms), zero external processes.
 unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
@@ -1015,6 +1021,24 @@ pub(crate) unsafe fn sweep_stuck_system_dialogs() {
     }
 }
 
+/// A Windows File Explorer window another program asked for, while AetherRS File Explorer replaces it. Windows a
+/// bare Explorer restores on its own while the UWP host starts or stops one are not requests.
+fn folder_window_wanted(h: HWND) -> bool {
+    if !FILES_OWN.get() || ini_int("files", "catch", 1) == 0 || !crate::apps::files_replace_mode() {
+        return false;
+    }
+    if !super::uwp_host::explorer_in_transit() {
+        return true;
+    }
+    let mut pid = 0u32;
+    // SAFETY: pid is an output; the command line reader closes its handles.
+    let cmd = unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        read_process_cmdline(pid)
+    };
+    cmd.is_some_and(|c| crate::files::takeover::has_arguments(&c))
+}
+
 /// `WinEventProc` (C++ 4200): hook WinEvent untuk jendela app, taskbar bawaan, dan foreground.
 pub unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
@@ -1047,6 +1071,10 @@ pub unsafe extern "system" fn win_event_proc(
                 let _ = ShowWindowAsync(h, SW_HIDE);
                 return;
             }
+        }
+        if has_h && is_win && is_self && class_of(h) == "CabinetWClass" && folder_window_wanted(h) {
+            crate::files::takeover::watch(h);
+            return;
         }
         if has_h && is_win && is_self {
             center_stuck_system_dialog(h);

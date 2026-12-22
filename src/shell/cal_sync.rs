@@ -282,9 +282,8 @@ fn merge_into_store(
     }
 }
 
-/// Load offline cached events immediately on startup (fast, zero network), then trigger background sync.
-pub fn init_and_sync() {
-    load_settings();
+/// Load the events of the last sync from disk (fast, no network).
+pub fn load_cached() {
     let dir = data_dir_path();
     let feed_path = calendars_file_path();
     let feeds = read_feeds(&feed_path);
@@ -306,6 +305,12 @@ pub fn init_and_sync() {
     if !feeds.is_empty() || !oauth_accts.is_empty() {
         merge_into_store(&cached_ics, cached_oauth, feeds.len(), oauth_accts, providers);
     }
+}
+
+/// Load offline cached events immediately on startup, then trigger background sync.
+pub fn init_and_sync() {
+    load_settings();
+    load_cached();
     sync_async();
 }
 

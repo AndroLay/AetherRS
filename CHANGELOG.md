@@ -4,6 +4,13 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### AI agents and other programs
+- Folders that other programs open now show in AetherRS File Explorer: `explorer <folder>`, `explorer /select`, `start .`, "Show in folder" and similar, with the file selected. The Explorer process Windows starts for this is ended again. Settings > File Explorer > **Open folders from other apps**.
+- New `aether` command: open and reveal folders and files, read which files are selected, manage windows and tabs, start apps, change settings, move files to the Recycle Bin, and show status in the notch. `aether help` lists everything.
+- Every app can be used without its window: `aether do` lists 45 actions, such as reading unsaved Notepad text, calculating, timers, volume per app, picture conversion, processes, drives, calendar and notes.
+- MCP tool server for Claude Code, Codex and Antigravity: `aether connect`. Seven tools cover everything, for about 1,200 tokens per session. See docs/AI-AGENTS.md.
+- Fast File Search: searching one folder no longer replaces the index of the usual folders, and folders moved to OneDrive are indexed.
+
 ### Notch
 - It only opens from the very top edge: the pointer must touch the first row of pixels in the middle and rest there for half a second. Passing by, clicking a browser tab or dragging a tab no longer opens it. Settings > Notch > **Open from the top edge** has Quick, Normal, Slow and Never.
 - Music no longer opens the notch by itself unless **Show media by itself** is on.

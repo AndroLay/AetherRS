@@ -1388,3 +1388,44 @@ mod tests {
         }
     }
 }
+
+/// Convert `v` between two units of one kind, found by symbol ("km") or name ("kilometers").
+pub fn convert_units(v: f64, from: &str, to: &str) -> Result<(f64, String), String> {
+    let find = |kind: ConvKind, q: &str| {
+        let q = &q.replace('\u{B0}', "");
+        let low = q.trim().to_lowercase();
+        let units = kind.units();
+        let symbol = |n: &str| n.rsplit_once('(').map(|(_, s)| s.trim_end_matches(')').replace('\u{B0}', ""));
+        units
+            .iter()
+            .position(|(n, _)| symbol(n).is_some_and(|s| s == q.trim()))
+            .or_else(|| units.iter().position(|(n, _)| symbol(n).is_some_and(|s| s.to_lowercase() == low)))
+            .or_else(|| {
+                units.iter().position(|(n, _)| {
+                    let name = n.split(" (").next().unwrap_or(n).to_lowercase();
+                    name == low || name.trim_end_matches('s') == low.trim_end_matches('s')
+                })
+            })
+    };
+    for &kind in ConvKind::all() {
+        let (Some(f), Some(t)) = (find(kind, from), find(kind, to)) else { continue };
+        let units = kind.units();
+        let r = if kind == ConvKind::Temperature {
+            let c = match f {
+                0 => v,
+                1 => (v - 32.0) * 5.0 / 9.0,
+                _ => v - 273.15,
+            };
+            match t {
+                0 => c,
+                1 => c * 9.0 / 5.0 + 32.0,
+                _ => c + 273.15,
+            }
+        } else {
+            v * units[f].1 / units[t].1
+        };
+        return Ok((r, units[t].0.to_string()));
+    }
+    let known: Vec<&str> = ConvKind::all().iter().filter(|&&k| find(k, from).is_some()).flat_map(|k| k.units().iter().map(|u| u.0)).collect();
+    Err(if known.is_empty() { format!("Unknown unit '{from}'") } else { format!("Cannot convert '{from}' to '{to}'. Possible: {}", known.join(", ")) })
+}

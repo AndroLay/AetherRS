@@ -1,0 +1,271 @@
+//! The `aether` command.
+
+use crate::agent::actions::{self, Outcome, Place};
+use crate::agent::apps;
+use crate::agent::json::Json;
+
+const HELP: &str = "\
+aether: control AetherRS from a terminal, a script or an AI agent
+
+FOLDERS AND FILES
+  aether open <folder|file> [--tab|--window]   show it in File Explorer (a file is shown selected)
+  aether reveal <file>...                      open the folder with these files selected
+  aether windows                               list File Explorer windows, tabs and selections
+  aether selection [--window N]                folder and selected files of the window used last
+  aether select <file>... [--window N]         select files in the folder a window shows
+  aether focus <window> [--tab N]              bring a window (and tab) to the front
+  aether close <window> [--tab N]              close a window or one tab
+  aether recycle <file>...                     move to the Recycle Bin (never deletes for good)
+
+EVERY APP
+  aether do                                    list what every app can do
+  aether do <action> [values]                  for example: aether do calculator.eval 12*3
+                                               aether do volume.set 40 app=spotify
+
+SHORTCUTS
+  aether app <name> [file]                     notepad, paint, photos, media, calculator, clock, camera,
+                                               snip, taskmanager, volume, search, cleanup, tools, settings
+  aether notify <title> [text] [--progress 0-100] [--id name]
+                                               show status in the notch
+  aether settings [words]                      list settings with their values
+  aether set <name> <value>                    change one, for example: aether set shell.notchhold 1000
+
+AI AGENTS
+  aether connect                               show how to connect Claude Code, Codex and Antigravity
+  aether connect claude|codex|agy              connect one of them
+  aether mcp                                   MCP tool server (started by the agent, not by you)
+  aether doctor                                check what works on this PC
+
+Add --json for machine-readable output. Exit code 0 = done, 1 = failed, 2 = wrong use.
+";
+
+/// Command line split into plain words and `--name value` options.
+#[derive(Default, Debug, PartialEq)]
+pub struct Args {
+    pub words: Vec<String>,
+    pub json: bool,
+    pub place: Option<Place>,
+    pub window: Option<i64>,
+    pub tab: Option<i64>,
+    pub progress: Option<i64>,
+    pub id: Option<String>,
+}
+
+pub fn parse_args(cmd: &str, args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut i = 0;
+    let mut plain = false;
+    while i < args.len() {
+        let a = args[i].as_str();
+        i += 1;
+        if plain || !a.starts_with("--") {
+            out.words.push(a.to_string());
+            continue;
+        }
+        // "--window 5" names a window; for `open` a bare "--window" means a new one, and "--tab" a new tab
+        let next = args.get(i).and_then(|v| v.parse::<i64>().ok());
+        let mut number = |name: &str| {
+            i += 1;
+            next.ok_or_else(|| format!("{name} needs a number"))
+        };
+        match a {
+            "--" => plain = true,
+            "--json" => out.json = true,
+            "--tab" if cmd == "open" => out.place = Some(Place::Tab),
+            "--window" if cmd == "open" && next.is_none() => out.place = Some(Place::Window),
+            "--window" => out.window = Some(number(a)?),
+            "--tab" => out.tab = Some(number(a)?),
+            "--progress" => out.progress = Some(number(a)?),
+            "--id" => {
+                out.id = Some(args.get(i).cloned().ok_or("--id needs a name")?);
+                i += 1;
+            }
+            _ => return Err(format!("Unknown option {a}")),
+        }
+    }
+    Ok(out)
+}
+
+struct Agent {
+    key: &'static str,
+    name: &'static str,
+    /// Its own command for adding a tool server; the program path and "mcp" follow.
+    add: &'static [&'static str],
+}
+
+const AGENTS: [Agent; 3] = [
+    Agent { key: "claude", name: "Claude Code", add: &["claude", "mcp", "add", "--scope", "user", "aether", "--"] },
+    Agent { key: "codex", name: "Codex", add: &["codex", "mcp", "add", "aether", "--"] },
+    Agent { key: "agy", name: "Antigravity", add: &["agy", "mcp", "add", "aether"] },
+];
+
+fn own_path() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "aether.exe".to_string())
+}
+
+fn connect(which: Option<&str>) -> Outcome {
+    let me = own_path();
+    let Some(key) = which else {
+        let mut t = String::from("Run one of these, then restart the agent:\n");
+        for a in &AGENTS {
+            t += &format!("\n  {}\n    aether connect {}\n    same as: {} \"{me}\" mcp\n", a.name, a.key, a.add.join(" "));
+        }
+        t += "\nOther agents: add a local (stdio) MCP server with that program and the argument \"mcp\".";
+        return Ok(t.into());
+    };
+    let a = AGENTS.iter().find(|a| a.key == key).ok_or("Choose claude, codex or agy")?;
+    // through cmd, because these are .cmd launchers
+    let agy = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join(r"agy\bin\agy.exe")).filter(|p| p.is_file());
+    let mut add: Vec<std::ffi::OsString> = a.add.iter().map(Into::into).collect();
+    if let (Some(p), "agy") = (agy, a.key) {
+        add[0] = p.into();
+    }
+    let ok = std::process::Command::new("cmd")
+        .arg("/D")
+        .arg("/C")
+        .args(add)
+        .args([me.as_str(), "mcp"])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+    if ok {
+        Ok(format!("{} is connected. Restart it to load the tools.", a.name).into())
+    } else {
+        Err(format!("{} did not accept it. See the message above", a.name))
+    }
+}
+
+fn doctor(json: bool) -> i32 {
+    let rows = actions::doctor();
+    if json {
+        let v = rows.iter().map(|r| Json::obj([("check", r.0.into()), ("ok", r.1.into()), ("detail", r.2.as_str().into())])).collect();
+        say(&Json::Arr(v).to_string());
+    } else {
+        for (what, ok, detail) in &rows {
+            say(&format!("{}  {what}: {detail}", if *ok { "OK " } else { "-- " }));
+        }
+    }
+    i32::from(rows.iter().take(3).any(|r| !r.1))
+}
+
+/// Print a line; a closed pipe (such as `| head`) is not an error.
+fn say(s: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{s}");
+}
+
+/// Readable form of a result.
+pub fn show(v: &Json) -> String {
+    fn item(v: &Json, pad: &str, out: &mut String) {
+        match v {
+            Json::Arr(a) if a.is_empty() => out.push_str("(none)\n"),
+            Json::Arr(a) => {
+                out.push('\n');
+                for x in a {
+                    out.push_str(pad);
+                    out.push_str("- ");
+                    let mut s = String::new();
+                    item(x, &format!("{pad}  "), &mut s);
+                    out.push_str(s.trim_start());
+                }
+            }
+            Json::Obj(o) => {
+                out.push('\n');
+                for (k, x) in o.iter().filter(|(_, x)| !x.is_null()) {
+                    out.push_str(&format!("{pad}{k}: "));
+                    item(x, &format!("{pad}  "), out);
+                }
+            }
+            Json::Bool(b) => out.push_str(if *b { "yes\n" } else { "no\n" }),
+            Json::Str(s) => {
+                out.push_str(s);
+                out.push('\n');
+            }
+            other => out.push_str(&format!("{other}\n")),
+        }
+    }
+    let mut out = String::new();
+    item(v, "", &mut out);
+    out.trim().to_string()
+}
+
+pub fn main() -> i32 {
+    let all: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let cmd = all.first().map(String::as_str).unwrap_or("help").to_string();
+    if matches!(cmd.as_str(), "help" | "-h" | "--help" | "/?") || all[1..].iter().any(|a| a == "--help" || a == "-h") {
+        say(HELP.trim_end());
+        return 0;
+    }
+    if matches!(cmd.as_str(), "--version" | "version") {
+        say(concat!("aether ", env!("CARGO_PKG_VERSION")));
+        return 0;
+    }
+    if cmd == "mcp" {
+        return crate::agent::mcp::serve();
+    }
+    let a = match parse_args(&cmd, &all[1..]) {
+        Ok(a) => a,
+        Err(e) => return wrong(&e),
+    };
+    let w = &a.words;
+    let first = w.first().map(String::as_str);
+    let number = || first.and_then(|s| s.parse::<i64>().ok());
+    let r: Outcome = match (cmd.as_str(), w.len()) {
+        ("doctor", 0) => return doctor(a.json),
+        // `aether open` alone shows the current folder, like `explorer .`
+        ("open", 0 | 1) => actions::open_folder(first.unwrap_or("."), a.place.unwrap_or_default(), a.window),
+        ("reveal", 1..) => actions::reveal(w),
+        ("windows", 0) => actions::windows(),
+        ("selection", 0) => actions::selection(a.window),
+        ("select", 1..) => actions::select(w, a.window),
+        ("focus", 1) if number().is_some() => actions::activate(number().unwrap_or(0), a.tab),
+        ("close", 1) if number().is_some() => actions::close(number().unwrap_or(0), a.tab),
+        ("recycle", 1..) => actions::recycle(w),
+        ("app", 1 | 2) => actions::open_app(&w[0], w.get(1).map(String::as_str)),
+        ("notify", 1 | 2) => actions::notify(&w[0], w.get(1).map(String::as_str).unwrap_or(""), a.id.as_deref(), a.progress, "Terminal"),
+        ("settings", _) => actions::settings(&w.join(" ")),
+        ("set", 2) => actions::change_setting(&w[0], &w[1]),
+        ("do", 0) => Ok(actions_text().into()),
+        ("do", _) => match apps::find(&w[0]) {
+            Some(x) => apps::from_words(x, &w[1..]).and_then(|q| apps::perform(&w[0], &q)),
+            // the error names what the app can do
+            None => apps::perform(&w[0], &Json::Null),
+        },
+        ("connect", 0 | 1) => connect(first),
+        _ => return wrong(&format!("Wrong use of '{cmd}'")),
+    };
+    match r {
+        Ok(v) => {
+            say(&if a.json { v.to_string() } else { show(&v) });
+            0
+        }
+        Err(e) => {
+            if a.json {
+                say(&Json::obj([("error", e.as_str().into())]).to_string());
+            }
+            eprintln!("aether: {e}");
+            1
+        }
+    }
+}
+
+fn actions_text() -> String {
+    let mut out = String::from("Values go in this order, or as name=value. ? = optional.\n");
+    let mut app = "";
+    for a in apps::ACTIONS {
+        let own = a.name.split('.').next().unwrap_or("");
+        if own != app {
+            app = own;
+            out += "\n";
+        }
+        out += format!("  {:<58} {}", apps::signature(a), a.about).trim_end();
+        out += "\n";
+    }
+    out.trim_end().to_string()
+}
+
+fn wrong(e: &str) -> i32 {
+    eprintln!("aether: {e}. Run 'aether help'.");
+    2
+}
