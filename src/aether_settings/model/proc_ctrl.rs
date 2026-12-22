@@ -22,7 +22,7 @@ extern "system" {
 }
 
 use super::schema::*;
-use super::sys_actions::{open, query_display_info, query_power_status, set_power_plan, toggle_master_mute, toggle_radio};
+use super::sys_actions::{open, quick_set, quick_state, set_power_plan, Quick};
 use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, pick_and_set_wallpaper, WIN_SLIDESHOW_KEY};
 
 const DEFAULT_STOP_HOSTS: &str =
@@ -337,10 +337,6 @@ pub fn run_action(a: Act) -> String {
             }
             format!("Opened {target}")
         }
-        Act::ShowDisplayInfo => query_display_info(),
-        Act::ToggleMasterMute => toggle_master_mute(),
-        Act::ToggleRadio(kind) => toggle_radio(kind),
-        Act::ShowPowerStatus => query_power_status(),
         Act::SetPowerPlan(plan) => set_power_plan(plan),
         Act::ShowSystemMode => query_system_mode(&dir),
         Act::GovApplyNow => gov_apply_now(&dir),
@@ -581,10 +577,14 @@ thread_local! {
 }
 
 pub fn live_switch_state(sw: LiveSwitch) -> bool {
+    if let Some(q) = quick_state(sw) {
+        return q == Quick::On;
+    }
     let key = match sw {
         LiveSwitch::Startup => 0,
         LiveSwitch::Governor => 1,
         LiveSwitch::SlideshowShuffle => 2,
+        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => return false, // handled above
     };
     let now = std::time::Instant::now();
     if let Some(v) = LIVE_SW_CACHE.with(|c| {
@@ -596,6 +596,7 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
         LiveSwitch::Startup => startup_enabled(),
         LiveSwitch::Governor => is_process_running("aethergov.exe"),
         LiveSwitch::SlideshowShuffle => crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Shuffle").unwrap_or(0) != 0,
+        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => false,
     };
     LIVE_SW_CACHE.with(|c| {
         c.borrow_mut().insert(key, (now, val));
@@ -608,6 +609,7 @@ pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
     LIVE_SW_CACHE.with(|c| c.borrow_mut().clear());
     let dir = install_dir();
     match sw {
+        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => quick_set(sw, on),
         LiveSwitch::Startup => set_startup_enabled(on, &dir),
         LiveSwitch::Governor => set_governor_running(on, &dir),
         LiveSwitch::SlideshowShuffle => {

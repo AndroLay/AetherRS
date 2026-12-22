@@ -9,6 +9,12 @@ pub enum LiveSwitch {
     Governor,
     /// Shuffle Windows Personalization desktop slideshow (`HKCU\Control Panel\Personalization\Desktop Slideshow\Shuffle`).
     SlideshowShuffle,
+    /// Wi-Fi radio.
+    Wifi,
+    /// Bluetooth radio.
+    Bluetooth,
+    /// Sound of the default speaker, off = muted.
+    Sound,
 }
 
 /// Live segmented choice backed directly by Windows HKCU Personalization Registry (2-way synced, 0 extra RAM).
@@ -228,14 +234,6 @@ pub enum Act {
     DefaultApps(&'static str),
     /// Launch a Windows CPL / ms-settings URI / AetherRS utility tool.
     LaunchTarget(&'static str),
-    /// Show live primary display resolution, refresh rate, and DPI scaling.
-    ShowDisplayInfo,
-    /// Toggle system master audio mute via Core Audio and report current level.
-    ToggleMasterMute,
-    /// Toggle a Windows radio ("wifi" or "bluetooth") via WinRT Radio API.
-    ToggleRadio(&'static str),
-    /// Inspect live battery status and active Windows power plan.
-    ShowPowerStatus,
     /// Switch active Windows power plan ("balanced", "high", or "saver").
     SetPowerPlan(&'static str),
     /// Show live RAM usage, Explorer status, Task Manager routing, and Resource Governor state.
@@ -638,6 +636,12 @@ pub fn pages() -> Vec<Page> {
             items: vec![
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
                 notch(t("shell", "notchhud", "Volume, brightness, and battery", "Show changes in the notch", true)).i('\u{E767}').g("General"),
+                notch(item("shell", "notchhold", "Open from the top edge", "Touch the very top of the screen, in the middle, and hold still. Win+Alt+N always works", Kind::Choice {
+                    def: "500",
+                    opts: &[("250", "Quick"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")],
+                }))
+                .i('\u{E8A7}')
+                .g("General"),
                 notch(t("shell", "notchalways", "Always visible", "Keep the notch line on screen instead of hiding it", false)).i('\u{E7B3}').g("General"),
                 notch(item("shell", "notchstyle", "Style", "How the notch background looks", Kind::Choice {
                     def: "0",
@@ -656,8 +660,8 @@ pub fn pages() -> Vec<Page> {
                 notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" }))
                     .i('\u{EB42}')
                     .g("Look"),
-                notch(t("shell", "notchlive", "Keep media visible", "Otherwise it only appears when the track changes", false)).i('\u{E8D6}').g("Media"),
-                notch(t("shell", "notchmedtemp", "Hide media after a moment", "Show it briefly, then tuck it away", false)).i('\u{E916}').g("Media"),
+                notch(t("shell", "notchlive", "Show media by itself", "Off: music only appears when you open the notch", false)).i('\u{E8D6}').g("Media"),
+                notch(t("shell", "notchmedtemp", "Only for a moment", "Show media when the track changes, then hide it", false)).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
                 notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
@@ -854,7 +858,7 @@ pub fn pages() -> Vec<Page> {
             subtitle: "Power, Windows apps, and troubleshooting",
             items: vec![
                 live_choice(LiveChoiceId::PowerPlan, POWER_PLAN_OPTS, "Power mode", "Save battery or get the most speed").i('\u{E945}').g("Power"),
-                act(Act::ShowPowerStatus, "Battery status", "Charge level and the active power mode").i('\u{E83F}').g("Power"),
+                act(Act::LaunchTarget("ms-settings:powersleep"), "Battery and sleep", "Charge level, screen, and sleep times").i('\u{E83F}').g("Power"),
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Security and driver updates").i('\u{E895}').g("Windows"),
@@ -881,8 +885,7 @@ pub fn pages() -> Vec<Page> {
             items: vec![
                 act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, refresh rate, and HDR").i('\u{E7F4}').g("Display"),
                 act(Act::LaunchTarget("ms-settings:nightlight"), "Night light", "Warmer colors in the evening").i('\u{E708}').g("Display"),
-                act(Act::ShowDisplayInfo, "Screen details", "Current resolution, refresh rate, and scaling").i('\u{E946}').g("Display"),
-                act(Act::ToggleMasterMute, "Mute", "Turn all sound off or back on").i('\u{E74F}').g("Sound"),
+                live(LiveSwitch::Sound, "Sound", "Off mutes everything").i('\u{E767}').g("Sound"),
                 act(Act::LaunchTarget("aethervolmixer.exe"), "Volume Mixer", "Set the volume of each app").i('\u{E9E9}').g("Sound"),
                 act(Act::LaunchTarget("mmsys.cpl"), "Speakers and microphones", "Choose and set up sound devices").i('\u{E7F5}').g("Sound"),
             ],
@@ -895,10 +898,10 @@ pub fn pages() -> Vec<Page> {
             title: "Network & Bluetooth",
             subtitle: "Wi-Fi, adapters, and paired devices",
             items: vec![
-                act(Act::ToggleRadio("wifi"), "Wi-Fi", "Turn it on or off").i('\u{E701}').g("Network"),
+                live(LiveSwitch::Wifi, "Wi-Fi", "Wireless internet").i('\u{E701}').g("Network"),
                 act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi networks", "Connect and manage saved networks").i('\u{E774}').g("Network"),
                 act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "IP address, DNS, and Ethernet").i('\u{E839}').g("Network"),
-                act(Act::ToggleRadio("bluetooth"), "Bluetooth", "Turn it on or off").i('\u{E702}').g("Bluetooth"),
+                live(LiveSwitch::Bluetooth, "Bluetooth", "Headphones, mice, phones, and controllers").i('\u{E702}').g("Bluetooth"),
                 act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth devices", "Pair headphones, phones, and controllers").i('\u{E772}').g("Bluetooth"),
             ],
         },

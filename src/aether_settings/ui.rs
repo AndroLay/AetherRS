@@ -1422,6 +1422,11 @@ impl App {
             Kind::Action(model::Act::ChooseScreenshotFolder) => {
                 crate::snip::screenshot_dir(&self.store.get("capture", "folder").unwrap_or_default())
             }
+            Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
+            Kind::Action(model::Act::LaunchTarget("ms-settings:powersleep")) => {
+                model::battery_text().unwrap_or_else(|| it.desc.to_string())
+            }
+            Kind::LiveToggle(sw) if model::quick_state(sw) == Some(model::Quick::Missing) => "Not found on this PC".to_string(),
             _ => it.desc.to_string(),
         }
     }
@@ -1847,8 +1852,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         ExportBackup => "Back up",
         ImportBackup => "Restore",
         ClearRunHistory => "Clear",
-        ShowDisplayInfo | ShowPowerStatus | ShowSystemMode => "Show",
-        ToggleMasterMute | ToggleRadio(_) => "Turn on/off",
+        ShowSystemMode => "Show",
         SetPowerPlan(_) | ApplyWidgetPreset(_) => "Apply",
         GovApplyNow => "Run now",
         GovRestore => "Undo",
@@ -2136,6 +2140,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 T_LIVE => {
                     let changed = with_app(|a| {
                         let pid = a.pages[a.page].id;
+                        // Wi-Fi, Bluetooth, and sound are read in the background, which repaints when they change
+                        match pid {
+                            "network" => drop(model::quick_state(model::LiveSwitch::Wifi)),
+                            "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
+                            _ => {}
+                        }
                         if pid != "home" && pid != "performance" && !a.searching() {
                             return false;
                         }
@@ -2366,6 +2376,7 @@ pub fn run() -> i32 {
         });
         // T_CARET is started on demand by App::set_caret(true) so idle CPU stays ~0%.
         let _ = SetTimer(Some(h), T_LIVE, 2000, None);
+        model::quick_window(h);
         if !restore_window(h) {
             // Initial size 1080x740 DIP centered in the work area.
             let (ww, wh) = ((1080.0 * scale) as i32, (740.0 * scale) as i32);
