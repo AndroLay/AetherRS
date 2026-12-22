@@ -183,9 +183,12 @@ pub(crate) fn on_timer(w: &mut FmWin) {
 /// Apply `text` as the active tab's filter.
 pub(crate) fn apply(w: &mut FmWin, text: &str) {
     let Some(t) = fm_active(w) else { return };
-    if t.filter.flat.load(std::sync::atomic::Ordering::Relaxed) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if t.filter.flat.load(Relaxed) || t.filter.flat_pending.load(Relaxed) {
         return; // deep search results are not filtered again
     }
+    // "kind:picture" and the like are for the real search; as a name filter they would hide every file.
+    let text = if text.contains(':') { "" } else { text };
     let old = get(&t.filter);
     if old == text {
         return;
