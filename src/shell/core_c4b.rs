@@ -1313,6 +1313,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         WM_DISPLAYCHANGE => {
+            // A mode change can re-create the desktop stack; re-insert the widget pills above it.
+            DESK_Z_DIRTY.set(true);
             relayout();
             app_bar_set_pos();
             if MICA_FULLSCREEN_SNAPSHOT.get() {
@@ -1340,6 +1342,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 clock_refresh_now();
             }
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
+                DESK_Z_DIRTY.set(true); // new wallpaper window may sit above the widget pills
                 super::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
                 load_accent_colors();
