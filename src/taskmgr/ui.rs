@@ -779,9 +779,7 @@ fn restore_window(h: HWND) -> bool {
             rcNormalPosition: r,
             ..Default::default()
         };
-        let mut ok = false;
-        crate::app_frame::reveal(h, || ok = SetWindowPlacement(h, &wp).is_ok());
-        ok
+        crate::app_frame::show_placed(h, &wp)
     }
 }
 
@@ -1568,9 +1566,7 @@ pub fn run() -> i32 {
             let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
-            crate::app_frame::reveal(h, || {
-                let _ = ShowWindow(h, SW_SHOWNORMAL);
-            });
+            crate::app_frame::show_first(h);
         }
         let _ = UpdateWindow(h);
         let _ = SetTimer(Some(h), T_INIT, 15, None);

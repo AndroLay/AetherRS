@@ -1170,7 +1170,7 @@ pub fn run() -> i32 {
             let x = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
             let y = wa.top + ((wa.bottom - wa.top) - hh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
-            app_frame::reveal(h, || { let _ = ShowWindow(h, SW_SHOWNORMAL); });
+            app_frame::show_first(h);
         } else {
             let _ = ShowWindow(h, SW_SHOW);
         }

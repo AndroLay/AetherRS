@@ -1093,6 +1093,10 @@ pub unsafe extern "system" fn win_event_proc(
         pills_hide_for(); // app dipulihkan dari dok
     }
     if ev == EVENT_SYSTEM_FOREGROUND && is_win && has_h {
+        // Uploads and Open: File Explorer stands in for the Windows dialog (Settings > File Explorer).
+        if FILES_OWN.get() && ini_int("files", "picker", 1) != 0 {
+            crate::files::picker::watch(h);
+        }
         center_stuck_system_dialog(h);
     }
     if ev == EVENT_SYSTEM_FOREGROUND || ev == EVENT_SYSTEM_MINIMIZESTART || ev == EVENT_SYSTEM_MINIMIZEEND {

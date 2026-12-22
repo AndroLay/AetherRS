@@ -420,9 +420,57 @@ const EP_COMMANDS_VIEW: GUID = GUID::from_u128(0x21f7c32d_eeaa_439b_bb51_37b96fd
 /// SID_ExplorerPaneVisibility (shlguid.h); not in the windows crate.
 const SID_EXPLORER_PANE_VISIBILITY: GUID = GUID::from_u128(0xe07010ec_bc17_44c0_97b0_46c7c95b9edc);
 
+#[windows::core::implement(windows::Win32::UI::Shell::ICommDlgBrowser)]
+struct FmPickFilter;
+
+impl windows::Win32::UI::Shell::ICommDlgBrowser_Impl for FmPickFilter_Impl {
+    fn OnDefaultCommand(&self, ppshv: windows::core::Ref<windows::Win32::UI::Shell::IShellView>) -> windows::core::Result<()> {
+        // Enter or double-click: files go to the waiting app; S_FALSE lets the view open a folder itself.
+        let files: Vec<String> = ppshv
+            .ok()
+            .and_then(|v| v.cast::<IFolderView2>())
+            .and_then(|v| unsafe { v.GetSelection(false) })
+            .map(|a| paths_of(&a))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| std::path::Path::new(p).is_file())
+            .collect();
+        if crate::files::picker::accept(files) {
+            return Ok(());
+        }
+        Err(windows::core::Error::from_hresult(windows::Win32::Foundation::S_FALSE))
+    }
+
+    fn OnStateChange(&self, _ppshv: windows::core::Ref<windows::Win32::UI::Shell::IShellView>, _change: u32) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn IncludeObject(&self, ppshv: windows::core::Ref<windows::Win32::UI::Shell::IShellView>, pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> windows::core::Result<()> {
+        use windows::Win32::UI::Shell::{IShellFolder, SHCreateItemWithParent, SIGDN_PARENTRELATIVEPARSING};
+        use windows::Win32::System::SystemServices::SFGAO_FOLDER;
+        let show = (|| unsafe {
+            let folder: IShellFolder = ppshv.ok().ok()?.cast::<windows::Win32::UI::Shell::IFolderView>().ok()?.GetFolder().ok()?;
+            let it: IShellItem = SHCreateItemWithParent(None, &folder, pidl).ok()?;
+            if it.GetAttributes(SFGAO_FOLDER).is_ok_and(|a| a.0 & SFGAO_FOLDER.0 != 0) {
+                return Some(true);
+            }
+            let n = it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok()?;
+            let name = n.to_string().ok();
+            CoTaskMemFree(Some(n.0 as *const c_void));
+            Some(crate::files::picker::allows(&name?))
+        })();
+        if show == Some(false) {
+            return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::S_FALSE));
+        }
+        Ok(())
+    }
+}
+
 #[windows::core::implement(IServiceProvider)]
 struct FmSite {
     vis: IExplorerPaneVisibility,
+    /// Hides files another app's filter doesn't allow; only while choosing a file for that app.
+    pick: Option<windows::Win32::UI::Shell::ICommDlgBrowser>,
     filter: crate::files::filter::FilterText,
 }
 
@@ -435,6 +483,10 @@ impl IServiceProvider_Impl for FmSite_Impl {
         if unsafe { sid.as_ref() } == Some(&SID_EXPLORER_PANE_VISIBILITY) {
             return unsafe { self.vis.query(riid, ppv) }.ok();
         }
+        // SID_SExplorerBrowserFrame
+        if let (Some(p), true) = (&self.pick, unsafe { sid.as_ref() } == Some(&windows::Win32::UI::Shell::ICommDlgBrowser::IID)) {
+            return unsafe { p.query(riid, ppv) }.ok();
+        }
         Err(E_NOINTERFACE.into())
     }
 }
@@ -442,7 +494,7 @@ impl IServiceProvider_Impl for FmSite_Impl {
 /// Attach the pane site to the IExplorerBrowser (before Initialize).
 pub(crate) fn panes_attach(eb: &IExplorerBrowser, filter: crate::files::filter::FilterText) {
     let vis: IExplorerPaneVisibility = FmPanes { site: filter.clone() }.into();
-    let site: IServiceProvider = FmSite { vis, filter }.into();
+    let site: IServiceProvider = FmSite { vis, pick: crate::files::picker::active().then(|| FmPickFilter.into()), filter }.into();
     if let Ok(ows) = eb.cast::<IObjectWithSite>() {
         let _ = unsafe { ows.SetSite(&site) };
     }
@@ -764,11 +816,13 @@ fn sep(menu: HMENU) {
 // ---- Explorer contextual commands (2026-11-24): Undo, Share, ZIP, Extract, background, rotate ----
 
 /// File paths of the selected items (unquoted). Items without a path (virtual) are skipped.
-fn selected_paths(w: &mut FmWin) -> Vec<String> {
+pub(crate) fn selected_paths(w: &mut FmWin) -> Vec<String> {
+    let Some(fv) = folder_view(w) else { return Vec::new() };
+    unsafe { fv.GetSelection(false) }.map(|a| paths_of(&a)).unwrap_or_default()
+}
+
+fn paths_of(arr: &IShellItemArray) -> Vec<String> {
     let mut out = Vec::new();
-    let Some(fv) = folder_view(w) else { return out };
-    let Ok(arr) = (unsafe { fv.GetSelection(false) }) else { return out };
-    let arr: IShellItemArray = arr;
     let n = unsafe { arr.GetCount() }.unwrap_or(0);
     for i in 0..n {
         if let Ok(it) = unsafe { arr.GetItemAt(i) } {

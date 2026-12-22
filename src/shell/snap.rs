@@ -206,6 +206,7 @@ fn is_zoomed(w: HWND) -> bool {
 /// Area kerja monitor `w`, `GetWindowRect`, dan bingkai tak terlihat (`DWMWA_EXTENDED_FRAME_BOUNDS`).
 /// Mengembalikan `None` bila info monitor tidak terbaca. Bila atribut DWM gagal, bingkai = `GetWindowRect`.
 fn monitor_and_frame(w: HWND) -> Option<(RECT, RECT, RECT)> {
+    aether_core::motion::finish_glide(w);
     let mut mi = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -428,17 +429,7 @@ fn snap_place(w: HWND, state: i32) {
         b: wr.bottom - fr.bottom,
     };
     let rc = w12_snap_rect(wk, state, inset);
-    unsafe {
-        let _ = SetWindowPos(
-            w,
-            None,
-            rc.l,
-            rc.t,
-            rc.r - rc.l,
-            rc.b - rc.t,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
+    aether_core::motion::glide_to(w, None, rc.l, rc.t, rc.r - rc.l, rc.b - rc.t, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 /// Hitung grid untuk `n` jendela: kolom = ceil(sqrt(n)), baris = ceil(n / kolom).
@@ -515,9 +506,7 @@ pub fn tile_all_windows() {
         let y = t as i32 - it;
         let cx = (r - l) as i32 + il + ir;
         let cy = (b - t) as i32 + it + ib;
-        unsafe {
-            let _ = SetWindowPos(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+        aether_core::motion::glide_to(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
         snap_set(w, saved, Some(*f));
     }
     log(&format!("tata jendela: {} jendela disusun dalam grid", wins.len()));
@@ -713,17 +702,7 @@ pub fn snap_key(vk: i32) {
         if next == W12SN_RESTORED {
             let (had_restore, r) = snap_with(w, |sl| (sl.has_restore, sl.restore));
             if had_restore && cur != W12SN_MIN {
-                unsafe {
-                    let _ = SetWindowPos(
-                        w,
-                        None,
-                        r.left,
-                        r.top,
-                        r.right - r.left,
-                        r.bottom - r.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
+                aether_core::motion::glide_to(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 snap_with(w, |sl| sl.has_restore = false);
             }
         } else {
@@ -798,17 +777,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
     rc.top -= fr.top - wr.top;
     rc.right += wr.right - fr.right;
     rc.bottom += wr.bottom - fr.bottom;
-    unsafe {
-        let _ = SetWindowPos(
-            w,
-            None,
-            rc.left,
-            rc.top,
-            rc.right - rc.left,
-            rc.bottom - rc.top,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
+    aether_core::motion::glide_to(w, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
     // bukan RESTORED: Win+↓ memulihkan rect semula
     // Kuadran memakai keadaan kuadran (Win+panah berikutnya bergerak antarkuadran); lainnya kiri/kanan.
     let next = match layout - SNL_LEFT {
@@ -1220,17 +1189,7 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
     rc.top -= fr.top - wr.top;
     rc.right += wr.right - fr.right;
     rc.bottom += wr.bottom - fr.bottom;
-    unsafe {
-        let _ = SetWindowPos(
-            w,
-            Some(HWND_TOP),
-            rc.left,
-            rc.top,
-            (rc.right - rc.left).max(160),
-            (rc.bottom - rc.top).max(120),
-            SWP_NOACTIVATE,
-        );
-    }
+    aether_core::motion::glide_to(w, Some(HWND_TOP), rc.left, rc.top, (rc.right - rc.left).max(160), (rc.bottom - rc.top).max(120), SWP_NOACTIVATE);
     let next = if (frac[2] - 0.5).abs() < 0.02 && (frac[3] - 0.5).abs() < 0.02 {
         W12SN_TL
     } else if (frac[0] - 0.5).abs() < 0.02 && (frac[3] - 0.5).abs() < 0.02 {
@@ -1385,6 +1344,7 @@ fn snap_drag_tick() {
 
 /// Start monitoring window drag (`EVENT_SYSTEM_MOVESIZESTART`) to show the top Snap Layouts Bar.
 pub fn snap_drag_start(w: HWND) {
+    aether_core::motion::cancel_glide(w);
     if !SHELL_MODE.get() || w.0.is_null() || !is_task_window(w) {
         return;
     }

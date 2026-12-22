@@ -301,6 +301,10 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     if !file_path.is_file() {
         return false;
     }
+    // Choosing a file for another app: hand it over instead of opening it.
+    if crate::files::picker::active() {
+        return crate::files::picker::accept(vec![file_path.to_string_lossy().into_owned()]);
+    }
     let ext = file_path
         .extension()
         .and_then(|e| e.to_str())

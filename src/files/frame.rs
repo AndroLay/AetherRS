@@ -469,6 +469,9 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     // Esc in a result view (flat view / search): back to the folder.
+    if vk == VK_ESCAPE.0 as u32 && plain && !in_text && crate::files::picker::cancel() {
+        return true;
+    }
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text {
         if crate::files::flat::leave(w) {
             return true;
@@ -824,6 +827,16 @@ pub fn fm_main() -> i32 {
         unsafe { OleUninitialize() };
         return 0;
     }
+    // `--pick <window>`: stand in for another app's Open dialog, in a process of its own.
+    let pick = if first_arg.as_deref() == Some("--pick") {
+        let arg = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+        match crate::files::picker::begin(&arg) {
+            Some(folder) => Some(folder),
+            None => return 1,
+        }
+    } else {
+        None
+    };
     crate::files::extras::pane_settings_load();
     let icc = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -840,7 +853,11 @@ pub fn fm_main() -> i32 {
     let empty = to_wide_z("");
 
     // SAFETY: mutex_name lives until the end of the function.
-    let created = unsafe { CreateMutexW(None, false, pcw(&mutex_name)) };
+    let created = if pick.is_some() {
+        Err(windows::core::Error::empty())
+    } else {
+        unsafe { CreateMutexW(None, false, pcw(&mutex_name)) }
+    };
     // SAFETY: GetLastError is read right after CreateMutexW, with no other API call in between.
     let already = created.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let mutex: Option<HANDLE> = created.ok();
@@ -912,7 +929,8 @@ pub fn fm_main() -> i32 {
         let _ = RegisterClassExW(&mc);
     }
     // SAFETY: the message class name is already registered; the buffer lives for the call.
-    let msg_wnd = unsafe {
+    // The picker has none, so folders opened meanwhile still go to the real File Explorer.
+    let msg_wnd = if pick.is_some() { None } else { unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             pcw(&msg_cls),
@@ -929,11 +947,20 @@ pub fn fm_main() -> i32 {
         )
     }
     .ok()
-    .filter(|h| !h.0.is_null());
+    .filter(|h| !h.0.is_null()) };
 
     fm_search_init();
     let cmd = from_wide(command_line_units());
-    if fm_open_from_command_line(&cmd) {
+    if let Some(folder) = &pick {
+        match fm_open(Some(folder.as_str()), false) {
+            Some(h) => {
+                crate::files::picker::attach(h);
+                crate::files::app::fm_with_win(h, |w| crate::files::app::fm_layout(w));
+                fm_run_loop();
+            }
+            None => return 1,
+        }
+    } else if fm_open_from_command_line(&cmd) {
         fm_run_loop();
     } else {
         fm_fallback_explorer(&cmd);

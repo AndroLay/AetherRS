@@ -9,8 +9,10 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Theme from AetherRS Settings (`[shell] theme`: dark by default, or light, or follow Windows).
+/// Every app asks this at startup and when settings change, so the animation preset is picked up here too.
 pub fn want_dark() -> bool {
     let st = crate::ini::IniStore::new();
+    crate::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
     match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
@@ -92,19 +94,61 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
             rcNormalPosition: r,
             ..Default::default()
         };
-        let mut ok = false;
-        reveal(h, || ok = SetWindowPlacement(h, &wp).is_ok());
-        ok
+        show_placed(h, &wp)
     }
 }
 
-/// Show a new top-level window already painted (see `reveal`). Use instead of `ShowWindow(h, SW_SHOW)`
-/// for the first show of an app window.
+/// Show a new top-level window already painted, with Windows' normal opening animation. Use instead of
+/// `ShowWindow(h, SW_SHOW)` for the first show of an app window.
+///
+/// The first frame is painted while the window is cloaked and not yet active, then the window is shown for
+/// real: Windows plays its opening animation over a finished window, never over a blank one.
 pub fn show_first(h: HWND) {
-    reveal(h, || {
-        // SAFETY: h is a window owned by the calling thread.
-        let _ = unsafe { ShowWindow(h, SW_SHOW) };
-    });
+    // SAFETY: h is a window owned by the calling thread.
+    unsafe {
+        if crate::anim::is_enabled() {
+            reveal_hidden(h);
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = UpdateWindow(h);
+        } else {
+            reveal(h, || {
+                let _ = ShowWindow(h, SW_SHOW);
+            });
+        }
+    }
+}
+
+/// Paint `h` once while it is invisible (warms up fonts, icons, and layout), leaving it hidden.
+fn reveal_hidden(h: HWND) {
+    // SAFETY: h is owned by the calling thread; attributes point to local values.
+    unsafe {
+        let on = BOOL(1);
+        if DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const BOOL as _, 4).is_err() {
+            return;
+        }
+        let _ = ShowWindow(h, SW_SHOWNA);
+        let _ = UpdateWindow(h);
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let off = BOOL(0);
+        let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &off as *const BOOL as _, 4);
+    }
+}
+
+/// `SetWindowPlacement` for the first show, painted and animated like `show_first`.
+pub fn show_placed(h: HWND, wp: &WINDOWPLACEMENT) -> bool {
+    // SAFETY: h is a window owned by the calling thread; wp is a valid placement.
+    unsafe {
+        if crate::anim::is_enabled() && wp.showCmd == SW_SHOWNORMAL.0 as u32 {
+            let hidden = WINDOWPLACEMENT { showCmd: SW_HIDE.0 as u32, ..*wp };
+            if SetWindowPlacement(h, &hidden).is_ok() {
+                show_first(h);
+                return true;
+            }
+        }
+        let mut ok = false;
+        reveal(h, || ok = SetWindowPlacement(h, wp).is_ok());
+        ok
+    }
 }
 
 /// Cloak `h`, run `show` (ShowWindow / SetWindowPlacement), paint the first frame synchronously, then

@@ -103,7 +103,7 @@ fn clp_open() {
             &pref as *const u32 as *const _,
             std::mem::size_of::<u32>() as u32,
         );
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        aether_core::motion::popup_show(hwnd, true, 12);
         let _ = SetForegroundWindow(hwnd);
     }
 }

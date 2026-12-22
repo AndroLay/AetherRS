@@ -443,7 +443,12 @@ fn on_destroy(h: HWND) -> LRESULT {
             }
             None
         }).collect();
-        crate::files::tags::save_session(&paths);
+        // Choosing a file for another app must not replace the tabs of the real File Explorer.
+        if crate::files::picker::active() {
+            crate::files::picker::frame_closed();
+        } else {
+            crate::files::tags::save_session(&paths);
+        }
         for t in w.tab.iter_mut().take(n) {
             fm_tab_destroy(t);
         }

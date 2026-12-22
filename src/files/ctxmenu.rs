@@ -91,6 +91,12 @@ fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
     if class_name(focused).eq_ignore_ascii_case("Edit") {
         return false;
     }
+    if crate::files::picker::active() {
+        let sel = fm_with_win(frame_hwnd, crate::files::extras::selected_paths).unwrap_or_default();
+        if sel.len() > 1 {
+            return crate::files::picker::accept(sel);
+        }
+    }
     let sv = fm_with_win(frame_hwnd, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten();
     let Some(sv) = sv else { return false };
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };

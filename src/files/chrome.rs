@@ -352,7 +352,10 @@ pub(crate) fn geo(w: &FmWin) -> Geo {
 /// Content area (IExplorerBrowser): between the top bar and the status bar.
 pub(crate) fn body_rect(w: &FmWin) -> RECT {
     let g = geo(w);
-    RECT { left: 0, top: g.bar_h.min(g.ch), right: g.cw, bottom: g.split_top.max(g.bar_h.min(g.ch)) }
+    let top = g.bar_h.min(g.ch);
+    // While choosing a file for another app, the Open/Cancel bar sits below the file view.
+    let pick = if crate::files::picker::active() { px(crate::files::picker::BAR_DIP, g.dpi) } else { 0 };
+    RECT { left: 0, top, right: g.cw, bottom: (g.split_top - pick).max(top) }
 }
 
 fn tab_rect(g: &Geo, i: i32) -> RECT {
