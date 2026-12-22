@@ -1298,7 +1298,7 @@ pub(crate) fn drop_msg(lp: LPARAM) {
 pub(crate) fn fmt_size(b: u64) -> String {
     const U: [&str; 5] = ["byte", "KB", "MB", "GB", "TB"];
     if b < 1024 {
-        return format!("{b} byte");
+        return format!("{b} byte{}", if b == 1 { "" } else { "s" });
     }
     let mut v = b as f64;
     let mut i = 0;
