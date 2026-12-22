@@ -117,6 +117,7 @@ impl Encoding {
 enum Eol {
     Crlf,
     Lf,
+    Cr,
 }
 
 impl Eol {
@@ -124,6 +125,7 @@ impl Eol {
         match self {
             Eol::Crlf => "Windows (CRLF)",
             Eol::Lf => "Unix (LF)",
+            Eol::Cr => "Old Mac (CR)",
         }
     }
 }
@@ -251,7 +253,24 @@ fn decode_bytes(raw: &[u8]) -> (String, Encoding, Eol) {
         std::str::from_utf8(raw).ok().map(|s| (s.to_string(), Encoding::Utf8))
     };
     let (decoded, enc) = decoded.unwrap_or_else(|| (ansi_to_string(raw), Encoding::Ansi));
-    let eol = if decoded.contains("\r\n") || !decoded.contains('\n') { Eol::Crlf } else { Eol::Lf };
+    // The dominant line ending is kept on save; minority line endings are normalized to it.
+    let (mut crlf, mut lf, mut cr) = (0usize, 0usize, 0usize);
+    let bytes = decoded.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            if i > 0 && bytes[i - 1] == b'\r' { crlf += 1 } else { lf += 1 }
+        } else if b == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+            cr += 1;
+        }
+    }
+    // Ties go to CRLF, the Windows default; files with no line breaks are saved as CRLF.
+    let eol = if crlf >= lf && crlf >= cr {
+        Eol::Crlf
+    } else if lf >= cr {
+        Eol::Lf
+    } else {
+        Eol::Cr
+    };
     // Normalize to \r\n for Win32 EDIT.
     let norm = decoded.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
     (norm, enc, eol)
@@ -294,6 +313,7 @@ fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) 
     let normalized = match eol {
         Eol::Crlf => text_crlf.to_string(),
         Eol::Lf => text_crlf.replace("\r\n", "\n"),
+        Eol::Cr => text_crlf.replace("\r\n", "\r"),
     };
     let utf16 = |bom: [u8; 2], be: bool| {
         let mut out = bom.to_vec();
@@ -318,15 +338,58 @@ fn encode_text(text_crlf: &str, enc: Encoding, eol: Eol) -> (Vec<u8>, Encoding) 
     }
 }
 
-/// Writes through a temporary file so a failed save never leaves a truncated file.
+/// Saves through a temporary file in the same folder and swaps it in with ReplaceFileW, which keeps
+/// the target's attributes, ACLs and alternate streams. Symlinks are resolved first so the link keeps
+/// pointing at the same file. A file with other hard links is written in place, because a swap would
+/// leave the other links on the old content. If the swap is refused (read-only folder, network share)
+/// the file is also written in place. The temp file never outlives the call.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    if !target.exists() || hard_link_count(&target) > 1 {
+        return std::fs::write(&target, bytes);
+    }
+    let mut tmp = target.as_os_str().to_owned();
     tmp.push(".tmp-save");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let swapped = std::fs::write(&tmp, bytes).and_then(|_| replace_file(&target, &tmp));
+    let _ = std::fs::remove_file(&tmp);
+    match swapped {
+        Ok(()) => Ok(()),
+        Err(_) => std::fs::write(&target, bytes),
+    }
+}
+
+fn replace_file(target: &Path, replacement: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+    let t = wide(target);
+    let r = wide(replacement);
+    unsafe {
+        windows::Win32::Storage::FileSystem::ReplaceFileW(
+            windows::core::PCWSTR(t.as_ptr()),
+            windows::core::PCWSTR(r.as_ptr()),
+            windows::core::PCWSTR::null(),
+            windows::Win32::Storage::FileSystem::REPLACE_FILE_FLAGS(0),
+            None,
+            None,
+        )
+    }
+    .map_err(std::io::Error::other)
+}
+
+/// Number of directory entries pointing at the file; 1 when it cannot be read.
+fn hard_link_count(path: &Path) -> u32 {
+    use std::os::windows::io::AsRawHandle;
+    let Ok(file) = std::fs::File::open(path) else { return 1 };
+    let mut info = windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
+    let handle = windows::Win32::Foundation::HANDLE(file.as_raw_handle());
+    match unsafe { windows::Win32::Storage::FileSystem::GetFileInformationByHandle(handle, &mut info) } {
+        Ok(()) => info.nNumberOfLinks,
+        Err(_) => 1,
+    }
 }
 
 fn read_edit_text(edit: HWND) -> String {

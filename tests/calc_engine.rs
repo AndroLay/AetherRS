@@ -462,3 +462,10 @@ fn graph_expression_eval() {
     assert!(eval_graph_expr("1/0", 1.0).is_none() || eval_graph_expr("1/0", 1.0).unwrap().is_infinite());
     assert_eq!(eval_graph_expr("(x", 1.0), None);
 }
+
+#[test]
+fn non_finite_results_have_their_own_messages() {
+    assert_eq!(fmt_num(f64::INFINITY), "Overflow");
+    assert_eq!(fmt_num(f64::NEG_INFINITY), "Overflow");
+    assert_eq!(fmt_num(f64::NAN), "Result is undefined");
+}
