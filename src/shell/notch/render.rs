@@ -74,7 +74,9 @@ fn nt_chip(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, on: bool) {
     }
     nt_hover(l, t, r, b, rad, id);
     let c = if on { p.accent_ink } else { p.text };
-    wf_text_c(s, TF_XS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
+    // long labels are shortened to the chip so they never run into the next chip
+    let label = nt_fit(s, TF_XS.borrow().as_ref(), (r - l - sf(8.0)).max(sf(8.0)));
+    wf_text_c(&label, TF_XS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
 }
 
 // Labeled pill button (w12notch.inc:452-459).
@@ -88,7 +90,8 @@ fn nt_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent: bool) {
     }
     nt_hover(l, t, r, b, rad, id);
     let c = if accent { rgba(255, 255, 255, 1.0) } else { p.text };
-    wf_text_c(s, TF_SS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
+    let label = nt_fit(s, TF_SS.borrow().as_ref(), (r - l - sf(8.0)).max(sf(8.0)));
+    wf_text_c(&label, TF_SS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
 }
 
 // Flat progress bar; frac < 0 means empty (w12notch.inc:461-467).
@@ -841,7 +844,10 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let bat = HAS_BAT.get() && BAT.get() >= 0;
     let low = bat && !CHARGING.get() && BAT.get() <= 15;
     let net_lbl = if bat && CHARGING.get() { format!("{nt} \u{26A1}") } else { nt.to_string() };
-    nt_text_r(&net_lbl, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(26.0), p.sub);
+    // the network label shares the header row with the title: shorten it instead of overlapping
+    let net_max = sys_net_label_max(l, r, pad, sf(68.0), sf(6.0));
+    let net_show = nt_fit(&net_lbl, TF_XS.borrow().as_ref(), net_max);
+    nt_text_r(&net_show, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(26.0), p.sub);
 
     let lb = ["CPU", "RAM", "GPU", "Bat"];
     let val = [CPU.get(), RAM.get(), GPU.get(), if bat { BAT.get() as f32 } else { -1.0 }];
@@ -861,10 +867,10 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let chip_t = b - pad - sf(22.0);
     let chip_b = b - pad;
     let gap = sf(6.0);
-    let cw = ((r - l) - pad * 2.0 - gap) * 0.5;
     let al = if NOTCH_ALWAYS.get() { "Pinned" } else { "Auto-hide" };
-    nt_chip(l + pad, chip_t, l + pad + cw, chip_b, al, NI_SYS_ALWAYS, NOTCH_ALWAYS.get());
-    nt_chip(l + pad + cw + gap, chip_t, r - pad, chip_b, "Media", NI_SYS_MEDIA, NOTCH_LIVE.get());
+    let chips = sys_chip_cols(l, r, pad, gap);
+    nt_chip(chips[0].0, chip_t, chips[0].1, chip_b, al, NI_SYS_ALWAYS, NOTCH_ALWAYS.get());
+    nt_chip(chips[1].0, chip_t, chips[1].1, chip_b, "Media", NI_SYS_MEDIA, NOTCH_LIVE.get());
 }
 
 // Timer tab: large ring, remaining time, duration, and Start/Stop button (NtTimerTab, w12notch.inc:717-749).
@@ -1254,7 +1260,8 @@ fn nt_draw_open(w: f32, h: f32) {
     let tab = NT_TAB.get();
     let on_set = NT_SET.get();
     let shelf_n = NT_SHELF.borrow().len();
-    let notif_n = NT_NOTIF_RECENT.borrow().len();
+    // badge follows the worker history, so dismissed items stop counting
+    let notif_n = super::notif_worker::history_len();
     let mut x = pad;
     let btn_w = sf(34.0);
     for &(tid, g) in &TABS {
@@ -1302,13 +1309,10 @@ fn nt_draw_open(w: f32, h: f32) {
     if NT_SET.get() {
         nt_settings_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_HOME {
-        let gap = sf(10.0);
-        let avail = w - 2.0 * pad - 2.0 * gap;
-        let w1 = avail * 1.42 / 3.42;
-        let w2 = avail / 3.42;
-        nt_home_media(pad, b0, pad + w1, b1);
-        nt_home_timer(pad + w1 + gap, b0, pad + w1 + gap + w2, b1);
-        nt_home_sys(pad + w1 + 2.0 * gap + w2, b0, w - pad, b1);
+        let cols = home_columns(w, pad, sf(10.0));
+        nt_home_media(cols[0].0, b0, cols[0].1, b1);
+        nt_home_timer(cols[1].0, b0, cols[1].1, b1);
+        nt_home_sys(cols[2].0, b0, cols[2].1, b1);
     } else if tab == NTT_SHELF {
         nt_shelf_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_TIMER {
@@ -1668,7 +1672,6 @@ fn nt_act(id: i32) {
     }
     if id == NI_NOTIF_CLEAR {
         super::notif_worker::clear_notifications();
-        NT_NOTIF_RECENT.borrow_mut().clear();
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_NOTIF_EXPANDED.set(0);
         NT_NOTIF_SCROLL.set(0.0);
