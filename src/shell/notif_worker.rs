@@ -71,7 +71,16 @@ const MAX_HISTORY: usize = 50;
 static NEXT_NOTIF_ID: AtomicU64 = AtomicU64::new(1);
 static HISTORY: Mutex<VecDeque<NotifRecord>> = Mutex::new(VecDeque::new());
 static DISMISSED_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Upper bound for remembered dismissals; the set is cleared when full so it cannot grow forever.
+const MAX_DISMISSED_KEYS: usize = 512;
 static PENDING_WIN_REMOVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn remember_dismissed(dk: &mut HashSet<String>, key: String) {
+    if dk.len() >= MAX_DISMISSED_KEYS {
+        dk.clear();
+    }
+    dk.insert(key);
+}
 
 /// Convert Unix epoch milliseconds into Windows FILETIME (100ns UTC ticks since 1601-01-01) and local stamp.
 fn epoch_ms_to_stamp(epoch_ms: i64) -> String {
@@ -179,7 +188,7 @@ pub fn dismiss_notification(id: u64) {
     }
     if !removed_key.is_empty() {
         if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            dk.insert(removed_key);
+            remember_dismissed(&mut dk, removed_key);
         }
     }
     if removed_win_id != 0 {
@@ -266,7 +275,9 @@ pub fn clear_notifications() {
     }
     if !keys.is_empty() {
         if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            dk.extend(keys);
+            for k in keys {
+                remember_dismissed(&mut dk, k);
+            }
         }
     }
     if !win_ids.is_empty() {
@@ -350,17 +361,19 @@ fn exe_stem_of_pid(pid: u32) -> Option<String> {
 /// Interactively focus or launch the source application of a notification.
 /// Handles NectarLink desktop/tray activation, running Win32/UWP/Electron windows, Windows Security,
 /// and `shell:AppsFolder\<aumid>` cleanly — never falling back to broken `ms-actioncenter:`.
-pub fn open_notification_app(app: &str, aumid: &str) {
-    open_notification_source(app, aumid, "");
+pub fn open_notification_app(app: &str, aumid: &str) -> bool {
+    open_notification_source(app, aumid, "")
 }
 
-pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
+/// Returns false when there is no running window and no launch target left,
+/// so the caller can tell the user the app is no longer installed.
+pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
     let is_nl = source.eq_ignore_ascii_case("nectarlink")
         || aumid.to_ascii_lowercase().contains("nectarlink")
         || app.to_ascii_lowercase().contains("nectarlink");
     if is_nl {
         launch_nectarlink();
-        return;
+        return true;
     }
 
     let app_low = app.trim().to_ascii_lowercase();
@@ -406,7 +419,7 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
                         let _ = unsafe { ShowWindow(h, SW_RESTORE) };
                     }
                     super::core_c3::activate_window(h);
-                    return;
+                    return true;
                 }
             }
             h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
@@ -416,19 +429,21 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) {
     // 2. Special Windows Security toast handler.
     if aumid_low.contains("securitycenter") || aumid_low.contains("defender") || app_low.contains("windows security") {
         super::hotkeys::shell_open("windowsdefender:");
-        return;
+        return true;
     }
 
     // 3. Launch via AppsFolder AUMID if available.
     if !aumid.is_empty() {
         super::hotkeys::shell_open(&format!("shell:AppsFolder\\{aumid}"));
-        return;
+        return true;
     }
 
     // 4. Fallback: try direct launch if app string looks like a path or URI.
     if !app.trim().is_empty() && (app.contains('\\') || app.contains(':')) {
         super::hotkeys::shell_open(app.trim());
+        return true;
     }
+    false
 }
 
 fn wake() {
