@@ -140,6 +140,8 @@ struct AppState {
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     msg_settings: u32,
+    /// The camera was released because the window was minimized; reopen it on restore.
+    resume_cam: bool,
 }
 
 thread_local! {
@@ -534,6 +536,27 @@ impl AppState {
             None => self.say("Video recording isn't available on this PC"),
         }
         self.redraw();
+    }
+
+    /// Minimized: let go of the camera so its light goes off. A recording keeps it.
+    /// Returns true when the caller should stop the frame timer.
+    fn suspend_capture(&mut self) -> bool {
+        if self.reader.is_none() || self.rec.is_some() {
+            return false;
+        }
+        self.reader = None;
+        self.resume_cam = true;
+        true
+    }
+
+    /// Restored: open the camera again. Returns true when a preview is running again.
+    fn resume_capture(&mut self) -> bool {
+        if !std::mem::take(&mut self.resume_cam) {
+            return false;
+        }
+        let idx = self.cam_idx;
+        self.open_camera(idx);
+        self.reader.is_some()
     }
 
     fn stop_recording(&mut self) {
@@ -1021,16 +1044,25 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             WM_ERASEBKGND => LRESULT(1),
             WM_SIZE => {
                 if wp.0 == 1 {
+                    // SIZE_MINIMIZED: no frames are needed while hidden.
                     Canvas::release_cached_and_trim();
+                    if with(|s| s.suspend_capture()) == Some(true) {
+                        let _ = KillTimer(Some(h), TIMER_FRAME);
+                    }
                     return LRESULT(0);
                 }
                 let pw = (lp.0 & 0xFFFF) as u16 as f32;
                 let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
-                with(|s| {
+                let resumed = with(|s| {
                     s.w = (pw / s.scale).max(1.0);
                     s.h = (ph / s.scale).max(1.0);
+                    let on = s.resume_capture();
                     s.redraw();
+                    on
                 });
+                if resumed == Some(true) {
+                    SetTimer(Some(h), TIMER_FRAME, 33, None);
+                }
                 LRESULT(0)
             }
             WM_DPICHANGED => {
@@ -1281,6 +1313,7 @@ pub fn run() -> i32 {
         hits: Vec::new(),
         tracking: false,
         msg_settings: settings_msg(),
+        resume_cam: false,
     });
     st.open_camera(0);
     STATE.with(|c| *c.borrow_mut() = Some(st));
