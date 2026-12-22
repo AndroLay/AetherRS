@@ -209,6 +209,34 @@ pub fn qs_vlayout(dpi: i32, work_h: i32, has_bri: bool) -> QsVLayout {
     QsVLayout { vp_top, vp_h, content_h, tail, total_h: vp_top + vp_h + tail }
 }
 
+/// Vertical rects of the Quick Settings footer in px: divider line, volume row, optional
+/// brightness row and the audio output row. `sc` scales a design value to px (the shell passes
+/// `sd`, tests pass their own DPI scale), so drawing and hit testing read the same numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QsFooterRects {
+    pub div_y: i32,
+    pub vol: (i32, i32),
+    pub bri: Option<(i32, i32)>,
+    pub audio: (i32, i32),
+}
+
+pub fn qs_footer_rects(sc: impl Fn(i32) -> i32, vp_b: i32, has_bri: bool) -> QsFooterRects {
+    let div_y = vp_b + sc(QS_VGAP);
+    let mut y = div_y + 1 + sc(QS_VGAP);
+    let vol = (y, y + sc(QS_ROWH));
+    y += sc(QS_ROWH);
+    let bri = if has_bri {
+        y += sc(4);
+        let r = (y, y + sc(QS_ROWH));
+        y += sc(QS_ROWH);
+        Some(r)
+    } else {
+        None
+    };
+    y += sc(QS_VGAP);
+    QsFooterRects { div_y, vol, bri, audio: (y, y + sc(QS_AUDH)) }
+}
+
 /// Slider track (left, right) in px for a row of content width `cw`; the label sits left of it
 /// and the percent text in the last 50 px. Drawing and hit testing both use these columns.
 pub fn qs_slider_cols(dpi: i32, cw: i32) -> (i32, i32) {
@@ -1498,23 +1526,23 @@ pub fn qs_draw(w: f32, h: f32) {
     qs_tiles(cw, vp_t, vp_b);
     qs_clip_pop();
     qs_scroll_bar(w, vp_t, vp_b);
-    let div_y = vp_b + sd(QS_VGAP);
+    // One rect set for drawing and hit testing (QS_VOL_*, QS_BRI_*, audio row).
+    let ft = qs_footer_rects(sd, vp_b, BRI_VAL.get() >= 0);
     fill_rr(
         pad as f32,
-        div_y as f32,
+        ft.div_y as f32,
         (cw - pad) as f32,
-        div_y as f32 + 1.0,
+        ft.div_y as f32 + 1.0,
         0.0,
         c.sep,
         1.0,
     );
-    let mut y = div_y + 1 + sd(QS_VGAP);
-    QS_VOL_T.set(y as f32);
-    QS_VOL_B.set((y + sd(QS_ROWH)) as f32);
+    QS_VOL_T.set(ft.vol.0 as f32);
+    QS_VOL_B.set(ft.vol.1 as f32);
     qs_slider(
         cw,
-        y,
-        y + sd(QS_ROWH),
+        ft.vol.0,
+        ft.vol.1,
         vol_glyph(),
         PAN_ID_VOL_MUTE,
         "Volume",
@@ -1522,18 +1550,16 @@ pub fn qs_draw(w: f32, h: f32) {
         MUTE.get(),
         PAN_ID_VOL_TRACK,
     );
-    y += sd(QS_ROWH);
     QS_BRI_T.set(0.0);
     QS_BRI_B.set(0.0);
-    if BRI_VAL.get() >= 0 {
-        y += sd(4);
-        QS_BRI_T.set(y as f32);
-        QS_BRI_B.set((y + sd(QS_ROWH)) as f32);
+    if let Some((bt, bb)) = ft.bri {
+        QS_BRI_T.set(bt as f32);
+        QS_BRI_B.set(bb as f32);
         // Ikon matahari membuka Pengaturan Tampilan (kecerahan, lampu malam), seperti pintasan di Windows 11.
         qs_slider(
             cw,
-            y,
-            y + sd(QS_ROWH),
+            bt,
+            bb,
             0xE706,
             PAN_ID_BRI_ICON,
             "Brightness",
@@ -1541,8 +1567,6 @@ pub fn qs_draw(w: f32, h: f32) {
             false,
             PAN_ID_BRI_TRACK,
         );
-        y += sd(QS_ROWH);
     }
-    y += sd(QS_VGAP);
-    qs_audio_row(cw, y, y + sd(QS_AUDH));
+    qs_audio_row(cw, ft.audio.0, ft.audio.1);
 }

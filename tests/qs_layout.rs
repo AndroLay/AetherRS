@@ -1,7 +1,7 @@
 //! Vertical layout checks for the Quick Settings panel: tiles, sliders and footer must not overlap,
 //! must stay inside the work area, and scrolling must reach the last tile row.
 //! Run with `cargo test --test qs_layout`. Pure geometry: no window or DirectWrite needed.
-use aether_rs::shell::qs::{qs_vlayout, QsVLayout};
+use aether_rs::shell::qs::{qs_footer_rects, qs_vlayout, QsVLayout};
 
 // 96 = 100%, 120 = 125%, 144 = 150%, 192 = 200%
 const DPIS: [i32; 4] = [96, 120, 144, 192];
@@ -84,6 +84,50 @@ fn slider_track_sits_between_label_and_percent() {
             assert!(l >= label_end, "dpi {dpi} w {w}: track {l} starts inside label ending at {label_end}");
             assert!(r <= pct_start, "dpi {dpi} w {w}: track {r} overlaps percent at {pct_start}");
             assert!(r - l >= px(80, dpi), "dpi {dpi} w {w}: track too short ({})", r - l);
+        }
+    }
+}
+
+#[test]
+fn footer_rects_are_ordered_and_match_the_panel_tail() {
+    for &dpi in &DPIS {
+        let sc = |v: i32| px(v, dpi);
+        for &has_bri in &[false, true] {
+            let vp_b = 300 + sc(10);
+            let ft = qs_footer_rects(sc, vp_b, has_bri);
+            // Divider, volume, brightness and audio rows follow each other without overlap.
+            assert!(ft.div_y > vp_b);
+            assert!(ft.div_y < ft.vol.0 && ft.vol.0 < ft.vol.1);
+            let mut prev = ft.vol.1;
+            if let Some((bt, bb)) = ft.bri {
+                assert!(bt >= prev && bt < bb);
+                assert_eq!(bb - bt, ft.vol.1 - ft.vol.0, "brightness row has the volume row height");
+                prev = bb;
+            } else {
+                assert!(!has_bri);
+            }
+            assert!(ft.audio.0 >= prev && ft.audio.0 < ft.audio.1);
+            assert_eq!(ft.audio.1 - ft.audio.0, sc(52), "audio row height");
+        }
+        // Without brightness the footer is exactly one row shorter than with it.
+        let no = qs_footer_rects(sc, 300, false);
+        let yes = qs_footer_rects(sc, 300, true);
+        assert!(no.bri.is_none() && yes.bri.is_some());
+        assert_eq!(yes.audio.1 - no.audio.1, yes.bri.map(|(a, b)| b - a + sc(4)).unwrap());
+    }
+}
+
+#[test]
+fn footer_ends_where_the_panel_layout_says() {
+    for &dpi in &DPIS {
+        for &wh in &WORK_H {
+            for has_bri in [false, true] {
+                let l = qs_vlayout(dpi, wh, has_bri);
+                let ft = qs_footer_rects(|v| px(v, dpi), l.vp_top + l.vp_h, has_bri);
+                // Only the bottom padding (a few px) may remain below the audio row.
+                let rest = l.total_h - ft.audio.1;
+                assert!((0..=px(16, dpi)).contains(&rest), "bottom padding {rest} at dpi {dpi}");
+            }
         }
     }
 }
