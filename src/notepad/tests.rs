@@ -181,3 +181,45 @@ fn save_into_missing_folder_is_an_error() {
     assert!(write_atomic(&file, b"text").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+#[test]
+fn find_ignores_case_and_keeps_overlaps() {
+    assert_eq!(find_all(&units("Hello hello HELLO"), &units("hello")), vec![0, 6, 12]);
+    assert_eq!(find_all(&units("aaaa"), &units("aa")), vec![0, 1, 2]);
+    assert!(find_all(&units("abc"), &units("abcd")).is_empty());
+    assert!(find_all(&units("abc"), &[]).is_empty());
+}
+
+#[test]
+fn surrogate_pairs_do_not_match_each_other() {
+    // Two different emoji share the high surrogate; they must not count as the same text.
+    let grin = units("\u{1F600}");
+    let smile = units("\u{1F601}");
+    assert!(find_all(&smile, &grin).is_empty());
+    assert_eq!(find_all(&grin, &grin), vec![0]);
+}
+
+#[test]
+fn replace_all_does_not_rematch_its_own_output() {
+    let (out, n) = replace_all_units(&units("ab AB"), &units("ab"), &units("abab"));
+    assert_eq!(String::from_utf16_lossy(&out), "abab abab");
+    assert_eq!(n, 2);
+}
+
+#[test]
+fn replace_all_skips_overlaps_without_panicking() {
+    let (out, n) = replace_all_units(&units("aaa"), &units("aa"), &units("X"));
+    assert_eq!(String::from_utf16_lossy(&out), "Xa");
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn replace_all_with_no_match_is_unchanged() {
+    let (out, n) = replace_all_units(&units("text"), &units("zzz"), &units("y"));
+    assert_eq!(String::from_utf16_lossy(&out), "text");
+    assert_eq!(n, 0);
+}
