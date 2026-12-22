@@ -153,12 +153,12 @@ fn paint_popup(h: HWND, dc: HDC) {
         let borrow = cell.borrow();
         let Some(st) = borrow.as_ref() else { return };
         let (w, hh, dpi) = (st.w, st.h, st.dpi);
-        let bg = if st.dark { 0x24262E } else { 0xFCFCFE };
-        let border = if st.dark { 0x3A3D4A } else { 0xDCE1EB };
-        let hov = if st.dark { 0x333745 } else { 0xEDF2FA };
-        let sep_c = if st.dark { 0x363946 } else { 0xE5E9F2 };
+        let bg = if st.dark { 0x2A2A2E } else { 0xFCFCFD };
+        let border = if st.dark { 0x3F3F45 } else { 0xDADCE2 };
+        let hov = if st.dark { 0x3A3A40 } else { 0xEBEDF1 };
+        let sep_c = if st.dark { 0x3F3F45 } else { 0xE2E4E9 };
         let fg = if st.dark { 0xF5F7FA } else { 0x181B22 };
-        let dim = if st.dark { 0x8F96A8 } else { 0x6F7788 };
+        let dim = if st.dark { 0xACACB5 } else { 0x5B606B };
         let accent = st.accent;
 
         unsafe {

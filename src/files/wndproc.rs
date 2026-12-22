@@ -521,6 +521,7 @@ fn on_destroy(h: HWND) -> LRESULT {
             crate::files::picker::frame_closed();
         } else if !crate::files::frame::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
             crate::files::tags::save_session(&paths);
+            crate::app_frame::save_window(h, crate::files::frame::PLACE_KEY, w.ops.full);
         }
         for t in w.tab.iter_mut().take(n) {
             fm_tab_destroy(t);

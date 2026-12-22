@@ -151,6 +151,9 @@ pub(crate) fn fm_hinstance() -> HINSTANCE {
 }
 
 /// FmOpen (aetherfiles.cpp:385-421). Full window: use the first window. Returns the HWND, or None on failure.
+/// Registry value holding the window size and position.
+pub(crate) const PLACE_KEY: &str = "FilesWindow";
+
 pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     let empty = path.map_or(true, |s| s.is_empty());
     if WINS.borrow().len() >= FM_MAX_WINDOWS {
@@ -235,7 +238,11 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             fm_navigate_to(&mut w, s, select);
         }
     }
-    crate::app_frame::show_first(h);
+    // The first window returns to where the last one was closed; further ones cascade from Windows' default.
+    let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::picker::active();
+    if !(own && WINS.borrow().len() == 1 && crate::app_frame::restore_window(h, PLACE_KEY)) {
+        crate::app_frame::show_first(h);
+    }
     if let Ok(mut w) = rc.try_borrow_mut() {
         fm_focus(&w);
         if let Some(t) = fm_active(&mut w) {
