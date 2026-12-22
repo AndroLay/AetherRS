@@ -103,7 +103,32 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
     exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
 }
 
+/// Lowercase with Latin diacritics removed (e-acute -> e, n-tilde -> n), so "resume" finds "Resume" with accents.
+fn fold_char(c: char) -> char {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' => 'o',
+        'ù'..='ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        _ => c,
+    }
+}
+
 fn contains_icase(haystack: &str, needle_low: &str) -> bool {
+    if !(haystack.is_ascii() && needle_low.is_ascii()) {
+        // Unicode path: compare per char after folding. An empty needle always matches.
+        let n: Vec<char> = needle_low.chars().map(fold_char).collect();
+        if n.is_empty() {
+            return true;
+        }
+        let h: Vec<char> = haystack.chars().map(fold_char).collect();
+        return h.windows(n.len()).any(|w| w == n.as_slice());
+    }
     let hb = haystack.as_bytes();
     let nb = needle_low.as_bytes();
     if nb.is_empty() {

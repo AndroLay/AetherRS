@@ -23,6 +23,8 @@ struct SnapSlot {
     frac: Option<[f32; 4]>,
     /// Urutan snap (makin besar = makin baru).
     seq: u64,
+    /// Monitor handle at the last snap; still usable after the window is destroyed.
+    mon: isize,
 }
 
 static SNAP_SLOTS: SyncCell<RefCell<Vec<SnapSlot>>> = SyncCell::new(RefCell::new(Vec::new()));
@@ -32,16 +34,18 @@ static SNAP_SEQ: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
     let seq = SNAP_SEQ.get() + 1;
     SNAP_SEQ.set(seq);
+    let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
     snap_with(h, |sl| {
         sl.state = state;
         sl.frac = frac;
         sl.seq = seq;
+        sl.mon = mon;
     });
 }
 
 /// Tata letak snap baku (fraksi area kerja: kiri, atas, kanan, bawah): setengah kiri/kanan/atas/bawah,
 /// empat kuadran, tiga sepertiga, dan dua pertiga kiri/kanan. Sama dengan Windows 11 dan menu Win+Z.
-const SNAP_STD_FRACS: [[f32; 4]; 17] = [
+pub const SNAP_STD_FRACS: [[f32; 4]; 17] = [
     [0.0, 0.0, 0.5, 1.0],
     [0.5, 0.0, 1.0, 1.0],
     [0.0, 0.0, 1.0, 0.5],
@@ -66,16 +70,66 @@ const SNAP_MATCH_TOL: f32 = 16.0;
 
 /// Apakah bingkai terlihat `fr` cocok dengan fraksi `f` dari area kerja `work`.
 fn frac_matches(work: &RECT, fr: &RECT, f: &[f32; 4]) -> bool {
-    let ww = (work.right - work.left) as f32;
-    let hh = (work.bottom - work.top) as f32;
+    frac_matches_px([work.left, work.top, work.right, work.bottom], [fr.left, fr.top, fr.right, fr.bottom], f)
+}
+
+/// Pure core of `frac_matches` on plain (l, t, r, b) arrays, so it can be unit-tested.
+pub fn frac_matches_px(work: [i32; 4], fr: [i32; 4], f: &[f32; 4]) -> bool {
+    let ww = (work[2] - work[0]) as f32;
+    let hh = (work[3] - work[1]) as f32;
     let exp = [
-        work.left as f32 + ww * f[0],
-        work.top as f32 + hh * f[1],
-        work.left as f32 + ww * f[2],
-        work.top as f32 + hh * f[3],
+        work[0] as f32 + ww * f[0],
+        work[1] as f32 + hh * f[1],
+        work[0] as f32 + ww * f[2],
+        work[1] as f32 + hh * f[3],
     ];
-    let got = [fr.left as f32, fr.top as f32, fr.right as f32, fr.bottom as f32];
+    let got = [fr[0] as f32, fr[1] as f32, fr[2] as f32, fr[3] as f32];
     exp.iter().zip(got.iter()).all(|(a, b)| (a - b).abs() <= SNAP_MATCH_TOL)
+}
+
+/// Fraction rect -> pixel rect (l, t, r, b) inside the work area. Shared edges use the same rounding,
+/// so adjacent zones leave no 1 px gap and never overlap.
+pub fn frac_to_rect(work: [i32; 4], f: [f32; 4]) -> [i32; 4] {
+    let ww = (work[2] - work[0]) as f32;
+    let hh = (work[3] - work[1]) as f32;
+    [
+        work[0] + (ww * f[0]).round() as i32,
+        work[1] + (hh * f[1]).round() as i32,
+        work[0] + (ww * f[2]).round() as i32,
+        work[1] + (hh * f[3]).round() as i32,
+    ]
+}
+
+/// Whether two fraction rects overlap (touching edges do not count).
+pub fn fracs_overlap(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 && a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01
+}
+
+/// Pure snap grouping. `cands` is sorted by priority (newest first); each is (fraction, monitor).
+/// Returns index groups of 2-4 non-overlapping candidates on the same monitor.
+pub fn group_snap_indices(cands: &[([f32; 4], isize)]) -> Vec<Vec<usize>> {
+    let mut used = vec![false; cands.len()];
+    let mut out = Vec::new();
+    for i in 0..cands.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let mut g = vec![i];
+        for j in (i + 1)..cands.len() {
+            if used[j] || cands[j].1 != cands[i].1 || g.len() >= 4 {
+                continue;
+            }
+            if g.iter().all(|&k| !fracs_overlap(&cands[k].0, &cands[j].0)) {
+                used[j] = true;
+                g.push(j);
+            }
+        }
+        if g.len() >= 2 {
+            out.push(g);
+        }
+    }
+    out
 }
 
 /// Grup snap (seperti Windows 11): jendela yang di-snap berdampingan di satu monitor, tidak saling tumpang
@@ -116,29 +170,11 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
     }
     // Snap AetherRS terbaru dulu, lalu urutan Z (jendela yang lebih depan dulu).
     cands.sort_by(|a, b| b.2.cmp(&a.2).then(a.4.cmp(&b.4)));
-    let overlap = |a: &[f32; 4], b: &[f32; 4]| a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 && a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01;
-    let mut used = vec![false; cands.len()];
-    let mut out = Vec::new();
-    for i in 0..cands.len() {
-        if used[i] {
-            continue;
-        }
-        used[i] = true;
-        let mut g = vec![(cands[i].0, cands[i].1)];
-        for j in (i + 1)..cands.len() {
-            if used[j] || cands[j].3 != cands[i].3 || g.len() >= 4 {
-                continue;
-            }
-            if g.iter().all(|(_, f)| !overlap(f, &cands[j].1)) {
-                used[j] = true;
-                g.push((cands[j].0, cands[j].1));
-            }
-        }
-        if g.len() >= 2 {
-            out.push(g);
-        }
-    }
-    out
+    let keys: Vec<([f32; 4], isize)> = cands.iter().map(|c| (c.1, c.3)).collect();
+    group_snap_indices(&keys)
+        .into_iter()
+        .map(|g| g.into_iter().map(|k| (cands[k].0, cands[k].1)).collect())
+        .collect()
 }
 
 /// Item menu tata letak (`kItems` di SnapLayoutMenu). Id 0 adalah pemisah.
@@ -177,6 +213,7 @@ fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
         restore: RECT::default(),
         frac: None,
         seq: 0,
+        mon: 0,
     });
     slots.len() - 1
 }
@@ -312,6 +349,7 @@ pub fn snap_on_window_closed(closed: HWND) {
         pos.map(|i| slots.remove(i))
     };
     let closed_frac = closed_rec.and_then(|sl| sl.frac);
+    let closed_mon = closed_rec.map(|sl| sl.mon).unwrap_or(0);
     let slots = SNAP_SLOTS.borrow().clone();
 
     // Collect visible, non-iconic snapped windows that could be surviving snap siblings.
@@ -338,8 +376,12 @@ pub fn snap_on_window_closed(closed: HWND) {
                     .filter(|f| frac_matches(&work, &fr, f))
                     .or_else(|| SNAP_STD_FRACS.iter().copied().find(|f| frac_matches(&work, &fr, f)));
                 if let Some(f) = sf {
+                    // Group siblings must share the closed window's monitor; never steal focus on another monitor.
                     let is_pair = match closed_frac {
-                        Some(cf) => !overlap(&cf, &f),
+                        Some(cf) => {
+                            !overlap(&cf, &f)
+                                && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize == closed_mon
+                        }
                         None => slots.iter().any(|sl| sl.hwnd == h && sl.frac.is_some()),
                     };
                     if is_pair {
@@ -1177,14 +1219,8 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
         Some(v) => v,
         None => return,
     };
-    let ww = (work.right - work.left) as f32;
-    let hh = (work.bottom - work.top) as f32;
-    let mut rc = RECT {
-        left: work.left + (ww * frac[0]).round() as i32,
-        top: work.top + (hh * frac[1]).round() as i32,
-        right: work.left + (ww * frac[2]).round() as i32,
-        bottom: work.top + (hh * frac[3]).round() as i32,
-    };
+    let z = frac_to_rect([work.left, work.top, work.right, work.bottom], frac);
+    let mut rc = RECT { left: z[0], top: z[1], right: z[2], bottom: z[3] };
     rc.left -= fr.left - wr.left;
     rc.top -= fr.top - wr.top;
     rc.right += wr.right - fr.right;
@@ -1400,7 +1436,11 @@ pub fn snap_drag_end(w: HWND) {
         if !drag_h.0.is_null() && unsafe { IsWindow(Some(drag_h)) }.as_bool() {
             snap_to_frac(drag_h, work, frac);
             // Guard against Windows's own top-edge drag-maximize firing immediately after MOVESIZEEND.
+            // Compute the frame inset on the UI thread: monitor_and_frame uses the thread-local glide state.
             let raw = drag_h.0 as isize;
+            let inset = monitor_and_frame(drag_h)
+                .map(|(_, wr, fr)| [fr.left - wr.left, fr.top - wr.top, wr.right - fr.right, wr.bottom - fr.bottom])
+                .unwrap_or([0; 4]);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(40));
                 let hw = HWND(raw as *mut c_void);
@@ -1409,19 +1449,12 @@ pub fn snap_drag_end(w: HWND) {
                         let _ = ShowWindow(hw, SW_RESTORE);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(16));
-                    let Some((_, wr, fr)) = monitor_and_frame(hw) else { return };
-                    let ww = (work.right - work.left) as f32;
-                    let hh = (work.bottom - work.top) as f32;
-                    let mut rc = RECT {
-                        left: work.left + (ww * frac[0]).round() as i32,
-                        top: work.top + (hh * frac[1]).round() as i32,
-                        right: work.left + (ww * frac[2]).round() as i32,
-                        bottom: work.top + (hh * frac[3]).round() as i32,
-                    };
-                    rc.left -= fr.left - wr.left;
-                    rc.top -= fr.top - wr.top;
-                    rc.right += wr.right - fr.right;
-                    rc.bottom += wr.bottom - fr.bottom;
+                    let z = frac_to_rect([work.left, work.top, work.right, work.bottom], frac);
+                    let mut rc = RECT { left: z[0], top: z[1], right: z[2], bottom: z[3] };
+                    rc.left -= inset[0];
+                    rc.top -= inset[1];
+                    rc.right += inset[2];
+                    rc.bottom += inset[3];
                     unsafe {
                         let _ = SetWindowPos(
                             hw,
