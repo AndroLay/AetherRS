@@ -4,6 +4,19 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Stability
+- Task View no longer crashes when a window sits at the right or bottom edge, or on a monitor further right or down.
+- A frozen app can no longer freeze the taskbar, the switcher or the menus when it is clicked, switched to or right-clicked.
+- File Explorer keeps working while a document preview loads, and no longer asks a disconnected network drive three times a second.
+- Closing the last tab saves the tabs and the window position.
+- "Compress to ZIP" and "Extract" never overwrite existing files, and run in the background.
+- Undo never touches files that were there before a copy, and asks before deleting for good where there is no Recycle Bin.
+- A move never deletes items that could not be copied.
+- File tags survive a failed read and a crash while saving.
+- Paint asks about unsaved changes when closing and keeps the old file when saving fails.
+- Task Manager asks before ending any Windows process in a multiple selection.
+- Notification history survives a restart. Start: arrow keys move through pinned and recent items.
+
 ### File Explorer: search, sidebar and previews
 - Search in subfolders really works (Enter): results come from Windows' own search folders, also with indexing turned off. The magnifier opens filters for type, date and size, and searching inside files.
 - Sidebar: right-click menu, drag and drop onto folders, drives, tags, tabs and breadcrumbs (hover to open), keyboard use (F6, arrows, Enter), and the folders pinned to Quick access. Opened branches stay open after a refresh.
