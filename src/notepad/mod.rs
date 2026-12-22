@@ -392,6 +392,21 @@ fn hard_link_count(path: &Path) -> u32 {
     }
 }
 
+/// Selection as UTF-16 unit offsets (start, end).
+fn editor_sel(ed: HWND) -> (usize, usize) {
+    let mut s0 = 0u32;
+    let mut s1 = 0u32;
+    unsafe {
+        let _ = SendMessageW(
+            ed,
+            EM_GETSEL,
+            Some(WPARAM(&mut s0 as *mut u32 as usize)),
+            Some(LPARAM(&mut s1 as *mut u32 as isize)),
+        );
+    }
+    (s0 as usize, s1 as usize)
+}
+
 /// Case-folded form of one UTF-16 unit. Surrogate halves stay as they are, so they never match each other by accident.
 fn fold_unit(u: u16) -> u32 {
     match char::from_u32(u as u32) {
@@ -1254,8 +1269,15 @@ fn run_command(id: usize) {
                     goto_owner = Some((st.hwnd, st.ln));
                 }
                 CMD_WRAP => {
+                    // Recreating the edit control loses the caret, so put it back where it was.
+                    let (s0, s1) = editor_sel(st.editor);
                     st.word_wrap = !st.word_wrap;
                     st.create_editor_control();
+                    unsafe {
+                        let _ = SendMessageW(st.editor, EM_SETSEL, Some(WPARAM(s0)), Some(LPARAM(s1 as isize)));
+                        let _ = SendMessageW(st.editor, EM_SCROLLCARET, Some(WPARAM(0)), Some(LPARAM(0)));
+                    }
+                    st.update_caret_stats();
                 }
                 CMD_ZOOM_IN => {
                     st.zoom_pct = (st.zoom_pct + 10).min(300);
