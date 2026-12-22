@@ -1187,7 +1187,7 @@ impl App {
             let n = self.entries.iter().filter(|e| matches!(e, Entry::Row(..))).count();
             let q = self.search.trim();
             let sub = match n {
-                0 => format!("Nothing found for \"{q}\". Try a shorter word."),
+                0 => format!("No matches for \"{q}\""),
                 1 => format!("1 setting for \"{q}\""),
                 _ => format!("{n} settings for \"{q}\""),
             };
@@ -1241,6 +1241,16 @@ impl App {
                 }
                 Entry::Reset => self.draw_reset(x0, x1, y),
             }
+        }
+        if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
+            let cy = CONTENT_TOP + 56.0;
+            self.text("No settings match your search", &self.fonts.group, rf(x0, cy, x1, cy + 28.0), p.text);
+            self.text(
+                "Try other words, such as \"theme\", \"sound\", or \"startup\". Press Esc to clear.",
+                &self.fonts.body,
+                rf(x0, cy + 32.0, x1, cy + 60.0),
+                p.sub,
+            );
         }
         cv.set_clip(None);
 

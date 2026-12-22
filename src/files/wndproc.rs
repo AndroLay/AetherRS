@@ -37,9 +37,8 @@ use crate::files::app::{
 };
 use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection, fm_rgb};
 use crate::files::frame::{fm_bind_hwnd, fm_count, fm_hinstance, fm_open_from_command_line, fm_take_by_hwnd};
-use crate::files::search_ui::{fm_search_discard, fm_search_done};
 use crate::files::state::{
-    COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED, MSG_SEARCH_DONE,
+    COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
 use crate::wide::{from_wide, pcw, to_wide_z};
 
@@ -434,11 +433,8 @@ fn nav_complete(h: HWND, id: i32, pidl: *const windows::Win32::UI::Shell::Common
         let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
         fm_tab_navigated(w, id, pidl);
         if flat {
-            crate::files::app::fm_status(
-                w,
-                "Flat view: everything in the folder and its subfolders · Esc to go back",
-                false,
-            );
+            let s = pos.map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
+            crate::files::app::fm_status(w, &s, false);
         }
     })
     .is_some()
@@ -500,6 +496,7 @@ fn apply_files_surface(h: HWND) {
 }
 
 fn on_destroy(h: HWND) -> LRESULT {
+    crate::files::navdrop::revoke(h);
     // SAFETY: h is the frame window being destroyed.
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
@@ -600,15 +597,6 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
     }
     if wp.0 == FM_TIMER_SEL {
         fm_with_win(h, |w| fm_refresh_selection(w));
-    }
-    LRESULT(0)
-}
-
-/// MSG_SEARCH_DONE: search results from the search thread. Without a window, the results are discarded.
-fn on_search_done(h: HWND, lp: LPARAM) -> LRESULT {
-    if fm_with_win(h, |w| unsafe { fm_search_done(w, lp) }).is_none() {
-        // SAFETY: lp is still ours and must be freed if the window no longer exists.
-        unsafe { fm_search_discard(lp) };
     }
     LRESULT(0)
 }
@@ -777,7 +765,6 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             fm_with_win(h, |w| fm_tab_navigation_failed(w, wp.0 as i32));
             Some(LRESULT(0))
         }
-        MSG_SEARCH_DONE => Some(on_search_done(h, lp)),
         crate::files::ops::MSG_SELSIZE => {
             if fm_with_win(h, |w| crate::files::ops::on_msg(w, wp, lp)).is_none() {
                 // The window is gone: free the message payload.

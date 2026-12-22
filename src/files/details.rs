@@ -108,6 +108,10 @@ struct DetailInfo {
     /// (used, total) bytes when the item is a drive.
     space: Option<(u64, u64)>,
     tags: Vec<(String, u32)>,
+    /// Facts stored in the file itself: duration, artist, camera, ...
+    facts: Vec<(&'static str, String)>,
+    /// Content is only in the cloud: never read it just to show a preview, that would download it.
+    cloud: bool,
     text_lines: Vec<String>,
     /// True when the file is large/heavy and preview is deferred until the user clicks "Load preview".
     deferred_heavy: bool,
@@ -180,8 +184,10 @@ struct DetState {
     /// Name and icon of the open place when it has no folder on disk (This PC, Home, ...).
     place: (String, String),
     place_icon: Option<PlaceIcon>,
-    /// Open, Copy path, Properties.
-    act_rects: [RECT; 3],
+    note: String,
+    /// Path asked for last, and the number of that request.
+    wanted: Option<String>,
+    gen: u32,
 }
 
 static STATES: SyncCell<RefCell<BTreeMap<isize, DetState>>> = SyncCell::new(RefCell::new(BTreeMap::new()));
@@ -568,13 +574,145 @@ fn preview_host_rect(h: HWND) -> RECT {
     let dpi = dpi_of(h);
     let pad = px(12, dpi);
     let top = px(48, dpi);
-    let bot = (rc.bottom - px(122, dpi)).max(top + px(80, dpi));
+    let bot = (rc.bottom - px(78, dpi)).max(top + px(80, dpi));
     RECT {
         left: pad,
         top,
         right: (rc.right - pad).max(pad + px(80, dpi)),
         bottom: bot,
     }
+}
+
+const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "mov", "avi", "wmv", "webm", "m4v", "mpg", "mpeg", "ts", "3gp", "flv"];
+const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "wma", "aac", "ogg", "opus"];
+
+/// What Windows knows about a photo, video, song or document, formatted the way File Explorer shows it.
+fn file_facts(path: &Path, ext: &str) -> Vec<(&'static str, String)> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+    use windows::Win32::UI::Shell::PropertiesSystem::{PSFormatForDisplayAlloc, PDFF_DEFAULT};
+    let want: &[(&'static str, &str)] = if IMG_EXTS.contains(&ext) {
+        &[("Date taken", "System.Photo.DateTaken"), ("Camera", "System.Photo.CameraModel"), ("Exposure", "System.Photo.ExposureTime"), ("ISO", "System.Photo.ISOSpeed")]
+    } else if VIDEO_EXTS.contains(&ext) {
+        &[("Length", "System.Media.Duration"), ("Width", "System.Video.FrameWidth"), ("Height", "System.Video.FrameHeight"), ("Frame rate", "System.Video.FrameRate")]
+    } else if AUDIO_EXTS.contains(&ext) {
+        &[("Title", "System.Title"), ("Artist", "System.Music.Artist"), ("Album", "System.Music.AlbumTitle"), ("Length", "System.Media.Duration"), ("Bit rate", "System.Audio.EncodingBitrate")]
+    } else if DOC_EXTS.contains(&ext) {
+        &[("Title", "System.Title"), ("Author", "System.Author"), ("Pages", "System.Document.PageCount")]
+    } else {
+        return Vec::new();
+    };
+    let Some(st) = crate::files::props::store(path, false) else { return Vec::new() };
+    let mut out = Vec::new();
+    for &(label, name) in want {
+        let Some(k) = crate::files::props::key(name) else { continue };
+        // SAFETY: the value is cleared and the string freed after use.
+        unsafe {
+            let Ok(mut v) = st.GetValue(&k) else { continue };
+            if let Ok(t) = PSFormatForDisplayAlloc(&k, &v, PDFF_DEFAULT) {
+                let text = t.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(t.0 as *const c_void));
+                // Windows puts invisible direction marks into dates.
+                let text = text.replace(['\u{200E}', '\u{200F}'], "").trim().to_string();
+                if !text.is_empty() {
+                    out.push((label, text));
+                }
+            }
+            let _ = PropVariantClear(&mut v);
+        }
+    }
+    // One "Dimensions" row instead of a width and a height.
+    if let (Some(w), Some(h)) = (out.iter().position(|f| f.0 == "Width"), out.iter().position(|f| f.0 == "Height")) {
+        let hv = out[h].1.clone();
+        out[w] = ("Dimensions", format!("{} \u{00D7} {}", out[w].1, hv));
+        out.remove(h);
+    }
+    out
+}
+
+/// Posted when a file's details are ready: wParam = request number, lParam = Box<Option<DetailInfo>>.
+const MSG_DETAIL: u32 = 0x8000 + 0x32;
+
+struct Request {
+    h: isize,
+    gen: u32,
+    path: String,
+    max_thumb: i32,
+    mode: PaneMode,
+    allow_heavy: bool,
+}
+
+static QUEUE: (std::sync::Mutex<Vec<Request>>, std::sync::Condvar) = (std::sync::Mutex::new(Vec::new()), std::sync::Condvar::new());
+
+/// Load details on a background thread, so moving through big photos never stalls the window.
+/// A newer request of the same pane replaces one that has not started.
+fn request(r: Request) {
+    static WORKER: std::sync::Once = std::sync::Once::new();
+    WORKER.call_once(|| {
+        let _ = std::thread::Builder::new().name("details".into()).spawn(|| {
+            use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+            // SAFETY: this thread lives as long as the process.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            loop {
+                let r = {
+                    let mut q = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
+                    while q.is_empty() {
+                        q = QUEUE.1.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                    q.remove(0)
+                };
+                let info = std::panic::catch_unwind(|| build_detail(&r.path, r.max_thumb, r.mode, r.allow_heavy)).ok().flatten();
+                let raw = Box::into_raw(Box::new(info));
+                // SAFETY: the window takes ownership; if it is gone the box is freed here.
+                unsafe {
+                    let h = HWND(r.h as *mut c_void);
+                    let sent = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), MSG_DETAIL, WPARAM(r.gen as usize), LPARAM(raw as isize));
+                    if sent.is_err() {
+                        drop(Box::from_raw(raw));
+                    }
+                }
+            }
+        });
+    });
+    let mut q = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
+    q.retain(|x| x.h != r.h);
+    q.push(r);
+    QUEUE.1.notify_one();
+}
+
+/// The background thread finished: show the result unless something else was selected meanwhile.
+fn on_detail(h: HWND, gen: u32, info: Option<DetailInfo>) {
+    let mut arm = false;
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        if st.gen != gen {
+            return;
+        }
+        if let (PaneMode::Details, Some(i)) = (st.mode, &info) {
+            let ext = Path::new(&i.path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+            if !i.deferred_heavy && !i.cloud && DOC_EXTS.contains(&ext.as_str()) {
+                st.pending_preview_path = Some(i.path.clone());
+                arm = true;
+            }
+        }
+        st.info = info;
+    }
+    unsafe {
+        if arm {
+            let _ = SetTimer(Some(h), TIMER_PREVIEW, PREVIEW_DEBOUNCE_MS, None);
+        }
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// Extra line for a multiple selection (its total size).
+pub(crate) fn set_note(h: HWND, note: &str) {
+    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+        if st.note == note {
+            return;
+        }
+        st.note = note.to_string();
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: bool) -> Option<DetailInfo> {
@@ -603,6 +741,11 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
 
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+    let cloud = !is_dir && {
+        use std::os::windows::fs::MetadataExt;
+        md.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+    };
     let mut dims = None;
     let mut text_lines = Vec::new();
     let mut deferred_heavy = false;
@@ -619,7 +762,9 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
             thumb_alpha = a;
         }
     } else {
-        if !is_dir && IMG_EXTS.contains(&ext.as_str()) {
+        if cloud {
+            // Only the thumbnail the provider keeps locally (below).
+        } else if !is_dir && IMG_EXTS.contains(&ext.as_str()) {
             if !allow_heavy && file_len > MAX_AUTO_IMG_BYTES {
                 deferred_heavy = true;
             } else if let Some((b, w, h, ow, oh)) = load_wic_preview(&path, max_thumb) {
@@ -654,6 +799,8 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         modified,
         created,
         dims,
+        facts: if is_dir || cloud { Vec::new() } else { file_facts(&path, &ext) },
+        cloud,
         space: (path_str.len() <= 3).then(|| crate::files::sidebar::query_drive_space(path_str)).flatten(),
         tags: crate::files::tags::list_tags()
             .into_iter()
@@ -740,7 +887,6 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     };
     chrome::fill(mem, &RECT { left: 0, top: 0, right: cw, bottom: ch }, p.tabrow);
     st.load_btn_rect = RECT::default();
-    st.act_rects = [RECT::default(); 3];
 
     let (l, r) = (d(12), cw - d(12));
     // Header: view switch and close button.
@@ -789,7 +935,8 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         };
         y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(44) }, &title, p.text, f.title) + d(4);
         let hint = if many {
-            "Select a single item to see its preview and details.".to_string()
+            let total = if st.note.is_empty() { String::new() } else { format!("{}. ", st.note) };
+            format!("{total}Select a single item to see its preview and details.")
         } else {
             format!("{n} item{}. Select one to see its preview and details.", if n == 1 { "" } else { "s" })
         };
@@ -799,14 +946,13 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     }
 
     let has_com = st.com_preview.is_some() && st.mode == PaneMode::Details;
-    let sel = st.sel_count > 0;
     let Some(info) = &st.info else { return };
     if has_com {
         // The document preview fills `st.host`; the facts go below it.
         y = preview_host_rect(h).bottom + d(10);
     } else {
         let live = st.mode == PaneMode::Details && (info.dims.is_some() || !info.text_lines.is_empty());
-        let card_h = if live { (ch - y - d(290)).clamp(d(150), d(340)) } else { d(132) };
+        let card_h = if live { (ch - y - d(290) - d(32) * info.facts.len().min(3) as i32).clamp(d(150), d(320)) } else { d(132) };
         let card = RECT { left: l, top: y, right: r, bottom: y + card_h };
         block(&card, d(10));
         let inner = RECT { left: card.left + d(8), top: card.top + d(8), right: card.right - d(8), bottom: card.bottom - d(8) };
@@ -842,32 +988,6 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     chrome::text(mem, &RECT { left: l, top: y, right: r, bottom: y + d(18) }, &kind, p.sub, f.value, left);
     y += d(28);
 
-    // Actions. A folder that is only being viewed is open already.
-    let acts: &[(usize, &str, &str)] = if sel {
-        &[(0, "\u{E8E5}", "Open"), (1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
-    } else {
-        &[(1, "\u{E8C8}", "Copy path"), (2, "\u{E946}", "Properties")]
-    };
-    let gap = d(6);
-    let aw = (r - l - gap * (acts.len() as i32 - 1)) / acts.len() as i32;
-    let with_icon = aw >= d(94);
-    for (k, (id, glyph, label)) in acts.iter().enumerate() {
-        let x = l + k as i32 * (aw + gap);
-        let b = RECT { left: x, top: y, right: x + aw, bottom: y + d(32) };
-        st.act_rects[*id] = b;
-        let hot = st.hover_btn == 40 + *id as i32;
-        chrome::round_fill(mem, &b, d(7), p.box_line);
-        chrome::round_fill(mem, &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 }, d(7) - 1, if hot { p.press } else { p.box_fill });
-        if with_icon {
-            let tw = chrome::text_width(mem, &to_wide(label), f.button);
-            let x0 = b.left + (aw - tw - d(20)) / 2;
-            chrome::text(mem, &RECT { left: x0, right: x0 + d(14), ..b }, glyph, p.sub, f.icon, mid);
-            chrome::text(mem, &RECT { left: x0 + d(20), ..b }, label, p.text, f.button, DT_LEFT | DT_VCENTER);
-        } else {
-            chrome::text(mem, &b, label, p.text, f.button, mid | DT_END_ELLIPSIS);
-        }
-    }
-    y += d(44);
     if has_com {
         splitter(st, mem, ch, acc, dpi);
         return;
@@ -903,6 +1023,10 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         rows.push((if info.is_dir { "Contains" } else { "Size" }, info.size_str.clone()));
         if let Some((ow, oh)) = info.dims {
             rows.push(("Dimensions", format!("{ow} \u{00D7} {oh}")));
+        }
+        rows.extend(info.facts.iter().cloned());
+        if info.cloud {
+            rows.push(("Available", "Online only".into()));
         }
         rows.push(("Modified", info.modified.clone()));
         rows.push(("Created", info.created.clone()));
@@ -1028,11 +1152,6 @@ fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
     if lb.right > lb.left && x >= lb.left && x <= lb.right && y >= lb.top && y <= lb.bottom {
         return 20;
     }
-    for (i, r) in st.act_rects.iter().enumerate() {
-        if r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
-            return 40 + i as i32;
-        }
-    }
     0
 }
 
@@ -1043,6 +1162,12 @@ unsafe extern "system" fn host_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        MSG_DETAIL => {
+            // SAFETY: the pointer comes from Box::into_raw in `request`; ownership moves here.
+            let info = Box::from_raw(lp.0 as *mut Option<DetailInfo>);
+            on_detail(h, wp.0 as u32, *info);
+            return LRESULT(0);
+        }
         WM_SIZE => {
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
                 if !st.drag_split {
@@ -1249,15 +1374,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut mode_switched = None;
             let mut load_heavy_req = None;
             let mut close_frame = None;
-            let mut act = None;
             {
                 let mut states = STATES.borrow_mut();
                 if let Some(st) = states.get_mut(&(h.0 as isize)) {
                     let hit = hit_any(st, x, y);
                     if hit == 30 {
                         close_frame = Some(st.frame);
-                    } else if hit >= 40 {
-                        act = st.info.as_ref().map(|i| (st.frame, hit - 40, i.path.clone(), st.sel_count > 0));
                     } else if hit == 20 {
                         if let Some(info) = &st.info {
                             load_heavy_req = Some((info.path.clone(), st.sel_count, st.folder_items));
@@ -1275,16 +1397,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if let Some(frame) = close_frame {
                 crate::files::app::fm_with_win(frame, |w| crate::files::extras::pane_set(w, false));
-                return LRESULT(0);
-            }
-            if let Some((frame, which, path, selected)) = act {
-                crate::files::app::fm_with_win(frame, |w| match which {
-                    0 => {
-                        crate::files::app::fm_address_run(w, &path);
-                    }
-                    1 => crate::files::extras::copy_path(w),
-                    _ => crate::files::bar::fm_run_verb(w, !selected, &to_wide("properties")),
-                });
                 return LRESULT(0);
             }
             if let Some((p, sel, items)) = load_heavy_req {
@@ -1390,9 +1502,11 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 mode_rects: [RECT::default(); 2],
                 close_rect: RECT::default(),
                 load_btn_rect: RECT::default(),
-                act_rects: [RECT::default(); 3],
                 place: Default::default(),
                 place_icon: None,
+                note: String::new(),
+                wanted: None,
+                gen: 0,
             },
         );
     }
@@ -1421,46 +1535,34 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
     let dpi = dpi_of(h);
     let max_thumb = px(320, dpi).clamp(180, 640);
     let mut changed = false;
-    let mut arm_timer = false;
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         if st.sel_count != sel_count || st.folder_items != folder_items {
             st.sel_count = sel_count;
             st.folder_items = folder_items;
             changed = true;
         }
-        let cur_path = st.info.as_ref().map(|i| i.path.as_str());
-        if force || cur_path != path {
+        if force || st.wanted.as_deref() != path {
             st.text_scroll = 0;
             st.pending_preview_path = None;
             unload_com_preview(st);
-            let mode = st.mode;
-            let info = path.and_then(|p| {
-                std::panic::catch_unwind(|| build_detail(p, max_thumb, mode, allow_heavy))
-                    .ok()
-                    .flatten()
-            });
-            let defer_heavy = info.as_ref().is_some_and(|i| i.deferred_heavy);
-            st.info = info;
-            if mode == PaneMode::Details && !defer_heavy {
-                if let Some(p) = path {
-                    let ext = Path::new(p)
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.to_ascii_lowercase())
-                        .unwrap_or_default();
-                    if DOC_EXTS.contains(&ext.as_str()) {
-                        st.pending_preview_path = Some(p.to_string());
-                        arm_timer = true;
-                    }
-                }
+            // Only when the file changes: this function also runs on every selection check, and stopping the
+            // timer there kept document previews from ever starting.
+            let _ = unsafe { KillTimer(Some(h), TIMER_PREVIEW) };
+            st.wanted = path.map(str::to_string);
+            st.gen = st.gen.wrapping_add(1);
+            match path {
+                // The previous file stays visible for the moment the new one takes to load.
+                Some(p) => request(Request {
+                    h: h.0 as isize,
+                    gen: st.gen,
+                    path: p.to_string(),
+                    max_thumb,
+                    mode: st.mode,
+                    allow_heavy,
+                }),
+                None => st.info = None,
             }
             changed = true;
-        }
-    }
-    unsafe {
-        let _ = KillTimer(Some(h), TIMER_PREVIEW);
-        if arm_timer {
-            let _ = SetTimer(Some(h), TIMER_PREVIEW, if allow_heavy { 30 } else { PREVIEW_DEBOUNCE_MS }, None);
         }
     }
     if changed {

@@ -9,7 +9,7 @@ mod dialogs;
 mod draw;
 mod engine;
 pub mod extras;
-mod meta;
+pub mod meta;
 mod render;
 mod smtc;
 mod win;
@@ -754,18 +754,14 @@ impl Player {
         }
     }
 
-    /// Called by `T_HIDE`: hide the bar over a playing video after 3 seconds without mouse movement.
+    /// Called by `T_HIDE`: fade the bar over a playing video after `FADE_AFTER_SECS` without mouse movement.
     pub fn hide_tick(&mut self) {
         let over_bar = {
             let (_, h) = self.client();
             self.mouse.1 >= h - BAR * self.scale && self.mouse.1 <= h
         };
-        let hide = self.wants_frames()
-            && !self.queue_open
-            && !self.menu_open
-            && self.drag.is_none()
-            && !over_bar
-            && self.last_move.elapsed().as_secs_f32() >= 3.0;
+        let held = self.queue_open || self.menu_open || self.drag.is_some() || over_bar;
+        let hide = fade_due(self.last_move.elapsed().as_secs_f32(), self.wants_frames(), held);
         if hide != self.bar_hidden {
             self.bar_hidden = hide;
             self.redraw();
@@ -843,6 +839,15 @@ fn queue_file() -> Option<PathBuf> {
 }
 
 /// Save the queue, the current item, and its position (first lines: `pos`, `seconds`; then one path per line).
+/// Idle time before the bar fades while a video plays.
+pub const FADE_AFTER_SECS: f32 = 2.5;
+
+/// True when the bar should fade: a video is playing, the pointer has been idle long enough,
+/// and no open popup, drag or pointer over the bar keeps it visible.
+pub fn fade_due(idle_secs: f32, playing: bool, held: bool) -> bool {
+    playing && !held && idle_secs >= FADE_AFTER_SECS
+}
+
 pub fn save_queue(p: &Player) {
     let Some(f) = queue_file() else { return };
     if p.queue.is_empty() {

@@ -6,6 +6,7 @@
 //! - `actions`: file actions (delete, copy, background, open with, info);
 //! - `win`: window procedure, commands, keyboard and mouse.
 
+pub mod geom;
 mod actions;
 mod gfx;
 mod img;
@@ -84,6 +85,8 @@ pub struct View {
     pub info_rows: Vec<(String, String)>,
     pub full: bool,
     pub slideshow: bool,
+    /// Window minimized: the GIF and slideshow timers are stopped until it is restored.
+    pub hidden_timers: bool,
     /// Full screen was entered by the slideshow (left again when it stops).
     pub full_by_show: bool,
     pub hot: Option<Hit>,
@@ -125,6 +128,7 @@ impl View {
             info_rows: Vec::new(),
             full: false,
             slideshow: false,
+            hidden_timers: false,
             full_by_show: false,
             hot: None,
             pressed: None,
@@ -199,17 +203,7 @@ impl View {
     /// The mirror is applied first, then the rotation.
     pub fn turns(&self) -> (u32, bool) {
         let o = self.cur.as_ref().map_or(1, |d| d.orient);
-        let (q, flip) = match o {
-            2 => (0, true),
-            3 => (2, false),
-            4 => (2, true),
-            5 => (3, true),
-            6 => (1, false),
-            7 => (1, true),
-            8 => (3, false),
-            _ => (0, false),
-        };
-        ((q + self.rot) % 4, flip)
+        geom::orient_turns(o, self.rot)
     }
 
     /// Displayed size of the picture in source pixels (after rotation).
@@ -222,7 +216,7 @@ impl View {
     pub fn fit_zoom(&self) -> f32 {
         let Some((dw, dh)) = self.disp() else { return 1.0 };
         let a = self.area();
-        ((a.right - a.left) / dw).min((a.bottom - a.top) / dh).min(1.0).max(0.0001)
+        geom::fit_zoom(dw, dh, a.right - a.left, a.bottom - a.top)
     }
 
     fn min_zoom(&self) -> f32 {
@@ -238,12 +232,8 @@ impl View {
         }
         let Some((dw, dh)) = self.disp() else { return };
         let a = self.area();
-        let lim = |size: f32, view: f32, p: f32| {
-            let over = (size - view) / 2.0;
-            if over <= 0.0 { 0.0 } else { p.clamp(-over, over) }
-        };
-        self.pan.0 = lim(dw * self.zoom, a.right - a.left, self.pan.0);
-        self.pan.1 = lim(dh * self.zoom, a.bottom - a.top, self.pan.1);
+        self.pan.0 = geom::clamp_pan(dw * self.zoom, a.right - a.left, self.pan.0);
+        self.pan.1 = geom::clamp_pan(dh * self.zoom, a.bottom - a.top, self.pan.1);
     }
 
     /// The picture is larger than the viewport (it can be dragged).
@@ -261,9 +251,8 @@ impl View {
         let fit = self.fit_zoom();
         let z = z.clamp(self.min_zoom(), MAX_ZOOM);
         let a = self.area();
-        let (cx, cy) = ((a.left + a.right) / 2.0 + self.pan.0, (a.top + a.bottom) / 2.0 + self.pan.1);
-        let (qx, qy) = ((x - cx) / self.zoom, (y - cy) / self.zoom);
-        self.pan = (x - qx * z - (a.left + a.right) / 2.0, y - qy * z - (a.top + a.bottom) / 2.0);
+        let mid = ((a.left + a.right) / 2.0, (a.top + a.bottom) / 2.0);
+        self.pan = geom::zoom_about(self.zoom, z, self.pan, mid, (x, y));
         self.zoom = z;
         self.fit = (z - fit).abs() < 0.0005;
         self.layout_zoom();
@@ -494,6 +483,10 @@ impl View {
     pub fn start_anim(&mut self) {
         self.kill(T_ANIM);
         self.anim_idx = 0;
+        // While minimized the timer waits for show_timers.
+        if self.hidden_timers {
+            return;
+        }
         if let Some(d) = self.shown() {
             if d.anim.len() > 1 {
                 let ms = d.anim[0].1.max(20);
@@ -656,8 +649,30 @@ impl View {
         self.redraw();
     }
 
+    /// Minimized: stop the GIF and slideshow timers, they would decode pictures nobody sees.
+    pub fn hide_timers(&mut self) {
+        if !self.hidden_timers {
+            self.hidden_timers = true;
+            self.kill(T_ANIM);
+            self.kill(T_SLIDE);
+        }
+    }
+
+    /// Restored: run the timers again from where they stopped.
+    pub fn show_timers(&mut self) {
+        if !std::mem::take(&mut self.hidden_timers) {
+            return;
+        }
+        self.slide_timer(self.slideshow);
+        if let Some(d) = self.shown() {
+            if let Some((_, ms)) = d.anim.get(self.anim_idx).filter(|_| d.anim.len() > 1) {
+                self.timer(T_ANIM, (*ms).max(20));
+            }
+        }
+    }
+
     pub fn slide_timer(&self, on: bool) {
-        if on {
+        if on && !self.hidden_timers {
             self.timer(T_SLIDE, SLIDE_MS);
         } else {
             self.kill(T_SLIDE);
