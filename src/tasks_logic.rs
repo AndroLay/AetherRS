@@ -359,6 +359,13 @@ pub const W12SN_TL: i32 = 5;
 pub const W12SN_BL: i32 = 6;
 pub const W12SN_TR: i32 = 7;
 pub const W12SN_BR: i32 = 8;
+/// Setengah atas / bawah (lebar penuh), hanya dari Snap Layouts atau seret.
+pub const W12SN_TOP: i32 = 9;
+pub const W12SN_BOTTOM: i32 = 10;
+/// Sepertiga kiri, tengah, kanan (tinggi penuh), hanya dari Snap Layouts atau seret.
+pub const W12SN_LEFT_THIRD: i32 = 11;
+pub const W12SN_MID_THIRD: i32 = 12;
+pub const W12SN_RIGHT_THIRD: i32 = 13;
 
 /// Fraksi area kerja (kiri, atas, kanan, bawah) untuk keadaan snap; None bila bukan keadaan ber-area (RESTORED/MAX/MIN).
 pub fn w12_snap_frac(state: i32) -> Option<[f32; 4]> {
@@ -369,8 +376,57 @@ pub fn w12_snap_frac(state: i32) -> Option<[f32; 4]> {
         W12SN_BL => [0.0, 0.5, 0.5, 1.0],
         W12SN_TR => [0.5, 0.0, 1.0, 0.5],
         W12SN_BR => [0.5, 0.5, 1.0, 1.0],
+        W12SN_TOP => [0.0, 0.0, 1.0, 0.5],
+        W12SN_BOTTOM => [0.0, 0.5, 1.0, 1.0],
+        W12SN_LEFT_THIRD => [0.0, 0.0, 1.0 / 3.0, 1.0],
+        W12SN_MID_THIRD => [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0],
+        W12SN_RIGHT_THIRD => [2.0 / 3.0, 0.0, 1.0, 1.0],
         _ => return None,
     })
+}
+
+/// Keadaan snap untuk zona fraksi `[kiri, atas, kanan, bawah]` (dipakai saat seret ke Snap Layouts).
+/// Zona yang bukan keadaan baku memakai RESTORED, sehingga Win+panah berangkat dari rect pulihnya.
+pub fn w12_snap_state_for_frac(f: [f32; 4]) -> i32 {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.02;
+    let (w, h) = (f[2] - f[0], f[3] - f[1]);
+    if near(h, 1.0) {
+        if near(w, 0.5) {
+            if near(f[0], 0.0) {
+                return W12SN_LEFT;
+            }
+            if near(f[0], 0.5) {
+                return W12SN_RIGHT;
+            }
+        } else if near(w, 1.0 / 3.0) {
+            if near(f[0], 0.0) {
+                return W12SN_LEFT_THIRD;
+            }
+            if near(f[0], 1.0 / 3.0) {
+                return W12SN_MID_THIRD;
+            }
+            if near(f[0], 2.0 / 3.0) {
+                return W12SN_RIGHT_THIRD;
+            }
+        }
+    } else if near(w, 1.0) && near(h, 0.5) {
+        if near(f[1], 0.0) {
+            return W12SN_TOP;
+        }
+        if near(f[1], 0.5) {
+            return W12SN_BOTTOM;
+        }
+    } else if near(w, 0.5) && near(h, 0.5) {
+        let left = near(f[0], 0.0);
+        let top = near(f[1], 0.0);
+        return match (left, top) {
+            (true, true) => W12SN_TL,
+            (true, false) => W12SN_BL,
+            (false, true) => W12SN_TR,
+            (false, false) => W12SN_BR,
+        };
+    }
+    W12SN_RESTORED
 }
 
 pub const W12SK_LEFT: i32 = 0;
@@ -387,47 +443,60 @@ pub struct W12RectI {
     pub b: i32,
 }
 
-/// Keadaan berikutnya (`W12SnapNext`). Baris: keadaan (RESTORED, LEFT, RIGHT, MAX, MIN); kolom: tombol (←, →, ↑, ↓).
+/// Keadaan berikutnya (`W12SnapNext`). Baris: keadaan; kolom: tombol (←, →, ↑, ↓).
 /// MIN memakai baris RESTORED (tidak ada di tabel plan; ruling 5l). Nilai di luar rentang: RESTORED.
 pub fn w12_snap_next(state: i32, key: i32) -> i32 {
     // 2026-11-19: dari setengah kiri/kanan, ↑/↓ menjadi kuadran (seperti Windows 11); dari kuadran ←/→ pindah sisi.
-    const NEXT: [[i32; 4]; 9] = [
-        [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_MIN],      // RESTORED
-        [W12SN_LEFT, W12SN_RESTORED, W12SN_TL, W12SN_BL],     // LEFT
-        [W12SN_RESTORED, W12SN_RIGHT, W12SN_TR, W12SN_BR],    // RIGHT
-        [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_RESTORED], // MAX
-        [W12SN_LEFT, W12SN_RIGHT, W12SN_RESTORED, W12SN_MIN], // MIN -> Up restores first like Windows 11
-        [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_LEFT],          // TL
-        [W12SN_BL, W12SN_BR, W12SN_LEFT, W12SN_MIN],          // BL
-        [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_RIGHT],         // TR
-        [W12SN_BL, W12SN_BR, W12SN_RIGHT, W12SN_MIN],         // BR
+    // Setengah atas/bawah dan sepertiga: ←/→ ke sisi terdekat, ↑ maksimalkan atau pulihkan, ↓ pulihkan atau minimalkan.
+    const NEXT: [[i32; 4]; 14] = [
+        [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_MIN],       // RESTORED
+        [W12SN_LEFT, W12SN_RESTORED, W12SN_TL, W12SN_BL],      // LEFT
+        [W12SN_RESTORED, W12SN_RIGHT, W12SN_TR, W12SN_BR],     // RIGHT
+        [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_RESTORED],  // MAX
+        [W12SN_LEFT, W12SN_RIGHT, W12SN_RESTORED, W12SN_MIN],  // MIN -> Up restores first like Windows 11
+        [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_LEFT],           // TL
+        [W12SN_BL, W12SN_BR, W12SN_LEFT, W12SN_MIN],           // BL
+        [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_RIGHT],          // TR
+        [W12SN_BL, W12SN_BR, W12SN_RIGHT, W12SN_MIN],          // BR
+        [W12SN_TL, W12SN_TR, W12SN_MAX, W12SN_RESTORED],       // TOP
+        [W12SN_BL, W12SN_BR, W12SN_RESTORED, W12SN_MIN],       // BOTTOM
+        [W12SN_LEFT, W12SN_MID_THIRD, W12SN_MAX, W12SN_RESTORED], // LEFT_THIRD
+        [W12SN_LEFT_THIRD, W12SN_RIGHT_THIRD, W12SN_MAX, W12SN_RESTORED], // MID_THIRD
+        [W12SN_MID_THIRD, W12SN_RIGHT, W12SN_MAX, W12SN_RESTORED], // RIGHT_THIRD
     ];
-    if !(W12SN_RESTORED..=W12SN_BR).contains(&state) || !(W12SK_LEFT..=W12SK_DOWN).contains(&key) {
+    if !(W12SN_RESTORED..=W12SN_RIGHT_THIRD).contains(&state) || !(W12SK_LEFT..=W12SK_DOWN).contains(&key) {
         return W12SN_RESTORED;
     }
     NEXT[state as usize][key as usize]
 }
 
-/// Rect target dalam koordinat `GetWindowRect` (`W12SnapRect`). LEFT/RIGHT: separuh kiri/kanan area kerja
-/// (lebar ganjil: sisa 1 px ke kanan). Keadaan lain: area kerja penuh. `frame_inset` = bingkai tak terlihat
+/// Rect target dalam koordinat `GetWindowRect` (`W12SnapRect`). Keadaan di luar tabel: area kerja penuh.
+/// Lebar/tinggi ganjil: sisa 1 px ke kanan/bawah. `frame_inset` = bingkai tak terlihat
 /// (`GetWindowRect` dikurangi `DWMWA_EXTENDED_FRAME_BOUNDS`).
 pub fn w12_snap_rect(work: W12RectI, state: i32, frame_inset: W12RectI) -> W12RectI {
-    let half = (work.r - work.l) / 2;
-    let half_h = (work.b - work.t) / 2;
-    let mut rc = work;
-    if state == W12SN_LEFT || state == W12SN_TL || state == W12SN_BL {
-        rc.r = work.l + half;
-    } else if state == W12SN_RIGHT || state == W12SN_TR || state == W12SN_BR {
-        rc.l = work.l + half;
+    let w = work.r - work.l;
+    let h = work.b - work.t;
+    let half = w / 2;
+    let half_h = h / 2;
+    let third = w / 3;
+    let (l, t, r, b) = match state {
+        W12SN_LEFT => (work.l, work.t, work.l + half, work.b),
+        W12SN_RIGHT => (work.l + half, work.t, work.r, work.b),
+        W12SN_TL => (work.l, work.t, work.l + half, work.t + half_h),
+        W12SN_BL => (work.l, work.t + half_h, work.l + half, work.b),
+        W12SN_TR => (work.l + half, work.t, work.r, work.t + half_h),
+        W12SN_BR => (work.l + half, work.t + half_h, work.r, work.b),
+        W12SN_TOP => (work.l, work.t, work.r, work.t + half_h),
+        W12SN_BOTTOM => (work.l, work.t + half_h, work.r, work.b),
+        W12SN_LEFT_THIRD => (work.l, work.t, work.l + third, work.b),
+        W12SN_MID_THIRD => (work.l + third, work.t, work.l + 2 * third, work.b),
+        W12SN_RIGHT_THIRD => (work.l + 2 * third, work.t, work.r, work.b),
+        _ => (work.l, work.t, work.r, work.b),
+    };
+    W12RectI {
+        l: l - frame_inset.l,
+        t: t - frame_inset.t,
+        r: r + frame_inset.r,
+        b: b + frame_inset.b,
     }
-    if state == W12SN_TL || state == W12SN_TR {
-        rc.b = work.t + half_h;
-    } else if state == W12SN_BL || state == W12SN_BR {
-        rc.t = work.t + half_h;
-    }
-    rc.l -= frame_inset.l;
-    rc.t -= frame_inset.t;
-    rc.r += frame_inset.r;
-    rc.b += frame_inset.b;
-    rc
 }
