@@ -1513,6 +1513,19 @@ fn start_keyboard_context_hit() -> Option<i32> {
     if ST_Q_LEN.get() != 0 && sel >= 0 && sel < ST_N_HITS.get() {
         return Some(PAN_ID_START_RES + sel);
     }
+    // Fokus Beranda: Disematkan atau Terbaru, sesuai urutan di start_draw::home_app_at.
+    let home = ST_HOME_SEL.get();
+    if ST_Q_LEN.get() == 0 && home >= 0 {
+        let pins = ST_PIN.borrow().len() as i32;
+        if home < pins {
+            return Some(PAN_ID_START_PIN + ST_PIN.borrow()[home as usize]);
+        }
+        let k = home - pins;
+        let rec = ST_REC.borrow().get(k as usize).copied();
+        if k < HOME_REC_MAX {
+            return rec.map(|ai| PAN_ID_START_REC + ai);
+        }
+    }
     None
 }
 
@@ -1660,25 +1673,35 @@ pub fn start_context_menu(owner: HWND, x: i32, y: i32) -> bool {
 /// `f` tidak boleh menyentuh tabel tersebut.
 pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -> R {
     match h.kind {
+        // Ikon dilepas dari tabel sebelum f berjalan lalu dikembalikan: f bisa memompa pesan,
+        // jadi RefCell tidak boleh dipinjam selama itu.
         ST_HIT_APP_LIST => {
-            let mut apps = APPS.borrow_mut();
             if h.reference >= 0 {
-                if let Some(app) = apps.get_mut(h.reference as usize) {
-                    return f(&mut app.icon);
+                let idx = h.reference as usize;
+                let taken = APPS.borrow_mut().get_mut(idx).map(|app| std::mem::take(&mut app.icon));
+                if let Some(mut ic) = taken {
+                    let r = f(&mut ic);
+                    if let Some(app) = APPS.borrow_mut().get_mut(idx) {
+                        app.icon = ic;
+                    }
+                    return r;
                 }
             }
         }
         ST_HIT_FILE => {
-            if let Some(fs) = st_fs_result() {
-                if h.reference >= 0 && h.reference < fs.n {
+            // Hasil berkas dibaca sebentar lalu dilepas; &'static dari st_fs_result tidak dipegang saat f.
+            let src = match st_fs_result() {
+                Some(fs) if h.reference >= 0 && h.reference < fs.n => {
                     let i = h.reference as usize;
                     let path = st_wide_to_string(&fs.path[i]);
-                    if let Some(src) = fs_icon(&path, fs.flags[i], px) {
-                        let mut tmp = Icon::new();
-                        tmp.src = Some(src);
-                        return f(&mut tmp);
-                    }
+                    fs_icon(&path, fs.flags[i], px)
                 }
+                _ => None,
+            };
+            if let Some(src) = src {
+                let mut tmp = Icon::new();
+                tmp.src = Some(src);
+                return f(&mut tmp);
             }
         }
         ST_HIT_SETTING => {
@@ -1705,25 +1728,42 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                                     .or_else(|| icon_from_parsing_name(&sys_path, px));
                             }
                         }
-                        return f(ic);
+                        // Lepas pinjaman cache sebelum f (f bisa memompa pesan), lalu kembalikan ikonnya.
+                        let mut taken = std::mem::take(ic);
+                        drop(cache);
+                        let r = f(&mut taken);
+                        if let Some((_, slot)) = ST_SETTING_ICONS.borrow_mut().get_mut(idx) {
+                            *slot = taken;
+                        }
+                        return r;
                     }
                 }
             }
         }
         ST_HIT_APP_INDEX => {
-            let mut list = ST_IDX.borrow_mut();
             if h.reference >= 0 {
-                if let Some(e) = list.get_mut(h.reference as usize) {
-                    if !e.icon_tried {
-                        e.icon_tried = true;
-                        let target = st_idx_target(&e.id);
-                        // Use replacement AetherRS app icon in `AetherRS only` mode; preserve Windows icon in `Side-by-side` / `Off` mode.
-                        e.icon.src = crate::apps::icon_exe_for_entry(&target, &e.exe, Some(&e.name))
-                            .and_then(|p| st_exe_icon(&p.to_string_lossy(), px))
-                            .or_else(|| st_exe_icon(&e.exe, px))
-                            .or_else(|| icon_from_parsing_name(&target, px));
+                let idx = h.reference as usize;
+                let taken = {
+                    let mut list = ST_IDX.borrow_mut();
+                    list.get_mut(idx).map(|e| {
+                        if !e.icon_tried {
+                            e.icon_tried = true;
+                            let target = st_idx_target(&e.id);
+                            // Use replacement AetherRS app icon in `AetherRS only` mode; preserve Windows icon in `Side-by-side` / `Off` mode.
+                            e.icon.src = crate::apps::icon_exe_for_entry(&target, &e.exe, Some(&e.name))
+                                .and_then(|p| st_exe_icon(&p.to_string_lossy(), px))
+                                .or_else(|| st_exe_icon(&e.exe, px))
+                                .or_else(|| icon_from_parsing_name(&target, px));
+                        }
+                        std::mem::take(&mut e.icon)
+                    })
+                };
+                if let Some(mut ic) = taken {
+                    let r = f(&mut ic);
+                    if let Some(e) = ST_IDX.borrow_mut().get_mut(idx) {
+                        e.icon = ic;
                     }
-                    return f(&mut e.icon);
+                    return r;
                 }
             }
         }
