@@ -469,3 +469,94 @@ fn non_finite_results_have_their_own_messages() {
     assert_eq!(fmt_num(f64::NEG_INFINITY), "Overflow");
     assert_eq!(fmt_num(f64::NAN), "Result is undefined");
 }
+
+// Shortcut mapping: virtual-key codes as the window procedure receives them.
+mod shortcuts {
+    use aether_rs::calc::engine::{Mode, Op, Radix};
+    use aether_rs::calc::keys::{char_action, key_action, KeyAction};
+
+    const F5: u16 = 0x74;
+    const F9: u16 = 0x78;
+    const ESC: u16 = 0x1B;
+    const DEL: u16 = 0x2E;
+    const BACK: u16 = 0x08;
+    const KEY_Q: u16 = 0x51;
+    const KEY_R: u16 = 0x52;
+    const KEY_H: u16 = 0x48;
+    const KEY_L: u16 = 0x4C;
+    const KEY_M: u16 = 0x4D;
+    const KEY_P: u16 = 0x50;
+    const DIGIT_1: u16 = 0x31;
+    const F4: u16 = 0x73;
+
+    #[test]
+    fn f9_negates_and_r_q_are_reciprocal_and_square() {
+        assert!(matches!(key_action(F9, false, false, Mode::Standard), Some(KeyAction::Negate)));
+        assert!(matches!(key_action(KEY_R, false, false, Mode::Standard), Some(KeyAction::Unary("inv"))));
+        assert!(matches!(key_action(KEY_Q, false, false, Mode::Scientific), Some(KeyAction::Unary("sqr"))));
+    }
+
+    #[test]
+    fn at_sign_is_square_root_in_every_mode() {
+        for m in [Mode::Standard, Mode::Scientific, Mode::Programmer, Mode::DateCalc] {
+            assert!(matches!(char_action('@', m), Some(KeyAction::Unary("sqrt"))));
+        }
+    }
+
+    #[test]
+    fn alt_digits_switch_modes_in_windows_order() {
+        assert!(matches!(key_action(DIGIT_1, false, true, Mode::Standard), Some(KeyAction::Mode(Mode::Standard))));
+        assert!(matches!(key_action(DIGIT_1 + 1, false, true, Mode::Standard), Some(KeyAction::Mode(Mode::Scientific))));
+        assert!(matches!(key_action(DIGIT_1 + 2, false, true, Mode::Standard), Some(KeyAction::Mode(Mode::Graphing))));
+        assert!(matches!(key_action(DIGIT_1 + 3, false, true, Mode::Standard), Some(KeyAction::Mode(Mode::Programmer))));
+        assert!(matches!(key_action(DIGIT_1 + 4, false, true, Mode::Standard), Some(KeyAction::Mode(Mode::DateCalc))));
+        // Alt+F4 must not be swallowed.
+        assert!(key_action(F4, false, true, Mode::Standard).is_none());
+    }
+
+    #[test]
+    fn ctrl_letters_toggle_history_and_drive_memory() {
+        assert!(matches!(key_action(KEY_H, true, false, Mode::Standard), Some(KeyAction::ToggleHistory)));
+        assert!(matches!(key_action(KEY_M, true, false, Mode::Standard), Some(KeyAction::Mem("MS"))));
+        assert!(matches!(key_action(KEY_P, true, false, Mode::Standard), Some(KeyAction::Mem("M+"))));
+        assert!(matches!(key_action(KEY_Q, true, false, Mode::Standard), Some(KeyAction::Mem("M-"))));
+        assert!(matches!(key_action(KEY_R, true, false, Mode::Standard), Some(KeyAction::Mem("MR"))));
+        assert!(matches!(key_action(KEY_L, true, false, Mode::Standard), Some(KeyAction::Mem("MC"))));
+        // Ctrl+R must not also act as reciprocal.
+        assert!(!matches!(key_action(KEY_R, true, false, Mode::Standard), Some(KeyAction::Unary(_))));
+    }
+
+    #[test]
+    fn escape_and_delete_clear() {
+        assert!(matches!(key_action(ESC, false, false, Mode::Standard), Some(KeyAction::ClearAll)));
+        assert!(matches!(key_action(DEL, false, false, Mode::Standard), Some(KeyAction::ClearEntry)));
+        assert!(matches!(key_action(BACK, true, false, Mode::Standard), Some(KeyAction::Backspace)));
+    }
+
+    #[test]
+    fn f5_to_f8_set_base_only_in_programmer() {
+        assert!(matches!(key_action(F5, false, false, Mode::Programmer), Some(KeyAction::Radix(Radix::Hex))));
+        assert!(matches!(key_action(F5 + 1, false, false, Mode::Programmer), Some(KeyAction::Radix(Radix::Dec))));
+        assert!(matches!(key_action(F5 + 2, false, false, Mode::Programmer), Some(KeyAction::Radix(Radix::Oct))));
+        assert!(matches!(key_action(F5 + 3, false, false, Mode::Programmer), Some(KeyAction::Radix(Radix::Bin))));
+        assert!(key_action(F5, false, false, Mode::Standard).is_none());
+    }
+
+    #[test]
+    fn programmer_symbols_are_bitwise_operators() {
+        assert!(matches!(char_action('&', Mode::Programmer), Some(KeyAction::Op(Op::BitAnd))));
+        assert!(matches!(char_action('|', Mode::Programmer), Some(KeyAction::Op(Op::BitOr))));
+        assert!(matches!(char_action('^', Mode::Programmer), Some(KeyAction::Op(Op::BitXor))));
+        assert!(matches!(char_action('%', Mode::Programmer), Some(KeyAction::Op(Op::Mod))));
+        assert!(matches!(char_action('<', Mode::Programmer), Some(KeyAction::Op(Op::Shl))));
+        assert!(matches!(char_action('>', Mode::Programmer), Some(KeyAction::Op(Op::Shr))));
+        assert!(matches!(char_action('~', Mode::Programmer), Some(KeyAction::Unary("not"))));
+    }
+
+    #[test]
+    fn programmer_symbols_do_nothing_in_other_modes() {
+        for ch in ['&', '|', '^', '%', '<', '>', '~'] {
+            assert!(char_action(ch, Mode::Standard).is_none(), "{ch} in Standard");
+        }
+    }
+}
