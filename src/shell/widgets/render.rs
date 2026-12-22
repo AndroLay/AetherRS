@@ -1998,7 +1998,7 @@ pub fn wg_append_desktop_menu(parent: HMENU) {
     let entries = all_widget_entries();
     let editing = wg_is_edit_mode();
     unsafe {
-        let edit_lbl = if editing { w!("Done editing widgets") } else { w!("Edit desktop widgets") };
+        let edit_lbl = if editing { w!("Done editing") } else { w!("Edit") };
         let _ = AppendMenuW(sub, chk(editing), CMD_DESK_LOCK as usize, edit_lbl);
         let _ = AppendMenuW(sub, chk(WIDGETS.get()), CMD_DESK_TOGGLE_MASTER as usize, w!("Show desktop widgets"));
         let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
@@ -2132,7 +2132,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
     let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
     sync_popup_menu_theme(!LIGHT.get());
     unsafe {
-        let edit_lbl = if !locked { w!("Done editing widgets") } else { w!("Edit desktop widgets") };
+        let edit_lbl = if !locked { w!("Done editing") } else { w!("Edit") };
         let _ = AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         // Visual Style submenu
