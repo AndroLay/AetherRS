@@ -184,6 +184,8 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     };
     let title = fm_active(w).map(|t| crate::wide::from_wide(&t.title)).unwrap_or_default();
     crate::files::details::set_place(w.details_pane, &title, &side_dir);
+    let note = if n_sel > 1 { crate::files::ops::sel_label(w).unwrap_or_default() } else { String::new() };
+    crate::files::details::set_note(w.details_pane, &note);
     // Nothing selected: the pane describes the open folder itself.
     let shown = sel_path.or_else(|| (n_sel == 0 && std::path::Path::new(&side_dir).is_dir()).then(|| side_dir.clone()));
     crate::files::details::update(w.details_pane, shown.as_deref(), n_sel, n_all, false);

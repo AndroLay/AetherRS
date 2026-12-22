@@ -19,13 +19,13 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PSGetPropertyK
 use crate::files::app::fm_status;
 use crate::files::state::FmWin;
 
-fn key(name: &str) -> Option<PROPERTYKEY> {
+pub(crate) fn key(name: &str) -> Option<PROPERTYKEY> {
     let mut k = PROPERTYKEY::default();
     // SAFETY: local NUL-terminated property name.
     unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)
 }
 
-fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
+pub(crate) fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
     // SAFETY: absolute path; no bind context.
     unsafe {
         SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(
