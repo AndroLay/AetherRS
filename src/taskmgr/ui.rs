@@ -779,7 +779,9 @@ fn restore_window(h: HWND) -> bool {
             rcNormalPosition: r,
             ..Default::default()
         };
-        SetWindowPlacement(h, &wp).is_ok()
+        let mut ok = false;
+        crate::app_frame::reveal(h, || ok = SetWindowPlacement(h, &wp).is_ok());
+        ok
     }
 }
 
@@ -1389,8 +1391,11 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
 fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
     // SAFETY: child window of the main window; the subclass stores the original procedure in GWLP_USERDATA.
     unsafe {
+        // WS_EX_LAYERED (+ LWA_ALPHA 255, Windows 8+ child layering): the edit gets its own opaque surface, so
+        // GDI selection highlights and the caret, drawn outside WM_PAINT with alpha 0, can no longer punch a
+        // black hole into the Mica window.
         let e = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_LAYERED,
             w!("EDIT"),
             PCWSTR::null(),
             WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
@@ -1404,6 +1409,7 @@ fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
             None,
         )
         .unwrap_or_default();
+        let _ = SetLayeredWindowAttributes(e, COLORREF(0), 255, LWA_ALPHA);
         let _ = windows::Win32::UI::Controls::SetWindowTheme(e, w!("DarkMode_Explorer"), PCWSTR::null());
         let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
         let c = crate::wide::to_wide_z(cue);
@@ -1562,7 +1568,9 @@ pub fn run() -> i32 {
             let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
-            let _ = ShowWindow(h, SW_SHOWNORMAL);
+            crate::app_frame::reveal(h, || {
+                let _ = ShowWindow(h, SW_SHOWNORMAL);
+            });
         }
         let _ = UpdateWindow(h);
         let _ = SetTimer(Some(h), T_INIT, 15, None);

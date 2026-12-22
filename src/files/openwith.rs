@@ -56,6 +56,7 @@ pub const OW_CMD_FIRST: u32 = 0x6000;
 pub const OW_CMD_CHOOSE: u32 = 0x7F00;
 
 /// One registered or discovered application that can open a file type.
+#[derive(Clone)]
 pub struct AssocApp {
     pub ui_name: String,
     pub raw_name: String,
@@ -213,14 +214,16 @@ fn resolve_app_exe(raw_name: &str, icon_path: &str) -> Option<String> {
 const USER_ASSOC_KEY: &str = r"Software\AetherRS\FileAssoc";
 
 /// Read our per-user "Always" override for `file_path`'s extension (`HKCU\Software\AetherRS\FileAssoc\.ext`).
-/// Returns `(exe_path, ui_name)` when the saved executable still exists on disk.
+/// Returns `(exe_path, ui_name)`; `exe_path` is empty for packaged (Store) apps saved by name.
 fn user_default_exe(file_path: &Path) -> Option<(String, String)> {
     let ext = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty())?;
     let val = crate::reg::get_string(USER_ASSOC_KEY, &format!(".{}", ext.to_ascii_lowercase()))?;
     let (exe, ui) = val.split_once('|').unwrap_or((val.as_str(), ""));
-    let exe = exe.trim();
+    let (exe, ui) = (exe.trim(), ui.trim());
     if !exe.is_empty() && Path::new(exe).is_file() {
-        Some((exe.to_string(), ui.trim().to_string()))
+        Some((exe.to_string(), ui.to_string()))
+    } else if exe.is_empty() && !ui.is_empty() {
+        Some((String::new(), ui.to_string()))
     } else {
         None
     }
@@ -237,11 +240,22 @@ fn save_user_default(file_path: &Path, exe_path: &str, ui_name: &str) {
 }
 
 /// Open `file_path` using the user's saved AetherRS "Always" default app, if one is set.
+/// Desktop apps are launched by path; packaged apps are found again among the Windows handlers by name.
 pub fn open_with_user_default(owner: HWND, file_path: &Path) -> bool {
-    let Some((exe, _)) = user_default_exe(file_path) else {
+    let Some((exe, ui)) = user_default_exe(file_path) else {
         return false;
     };
-    launch_exe_with_file(owner, &exe, file_path)
+    if !exe.is_empty() {
+        return launch_exe_with_file(owner, &exe, file_path);
+    }
+    let Some(ext) = file_path.extension().and_then(|e| e.to_str()) else { return false };
+    let (mut rec, mut other, mut seen) = (Vec::new(), Vec::new(), Vec::new());
+    enum_sh_assoc(&format!(".{ext}"), false, &mut rec, &mut other, &mut seen);
+    rec.extend(other);
+    match rec.iter().find(|a| a.ui_name.eq_ignore_ascii_case(&ui)) {
+        Some(app) => invoke_handler(owner, app, None, file_path),
+        None => false,
+    }
 }
 
 /// Returns `true` if AetherRS shell is currently active (either explorer.exe is not running
@@ -1476,6 +1490,9 @@ pub fn make_default_and_invoke(
         if !raw.is_empty() && Path::new(raw).is_file() {
             register_user_exe_default(raw, &app.ui_name, file_path);
             save_user_default(file_path, raw, &app.ui_name);
+        } else if app.handler.is_some() {
+            // Packaged (Store) app without an .exe: remember it by name and re-resolve its handler on open.
+            save_user_default(file_path, "", &app.ui_name);
         }
     }
     unsafe {
@@ -1489,47 +1506,70 @@ pub fn make_default_and_invoke(
     invoke_handler(owner, app, data_obj, file_path)
 }
 
-/// Browse for any `.exe` on the PC and open `file_path` with it.
-fn browse_exe_and_open(owner: HWND, file_path: &Path) -> bool {
-    let Ok(dlg) = (unsafe {
-        CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER)
-    }) else {
-        return false;
-    };
-    let title = to_wide_z("Choose an app on your PC");
-    let f_name = to_wide_z("Applications (*.exe)");
-    let f_spec = to_wide_z("*.exe");
-    let filters = [COMDLG_FILTERSPEC { pszName: pcw(&f_name), pszSpec: pcw(&f_spec) }];
+/// Show a file picker owned by `owner` and return the chosen file-system path.
+/// `filter` is `(label, pattern)`; `start_dir` is the folder the picker opens in.
+fn pick_path(owner: HWND, title: &str, filter: Option<(&str, &str)>, start_dir: Option<&str>) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+    let dlg: IFileOpenDialog =
+        unsafe { CoCreateInstance(&FileOpenDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    let title_w = to_wide_z(title);
+    let spec = filter.map(|(n, s)| (to_wide_z(n), to_wide_z(s)));
+    // SAFETY: every wide string outlives the dialog calls that read it.
     unsafe {
-        let _ = dlg.SetTitle(pcw(&title));
-        let _ = dlg.SetFileTypes(&filters);
+        let _ = dlg.SetTitle(pcw(&title_w));
+        if let Some((ref n, ref s)) = spec {
+            let _ = dlg.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: pcw(n), pszSpec: pcw(s) }]);
+        }
+        if let Some(dir) = start_dir.filter(|d| Path::new(d).is_dir()) {
+            let folder: windows::core::Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(dir), None);
+            if let Ok(folder) = folder {
+                let _ = dlg.SetFolder(&folder);
+            }
+        }
+        dlg.Show(if owner.0.is_null() { None } else { Some(owner) }).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let p = take_cotask_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+        (!p.is_empty()).then(|| PathBuf::from(p))
     }
-    if unsafe { dlg.Show(if owner.0.is_null() { None } else { Some(owner) }) }.is_err() {
-        return false;
-    }
-    let Ok(item) = (unsafe { dlg.GetResult() }) else { return false };
-    let Ok(p) = (unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }) else { return false };
-    let exe = take_cotask_pwstr(p);
-    if exe.is_empty() {
-        return false;
-    }
-    launch_exe_with_file(owner, &exe, file_path)
+}
+
+/// "Choose an app on your PC": pick a program and turn it into a list entry. Like Windows, the
+/// program is not launched yet; it joins the list selected and waits for "Always" / "Just once".
+fn browse_for_app(owner: HWND) -> Option<AssocApp> {
+    let start = std::env::var("ProgramFiles").ok();
+    let exe = pick_path(owner, "Choose an app on your PC", Some(("Programs", "*.exe;*.com;*.bat;*.cmd")), start.as_deref())?;
+    let exe_s = exe.to_string_lossy().to_string();
+    let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("App").to_string();
+    let ui_name = crate::taskmgr::model::version_field(&exe_s, "FileDescription")
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(stem);
+    Some(AssocApp {
+        ui_name,
+        raw_name: exe_s.clone(),
+        icon_path: exe_s,
+        icon_idx: 0,
+        recommended: true,
+        subtitle: exe.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string(),
+        handler: None,
+    })
 }
 
 // ============================================================================
-// Centered Aesthetic Win11 Mica "Open with" dialog ("Always" / "Just once")
+// Windows 11-style "Open with" dialog ("Always" / "Just once")
 // ============================================================================
 
 const DLG_CLASS: &str = "AetherRSOpenWithDlg";
-const HEADER_H: f32 = 114.0;
-const FOOTER_H: f32 = 84.0;
+const FOOTER_H: f32 = 72.0;
+/// Icon sizes in DIPs: the file icon beside the file name, and the app icons in the list.
+const FILE_ICON_DIP: f32 = 16.0;
+const APP_ICON_DIP: f32 = 24.0;
 
 struct RowEntry {
-    /// None = section header or utility link; Some(idx) = index into `apps`.
+    /// None = section header or link row; Some(idx) = index into `apps`.
     app_idx: Option<usize>,
     label: String,
-    sub: String,
-    /// Link rows after apps: 2 = Choose an app on your PC, 5 = Browse apps in the Microsoft Store.
+    /// Link rows: 2 = Choose an app on your PC, 5 = Browse apps in the Microsoft Store,
+    /// 6 = Clear the search filter, 7 = Choose the file to open (Windows passed no file).
     action: i32,
 }
 
@@ -1537,6 +1577,8 @@ struct DlgState {
     hwnd: HWND,
     owner: HWND,
     file_path: PathBuf,
+    /// False when Windows started Open With without saying which file it is for.
+    has_file: bool,
     file_name: String,
     ext_label: String,
     file_icon: Option<HICON>,
@@ -1548,7 +1590,7 @@ struct DlgState {
     rows: Vec<RowEntry>,
     selected: Option<usize>,
     hover_row: Option<usize>,
-    hover_btn: i32, // 0=none, 1=close, 3=always, 4=once, 6=clear_search
+    hover_btn: i32, // 0=none, 1=caption close, 3=always, 4=once, 5=store, 6=clear search, 8=footer close
     hover_sb: bool,
     drag_sb: Option<(f32, f32)>, // (start_y_dip, start_scroll)
     scroll: f32,
@@ -1566,10 +1608,8 @@ impl Drop for DlgState {
         if let Some(h) = self.file_icon.take() {
             let _ = unsafe { DestroyIcon(h) };
         }
-        for ic in self.icons.drain(..) {
-            if let Some(h) = ic {
-                let _ = unsafe { DestroyIcon(h) };
-            }
+        for h in self.icons.drain(..).flatten() {
+            let _ = unsafe { DestroyIcon(h) };
         }
     }
 }
@@ -1587,15 +1627,62 @@ fn accent_color() -> Color {
     c_rgba(r, g, b, 1.0)
 }
 
+fn icon_px(dip: f32, scale: f32) -> i32 {
+    (dip * scale).round() as i32
+}
+
+/// File name and ".ext" label shown in the dialog header.
+fn file_labels(path: &Path) -> (String, String) {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("File").to_string();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    (name, ext)
+}
+
+/// Handler list for `path`, the matching list icons, and the index of the current default app.
+fn load_apps(path: &Path, ext_label: &str, scale: f32) -> (Vec<AssocApp>, Vec<Option<HICON>>, Option<usize>) {
+    let apps = enumerate_handlers(path);
+    let px = icon_px(APP_ICON_DIP, scale);
+    let icons = apps.iter().map(|a| load_app_hicon(a, px)).collect();
+    let default_idx =
+        default_app_name(ext_label).and_then(|n| apps.iter().position(|a| a.ui_name.eq_ignore_ascii_case(&n)));
+    (apps, icons, default_idx)
+}
+
+/// Bring an AetherRS "Open with" dialog that is already open to the front.
+/// Returns false when none is open.
+pub fn focus_existing_dialog() -> bool {
+    let cls = to_wide_z(DLG_CLASS);
+    let Ok(h) = (unsafe { FindWindowW(pcw(&cls), PCWSTR::null()) }) else { return false };
+    if h.0.is_null() || !unsafe { IsWindowVisible(h) }.as_bool() {
+        return false;
+    }
+    let _ = unsafe { SetForegroundWindow(h) };
+    true
+}
+
 impl DlgState {
     fn rebuild_rows(&mut self) {
+        self.rows.clear();
+        let header = |label: String| RowEntry { app_idx: None, label, action: 0 };
+        let link = |label: &str, action: i32| RowEntry { app_idx: None, label: label.to_string(), action };
+        // With nothing to pick, the footer already offers "Browse Microsoft Store", so the list
+        // doesn't repeat it.
+        if !self.has_file {
+            self.rows.push(link("Choose the file to open...", 7));
+            self.selected = None;
+            self.scroll = 0.0;
+            return;
+        }
+        let app_row = |i: usize, apps: &[AssocApp]| RowEntry { app_idx: Some(i), label: apps[i].ui_name.clone(), action: 0 };
         let mut rec = Vec::new();
         let mut oth = Vec::new();
         for (i, a) in self.apps.iter().enumerate() {
-            if Some(i) == self.default_idx {
-                continue;
-            }
-            if !matches_app_filter(&a.ui_name, &a.subtitle, &self.filter) {
+            if Some(i) == self.default_idx || !matches_app_filter(&a.ui_name, &a.subtitle, &self.filter) {
                 continue;
             }
             if a.recommended {
@@ -1604,86 +1691,43 @@ impl DlgState {
                 oth.push(i);
             }
         }
-        self.rows.clear();
-        let header = |label: String| RowEntry { app_idx: None, label, sub: String::new(), action: 0 };
-        let app_row = |i: usize, apps: &[AssocApp], tag: Option<&str>| RowEntry {
-            app_idx: Some(i),
-            label: apps[i].ui_name.clone(),
-            sub: tag.map(|s| s.to_string()).unwrap_or_else(|| apps[i].subtitle.clone()),
-            action: 0,
-        };
-
         if let Some(d) = self.default_idx {
             if matches_app_filter(&self.apps[d].ui_name, &self.apps[d].subtitle, &self.filter) {
-                self.rows.push(header("Default app".into()));
-                self.rows.push(app_row(d, &self.apps, Some("Current default")));
+                self.rows.push(header("Current default".into()));
+                self.rows.push(app_row(d, &self.apps));
             }
         }
         if !rec.is_empty() {
-            let lbl = if self.ext_label.is_empty() {
-                format!("Suggested apps ({})", rec.len())
-            } else {
-                format!("Suggested for {} ({})", self.ext_label, rec.len())
-            };
-            self.rows.push(header(lbl));
+            self.rows.push(header("Suggested apps".into()));
             for i in rec {
-                self.rows.push(app_row(i, &self.apps, None));
+                self.rows.push(app_row(i, &self.apps));
             }
         }
         if !oth.is_empty() {
-            self.rows.push(header(format!("More apps on your PC ({})", oth.len())));
+            self.rows.push(header("More apps".into()));
             for i in oth {
-                self.rows.push(app_row(i, &self.apps, None));
+                self.rows.push(app_row(i, &self.apps));
             }
         }
+        let filtering = !self.filter.trim().is_empty();
         let has_apps = self.rows.iter().any(|r| r.app_idx.is_some());
         if has_apps {
-            self.rows.push(header("Other ways to open".into()));
-            self.rows.push(RowEntry {
-                app_idx: None,
-                label: "Choose an app on your PC...".into(),
-                sub: "Browse for any executable (.exe)".into(),
-                action: 2,
-            });
-            self.rows.push(RowEntry {
-                app_idx: None,
-                label: "Browse apps in the Microsoft Store".into(),
-                sub: "Find compatible apps in Store".into(),
-                action: 5,
-            });
+            self.rows.push(header("Other options".into()));
         } else {
-            let hdr = if !self.filter.trim().is_empty() {
-                format!("No matches for \"{}\"", self.filter.trim())
+            self.rows.push(header(if filtering {
+                format!("No apps match \"{}\"", self.filter.trim())
             } else if !self.ext_label.is_empty() {
-                format!("No installed app registered for {}", self.ext_label)
+                format!("No installed app opens {} files", self.ext_label)
             } else {
-                "No compatible app found".into()
-            };
-            self.rows.push(header(hdr));
-            self.rows.push(RowEntry {
-                app_idx: None,
-                label: "Browse apps in the Microsoft Store".into(),
-                sub: if self.ext_label.is_empty() {
-                    "Find compatible apps in Microsoft Store".into()
-                } else {
-                    format!("Find compatible apps for {} files in Store", self.ext_label)
-                },
-                action: 5,
-            });
-            self.rows.push(RowEntry {
-                app_idx: None,
-                label: "Choose an app on your PC...".into(),
-                sub: "Browse for any executable (.exe)".into(),
-                action: 2,
-            });
-            if !self.filter.trim().is_empty() {
-                self.rows.push(RowEntry {
-                    app_idx: None,
-                    label: "Clear search filter".into(),
-                    sub: format!("Show all {} installed apps again", self.apps.len()),
-                    action: 6,
-                });
+                "No installed app opens this file".into()
+            }));
+            if filtering {
+                self.rows.push(link("Clear search", 6));
             }
+        }
+        self.rows.push(link("Choose an app on your PC", 2));
+        if has_apps {
+            self.rows.push(link("Browse apps in the Microsoft Store", 5));
         }
 
         let sel_ok = self.selected.is_some_and(|s| self.rows.iter().any(|r| r.app_idx == Some(s)));
@@ -1697,25 +1741,39 @@ impl DlgState {
         self.selected.is_none()
     }
 
+    fn title(&self) -> String {
+        if self.has_file && !self.ext_label.is_empty() {
+            format!("Select an app to open this {} file", self.ext_label)
+        } else {
+            "Select an app to open this file".into()
+        }
+    }
+
+    fn header_h(&self) -> f32 {
+        if self.filter.is_empty() { 96.0 } else { 128.0 }
+    }
+
     fn list_start_offset(&self) -> f32 {
         4.0
     }
 
+    /// Caption-style close button in the top-right corner (turns red on hover, like Windows).
     fn close_rect(&self) -> Rect {
-        Rect { left: self.w_dip - 42.0, top: 14.0, right: self.w_dip - 14.0, bottom: 42.0 }
+        Rect { left: self.w_dip - 46.0, top: 0.0, right: self.w_dip, bottom: 32.0 }
     }
 
+    /// Filter box; only shown (and hit-tested) while the user is typing to filter apps.
     fn search_rect(&self) -> Rect {
-        Rect { left: 20.0, top: 68.0, right: self.w_dip - 20.0, bottom: 102.0 }
+        Rect { left: 24.0, top: 90.0, right: self.w_dip - 24.0, bottom: 120.0 }
     }
 
     fn clear_search_rect(&self) -> Rect {
         let sr = self.search_rect();
-        Rect { left: sr.right - 28.0, top: sr.top + 4.0, right: sr.right - 4.0, bottom: sr.bottom - 4.0 }
+        Rect { left: sr.right - 28.0, top: sr.top + 3.0, right: sr.right - 4.0, bottom: sr.bottom - 3.0 }
     }
 
     fn list_rect(&self) -> Rect {
-        Rect { left: 0.0, top: HEADER_H, right: self.w_dip, bottom: self.h_dip - FOOTER_H }
+        Rect { left: 0.0, top: self.header_h(), right: self.w_dip, bottom: self.h_dip - FOOTER_H }
     }
 
     fn scrollbar_track_rect(&self) -> Rect {
@@ -1733,24 +1791,26 @@ impl DlgState {
         let total = self.content_height().max(vh);
         let th = (vh * (vh / total)).clamp(32.0, vh);
         let ty = tr.top + (self.scroll / max_s) * (vh - th);
-        let w = if self.hover_sb || self.drag_sb.is_some() { 6.0 } else { 4.0 };
+        let w = if self.hover_sb || self.drag_sb.is_some() { 6.0 } else { 3.0 };
         Some(Rect { left: self.w_dip - 5.0 - w, top: ty, right: self.w_dip - 5.0, bottom: ty + th })
     }
 
+    /// Right-aligned footer buttons: (secondary, primary). Primary is "Just once", or
+    /// "Browse Microsoft Store" when there is nothing to pick.
     fn footer_rects(&self) -> (Rect, Rect) {
-        let (pad, gap) = (20.0, 10.0);
-        let btn_w = (self.w_dip - pad * 2.0 - gap) / 2.0;
-        let top = self.h_dip - 50.0;
-        let bot = top + 36.0;
-        let always = Rect { left: pad, top, right: pad + btn_w, bottom: bot };
-        let once = Rect { left: pad + btn_w + gap, top, right: self.w_dip - pad, bottom: bot };
-        (always, once)
+        let (pad, gap, bh) = (24.0, 8.0, 32.0);
+        let top = self.h_dip - FOOTER_H + (FOOTER_H - bh) / 2.0;
+        let rw = if self.is_empty_state() { 196.0 } else { 124.0 };
+        let primary = Rect { left: self.w_dip - pad - rw, top, right: self.w_dip - pad, bottom: top + bh };
+        let secondary = Rect { left: primary.left - gap - 124.0, top, right: primary.left - gap, bottom: top + bh };
+        (secondary, primary)
     }
 
     fn row_height(r: &RowEntry) -> f32 {
         match (r.app_idx, r.action) {
-            (Some(_), _) | (None, 2) | (None, 5) | (None, 6) => 60.0,
-            _ => 34.0,
+            (Some(_), _) => 44.0,
+            (None, 0) => 36.0,
+            _ => 40.0,
         }
     }
 
@@ -1767,7 +1827,7 @@ impl DlgState {
         let Some(sel) = self.selected else { return };
         let lr = self.list_rect();
         let vh = lr.bottom - lr.top;
-        let mut y = 4.0;
+        let mut y = self.list_start_offset();
         for r in &self.rows {
             let h = Self::row_height(r);
             if r.app_idx == Some(sel) {
@@ -1818,10 +1878,10 @@ impl DlgState {
         if !self.filter.is_empty() && in_r(self.clear_search_rect()) {
             return 6;
         }
-        let (left_btn, right_btn) = self.footer_rects();
-        if in_r(left_btn) {
-            if self.is_empty_state() { 1 } else { 3 }
-        } else if in_r(right_btn) {
+        let (secondary, primary) = self.footer_rects();
+        if in_r(secondary) {
+            if self.is_empty_state() { 8 } else { 3 }
+        } else if in_r(primary) {
             if self.is_empty_state() { 5 } else { 4 }
         } else {
             0
@@ -1836,210 +1896,171 @@ impl DlgState {
         c.clear_transparent();
 
         let dark = self.dark;
-        let body_bg = if dark { c_rgba(32, 33, 39, 0.94) } else { c_rgba(249, 250, 252, 0.96) };
-        let foot_bg = if dark { c_rgba(25, 26, 31, 0.98) } else { c_rgba(241, 243, 247, 0.98) };
-        let card_bg = if dark { c_rgba(255, 255, 255, 0.045) } else { c_rgba(255, 255, 255, 0.82) };
-        let card_hot = if dark { c_rgba(255, 255, 255, 0.085) } else { c_rgba(255, 255, 255, 0.98) };
-        let border = if dark { c_rgba(255, 255, 255, 0.09) } else { c_rgba(15, 23, 42, 0.09) };
-        let text = if dark { c_rgba(248, 250, 252, 1.0) } else { c_rgba(18, 22, 28, 1.0) };
-        let sub = if dark { c_rgba(166, 174, 188, 1.0) } else { c_rgba(92, 102, 118, 1.0) };
-        let dis = if dark { c_rgba(255, 255, 255, 0.34) } else { c_rgba(0, 0, 0, 0.34) };
+        let white = c_rgba(255, 255, 255, 1.0);
+        let body_bg = if dark { c_rgba(32, 32, 32, 0.96) } else { c_rgba(243, 243, 243, 0.97) };
+        let foot_bg = if dark { c_rgba(26, 26, 26, 1.0) } else { c_rgba(234, 234, 234, 1.0) };
+        let hover_bg = if dark { c_rgba(255, 255, 255, 0.06) } else { c_rgba(0, 0, 0, 0.04) };
+        let sel_bg = if dark { c_rgba(255, 255, 255, 0.09) } else { c_rgba(0, 0, 0, 0.06) };
+        let btn_bg = if dark { c_rgba(255, 255, 255, 0.07) } else { c_rgba(255, 255, 255, 1.0) };
+        let btn_hot = if dark { c_rgba(255, 255, 255, 0.11) } else { c_rgba(249, 249, 249, 1.0) };
+        let border = if dark { c_rgba(255, 255, 255, 0.08) } else { c_rgba(0, 0, 0, 0.10) };
+        let text = if dark { white } else { c_rgba(26, 26, 26, 1.0) };
+        let sub = if dark { c_rgba(255, 255, 255, 0.64) } else { c_rgba(0, 0, 0, 0.61) };
+        let faint = if dark { c_rgba(255, 255, 255, 0.40) } else { c_rgba(0, 0, 0, 0.40) };
 
+        // Windows 11 uses a lighter accent shade in dark mode for links, pills and primary buttons.
         let acc = self.accent;
-        let acc_soft = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.16 } else { 0.10 } };
-        let acc_edge = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.55 } else { 0.45 } };
-        let acc_pill = if dark {
-            Color { r: acc.r + (1.0 - acc.r) * 0.35, g: acc.g + (1.0 - acc.g) * 0.35, b: acc.b + (1.0 - acc.b) * 0.35, a: 1.0 }
-        } else {
-            acc
-        };
-        let acc_hov = Color { r: (acc.r * 0.88).clamp(0.0, 1.0), g: (acc.g * 0.88).clamp(0.0, 1.0), b: (acc.b * 0.88).clamp(0.0, 1.0), a: 1.0 };
+        let lift = |v: f32, k: f32| v + (1.0 - v) * k;
+        let acc_ui = if dark { Color { r: lift(acc.r, 0.45), g: lift(acc.g, 0.45), b: lift(acc.b, 0.45), a: 1.0 } } else { acc };
+        let acc_hov = Color { r: acc_ui.r * 0.9, g: acc_ui.g * 0.9, b: acc_ui.b * 0.9, a: 1.0 };
+        let on_acc = if dark { c_rgba(0, 0, 0, 1.0) } else { white };
 
-        c.fill(Rect { left: 0.0, top: 0.0, right: self.w_dip, bottom: self.h_dip }, 0.0, body_bg);
+        let full = Rect { left: 0.0, top: 0.0, right: self.w_dip, bottom: self.h_dip };
+        c.fill(full, 0.0, body_bg);
 
-        let f_title = Font::new("Segoe UI Variable Display", 17.5, 600, false, self.scale);
-        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
-        let f_sec = Font::new("Segoe UI Variable Text", 11.5, 600, false, self.scale);
-        let f_item = Font::new("Segoe UI Variable Text", 13.5, 600, false, self.scale);
-        let f_btn = Font::new("Segoe UI Variable Text", 13.0, 600, true, self.scale);
-        let f_glyph = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
-        let f_glyph_lg = Font::new("Segoe Fluent Icons", 20.0, 400, true, self.scale);
+        let f_title = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
+        let f_file = Font::new("Segoe UI Variable Text", 12.0, 400, false, self.scale);
+        let f_sec = Font::new("Segoe UI Variable Text", 12.0, 600, false, self.scale);
+        let f_item = Font::new("Segoe UI Variable Text", 14.0, 400, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 14.0, 400, true, self.scale);
+        let f_cap = Font::new("Segoe Fluent Icons", 10.0, 400, true, self.scale);
+        let f_glyph = Font::new("Segoe Fluent Icons", 16.0, 400, true, self.scale);
+        let f_small_glyph = Font::new("Segoe Fluent Icons", 12.0, 400, true, self.scale);
 
-        // Header: file icon badge + title + filename + ext pill + close button
-        let fplate = Rect { left: 20.0, top: 14.0, right: 62.0, bottom: 56.0 };
-        c.fill(fplate, 10.0, card_bg);
-        c.stroke(fplate, 10.0, border, 1.0);
-        if let Some(fi) = self.file_icon {
-            c.icon(fi, fplate.left + 5.0, fplate.top + 5.0, 32.0);
-        } else {
-            c.text("\u{E8A5}", &f_glyph_lg, fplate, acc_pill);
-        }
-
-        let heading = if self.ext_label.is_empty() {
-            "Open this file with...".to_string()
-        } else {
-            format!("Open {} file with...", self.ext_label)
-        };
-        c.text(&heading, &f_title, Rect { left: 72.0, top: 15.0, right: self.w_dip - 52.0, bottom: 39.0 }, text);
-        c.text(&self.file_name, &f_sub, Rect { left: 72.0, top: 39.0, right: self.w_dip - 52.0, bottom: 57.0 }, sub);
-
+        // Caption close button.
         let cr = self.close_rect();
         if self.hover_btn == 1 {
-            c.fill(cr, 6.0, if dark { c_rgba(255, 255, 255, 0.10) } else { c_rgba(0, 0, 0, 0.07) });
+            c.fill(cr, 0.0, c_rgba(196, 43, 28, 1.0));
         }
-        c.text("\u{E8BB}", &f_glyph, cr, if self.hover_btn == 1 { text } else { sub });
+        c.text("\u{E8BB}", &f_cap, cr, if self.hover_btn == 1 { white } else { text });
 
-        // Live Search / Filter bar
-        let sr = self.search_rect();
-        c.fill(sr, 7.0, if dark { c_rgba(255, 255, 255, 0.06) } else { c_rgba(255, 255, 255, 0.94) });
-        c.stroke(sr, 7.0, if !self.filter.is_empty() { acc_edge } else { border }, 1.0);
-        c.text("\u{E721}", &f_glyph, Rect { left: sr.left + 6.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, sub);
-        if self.filter.is_empty() {
-            c.text("Type to search apps...", &f_sub, Rect { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, dis);
+        // Title and the file it is about.
+        let tr = Rect { left: 24.0, top: 28.0, right: self.w_dip - 48.0, bottom: 58.0 };
+        c.text(&self.title(), &f_title, tr, text);
+        let fy = 62.0;
+        if self.has_file {
+            let mut fx = 24.0;
+            if let Some(fi) = self.file_icon {
+                c.icon(fi, 24.0, fy + 2.0, FILE_ICON_DIP);
+                fx = 46.0;
+            }
+            c.text(&self.file_name, &f_file, Rect { left: fx, top: fy, right: self.w_dip - 24.0, bottom: fy + 20.0 }, sub);
         } else {
-            let shown = format!("{}|", self.filter);
-            c.text(&shown, &f_sub, Rect { left: sr.left + 34.0, top: sr.top, right: sr.right - 32.0, bottom: sr.bottom }, text);
+            let note = "Windows didn't say which file to open. Choose it first.";
+            c.text(note, &f_file, Rect { left: 24.0, top: fy, right: self.w_dip - 24.0, bottom: fy + 20.0 }, sub);
+        }
+
+        // Filter box, shown only while typing (Windows' dialog has no search box at rest).
+        if !self.filter.is_empty() {
+            let sr = self.search_rect();
+            c.fill(sr, 4.0, btn_bg);
+            c.stroke(sr, 4.0, border, 1.0);
+            c.line(sr.left + 1.0, sr.bottom - 1.0, sr.right - 1.0, sr.bottom - 1.0, acc_ui, 2.0);
+            c.text("\u{E721}", &f_small_glyph, Rect { left: sr.left + 6.0, top: sr.top, right: sr.left + 28.0, bottom: sr.bottom }, sub);
+            c.text(&format!("{}|", self.filter), &f_file, Rect { left: sr.left + 32.0, top: sr.top, right: sr.right - 32.0, bottom: sr.bottom }, text);
             let xr = self.clear_search_rect();
             if self.hover_btn == 6 {
-                c.fill(xr, 5.0, card_hot);
+                c.fill(xr, 3.0, hover_bg);
             }
-            c.text("\u{E711}", &f_glyph, xr, sub);
+            c.text("\u{E711}", &f_small_glyph, xr, sub);
         }
 
-        // Subtle divider under header
-        c.line(0.0, HEADER_H - 0.5, self.w_dip, HEADER_H - 0.5, border, 1.0);
-
-        // Scrollable App List (uniform Open With list style for both populated & missing-app states)
+        // App list.
         let lr = self.list_rect();
         c.set_clip(Some(lr));
-
         let mut ry = lr.top + self.list_start_offset() - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {
             let rh = Self::row_height(row);
             if ry + rh >= lr.top && ry <= lr.bottom {
-                let rr = Rect { left: 16.0, top: ry + 3.0, right: self.w_dip - 18.0, bottom: ry + rh - 3.0 };
+                let rr = Rect { left: 12.0, top: ry + 2.0, right: self.w_dip - 16.0, bottom: ry + rh - 2.0 };
+                let my = (rr.top + rr.bottom) * 0.5;
                 let is_hov = self.hover_row == Some(i);
                 match (row.app_idx, row.action) {
                     (Some(ai), _) => {
                         let is_sel = self.selected == Some(ai);
                         if is_sel {
-                            c.fill(rr, 8.0, acc_soft);
-                            c.stroke(rr, 8.0, acc_edge, 1.2);
-                            let my = (rr.top + rr.bottom) * 0.5;
-                            c.fill(Rect { left: rr.left + 2.0, top: my - 11.0, right: rr.left + 5.5, bottom: my + 11.0 }, 2.0, acc_pill);
+                            c.fill(rr, 4.0, sel_bg);
+                            c.fill(Rect { left: rr.left, top: my - 8.0, right: rr.left + 3.0, bottom: my + 8.0 }, 1.5, acc_ui);
                         } else if is_hov {
-                            c.fill(rr, 8.0, card_hot);
-                            c.stroke(rr, 8.0, border, 1.0);
-                        } else {
-                            c.fill(rr, 8.0, card_bg);
+                            c.fill(rr, 4.0, hover_bg);
                         }
-                        let iplate = Rect { left: rr.left + 10.0, top: rr.top + 7.0, right: rr.left + 50.0, bottom: rr.top + 47.0 };
-                        c.fill(iplate, 8.0, if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(15, 23, 42, 0.04) });
                         if let Some(Some(ic)) = self.icons.get(ai) {
-                            c.icon(*ic, iplate.left + 4.0, iplate.top + 4.0, 32.0);
+                            c.icon(*ic, rr.left + 14.0, my - APP_ICON_DIP * 0.5, APP_ICON_DIP);
                         }
-                        let text_r = rr.right - if is_sel { 38.0 } else { 14.0 };
-                        c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: text_r, bottom: rr.top + 28.0 }, text);
-                        c.text(&row.sub, &f_sub, Rect { left: iplate.right + 12.0, top: rr.top + 28.0, right: text_r, bottom: rr.bottom - 5.0 }, sub);
-                        if is_sel {
-                            let chk = Rect { left: rr.right - 30.0, top: (rr.top + rr.bottom) * 0.5 - 10.0, right: rr.right - 10.0, bottom: (rr.top + rr.bottom) * 0.5 + 10.0 };
-                            c.fill(chk, 10.0, acc);
-                            c.text("\u{E73E}", &f_glyph, chk, c_rgba(255, 255, 255, 1.0));
-                        }
+                        c.text(&row.label, &f_item, Rect { left: rr.left + 50.0, top: rr.top, right: rr.right - 12.0, bottom: rr.bottom }, text);
                     }
-                    (None, 2) | (None, 5) | (None, 6) => {
-                        let highlight_primary = self.is_empty_state() && row.action == 5;
-                        if highlight_primary {
-                            c.fill(rr, 8.0, if is_hov { acc_soft } else { Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.13 } else { 0.08 } } });
-                            c.stroke(rr, 8.0, acc_edge, 1.15);
-                            let my = (rr.top + rr.bottom) * 0.5;
-                            c.fill(Rect { left: rr.left + 2.0, top: my - 11.0, right: rr.left + 5.5, bottom: my + 11.0 }, 2.0, acc_pill);
-                        } else {
-                            c.fill(rr, 8.0, if is_hov { card_hot } else { card_bg });
-                            c.stroke(rr, 8.0, if is_hov { acc_edge } else { border }, 1.0);
+                    (None, 0) => {
+                        c.text(&row.label, &f_sec, Rect { left: 24.0, top: ry + 10.0, right: self.w_dip - 24.0, bottom: ry + rh }, sub);
+                    }
+                    (None, action) => {
+                        let primary = action == 7;
+                        if primary {
+                            c.fill(rr, 4.0, if is_hov { acc_hov } else { acc_ui });
+                        } else if is_hov {
+                            c.fill(rr, 4.0, hover_bg);
                         }
-                        let iplate = Rect { left: rr.left + 10.0, top: rr.top + 7.0, right: rr.left + 50.0, bottom: rr.top + 47.0 };
-                        c.fill(iplate, 8.0, acc_soft);
-                        let glyph = match row.action {
+                        let glyph = match action {
                             2 => "\u{E8E5}",
+                            5 => "\u{E719}",
                             6 => "\u{E711}",
-                            _ => "\u{E719}",
+                            _ => "\u{E8E5}",
                         };
-                        c.text(glyph, &f_glyph_lg, iplate, acc_pill);
-                        c.text(&row.label, &f_item, Rect { left: iplate.right + 12.0, top: rr.top + 7.0, right: rr.right - 28.0, bottom: rr.top + 28.0 }, text);
-                        c.text(&row.sub, &f_sub, Rect { left: iplate.right + 12.0, top: rr.top + 28.0, right: rr.right - 28.0, bottom: rr.bottom - 5.0 }, sub);
-                        c.text("\u{E76C}", &f_glyph, Rect { left: rr.right - 26.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, sub);
-                    }
-                    _ => {
-                        c.text(&row.label, &f_sec, Rect { left: 20.0, top: ry + 10.0, right: self.w_dip - 20.0, bottom: ry + rh - 2.0 }, sub);
+                        let col = if primary { on_acc } else { acc_ui };
+                        c.text(glyph, &f_glyph, Rect { left: rr.left + 14.0, top: rr.top, right: rr.left + 38.0, bottom: rr.bottom }, col);
+                        c.text(&row.label, &f_item, Rect { left: rr.left + 50.0, top: rr.top, right: rr.right - 12.0, bottom: rr.bottom }, col);
                     }
                 }
             }
             ry += rh;
         }
-
-        // Interactive Fluent Scrollbar
         if let Some(thumb) = self.scrollbar_thumb_rect() {
-            let sc = if self.drag_sb.is_some() {
-                acc_pill
-            } else if self.hover_sb {
-                if dark { c_rgba(255, 255, 255, 0.58) } else { c_rgba(0, 0, 0, 0.48) }
-            } else {
-                if dark { c_rgba(255, 255, 255, 0.30) } else { c_rgba(0, 0, 0, 0.24) }
-            };
+            let sc = if self.drag_sb.is_some() || self.hover_sb { sub } else { faint };
             c.fill(thumb, 3.0, sc);
         }
         c.set_clip(None);
 
-        // Elevated Footer Bar:
-        // - When an app is selected: Always (primary left) / Just once (secondary right)
-        // - When no app is available: Close (secondary left) / Browse Microsoft Store (primary right)
+        // Footer: secondary + primary buttons, right-aligned like Windows.
         let foot = Rect { left: 0.0, top: self.h_dip - FOOTER_H, right: self.w_dip, bottom: self.h_dip };
         c.fill(foot, 0.0, foot_bg);
         c.line(0.0, foot.top, self.w_dip, foot.top, border, 1.0);
-
-        let sel_txt = match self.selected.and_then(|i| self.apps.get(i)) {
-            Some(a) => format!("Selected: {}", a.ui_name),
-            None => "No app selected · close or browse the Microsoft Store".into(),
-        };
-        c.text(&sel_txt, &f_sub, Rect { left: 20.0, top: foot.top + 7.0, right: self.w_dip - 20.0, bottom: foot.top + 25.0 }, sub);
-
-        let (left_r, right_r) = self.footer_rects();
+        let (sec_r, pri_r) = self.footer_rects();
         let has_sel = self.selected.is_some();
-        let (left_lbl, right_lbl) = footer_labels(has_sel);
-
-        if has_sel {
-            // Primary left: Always
-            let a_bg = if self.hover_btn == 3 { acc_hov } else { acc };
-            c.fill(left_r, 6.0, a_bg);
-            c.text(left_lbl, &f_btn, left_r, c_rgba(255, 255, 255, 1.0));
-
-            // Secondary right: Just once
-            let o_bg = if self.hover_btn == 4 { card_hot } else { card_bg };
-            c.fill(right_r, 6.0, o_bg);
-            c.stroke(right_r, 6.0, if self.hover_btn == 4 { acc_edge } else { border }, 1.0);
-            c.text(right_lbl, &f_btn, right_r, text);
+        let (sec_lbl, pri_lbl) = footer_labels(has_sel);
+        let (sec_id, pri_id) = if has_sel { (3, 4) } else { (8, 5) };
+        c.fill(sec_r, 4.0, if self.hover_btn == sec_id { btn_hot } else { btn_bg });
+        c.stroke(sec_r, 4.0, border, 1.0);
+        c.text(sec_lbl, &f_btn, sec_r, text);
+        // Without a file, "Choose the file to open" is the main action, so the Store button stays plain.
+        if self.has_file {
+            c.fill(pri_r, 4.0, if self.hover_btn == pri_id { acc_hov } else { acc_ui });
+            c.text(pri_lbl, &f_btn, pri_r, on_acc);
         } else {
-            // Secondary left: Close
-            let c_bg = if self.hover_btn == 1 { card_hot } else { card_bg };
-            c.fill(left_r, 6.0, c_bg);
-            c.stroke(left_r, 6.0, if self.hover_btn == 1 { acc_edge } else { border }, 1.0);
-            c.text(left_lbl, &f_btn, left_r, text);
-
-            // Primary right: Browse Microsoft Store
-            let s_bg = if self.hover_btn == 5 { acc_hov } else { acc };
-            c.fill(right_r, 6.0, s_bg);
-            c.text(right_lbl, &f_btn, right_r, c_rgba(255, 255, 255, 1.0));
+            c.fill(pri_r, 4.0, if self.hover_btn == pri_id { btn_hot } else { btn_bg });
+            c.stroke(pri_r, 4.0, border, 1.0);
+            c.text(pri_lbl, &f_btn, pri_r, text);
         }
 
         c.blit(hdc);
     }
 }
 
+/// Mark the dialog finished and wake its modal loop even when no further input arrives.
+fn dlg_set_done() {
+    ACTIVE_DLG.with(|c| {
+        if let Ok(mut b) = c.try_borrow_mut() {
+            if let Some(st) = b.as_mut() {
+                st.done = true;
+                let _ = unsafe { PostMessageW(Some(st.hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
+            }
+        }
+    });
+}
+
 fn dlg_trigger_action(action: i32) {
     enum Choice {
         None,
-        Browse(HWND, PathBuf),
+        Browse(HWND),
+        PickFile(HWND, f32),
         Store(String),
         Run { owner: HWND, idx: usize, always: bool },
     }
@@ -2047,7 +2068,8 @@ fn dlg_trigger_action(action: i32) {
         let b = cell.borrow();
         let Some(st) = b.as_ref() else { return Choice::None };
         match action {
-            2 => Choice::Browse(st.hwnd, st.file_path.clone()),
+            2 if st.has_file => Choice::Browse(st.hwnd),
+            7 => Choice::PickFile(st.hwnd, st.scale),
             5 => Choice::Store(st.ext_label.trim_start_matches('.').to_string()),
             3 | 4 => match st.selected {
                 Some(idx) => Choice::Run { owner: st.owner, idx, always: action == 3 },
@@ -2056,43 +2078,99 @@ fn dlg_trigger_action(action: i32) {
             _ => Choice::None,
         }
     });
+    // Every branch below runs with the RefCell released: pickers, Store and app launches pump messages.
     match choice {
         Choice::None => {}
         Choice::Store(ext) => {
-            let uri = to_wide_z(&format!("ms-windows-store://assoc/?FileExt={ext}"));
+            let uri = if ext.is_empty() {
+                "ms-windows-store://home".to_string()
+            } else {
+                format!("ms-windows-store://assoc/?FileExt={ext}")
+            };
+            let uri = to_wide_z(&uri);
             let verb = to_wide_z("open");
             unsafe {
                 let _ = ShellExecuteW(None, pcw(&verb), pcw(&uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
             }
+            dlg_set_done();
+        }
+        Choice::Browse(dlg_hwnd) => {
+            let Some(app) = browse_for_app(dlg_hwnd) else { return };
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.done = true;
-                }
+                let Ok(mut b) = c.try_borrow_mut() else { return };
+                let Some(st) = b.as_mut() else { return };
+                let idx = match st.apps.iter().position(|a| a.raw_name.eq_ignore_ascii_case(&app.raw_name)) {
+                    Some(i) => i,
+                    None => {
+                        st.icons.push(load_app_hicon(&app, icon_px(APP_ICON_DIP, st.scale)));
+                        st.apps.push(app);
+                        st.apps.len() - 1
+                    }
+                };
+                st.filter.clear();
+                st.rebuild_rows();
+                st.selected = Some(idx);
+                st.ensure_selected_visible();
+                let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
             });
         }
-        Choice::Browse(dlg_hwnd, path) => {
-            if browse_exe_and_open(dlg_hwnd, &path) {
-                ACTIVE_DLG.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
-                        st.done = true;
-                    }
-                });
-            }
+        Choice::PickFile(dlg_hwnd, scale) => {
+            let downloads = std::env::var("USERPROFILE").ok().map(|u| format!(r"{u}\Downloads"));
+            let Some(path) = pick_path(dlg_hwnd, "Choose the file to open", None, downloads.as_deref()) else { return };
+            let (file_name, ext_label) = file_labels(&path);
+            let (apps, icons, default_idx) = load_apps(&path, &ext_label, scale);
+            let data_obj = data_object_for_path(&path);
+            let file_icon = load_file_hicon(&path, icon_px(FILE_ICON_DIP, scale));
+            ACTIVE_DLG.with(|c| {
+                let Ok(mut b) = c.try_borrow_mut() else { return };
+                let Some(st) = b.as_mut() else { return };
+                if let Some(old) = st.file_icon.take() {
+                    let _ = unsafe { DestroyIcon(old) };
+                }
+                for old in st.icons.drain(..).flatten() {
+                    let _ = unsafe { DestroyIcon(old) };
+                }
+                st.file_path = path;
+                st.has_file = true;
+                st.file_name = file_name;
+                st.ext_label = ext_label;
+                st.file_icon = file_icon;
+                st.apps = apps;
+                st.icons = icons;
+                st.default_idx = default_idx;
+                st.data_obj = data_obj;
+                st.filter.clear();
+                st.selected = None;
+                st.scroll = 0.0;
+                st.rebuild_rows();
+                let _ = unsafe { InvalidateRect(Some(st.hwnd), None, false) };
+            });
         }
         Choice::Run { owner, idx, always } => {
-            ACTIVE_DLG.with(|c| {
-                let mut b = c.borrow_mut();
-                if let Some(st) = b.as_mut() {
-                    if let Some(app) = st.apps.get(idx) {
-                        if always {
-                            let _ = make_default_and_invoke(owner, app, st.data_obj.as_ref(), &st.file_path);
-                        } else {
-                            let _ = invoke_handler(owner, app, st.data_obj.as_ref(), &st.file_path);
-                        }
-                    }
-                    st.done = true;
-                }
+            let job = ACTIVE_DLG.with(|c| {
+                c.borrow().as_ref().and_then(|st| {
+                    st.apps.get(idx).map(|app| (app.clone(), st.data_obj.clone(), st.file_path.clone()))
+                })
             });
+            let ok = match job {
+                Some((app, data_obj, path)) => {
+                    if always {
+                        make_default_and_invoke(owner, &app, data_obj.as_ref(), &path)
+                    } else {
+                        invoke_handler(owner, &app, data_obj.as_ref(), &path)
+                    }
+                }
+                None => false,
+            };
+            if ok {
+                dlg_set_done();
+            } else {
+                let msg = to_wide_z("The selected app could not open this file. Choose another app.");
+                let title = to_wide_z("Open with");
+                unsafe {
+                    let _ = MessageBoxW(None, pcw(&msg), pcw(&title), MB_OK | MB_ICONWARNING);
+                }
+            }
         }
     }
 }
@@ -2120,17 +2198,15 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if (st.scale - scale).abs() > 0.01 {
                         st.scale = scale;
-                        let icon_px = (32.0 * scale).round() as i32;
                         if let Some(old) = st.file_icon.take() {
                             let _ = DestroyIcon(old);
                         }
-                        st.file_icon = load_file_hicon(&st.file_path, icon_px);
-                        for ic in st.icons.drain(..) {
-                            if let Some(old) = ic {
-                                let _ = DestroyIcon(old);
-                            }
+                        st.file_icon = load_file_hicon(&st.file_path, icon_px(FILE_ICON_DIP, scale));
+                        for old in st.icons.drain(..).flatten() {
+                            let _ = DestroyIcon(old);
                         }
-                        st.icons = st.apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
+                        let app_px = icon_px(APP_ICON_DIP, scale);
+                        st.icons = st.apps.iter().map(|a| load_app_hicon(a, app_px)).collect();
                     }
                     let mut rc = RECT::default();
                     if GetClientRect(h, &mut rc).is_ok() {
@@ -2224,7 +2300,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if let Some(st) = c.borrow_mut().as_mut() {
                     let (x, y) = (px / st.scale, py / st.scale);
                     let btn = st.hit_test_btn(x, y);
-                    if btn == 1 {
+                    if btn == 1 || btn == 8 {
                         st.done = true;
                         return;
                     } else if btn == 6 {
@@ -2264,7 +2340,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             st.selected = Some(ai);
                             let _ = InvalidateRect(Some(h), None, false);
                         }
-                    } else if y < 64.0 {
+                    } else if y < 84.0 {
                         drag = true;
                     }
                 }
@@ -2309,7 +2385,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if let Some(chr) = char::from_u32(ch) {
                     ACTIVE_DLG.with(|c| {
                         if let Some(st) = c.borrow_mut().as_mut() {
-                            if st.filter.chars().count() < 48 {
+                            if st.has_file && st.filter.chars().count() < 48 {
                                 st.filter.push(chr);
                                 st.scroll = 0.0;
                                 st.rebuild_rows();
@@ -2393,8 +2469,8 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     DefWindowProcW(h, msg, wp, lp)
 }
 
-/// Show our centered, DPI-aware Win11 Mica "Open with" dialog with live search, draggable scrolling,
-/// and "Always" / "Just once" buttons (or empty-state card with "Close" / "Browse Microsoft Store").
+/// Show the centered, DPI-aware Windows 11-style "Open with" dialog: app list with type-to-filter,
+/// "Always" / "Just once", or "Close" / "Browse Microsoft Store" when there is nothing to pick.
 pub fn show_dialog(owner: HWND, file_path: &Path, data_obj: Option<IDataObject>) {
     show_dialog_opts(owner, file_path, data_obj, false);
 }
@@ -2435,13 +2511,24 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
         }
     };
 
+    // Size for the monitor the dialog opens on. The system DPI can be stale (scaling changed since
+    // sign-in), which made the dialog open at 100% on a 150% screen.
     let dpi = unsafe {
-        let d = if !owner.0.is_null() { GetDpiForWindow(owner) } else { windows::Win32::UI::HiDpi::GetDpiForSystem() };
-        if d > 0 { d } else { 96 }
-    };
+        let (mut dx, mut dy) = (0u32, 0u32);
+        if windows::Win32::UI::HiDpi::GetDpiForMonitor(mon, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok()
+            && dx > 0
+        {
+            dx
+        } else if !owner.0.is_null() {
+            GetDpiForWindow(owner)
+        } else {
+            windows::Win32::UI::HiDpi::GetDpiForSystem()
+        }
+    }
+    .max(96);
     let scale = dpi as f32 / 96.0;
-    let w_dip = 480.0f32;
-    let h_dip = 640.0f32;
+    let w_dip = 460.0f32;
+    let h_dip = 600.0f32;
     let ww = (work.right - work.left).max(320);
     let wh = (work.bottom - work.top).max(320);
     let pw = ((w_dip * scale).round() as i32).min(ww - 32);
@@ -2491,27 +2578,17 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 
-    let apps = if force_empty { Vec::new() } else { enumerate_handlers(file_path) };
-    let icon_px = (32.0 * scale).round() as i32;
-    let icons: Vec<Option<HICON>> = apps.iter().map(|a| load_app_hicon(a, icon_px)).collect();
-    let file_icon = load_file_hicon(file_path, icon_px);
-    let file_name = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("File")
-        .to_string();
-    let ext_label = file_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty())
-        .map(|e| format!(".{e}"))
-        .unwrap_or_default();
-    let default_idx = default_app_name(&ext_label).and_then(|n| apps.iter().position(|a| a.ui_name.eq_ignore_ascii_case(&n)));
+    let has_file = file_path.is_file();
+    let (file_name, ext_label) = file_labels(file_path);
+    let (apps, icons, default_idx) =
+        if force_empty || !has_file { (Vec::new(), Vec::new(), None) } else { load_apps(file_path, &ext_label, scale) };
+    let file_icon = if has_file { load_file_hicon(file_path, icon_px(FILE_ICON_DIP, scale)) } else { None };
 
     let mut state = Box::new(DlgState {
         hwnd,
         owner,
         file_path: file_path.to_path_buf(),
+        has_file,
         file_name,
         ext_label,
         file_icon,
@@ -2542,8 +2619,9 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
     if disabled_owner {
         let _ = unsafe { EnableWindow(owner, false) };
     }
+    // First frame is painted while cloaked, so the dialog appears fully drawn.
+    crate::app_frame::show_first(hwnd);
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
@@ -2567,6 +2645,10 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
         }
     }
 
+    // Hide first so closing feels instant, then hand activation back to the owner.
+    if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+    }
     if disabled_owner {
         let _ = unsafe { EnableWindow(owner, true) };
         let _ = unsafe { SetForegroundWindow(owner) };

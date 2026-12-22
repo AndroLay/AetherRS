@@ -46,15 +46,21 @@ pub(super) fn set_power_plan(plan: &str) -> String {
         "saver" => ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
         _ => ("381b4222-f694-41f0-9685-ff5bb260df2e", "Balanced"),
     };
-    let ok = std::process::Command::new("powercfg")
-        .args(["/setactive", guid])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .is_ok_and(|s| s.success());
+    let run = |args: &[&str]| std::process::Command::new("powercfg").args(args).creation_flags(CREATE_NO_WINDOW).output();
+    let activate = |g: &str| run(&["/setactive", g]).is_ok_and(|o| o.status.success());
+    // Some PCs have this plan under another ID, so look it up by name when the standard ID fails.
+    let ok = activate(guid)
+        || run(&["/list"]).ok().is_some_and(|o| {
+            let list = String::from_utf8_lossy(&o.stdout).into_owned();
+            list.lines()
+                .find(|l| l.contains(&format!("({label})")))
+                .and_then(|l| l.split_whitespace().find(|w| w.len() == 36 && w.matches('-').count() == 4))
+                .is_some_and(|g| activate(g))
+        });
     if ok {
-        format!("Active power plan set to {label}")
+        format!("Power mode: {label}")
     } else {
-        format!("Could not activate {label} (plan may be disabled by Modern Standby)")
+        format!("This PC doesn't offer {label}")
     }
 }
 

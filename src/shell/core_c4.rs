@@ -838,12 +838,23 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
         let _ = CloseHandle(hp);
     }
     // Launch AetherRS native Open With dialog (full app list + Always/Just once, or clean Store/PC picker).
+    // Let it take the foreground, so it opens on top and Esc / Alt+F4 reach it.
+    let _ = AllowSetForegroundWindow(ASFW_ANY);
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     if exe.is_file() {
         if let Some(ref t) = target {
             let _ = std::process::Command::new(&exe).args(["--openwith", t]).spawn();
             log(&format!("openwith: replaced broken OpenWith.exe (pid={pid}) with aetherfiles --openwith for {t}"));
         } else {
+            // One file-less dialog at a time: reuse the open one instead of stacking another.
+            let cls = windows::core::w!("AetherRSOpenWithDlg");
+            if let Ok(open) = FindWindowW(cls, PCWSTR::null()) {
+                if !open.0.is_null() && IsWindowVisible(open).as_bool() {
+                    let _ = SetForegroundWindow(open);
+                    log(&format!("openwith: closed broken OpenWith.exe -Embedding (pid={pid}); AetherRS dialog already open"));
+                    return true;
+                }
+            }
             let _ = std::process::Command::new(&exe).args(["--openwith-empty", ""]).spawn();
             log(&format!("openwith: replaced broken OpenWith.exe -Embedding (pid={pid}) with aetherfiles --openwith-empty"));
         }

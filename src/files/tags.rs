@@ -190,8 +190,121 @@ pub fn add_custom_tag(tag: &str, path: &Path) -> bool {
     true
 }
 
-/// Populate `IExplorerBrowser` directly with all valid files/folders carrying `tag`.
-/// Items behave natively: double-click opens the file directly, Details pane previews it, right-click works.
+// Populate `IExplorerBrowser` directly with all valid files/folders carrying `tag`.
+// Items behave natively: double-click opens the file directly, Details pane previews it, right-click works.
+// ----------------------------------------------------------------------------
+// Tags as virtual folders (2026-12-13)
+// ----------------------------------------------------------------------------
+//
+// `%LOCALAPPDATA%\AetherRS\Tags\<tag>` holds one shortcut per tagged item, rebuilt from file-tags.ini each
+// time the tag is opened. The built-in view shows it like any folder (sort, group, preview, details, Open,
+// Open file location) while the files themselves stay where they are. Deleting a shortcut there removes the
+// tag from that file. (IExplorerBrowser::FillFromObject returns E_FAIL on this host, see flat.rs.)
+
+pub fn tags_root() -> PathBuf {
+    data_dir().join("Tags")
+}
+
+fn tag_index_path(tag: &str) -> PathBuf {
+    data_dir().join("tag-index").join(format!("{}.txt", safe_name(tag)))
+}
+
+fn safe_name(s: &str) -> String {
+    let v: String = s
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
+        .collect();
+    let v = v.trim().trim_end_matches('.').to_string();
+    if v.is_empty() { "_".into() } else { v }
+}
+
+fn create_shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    // SAFETY: COM STA on the UI thread; every string outlives its call.
+    unsafe {
+        let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        sl.SetPath(&HSTRING::from(target.as_os_str()))?;
+        if let Some(dir) = target.parent() {
+            let _ = sl.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()));
+        }
+        let pf: IPersistFile = sl.cast()?;
+        pf.Save(&HSTRING::from(lnk.as_os_str()), true)
+    }
+}
+
+/// Build the tag folder and return its path.
+pub fn materialize_tag(tag: &str) -> Option<PathBuf> {
+    let dir = tags_root().join(safe_name(tag));
+    std::fs::create_dir_all(&dir).ok()?;
+    // Shortcuts the user deleted since the last build: remove the tag from those files.
+    let index = tag_index_path(tag);
+    if let Ok(text) = std::fs::read_to_string(&index) {
+        for line in text.lines() {
+            if let Some((lnk, target)) = line.split_once('\t') {
+                if !dir.join(lnk).exists() && has_tag(tag, Path::new(target)) {
+                    toggle_tag(tag, Path::new(target));
+                }
+            }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut used = std::collections::HashSet::new();
+    let mut idx = String::new();
+    for f in files_for_tag(tag) {
+        let base = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "item".into());
+        let mut name = format!("{base}.lnk");
+        let mut k = 2;
+        while !used.insert(name.to_ascii_lowercase()) {
+            name = format!("{base} ({k}).lnk");
+            k += 1;
+        }
+        if create_shortcut(&dir.join(&name), &f).is_ok() {
+            idx.push_str(&format!("{name}\t{}\n", f.display()));
+        }
+    }
+    if let Some(d) = index.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(&index, idx);
+    Some(dir)
+}
+
+/// Build the Tags root (one folder per tag) and return its path.
+pub fn materialize_root() -> PathBuf {
+    let root = tags_root();
+    let _ = std::fs::create_dir_all(&root);
+    for t in list_tags() {
+        let _ = std::fs::create_dir_all(root.join(safe_name(&t.name)));
+    }
+    root
+}
+
+/// Breadcrumb for a path inside the Tags root: `["Tags", "<tag>", ...]`; `None` elsewhere.
+pub fn crumb_names(path: &str) -> Option<Vec<String>> {
+    let root = tags_root();
+    let root_s = root.to_string_lossy();
+    let low = path.to_ascii_lowercase();
+    if !low.starts_with(&root_s.to_ascii_lowercase()) {
+        return None;
+    }
+    let rest = &path[root_s.len()..];
+    if !(rest.is_empty() || rest.starts_with('\\')) {
+        return None;
+    }
+    let mut v = vec!["Tags".to_string()];
+    v.extend(rest.split('\\').filter(|s| !s.is_empty()).map(str::to_string));
+    Some(v)
+}
+
 pub fn fill_browser_with_tag(eb: &IExplorerBrowser, tag: &str) -> usize {
     let files = files_for_tag(tag);
     if files.is_empty() {

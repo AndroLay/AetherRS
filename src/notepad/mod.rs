@@ -1680,7 +1680,7 @@ pub fn run() -> i32 {
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
     if !restore_window(hwnd, "NotepadWindow") {
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        crate::app_frame::show_first(hwnd);
     }
     unsafe {
         let _ = SetForegroundWindow(hwnd);

@@ -201,7 +201,7 @@ pub fn w12_fm_accel(vk: u32, ctrl: bool, shift: bool, alt: bool, focus_in_edit: 
     }
     if none {
         if vk == W12FK_BACK {
-            // Explorer Windows 7+ : Backspace = folder sebelumnya (Kembali), bukan naik.
+            // Explorer (Windows 7+): Backspace = previous folder (Back), not Up. Text boxes keep Backspace.
             return if focus_in_edit { W12FA_NONE } else { W12FA_BACK };
         }
         if vk == W12FK_F5 {

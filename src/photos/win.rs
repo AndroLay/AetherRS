@@ -849,7 +849,7 @@ pub fn run() -> i32 {
             let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
-            let _ = ShowWindow(h, SW_SHOWNORMAL);
+            app_frame::reveal(h, || { let _ = ShowWindow(h, SW_SHOWNORMAL); });
         }
         if let Some(p) = arg {
             with(|v| v.open(&p));

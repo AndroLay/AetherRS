@@ -233,6 +233,15 @@ fn fm_body_rect(w: &FmWin) -> RECT {
 }
 
 /// FmLayout (aetherfiles.cpp:167-194): layout of the address box, search box, and tab area.
+/// Paint the frame and every child (file view, sidebar, details pane) now, before DWM composes the next
+/// frame. Called after each splitter-drag relayout (with no FmWin borrow held) so the strip a resize uncovers
+/// never shows as unpainted black or white.
+pub(crate) fn fm_flush_paint(frame: HWND) {
+    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_UPDATENOW};
+    // SAFETY: frame is our top-level window; RDW_UPDATENOW only dispatches pending WM_PAINTs.
+    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN) };
+}
+
 pub(crate) fn fm_layout(w: &mut FmWin) {
     // The EDIT boxes sit inside the rounded boxes drawn by chrome.rs.
     let g = crate::files::chrome::geo(w);
@@ -718,20 +727,37 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
 /// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     if let Some(tag) = text.trim().strip_prefix(crate::files::tags::TAG_URI_PREFIX) {
-        let tag = tag.trim();
-        let eb_opt = fm_active(w).and_then(|t| t.eb.clone());
-        if let Some(eb) = eb_opt {
-            let cnt = crate::files::tags::fill_browser_with_tag(&eb, tag);
-            let msg = if cnt > 0 {
-                format!("Tag '{}' · {} item(s) — double-click any file to open", tag, cnt)
-            } else {
-                format!("Tag '{}' has no files yet — right-click any file to add a tag", tag)
-            };
-            fm_status(w, &msg, false);
-            return true;
-        }
-        return false;
+        // A tag opens as a virtual folder of shortcuts (Tags › <tag>); an empty tag opens the Tags root.
+        let tag = tag.trim().trim_end_matches('/');
+        let dir = if tag.is_empty() {
+            Some(crate::files::tags::materialize_root())
+        } else {
+            crate::files::tags::materialize_tag(tag)
+        };
+        return match dir {
+            Some(d) => fm_navigate_to(w, &d.to_string_lossy(), false),
+            None => {
+                fm_status(w, "Could not open the tag", true);
+                false
+            }
+        };
     }
+    // Relative names ("sub", "notes.md", "..\\x") resolve against the active folder, like Explorer.
+    let rel;
+    let text = {
+        let t = text.trim().trim_matches('"');
+        let low = t.to_ascii_lowercase();
+        let absolute = t.contains(':') || t.starts_with('\\') || t.starts_with('/') || t.starts_with('%') || low.starts_with("shell:");
+        let base = if absolute || t.is_empty() { String::new() } else { crate::files::extras::cur_path(w) };
+        if !base.is_empty() && std::path::Path::new(&base).join(t).exists() {
+            rel = std::path::Path::new(&base).join(t).to_string_lossy().into_owned();
+            rel.as_str()
+        } else if matches!(low.as_str(), "recycle bin" | "tempat sampah" | "trash") {
+            "shell:::{645FF040-5081-101B-9F08-00AA002F954E}"
+        } else {
+            text
+        }
+    };
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
     // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (aetherfiles.cpp:328).
@@ -758,6 +784,13 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     if !parsed || pidl.is_null() {
         fm_status(w, &format!("Windows can't find '{}'", shown), true);
         return false;
+    }
+    // A file (not a folder, not a browsable archive) typed in the address bar opens with its app, like Explorer.
+    if !select && fm_open_if_file(w, pidl) {
+        free_pidl(pidl);
+        fm_status(w, "", false);
+        fm_refresh_chrome(w);
+        return true;
     }
     if let Some(t) = fm_active(w) {
         free_pidl(t.pending);
@@ -797,6 +830,29 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     }
     fm_status(w, "", false);
     true
+}
+
+/// Open `pidl` with its default app when it is a file rather than a folder. Returns false for folders
+/// (including .zip, which Explorer browses) so the caller navigates instead.
+fn fm_open_if_file(w: &mut FmWin, pidl: *const ITEMIDLIST) -> bool {
+    use windows::Win32::System::SystemServices::SFGAO_FOLDER;
+    use windows::Win32::UI::Shell::{SHCreateItemFromIDList, SIGDN_FILESYSPATH};
+    // SAFETY: pidl is a valid absolute pidl from SHParseDisplayName, alive for the call.
+    let Ok(item) = (unsafe { SHCreateItemFromIDList::<windows::Win32::UI::Shell::IShellItem>(pidl) }) else {
+        return false;
+    };
+    let attrs = unsafe { item.GetAttributes(SFGAO_FOLDER) }.unwrap_or_default();
+    if attrs.0 & SFGAO_FOLDER.0 != 0 {
+        return false;
+    }
+    let Ok(p) = (unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }) else { return false };
+    let path = String::from_utf16_lossy(unsafe { p.as_wide() });
+    unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
+    let fp = std::path::PathBuf::from(&path);
+    if !fp.is_file() {
+        return false;
+    }
+    crate::files::openwith::activate_file(w.h, &fp) || crate::files::app::fm_address_run(w, &format!("\"{path}\""))
 }
 
 /// Like the Explorer address bar: text that is not a location runs as a command (e.g. `cmd`, `alacritty`,

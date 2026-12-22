@@ -948,6 +948,14 @@ pub(crate) fn crumbs_refresh(w: &mut FmWin) {
     }
     free_pidl(p);
     names.reverse();
+    // Inside the Tags root the breadcrumb reads "Tags › <tag>" instead of the AppData path.
+    let mut buf = [0u16; 260];
+    if unsafe { windows::Win32::UI::Shell::SHGetPathFromIDListW(cur, &mut buf) }.as_bool() {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        if let Some(t) = crate::files::tags::crumb_names(&String::from_utf16_lossy(&buf[..n])) {
+            names = t.iter().map(|s| s.encode_utf16().collect()).collect();
+        }
+    }
     w.crumbs = names;
 }
 
@@ -1410,15 +1418,18 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         } else {
             p.text
         };
-        let glyph = if c == 7 { view_mode_glyph(w.view_mode) } else { CMD_GLYPH[c] };
-        if CMD_TEXT[c].is_empty() {
+        // Inside the Recycle Bin the first button becomes "Restore" (restore / empty dropdown), like Windows 11.
+        let bin = c == 0 && crate::files::extras::in_recycle_bin(w);
+        let glyph = if c == 7 { view_mode_glyph(w.view_mode) } else if bin { "\u{E777}" } else { CMD_GLYPH[c] };
+        let label = if bin { "Restore" } else { CMD_TEXT[c] };
+        if label.is_empty() {
             text(dc, &r, glyph, tc, f.icon, DT_CENTER | DT_VCENTER);
         } else {
             let gr = RECT { left: r.left + px(8, g.dpi), top: r.top, right: r.left + px(28, g.dpi), bottom: r.bottom };
             text(dc, &gr, glyph, tc, f.icon, DT_CENTER | DT_VCENTER);
             let caret_w = if CMD_CARET[c] { px(18, g.dpi) } else { px(6, g.dpi) };
             let tr = RECT { left: gr.right + px(5, g.dpi), top: r.top, right: r.right - caret_w, bottom: r.bottom };
-            text(dc, &tr, CMD_TEXT[c], if active_toggle { p.text } else { tc }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            text(dc, &tr, label, if active_toggle { p.text } else { tc }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
             if CMD_CARET[c] {
                 let kr = RECT { left: r.right - px(20, g.dpi), top: r.top, right: r.right - px(4, g.dpi), bottom: r.bottom };
                 text(dc, &kr, "\u{E70D}", tc, f.small, DT_CENTER | DT_VCENTER);

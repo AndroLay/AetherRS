@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRES
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
-    DeleteObject, EndPaint, GetDC, InvalidateRect, ReleaseDC, SelectObject, StretchDIBits,
+    DeleteObject, EndPaint, GetDC, InvalidateRect, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, HALFTONE,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::Graphics::Imaging::{
@@ -482,6 +482,68 @@ fn pick_open(owner: HWND) -> Option<PathBuf> {
     }
 }
 
+/// Folder where screenshots are saved. `custom` is the `[capture] folder` setting (environment
+/// variables like `%USERPROFILE%` are expanded); when it is empty, the Windows Screenshots folder is used.
+pub fn screenshot_dir(custom: &str) -> String {
+    let custom = custom.trim().trim_matches('"');
+    if !custom.is_empty() {
+        let mut out = String::new();
+        let mut rest = custom;
+        while let Some(a) = rest.find('%') {
+            let Some(b) = rest[a + 1..].find('%') else { break };
+            out.push_str(&rest[..a]);
+            let name = &rest[a + 1..a + 1 + b];
+            out.push_str(&std::env::var(name).unwrap_or_else(|_| format!("%{name}%")));
+            rest = &rest[a + 2 + b..];
+        }
+        out.push_str(rest);
+        return out;
+    }
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Screenshots, KF_FLAG_CREATE};
+    // SAFETY: the returned PWSTR is freed by take_cotask_pwstr.
+    if let Ok(kf) = unsafe { SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None) } {
+        let d = take_cotask_pwstr(kf);
+        if !d.is_empty() {
+            return d;
+        }
+    }
+    // SHGetKnownFolderPath can fail in shell mode; read the folder location from the registry.
+    const USF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+    const SF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+    const SHOTS: &str = "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}";
+    crate::reg::get_string(USF, SHOTS)
+        .or_else(|| crate::reg::get_string(SF, SHOTS))
+        .or_else(|| crate::reg::get_string(USF, "My Pictures").map(|p| format!("{p}\\Screenshots")))
+        .or_else(|| std::env::var("USERPROFILE").ok().map(|p| format!("{p}\\Pictures\\Screenshots")))
+        .unwrap_or_default()
+}
+
+/// Backup folder used when the chosen folder can't be written (for example when Windows Security's
+/// Controlled folder access blocks AetherRS from Pictures or OneDrive).
+pub fn screenshot_fallback_dir() -> Option<String> {
+    std::env::var("LOCALAPPDATA").ok().map(|l| format!("{l}\\AetherRS\\Screenshots"))
+}
+
+/// `[capture] folder` from the AetherRS settings.ini next to this exe ("" when unset).
+fn settings_capture_folder() -> String {
+    let ini = crate::log::exe_dir().join("settings.ini");
+    let Ok(text) = std::fs::read_to_string(&ini) else { return String::new() };
+    let mut in_sec = false;
+    for line in text.lines() {
+        let l = line.trim().trim_start_matches('\u{feff}');
+        if l.starts_with('[') {
+            in_sec = l.eq_ignore_ascii_case("[capture]");
+        } else if in_sec {
+            if let Some((k, v)) = l.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("folder") {
+                    return v.trim().to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 fn pick_save(owner: HWND) -> Option<PathBuf> {
     let dlg: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
     let n1 = to_wide_z("PNG Image (*.png)");
@@ -493,6 +555,14 @@ fn pick_save(owner: HWND) -> Option<PathBuf> {
         let _ = dlg.SetFileTypes(&filters);
         let _ = dlg.SetDefaultExtension(pcw(&ext));
         let _ = dlg.SetFileName(pcw(&name));
+        let dir = screenshot_dir(&settings_capture_folder());
+        if Path::new(&dir).is_dir() {
+            let folder: windows::core::Result<windows::Win32::UI::Shell::IShellItem> =
+                windows::Win32::UI::Shell::SHCreateItemFromParsingName(&windows::core::HSTRING::from(dir.as_str()), None);
+            if let Ok(folder) = folder {
+                let _ = dlg.SetFolder(&folder);
+            }
+        }
         dlg.Show(Some(owner)).ok()?;
         let item = dlg.GetResult().ok()?;
         let s = take_cotask_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
@@ -515,7 +585,8 @@ impl AppState {
         let bot = self.h - 32.0;
         let avail_w = (self.w - pad * 2.0).max(40.0);
         let avail_h = (bot - top).max(40.0);
-        let z = (avail_w / img.w as f32).min(avail_h / img.h as f32).min(1.0);
+        // Never upscale past 1 image pixel per screen pixel (1/scale DIP), so the preview stays sharp.
+        let z = (avail_w / img.w as f32).min(avail_h / img.h as f32).min(1.0 / self.scale.max(1.0));
         let dw = img.w as f32 * z;
         let dh = img.h as f32 * z;
         let lx = (self.w - dw) * 0.5;
@@ -654,9 +725,16 @@ impl AppState {
             };
             let dx = (r.left * self.scale).round() as i32;
             let dy = (r.top * self.scale).round() as i32;
-            let dw = ((r.right - r.left) * self.scale).round().max(1.0) as i32;
-            let dh = ((r.bottom - r.top) * self.scale).round().max(1.0) as i32;
+            let mut dw = ((r.right - r.left) * self.scale).round().max(1.0) as i32;
+            let mut dh = ((r.bottom - r.top) * self.scale).round().max(1.0) as i32;
+            if (dw - img.w).abs() <= 1 && (dh - img.h).abs() <= 1 {
+                // 1:1: copy pixels exactly instead of resampling by a rounding pixel.
+                (dw, dh) = (img.w, img.h);
+            }
             unsafe {
+                // HALFTONE averages pixels when shrinking; the default mode drops them (jagged, blurry text).
+                let _ = SetStretchBltMode(hdc, HALFTONE);
+                let _ = SetBrushOrgEx(hdc, 0, 0, None);
                 StretchDIBits(
                     hdc,
                     dx,
@@ -1165,7 +1243,7 @@ pub fn run() -> i32 {
 
     STATE.with(|c| *c.borrow_mut() = Some(st));
     if !restore_window(hwnd, "SnipWindow") {
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        crate::app_frame::show_first(hwnd);
     }
     let _ = unsafe { SetForegroundWindow(hwnd) };
 

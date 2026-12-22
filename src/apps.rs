@@ -270,6 +270,36 @@ fn resolve_lnk_target(path: &str) -> Option<String> {
     }
 }
 
+/// Whether `[files] own` is enabled (defaults to true).
+pub fn files_own() -> bool {
+    let st = crate::aether_settings::model::Store::new();
+    st.get("files", "own")
+        .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
+        .unwrap_or(true)
+}
+
+/// Whether `[files]` is configured in `AetherRS only` (`replace`) mode rather than `sidebyside`.
+pub fn files_replace_mode() -> bool {
+    let st = crate::aether_settings::model::Store::new();
+    let own = st
+        .get("files", "own")
+        .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
+        .unwrap_or(true);
+    let side = st.get("files", "mode").is_some_and(|v| v.trim().eq_ignore_ascii_case("sidebyside"));
+    own && !side
+}
+
+/// Whether `[files]` is enabled in `Side-by-side` mode.
+pub fn files_side_by_side() -> bool {
+    let st = crate::aether_settings::model::Store::new();
+    let own = st
+        .get("files", "own")
+        .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
+        .unwrap_or(true);
+    let side = st.get("files", "mode").is_some_and(|v| v.trim().eq_ignore_ascii_case("sidebyside"));
+    own && side
+}
+
 /// Look up an AetherRS app descriptor by its executable leaf name (e.g. `"aethertaskmgr.exe"`).
 pub fn app_by_exe(exe: &str) -> Option<&'static App> {
     ALL_APPS.iter().copied().find(|a| a.exe.eq_ignore_ascii_case(exe))
@@ -280,8 +310,236 @@ pub fn app_by_exe(exe: &str) -> Option<&'static App> {
 /// - `AetherRS only` (`replaces_windows`): `false` (no duplicate; the standard name already opens AetherRS)
 /// - `Off` (`!enabled`): `false`
 pub fn show_side_by_side_entry(exe: &str) -> bool {
+    if exe.eq_ignore_ascii_case("aetherfiles.exe") {
+        return files_side_by_side();
+    }
     let Some(app) = app_by_exe(exe) else { return true };
     enabled(app) && !is_replace_mode(app)
+}
+
+enum BuiltinTarget {
+    App(&'static App),
+    Admin(&'static str),
+    Explorer,
+}
+
+fn leaf_lower(s: &str) -> &str {
+    std::path::Path::new(s).file_name().and_then(|n| n.to_str()).unwrap_or(s)
+}
+
+/// Match a Windows built-in app target, executable hint, or display name to its AetherRS replacement category.
+fn match_builtin_target(
+    target_low: &str,
+    exe_low: &str,
+    resolved_low: Option<&str>,
+    name_low: &str,
+    has_args: bool,
+) -> Option<BuiltinTarget> {
+    let t_leaf = leaf_lower(target_low);
+    let e_leaf = leaf_lower(exe_low);
+    let r_leaf = resolved_low.map(leaf_lower).unwrap_or("");
+    let is_leaf = |cand: &str| t_leaf == cand || e_leaf == cand || r_leaf == cand;
+    let contains = |pat: &str| target_low.contains(pat) || exe_low.contains(pat);
+
+    if is_leaf("taskmgr.exe")
+        || is_leaf("taskmgr")
+        || is_leaf("task manager.lnk")
+        || contains("microsoft.windows.taskmanager")
+        || contains("923dd477-5846-686b-a659-0fccd73851a8")
+        || name_low == "task manager"
+    {
+        return Some(BuiltinTarget::App(&TASKMGR));
+    }
+
+    if is_leaf("cleanmgr.exe")
+        || is_leaf("cleanmgr")
+        || is_leaf("disk cleanup.lnk")
+        || target_low.starts_with("ms-settings:storagesense")
+        || target_low.starts_with("ms-settings:storagepolicies")
+        || target_low.starts_with("ms-settings:storagerecommendations")
+        || matches!(name_low, "disk cleanup" | "disk clean-up" | "disk cleanup & storage")
+    {
+        return Some(BuiltinTarget::App(&CLEANUP));
+    }
+
+    if is_leaf("notepad.exe")
+        || is_leaf("notepad")
+        || is_leaf("notepad.lnk")
+        || contains("microsoft.windowsnotepad")
+        || name_low == "notepad"
+    {
+        return Some(BuiltinTarget::App(&NOTEPAD));
+    }
+
+    if is_leaf("calc.exe")
+        || is_leaf("calc")
+        || is_leaf("calculator.lnk")
+        || target_low.starts_with("calculator:")
+        || contains("microsoft.windowscalculator")
+        || name_low == "calculator"
+    {
+        return Some(BuiltinTarget::App(&CALC));
+    }
+
+    if is_leaf("clock.lnk")
+        || target_low.starts_with("ms-clock:")
+        || contains("microsoft.windowsalarms")
+        || matches!(name_low, "clock" | "alarms & clock")
+    {
+        return Some(BuiltinTarget::App(&CLOCK));
+    }
+
+    if is_leaf("snippingtool.exe")
+        || is_leaf("snippingtool")
+        || is_leaf("snipping tool.lnk")
+        || target_low.starts_with("ms-screenclip:")
+        || contains("microsoft.screensketch")
+        || matches!(name_low, "snipping tool" | "snip & sketch")
+    {
+        return Some(BuiltinTarget::App(&SNIP));
+    }
+
+    if is_leaf("mspaint.exe")
+        || is_leaf("mspaint")
+        || is_leaf("paint.lnk")
+        || contains("microsoft.paint")
+        || name_low == "paint"
+    {
+        return Some(BuiltinTarget::App(&PAINT));
+    }
+
+    if is_leaf("photos.lnk")
+        || target_low.starts_with("ms-photos:")
+        || contains("microsoft.windows.photos")
+        || contains("microsoft.onedrive.photos")
+        || name_low == "photos"
+    {
+        return Some(BuiltinTarget::App(&PHOTOS));
+    }
+
+    if is_leaf("wmplayer.exe")
+        || is_leaf("media player.lnk")
+        || is_leaf("windows media player.lnk")
+        || target_low.starts_with("mswindowsvideo:")
+        || target_low.starts_with("mswindowsmusic:")
+        || contains("microsoft.zunevideo")
+        || contains("microsoft.zunemusic")
+        || contains("microsoft.windowsmediaplayer")
+        || contains("microsoft.windows.mediaplayer")
+        || matches!(
+            name_low,
+            "media player" | "windows media player" | "windows media player legacy" | "movies & tv" | "groove music"
+        )
+    {
+        return Some(BuiltinTarget::App(&MEDIA));
+    }
+
+    if is_leaf("sndvol.exe")
+        || is_leaf("sndvol")
+        || is_leaf("volume mixer.lnk")
+        || target_low.starts_with("ms-settings:apps-volume")
+        || name_low == "volume mixer"
+    {
+        return Some(BuiltinTarget::App(&VOLMIXER));
+    }
+
+    if is_leaf("services.msc") || is_leaf("services.lnk") || name_low == "services" {
+        return Some(BuiltinTarget::Admin("services"));
+    }
+    if is_leaf("eventvwr.msc")
+        || is_leaf("eventvwr.exe")
+        || is_leaf("event viewer.lnk")
+        || contains("bb044bfd-25b7-2f")
+        || name_low == "event viewer"
+    {
+        return Some(BuiltinTarget::Admin("events"));
+    }
+    if is_leaf("regedit.exe") || is_leaf("regedit") || is_leaf("registry editor.lnk") || name_low == "registry editor" {
+        return Some(BuiltinTarget::Admin("regedit"));
+    }
+    if is_leaf("devmgmt.msc") || is_leaf("device manager.lnk") || name_low == "device manager" {
+        return Some(BuiltinTarget::Admin("devmgmt"));
+    }
+    if is_leaf("diskmgmt.msc") || is_leaf("disk management.lnk") || name_low == "disk management" {
+        return Some(BuiltinTarget::Admin("diskmgmt"));
+    }
+    if is_leaf("compmgmt.msc")
+        || is_leaf("computer management.lnk")
+        || contains("8abd94fb-e7d6-84a6-a997-c918edde0ae5")
+        || name_low == "computer management"
+    {
+        return Some(BuiltinTarget::Admin("services"));
+    }
+
+    if is_leaf("camera.lnk")
+        || target_low.starts_with("microsoft.windows.camera:")
+        || contains("microsoft.windowscamera")
+        || name_low == "camera"
+    {
+        return Some(BuiltinTarget::App(&CAMERA));
+    }
+
+    if is_leaf("file explorer.lnk")
+        || contains("microsoft.windows.explorer")
+        || name_low == "file explorer"
+        || ((is_leaf("explorer.exe") || is_leaf("explorer")) && !has_args)
+    {
+        return Some(BuiltinTarget::Explorer);
+    }
+
+    None
+}
+
+/// Returns the AetherRS executable whose icon should represent a Search/Start/Dock entry:
+/// - Explicit `aether*.exe` entries (e.g. `aethersettings.exe`, `aethersearch.exe`, `aetherfiles.exe`, or Side-by-side entries)
+///   always resolve to their own exe when enabled and present.
+/// - Built-in Windows apps (and File Explorer) resolve to the replacement AetherRS exe ONLY when configured in
+///   `AetherRS only` (`replace`) mode; in `Side-by-side` or `Off` mode, returns `None` so Windows keeps its icon.
+pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>) -> Option<PathBuf> {
+    let t = target.trim().trim_matches('"');
+    let target_low = t.to_ascii_lowercase();
+    let exe_low = exe_hint.trim().trim_matches('"').to_ascii_lowercase();
+    let name_low = name_hint.map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+
+    for leaf in [leaf_lower(&target_low), leaf_lower(&exe_low)] {
+        if leaf == "aethersettings.exe" {
+            let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        } else if leaf == "aetherfiles.exe" {
+            if files_own() {
+                let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        } else if let Some(app) = app_by_exe(leaf) {
+            if enabled(app) {
+                let p = exe_path(app);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+
+    let resolved_low = if target_low.ends_with(".lnk") && exe_low.is_empty() {
+        resolve_lnk_target(t).map(|s| s.to_ascii_lowercase())
+    } else {
+        None
+    };
+
+    let matched = match_builtin_target(&target_low, &exe_low, resolved_low.as_deref(), &name_low, false)?;
+    let p = match matched {
+        BuiltinTarget::App(app) if replaces_windows(app) => exe_path(app),
+        BuiltinTarget::Admin(_) if replaces_windows(&ADMIN) => exe_path(&ADMIN),
+        BuiltinTarget::Explorer if files_replace_mode() => {
+            crate::aether_settings::model::install_dir().join("aetherfiles.exe")
+        }
+        _ => return None,
+    };
+    if p.is_file() { Some(p) } else { None }
 }
 
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)
@@ -290,10 +548,7 @@ pub fn show_side_by_side_entry(exe: &str) -> bool {
 pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     let t = target.trim().trim_matches('"');
     let low = t.to_ascii_lowercase();
-    let leaf = std::path::Path::new(&low)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(low.as_str());
+    let leaf = leaf_lower(&low);
 
     // Direct AetherRS binary launches (from Start Search Side-by-side entries, Settings, dock, etc.)
     if leaf == "aethersettings.exe" {
@@ -301,6 +556,22 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         if p.is_file() {
             return std::process::Command::new(p).spawn().is_ok();
         }
+    }
+    if leaf == "aetherfiles.exe" {
+        if files_own() {
+            let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+            if p.is_file() {
+                let mut cmd = std::process::Command::new(p);
+                if let Some(a) = args {
+                    let a = a.trim().trim_matches('"');
+                    if !a.is_empty() {
+                        cmd.arg(a);
+                    }
+                }
+                return cmd.spawn().is_ok();
+            }
+        }
+        return false;
     }
     if let Some(app) = app_by_exe(leaf) {
         if enabled(app) {
@@ -322,238 +593,85 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     } else {
         None
     };
-    let rleaf = resolved_low
-        .as_deref()
-        .and_then(|s| std::path::Path::new(s).file_name().and_then(|n| n.to_str()))
-        .unwrap_or("");
-    let is_leaf = |cand: &str| leaf == cand || rleaf == cand;
+    let has_args = args.is_some_and(|a| !a.trim().is_empty());
+    let Some(matched) = match_builtin_target(&low, "", resolved_low.as_deref(), "", has_args) else {
+        return false;
+    };
 
-    // Task Manager
-    if (is_leaf("taskmgr.exe")
-        || is_leaf("taskmgr")
-        || is_leaf("task manager.lnk")
-        || low.contains("microsoft.windows.taskmanager")
-        || low.contains("923dd477-5846-686b-a659-0fccd73851a8"))
-        && replaces_windows(&TASKMGR)
-    {
-        let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
-        if let Some(a) = args {
-            let al = a.to_ascii_lowercase();
-            if al.contains("startup") {
-                cmd.arg("--page=startup");
-            } else if al.contains("perf") {
-                cmd.arg("--page=perf");
-            } else if al.contains("service") {
-                cmd.arg("--page=services");
+    match matched {
+        BuiltinTarget::App(app) if replaces_windows(app) => {
+            let mut cmd = std::process::Command::new(exe_path(app));
+            if app.key == TASKMGR.key {
+                if let Some(a) = args {
+                    let al = a.to_ascii_lowercase();
+                    if al.contains("startup") {
+                        cmd.arg("--page=startup");
+                    } else if al.contains("perf") {
+                        cmd.arg("--page=perf");
+                    } else if al.contains("service") {
+                        cmd.arg("--page=services");
+                    }
+                }
+            } else if app.key == CLEANUP.key {
+                if low.starts_with("ms-settings:storage") {
+                    cmd.arg("--tab=storage");
+                } else if let Some(a) = args {
+                    if !a.trim().is_empty() {
+                        cmd.arg(a.trim());
+                    }
+                }
+            } else if app.key == NOTEPAD.key || app.key == PAINT.key {
+                if let Some(a) = args {
+                    let a = a.trim().trim_matches('"');
+                    if !a.is_empty() {
+                        cmd.arg(a);
+                    }
+                }
             }
+            cmd.spawn().is_ok()
         }
-        return cmd.spawn().is_ok();
-    }
-
-    // Disk Cleanup + Storage
-    if (is_leaf("cleanmgr.exe")
-        || is_leaf("cleanmgr")
-        || is_leaf("disk cleanup.lnk")
-        || low.starts_with("ms-settings:storagesense")
-        || low.starts_with("ms-settings:storagepolicies")
-        || low.starts_with("ms-settings:storagerecommendations"))
-        && replaces_windows(&CLEANUP)
-    {
-        let mut cmd = std::process::Command::new(exe_path(&CLEANUP));
-        if low.starts_with("ms-settings:storage") {
-            cmd.arg("--tab=storage");
-        } else if let Some(a) = args {
-            if !a.trim().is_empty() {
-                cmd.arg(a.trim());
-            }
-        }
-        return cmd.spawn().is_ok();
-    }
-
-    // Notepad
-    if (is_leaf("notepad.exe")
-        || is_leaf("notepad")
-        || is_leaf("notepad.lnk")
-        || low.contains("microsoft.windowsnotepad"))
-        && replaces_windows(&NOTEPAD)
-    {
-        let mut cmd = std::process::Command::new(exe_path(&NOTEPAD));
-        if let Some(a) = args {
-            let a = a.trim().trim_matches('"');
-            if !a.is_empty() {
-                cmd.arg(a);
-            }
-        }
-        return cmd.spawn().is_ok();
-    }
-
-    // Calculator
-    if (is_leaf("calc.exe")
-        || is_leaf("calc")
-        || is_leaf("calculator.lnk")
-        || low.starts_with("calculator:")
-        || low.contains("microsoft.windowscalculator"))
-        && replaces_windows(&CALC)
-    {
-        return std::process::Command::new(exe_path(&CALC)).spawn().is_ok();
-    }
-
-    // Clock / Alarms
-    if (is_leaf("clock.lnk") || low.starts_with("ms-clock:") || low.contains("microsoft.windowsalarms"))
-        && replaces_windows(&CLOCK)
-    {
-        return std::process::Command::new(exe_path(&CLOCK)).spawn().is_ok();
-    }
-
-    // Snipping Tool
-    if (is_leaf("snippingtool.exe")
-        || is_leaf("snippingtool")
-        || is_leaf("snipping tool.lnk")
-        || low.starts_with("ms-screenclip:")
-        || low.contains("microsoft.screensketch"))
-        && replaces_windows(&SNIP)
-    {
-        return std::process::Command::new(exe_path(&SNIP)).spawn().is_ok();
-    }
-
-    // Paint
-    if (is_leaf("mspaint.exe")
-        || is_leaf("mspaint")
-        || is_leaf("paint.lnk")
-        || low.contains("microsoft.paint"))
-        && replaces_windows(&PAINT)
-    {
-        let mut cmd = std::process::Command::new(exe_path(&PAINT));
-        if let Some(a) = args {
-            let a = a.trim().trim_matches('"');
-            if !a.is_empty() {
-                cmd.arg(a);
-            }
-        }
-        return cmd.spawn().is_ok();
-    }
-
-    // Photos
-    if (is_leaf("photos.lnk")
-        || low.starts_with("ms-photos:")
-        || low.contains("microsoft.windows.photos")
-        || low.contains("microsoft.onedrive.photos"))
-        && replaces_windows(&PHOTOS)
-    {
-        return std::process::Command::new(exe_path(&PHOTOS)).spawn().is_ok();
-    }
-
-    // Media Player
-    if (is_leaf("wmplayer.exe")
-        || is_leaf("media player.lnk")
-        || is_leaf("windows media player.lnk")
-        || low.starts_with("mswindowsvideo:")
-        || low.starts_with("mswindowsmusic:")
-        || low.contains("microsoft.zunevideo")
-        || low.contains("microsoft.zunemusic")
-        || low.contains("microsoft.windowsmediaplayer")
-        || low.contains("microsoft.windows.mediaplayer"))
-        && replaces_windows(&MEDIA)
-    {
-        return std::process::Command::new(exe_path(&MEDIA)).spawn().is_ok();
-    }
-
-    // Volume Mixer
-    if (is_leaf("sndvol.exe")
-        || is_leaf("sndvol")
-        || is_leaf("volume mixer.lnk")
-        || low.starts_with("ms-settings:apps-volume"))
-        && replaces_windows(&VOLMIXER)
-    {
-        return std::process::Command::new(exe_path(&VOLMIXER)).spawn().is_ok();
-    }
-
-    // System / MMC tools
-    if replaces_windows(&ADMIN) {
-        let page = if is_leaf("services.msc") || is_leaf("services.lnk") {
-            Some("services")
-        } else if is_leaf("eventvwr.msc")
-            || is_leaf("eventvwr.exe")
-            || is_leaf("event viewer.lnk")
-            || low.contains("bb044bfd-25b7-2f")
-        {
-            Some("events")
-        } else if is_leaf("regedit.exe") || is_leaf("regedit") || is_leaf("registry editor.lnk") {
-            Some("regedit")
-        } else if is_leaf("devmgmt.msc") || is_leaf("device manager.lnk") {
-            Some("devmgmt")
-        } else if is_leaf("diskmgmt.msc") || is_leaf("disk management.lnk") {
-            Some("diskmgmt")
-        } else if is_leaf("compmgmt.msc")
-            || is_leaf("computer management.lnk")
-            || low.contains("8abd94fb-e7d6-84a6-a997-c918edde0ae5")
-        {
-            Some("services")
-        } else {
-            None
-        };
-        if let Some(p) = page {
-            return std::process::Command::new(exe_path(&ADMIN))
-                .arg(format!("--page={p}"))
-                .spawn()
-                .is_ok();
-        }
-    }
-
-    // Camera
-    if (is_leaf("camera.lnk") || low.starts_with("microsoft.windows.camera:") || low.contains("microsoft.windowscamera"))
-        && replaces_windows(&CAMERA)
-    {
-        return std::process::Command::new(exe_path(&CAMERA)).spawn().is_ok();
-    }
-
-    // File Explorer (when `[files] own=1` and mode is replace)
-    let is_explorer_target = is_leaf("file explorer.lnk")
-        || low.contains("microsoft.windows.explorer")
-        || ((is_leaf("explorer.exe") || is_leaf("explorer"))
-            && args.map_or(true, |a| a.trim().is_empty()));
-    if is_explorer_target {
-        let st = crate::aether_settings::model::Store::new();
-        let own = st.get("files", "own").map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true)).unwrap_or(true);
-        let side = st.get("files", "mode").is_some_and(|v| v.trim().eq_ignore_ascii_case("sidebyside"));
-        if own && !side {
+        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => std::process::Command::new(exe_path(&ADMIN))
+            .arg(format!("--page={page}"))
+            .spawn()
+            .is_ok(),
+        BuiltinTarget::Explorer if files_replace_mode() => {
             let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                return std::process::Command::new(p).spawn().is_ok();
+                std::process::Command::new(p).spawn().is_ok()
+            } else {
+                false
             }
         }
+        _ => false,
     }
-
-    false
 }
 
 /// Intercept a Windows Start Menu (`shell:AppsFolder`) launch by its display name when Windows
 /// registers built-in apps under opaque `Microsoft.AutoGenerated.{GUID}` AUMIDs (e.g. Task Manager, Event Viewer).
 /// Respects each app's `replaces_windows` (`AetherRS only` vs `Side-by-side` / `Off`) setting.
 pub fn open_builtin_by_name(display_name: &str) -> bool {
-    let n = display_name.trim().to_ascii_lowercase();
-    let target = match n.as_str() {
-        "task manager" => "taskmgr.exe",
-        "disk cleanup" | "disk clean-up" => "cleanmgr.exe",
-        "notepad" => "notepad.exe",
-        "calculator" => "calc.exe",
-        "clock" | "alarms & clock" => "ms-clock:",
-        "snipping tool" => "snippingtool.exe",
-        "paint" => "mspaint.exe",
-        "photos" => "ms-photos:",
-        "media player" | "windows media player" | "windows media player legacy" => "mswindowsvideo:",
-        "volume mixer" => "sndvol.exe",
-        "camera" => "microsoft.windows.camera:",
-        "file explorer" => "explorer.exe",
-        "services" => "services.msc",
-        "event viewer" => "eventvwr.msc",
-        "registry editor" => "regedit.exe",
-        "device manager" => "devmgmt.msc",
-        "disk management" => "diskmgmt.msc",
-        "computer management" => "compmgmt.msc",
-        _ => return false,
+    let name_low = display_name.trim().to_ascii_lowercase();
+    let Some(matched) = match_builtin_target("", "", None, &name_low, false) else {
+        return false;
     };
-    open_builtin(target, None)
+    match matched {
+        BuiltinTarget::App(app) if replaces_windows(app) => {
+            std::process::Command::new(exe_path(app)).spawn().is_ok()
+        }
+        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => std::process::Command::new(exe_path(&ADMIN))
+            .arg(format!("--page={page}"))
+            .spawn()
+            .is_ok(),
+        BuiltinTarget::Explorer if files_replace_mode() => {
+            let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+            if p.is_file() {
+                std::process::Command::new(p).spawn().is_ok()
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }
 
 fn delete_tree(sub: &str) {

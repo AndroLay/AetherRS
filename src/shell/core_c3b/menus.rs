@@ -114,9 +114,9 @@ pub fn settings_reload() {
     if MODE.get() != old_mode {
         set_mode(MODE.get());
     }
-    if SMALL.get() != old_small {
-        reload_icons();
-    }
+    // Always refresh app and Start Search icons so AetherRS-only <-> Side-by-side mode toggles apply live.
+    reload_icons();
+    crate::shell::start::start_icons_invalidate();
     if THEME_PREF.get() != old_theme {
         load_theme();
         menu_icons();

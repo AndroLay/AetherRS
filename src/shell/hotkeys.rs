@@ -1220,7 +1220,7 @@ unsafe fn hk_save_png_com(wic: &IWICImagingFactory, path: &[u16], bits: &[u8], w
 }
 
 /// Win+PrtScn: the whole screen to a PNG in Pictures\Screenshots and to the clipboard (CF_DIB) (source HkScreenshot, 472–535).
-fn hk_screenshot() {
+pub(crate) fn hk_screenshot() {
     // SAFETY: GetSystemMetrics only reads system metrics.
     let (x, y, w, h) = unsafe {
         (
@@ -1380,72 +1380,61 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
         let _ = unsafe { CloseClipboard() };
     }
 
-    let mut dir = String::new();
-    // SAFETY: SHGetKnownFolderPath allocates a PWSTR that is freed with CoTaskMemFree.
-    if let Ok(kf) = unsafe { SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None) } {
-        dir = unsafe { from_pcwstr(kf.0) };
-        unsafe { CoTaskMemFree(Some(kf.0 as *const c_void)) };
-    }
-    if dir.is_empty() {
-        // 2026-11-19: in shell mode SHGetKnownFolderPath(Screenshots/Pictures) fails, so the PNG was never saved.
-        // Fallback: read the folder location directly from the user registry (RegGetValue expands %VAR%).
-        let err = unsafe { SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None) }
-            .err()
-            .map(|e| format!("{:08X}", e.code().0))
-            .unwrap_or_default();
-        const USF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
-        const SF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
-        const SHOTS: &str = "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}";
-        dir = crate::reg::get_string(USF, SHOTS)
-            .or_else(|| crate::reg::get_string(SF, SHOTS))
-            .or_else(|| crate::reg::get_string(USF, "My Pictures").map(|p| format!("{p}\\Screenshot")))
-            .or_else(|| std::env::var("USERPROFILE").ok().map(|p| format!("{p}\\Pictures\\Screenshots")))
-            .unwrap_or_default();
-        if !dir.is_empty() {
-            let _ = std::fs::create_dir_all(&dir);
+    // `[capture] folder` in settings.ini (AetherRS Settings > Screenshots), else the Windows Screenshots folder.
+    let custom = super::core_c1::ini_string("capture", "folder", "", 1024);
+    let dir = crate::snip::screenshot_dir(&custom);
+    // SAFETY: GetLocalTime has no preconditions.
+    let t = unsafe { GetLocalTime() };
+    let stamp = format!("{:04}-{:02}-{:02} {:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    let mut saved_path = hk_save_shot_in(&dir, &stamp, px, w, h);
+    let mut fallback = false;
+    if saved_path.is_none() {
+        // Windows Security's Controlled folder access blocks unknown apps from writing to Pictures and
+        // OneDrive (the open fails with "file not found"). Keep the screenshot in AetherRS's own folder.
+        if let Some(fb) = crate::snip::screenshot_fallback_dir() {
+            saved_path = hk_save_shot_in(&fb, &stamp, px, w, h);
+            fallback = saved_path.is_some();
         }
-        crate::log::log(&format!("capture: FOLDERID_Screenshots failed ({err}), using {dir}"));
     }
-    let mut saved = false;
-    let mut saved_path: Option<String> = None;
-    if !dir.is_empty() {
-        // SAFETY: GetLocalTime has no preconditions.
-        let t = unsafe { GetLocalTime() };
-        let stamp = format!(
-            "{:04}-{:02}-{:02} {:02}{:02}{:02}",
-            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-        );
-        for k in 1..50 {
-            let path = if k == 1 {
-                format!("{}\\Screenshot {}.png", dir, stamp)
+    match saved_path {
+        Some(ref sp) => {
+            let folder = std::path::Path::new(sp)
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("Screenshots");
+            let msg = if fallback {
+                "Folder blocked by Windows Security; saved in AetherRS\\Screenshots".to_string()
             } else {
-                format!("{}\\Screenshot {} ({}).png", dir, stamp, k)
+                format!("Screenshot saved to {folder}")
             };
-            let pw = to_wide_z(&path);
-            // SAFETY: pw is NUL-terminated and lives until the call finishes.
-            if unsafe { GetFileAttributesW(pcw(&pw)) } == INVALID_FILE_ATTRIBUTES {
-                saved = hk_save_png(&path, px, w, h);
-                if saved {
-                    saved_path = Some(path);
-                }
-                break;
+            hk_toast(&msg, 0xE722);
+            if open_snip && crate::apps::enabled(&crate::apps::SNIP) {
+                let _ = std::process::Command::new(crate::apps::exe_path(&crate::apps::SNIP)).arg(sp).spawn();
             }
         }
+        None if clip => hk_toast("Couldn't save the screenshot; copied to clipboard", 0xE783),
+        None => hk_toast("Screenshot failed", 0xE783),
     }
-    if saved {
-        hk_toast("Screenshot saved to Pictures\\Screenshots", 0xE722);
-        if open_snip && crate::apps::enabled(&crate::apps::SNIP) {
-            if let Some(ref sp) = saved_path {
-                let _ = std::process::Command::new(crate::apps::exe_path(&crate::apps::SNIP))
-                    .arg(sp)
-                    .spawn();
-            }
+}
+
+/// Save `px` as "Screenshot <stamp>.png" (or "... (n).png" when taken) in `dir`. Returns the path.
+fn hk_save_shot_in(dir: &str, stamp: &str, px: &[u8], w: i32, h: i32) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    for k in 1..50 {
+        let path = if k == 1 {
+            format!("{dir}\\Screenshot {stamp}.png")
+        } else {
+            format!("{dir}\\Screenshot {stamp} ({k}).png")
+        };
+        if !std::path::Path::new(&path).exists() {
+            return hk_save_png(&path, px, w, h).then_some(path);
         }
-    } else if clip {
-        hk_toast("Screenshot copied to clipboard", 0xE722);
-    } else {
-        hk_toast("Screenshot failed", 0xE783);
     }
+    None
 }
 
 /// Win+Ctrl+C: color filter, only when its shortcut is allowed in Settings (source HkColorFilter, 538–544).
@@ -1505,6 +1494,7 @@ const HK_SHOT_WIN: i32 = 19; // Alt+PrtScn: capture the active window
 const HK_CLIP: i32 = 20; // Win+V: clipboard history panel (cliphist_ui)
 const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
+const HK_SHOT_AREA: i32 = 23; // PrtScn: capture overlay (Rectangle / Window / Full screen / Freeform / Record)
 
 const HK_ID0: i32 = 0x5700;
 const HK_MAXN: usize = 96;
@@ -1619,9 +1609,9 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm, VK_OEM_1.0 as u32, HK_EMOJI, 0, 0, "");
     hk_add(&mut t, wm, b'H' as u32, HK_INFO, 0, 0, "Voice typing needs regular Windows");
     hk_add(&mut t, wm, b'G' as u32, HK_INFO, 0, 0, "Game Bar is not installed");
-    // Plain PrtScn: full screen like Win+PrtScn. Alt+PrtScn: active window.
-    // Placed at the end so the indexes (WM_HOTKEY ids) of older shortcuts do not shift.
-    hk_add(&mut t, 0, VK_SNAPSHOT.0 as u32, HK_SHOT, 0, 0, "");
+    // Plain PrtScn opens the capture overlay, like Windows 11. Win+PrtScn saves the full screen.
+    // Alt+PrtScn: active window. Placed at the end so the indexes (WM_HOTKEY ids) of older shortcuts do not shift.
+    hk_add(&mut t, 0, VK_SNAPSHOT.0 as u32, HK_SHOT_AREA, 0, 0, "");
     hk_add(&mut t, am, VK_SNAPSHOT.0 as u32, HK_SHOT_WIN, 0, 0, "");
     hk_add(&mut t, wm | am, b'T' as u32, HK_TILEALL, 0, 0, ""); // tile all windows in a grid
     hk_add(&mut t, wm | sm, b'F' as u32, HK_OPEN, 0, 0, "aethersearch.exe"); // Fast File Search (Win+Shift+F)
@@ -1791,6 +1781,9 @@ pub fn hotkey_run(id: i32) -> bool {
         }
         HK_SHOT_WIN => {
             hk_screenshot_window();
+        }
+        HK_SHOT_AREA => {
+            super::shot_area::shot_area_start();
         }
         HK_MIC => {
             hk_mic_mute();

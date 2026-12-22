@@ -423,7 +423,7 @@ impl ModMenuState {
         let acc = c_rgba(ar, ag, ab, 1.0);
         let (veil, hov, text, sub, sep_c, sheen, del_col) = if self.dark {
             (
-                c_rgba(32, 33, 40, 0.88),
+                c_rgba(34, 35, 42, 1.0),
                 c_rgba(255, 255, 255, 0.09),
                 c_rgba(246, 248, 252, 0.98),
                 c_rgba(166, 174, 192, 0.90),
@@ -433,7 +433,7 @@ impl ModMenuState {
             )
         } else {
             (
-                c_rgba(250, 251, 254, 0.91),
+                c_rgba(249, 250, 253, 1.0),
                 c_rgba(15, 23, 42, 0.065),
                 c_rgba(20, 24, 34, 0.97),
                 c_rgba(95, 104, 122, 0.92),
@@ -690,7 +690,9 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
     unsafe {
         let d = BOOL(dark as i32);
         let corner = DWMWCP_ROUND;
-        let backdrop: i32 = 3; // DWMSBT_TRANSIENTWINDOW (Acrylic)
+        // DWMSBT_NONE: an opaque, pixel-exact surface like the desktop menu. A translucent veil over
+        // DWM acrylic made text and icons look soft (blurred content bled through every pixel).
+        let backdrop: i32 = 1;
         let bcol: u32 = if dark { 0x0046_423E } else { 0x00D6_D2CE };
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
@@ -756,6 +758,7 @@ fn invoke_verb(cm: &IContextMenu, frame_hwnd: HWND, pt: POINT, verb: &str) {
     ici.lpVerbW = pcw(&verb_w);
     ici.nShow = SW_SHOWNORMAL.0;
     ici.ptInvoke = pt;
+    crate::files::ops::mark_shell_op();
     let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
 }
 
@@ -907,6 +910,28 @@ fn show_classic_selection_menu(
             if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
                 let _ = unsafe { fv2.SelectItem(fi, SVSI_EDIT.0 as u32) };
             }
+        } else if verb == "delete" {
+            let handled = fm_with_win(frame_hwnd, |w| {
+                if crate::files::extras::in_recycle_bin(w) {
+                    false
+                } else {
+                    crate::files::ops::delete_selection(w, shift);
+                    true
+                }
+            })
+            .unwrap_or(false);
+            if !handled {
+                let mut ici: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
+                ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
+                ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+                ici.hwnd = frame_hwnd;
+                ici.lpVerb = PCSTR((cmd - CM_FIRST) as usize as *const u8);
+                ici.lpVerbW = PCWSTR((cmd - CM_FIRST) as usize as *const u16);
+                ici.nShow = SW_SHOWNORMAL.0;
+                ici.ptInvoke = pt;
+                crate::files::ops::mark_shell_op();
+                let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
+            }
         } else {
             let mut ici: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
             ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
@@ -916,6 +941,9 @@ fn show_classic_selection_menu(
             ici.lpVerbW = PCWSTR((cmd - CM_FIRST) as usize as *const u16);
             ici.nShow = SW_SHOWNORMAL.0;
             ici.ptInvoke = pt;
+            if !matches!(verb.as_str(), "copy" | "cut" | "properties") {
+                crate::files::ops::mark_shell_op();
+            }
             let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
         }
     }
@@ -947,6 +975,10 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     .and_then(|(dark, sv)| sv.map(|s| (dark, s))) else {
         return false;
     };
+    // Recycle Bin: the native DefView menu has Restore, Delete, Empty Recycle Bin and Properties.
+    if fm_with_win(frame_hwnd, |w| crate::files::extras::in_recycle_bin(w)).unwrap_or(false) {
+        return false;
+    }
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
     let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let pt = resolve_popup_pt(view_hwnd, &fv2, lp);
@@ -977,20 +1009,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 return true;
             }
             ModAction::NewTextFile => {
-                fm_with_win(frame_hwnd, |w| {
-                    let dir = crate::files::extras::cur_path(w);
-                    if !dir.is_empty() {
-                        let base = PathBuf::from(&dir);
-                        let mut p = base.join("New Text Document.txt");
-                        let mut idx = 2u32;
-                        while p.exists() && idx < 99 {
-                            p = base.join(format!("New Text Document ({idx}).txt"));
-                            idx += 1;
-                        }
-                        let _ = std::fs::File::create(&p);
-                        crate::files::bar::fm_nav_refresh(w);
-                    }
-                });
+                fm_with_win(frame_hwnd, crate::files::ops::new_text_file);
                 return true;
             }
             ModAction::Paste => {

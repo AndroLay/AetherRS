@@ -2,6 +2,43 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Tags as virtual folders**: opening a tag shows its files in a real folder view (`Tags › <tag>` breadcrumb; sort, group, preview, Open, Open file location), backed by shortcuts in `%LOCALAPPDATA%\AetherRS\Tags`. Deleting a shortcut there removes the tag. The sidebar `Tags` header opens an overview of every tag. (The old `FillFromObject` view returned `E_FAIL` on this host.)
+- **Cloud storage in the sidebar**: besides OneDrive, every provider Windows shows in its navigation pane (namespace folders pinned to the tree, such as pCloud, MEGA, Dropbox, Box, iCloud, and Google Drive mirror, plus Cloud Files sync roots), with native sync-status icons. Virtual drives (Google Drive `G:`, pCloud `P:`) stay under This PC.
+- **Address bar opens files**: typing a file path (or a name relative to the current folder) opens it with its app instead of failing; folders and `.zip` archives still browse.
+- **Recycle Bin in File Explorer**: inside the Recycle Bin the first toolbar button becomes **Restore** (Restore the selected items, Restore all items, Empty Recycle Bin, Recycle Bin properties); the same commands are at the top of the `...` menu, and right-click uses the native menu with Restore.
+- **Open With redesign**: Windows 11 layout. Title "Select an app to open this .ext file", single-line app rows grouped as Current default / Suggested apps / More apps, link rows for "Choose an app on your PC" and "Browse apps in the Microsoft Store", right-aligned Always / Just once buttons, and a caption close button. Type to filter apps (the filter box appears only while typing).
+- **AetherRS Settings redesign**: a Home dashboard (status, memory, shortcuts, and the three ways to run AetherRS as cards), new Widgets and Calendar pages split out of the taskbar page, colored navigation icons, one card per group with an icon on every row, real app icons, theme and taskbar-style previews, color swatches, dropdowns for long lists, and shorter plain-language text. Turning AetherRS off, restoring a backup, signing out, clearing history, and applying a widget layout ask for a second click. `--page=input` opens the merged Start & input page.
+- **Capture overlay like Windows 11**: PrtScn and Win+Shift+S open a toolbar with Rectangle, Window (click the highlighted window), Full screen, Freeform (draw any shape; outside becomes transparent) and Record. The last mode is remembered. Win+PrtScn still saves the full screen straight away.
+- **Screen recording**: the overlay's Record button (or Win+Shift+R) records the chosen area to MP4 (H.264, 30 fps, mouse pointer included) in Videos\Screen Recordings. A bar above the area has Start with a 3-2-1 countdown, a timer, Stop and Discard; the bar and the red outline never appear in the video. No audio yet.
+- **Screenshot folder setting**: AetherRS Settings › Apps › Screenshots can choose the folder PrtScn, Win+PrtScn, Alt+PrtScn and Win+Shift+S save to (`[capture] folder`), open it, or go back to the Windows Screenshots folder. Picking a folder Windows Security won't let AetherRS write to is refused with an explanation. The Snipping Tool's Save dialog starts in the same folder.
+
+### Fixed
+- **Settings "Reset this page"** skipped sliders (opacity), so those pages never went back to default.
+- **Power mode** shows the active plan even when it is a custom one, and High performance is found by name when the PC uses a different plan ID.
+- **Missing icons** in Calculator (Programmer, Temperature, Speed, Mass, Data) and Paint (Flip) that showed as empty boxes.
+- **Blurry screenshot preview**: the Snipping Tool editor enlarged images up to 150% on scaled displays and resized them without smoothing. It now shows them at most 1:1 and shrinks them smoothly. Saved files were always full resolution.
+- **Flashing while dragging a capture area**: the overlay painted the dimmed and bright layers straight to the screen. It now composes each update off-screen and copies it in one step.
+- **Screenshots only went to the clipboard**: Windows Security's Controlled folder access blocks writes to Pictures/OneDrive, so saving failed and only the clipboard copy remained. A blocked save now lands in `%LOCALAPPDATA%\AetherRS\Screenshots` instead, and the notch says where the file went.
+- **Details pane / sidebar resize**: dragging a splitter now paints the frame and every child synchronously, so the uncovered strip no longer flashes black or white.
+- **Desktop context menu** closes on Alt+Tab, other Alt combinations, system cancel, or when another window takes the foreground.
+- **Task Manager search box**: selection highlight and caret no longer draw as an opaque black block on Mica (the edit has its own opaque layered surface).
+- **Settings maximized**: content cards stretch with the window like Windows 11 Settings instead of a centered 980 DIP column.
+- **Open With "Just once" / "Always"**: the app is launched after the dialog state is released (a re-entrant repaint during launch could break the click); a failed launch now says so and keeps the dialog open instead of closing silently.
+- **Open With couldn't be closed**: Windows can start its Open With helper more than once for a single request, and each launch stacked another AetherRS dialog on top, so closing one revealed the next. Only one file-less dialog now opens at a time, and it takes the foreground so Esc and Alt+F4 reach it.
+- **Open With "Choose an app on your PC"**: the chosen program now joins the list, selected, and waits for Always / Just once, like Windows. Before, it launched straight away, even when no file was known.
+- **Open With without a file**: when Windows doesn't say which file to open, the dialog offers "Choose the file to open" (starting in Downloads) and then lists the apps for it, instead of a dead end.
+- **Open With "Always" for Store apps** (Photos, Media Player, etc.): packaged apps without an `.exe` are now remembered by name and re-resolved on open, so the choice sticks.
+- **Browse Microsoft Store** with no known file type opens the Store home instead of an empty association search.
+- **Smooth app opening**: every AetherRS app (Explorer, Settings, Task Manager, Photos, Media Player, Calculator, Notepad, Paint, Clock, Camera, Snipping, Search, Cleanup, Admin, Volume Mixer) now paints its first frame while cloaked and appears in one step at its final size, with no blank/white client or resize jump.
+- **File Explorer keyboard**: Backspace while renaming a file now deletes text instead of going Back (every text box in the window is respected); `Ctrl+Z` is wired explicitly to undo the last file operation.
+- **Undo for pastes**: transfers done by `aethercopy` write a small undo journal (`%LOCALAPPDATA%\AetherRS\copy-undo.txt`); `Ctrl+Z` in Explorer reverts the newest one (copies go to the Recycle Bin, moves are moved back) when it is newer than any shell operation.
+- **Copy/move conflicts**: `aethercopy` no longer overwrites same-name items silently; it asks once (Replace / Keep both as `name (2)` / Skip). Empty folders are now copied too.
+- **F4 terminal**: defaults to PowerShell 7, then Windows PowerShell, then CMD; Nushell only when set with `[files] terminal=nu`.
+- **Explorer context menu crispness**: the modern menu is now an opaque, pixel-exact surface like the desktop menu (no acrylic bleeding through), and folder-dropdown menu icons are premultiplied so they have no dark halos or black boxes.
+
 ## [0.4.2] - 2026-12-08
 
 ### Added

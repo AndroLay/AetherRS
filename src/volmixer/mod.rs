@@ -604,7 +604,7 @@ pub fn run() -> i32 {
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
     if !restore_window(hwnd, "VolMixerWindow") {
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        crate::app_frame::show_first(hwnd);
     }
     let _ = unsafe { SetForegroundWindow(hwnd) };
 

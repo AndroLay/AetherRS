@@ -22,6 +22,8 @@ pub enum LiveChoiceId {
     SolidBgColor,
     /// `HKCU\Control Panel\Personalization\Desktop Slideshow\Interval` (ms).
     SlideshowInterval,
+    /// Active Windows power plan (read with `PowerGetActiveScheme`, set with `powercfg`).
+    PowerPlan,
 }
 
 /// How an enabled AetherRS module coexists with its built-in Windows counterpart.
@@ -272,6 +274,12 @@ pub enum Act {
     ChooseSlideshowFolder,
     /// Advance to the next Slideshow or Spotlight background immediately.
     NextBackground,
+    /// Pick the folder screenshots are saved to (`[capture] folder`).
+    ChooseScreenshotFolder,
+    /// Open the folder screenshots are saved to.
+    OpenScreenshotFolder,
+    /// Clear `[capture] folder` so screenshots go to the Windows Screenshots folder again.
+    ResetScreenshotFolder,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -292,6 +300,22 @@ pub struct Item {
     /// Group subheading; consecutive rows with the same group appear under one subheading.
     pub group: &'static str,
     pub req: Option<Req>,
+    /// Glyph shown left of the title (Segoe Fluent Icons); '\0' = chosen from the kind.
+    pub icon: char,
+    pub look: Look,
+}
+
+/// How a choice is presented.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Look {
+    /// Buttons for up to three options, a dropdown for more.
+    Auto,
+    /// Large previews of the light and dark theme.
+    ThemeTiles,
+    /// Large previews of the taskbar shapes.
+    BarTiles,
+    /// Color dots; the option value is `RRGGBB` or `R G B`.
+    Swatches,
 }
 
 impl Item {
@@ -300,17 +324,28 @@ impl Item {
         self
     }
 
+    fn i(mut self, icon: char) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    fn look(mut self, look: Look) -> Self {
+        self.look = look;
+        self
+    }
+
     fn req(mut self, sec: &'static str, key: &'static str, want: &'static str, def: &'static str) -> Self {
         self.req = Some(Req { sec, key, want, def });
         self
     }
 
-    /// Keys that can be reset to default (toggles, choices, and app/file smart modules).
+    /// Keys that can be reset to default (toggles, choices, sliders, and app/file smart modules).
     pub fn resettable(&self) -> bool {
         matches!(
             self.kind,
             Kind::Toggle { .. }
                 | Kind::Choice { .. }
+                | Kind::Slider { .. }
                 | Kind::SmartModule(ModuleId::Files | ModuleId::App(_))
         )
     }
@@ -320,6 +355,10 @@ pub struct Page {
     pub id: &'static str,
     /// Glyph Segoe Fluent Icons.
     pub icon: char,
+    /// Background color of the page's icon in the navigation.
+    pub tint: (u8, u8, u8),
+    /// Pages of one section sit together in the navigation.
+    pub section: u8,
     pub title: &'static str,
     pub subtitle: &'static str,
     pub items: Vec<Item>,
@@ -337,13 +376,13 @@ const FILE_TERMINAL_OPTS_WITH_PWSH: &[(&str, &str)] = &[
     ("cmd", "CMD"),
 ];
 const FILE_TERMINAL_OPTS_WITH_NU: &[(&str, &str)] = &[
-    ("", "Automatic (Nushell if installed)"),
+    ("", "Automatic"),
     ("nu", "Nushell"),
     ("powershell", "Windows PowerShell"),
     ("cmd", "CMD"),
 ];
 const FILE_TERMINAL_OPTS_WITH_NU_AND_PWSH: &[(&str, &str)] = &[
-    ("", "Automatic (Nushell if installed)"),
+    ("", "Automatic"),
     ("nu", "Nushell"),
     ("pwsh", "PowerShell 7"),
     ("powershell", "Windows PowerShell"),
@@ -363,7 +402,7 @@ fn file_terminal_opts() -> &'static [(&'static str, &'static str)] {
 }
 
 fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, kind: Kind) -> Item {
-    Item { sec, key, title, desc, kind, group: "", req: None }
+    Item { sec, key, title, desc, kind, group: "", req: None, icon: '\0', look: Look::Auto }
 }
 
 fn t(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, def: bool) -> Item {
@@ -398,7 +437,7 @@ fn live_choice(
     item("", "", title, desc, Kind::LiveChoice { id, opts })
 }
 
-pub(super) const BG_TYPE_OPTS: &[(&str, &str)] = &[("0", "Picture"), ("1", "Solid"), ("2", "Slideshow"), ("3", "Spotlight")];
+pub(super) const BG_TYPE_OPTS: &[(&str, &str)] = &[("0", "Picture"), ("1", "Solid color"), ("2", "Slideshow"), ("3", "Windows Spotlight")];
 pub(super) const BG_FIT_OPTS: &[(&str, &str)] = &[("10", "Fill"), ("6", "Fit"), ("2", "Stretch"), ("-1", "Tile"), ("0", "Center"), ("22", "Span")];
 pub(super) const BG_SOLID_OPTS: &[(&str, &str)] = &[
     ("15 17 23", "Obsidian"),
@@ -409,12 +448,12 @@ pub(super) const BG_SOLID_OPTS: &[(&str, &str)] = &[
     ("48 18 28", "Crimson"),
 ];
 pub(super) const BG_INTERVAL_OPTS: &[(&str, &str)] = &[
-    ("60000", "1m"),
-    ("600000", "10m"),
-    ("1800000", "30m"),
-    ("3600000", "1h"),
-    ("21600000", "6h"),
-    ("86400000", "1d"),
+    ("60000", "1 minute"),
+    ("600000", "10 minutes"),
+    ("1800000", "30 minutes"),
+    ("3600000", "1 hour"),
+    ("21600000", "6 hours"),
+    ("86400000", "1 day"),
 ];
 
 fn smart(m: ModuleId, title: &'static str, desc: &'static str) -> Item {
@@ -430,387 +469,267 @@ fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
     item("shell", "stopHosts", title, desc, Kind::ListMember { item: name })
 }
 
-const FS_OPTS: &[(&str, &str)] = &[("0", "Hide"), ("1", "Status"), ("2", "All")];
-const WG_GRID_OPTS: &[(&str, &str)] = &[("8", "8 px"), ("16", "16 px"), ("24", "24 px"), ("32", "32 px")];
+const FS_OPTS: &[(&str, &str)] = &[("0", "Hide everything"), ("1", "Status only"), ("2", "Status and media")];
+const WG_GRID_OPTS: &[(&str, &str)] = &[("8", "Fine (8 px)"), ("16", "Normal (16 px)"), ("24", "Wide (24 px)"), ("32", "Extra wide (32 px)")];
+pub(super) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
+    ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
+    ("381b4222-f694-41f0-9685-ff5bb260df2e", "Balanced"),
+    ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "High performance"),
+];
 
-/// All pages. The order defines the left navigation.
+/// All pages. The order defines the left navigation. Each setting lives on exactly one page, except the
+/// essentials repeated on Home.
 pub fn pages() -> Vec<Page> {
     let notch = |i: Item| i.req("shell", "notch", "1", "1");
+    let widget = |i: Item| i.req("shell", "widgets", "1", "1");
+    let governor = |t: &'static str| (LiveSwitch::Governor, t, "Slows down idle background apps so the app you're using stays fast");
     vec![
         Page {
             id: "home",
             icon: '\u{E80F}',
+            tint: (59, 130, 246),
+            section: 0,
             title: "Home",
-            subtitle: "One-switch On/Off control, smart Windows replacement vs Side by Side, and maximum RAM savings",
+            subtitle: "Status and the essentials at a glance",
             items: vec![
-                smart(
-                    ModuleId::Shell,
-                    "AetherRS Desktop Shell",
-                    "AetherRS only stops Explorer & background hosts (max RAM savings); Off restores Windows 11 first",
-                )
-                .g("AetherRS Control"),
-                live(
-                    LiveSwitch::Startup,
-                    "Start with Windows",
-                    "Run AetherRS automatically at Windows sign-in using your selected Shell mode above",
-                )
-                .g("AetherRS Control"),
-                item(
-                    "",
-                    "",
-                    "Smart RAM Preset",
-                    "One-click mode for Shell, File Explorer, and all apps: max RAM savings, Side by Side, or Windows 11 only",
-                    Kind::SmartPreset,
-                )
-                .g("AetherRS Control"),
-                act(
-                    Act::ShowSystemMode,
-                    "Check live status",
-                    "Inspect live RAM usage, Explorer mode, startup status, active apps, and Resource Governor",
-                )
-                .g("AetherRS Control"),
-                smart(
-                    ModuleId::Files,
-                    "File Explorer",
-                    "AetherRS only closes Windows Explorer windows to save RAM; Off closes AetherRS Files",
-                )
-                .g("Core Modules"),
-                smart(
-                    ModuleId::App(AppMod::TaskMgr),
-                    "Task Manager",
-                    "AetherRS only replaces Taskmgr.exe for lower RAM; Side by Side keeps both usable",
-                )
-                .g("Core Modules"),
-                live(
-                    LiveSwitch::Governor,
-                    "Resource Governor (RAM optimizer)",
-                    "Automatically trim idle background apps via EcoQoS & working-set optimization",
-                )
-                .g("Core Modules"),
-                act(
-                    Act::LaunchTarget("aetherfiles.exe"),
-                    "Open AetherRS File Explorer",
-                    "Open tabbed AetherRS File Explorer with embedded ConPTY terminal",
-                )
-                .g("Quick Launch"),
-                act(
-                    Act::LaunchTarget("aethertaskmgr.exe"),
-                    "Open AetherRS Task Manager",
-                    "Inspect live CPU, RAM, GPU, disk, network, processes, and startup apps",
-                )
-                .g("Quick Launch"),
-                t(
-                    "shell",
-                    "autoupdate",
-                    "Automatic updates",
-                    "Automatically check GitHub Releases on startup and download/install newer AetherRS versions",
-                    true,
-                )
-                .g("Backup & Updates"),
-                act(
-                    Act::CheckUpdates,
-                    "Check & install updates",
-                    "Query GitHub Releases natively via WinHttp and download/launch AetherRS-Setup.exe if a newer version exists",
-                )
-                .g("Backup & Updates"),
-                act(
-                    Act::ExportBackup,
-                    "Export settings backup",
-                    "Save settings.ini, widgets.ini, file-tags.ini, and shortcuts into AetherRS-Backup.aether on Desktop",
-                )
-                .g("Backup & Updates"),
-                act(
-                    Act::ImportBackup,
-                    "Import settings backup",
-                    "Restore all AetherRS configuration files from Desktop\\AetherRS-Backup.aether",
-                )
-                .g("Backup & Updates"),
+                item("", "", "How AetherRS runs", "Applies to the desktop, File Explorer, and all apps together", Kind::SmartPreset)
+                    .g("How AetherRS runs"),
+                smart(ModuleId::Shell, "Desktop and taskbar", "The AetherRS taskbar, Start menu, notch, and desktop").g("Essentials"),
+                smart(ModuleId::Files, "File Explorer", "Tabs, tags, and a built-in terminal").g("Essentials"),
+                smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Opens with Ctrl+Shift+Esc").g("Essentials"),
+                {
+                    let (sw, title, desc) = governor("Background app optimizer");
+                    live(sw, title, desc).i('\u{EC4A}').g("Essentials")
+                },
+                live(LiveSwitch::Startup, "Start with Windows", "Run AetherRS automatically when you sign in").i('\u{E7E8}').g("Essentials"),
+                t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
+                    .i('\u{E895}')
+                    .g("Updates & backup"),
+                act(Act::CheckUpdates, "Check for updates", "Look for a newer version of AetherRS now").i('\u{E896}').g("Updates & backup"),
+                act(Act::ExportBackup, "Back up settings", "Save your settings, widgets, tags, and shortcuts to a file on the desktop")
+                    .i('\u{E74E}')
+                    .g("Updates & backup"),
+                act(Act::ImportBackup, "Restore from backup", "Bring back everything from AetherRS-Backup.aether on the desktop")
+                    .i('\u{E777}')
+                    .g("Updates & backup"),
+                act(Act::ShowSystemMode, "Status report", "Memory use, startup, and which apps are active").i('\u{E9D9}').g("Updates & backup"),
             ],
         },
         Page {
             id: "appearance",
             icon: '\u{E790}',
+            tint: (217, 70, 160),
+            section: 1,
             title: "Appearance",
-            subtitle: "Theme, glass, background, and AetherRS icon size",
+            subtitle: "Theme, effects, and desktop background",
             items: vec![
-                item("shell", "theme", "Theme", "Colors of the dock, Start, panels, notch, and this app", Kind::Choice {
+                item("shell", "theme", "Theme", "Used by the taskbar, Start, the notch, and AetherRS apps", Kind::Choice {
                     def: "dark",
-                    opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Follow Windows")],
+                    opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Same as Windows")],
                 })
-                .g("Colors"),
-                item("files", "surface", "File Explorer surface", "Choose Mica, Glassmorphism (Acrylic), or Solid backdrop for AetherRS File Explorer", Kind::Choice {
-                    def: "mica",
-                    opts: &[("mica", "Mica"), ("glass", "Glassmorphism"), ("solid", "Solid")],
+                .look(Look::ThemeTiles)
+                .i('\u{E793}'),
+                t("shell", "glass", "Glass effect", "See-through background on the taskbar and panels", true).i('\u{EB42}').g("Effects"),
+                item("shell", "animpreset", "Animations", "Quality is the smoothest, Fast is the lightest", Kind::Choice {
+                    def: "performance",
+                    opts: &[("quality", "Quality"), ("performance", "Fast"), ("off", "Off")],
                 })
-                .g("File Explorer"),
-                item("files", "opacity", "File Explorer opacity", "Drag freely from 20% translucent glass to 100% solid", Kind::Slider {
-                    def: 100,
-                    min: 20,
-                    max: 100,
-                    unit: "%",
-                })
-                .g("File Explorer"),
-                t(
-                    "files",
-                    "tags_bar",
-                    "Top toolbar Tags button",
-                    "Show a synced Tags dropdown button on the File Explorer top toolbar (can be turned on/off)",
-                    true,
-                )
-                .g("File Explorer"),
-                t("shell", "glass", "Glass effect", "Mica/glass background on the dock and panels (also off while Windows Transparency effects is off)", true).g("Effects"),
-                t("shell", "small", "Small icons", "More compact dock and pills", false).g("Effects"),
-                live_choice(
-                    LiveChoiceId::BackgroundType,
-                    BG_TYPE_OPTS,
-                    "Personalize your background",
-                    "2-way synced directly with Windows Personalization > Background (zero extra RAM)",
-                )
-                .g("Background"),
-                act(
-                    Act::ChooseWallpaper,
-                    "Choose a picture",
-                    "Browse for an image file and set it as both the Windows and AetherRS wallpaper",
-                )
-                .g("Background"),
-                live_choice(
-                    LiveChoiceId::WallpaperFit,
-                    BG_FIT_OPTS,
-                    "Choose a fit for your desktop image",
-                    "Synced directly with Windows Personalization wallpaper fit style",
-                )
-                .g("Background"),
-                live_choice(
-                    LiveChoiceId::SolidBgColor,
-                    BG_SOLID_OPTS,
-                    "Solid background color",
-                    "Switch to Solid color and sync directly with Windows desktop color",
-                )
-                .g("Background"),
-                act(
-                    Act::ChooseSlideshowFolder,
-                    "Choose a picture album for slideshow",
-                    "Pick a folder and write it directly to Windows Slideshow settings",
-                )
-                .g("Background"),
-                live_choice(
-                    LiveChoiceId::SlideshowInterval,
-                    BG_INTERVAL_OPTS,
-                    "Change picture every",
-                    "Slideshow interval synced with Windows Personalization > Background",
-                )
-                .g("Background"),
-                live(
-                    LiveSwitch::SlideshowShuffle,
-                    "Shuffle the picture order",
-                    "Play slideshow pictures in random order (synced with Windows Personalization)",
-                )
-                .g("Background"),
-                act(
-                    Act::NextBackground,
-                    "Next desktop background",
-                    "Advance immediately to the next Slideshow or Windows Spotlight picture",
-                )
-                .g("Background"),
-                act(
-                    Act::LaunchTarget("ms-settings:personalization-background"),
-                    "Windows Personalization > Background",
-                    "Open Windows Background settings directly (changes sync automatically both ways)",
-                )
-                .g("Background"),
-                t(
-                    "shell",
-                    "wallsync",
-                    "Update the Windows wallpaper",
-                    "Each slideshow or Spotlight picture AetherRS shows also becomes the Windows wallpaper",
-                    true,
-                )
-                .g("Background"),
-                t(
-                    "shell",
-                    "wallpaperapps",
-                    "Live wallpaper apps",
-                    "Let Wallpaper Engine, Lively, and similar apps draw behind the desktop icons",
-                    true,
-                )
-                .g("Background"),
+                .i('\u{E916}')
+                .g("Effects"),
+                live_choice(LiveChoiceId::BackgroundType, BG_TYPE_OPTS, "Background", "Stays in sync with Windows").i('\u{E91B}').g("Desktop background"),
+                act(Act::ChooseWallpaper, "Choose a picture", "Use one of your own images").i('\u{EB9F}').g("Desktop background"),
+                live_choice(LiveChoiceId::WallpaperFit, BG_FIT_OPTS, "Picture fit", "How the picture fills the screen").i('\u{E9A6}').g("Desktop background"),
+                live_choice(LiveChoiceId::SolidBgColor, BG_SOLID_OPTS, "Solid color", "Picking one replaces the picture with a plain color")
+                    .look(Look::Swatches)
+                    .i('\u{E771}')
+                    .g("Desktop background"),
+                act(Act::ChooseSlideshowFolder, "Slideshow folder", "Pick the folder with the pictures to show").i('\u{E8B7}').g("Slideshow"),
+                live_choice(LiveChoiceId::SlideshowInterval, BG_INTERVAL_OPTS, "Change picture every", "How long each picture stays").i('\u{E916}').g("Slideshow"),
+                live(LiveSwitch::SlideshowShuffle, "Shuffle", "Show pictures in random order").i('\u{E8B1}').g("Slideshow"),
+                act(Act::NextBackground, "Next picture", "Skip to the next slideshow or Spotlight picture").i('\u{E893}').g("Slideshow"),
+                t("shell", "wallsync", "Match the Windows wallpaper", "Also set each picture as the Windows wallpaper", true)
+                    .i('\u{E895}')
+                    .g("More"),
+                t("shell", "wallpaperapps", "Live wallpaper apps", "Let Wallpaper Engine and Lively draw behind the desktop icons", true)
+                    .i('\u{E768}')
+                    .g("More"),
+                act(Act::LaunchTarget("ms-settings:personalization-background"), "Windows background settings", "Open the same options in Windows Settings")
+                    .i('\u{E713}')
+                    .g("More"),
             ],
         },
         Page {
             id: "dock",
-            icon: '\u{E75B}',
-            title: "Dock & taskbar",
-            subtitle: "Bottom bar style and contents",
+            icon: '\u{E90E}',
+            tint: (14, 165, 183),
+            section: 1,
+            title: "Taskbar",
+            subtitle: "Shape, color, and what the taskbar shows",
             items: vec![
-                item("shell", "mode", "Bar style", "Shape of the app bar at the bottom of the screen", Kind::Choice {
+                item("shell", "mode", "Style", "The shape of the bar at the bottom of the screen", Kind::Choice {
                     def: "1",
                     opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic")],
                 })
-                .g("Bar"),
-                item("shell", "tbstyle", "Taskbar translucency", "Auto uses live transparency over Wallpaper Engine / live wallpapers and Mica over static wallpapers", Kind::Choice {
+                .look(Look::BarTiles)
+                .i('\u{E90E}'),
+                item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Auto"), ("1", "Live screen"), ("2", "Static wallpaper"), ("3", "Solid")],
+                    opts: &[("0", "Wallpaper"), ("1", "Neutral"), ("2", "Custom")],
                 })
-                .g("Appearance"),
-                item("shell", "tbopacity", "Taskbar opacity", "Drag freely from 0% clear glass to 100% solid opaque", Kind::Slider {
-                    def: 70,
-                    min: 0,
-                    max: 100,
-                    unit: "%",
-                })
-                .g("Appearance"),
-                item("shell", "tbcolormode", "Taskbar color", "Adapt color from wallpaper, keep neutral theme surface, or pick a custom solid tint", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Adaptive"), ("1", "Neutral"), ("2", "Custom")],
-                })
-                .g("Appearance"),
-                item("shell", "tbcolor", "Custom taskbar tint", "Custom color used when Taskbar color is set to Custom", Kind::Choice {
+                .i('\u{E790}')
+                .g("Color & transparency"),
+                item("shell", "tbcolor", "Custom color", "The tint used when Color is set to Custom", Kind::Choice {
                     def: "12162E",
                     opts: &[("12162E", "Midnight"), ("0B0D14", "Obsidian"), ("1E1B4B", "Indigo"), ("064E3B", "Emerald"), ("3B0764", "Violet"), ("F8FAFC", "Snow")],
                 })
-                .g("Appearance")
+                .look(Look::Swatches)
+                .i('\u{E771}')
+                .g("Color & transparency")
                 .req("shell", "tbcolormode", "2", "0"),
-                item("shell", "animpreset", "Animation preset", "Quality adds satisfying spring transitions at native monitor Hz; Performance keeps fast crisp animations; Off disables animations", Kind::Choice {
-                    def: "performance",
-                    opts: &[("quality", "Quality"), ("performance", "Performance"), ("off", "Off")],
-                })
-                .g("Motion & animations"),
-                t("shell", "search", "Search button", "Show the search button on the bar", true).g("Bar"),
-                t("shell", "trayclock", "Tray clock", "Time and date in the right corner of the bar", true).g("Bar"),
-                item("shell", "clockfmt", "Clock format", "Follow Windows regional time or force 24-hour / 12-hour", Kind::Choice {
+                item("shell", "tbopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 70, min: 0, max: 100, unit: "%" })
+                    .i('\u{EB42}')
+                    .g("Color & transparency"),
+                item("shell", "tbstyle", "What shows through", "Automatic follows live wallpapers when one is running", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "System"), ("1", "24-hour"), ("2", "12-hour")],
+                    opts: &[("0", "Automatic"), ("1", "Live screen"), ("2", "Wallpaper only"), ("3", "Nothing (solid)")],
                 })
-                .g("Clock & date"),
-                t("shell", "clocksec", "Show seconds", "Display live seconds on the taskbar and desktop clock", false)
-                    .g("Clock & date"),
-                item("shell", "clocktz", "Time zone label", "Auto adapts globally (WIB/WITA/WIT, JST, EST, CET...), or show UTC offset / hide", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Auto"), ("1", "UTC offset"), ("2", "Hidden")],
-                })
-                .g("Clock & date"),
-                item("shell", "clockdate", "Date format", "Follow your Windows locale or pick a compact numeric/ISO date", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "System"), ("1", "Short date"), ("2", "ISO")],
-                })
-                .g("Clock & date"),
-                act(Act::LaunchTarget("ms-settings:dateandtime"), "Windows date & time", "Change system clock, time zone, or region (taskbar updates instantly)")
-                    .g("Clock & date"),
-                t("calendar", "notchalerts", "Notch calendar alerts & countdown", "Show imminent meetings in the Notch peek and alert 10 minutes before start", true)
-                    .g("Calendar sync"),
-                act(Act::CalSignInGoogle, "Sign in with Google Calendar", "Browser OAuth 2.0 PKCE sign-in — syncs Google Calendar directly to Notch & Taskbar (encrypted locally)")
-                    .g("Calendar sync"),
-                act(Act::CalSignInMicrosoft, "Sign in with Microsoft Outlook", "Browser OAuth 2.0 PKCE sign-in — syncs Outlook / Microsoft 365 directly to Notch & Taskbar")
-                    .g("Calendar sync"),
-                act(Act::OpenCalendarOAuth, "Configure OAuth Client IDs", "Open calendar-login.ini to set your Google or Microsoft Desktop OAuth Client ID")
-                    .g("Calendar sync"),
-                act(Act::CalSignOut, "Sign out calendar accounts", "Remove saved Google & Microsoft OAuth tokens from this PC")
-                    .g("Calendar sync"),
-                act(Act::OpenCalendarFeeds, "Connect iCal feeds (.ics)", "Optional: paste Apple iCloud, Nextcloud, or private .ics URLs in calendars.txt")
-                    .g("Calendar sync"),
-                act(Act::SyncCalendars, "Sync calendars now", "Fetch all signed-in accounts and iCal feeds immediately and refresh Taskbar Calendar + Notch")
-                    .g("Calendar sync"),
-                t("shell", "dockrun", "Separate running apps", "Unpinned apps are separated by a divider", true)
-                    .g("Running apps")
+                .i('\u{E7F4}')
+                .g("Color & transparency"),
+                t("shell", "search", "Search button", "Show search on the taskbar", true).i('\u{E721}').g("Items"),
+                t("shell", "trayclock", "Clock", "Show the time and date in the corner", true).i('\u{E917}').g("Items"),
+                t("shell", "small", "Small icons", "Fit more on the taskbar", false).i('\u{E73F}').g("Items"),
+                t("shell", "dockrun", "Separate running apps", "Put a divider before apps that aren't pinned", true)
+                    .i('\u{E746}')
+                    .g("Items")
                     .req("shell", "mode", "1", "1"),
-                t("shell", "segrun", "Running app pills", "Unpinned apps get their own pill", true)
-                    .g("Running apps")
+                t("shell", "segrun", "Separate pills for running apps", "Give apps that aren't pinned their own pill", true)
+                    .i('\u{E746}')
+                    .g("Items")
                     .req("shell", "mode", "0", "1"),
-                t("shell", "widgets", "Desktop widgets", "Modular native widgets on the desktop (right-click desktop or any widget to add & customize)", true).g("Desktop"),
-                t("shell", "desklayer", "Widgets below windows", "Widgets stay on the desktop layer and never cover apps", true)
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                t("widgets", "snap", "Snap widgets to grid", "Align dragged widgets cleanly to an invisible desktop grid", true)
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                item("widgets", "grid", "Widget grid spacing", "Grid step size used when snap-to-grid is enabled", Kind::Choice { def: "16", opts: WG_GRID_OPTS })
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                act(Act::EditDesktopWidgets, "Edit desktop widgets", "Enter desktop Edit Mode to drag or resize widgets; widgets stay locked outside Edit Mode")
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                act(Act::ApplyWidgetPreset("productivity"), "Apply Productivity widget layout", "Enable Digital Clock, Calendar, Upcoming Agenda, and Quick Notes")
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                act(Act::ApplyWidgetPreset("power"), "Apply Power widget layout", "Enable System Monitor, Clock, Upcoming Agenda, Quick Launch, and Battery")
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                act(Act::OpenWidgetsIni, "Edit widgets.ini (advanced)", "Customize exact coordinates, surface style, opacity, corners, and custom #RRGGBB accents")
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
-                act(Act::ApplyWidgetPreset("reset"), "Reset desktop widget layout", "Restore default System Monitor + Calendar placement and visual styles")
-                    .g("Desktop")
-                    .req("shell", "widgets", "1", "1"),
+                item("shell", "clockfmt", "Time format", "24-hour, 12-hour, or whatever Windows uses", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Windows"), ("1", "24-hour"), ("2", "12-hour")],
+                })
+                .i('\u{E823}')
+                .g("Clock & date"),
+                item("shell", "clockdate", "Date format", "Short is numbers only, ISO is year-month-day", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Windows"), ("1", "Short"), ("2", "ISO")],
+                })
+                .i('\u{E787}')
+                .g("Clock & date"),
+                t("shell", "clocksec", "Show seconds", "On the taskbar and the desktop clock", false).i('\u{E916}').g("Clock & date"),
+                item("shell", "clocktz", "Time zone", "Show your zone's name (such as WIB) or its UTC offset", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Name"), ("1", "UTC offset"), ("2", "Hidden")],
+                })
+                .i('\u{E909}')
+                .g("Clock & date"),
+                act(Act::LaunchTarget("ms-settings:dateandtime"), "Date & time in Windows", "Change the clock, time zone, or region").i('\u{E713}').g("Clock & date"),
             ],
         },
         Page {
             id: "notch",
             icon: '\u{E8BD}',
+            tint: (124, 92, 246),
+            section: 1,
             title: "Notch",
-            subtitle: "Media island, HUD, lyrics, and notifications at the top edge",
+            subtitle: "Media, notifications, and status at the top of the screen",
             items: vec![
-                t("shell", "notch", "Notch", "Enable the notch at the top center of the screen", true).g("General"),
-                item("shell", "notchstyle", "Notch appearance", "Follow default shell theme, clear transparent glass, solid surface, wallpaper accent, or custom color", Kind::Choice {
+                t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
+                notch(t("shell", "notchhud", "Volume, brightness, and battery", "Show changes in the notch", true)).i('\u{E767}').g("General"),
+                notch(t("shell", "notchalways", "Always visible", "Keep the notch line on screen instead of hiding it", false)).i('\u{E7B3}').g("General"),
+                notch(item("shell", "notchstyle", "Style", "How the notch background looks", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent"), ("4", "Custom")],
-                })
-                .g("Appearance"),
-                item("shell", "notchopacity", "Notch opacity", "Drag freely from 0% clear glass to 100% solid opaque (synced with Notch)", Kind::Slider {
-                    def: 84,
-                    min: 0,
-                    max: 100,
-                    unit: "%",
-                })
-                .g("Appearance"),
-                item("shell", "notchcolor", "Notch custom color", "Color tint when Notch appearance is set to Custom", Kind::Choice {
+                    opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent color"), ("4", "Custom color")],
+                }))
+                .i('\u{E790}')
+                .g("Look"),
+                item("shell", "notchcolor", "Custom color", "Used when Style is set to Custom color", Kind::Choice {
                     def: "141828",
-                    opts: &[("141828", "Midnight"), ("080A10", "Pitch Black"), ("1E293B", "Slate"), ("1E1B4B", "Indigo"), ("F4F6FC", "Frost")],
+                    opts: &[("141828", "Midnight"), ("080A10", "Pitch black"), ("1E293B", "Slate"), ("1E1B4B", "Indigo"), ("F4F6FC", "Frost")],
                 })
-                .g("Appearance")
+                .look(Look::Swatches)
+                .i('\u{E771}')
+                .g("Look")
                 .req("shell", "notchstyle", "4", "0"),
-                notch(t("shell", "notchhud", "System HUD", "Volume, brightness, battery, and messages appear in the notch", true)).g("General"),
-                notch(t("shell", "notchalways", "Always show the notch line", "Do not auto-hide", false)).g("General"),
-                notch(t("shell", "notchlive", "Persistent media island", "Media stays visible instead of only peeking when the track changes", false)).g("Media"),
-                notch(t("shell", "notchcompact", "Compact island", "Hide the track title in the media island", false)).g("Media"),
-                notch(t("shell", "notchlyrics", "Synced lyrics", "Fetch lyrics from LRCLIB while music plays", true)).g("Media"),
-                notch(t("shell", "notchmedtemp", "Temporary media", "The media island only appears briefly", false)).g("Media"),
-                notch(t("shell", "notchnotif", "Notifications in the notch", "Show app notifications in the notch", true)).g("Notifications"),
-                t("shell", "notchonly", "Notch only", "Hide Windows notification banners (restored when turned off)", false)
+                notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 0, max: 100, unit: "%" }))
+                    .i('\u{EB42}')
+                    .g("Look"),
+                notch(t("shell", "notchlive", "Keep media visible", "Otherwise it only appears when the track changes", false)).i('\u{E8D6}').g("Media"),
+                notch(t("shell", "notchmedtemp", "Hide media after a moment", "Show it briefly, then tuck it away", false)).i('\u{E916}').g("Media"),
+                notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
+                notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
+                notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", false)
+                    .i('\u{E7ED}')
                     .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),
-                notch(item("shell", "notchfsvideo", "During full-screen video", "Hide completely, status only, or media too", Kind::Choice { def: "1", opts: FS_OPTS }))
+                notch(item("shell", "notchfsvideo", "During full-screen video", "What the notch may still show", Kind::Choice { def: "1", opts: FS_OPTS }))
+                    .i('\u{E714}')
                     .g("Full screen"),
-                notch(item("shell", "notchfsgame", "During full-screen games", "Hide completely, status only, or media too", Kind::Choice { def: "1", opts: FS_OPTS }))
+                notch(item("shell", "notchfsgame", "During full-screen games", "What the notch may still show", Kind::Choice { def: "1", opts: FS_OPTS }))
+                    .i('\u{E7FC}')
                     .g("Full screen"),
             ],
         },
         Page {
-            id: "input",
-            icon: '\u{E765}',
-            title: "Input & shortcuts",
-            subtitle: "Windows key, gestures, and game detection",
+            id: "widgets",
+            icon: '\u{E80A}',
+            tint: (245, 158, 11),
+            section: 1,
+            title: "Widgets",
+            subtitle: "Clock, calendar, system monitor, and more on the desktop",
             items: vec![
-                t("shell", "winkey", "Windows key", "The Windows key opens AetherRS Start", true).g("Keyboard"),
-                t("gestures", "enabled", "Touchpad gestures", "Three/four-finger gestures for Task View and the desktop", true).g("Touchpad"),
-                t("shell", "gamehook", "Game mode", "Reduce distractions while a game is running", true).g("Games"),
+                t("shell", "widgets", "Desktop widgets", "Right-click the desktop to add more", true).i('\u{E80A}').g("General"),
+                widget(act(Act::EditDesktopWidgets, "Arrange widgets", "Move and resize them on the desktop")).i('\u{E70F}').g("General"),
+                widget(t("shell", "desklayer", "Keep behind windows", "Widgets never cover your apps", true)).i('\u{E81E}').g("General"),
+                widget(t("widgets", "snap", "Snap to grid", "Line widgets up while you move them", true)).i('\u{E80A}').g("General"),
+                item("widgets", "grid", "Grid size", "Space between snap points", Kind::Choice { def: "16", opts: WG_GRID_OPTS })
+                    .i('\u{E744}')
+                    .g("General")
+                    .req("widgets", "snap", "1", "1"),
+                widget(act(Act::ApplyWidgetPreset("productivity"), "Productivity", "Clock, calendar, upcoming events, and notes")).i('\u{E787}').g("Ready-made layouts"),
+                widget(act(Act::ApplyWidgetPreset("power"), "Power user", "System monitor, clock, events, quick launch, and battery"))
+                    .i('\u{E9D9}')
+                    .g("Ready-made layouts"),
+                widget(act(Act::ApplyWidgetPreset("reset"), "Default", "Go back to the original layout and style")).i('\u{E72C}').g("Ready-made layouts"),
+                widget(act(Act::OpenWidgetsIni, "Edit the widgets file", "Exact positions, corners, and colors in widgets.ini")).i('\u{E943}').g("Advanced"),
+            ],
+        },
+        Page {
+            id: "calendar",
+            icon: '\u{E787}',
+            tint: (239, 85, 82),
+            section: 1,
+            title: "Calendar",
+            subtitle: "Show your events on the taskbar calendar and in the notch",
+            items: vec![
+                act(Act::CalSignInGoogle, "Google Calendar", "Sign in with your browser").i('\u{E77B}').g("Accounts"),
+                act(Act::CalSignInMicrosoft, "Outlook and Microsoft 365", "Sign in with your browser").i('\u{E715}').g("Accounts"),
+                act(Act::OpenCalendarFeeds, "Other calendars", "Add iCloud, Nextcloud, or any .ics link").i('\u{E71B}').g("Accounts"),
+                act(Act::CalSignOut, "Sign out", "Remove saved Google and Microsoft sign-ins from this PC").i('\u{F3B1}').g("Accounts"),
+                t("calendar", "notchalerts", "Meeting reminders", "The notch lets you know 10 minutes before an event", true).i('\u{EA8F}').g("Events"),
+                act(Act::SyncCalendars, "Sync now", "Get the latest events from all calendars").i('\u{E895}').g("Events"),
+                act(Act::OpenCalendarOAuth, "Sign-in app IDs", "Use your own Google or Microsoft client ID").i('\u{E8D7}').g("Advanced"),
             ],
         },
         Page {
             id: "search",
             icon: '\u{E721}',
-            title: "Search & Run",
-            subtitle: "Start search and Run mode (Win+R)",
+            tint: (37, 150, 120),
+            section: 2,
+            title: "Start & input",
+            subtitle: "Start menu, search, Windows key, and gestures",
             items: vec![
-                item("start", "side_card", "Start side panel", "Right-hand card in Start menu: customizable Quick access (default), NectarLink phone companion, or hidden", Kind::Choice {
+                item("start", "side_card", "Start side panel", "What sits next to your pinned apps", Kind::Choice {
                     def: "shortcuts",
-                    opts: &[
-                        ("shortcuts", "Quick access (customizable)"),
-                        ("nectarlink", "NectarLink (phone link)"),
-                        ("none", "Hidden (wider Pinned grid)"),
-                    ],
+                    opts: &[("shortcuts", "Quick access"), ("nectarlink", "NectarLink phone"), ("none", "Nothing")],
                 })
+                .i('\u{E8A0}')
                 .g("Start menu"),
-                item("search", "web", "Web search engine", "Used by the \"Search the web\" row in Start", Kind::Choice {
+                t("shell", "winkey", "Windows key opens AetherRS Start", "Turn off to open the Windows Start menu instead", true).i('\u{E765}').g("Start menu"),
+                item("search", "web", "Search engine", "For web searches from Start", Kind::Choice {
                     def: "https://www.google.com/search?q=",
                     opts: &[
                         ("https://www.google.com/search?q=", "Google"),
@@ -819,311 +738,164 @@ pub fn pages() -> Vec<Page> {
                         ("https://search.brave.com/search?q=", "Brave"),
                     ],
                 })
-                .g("Web"),
-                act(Act::ClearRunHistory, "Clear Run history", "Clear the Win+R command history (up/down arrows)").g("Run"),
-                act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search (Win+Shift+F)", "Open instant file search across your user folder or C:\\ NTFS index").g("Fast File Search"),
+                .i('\u{E774}')
+                .g("Search"),
+                act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search", "Find any file on this PC (Win+Shift+F)").i('\u{E721}').g("Search"),
+                act(Act::ClearRunHistory, "Run history", "Forget the commands typed in Win+R").i('\u{E81C}').g("Search"),
+                t("gestures", "enabled", "Touchpad gestures", "Swipe with three or four fingers to switch windows", true).i('\u{EFA5}').g("Input"),
+                t("shell", "gamehook", "Game mode", "Fewer interruptions while a game is running", true).i('\u{E7FC}').g("Input"),
             ],
         },
         Page {
             id: "files",
             icon: '\u{E8B7}',
+            tint: (234, 160, 30),
+            section: 2,
             title: "File Explorer",
-            subtitle: "Smart switch between AetherRS File Explorer and Windows File Explorer (replace or side-by-side)",
+            subtitle: "How AetherRS File Explorer looks and works",
             items: vec![
-                smart(
-                    ModuleId::Files,
-                    "AetherRS File Explorer",
-                    "AetherRS only replaces Win+E & closes Windows Explorer folders; Side by Side keeps both; Off closes AetherRS Files",
-                )
-                .g("File manager"),
-                item("files", "terminal", "Built-in terminal (Ctrl+Shift+`)", "Optional shells appear here when installed; reopen Settings after installing one", Kind::Choice {
-                    def: "",
-                    opts: file_terminal_opts(),
+                smart(ModuleId::Files, "AetherRS File Explorer", "Opens with Win+E").g("General"),
+                act(Act::LaunchTarget("aetherfiles.exe"), "Open File Explorer", "See your changes right away").i('\u{E838}').g("General"),
+                item("files", "surface", "Window background", "Mica is subtle, Glass is see-through, Solid is plain", Kind::Choice {
+                    def: "mica",
+                    opts: &[("mica", "Mica"), ("glass", "Glass"), ("solid", "Solid")],
                 })
-                .g("File manager")
-                .req("files", "own", "1", "1"),
-                t("files", "checkboxes", "Item check boxes", "Select items with check boxes, like Dolphin's selection mode (Ctrl+Shift+Space)", false)
-                    .g("File manager")
+                .i('\u{EB42}')
+                .g("Look"),
+                item("files", "opacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 100, min: 20, max: 100, unit: "%" }).i('\u{E793}').g("Look"),
+                t("files", "tags_bar", "Tags button", "Show Tags on the toolbar", true).i('\u{E8EC}').g("Features").req("files", "own", "1", "1"),
+                t("files", "checkboxes", "Item check boxes", "Select files by ticking them (Ctrl+Shift+Space)", false)
+                    .i('\u{E73A}')
+                    .g("Features")
+                    .req("files", "own", "1", "1"),
+                item("files", "terminal", "Built-in terminal", "The shell that opens with F4", Kind::Choice { def: "", opts: file_terminal_opts() })
+                    .i('\u{E756}')
+                    .g("Features")
                     .req("files", "own", "1", "1"),
             ],
         },
         Page {
             id: "apps",
             icon: '\u{E71D}',
+            tint: (99, 102, 241),
+            section: 2,
             title: "Apps",
-            subtitle: "Turn each lightweight AetherRS app On/Off and pick AetherRS only (stops Windows app for RAM) or Side by Side",
+            subtitle: "Choose which AetherRS apps to use instead of the Windows ones",
             items: vec![
-                smart(
-                    ModuleId::App(AppMod::Photos),
-                    "Photos",
-                    "Fast D2D image viewer (~30 MB on 4K, ~2 MB idle vs ~200 MB Windows Photos)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Media),
-                    "Media Player",
-                    "Lightweight music & video player (~12 MB vs ~150 MB Windows Media Player)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::TaskMgr),
-                    "Task Manager",
-                    "Ctrl+Shift+Esc, Win+X, dock & startup monitor (~12 MB vs ~60 MB Taskmgr)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Cleanup),
-                    "Disk Cleanup & Storage",
-                    "Clean temporary files, caches & inspect storage usage",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Notepad),
-                    "Notepad",
-                    "Multi-tab native text & code editor (~6 MB vs ~70 MB WinUI Notepad)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Calc),
-                    "Calculator",
-                    "Standard, Scientific, Programmer & unit converter (~5 MB vs ~55 MB Windows Calc)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Clock),
-                    "Clock",
-                    "Focus, Timer, Alarms, Stopwatch & World Clock (~5 MB vs ~50 MB Windows Clock)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Snip),
-                    "Snipping Tool",
-                    "Instant screenshot & annotation editor (~8 MB vs ~85 MB Windows Snipping Tool)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Paint),
-                    "Paint",
-                    "Fast raster image editor (~9 MB vs ~80 MB Windows Paint)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::VolMixer),
-                    "Volume Mixer",
-                    "Master & per-app audio sliders via Core Audio",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Copy),
-                    "Copy / Move Progress Dialog",
-                    "Real-time throughput graph for File Explorer transfers",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Admin),
-                    "System & MMC Tools",
-                    "Services, Event Viewer, Registry, Device Manager & Disk Management",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Search),
-                    "Fast File Search",
-                    "Indexed disk-wide search (AetherRS only also stops heavy SearchHost.exe)",
-                )
-                .g("AetherRS apps"),
-                smart(
-                    ModuleId::App(AppMod::Camera),
-                    "Camera",
-                    "Lightweight Media Foundation webcam & photo capture (~12 MB vs ~90 MB)",
-                )
-                .g("AetherRS apps"),
-                act(Act::DefaultApps("photos"), "Default apps for Photos", "Choose AetherRS Photos as the default for picture files in Windows Settings")
-                    .g("Defaults"),
-                act(
-                    Act::DefaultApps("media"),
-                    "Default apps for Media Player",
-                    "Choose AetherRS Media Player as the default for music and video files in Windows Settings",
-                )
-                .g("Defaults"),
-                act(
-                    Act::DefaultApps("notepad"),
-                    "Default apps for Notepad",
-                    "Choose AetherRS Notepad as the default for text files in Windows Settings",
-                )
-                .g("Defaults"),
+                smart(ModuleId::App(AppMod::Photos), "Photos", "View and crop pictures").g("Media"),
+                smart(ModuleId::App(AppMod::Media), "Media Player", "Music and videos").g("Media"),
+                smart(ModuleId::App(AppMod::Camera), "Camera", "Take photos and videos").g("Media"),
+                smart(ModuleId::App(AppMod::Paint), "Paint", "Draw and edit images").g("Media"),
+                smart(ModuleId::App(AppMod::VolMixer), "Volume Mixer", "Set the volume of each app").g("Media"),
+                smart(ModuleId::App(AppMod::Notepad), "Notepad", "Text and code in tabs").g("Everyday"),
+                smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
+                smart(ModuleId::App(AppMod::Clock), "Clock", "Timers, alarms, stopwatch, and focus").g("Everyday"),
+                smart(ModuleId::App(AppMod::Snip), "Snipping Tool", "Take and mark up screenshots").g("Everyday"),
+                smart(ModuleId::App(AppMod::Search), "Fast File Search", "Find any file in an instant").g("Tools"),
+                smart(ModuleId::App(AppMod::Copy), "Copy progress", "Speed and time left when copying files").g("Tools"),
+                smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Running apps and performance").g("Tools"),
+                smart(ModuleId::App(AppMod::Cleanup), "Disk Cleanup", "Free up storage space").g("Tools"),
+                smart(ModuleId::App(AppMod::Admin), "System Tools", "Services, events, registry, devices, and disks").g("Tools"),
+                act(Act::ChooseScreenshotFolder, "Save screenshots to", "Used by PrtScn and Win+Shift+S").i('\u{E722}').g("Screenshots"),
+                act(Act::OpenScreenshotFolder, "Open the screenshot folder", "See your saved screenshots").i('\u{E838}').g("Screenshots"),
+                act(Act::ResetScreenshotFolder, "Use the Windows folder", "Go back to the normal Screenshots folder").i('\u{E72C}').g("Screenshots"),
+                act(Act::DefaultApps("photos"), "Open pictures with Photos", "Make AetherRS Photos the default").i('\u{EB9F}').g("Default apps"),
+                act(Act::DefaultApps("media"), "Open music and videos with Media Player", "Make AetherRS Media Player the default").i('\u{E8D6}').g("Default apps"),
+                act(Act::DefaultApps("notepad"), "Open text files with Notepad", "Make AetherRS Notepad the default").i('\u{E8A5}').g("Default apps"),
             ],
         },
         Page {
             id: "performance",
-            icon: '\u{E9D9}',
-            title: "Performance & RAM",
-            subtitle: "Smart RAM presets, Shell & Explorer replacement, and background Resource Governor",
+            icon: '\u{EC4A}',
+            tint: (34, 170, 90),
+            section: 3,
+            title: "Performance",
+            subtitle: "Keep the PC fast and free up memory",
             items: vec![
-                item(
-                    "",
-                    "",
-                    "Smart RAM Preset",
-                    "Switch all modules together: Max RAM Saver (replace Windows), Side by Side, or Windows 11 Only",
-                    Kind::SmartPreset,
-                )
-                .g("Explorer & Shell Mode"),
-                act(
-                    Act::ShowSystemMode,
-                    "Live RAM, Explorer & Task Manager status",
-                    "Check current memory usage, Explorer shell mode, active modules, and Resource Governor state",
-                )
-                .g("Explorer & Shell Mode"),
-                smart(
-                    ModuleId::Shell,
-                    "AetherRS Desktop Shell",
-                    "AetherRS only stops Explorer & Windows hosts (~250-450 MB saved); Off restores Windows 11 first",
-                )
-                .g("Explorer & Shell Mode"),
-                smart(
-                    ModuleId::Files,
-                    "AetherRS File Explorer",
-                    "AetherRS only closes Windows Explorer windows; Side by Side keeps both; Off closes AetherRS Files",
-                )
-                .g("Explorer & Shell Mode"),
-                smart(
-                    ModuleId::App(AppMod::TaskMgr),
-                    "AetherRS Task Manager",
-                    "AetherRS only replaces Taskmgr.exe; Side by Side keeps both; Off closes AetherRS Task Manager",
-                )
-                .g("Explorer & Shell Mode"),
-                live(
-                    LiveSwitch::Governor,
-                    "Resource Governor",
-                    "Run silent background RAM & EcoQoS optimizer (Off stops it and restores normal Windows priorities)",
-                )
-                .g("RAM & Resource Governor"),
-                choice(
-                    "governor",
-                    "profile",
-                    "RAM optimization profile",
-                    "Set how early the Resource Governor trims idle background apps under RAM pressure (Off disables throttling)",
-                    "balanced",
-                    &[
-                        ("off", "Off"),
-                        ("light", "Light (1.5 GB)"),
-                        ("balanced", "Balanced (2.5 GB)"),
-                        ("aggressive", "Aggressive (4.0 GB)"),
-                    ],
-                )
-                .g("RAM & Resource Governor"),
-                t(
-                    "governor",
-                    "eco_qos",
-                    "EcoQoS background CPU throttling",
-                    "Place idle background processes into Windows Efficiency Mode (EcoQoS) to save CPU and battery",
-                    true,
-                )
-                .g("RAM & Resource Governor"),
-                t(
-                    "governor",
-                    "mem_priority",
-                    "Background RAM priority trimming",
-                    "Lower memory page priority for inactive background apps when RAM gets tight",
-                    true,
-                )
-                .g("RAM & Resource Governor"),
-                t(
-                    "governor",
-                    "gpu_priority",
-                    "Background GPU priority throttling",
-                    "Lower GPU scheduling priority for background apps (games, launchers, and anti-cheat stay exempt)",
-                    true,
-                )
-                .g("RAM & Resource Governor"),
-                choice(
-                    "governor",
-                    "interval",
-                    "Governor check interval",
-                    "How often the background Resource Governor checks available RAM and active windows",
-                    "5",
-                    &[("3", "3 s"), ("5", "5 s"), ("10", "10 s"), ("15", "15 s")],
-                )
-                .g("RAM & Resource Governor"),
-                act(
-                    Act::GovApplyNow,
-                    "Optimize background RAM now",
-                    "Run one immediate Resource Governor pass on inactive background processes",
-                )
-                .g("RAM & Resource Governor"),
-                act(
-                    Act::GovRestore,
-                    "Restore normal process priorities",
-                    "Reset EcoQoS, RAM, and GPU priorities of all user processes back to Windows defaults",
-                )
-                .g("RAM & Resource Governor"),
-                act(
-                    Act::LaunchTarget("aethercleanup.exe"),
-                    "Open Disk Cleanup & Storage",
-                    "Inspect storage usage and clean caches or temporary files",
-                )
-                .g("RAM & Resource Governor"),
+                {
+                    let (sw, title, desc) = governor("Background app optimizer");
+                    live(sw, title, desc).i('\u{EC4A}').g("Background apps")
+                },
+                choice("governor", "profile", "Strength", "How early idle apps are slowed down when memory runs low", "balanced", &[
+                    ("off", "Off"),
+                    ("light", "Light (under 1.5 GB free)"),
+                    ("balanced", "Balanced (under 2.5 GB free)"),
+                    ("aggressive", "Strong (under 4 GB free)"),
+                ])
+                .i('\u{E9E9}')
+                .g("Background apps"),
+                act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
+                act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
+                act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
+                act(Act::LaunchTarget("aethercleanup.exe"), "Free up storage", "Clear temporary files and caches").i('\u{EDA2}').g("Tools"),
+                t("governor", "eco_qos", "Save processor power", "Run idle apps in Windows Efficiency mode", true).i('\u{E950}').g("Advanced"),
+                t("governor", "mem_priority", "Free memory first", "Take memory from idle apps before the ones in use", true).i('\u{E964}').g("Advanced"),
+                t("governor", "gpu_priority", "Save graphics power", "Lower graphics priority for idle apps, never for games", true).i('\u{E7F4}').g("Advanced"),
+                choice("governor", "interval", "Check every", "How often the optimizer looks at running apps", "5", &[
+                    ("3", "3 seconds"),
+                    ("5", "5 seconds"),
+                    ("10", "10 seconds"),
+                    ("15", "15 seconds"),
+                ])
+                .i('\u{E916}')
+                .g("Advanced"),
             ],
         },
         Page {
             id: "system",
             icon: '\u{E770}',
+            tint: (100, 116, 139),
+            section: 3,
             title: "System",
-            subtitle: "Windows apps, background processes that are stopped, and AetherRS files",
+            subtitle: "Power, Windows apps, and troubleshooting",
             items: vec![
-                t(
-                    "shell",
-                    "uwphost",
-                    "Open Windows apps seamlessly",
-                    "Settings, Camera, Calculator, and other built-in Windows apps open in full shell mode. Explorer runs hidden only while one is open",
-                    true,
-                )
-                .g("Windows apps"),
-                stop("SearchHost.exe", "Stop SearchHost", "Windows Search (replaced by AetherRS search)").g("Windows background processes"),
-                stop("StartMenuExperienceHost.exe", "Stop Windows Start", "Built-in Start (replaced by AetherRS Start)").g("Windows background processes"),
-                stop("ShellExperienceHost.exe", "Stop ShellExperienceHost", "Built-in Windows panels (clock, notifications)").g("Windows background processes"),
-                stop("ShellHost.exe", "Stop ShellHost", "Built-in Windows Quick Settings").g("Windows background processes"),
-                stop("CrossDeviceResume.exe", "Stop CrossDeviceResume", "Resume from your phone").g("Windows background processes"),
-                stop("AppActions.exe", "Stop AppActions", "Windows app actions").g("Windows background processes"),
-                stop("SDXHelper.exe", "Stop SDXHelper", "Office helper").g("Windows background processes"),
-                stop("SpotifyLauncher.exe", "Stop SpotifyLauncher", "Spotify background launcher").g("Windows background processes"),
-                act(Act::ShowPowerStatus, "Battery & active power plan", "Inspect AC/battery percentage and current Windows power scheme").g("Power & Battery"),
-                act(Act::SetPowerPlan("balanced"), "Balanced power plan", "Switch Windows power scheme to Balanced (recommended)").g("Power & Battery"),
-                act(Act::SetPowerPlan("high"), "High performance plan", "Switch Windows power scheme to High performance").g("Power & Battery"),
-                act(Act::SetPowerPlan("saver"), "Power saver plan", "Switch Windows power scheme to Power saver for longer battery life").g("Power & Battery"),
-                act(Act::OpenInstallFolder, "Install folder", "Open the folder where AetherRS is installed").g("Files & diagnostics"),
-                act(Act::OpenLog, "Shell log", "Open boot.log for diagnostics").g("Files & diagnostics"),
-                act(Act::OpenWindowsSettings, "Windows Settings", "Open the built-in Windows Settings (separate from AetherRS)").g("Files & diagnostics"),
+                live_choice(LiveChoiceId::PowerPlan, POWER_PLAN_OPTS, "Power mode", "Save battery or get the most speed").i('\u{E945}').g("Power"),
+                act(Act::ShowPowerStatus, "Battery status", "Charge level and the active power mode").i('\u{E83F}').g("Power"),
+                t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
+                act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
+                act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Security and driver updates").i('\u{E895}').g("Windows"),
+                act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
+                stop("SearchHost.exe", "Stop Windows Search", "Replaced by AetherRS search").g("Save memory"),
+                stop("StartMenuExperienceHost.exe", "Stop the Windows Start menu", "Replaced by AetherRS Start").g("Save memory"),
+                stop("ShellExperienceHost.exe", "Stop Windows clock and notifications", "Replaced by the AetherRS taskbar and notch").g("Save memory"),
+                stop("ShellHost.exe", "Stop Windows Quick Settings", "Replaced by AetherRS Quick Settings").g("Save memory"),
+                stop("CrossDeviceResume.exe", "Stop Resume from phone", "Continue phone apps on this PC").g("Save memory"),
+                stop("AppActions.exe", "Stop App actions", "Windows suggestions for files and pictures").g("Save memory"),
+                stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
+                stop("SpotifyLauncher.exe", "Stop the Spotify launcher", "Background launcher of Spotify").g("Save memory"),
+                act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
+                act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
             ],
         },
         Page {
             id: "display",
             icon: '\u{E7F4}',
-            title: "Display & Sound",
-            subtitle: "Monitors, scaling, output devices, and per-app audio levels",
+            tint: (56, 132, 220),
+            section: 3,
+            title: "Display & sound",
+            subtitle: "Screens, night light, and volume",
             items: vec![
-                act(Act::ShowDisplayInfo, "Current display mode", "Inspect active monitor resolution, refresh rate, and DPI scaling").g("Display"),
-                act(Act::LaunchTarget("ms-settings:display"), "Display resolution & scaling", "Adjust monitor layout, refresh rate, HDR, and DPI scaling").g("Display"),
-                act(Act::LaunchTarget("ms-settings:nightlight"), "Night light", "Reduce blue light in the evening").g("Display"),
-                act(Act::ToggleMasterMute, "Toggle master mute", "Mute or unmute the default audio output device directly via Core Audio").g("Sound"),
-                act(Act::LaunchTarget("aethervolmixer.exe"), "Volume Mixer", "Open AetherRS Volume Mixer for master and per-app volume sliders").g("Sound"),
-                act(Act::LaunchTarget("mmsys.cpl"), "Sound devices (Win32)", "Manage playback, recording devices, and spatial audio").g("Sound"),
+                act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, refresh rate, and HDR").i('\u{E7F4}').g("Display"),
+                act(Act::LaunchTarget("ms-settings:nightlight"), "Night light", "Warmer colors in the evening").i('\u{E708}').g("Display"),
+                act(Act::ShowDisplayInfo, "Screen details", "Current resolution, refresh rate, and scaling").i('\u{E946}').g("Display"),
+                act(Act::ToggleMasterMute, "Mute", "Turn all sound off or back on").i('\u{E74F}').g("Sound"),
+                act(Act::LaunchTarget("aethervolmixer.exe"), "Volume Mixer", "Set the volume of each app").i('\u{E9E9}').g("Sound"),
+                act(Act::LaunchTarget("mmsys.cpl"), "Speakers and microphones", "Choose and set up sound devices").i('\u{E7F5}').g("Sound"),
             ],
         },
         Page {
             id: "network",
-            icon: '\u{E839}',
+            icon: '\u{E701}',
+            tint: (20, 150, 200),
+            section: 3,
             title: "Network & Bluetooth",
-            subtitle: "Wi-Fi, Ethernet adapters, VPN, proxy, and paired Bluetooth devices",
+            subtitle: "Wi-Fi, adapters, and paired devices",
             items: vec![
-                act(Act::ToggleRadio("wifi"), "Toggle Wi-Fi radio", "Turn the wireless adapter on or off directly via Windows Radio API").g("Network"),
-                act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi networks", "Connect to wireless networks and manage saved profiles").g("Network"),
-                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters (Win32)", "Configure IPv4/IPv6, DNS, and Ethernet/Wi-Fi adapters").g("Network"),
-                act(Act::ToggleRadio("bluetooth"), "Toggle Bluetooth radio", "Turn the Bluetooth adapter on or off directly via Windows Radio API").g("Bluetooth"),
-                act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth & devices", "Pair headphones, controllers, phones, and keyboards").g("Bluetooth"),
-                act(Act::CheckUpdates, "Check for AetherRS updates", "Check GitHub Releases natively via WinHttp for newer AetherRS builds").g("Updates"),
-                act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Check for OS security and driver updates").g("Updates"),
-                act(Act::LaunchTarget("aethercleanup.exe"), "Disk Cleanup & Storage", "Inspect storage usage and clean temporary files").g("Storage"),
-                act(Act::LaunchTarget("aetheradmin.exe"), "System Tools (Services / Events / Devices)", "Open AetherRS System Tools for Services, Event Viewer, Registry, Devices, and Disks").g("Administration"),
+                act(Act::ToggleRadio("wifi"), "Wi-Fi", "Turn it on or off").i('\u{E701}').g("Network"),
+                act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi networks", "Connect and manage saved networks").i('\u{E774}').g("Network"),
+                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "IP address, DNS, and Ethernet").i('\u{E839}').g("Network"),
+                act(Act::ToggleRadio("bluetooth"), "Bluetooth", "Turn it on or off").i('\u{E702}').g("Bluetooth"),
+                act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth devices", "Pair headphones, phones, and controllers").i('\u{E772}').g("Bluetooth"),
             ],
         },
     ]

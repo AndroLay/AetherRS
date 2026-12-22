@@ -1127,14 +1127,8 @@ fn st_hit_icon_draw(hh: &StHit, x: f32, y: f32, sz: f32) {
 /// Sama dengan `st_hit_icon_draw`, dengan opasitas `a` (animasi masuk Semua aplikasi).
 fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
     let p = PALETTE.borrow();
-    if hh.kind == ST_HIT_SETTING || hh.kind == ST_HIT_CALC || hh.kind == ST_HIT_CMD {
-        let g: u16 = if hh.kind == ST_HIT_SETTING {
-            0xE713
-        } else if hh.kind == ST_HIT_CALC {
-            0xE8EF
-        } else {
-            0xE756
-        };
+    if hh.kind == ST_HIT_CALC || hh.kind == ST_HIT_CMD {
+        let g: u16 = if hh.kind == ST_HIT_CALC { 0xE8EF } else { 0xE756 };
         glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sz * 0.5, y + sz * 0.5, sz * 0.56, p.glyph, a);
         return;
     }
@@ -1161,8 +1155,10 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
         }
     });
     if !ada {
-        // ikon aplikasi umum
-        glyph(0xE71D, TF_GLYPH_MD.borrow().as_ref(), x + sz * 0.5, y + sz * 0.5, sz * 0.5, p.sub, a);
+        let g = if hh.kind == ST_HIT_SETTING { 0xE713 } else { 0xE71D };
+        let col = if hh.kind == ST_HIT_SETTING { p.glyph } else { p.sub };
+        let scale = if hh.kind == ST_HIT_SETTING { 0.56 } else { 0.5 };
+        glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sz * 0.5, y + sz * 0.5, sz * scale, col, a);
     }
 }
 
@@ -1201,6 +1197,9 @@ fn st_web_indexing() -> bool {
 /// Port `StHitKind` (w12start.inc:1202): keterangan kecil di bawah nama hasil pencarian.
 fn st_hit_kind(hh: &StHit) -> String {
     if hh.kind == ST_HIT_SETTING {
+        if st_setting_is_app(hh.reference.max(0) as usize) {
+            return "App".to_string();
+        }
         return "Windows Settings".to_string();
     }
     if hh.kind == ST_HIT_CALC {
