@@ -658,6 +658,11 @@ fn nt_notif_show(n: NtNotif) {
 /// New Windows notification. Goes into history; plays notification chime; shown as a card in the island.
 pub fn notch_notify(n: NtNotif) {
     play_notif_sound();
+    notch_show_notif(n);
+}
+
+/// Shows a notification card without the chime, for in-island messages such as a missing app.
+pub fn notch_show_notif(n: NtNotif) {
     if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return;
     }
@@ -990,17 +995,22 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
 fn nt_open_notif_source(app: &str, aumid: &str, source: &str) {
     nt_close(false);
     if !super::notif_worker::open_notification_source(app, aumid, source) {
-        notch_notify(NtNotif {
-            app: app.trim().to_string(),
-            source: String::new(),
-            title: "This app is no longer installed".to_string(),
-            body: String::new(),
-            aumid: String::new(),
-            key: String::new(),
-            time: String::new(),
-            t: 0,
-        });
+        notch_missing_app(app);
     }
+}
+
+/// Silent in-island message shown when a notification's source app cannot be found.
+pub fn notch_missing_app(app: &str) {
+    notch_show_notif(NtNotif {
+        app: app.trim().to_string(),
+        source: String::new(),
+        title: "This app is no longer installed".to_string(),
+        body: String::new(),
+        aumid: String::new(),
+        key: String::new(),
+        time: String::new(),
+        t: 0,
+    });
 }
 
 /// Calendar tab in the open notch: synced Google / Outlook / iCloud / local .ics schedule.

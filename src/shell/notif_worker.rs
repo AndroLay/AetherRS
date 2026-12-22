@@ -70,16 +70,40 @@ pub struct NotifRecord {
 const MAX_HISTORY: usize = 50;
 static NEXT_NOTIF_ID: AtomicU64 = AtomicU64::new(1);
 static HISTORY: Mutex<VecDeque<NotifRecord>> = Mutex::new(VecDeque::new());
-static DISMISSED_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-/// Upper bound for remembered dismissals; the set is cleared when full so it cannot grow forever.
-const MAX_DISMISSED_KEYS: usize = 512;
+static DISMISSED_KEYS: LazyLock<Mutex<DismissedKeys>> = LazyLock::new(|| Mutex::new(DismissedKeys::default()));
 static PENDING_WIN_REMOVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-fn remember_dismissed(dk: &mut HashSet<String>, key: String) {
-    if dk.len() >= MAX_DISMISSED_KEYS {
-        dk.clear();
+/// Upper bound for remembered dismissals; the oldest entry is dropped first when full.
+const MAX_DISMISSED_KEYS: usize = 512;
+
+/// Dismissed notification keys, bounded and ordered so old entries age out first.
+#[derive(Default)]
+pub struct DismissedKeys {
+    order: VecDeque<String>,
+    set: HashSet<String>,
+}
+
+impl DismissedKeys {
+    pub fn insert(&mut self, key: String) {
+        if key.is_empty() || self.set.contains(&key) {
+            return;
+        }
+        if self.order.len() >= MAX_DISMISSED_KEYS {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        self.set.insert(key.clone());
+        self.order.push_back(key);
     }
-    dk.insert(key);
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.set.contains(key)
+    }
+
+    pub fn snapshot(&self) -> HashSet<String> {
+        self.set.clone()
+    }
 }
 
 /// Convert Unix epoch milliseconds into Windows FILETIME (100ns UTC ticks since 1601-01-01) and local stamp.
@@ -188,7 +212,7 @@ pub fn dismiss_notification(id: u64) {
     }
     if !removed_key.is_empty() {
         if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            remember_dismissed(&mut dk, removed_key);
+            dk.insert(removed_key);
         }
     }
     if removed_win_id != 0 {
@@ -276,7 +300,7 @@ pub fn clear_notifications() {
     if !keys.is_empty() {
         if let Ok(mut dk) = DISMISSED_KEYS.lock() {
             for k in keys {
-                remember_dismissed(&mut dk, k);
+                dk.insert(k);
             }
         }
     }
@@ -1047,7 +1071,7 @@ fn poll_nectarlink_history(
     if parsed.is_empty() {
         return;
     }
-    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.clone()).unwrap_or_default();
+    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot()).unwrap_or_default();
     if initial {
         if let Ok(mut hist) = HISTORY.lock() {
             for item in parsed {
