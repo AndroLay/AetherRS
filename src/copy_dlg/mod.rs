@@ -61,6 +61,39 @@ fn fmt_speed(bps: f64) -> String {
     }
 }
 
+/// Bytes per second for one sample; zero when no time has passed.
+pub fn sample_bps(delta_bytes: u64, dt_secs: f64) -> f64 {
+    if dt_secs <= 0.0 {
+        return 0.0;
+    }
+    delta_bytes as f64 / dt_secs
+}
+
+/// Exponential smoothing of the speed; the first real sample is taken as is.
+pub fn smooth_speed(prev_bps: f64, inst_bps: f64) -> f64 {
+    if prev_bps <= 1.0 {
+        inst_bps
+    } else {
+        prev_bps * 0.70 + inst_bps * 0.30
+    }
+}
+
+/// Whole seconds left, or None while the speed is too low to estimate.
+pub fn eta_secs(rem_bytes: u64, speed_bps: f64) -> Option<u64> {
+    if rem_bytes == 0 || !speed_bps.is_finite() || speed_bps <= 1024.0 {
+        return None;
+    }
+    Some((rem_bytes as f64 / speed_bps).ceil() as u64)
+}
+
+/// Percentage by bytes, 0..=100; an empty transfer counts as done.
+pub fn percent_done(done: u64, total: u64) -> u32 {
+    if total == 0 {
+        return 100;
+    }
+    ((done.min(total) as u128 * 100) / total as u128) as u32
+}
+
 fn same_volume(a: &Path, b: &Path) -> bool {
     let ap = a.to_string_lossy();
     let bp = b.to_string_lossy();
@@ -422,6 +455,14 @@ fn notify_shell_dir(dir: &Path) {
     }
 }
 
+/// Temporary name beside `dst` for an in-progress copy.
+fn temp_sibling(dst: &Path) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dst.with_file_name(format!(".{name}.{}-{n}.aethertmp", std::process::id()))
+}
+
 unsafe extern "system" fn copy_progress_cb(
     _total_file_size: i64,
     total_bytes_transferred: i64,
@@ -594,12 +635,12 @@ pub fn run_transfer(
             }
             let src_w = long_path_wide(src);
             let dst_w = long_path_wide(dst);
-            // Remember whether the destination existed, so a failed attempt can drop only its own partial file.
-            let dst_preexisted = dst.exists();
             let data_ptr = &ctx as *const ProgressCtx as *const c_void;
 
-            // Native Win32 kernel-cached transfer: NO WRITE_THROUGH / NO_BUFFERING so SSD/NVMe runs at full speed!
-            let ok = if is_move {
+            // Same-volume moves are a single atomic rename and cannot leave a partial file.
+            // Everything else copies to a temporary name first, so an existing destination
+            // survives a cancel or error and only a complete copy replaces it.
+            let ok = if is_move && same_volume(src, dst) {
                 unsafe {
                     MoveFileWithProgressW(
                         pcw(&src_w),
@@ -611,18 +652,28 @@ pub fn run_transfer(
                 }
                 .is_ok()
             } else {
+                let tmp = temp_sibling(dst);
+                let tmp_w = long_path_wide(&tmp);
                 let mut cancel_flag = BOOL(0);
-                unsafe {
+                // Native Win32 kernel-cached transfer: NO WRITE_THROUGH / NO_BUFFERING so SSD/NVMe runs at full speed!
+                let copied = unsafe {
                     CopyFileExW(
                         pcw(&src_w),
-                        pcw(&dst_w),
+                        pcw(&tmp_w),
                         Some(copy_progress_cb),
                         Some(data_ptr),
                         Some(&mut cancel_flag),
                         COPYFILE_FLAGS(0),
                     )
                 }
-                .is_ok()
+                .is_ok();
+                let swapped = copied
+                    && unsafe { MoveFileExW(pcw(&tmp_w), pcw(&dst_w), MOVEFILE_REPLACE_EXISTING) }.is_ok();
+                if !swapped {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                // The source goes only after the copy is in place under its final name.
+                swapped && (!is_move || std::fs::remove_file(src).is_ok())
             };
 
             if ok {
@@ -633,10 +684,6 @@ pub fn run_transfer(
                     s.done_files = fast_moved_count + idx + 1;
                 }
             } else {
-                // The source is still intact, so a partial copy we created is safe to drop.
-                if !dst_preexisted && src.exists() {
-                    let _ = std::fs::remove_file(dst);
-                }
                 if !cancelled.load(Ordering::Relaxed) {
                     if let Ok(mut s) = snap.lock() {
                         s.error = Some(format!(
@@ -853,8 +900,7 @@ impl AppState {
         } else if self.details {
             let rem_bytes = snap.total_bytes.saturating_sub(snap.done_bytes);
             let rem_items = snap.total_files.saturating_sub(snap.done_files);
-            let eta = if snap.speed_bps > 1024.0 && rem_bytes > 0 {
-                let s = (rem_bytes as f64 / snap.speed_bps).ceil() as u64;
+            let eta = if let Some(s) = eta_secs(rem_bytes, snap.speed_bps) {
                 if s >= 60 { format!("About {} min {} sec", s / 60, s % 60) } else { format!("About {s} seconds") }
             } else if snap.finished {
                 "Done".into()
@@ -968,12 +1014,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 }
                                 if !s.finished && !paused && dt >= 0.10 {
                                     let delta = s.done_bytes.saturating_sub(st.last_sample_b);
-                                    let inst = delta as f64 / dt;
-                                    let ema = if s.speed_bps <= 1.0 {
-                                        inst
-                                    } else {
-                                        s.speed_bps * 0.50 + inst * 0.50
-                                    };
+                                    let ema = smooth_speed(s.speed_bps, sample_bps(delta, dt));
                                     s.speed_bps = ema;
                                     s.history.push((ema / 1_048_576.0) as f32);
                                     if s.history.len() > 60 {
