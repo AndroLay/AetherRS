@@ -55,6 +55,8 @@ pub struct FmTab {
     pub cur: PIDLIST_ABSOLUTE,
     /// Item selected after navigating to the parent (/select,).
     pub pending: LPITEMIDLIST,
+    /// Attempts left to select `pending`: a big folder lists its files after navigation has finished.
+    pub pending_try: u8,
     pub hist: W12Hist,
     pub hpidl: [PIDLIST_ABSOLUTE; FM_HISTMAX],
     pub hist_pending: bool,
@@ -92,6 +94,8 @@ pub const FM_HIT_TERMBTN: i32 = 10;
 pub const FM_HIT_CHEV: i32 = 11;
 /// Icon size zoom slider in the status bar (viewopts.rs).
 pub const FM_HIT_ZOOM: i32 = 12;
+/// Magnifier in the search box (filter menu).
+pub const FM_HIT_FIND: i32 = 13;
 pub const FM_TERMH_DIP: i32 = 220;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

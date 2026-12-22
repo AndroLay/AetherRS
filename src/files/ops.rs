@@ -1014,7 +1014,7 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
 }
 
 /// Run a shell verb (`pintohome`, ...) on `target`; false when the verb is unavailable.
-fn invoke_verb(owner: HWND, target: &str, verb: &str) -> bool {
+pub(crate) fn invoke_verb(owner: HWND, target: &str, verb: &str) -> bool {
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     let (f, v) = (HSTRING::from(target), HSTRING::from(verb));
     let mut sei = SHELLEXECUTEINFOW {
@@ -1031,7 +1031,7 @@ fn invoke_verb(owner: HWND, target: &str, verb: &str) -> bool {
 }
 
 /// Folders pinned to Quick access (`System.Home.IsPinned`), as parsing paths without a trailing `\`.
-fn pinned_folders() -> Vec<String> {
+pub(crate) fn pinned_folders() -> Vec<String> {
     use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
     use windows::Win32::UI::Shell::{
@@ -1081,7 +1081,7 @@ fn pinned_folders() -> Vec<String> {
     out
 }
 
-fn is_pinned(list: &[String], t: &str) -> bool {
+pub(crate) fn is_pinned(list: &[String], t: &str) -> bool {
     list.iter().any(|q| q.eq_ignore_ascii_case(t.trim_end_matches('\\')))
 }
 
@@ -1122,6 +1122,7 @@ pub(crate) fn toggle_pin(w: &mut FmWin) {
         (p, u) => format!("{p} folder(s) pinned, {u} unpinned"),
     };
     fm_status(w, &msg, false);
+    crate::files::sidebar::refresh_drives(w.sidebar);
 }
 /// Ctrl+A select all; Ctrl+Shift+A invert selection (Dolphin).
 pub(crate) fn select_all(w: &mut FmWin, invert: bool) {

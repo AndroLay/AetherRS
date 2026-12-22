@@ -21,6 +21,7 @@ pub mod picker;
 pub(crate) mod ctxmenu;
 pub(crate) mod details;
 pub(crate) mod sidebar;
+pub(crate) mod navdrop;
 pub(crate) mod popup;
 pub(crate) mod tags;
 pub mod term;

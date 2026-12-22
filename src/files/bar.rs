@@ -46,7 +46,7 @@ use crate::files::app::{
     fm_tab_destroy, fm_tab_empty, fm_tab_init, fm_tab_navigation_failed, free_pidl,
 };
 use crate::files::state::{
-    FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM,
+    FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
     FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
     VIEW_LABEL,
 };
@@ -134,6 +134,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
             if let Ok(n) = unsafe { fv.ItemCount(SVGIO_SELECTION) } {
                 has = n > 0;
                 n_sel = n;
+                crate::files::app::retry_pending(t, n);
             }
             n_all = unsafe { fv.ItemCount(SVGIO_ALLVIEW) }.unwrap_or(0);
             if let Ok(fv2) = fv.cast::<IFolderView2>() {
@@ -184,6 +185,8 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     };
     let title = fm_active(w).map(|t| crate::wide::from_wide(&t.title)).unwrap_or_default();
     crate::files::details::set_place(w.details_pane, &title, &side_dir);
+    let note = if n_sel > 1 { crate::files::ops::sel_label(w).unwrap_or_default() } else { String::new() };
+    crate::files::details::set_note(w.details_pane, &note);
     // Nothing selected: the pane describes the open folder itself.
     let shown = sel_path.or_else(|| (n_sel == 0 && std::path::Path::new(&side_dir).is_dir()).then(|| side_dir.clone()));
     crate::files::details::update(w.details_pane, shown.as_deref(), n_sel, n_all, false);
@@ -935,6 +938,7 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
     }
 
     w.sidebar = crate::files::sidebar::create(w.h, w.dark, w.accent);
+    crate::files::navdrop::register(w.h, false);
     w.details_pane = crate::files::details::create(w.h, w.dark, w.accent);
 
     unsafe {
@@ -1028,6 +1032,11 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
             let hit = chrome::hit_test(w, x, y);
             if hit.kind == FM_HIT_TAB || hit.kind == FM_HIT_TABCLOSE {
                 fm_close_tab(w, hit.index);
+            } else if hit.kind == FM_HIT_CRUMB {
+                // Middle click on a breadcrumb = open that folder in a new tab.
+                if let Some(p) = chrome::crumb_path(w, hit.index) {
+                    fm_new_tab_at(w, &p);
+                }
             }
         }
         _ => {}
@@ -1093,6 +1102,10 @@ fn fm_lbutton_up(w: &mut FmWin, x: i32, y: i32) {
             }
         }
         FM_HIT_TERMBTN => crate::files::extras::term_toggle(w),
+        FM_HIT_FIND => {
+            let r = chrome::find_rect(&chrome::geo(w));
+            crate::files::search_ui::filter_menu(w, r);
+        }
         FM_HIT_ADDR => {
             chrome::addr_edit(w, true);
             return;

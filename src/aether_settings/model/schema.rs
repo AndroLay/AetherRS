@@ -653,7 +653,7 @@ pub fn pages() -> Vec<Page> {
                 .i('\u{E771}')
                 .g("Look")
                 .req("shell", "notchstyle", "4", "0"),
-                notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 0, max: 100, unit: "%" }))
+                notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" }))
                     .i('\u{EB42}')
                     .g("Look"),
                 notch(t("shell", "notchlive", "Keep media visible", "Otherwise it only appears when the track changes", false)).i('\u{E8D6}').g("Media"),
@@ -661,7 +661,7 @@ pub fn pages() -> Vec<Page> {
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
                 notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
-                t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", false)
+                t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", true)
                     .i('\u{E7ED}')
                     .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),
@@ -910,9 +910,66 @@ fn norm(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' }).collect()
 }
 
-/// Match the query against the title, description, group, or page title. Every query word must be present.
+/// Common ways people name a setting: a query word also matches these whole words in a setting's text.
+const SYNONYMS: &[(&str, &str)] = &[
+    ("dark", "theme"),
+    ("light", "theme"),
+    ("mode", "theme"),
+    ("transparency", "opacity glass"),
+    ("transparent", "opacity glass"),
+    ("see", "opacity glass"),
+    ("startup", "sign login boot autostart"),
+    ("autostart", "sign login boot"),
+    ("boot", "sign login startup"),
+    ("screenshot", "prtscn capture snip"),
+    ("folder", "save location where path"),
+    ("wallpaper", "background picture image desktop"),
+    ("background", "wallpaper picture desktop"),
+    ("picture", "wallpaper background image"),
+    ("wifi", "wi network wireless"),
+    ("wireless", "wi network"),
+    ("bluetooth", "devices headphones"),
+    ("sound", "volume audio mute speakers"),
+    ("volume", "sound audio mute speakers"),
+    ("audio", "sound volume speakers"),
+    ("mute", "sound volume audio"),
+    ("update", "upgrade version"),
+    ("upgrade", "update version"),
+    ("backup", "restore export import"),
+    ("restore", "backup import"),
+    ("notification", "notch banners alerts"),
+    ("alert", "notification reminder"),
+    ("reminder", "alerts events"),
+    ("dock", "taskbar"),
+    ("animation", "motion effects"),
+    ("battery", "power energy"),
+    ("power", "battery energy plan"),
+    ("gesture", "touchpad swipe"),
+    ("swipe", "gesture touchpad"),
+    ("engine", "google bing duckduckgo brave web"),
+    ("explorer", "files folders"),
+    ("colour", "color"),
+    ("color", "colour"),
+    ("fullscreen", "full screen game video"),
+    ("shortcut", "hotkey keys"),
+    ("keyboard", "shortcut key"),
+    ("clock", "time date"),
+    ("time", "clock"),
+    ("date", "clock calendar"),
+];
+
+/// Match the query against the title, description, group, and page title. Every query word must be
+/// present, either as text or as one of its synonyms (whole words only, so short synonyms do not spread).
 pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
     let hay = norm(&format!("{} {} {} {}", it.title, it.desc, it.group, page.title));
-    norm(query).split_whitespace().all(|w| hay.contains(w))
+    let tokens: Vec<&str> = hay.split_whitespace().collect();
+    norm(query).split_whitespace().all(|w| {
+        hay.contains(w)
+            || SYNONYMS
+                .iter()
+                .filter(|(k, _)| *k == w)
+                .flat_map(|(_, v)| v.split_whitespace())
+                .any(|alt| tokens.contains(&alt))
+    })
 }
 
