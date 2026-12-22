@@ -42,7 +42,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
 use windows::Win32::UI::Shell::{
-    AssocQueryStringW, IPreviewHandler, IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName,
+    AssocQueryStringW, IPreviewHandler, IPreviewHandlerVisuals, IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName,
     SHCreateStreamOnFileEx, SHGetFileInfoW, ShellExecuteW, ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION,
     SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
 };
@@ -544,6 +544,11 @@ fn attach_com_preview(host: HWND, path_str: &str, host_rc: RECT) -> Option<IPrev
             true,
         );
         let _ = ShowWindow(host, SW_SHOW);
+        if let Ok(look) = handler.cast::<IPreviewHandlerVisuals>() {
+            let p = chrome::pal(chrome::DARK.load(std::sync::atomic::Ordering::Relaxed));
+            let _ = look.SetBackgroundColor(rgb(p.raised));
+            let _ = look.SetTextColor(rgb(p.text));
+        }
         if handler.SetWindow(host, &local_rc).is_err() {
             let _ = ShowWindow(host, SW_HIDE);
             return None;
@@ -1203,7 +1208,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     if let Some(prev) = prev_res {
                         if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
                             if st.mode == PaneMode::Details && st.info.as_ref().is_some_and(|i| i.path == p) {
-                                unload_com_preview(st);
+                                // Release an older handler only: `unload_com_preview` would also hide the host
+                                // window the new preview was just drawn into.
+                                if let Some(old) = st.com_preview.take() {
+                                    let _ = old.Unload();
+                                }
                                 st.com_preview = Some(prev);
                                 st.com_preview_path = p;
                                 let _ = InvalidateRect(Some(h), None, false);
