@@ -48,6 +48,11 @@ pub(crate) fn origin(w: &mut FmWin) -> Option<String> {
 pub(crate) fn go(w: &mut FmWin, pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST, root: &str, query: &str) -> bool {
     // A second search replaces the first one's results, so one Esc still returns to the folder.
     let again = fm_active(w).is_some_and(|t| t.filter.flat.load(Ordering::Relaxed));
+    // The instant filter may still be waiting for the text just typed; it must not hide the results.
+    // SAFETY: timer owned by the frame window.
+    let _ = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(w.h), crate::files::filter::FM_TIMER_FILTER)
+    };
     let Some(t) = fm_active(w) else { return false };
     let Some(eb) = t.eb.clone() else { return false };
     crate::files::filter::clear_silent(t);
