@@ -4,6 +4,29 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### File Explorer: search, sidebar and previews
+- Search in subfolders really works (Enter): results come from Windows' own search folders, also with indexing turned off. The magnifier opens filters for type, date and size, and searching inside files.
+- Sidebar: right-click menu, drag and drop onto folders, drives, tags, tabs and breadcrumbs (hover to open), keyboard use (F6, arrows, Enter), and the folders pinned to Quick access. Opened branches stay open after a refresh.
+- PDF and Office previews are visible. They loaded before, but were hidden right away.
+- Details load in the background, so moving through large photos no longer stalls. Photos, music, videos and documents show their own facts. Files that are only in the cloud are not downloaded for a preview.
+- The window opens where it was closed. Map and disconnect network drives from the "..." menu. Middle-click a breadcrumb to open it in a new tab.
+- Fixed: "Open file location" did not select the file in large folders.
+- Removed the Open, Copy path and Properties buttons from the details pane.
+
+### Safety of your files
+- Copying or moving a folder into itself is refused. A move into a subfolder could delete the files before.
+- A cancelled or failed copy no longer leaves a half-written file, and links inside a moved folder are not followed.
+- Notepad saves through a temporary file and keeps attributes, permissions and line endings. It asks about unsaved tabs when Windows shuts down, and reads UTF-16 BE and ANSI files correctly.
+- Disk Cleanup never follows a link out of a cache folder and never touches personal folders.
+
+### Apps
+- Calculator: percent, repeated equals, division by zero and overflow behave like Windows.
+- Clock: a daily alarm could be skipped a month later; alarms and timers survive sleep and daylight saving changes.
+- Camera: released while minimized, and a clear message with a button when Windows privacy settings block it.
+- Settings: search understands other words, such as "dark mode" or "startup". Two defaults now match what the shell uses.
+- Quick Settings shows all rows when the screen has room. The notch shortens long labels instead of overlapping.
+- Snapping: closing a window no longer raises windows on another monitor.
+
 ### File Explorer redesign
 - New look: the file list sits on a rounded card, tabs are floating pills, and the hard grey frame and divider lines are gone. Every corner is anti-aliased, in light and dark.
 - Sidebar: the same colored icons as the file list, tags as colored dots, sections, and drive usage with readable text. This PC and Network are highlighted when open.
