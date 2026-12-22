@@ -189,7 +189,9 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
     let cy = top + 70.0 * s;
     let (bw, pw, gap) = (40.0 * s, 48.0 * s, 8.0 * s);
     let total = 4.0 * bw + pw + 4.0 * gap;
-    let mut x = (w - total) / 2.0;
+    // Keep the centred group clear of the right-hand buttons (mute, queue, full screen, more) on narrow windows.
+    let right_w = 28.0 * s + 4.0 * bw;
+    let mut x = ((w - total) / 2.0).min(w - total - right_w - 8.0 * s).max(16.0 * s);
     let group_l = x;
     let sq = |x: f32, size: f32| rect(x, cy - size / 2.0, x + size, cy + size / 2.0);
     let shuffle_c = if p.shuffle { acc } else { pl.text };

@@ -72,3 +72,23 @@ fn playlist_keeps_urls_and_resolves_relative_paths() {
     assert!(items[2].ends_with("clip.mp4"));
     assert!(items[2].starts_with(r"D:\Videos"));
 }
+
+#[test]
+fn bar_fades_after_idle_only_while_playing() {
+    use aether_rs::media::{fade_due, FADE_AFTER_SECS};
+    assert_eq!(FADE_AFTER_SECS, 2.5);
+    assert!(!fade_due(2.4, true, false));
+    assert!(fade_due(2.5, true, false));
+    assert!(!fade_due(10.0, false, false), "paused video keeps its bar");
+    assert!(!fade_due(10.0, true, true), "open popup or pointer over bar holds it");
+}
+
+#[test]
+fn seek_bar_maps_pointer_to_fraction_and_clamps() {
+    use aether_rs::media::Player;
+    use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+    let track = D2D_RECT_F { left: 100.0, top: 0.0, right: 300.0, bottom: 16.0 };
+    assert_eq!(Player::frac(&track, 200.0), 0.5);
+    assert_eq!(Player::frac(&track, 50.0), 0.0);
+    assert_eq!(Player::frac(&track, 400.0), 1.0);
+}
