@@ -42,7 +42,8 @@ const QS_PAD: i32 = 16;
 const QS_HEADH: i32 = 32;
 const QS_ROWH: i32 = 36;
 const QS_VGAP: i32 = 12;
-const QS_VPH: i32 = 340;
+// Tile viewport: the full 6-row grid when the screen has room (was 340, which hid the last rows behind a scroll).
+const QS_VPH: i32 = QS_TROWS * QS_TILEH + (QS_TROWS - 1) * QS_TGAP;
 const QS_AUDH: i32 = 52;
 const QS_TILEH: i32 = 72;
 const QS_TGAP: i32 = 8;
@@ -172,8 +173,16 @@ fn qs_vp_top() -> i32 {
     sd(QS_PAD) + sd(QS_HEADH) + sd(QS_VGAP)
 }
 
+// Viewport height chosen by qs_measure (0 until the first measure: fall back to the full grid).
+static QS_VP_H: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+
+fn qs_vp_h() -> i32 {
+    let v = QS_VP_H.get();
+    if v > 0 { v } else { sd(QS_VPH) }
+}
+
 fn qs_vp_bot() -> i32 {
-    qs_vp_top() + sd(QS_VPH)
+    qs_vp_top() + qs_vp_h()
 }
 
 fn qs_content_h() -> i32 {
@@ -181,7 +190,7 @@ fn qs_content_h() -> i32 {
 }
 
 fn qs_max_scroll() -> i32 {
-    (qs_content_h() - sd(QS_VPH)).max(0)
+    (qs_content_h() - qs_vp_h()).max(0)
 }
 
 fn qs_clamp_scroll() {
@@ -1037,16 +1046,19 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
     rad_start(0, false); // status radio dibaca di latar; ubin diperbarui saat hasilnya tiba
     let work = super::monitors::target_monitor().work;
     let max_h = (work.bottom - work.top - s(24.0)).max(s(420.0));
-    *ch = (qs_vp_bot()
-        + sd(QS_VGAP)
+    // everything below the tiles is fixed; the tile viewport takes the rest (scrolls only when short of room)
+    let tail = sd(QS_VGAP)
         + 1
         + sd(QS_VGAP)
         + sd(QS_ROWH)
         + qs_bri_h()
         + sd(QS_VGAP)
         + sd(QS_AUDH)
-        + sd(QS_PAD))
-    .min(max_h);
+        + sd(QS_PAD);
+    let room = (max_h - qs_vp_top() - tail).max(sd(QS_TILEH));
+    let vp = sd(QS_VPH).min(room);
+    QS_VP_H.set(vp);
+    *ch = qs_vp_top() + vp + tail;
     QS_SCROLL.set(0);
     QS_SCROLL_CUR.set(0.0);
     qs_clamp_scroll();
