@@ -1035,6 +1035,7 @@ pub fn w12_fx_search(v: &W12FxView, q: &W12SearchQuery, now: u64, out: &mut [W12
         }
         // SAFETY: lower + name_len lie inside the pool.
         let name = unsafe { std::slice::from_raw_parts(v.pool.add(lower), name_len) };
+        let name = &*crate::search::fold_name(name);
         let mut mpos: i32 = -1;
         let mut mlen: i32 = 0;
         let s = w12_search_score(name, &[], Some(q), Some(&mut mpos), Some(&mut mlen));

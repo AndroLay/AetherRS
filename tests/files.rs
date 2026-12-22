@@ -130,7 +130,7 @@ fn check_index(v: &W12FxView, root: &str) -> bool {
     check!(count(v, "config") == 0); // .git dilewati
     check!(count(v, "rahasia") == 0); // HIDDEN dilewati
     check!(count(v, "kunci") == 0); // ~$ dilewati
-    check!(count(v, "\u{00e4}") == 1); // nama non-ASCII terindeks
+    check!(count(v, "\u{00e4}") >= 1); // accents are ignored both ways, like Windows search, so plain "a" matches too
     check!(count(v, "anggaran") == 1);
     check!(count(v, "proyek") == 1); // folder ikut terindeks
     check!(count(v, "dalam") == 1);
@@ -325,4 +325,26 @@ fn files_semua_uji() {
             && test_depth_limit(),
         "w12files: salah satu tes gagal (lihat baris FAIL di stderr)"
     );
+}
+
+/// Accents match both ways in the file index, which stores names with their accents.
+#[test]
+fn accented_file_names_are_found() {
+    let base = std::env::temp_dir().join(format!("w12fx_accents_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("Résumé Andréa.txt"), "x").unwrap();
+    let idx = std::env::temp_dir().join(format!("w12fx_accents_{}.idx", std::process::id()));
+    let idx = idx.to_string_lossy().into_owned();
+    let cancel = AtomicI32::new(0);
+    let mut st = W12FxBuildStats::default();
+    let root = base.to_string_lossy().into_owned();
+    assert!(w12_fx_build(&[Some(root.as_str())], None, &idx, Some(&cancel), Some(&mut st)));
+    let mut v = empty_view();
+    assert!(w12_fx_open(&idx, &mut v));
+    let found = [count(&v, "résumé"), count(&v, "resume"), count(&v, "ANDREA"), count(&v, "zzz")];
+    w12_fx_close(&mut v);
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_file(&idx);
+    assert_eq!(found, [1, 1, 1, 0]);
 }
