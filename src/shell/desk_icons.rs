@@ -1534,9 +1534,9 @@ fn _legacy_desk_background_menu(pt: POINT) {
 
         // 6. Desktop widgets Edit Mode + submenu
         let edit_lbl = if editing_widgets {
-            w!("Done editing widgets")
+            w!("Done editing")
         } else {
-            w!("Edit desktop widgets")
+            w!("Edit")
         };
         let _ = AppendMenuW(hm, chk(editing_widgets), ID_EDIT_WIDGETS as usize, edit_lbl);
         attach_icon(hm, ID_EDIT_WIDGETS as u32, false, 0xE70F, editing_widgets); // Edit
