@@ -328,7 +328,7 @@ pub fn undo_journal_path() -> PathBuf {
         .join("copy-undo.txt")
 }
 
-fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool, path: &Path) {
+fn write_undo_journal(pairs: &[(PathBuf, PathBuf)], is_move: bool, path: &Path) {
     use std::io::Write;
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -336,8 +336,8 @@ fn write_undo_journal(plan: &[(PathBuf, PathBuf, bool)], is_move: bool, path: &P
         .unwrap_or(0);
     let mut text = format!("OP\t{ms}\t{}\n", if is_move { "move" } else { "copy" });
     let mut any = false;
-    for (s, t, existed) in plan {
-        if !existed && t.exists() {
+    for (s, t) in pairs {
+        if t.exists() {
             text.push_str(&format!("ITEM\t{}\t{}\n", s.display(), t.display()));
             any = true;
         }
@@ -567,6 +567,9 @@ pub fn run_transfer(
     let live_bytes = Arc::clone(live_bytes);
     let snap = Arc::clone(snap);
     let mut remaining: Plan = Plan::new();
+        // Items really transferred so far. Written to the undo journal even when the
+        // transfer is cancelled or fails half way, so Ctrl+Z restores what did move.
+        let mut done_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut fast_moved_count: usize = 0;
         let mut fast_bytes: u64 = 0;
         let mut move_src_dirs: Vec<PathBuf> = Vec::new();
@@ -584,6 +587,7 @@ pub fn run_transfer(
                 if unsafe { MoveFileExW(pcw(&sw), pcw(&dw), MOVE_FILE_FLAGS(0)) }.is_ok() {
                     fast_moved_count += n;
                     fast_bytes += b;
+                    done_pairs.push((s.clone(), target.clone()));
                     if let Ok(mut st) = snap.lock() {
                         st.current_name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         st.done_files = fast_moved_count;
@@ -607,6 +611,8 @@ pub fn run_transfer(
             s.done_files = fast_moved_count;
         }
         let mut done_bytes = fast_bytes;
+        // Only files that did not exist before the transfer can be undone by deleting them.
+        let fresh: Vec<bool> = jobs.iter().map(|j| !j.1.exists()).collect();
         let mut ctx = ProgressCtx {
             paused: Arc::clone(&paused),
             cancelled: Arc::clone(&cancelled),
@@ -677,6 +683,9 @@ pub fn run_transfer(
             };
 
             if ok {
+                if fresh[idx] {
+                    done_pairs.push((src.clone(), dst.clone()));
+                }
                 done_bytes = done_bytes.saturating_add(*sz);
                 live_bytes.store(done_bytes, Ordering::Relaxed);
                 if let Ok(mut s) = snap.lock() {
@@ -722,9 +731,8 @@ pub fn run_transfer(
             }
         }
 
-        let clean = !cancelled.load(Ordering::Relaxed) && snap.lock().is_ok_and(|s| s.error.is_none());
-        if let (true, Some(journal)) = (clean, undo_journal) {
-            write_undo_journal(&plan, is_move, journal);
+        if let Some(journal) = undo_journal {
+            write_undo_journal(&done_pairs, is_move, journal);
         }
 
         if let Ok(mut s) = snap.lock() {
