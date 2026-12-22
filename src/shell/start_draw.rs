@@ -281,6 +281,11 @@ pub fn start_char(ch: u16) {
     if ch < 32 || ch == 127 {
         return;
     }
+    // Menu Daya terbuka: mengetik menutupnya saja, tidak mengubah kueri.
+    if ST_POWER.get() != 0 {
+        ST_POWER.set(0);
+        return;
+    }
     super::run_mode::run_mode_typed();
     let len = {
         let mut q = ST_QUERY.borrow_mut();
@@ -508,6 +513,8 @@ pub fn start_key(vk: i32) -> bool {
     }
     if is(VK_RETURN) {
         st_open_hit(ST_SEL.get());
+        // Panel tertutup bila hasil dibuka; bila tetap terbuka, minta gambar ulang.
+        return PANEL_OPEN.get() == PN_START;
     }
     false
 }
