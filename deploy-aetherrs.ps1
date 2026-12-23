@@ -231,6 +231,9 @@ try {
             "$app installed."
         }
     }
+    # List of places for the weather and the clocks
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'data') | Out-Null
+    Copy-Item (Join-Path $proj 'data\cities.txt') (Join-Path $dir 'data') -Force
     # Language files
     $langFrom = Join-Path $proj 'lang'
     if (Test-Path $langFrom) {

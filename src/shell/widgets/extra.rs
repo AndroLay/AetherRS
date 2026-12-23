@@ -468,11 +468,11 @@ fn x_analog(c: &mut Cx) {
     c.bg = Some("app:clock".into());
 }
 
-fn world_cities() -> Vec<&'static wl::City> {
+fn world_cities() -> Vec<crate::places::Place> {
     (0..4)
-        .map(|i| {
-            let set = super::core_c1::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 40);
-            wl::city(&set).or_else(|| wl::city(wl::WORLD_DEFAULT[i])).unwrap_or(&wl::CITIES[0])
+        .filter_map(|i| {
+            let set = super::core_c1::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 200);
+            crate::places::resolve(&set).or_else(|| crate::places::resolve(wl::WORLD_DEFAULT[i]))
         })
         .collect()
 }
@@ -481,10 +481,10 @@ fn x_world(c: &mut Cx) {
     let cw = c.w / 4.0;
     for (i, city) in world_cities().into_iter().enumerate() {
         let cx = cw * (i as f32 + 0.5);
-        let Some((h, m, day)) = zone_time(city.zone) else { continue };
+        let Some((h, m, day)) = zone_time(&city.zone) else { continue };
         clock_face(cx, sf(54.0), sf(30.0), h, m, -1, !(6..18).contains(&h));
         let (l, r) = ((cx - cw / 2.0) / sf(1.0) + 2.0, (cx + cw / 2.0) / sf(1.0) - 2.0);
-        c.t(city.name, 11.5, SEMI, Al::C, [l, 91.0, r, 107.0], c.pal.text);
+        c.t(crate::lang::keep(&city.name), 11.5, SEMI, Al::C, [l, 91.0, r, 107.0], c.pal.text);
         c.t(&clock_text(h, m), 11.0, REG, Al::C, [l, 106.0, r, 121.0], c.pal.text);
         let d = match day {
             0 => "Today",
@@ -1059,14 +1059,15 @@ fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
 
 fn x_weather(c: &mut Cx) {
     let set = weather_city();
+    let auto = weather_auto();
     let w = if c.preview {
         let days = [(1, 2, 24.0, 32.0), (2, 61, 24.0, 30.0), (3, 0, 25.0, 33.0), (4, 3, 24.0, 31.0), (5, 95, 23.0, 29.0)];
-        Some(Weather { city: set.map_or("Your city", |x| x.name).into(), temp: 29.0, code: 2, day: true, days: days.to_vec() })
+        Some(Weather { city: set.as_ref().map_or("Your city", |x| &x.name).into(), temp: 29.0, code: 2, day: true, days: days.to_vec() })
     } else {
-        if set.is_some() {
+        if set.is_some() || auto {
             feed_want(Feed::Weather);
         }
-        extra().weather.clone().filter(|w| set.is_some_and(|s| s.name == w.city))
+        extra().weather.clone().filter(|w| set.as_ref().is_some_and(|s| s.name == w.city))
     };
     let night = w.as_ref().is_some_and(|w| !w.day);
     let dull = w.as_ref().is_some_and(|w| !matches!(wl::sky(w.code), wl::Sky::Clear | wl::Sky::PartlyCloudy));
@@ -1082,6 +1083,7 @@ fn x_weather(c: &mut Cx) {
         let failed = extra().weather_failed;
         sky_icon(sf(44.0), sf(46.0), sf(24.0), wl::Sky::PartlyCloudy, true);
         let (head, sub) = match set {
+            None if auto => ("Your city".to_string(), "Looking for where you are…"),
             None => ("Choose your city".to_string(), "Click to open Widgets in Settings"),
             Some(s) if failed => (s.name.to_string(), "No connection. Trying again soon."),
             Some(s) => (s.name.to_string(), "Getting the forecast…"),

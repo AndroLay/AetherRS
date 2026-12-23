@@ -198,6 +198,7 @@ impl Store {
             Kind::Toggle { def } => self.toggle(it) != *def,
             Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
             Kind::Slider { def, .. } => self.slider(it) != *def,
+            Kind::Place { def, .. } => self.get(it.sec, it.key).unwrap_or_default().trim() != *def && self.get(it.sec, it.key).is_some(),
             Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
                 let (on, mode) = module_state(self, *m);
                 !on || mode != ModuleMode::Replace
@@ -213,7 +214,7 @@ impl Store {
             if self.is_custom(it) {
                 let ok = match &it.kind {
                     Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
-                    Kind::Choice { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
+                    Kind::Choice { def, .. } | Kind::Place { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
                     Kind::Slider { def, .. } => {
                         let s = def.to_string();
                         self.set(it.sec, it.key, Some(&s))

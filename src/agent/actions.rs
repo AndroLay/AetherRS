@@ -332,7 +332,7 @@ pub fn notify(title: &str, text: &str, id: Option<&str>, progress: Option<i64>, 
 
 /// Settings an agent may read and change: plain switches, choices and sliders stored in settings.ini.
 fn editable(it: &Item) -> bool {
-    !it.key.is_empty() && matches!(it.kind, Kind::Toggle { .. } | Kind::Choice { .. } | Kind::Slider { .. })
+    !it.key.is_empty() && matches!(it.kind, Kind::Toggle { .. } | Kind::Choice { .. } | Kind::Slider { .. } | Kind::Place { .. })
 }
 
 fn allowed(it: &Item) -> String {
@@ -340,6 +340,7 @@ fn allowed(it: &Item) -> String {
         Kind::Toggle { .. } => "on, off".to_string(),
         Kind::Choice { opts, .. } => opts.iter().map(|o| o.0).collect::<Vec<_>>().join(", "),
         Kind::Slider { min, max, .. } => format!("{min} to {max}"),
+        Kind::Place { off, .. } => format!("the name of a city (with its region when needed), auto{}", if *off { ", off" } else { "" }),
         _ => String::new(),
     }
 }
@@ -348,6 +349,10 @@ fn current(st: &model::Store, it: &Item) -> Json {
     match &it.kind {
         Kind::Toggle { .. } => st.toggle(it).into(),
         Kind::Choice { def, .. } => st.get(it.sec, it.key).unwrap_or_else(|| def.to_string()).into(),
+        Kind::Place { def, .. } => {
+            let v = st.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
+            crate::places::Place::from_setting(&v).map_or(v, |p| p.name).into()
+        }
         Kind::Slider { def, .. } => {
             (st.get(it.sec, it.key).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(*def as i64)).into()
         }
@@ -370,6 +375,14 @@ pub fn stored_value(it: &Item, value: &str) -> Result<String, String> {
             .find(|o| o.0.eq_ignore_ascii_case(v) || o.1.eq_ignore_ascii_case(v))
             .map(|o| o.0.to_string())
             .ok_or_else(bad),
+        Kind::Place { off, .. } => match v.to_lowercase().as_str() {
+            "auto" | "automatic" => Ok(crate::places::AUTO.to_string()),
+            "" | "off" | "none" if *off => Ok(String::new()),
+            _ => {
+                let all = crate::places::Places::load().ok_or("The list of places is missing. Install AetherRS again")?;
+                all.search(v, &crate::places::country(), 1).first().map(|p| p.to_setting()).ok_or_else(|| format!("No place called '{value}' was found"))
+            }
+        },
         Kind::Slider { min, max, .. } => {
             v.parse::<i32>().ok().filter(|n| (*min..=*max).contains(n)).map(|n| n.to_string()).ok_or_else(bad)
         }

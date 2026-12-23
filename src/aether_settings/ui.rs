@@ -145,6 +145,8 @@ struct App {
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
     drop: Option<(usize, usize)>,
+    /// The search list of a place, while `drop` points at its row.
+    picker: Option<Picker>,
     /// When the dropdown was opened, while it unfolds.
     drop_t: Option<std::time::Instant>,
     /// Dropdown button of the open list, set while painting.
@@ -657,6 +659,7 @@ impl App {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
+                    Kind::Place { .. } => return self.open_picker(e),
                     Kind::LiveChoice { id, opts } => {
                         let cur = model::live_choice_state(*id);
                         let next = opt.unwrap_or((cur + 1) % opts.len());
@@ -735,7 +738,77 @@ impl App {
         false
     }
 
+    /// Open the search list of a place row; a second click closes it.
+    fn open_picker(&mut self, e: usize) {
+        let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
+        let Kind::Place { def, off } = self.item(p, i).kind else { return };
+        if self.drop.is_some_and(|d| d.0 == e) {
+            self.drop = None;
+            self.picker = None;
+            return;
+        }
+        let it = self.item(p, i);
+        let now = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
+        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), all: crate::places::Places::load() };
+        pk.fill();
+        self.picker = Some(pk);
+        self.drop = Some((e, 0));
+        self.drop_t = Some(std::time::Instant::now());
+        self.kick_anim();
+    }
+
+    fn pick_place(&mut self, o: usize) {
+        let Some((e, _)) = self.drop.take() else { return };
+        let Some(value) = self.picker.take().and_then(|p| p.rows.into_iter().nth(o)).map(|r| r.value) else { return };
+        let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
+        let it = self.item(p, i);
+        let title = it.title;
+        if !self.store.set(it.sec, it.key, (!value.is_empty()).then_some(value.as_str())) {
+            let msg = format!("Could not write {}", self.store.ini.display());
+            self.set_status(msg, false);
+            return;
+        }
+        self.changed(&format!("{title}: {}", place_label(&value)));
+        if value == crate::places::AUTO {
+            // Look right away, so the row can show the place.
+            let h = self.h.0 as isize;
+            let _ = std::thread::Builder::new().name("locate".into()).spawn(move || {
+                crate::places::locate();
+                redraw(HWND(h as *mut _));
+            });
+        }
+    }
+
+    fn picker_key(&mut self, vk: u16) -> bool {
+        let Some((e, o)) = self.drop else { return false };
+        let Some(pk) = &mut self.picker else { return false };
+        let n = pk.rows.len();
+        match VIRTUAL_KEY(vk) {
+            VK_DOWN => self.drop = Some((e, (o + 1).min(n.saturating_sub(1)))),
+            VK_UP => self.drop = Some((e, o.saturating_sub(1))),
+            VK_RETURN if n > 0 => self.pick_place(o),
+            VK_ESCAPE | VK_TAB => {
+                self.drop = None;
+                self.picker = None;
+            }
+            _ => {
+                let old = pk.q.clone();
+                let used = crate::text_edit::key(PLACE_BOX, &mut pk.q, vk, 60);
+                if pk.q != old {
+                    pk.fill();
+                    self.drop = Some((e, 0));
+                }
+                return used;
+            }
+        }
+        true
+    }
+
     fn open_drop(&mut self, e: usize) {
+        if matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Place { .. })) {
+            return self.open_picker(e);
+        }
+        self.picker = None;
         self.drop = match self.drop {
             Some((j, _)) if j == e => None,
             _ => self.drop_items(e).map(|(l, cur)| (e, cur.min(l.len() - 1))),
@@ -747,6 +820,9 @@ impl App {
     }
 
     fn pick_drop(&mut self, o: usize) {
+        if self.picker.is_some() {
+            return self.pick_place(o);
+        }
         if let Some((e, _)) = self.drop.take() {
             self.activate(e, Some(o));
         }
@@ -877,6 +953,13 @@ impl App {
     }
 
     fn type_char(&mut self, unit: u16) {
+        if let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) {
+            if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
+                pk.fill();
+                self.drop = Some((e, 0));
+            }
+            return;
+        }
         self.set_caret(true);
         if !(unit == b' ' as u16 && self.search.is_empty()) && crate::text_edit::typed("settings", &mut self.search, unit, SEARCH_MAX) {
             self.rebuild();
@@ -885,7 +968,7 @@ impl App {
 
     /// Space goes to the search box only while typing a query.
     fn space_types(&self) -> bool {
-        self.caret_on && self.searching()
+        (self.caret_on && self.searching()) || (self.drop.is_some() && self.picker.is_some())
     }
 
     fn key(&mut self, vk: u16) -> bool {
@@ -894,6 +977,9 @@ impl App {
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         let np = self.pages.len();
         self.kb_focus = true;
+        if self.drop.is_some() && self.picker.is_some() {
+            return self.picker_key(vk);
+        }
         if let Some((e, o)) = self.drop {
             let n = self.drop_items(e).map_or(1, |(l, _)| l.len());
             match VIRTUAL_KEY(vk) {
@@ -993,6 +1079,7 @@ impl App {
             }
             Some(Hit::DropItem(o)) => self.pick_drop(o),
             Some(Hit::DropClose) => self.drop = None,
+            Some(Hit::Search) if self.picker.is_some() && self.drop.is_some() => {}
             Some(Hit::Search) => {
                 self.set_caret(true);
             }
@@ -1311,6 +1398,7 @@ impl App {
             self.fill(rf(w - 11.0, ty, w - 7.0, ty + thumb), 2.0, alpha(p.faint, 0.7));
         }
         self.draw_drop(h);
+        self.draw_picker(h);
     }
 
     /// Rows that sit on a shared card (everything except the mode cards on Home).
@@ -1469,6 +1557,13 @@ impl App {
     /// Row description; a few rows show their live value instead.
     fn row_desc(&self, it: &Item) -> String {
         match it.kind {
+            Kind::Place { .. } if self.store.get(it.sec, it.key).is_some_and(|v| v.trim() == crate::places::AUTO) => {
+                match crate::places::last() {
+                    Some((_, crate::places::From::Position)) => "Follows this PC, with the location from Windows".into(),
+                    Some(_) => "Windows' location is off, so this is a guess from your time zone and region".into(),
+                    None => "Looking for where you are\u{2026}".into(),
+                }
+            }
             Kind::Action(model::Act::ChooseScreenshotFolder) => {
                 crate::snip::screenshot_dir(&self.store.get("capture", "folder").unwrap_or_default())
             }
@@ -1520,6 +1615,10 @@ impl App {
                 } else {
                     self.draw_segments(e, &labels, cur, right, cy, enabled)
                 }
+            }
+            Kind::Place { def, .. } => {
+                let v = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
+                self.draw_combo(e, &place_label(&v), &[], right, cy, enabled)
             }
             Kind::Slider { min, max, unit, .. } => {
                 let val = self.store.slider(it);
@@ -1871,6 +1970,66 @@ impl App {
         }
     }
 
+    /// The list for choosing a place: a search box, then what was found.
+    fn draw_picker(&self, h: f32) {
+        let (Some((_, focus)), Some(pk)) = (self.drop, &self.picker) else { return };
+        let p = self.pal;
+        let a = self.drop_at.get();
+        const BOX: f32 = 44.0;
+        const ROW: f32 = 40.0;
+        let mh = BOX + pk.rows.len().max(1) as f32 * ROW + 8.0;
+        let top = if a.bottom + 4.0 + mh <= h - 8.0 { a.bottom + 4.0 } else { (a.top - 4.0 - mh).max(8.0) };
+        let r = rf((a.right - 420.0).max(NAV_W + 8.0), top, a.right, top + mh);
+        self.push_hit(Hit::DropClose, rf(0.0, 0.0, 1.0e5, 1.0e5));
+        self.push_hit(Hit::Search, r); // clicks between the rows keep it open
+        for i in (1..=6).rev() {
+            let g = i as f32 * 1.5;
+            self.fill(rf(r.left - g, r.top - g + 3.0, r.right + g, r.bottom + g + 3.0), 8.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.045 });
+        }
+        self.fill(r, 8.0, p.menu);
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.0, p.line, 1.0);
+        // Search box
+        self.text("\u{E721}", &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 36.0, r.top + BOX), p.sub);
+        let tx = rf(r.left + 40.0, r.top + 2.0, r.right - 12.0, r.top + BOX);
+        let (caret, sel) = crate::text_edit::view(PLACE_BOX, &pk.q);
+        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(crate::lang::keep(&pk.q[..at]), &self.fonts.body) };
+        if !sel.is_empty() {
+            self.fill(rf(x_of(sel.start), tx.top + 9.0, x_of(sel.end).min(tx.right), tx.bottom - 9.0), 3.0, alpha(p.accent, 0.4));
+        }
+        if pk.q.is_empty() {
+            self.text("Search for a city", &self.fonts.body, tx, p.faint);
+        } else {
+            self.text(crate::lang::keep(&pk.q), &self.fonts.body, tx, p.text);
+        }
+        if sel.is_empty() {
+            let cx = x_of(caret).min(tx.right) + 1.0;
+            self.line(cx, tx.top + 11.0, cx, tx.bottom - 11.0, p.text, 1.0);
+        }
+        self.line(r.left + 1.0, r.top + BOX, r.right - 1.0, r.top + BOX, p.line, 1.0);
+        if pk.rows.is_empty() {
+            let t = if pk.all.is_some() { "No city found" } else { "The list of places is missing. Install AetherRS again" };
+            self.text(t, &self.fonts.body, rf(r.left + 14.0, r.top + BOX + 4.0, r.right - 12.0, r.top + BOX + 4.0 + ROW), p.sub);
+        }
+        for (o, row) in pk.rows.iter().enumerate() {
+            let y = r.top + BOX + 4.0 + o as f32 * ROW;
+            let ir = rf(r.left + 4.0, y + 1.0, r.right - 4.0, y + ROW - 1.0);
+            if self.hot == Some(Hit::DropItem(o)) || o == focus {
+                self.fill(ir, 5.0, p.hover);
+            }
+            if row.value == pk.now {
+                self.fill(rf(ir.left, y + 11.0, ir.left + 3.0, y + ROW - 11.0), 1.5, p.accent);
+            }
+            let place = row.value.starts_with('@');
+            let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
+            let nw = self.text_w(name, &self.fonts.body).min(240.0);
+            let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
+            self.text(name, &self.fonts.body, rf(ir.left + 10.0, y, ir.left + 12.0 + nw, y + ROW), p.text);
+            let sub: &str = if place { crate::lang::keep(&row.sub) } else { &row.sub };
+            self.text(sub, &self.fonts.small, rf(ir.left + 22.0 + nw, y + 1.0, ir.right - 8.0, y + ROW), p.sub);
+            self.push_hit(Hit::DropItem(o), ir);
+        }
+    }
+
     /// The open dropdown list, above everything else.
     fn draw_drop(&self, h: f32) {
         let Some((e, focus)) = self.drop else { return };
@@ -2006,6 +2165,63 @@ fn row_clickable(it: &Item) -> bool {
         return action_label(a).is_some();
     }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_))
+}
+
+/// Box id of the place search for `text_edit`.
+const PLACE_BOX: &str = "settings-place";
+
+struct PlaceRow {
+    name: String,
+    sub: String,
+    /// What is stored; "" = off.
+    value: String,
+}
+
+struct Picker {
+    q: String,
+    off: bool,
+    now: String,
+    rows: Vec<PlaceRow>,
+    all: Option<crate::places::Places>,
+}
+
+impl Picker {
+    /// Rows for the typed text. Without one: automatic, off, and the large cities of this country.
+    fn fill(&mut self) {
+        use crate::places::{country, last, AUTO};
+        const MOST: usize = 8;
+        let q = self.q.trim().to_string();
+        self.rows.clear();
+        if q.is_empty() {
+            let here = last().map_or(String::new(), |(p, _)| p.name);
+            self.rows.push(PlaceRow { name: "Automatic".into(), sub: if here.is_empty() { "Where this PC is".into() } else { here }, value: AUTO.into() });
+            if self.off {
+                self.rows.push(PlaceRow { name: "Off".into(), sub: String::new(), value: String::new() });
+            }
+            if let Some(p) = crate::places::Place::from_setting(&self.now) {
+                self.rows.push(PlaceRow { name: p.name, sub: p.region, value: self.now.clone() });
+            }
+        }
+        let Some(all) = &self.all else { return };
+        let home = country();
+        let found = if q.is_empty() { all.of_country(&home, MOST) } else { all.search(&q, &home, MOST) };
+        for p in found {
+            if self.rows.len() < MOST && !self.rows.iter().any(|r| r.name == p.name && r.sub == p.region) {
+                self.rows.push(PlaceRow { value: p.to_setting(), name: p.name, sub: p.region });
+            }
+        }
+    }
+}
+
+/// What the button of a place row shows.
+fn place_label(value: &str) -> String {
+    use crate::places::{last, Place, AUTO};
+    let v = value.trim();
+    if v == AUTO {
+        let word = crate::lang::tr("Automatic");
+        return last().map_or(word.to_string(), |(p, _)| format!("{word} \u{B7} {}", p.name));
+    }
+    Place::from_setting(v).map_or_else(|| if v.is_empty() { "Off".into() } else { "Choose".into() }, |p| p.name)
 }
 
 /// Choices with many or long options use a dropdown so the row text keeps its room.
@@ -2490,6 +2706,7 @@ pub fn run() -> i32 {
                 reset_armed: false,
                 arm: None,
                 drop: None,
+                picker: None,
                 drop_t: None,
                 drop_at: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
                 tog: None,

@@ -224,6 +224,8 @@ pub enum Kind {
     SmartModule(ModuleId),
     /// 1-click Smart RAM Preset bar (`Max RAM Saver` | `Side by Side` | `Windows 11 Only`).
     SmartPreset,
+    /// A place anywhere in the world, chosen by searching (`places.rs`). `off`: "Off" is a choice.
+    Place { def: &'static str, off: bool },
     /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
     Slider { def: i32, min: i32, max: i32, unit: &'static str },
     /// Action button.
@@ -487,28 +489,6 @@ fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
 }
 
 const FS_OPTS: &[(&str, &str)] = &[("0", "Hide everything"), ("1", "Status only"), ("2", "Status and media")];
-const CITY_N: usize = crate::widget_logic::CITIES.len();
-/// Every city, for the world clock.
-const CITY_OPTS: [(&str, &str); CITY_N] = {
-    let mut out = [("", ""); CITY_N];
-    let mut i = 0;
-    while i < CITY_N {
-        out[i] = (crate::widget_logic::CITIES[i].id, crate::widget_logic::CITIES[i].name);
-        i += 1;
-    }
-    out
-};
-/// The same for the weather, which stays off until a city is chosen.
-const WEATHER_OPTS: [(&str, &str); CITY_N + 1] = {
-    let mut out = [("", "Off"); CITY_N + 1];
-    let mut i = 0;
-    while i < CITY_N {
-        out[i + 1] = CITY_OPTS[i];
-        i += 1;
-    }
-    out
-};
-
 /// News, markets and sports stay off until something is chosen.
 const NEWS_OPTS: [(&str, &str); crate::widget_logic::NEWS.len() + 1] = {
     let mut out = [("", "Off"); crate::widget_logic::NEWS.len() + 1];
@@ -788,13 +768,13 @@ pub fn pages() -> Vec<Page> {
                     .i('\u{E744}')
                     .g("General")
                     .req("widgets", "snap", "1", "1"),
-                widget(item("widgets", "city", "Weather city", "The city's position is sent to Open-Meteo to get the forecast", Kind::Choice { def: "", opts: &WEATHER_OPTS }))
+                widget(item("widgets", "city", "Weather city", "The city's position is sent to Open-Meteo to get the forecast", Kind::Place { def: "", off: true }))
                     .i('\u{E753}')
                     .g("Weather & clocks"),
-                widget(item("widgets", "clock1", "World clock 1", "First clock in the World Clocks widget", Kind::Choice { def: "jakarta", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
-                widget(item("widgets", "clock2", "World clock 2", "Second clock", Kind::Choice { def: "london", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
-                widget(item("widgets", "clock3", "World clock 3", "Third clock", Kind::Choice { def: "newyork", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
-                widget(item("widgets", "clock4", "World clock 4", "Fourth clock", Kind::Choice { def: "tokyo", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock1", "World clock 1", "First clock in the World Clocks widget", Kind::Place { def: "jakarta", off: false })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock2", "World clock 2", "Second clock", Kind::Place { def: "london", off: false })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock3", "World clock 3", "Third clock", Kind::Place { def: "newyork", off: false })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock4", "World clock 4", "Fourth clock", Kind::Place { def: "tokyo", off: false })).i('\u{E909}').g("Weather & clocks"),
                 widget(item("widgets", "news", "News source", "Headlines are fetched from this website", Kind::Choice { def: "", opts: &NEWS_OPTS })).i('\u{E900}').g("News, markets & sports"),
                 widget(item("widgets", "stocks", "Markets", "Prices come from Yahoo Finance and can be delayed", Kind::Choice { def: "", opts: &MARKET_OPTS })).i('\u{E9D2}').g("News, markets & sports"),
                 widget(item("widgets", "sports", "Sports", "Scores come from ESPN", Kind::Choice { def: "", opts: &LEAGUE_OPTS })).i('\u{E805}').g("News, markets & sports"),
@@ -1145,4 +1125,3 @@ pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
                 .any(|alt| tokens.contains(&alt))
     })
 }
-

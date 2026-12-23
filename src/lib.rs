@@ -34,6 +34,7 @@ pub mod gesture_logic;
 pub mod dock_logic;
 pub mod switcher_logic;
 pub mod widget_logic;
+pub mod places;
 pub mod tasks_logic;
 pub mod media_calm;
 pub mod stophosts;

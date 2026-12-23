@@ -90,7 +90,7 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
 }
 
 /// Lowercase with Latin diacritics removed (e-acute -> e, n-tilde -> n), so "resume" finds "Resume" with accents.
-fn fold_char(c: char) -> char {
+pub(crate) fn fold_char(c: char) -> char {
     let c = c.to_lowercase().next().unwrap_or(c);
     match c {
         'à'..='å' => 'a',

@@ -159,6 +159,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethercam.exe",
     "aetherrecorder.exe",
     "aethersetup.exe",
+    "data\\cities.txt",
     "lang\\de.txt",
     "lang\\es.txt",
     "lang\\id.txt",
@@ -626,7 +627,9 @@ pub fn perform_uninstall_progress(
         }
         on_progress(0.90, "Cleaning per-user registry & file associations...");
         let _ = std::fs::remove_file(&manifest);
-        let _ = std::fs::remove_dir(dst_dir.join("lang")); // only when empty
+        for d in ["lang", "data"] {
+            let _ = std::fs::remove_dir(dst_dir.join(d)); // only when empty
+        }
         unsafe {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(UNINSTALL_KEY).as_ptr()));
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(r"Software\AetherRS").as_ptr()));

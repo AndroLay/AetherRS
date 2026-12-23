@@ -175,6 +175,7 @@ fn feed_want(f: Feed) {
         return;
     }
     FEED_DUE[f as usize].store(now + f.every_ms(), Ordering::Relaxed);
+    let auto = f == Feed::Weather && weather_auto();
     let city = if f == Feed::Weather { weather_city() } else { None };
     let source = match f {
         Feed::Photo => photo_folder(),
@@ -187,7 +188,7 @@ fn feed_want(f: Feed) {
             Feed::Drives => load_drives(),
             Feed::Bin => load_bin(),
             Feed::Recents => load_recents(),
-            Feed::Weather => load_weather(city),
+            Feed::Weather => load_weather(auto, city),
             Feed::Photo => load_photo(&source),
             Feed::News => load_news(&source),
             Feed::Stocks => load_stocks(&source),
@@ -289,12 +290,18 @@ fn load_recents() -> bool {
     changed
 }
 
-/// `[widgets] city`; None until one is chosen, so nothing is sent anywhere by default.
-fn weather_city() -> Option<&'static wl::City> {
-    wl::city(&super::core_c1::ini_string("widgets", "city", "", 40))
+/// `[widgets] city`; None until one is chosen, so nothing is sent anywhere by default. With `auto`: the place found last.
+fn weather_city() -> Option<crate::places::Place> {
+    crate::places::resolve(&super::core_c1::ini_string("widgets", "city", "", 200))
 }
 
-fn load_weather(city: Option<&'static wl::City>) -> bool {
+fn weather_auto() -> bool {
+    super::core_c1::ini_string("widgets", "city", "", 200).trim().eq_ignore_ascii_case(crate::places::AUTO)
+}
+
+fn load_weather(auto: bool, city: Option<crate::places::Place>) -> bool {
+    // The PC may have moved since the last forecast. Only the found town's position goes to the weather service.
+    let city = if auto { crate::places::locate().map(|(p, _)| p).or(city) } else { city };
     let Some(city) = city else {
         let mut e = extra();
         let had = e.weather.take().is_some();
@@ -305,7 +312,7 @@ fn load_weather(city: Option<&'static wl::City>) -> bool {
         "/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5",
         city.lat, city.lon
     );
-    let new = super::lyrics::https_get("api.open-meteo.com", &path).and_then(|t| parse_weather(&t, city.name));
+    let new = super::lyrics::https_get("api.open-meteo.com", &path).and_then(|t| parse_weather(&t, &city.name));
     let mut e = extra();
     match new {
         Some(w) => {
@@ -667,9 +674,7 @@ fn zone_time(key: &str) -> Option<(i32, i32, i32)> {
                 break;
             }
             let name = from_wide(&z.TimeZoneKeyName);
-            if wl::CITIES.iter().any(|c| c.zone == name) {
-                v.push((name, z));
-            }
+            v.push((name, z));
         }
         *ZONES.borrow_mut() = v;
     }

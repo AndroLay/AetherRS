@@ -47,6 +47,7 @@ aether-ical = { path = "crates/aether-ical" }
 aether-widget-sdk = { path = "crates/aether-widget-sdk" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
+    "Devices_Geolocation",
     "Devices_Radios",
     "UI",
     "UI_Notifications",
