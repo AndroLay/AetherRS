@@ -223,6 +223,9 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
   - `scripts/smoke-test.ps1`: **16 passed, 0 failed** (all 16 GUI apps launched in safe mode and closed cleanly via `WM_CLOSE`).
   - Embedded icon check: **22 / 22 compiled EXEs** verified via `ExtractIconExW`.
   - `.github/workflows/ci.yml` (windows-latest build check + full test suite).
+  - Installer window: `src/installer/` — `mod.rs` the work, `sky.rs` the moving picture, `view.rs` pages and texts,
+    `window.rs` input and time, `kite.rs` written by `scripts/icons/make.py`. `aethersetup.exe --preview=<page>` shows one page
+    (start, update, options, installing, done, trying, confirm, removing, removed, failed) and changes nothing.
   - `aethersetup.exe` (optional Windows System Restore Point toggle / `--restore-point` flag) + `scripts/pack-installer.ps1` → standalone self-extracting `install\AetherRS-Setup.exe` (**10.41 MB**).
 
 ### Items requiring user live verification on the interactive desktop

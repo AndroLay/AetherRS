@@ -147,6 +147,14 @@ windows-collections = "0.2"
 # Tipe Vector2/Matrix3x2 untuk API D2D (versi sama dengan dependensi crate windows 0.61.3).
 windows-numerics = "0.2"
 
+# Test builds: file and line in a backtrace, nothing more. Every test is a program of its own that holds all of
+# AetherRS; with full debug data and incremental copies target\debug grew to 150 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 # Optimize release binary size while keeping unwind support.
 opt-level = "s"

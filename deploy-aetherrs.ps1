@@ -13,7 +13,7 @@ param(
     [switch]$SkipBuild,
     [switch]$Shell,
     [string]$InstallDir = (Join-Path $PSScriptRoot 'install'),
-    [int]$KeepBackups = 5
+    [int]$KeepBackups = 2
 )
 
 $ErrorActionPreference = 'Stop'
@@ -284,7 +284,8 @@ try {
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).
     if ($KeepBackups -gt 0) {
-        foreach ($pfx in @('aethershell-before-deploy-rust-*.exe', 'aetherfiles-before-deploy-rust-*.exe', 'aetherboot-before-deploy-rust-*.exe', 'aethersettings-before-deploy-rust-*.exe', 'aethertaskmgr-before-deploy-rust-*.exe', 'aetherphotos-before-deploy-rust-*.exe', 'aethermedia-before-deploy-rust-*.exe', 'aethercleanup-before-deploy-rust-*.exe', 'aethernotepad-before-deploy-rust-*.exe', 'aethercalc-before-deploy-rust-*.exe', 'aetherclock-before-deploy-rust-*.exe', 'aethersnip-before-deploy-rust-*.exe', 'aetherpaint-before-deploy-rust-*.exe', 'aethervolmixer-before-deploy-rust-*.exe', 'aethercopy-before-deploy-rust-*.exe', 'aetheradmin-before-deploy-rust-*.exe', 'aethersearch-before-deploy-rust-*.exe', 'aethercam-before-deploy-rust-*.exe', 'aetherrecorder-before-deploy-rust-*.exe', 'aethersetup-before-deploy-rust-*.exe', 'aetherisland-before-deploy-rust-*.exe', 'aetherwidgets-before-deploy-rust-*.exe', 'aether-island-ctl-before-deploy-rust-*.exe', 'aether-before-deploy-rust-*.exe')) {
+        foreach ($exe in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
+            $pfx = [System.IO.Path]::GetFileNameWithoutExtension($exe) + '-before-deploy-rust-*.exe'
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -Skip $KeepBackups |

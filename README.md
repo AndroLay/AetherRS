@@ -125,7 +125,7 @@
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/aether-setup.png" alt="AetherRS Setup Installer" /><br />
-      <sub><b>AetherRS Setup</b> · Single-file 10.12 MB per-user installer &amp; uninstaller (no UAC)</sub>
+      <sub><b>AetherRS Setup</b> · One file, seven languages, no administrator rights needed</sub>
     </td>
   </tr>
 </table>
@@ -341,7 +341,7 @@ cargo build --release --workspace --bins -j 2
 ## Safety &amp; Recovery
 
 - **Getting back to Windows:** [docs/RECOVERY.md](docs/RECOVERY.md) has every way back, from one click in Settings to Safe Mode. Windows itself stays set to start `explorer.exe`.
-- **Safe deployment:** `.\deploy-aetherrs.ps1 -SkipBuild` verifies SHA-256 hashes and maintains rolling backups (`-KeepBackups 5`).
+- **Safe deployment:** `.\deploy-aetherrs.ps1 -SkipBuild` verifies SHA-256 hashes and maintains rolling backups (`-KeepBackups 2`).
 - **One-click rollback:** Switch AetherRS **Off** in **AetherRS Settings &gt; Home** (restores Windows Explorer before shutting down shell processes), or uninstall cleanly via `aethersetup.exe --uninstall` or `.\uninstall-aetherrs.ps1`.
 
 ---

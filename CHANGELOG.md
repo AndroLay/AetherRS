@@ -9,6 +9,13 @@ All notable changes to **AetherRS** are documented in this file.
 - All app icons are redrawn as one family, with a separate drawing for small sizes so they stay sharp on the taskbar. Volume Mixer shows sliders, Disk Cleanup a broom, System Tools a gear with a checklist, and Setup has an icon of its own.
 - File Explorer: a yellow folder with three coloured tabs that shine through its glass front.
 
+### New installer
+- One window with a moving picture: the AetherRS kite flies through a night sky and rises above the clouds as the installation goes on.
+- Few words and one button. What to install is behind "Customize"; technical messages only appear under "Show details".
+- Speaks seven languages, starts in the language of Windows, and AetherRS keeps the one you choose.
+- Removing AetherRS has a page of its own that asks first.
+- Works with the keyboard alone, and stands still when animations are switched off in Windows.
+
 ### Added
 - Notch: downloads of any browser and of Steam, with speed, percentage and time left, and buttons to open the finished file or its folder. Other programs that show progress on their taskbar button appear there too.
 - Seven languages: English, Bahasa Indonesia, Deutsch, Español, Português (Brasil), Русский and 简体中文. Choose one in Settings › Appearance › Language. A language is one text file in the `lang` folder; texts without a translation stay in English.
