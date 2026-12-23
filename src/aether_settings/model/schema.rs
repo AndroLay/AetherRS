@@ -522,7 +522,6 @@ const LEAGUE_OPTS: [(&str, &str); crate::widget_logic::LEAGUES.len() + 1] = {
     }
     out
 };
-const EDITOR_OPTS: &[(&str, &str)] = &[("", "AetherRS Notepad"), ("quillpad", "Quillpad")];
 const WG_GRID_OPTS: &[(&str, &str)] = &[("8", "Fine (8 px)"), ("16", "Normal (16 px)"), ("24", "Wide (24 px)"), ("32", "Extra wide (32 px)")];
 pub(super) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
     ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
@@ -879,9 +878,6 @@ pub fn pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::Paint), "Paint", "Draw and edit images").g("Media"),
                 smart(ModuleId::App(AppMod::VolMixer), "Volume Mixer", "Set the volume of each app").g("Media"),
                 smart(ModuleId::App(AppMod::Notepad), "Notepad", "Text and code in tabs").g("Everyday"),
-                item("apps", "editor", "Text editor", "Opens text files and notes. Quillpad is used when it is installed", Kind::Choice { def: "", opts: EDITOR_OPTS })
-                    .i('\u{E70F}')
-                    .g("Everyday"),
                 smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
                 smart(ModuleId::App(AppMod::Clock), "Clock", "Timers, alarms, stopwatch, and focus").g("Everyday"),
                 smart(ModuleId::App(AppMod::Snip), "Snipping Tool", "Take and mark up screenshots").g("Everyday"),

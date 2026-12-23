@@ -1,0 +1,234 @@
+//! Penggambaran seluruh jendela ke bitmap memori, lalu disalin sekali (tanpa kedip).
+#![allow(dead_code)]
+
+use windows_sys::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, HDC,
+    SRCCOPY,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, SetTimer};
+
+use crate::notepad::app::{pristine, App, PCache, Tab, View, TIMER_PREVIEW};
+use crate::notepad::chrome;
+use crate::notepad::editor;
+use crate::notepad::gfx::{px, Canvas, Ctx, Hit, R};
+use aether_text::md;
+use crate::notepad::pill;
+use crate::notepad::preview::{self, Op, Style};
+use crate::notepad::selpill;
+use crate::notepad::settings;
+use crate::notepad::welcome;
+use crate::notepad::win;
+
+impl App {
+    /// WM_PAINT. `dc` dari BeginPaint.
+    pub fn paint(&mut self, dc: HDC) {
+        let (w, h) = unsafe { win::client_size(self.hwnd) };
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        self.relayout();
+        let labels = self.labels();
+        let editor_on = self.is_editor();
+        let zoomed = unsafe { IsZoomed(self.hwnd) } != 0;
+        let geo = self.geo;
+        let dpi = self.dpi;
+        // DPI isi dokumen (zoom). Font dibuat pada ukuran ini, bukan bitmap yang diperbesar.
+        let zd = self.zdpi();
+        let zoom = self.zoom;
+
+        let mem = unsafe { CreateCompatibleDC(dc) };
+        let bmp = unsafe { CreateCompatibleBitmap(dc, w, h) };
+        let old = unsafe { SelectObject(mem, bmp) };
+
+        let face = self.cfg.ui_font.clone();
+        let base = self.cfg.ui_size;
+        let mut cx = Ctx { cv: Canvas::new(mem), th: &self.th, dpi, fonts: &mut self.fonts, hits: Vec::new() };
+        let th = cx.th;
+        cx.cv.fill(R::new(0, 0, w, h), th.editor_bg);
+        let mode = match self.view {
+            View::Edit => 0,
+            View::Preview => 1,
+            View::Split => 2,
+        };
+        let compact = self.cfg.compact_chrome;
+        // Mode compact: grup perintah ada di bilah judul. Mode klasik: bilah perintah sendiri di bawahnya.
+        let inline_cmd = if compact { Some(mode) } else { None };
+        chrome::paint_title(&mut cx, geo.title, &face, &self.cfg.font, base, &labels, self.active, self.hover, zoomed, inline_cmd, self.cfg.line_numbers);
+        if !compact {
+            cx.cv.fill(geo.cmd, th.bar);
+            chrome::paint_cmd(&mut cx, geo.cmd, geo.cmd.l + px(dpi, 8), &face, &self.cfg.font, base, mode, self.hover, false, self.cfg.line_numbers);
+        }
+
+        let mut status = String::from("Ready");
+        match self.tabs.get_mut(self.active) {
+            Some(Tab::Doc(d)) if pristine(d) => {
+                welcome::paint(&mut cx, geo.content, &self.recent, &face, base, self.hover);
+            }
+            Some(Tab::Doc(d)) => {
+                if self.find.open {
+                    self.find.refresh(&d.buf.lines, d.buf.ver);
+                }
+                if geo.editor.w() > 0 {
+                    cx.dpi = zd;
+                    let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
+                    cx.dpi = dpi;
+                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    let mut m = m;
+                    m.markdown = d.is_markdown();
+                    editor::paint(&mut cx, d, &self.find, geo.editor, &m, self.caret_on, self.follow);
+                    cx.hit(geo.editor, Hit::Editor);
+                    // Pill format di atas seleksi (tidak tampil saat pencarian aktif).
+                    if !self.find.open {
+                        if let Some((a, b)) = d.buf.sel() {
+                            if let Some((x, y)) = editor::caret_pos(&cx.cv, d, &m, geo.editor, a.line, a.col) {
+                                if a != b {
+                                    let anchor = R::new(x, y, x + 1, y + m.lh);
+                                    selpill::paint(&mut cx, geo.editor, anchor, &face, base, self.hover);
+                                }
+                            }
+                        }
+                    }
+                }
+                let words = chrome::word_count(&d.buf.lines);
+                status = chrome::status_text(words, d.buf.cur.line, d.buf.char_col(d.buf.cur), d, zoom);
+
+                let pv = geo.preview;
+                if pv.w() > 0 {
+                    cx.cv.fill(pv, th.pv_bg);
+                    // Mode Preview: kolom baca di tengah; mode Split: selebar pane.
+                    let lw = if self.view == View::Preview { pv.w().min(px(zd, 920)) } else { pv.w() };
+                    let col_l = pv.l + (pv.w() - lw) / 2;
+                    let key = (d.buf.ver, lw, self.gen);
+                    let stale = self.pcache.as_ref().map(|c| c.key) != Some(key);
+                    // Dokumen besar: layout ulang paling sering tiap 120 ms; sisanya lewat timer.
+                    let big = d.buf.lines.len() > 3000;
+                    let due = self.pcache.is_none() || !big || self.pv_last.elapsed().as_millis() >= 120;
+                    if stale && !due {
+                        unsafe { SetTimer(self.hwnd, TIMER_PREVIEW, 120, None) };
+                    }
+                    if stale && due {
+                        self.pv_last = std::time::Instant::now();
+                        let blocks = md::parse(&d.buf.text());
+                        let st = Style {
+                            body: &face,
+                            code: &self.cfg.font,
+                            pt: self.cfg.font_size,
+                            code_pt: (self.cfg.font_size - 1).max(6),
+                            fg: th.pv_fg,
+                            muted: th.muted,
+                            heading: th.heading,
+                            link: th.link,
+                            code_fg: th.code,
+                            code_bg: th.code_bg,
+                            quote: th.muted,
+                            rule: th.line,
+                            accent: th.accent,
+                            bg: th.pv_bg,
+                            chip: px(zd, 4),
+                        };
+                        // Layout dengan DPI zoom: font dan jarak antarblok ikut membesar secara proporsional.
+                        cx.dpi = zd;
+                        let layout = preview::layout(&mut cx, &blocks, lw, &st, &mut self.widths);
+                        cx.dpi = dpi;
+                        self.pcache = Some(PCache { key, layout });
+                    }
+                    let mut task_hits: Vec<(R, usize)> = Vec::new();
+                    if let Some(c) = &self.pcache {
+                        let max = (c.layout.h - pv.h()).max(0);
+                        if self.view == View::Split && self.follow {
+                            // Split: preview mengikuti posisi karet secara proporsional.
+                            let n = d.buf.lines.len().saturating_sub(1).max(1) as i64;
+                            d.pscroll = (max as i64 * d.buf.cur.line as i64 / n) as i32;
+                        }
+                        d.pscroll = d.pscroll.clamp(0, max);
+                        let (ox, oy) = (col_l, pv.t - d.pscroll);
+                        for (r, n) in &c.layout.boxes {
+                            task_hits.push((R::new(r.l + ox, r.t + oy, r.r + ox, r.b + oy), *n));
+                        }
+                        cx.cv.clip(pv);
+                        for op in &c.layout.ops {
+                            match op {
+                                Op::Text { x, y, font, color, text } => {
+                                    if oy + y < pv.b && oy + y + px(zd, 60) > pv.t {
+                                        cx.cv.text(*font, ox + x, oy + y, text, *color);
+                                    }
+                                }
+                                Op::Fill { r, color } => {
+                                    let rr = R::new(r.l + ox, r.t + oy, r.r + ox, r.b + oy);
+                                    if rr.meets(&pv) {
+                                        cx.cv.fill(rr, *color);
+                                    }
+                                }
+                            }
+                        }
+                        cx.cv.unclip();
+                    }
+                    cx.hit(pv, Hit::Preview);
+                    // Kotak checkbox didaftarkan setelah area preview agar menang saat diklik.
+                    for (rr, n) in &task_hits {
+                        if rr.meets(&pv) {
+                            cx.hit(*rr, Hit::Task(*n));
+                        }
+                    }
+                    let dv = geo.divider;
+                    if dv.w() > 0 {
+                        cx.cv.fill(dv, th.line);
+                        cx.hit(R::new(dv.l - px(dpi, 3), dv.t, dv.r + px(dpi, 3), dv.b), Hit::Divider);
+                    }
+                }
+            }
+            None => {}
+        }
+
+        if self.cfg.show_status {
+            chrome::paint_status(&mut cx, geo.status, &face, base, &status);
+        }
+        // Pop-up Settings: di atas konten dan bilah, di bawah diff dan overlay.
+        // Scrim menggelapkan seluruh klien lebih dulu agar kartu Settings menonjol.
+        if self.settings_open {
+            cx.cv.scrim(R::new(0, 0, w, h), 110);
+            // Katalog dihitung dari cfg dan query. Gulir dan pilihan dijepit agar tetap valid saat daftar menyusut.
+            let items = settings::visible(settings::entries(&self.cfg), self.nav, &self.settings_q);
+            let view = settings::geo(R::new(0, 0, w, h), dpi).list.h();
+            self.settings_scroll = self.settings_scroll.clamp(0, settings::max_scroll(&items, view, dpi));
+            self.settings_sel = self.settings_sel.min(items.len().saturating_sub(1));
+            let st = settings::Panel { nav: self.nav, q: &self.settings_q, items: &items, scroll: self.settings_scroll, sel: self.settings_sel };
+            settings::modal(&mut cx, R::new(0, 0, w, h), &st, &face, base, self.hover);
+        }
+        if self.find.open && editor_on {
+            pill::paint(&mut cx, geo.editor, &self.find, &face, base, self.hover, self.pill_focus, self.caret_on);
+        }
+        // Perbandingan dengan disk: menutupi area konten (editor dan preview), di bawah overlay.
+        if let (Some(dv), Some(Tab::Doc(d))) = (&self.diff, self.tabs.get(self.active)) {
+            App::diff_paint(dv, &d.buf.lines, &mut cx, geo.content, &face, base, self.hover);
+        }
+        // Overlay: menu slash menempel di bawah caret; lainnya di tengah atas area konten.
+        if let Some(ov) = &self.overlay {
+            let is_slash = ov.kind == crate::notepad::overlay::Kind::Slash;
+            let mut anchor = None;
+            if is_slash && editor_on && geo.editor.w() > 0 {
+                if let Some(Tab::Doc(d)) = self.tabs.get(self.active) {
+                    cx.dpi = zd;
+                    let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
+                    cx.dpi = dpi;
+                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    anchor = editor::caret_pos(&cx.cv, d, &m, geo.editor, d.buf.cur.line, d.buf.cur.col)
+                        .map(|(x, y)| R::new(x, y, x + 1, y + m.lh));
+                }
+            }
+            let bounds = if editor_on { geo.editor } else { geo.content };
+            App::overlay_paint(ov, &mut cx, bounds, anchor, &face, base, self.hover);
+        }
+        let hits = std::mem::take(&mut cx.hits);
+        drop(cx);
+        self.hits = hits;
+        self.follow = false;
+
+        unsafe {
+            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+        }
+    }
+}

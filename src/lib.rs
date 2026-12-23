@@ -52,6 +52,7 @@ pub(crate) mod terminal_shell;
 // Pengganti aplikasi sistem Windows (versi AetherRS).
 pub mod taskmgr;
 pub mod notif_db;
+pub(crate) mod picfile;
 pub mod photos;
 /// Media Player (`aethermedia.exe`).
 pub mod media;

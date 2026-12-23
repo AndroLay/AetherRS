@@ -80,7 +80,7 @@ AetherRS is intentionally designed to be **non-destructive, user-space-only, and
 | `aetherphotos.exe` | ~0.5 MB | Low-RAM Direct2D Photo Viewer with fast zoom/pan and folder navigation. |
 | `aethersearch.exe` | ~0.5 MB | Instant file & app search with category filters. |
 | `aethermedia.exe` | ~0.5 MB | Lightweight media player. |
-| `aethernotepad.exe` | ~0.4 MB | Fast native tabbed text editor. |
+| `aethernotepad.exe` | ~0.4 MB | Text and Markdown in tabs, with a live preview. |
 | `aethercalc.exe` | ~0.4 MB | Native calculator. |
 | `aetherpaint.exe` | ~0.5 MB | Lightweight drawing & image editor. |
 | `aethercam.exe` | ~0.5 MB | Native camera viewer. |

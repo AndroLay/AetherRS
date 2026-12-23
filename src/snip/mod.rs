@@ -212,8 +212,7 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
 
 fn load_image_wic(path: &Path) -> Option<ImageBuf> {
     let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
-    let pw = to_wide_z(&path.to_string_lossy());
-    let dec = unsafe { f.CreateDecoderFromFilename(pcw(&pw), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.ok()?;
+    let dec = crate::picfile::decoder(&f, path).ok()?;
     let frame = unsafe { dec.GetFrame(0) }.ok()?;
     let (mut w, mut h) = (0u32, 0u32);
     unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;
@@ -1330,6 +1329,8 @@ pub fn run() -> i32 {
         let p = PathBuf::from(&arg);
         if let Some(img) = load_image_wic(&p) {
             st.set_image(img, &format!("Opened {}", p.display()));
+        } else {
+            st.status = format!("Could not open {}", p.display());
         }
     }
 

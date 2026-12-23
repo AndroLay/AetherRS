@@ -160,7 +160,7 @@ fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
 
 unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &mut Decoded) -> windows::core::Result<()> {
     unsafe {
-        let dec = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let dec = crate::picfile::decoder(&f, std::path::Path::new(path))?;
         d.frames = dec.GetFrameCount().unwrap_or(1);
         let frame = dec.GetFrame(0)?;
         let (mut sw, mut sh) = (0u32, 0u32);

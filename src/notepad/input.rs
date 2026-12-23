@@ -1,0 +1,444 @@
+//! Keyboard dan mouse. Fungsi mengembalikan `Next` untuk aksi yang membuka dialog atau menu.
+#![allow(dead_code)]
+
+use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed;
+
+use crate::notepad::app::{App, Drag, Next};
+use aether_text::buffer::Pos;
+use crate::notepad::config;
+use crate::notepad::editor;
+use crate::notepad::gfx::{hit_at, px, Canvas, Ctx, Hit};
+use crate::notepad::settings::CTL_PAD;
+use crate::notepad::win::key_down;
+
+const SC_MINIMIZE: u32 = 0xF020;
+const SC_MAXIMIZE: u32 = 0xF030;
+const SC_RESTORE: u32 = 0xF120;
+const SC_CLOSE: u32 = 0xF060;
+
+impl App {
+    /// WM_KEYDOWN.
+    pub fn key(&mut self, vk: u32) -> Next {
+        if self.modal {
+            return Next::None;
+        }
+        let ctrl = unsafe { key_down(0x11) };
+        let shift = unsafe { key_down(0x10) };
+        let alt = unsafe { key_down(0x12) };
+        if self.overlay.is_some() {
+            if let Some(n) = self.overlay_key(vk) {
+                if !ctrl || !matches!(n, Next::None) || self.overlay.is_none() || vk == 0x11 || matches!(vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x59 | 0x5A | 0x08 | 0x2E | 0x25 | 0x27) {
+                    return n;
+                }
+            }
+            if ctrl && vk != 0x11 {
+                self.close_overlay();
+            }
+        }
+        if self.diff.is_some() && vk == 0x1B && !ctrl {
+            self.diff = None;
+            self.inval();
+            return Next::None;
+        }
+        // The find bar: the usual text keys work in both boxes; the rest are commands as always.
+        if self.find.open && self.pill_focus && !self.settings_open && self.find_edit(|id, s| crate::text_edit::key(id, s, vk as u16, 400)) {
+            return Next::None;
+        }
+        if ctrl && !alt {
+            let id = match (vk, shift) {
+                (0x4E, _) => 1001,         // N
+                (0x4F, _) => 1002,         // O
+                (0x53, false) => 1003,     // S
+                (0x53, true) => 1004,      // Shift+S
+                (0x57, _) => return Next::CloseTab(self.active), // W
+                (0xBC, _) => 1006,         // ,
+                (0x5A, false) => 1008,     // Z
+                (0x5A, true) | (0x59, _) => 1018, // Shift+Z, Y
+                (0x58, false) => 1009,     // X
+                (0x58, true) => 1044,      // Shift+X: coret
+                (0x43, _) => 1010,         // C
+                (0x56, _) => 1011,         // V
+                (0x41, _) => 1012,         // A
+                (0x4D, true) => 1013,      // Shift+M
+                (0x46, true) => 1019,      // Shift+F: mode fokus
+                (0x45, true) => 1022,      // Shift+E: ekspor
+                (0x4B, _) => 1020,         // K: palet perintah
+                (0x50, _) => 1021,         // P: pengalih cepat
+                (0x44, _) => 1025,         // D: diff dengan berkas di disk
+                (0x46, _) => 1016,         // F
+                (0x48, _) => 1017,         // H
+                (0x47, _) => 1046,         // G: go to line
+                (0x09, _) => {
+                    self.step_tab(shift);
+                    return Next::None;
+                }
+                (0x42, false) => {
+                    self.fmt(0); // B
+                    return Next::None;
+                }
+                (0x49, false) => {
+                    self.fmt(1); // I
+                    return Next::None;
+                }
+                (0x45, false) => {
+                    self.fmt(3); // E: kode
+                    return Next::None;
+                }
+                (0x4C, false) => 1030,     // L: tautan
+                (0x4C, true) => 1036,      // Shift+L: checklist
+                (0x54, false) => 1045,     // T: pilih tema
+                // Zoom: Ctrl+= / Ctrl++ / numpad +, Ctrl+- / numpad -, Ctrl+0 / numpad 0.
+                (0xBB | 0x6B, _) | (0xBD | 0x6D, _) | (0x30 | 0x60, _) if self.is_editor() => {
+                    self.zoom_by(match vk {
+                        0xBB | 0x6B => 1,
+                        0xBD | 0x6D => -1,
+                        _ => 0,
+                    });
+                    return Next::None;
+                }
+                _ => 0,
+            };
+            if id != 0 {
+                return Next::Cmd(id);
+            }
+        }
+        // Settings terbuka: tombol biasa (bukan Ctrl/Alt) diurus katalog, termasuk Esc.
+        if self.settings_open {
+            if let Some(n) = self.settings_key(vk, ctrl, alt) {
+                return n;
+            }
+        }
+        if vk == 0x1B {
+            if self.find.open {
+                self.find_close();
+            }
+            return Next::None;
+        }
+        if vk == 0x74 && self.editing() {
+            return Next::Cmd(1047); // F5: time and date
+        }
+        if vk == 0x72 {
+            self.find_step(!shift); // F3
+            return Next::None;
+        }
+        if self.find.open && self.pill_focus {
+            match vk {
+                0x0D if self.find.focus_repl => self.replace_one(),
+                0x0D => self.find_step(!shift),
+                0x09 => self.find.switch_field(),
+                _ => return Next::None,
+            }
+            self.caret_on = true;
+            self.inval();
+            return Next::None;
+        }
+        if !self.editing() {
+            return Next::None;
+        }
+        match vk {
+            0x25 | 0x27 => {
+                self.apply(|b| b.move_h(vk == 0x27, ctrl, shift));
+            }
+            0x26 | 0x28 => {
+                self.apply(|b| b.move_lines(if vk == 0x26 { -1 } else { 1 }, shift));
+            }
+            0x21 | 0x22 => {
+                let n = self.page_lines() as isize;
+                self.apply(|b| b.move_lines(if vk == 0x21 { -n } else { n }, shift));
+            }
+            0x24 | 0x23 => {
+                let end = vk == 0x23;
+                self.apply(|b| if ctrl { b.doc_edge(end, shift) } else { b.line_edge(end, shift) });
+            }
+            0x08 => {
+                self.apply(|b| if ctrl { b.delete_word(true) } else { b.backspace() });
+            }
+            0x2E => {
+                self.apply(|b| if ctrl { b.delete_word(false) } else { b.delete() });
+            }
+            0x0D if !ctrl => {
+                self.apply(|b| b.newline());
+            }
+            0x09 if !ctrl => {
+                let multi = self.doc().and_then(|d| d.buf.sel()).is_some_and(|(a, b)| a.line != b.line);
+                self.apply(|b| if multi || shift { b.indent(shift) } else { b.insert("\t", true) });
+            }
+            _ => {}
+        }
+        Next::None
+    }
+
+    /// Edit the text in the focused box of the find bar. True = the key was for that box.
+    fn find_edit(&mut self, f: impl FnOnce(&'static str, &mut String) -> bool) -> bool {
+        let old = self.find.query.clone();
+        let used = if self.find.focus_repl { f("notepad-with", &mut self.find.repl) } else { f("notepad-find", &mut self.find.query) };
+        if self.find.query != old {
+            self.find.mark_stale();
+            self.find_live();
+        }
+        if used {
+            self.caret_on = true;
+            self.inval();
+        }
+        used
+    }
+
+    /// Baris per halaman editor (PgUp/PgDn).
+    fn page_lines(&mut self) -> usize {
+        let lh = self.with_editor(|cv_m| cv_m.1.lh).unwrap_or(20);
+        ((self.geo.editor.h() / lh.max(1)) - 1).max(1) as usize
+    }
+
+    /// WM_CHAR. Karakter kontrol dibuang (sudah ditangani di `key`).
+    pub fn chr(&mut self, c: u16) -> Next {
+        // Settings terbuka: karakter masuk ke kotak pencarian, tidak ke editor.
+        if self.settings_open {
+            if !unsafe { key_down(0x11) } && !unsafe { key_down(0x12) } {
+                self.settings_type(c);
+            }
+            return Next::None;
+        }
+        if self.modal {
+            return Next::None;
+        }
+        if self.overlay.is_none() && self.find.open && self.pill_focus {
+            self.find_edit(|id, s| crate::text_edit::typed(id, s, c, 400));
+            return Next::None;
+        }
+        let ch = if (0xD800..0xDC00).contains(&c) {
+            self.pending = c;
+            return Next::None;
+        } else if (0xDC00..0xE000).contains(&c) {
+            let hi = std::mem::take(&mut self.pending);
+            if hi == 0 {
+                return Next::None;
+            }
+            char::from_u32(0x10000 + (((hi as u32) - 0xD800) << 10) + ((c as u32) - 0xDC00))
+        } else {
+            char::from_u32(c as u32)
+        };
+        let Some(ch) = ch else { return Next::None };
+        if ch.is_control() {
+            return Next::None;
+        }
+        let mut b = [0u8; 4];
+        let s: &str = ch.encode_utf8(&mut b);
+        if self.overlay_chr(s) {
+            return Next::None;
+        }
+        if self.editing() || self.is_welcome() {
+            let s = s.to_string();
+            self.apply(|buf| buf.insert(&s, true));
+        }
+        Next::None
+    }
+
+    /// Jalankan `f` dengan kanvas dan metrik editor (untuk mengukur di luar paint).
+    pub fn with_editor<T>(&mut self, f: impl FnOnce((&Canvas, &editor::Metrics, &crate::notepad::doc::Doc)) -> T) -> Option<T> {
+        let dc = unsafe { GetDC(self.hwnd) };
+        let dpi = self.dpi;
+        let zd = self.zdpi();
+        let out = {
+            // Font editor memakai DPI zoom, sama seperti saat paint.
+            let mut cx = Ctx { cv: Canvas::new(dc), th: &self.th, dpi: zd, fonts: &mut self.fonts, hits: Vec::new() };
+            let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
+            match self.tabs.get(self.active) {
+                Some(crate::notepad::app::Tab::Doc(d)) => {
+                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    Some(f((&cx.cv, &m, d)))
+                }
+                _ => None,
+            }
+        };
+        unsafe { ReleaseDC(self.hwnd, dc) };
+        out
+    }
+
+    fn pos_at(&mut self, x: i32, y: i32) -> Option<Pos> {
+        let r = self.geo.editor;
+        self.with_editor(|(cv, m, d)| editor::pos_at(cv, d, m, r, x, y))
+    }
+
+    /// WM_LBUTTONDOWN dan WM_LBUTTONDBLCLK.
+    pub fn click_down(&mut self, x: i32, y: i32, dbl: bool) -> Next {
+        if self.modal {
+            return Next::None;
+        }
+        let shift = unsafe { key_down(0x10) };
+        if self.diff.is_some() {
+            if let Some(Hit::Diff(k)) = hit_at(&self.hits, x, y) {
+                return self.diff_click(k);
+            }
+        }
+        if self.overlay.is_some() {
+            match hit_at(&self.hits, x, y) {
+                Some(Hit::Ov(i)) => return if i == usize::MAX { Next::None } else { self.overlay_pick(i) },
+                _ => self.close_overlay(),
+            }
+        }
+        match hit_at(&self.hits, x, y) {
+            Some(Hit::Min) => return Next::Sys(SC_MINIMIZE),
+            Some(Hit::Max) => {
+                let z = unsafe { IsZoomed(self.hwnd) } != 0;
+                return Next::Sys(if z { SC_RESTORE } else { SC_MAXIMIZE });
+            }
+            Some(Hit::Close) => return Next::Sys(SC_CLOSE),
+            Some(Hit::Tab(i)) => self.activate(i),
+            Some(Hit::TabClose(i)) => return Next::CloseTab(i),
+            Some(Hit::NewTab) => return Next::Cmd(1001),
+            Some(Hit::Menu(k)) => return Next::Menu(k),
+            Some(Hit::Fmt(k)) => self.fmt(k),
+            Some(Hit::Split) => self.toggle_preview(),
+            Some(Hit::Lines) => self.toggle_numbers(),
+            Some(Hit::Task(n)) => self.toggle_task(n),
+            Some(Hit::Settings) => self.open_settings(),
+            Some(Hit::SettingsBody) => {}
+            Some(Hit::SettingsClose) => {
+                self.settings_open = false;
+                self.inval();
+            }
+            Some(Hit::Find(k)) => self.find_click(k),
+            Some(Hit::Welcome(0)) => {
+                if let Some(d) = self.doc_mut() {
+                    d.typed = true;
+                }
+                self.relayout();
+                self.inval();
+            }
+            Some(Hit::Welcome(1)) => return Next::Cmd(1002),
+            Some(Hit::Welcome(_)) => self.toggle_preview(),
+            Some(Hit::Recent(i)) => {
+                if let Some(p) = self.recent.get(i) {
+                    return Next::Open(p.clone());
+                }
+            }
+            Some(Hit::Nav(i)) => {
+                self.nav = i;
+                self.settings_q.clear();
+                self.settings_scroll = 0;
+                self.settings_sel = 0;
+                self.inval();
+            }
+            Some(Hit::Ctl(id)) if id == CTL_PAD => {
+                self.drag = Drag::Pad;
+                self.drag_to(x, y);
+                unsafe { SetCapture(self.hwnd) };
+            }
+            Some(Hit::Ctl(id)) => return self.settings_click(id),
+            Some(Hit::Divider) => {
+                self.drag = Drag::Divider;
+                unsafe { SetCapture(self.hwnd) };
+            }
+            Some(Hit::Editor) => {
+                self.pill_focus = false;
+                if let Some(p) = self.pos_at(x, y) {
+                    if dbl {
+                        self.apply(|b| b.select_word(p));
+                    } else {
+                        self.apply(|b| b.move_to(p, shift));
+                        self.drag = Drag::Select;
+                        unsafe { SetCapture(self.hwnd) };
+                    }
+                }
+            }
+            _ => {}
+        }
+        Next::None
+    }
+
+    /// Seret aktif: seleksi, pemisah preview, atau slider padding.
+    fn drag_to(&mut self, x: i32, y: i32) {
+        match self.drag {
+            Drag::Select => {
+                if let Some(p) = self.pos_at(x, y) {
+                    self.apply(|b| b.move_to(p, true));
+                }
+            }
+            Drag::Divider => {
+                let c = self.geo.content;
+                let s = ((x - c.l) * 100 / c.w().max(1)).clamp(20, 80);
+                if s != self.cfg.split {
+                    self.cfg.split = s;
+                    self.pcache = None;
+                    self.relayout();
+                    self.inval();
+                }
+            }
+            Drag::Pad => {
+                if let Some(v) = self.pad_at(x) {
+                    if v != self.cfg.pad {
+                        self.cfg.pad = v;
+                        self.inval();
+                    }
+                }
+            }
+            Drag::None => {}
+        }
+    }
+
+    /// WM_LBUTTONUP.
+    pub fn click_up(&mut self, x: i32, y: i32) -> Next {
+        if self.drag != Drag::None {
+            self.drag_to(x, y);
+            if self.drag == Drag::Pad {
+                config::set("editor", "padding", &self.cfg.pad.to_string());
+            }
+            self.drag = Drag::None;
+            unsafe { ReleaseCapture() };
+        }
+        Next::None
+    }
+
+    /// WM_MOUSEMOVE.
+    pub fn motion(&mut self, x: i32, y: i32) {
+        if self.drag != Drag::None {
+            self.drag_to(x, y);
+        } else {
+            let h = hit_at(&self.hits, x, y);
+            self.set_hover(h);
+        }
+    }
+
+    /// WM_MOUSELEAVE.
+    pub fn leave(&mut self) {
+        self.tracking = false;
+        self.set_hover(None);
+    }
+
+    /// WM_MOUSEWHEEL. `x`, `y` koordinat klien; `delta` kelipatan 120.
+    /// `ctrl` = MK_CONTROL dari pesan roda (keadaan Ctrl saat pesan dibuat).
+    pub fn wheel(&mut self, x: i32, y: i32, delta: i32, ctrl: bool) {
+        // Settings terbuka: roda menggulir daftar, tidak memperbesar atau menggulir editor.
+        if self.settings_open {
+            self.settings_wheel(delta);
+            return;
+        }
+        if self.diff.is_some() {
+            self.diff_wheel(delta);
+            return;
+        }
+        // Ctrl+roda: zoom isi dokumen, satu langkah per notch.
+        if ctrl && self.is_editor() {
+            if delta != 0 {
+                self.zoom_by(delta.signum());
+            }
+            return;
+        }
+        let g = self.geo;
+        let dpi = self.dpi;
+        let Some(d) = self.doc_mut() else { return };
+        if g.preview.has(x, y) {
+            d.pscroll = (d.pscroll - delta * px(dpi, 48) / 120).max(0);
+        } else if g.editor.has(x, y) {
+            let n = (delta / 40) as isize; // 3 baris per notch
+            let max = d.buf.lines.len().saturating_sub(1) as isize;
+            d.top = (d.top as isize - n).clamp(0, max) as usize;
+            d.top_seg = 0;
+        } else {
+            return;
+        }
+        self.inval();
+    }
+}

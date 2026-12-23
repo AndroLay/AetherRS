@@ -190,7 +190,7 @@ Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `
 | `aethercalc.exe` | 427.0 KB | Calculator (Standard, Scientific, Programmer, Unit Converter) |
 | `aethercopy.exe` | 418.0 KB | Native `CopyFileExW`/`MoveFileWithProgressW` Dialog with throughput graph &amp; Aether Island sync |
 | `aetherclock.exe` | 411.5 KB | Clock (Focus Sessions, World Clock, Timer, Stopwatch, Alarms, adaptive ~0% idle timer) |
-| `aethernotepad.exe` | 401.0 KB | Multi-tab Notepad with Find/Replace, native Go To Line, and session restore |
+| `aethernotepad.exe` | 401.0 KB | Text and Markdown in tabs: live preview, themes, command palette, and notes that are kept without saving |
 | `aetherboot.exe` | 396.0 KB | Session supervisor with automatic Windows Explorer fallback |
 | `aetherpaint.exe` | 390.5 KB | Paint (brushes, shapes, fill, eyedropper, native text/resize dialogs, zoom, PNG/JPG/BMP) |
 | `aethersnip.exe` | 382.0 KB | Snipping Tool (screen &amp; window capture + annotations) |

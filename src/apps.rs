@@ -183,34 +183,9 @@ pub fn exe_path(app: &App) -> PathBuf {
     crate::aether_settings::model::install_dir().join(app.exe)
 }
 
-/// Quillpad, when it is chosen as the text editor (`[apps] editor = quillpad`) and installed.
-fn quillpad() -> Option<PathBuf> {
-    let st = crate::aether_settings::model::Store::new();
-    if !st.get("apps", "editor").is_some_and(|v| v.trim().eq_ignore_ascii_case("quillpad")) {
-        return None;
-    }
-    let usual = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"Programs\Quillpad\quillpad.exe")).filter(|p| p.is_file());
-    usual.or_else(|| {
-        // Installed somewhere else: the path Windows' "Open with" uses.
-        let cmd = crate::reg::get_string(r"Software\Classes\Applications\quillpad.exe\shell\open\command", "")?;
-        let exe = cmd.trim().strip_prefix('"')?.split('"').next()?.to_string();
-        Some(PathBuf::from(exe)).filter(|p| p.is_file())
-    })
-}
-
-/// The program started for `app`: its own exe, or the text editor chosen instead of AetherRS Notepad.
-pub fn run_path(app: &App) -> PathBuf {
-    if app.key == NOTEPAD.key {
-        if let Some(q) = quillpad() {
-            return q;
-        }
-    }
-    exe_path(app)
-}
-
-/// Open a text file in the chosen text editor. False when there is none.
+/// Open a text file in AetherRS Notepad. False when it isn't there.
 pub fn edit_text(path: &str) -> bool {
-    let exe = run_path(&NOTEPAD);
+    let exe = exe_path(&NOTEPAD);
     exe.is_file() && std::process::Command::new(exe).arg(path).spawn().is_ok()
 }
 
@@ -231,7 +206,7 @@ pub fn is_replace_mode(app: &App) -> bool {
 
 /// Switched on AND configured to replace the built-in Windows app (`AetherRS only`).
 pub fn replaces_windows(app: &App) -> bool {
-    (enabled(app) && is_replace_mode(app)) || (app.key == NOTEPAD.key && quillpad().is_some())
+    enabled(app) && is_replace_mode(app)
 }
 
 fn ext_of(path: &str) -> String {
@@ -260,7 +235,7 @@ pub fn open_file(target: &str) -> bool {
         return false;
     }
     let Some(app) = handler_for(t) else { return false };
-    std::process::Command::new(run_path(app)).arg(t).spawn().is_ok()
+    std::process::Command::new(exe_path(app)).arg(t).spawn().is_ok()
 }
 
 /// Launch AetherRS Task Manager when `[apps] taskmgr` replaces Windows Task Manager, falling back to `taskmgr.exe`.
@@ -569,7 +544,7 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
 
     let matched = match_builtin_target(&target_low, &exe_low, resolved_low.as_deref(), &name_low, false)?;
     let p = match matched {
-        BuiltinTarget::App(app) if replaces_windows(app) => run_path(app),
+        BuiltinTarget::App(app) if replaces_windows(app) => exe_path(app),
         BuiltinTarget::Admin(_) if replaces_windows(&ADMIN) => exe_path(&ADMIN),
         BuiltinTarget::Explorer if files_replace_mode() => {
             crate::aether_settings::model::install_dir().join("aetherfiles.exe")
@@ -637,7 +612,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
 
     match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => {
-            let mut cmd = std::process::Command::new(run_path(app));
+            let mut cmd = std::process::Command::new(exe_path(app));
             if app.key == TASKMGR.key {
                 if let Some(a) = args {
                     let al = a.to_ascii_lowercase();
@@ -693,7 +668,7 @@ pub fn open_builtin_by_name(display_name: &str) -> bool {
     };
     match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => {
-            std::process::Command::new(run_path(app)).spawn().is_ok()
+            std::process::Command::new(exe_path(app)).spawn().is_ok()
         }
         BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => std::process::Command::new(exe_path(&ADMIN))
             .arg(format!("--page={page}"))

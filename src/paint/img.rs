@@ -772,7 +772,7 @@ fn stored_turn(frame: &IWICBitmapFrameDecode) -> Option<WICBitmapTransformOption
 pub(crate) fn load_picture(path: &Path) -> Result<Img, LoadError> {
     let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.map_err(|_| LoadError::Unreadable)?;
     let pw = to_wide_z(&path.to_string_lossy());
-    let frame = unsafe { f.CreateDecoderFromFilename(pcw(&pw), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).and_then(|d| d.GetFrame(0)) }
+    let frame = unsafe { crate::picfile::decoder(&f, path).and_then(|d| d.GetFrame(0)) }
         .map_err(|_| LoadError::Unreadable)?;
     let (mut w, mut h) = (0u32, 0u32);
     unsafe { frame.GetSize(&mut w, &mut h) }.map_err(|_| LoadError::Unreadable)?;
