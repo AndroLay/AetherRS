@@ -4,6 +4,12 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### New logo and icons
+- **The AetherRS logo is a kite that is the letter A**: free and light, and its folded peak and two legs make four panes, like a window.
+- All app icons are redrawn as one family, with a separate drawing for small sizes so they stay sharp on the taskbar. Volume Mixer shows sliders, Disk Cleanup a broom, System Tools a gear with a checklist, and Setup has an icon of its own.
+- File Explorer: a yellow folder with three coloured tabs that shine through its glass front.
+- The Start button shows the AetherRS kite instead of four blue panes that looked like the Windows logo.
+
 ### Added
 - Seven languages: English, Bahasa Indonesia, Deutsch, Español, Português (Brasil), Русский and 简体中文. Choose one in Settings › Appearance › Language. A language is one text file in the `lang` folder; texts without a translation stay in English.
 - Snipping Tool: copy text out of a picture. The Text button (Ctrl+T) marks the words; drag to select, then copy. It uses the recognizer that comes with Windows, and nothing leaves the PC.

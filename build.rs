@@ -167,7 +167,7 @@ fn main() {
         ("aether", "AetherRS command for terminals and AI agents"),
     ] {
         let rc = out_dir.join(format!("{bin}_ver.rc"));
-        // File Explorer gets the authentic Windows File Explorer folder icon; other shell binaries get the AetherRS logo.
+        // File Explorer has an icon of its own; other shell binaries get the AetherRS logo.
         let ico = if bin == "aetherfiles" {
             manifest_dir.join("assets").join("icons").join("aetherfiles.ico")
         } else {

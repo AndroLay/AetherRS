@@ -263,7 +263,7 @@ flowchart TB
 ├── scripts/
 │   ├── build-module.ps1            # Build & package any standalone app (.zip + SHA256SUMS.txt)
 │   ├── pack-installer.ps1          # Pack standalone install\AetherRS-Setup.exe
-│   ├── gen-icons.ps1               # Regenerate embedded multi-res .ico resources
+│   ├── icons/make.py               # Draws the logo and all app icons (.ico, .png, .svg)
 │   └── smoke-test.ps1              # Automated 16-app GUI smoke test suite
 ├── docs/
 │   ├── ARCHITECTURE.md             # Modular Cargo Workspace architecture & boundaries

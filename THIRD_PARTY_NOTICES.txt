@@ -65,7 +65,7 @@ trademarks of Microsoft Corporation. All other third-party product names and
 trademarks belong to their respective owners and are referenced solely for
 descriptive compatibility. All icons and visual assets in `assets/` are
 original AetherRS artwork generated programmatically by
-`assets/logo/gen-logo.ps1` and `scripts/gen-icons.ps1`.
+`scripts/icons/make.py`.
 
 GeoNames (data/cities.txt)
 Place names, positions and time zones: https://www.geonames.org

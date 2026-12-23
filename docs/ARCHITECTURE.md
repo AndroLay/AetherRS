@@ -44,7 +44,7 @@ aether-rs/
 ├── scripts/
 │   ├── build-module.ps1           # Build & package any standalone app or all modules
 │   ├── pack-installer.ps1         # Bundle full suite into AetherRS-Setup.exe
-│   ├── gen-icons.ps1              # Regenerate embedded Win32 icons
+│   ├── icons/make.py              # Draws the logo and all app icons
 │   └── smoke-test.ps1             # Non-destructive runtime smoke tests
 ├── docs/
 │   ├── ARCHITECTURE.md            # This document

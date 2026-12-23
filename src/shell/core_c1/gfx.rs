@@ -86,14 +86,44 @@ pub fn create_formats() {
     TF_MEDC.replace(make_format(T, sf(15.0), SB, true));
 }
 
-/// `CreateTarget` (:367-385): render target DC perangkat lunak + kuas warna dan gradien logo Start.
+/// The logo of the Start button as Direct2D shapes, each with its own gradient. Empty when Direct2D refuses one of them.
+fn start_mark(
+    d2d: &windows::Win32::Graphics::Direct2D::ID2D1Factory,
+    rt: &windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget,
+) -> Vec<(windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush)> {
+    use windows::Win32::Graphics::Direct2D::Common::*;
+    use windows::Win32::Graphics::Direct2D::*;
+    let at = |p: (f32, f32)| windows_numerics::Vector2 { X: p.0, Y: p.1 };
+    let color = |c: u32| rgba((c >> 16 & 255) as _, (c >> 8 & 255) as _, (c & 255) as _, 1.0);
+    let pane = |p: &super::start_mark::Pane| -> windows::core::Result<_> {
+        unsafe {
+            let shape = d2d.CreatePathGeometry()?;
+            let sink = shape.Open()?;
+            sink.BeginFigure(at(p.outline[0]), D2D1_FIGURE_BEGIN_FILLED);
+            for &q in &p.outline[1..] {
+                sink.AddLine(at(q));
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            let stops = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: color(p.colors.0) },
+                D2D1_GRADIENT_STOP { position: 1.0, color: color(p.colors.1) },
+            ];
+            let stops = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: at(p.from), endPoint: at(p.to) };
+            Ok((shape, rt.CreateLinearGradientBrush(&ends, None, &stops)?))
+        }
+    };
+    super::start_mark::PANES.iter().map(pane).collect::<windows::core::Result<Vec<_>>>().unwrap_or_default()
+}
+
+/// `CreateTarget` (:367-385): render target DC perangkat lunak + kuas warna dan logo Start.
 pub fn create_target() -> bool {
     use windows::Win32::Graphics::Direct2D::Common::*;
     use windows::Win32::Graphics::Direct2D::*;
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-    use super::state::{D2D, START_BRUSH, START_STOPS};
-    START_BRUSH.replace(None);
-    START_STOPS.replace(None);
+    use super::state::{D2D, START_MARK};
+    START_MARK.borrow_mut().clear();
     BR.replace(None);
     RT.replace(None);
     let Some(d2d) = D2D.borrow().as_ref().cloned() else { return false };
@@ -109,18 +139,7 @@ pub fn create_target() -> bool {
         rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         let c = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
         BR.replace(rt.CreateSolidColorBrush(&c, None).ok());
-        let st = [
-            D2D1_GRADIENT_STOP { position: 0.0, color: rgba(64, 196, 255, 1.0) },
-            D2D1_GRADIENT_STOP { position: 1.0, color: rgba(0, 92, 204, 1.0) },
-        ];
-        if let Ok(stops) = rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) {
-            let lp = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
-                endPoint: windows_numerics::Vector2 { X: 1.0, Y: 1.0 },
-            };
-            START_BRUSH.replace(rt.CreateLinearGradientBrush(&lp, None, &stops).ok());
-            START_STOPS.replace(Some(stops));
-        }
+        START_MARK.replace(start_mark(&d2d, &rt));
     }
     RT.replace(Some(rt));
     RT_GEN.set(RT_GEN.get() + 1);

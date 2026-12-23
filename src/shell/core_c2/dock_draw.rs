@@ -1,28 +1,21 @@
 ﻿// ---------------------------------------------------------------- gambar (C++ 1854-2002)
 
-/// Crisp authentic Windows 11 4-pane Start button logo (pixel-aligned 2x2 grid with signature
-/// luminous sky-to-azure blue gradient across the four panes).
+/// The AetherRS logo on the Start button, `s` pixels high and centred on (`cx`, `cy`).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
-    let sz = (s * 0.88).round().max(12.0);
-    let gap = (sz * 0.095).round().max(1.5);
-    let pane = ((sz - gap) * 0.5).floor().max(4.0);
-    let total = pane * 2.0 + gap;
-    let x0 = (cx - total * 0.5).round();
-    let y0 = (cy - total * 0.5).round();
-    let x1 = x0 + pane + gap;
-    let y1 = y0 + pane + gap;
-    let rad = (pane * 0.14).clamp(0.8, 2.0);
-
-    // Authentic Windows 11 4-pane blue gradient palette (top-left lightest sky -> bottom-right rich azure)
-    let c_tl = rgba(76, 206, 255, 1.0);
-    let c_tr = rgba(36, 178, 255, 1.0);
-    let c_bl = rgba(18, 150, 245, 1.0);
-    let c_br = rgba(0, 120, 212, 1.0);
-
-    fill_rr(x0, y0, x0 + pane, y0 + pane, rad, c_tl, 1.0);
-    fill_rr(x1, y0, x1 + pane, y0 + pane, rad, c_tr, 1.0);
-    fill_rr(x0, y1, x0 + pane, y1 + pane, rad, c_bl, 1.0);
-    fill_rr(x1, y1, x1 + pane, y1 + pane, rad, c_br, 1.0);
+    let rt_g = RT.borrow();
+    let Some(rt) = rt_g.as_ref() else { return };
+    let (l, t, r, b) = super::start_mark::BOUNDS;
+    let k = s / (b - t);
+    let place = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: cx - (l + r) * 0.5 * k, M32: cy - (t + b) * 0.5 * k };
+    unsafe {
+        let mut before = Matrix3x2::default();
+        rt.GetTransform(&mut before);
+        rt.SetTransform(&(place * before));
+        for (shape, brush) in START_MARK.borrow().iter() {
+            rt.FillGeometry(shape, brush, None::<&ID2D1Brush>);
+        }
+        rt.SetTransform(&before);
+    }
 }
 
 /// `DrawTaskView` (:1875-1887): tiga jendela sejajar (gaya Mission Control). Warna mengikuti `PALETTE.glyph`.
