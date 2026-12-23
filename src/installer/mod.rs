@@ -157,6 +157,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aetheradmin.exe",
     "aethersearch.exe",
     "aethercam.exe",
+    "aetherrecorder.exe",
     "aethersetup.exe",
     "lang\\de.txt",
     "lang\\es.txt",
@@ -235,7 +236,8 @@ impl InstallModules {
             | "aetherpaint.exe"
             | "aethervolmixer.exe"
             | "aetheradmin.exe"
-            | "aethercam.exe" => self.apps,
+            | "aethercam.exe"
+            | "aetherrecorder.exe" => self.apps,
             _ => true,
         }
     }

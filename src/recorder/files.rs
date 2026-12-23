@@ -1,0 +1,112 @@
+//! Files of the Sound Recorder: where recordings are, their names, and the texts shown for them.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const TYPES: &[&str] = &["m4a", "wav", "mp3", "aac", "wma", "flac"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub path: PathBuf,
+    pub name: String,
+    pub when: SystemTime,
+    /// Not known yet = None.
+    pub seconds: Option<f64>,
+}
+
+/// `Documents\Sound Recordings`, the folder of the Windows app, so its recordings show too.
+pub fn folder() -> PathBuf {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    // SAFETY: the returned string is copied and freed.
+    let docs = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok().map(|p| {
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as _));
+            PathBuf::from(s)
+        })
+    };
+    docs.filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Documents"))
+        .join("Sound Recordings")
+}
+
+/// Recordings in `dir`, newest first.
+pub fn list(dir: &Path) -> Vec<Item> {
+    let mut v: Vec<Item> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() || !TYPES.contains(&ext.as_str()) {
+                return None;
+            }
+            Some(Item { name: path.file_stem()?.to_string_lossy().into_owned(), when: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path, seconds: None })
+        })
+        .collect();
+    v.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
+    v
+}
+
+/// First free name: `Recording.m4a`, `Recording (2).m4a`, ...
+pub fn free_name(dir: &Path) -> PathBuf {
+    (1..).map(|n| dir.join(if n == 1 { "Recording.m4a".to_string() } else { format!("Recording ({n}).m4a") })).find(|p| !p.exists()).unwrap_or_default()
+}
+
+/// Why a name can't be used, None = fine.
+pub fn name_problem(name: &str) -> Option<&'static str> {
+    let n = name.trim();
+    let base = n.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit() && base.as_bytes()[3] != b'0');
+    if n.is_empty() {
+        Some("Enter a name")
+    } else if n.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c)) {
+        Some("A name can't contain \\ / : * ? \" < > |")
+    } else if n.ends_with('.') || device || n.chars().count() > 200 {
+        Some("Windows doesn't allow this name")
+    } else {
+        None
+    }
+}
+
+/// Rename and keep the file type. Never replaces another file.
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, &'static str> {
+    if let Some(p) = name_problem(name) {
+        return Err(p);
+    }
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let to = path.with_file_name(format!("{}{ext}", name.trim()));
+    if to == path {
+        return Ok(to);
+    }
+    // Only upper and lower case changed: the "other" file is this one.
+    let same = to.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
+    if to.exists() && !same {
+        return Err("There is already a recording with this name");
+    }
+    std::fs::rename(path, &to).map(|()| to).map_err(|_| "The recording could not be renamed")
+}
+
+/// `0:07`, `12:30`, `1:02:03`.
+pub fn time_text(seconds: f64) -> String {
+    let s = if seconds.is_finite() { seconds.max(0.0) as u64 } else { 0 };
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Fit a picture of any length into `n` bars; each shows its loudest moment.
+pub fn fit(bars: &[f32], n: usize) -> Vec<f32> {
+    if bars.is_empty() || n == 0 {
+        return vec![0.0; n];
+    }
+    (0..n)
+        .map(|i| {
+            let a = i * bars.len() / n;
+            let b = ((i + 1) * bars.len() / n).max(a + 1).min(bars.len());
+            bars[a.min(bars.len() - 1)..b].iter().copied().fold(0.0, f32::max)
+        })
+        .collect()
+}

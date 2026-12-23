@@ -165,10 +165,9 @@ pub fn on_timer(id: i32) {
             mica_reload_wallpaper_if_changed(false, true);
         }
         T_FSSTART => {
-            kill_timer(T_FSSTART); // indeks berkas dimulai 60 s setelah jendela tampil
-            fs_start();
+            kill_timer(T_FSSTART);
+            // Bring the list of file names up to date in a program of its own. Start's own index opens with the first search.
             crate::pcindex::build_aside();
-            trim_soon();
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),
@@ -1838,6 +1837,7 @@ pub fn w_win_main() -> i32 {
     st_idx_register_notify();
     st_idx_refresh_now();
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
+    set_timer(T_FSSTART, 60_000);
     clock_update();
     net_init();
     net_update();

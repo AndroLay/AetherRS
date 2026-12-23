@@ -166,13 +166,21 @@ pub const CAMERA: App = App {
     types: &[],
 };
 
+pub const RECORDER: App = App {
+    key: "recorder",
+    exe: "aetherrecorder.exe",
+    name: "AetherRS Sound Recorder",
+    desc: "Record the microphone and play the recordings.",
+    types: &[],
+};
+
 /// File-handling apps registered in HKCU (Open with + Default apps).
 pub const APPS: &[&App] = &[&PHOTOS, &MEDIA, &NOTEPAD];
 
 /// All AetherRS replacement apps (including utility apps without file associations).
 pub const ALL_APPS: &[&App] = &[
     &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &PAINT, &VOLMIXER, &COPY_DLG, &ADMIN,
-    &SEARCH, &CAMERA,
+    &SEARCH, &CAMERA, &RECORDER,
 ];
 
 const CLASSES: &str = r"Software\Classes";
@@ -489,6 +497,15 @@ fn match_builtin_target(
         || name_low == "camera"
     {
         return Some(BuiltinTarget::App(&CAMERA));
+    }
+
+    if is_leaf("sound recorder.lnk")
+        || is_leaf("soundrecorder.exe")
+        || contains("microsoft.windowssoundrecorder")
+        || target_low.starts_with("ms-callrecording:")
+        || matches!(name_low, "sound recorder" | "voice recorder")
+    {
+        return Some(BuiltinTarget::App(&RECORDER));
     }
 
     if is_leaf("file explorer.lnk")

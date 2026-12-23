@@ -81,6 +81,8 @@ pub mod updates;
 /// Fast File Search (`aethersearch.exe`).
 pub mod fastsearch;
 pub mod pcindex;
+/// Sound Recorder (`aetherrecorder.exe`).
+pub mod recorder;
 /// Camera (`aethercam.exe`).
 pub mod camera;
 /// Per-user Installer & Uninstaller (`aethersetup.exe`).

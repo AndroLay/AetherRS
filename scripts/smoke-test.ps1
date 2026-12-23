@@ -66,6 +66,7 @@ $cases = @(
     @{ Exe = 'aetheradmin.exe';    Args = @() },
     @{ Exe = 'aethersearch.exe';   Args = @("--root=$sb") },
     @{ Exe = 'aethercam.exe';      Args = @("--no-hw") },
+    @{ Exe = 'aetherrecorder.exe'; Args = @("--no-hw", "--folder=$env:TEMP\AetherRS-recorder-smoke") },
     @{ Exe = 'aethersetup.exe';    Args = @("--dry-run") }
 )
 

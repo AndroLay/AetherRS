@@ -317,6 +317,22 @@ public static class AetherIconGen {
         }
     }
 
+    // 8b. Sound Recorder (aetherrecorder.ico): red disc + white microphone
+    static void DrawRecorder(Graphics g, bool small) {
+        using (var disc = Grad(30, 20, 226, 236, "#F87171", "#B91C1C")) {
+            g.FillEllipse(disc, 20, 20, 216, 216);
+        }
+        using (var white = new SolidBrush(C("#FFFFFF"))) {
+            FillRR(g, white, 102, 58, 52, 88, 26);
+            FillRR(g, white, small ? 118 : 121, 164, small ? 20 : 14, 28, 4);
+            FillRR(g, white, 94, 188, 68, small ? 18 : 14, 7);
+        }
+        using (var arc = new Pen(C("#FFFFFF"), small ? 18f : 13f)) {
+            arc.StartCap = LineCap.Round; arc.EndCap = LineCap.Round;
+            g.DrawArc(arc, 80, 78, 96, 92, 0, 180);
+        }
+    }
+
     // 9. Fast File Search (aethersearch.ico): glowing cyan-blue glass magnifier + metallic handle
     static void DrawSearch(Graphics g, bool small) {
         using (var h = new Pen(Grad(154, 154, 230, 230, "#475569", "#1E293B"), small ? 34f : 26f)) {
@@ -473,6 +489,7 @@ public static class AetherIconGen {
             Tuple.Create("aethersnip.ico",     (Action<Graphics, bool>)DrawSnip),
             Tuple.Create("aetherpaint.ico",    (Action<Graphics, bool>)DrawPaint),
             Tuple.Create("aethercam.ico",      (Action<Graphics, bool>)DrawCam),
+            Tuple.Create("aetherrecorder.ico", (Action<Graphics, bool>)DrawRecorder),
             Tuple.Create("aethersearch.ico",   (Action<Graphics, bool>)DrawSearch),
             Tuple.Create("aetherphotos.ico",   (Action<Graphics, bool>)DrawPhotos),
             Tuple.Create("aethermedia.ico",    (Action<Graphics, bool>)DrawMedia),

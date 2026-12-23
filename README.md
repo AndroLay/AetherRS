@@ -184,6 +184,7 @@ Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `
 | `aethersetup.exe` | 517.5 KB | Per-user Setup &amp; Uninstaller stub (packs all 24 binaries into `AetherRS-Setup.exe`, 14.41 MB) |
 | `aethercleanup.exe` | 496.5 KB | Disk Cleanup &amp; Storage analyzer (no UAC required) |
 | `aethergov.exe` | 487.5 KB | Non-admin EcoQoS / memory / GPU background resource governor (fullscreen-aware) |
+| `aetherrecorder.exe` | — | Sound Recorder: microphone to M4A, playback, speed, rename |
 | `aethercam.exe` | 485.5 KB | Camera preview &amp; photo capture (Media Foundation) |
 | `aethersearch.exe` | 484.5 KB | Fast File Search (`Win+Shift+F`) with `ext:`/`size:`/`folder:` operators &amp; persistent index |
 | `aetheradmin.exe` | 443.0 KB | Admin Tools (Services, Event Viewer, Registry with native Win32 modal editor, Devices, Disks) |

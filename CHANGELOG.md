@@ -27,6 +27,10 @@ All notable changes to **AetherRS** are documented in this file.
 - Messages from tray icons show as notifications, and a click goes back to the app.
 - Apps that ask Windows whether notifications are welcome get a real answer. Before, they were told something that doesn't exist, and many stayed silent. AetherRS' own notification sound was silent for the same reason.
 
+### Sound Recorder
+- New app, laid out like the one in Windows 11: record the microphone, pause, play with a picture of the sound, change the speed, rename and delete. Recordings are M4A files in `Documents\Sound Recordings`, the folder of the Windows app, so older recordings show too.
+- Closing the window, or shutting down the PC, completes a running recording. When the microphone is unplugged, everything until then is kept.
+
 ### Updates
 - New page in Settings: **Updates**. It looks for Windows updates and for newer versions of your apps, and installs them with progress. Windows asks for permission before Windows updates are installed.
 - Start and Win+X offer "Update and restart" and "Update and shut down" while an update waits for a restart.

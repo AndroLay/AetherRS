@@ -1261,6 +1261,7 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
         "aetheradmin.exe",
         "aethersearch.exe",
         "aethercam.exe",
+        "aetherrecorder.exe",
         "aethersettings.exe",
     ];
     // Ask editor apps to close gracefully via WM_CLOSE first so unsaved work is protected.

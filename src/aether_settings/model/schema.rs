@@ -92,6 +92,7 @@ pub enum AppMod {
     Admin,
     Search,
     Camera,
+    Recorder,
 }
 
 pub const ALL_APP_MODS: &[AppMod] = &[
@@ -109,6 +110,7 @@ pub const ALL_APP_MODS: &[AppMod] = &[
     AppMod::Admin,
     AppMod::Search,
     AppMod::Camera,
+    AppMod::Recorder,
 ];
 
 impl AppMod {
@@ -128,6 +130,7 @@ impl AppMod {
             AppMod::Admin => "admin",
             AppMod::Search => "search",
             AppMod::Camera => "camera",
+            AppMod::Recorder => "recorder",
         }
     }
 
@@ -147,6 +150,7 @@ impl AppMod {
             AppMod::Admin => "System Tools",
             AppMod::Search => "Fast File Search",
             AppMod::Camera => "Camera",
+            AppMod::Recorder => "Sound Recorder",
         }
     }
 
@@ -166,6 +170,7 @@ impl AppMod {
             AppMod::Admin => "aetheradmin.exe",
             AppMod::Search => "aethersearch.exe",
             AppMod::Camera => "aethercam.exe",
+            AppMod::Recorder => "aetherrecorder.exe",
         }
     }
 
@@ -186,6 +191,7 @@ impl AppMod {
             AppMod::Admin => &["mmc.exe", "regedit.exe"],
             AppMod::Search => &["SearchHost.exe"],
             AppMod::Camera => &["WindowsCamera.exe"],
+            AppMod::Recorder => &["VoiceRecorder.exe"],
         }
     }
 }
@@ -897,6 +903,7 @@ pub fn pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::Photos), "Photos", "View and crop pictures").g("Media"),
                 smart(ModuleId::App(AppMod::Media), "Media Player", "Music and videos").g("Media"),
                 smart(ModuleId::App(AppMod::Camera), "Camera", "Take photos and videos").g("Media"),
+                smart(ModuleId::App(AppMod::Recorder), "Sound Recorder", "Record and play voice notes").g("Media"),
                 smart(ModuleId::App(AppMod::Paint), "Paint", "Draw and edit images").g("Media"),
                 smart(ModuleId::App(AppMod::VolMixer), "Volume Mixer", "Set the volume of each app").g("Media"),
                 smart(ModuleId::App(AppMod::Notepad), "Notepad", "Text and code in tabs").g("Everyday"),

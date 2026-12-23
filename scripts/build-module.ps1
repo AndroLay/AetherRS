@@ -35,6 +35,7 @@ $catalog = [ordered]@{
     "paint"      = @{ Name = "AetherRS-Paint";      Pkg = "aether-rs";               Bins = @("aetherpaint"); Desc = "Lightweight Direct2D Paint" }
     "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-rs";               Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
     "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-rs";               Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }
+    "recorder"   = @{ Name = "AetherRS-SoundRecorder"; Pkg = "aether-rs";            Bins = @("aetherrecorder"); Desc = "Sound Recorder" }
     "camera"     = @{ Name = "AetherRS-Camera";     Pkg = "aether-rs";               Bins = @("aethercam"); Desc = "Native Media Foundation Camera" }
     "island-ctl" = @{ Name = "AetherRS-Island-CTL"; Pkg = "aether-island-ctl"; Bins = @("aether-island-ctl"); Desc = "CLI bridge to publish builds, Git, Docker, and AI agent activities to Aether Island" }
 }

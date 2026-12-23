@@ -548,7 +548,7 @@ fn skip_helper_exe(stem_low: &str) -> bool {
             | "updater" | "crashhandler" | "aethershell" | "aetherboot" | "aethergov"
             | "aetherguard" | "aetherfiles" | "aethersetup" | "aethercopy" | "aethersettings"
             | "aethertaskmgr" | "aethervolmixer" | "aetheradmin" | "aethercleanup"
-            | "aethersearch" | "aethercam" | "aethercalc" | "aetherclock" | "explorer"
+            | "aethersearch" | "aethercam" | "aetherrecorder" | "aethercalc" | "aetherclock" | "explorer"
             | "iexplore" | "wmplayer" | "write" | "pbrush" | "cmmgr32" | "table30"
     ) || stem_low.contains("uninst")
         || stem_low.contains("helper")
