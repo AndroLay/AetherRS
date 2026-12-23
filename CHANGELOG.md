@@ -14,6 +14,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Snipping Tool: copy text out of a picture. The Text button (Ctrl+T) marks the words; drag to select, then copy. It uses the recognizer that comes with Windows, and nothing leaves the PC.
 - Search of the whole PC from an index: a search only reads folders that changed since the last one. Used by Fast File Search and by AI agents (`search.find`).
 - Weather and world clocks: search for any city (about 32,000 places, on your PC), or choose Automatic to follow where the PC is.
+- Sound Recorder: natural sound instead of the telephone sound Windows makes for calls, the PC's own sound, or both mixed for karaoke. Click the microphone below the list to choose.
 - AI agents can read the text in a picture, a window or the screen (`snip.text`). You are told when they read a window or the screen.
 
 ### Changed

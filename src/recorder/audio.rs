@@ -13,10 +13,12 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STGM_READ,
 };
 
-/// Speech and music in one channel: what a microphone delivers.
+/// Every sound is brought to this rate. A microphone is one channel, the PC's sound two.
 pub const RATE: u32 = 48_000;
-/// AAC at 128 kbit/s, about 1 MB per minute.
-const AAC_BYTES_PER_S: u32 = 16_000;
+/// AAC at 128 kbit/s for one channel (about 1 MB per minute), 192 for two.
+fn aac_bytes_per_s(ch: usize) -> u32 {
+    if ch == 1 { 16_000 } else { 24_000 }
+}
 /// One bar of the picture per this many frames (20 ms).
 pub const BAR: usize = RATE as usize / 50;
 pub const BARS_PER_S: f64 = 50.0;
@@ -31,6 +33,8 @@ pub enum Trouble {
     Lost,
     /// The file could not be written (no space, no rights).
     File,
+    /// The sound of the speakers can't be recorded.
+    NoPcSound,
     Other(i32),
 }
 
@@ -97,10 +101,24 @@ pub fn microphones() -> Vec<Mic> {
 /// Where the sound comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// None = the microphone Windows uses.
-    Mic(Option<String>),
+    /// A microphone (None = the one Windows uses), and what to do with it.
+    Mic(Option<String>, How),
+    /// Only what the PC plays.
+    Pc,
     /// A made-up tone, for tests and pictures of the window: no device is opened.
     Tone,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    /// As the microphone hears it. Windows and drivers otherwise "clean" the sound for calls: music counts as noise
+    /// there, and what is left sounds like a telephone.
+    #[default]
+    Natural,
+    /// The same, mixed with what the PC plays.
+    WithPc,
+    /// Cleaned up by Windows: good for speech in a noisy room.
+    Voice,
 }
 
 #[derive(Default)]
@@ -201,11 +219,12 @@ impl Drop for Recording {
 struct Writer {
     w: IMFSinkWriter,
     stream: u32,
+    ch: usize,
     frames: i64,
 }
 
 impl Writer {
-    fn open(path: &Path) -> windows::core::Result<Writer> {
+    fn open(path: &Path, ch: usize) -> windows::core::Result<Writer> {
         let url = HSTRING::from(path.to_string_lossy().as_ref());
         let kind = |sub: &windows::core::GUID, per_s: u32| -> windows::core::Result<IMFMediaType> {
             // SAFETY: plain attribute setters on a new object.
@@ -215,7 +234,7 @@ impl Writer {
                 t.SetGUID(&MF_MT_SUBTYPE, sub)?;
                 t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
                 t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
+                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, ch as u32)?;
                 t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, per_s)?;
                 Ok(t)
             }
@@ -228,12 +247,12 @@ impl Writer {
                 a.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
             }
             let w = MFCreateSinkWriterFromURL(&url, None, a.as_ref())?;
-            let stream = w.AddStream(&kind(&MFAudioFormat_AAC, AAC_BYTES_PER_S)?)?;
-            let pcm = kind(&MFAudioFormat_PCM, RATE * 2)?;
-            pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
+            let stream = w.AddStream(&kind(&MFAudioFormat_AAC, aac_bytes_per_s(ch))?)?;
+            let pcm = kind(&MFAudioFormat_PCM, RATE * 2 * ch as u32)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2 * ch as u32)?;
             w.SetInputMediaType(stream, &pcm, None)?;
             w.BeginWriting()?;
-            Ok(Writer { w, stream, frames: 0 })
+            Ok(Writer { w, stream, ch, frames: 0 })
         }
     }
 
@@ -242,7 +261,8 @@ impl Writer {
             return Ok(());
         }
         let time = |f: i64| f * 10_000_000 / RATE as i64;
-        let (t0, t1) = (time(self.frames), time(self.frames + pcm.len() as i64));
+        let n = (pcm.len() / self.ch) as i64;
+        let (t0, t1) = (time(self.frames), time(self.frames + n));
         // SAFETY: the buffer has room for all samples and is locked for the copy.
         unsafe {
             let bytes = (pcm.len() * 2) as u32;
@@ -258,7 +278,7 @@ impl Writer {
             s.SetSampleDuration(t1 - t0)?;
             self.w.WriteSample(self.stream, &s)?;
         }
-        self.frames += pcm.len() as i64;
+        self.frames += n;
         Ok(())
     }
 
@@ -292,12 +312,13 @@ impl Meter {
 struct Input {
     client: IAudioClient,
     capture: IAudioCaptureClient,
+    ch: usize,
+    raw: bool,
 }
 
 impl Input {
-    fn open(id: Option<&str>) -> windows::core::Result<Input> {
-        let fmt = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 2, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
-        // SAFETY: COM is ready on this thread; fmt and the id live for the calls.
+    fn microphone(id: Option<&str>, natural: bool) -> windows::core::Result<Input> {
+        // SAFETY: COM is ready on this thread; the id lives for the call.
         unsafe {
             let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             // A microphone chosen earlier may be gone: use the one Windows uses then.
@@ -306,12 +327,49 @@ impl Input {
                 Some(d) => d,
                 None => en.GetDefaultAudioEndpoint(eCapture, eConsole)?,
             };
-            let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
-            let flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10_000_000, 0, &fmt, None)?;
-            let capture: IAudioCaptureClient = client.GetService()?;
-            Ok(Input { client, capture })
+            if natural {
+                match Self::open(&dev, 1, 0, true) {
+                    Ok(i) => return Ok(i),
+                    // Not every driver offers it. The normal way still works then.
+                    Err(e) => crate::log::log(&format!("sound recorder: no unprocessed sound from this microphone (0x{:08X})", e.code().0)),
+                }
+            }
+            Self::open(&dev, 1, 0, false)
         }
+    }
+
+    /// What the speakers get.
+    fn pc() -> windows::core::Result<Input> {
+        // SAFETY: COM is ready on this thread.
+        unsafe {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            Self::open(&en.GetDefaultAudioEndpoint(eRender, eConsole)?, 2, AUDCLNT_STREAMFLAGS_LOOPBACK, false)
+        }
+    }
+
+    unsafe fn open(dev: &IMMDevice, ch: u16, extra: u32, raw: bool) -> windows::core::Result<Input> {
+        let block = 2 * ch;
+        let fmt = WAVEFORMATEX { wFormatTag: 1, nChannels: ch, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * block as u32, nBlockAlign: block, wBitsPerSample: 16, cbSize: 0 };
+        let client: IAudioClient2 = dev.Activate(CLSCTX_ALL, None)?;
+        if raw {
+            let p = AudioClientProperties {
+                cbSize: std::mem::size_of::<AudioClientProperties>() as u32,
+                bIsOffload: false.into(),
+                eCategory: AudioCategory_Other,
+                Options: AUDCLNT_STREAMOPTIONS_RAW,
+            };
+            client.SetClientProperties(&p)?;
+        }
+        let client: IAudioClient = client.cast()?;
+        let flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | extra;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10_000_000, 0, &fmt, None)?;
+        let capture: IAudioCaptureClient = client.GetService()?;
+        Ok(Input { client, capture, ch: ch as usize, raw })
+    }
+
+    fn run(&self, on: bool) -> windows::core::Result<()> {
+        // SAFETY: initialized client.
+        unsafe { if on { self.client.Start() } else { self.client.Stop() } }
     }
 
     /// Everything captured since the last call.
@@ -323,9 +381,9 @@ impl Input {
                 let (mut n, mut flags) = (0u32, 0u32);
                 self.capture.GetBuffer(&mut data, &mut n, &mut flags, None, None)?;
                 if data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                    out.resize(out.len() + n as usize, 0);
+                    out.resize(out.len() + n as usize * self.ch, 0);
                 } else {
-                    out.extend_from_slice(std::slice::from_raw_parts(data as *const i16, n as usize));
+                    out.extend_from_slice(std::slice::from_raw_parts(data as *const i16, n as usize * self.ch));
                 }
                 self.capture.ReleaseBuffer(n)?;
             }
@@ -334,38 +392,149 @@ impl Input {
     }
 }
 
+/// The PC's sound on its way into the mix. Windows delivers it only while something plays and not in step with the
+/// microphone, so a short reserve is kept and gaps are filled with silence.
+#[derive(Default)]
+pub struct Reserve {
+    q: std::collections::VecDeque<i16>,
+    flowing: bool,
+}
+
+impl Reserve {
+    /// 40 ms, two channels.
+    const LOW: usize = RATE as usize / 25 * 2;
+    /// More than 300 ms means the two clocks drifted apart or the PC was busy.
+    const HIGH: usize = RATE as usize / 10 * 3 * 2;
+
+    pub fn put(&mut self, pcm: &[i16]) {
+        self.q.extend(pcm);
+        if self.q.len() > Self::HIGH {
+            let extra = self.q.len() - Self::LOW;
+            self.q.drain(..extra);
+        }
+    }
+
+    /// Exactly `frames` frames, two channels.
+    pub fn take(&mut self, frames: usize, out: &mut Vec<i16>) {
+        let want = frames * 2;
+        self.flowing |= self.q.len() >= Self::LOW;
+        let have = if self.flowing { want.min(self.q.len()) } else { 0 };
+        out.extend(self.q.drain(..have));
+        if have < want {
+            self.flowing = false;
+            out.resize(out.len() + want - have, 0);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Reserve::default();
+    }
+}
+
+/// Loud parts are rounded off instead of cut.
+fn round_off(x: f32) -> i16 {
+    let a = x.abs();
+    let y = if a <= 0.8 { a } else { 0.8 + 0.2 * ((a - 0.8) / 0.2).tanh() };
+    (y * x.signum() * 32767.0) as i16
+}
+
+/// One channel of voice over two channels of music.
+pub fn mix(mic: &[i16], pc: &[i16], out: &mut Vec<i16>) {
+    let f = |v: i16| v as f32 / 32768.0;
+    out.extend(mic.iter().zip(pc.chunks_exact(2)).flat_map(|(&m, p)| [round_off(f(m) + f(p[0]) * 0.8), round_off(f(m) + f(p[1]) * 0.8)]));
+}
+
+/// Unprocessed microphones often sit a little off the middle line, which would click at every cut.
+#[derive(Default)]
+struct Middle {
+    x: f32,
+    y: f32,
+}
+
+impl Middle {
+    fn run(&mut self, pcm: &mut [i16]) {
+        for v in pcm {
+            let x = *v as f32;
+            self.y = x - self.x + 0.998 * self.y;
+            self.x = x;
+            *v = self.y.clamp(-32768.0, 32767.0) as i16;
+        }
+    }
+}
+
 fn record(path: &Path, from: &Source, s: &Shared) -> Result<(), Trouble> {
-    let mut input = match from {
-        Source::Mic(id) => Some(Input::open(id.as_deref()).map_err(|e| trouble(&e))?),
-        Source::Tone => None,
+    let no_pc = |e: windows::core::Error| {
+        crate::log::log(&format!("sound recorder: the PC's sound can't be recorded (0x{:08X})", e.code().0));
+        Trouble::NoPcSound
     };
-    let mut w = Writer::open(path).map_err(|_| Trouble::File)?;
-    if let Some(i) = &input {
-        // SAFETY: initialized client.
-        unsafe { i.client.Start() }.map_err(|e| trouble(&e))?;
+    let (mic, mut pc) = match from {
+        Source::Mic(id, how) => {
+            let mic = Input::microphone(id.as_deref(), *how != How::Voice).map_err(|e| trouble(&e))?;
+            (Some(mic), if *how == How::WithPc { Some(Input::pc().map_err(no_pc)?) } else { None })
+        }
+        Source::Pc => (None, Some(Input::pc().map_err(no_pc)?)),
+        Source::Tone => (None, None),
+    };
+    let ch = if pc.is_some() { 2 } else { 1 };
+    let mut w = Writer::open(path, ch).map_err(|_| Trouble::File)?;
+    if let Some(i) = &pc {
+        i.run(true).map_err(no_pc)?;
+    }
+    if let Some(i) = &mic {
+        i.run(true).map_err(|e| trouble(&e))?;
     }
     s.started.store(true, Ordering::SeqCst);
     let mut meter = Meter::default();
-    let (mut pcm, mut was_paused, mut tone) = (Vec::<i16>::new(), false, 0u64);
+    let (mut pcm, mut voice, mut music, mut was_paused, mut tone) = (Vec::<i16>::new(), Vec::<i16>::new(), Vec::<i16>::new(), false, 0u64);
+    let (mut reserve, mut middle) = (Reserve::default(), Middle::default());
+    // Only the PC's sound: nothing arrives while the PC is silent, so the clock tells how much is due.
+    let mut last = std::time::Instant::now();
+    let mut due = 0.0f64;
     let mut end = Ok(());
     loop {
         let stop = s.stop.load(Ordering::SeqCst);
         let paused = s.paused.load(Ordering::SeqCst);
+        if paused != was_paused {
+            // Sound captured before the pause is still read below.
+            if mic.as_ref().is_some_and(|i| i.run(!paused).is_err()) {
+                end = Err(Trouble::Lost);
+            }
+            if let Some(i) = &pc {
+                let _ = i.run(!paused);
+            }
+        }
         pcm.clear();
-        match &mut input {
-            Some(i) => {
-                if paused != was_paused {
-                    // SAFETY: initialized client. Sound captured before the pause is still read below.
-                    let r = unsafe { if paused { i.client.Stop() } else { i.client.Start() } };
-                    if r.is_err() {
-                        end = Err(Trouble::Lost);
-                    }
-                }
-                if i.read(&mut pcm).is_err() {
-                    end = Err(Trouble::Lost);
+        voice.clear();
+        music.clear();
+        if let Some(i) = &pc {
+            if i.read(&mut music).is_err() {
+                // The output device changed or is gone. With a microphone the recording goes on.
+                pc = None;
+                if mic.is_none() {
+                    end = Err(Trouble::NoPcSound);
                 }
             }
-            None if !paused => {
+            reserve.put(&music);
+            music.clear();
+        }
+        let passed = last.elapsed().as_secs_f64();
+        last = std::time::Instant::now();
+        match (&mic, from) {
+            (Some(i), Source::Mic(_, how)) => {
+                if i.read(&mut voice).is_err() {
+                    end = Err(Trouble::Lost);
+                }
+                if *how != How::Voice {
+                    middle.run(&mut voice);
+                }
+                if ch == 2 {
+                    reserve.take(voice.len(), &mut music);
+                    mix(&voice, &music, &mut pcm);
+                } else {
+                    std::mem::swap(&mut pcm, &mut voice);
+                }
+            }
+            (_, Source::Tone) if !paused => {
                 for _ in 0..BAR {
                     let t = tone as f32 / RATE as f32;
                     let swell = 0.15 + 0.75 * (t * 1.7).sin().abs() * (0.6 + 0.4 * (t * 9.0).sin());
@@ -373,27 +542,47 @@ fn record(path: &Path, from: &Source, s: &Shared) -> Result<(), Trouble> {
                     tone += 1;
                 }
             }
-            None => {}
+            (_, Source::Pc) if !paused => {
+                due += passed * RATE as f64;
+                let n = due as usize;
+                due -= n as f64;
+                reserve.take(n, &mut pcm);
+            }
+            _ => {}
+        }
+        if paused && !was_paused {
+            reserve.clear();
         }
         was_paused = paused;
         if w.write(&pcm).is_err() {
             end = Err(Trouble::File);
         }
-        meter.feed(&pcm, BAR, &mut s.bars.lock().unwrap_or_else(|e| e.into_inner()));
+        meter.feed(&pcm, BAR * ch, &mut s.bars.lock().unwrap_or_else(|e| e.into_inner()));
         s.frames.store(w.frames as u64, Ordering::SeqCst);
         if stop || end.is_err() {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    if let Some(i) = &input {
-        // SAFETY: initialized client; stopping a lost device only fails.
-        let _ = unsafe { i.client.Stop() };
+    for i in [&mic, &pc].into_iter().flatten() {
+        // Stopping a lost device only fails.
+        let _ = i.run(false);
     }
     if w.finish().is_err() {
         return Err(Trouble::File);
     }
     end
+}
+
+/// Can this PC's microphone and speakers be opened that way? Nothing is recorded.
+/// The answer says whether the microphone gives its sound unprocessed.
+pub fn can_open(how: How) -> Result<bool, Trouble> {
+    let _m = Media::start();
+    let raw = Input::microphone(None, how != How::Voice).map_err(|e| trouble(&e))?.raw;
+    if how == How::WithPc {
+        Input::pc().map_err(|_| Trouble::NoPcSound)?;
+    }
+    Ok(raw)
 }
 
 /// Length and picture of a sound file.

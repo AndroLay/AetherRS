@@ -43,6 +43,66 @@ fn a_protected_folder_is_not_the_end() {
     assert_eq!(list_all(&good, Some(&spare)).len(), 2);
 }
 
+/// The PC's sound comes in bursts and with gaps; the mix must always get exactly as much as the microphone gave.
+#[test]
+fn the_pcs_sound_keeps_step_with_the_microphone() {
+    use aether_rs::recorder::audio::{mix, Reserve};
+    let ms = |n: usize| n * 48; // frames
+    let mut r = Reserve::default();
+    let mut out = Vec::new();
+    r.take(ms(20), &mut out);
+    assert_eq!(out, vec![0; ms(20) * 2], "silence while nothing plays");
+    r.put(&vec![7; ms(30) * 2]);
+    out.clear();
+    r.take(ms(20), &mut out);
+    assert!(out.iter().all(|&v| v == 0), "a reserve first, or it would stutter");
+    r.put(&vec![7; ms(30) * 2]);
+    out.clear();
+    r.take(ms(20), &mut out);
+    assert!(out.len() == ms(20) * 2 && out.iter().all(|&v| v == 7));
+    // The rest, then a gap: filled up, never shorter.
+    out.clear();
+    r.take(ms(50), &mut out);
+    assert_eq!((out.len(), out.iter().filter(|&&v| v == 7).count()), (ms(50) * 2, ms(40) * 2));
+    // Far too much does not pile up into a delay.
+    r.put(&vec![9; ms(2000) * 2]);
+    out.clear();
+    r.take(ms(400), &mut out);
+    assert!(out.iter().filter(|&&v| v == 9).count() <= ms(300) * 2);
+
+    let mut m = Vec::new();
+    mix(&[1000, 32000], &[0, 1000, 32000, 32000], &mut m);
+    assert_eq!(m.len(), 4);
+    assert!((m[0] - 1000).abs() < 3 && (m[1] - 1800).abs() < 3, "{m:?}");
+    assert!(m[2] > 31000 && m[3] == m[2], "loud and loud stays in range: {m:?}");
+}
+
+/// Opens this PC's microphone and speakers in every way, without recording: `-- --ignored live_`.
+#[test]
+#[ignore = "needs a microphone"]
+fn live_every_way_can_be_opened() {
+    use aether_rs::recorder::audio::{can_open, How};
+    for how in [How::Natural, How::WithPc, How::Voice] {
+        println!("{how:?}: unprocessed = {}", can_open(how).expect("opens"));
+    }
+}
+
+/// The PC's sound becomes a two-channel file of the right length, also while nothing plays. Only the length is looked
+/// at, and the file is deleted at once.
+#[test]
+#[ignore = "needs speakers"]
+fn live_pc_sound_has_the_right_length() {
+    let p = std::env::temp_dir().join(format!("aether-pc-{}.m4a", std::process::id()));
+    let mut r = Recording::start(&p, Source::Pc);
+    std::thread::sleep(Duration::from_millis(3000));
+    r.stop_now();
+    let (said, read, t) = (r.seconds(), wave(&p, || true).map(|w| w.seconds), r.trouble());
+    let _ = std::fs::remove_file(&p);
+    assert_eq!(t, None);
+    assert!((2.6..3.2).contains(&said), "{said}");
+    assert!((read.expect("readable") - said).abs() < 0.15, "{read:?} {said}");
+}
+
 fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     let t = Instant::now();
     while !ok() {

@@ -34,6 +34,15 @@ use files::{fit, time_text, Item};
 const CLASS: &str = "AetherRSRecorder";
 const REG_WINDOW: &str = "RecorderWindow";
 const REG_MIC: &str = "RecorderMic";
+/// What to record: a number of `MODES`.
+const REG_MODE: &str = "RecorderMode";
+/// Menu text and the short one on the button.
+const MODES: [(&str, &str); 4] = [
+    ("Natural sound, for music and singing", "Natural"),
+    ("Microphone and the PC's sound, for karaoke", "With PC sound"),
+    ("Voice, without background noise", "Voice"),
+    ("Only the PC's sound", "PC sound"),
+];
 const TICK: usize = 1;
 /// A worker has news in `Inbox`.
 const WM_NEWS: u32 = WM_APP + 1;
@@ -135,6 +144,8 @@ struct App {
     job: Arc<AtomicU64>,
     inbox: Arc<Mutex<Inbox>>,
     mic: Option<String>,
+    /// Entry of `MODES`.
+    mode: usize,
     /// Message above the red button, and whether it offers the microphone settings.
     note: Option<(String, bool)>,
     hover: Option<Hit>,
@@ -173,6 +184,7 @@ pub fn trouble_text(t: Trouble, kept: bool) -> (&'static str, bool) {
         Trouble::Lost if kept => ("The microphone was disconnected. The recording until then is saved.", false),
         Trouble::Lost => ("The microphone was disconnected.", false),
         Trouble::File => ("The recording couldn't be saved. The drive may be full or the folder protected.", false),
+        Trouble::NoPcSound => ("The PC's sound couldn't be recorded. Check the output device in Windows.", false),
         Trouble::Other(_) => ("The microphone couldn't be started. Another app may be using it.", false),
     }
 }
@@ -388,7 +400,14 @@ impl App {
         if self.in_spare {
             self.note = Some((BLOCKED.into(), false));
         }
-        let from = if self.test { Source::Tone } else { Source::Mic(self.mic.clone()) };
+        let from = if self.test {
+            Source::Tone
+        } else {
+            match self.mode {
+                3 => Source::Pc,
+                m => Source::Mic(self.mic.clone(), [audio::How::Natural, audio::How::WithPc, audio::How::Voice][m.min(2)]),
+            }
+        };
         self.rec = Some(Recording::start(&files::free_name(&to), from));
         self.saving = false;
         self.sync_timer();
@@ -529,9 +548,16 @@ impl App {
             c.fill(r, 6.0, self.soft(0.08));
         }
         c.text("\u{E720}", &self.fonts.icon, rc(r.left + 4.0, y + 15.0, r.left + 32.0, y + 37.0), sub);
-        let name = self.mic_name();
-        let name = name.as_deref().map(keep).unwrap_or("Default microphone");
-        c.text(name, &self.fonts.small, rc(r.left + 36.0, y + 17.0, r.right - 26.0, y + 37.0), if on { text } else { sub });
+        // What is recorded, then with which microphone.
+        let short = MODES[self.mode].1;
+        let ink = if on { text } else { sub };
+        let sw = c.text_w(short, &self.fonts.small).min(120.0);
+        c.text(short, &self.fonts.small, rc(r.left + 36.0, y + 17.0, r.left + 40.0 + sw, y + 37.0), ink);
+        if self.mode != 3 {
+            let name = self.mic_name();
+            let name = name.as_deref().map(keep).unwrap_or("Default microphone");
+            c.text(name, &self.fonts.small, rc(r.left + 48.0 + sw, y + 17.0, r.right - 26.0, y + 37.0), sub);
+        }
         c.text("\u{E70D}", &self.fonts.icon, rc(r.right - 26.0, y + 15.0, r.right - 4.0, y + 37.0), sub);
         if on {
             hits.push((r, Hit::Mic));
@@ -683,6 +709,10 @@ fn menu(h: HWND, r: Rect, entries: &[(String, bool, bool)]) -> Option<usize> {
         let _ = ClientToScreen(h, &mut pt);
         let m = CreatePopupMenu().ok()?;
         for (i, (t, checked, own)) in entries.iter().enumerate() {
+            if t == "-" {
+                let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+                continue;
+            }
             let _raw = own.then(crate::lang::raw);
             let f = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
             let _ = crate::lang::AppendMenuW(m, f, i + 1, &HSTRING::from(t.as_str()));
@@ -738,9 +768,19 @@ fn act(h: HWND, hit: Hit) {
             let list = audio::microphones();
             MICS.with(|m| *m.borrow_mut() = list.clone());
             let cur = with(|a| a.mic.clone()).flatten();
-            let mut e = vec![("Default microphone".to_string(), cur.is_none(), false)];
+            let mode = with(|a| a.mode).unwrap_or(0);
+            let mut e: Vec<_> = MODES.iter().enumerate().map(|(i, m)| (m.0.to_string(), i == mode, false)).collect();
+            e.push(("-".into(), false, false));
+            e.push(("Default microphone".to_string(), cur.is_none(), false));
             e.extend(list.iter().map(|m| (m.name.clone(), cur.as_deref() == Some(m.id.as_str()), true)));
-            if let Some(i) = menu(h, hit_rect(hit), &e) {
+            let picked = menu(h, hit_rect(hit), &e);
+            if let Some(i) = picked.filter(|i| *i < MODES.len()) {
+                crate::reg::set_our_dword(REG_MODE, i as u32);
+                with(|a| {
+                    a.mode = i;
+                    a.redraw();
+                });
+            } else if let Some(i) = picked.and_then(|i| i.checked_sub(MODES.len() + 1)) {
                 let id = i.checked_sub(1).and_then(|i| list.get(i)).map(|m| m.id.clone());
                 match &id {
                     Some(id) => crate::reg::set_string(crate::reg::OUR_KEY, REG_MIC, id),
@@ -1103,6 +1143,7 @@ pub fn run() -> i32 {
                 job: Arc::new(AtomicU64::new(0)),
                 inbox: Arc::new(Mutex::new(Inbox::default())),
                 mic,
+                mode: if test { 0 } else { (crate::reg::our_dword(REG_MODE) as usize).min(MODES.len() - 1) },
                 note: None,
                 hover: None,
                 drag: false,
