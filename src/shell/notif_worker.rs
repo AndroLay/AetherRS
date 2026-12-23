@@ -771,6 +771,9 @@ fn worker_main() {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+/// Safety net: the whole list is read at least this often.
+const FULL_READ_EVERY_MS: u64 = 120_000;
+
 fn run() {
     let listener = match UserNotificationListener::Current() {
         Ok(l) => l,
@@ -814,19 +817,35 @@ fn run() {
     let mut logged = 0u32;
     let mut last_read: u64;
     let mut idle_wakes = 0u32;
+    // Without the event every write to the database would mean a full read, and a full read writes to it again.
+    let probe = if tok.is_some() { None } else { crate::notif_db::ToastProbe::open_system() };
+    let mut last_stamp: Option<crate::notif_db::Stamp> = None;
+    let mut last_full = 0u64;
+    let mut again = false;
     loop {
+        let mut full = first;
         // Drain any user-dismissed Windows notification IDs cleanly from Action Center too.
         if let Ok(mut rem) = PENDING_WIN_REMOVE.lock() {
             if !rem.is_empty() {
+                full = true;
                 for wid in rem.drain(..) {
                     let _ = listener.RemoveNotification(wid);
                 }
             }
         }
-        let list = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get());
+        // Taken before the read: a toast that arrives during it changes the next stamp.
+        let stamp = probe.as_ref().and_then(|p| p.stamp());
+        full |= stamp.is_none() || stamp != last_stamp || tick().saturating_sub(last_full) > FULL_READ_EVERY_MS;
+        let newer = matches!((stamp, last_stamp), (Some(a), Some(b)) if a.0 > b.0 || a.1 > b.1);
+        last_stamp = stamp;
+        let list = full.then(|| listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.get()));
         last_read = tick();
+        if full {
+            last_full = last_read;
+        }
+        let failed = matches!(list, Some(Err(_)));
         let mut fresh: Vec<NtNotif> = Vec::new();
-        if let Ok(v) = list {
+        if let Some(Ok(v)) = list {
             let n = v.Size().unwrap_or(0);
             let mut now_ids: HashSet<u32> = HashSet::with_capacity(n as usize);
             for i in 0..n {
@@ -866,6 +885,13 @@ fn run() {
                 }
             }
             seen = now_ids;
+        }
+        // The database has a newer toast than the list: look once more on the next round.
+        if failed || (newer && fresh.is_empty() && !again) {
+            last_stamp = None;
+            again = !failed;
+        } else {
+            again = false;
         }
         // Sync NectarLink phone notification history cleanly (bounded head read, mtime-gated, 0% idle CPU).
         poll_nectarlink_history(first, &mut nl_stamp, &mut seen_nl_keys, &mut fresh);
@@ -907,7 +933,8 @@ fn run() {
                 // Satu toast = beberapa tulisan beruntun. Aplikasi lain bisa menulis database puluhan kali per detik
                 // (toast progres; terukur 72/dtk pada 2026-11-19), jadi jeda minimum antar-pembacaan dibuat adaptif:
                 // 1 dtk, naik ke 3 dtk bila 5 kali berturut-turut tidak ada notifikasi baru.
-                let gap: u64 = if idle_wakes >= 5 { 3000 } else { 1000 };
+                // With ToastProbe a check is almost free, so a new toast shows without that long pause.
+                let gap: u64 = if last_stamp.is_some() { 300 } else if idle_wakes >= 5 { 3000 } else { 1000 };
                 let since = tick().saturating_sub(last_read);
                 let pause = if since < gap { gap - since } else { 250 };
                 std::thread::sleep(std::time::Duration::from_millis(pause.max(250)));

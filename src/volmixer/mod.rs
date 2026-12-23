@@ -158,6 +158,11 @@ fn proc_info(pid: u32, px: i32) -> (String, Option<HICON>) {
 }
 
 impl AppState {
+    /// Everything on screen that can change by itself.
+    fn levels(&self) -> Vec<(f32, bool)> {
+        std::iter::once((self.master_vol, self.master_muted)).chain(self.sessions.iter().map(|s| (s.vol, s.muted))).collect()
+    }
+
     fn reload_audio(&mut self) {
         self.sessions.clear();
         self.endpoint = None;
@@ -408,7 +413,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if wp.0 == TIMER_REFRESH {
                 STATE.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
-                        if st.dragging.is_none() {
+                        if st.dragging.is_none() && !IsIconic(h).as_bool() {
+                            let before = st.levels();
                             if let Some(ep) = &st.endpoint {
                                 st.master_vol = ep.GetMasterVolumeLevelScalar().unwrap_or(st.master_vol);
                                 st.master_muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(st.master_muted);
@@ -417,7 +423,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 s.vol = s.simple.GetMasterVolume().unwrap_or(s.vol);
                                 s.muted = s.simple.GetMute().map(|b| b.as_bool()).unwrap_or(s.muted);
                             }
-                            let _ = InvalidateRect(Some(h), None, false);
+                            // Nothing changed: nothing to draw.
+                            if st.levels() != before {
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
                         }
                     }
                 });

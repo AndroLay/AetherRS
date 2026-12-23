@@ -362,7 +362,8 @@ pub fn run_standalone_widgets() -> i32 {
         return 0;
     }
     // The self-test runs on a desktop of its own, next to the running shell.
-    let selftest = cfg!(debug_assertions) && args.iter().any(|a| a == "--selftest");
+    let memtest = cfg!(debug_assertions) && args.iter().any(|a| a == "--memtest");
+    let selftest = memtest || (cfg!(debug_assertions) && args.iter().any(|a| a == "--selftest"));
     if !selftest && full_shell_running() {
         return 0;
     }
@@ -416,6 +417,11 @@ pub fn run_standalone_widgets() -> i32 {
                 std::thread::sleep(std::time::Duration::from_millis(4));
             }
         };
+        if memtest {
+            let ok = memory_selftest(&pump);
+            println!("{}", if ok { "ALL OK" } else { "FAILED" });
+            return if ok { 0 } else { 1 };
+        }
         let a = super::widgets::widgets_selftest(&pump);
         let b = super::overlay::switcher_selftest(&pump);
         println!("{}", if a && b { "ALL OK" } else { "FAILED" });
@@ -441,4 +447,58 @@ pub fn run_standalone_widgets() -> i32 {
         let _ = unsafe { CloseHandle(m) };
     }
     0
+}
+
+/// (private KB, GDI objects, USER objects) of this process.
+#[cfg(debug_assertions)]
+fn footprint() -> (usize, u32, u32) {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS};
+    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: the counters are plain data of the size given; the pseudo handle needs no closing.
+    unsafe {
+        let me = GetCurrentProcess();
+        let _ = GetProcessMemoryInfo(me, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size);
+        (m.PrivateUsage / 1024, GetGuiResources(me, GR_GDIOBJECTS), GetGuiResources(me, GR_USEROBJECTS))
+    }
+}
+
+/// Opens and closes each panel again and again: what is opened must also be given back
+/// (`aetherwidgets.exe --memtest`, on a desktop of its own).
+#[cfg(debug_assertions)]
+fn memory_selftest(pump: &dyn Fn(u64)) -> bool {
+    use super::panel::{panel_close, panel_open, panel_proc};
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(panel_proc),
+        hInstance: HI.get(),
+        lpszClassName: w!("AetherRSShellPanel"),
+        ..Default::default()
+    };
+    unsafe { let _ = RegisterClassExW(&wc); }
+    let mut ok = true;
+    println!("start: {:?}", footprint());
+    for (name, id) in [("Start", PN_START), ("Quick Settings", PN_QS), ("Battery", PN_BATT), ("Calendar", PN_CAL)] {
+        let round = |n: usize| {
+            for _ in 0..n {
+                panel_open(id, 900, 1100);
+                pump(170);
+                panel_close();
+                pump(40);
+            }
+            crate::log::trim_heaps();
+            pump(60);
+            footprint()
+        };
+        let first = round(1);
+        let warm = round(8);
+        let end = round(24);
+        let grew = end.0 as i64 - warm.0 as i64;
+        // The drawing engine keeps up to a few MB more or less from round to round; a real leak adds up.
+        let good = grew < 4096 && end.1 < warm.1 + 12 && end.2 < warm.2 + 12;
+        ok &= good;
+        println!("{} {name}: first {first:?}, after 9 {warm:?}, after 33 {end:?}: {grew:+} KB", if good { "ok  " } else { "FAIL" });
+    }
+    ok
 }

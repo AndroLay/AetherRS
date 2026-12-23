@@ -128,8 +128,9 @@ pub static ST_IDX_DIRTY: AtomicBool = AtomicBool::new(false);
 pub static ST_NOTIFY_ON: AtomicBool = AtomicBool::new(false);
 /// Debounce setelah pemberitahuan perubahan, dalam ms.
 pub const APPIDX_DEBOUNCE_MS: u32 = 1_500;
-/// Pemindaian berkala indeks, dalam ms. Menangkap aplikasi Store/paket yang tidak memberi pemberitahuan.
-pub const APPIDX_POLL_MS: u32 = 60_000;
+/// Safety-net rescan of the app index, in ms. Installs send a notification, and opening Start rescans anyway;
+/// every scan makes Windows look up all packaged apps, so it must not run all day.
+pub const APPIDX_POLL_MS: u32 = 600_000;
 /// SHCNE_ALLEVENTS (nilai sama dengan desk_icons.rs).
 const ST_SHCNE_ALL: i32 = 0x7FFF_FFFF;
 pub static ST_HITS: SyncCell<RefCell<Vec<StHit>>> = SyncCell::new(RefCell::new(Vec::new()));

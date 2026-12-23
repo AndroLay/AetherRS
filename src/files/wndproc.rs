@@ -621,14 +621,9 @@ const FM_TIMER_TRIM: usize = 7;
 /// Release unused COM DLLs and compact freed heap blocks without forcing active pages into Memory Compression.
 fn fm_trim() {
     use windows::Win32::System::Com::CoFreeUnusedLibraries;
-    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
     crate::files::chrome::clear_cache();
-    unsafe {
-        CoFreeUnusedLibraries();
-        if let Ok(heap) = GetProcessHeap() {
-            let _ = HeapCompact(heap, HEAP_FLAGS(0));
-        }
-    }
+    unsafe { CoFreeUnusedLibraries() };
+    crate::log::trim_heaps();
 }
 
 /// WM_COMMAND from the EDIT boxes: address loses focus = back to the breadcrumb; search focus = accent line.

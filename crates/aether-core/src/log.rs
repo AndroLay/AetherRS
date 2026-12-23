@@ -79,3 +79,23 @@ pub fn note_stall(took: std::time::Duration, msg: u32, wparam: usize) {
         log(&format!("stall: message 0x{msg:X} (wParam 0x{wparam:X}) took {} ms", took.as_millis()));
     }
 }
+
+/// Gives heap memory that is no longer used back to Windows, including the per-size caches of every heap in the
+/// process. Costs a fraction of a millisecond and never pushes pages in use out of RAM.
+pub fn trim_heaps() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HeapSetInformation, HEAP_FLAGS, HEAP_INFORMATION_CLASS};
+    #[repr(C)]
+    struct OptimizeResources {
+        version: u32,
+        flags: u32,
+    }
+    const HEAP_OPTIMIZE_RESOURCES: HEAP_INFORMATION_CLASS = HEAP_INFORMATION_CLASS(3);
+    let o = OptimizeResources { version: 1, flags: 0 };
+    // SAFETY: the structure is the documented HEAP_OPTIMIZE_RESOURCES_INFORMATION; a null heap means all heaps.
+    unsafe {
+        let _ = HeapSetInformation(None, HEAP_OPTIMIZE_RESOURCES, Some(&o as *const OptimizeResources as *const _), std::mem::size_of::<OptimizeResources>());
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
+    }
+}

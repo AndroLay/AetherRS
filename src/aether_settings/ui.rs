@@ -2018,13 +2018,7 @@ fn restore_window(h: HWND) -> bool {
 }
 
 fn trim_self() {
-    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
-    // SAFETY: compacting freed process heap segments returns memory cleanly without spiking Memory Compression.
-    unsafe {
-        if let Ok(heap) = GetProcessHeap() {
-            let _ = HeapCompact(heap, HEAP_FLAGS(0));
-        }
-    }
+    crate::log::trim_heaps();
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
