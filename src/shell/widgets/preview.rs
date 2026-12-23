@@ -99,7 +99,7 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
             covered.push(i);
         }
     }
-    check("35 added one by one", shown().len() == BUILTIN_WIDGETS.len(), format!("first without free space: {:?}", covered.first()));
+    check("all added one by one", shown().len() == BUILTIN_WIDGETS.len(), format!("first without free space: {:?}", covered.first()));
     widgets_on_clock_tick();
     widgets_on_status_tick();
     widgets_on_sample();
@@ -110,6 +110,23 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
     {
         let e = extra();
         check("data", !e.drives.is_empty() && e.bin.is_some(), format!("drives {} recents {} photo {}x{}", e.drives.len(), e.recents.len(), e.photo.w, e.photo.h));
+    }
+    // With sources chosen in settings.ini this is a check against the real services (it goes online).
+    if !online_source(Feed::News).is_empty() {
+        for _ in 0..60 {
+            pump(200);
+            let e = extra();
+            if [e.news.of.is_empty(), e.stocks.of.is_empty(), e.sports.of.is_empty()] == [false; 3] {
+                break;
+            }
+        }
+        let e = extra();
+        let first = e.news.list.first().map(|s| s.title.clone()).unwrap_or_default();
+        check("news", !e.news.list.is_empty(), format!("{} stories, {first:?} at {:?}", e.news.list.len(), e.news.list.first().map(|s| s.at)));
+        let q = e.stocks.list.iter().map(|q| format!("{} {} {:+.2}% ({})", q.sym, wl::price_text(q.price), q.pct, q.line.len())).collect::<Vec<_>>();
+        check("markets", !q.is_empty(), q.join(", "));
+        let g = e.sports.list.iter().take(3).map(|g| format!("{} {}-{} {} {} {}", g.side[0].0, g.side[0].1, g.side[1].1, g.side[1].0, g.state, g.note)).collect::<Vec<_>>();
+        check("sports", !e.sports.failed, g.join(", "));
     }
     check("network history", !hist(3).is_empty(), String::new());
     wg_set_edit_mode(true);

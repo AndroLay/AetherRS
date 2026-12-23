@@ -1184,7 +1184,7 @@ pub(crate) fn shell_work_area(reserve: bool) {
         let (t0, n) = if now.saturating_sub(t0) > 3000 { (now, 0u32) } else { (t0, n) };
         if n >= 4 {
             WA_GUARD.set((now, 0, now + 10_000));
-            crate::log::log("area kerja: diubah pihak lain berulang kali, AetherRS berhenti memaksa selama 10 dtk");
+            crate::log::log("work area: changed by another program again and again, AetherRS leaves it alone for 10 s");
             return;
         }
         WA_GUARD.set((t0, n + 1, 0));

@@ -94,11 +94,14 @@ pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
     BuiltinWidgetDef { id: "sound", label: "Sound", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Media, glyph: 0xE767, desc: "Volume and mute" },
     BuiltinWidgetDef { id: "toggles", label: "Quick Controls", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Media, glyph: 0xE713, desc: "Wi-Fi, Bluetooth, night light, dark mode" },
     BuiltinWidgetDef { id: "weather", label: "Weather", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE753, desc: "Now and the next five days" },
+    BuiltinWidgetDef { id: "news", label: "News", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE900, desc: "Headlines from a source you choose" },
+    BuiltinWidgetDef { id: "stocks", label: "Markets", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE9D2, desc: "Stocks, indexes, currencies or crypto" },
+    BuiltinWidgetDef { id: "sports", label: "Sports", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE805, desc: "Scores and upcoming games" },
     BuiltinWidgetDef { id: "moon", label: "Moon Phase", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::World, glyph: 0xE708, desc: "Tonight's moon" },
     BuiltinWidgetDef { id: "quote", label: "Daily Thought", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE8BD, desc: "A short line every day" },
 ];
 
-pub const BUILTIN_IDS: &[&str] = &["clock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda", "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery", "batteryring", "pc", "todo", "notes", "sticky", "shortcuts", "folders", "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "moon", "quote"];
+pub const BUILTIN_IDS: &[&str] = &["clock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda", "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery", "batteryring", "pc", "todo", "notes", "sticky", "shortcuts", "folders", "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "news", "stocks", "sports", "moon", "quote"];
 
 /// Command ID base for the shared "Desktop widgets" context submenu (used by `desk_icons.rs` and `wg_menu`).
 pub const WG_DESK_CMD_BASE: i32 = 4200;

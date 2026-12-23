@@ -51,6 +51,36 @@ fn diag_measure() -> W12DiagSample {
     }
 }
 
+/// Once an hour: a line in boot.log with what the taskbar process uses, to see whether that grows over a day.
+pub(crate) fn usage_tick() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    static LAST_MS: AtomicU64 = AtomicU64::new(0);
+    static LAST_CPU: AtomicU64 = AtomicU64::new(0);
+    // SAFETY: plain query.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let last = LAST_MS.load(Relaxed);
+    if last != 0 && now - last < 3_600_000 - 30_000 {
+        return;
+    }
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, k, u] = &mut t;
+    // SAFETY: four local structures.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), a, b, k, u) }.is_err() {
+        return;
+    }
+    let cpu = [t[2], t[3]].iter().map(|f| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64).sum::<u64>() / 10_000;
+    if last != 0 {
+        let m = diag_measure();
+        let part = 100.0 * cpu.saturating_sub(LAST_CPU.load(Relaxed)) as f64 / (now - last) as f64;
+        let line = format!("usage: memory {:.1} MB, CPU {part:.2} % of one core, handles {}, GDI {}, USER {}", m.priv_ as f64 / 1_048_576.0, m.handles, m.gdi, m.user);
+        log(&line);
+    }
+    LAST_MS.store(now, Relaxed);
+    LAST_CPU.store(cpu, Relaxed);
+}
+
 /// C: `DiagNote`. Menulis baris "diag <komponen> <teks>" lewat `log` (C: `DiagLog`).
 fn diag_note(comp: i32, text: &str) {
     let mut row = [0u16; 160];
@@ -165,11 +195,11 @@ pub fn diag_start(comp: i32, n: i32) {
         return;
     }
     if !diag_available(comp) {
-        diag_note(comp, "tidak tersedia");
+        diag_note(comp, "not available");
         return;
     }
     if diag_is_open(comp) {
-        diag_note(comp, "dilewati: sudah terbuka");
+        diag_note(comp, "skipped: already open");
         return;
     }
     if comp != W12DIAG_FLYOUT && comp != W12DIAG_TASKVIEW && PANEL_OPEN.get() >= 0 {
@@ -222,7 +252,7 @@ pub fn diag_tick() {
     }
     let miss = DIAG_MISS.get();
     if miss > 0 {
-        diag_note(comp, &format!("{} dari {} pengecekan status tidak sesuai", miss, last + 1));
+        diag_note(comp, &format!("{} of {} status checks did not match", miss, last + 1));
     }
     DIAG_RUN.set(false);
     unsafe {

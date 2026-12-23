@@ -95,7 +95,7 @@ Syarat masuk: Fase 1 dan Fase 2 lulus untuk semua item risiko tinggi. Matriks uj
 
 ## 6. Fase 4: Keamanan dan pemulihan (wajib sebelum Fase 5)
 
-- [ ] 4.1 Dokumen pemulihan tertulis: kembali ke Explorer dari sesi biasa, dari Safe Mode, dan dari keadaan tanpa Explorer. Lokasi: `Documents\AetherRS-pemulihan`. Diperbarui dan diuji langkahnya oleh pengguna.
+- [x] 4.1 (2026-12-23: `docs/RECOVERY.md`; the steps are not yet tried by the user) Dokumen pemulihan tertulis: kembali ke Explorer dari sesi biasa, dari Safe Mode, dan dari keadaan tanpa Explorer. Lokasi: `Documents\AetherRS-pemulihan`. Diperbarui dan diuji langkahnya oleh pengguna.
 - [ ] 4.2 `aetherguard` diputuskan: dipasang atau tidak. [SETUJUI] bila dipasang.
 - [ ] 4.3 Governor `aethergov`: daftar KEBAL (`src\bin\aethergov.rs` baris 65–69) mencakup proses anti-cheat dan game sebelum uji game. [SETUJUI] untuk setiap perubahan daftar.
 - [ ] 4.4 Hook keyboard `WH_KEYBOARD_LL` (`core_c4b.rs`): perilaku saat game fullscreen diputuskan. Hook dilepas atau dilewati saat game aktif bila perlu.

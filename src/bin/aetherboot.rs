@@ -169,7 +169,7 @@ fn launch(what: &str, cmdline: &str) {
             }
             log(&format!("startup: {}", what));
         }
-        Err(code) => log(&format!("startup GAGAL ({}): {} = {}", code, what, ex)),
+        Err(code) => log(&format!("startup FAILED ({}): {} = {}", code, what, ex)),
     }
     unsafe { Sleep(150) };
 }
@@ -289,7 +289,7 @@ fn run_folder(csidl: u32) {
         if code > 32 {
             log(&format!("startup: {}", name));
         } else {
-            log(&format!("startup GAGAL ({}): {}", code as i32, full));
+            log(&format!("startup FAILED ({}): {}", code as i32, full));
         }
         unsafe { Sleep(150) };
     }
@@ -351,7 +351,7 @@ fn start_shell() -> Option<HANDLE> {
     match create_process(Some(&exe_s), &cl, Some(&dir)) {
         Ok(h) => Some(h),
         Err(code) => {
-            log(&format!("aethershell.exe tidak bisa dijalankan ({})", code));
+            log(&format!("aethershell.exe could not be started ({})", code));
             None
         }
     }
@@ -369,7 +369,7 @@ fn adopt_running_shell() -> Option<HANDLE> {
     let access = PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0 | PROCESS_QUERY_LIMITED_INFORMATION.0);
     match unsafe { OpenProcess(access, false, pid) } {
         Ok(p) => {
-            log(&format!("mengawasi shell yang sudah berjalan (pid {})", pid));
+            log(&format!("watching the shell that is already running (pid {})", pid));
             Some(p)
         }
         Err(_) => None,
@@ -459,11 +459,11 @@ fn start_explorer(why: &str) {
     } else if explorer_is_shell() {
         "milik explorer"
     } else {
-        "milik proses lain"
+        "belongs to another process"
     };
     log(&format!(
-        "sebelum Explorer dijalankan: taskbar {}, shell window {}",
-        if find_window(TRAY_CLASS).is_some() { "ada" } else { "tidak ada" },
+        "before starting Explorer: taskbar {}, shell window {}",
+        if find_window(TRAY_CLASS).is_some() { "present" } else { "absent" },
         sw
     ));
     let ex = format!("{}\\explorer.exe", windows_dir());
@@ -489,9 +489,9 @@ fn start_explorer(why: &str) {
         Err(_) => false,
     };
     log(&format!(
-        "explorer.exe dijalankan sebagai shell cadangan: {}{}",
+        "explorer.exe started as the fallback shell: {}{}",
         why,
-        if launched { "" } else { " (GAGAL)" }
+        if launched { "" } else { " (FAILED)" }
     ));
     let mut i: u32 = 0;
     while launched && i < 60 && find_window(TRAY_CLASS).is_none() {
@@ -499,14 +499,14 @@ fn start_explorer(why: &str) {
         i += 1;
     }
     if launched {
-        let tray = if find_window(TRAY_CLASS).is_some() { "siap" } else { "belum muncul" };
-        log(&format!("taskbar Explorer {} setelah {} ms", tray, i * 200));
+        let tray = if find_window(TRAY_CLASS).is_some() { "ready" } else { "not there yet" };
+        log(&format!("Explorer taskbar {} after {} ms", tray, i * 200));
     }
     if !had {
         return;
     }
     if reg::get_string(OUR_KEY, "ShellPending").is_none() {
-        log("nilai Shell tidak dipulihkan: mode shell dimatikan selama menunggu");
+        log("Shell value not restored: shell mode was turned off while waiting");
         return;
     }
     del_value(OUR_KEY, "ShellPending");
@@ -514,12 +514,12 @@ fn start_explorer(why: &str) {
     // PORT: menulis Winlogon\Shell, JANGAN dijalankan
     if WINLOGON_WRITE_ENABLED && reg::set_string(WINLOGON, "Shell", &value) {
         let tray = if find_window(TRAY_CLASS).is_some() {
-            "ada"
+            "present"
         } else {
-            "belum ada"
+            "not there yet"
         };
         log(&format!(
-            "nilai Shell dipulihkan setelah {} ms (taskbar Explorer {})",
+            "Shell value restored after {} ms (Explorer taskbar {})",
             i * 200,
             tray
         ));
@@ -582,7 +582,7 @@ fn open_after_switch() {
     };
     let code = r.0 as isize as i32;
     log(&format!(
-        "dibuka setelah beralih ke Explorer: {} (hasil {})",
+        "opened after switching to Explorer: {} (result {})",
         target, code
     ));
 }
@@ -642,10 +642,10 @@ fn switch_from_explorer() -> bool {
         }
     }
     if gone {
-        log("beralih ke AetherRS penuh: Explorer keluar");
+        log("switched to AetherRS only: Explorer has exited");
         return true;
     }
-    log("beralih ke AetherRS penuh GAGAL: Explorer tidak keluar dalam 25 dtk");
+    log("switching to AetherRS only FAILED: Explorer did not exit within 25 s");
     if had_aether {
         let dir = exe_dir();
         let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
@@ -702,31 +702,31 @@ fn explorer_cleanup() {
         unsafe {
             let _ = CloseHandle(h);
         }
-        log("pembersihan: Explorer lama keluar sendiri");
+        log("cleanup: the old Explorer exited by itself");
         return;
     }
     if explorer_is_shell() {
         unsafe {
             let _ = CloseHandle(h);
         }
-        log("pembersihan: Explorer kembali memegang desktop; tidak dihentikan");
+        log("cleanup: Explorer owns the desktop again; not stopped");
         return;
     }
     let ok = unsafe { TerminateProcess(h, 1) }.is_ok();
     unsafe {
         let _ = CloseHandle(h);
     }
-    log(&format!("pembersihan: Explorer lama (pid {pid}) tidak keluar dalam 20 dtk, dihentikan: {ok}"));
+    log(&format!("cleanup: the old Explorer (pid {pid}) did not exit within 20 s, stopped: {ok}"));
     let mut closed = 0u32;
     for _ in 0..40 {
         unsafe { Sleep(1000) };
         if explorer_is_shell() {
-            log("pembersihan: Explorer baru memegang desktop; berhenti menutup jendela");
+            log("cleanup: a new Explorer owns the desktop; no more windows are closed");
             return;
         }
         closed += close_cabinet_windows();
     }
-    log(&format!("pembersihan selesai: {closed} jendela File Explorer pengganti ditutup"));
+    log(&format!("cleanup done: {closed} replaced File Explorer windows closed"));
 }
 
 /// Ada jendela app UWP (bingkai `ApplicationFrameWindow` milik ApplicationFrameHost) yang terlihat dan tidak
@@ -765,7 +765,7 @@ fn uwp_windows_open() -> bool {
 /// (atau app tidak pernah muncul dalam 60 dtk), Explorer diganti lagi oleh AetherRS penuh.
 /// true = sudah kembali ke mode shell penuh (pemanggil menjalankan aethershell --shell).
 fn temp_explorer_session() -> bool {
-    start_explorer("sementara untuk app UWP");
+    start_explorer("temporary, for Store apps");
     open_after_switch();
     let dir = exe_dir();
     let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
@@ -779,7 +779,7 @@ fn temp_explorer_session() -> bool {
             }
         }
     }
-    log("explorer sementara: menunggu semua app UWP ditutup");
+    log("temporary Explorer: waiting until all Store apps are closed");
     let start: u64 = unsafe { GetTickCount64() };
     let mut seen = false;
     let mut idle_ms: u32 = 0;
@@ -789,11 +789,11 @@ fn temp_explorer_session() -> bool {
             return false;
         }
         if !explorer_is_shell() {
-            log("explorer sementara: Explorer tidak lagi memegang desktop; pemantauan berhenti");
+            log("temporary Explorer: it no longer owns the desktop; no longer watching");
             return false;
         }
         if reg::our_dword("TempExplorerKeep") != 0 {
-            log("explorer sementara: dibatalkan (TempExplorerKeep), tetap di Windows biasa");
+            log("temporary Explorer: cancelled (TempExplorerKeep), staying in Windows");
             return false;
         }
         if uwp_windows_open() {
@@ -808,8 +808,8 @@ fn temp_explorer_session() -> bool {
         }
     }
     log(&format!(
-        "explorer sementara: {} -> kembali ke AetherRS penuh",
-        if seen { "semua app UWP ditutup" } else { "app UWP tidak muncul dalam 60 dtk" }
+        "temporary Explorer: {} -> back to AetherRS only",
+        if seen { "all Store apps are closed" } else { "no Store app appeared within 60 s" }
     ));
     if !switch_from_explorer() {
         return false;
@@ -843,7 +843,7 @@ fn main() {
         // PORT: menulis Winlogon\Shell, JANGAN dijalankan
         del_value(WINLOGON, "Shell");
         del_value(OUR_KEY, "ShellTestOnce");
-        log("uji sekali: nilai Shell per pengguna dihapus; login berikutnya kembali ke Explorer");
+        log("one-time test: per-user Shell value removed; the next sign-in uses Explorer");
     }
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -853,7 +853,7 @@ fn main() {
     let sw = cmd.contains("--switch");
     // --login (Run HKCU saat sign-in): beri Explorer waktu menjalankan aplikasi Startup sebelum diganti AetherRS.
     if sw && cmd.contains("--login") && explorer_is_shell() {
-        log("sign-in: menunggu 20 dtk sebelum beralih ke AetherRS penuh");
+        log("sign-in: waiting 20 s before switching to AetherRS only");
         unsafe { Sleep(20_000) };
     }
     if sw && explorer_is_shell() && !switch_from_explorer() {
@@ -863,14 +863,14 @@ fn main() {
         let _ = std::thread::Builder::new().name("w12-expclean".into()).spawn(explorer_cleanup);
     }
     if explorer_is_shell() {
-        log("Explorer sudah menjadi shell; aetherboot berhenti");
+        log("Explorer is the shell already; aetherboot stops");
         return;
     }
     let mut startup_done = sw || cmd.contains("--no-startup");
     log(&format!(
-        "mulai mode shell{}",
+        "starting shell mode{}",
         if startup_done {
-            " (tanpa aplikasi Startup: pindah di tengah sesi)"
+            " (without Startup apps: switched during a session)"
         } else {
             ""
         }
@@ -885,15 +885,15 @@ fn main() {
             // (core_c4b.rs, `progman_absent`). Restart setelah deploy bisa jatuh ke Explorer yang masih hidup;
             // tanpa langkah ini shell berjalan tanpa mode shell dan stopHosts tidak pernah jalan.
             if explorer_is_shell() {
-                log("Explorer masih memegang desktop saat shell dimulai ulang; menutup Explorer dulu");
+                log("Explorer still owns the desktop while the shell restarts; closing Explorer first");
                 if !switch_from_explorer() {
-                    log("Explorer belum keluar; shell dimulai, mode shell kemungkinan tidak aktif");
+                    log("Explorer has not exited; the shell starts, probably without shell mode");
                 }
             }
             shell_proc = start_shell();
         }
         let Some(p) = shell_proc else {
-            start_explorer("shell gagal dijalankan");
+            start_explorer("the shell could not be started");
             break;
         };
         let shell_started: u64 = unsafe { GetTickCount64() };
@@ -933,7 +933,7 @@ fn main() {
         }
         let alive_ms = unsafe { GetTickCount64() }.saturating_sub(shell_started);
         log(&format!(
-            "shell berakhir: kode=0x{:08X}, hidup {} dtk, Updating={}, deploy={}",
+            "shell ended: code=0x{:08X}, ran for {} s, Updating={}, deploy={}",
             code,
             alive_ms / 1000,
             reg::our_dword("Updating"),
@@ -942,12 +942,12 @@ fn main() {
         if code == 0 {
             if reg::our_dword("StopRequested") != 0 {
                 del_value(OUR_KEY, "StopRequested");
-                start_explorer("AetherRS dimatikan dari aplikasi");
+                start_explorer("AetherRS was turned off in Settings");
                 open_after_switch();
                 break;
             }
             if upd_at_exit || updating() {
-                log("deploy: menunggu shell baru");
+                log("deploy: waiting for the new shell");
                 continue;
             }
             if find_window(SHELL_CLASS).is_some() {
@@ -966,13 +966,13 @@ fn main() {
             // dengan kode 0 beberapa detik setelah dijalankan. Keluar secepat itu bukan penutupan oleh pengguna:
             // diperlakukan seperti crash (dijalankan ulang, maks 3 kali per 2 menit).
             if alive_ms >= 20_000 {
-                start_explorer("AetherRS ditutup pengguna");
+                start_explorer("AetherRS was closed by the user");
                 open_after_switch();
                 break;
             }
-            log(&format!("shell keluar kode 0 setelah {alive_ms} ms (terlalu cepat); dianggap gagal start"));
+            log(&format!("shell exited with code 0 after {alive_ms} ms (too soon); treated as a failed start"));
         }
-        log(&format!("shell keluar kode=0x{:08X} setelah {} ms", code, alive_ms));
+        log(&format!("shell exited, code=0x{:08X} after {} ms", code, alive_ms));
         let now = unsafe { GetTickCount64() };
         if now.saturating_sub(window_start) > 120_000 {
             restarts = 0;
@@ -980,7 +980,7 @@ fn main() {
         }
         restarts += 1;
         if restarts > 3 {
-            start_explorer("shell crash lebih dari 3 kali dalam 2 menit");
+            start_explorer("the shell crashed more than 3 times in 2 minutes");
             break;
         }
         unsafe { Sleep(1500) };

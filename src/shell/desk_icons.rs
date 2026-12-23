@@ -595,7 +595,7 @@ fn reload(reuse: bool) {
             begin_rename(i);
         }
     }
-    log(&format!("desk: {n} ikon desktop dimuat"));
+    log(&format!("desk: {n} desktop icons loaded"));
 }
 
 /// Kosongkan ikon dan lepaskan sumber daya. Dipanggil dari shell_mode_stop.
@@ -1159,7 +1159,7 @@ fn verb_on_selection(verb: &str) {
             let ok = invoke_verb(&cm, verb);
             let _ = DestroyMenu(hm);
             if !ok {
-                log(&format!("desk: verb {verb} gagal"));
+                log(&format!("desk: verb {verb} failed"));
             }
         }
     }
@@ -1210,12 +1210,12 @@ fn item_menu(pt: POINT, extended: bool) {
                 return;
             }
             if !invoke_id(&cm, id, Some(pt)) {
-                log(&format!("desk: perintah menu {id} ({verb}) gagal"));
+                log(&format!("desk: menu command {id} ({verb}) failed"));
             }
         }
         _ => {
             if !invoke_id(&cm, id, Some(pt)) {
-                log(&format!("desk: perintah menu {id} ({verb}) gagal"));
+                log(&format!("desk: menu command {id} ({verb}) failed"));
             }
         }
     }
@@ -1250,7 +1250,7 @@ fn paste(verb: &str) {
         if let Ok(hm) = CreatePopupMenu() {
             let _ = cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_NORMAL);
             if !invoke_verb(&cm, verb) {
-                log(&format!("desk: {verb} gagal"));
+                log(&format!("desk: {verb} failed"));
             }
             let _ = DestroyMenu(hm);
         }
@@ -1628,7 +1628,7 @@ fn _legacy_desk_background_menu(pt: POINT) {
         if let Some(cm) = &nm {
             DESK_STATE.borrow_mut().pending_new = Some(Instant::now());
             if !invoke_id(cm, (c as u32 - NEW_FIRST) as usize, Some(pt)) {
-                log("desk: item baru gagal dibuat");
+                log("desk: the new item could not be created");
             }
         }
         return;
@@ -1669,7 +1669,7 @@ pub fn desk_recycle_empty() {
     let owner = (!h.0.is_null()).then_some(h);
     // SAFETY: root null = semua drive.
     let r = unsafe { SHEmptyRecycleBinW(owner, PCWSTR::null(), 0) };
-    log(&format!("desk: kosongkan Tempat Sampah -> {}", if r.is_ok() { "ok" } else { "batal/gagal" }));
+    log(&format!("desk: empty Recycle Bin -> {}", if r.is_ok() { "ok" } else { "cancelled or failed" }));
     schedule_reload(200);
 }
 
@@ -1817,7 +1817,7 @@ fn end_rename(save: bool) {
                     sf.SetNameOf(Some(desk_hwnd()), r.pidl, pcw(&wt), SHGDNF(SHGDN_INFOLDER | SHGDN_FOREDITING), None)
                 };
                 if res.is_err() {
-                    log("desk: ganti nama gagal");
+                    log("desk: rename failed");
                 }
             }
         }
@@ -1862,7 +1862,7 @@ fn ensure_notify() {
         // SHCNRF_InterruptLevel | SHCNRF_ShellLevel: perubahan dari proses mana pun ikut terlapor.
         let id = SHChangeNotifyRegister(h, SHCNRF_SOURCE(0x1 | 0x2), SHCNE_ALLEVENTS, WM_DESK_NOTIFY, entries.len() as i32, entries.as_ptr());
         if id == 0 {
-            log("desk: SHChangeNotifyRegister gagal; desktop diperbarui lewat Segarkan/F5");
+            log("desk: SHChangeNotifyRegister failed; the desktop updates with Refresh (F5) only");
         }
         DESK_STATE.borrow_mut().notify_id = id;
     }
@@ -1897,7 +1897,7 @@ fn ensure_ole() -> bool {
     // SAFETY: thread utama STA (RoInitialize); OleInitialize menambah hitungan referensi, tidak dilepas.
     let ok = unsafe { OleInitialize(None) }.is_ok();
     if !ok {
-        log("desk: OleInitialize gagal; seret-lepas desktop nonaktif");
+        log("desk: OleInitialize failed; drag and drop on the desktop is off");
     }
     DESK_STATE.borrow_mut().ole_ok = Some(ok);
     ok
@@ -2210,7 +2210,7 @@ fn ensure_drop_target() {
     if unsafe { RegisterDragDrop(h, &t) }.is_ok() {
         DROP_TARGET.with(|d| *d.borrow_mut() = Some(t));
     } else {
-        log("desk: RegisterDragDrop gagal");
+        log("desk: RegisterDragDrop failed");
     }
 }
 

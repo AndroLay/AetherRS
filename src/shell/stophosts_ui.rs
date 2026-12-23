@@ -118,10 +118,10 @@ pub fn stop_hosts_tick() {
         STOP_IDX.set(idx);
         STOP_N.set(n);
         if rej > 0 {
-            log("stopHosts: nama di luar daftar yang diizinkan diabaikan");
+            log("stopHosts: names outside the allowed list are ignored");
         }
         if n > 0 {
-            log(&format!("stopHosts aktif (mode shell): {} nama", n));
+            log(&format!("stopHosts active (shell mode): {} names", n));
         }
     }
     let n = stop_count();
@@ -154,12 +154,12 @@ pub fn stop_hosts_tick() {
                     "stopHosts: {} pid {} {}",
                     name,
                     pid,
-                    if ok { "dihentikan" } else { "tidak bisa dihentikan" }
+                    if ok { "stopped" } else { "could not be stopped" }
                 ));
             }
         } else if act == W12STOP_DISABLE {
             log(&format!(
-                "stopHosts: {} muncul {} kali dalam 10 menit; nama ini dinonaktifkan sampai login berikutnya",
+                "stopHosts: {} appeared {} times in 10 minutes; this name is off until the next sign-in",
                 name, W12STOP_LIMIT
             ));
         }

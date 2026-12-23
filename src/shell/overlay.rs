@@ -160,7 +160,7 @@ static OV_TH: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null
 static OV_BG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 /// Area layar (koordinat layar) yang ditutupi overlay.
 static OV_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-/// Kartu desktop Task View; indeks `VD_COUNT` = "Desktop baru".
+/// Kartu desktop Task View; indeks `VD_COUNT` = "New desktop".
 static OV_DK: SyncCell<RefCell<[RECT; VD_MAX as usize + 1]>> =
     SyncCell::new(RefCell::new([RECT { left: 0, top: 0, right: 0, bottom: 0 }; VD_MAX as usize + 1]));
 static OV_DK_TH: SyncCell<RefCell<[isize; VD_MAX as usize]>> = SyncCell::new(RefCell::new([0; VD_MAX as usize]));
@@ -2809,10 +2809,10 @@ fn tv_menu(i: i32, pt: POINT) {
         let _ = unsafe { AppendMenuW(sub, MF_STRING, (100 + k) as usize, pcw(&t)) };
     }
     if cnt < VD_MAX {
-        let t = to_wide_z("Desktop baru");
+        let t = to_wide_z("New desktop");
         let _ = unsafe { AppendMenuW(sub, MF_STRING, (100 + cnt) as usize, pcw(&t)) };
     }
-    let t_pindah = to_wide_z("Pindahkan ke");
+    let t_pindah = to_wide_z("Move to");
     let _ = unsafe { AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
     let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let t_tutup = to_wide_z("Close window");

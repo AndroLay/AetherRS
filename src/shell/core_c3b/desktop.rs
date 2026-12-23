@@ -802,7 +802,7 @@ pub fn start_pin_toggle_ident(ident: &str) {
                 }
                 drop(apps);
                 let Some(mut a) = resolve_entry(ident) else {
-                    log(&format!("start: sematkan gagal, identitas tidak dikenal: {ident}"));
+                    log(&format!("start: pinning failed, unknown identity: {ident}"));
                     return;
                 };
                 a.spin = top + 1;
@@ -832,7 +832,7 @@ pub fn taskbar_pin_toggle_ident(ident: &str) {
         return;
     }
     let Some(mut a) = resolve_entry(ident) else {
-        log(&format!("taskbar: sematkan gagal, identitas tidak dikenal: {ident}"));
+        log(&format!("taskbar: pinning failed, unknown identity: {ident}"));
         return;
     };
     if a.launch.is_empty() {
@@ -981,7 +981,7 @@ pub fn update_foreground(force: bool) {
             log("mode game: fullscreen, kait keyboard dilepas (gamehook=0)");
         } else {
             crate::shell::core_c4b::kb_hook_start();
-            log("mode game: keluar fullscreen, kait keyboard aktif lagi");
+            log("game mode: full screen ended, keyboard hook active again");
         }
     }
     if fs {

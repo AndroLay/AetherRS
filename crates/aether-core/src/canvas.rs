@@ -101,6 +101,11 @@ impl Font {
     }
 }
 
+thread_local! {
+    /// Off only in the test that compares the shortcut for the middle of a row with the full calculation.
+    static FAST: Cell<bool> = const { Cell::new(true) };
+}
+
 pub struct Canvas {
     dc: HDC,
     bmp: HBITMAP,
@@ -413,6 +418,21 @@ impl Canvas {
                                 let ob = ((sb_a + db * inv_base + 128) >> 8).min(255);
                                 *p = (0xFFu32 << 24) | (or << 16) | (og << 8) | ob;
                             }
+                        }
+                    }
+                    x = mid_end;
+                    continue;
+                }
+                if FAST.get() && pxx > l + inner && x < mid_end {
+                    // Between the corners every pixel of a row is covered alike.
+                    let sd = (py - cy).abs() - hy - rad;
+                    let cov = match sw {
+                        None => (0.5 - sd).clamp(0.0, 1.0),
+                        Some(w) => (w / 2.0 + 0.5 - sd.abs()).clamp(0.0, 1.0).min(w),
+                    };
+                    if cov > 0.0 {
+                        for i in x..mid_end {
+                            self.blend(row + i as usize, c, cov);
                         }
                     }
                     x = mid_end;
@@ -1136,6 +1156,40 @@ impl Drop for Canvas {
             SelectObject(self.dc, self.old);
             let _ = DeleteObject(self.bmp.into());
             let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rounded shapes of many sizes look exactly the same with and without the shortcut.
+    #[test]
+    fn row_shortcut_changes_no_pixel() {
+        let c = Canvas::new(180, 120, 1.5).unwrap();
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        for i in 0..600 {
+            let mut num = |n: u32| next(n * 4) as f32 / 4.0;
+            let (l, t, w, h) = (num(70) - 4.0, num(50) - 4.0, num(90) + 0.25, num(60) + 0.25);
+            let (rad, line, a) = (num(20), num(4) + 0.25, 0.1 + num(9) / 10.0);
+            let r = Rect { left: l, top: t, right: l + w, bottom: t + h };
+            let col = Color { r: 0.9, g: 0.4, b: 0.1, a };
+            let shoot = |fast: bool| {
+                FAST.set(fast);
+                c.set_mica(i % 2 == 0);
+                c.clear(Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 });
+                if i % 3 == 0 { c.stroke(r, rad, col, line) } else { c.fill(r, if i % 5 == 0 { 0.0 } else { rad }, col) }
+                FAST.set(true);
+                // SAFETY: the bitmap holds w * h pixels.
+                unsafe { std::slice::from_raw_parts(c.bits, (c.w * c.h) as usize) }.to_vec()
+            };
+            let (a, b) = (shoot(false), shoot(true));
+            assert_eq!(a.iter().zip(&b).filter(|(a, b)| a != b).count(), 0, "shape {i}: {l} {t} {w} {h} radius {rad} line {line}");
         }
     }
 }

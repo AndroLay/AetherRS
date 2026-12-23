@@ -347,6 +347,37 @@ fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
     out
 }
 
+/// Everything in This PC with a large icon, for its own page (thispc.rs). Can take seconds.
+pub(crate) fn places() -> Vec<crate::files::thispc::Place> {
+    // SAFETY: the PIDL is copied, then freed.
+    let pc = unsafe {
+        let Ok(p) = windows::Win32::UI::Shell::SHGetKnownFolderIDList(&windows::Win32::UI::Shell::FOLDERID_ComputerFolder, 0, None) else {
+            return Vec::new();
+        };
+        let b = pidl_to_bytes(p);
+        CoTaskMemFree(Some(p as *const c_void));
+        b
+    };
+    let nodes = pc.map(|b| load_shell_children(&b, true)).unwrap_or_default();
+    nodes
+        .into_iter()
+        // The profile folders Windows also lists here are in the sidebar already.
+        .filter(|n| n.path.as_deref().is_none_or(|p| p.len() <= 3))
+        .map(|n| {
+            let icon = n.path.as_deref().and_then(|p| crate::files::openwith::shell_imagelist_hicon(p, false, 48));
+            crate::files::thispc::Place {
+                removable: n.glyph == "\u{E88E}",
+                icon: icon.map_or(0, |h| h.0 as isize),
+                label: n.label,
+                path: n.path,
+                pidl: n.pidl,
+                space: n.drive_space,
+                glyph: n.glyph,
+            }
+        })
+        .collect()
+}
+
 fn detect_onedrive_dirs() -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     let mut seen: Vec<String> = Vec::new();

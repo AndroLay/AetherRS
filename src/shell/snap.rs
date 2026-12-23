@@ -551,7 +551,7 @@ pub fn tile_all_windows() {
         aether_core::motion::glide_to(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
         snap_set(w, saved, Some(*f));
     }
-    log(&format!("tata jendela: {} jendela disusun dalam grid", wins.len()));
+    log(&format!("arrange windows: {} windows placed in a grid", wins.len()));
 }
 
 /// Cari monitor tetangga (`dir < 0` = kiri, `dir > 0` = kanan) berdasarkan pusat `rcWork`.

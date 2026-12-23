@@ -237,7 +237,7 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
         return;
     };
     let msg = to_wide_z(&format!(
-        "Copot pemasangan \"{}\"?\n\nPencopot milik aplikasi akan dijalankan.",
+        "Uninstall \"{}\"?\n\nThe app's own uninstaller will start.",
         app.name
     ));
     // SAFETY: msg hidup selama pemanggilan.

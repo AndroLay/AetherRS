@@ -219,6 +219,10 @@ pub(crate) fn fm_focus(w: &FmWin) {
 /// FmFocusView (aetherfiles.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
+        // SAFETY: the view is alive; This PC has its own page over it.
+        if unsafe { sv.GetWindow() }.is_ok_and(crate::files::thispc::focus) {
+            return;
+        }
         // SVUIA_STATUS is i32-based; UIActivate takes u32 (value 2 is the same).
         let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
     }
@@ -325,12 +329,13 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let pair = crate::files::split::visible_pair(w);
     let (lc, rc) = crate::files::split::pane_rects(w, card);
     let (lr, rr) = (crate::files::chrome::card_inner(w, &lc), crate::files::chrome::card_inner(w, &rc));
+    let covered = crate::files::thispc::layout(w, view);
     for (i, t) in w.tab.iter_mut().enumerate() {
         if let Some(eb) = &t.eb {
             let r = match pair {
                 Some((l, _)) if i == l => lr,
                 Some((_, r)) if i == r => rr,
-                _ if i as i32 == active => view,
+                _ if i as i32 == active && !covered => view,
                 _ => rect0(),
             };
             let _ = unsafe { eb.SetRect(None, r) };

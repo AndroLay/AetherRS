@@ -144,7 +144,7 @@ fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
                         pid: owner_pid,
                     });
                     crate::log::log(&format!(
-                        "tray: ikon baru pid={} uid={} guid={} tip={:?} (total {})",
+                        "tray: new icon pid={} uid={} guid={} tip={:?} (total {})",
                         owner_pid,
                         n.uid,
                         use_guid,
@@ -297,7 +297,7 @@ unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
         return 0;
     }
     let am: AppBarMsg3264 = std::ptr::read_unaligned(cds.lpData as *const AppBarMsg3264);
-    compat_log_once(am.msg.min(40), &format!("appbar: pesan ABM {} dari pid {} dijawab AetherRS", am.msg, am.src_pid));
+    compat_log_once(am.msg.min(40), &format!("appbar: ABM message {} from pid {} answered by AetherRS", am.msg, am.src_pid));
     match am.msg {
         // ABM_GETSTATE: selalu di atas, tidak sembunyi otomatis (bilah AetherRS memakan area kerja).
         4 => 2,
@@ -379,7 +379,7 @@ unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
             std::ptr::read_unaligned(p.add(24) as *const GUID),
         )
     };
-    compat_log_once(41, &format!("ikon tray: permintaan posisi ({} B) dijawab AetherRS", n));
+    compat_log_once(41, &format!("tray icon: position request ({} B) answered by AetherRS", n));
     let idx = {
         let v = TRAY_ICONS.borrow();
         let has_guid = guid != GUID::zeroed();

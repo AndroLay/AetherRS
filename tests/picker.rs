@@ -1,6 +1,6 @@
 //! File Explorer as the "choose a file" window: filter parsing and the text handed to the Windows dialog.
 
-use aether_rs::files::picker::{filter_exts, name_box_text, save_path, with_type};
+use aether_rs::files::picker::{filter_exts, name_box_text, save_path, type_exts, with_type};
 
 #[test]
 fn reads_the_types_an_app_accepts() {
@@ -41,4 +41,20 @@ fn another_type_changes_a_known_ending_only() {
     assert_eq!(with_type("photo.jpg", "jpg", &known), None);
     assert_eq!(with_type("v1.2 notes", "jpg", &known), None);
     assert_eq!(with_type("photo", "jpg", &known), None);
+}
+
+/// Windows hides the endings while "File name extensions" are hidden; only the name of the type is left.
+#[test]
+fn types_are_understood_without_their_endings() {
+    let has = |t: &str, e: &str| type_exts(t).contains(&e.to_string());
+    assert!(has("Image Files", "png") && has("Image Files", "webp") && !has("Image Files", "mp4"));
+    assert!(has("Images and videos", "jpg") && has("Images and videos", "mp4"));
+    assert_eq!(type_exts("PDF Document"), ["pdf"]);
+    assert_eq!(type_exts("JPG File"), ["jpg"]);
+    assert_eq!(type_exts("Pictures (*.png)"), ["png"]);
+    assert!(has("Microsoft Word Document", "docx"));
+    // Unknown or open-ended: nothing may be hidden.
+    for t in ["All files", "All Files (*.*)", "Custom Files", "All supported image files", "Project File", "Secret stuff", ""] {
+        assert!(type_exts(t).is_empty(), "{t:?}");
+    }
 }

@@ -90,7 +90,7 @@ pub fn on_timer() {
         Some(false) => {
             if prev != 0 && prev != -1 && NET.get() != NET_NONE {
                 notch_alert("Connected, no internet access", G_WARN, true, 4500);
-                log("jaringan: tersambung tanpa internet");
+                log("network: connected without internet");
             } else if prev == -1 && NET.get() != NET_NONE {
                 // saat start: hanya beri tahu bila jaringan ada tetapi internet tidak
                 notch_alert("No internet access", G_WARN, true, 4000);

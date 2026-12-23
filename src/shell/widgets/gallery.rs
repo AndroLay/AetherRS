@@ -369,8 +369,8 @@ fn wg_set_enabled(id: &str, on: bool) -> Result<(), &'static str> {
     relayout();
     widgets_visibility();
     if on {
-        if id == "weather" {
-            FEED_DUE[Feed::Weather as usize].store(0, Ordering::Relaxed);
+        if let Some(f) = FEEDS.into_iter().find(|f| f.widget() == id) {
+            FEED_DUE[f as usize].store(0, Ordering::Relaxed);
         }
         invalidate_widget_by_id(id);
     }

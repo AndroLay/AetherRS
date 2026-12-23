@@ -167,6 +167,7 @@ fn failed_save_keeps_original_and_leaves_no_temp() {
     perm.set_readonly(true);
     std::fs::set_permissions(&file, perm.clone()).unwrap();
     assert!(write_atomic(&file, b"replacement").is_err());
+    #[allow(clippy::permissions_set_readonly_false)] // a file of this test, on Windows
     perm.set_readonly(false);
     std::fs::set_permissions(&file, perm).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"keep me");

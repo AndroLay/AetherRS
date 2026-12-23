@@ -494,6 +494,35 @@ const WEATHER_OPTS: [(&str, &str); CITY_N + 1] = {
     out
 };
 
+/// News, markets and sports stay off until something is chosen.
+const NEWS_OPTS: [(&str, &str); crate::widget_logic::NEWS.len() + 1] = {
+    let mut out = [("", "Off"); crate::widget_logic::NEWS.len() + 1];
+    let mut i = 0;
+    while i < crate::widget_logic::NEWS.len() {
+        out[i + 1] = (crate::widget_logic::NEWS[i].0, crate::widget_logic::NEWS[i].1);
+        i += 1;
+    }
+    out
+};
+const MARKET_OPTS: [(&str, &str); crate::widget_logic::MARKETS.len() + 1] = {
+    let mut out = [("", "Off"); crate::widget_logic::MARKETS.len() + 1];
+    let mut i = 0;
+    while i < crate::widget_logic::MARKETS.len() {
+        out[i + 1] = (crate::widget_logic::MARKETS[i].0, crate::widget_logic::MARKETS[i].1);
+        i += 1;
+    }
+    out
+};
+const LEAGUE_OPTS: [(&str, &str); crate::widget_logic::LEAGUES.len() + 1] = {
+    let mut out = [("", "Off"); crate::widget_logic::LEAGUES.len() + 1];
+    let mut i = 0;
+    while i < crate::widget_logic::LEAGUES.len() {
+        out[i + 1] = (crate::widget_logic::LEAGUES[i].0, crate::widget_logic::LEAGUES[i].1);
+        i += 1;
+    }
+    out
+};
+const EDITOR_OPTS: &[(&str, &str)] = &[("", "AetherRS Notepad"), ("quillpad", "Quillpad")];
 const WG_GRID_OPTS: &[(&str, &str)] = &[("8", "Fine (8 px)"), ("16", "Normal (16 px)"), ("24", "Wide (24 px)"), ("32", "Extra wide (32 px)")];
 pub(super) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
     ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
@@ -725,7 +754,7 @@ pub fn pages() -> Vec<Page> {
             subtitle: "Clock, calendar, system monitor, and more on the desktop",
             items: vec![
                 t("shell", "widgets", "Desktop widgets", "Right-click the desktop to add more", true).i('\u{E80A}').g("General"),
-                widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 35 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
+                widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 38 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
                 widget(t("shell", "desklayer", "Keep behind windows", "Widgets never cover your apps", true)).i('\u{E81E}').g("General"),
                 widget(t("widgets", "snap", "Snap to grid", "Line widgets up while you move them", true)).i('\u{E80A}').g("General"),
                 item("widgets", "grid", "Grid size", "Space between snap points", Kind::Choice { def: "16", opts: WG_GRID_OPTS })
@@ -739,6 +768,9 @@ pub fn pages() -> Vec<Page> {
                 widget(item("widgets", "clock2", "World clock 2", "Second clock", Kind::Choice { def: "london", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
                 widget(item("widgets", "clock3", "World clock 3", "Third clock", Kind::Choice { def: "newyork", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
                 widget(item("widgets", "clock4", "World clock 4", "Fourth clock", Kind::Choice { def: "tokyo", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "news", "News source", "Headlines are fetched from this website", Kind::Choice { def: "", opts: &NEWS_OPTS })).i('\u{E900}').g("News, markets & sports"),
+                widget(item("widgets", "stocks", "Markets", "Prices come from Yahoo Finance and can be delayed", Kind::Choice { def: "", opts: &MARKET_OPTS })).i('\u{E9D2}').g("News, markets & sports"),
+                widget(item("widgets", "sports", "Sports", "Scores come from ESPN", Kind::Choice { def: "", opts: &LEAGUE_OPTS })).i('\u{E805}').g("News, markets & sports"),
                 widget(act(Act::ChoosePhotoFolder, "Photo folder", "Pictures shown by the Photos widget")).i('\u{E8B9}').g("Photos"),
                 widget(act(Act::ApplyWidgetPreset("productivity"), "Productivity", "Clock, calendar, upcoming events, and notes")).i('\u{E787}').g("Ready-made layouts"),
                 widget(act(Act::ApplyWidgetPreset("power"), "Power user", "System monitor, clock, events, quick launch, and battery"))
@@ -847,6 +879,9 @@ pub fn pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::Paint), "Paint", "Draw and edit images").g("Media"),
                 smart(ModuleId::App(AppMod::VolMixer), "Volume Mixer", "Set the volume of each app").g("Media"),
                 smart(ModuleId::App(AppMod::Notepad), "Notepad", "Text and code in tabs").g("Everyday"),
+                item("apps", "editor", "Text editor", "Opens text files and notes. Quillpad is used when it is installed", Kind::Choice { def: "", opts: EDITOR_OPTS })
+                    .i('\u{E70F}')
+                    .g("Everyday"),
                 smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
                 smart(ModuleId::App(AppMod::Clock), "Clock", "Timers, alarms, stopwatch, and focus").g("Everyday"),
                 smart(ModuleId::App(AppMod::Snip), "Snipping Tool", "Take and mark up screenshots").g("Everyday"),

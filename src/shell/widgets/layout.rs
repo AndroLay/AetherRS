@@ -162,12 +162,12 @@ pub fn widgets_on_settings_reload() {
     widgets_load();
     relayout();
     // The weather city or the photo folder may be another one now.
-    for f in [Feed::Weather, Feed::Photo] {
+    for f in [Feed::Weather, Feed::Photo, Feed::News, Feed::Stocks, Feed::Sports] {
         if wg_visible(f.widget()) {
             feed_refresh(f);
         }
     }
-    for id in ["weather", "worldclock"] {
+    for id in ["weather", "worldclock", "news", "stocks", "sports"] {
         invalidate_widget_by_id(id);
     }
 }
@@ -196,6 +196,8 @@ pub fn sizes_of(id: &str) -> &'static [u8] {
     match id {
         "cpu" | "memory" | "gpu" => &[1, 2],
         "weather" | "network" | "todo" | "agenda" | "recent" | "notifs" => &[1, 2, 3],
+        "news" | "sports" => &[2, 3],
+        "stocks" => &[1, 2, 3],
         "photo" | "mini" | "sticky" | "analog" => &[1, 2, 3],
         _ => &[],
     }

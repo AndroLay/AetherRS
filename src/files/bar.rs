@@ -161,6 +161,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         w.view_icon_sz = vm_sz;
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }
+    crate::files::thispc::sync(w);
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
     let cur_dir = crate::files::extras::cur_path(w);
     let side_dir = if !cur_dir.is_empty() {
@@ -1429,6 +1430,7 @@ pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
         crate::files::thumbs::clear_dir(&cur_dir);
     }
     crate::files::sidebar::refresh_drives(w.sidebar);
+    crate::files::thispc::refresh(w.h);
     let Some(t) = fm_active(w) else {
         return;
     };

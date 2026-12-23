@@ -262,7 +262,8 @@ fn live_takeover() {
     assert!(aether_rs::agent::link::testing(), "set AETHER_LINK_TEST=1");
     let arg = std::env::var("AETHER_TAKEOVER_ARG").unwrap();
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("explorer.exe").raw_arg(&arg).spawn().unwrap();
+    #[allow(clippy::zombie_processes)] // Explorer hands the folder over and ends by itself
+    let _child = std::process::Command::new("explorer.exe").raw_arg(&arg).spawn().unwrap();
     let t = Instant::now();
     let h = loop {
         // SAFETY: looks up a window by class.

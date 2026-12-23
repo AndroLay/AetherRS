@@ -308,7 +308,7 @@ pub fn usb_menu(x: i32, y: i32) {
         return;
     }
     match usb_eject(v) {
-        Ok(()) => usb_notice(&format!("Aman untuk mencabut {}", v.label), false),
+        Ok(()) => usb_notice(&format!("It is safe to unplug {}", v.label), false),
         Err(why) => usb_notice(&why, true),
     }
 }

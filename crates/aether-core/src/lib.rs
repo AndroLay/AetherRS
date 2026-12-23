@@ -15,6 +15,7 @@ pub mod ini;
 pub mod log;
 pub mod motion;
 pub mod reg;
+pub mod text_edit;
 
 pub mod sync {
     use std::ffi::c_void;

@@ -378,10 +378,7 @@ pub fn run_action(a: Act) -> String {
         }
         Act::OpenCalendarOAuth => {
             let cfg = crate::shell::cal_oauth::ensure_oauth_config_file(&dir);
-            let np = dir.join("aethernotepad.exe");
-            if np.is_file() {
-                let _ = std::process::Command::new(np).arg(&cfg).spawn();
-            } else {
+            if !crate::apps::edit_text(&cfg.to_string_lossy()) {
                 open(&cfg.to_string_lossy());
             }
             "calendar-login.ini opened — paste Google/Microsoft Client ID and save".into()
@@ -417,10 +414,7 @@ pub fn run_action(a: Act) -> String {
 \r\n";
                 let _ = std::fs::write(&feeds, tpl);
             }
-            let np = dir.join("aethernotepad.exe");
-            if np.is_file() {
-                let _ = std::process::Command::new(np).arg(&feeds).spawn();
-            } else {
+            if !crate::apps::edit_text(&feeds.to_string_lossy()) {
                 open(&feeds.to_string_lossy());
             }
             "calendars.txt opened — paste Google/Outlook/iCloud .ics URL and save".into()
@@ -461,10 +455,7 @@ pub fn run_action(a: Act) -> String {
                 board.ensure("calendar", true);
                 let _ = std::fs::write(&ini, board.format_ini());
             }
-            let np = dir.join("aethernotepad.exe");
-            if np.is_file() {
-                let _ = std::process::Command::new(np).arg(&ini).spawn();
-            } else {
+            if !crate::apps::edit_text(&ini.to_string_lossy()) {
                 open(&ini.to_string_lossy());
             }
             "widgets.ini opened — save changes and reload settings".into()

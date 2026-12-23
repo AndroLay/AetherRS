@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, DrawTextW, FillRect, GetPixel, SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_NOPREFIX,
     DT_SINGLELINE, HDC, HGDIOBJ, TRANSPARENT,
 };
-use windows::Win32::Graphics::Gdi::{UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -568,6 +568,34 @@ pub fn keep_min_size(h: HWND, lp: LPARAM, w: f32, tall: f32) {
         let mi = &mut *(lp.0 as *mut MINMAXINFO);
         mi.ptMinTrackSize.x = (w * k).round() as i32;
         mi.ptMinTrackSize.y = (tall * k).round() as i32;
+    }
+}
+
+/// Repaint a text box after a message that makes Windows draw into it directly.
+///
+/// Such drawing leaves the letters transparent on a glass (Mica) window: they stayed invisible until the next
+/// full repaint, so typing looked delayed. Call this after the original window procedure.
+pub fn after_edit(edit: HWND, msg: u32, wp: WPARAM) {
+    const SYSTIMER: u32 = 0x0118; // scrolling while text is dragged out of view
+    const EM_REPLACESEL: u32 = 0x00C2;
+    const EM_SETSEL: u32 = 0x00B1;
+    let now = match msg {
+        // Letters come as WM_CHAR, as do Backspace, Enter, and Ctrl with a letter.
+        WM_KEYDOWN => matches!(wp.0, 0x21..=0x28 | 0x2D | 0x2E),
+        WM_MOUSEMOVE => wp.0 & 1 != 0,
+        WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_IME_COMPOSITION | WM_IME_CHAR | SYSTIMER => true,
+        WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO | WM_SETTEXT | WM_SETFOCUS | WM_KILLFOCUS | EM_REPLACESEL | EM_SETSEL => false,
+        _ => return,
+    };
+    if msg == WM_KEYDOWN && !now || msg == WM_MOUSEMOVE && !now {
+        return;
+    }
+    // SAFETY: our own text box; the immediate repaint is limited to input the user is waiting for.
+    unsafe {
+        let _ = InvalidateRect(Some(edit), None, false);
+        if now {
+            let _ = UpdateWindow(edit);
+        }
     }
 }
 

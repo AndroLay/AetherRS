@@ -33,7 +33,65 @@ struct Photo {
     serial: u32,
 }
 
+#[derive(Clone, PartialEq)]
+struct Quote {
+    sym: String,
+    name: String,
+    price: f64,
+    /// Change since the last close, in percent.
+    pct: f64,
+    line: Vec<f32>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Game {
+    /// Home, then away: short name and score.
+    side: [(String, String); 2],
+    at: i64,
+    /// 0 = not started, 1 = playing, 2 = over.
+    state: u8,
+    /// "FT", "63'", "Q3 4:12".
+    note: String,
+}
+
+/// Data of an online widget, kept with the setting it was fetched for.
+struct Online<T> {
+    of: String,
+    list: Vec<T>,
+    failed: bool,
+}
+
+impl<T: PartialEq> Online<T> {
+    const fn new() -> Self {
+        Online { of: String::new(), list: Vec::new(), failed: false }
+    }
+
+    /// Take a new result. An empty `new` keeps the old list of the same source. True = repaint.
+    fn put(&mut self, of: &str, new: Option<Vec<T>>, f: Feed) -> bool {
+        let other = self.of != of;
+        if other {
+            self.of = of.to_string();
+            self.list.clear();
+        }
+        match new {
+            Some(l) => {
+                let changed = other || self.failed || self.list != l;
+                self.list = l;
+                self.failed = false;
+                changed
+            }
+            None => {
+                FEED_DUE[f as usize].store(tick_now() + 3 * 60_000, Ordering::Relaxed);
+                !std::mem::replace(&mut self.failed, true) || other
+            }
+        }
+    }
+}
+
 struct Extra {
+    news: Online<wl::Story>,
+    stocks: Online<Quote>,
+    sports: Online<Game>,
     drives: Vec<Drive>,
     /// Recycle Bin: items and bytes.
     bin: Option<(u64, u64)>,
@@ -46,6 +104,9 @@ struct Extra {
 }
 
 static EXTRA: Mutex<Extra> = Mutex::new(Extra {
+    news: Online::new(),
+    stocks: Online::new(),
+    sports: Online::new(),
     drives: Vec::new(),
     bin: None,
     recents: Vec::new(),
@@ -66,10 +127,16 @@ enum Feed {
     Recents = 2,
     Weather = 3,
     Photo = 4,
+    News = 5,
+    Stocks = 6,
+    Sports = 7,
 }
 
+const FEEDS: [Feed; 8] =
+    [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Weather, Feed::Photo, Feed::News, Feed::Stocks, Feed::Sports];
+
 /// Next refresh (tick ms) and the worker in flight, one bit per feed. `FEED_DIRTY` = results to repaint.
-static FEED_DUE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static FEED_DUE: [AtomicU64; FEEDS.len()] = [const { AtomicU64::new(0) }; FEEDS.len()];
 static FEED_BUSY: AtomicU32 = AtomicU32::new(0);
 static FEED_DIRTY: AtomicU32 = AtomicU32::new(0);
 
@@ -85,11 +152,15 @@ impl Feed {
             Feed::Bin | Feed::Recents => 30_000,
             Feed::Weather => 30 * 60_000,
             Feed::Photo => 10 * 60_000,
+            Feed::News => 15 * 60_000,
+            Feed::Stocks => 5 * 60_000,
+            // Every two minutes while a game is on, set by `load_sports`.
+            Feed::Sports => 20 * 60_000,
         }
     }
 
     fn widget(self) -> &'static str {
-        ["storage", "bin", "recent", "weather", "photo"][self as usize]
+        ["storage", "bin", "recent", "weather", "photo", "news", "stocks", "sports"][self as usize]
     }
 }
 
@@ -105,7 +176,11 @@ fn feed_want(f: Feed) {
     }
     FEED_DUE[f as usize].store(now + f.every_ms(), Ordering::Relaxed);
     let city = if f == Feed::Weather { weather_city() } else { None };
-    let folder = if f == Feed::Photo { photo_folder() } else { String::new() };
+    let source = match f {
+        Feed::Photo => photo_folder(),
+        Feed::News | Feed::Stocks | Feed::Sports => online_source(f),
+        _ => String::new(),
+    };
     let spawned = std::thread::Builder::new().name("widget-data".into()).stack_size(512 * 1024).spawn(move || {
         let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }.is_ok();
         let changed = match f {
@@ -113,7 +188,10 @@ fn feed_want(f: Feed) {
             Feed::Bin => load_bin(),
             Feed::Recents => load_recents(),
             Feed::Weather => load_weather(city),
-            Feed::Photo => load_photo(&folder),
+            Feed::Photo => load_photo(&source),
+            Feed::News => load_news(&source),
+            Feed::Stocks => load_stocks(&source),
+            Feed::Sports => load_sports(&source),
         };
         if com {
             unsafe { windows::Win32::System::Com::CoUninitialize() };
@@ -138,7 +216,7 @@ fn feed_refresh(f: Feed) {
 /// Repaint the widgets whose data arrived (`WM_W12_WIDGET_IPC`).
 fn feeds_deliver() {
     let dirty = FEED_DIRTY.swap(0, Ordering::SeqCst);
-    for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Weather, Feed::Photo] {
+    for f in FEEDS {
         if dirty & (1 << f as u32) != 0 {
             invalidate_widget_by_id(f.widget());
         }
@@ -268,6 +346,93 @@ fn parse_weather(text: &str, city: &str) -> Option<Weather> {
         day: cur.get("is_day").int().unwrap_or(1) != 0,
         days,
     })
+}
+
+/// `[widgets] news`, `stocks`, `sports`; empty until chosen, so nothing is sent anywhere by default.
+fn online_source(f: Feed) -> String {
+    super::core_c1::ini_string("widgets", f.widget(), "", 120).trim().to_ascii_lowercase()
+}
+
+fn load_news(id: &str) -> bool {
+    let Some(n) = wl::NEWS.iter().find(|n| n.0 == id) else { return extra().news.put("", Some(Vec::new()), Feed::News) };
+    let got = super::lyrics::https_get(n.2, n.3).map(|t| wl::rss(&t, 8)).filter(|l| !l.is_empty());
+    extra().news.put(id, got, Feed::News)
+}
+
+fn load_stocks(set: &str) -> bool {
+    let mut list = Vec::new();
+    let want = wl::stock_list(set);
+    for (sym, name) in &want {
+        let path = format!("/v8/finance/chart/{}?range=1d&interval=15m", wl::symbol_url(sym));
+        match super::lyrics::https_get("query1.finance.yahoo.com", &path).and_then(|t| parse_quote(&t, sym, name)) {
+            Some(q) => list.push(q),
+            // No connection: don't wait for every symbol in turn.
+            None if list.is_empty() => break,
+            None => {}
+        }
+    }
+    let got = if want.is_empty() || !list.is_empty() { Some(list) } else { None };
+    extra().stocks.put(set, got, Feed::Stocks)
+}
+
+fn parse_quote(text: &str, sym: &str, name: &str) -> Option<Quote> {
+    let j = crate::agent::json::Json::parse(text).ok()?;
+    let r = j.get("chart").get("result").arr().first()?;
+    let m = r.get("meta");
+    let price = m.get("regularMarketPrice").num()?;
+    let last = m.get("chartPreviousClose").num().or_else(|| m.get("previousClose").num()).filter(|p| *p != 0.0);
+    let pct = match last {
+        Some(p) => (price - p) / p * 100.0,
+        None => m.get("regularMarketChangePercent").num().unwrap_or(0.0),
+    };
+    let quotes = r.get("indicators").get("quote").arr();
+    let line = quotes.first().map(|q| q.get("close").arr().iter().filter_map(|v| v.num().map(|v| v as f32)).collect()).unwrap_or_default();
+    Some(Quote { sym: sym.into(), name: name.into(), price, pct, line })
+}
+
+fn load_sports(id: &str) -> bool {
+    let Some(l) = wl::LEAGUES.iter().find(|l| l.0 == id) else { return extra().sports.put("", Some(Vec::new()), Feed::Sports) };
+    let path = format!("/apis/site/v2/sports/{}/scoreboard", l.2);
+    let got = super::lyrics::https_get("site.api.espn.com", &path).and_then(|t| parse_games(&t, unix_now()));
+    if got.as_ref().is_some_and(|g| g.iter().any(|g| g.state == 1)) {
+        FEED_DUE[Feed::Sports as usize].store(tick_now() + 2 * 60_000, Ordering::Relaxed);
+    }
+    extra().sports.put(id, got, Feed::Sports)
+}
+
+/// Games being played first, then the next ones, then results. Results older than two weeks are left out.
+fn parse_games(text: &str, now: i64) -> Option<Vec<Game>> {
+    let j = crate::agent::json::Json::parse(text).ok()?;
+    if j.get("events").is_null() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for e in j.get("events").arr() {
+        let Some(comp) = e.get("competitions").arr().first() else { continue };
+        let side = |which: &str| {
+            let t = comp.get("competitors").arr().iter().find(|t| t.get("homeAway").str() == Some(which))?;
+            let name = t.get("team").get("shortDisplayName").str().or_else(|| t.get("team").get("abbreviation").str())?;
+            Some((name.to_string(), t.get("score").str().unwrap_or("").to_string()))
+        };
+        let (Some(home), Some(away)) = (side("home"), side("away")) else { continue };
+        let st = e.get("status").get("type");
+        let state = match st.get("state").str() {
+            Some("pre") => 0,
+            Some("in") => 1,
+            _ => 2,
+        };
+        let at = e.get("date").str().and_then(wl::iso_date).unwrap_or(0);
+        if state == 2 && now - at > 14 * 86_400 {
+            continue;
+        }
+        out.push(Game { side: [home, away], at, state, note: st.get("shortDetail").str().unwrap_or("").to_string() });
+    }
+    out.sort_by_key(|g| match g.state {
+        1 => (0, g.at),
+        0 => (1, g.at),
+        _ => (2, -g.at),
+    });
+    Some(out)
 }
 
 /// `[widgets] photos`, or the user's Pictures folder.
@@ -535,6 +700,35 @@ mod tests {
         assert_eq!(w.days, [(3, 95, 25.1, 29.7), (4, 81, 24.3, 30.0)]);
         assert!(parse_weather("{\"error\":true}", "Jakarta").is_none());
         assert!(parse_weather("not json", "Jakarta").is_none());
+    }
+
+    #[test]
+    fn quotes_and_games_are_read() {
+        let q = parse_quote(
+            r#"{"chart":{"result":[{"meta":{"regularMarketPrice":110.0,"chartPreviousClose":100.0},"indicators":{"quote":[{"close":[100.5,null,110]}]}}],"error":null}}"#,
+            "BBCA.JK",
+            "Bank Central Asia",
+        )
+        .unwrap();
+        assert_eq!((q.price, q.pct.round(), q.line.len()), (110.0, 10.0, 2));
+        assert!(parse_quote(r#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#, "X", "X").is_none());
+        let game = |date: &str, state: &str, a: &str| {
+            format!(
+                r#"{{"date":"{date}","status":{{"type":{{"state":"{state}","shortDetail":"FT"}}}},"competitions":[{{"competitors":[{{"homeAway":"home","team":{{"shortDisplayName":"{a}"}},"score":"2"}},{{"homeAway":"away","team":{{"abbreviation":"XX"}},"score":"1"}}]}}]}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"events":[{},{},{},{}]}}"#,
+            game("2026-12-22T12:00Z", "post", "Done"),
+            game("2026-12-24T12:00Z", "pre", "Next"),
+            game("2026-12-23T12:00Z", "in", "Live"),
+            game("2025-12-23T12:00Z", "post", "Ancient")
+        );
+        let now = wl::iso_date("2026-12-23T13:00Z").unwrap();
+        let g = parse_games(&text, now).unwrap();
+        assert_eq!(g.iter().map(|g| g.side[0].0.as_str()).collect::<Vec<_>>(), ["Live", "Next", "Done"]);
+        assert_eq!(g[0].side[1], ("XX".into(), "1".into()));
+        assert!(parse_games("{}", now).is_none());
     }
 
     #[test]

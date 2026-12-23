@@ -131,3 +131,36 @@ fn wallpaper_app_is_asked_again_only_after_a_handover() {
     let n = (0..200).filter(|i| s.step(105_000 + i * 1_000, 8, false, || true)).count();
     assert_eq!(n as u32, SideRescue::MAX_TRIES);
 }
+
+#[test]
+fn feeds_are_read() {
+    let x = "<rss><channel><title>Site</title><item><title><![CDATA[Bread &amp; tea]]></title><link>https://a.example/1?x=1&amp;y=2</link>\
+        <pubDate>Wed, 23 Dec 2026 07:10:00 +0700</pubDate></item><item><title>It&amp;#8217;s on</title><link>\n https://a.example/2 </link></item>\
+        <item><title>Bad</title><link>file:///C:/Windows/System32/calc.exe</link></item></channel></rss>";
+    let s = rss(x, 8);
+    assert_eq!(s.len(), 2);
+    assert_eq!((s[0].title.as_str(), s[0].link.as_str()), ("Bread & tea", "https://a.example/1?x=1&y=2"));
+    assert_eq!(s[0].at, unix(2026, 12, 23, 0) + 600);
+    assert_eq!((s[1].title.as_str(), s[1].at), ("It\u{2019}s on", 0));
+    assert_eq!(rss(x, 1).len(), 1);
+    assert!(rss("<item><title>cut", 8).is_empty());
+    assert_eq!(http_date("23 Dec 2026 07:10:00 GMT"), Some(unix(2026, 12, 23, 7) + 600));
+    assert_eq!(http_date("yesterday"), None);
+    assert_eq!(iso_date("2026-12-23T12:30Z"), Some(unix(2026, 12, 23, 12) + 1800));
+    assert_eq!(age_text(-5), "now");
+    assert_eq!(age_text(7300), "2 h");
+}
+
+#[test]
+fn markets() {
+    assert!(stock_list("").is_empty());
+    assert_eq!(stock_list("indonesia").len(), 6);
+    let own: Vec<_> = stock_list("bbca.jk, AAPL,, bad/../sym , ^jkse").into_iter().map(|s| s.0).collect();
+    assert_eq!(own, ["BBCA.JK", "AAPL", "^JKSE"]);
+    assert_eq!(symbol_url("^JKSE"), "%5EJKSE");
+    assert_eq!(price_text(7412.35), "7,412.35");
+    assert_eq!(price_text(5975.0), "5,975");
+    assert_eq!(price_text(98_123.7), "98,124");
+    assert_eq!(price_text(0.08421), "0.0842");
+    assert!(!web_link("javascript:alert(1)") && !web_link("https://a b") && web_link("https://a.example/x?y=1"));
+}

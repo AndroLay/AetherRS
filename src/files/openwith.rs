@@ -1137,7 +1137,7 @@ fn hicon_to_menu_bmp(icon: HICON, size: i32) -> Option<HBITMAP> {
 }
 
 /// Extract a crisp shell icon via `SHGetImageList` at the best native resolution for `size` px.
-fn shell_imagelist_hicon(target: &str, use_attrs: bool, size: i32) -> Option<HICON> {
+pub(crate) fn shell_imagelist_hicon(target: &str, use_attrs: bool, size: i32) -> Option<HICON> {
     use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
     use windows::Win32::UI::Shell::{
         SHGetImageList, SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL,
@@ -1961,7 +1961,15 @@ impl DlgState {
             c.stroke(sr, 4.0, border, 1.0);
             c.line(sr.left + 1.0, sr.bottom - 1.0, sr.right - 1.0, sr.bottom - 1.0, acc_ui, 2.0);
             c.text("\u{E721}", &f_small_glyph, Rect { left: sr.left + 6.0, top: sr.top, right: sr.left + 28.0, bottom: sr.bottom }, sub);
-            c.text(&format!("{}|", self.filter), &f_file, Rect { left: sr.left + 32.0, top: sr.top, right: sr.right - 32.0, bottom: sr.bottom }, text);
+            let (caret, sel) = crate::text_edit::view("openwith", &self.filter);
+            let (x0, x1) = (sr.left + 32.0, sr.right - 32.0);
+            let x_of = |at: usize| (x0 + if at == 0 { 0.0 } else { c.text_w(&self.filter[..at], &f_file) }).min(x1);
+            if sel.is_empty() {
+                c.line(x_of(caret) + 0.5, sr.top + 7.0, x_of(caret) + 0.5, sr.bottom - 7.0, text, 1.0);
+            } else {
+                c.fill(Rect { left: x_of(sel.start), top: sr.top + 5.0, right: x_of(sel.end), bottom: sr.bottom - 5.0 }, 2.0, Color { a: 0.4, ..acc_ui });
+            }
+            c.text(&self.filter, &f_file, Rect { left: x0, top: sr.top, right: x1, bottom: sr.bottom }, text);
             let xr = self.clear_search_rect();
             if self.hover_btn == 6 {
                 c.fill(xr, 3.0, hover_bg);
@@ -2179,6 +2187,28 @@ fn dlg_trigger_action(action: i32) {
     }
 }
 
+/// Longest text in the filter box.
+const FILTER_MAX: usize = 48;
+
+/// Edit the filter text; the list follows when it changed. True = the key was for the text.
+fn dlg_filter(h: HWND, edit: impl FnOnce(&mut String) -> bool) -> bool {
+    ACTIVE_DLG.with(|c| {
+        let mut b = c.borrow_mut();
+        let Some(st) = b.as_mut().filter(|st| st.has_file) else { return false };
+        let old = st.filter.clone();
+        let used = edit(&mut st.filter);
+        if st.filter != old {
+            st.scroll = 0.0;
+            st.rebuild_rows();
+        }
+        if used {
+            // SAFETY: our dialog window.
+            let _ = unsafe { InvalidateRect(Some(h), None, false) };
+        }
+        used
+    })
+}
+
 unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
@@ -2384,26 +2414,15 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(0);
         }
         WM_CHAR => {
-            let ch = wp.0 as u32;
-            if ch >= 0x20 && ch != 0x7F {
-                if let Some(chr) = char::from_u32(ch) {
-                    ACTIVE_DLG.with(|c| {
-                        if let Some(st) = c.borrow_mut().as_mut() {
-                            if st.has_file && st.filter.chars().count() < 48 {
-                                st.filter.push(chr);
-                                st.scroll = 0.0;
-                                st.rebuild_rows();
-                                let _ = InvalidateRect(Some(h), None, false);
-                            }
-                        }
-                    });
-                }
-            }
+            dlg_filter(h, |f| crate::text_edit::typed("openwith", f, wp.0 as u16, FILTER_MAX));
             return LRESULT(0);
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            if dlg_filter(h, |f| crate::text_edit::key("openwith", f, vk, FILTER_MAX)) {
+                return LRESULT(0);
+            }
             if vk == VK_ESCAPE.0 {
                 ACTIVE_DLG.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
@@ -2414,22 +2433,6 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             let _ = InvalidateRect(Some(h), None, false);
                         } else {
                             st.done = true;
-                        }
-                    }
-                });
-                return LRESULT(0);
-            } else if vk == VK_BACK.0 {
-                ACTIVE_DLG.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
-                        if !st.filter.is_empty() {
-                            if ctrl {
-                                st.filter.clear();
-                            } else {
-                                st.filter.pop();
-                            }
-                            st.scroll = 0.0;
-                            st.rebuild_rows();
-                            let _ = InvalidateRect(Some(h), None, false);
                         }
                     }
                 });
