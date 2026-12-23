@@ -593,6 +593,17 @@ fn launch_thread(f: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// Start a program or open a link without holding the taskbar until Windows is done with it.
+pub(crate) fn start_aside(file: &str, params: Option<String>, dir: Option<String>) {
+    let f = file.to_string();
+    launch_thread(move || {
+        let r = shell_exec_wait(&f, params.as_deref(), dir.as_deref(), false);
+        if r <= 32 {
+            log(&format!("{f} could not be started ({r})"));
+        }
+    });
+}
+
 /// Open a document with the user's default, an AetherRS app, or the Open With window. False when `target` is a
 /// program, a shortcut, or not a file at all. Runs on a worker thread: no shell state here.
 fn open_document(target: &str) -> bool {

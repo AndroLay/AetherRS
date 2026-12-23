@@ -8,7 +8,7 @@
 //! There is no event for it (the waiting app has no window yet), so the list of process ids is read about twice a
 //! second. That takes 0.04 ms; a process is only opened once, when it is new.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -30,8 +30,11 @@ const EVERY: Duration = Duration::from_millis(450);
 /// Nobody at the PC: launches from elsewhere (a phone, a schedule) are rare.
 const EVERY_IDLE: Duration = Duration::from_millis(2_000);
 const IDLE_AFTER_MS: u32 = 120_000;
-/// An app that was helped but showed no window (a background task) is left alone this long.
+/// An app that was helped twice in this time and never showed a window (a background task) is left alone.
 const QUIET: Duration = Duration::from_secs(10 * 60);
+/// A process is looked at again until it is this old. Windows marks it as an app only some 40 ms after it exists, so a
+/// single look at the wrong moment missed about one launch in twelve.
+const YOUNG: Duration = Duration::from_millis(2_500);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -83,6 +86,48 @@ fn look(pid: u32, session: u32) -> Option<(String, String)> {
     }
 }
 
+/// Processes seen lately: which ones deserve a look now?
+#[derive(Default)]
+pub struct Young {
+    /// Process id -> when it was first seen; None = settled, no more looks.
+    seen: HashMap<u32, Option<Instant>>,
+}
+
+impl Young {
+    /// Everything that runs already is none of our business.
+    pub fn settled(pids: &[u32]) -> Young {
+        Young { seen: pids.iter().map(|&p| (p, None)).collect() }
+    }
+
+    /// Take over the current list; returns the processes to look at.
+    pub fn update(&mut self, pids: &[u32], now: Instant) -> Vec<u32> {
+        let old = std::mem::take(&mut self.seen);
+        let mut look = Vec::new();
+        for &p in pids {
+            let first = match old.get(&p) {
+                None => Some(now),
+                Some(Some(t)) if now.saturating_duration_since(*t) < YOUNG => Some(*t),
+                Some(_) => None,
+            };
+            if first.is_some() {
+                look.push(p);
+            }
+            self.seen.insert(p, first);
+        }
+        look
+    }
+
+    /// This one has been dealt with.
+    pub fn done(&mut self, pid: u32) {
+        self.seen.insert(pid, None);
+    }
+}
+
+/// Leave an app alone? `helped` = times it was helped within `QUIET`, `had_window` = the last time showed a window.
+pub fn give_up(helped: usize, had_window: bool) -> bool {
+    helped >= 2 && !had_window
+}
+
 /// The app behind a process that needs Explorer to show itself: (file name, app id).
 pub fn app_of(pid: u32) -> Option<(String, String)> {
     let mut session = 0u32;
@@ -130,31 +175,31 @@ fn run() {
         let _ = ProcessIdToSessionId(GetCurrentProcessId(), &mut session);
     }
     let mut buf = vec![0u32; 1024];
-    let mut known: HashSet<u32> = HashSet::new();
     let mut helped: Vec<(String, Instant)> = Vec::new();
     let n = pids(&mut buf);
-    known.extend(&buf[..n]);
+    let mut young = Young::settled(&buf[..n]);
     loop {
         std::thread::sleep(if idle_ms() > IDLE_AFTER_MS { EVERY_IDLE } else { EVERY });
         let n = pids(&mut buf);
         if n == 0 {
             continue;
         }
-        let up = super::uwp_host::uwp_host_explorer_up();
-        for &pid in &buf[..n] {
-            if known.contains(&pid) || up {
-                continue;
-            }
+        // Kept up to date while Explorer runs too: an app started just before it leaves still gets help.
+        let look_at = young.update(&buf[..n], Instant::now());
+        if super::uwp_host::uwp_host_explorer_up() {
+            continue;
+        }
+        for pid in look_at {
             let Some((exe, aumid)) = look(pid, session) else { continue };
+            young.done(pid);
             helped.retain(|(_, t)| t.elapsed() < QUIET);
-            if helped.iter().any(|(e, _)| *e == exe) && !super::uwp_host::uwp_host_last_had_window() {
+            let times = helped.iter().filter(|(e, _)| *e == exe).count();
+            if give_up(times, super::uwp_host::uwp_host_last_had_window()) {
                 continue;
             }
             helped.push((exe.clone(), Instant::now()));
             log(&format!("app watch: {exe} was opened by another program and waits for Explorer ({aumid})"));
             super::uwp_host::uwp_host_rescue();
         }
-        known.clear();
-        known.extend(&buf[..n]);
     }
 }

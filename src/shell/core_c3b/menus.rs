@@ -144,19 +144,7 @@ pub fn settings_reload() {
 pub fn open_aether_settings(page: Option<&str>) {
     let exe = format!("{}\\aethersettings.exe", DIR.borrow());
     if std::path::Path::new(&exe).is_file() {
-        let f = to_wide_z(&exe);
-        let p = page.map(to_wide_z);
-        // SAFETY: string NUL-terminated hidup selama pemanggilan.
-        unsafe {
-            let _ = ShellExecuteW(
-                None,
-                w!("open"),
-                pcw(&f),
-                p.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            );
-        }
+        super::hotkeys::start_aside(&exe, page.map(str::to_string), None);
     } else {
         shell_open("ms-settings:taskbar");
     }

@@ -337,6 +337,25 @@ pub fn show_side_by_side_entry(exe: &str) -> bool {
     enabled(app) && !is_replace_mode(app)
 }
 
+/// Start a program. In the taskbar this happens on a thread of its own: Windows can take a second or more for it (a
+/// virus scan of a new file, a sleeping disk), and the taskbar must not wait. Other programs may end right after, so
+/// there it is done at once.
+fn start(cmd: &mut std::process::Command) -> bool {
+    if crate::shell::state::MSG.get().0.is_null() {
+        return cmd.spawn().is_ok();
+    }
+    let mut own = std::process::Command::new(cmd.get_program());
+    own.args(cmd.get_args());
+    std::thread::Builder::new()
+        .name("launch".into())
+        .spawn(move || {
+            if let Err(e) = own.spawn() {
+                crate::log::log(&format!("{:?} could not be started: {e}", own.get_program()));
+            }
+        })
+        .is_ok()
+}
+
 enum BuiltinTarget {
     App(&'static App),
     Admin(&'static str),
@@ -583,7 +602,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     if leaf == "aethersettings.exe" {
         let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
         if p.is_file() {
-            return std::process::Command::new(p).spawn().is_ok();
+            return start(&mut std::process::Command::new(p));
         }
     }
     if leaf == "aetherfiles.exe" {
@@ -597,7 +616,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
                         cmd.arg(a);
                     }
                 }
-                return cmd.spawn().is_ok();
+                return start(&mut cmd);
             }
         }
         return false;
@@ -611,7 +630,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
                     cmd.arg(a);
                 }
             }
-            return cmd.spawn().is_ok();
+            return start(&mut cmd);
         }
         return false;
     }
@@ -657,16 +676,14 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
                     }
                 }
             }
-            cmd.spawn().is_ok()
+            start(&mut cmd)
         }
-        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => std::process::Command::new(exe_path(&ADMIN))
-            .arg(format!("--page={page}"))
-            .spawn()
-            .is_ok(),
+        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
+            .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                std::process::Command::new(p).spawn().is_ok()
+                start(&mut std::process::Command::new(p))
             } else {
                 false
             }
@@ -685,16 +702,14 @@ pub fn open_builtin_by_name(display_name: &str) -> bool {
     };
     match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => {
-            std::process::Command::new(exe_path(app)).spawn().is_ok()
+            start(&mut std::process::Command::new(exe_path(app)))
         }
-        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => std::process::Command::new(exe_path(&ADMIN))
-            .arg(format!("--page={page}"))
-            .spawn()
-            .is_ok(),
+        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
+            .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                std::process::Command::new(p).spawn().is_ok()
+                start(&mut std::process::Command::new(p))
             } else {
                 false
             }

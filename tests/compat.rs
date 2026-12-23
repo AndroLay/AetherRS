@@ -58,6 +58,26 @@ fn only_real_apps_wake_explorer() {
     assert!(!needs_explorer("SHELLHOST.EXE", settings, true));
 }
 
+#[test]
+fn new_processes_are_looked_at_until_they_settle() {
+    use aether_rs::shell::uwp_watch::{give_up, Young};
+    use std::time::{Duration, Instant};
+    let (t0, ms) = (Instant::now(), Duration::from_millis);
+    let mut y = Young::settled(&[1, 2]);
+    assert!(y.update(&[1, 2], t0).is_empty());
+    // Windows may mark the process as an app only after the first look: it is looked at again.
+    assert_eq!(y.update(&[1, 2, 7], t0), [7]);
+    assert_eq!(y.update(&[1, 2, 7], t0 + ms(450)), [7]);
+    assert_eq!(y.update(&[1, 2, 7, 8], t0 + ms(2_000)), [7, 8]);
+    assert_eq!(y.update(&[1, 2, 7, 8], t0 + ms(2_600)), [8]);
+    y.done(8);
+    assert!(y.update(&[1, 2, 7, 8], t0 + ms(2_700)).is_empty());
+    // A number that ended and is used again is a new process.
+    assert!(y.update(&[1, 2], t0 + ms(3_000)).is_empty());
+    assert_eq!(y.update(&[1, 2, 7], t0 + ms(3_400)), [7]);
+    assert!(!give_up(0, false) && !give_up(1, false) && give_up(2, false) && !give_up(9, true));
+}
+
 fn app(id: &str, name: &str) -> apps::AppUpdate {
     apps::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false }
 }

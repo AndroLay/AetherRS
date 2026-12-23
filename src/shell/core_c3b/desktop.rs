@@ -517,35 +517,14 @@ pub fn dock_number(n: i32) {
 /// `OpenFolderWindow(path)`: buka `aetherfiles.exe` bila `FILES_OWN` dan berkasnya ada; selain itu `explorer.exe`.
 /// `path` kosong berarti tanpa argumen lokasi.
 pub fn open_folder_window(path: &str) {
-    let has_path = !path.is_empty();
     let dir = DIR.borrow().clone();
-    let wdir = to_wide_z(&dir);
-    let mut exe: Option<Vec<u16>> = None;
-    if FILES_OWN.get() {
-        let wexe = to_wide_z(&format!("{dir}\\aetherfiles.exe"));
-        // SAFETY: wexe NUL-terminated dan hidup selama pemanggilan.
-        if unsafe { GetFileAttributesW(pcw(&wexe)) } != INVALID_FILE_ATTRIBUTES {
-            exe = Some(wexe);
-        }
-    }
-    let wargs = has_path.then(|| to_wide_z(&format!("\"{path}\"")));
-    let arg_ptr = wargs.as_ref().map_or(PCWSTR::null(), |w| pcw(w));
-    // SAFETY: semua buffer wide hidup sampai ShellExecuteW kembali.
-    unsafe {
-        match exe {
-            Some(wexe) => {
-                ShellExecuteW(None, w!("open"), pcw(&wexe), arg_ptr, pcw(&wdir), SW_SHOWNORMAL);
-            }
-            None => {
-                // PORT: di mode shell explorer.exe tidak dipakai, karena akan menyalakan shell Explorer. Tanpa aetherfiles,
-                // Win+E/folder tidak membuka apa pun (perilaku baru; dilaporkan).
-                if SHELL_MODE.get() {
-                    return;
-                }
-                let wexplorer = to_wide_z("explorer.exe");
-                ShellExecuteW(None, w!("open"), pcw(&wexplorer), arg_ptr, PCWSTR::null(), SW_SHOWNORMAL);
-            }
-        }
+    let args = (!path.is_empty()).then(|| format!("\"{path}\""));
+    let own = format!("{dir}\\aetherfiles.exe");
+    if FILES_OWN.get() && std::path::Path::new(&own).is_file() {
+        super::hotkeys::start_aside(&own, args, Some(dir));
+    } else if !SHELL_MODE.get() {
+        // In shell mode explorer.exe would start the whole Windows shell, so nothing opens there.
+        super::hotkeys::start_aside("explorer.exe", args, None);
     }
 }
 

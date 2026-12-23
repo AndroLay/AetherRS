@@ -1914,12 +1914,7 @@ pub fn wifi_activate(id: i32) {
     } else if id == PAN_ID_WIFI_MORE {
         pan_uri("ms-availablenetworks:");
     } else if id == PAN_ID_WIFI_LOGIN {
-        let op = to_wide_z("open");
-        let url = to_wide_z("http://www.msftconnecttest.com/redirect");
-        // SAFETY: buffer UTF-16 (ber-NUL) hidup sampai ShellExecuteW selesai; hwnd dan parameter kosong.
-        let _ = unsafe {
-            ShellExecuteW(None, pcw(&op), pcw(&url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
-        };
+        super::hotkeys::start_aside("http://www.msftconnecttest.com/redirect", None, None);
     } else if id == PAN_ID_WIFI_SCAN {
         WL_FAIL.borrow_mut().clear();
         wl_start(WL_SCAN, None);

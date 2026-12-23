@@ -17,6 +17,7 @@ All notable changes to **AetherRS** are documented in this file.
 ### Fixed
 - Two screens: a full-screen video or game on the other screen no longer hides the taskbar and the notch.
 - Snipping Tool: the picture no longer flashes while you draw on it.
+- Clicking an app, File Explorer or Settings in the taskbar no longer makes it freeze for a moment while Windows starts the program.
 - A few labels were still in Indonesian (battery panel, network messages, snap menu).
 
 ### Other apps work as they do with Explorer
