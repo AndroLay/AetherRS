@@ -58,3 +58,42 @@ fn dirty_picture_blocks_session_end() {
     assert!(blocks_session_end(true));
     assert!(!blocks_session_end(false));
 }
+
+#[test]
+fn large_pictures_are_allowed_up_to_a_limit() {
+    use aether_rs::paint::logic::{fit_size, size_ok, MAX_PIXELS};
+    assert!(size_ok(12_000, 8_000));
+    assert!(size_ok(32_000, 3_000));
+    assert!(!size_ok(40_000, 10));
+    assert!(!size_ok(20_000, 20_000));
+    assert!(!size_ok(0, 5));
+    assert_eq!(fit_size(800, 600), (800, 600));
+    let (w, h) = fit_size(20_000, 10_000);
+    assert!(w as i64 * h as i64 <= MAX_PIXELS && (w as f32 / h as f32 - 2.0).abs() < 0.01);
+}
+
+#[test]
+fn only_formats_paint_can_write_are_saved_in_place() {
+    use aether_rs::paint::logic::can_write;
+    for ok in ["a.png", "a.JPG", "a.jpeg", "a.bmp"] {
+        assert!(can_write(Path::new(ok)), "{ok}");
+    }
+    for no in ["a.gif", "a.webp", "a.heic", "a"] {
+        assert!(!can_write(Path::new(no)), "{no}");
+    }
+}
+
+#[test]
+fn only_the_visible_part_is_drawn() {
+    use aether_rs::paint::logic::{view_pixels, visible_part};
+    // 10000 x 10000 at 200 %, scrolled to the middle of a 800 x 600 window.
+    assert_eq!(visible_part(10_000, 10_000, 2.0, -5_000.0, -4_000.0, 800.0, 600.0), Some((2_500, 2_000, 400, 300)));
+    // Smaller than the window: all of it.
+    assert_eq!(visible_part(100, 50, 1.0, 300.0, 200.0, 800.0, 600.0), Some((0, 0, 100, 50)));
+    assert_eq!(visible_part(100, 50, 1.0, 900.0, 0.0, 800.0, 600.0), None);
+    // Exact pixels at full size, averages when shrinking.
+    let px: Vec<u32> = (0..16).map(|i| 0xFF00_0000 | i * 0x10).collect();
+    assert_eq!(view_pixels(&px, 4, 1, 1, 2, 2, 2, 2), [px[5], px[6], px[9], px[10]]);
+    let half = view_pixels(&[0xFF00_0000, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFF00_0000], 2, 0, 0, 2, 2, 1, 1);
+    assert_eq!(half, [0xFF7F_7F7F]);
+}

@@ -23,13 +23,30 @@ All notable changes to **AetherRS** are documented in this file.
 - New gallery with sections, scrolling and a picture of every widget as it will look. Adding one finds free space, leaves the others where they are, and says so when there is no room.
 - Weather is off until you pick a city in Settings. Then only that city's position goes to Open-Meteo.
 - To Do is a plain text file (`todo.txt`); a click ticks a task off.
+- Small, medium and large sizes, a common look for the older widgets, and a photo folder you choose in Settings.
 
 ### Alt+Tab
 - Five styles in Settings, Taskbar: previews, app icons (one per app), a reel on the left, a carousel and a list. Transitions: fade, slide, zoom or none. The mouse wheel moves through the windows.
+- Settings shows the styles as small pictures, and the switcher fades out when it closes.
 
 ### Taskbar
 - Segmented: the strip and line across the whole screen behind maximized windows are gone, and the bar is slightly larger.
 - The pop-up over the volume icon follows the volume while you scroll, and is dark in the dark theme. Battery and network pop-ups update too.
+
+### Paint and Photos
+- **Fixed: JPG files saved by Paint, and JPG photos saved after turning them in Photos, had scrambled colors.**
+- Photos turns the original at full size instead of the reduced copy on screen, keeps the date, place, camera details and color profile, and leaves the old file alone when anything fails. Turning a photo back upright is saved too.
+- Photos crops from the original at full size and never overwrites an earlier crop.
+- Paint opens very large pictures (up to 100 million pixels), honors the photo's orientation, has a JPEG quality menu, and says when a picture can't be opened or saved.
+- Paint asks about unsaved changes before New, Open and dropping a file, and Undo no longer reaches back into the previous picture.
+
+### Notepad and Media Player
+- Notepad: Match case, Whole word and Wrap around in Find and Replace.
+- Media Player: choose the audio track of a video.
+
+### Start and notifications
+- Start forgives typing mistakes and puts the apps you open most first.
+- Notifications show the icon of the app that sent them.
 
 ### Wallpaper Engine next to Windows Explorer
 - When AetherRS hands the desktop back to Explorer and Windows' own picture stays, the wallpaper app is asked to attach again (up to four times in the first minute), and Windows' picture is moved below the live wallpaper when it covers it.
