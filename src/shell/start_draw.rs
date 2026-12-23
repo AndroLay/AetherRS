@@ -522,7 +522,8 @@ pub fn start_pick(ai: i32) {
 }
 
 /// Port `StartPowerDo` (w12start.inc:822).
-/// 1 = Tidur, 2 = Mulai ulang, 3 = Matikan, 4 = Keluar (EWX_LOGOFF; menu Win+X).
+/// 1 = sleep, 2 = restart, 3 = shut down, 4 = sign out (EWX_LOGOFF; Win+X menu), 5 = update and restart,
+/// 6 = update and shut down.
 pub fn start_power_do(what: i32) {
     panel_close();
     if what == 1 {
@@ -564,7 +565,10 @@ pub fn start_power_do(what: i32) {
         }
         let _ = unsafe { CloseHandle(tok) };
     }
-    let flags = if what == 2 {
+    if what >= 5 && crate::updates::pending::shut_down(what == 5) {
+        return;
+    }
+    let flags = if what == 2 || what == 5 {
         EWX_REBOOT
     } else {
         EXIT_WINDOWS_FLAGS(EWX_SHUTDOWN.0 | EWX_POWEROFF.0)
@@ -801,6 +805,10 @@ pub fn start_activate(id: i32) {
             ST_POWER.set(2);
         } else if id == PAN_ID_START_OFF {
             ST_POWER.set(3);
+        } else if id == PAN_ID_START_UPD_RESTART {
+            ST_POWER.set(5);
+        } else if id == PAN_ID_START_UPD_OFF {
+            ST_POWER.set(6);
         } else if id == PAN_ID_START_YES {
             start_power_do(ST_POWER.get());
         } else if id != PAN_ID_START_PMENU {
@@ -830,6 +838,7 @@ pub fn start_activate(id: i32) {
         return;
     }
     if id == PAN_ID_START_POWER {
+        ST_UPDATE_READY.set(crate::updates::pending::ready());
         ST_POWER.set(1);
         return;
     }
@@ -1243,17 +1252,34 @@ fn start_footer(w: f32, m: f32, foot_t: f32) {
     glyph(0xE7E8, TF_GLYPH_MD.borrow().as_ref(), w - m - sf(20.0), fy, sf(10.0), p.glyph, 1.0);
 }
 
+/// An update waits for a restart; read when the power menu opens.
+static ST_UPDATE_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+/// Entries of the power menu: click id, glyph, text.
+pub fn power_entries(update: bool) -> Vec<(i32, u16, &'static str)> {
+    let mut v = vec![(PAN_ID_START_SLEEP, 0xE708, "Sleep")];
+    if update {
+        v.push((PAN_ID_START_UPD_RESTART, 0xE777, "Update and restart"));
+        v.push((PAN_ID_START_UPD_OFF, 0xE7E8, "Update and shut down"));
+    }
+    v.push((PAN_ID_START_RESTART, 0xE72C, "Restart"));
+    v.push((PAN_ID_START_OFF, 0xE7E8, "Shut down"));
+    v
+}
+
 /// Port `StartPowerMenu` (w12start.inc:1099): menu Daya di atas tombolnya, digambar paling akhir.
 fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     pan_hit(0.0, 0.0, w, h, PAN_ID_START_DISMISS);
     let p = PALETTE.borrow();
     let power = ST_POWER.get();
     let ask = power >= 2;
-    let rs = power == 2;
+    let rs = power == 2 || power == 5;
+    let upd = power >= 5;
+    let rows = power_entries(ST_UPDATE_READY.get());
     let r = w - m;
     let l = r - sf(220.0);
     let b = foot_t - sf(6.0);
-    let t = b - if ask { sf(112.0) } else { sf(140.0) };
+    let t = b - if ask { sf(112.0) } else { sf(14.0) + rows.len() as f32 * sf(42.0) };
     for i in 0..4 {
         let e = sf((i * 2) as f32);
         fill_rr(l - e, t - e + sf(3.0), r + e, b + e + sf(3.0), sf(14.0) + e, p.shadow, 0.08);
@@ -1261,19 +1287,21 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     surface(l, t, r, b, sf(14.0), p.panel);
     pan_hit(l, t, r, b, PAN_ID_START_PMENU);
     if !ask {
-        let ids = [PAN_ID_START_SLEEP, PAN_ID_START_RESTART, PAN_ID_START_OFF];
-        let gl: [u16; 3] = [0xE708, 0xE72C, 0xE7E8];
-        let lb = ["Sleep", "Restart", "Shut down"];
-        for i in 0..3 {
+        for (i, &(id, gl, lb)) in rows.iter().enumerate() {
             let y0 = t + sf(8.0) + i as f32 * sf(42.0);
             let y1 = y0 + sf(40.0);
-            pan_hover(l + sf(6.0), y0, r - sf(6.0), y1, sf(10.0), ids[i]);
-            glyph(gl[i], TF_GLYPH_MD.borrow().as_ref(), l + sf(28.0), (y0 + y1) * 0.5, sf(10.0), p.glyph, 1.0);
-            text(lb[i], TF_B.borrow().as_ref(), l + sf(48.0), y0, r - sf(12.0), y1, p.text, 1.0);
+            pan_hover(l + sf(6.0), y0, r - sf(6.0), y1, sf(10.0), id);
+            glyph(gl, TF_GLYPH_MD.borrow().as_ref(), l + sf(28.0), (y0 + y1) * 0.5, sf(10.0), p.glyph, 1.0);
+            text(lb, TF_B.borrow().as_ref(), l + sf(48.0), y0, r - sf(12.0), y1, p.text, 1.0);
         }
         return;
     }
-    let judul = if rs { "Restart now?" } else { "Shut down now?" };
+    let judul = match (upd, rs) {
+        (true, true) => "Update and restart?",
+        (true, false) => "Update and shut down?",
+        (false, true) => "Restart now?",
+        (false, false) => "Shut down now?",
+    };
     text(judul, TF_B.borrow().as_ref(), l + sf(16.0), t + sf(12.0), r - sf(16.0), t + sf(36.0), p.text, 1.0);
     text("Save your work first.", TF_SUB.borrow().as_ref(), l + sf(16.0), t + sf(36.0), r - sf(16.0), t + sf(56.0), p.sub, 1.0);
     let by0 = b - sf(48.0);

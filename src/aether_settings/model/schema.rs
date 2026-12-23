@@ -260,6 +260,15 @@ pub enum Act {
     OpenWidgetsIni,
     /// Apply a built-in desktop widget layout preset ("minimal", "productivity", "power", or "reset").
     ApplyWidgetPreset(&'static str),
+    /// Settings > Updates: ask Windows Update; install; restart to finish; a found update (only information).
+    UpdWindowsCheck,
+    UpdWindowsInstall,
+    UpdRestart,
+    UpdInfo,
+    /// Settings > Updates: look for app updates; update all; update the app with this number in the list.
+    UpdAppsCheck,
+    UpdAppsAll,
+    UpdApp(usize),
     /// Check GitHub Releases natively via WinHttp for a newer AetherRS version.
     CheckUpdates,
     /// Export all AetherRS settings, widgets, tags, and session into a single backup file.
@@ -945,6 +954,15 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page {
+            id: "updates",
+            icon: '\u{E895}',
+            tint: (22, 150, 110),
+            section: 3,
+            title: "Updates",
+            subtitle: "Windows and the apps on this PC",
+            items: update_items(),
+        },
+        Page {
             id: "system",
             icon: '\u{E770}',
             tint: (100, 116, 139),
@@ -956,7 +974,6 @@ pub fn pages() -> Vec<Page> {
                 act(Act::LaunchTarget("ms-settings:powersleep"), "Battery and sleep", "Charge level, screen, and sleep times").i('\u{E83F}').g("Power"),
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
-                act(Act::LaunchTarget("ms-settings:windowsupdate"), "Windows Update", "Security and driver updates").i('\u{E895}').g("Windows"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
                 stop("SearchHost.exe", "Stop Windows Search", "Replaced by AetherRS search").g("Save memory"),
                 stop("StartMenuExperienceHost.exe", "Stop the Windows Start menu", "Replaced by AetherRS Start").g("Save memory"),
@@ -1001,6 +1018,50 @@ pub fn pages() -> Vec<Page> {
             ],
         },
     ]
+}
+
+/// Rows are `&'static str`; names of found updates are kept once each for the life of the window.
+fn keep(s: &str) -> &'static str {
+    use std::collections::HashSet;
+    static KEPT: std::sync::Mutex<Option<HashSet<&'static str>>> = std::sync::Mutex::new(None);
+    let mut g = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(HashSet::new);
+    if let Some(k) = set.get(s) {
+        return k;
+    }
+    let k: &'static str = Box::leak(s.to_string().into_boxed_str());
+    set.insert(k);
+    k
+}
+
+/// Rows of the Updates page for what is known right now. Texts that change while something runs come from `row_desc`.
+pub fn update_items() -> Vec<Item> {
+    use crate::updates;
+    let restart = updates::pending::ready();
+    updates::with(|s| {
+        let mut v = vec![act(Act::UpdWindowsCheck, "Windows Update", "Security, feature and driver updates").i('\u{E895}').g("Windows")];
+        if restart {
+            v.push(act(Act::UpdRestart, "Restart to finish", "Windows installs the update while the PC restarts").i('\u{E777}').g("Windows"));
+        }
+        if s.win_step.is_none() && s.win_list.iter().any(|u| !u.optional) {
+            v.push(act(Act::UpdWindowsInstall, "Install updates", "Windows asks for your permission first. You can keep working.").i('\u{E896}').g("Windows"));
+        }
+        for u in &s.win_list {
+            let d = if u.optional { "Optional, install it in Windows Settings" } else if u.downloaded { "Downloaded" } else { "Not downloaded yet" };
+            v.push(act(Act::UpdInfo, keep(&u.title), d).i('\u{E946}').g("Windows"));
+        }
+        v.push(act(Act::LaunchTarget("ms-settings:windowsupdate"), "More update options", "Pause updates, active hours, optional updates and history").i('\u{E713}').g("Windows"));
+        v.push(act(Act::UpdAppsCheck, "App updates", "See which installed apps have a newer version").i('\u{E71D}').g("Apps"));
+        if s.open_ids().len() > 1 {
+            v.push(act(Act::UpdAppsAll, "Update all apps", "One after the other. Save your work first: an app may be closed for its update.").i('\u{E896}').g("Apps"));
+        }
+        for (i, a) in s.app_list.iter().enumerate() {
+            v.push(act(Act::UpdApp(i), keep(&a.name), "").i('\u{ECAA}').g("Apps"));
+        }
+        v.push(act(Act::LaunchTarget("ms-windows-store://downloadsandupdates"), "Microsoft Store", "Apps from the Store update by themselves. See them in the Store.").i('\u{E719}').g("Apps"));
+        v.push(t("updates", "appnotify", "Tell me about app updates", "Looks once a day, with the Windows Package Manager", true).i('\u{EA8F}').g("Apps"));
+        v
+    })
 }
 
 /// Normalize text for search: lowercase, no punctuation.

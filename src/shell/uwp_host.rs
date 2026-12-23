@@ -73,6 +73,7 @@ const EV_REQUEST: usize = 1;
 const EV_READY: usize = 2;
 const EV_FAILED: usize = 3;
 const EV_LAUNCH_FAILED: usize = 4;
+const EV_RESCUE: usize = 5;
 
 /// Explorer's taskbar settings (byte 8 bit 0 = auto-hide).
 const TASKBAR_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3";
@@ -130,6 +131,7 @@ static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// Explorer runs as the hidden shell (Releasing..Retaking). Readable from any thread.
 static EXPLORER_UP: AtomicBool = AtomicBool::new(false);
+static LAST_HAD_WINDOW: AtomicBool = AtomicBool::new(true);
 /// Tick until which folder windows of a replacement Explorer are closed.
 static CLEAN_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -200,10 +202,26 @@ pub(crate) fn uwp_host_submit(job: HkLaunchJob) {
     post(EV_REQUEST, 0);
 }
 
+/// Start the hidden Explorer without an app of our own to open (any thread).
+pub fn uwp_host_rescue() {
+    post(EV_RESCUE, 0);
+}
+
+/// Did the last hosting session show an app window? Any thread.
+pub fn uwp_host_last_had_window() -> bool {
+    LAST_HAD_WINDOW.load(Ordering::Relaxed)
+}
+
 /// WM_W12_UWPHOST receiver (UI thread).
 pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
     match wp.0 {
         EV_REQUEST => on_request(),
+        // An app opened by another program waits for Explorer (uwp_watch.rs): nothing to launch, only to be there.
+        EV_RESCUE => {
+            if SHELL_MODE.get() && !QUITTING.get() && ini_int("shell", "uwphost", 1) != 0 && host().st == St::Off {
+                begin();
+            }
+        }
         EV_READY => on_ready(lp.0 as u32),
         EV_FAILED => on_start_failed(),
         EV_LAUNCH_FAILED => {
@@ -368,6 +386,7 @@ fn begin() {
     };
     EXPLORER_UP.store(true, Ordering::Relaxed);
     drop_tray_host();
+    super::compat_desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
     release_taskman();
     h.st = St::Releasing;
     h.since = now();
@@ -821,6 +840,7 @@ fn ready_tick(mut h: Host, t: u64) {
 
 fn stop() {
     let tray = tray_wnd();
+    LAST_HAD_WINDOW.store(host().seen, Ordering::Relaxed);
     log("UWP host: no Windows app open; asking the hidden Explorer to exit");
     set_state(St::Stopping);
     // Dismiss any cloaked/prelaunched UWP splash frames before Explorer drops DWM_CLOAKED_SHELL.
@@ -880,6 +900,7 @@ fn shell_pending_tick() {
         h.shell_pending = 0;
         set_host(h);
         arrange_hide_minimized();
+        super::compat_desktop::publish(desk);
         log("UWP host: AetherRS desktop is the shell window again");
         return;
     }
@@ -911,6 +932,7 @@ fn after_explorer() {
         // Also sets T_TRAYSYNC.
         tray_host_create();
     }
+    super::compat::buttons_forget_told();
     // Apps re-register their tray icons with the AetherRS tray (Explorer's tray is gone).
     set_timer(T_TRAYSYNC, 400);
 }

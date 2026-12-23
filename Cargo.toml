@@ -62,6 +62,7 @@ windows = { version = "0.61", features = [
     "Graphics",
     "Graphics_Imaging",
     "Storage_Streams",
+    "System",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",
@@ -127,6 +128,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Search_Common",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_UpdateAgent",
     "Win32_System_Variant",
     "Win32_System_WinRT",
     "Win32_UI_Controls",
@@ -138,6 +140,9 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.61"
+# Asynchronous operations and lists used by the winget interface (src/updates); same versions as inside windows 0.61.3.
+windows-future = "0.2"
+windows-collections = "0.2"
 # Tipe Vector2/Matrix3x2 untuk API D2D (versi sama dengan dependensi crate windows 0.61.3).
 windows-numerics = "0.2"
 

@@ -1,0 +1,43 @@
+# Compatibility without Explorer
+
+In full shell mode explorer.exe does not run. Programs still ask "the taskbar" and "the desktop" for things. This page
+lists who answers. Numbers were recorded on Windows 11, build 26300; check them again after a feature update.
+
+| Programs use | Really is | Answered by |
+| --- | --- | --- |
+| `Shell_NotifyIcon` | `WM_COPYDATA` 1 to `Shell_TrayWnd` | `shell/core_c3/tray_host.rs` |
+| Balloon messages (`NIF_INFO`) | same message | `shell/compat.rs` → notifications; a click sends `NIN_BALLOONUSERCLICK` |
+| `SHAppBarMessage`, `Shell_NotifyIconGetRect` | `WM_COPYDATA` 0 and 3 | `tray_host.rs` |
+| `SHQueryUserNotificationState` | message `WM_USER+239` to `Shell_TrayWnd` | `compat.rs` `notify_state` |
+| `ITaskbarList` | messages to the window in the property `TaskbandHWND` of `Shell_TrayWnd`, see below | `compat.rs` `band_proc` |
+| "Start as the normal user" (`IShellWindows`, `SWC_DESKTOP`) | COM object registered by the desktop | `shell/compat_desktop.rs` |
+| Windows apps (Settings, Store, Security) | the immersive shell inside Explorer | `shell/uwp_host.rs`; `shell/uwp_watch.rs` for launches by other programs |
+| Opening folders | Explorer window | `files/takeover.rs` |
+| Startup apps, RunOnce, Store startup tasks | Explorer at sign-in | Explorer itself runs for the first 20 s (`aetherboot --switch --login`) |
+
+`ITaskbarList` messages (WPARAM = window): `WM_USER+64` progress, LPARAM 0..0xFFFF; `WM_USER+65` state (`TBPF_*`);
+`WM_USER+79` badge icon; the shell hook message with WPARAM 1 or 2 = `AddTab`, `DeleteTab`. A program begins after it
+received the registered message `TaskbarButtonCreated`.
+
+## Why other programs' launches are watched
+
+Without Explorer, a Windows app's process starts and waits for the immersive shell. After 45 s the launch fails with
+0x80040900. When Explorer appears while it waits, the same launch succeeds. The waiting app has no window and Windows
+sends no event, so `uwp_watch.rs` compares the list of process ids about twice a second (0.04 ms per look, slower when
+nobody is at the PC).
+
+## Not answered
+
+- Preview buttons (`ThumbBarAddButtons`), tab previews and preview clips: calls succeed, nothing is shown.
+- `IVirtualDesktopManager`: not registered without Explorer; programs treat it as "one desktop".
+- Desk bands and programs that change Explorer's own windows.
+
+## Updates
+
+- `updates/windows_update.rs` uses the Windows Update Agent. Looking needs no rights; installing runs
+  `aethersettings.exe --install-windows-updates` with administrator rights. No service or policy is changed.
+- `updates/apps.rs` uses the COM interface of the Windows Package Manager. `winget_api.rs` is generated.
+- `updates/pending.rs`: an update waits for a restart when `...\WindowsUpdate\Auto Update\RebootRequired` exists or
+  `...\WindowsUpdate\Orchestrator\ShutdownFlyoutOptions` is not 0. The power menu then uses `SHUTDOWN_INSTALL_UPDATES`.
+
+Tests: `cargo test --test compat`. The ignored ones touch the signed-in session or the internet; run them by name.

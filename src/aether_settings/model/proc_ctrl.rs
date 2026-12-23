@@ -342,6 +342,34 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
         Act::CheckUpdates => check_aether_updates(),
+        Act::UpdWindowsCheck => {
+            crate::updates::check_windows();
+            "Asking Windows Update".into()
+        }
+        Act::UpdWindowsInstall => {
+            // SAFETY: finds our own window; it receives the progress.
+            let h = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
+            crate::updates::install_windows(h);
+            "Installing Windows updates".into()
+        }
+        Act::UpdRestart => {
+            if crate::updates::pending::shut_down(true) { "Restarting".into() } else { "Windows couldn't restart the PC. Use Start > Power.".into() }
+        }
+        Act::UpdInfo => String::new(),
+        Act::UpdAppsCheck => {
+            crate::updates::check_apps();
+            "Checking your apps".into()
+        }
+        Act::UpdAppsAll => {
+            let ids = crate::updates::with(|s| s.open_ids());
+            crate::updates::update_apps(ids);
+            "Updating your apps".into()
+        }
+        Act::UpdApp(i) => {
+            let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
+            crate::updates::update_apps(vec![a.id]);
+            format!("Updating {}", a.name)
+        }
         Act::ExportBackup => export_aether_backup(&dir),
         Act::ImportBackup => import_aether_backup(&dir),
         Act::CalSignInGoogle => {

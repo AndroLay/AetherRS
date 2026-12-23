@@ -196,8 +196,29 @@ fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
     }
 }
 
+/// Show the message of a tray icon (`NIF_INFO`) as a notification.
+fn tray_balloon(msg: u32, n: &Nid32, cb: usize) {
+    const NIF_INFO: u32 = 0x10;
+    if n.flags & NIF_INFO == 0 || (msg != NIM_ADD.0 && msg != NIM_MODIFY.0) || cb < std::mem::offset_of!(Nid32, info_flags) {
+        return;
+    }
+    let use_guid = n.flags & NIF_GUID.0 != 0;
+    let found = TRAY_ICONS
+        .borrow()
+        .iter()
+        .find(|t| if use_guid { t.has_guid && t.guid == n.guid } else { t.hwnd.0 as usize as u32 == n.hwnd && t.uid == n.uid })
+        .map(|t| super::compat::BalloonFrom { hwnd: t.hwnd.0 as isize, pid: t.pid, uid: t.uid, msg: t.cb_msg, version: t.version });
+    if let Some(from) = found {
+        let app = super::compat::app_name_of(from.pid);
+        super::compat::balloon_show(from, &app, &nul_str(&n.info_title), &nul_str(&n.info));
+    }
+}
+
 /// Sumber: `TrayHostProc` (aethershell.cpp:3020). Menangkap WM_COPYDATA Shell_NotifyIcon dan meneruskannya ke Explorer.
 pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if m == super::compat::MSG_NOTIFY_STATE {
+        return LRESULT(super::compat::notify_state());
+    }
     if m == WM_COPYDATA && lp.0 != 0 {
         let cds = &*(lp.0 as usize as *const COPYDATASTRUCT);
         let mut r: usize = 0;
@@ -213,6 +234,10 @@ pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LP
                 let copy = cb.min(std::mem::size_of::<Nid32>());
                 std::ptr::copy_nonoverlapping(p.add(8), &mut n as *mut Nid32 as *mut u8, copy);
                 tray_apply(msg, &n, cb);
+                // Explorer, when it runs, turns the message into a notification itself.
+                if !fwd {
+                    tray_balloon(msg, &n, cb);
+                }
                 return LRESULT(1);
             }
         }
@@ -429,6 +454,7 @@ pub fn tray_host_create() {
         Err(_) => return,
     };
     TRAY_HOST.set(host);
+    super::compat::band_create(host);
     let _ = unsafe { ChangeWindowMessageFilterEx(host, WM_COPYDATA, MSGFLT_ALLOW, None) };
     let _ = unsafe {
         SetWindowPos(host, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)

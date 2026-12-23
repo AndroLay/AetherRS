@@ -1897,6 +1897,20 @@ pub fn w_win_main() -> i32 {
     media_tick();
     super::net_watch::start();
     super::notif_worker::start(MSG.get());
+    crate::updates::start_reminder(
+        || ini_int("updates", "appnotify", 1) != 0,
+        |title, body| {
+            super::notif_worker::push(NtNotif {
+                app: "Updates".into(),
+                title,
+                body,
+                aumid: crate::updates::REMINDER.into(),
+                // SAFETY: only reads the tick counter.
+                t: unsafe { windows::Win32::System::SystemInformation::GetTickCount64() },
+                ..Default::default()
+            })
+        },
+    );
     super::cal_sync::init_and_sync();
     super::nightlight::init();
     set_timer(T_TRIM, 4000);

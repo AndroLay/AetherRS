@@ -673,7 +673,7 @@ static NT_APP_ICONS: SyncCell<RefCell<Vec<(String, Icon)>>> = SyncCell::new(RefC
 
 /// Draw the icon of `aumid` in a square at (x, y). False when the app has none.
 fn nt_app_icon(aumid: &str, x: f32, y: f32, size: f32) -> bool {
-    if aumid.is_empty() {
+    if aumid.is_empty() || super::compat::balloon_parse(aumid).is_some() {
         return false;
     }
     let at = NT_APP_ICONS.borrow().iter().position(|i| i.0 == aumid);

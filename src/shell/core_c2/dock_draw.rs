@@ -922,11 +922,13 @@ pub fn draw_item(idx: i32, h: f32) {
             if let Some(a) = APPS.borrow_mut().get_mut(it.app as usize) {
                 draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
             }
-            if nw > 0 {
+            let wins = APPS.borrow().get(it.app as usize).map(|a| a.wins.clone()).unwrap_or_default();
+            let by = h - sf(if dock { 6.0 } else { 4.0 });
+            let bar = nw > 0 && super::compat::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
+            if nw > 0 && !bar {
                 // titik aplikasi berjalan; melebar menjadi garis aksen saat jendelanya fokus
                 let iw = sf(5.0) + (sf(14.0) - sf(5.0)) * it.act;
                 let ih = sf(5.0) - sf(1.5) * it.act;
-                let by = h - sf(if dock { 6.0 } else { 4.0 });
                 fill_rr(cx - iw / 2.0, by - ih, cx + iw / 2.0, by, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
             }
         }

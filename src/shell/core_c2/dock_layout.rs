@@ -1244,6 +1244,7 @@ pub fn refresh_windows() {
         }
     }
     WC.borrow_mut().retain(|e| e.seen);
+    super::compat::buttons_sync();
     let sig_changed = apps_signature() != sig0;
     if LAYOUT_DIRTY.get() {
         LAYOUT_DIRTY.set(false);

@@ -278,7 +278,10 @@ pub fn shell_mode_start() {
     if unsafe { GetShellWindow() } != desk {
         // Without this line a SetShellWindow failure is invisible from outside.
         log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
+    } else {
+        super::compat_desktop::publish(desk);
     }
+    super::uwp_watch::start();
 }
 
 /// Without Explorer, minimized windows stack up as small bars: hide them instead (ARW_HIDE).
@@ -312,6 +315,7 @@ pub fn arrange_hide_minimized() {
 pub fn shell_mode_stop() {
     super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
     super::uwp_host::uwp_host_on_exit();
+    super::compat_desktop::withdraw();
     hotkeys_stop();
     tasks_stop();
     super::desk_icons::desk_icons_clear();

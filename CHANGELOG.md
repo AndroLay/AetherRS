@@ -19,6 +19,19 @@ All notable changes to **AetherRS** are documented in this file.
 - Snipping Tool: the picture no longer flashes while you draw on it.
 - A few labels were still in Indonesian (battery panel, network messages, snap menu).
 
+### Other apps work as they do with Explorer
+- **Settings, Microsoft Store and Windows Security open from everywhere.** When another program opened one of them (a browser, an installer, a Windows Update notification), it hung for 45 seconds and then failed. AetherRS now notices the waiting app and starts what it needs.
+- Apps start again after their update. Installers ask the desktop to start the app without administrator rights; AetherRS now answers.
+- Progress on taskbar buttons: downloads, copies and installations show a bar on their icon, red when something failed, yellow when paused. Badges (unread messages) show too.
+- Apps that hide their taskbar button stay hidden.
+- Messages from tray icons show as notifications, and a click goes back to the app.
+- Apps that ask Windows whether notifications are welcome get a real answer. Before, they were told something that doesn't exist, and many stayed silent. AetherRS' own notification sound was silent for the same reason.
+
+### Updates
+- New page in Settings: **Updates**. It looks for Windows updates and for newer versions of your apps, and installs them with progress. Windows asks for permission before Windows updates are installed.
+- Start and Win+X offer "Update and restart" and "Update and shut down" while an update waits for a restart.
+- Once a day AetherRS says which apps have an update. Turn it off with "Tell me about app updates".
+
 ## [0.5.0] - 2026-12-23
 
 ### Copying files

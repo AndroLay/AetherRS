@@ -374,6 +374,38 @@ impl App {
         self.scroll_to = 0.0;
     }
 
+    /// Something changed in Settings > Updates: new rows, same place on the page.
+    fn updates_changed(&mut self) {
+        let Some(p) = self.pages.iter().position(|p| p.id == "updates") else { return };
+        let items = model::update_items();
+        let old = &self.pages[p].items;
+        let act = |i: &Item| if let Kind::Action(a) = i.kind { Some(a) } else { None };
+        let same = old.len() == items.len() && old.iter().zip(&items).all(|(a, b)| a.title == b.title && act(a) == act(b));
+        self.pages[p].items = items;
+        if same || (self.page != p && !self.searching()) {
+            return; // only texts changed; they are read while painting
+        }
+        let (scroll, focus) = (self.scroll, self.focus);
+        self.rebuild();
+        self.scroll = scroll.min(self.max_scroll());
+        self.scroll_to = self.scroll;
+        self.focus = focus.filter(|&f| f < self.entries.len());
+    }
+
+    /// The Updates page was opened: look once, without a click.
+    fn updates_opened(&self) {
+        if self.pages[self.page].id == "updates" {
+            use crate::updates::{check_apps, check_windows, with, Phase};
+            let (apps, win) = with(|s| (s.apps == Phase::Idle, s.win == Phase::Idle && s.win_result.is_none()));
+            if apps {
+                check_apps();
+            }
+            if win {
+                check_windows();
+            }
+        }
+    }
+
     /// Make sure the canvas matches the client size.
     fn ensure_canvas(&mut self) {
         let mut rc = RECT::default();
@@ -498,6 +530,7 @@ impl App {
             self.hot = None;
             self.page_t0 = Some(std::time::Instant::now());
             self.kick_anim();
+            self.updates_opened();
         }
     }
 
@@ -1413,7 +1446,10 @@ impl App {
         let desc = if enabled { self.row_desc(it) } else { self.req_reason(it) };
         let (d1, d2) = self.wrap2(&desc, &self.fonts.small, tw);
         let ty = cy - if d2.is_some() { 28.0 } else { 20.0 };
+        // Names of apps and Windows updates stay as they are.
+        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo)).then(crate::lang::raw);
         self.text(it.title, &self.fonts.body, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
+        drop(name);
         if enabled && self.store.is_custom(it) {
             // "Changed from default" marker.
             let w = self.text_w(it.title, &self.fonts.body);
@@ -1439,6 +1475,14 @@ impl App {
             Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
             Kind::Action(model::Act::LaunchTarget("ms-settings:powersleep")) => {
                 model::battery_text().unwrap_or_else(|| it.desc.to_string())
+            }
+            Kind::Action(model::Act::UpdWindowsCheck) => {
+                let restart = crate::updates::pending::ready();
+                crate::updates::with(|s| crate::updates::win_text(s, restart))
+            }
+            Kind::Action(model::Act::UpdAppsCheck) => crate::updates::with(|s| crate::updates::apps_text(s)),
+            Kind::Action(model::Act::UpdApp(i)) => {
+                crate::updates::with(|s| s.app_list.get(i).map(|a| crate::updates::app_text(s, a)).unwrap_or_default())
             }
             Kind::LiveToggle(sw) if model::quick_state(sw) == Some(model::Quick::Missing) => "Not found on this PC".to_string(),
             _ => it.desc.to_string(),
@@ -1499,6 +1543,9 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
+                    if matches!(a, model::Act::UpdInfo | model::Act::UpdApp(_)) {
+                        return right; // only information, or already at work
+                    }
                     // Rows that only open something get a quiet arrow instead of a button.
                     let r = rf(right - 24.0, cy - 12.0, right, cy + 12.0);
                     self.text("\u{E8A7}", &self.fonts.icon_s, r, if hot { p.text } else { p.sub });
@@ -1911,7 +1958,21 @@ impl App {
 fn action_label(a: model::Act) -> Option<&'static str> {
     use model::Act::*;
     Some(match a {
-        CheckUpdates => "Check now",
+        CheckUpdates | UpdWindowsCheck | UpdAppsCheck => "Check now",
+        UpdWindowsInstall => "Install",
+        UpdRestart => "Restart",
+        UpdAppsAll => "Update all",
+        UpdApp(i) => {
+            use crate::updates::Step;
+            return crate::updates::with(|s| {
+                let id = s.app_list.get(i).map(|a| a.id.clone()).unwrap_or_default();
+                match s.step(&id) {
+                    Some(Step::Working(_) | Step::Done { .. }) => None,
+                    Some(Step::Failed(_)) => Some("Try again"),
+                    None => Some("Update"),
+                }
+            });
+        }
         ExportBackup => "Back up",
         ImportBackup => "Restore",
         ClearRunHistory => "Clear",
@@ -1936,11 +1997,14 @@ fn action_label(a: model::Act) -> Option<&'static str> {
 /// Actions that remove or overwrite something ask for a second click.
 fn needs_confirm(a: model::Act) -> bool {
     use model::Act::*;
-    matches!(a, ImportBackup | ClearRunHistory | CalSignOut | ApplyWidgetPreset(_))
+    matches!(a, UpdRestart | UpdAppsAll | ImportBackup | ClearRunHistory | CalSignOut | ApplyWidgetPreset(_))
 }
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
+    if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_))) = it.kind {
+        return action_label(a).is_some();
+    }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_))
 }
 
@@ -2241,7 +2305,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
                 redraw(h);
             }
+            if cds.dwData == crate::updates::COPY_PROGRESS && !cds.lpData.is_null() {
+                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(400));
+                crate::updates::on_progress(String::from_utf16_lossy(units));
+                redraw(h);
+            }
             LRESULT(1)
+        }
+        crate::updates::WM_UPDATES => {
+            with_app(|a| a.updates_changed());
+            redraw(h);
+            LRESULT(0)
         }
         WM_SETTINGCHANGE | 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */ => {
             with_app(|a| {
@@ -2326,6 +2400,10 @@ fn page_id(id: &str) -> &str {
 pub fn run() -> i32 {
     let _ = crate::log::cleanup_prev_binaries();
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
+    let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL);
+    if args.next().is_some() {
+        return crate::updates::run_install(args.next().and_then(|a| a.parse().ok()).unwrap_or(0));
+    }
     let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
     unsafe {
@@ -2429,6 +2507,8 @@ pub fn run() -> i32 {
                 logo: std::cell::Cell::new((0, HICON::default())),
             };
             app.rebuild();
+            crate::updates::set_window(h);
+            app.updates_opened();
             *a.borrow_mut() = Some(app);
         });
         // T_CARET is started on demand by App::set_caret(true) so idle CPU stays ~0%.

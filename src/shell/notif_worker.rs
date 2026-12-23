@@ -392,6 +392,16 @@ pub fn open_notification_app(app: &str, aumid: &str) -> bool {
 /// Returns false when there is no running window and no launch target left,
 /// so the caller can tell the user the app is no longer installed.
 pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
+    if aumid == crate::updates::REMINDER {
+        let exe = crate::log::exe_dir().join("aethersettings.exe");
+        return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
+    }
+    // Message of a tray icon: the program itself decides what a click does. When it is gone, look for it by name.
+    let aumid = match super::compat::balloon_click(aumid) {
+        Some(true) => return true,
+        Some(false) => "",
+        None => aumid,
+    };
     let is_nl = source.eq_ignore_ascii_case("nectarlink")
         || aumid.to_ascii_lowercase().contains("nectarlink")
         || app.to_ascii_lowercase().contains("nectarlink");
@@ -747,6 +757,16 @@ pub fn deliver() {
     for n in to_notify {
         notch_notify(n);
     }
+}
+
+/// Queue a notification that did not come from Windows' list (tray icon messages).
+pub fn push(n: NtNotif) {
+    if let Ok(mut q) = QUEUE.lock() {
+        if q.len() < 32 {
+            q.push_back(n);
+        }
+    }
+    post();
 }
 
 fn post() {

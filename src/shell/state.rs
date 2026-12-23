@@ -197,6 +197,9 @@ pub const PAN_ID_CAL_PREV: i32 = 500;
 pub const PAN_ID_CAL_NEXT: i32 = 501;
 pub const PAN_ID_CAL_TODAY: i32 = 502;
 pub const PAN_ID_START_Q: i32 = 900;
+/// Shown while a Windows update waits for a restart.
+pub const PAN_ID_START_UPD_RESTART: i32 = 960;
+pub const PAN_ID_START_UPD_OFF: i32 = 961;
 pub const PAN_ID_START_PHONE: i32 = 901;
 pub const PAN_ID_START_GEAR: i32 = 902;
 pub const PAN_ID_START_USER: i32 = 903;

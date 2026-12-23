@@ -37,7 +37,9 @@ dependencies = [
  "aether-tz",
  "aether-widget-sdk",
  "windows",
+ "windows-collections",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "windows-sys",
 ]

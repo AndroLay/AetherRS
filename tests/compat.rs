@@ -1,0 +1,273 @@
+//! What other programs expect from the Windows taskbar and desktop (src/shell/compat*.rs, uwp_watch.rs) and the
+//! texts and rules of Settings > Updates (src/updates). The `live_` tests use real Windows components.
+
+use aether_rs::shell::compat::*;
+use aether_rs::shell::uwp_watch::needs_explorer;
+use aether_rs::updates::{self, apps, Phase, State, Step};
+
+#[test]
+fn progress_values_and_states() {
+    assert_eq!(progress_fraction(0), 0.0);
+    assert_eq!(progress_fraction(0xFFFF), 1.0);
+    assert_eq!(progress_fraction(-5), 0.0);
+    // Recorded from Windows for SetProgressValue(37, 100).
+    assert!((progress_fraction(0x5EB7) - 0.37).abs() < 0.001);
+    // A value without a state counts as normal progress; error and pause stay.
+    assert_eq!(progress_after_value(TBPF_NONE), TBPF_NORMAL);
+    assert_eq!(progress_after_value(TBPF_INDETERMINATE), TBPF_NORMAL);
+    assert_eq!(progress_after_value(TBPF_ERROR), TBPF_ERROR);
+    assert_eq!(progress_after_value(TBPF_PAUSED), TBPF_PAUSED);
+}
+
+#[test]
+fn several_windows_of_one_app_share_a_bar() {
+    assert_eq!(combine_progress([].into_iter()), None);
+    assert_eq!(combine_progress([(TBPF_NONE, 0.4)].into_iter()), None);
+    let all = [(TBPF_NORMAL, 0.9), (TBPF_ERROR, 0.2), (TBPF_PAUSED, 0.5)];
+    assert_eq!(combine_progress(all.into_iter()), Some((TBPF_ERROR, 0.2)));
+}
+
+#[test]
+fn balloon_ids_round_trip() {
+    let b = BalloonFrom { hwnd: 0x37070C, pid: 4711, uid: 9, msg: 0x8001, version: 4 };
+    assert_eq!(balloon_parse(&balloon_id(&b)), Some(b));
+    for bad in ["", "Microsoft.WindowsStore_8wekyb3d8bbwe!App", "tray-balloon:1:2:3:4", "tray-balloon:1:2:3:4:5:6", "tray-balloon:a:2:3:4:5"] {
+        assert_eq!(balloon_parse(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn balloon_callback_layout_depends_on_the_version() {
+    let mut b = BalloonFrom { hwnd: 1, pid: 1, uid: 9, msg: 0x8001, version: 0 };
+    assert_eq!(balloon_params(&b, 0x405), (9, 0x405));
+    b.version = 4;
+    let (_, l) = balloon_params(&b, 0x405);
+    assert_eq!((l as u32 & 0xFFFF, l as u32 >> 16), (0x405, 9));
+}
+
+#[test]
+fn only_real_apps_wake_explorer() {
+    let settings = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    assert!(needs_explorer("SystemSettings.exe", settings, true));
+    assert!(needs_explorer("WinStore.App.exe", "Microsoft.WindowsStore_8wekyb3d8bbwe!App", true));
+    // Desktop programs in a package (Spotify, WhatsApp) open without Explorer.
+    assert!(!needs_explorer("SpotifyLauncher.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!SpotifyLauncher", false));
+    assert!(!needs_explorer("RuntimeBroker.exe", "X!runtimebroker07f4358a809ac99a64a67c1", true));
+    assert!(!needs_explorer("backgroundTaskHost.exe", settings, true));
+    assert!(!needs_explorer("CastSrv.exe", "", true));
+    assert!(!needs_explorer("SHELLHOST.EXE", settings, true));
+}
+
+fn app(id: &str, name: &str) -> apps::AppUpdate {
+    apps::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false }
+}
+
+#[test]
+fn store_ids() {
+    assert!(apps::is_store_id("9NBLGGH4NNS1"));
+    assert!(apps::is_store_id("XP89DCGQ3K6VLD"));
+    assert!(!apps::is_store_id("Mozilla.Firefox"));
+    assert!(!apps::is_store_id("VLC"));
+}
+
+#[test]
+fn app_rows_follow_the_work() {
+    let mut s = State { apps: Phase::Known, app_list: vec![app("A.A", "Alpha"), app("B.B", "Beta")], ..Default::default() };
+    assert_eq!(updates::apps_text(&s), "2 apps can be updated");
+    assert_eq!(updates::app_text(&s, &s.app_list[0]), "1.0 \u{2192} 2.0");
+    s.set_step("A.A", Step::Working("Downloading, 40%".into()));
+    assert!(s.busy());
+    assert_eq!(s.open_ids(), ["B.B"]);
+    assert_eq!(updates::app_text(&s, &s.app_list[0]), "Downloading, 40%");
+    s.set_step("A.A", Step::Done { restart: false });
+    s.set_step("B.B", Step::Failed("The download failed.".into()));
+    assert!(!s.busy());
+    // A failed update can be tried again, a finished one is not offered again.
+    assert_eq!(s.open_ids(), ["B.B"]);
+    s.set_step("B.B", Step::Done { restart: true });
+    assert_eq!(updates::apps_text(&s), "Your apps are up to date");
+}
+
+#[test]
+fn progress_lines() {
+    assert_eq!(apps::progress_text(1, 0.426, 0.0), "Downloading, 43%");
+    assert_eq!(apps::progress_text(1, 7.0, 0.0), "Downloading, 100%");
+    assert_eq!(apps::progress_text(2, 1.0, 0.0), "Installing…");
+}
+
+#[test]
+fn windows_update_lines() {
+    let mut s = State::default();
+    s.win = Phase::Known;
+    assert_eq!(updates::win_text(&s, false), "Windows is up to date");
+    assert_eq!(updates::win_text(&s, true), "Restart the PC to finish an update");
+    s.win_step = Some("Downloading (1 of 2): KB1".into());
+    assert_eq!(updates::win_text(&s, true), "Downloading (1 of 2): KB1");
+    let done = |done, failed, restart| updates::installed_text(&Ok(updates::windows_update::Installed { done, failed, restart }));
+    assert_eq!(done(0, 0, false), "There was nothing to install");
+    assert_eq!(done(2, 1, true), "2 updates installed. 1 update failed. Restart the PC to finish.");
+    assert_eq!(done(0, 1, false), "1 update failed.");
+}
+
+#[test]
+fn reminder_once_a_day() {
+    let day = 24 * 3600;
+    assert!(updates::reminder_due(10 * day, 0));
+    assert!(!updates::reminder_due(10 * day, 10 * day - 60));
+    assert!(updates::reminder_due(10 * day, 11 * day)); // the clock was set back
+    assert!(updates::reminder_text(&[]).is_none());
+    let list = [app("A", "Alpha"), app("B", "Beta"), app("C", "Gamma")];
+    assert_eq!(updates::reminder_text(&list).unwrap().1, "Alpha, Beta and 1 more");
+}
+
+#[test]
+fn power_menu_offers_updates_only_when_ready() {
+    let texts = |u| aether_rs::shell::start_draw::power_entries(u).into_iter().map(|e| e.2).collect::<Vec<_>>();
+    assert_eq!(texts(false), ["Sleep", "Restart", "Shut down"]);
+    assert_eq!(texts(true), ["Sleep", "Update and restart", "Update and shut down", "Restart", "Shut down"]);
+}
+
+/// Windows' own `ITaskbarList3` against our taskbar window, on a desktop of its own: nothing shows on the screen.
+#[test]
+fn live_taskbar_list_reaches_us() {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop, DESKTOP_CONTROL_FLAGS};
+    use windows::Win32::UI::Shell::{ITaskbarList3, SHQueryUserNotificationState, TaskbarList, QUNS_ACCEPTS_NOTIFICATIONS, TBPF_ERROR as E, TBPF_NOPROGRESS};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    unsafe extern "system" fn tray(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if m == MSG_NOTIFY_STATE {
+            return LRESULT(notify_state());
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+    // SAFETY: windows, desktop and COM objects of this test's own thread.
+    std::thread::spawn(|| unsafe {
+        let desk = CreateDesktopW(w!("AetherRSCompatTest"), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
+        SetThreadDesktop(desk).unwrap();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let wc = WNDCLASSW { lpfnWndProc: Some(tray), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
+        RegisterClassW(&wc);
+        let t = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Shell_TrayWnd"), w!(""), WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+        band_create(t);
+        let win = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("program"), WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+        let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).unwrap();
+        list.HrInit().unwrap();
+        let pump = || {
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+        };
+        list.SetProgressValue(win, 1, 2).unwrap();
+        pump();
+        let (state, value, badge) = button_state(win).expect("progress arrived");
+        assert_eq!(state, TBPF_NORMAL);
+        assert!((value - 0.5).abs() < 0.01, "{value}");
+        assert!(!badge);
+        list.SetProgressState(win, E).unwrap();
+        pump();
+        assert_eq!(button_state(win).unwrap().0, TBPF_ERROR);
+        list.SetProgressState(win, TBPF_NOPROGRESS).unwrap();
+        pump();
+        assert_eq!(button_state(win).unwrap().0, TBPF_NONE);
+        assert_eq!(SHQueryUserNotificationState().unwrap(), QUNS_ACCEPTS_NOTIFICATIONS);
+    })
+    .join()
+    .unwrap();
+}
+
+/// The chain installers use to start a program as the normal user, through Windows' own list of shell windows.
+/// Needs a desktop without Explorer and without a running AetherRS that already provides it.
+#[test]
+#[ignore = "registers a desktop object in the signed-in session"]
+fn live_desktop_starts_programs() {
+    use aether_rs::shell::compat_desktop;
+    use windows::core::{Interface, BSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IServiceProvider, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::*;
+    use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
+    let out = std::env::temp_dir().join(format!("aetherrs-desktop-test-{}.txt", std::process::id()));
+    // SAFETY: COM calls; the object registered here is taken back below.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        compat_desktop::publish(GetShellWindow());
+        let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).unwrap();
+        let mut hwnd = 0i32;
+        let empty = VARIANT::default();
+        let mut found = None;
+        for _ in 0..50 {
+            found = list.FindWindowSW(&empty, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH).ok();
+            if found.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let sp: IServiceProvider = found.expect("desktop in the list").cast().unwrap();
+        assert_eq!(hwnd as isize, GetShellWindow().0 as isize);
+        let browser: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser).unwrap();
+        let back: IShellFolderViewDual = browser.QueryActiveShellView().unwrap().GetItemObject(SVGIO_BACKGROUND).unwrap();
+        let app: IShellDispatch2 = back.Application().unwrap().cast().unwrap();
+        let args = VARIANT::from(BSTR::from(format!("/c echo ok> \"{}\"", out.display())));
+        app.ShellExecute(&BSTR::from("cmd.exe"), &args, &empty, &empty, &VARIANT::from(0i32)).unwrap();
+    }
+    let mut text = String::new();
+    for _ in 0..50 {
+        text = std::fs::read_to_string(&out).unwrap_or_default();
+        if !text.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    compat_desktop::withdraw();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _ = std::fs::remove_file(&out);
+    assert_eq!(text.trim(), "ok");
+}
+
+/// A Windows app opened by another program is recognized while it still waits for Explorer.
+#[test]
+#[ignore = "opens Windows Settings; only without Explorer"]
+fn live_waiting_app_is_noticed() {
+    use aether_rs::shell::uwp_watch::app_of;
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    let all = || {
+        let mut v = vec![0u32; 4096];
+        let mut n = 0u32;
+        // SAFETY: v has the stated size.
+        unsafe { EnumProcesses(v.as_mut_ptr(), 4096 * 4, &mut n) }.unwrap();
+        v.truncate(n as usize / 4);
+        v
+    };
+    let before = all();
+    let mut open = std::process::Command::new("cmd.exe").args(["/c", "start", "ms-settings:about"]).spawn().unwrap();
+    let t = std::time::Instant::now();
+    let mut found = None;
+    while found.is_none() && t.elapsed().as_secs() < 8 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        found = all().into_iter().filter(|p| !before.contains(p)).find_map(app_of);
+    }
+    println!("{found:?} after {:?}", t.elapsed());
+    let _ = open.kill();
+    let _ = open.wait();
+    assert!(found.is_some_and(|(exe, _)| exe.eq_ignore_ascii_case("SystemSettings.exe")));
+}
+
+#[test]
+#[ignore = "asks the package manager and Windows Update online"]
+fn live_update_checks() {
+    // Independent of each other: at the same time.
+    let win = std::thread::spawn(|| (std::time::Instant::now(), updates::windows_update::check()));
+    let t = std::time::Instant::now();
+    let list = apps::check().expect("winget");
+    println!("apps: {} in {:?}", list.len(), t.elapsed());
+    for a in &list {
+        println!("  {} | {} | {} -> {} | store={}", a.name, a.id, a.from, a.to, a.store);
+    }
+    let (t, win) = win.join().unwrap();
+    println!("windows: {win:?} in {:?}", t.elapsed());
+    win.expect("Windows Update");
+}

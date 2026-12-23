@@ -52,7 +52,7 @@ fn winx_terminal(verb: Option<&str>) {
 
 /// `WinXRun` (w12winx.inc 28–50).
 fn winx_run(cmd: i32) {
-    if cmd > WX_PWR_BASE && cmd <= WX_PWR_BASE + 4 {
+    if cmd > WX_PWR_BASE && cmd <= WX_PWR_BASE + 6 {
         start_power_do(cmd - WX_PWR_BASE);
         return;
     }
@@ -201,6 +201,10 @@ pub fn winx_menu(owner: Option<HWND>) {
     };
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 4) as usize, "Sign out");
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 1) as usize, "Sleep");
+    if crate::updates::pending::ready() {
+        winx_item(pw, MF_STRING, (WX_PWR_BASE + 5) as usize, "Update and restart");
+        winx_item(pw, MF_STRING, (WX_PWR_BASE + 6) as usize, "Update and shut down");
+    }
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 2) as usize, "Restart");
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 3) as usize, "Shut down");
     winx_item(m, MF_STRING, WX_APPS as usize, "Installed apps");

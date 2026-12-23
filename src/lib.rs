@@ -76,6 +76,8 @@ pub mod volmixer;
 pub mod copy_dlg;
 /// System & MMC Tools (`aetheradmin.exe`: Services, Event Viewer, Registry, Devices, Disks).
 pub mod admin;
+/// Updates of Windows and of installed programs (Settings > Updates).
+pub mod updates;
 /// Fast File Search (`aethersearch.exe`).
 pub mod fastsearch;
 pub mod pcindex;

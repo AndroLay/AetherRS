@@ -544,7 +544,7 @@ pub fn is_task_window(h: HWND) -> bool {
     if unsafe { GetWindowTextLengthW(h) } == 0 {
         return false;
     }
-    if is_our_window(h) {
+    if is_our_window(h) || super::compat::button_hidden(h) {
         return false;
     }
     !matches!(
