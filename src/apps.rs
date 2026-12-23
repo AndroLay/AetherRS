@@ -216,6 +216,12 @@ pub fn handler_for(path: &str) -> Option<&'static App> {
     APPS.iter().copied().find(|a| a.exts().any(|(_, x)| x == e)).filter(|a| replaces_windows(a))
 }
 
+/// `C:\...` or `\\server\...`: something on a disk, as opposed to a URI, a shell folder or a bare command.
+pub fn is_disk_path(target: &str) -> bool {
+    let b = target.as_bytes();
+    target.starts_with(r"\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+}
+
 /// Open `target` in the AetherRS app for its type. Returns false when no AetherRS app handles it.
 pub fn open_file(target: &str) -> bool {
     let t = target.trim().trim_matches('"');

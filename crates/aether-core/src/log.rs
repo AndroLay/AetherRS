@@ -64,3 +64,18 @@ pub fn log(msg: &str) {
         let _ = f.write_all(line.as_bytes());
     }
 }
+
+/// A window message took long enough to be felt. Written at most once every five seconds, so a slow disk
+/// cannot fill the log.
+pub fn note_stall(took: std::time::Duration, msg: u32, wparam: usize) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    // Right clicks, title bars and presses run menus and drags inside the message: that is the user, not a stall.
+    if took.as_millis() < 250 || matches!(msg, 0x7B | 0xA1 | 0xA4 | 0xA5 | 0x112 | 0x201 | 0x204 | 0x205) {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if now.saturating_sub(LAST.swap(now, Ordering::Relaxed)) >= 5 {
+        log(&format!("stall: message 0x{msg:X} (wParam 0x{wparam:X}) took {} ms", took.as_millis()));
+    }
+}

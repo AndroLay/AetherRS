@@ -1,6 +1,6 @@
 //! File Explorer as the "choose a file" window: filter parsing and the text handed to the Windows dialog.
 
-use aether_rs::files::picker::{filter_exts, name_box_text};
+use aether_rs::files::picker::{filter_exts, name_box_text, save_path, with_type};
 
 #[test]
 fn reads_the_types_an_app_accepts() {
@@ -18,4 +18,27 @@ fn quotes_only_when_several_files_are_chosen() {
     assert_eq!(name_box_text(&one), r"C:\My files\a b.png");
     let two = vec![r"C:\a b.png".to_string(), r"D:\c.txt".to_string()];
     assert_eq!(name_box_text(&two), r#""C:\a b.png" "D:\c.txt""#);
+}
+
+#[test]
+fn a_typed_name_becomes_a_full_path() {
+    let dir = r"C:\Docs";
+    assert_eq!(save_path(dir, " report.txt "), Ok(r"C:\Docs\report.txt".into()));
+    assert_eq!(save_path(dir, r#""my file.txt""#), Ok(r"C:\Docs\my file.txt".into()));
+    assert_eq!(save_path(dir, r"sub\a.txt"), Ok(r"C:\Docs\sub\a.txt".into()));
+    assert_eq!(save_path(dir, r"D:\else\a.txt"), Ok(r"D:\else\a.txt".into()));
+    for bad in ["", "   ", "a?b", "a|b", r"sub\a*b"] {
+        assert!(save_path(dir, bad).is_err(), "{bad:?}");
+    }
+    // This PC, search results and other places that are not a folder.
+    assert!(save_path("shell:MyComputerFolder", "a.txt").is_err());
+}
+
+#[test]
+fn another_type_changes_a_known_ending_only() {
+    let known: Vec<String> = ["png", "jpg"].map(String::from).to_vec();
+    assert_eq!(with_type("photo.png", "jpg", &known).as_deref(), Some("photo.jpg"));
+    assert_eq!(with_type("photo.jpg", "jpg", &known), None);
+    assert_eq!(with_type("v1.2 notes", "jpg", &known), None);
+    assert_eq!(with_type("photo", "jpg", &known), None);
 }

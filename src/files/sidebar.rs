@@ -94,6 +94,8 @@ struct FlatRow {
 struct SbState {
     frame: HWND,
     roots: Vec<TreeNode>,
+    /// Newest tree rebuild; an older one that arrives later is dropped.
+    gen: u32,
     flat: Vec<FlatRow>,
     active_path: String,
     hover: i32,
@@ -922,6 +924,80 @@ fn toggle_expand(st: &mut SbState, row_idx: usize) {
     rebuild_flat(st);
 }
 
+/// Work finished by a sidebar worker after its caller stopped waiting.
+enum Late {
+    Children { h: isize, at: Vec<usize>, node: TreeNode, himl: isize },
+    Roots { h: isize, gen: u32, roots: Vec<TreeNode>, himl: isize },
+}
+
+static LATE: std::sync::Mutex<Vec<Late>> = std::sync::Mutex::new(Vec::new());
+const MSG_LATE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x37;
+
+/// Read folders on a worker thread. A quick answer (nearly always) comes back right here; a slow disk or a
+/// disconnected network drive answers later through `MSG_LATE`, and the window keeps working meanwhile.
+fn off_thread(h: HWND, wait_ms: u64, work: impl FnOnce() -> Late + Send + 'static) -> Option<Late> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Late>(0);
+    let to = h.0 as isize;
+    let run = move || {
+        // SAFETY: COM is initialized and released on this thread; posting to a closed window just fails.
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let done = work();
+            // A rendezvous channel: this fails exactly when nobody waits any more.
+            if let Err(late) = tx.send(done) {
+                LATE.lock().unwrap_or_else(|e| e.into_inner()).push(late.0);
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(to as *mut c_void)), MSG_LATE, WPARAM(0), LPARAM(0));
+            }
+            if com {
+                CoUninitialize();
+            }
+        }
+    };
+    std::thread::Builder::new().name("sidebar".into()).spawn(run).ok()?;
+    rx.recv_timeout(std::time::Duration::from_millis(wait_ms)).ok()
+}
+
+fn take_late(h: HWND) {
+    let key = h.0 as isize;
+    let mine: Vec<Late> = {
+        let mut q = LATE.lock().unwrap_or_else(|e| e.into_inner());
+        let (a, b) = q.drain(..).partition(|l| match l {
+            Late::Children { h, .. } | Late::Roots { h, .. } => *h == key,
+        });
+        *q = b;
+        a
+    };
+    for l in mine {
+        accept(l, true);
+    }
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+/// Put finished work into the tree. `open`: the user asked for this branch while it was still loading.
+fn accept(l: Late, open: bool) {
+    match l {
+        Late::Children { h, at, mut node, himl } => {
+            if let Some(st) = STATES.borrow_mut().get_mut(&h) {
+                st.himl = himl;
+                node.expanded = open && node.has_children;
+                // The tree may have been rebuilt meanwhile; then the row is simply opened again by the user.
+                if let Some(slot) = node_mut(&mut st.roots, &at).filter(|s| s.path == node.path && s.label == node.label && !s.loaded) {
+                    *slot = node;
+                }
+                rebuild_flat(st);
+            }
+        }
+        Late::Roots { h, gen, roots, himl } => {
+            if let Some(st) = STATES.borrow_mut().get_mut(&h).filter(|st| st.gen == gen) {
+                st.roots = roots;
+                st.himl = himl;
+                rebuild_flat(st);
+            }
+        }
+    }
+}
+
 /// Load a row's subfolders before it is opened. Runs without holding the state: reading shell folders can
 /// deliver window messages (paints, timers) that need it.
 fn preload(h: HWND, row: i32) {
@@ -931,16 +1007,14 @@ fn preload(h: HWND, row: i32) {
         let n = node_mut(&mut st.roots, &ip)?;
         (!n.loaded && n.has_children).then(|| (ip.clone(), n.clone(), st.himl))
     });
-    let Some((ip, mut n, mut himl)) = found else { return };
-    load_children(&mut n);
-    resolve_icons(&mut n.children, &mut himl);
-    if let Some(st) = STATES.borrow_mut().get_mut(&key) {
-        st.himl = himl;
-        // The tree may have been rebuilt meanwhile; then the row is simply opened again by the user.
-        if let Some(slot) = node_mut(&mut st.roots, &ip).filter(|s| s.path == n.path && s.label == n.label) {
-            *slot = n;
-        }
-        rebuild_flat(st);
+    let Some((at, mut node, mut himl)) = found else { return };
+    let done = off_thread(h, 150, move || {
+        load_children(&mut node);
+        resolve_icons(&mut node.children, &mut himl);
+        Late::Children { h: key, at, node, himl }
+    });
+    if let Some(l) = done {
+        accept(l, false); // the caller opens it
     }
 }
 
@@ -970,20 +1044,23 @@ fn rebuild_roots(h: HWND) {
         }
     }
     let mut open = BTreeMap::new();
-    let mut himl = match STATES.borrow().get(&(h.0 as isize)) {
+    let (mut himl, gen) = match STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         Some(st) => {
             collect(&st.roots, "", &mut open);
-            st.himl
+            st.gen = st.gen.wrapping_add(1);
+            (st.himl, st.gen)
         }
         None => return,
     };
-    let mut roots = build_roots();
-    apply(&mut roots, "", &open);
-    resolve_icons(&mut roots, &mut himl);
-    if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-        st.roots = roots;
-        st.himl = himl;
-        rebuild_flat(st);
+    let key = h.0 as isize;
+    let done = off_thread(h, 200, move || {
+        let mut roots = build_roots();
+        apply(&mut roots, "", &open);
+        resolve_icons(&mut roots, &mut himl);
+        Late::Roots { h: key, gen, roots, himl }
+    });
+    if let Some(l) = done {
+        accept(l, false);
     }
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
@@ -1626,6 +1703,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             rebuild_roots(h);
             return LRESULT(0);
         }
+        MSG_LATE => {
+            take_late(h);
+            return LRESULT(0);
+        }
         0x0002 /* WM_DESTROY */ => crate::files::navdrop::revoke(h),
         0x002B | 0x002C | 0x0117 | 0x0120 => {
             if let Some(r) = crate::files::navdrop::menu_msg(msg, wp, lp) {
@@ -1673,7 +1754,8 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
     if !h.0.is_null() {
         let mut st = SbState {
             frame,
-            roots: build_roots(),
+            roots: Vec::new(),
+            gen: 0,
             flat: Vec::new(),
             active_path: String::new(),
             hover: -1,
@@ -1692,6 +1774,7 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
         };
         rebuild_flat(&mut st);
         STATES.borrow_mut().insert(h.0 as isize, st);
+        rebuild_roots(h);
         crate::files::navdrop::register(h, true);
         check_pins(h);
     }
@@ -1776,6 +1859,7 @@ mod tests {
             let mut s = STATES.borrow_mut();
             let st = s.get_mut(&(h.0 as isize)).unwrap();
             st.roots = nodes;
+            st.gen += 1; // a slow first load must not replace them
             rebuild_flat(st);
             (frame, h)
         }
@@ -1865,5 +1949,34 @@ mod tests {
         assert_eq!(state(), (1, 2));
         let _ = unsafe { DestroyWindow(frame) };
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder that answers too late does not hold the window up, and opens once it is there.
+    #[test]
+    fn a_slow_folder_opens_later() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut n = dir_node("Slow", Path::new(r"C:\slow"));
+        (n.loaded, n.has_children, n.children) = (false, true, Vec::new());
+        let (frame, h) = sidebar_with(vec![n.clone()]);
+        let key = h.0 as isize;
+        let t = std::time::Instant::now();
+        let got = off_thread(h, 60, move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            n.children = vec![dir_node("Inside", Path::new(r"C:\slow\inside"))];
+            n.loaded = true;
+            Late::Children { h: key, at: vec![0], node: n, himl: 0 }
+        });
+        assert!(got.is_none() && t.elapsed().as_millis() < 300, "the caller must not wait for the disk");
+        let rows = || STATES.borrow().get(&key).unwrap().flat.iter().map(|r| r.label.clone()).collect::<Vec<_>>();
+        assert_eq!(rows(), ["Slow"]);
+        let mut m = MSG::default();
+        while t.elapsed().as_millis() < 3000 && rows().len() < 2 {
+            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(rows(), ["Slow", "Inside"]);
+        let _ = unsafe { DestroyWindow(frame) };
     }
 }

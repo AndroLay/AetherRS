@@ -98,6 +98,8 @@ struct DeskIcon {
     attrs: u32,
     /// Bitmap 32 bpp premultiplied seukuran ikon; dimiliki ikon ini.
     bmp: HBITMAP,
+    /// Size and time of the file when `bmp` was made; 0 = always read again (virtual items such as the bin).
+    stamp: u64,
     selected: bool,
     x: i32,
     y: i32,
@@ -498,6 +500,26 @@ fn icon_bitmap(pidl: *const ITEMIDLIST, px: i32) -> HBITMAP {
 /// Muat ulang daftar, metrik, dan ikon; pilihan dipertahankan menurut path. Dipanggil dari shell_mode_start,
 /// menu "Segarkan", F5, dan pemberitahuan shell.
 pub fn desk_icons_reload() {
+    reload(false);
+}
+
+/// Something on the desktop changed: like `desk_icons_reload`, but icons of unchanged files are kept instead of
+/// being read from disk again.
+fn desk_icons_update() {
+    reload(true);
+}
+
+fn file_stamp(path: &str) -> u64 {
+    if path.starts_with("::") {
+        return 0;
+    }
+    std::fs::metadata(path).map_or(0, |m| {
+        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        t.wrapping_mul(1_099_511_628_211) ^ m.len() | 1
+    })
+}
+
+fn reload(reuse: bool) {
     if DESK_STATE.borrow().rename.is_some() {
         // Jangan mengganti daftar di tengah ganti nama; dicoba lagi setelah selesai.
         schedule_reload(400);
@@ -511,10 +533,29 @@ pub fn desk_icons_reload() {
         st.icons.iter().filter(|i| i.selected).map(|i| i.path.to_lowercase()).collect()
     };
     let found = enumerate();
+    // Pictures of the icons shown now, if they still have the right size.
+    let mut kept: Vec<(String, u64, HBITMAP)> = Vec::new();
+    if reuse {
+        let mut st = DESK_STATE.borrow_mut();
+        if st.m.as_ref().is_some_and(|o| o.icon_px == m.icon_px) {
+            for i in st.icons.iter_mut().filter(|i| i.stamp != 0 && !i.bmp.0.is_null()) {
+                kept.push((i.path.to_lowercase(), i.stamp, std::mem::take(&mut i.bmp)));
+            }
+        }
+    }
+    let mut picture = |path: &str, stamp: u64, pidl: *const ITEMIDLIST| {
+        let low = path.to_lowercase();
+        match kept.iter().position(|k| stamp != 0 && k.1 == stamp && k.0 == low) {
+            Some(k) => kept.swap_remove(k).2,
+            None => icon_bitmap(pidl, m.icon_px),
+        }
+    };
     let fresh: Vec<DeskIcon> = found
         .into_iter()
-        .map(|(label, path, pidl, attrs)| DeskIcon {
-            bmp: icon_bitmap(pidl, m.icon_px),
+        .map(|(label, path, pidl, attrs)| (file_stamp(&path), label, path, pidl, attrs))
+        .map(|(stamp, label, path, pidl, attrs)| DeskIcon {
+            bmp: picture(&path, stamp, pidl),
+            stamp,
             selected: selected.contains(&path.to_lowercase()),
             label,
             path,
@@ -524,6 +565,10 @@ pub fn desk_icons_reload() {
             y: 0,
         })
         .collect();
+    for (_, _, b) in kept {
+        // SAFETY: bitmaps of items that are gone; nothing draws them any more.
+        let _ = unsafe { DeleteObject(HGDIOBJ(b.0)) };
+    }
     let n = fresh.len();
     let (old_icons, old_m) = {
         let mut st = DESK_STATE.borrow_mut();
@@ -2445,7 +2490,7 @@ pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_DESK_RENAME_END => end_rename(wp.0 != 0),
         WM_TIMER if wp.0 == T_DESK_RELOAD => {
             let _ = unsafe { KillTimer(Some(desk_hwnd()), T_DESK_RELOAD) };
-            desk_icons_reload();
+            desk_icons_update();
         }
         WM_DPICHANGED => {
             schedule_reload(100);

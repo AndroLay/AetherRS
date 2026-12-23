@@ -4,6 +4,20 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Copying and moving files
+- A file that is in use no longer ends as a red line: the window names the program that has it open and offers Try again, Skip, or Skip all problems. A file held for a moment (virus scan, indexing) is retried by itself.
+- Whatever was not transferred is listed at the end with the reason, and can be tried again or copied as a list. Items that vanished and folders that cannot be read are listed too; they used to be left out silently.
+- Closing the window during a transfer lets it remove its unfinished file first.
+
+### Save and folder windows of other apps
+- AetherRS File Explorer now also stands in for "Save as" and "choose a folder", with a name box and the app's own file types. Windows still asks before replacing a file. Dialogs with extra options from the app stay with Windows.
+
+### Fewer short freezes
+- Files, apps and links start on a worker thread, so a sleeping disk or a slow scan no longer holds the taskbar.
+- File Explorer's sidebar reads folders and drives in the background when they don't answer at once.
+- The desktop keeps the icons of unchanged files instead of reading all of them again, and the taskbar remembers the icons of apps it has seen.
+- Anything that still blocks for a quarter second is noted in boot.log ("stall").
+
 ### Widgets
 - 27 new desktop widgets, 35 in total: analog and world clocks, focus timer, today, this week, up next, year progress, CPU, memory, GPU, network, storage, battery ring, this PC, to do, sticky note, folders, recent files, Recycle Bin, notifications, mini player, photos, sound, quick controls, weather, moon phase and a daily thought.
 - New gallery with sections, scrolling and a picture of every widget as it will look. Adding one finds free space, leaves the others where they are, and says so when there is no room.

@@ -1,8 +1,8 @@
-//! AetherRS File Explorer as the "choose a file" window of other apps (uploads, attachments, Open).
+//! AetherRS File Explorer as the file window of other apps: Open and uploads, Save as, and choosing a folder.
 //!
-//! When a Windows Open dialog appears, the shell calls `watch`: the dialog is made transparent (it keeps
+//! When such a Windows dialog appears, the shell calls `watch`: the dialog is made transparent (it keeps
 //! running, so the app notices nothing) and `aetherfiles.exe --pick <window>` opens File Explorer with a bar
-//! holding Open and Cancel. The chosen paths are typed into the hidden dialog, which then hands them to its
+//! holding the name box and buttons. The chosen paths are typed into the hidden dialog, which then hands them to its
 //! app the normal way. No code is loaded into other programs. If anything fails, the Windows dialog is made
 //! visible again, so choosing a file always stays possible.
 
@@ -24,12 +24,26 @@ pub(crate) const BAR_DIP: i32 = 60;
 const BAR_CLASS: PCWSTR = w!("AetherRSPickBar");
 const MSG_DELIVER: u32 = WM_APP + 0x51;
 const MSG_CANCEL: u32 = WM_APP + 0x52;
+const MSG_FOCUS: u32 = WM_APP + 0x53;
+#[cfg(debug_assertions)]
+const MSG_TEST_TYPE: u32 = WM_APP + 0x54;
 const T_WATCH: usize = 1;
 
 /// Controls of the Windows Open dialog.
 const ID_FILE_NAME: i32 = 1148;
 const ID_FILTER: i32 = 1136;
 const ID_ADDRESS: i32 = 1001;
+/// Edit boxes: the name in a Save dialog (inside a combo box), and the folder in a folder dialog.
+const ID_SAVE_NAME: i32 = 1001;
+const ID_FOLDER_NAME: i32 = 1152;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Open,
+    Save,
+    Folder,
+}
 
 /// The Windows dialog this process stands in for; 0 = normal File Explorer.
 static DIALOG: AtomicIsize = AtomicIsize::new(0);
@@ -47,6 +61,15 @@ struct Bar {
     note: String,
     filter: String,
     exts: Vec<String>,
+    kind: Kind,
+    /// Save: our name box, and its font.
+    edit: isize,
+    font: isize,
+    /// The app's file types and the chosen one.
+    types: Vec<String>,
+    type_at: usize,
+    /// Words of the app's own button, such as "Save" or "Select Folder".
+    verb: String,
     can_open: bool,
     hover: i32,
     pending: Vec<String>,
@@ -83,20 +106,99 @@ fn text_of(h: HWND) -> String {
 
 // ---------------------------------------------------------------- shell side
 
-/// A Windows "Open" dialog (not Save, not a folder picker): it has the file name box with a drop-down list.
-fn is_open_dialog(h: HWND) -> bool {
+/// What a Windows file dialog asks for; None for every other dialog, and for file dialogs with options the app
+/// added itself (an encoding list, a check box): only Windows' own window can show those.
+fn kind_of(h: HWND) -> Option<Kind> {
     if class_of(h) != "#32770" {
-        return false;
+        return None;
     }
     // SAFETY: plain window queries.
     unsafe {
-        let name = GetDlgItem(Some(h), ID_FILE_NAME).unwrap_or_default();
-        !name.0.is_null()
-            && IsWindowVisible(name).as_bool()
-            && class_of(name) == "ComboBoxEx32"
-            && GetDlgItem(Some(h), IDOK.0).is_ok()
-            && find_child(h, "ToolbarWindow32", ID_ADDRESS).is_some()
+        if GetDlgItem(Some(h), IDOK.0).is_err() || find_child(h, "ToolbarWindow32", ID_ADDRESS).is_none() {
+            return None;
+        }
+        let shown = |c: HWND, class: &str| !c.0.is_null() && IsWindowVisible(c).as_bool() && class_of(c) == class;
+        if shown(GetDlgItem(Some(h), ID_FILE_NAME).unwrap_or_default(), "ComboBoxEx32") {
+            return Some(Kind::Open);
+        }
+        if shown(GetDlgItem(Some(h), ID_FOLDER_NAME).unwrap_or_default(), "Edit") {
+            return Some(Kind::Folder);
+        }
+        let boxes = float_boxes(h)?;
+        (boxes.iter().filter(|b| save_edit_in(**b).is_some()).count() == 1 && boxes.len() <= 2).then_some(Kind::Save)
     }
+}
+
+/// The combo boxes floating in the lower part of a Save dialog; None when there are other controls as well.
+fn float_boxes(h: HWND) -> Option<Vec<HWND>> {
+    struct Found(Vec<HWND>, bool);
+    unsafe extern "system" fn cb(c: HWND, lp: LPARAM) -> BOOL {
+        let f = &mut *(lp.0 as *mut Found);
+        let holder = GetParent(c).map(class_of).unwrap_or_default();
+        if (holder == "FloatNotifySink" || holder == "CtrlNotifySink") && IsWindowVisible(c).as_bool() {
+            match class_of(c).as_str() {
+                "ComboBox" => f.0.push(c),
+                "NamespaceTreeControl" | "SHELLDLL_DefView" | "ScrollBar" => {}
+                _ => f.1 = true,
+            }
+        }
+        BOOL(1)
+    }
+    let mut f = Found(Vec::new(), false);
+    // SAFETY: `f` outlives the synchronous enumeration.
+    unsafe {
+        let _ = EnumChildWindows(Some(h), Some(cb), LPARAM(&mut f as *mut Found as isize));
+    }
+    (!f.1).then_some(f.0)
+}
+
+fn save_edit_in(combo: HWND) -> Option<HWND> {
+    // SAFETY: plain window query.
+    unsafe { FindWindowExW(Some(combo), None, w!("Edit"), PCWSTR::null()) }.ok().filter(|e| unsafe { GetDlgCtrlID(*e) } == ID_SAVE_NAME)
+}
+
+/// The edit box that takes the path.
+fn path_edit(d: HWND, kind: Kind) -> Option<HWND> {
+    // SAFETY: window lookups inside the dialog.
+    unsafe {
+        match kind {
+            Kind::Open => GetDlgItem(Some(d), ID_FILE_NAME)
+                .and_then(|c| FindWindowExW(Some(c), None, w!("ComboBox"), PCWSTR::null()))
+                .and_then(|c| FindWindowExW(Some(c), None, w!("Edit"), PCWSTR::null()))
+                .ok(),
+            Kind::Save => float_boxes(d)?.into_iter().find_map(save_edit_in),
+            Kind::Folder => GetDlgItem(Some(d), ID_FOLDER_NAME).ok(),
+        }
+    }
+}
+
+/// The app's list of file types.
+fn type_combo(d: HWND, kind: Kind) -> Option<HWND> {
+    match kind {
+        // SAFETY: direct child of the dialog.
+        Kind::Open => unsafe { GetDlgItem(Some(d), ID_FILTER) }.ok(),
+        Kind::Save => float_boxes(d)?.into_iter().find(|b| save_edit_in(*b).is_none()),
+        Kind::Folder => None,
+    }
+    // SAFETY: plain window query.
+    .filter(|c| unsafe { IsWindowVisible(*c) }.as_bool())
+}
+
+fn read_types(combo: HWND) -> (Vec<String>, usize) {
+    let n = send(combo, CB_GETCOUNT, 0, 0, 400).unwrap_or(0).min(60);
+    let list = (0..n)
+        .map(|i| {
+            let len = send(combo, CB_GETLBTEXTLEN, i, 0, 400).unwrap_or(0);
+            if len == 0 || len > 4000 {
+                return String::new();
+            }
+            let mut b = vec![0u16; len + 1];
+            send(combo, CB_GETLBTEXT, i, b.as_mut_ptr() as isize, 400);
+            from_wide(&b)
+        })
+        .collect::<Vec<_>>();
+    let at = send(combo, CB_GETCURSEL, 0, 0, 400).unwrap_or(0).min(list.len().saturating_sub(1));
+    (if list.iter().any(|t| t.is_empty()) { Vec::new() } else { list }, at)
 }
 
 fn find_child(h: HWND, class: &str, id: i32) -> Option<HWND> {
@@ -154,7 +256,7 @@ pub fn watch(h: HWND) {
     std::thread::spawn(move || {
         let h = hw(raw);
         for _ in 0..50 {
-            if is_open_dialog(h) {
+            if kind_of(h).is_some() {
                 take_over(h);
                 break;
             }
@@ -181,7 +283,7 @@ fn take_over(h: HWND) {
     }
     match std::process::Command::new(&exe).args(["--pick", &(h.0 as isize).to_string()]).spawn() {
         Ok(mut child) => {
-            crate::log::log("picker: File Explorer took over an Open dialog");
+            crate::log::log("picker: File Explorer took over a file dialog");
             let _ = child.wait();
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
@@ -200,16 +302,24 @@ fn take_over(h: HWND) {
 /// Enter picker mode for `--pick <window>`. Returns the folder to start in, or None when the dialog is gone.
 pub(crate) fn begin(arg: &str) -> Option<String> {
     let h = hw(arg.trim().parse::<isize>().ok()?);
-    if !is_open_dialog(h) {
-        return None;
-    }
+    // Its lower part can still be under construction.
+    let kind = (0..40).find_map(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        kind_of(h)
+    })?;
     DIALOG.store(h.0 as isize, Ordering::Relaxed);
+    let combo = type_combo(h, kind);
+    let filter = combo.map(text_of).unwrap_or_default();
+    let (types, type_at) = combo.map(read_types).unwrap_or_default();
     // SAFETY: direct child of the dialog.
-    let filter = unsafe { GetDlgItem(Some(h), ID_FILTER) }.map(text_of).unwrap_or_default();
+    let verb = unsafe { GetDlgItem(Some(h), IDOK.0) }.map(text_of).unwrap_or_default().replace('&', "");
     BAR.with(|b| {
         let mut b = b.borrow_mut();
         b.exts = filter_exts(&filter);
-        b.filter = filter;
+        (b.filter, b.types, b.type_at, b.kind) = (filter, types, type_at, kind);
+        b.verb = if verb.trim().is_empty() { "Open".into() } else { verb };
     });
     Some(start_folder(h))
 }
@@ -246,13 +356,22 @@ fn start_folder(h: HWND) -> String {
 /// Title of the Windows dialog ("File Upload", "Open", ...).
 pub(crate) fn title() -> String {
     let t = text_of(hw(DIALOG.load(Ordering::Relaxed)));
-    if t.trim().is_empty() { "Choose a file".into() } else { t }
+    let kind = BAR.with(|b| b.try_borrow().map(|b| b.kind).unwrap_or_default());
+    let fallback = match kind {
+        Kind::Open => "Choose a file",
+        Kind::Save => "Save as",
+        Kind::Folder => "Choose a folder",
+    };
+    if t.trim().is_empty() { fallback.into() } else { t }
 }
 
 /// Whether the app's filter allows this file. Folders are always shown by the caller.
 pub(crate) fn allows(name: &str) -> bool {
     BAR.with(|b| {
         let Ok(b) = b.try_borrow() else { return true };
+        if b.kind == Kind::Folder {
+            return false;
+        }
         if b.exts.is_empty() {
             return true;
         }
@@ -278,14 +397,130 @@ pub(crate) fn attach(frame: HWND) {
         else {
             return;
         };
-        BAR.with(|b| {
+        let kind = BAR.with(|b| {
             let mut b = b.borrow_mut();
             b.hwnd = h.0 as isize;
             b.frame = frame.0 as isize;
+            b.kind
         });
+        if kind == Kind::Save {
+            make_name_box(h, inst.into());
+        }
         let _ = SetTimer(Some(h), T_WATCH, 250, None);
     }
     to_front(frame);
+}
+
+/// Save: the name the app suggests, ready to be typed over (without its ending).
+unsafe fn make_name_box(bar: HWND, inst: windows::Win32::Foundation::HINSTANCE) {
+    use windows::Win32::Graphics::Gdi::{CreateFontW, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS};
+    let name = path_edit(hw(DIALOG.load(Ordering::Relaxed)), Kind::Save).map(text_of).unwrap_or_default();
+    let text = to_wide_z(&name);
+    let style = WINDOW_STYLE((WS_CHILD | WS_VISIBLE | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32);
+    let Ok(e) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Edit"), pcw(&text), style, 0, 0, 10, 10, Some(bar), None, Some(inst), None) else { return };
+    let px = (15.0 * scale_of(bar)).round() as i32;
+    let font = CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI Variable Text"));
+    SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+    let _ = windows::Win32::UI::Shell::SetWindowSubclass(e, Some(name_proc), 1, 0);
+    BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        (b.edit, b.font) = (e.0 as isize, font.0 as isize);
+        b.can_open = !name.trim().is_empty();
+    });
+    let stem = Path::new(&name).file_stem().map_or(0, |s| s.to_string_lossy().encode_utf16().count());
+    SendMessageW(e, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(stem as isize)));
+    // After File Explorer has given the focus to its file list.
+    let _ = PostMessageW(Some(bar), MSG_FOCUS, WPARAM(0), LPARAM(0));
+}
+
+/// Enter saves, Esc cancels.
+unsafe extern "system" fn name_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    match (m, wp.0) {
+        (WM_KEYDOWN, 0x0D) => {
+            press_ok();
+            return LRESULT(0);
+        }
+        (WM_KEYDOWN, 0x1B) => {
+            cancel();
+            return LRESULT(0);
+        }
+        (WM_CHAR, 0x0D | 0x1B) => return LRESULT(0), // no beep
+        _ => {}
+    }
+    windows::Win32::UI::Shell::DefSubclassProc(h, m, wp, lp)
+}
+
+fn name_typed() -> String {
+    let e = BAR.with(|b| b.try_borrow().map(|b| b.edit).unwrap_or(0));
+    if e == 0 { String::new() } else { text_of(hw(e)).trim().to_string() }
+}
+
+/// Full path for a name typed in the Save box: a plain name goes into `folder`, a full path stays as it is.
+/// Err = why it can't be used.
+pub fn save_path(folder: &str, typed: &str) -> Result<String, &'static str> {
+    let t = typed.trim().trim_matches('"').trim();
+    if t.is_empty() {
+        return Err("Type a name for the file");
+    }
+    let p = Path::new(t);
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if name.is_empty() || name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (c as u32) < 32) {
+        return Err("A name can't contain < > : \" | ? *");
+    }
+    if p.is_absolute() {
+        return Ok(t.to_string());
+    }
+    if !Path::new(folder).is_absolute() {
+        return Err("Open a folder to save in first");
+    }
+    Ok(Path::new(folder).join(t).to_string_lossy().into_owned())
+}
+
+/// The highlighted button: hand over what is selected, typed, or open.
+fn press_ok() {
+    let Some((frame, kind)) = BAR.with(|b| b.try_borrow().ok().map(|b| (hw(b.frame), b.kind))) else { return };
+    let sel = crate::files::app::fm_with_win(frame, crate::files::extras::selected_paths).unwrap_or_default();
+    let here = || crate::files::app::fm_with_win(frame, crate::files::extras::cur_path).unwrap_or_default();
+    match kind {
+        Kind::Open => {
+            accept(sel);
+        }
+        Kind::Folder => {
+            let one = match &sel[..] {
+                [p] if Path::new(p).is_dir() => p.clone(),
+                _ => here(),
+            };
+            if Path::new(&one).is_dir() {
+                hand_over(vec![one]);
+            } else {
+                note("Open or select a folder first");
+            }
+        }
+        Kind::Save => match save_path(&here(), &name_typed()) {
+            Ok(p) => {
+                hand_over(vec![p]);
+            }
+            Err(e) => note(e),
+        },
+    }
+}
+
+fn note(s: &str) {
+    let h = BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        b.note = s.into();
+        b.hwnd
+    });
+    redraw(h);
+}
+
+fn hand_over(paths: Vec<String>) -> bool {
+    let h = BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        b.pending = paths;
+        b.hwnd
+    });
+    post(h, MSG_DELIVER)
 }
 
 fn to_front(frame: HWND) {
@@ -310,11 +545,28 @@ pub(crate) fn layout(cw: i32, top: i32, height: i32) {
         unsafe {
             let _ = MoveWindow(hw(h), 0, top, cw, height, true);
         }
+        place_name_box(hw(h), cw);
+    }
+}
+
+fn place_name_box(bar: HWND, cw: i32) {
+    let Some((edit, r)) = BAR.with(|b| b.try_borrow().ok().map(|b| (b.edit, name_rect(cw as f32 / scale_of(bar), !b.types.is_empty())))) else { return };
+    if edit != 0 {
+        let s = scale_of(bar);
+        let px = |v: f32| (v * s).round() as i32;
+        // SAFETY: our child window; the frame around it is painted by the bar.
+        unsafe {
+            let _ = MoveWindow(hw(edit), px(r.left + 10.0), px(r.top + 6.0), px(r.right - r.left - 20.0), px(r.bottom - r.top - 11.0), true);
+        }
     }
 }
 
 /// The selection in the file view changed.
 pub(crate) fn selection_changed(paths: &[String]) {
+    let kind = BAR.with(|b| b.try_borrow().map(|b| b.kind).unwrap_or_default());
+    if kind != Kind::Open {
+        return selection_for(kind, paths);
+    }
     let name = |p: &String| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
     // With several items selected only the files count; folders can't be handed over.
     let files: Vec<String> = if paths.len() > 1 { paths.iter().filter(|p| Path::new(p).is_file()).cloned().collect() } else { paths.to_vec() };
@@ -336,6 +588,35 @@ pub(crate) fn selection_changed(paths: &[String]) {
     redraw(h);
 }
 
+/// Save: a selected file lends its name. Folder: the bar names the folder that would be chosen.
+fn selection_for(kind: Kind, paths: &[String]) {
+    let one = match paths {
+        [p] => Some(Path::new(p)),
+        _ => None,
+    };
+    let name = one.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if kind == Kind::Save {
+        if one.is_some_and(|p| p.is_file()) {
+            let e = BAR.with(|b| b.borrow().edit);
+            if e != 0 && name_typed() != name {
+                let t = to_wide_z(&name);
+                send(hw(e), WM_SETTEXT, 0, pcw(&t).0 as isize, 500);
+            }
+        }
+        return;
+    }
+    let h = BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.label == name {
+            return 0;
+        }
+        b.label = name;
+        b.note.clear();
+        b.hwnd
+    });
+    redraw(h);
+}
+
 fn redraw(h: isize) {
     if h != 0 {
         // SAFETY: our child window.
@@ -350,12 +631,14 @@ pub(crate) fn accept(paths: Vec<String>) -> bool {
     if !active() || paths.is_empty() {
         return false;
     }
-    let h = BAR.with(|b| {
-        let mut b = b.borrow_mut();
-        b.pending = paths;
-        b.hwnd
-    });
-    post(h, MSG_DELIVER)
+    let kind = BAR.with(|b| b.try_borrow().map(|b| b.kind).unwrap_or_default());
+    if kind == Kind::Save {
+        // A double-clicked file: save over it (Windows asks first).
+        selection_for(kind, &paths);
+        press_ok();
+        return true;
+    }
+    hand_over(paths)
 }
 
 pub(crate) fn cancel() -> bool {
@@ -391,27 +674,37 @@ fn dialog_open(d: HWND) -> bool {
     unsafe { IsWindow(Some(d)).as_bool() && IsWindowVisible(d).as_bool() }
 }
 
-fn deliver(d: HWND, paths: &[String]) -> bool {
-    // SAFETY: window lookups inside the dialog.
-    let edit = unsafe {
-        GetDlgItem(Some(d), ID_FILE_NAME)
-            .and_then(|c| FindWindowExW(Some(c), None, w!("ComboBox"), PCWSTR::null()))
-            .and_then(|c| FindWindowExW(Some(c), None, w!("Edit"), PCWSTR::null()))
-    };
-    let Ok(edit) = edit else { return false };
+fn deliver(d: HWND, kind: Kind, paths: &[String]) -> bool {
+    let Some(edit) = path_edit(d, kind) else { return false };
     let text = to_wide_z(&name_box_text(paths));
-    if send(edit, WM_SETTEXT, 0, pcw(&text).0 as isize, 2000).is_none() {
+    let typed = if kind == Kind::Save {
+        // The Save dialog only notices text that arrives like typing: select all, then replace.
+        send(edit, 0x00B1 /* EM_SETSEL */, 0, -1, 800).and_then(|_| send(edit, 0x00C2 /* EM_REPLACESEL */, 1, pcw(&text).0 as isize, 2000))
+    } else {
+        send(edit, WM_SETTEXT, 0, pcw(&text).0 as isize, 2000)
+    };
+    if typed.is_none() {
         return false;
     }
     // SAFETY: posting a button click to the dialog.
     unsafe {
         let ok = GetDlgItem(Some(d), IDOK.0).unwrap_or_default();
-        let _ = PostMessageW(Some(d), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(ok.0 as isize));
+        if kind == Kind::Folder {
+            // The folder dialog ignores the bare command when a path was typed; it wants the button itself.
+            let _ = PostMessageW(Some(ok), BM_CLICK, WPARAM(0), LPARAM(0));
+        } else {
+            let _ = PostMessageW(Some(d), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(ok.0 as isize));
+        }
     }
-    for _ in 0..50 {
+    let mut idle = 0;
+    while idle < 50 {
         if !dialog_open(d) {
             return true;
         }
+        // "Replace it?" and similar questions belong to the dialog: wait as long as one is on screen.
+        // SAFETY: plain window queries.
+        let asking = unsafe { GetWindow(d, GW_ENABLEDPOPUP) }.is_ok_and(|p| p != d && !p.0.is_null() && unsafe { IsWindowVisible(p) }.as_bool());
+        idle = if asking { 0 } else { idle + 1 };
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     false
@@ -439,22 +732,22 @@ fn accepts_many(d: HWND) -> Option<bool> {
 }
 
 fn on_deliver(h: HWND) {
-    let (paths, frame) = BAR.with(|b| {
+    let (paths, frame, kind) = BAR.with(|b| {
         let mut b = b.borrow_mut();
-        (std::mem::take(&mut b.pending), hw(b.frame))
+        (std::mem::take(&mut b.pending), hw(b.frame), b.kind)
     });
     let d = hw(DIALOG.load(Ordering::Relaxed));
     if paths.is_empty() || d.0.is_null() || BUSY.with(|b| b.get()) {
         return;
     }
     // A single folder: go into it instead of choosing it.
-    if let [one] = &paths[..] {
+    if let ([one], Kind::Open | Kind::Save) = (&paths[..], kind) {
         if Path::new(one).is_dir() {
             crate::files::app::fm_with_win(frame, |w| crate::files::app::fm_navigate_to(w, one, false));
             return;
         }
     }
-    let files: Vec<String> = paths.into_iter().filter(|p| Path::new(p).is_file()).collect();
+    let files: Vec<String> = if kind == Kind::Open { paths.into_iter().filter(|p| Path::new(p).is_file()).collect() } else { paths };
     if files.is_empty() {
         return;
     }
@@ -468,7 +761,18 @@ fn on_deliver(h: HWND) {
     unsafe {
         let _ = ShowWindow(frame, SW_HIDE);
     }
-    if !deliver(d, &files) {
+    if !deliver(d, kind, &files) {
+        if kind == Kind::Save && dialog_open(d) {
+            // "Don't replace", or a name the app refuses: back to the picker with everything as it was.
+            BUSY.with(|b| b.set(false));
+            note("Not saved yet: choose another name or folder");
+            // SAFETY: our own window.
+            unsafe {
+                let _ = ShowWindow(frame, SW_SHOW);
+            }
+            to_front(frame);
+            return;
+        }
         crate::log::log("picker: the dialog did not take the files; showing it again");
         reveal(d);
     }
@@ -488,6 +792,95 @@ fn buttons(w: f32) -> [(i32, Rect); 2] {
     [(B_OPEN, r(w - 240.0)), (B_CANCEL, r(w - 122.0))]
 }
 
+const B_TYPE: i32 = 3;
+
+fn type_rect(w: f32) -> Rect {
+    let right = w - 256.0;
+    Rect { left: right - 190.0_f32.min(w * 0.28), top: 14.0, right, bottom: 46.0 }
+}
+
+fn name_rect(w: f32, types: bool) -> Rect {
+    Rect { left: 66.0, top: 14.0, right: if types { type_rect(w).left - 8.0 } else { w - 256.0 }, bottom: 46.0 }
+}
+
+/// The app's file types as a menu; the choice goes to its hidden list as if it was clicked there.
+fn choose_type(bar: HWND) {
+    let (types, at) = BAR.with(|b| {
+        let b = b.borrow();
+        (b.types.clone(), b.type_at)
+    });
+    if types.len() < 2 {
+        return;
+    }
+    let s = scale_of(bar);
+    let mut rc = RECT::default();
+    // SAFETY: a menu created, shown and destroyed here.
+    let pick = unsafe {
+        let _ = GetWindowRect(bar, &mut rc);
+        let Ok(m) = CreatePopupMenu() else { return };
+        for (i, t) in types.iter().enumerate() {
+            let t = to_wide_z(&t.replace('&', "&&"));
+            let _ = AppendMenuW(m, if i == at { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, pcw(&t));
+        }
+        let r = type_rect((rc.right - rc.left) as f32 / s);
+        let n = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, rc.left + (r.left * s) as i32, rc.top + (r.top * s) as i32, None, bar, None);
+        let _ = DestroyMenu(m);
+        n.0
+    };
+    if let Some(i) = usize::try_from(pick - 1).ok().filter(|i| *i != at) {
+        apply_type(bar, i);
+    }
+}
+
+fn apply_type(bar: HWND, i: usize) {
+    let (types, kind, frame) = BAR.with(|b| {
+        let b = b.borrow();
+        (b.types.clone(), b.kind, hw(b.frame))
+    });
+    if i >= types.len() {
+        return;
+    }
+    let d = hw(DIALOG.load(Ordering::Relaxed));
+    if let Some(combo) = type_combo(d, kind) {
+        send(combo, CB_SETCURSEL, i, 0, 800);
+        // SAFETY: tells the dialog that its list changed, as a click would.
+        unsafe {
+            if let Ok(p) = GetParent(combo) {
+                let id = GetDlgCtrlID(combo) as usize & 0xFFFF;
+                // Both, in this order: the Save dialog acts on the first, others on the second.
+                for code in [CBN_SELENDOK, CBN_SELCHANGE] {
+                    send(p, WM_COMMAND, id | ((code as usize) << 16), combo.0 as isize, 800);
+                }
+            }
+        }
+    }
+    let ext = BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        b.type_at = i;
+        b.filter = types[i].clone();
+        b.exts = filter_exts(&types[i]);
+        b.exts.first().cloned()
+    });
+    if let (Kind::Save, Some(ext)) = (kind, ext) {
+        // report.txt becomes report.md when another type is chosen.
+        let name = name_typed();
+        let known = types.iter().flat_map(|t| filter_exts(t)).collect::<Vec<_>>();
+        if let Some(new) = with_type(&name, &ext, &known) {
+            let t = to_wide_z(&new);
+            send(hw(BAR.with(|b| b.borrow().edit)), WM_SETTEXT, 0, pcw(&t).0 as isize, 500);
+        }
+    }
+    redraw(bar.0 as isize);
+    crate::files::app::fm_with_win(frame, |w| crate::files::extras::refresh_view(w));
+}
+
+/// `name` with the ending of the chosen type; None when it already fits or its ending isn't one of the app's.
+pub fn with_type(name: &str, ext: &str, known: &[String]) -> Option<String> {
+    let p = Path::new(name);
+    let old = p.extension()?.to_string_lossy().to_ascii_lowercase();
+    (old != ext && known.contains(&old)).then(|| p.with_extension(ext).to_string_lossy().into_owned())
+}
+
 fn scale_of(h: HWND) -> f32 {
     // SAFETY: valid window.
     unsafe { GetDpiForWindow(h) }.max(96) as f32 / 96.0
@@ -501,6 +894,10 @@ fn hit(h: HWND, lp: LPARAM) -> i32 {
         let _ = GetClientRect(h, &mut rc);
     }
     let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32 / s, ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s);
+    let t = type_rect(rc.right as f32 / s);
+    if x >= t.left && x < t.right && y >= t.top && y < t.bottom && BAR.with(|b| b.try_borrow().is_ok_and(|b| b.types.len() > 1)) {
+        return B_TYPE;
+    }
     buttons(rc.right as f32 / s).iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map_or(0, |b| b.0)
 }
 
@@ -536,26 +933,49 @@ fn draw(c: &Canvas, b: &Bar, w: f32, s: f32) {
     let center = Font::new("Segoe UI Variable Text", 14.0, 400, true, s);
     c.clear(bg);
     c.line(0.0, 0.5, w, 0.5, line, 1.0);
-    let right = w - 256.0;
-    let head = if b.label.is_empty() { "Select a file, then choose Open" } else { &b.label };
-    c.text(head, &body, Rect { left: 18.0, top: 10.0, right, bottom: 32.0 }, if b.label.is_empty() { sub } else { text });
-    let second = if !b.note.is_empty() {
-        b.note.clone()
-    } else if b.exts.is_empty() || b.filter.is_empty() {
-        b.filter.clone()
+    let types = b.types.len() > 1;
+    let right = if types { type_rect(w).left - 12.0 } else { w - 256.0 };
+    if types {
+        let r = type_rect(w);
+        c.fill(r, 6.0, if b.hover == B_TYPE { btn_hot } else { btn });
+        c.stroke(r, 6.0, line, 1.0);
+        c.text(&b.filter, &small, Rect { left: r.left + 10.0, top: r.top, right: r.right - 24.0, bottom: r.bottom }, text);
+        c.text("\u{E70D}", &Font::new("Segoe Fluent Icons", 9.0, 400, true, s), Rect { left: r.right - 24.0, top: r.top, right: r.right - 6.0, bottom: r.bottom }, sub);
+    }
+    let warn = col(230, 120, 60, 1.0);
+    if b.kind == Kind::Save {
+        let r = name_rect(w, types);
+        c.text("Name", &body, Rect { left: 18.0, top: 14.0, right: 64.0, bottom: 46.0 }, sub);
+        c.fill(r, 6.0, btn);
+        c.stroke(r, 6.0, if b.note.is_empty() { line } else { warn }, if b.note.is_empty() { 1.0 } else { 1.5 });
+        if !b.note.is_empty() {
+            c.text(&b.note, &small, Rect { left: r.left, top: 45.0, right: w - 256.0, bottom: 59.0 }, warn);
+        }
     } else {
-        format!("Showing: {}", b.filter)
-    };
-    c.text(&second, &small, Rect { left: 18.0, top: 31.0, right, bottom: 50.0 }, if b.note.is_empty() { sub } else { col(230, 120, 60, 1.0) });
+        let hint = if b.kind == Kind::Folder { "This folder" } else { "Select a file, then choose Open" };
+        let head = if b.label.is_empty() { hint } else { &b.label };
+        c.text(head, &body, Rect { left: 18.0, top: 10.0, right, bottom: 32.0 }, if b.label.is_empty() && b.kind == Kind::Open { sub } else { text });
+        let second = if !b.note.is_empty() {
+            b.note.clone()
+        } else if b.kind == Kind::Folder {
+            "Open a folder, or select one in the list".into()
+        } else if types || b.exts.is_empty() || b.filter.is_empty() {
+            if types { String::new() } else { b.filter.clone() }
+        } else {
+            format!("Showing: {}", b.filter)
+        };
+        c.text(&second, &small, Rect { left: 18.0, top: 31.0, right, bottom: 50.0 }, if b.note.is_empty() { sub } else { warn });
+    }
+    let ready = b.kind != Kind::Open || b.can_open;
     for (id, r) in buttons(w) {
         let hot = b.hover == id;
-        if id == B_OPEN && b.can_open {
+        if id == B_OPEN && ready {
             c.fill(r, 6.0, col(ar, ag, ab, if hot { 0.88 } else { 1.0 }));
-            c.text("Open", &bold, r, col(or, og, ob, 1.0));
+            c.text(&b.verb, &bold, r, col(or, og, ob, 1.0));
         } else {
-            c.fill(r, 6.0, if hot && (id == B_CANCEL || b.can_open) { btn_hot } else { btn });
+            c.fill(r, 6.0, if hot && (id == B_CANCEL || ready) { btn_hot } else { btn });
             c.stroke(r, 6.0, line, 1.0);
-            c.text(if id == B_OPEN { "Open" } else { "Cancel" }, &center, r, if id == B_OPEN { sub } else { text });
+            c.text(if id == B_OPEN { &b.verb } else { "Cancel" }, &center, r, if id == B_OPEN { sub } else { text });
         }
     }
 }
@@ -579,17 +999,45 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
         }
         WM_LBUTTONUP => match hit(h, lp) {
-            B_OPEN => {
-                let frame = BAR.with(|b| b.borrow().frame);
-                let sel = crate::files::app::fm_with_win(hw(frame), crate::files::extras::selected_paths).unwrap_or_default();
-                accept(sel);
-            }
+            B_OPEN => press_ok(),
+            B_TYPE => choose_type(h),
             B_CANCEL => {
                 cancel();
             }
             _ => {}
         },
         MSG_DELIVER => on_deliver(h),
+        // The automatic test chooses a type without a menu.
+        #[cfg(debug_assertions)]
+        MSG_TEST_TYPE => apply_type(h, wp.0),
+        MSG_FOCUS => {
+            let e = BAR.with(|b| b.borrow().edit);
+            if e != 0 {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hw(e)));
+            }
+        }
+        // Typing takes the warning away.
+        WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => {
+            let had = BAR.with(|b| b.try_borrow_mut().is_ok_and(|mut b| !std::mem::take(&mut b.note).is_empty()));
+            if had {
+                redraw(h.0 as isize);
+            }
+        }
+        WM_CTLCOLOREDIT => {
+            use windows::Win32::Graphics::Gdi::{SetBkColor, SetDCBrushColor, SetTextColor, GetStockObject, DC_BRUSH, HDC};
+            let dc = HDC(wp.0 as *mut c_void);
+            let (bg, fg) = if crate::app_frame::want_dark() { (0x003F_3938, 0x00F9_F6F5) } else { (0x00FF_FFFF, 0x0022_1A16) };
+            SetTextColor(dc, COLORREF(fg));
+            SetBkColor(dc, COLORREF(bg));
+            SetDCBrushColor(dc, COLORREF(bg));
+            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+        }
+        WM_DESTROY => {
+            let f = BAR.with(|b| b.try_borrow_mut().map(|mut b| std::mem::take(&mut b.font)).unwrap_or(0));
+            if f != 0 {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(f as *mut c_void));
+            }
+        }
         MSG_CANCEL => {
             let frame = BAR.with(|b| b.borrow().frame);
             let _ = DestroyWindow(hw(frame));

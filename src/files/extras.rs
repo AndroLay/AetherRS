@@ -816,6 +816,14 @@ fn sep(menu: HMENU) {
 // ---- Explorer contextual commands (2026-11-24): Undo, Share, ZIP, Extract, background, rotate ----
 
 /// File paths of the selected items (unquoted). Items without a path (virtual) are skipped.
+/// Read the folder again (the file type filter changed).
+pub(crate) fn refresh_view(w: &mut FmWin) {
+    if let Some(v) = crate::files::app::fm_active(w).and_then(|t| crate::files::app::fm_current_view(t)) {
+        // SAFETY: live shell view of this window.
+        let _ = unsafe { v.Refresh() };
+    }
+}
+
 pub(crate) fn selected_paths(w: &mut FmWin) -> Vec<String> {
     let Some(fv) = folder_view(w) else { return Vec::new() };
     unsafe { fv.GetSelection(false) }.map(|a| paths_of(&a)).unwrap_or_default()

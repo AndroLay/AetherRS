@@ -801,7 +801,7 @@ pub fn pages() -> Vec<Page> {
             items: vec![
                 smart(ModuleId::Files, "AetherRS File Explorer", "Opens with Win+E").g("General"),
                 act(Act::LaunchTarget("aetherfiles.exe"), "Open File Explorer", "See your changes right away").i('\u{E838}').g("General"),
-                t("files", "picker", "Use when choosing files", "Uploads and Open in other apps show this File Explorer", true)
+                t("files", "picker", "Use when choosing files", "Open, uploads, Save as and choosing a folder in other apps", true)
                     .i('\u{E898}')
                     .g("General")
                     .req("files", "own", "1", "1"),

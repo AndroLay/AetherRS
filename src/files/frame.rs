@@ -708,7 +708,9 @@ fn fm_run_loop() {
             // SAFETY: msg holds the message just taken by PeekMessageW.
             unsafe {
                 let _ = TranslateMessage(&msg);
+                let t0 = std::time::Instant::now();
                 let _ = DispatchMessageW(&msg);
+                crate::log::note_stall(t0.elapsed(), msg.message, msg.wParam.0);
             }
         }
     }
