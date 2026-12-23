@@ -128,7 +128,7 @@ static G_QS_TILES: [QsTileDef; QS_NTILE] = [
 ];
 
 // Status Pengaturan Cepat (w12qs.inc:40-52). Hanya diakses dari thread UI, kecuali BriJob.
-static QS_DARK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub(crate) static QS_DARK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static QS_SAVER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static QS_AIRPLANE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static QS_HOTSPOT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -720,7 +720,7 @@ fn qs_toggle_saver() {
 }
 
 /// Mode gelap/terang lewat HKCU Themes\Personalize, lalu siarkan ImmersiveColorSet (QsToggleDark di C++).
-fn qs_toggle_dark() {
+pub(crate) fn qs_toggle_dark() {
     let dark = !QS_DARK.get();
     let v: u32 = if dark { 0 } else { 1 };
     if !reg::set_dword(QS_THEME_SUB, "AppsUseLightTheme", v) {

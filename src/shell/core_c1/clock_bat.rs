@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------------------- Baterai dan jam (C 1066â€“1110)
+﻿// ---------------------------------------------------------------- Baterai dan jam (C 1066–1110)
 
 /// Ambang peringatan baterai terakhir (`g_batArmed`, awal 100). Diisi `w12_battery_alert`.
 pub static BAT_ARMED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
@@ -164,7 +164,7 @@ pub fn clock_update() {
     *TIME_TZ.borrow_mut() = time_tz;
 }
 
-// ---------------------------------------------------------------- Media (C 1218â€“1282)
+// ---------------------------------------------------------------- Media (C 1218–1282)
 
 /// Jenis kejadian media (C `MEV_*`), dipakai sebagai bit di `MEDIA_EV_MASK`.
 pub const MEV_SESSION: i32 = 1;
@@ -221,9 +221,9 @@ pub fn media_event() {
     super::core_c2::media_apply();
 }
 
-// ---------------------------------------------------------------- Async, HSTRING, thumbnail, dan gambar (C 1284â€“1328)
+// ---------------------------------------------------------------- Async, HSTRING, thumbnail, dan gambar (C 1284–1328)
 
-/// Mengambil pointer fungsi slot ke-`idx` dari vtable objek COM `this` (slot 0â€“5 = IUnknown + IInspectable).
+/// Mengambil pointer fungsi slot ke-`idx` dari vtable objek COM `this` (slot 0–5 = IUnknown + IInspectable).
 unsafe fn vtbl_slot(this: *mut c_void, idx: usize) -> *const c_void {
     let vtbl = *(this as *const *const *const c_void);
     *vtbl.add(idx)
@@ -231,7 +231,7 @@ unsafe fn vtbl_slot(this: *mut c_void, idx: usize) -> *const c_void {
 
 /// Status operasi async (C `AsyncStatus`): 0 berjalan, 1 selesai, 2 batal, 3 gagal (default 3).
 /// Tipe `IAsyncInfo` tidak diekspor crate `windows` 0.61 (ada di windows-future), jadi memakai QueryInterface mentah
-/// (IID dari windows-future bindings.rs:1479) lalu slot 7 `get_Status` (urutan slot: IInspectable 0â€“5, Id 6, Status 7).
+/// (IID dari windows-future bindings.rs:1479) lalu slot 7 `get_Status` (urutan slot: IInspectable 0–5, Id 6, Status 7).
 /// Dipakai oleh `qs.rs` (`rad_wait`). Helper lama `async_results` dan `thumb_begin` sudah digantikan `media_worker.rs`.
 pub fn async_status<T: Interface>(op: &T) -> i32 {
     type QueryFn = unsafe extern "system" fn(*mut c_void, *const windows::core::GUID, *mut *mut c_void) -> HRESULT;

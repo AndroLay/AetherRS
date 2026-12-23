@@ -88,7 +88,6 @@ pub fn set_mode(m: i32) {
     app_bar_register();
     app_bar_set_pos(); // pub(crate) di core_c3.rs
     relayout();
-    base_update(true); // core_c4.rs:236
 }
 
 /// AetherRS Settings menyimpan `settings.ini` lalu mengirim `AetherRS.SettingsChanged`: muat ulang dan terapkan
@@ -133,7 +132,6 @@ pub fn settings_reload() {
         super::calendar::cal_today();
         let _ = w12_invalidate(PAN.get(), None, false);
     }
-    base_update(true);
     super::slideshow::slideshow_refresh();
     desk_wall_load();
     mica_reload_wallpaper_if_changed(true, true);

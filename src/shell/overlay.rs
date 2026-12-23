@@ -8,6 +8,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
     DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
+use crate::switcher_logic as alt;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -41,6 +42,8 @@ struct OvItem {
     gf: [[f32; 4]; 4],
     /// Thumbnail DWM anggota 1..3 (anggota 0 memakai `th`).
     gth: [isize; 4],
+    /// Alt+Tab reel styles: 1 = the selected card, less for its neighbours.
+    dim: f32,
 }
 
 fn ov_item_new(w: HWND) -> OvItem {
@@ -58,6 +61,7 @@ fn ov_item_new(w: HWND) -> OvItem {
         gh: [HWND(std::ptr::null_mut()); 4],
         gf: [[0.0; 4]; 4],
         gth: [0; 4],
+        dim: 1.0,
     }
 }
 
@@ -646,13 +650,25 @@ fn ov_thumbs() {
                         items[i].gth[k] = t;
                     }
                 }
-                ov_thumb_props(t, sw_member_rect(&it, k), None, true, true);
+                ov_thumb_props(t, sw_view_rect(sw_member_rect(&it, k)), None, true, true);
             }
             continue;
         }
         // Task View: jendela diminimalkan tetap ikon besar (digambar OvRender).
         // Alt+Tab: jendela diminimalkan juga diberi thumbnail DWM seperti Windows (bisa kosong bila app tidak menyimpan frame).
         if OV_MODE.get() != OV_SWITCH && unsafe { IsIconic(h) }.as_bool() {
+            continue;
+        }
+        // Icon and list styles have no preview area; cards rolled out of the panel need no live preview.
+        let hidden = OV_MODE.get() == OV_SWITCH
+            && (thumb.right <= thumb.left || thumb.bottom <= 0 || thumb.right <= 0 || {
+                let rc = OV_RC.get();
+                thumb.top >= rc.bottom - rc.top || thumb.left >= rc.right - rc.left
+            });
+        if hidden {
+            if th_i != 0 {
+                ov_thumb_props(th_i, thumb, None, false, false);
+            }
             continue;
         }
         if th_i == 0 {
@@ -665,7 +681,12 @@ fn ov_thumbs() {
             }
             OV_ITEMS.borrow_mut()[i].th = th_i;
         }
-        ov_thumb_props(th_i, thumb, None, true, true);
+        if OV_MODE.get() == OV_SWITCH {
+            let dim = OV_ITEMS.borrow()[i].dim;
+            ov_thumb_props_alpha(th_i, sw_view_rect(thumb), None, true, true, (SW_ALPHA.get() as f32 * dim) as u8);
+        } else {
+            ov_thumb_props(th_i, thumb, None, true, true);
+        }
     }
     if OV_MODE.get() != OV_TV {
         return;
@@ -1175,6 +1196,8 @@ fn ov_close() {
     TV_SW_DIR.set(0);
     sw_boost_set(false);
     SW_ALPHA.set(255);
+    SW_ENTER.set(1.0);
+    SW_ROLL.set(None);
     SW_GLIDE.set(None);
     SW_BLUR.borrow_mut().clear();
     if OV_MODE.get() == OV_NONE {
@@ -1246,13 +1269,8 @@ fn sw_show() {
         let _ = GetMonitorInfoW(MonitorFromWindow(first, MONITOR_DEFAULTTOPRIMARY), &mut mi);
     }
     let m = mi.rcMonitor;
-    let mw = (m.right - m.left) as f32;
-    let mh = (m.bottom - m.top) as f32;
-    // Alt+Tab gaya Windows: kartu (judul + thumbnail DWM) mengalir di tengah layar.
-    let (bw, bh) = sw_layout(mw, mh);
-    let left = m.left + ((mw - bw) / 2.0) as i32;
-    let top = m.top + ((mh - bh) / 2.0) as i32;
-    OV_RC.set(ov_rc(left, top, left + bw.round() as i32, top + bh.round() as i32));
+    SW_POS.set(OV_SEL.get().max(0) as f32);
+    OV_RC.set(sw_panel_rect(m));
     // Blur latar dihitung sebelum jendela overlay dibuat, agar layar di bawah panel belum tertutup.
     sw_blur_capture(OV_RC.get());
     let ui = ov_make_wnd(WS_EX_LAYERED | WS_EX_NOACTIVATE);
@@ -1267,7 +1285,13 @@ fn sw_show() {
     OV_SHOWN.set(true);
     sw_load_icons(); // ikon besar per item (cache SW_ICONS) untuk jendela tanpa thumbnail
     // Fade-in: mulai dari alpha 0, naik lewat `TKT_SWFADE`. Bila timer gagal dipasang, langsung tampil penuh.
-    SW_ALPHA.set(0);
+    let anim = alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get());
+    let animate = aether_core::anim::is_enabled() && anim != alt::ANIM_NONE;
+    SW_ALPHA.set(if animate { 0 } else { 255 });
+    SW_ENTER.set(if animate { 0.0 } else { 1.0 });
+    if ALT_STYLE.get() != alt::STYLE_PREVIEWS {
+        ov_thumbs(); // first, so no placeholder icon is drawn under a dimmed preview
+    }
     ov_render();
     ov_thumbs(); // thumbnail DWM di atas panel (OV_TH); opacity-nya ikut fade panel
     sw_thumb_alpha(SW_ALPHA.get());
@@ -1276,10 +1300,7 @@ fn sw_show() {
         let _ = ShowWindow(th, SW_SHOWNA);
         let _ = SetWindowPos(th, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
-    if !aether_core::anim::is_enabled() {
-        SW_ALPHA.set(255);
-        layer_present(ui, &OV_RC.get(), 255);
-        sw_thumb_alpha(255);
+    if !animate {
         return;
     }
     SW_FADE_T0.set(Some(Instant::now()));
@@ -1289,7 +1310,9 @@ fn sw_show() {
         SW_FADE_T0.set(None);
         sw_boost_set(false);
         SW_ALPHA.set(255);
-        layer_present(ui, &OV_RC.get(), 255);
+        SW_ENTER.set(1.0);
+        ov_render();
+        ov_thumbs();
         sw_thumb_alpha(255);
     }
 }
@@ -1307,18 +1330,31 @@ fn sw_fade_tick() {
     if ui.0.is_null() {
         return;
     }
-    let dur = aether_core::anim::scale_ms(SW_FADE_MS as f32).max(1.0);
+    let anim = alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get());
+    let base_ms = if anim == alt::ANIM_FADE { SW_FADE_MS } else { SW_MOVE_MS };
+    let dur = aether_core::anim::scale_ms(base_ms as f32).max(1.0);
     let elapsed_ms = SW_FADE_T0.get().map_or(dur, |t0| t0.elapsed().as_secs_f32() * 1000.0);
     let p = (elapsed_ms / dur).clamp(0.0, 1.0);
-    let a = (255.0 * aether_core::anim::ease_out_cubic(p)).round() as u8;
+    let e = aether_core::anim::ease_out_cubic(p);
+    // Moving styles are opaque early, so the movement itself is what you see.
+    let a = (255.0 * if anim == alt::ANIM_FADE { e } else { (e * 1.35).min(1.0) }).round() as u8;
     SW_ALPHA.set(a);
-    layer_present(ui, &OV_RC.get(), a);
+    SW_ENTER.set(e);
+    if anim == alt::ANIM_ZOOM {
+        ov_render();
+        ov_thumbs();
+    } else {
+        layer_present(ui, &sw_present_rc(), a);
+        if anim == alt::ANIM_SLIDE {
+            sw_thumbs_follow();
+        }
+    }
     sw_thumb_alpha(a);
     if p < 1.0 {
         unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, aether_core::anim::frame_ms(), None) };
     } else {
         SW_FADE_T0.set(None);
-        if SW_GLIDE.get().is_none() {
+        if SW_GLIDE.get().is_none() && SW_ROLL.get().is_none() {
             sw_boost_set(false);
         }
     }
@@ -1344,7 +1380,11 @@ fn sw_step(dir: i32, kb: bool) {
         // Jendela satu grup snap (Win+panah) digabung menjadi satu kartu, seperti Windows 11.
         ov_collect();
         SW_MEMBERS.borrow_mut().clear();
-        sw_group_items();
+        match ALT_STYLE.get() {
+            alt::STYLE_PREVIEWS => sw_group_items(),
+            alt::STYLE_ICONS => sw_one_per_app(),
+            _ => {}
+        }
         let n = OV_ITEMS.borrow().len() as i32;
         if n == 0 {
             at_reset_sticky(); // Ctrl+Alt+Tab tanpa jendela: tidak ada panel, jangan tinggalkan mode tetap
@@ -1380,6 +1420,19 @@ fn sw_select(to: i32) {
     OV_SEL.set(to);
     ov_acc_sel_changed();
     if !OV_SHOWN.get() || from == to || from < 0 || to < 0 {
+        SW_POS.set(to.max(0) as f32);
+        return;
+    }
+    if alt::scrolls(ALT_STYLE.get()) {
+        if aether_core::anim::is_enabled() {
+            SW_ROLL.set(Some((SW_POS.get(), to as f32, Instant::now())));
+            sw_boost_set(true);
+            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+        } else {
+            SW_POS.set(to as f32);
+            sw_place();
+            ov_thumbs();
+        }
         return;
     }
     let items = OV_ITEMS.borrow();
@@ -1401,6 +1454,17 @@ fn sw_vstep(down: bool) {
         return;
     }
     let cur = OV_SEL.get();
+    if alt::scrolls(ALT_STYLE.get()) {
+        // One line of cards: up and down step like left and right.
+        let n = OV_ITEMS.borrow().len() as i32;
+        if n > 0 && cur >= 0 {
+            sw_select((cur + if down { 1 } else { n - 1 }) % n);
+            if OV_SHOWN.get() {
+                ov_render();
+            }
+        }
+        return;
+    }
     let pick = {
         let items = OV_ITEMS.borrow();
         let n = items.len();
@@ -1457,6 +1521,27 @@ fn sw_vstep(down: bool) {
 
 /// Satu langkah animasi sorotan (`TKT_SWGLIDE`): gambar ulang panel; timer dipasang ulang sampai `SW_GLIDE_MS` terlewati.
 fn sw_glide_tick() {
+    if let Some((from, to, t0)) = SW_ROLL.get() {
+        if !OV_SHOWN.get() || OV_MODE.get() != OV_SWITCH {
+            SW_ROLL.set(None);
+            return;
+        }
+        let ms = aether_core::anim::scale_ms(SW_MOVE_MS as f32).max(1.0);
+        let t = t0.elapsed().as_secs_f32() * 1000.0 / ms;
+        SW_POS.set(alt::roll(from, to, t));
+        if t >= 1.0 {
+            SW_ROLL.set(None);
+            if SW_FADE_T0.get().is_none() {
+                sw_boost_set(false);
+            }
+        } else {
+            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+        }
+        sw_place();
+        ov_thumbs();
+        ov_render();
+        return;
+    }
     let Some(g) = SW_GLIDE.get() else { return };
     if !OV_SHOWN.get() || OV_MODE.get() != OV_SWITCH {
         SW_GLIDE.set(None);
@@ -1537,7 +1622,7 @@ fn sw_blur_capture(rc: RECT) {
     let blurred = ov_box_blur(&small, sw, sh, BLUR_R);
     let (wf, hf) = (w as f32, h as f32);
     let (hw, hh) = (wf / 2.0, hf / 2.0);
-    let rad = sf(SW_PANEL_RAD0).min(hw.min(hh));
+    let rad = sw_panel_rad().min(hw.min(hh));
     let mut out = vec![0u8; w * h * 4];
     let (sxk, syk) = (sw as f32 / wf, sh as f32 / hf);
     for y in 0..h {
@@ -1755,10 +1840,206 @@ fn ov_exe_stem(h: HWND) -> String {
 /// Ukuran panel Alt+Tab `(bw, bh)` untuk monitor `mw` x `mh`. Kartu memakai susunan Task View (`ov_layout`)
 /// dengan batas fraksi monitor; `ov_offset` menggeser kartu dan thumbnail ke dalam padding panel.
 fn sw_layout(mw: f32, mh: f32) -> (f32, f32) {
+    if ALT_STYLE.get() != alt::STYLE_PREVIEWS {
+        let n = OV_ITEMS.borrow().len();
+        let (w, h) = alt::panel(ALT_STYLE.get(), n, mw, mh, sf(1.0));
+        SW_DIMS.set((mw, w.round(), h.round()));
+        sw_place();
+        return (w, h);
+    }
     let pad = sf(SW_PAD0);
     let (gw, gh) = ov_layout(mw * SW_MAX_W_FRAC - 2.0 * pad, mh * SW_MAX_H_FRAC - 2.0 * pad, sf(SW_THUMB_H0));
     ov_offset(pad.round() as i32, pad.round() as i32);
     (gw + 2.0 * pad, gh + 2.0 * pad)
+}
+
+/// Opening move of the panel (0 = just opening, 1 = in place); fade uses `SW_ALPHA` only.
+static SW_ENTER: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
+/// Reel styles: the (fractional) card in the middle, and the roll to a new selection: from, to, start.
+static SW_POS: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static SW_ROLL: SyncCell<Cell<Option<(f32, f32, Instant)>>> = SyncCell::new(Cell::new(None));
+/// Monitor width and panel size of the current layout (px).
+static SW_DIMS: SyncCell<Cell<(f32, f32, f32)>> = SyncCell::new(Cell::new((0.0, 0.0, 0.0)));
+/// Length of a slide, zoom or roll.
+const SW_MOVE_MS: u32 = 190;
+
+fn sw_panel_rad() -> f32 {
+    sf(match ALT_STYLE.get() {
+        alt::STYLE_PREVIEWS => SW_PANEL_RAD0,
+        alt::STYLE_LIST => 16.0,
+        _ => 26.0,
+    })
+}
+
+/// Where the panel goes on monitor `m`: the reel sits at the left edge, everything else in the middle.
+fn sw_panel_rect(m: RECT) -> RECT {
+    let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
+    let (bw, bh) = sw_layout(mw, mh);
+    let left = if ALT_STYLE.get() == alt::STYLE_SIDE { m.left + s(16.0) } else { m.left + ((mw - bw) / 2.0) as i32 };
+    let top = m.top + ((mh - bh) / 2.0) as i32;
+    ov_rc(left, top, left + bw.round() as i32, top + bh.round() as i32)
+}
+
+/// Put every card where the current position says it goes.
+fn sw_place() {
+    let style = ALT_STYLE.get();
+    let (mw, w, h) = SW_DIMS.get();
+    let mut items = OV_ITEMS.borrow_mut();
+    let slots = alt::place(style, items.len(), SW_POS.get(), mw, w, h, sf(1.0));
+    let px = |r: [f32; 4]| ov_rc(r[0].round() as i32, r[1].round() as i32, r[2].round() as i32, r[3].round() as i32);
+    for (it, sl) in items.iter_mut().zip(slots) {
+        it.card = px(sl.card);
+        it.thumb = px(sl.thumb);
+        it.dim = sl.alpha;
+    }
+}
+
+/// Icon style: one card per app, its most recent window.
+fn sw_one_per_app() {
+    let mut seen: Vec<String> = Vec::new();
+    let mut items = OV_ITEMS.borrow_mut();
+    items.retain(|it| {
+        let key = if it.app >= 0 { format!("a{}", it.app) } else { sw_icon_key(it).0 };
+        let new = !seen.contains(&key);
+        if new {
+            seen.push(key);
+        }
+        new
+    });
+}
+
+/// Panel position while it slides in.
+fn sw_present_rc() -> RECT {
+    let mut rc = OV_RC.get();
+    if alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get()) == alt::ANIM_SLIDE {
+        let left = 1.0 - SW_ENTER.get();
+        if ALT_STYLE.get() == alt::STYLE_SIDE {
+            ov_rc_off(&mut rc, -(left * sf(140.0)) as i32, 0);
+        } else {
+            ov_rc_off(&mut rc, 0, (left * sf(56.0)) as i32);
+        }
+    }
+    rc
+}
+
+/// The previews live in their own window, which moves together with the panel.
+fn sw_thumbs_follow() {
+    let rc = sw_present_rc();
+    let th = OV_TH.get();
+    if !th.0.is_null() {
+        let _ = unsafe { SetWindowPos(th, None, rc.left, rc.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+}
+
+fn sw_zoom() -> f32 {
+    if alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get()) == alt::ANIM_ZOOM { 0.90 + 0.10 * SW_ENTER.get() } else { 1.0 }
+}
+
+/// A preview rectangle as shown while the panel zooms in.
+fn sw_view_rect(r: RECT) -> RECT {
+    let z = sw_zoom();
+    if z >= 0.999 {
+        return r;
+    }
+    let rc = OV_RC.get();
+    tv_xform_rect(r, (rc.right - rc.left) as f32 / 2.0, (rc.bottom - rc.top) as f32 / 2.0, z, 0.0, 0.0)
+}
+
+/// Cards of the icon, reel, carousel and list styles (the panel behind them is already drawn).
+fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
+    let style = ALT_STYLE.get();
+    let (sel, hot) = (OV_SEL.get(), OV_HOT.get());
+    let n = OV_ITEMS.borrow().len();
+    let sel_fill = if light { rgba(0, 0, 0, 0.09) } else { rgba(255, 255, 255, 0.15) };
+    let hot_fill = if light { rgba(0, 0, 0, 0.045) } else { rgba(255, 255, 255, 0.07) };
+    let crad = sf(if style == alt::STYLE_LIST { 10.0 } else { 18.0 });
+    // The highlight: slides over the icons, follows the list, and stays put while a reel rolls under it.
+    let hl: Option<[f32; 4]> = if style == alt::STYLE_ICONS {
+        let of = |r: RECT| [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32];
+        SW_GLIDE
+            .get()
+            .map(|g| {
+                let ms = aether_core::anim::scale_ms(SW_GLIDE_MS as f32).max(1.0);
+                let t = g.t0.elapsed().as_secs_f32() * 1000.0 / ms;
+                let (a, b) = (of(g.from), of(g.to));
+                std::array::from_fn(|i| alt::roll(a[i], b[i], t))
+            })
+            .or_else(|| OV_ITEMS.borrow().get(sel.max(0) as usize).map(|it| of(it.card)))
+    } else {
+        Some(alt::highlight(style, n, SW_POS.get(), wf, hf, sf(1.0)))
+    };
+    if let Some(r) = hl {
+        fill_rr(r[0], r[1], r[2], r[3], crad, sel_fill, 1.0);
+        if style != alt::STYLE_LIST {
+            set_color(if light { rgba(0, 0, 0, 0.10) } else { rgba(255, 255, 255, 0.16) }, 1.0);
+            ov_outline(&ov_rr(r[0] + 0.5, r[1] + 0.5, r[2] - 0.5, r[3] - 0.5, crad - 0.5), 1.0);
+        }
+    }
+    let thumb_bg = if light { rgba(0, 0, 0, 0.07) } else { rgba(0, 0, 0, 0.30) };
+    for i in 0..n {
+        let it = OV_ITEMS.borrow()[i];
+        let (l, t, r, b) = (it.card.left as f32, it.card.top as f32, it.card.right as f32, it.card.bottom as f32);
+        if b <= 0.0 || t >= hf || r <= 0.0 || l >= wf {
+            continue;
+        }
+        let is_sel = i as i32 == sel;
+        let is_hot = i as i32 == hot;
+        if is_hot && !is_sel {
+            fill_rr(l, t, r, b, crad, hot_fill, 1.0);
+        }
+        match style {
+            alt::STYLE_ICONS => {
+                let sz = sf(76.0);
+                sw_draw_item_icon(&it, (l + r - sz) / 2.0, (t + b - sz) / 2.0, sz);
+            }
+            alt::STYLE_LIST => {
+                let sz = sf(28.0);
+                sw_draw_item_icon(&it, l + sf(12.0), (t + b - sz) / 2.0, sz);
+                let app = APPS.borrow().get(it.app.max(0) as usize).filter(|_| it.app >= 0).map(|a| a.name.clone()).unwrap_or_default();
+                let title = sw_name(&it);
+                let x_right = if is_sel || is_hot { r - sf(40.0) } else { r - sf(14.0) };
+                let app_w = if app.is_empty() || app == title { 0.0 } else { sf(130.0) };
+                text(&title, TF_S.borrow().as_ref(), l + sf(52.0), t, x_right - app_w - sf(8.0), b, c.text, 1.0);
+                if app_w > 0.0 {
+                    text(&app, TF_XS.borrow().as_ref(), x_right - app_w, t, x_right, b, c.sub, 1.0);
+                }
+            }
+            _ => {
+                let (tl, tt, tx, tb) = (it.thumb.left as f32, it.thumb.top as f32, it.thumb.right as f32, it.thumb.bottom as f32);
+                let isz = sf(20.0) * (0.75 + 0.25 * it.dim);
+                sw_draw_item_icon(&it, tl + sf(2.0), (t + tt - isz) / 2.0, isz);
+                let right = if is_sel || is_hot { r - sf(36.0) } else { tx };
+                text(&sw_name(&it), TF_S.borrow().as_ref(), tl + isz + sf(10.0), t, right, tt, c.text, it.dim);
+                fill_rr(tl, tt, tx, tb, sf(10.0), thumb_bg, it.dim);
+                // Minimized windows often have an empty preview: show the icon there too.
+                if it.th == 0 || unsafe { IsIconic(it.h) }.as_bool() {
+                    let big = sf(56.0) * it.dim;
+                    sw_draw_item_icon(&it, (tl + tx - big) / 2.0, (tt + tb - big) / 2.0, big);
+                }
+            }
+        }
+        if is_sel || is_hot {
+            for (_, xr) in sw_x_rects(&it) {
+                let hx = is_hot && OV_HOT_X.get();
+                let (xl, xt, xx, xb) = (xr.left as f32, xr.top as f32, xr.right as f32, xr.bottom as f32);
+                if hx {
+                    fill_rr(xl, xt, xx, xb, (xx - xl) / 2.0, rgba(196, 43, 28, 1.0), 1.0);
+                }
+                let gc = if hx { rgba(255, 255, 255, 1.0) } else { c.text };
+                glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), (xl + xx) / 2.0, (xt + xb) / 2.0, sf(9.0), gc, 1.0);
+            }
+        }
+    }
+    if style == alt::STYLE_ICONS {
+        let shown = if hot >= 0 { hot } else { sel };
+        let name = OV_ITEMS.borrow().get(shown.max(0) as usize).copied().map(|it| {
+            APPS.borrow().get(it.app.max(0) as usize).filter(|_| it.app >= 0).map(|a| a.name.clone()).unwrap_or_else(|| sw_name(&it))
+        });
+        if let Some(name) = name {
+            let (t, b) = alt::icon_name_band(hf, sf(1.0));
+            text(&name, TF_SSC.borrow().as_ref(), sf(16.0), t, wf - sf(16.0), b, c.text, 1.0);
+        }
+    }
 }
 
 /// Alpha thumbnail DWM Alt+Tab (0–255), mengikuti fade panel. Hanya kartu yang punya thumbnail.
@@ -1766,7 +2047,7 @@ fn sw_thumb_alpha(a: u8) {
     for it in OV_ITEMS.borrow().iter() {
         let p = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_OPACITY,
-            opacity: a,
+            opacity: (a as f32 * it.dim) as u8,
             ..Default::default()
         };
         for t in std::iter::once(it.th).chain(it.gth.iter().copied()) {
@@ -1826,7 +2107,7 @@ fn sw_icon_key(it: &OvItem) -> (String, String) {
 /// Ikon dari exe (`sw_big_icon`), selain itu ikon jendela (`window_icon_src`), jadi jendela tanpa aplikasi tetap berikon.
 /// Hanya dari thread UI.
 fn sw_load_icons() {
-    let px = sf(SW_BIG_ICON0).round() as i32;
+    let px = sf(if ALT_STYLE.get() == alt::STYLE_ICONS { 76.0 } else { SW_BIG_ICON0 }).round() as i32;
     let want: Vec<(String, String, HWND)> = OV_ITEMS
         .borrow()
         .iter()
@@ -1837,6 +2118,12 @@ fn sw_load_icons() {
         })
         .collect();
     let mut cache = SW_ICONS.borrow_mut();
+    static LOADED_PX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+    if LOADED_PX.replace(px) != px {
+        for (_, mut ic) in cache.drain(..) {
+            icon_free(&mut ic);
+        }
+    }
     let mut i = 0;
     while i < cache.len() {
         // Entri `#<hwnd>` selalu diambil ulang: handle jendela bisa dipakai lagi untuk jendela lain.
@@ -1897,12 +2184,21 @@ fn ov_render_switch() {
     unsafe {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        let z = sw_zoom();
+        rt.SetTransform(&windows_numerics::Matrix3x2 {
+            M11: z,
+            M12: 0.0,
+            M21: 0.0,
+            M22: z,
+            M31: wf * (1.0 - z) / 2.0,
+            M32: hf * (1.0 - z) / 2.0,
+        });
     }
     let light = LIGHT.get();
     let c = *PALETTE.borrow();
     let sel = OV_SEL.get();
     let hot_i = OV_HOT.get();
-    let rad = sf(SW_PANEL_RAD0);
+    let rad = sw_panel_rad();
     let trad = sf(SW_ROW_RAD0);
     // Blur latar (`sw_blur_capture`) digambar dulu; dengan blur, tint panel dibuat lebih tembus agar blur terlihat.
     let blur_ok = {
@@ -1933,6 +2229,12 @@ fn ov_render_switch() {
     let rr = ov_rr(0.5, 0.5, wf - 0.5, hf - 0.5, rad);
     set_color(edge, 1.0);
     ov_outline(&rr, 1.0);
+
+    if ALT_STYLE.get() != alt::STYLE_PREVIEWS {
+        sw_draw_styled(wf, hf, light, &c);
+        sw_end_draw(&rt, ui);
+        return;
+    }
 
     // Satu kartu per aplikasi: judul (ikon kecil + nama) di pita atas, lalu area thumbnail. Thumbnail DWM
     // digambar `ov_thumbs` di atas panel; di sini hanya sorotan, placeholder, dan ikon besar untuk jendela
@@ -2023,8 +2325,16 @@ fn ov_render_switch() {
             sw_draw_item_icon(&it, cx, cy, big_isz);
         }
     }
-    let _ = unsafe { rt.EndDraw(None, None) };
-    layer_present(ui, &rc, SW_ALPHA.get());
+    sw_end_draw(&rt, ui);
+}
+
+fn sw_end_draw(rt: &ID2D1DCRenderTarget, ui: HWND) {
+    // The target is shared with the rest of the shell: leave no scale behind.
+    unsafe {
+        rt.SetTransform(&windows_numerics::Matrix3x2::identity());
+        let _ = rt.EndDraw(None, None);
+    }
+    layer_present(ui, &sw_present_rc(), SW_ALPHA.get());
 }
 
 // ---------------------------------------------------------------- Task View
@@ -2246,6 +2556,16 @@ static OV_HOT_M_DRAWN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 /// per anggota, tiap anggota punya X sendiri.
 fn sw_x_rects(it: &OvItem) -> Vec<(usize, RECT)> {
     let c = it.card;
+    match ALT_STYLE.get() {
+        alt::STYLE_PREVIEWS => {}
+        alt::STYLE_ICONS => return Vec::new(), // an icon stands for the whole app
+        style => {
+            let sz = s(24.0);
+            let mid = if style == alt::STYLE_LIST { (c.top + c.bottom) / 2 } else { (c.top + it.thumb.top) / 2 };
+            let right = c.right - s(8.0);
+            return vec![(0, ov_rc(right - sz, mid - sz / 2, right, mid + sz / 2))];
+        }
+    }
     let top = c.top + s(5.0);
     let bot = (it.thumb.top - s(3.0)).max(top + s(16.0));
     let sz = (bot - top).min(s(26.0));
@@ -2353,12 +2673,10 @@ fn sw_relayout() {
         let _ = GetMonitorInfoW(MonitorFromWindow(first, MONITOR_DEFAULTTOPRIMARY), &mut mi);
     }
     let m = mi.rcMonitor;
-    let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
-    let (bw, bh) = sw_layout(mw, mh);
-    let left = m.left + ((mw - bw) / 2.0) as i32;
-    let top = m.top + ((mh - bh) / 2.0) as i32;
+    SW_ROLL.set(None);
+    SW_POS.set(OV_SEL.get().max(0) as f32);
     let old = OV_RC.get();
-    let rc = ov_rc(left, top, left + bw.round() as i32, top + bh.round() as i32);
+    let rc = sw_panel_rect(m);
     OV_RC.set(rc);
     if old.right - old.left != rc.right - rc.left || old.bottom - old.top != rc.bottom - rc.top {
         // Blur lama tidak cocok lagi ukurannya; panel memakai warna buram tanpa blur.
@@ -2371,6 +2689,9 @@ fn sw_relayout() {
     }
     if ui.0.is_null() {
         return;
+    }
+    if ALT_STYLE.get() != alt::STYLE_PREVIEWS {
+        ov_thumbs();
     }
     ov_render();
     ov_thumbs();
@@ -2482,7 +2803,8 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
             OV_HOT_X.set(ix);
             OV_DK_HOT.set(hd);
             OV_DK_HOT_X.set(dx);
-            if OV_MODE.get() == OV_SWITCH && hi >= 0 && hi != OV_SEL.get() {
+            // A reel would roll away under the pointer, so there hovering only marks the card.
+            if OV_MODE.get() == OV_SWITCH && hi >= 0 && hi != OV_SEL.get() && !alt::scrolls(ALT_STYLE.get()) {
                 OV_SEL.set(hi);
                 SW_GLIDE.set(None); // hover langsung pindah, tanpa animasi
                 ov_acc_sel_changed();
@@ -3025,6 +3347,13 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL => {
+            if h == OV_UI.get() && OV_MODE.get() == OV_SWITCH {
+                let up = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 > 0;
+                sw_step(if up { -1 } else { 1 }, false);
+            }
+            return LRESULT(0);
+        }
         WM_MOUSELEAVE => {
             if h == OV_UI.get() {
                 OV_TRACK.set(false);
@@ -3088,11 +3417,8 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-/// `TasksStart`: daftarkan kelas dan buat jendela pesan tersembunyi, lalu muat keadaan desktop virtual.
-pub fn tasks_start() {
-    if !TK_MSG.get().0.is_null() {
-        return;
-    }
+/// Daftarkan kelas dan buat jendela pesan tersembunyi.
+fn tk_create() {
     // SAFETY: WNDCLASSEXW adalah struct POD; nol berarti None/null untuk setiap pointer dan handle.
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
@@ -3123,6 +3449,14 @@ pub fn tasks_start() {
     }
     .unwrap_or_default();
     TK_MSG.set(tk);
+}
+
+/// `TasksStart`: the message window, then the virtual desktop state, wallpaper and gestures.
+pub fn tasks_start() {
+    if !TK_MSG.get().0.is_null() {
+        return;
+    }
+    tk_create();
     vd_recover();
     vd_scan();
     desk_wall_load();
@@ -3218,5 +3552,135 @@ pub fn tasks_key(k: &KBDLLHOOKSTRUCT, wp: usize, win_down: bool) -> i32 {
         0
     } else {
         1
+    }
+}
+
+/// Offscreen pictures of the Alt+Tab styles with made-up windows (debug builds; see `widgets_preview`).
+/// Live previews are drawn by Windows and stay empty here.
+#[cfg(debug_assertions)]
+pub fn switcher_preview(dir: &str, light: bool) {
+    let sys = std::env::var("SystemRoot").unwrap_or_default();
+    let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
+    let mut apps = Vec::new();
+    for (name, exe) in [
+        ("Notepad", format!("{bin}\\aethernotepad.exe")),
+        ("Files", format!("{bin}\\aetherfiles.exe")),
+        ("Calculator", format!("{bin}\\aethercalc.exe")),
+        ("Command Prompt", format!("{sys}\\System32\\cmd.exe")),
+        ("Settings", format!("{bin}\\aethersettings.exe")),
+        ("Paint", format!("{bin}\\aetherpaint.exe")),
+        ("Clock", format!("{bin}\\aetherclock.exe")),
+    ] {
+        apps.push(App { name: name.into(), exe, ..Default::default() });
+    }
+    *APPS.borrow_mut() = apps;
+    let Ok(h) = (unsafe {
+        CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, Some(HI.get()), None)
+    }) else {
+        return;
+    };
+    OV_UI.set(h);
+    OV_MODE.set(OV_SWITCH);
+    OV_SHOWN.set(true);
+    let titles = ["Shopping list.txt", "Downloads", "Calculator", "Build output", "Widgets", "Harbour sketch.png", "Focus sessions"];
+    for (style, tag) in [(1, "icons"), (2, "reel"), (3, "carousel"), (4, "list"), (0, "previews")] {
+        ALT_STYLE.set(style);
+        let items = titles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let mut it = ov_item_new(ov_null());
+                it.app = i as i32;
+                it.asp = 1.6;
+                for (d, c) in it.title.iter_mut().zip(t.encode_utf16()) {
+                    *d = c;
+                }
+                it
+            })
+            .collect();
+        *OV_ITEMS.borrow_mut() = items;
+        OV_SEL.set(1);
+        for (sub, pos) in [("", 1.0f32), ("-rolling", 1.5)] {
+            if pos != 1.0 && !alt::scrolls(style) {
+                continue;
+            }
+            SW_POS.set(pos);
+            let (mw, mh) = (1920.0, 1200.0);
+            let (w, hh) = sw_layout(mw, mh);
+            OV_RC.set(ov_rc(0, 0, w.round() as i32, hh.round() as i32));
+            sw_load_icons();
+            SW_ALPHA.set(255);
+            SW_ENTER.set(1.0);
+            ov_render_switch();
+            let name = format!("{}-alttab-{tag}{sub}.bmp", if light { "l" } else { "d" });
+            super::notch::preview_save(&std::path::Path::new(dir).join(name), w.round() as i32, hh.round() as i32);
+        }
+    }
+    OV_MODE.set(OV_NONE);
+    OV_ITEMS.borrow_mut().clear();
+    OV_UI.set(ov_null());
+    let _ = unsafe { DestroyWindow(h) };
+}
+
+/// Opens every Alt+Tab style over three real windows and moves through them (`aetherwidgets.exe --selftest`).
+#[cfg(debug_assertions)]
+pub fn switcher_selftest(pump: &dyn Fn(u64)) -> bool {
+    tk_create(); // only the window: the virtual desktop state belongs to the running shell
+    // The switcher skips its own process, so the windows belong to another one.
+    let Some(mut other) = std::env::current_exe().ok().and_then(|p| std::process::Command::new(p).arg("--selftest-windows").spawn().ok()) else {
+        return false;
+    };
+    pump(1200);
+    let mut ok = true;
+    for style in 0..5 {
+        for anim in [alt::ANIM_AUTO, alt::ANIM_SLIDE, alt::ANIM_ZOOM, alt::ANIM_NONE] {
+            ALT_STYLE.set(style);
+            ALT_ANIM.set(anim);
+            sw_step(1, false);
+            let n = OV_ITEMS.borrow().len();
+            pump(60);
+            for _ in 0..4 {
+                sw_step(1, false);
+                pump(25);
+            }
+            sw_step(-1, false);
+            sw_vstep(true);
+            sw_vstep(false);
+            pump(350);
+            let (sel, pos, e) = (OV_SEL.get(), SW_POS.get(), SW_ENTER.get());
+            let rc = OV_RC.get();
+            let mut wr = RECT::default();
+            let _ = unsafe { GetWindowRect(OV_UI.get(), &mut wr) };
+            let settled = SW_ROLL.get().is_none() && e >= 1.0 && SW_ALPHA.get() == 255 && wr.left == rc.left && wr.top == rc.top;
+            let at = !alt::scrolls(style) || pos == sel as f32;
+            let thumbs = OV_ITEMS.borrow().iter().filter(|i| i.th != 0).count();
+            let good = n > 0 && OV_SHOWN.get() && settled && at;
+            ok &= good;
+            if !good || anim == alt::ANIM_AUTO {
+                println!("{} alt+tab style {style} anim {anim}: {n} cards, {thumbs} previews, selected {sel}, at {pos}, settled {settled}", if good { "ok  " } else { "FAIL" });
+            }
+            ov_close();
+            pump(20);
+        }
+    }
+    let _ = other.kill();
+    ok
+}
+
+/// The other half of `switcher_selftest`: three plain windows for half a minute.
+#[cfg(debug_assertions)]
+pub fn selftest_windows() {
+    for i in 0..3 {
+        let t = to_wide_z(&format!("Test window {i}"));
+        let st = windows::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+        let _ = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), pcw(&t), st, 100 * i, 80 * i, 700, 450, None, None, None, None) };
+    }
+    let end = Instant::now() + std::time::Duration::from_secs(30);
+    let mut m = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+    while Instant::now() < end {
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&m) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

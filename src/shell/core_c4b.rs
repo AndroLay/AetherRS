@@ -50,7 +50,6 @@ pub fn clock_refresh_now() {
         super::calendar::cal_today();
         invalidate_pan();
     }
-    base_update(true);
     notch_invalidate();
 }
 
@@ -95,6 +94,10 @@ pub fn on_timer(id: i32) {
                 relayout();
             } else if ch {
                 invalidate_pills(true, false);
+            }
+            if ch {
+                tip_refresh(IT_BAT, false);
+                tip_refresh(IT_NET, false);
             }
             if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() && (ch || PANEL_OPEN.get() == PN_BATT) {
                 let _ = w12_invalidate(PAN.get(), None, false);
@@ -158,6 +161,7 @@ pub fn on_timer(id: i32) {
             apply_pills(false);
         }
         T_FGPOLL => {
+            super::wallapps::side_tick();
             update_foreground(false);
             tray_check();
         }
@@ -211,16 +215,8 @@ pub fn on_timer(id: i32) {
         }
         T_ANIM => anim_step(),
         T_TIP => tip_show(),
-        T_SYSW => {
-            sys_sample();
-            let (ph, shown) = {
-                let p = PILLS.borrow();
-                (p[P_SYS as usize].h, p[P_SYS as usize].shown)
-            };
-            if shown {
-                let _ = w12_invalidate(ph, None, false);
-            }
-        }
+        T_SYSW => super::widgets::widgets_on_sample(),
+        T_WGSEC => super::widgets::widgets_on_second(),
         T_NL => {
             if PANEL_OPEN.get() == PN_START {
                 nl_api_refresh();
@@ -593,7 +589,6 @@ pub fn start_from_key(shortcut: i32) {
         let _ = mica_reload_wallpaper_if_changed(false, false); // jika capture game gagal, wallpaper terbaru tetap dipakai
         MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // satu sampel sebelum AetherRS muncul di atas game
         FULLSCREEN_START_PEEK.set(true);
-        base_update(true);
         apply_pills(true);
     }
     let start_idx = ITEMS.borrow().iter().position(|it| it.ty == IT_START);
@@ -606,7 +601,6 @@ pub fn start_from_key(shortcut: i32) {
         if FULLSCREEN_START_PEEK.get() && PANEL_OPEN.get() != PN_START {
             FULLSCREEN_START_PEEK.set(false);
             mica_restore_wallpaper();
-            base_update(false);
             apply_pills(false);
         }
         return;
@@ -807,8 +801,12 @@ pub fn vol_key_post(cmd: u32) {
     let _ = unsafe { PostMessageW(Some(MSG.get()), WM_W12_VOLKEY, WPARAM(cmd as usize), LPARAM(0)) };
 }
 
+/// The volume was scrolled on the taskbar: the next change also opens the icon's pop-up.
+static VOL_WHEEL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
 /// Roda mouse di pil volume: satu langkah per notch roda (sama seperti tombol volume, tanpa OSD Windows).
 pub fn vol_wheel_post(up: bool) {
+    VOL_WHEEL.set(true);
     vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
 }
 
@@ -1117,6 +1115,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_RADIO => {
             // status radio Wi-Fi/Bluetooth (qs.rs)
             qs_radio_notify(wp, lp);
+            super::widgets::widgets_on_radio();
             return LRESULT(0);
         }
         WM_W12_WLAN => {
@@ -1174,6 +1173,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if PANEL_OPEN.get() >= 0 {
                 invalidate_pan();
             }
+            tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
+            super::widgets::widgets_on_volume();
             notch_volume(pv, pm); // HUD volume di notch (tambahan OSD Windows)
             return LRESULT(0);
         }
@@ -1323,7 +1324,6 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 mica_reload_wallpaper_if_changed(true, false);
             }
             update_foreground(true);
-            base_update(true);
             notch_invalidate();
             return LRESULT(0);
         }
@@ -1351,7 +1351,6 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 if PANEL_OPEN.get() >= 0 {
                     invalidate_pan();
                 }
-                base_update(true);
                 notch_invalidate();
             }
             if s == "ImmersiveColorSet" {
@@ -1364,7 +1363,6 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 GLOW_DIRTY.set(true);
                 invalidate_pills(true, true);
-                base_update(true);
                 notch_invalidate();
             }
             return LRESULT(0);
@@ -1376,7 +1374,6 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if PANEL_OPEN.get() >= 0 {
                 invalidate_pan();
             }
-            base_update(true);
             notch_invalidate();
             return LRESULT(0);
         }

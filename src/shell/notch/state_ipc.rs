@@ -252,6 +252,28 @@ fn pm_stop() {
     pm_arm();
 }
 
+/// The focus timer for the desktop widget: state (0 = idle, 1 = running, 2 = paused), seconds left, session length.
+pub fn focus_view() -> (i32, i32, i32) {
+    (PM_STATE.get(), pm_left(), PM_TOTAL.get().max(1))
+}
+
+pub fn focus_toggle() {
+    pm_toggle();
+    notch_invalidate();
+}
+
+/// Stop, or pick the next session length while idle.
+pub fn focus_reset() {
+    if PM_STATE.get() == 0 {
+        const LENGTHS: [i32; 5] = [5, 15, 25, 45, 60];
+        let now = PM_TOTAL.get() / 60;
+        PM_TOTAL.set(LENGTHS.iter().copied().find(|&m| m > now).unwrap_or(LENGTHS[0]) * 60);
+    } else {
+        pm_stop();
+    }
+    notch_invalidate();
+}
+
 // ---------------------------------------------------------------- quick notes (notes.txt in the shell folder, UTF-8)
 fn nt_note_path() -> PathBuf {
     PathBuf::from(DIR.borrow().as_str()).join("notes.txt")

@@ -968,7 +968,6 @@ pub fn update_foreground(force: bool) {
     super::state::FS_KIND.set(kind);
     if !force && !pop_was && kind_same && valid == FG_VALID.get() && fs == FULLSCREEN.get() && (!valid || same_rect) {
         apply_pills(false); // keadaan fokus sama, tetapi flyout dok mungkin baru ditutup
-        base_update(false); // jendela lain bisa saja baru dipulihkan/diminimalkan
         return;
     }
     FG_VALID.set(valid);
@@ -985,7 +984,6 @@ pub fn update_foreground(force: bool) {
             log("mode game: keluar fullscreen, kait keyboard aktif lagi");
         }
     }
-    base_update(false); // sebelum release_mem: alas yang memudar keluar masih memakai buffer bersama
     if fs {
         // Dock tidak tampil saat fullscreen: lepas buffer dan kecilkan working set.
         release_mem();

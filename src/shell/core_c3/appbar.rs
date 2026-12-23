@@ -381,6 +381,34 @@ pub fn tip_hover(item: i32) {
     }
 }
 
+/// Refresh the pop-up text of a taskbar item of type `ty` while it is on screen (volume scrolled, battery changed).
+/// `open` also shows it when the pointer rests on that item and the pop-up isn't up yet.
+pub fn tip_refresh(ty: i32, open: bool) {
+    let tip = TIP.get();
+    let idx = TIP_ITEM.get();
+    if tip.0.is_null() || idx < 0 || idx != HOT.get() {
+        return;
+    }
+    if ITEMS.borrow().get(idx as usize).is_none_or(|it| it.ty != ty) {
+        return;
+    }
+    if open || unsafe { IsWindowVisible(tip) }.as_bool() {
+        tip_show();
+    }
+}
+
+/// The pop-up follows the light or dark theme (it used to be white in both).
+fn tip_theme(tip: HWND) {
+    static APPLIED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+    let want = LIGHT.get() as i32;
+    if APPLIED.get() == want {
+        return;
+    }
+    APPLIED.set(want);
+    let name = if LIGHT.get() { w!("Explorer") } else { w!("DarkMode_Explorer") };
+    let _ = unsafe { windows::Win32::UI::Controls::SetWindowTheme(tip, name, PCWSTR::null()) };
+}
+
 /// Tanggal panjang sesuai locale pengguna (`GetDateFormatEx`, `DATE_LONGDATE`).
 fn long_date_text() -> String {
     unsafe {
@@ -498,6 +526,7 @@ pub fn tip_show() {
     if text.is_empty() {
         return;
     }
+    tip_theme(tip);
     let mut wtext = to_wide_z(&text);
     let mut ti = TTTOOLINFOW::default();
     ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;

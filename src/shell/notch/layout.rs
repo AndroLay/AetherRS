@@ -176,7 +176,7 @@ fn nt_target(st: i32) -> NtGeo {
     g
 }
 
-// Shrinking: quartic ease-out. Growing: "back" ease-out with c = 0.9 (overshoots Â±3.7% around 2/3 of the time, then
+// Shrinking: quartic ease-out. Growing: "back" ease-out with c = 0.9 (overshoots ±3.7% around 2/3 of the time, then
 // settles back), giving a spring feel without extra frames.
 fn nt_ease(t: f32) -> f32 {
     let u = t - 1.0;

@@ -30,6 +30,8 @@ pub mod ui_logic;
 pub mod cal_logic;
 pub mod gesture_logic;
 pub mod dock_logic;
+pub mod switcher_logic;
+pub mod widget_logic;
 pub mod tasks_logic;
 pub mod stophosts;
 pub mod diag;

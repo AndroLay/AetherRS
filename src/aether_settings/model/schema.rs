@@ -468,6 +468,28 @@ fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
 }
 
 const FS_OPTS: &[(&str, &str)] = &[("0", "Hide everything"), ("1", "Status only"), ("2", "Status and media")];
+const CITY_N: usize = crate::widget_logic::CITIES.len();
+/// Every city, for the world clock.
+const CITY_OPTS: [(&str, &str); CITY_N] = {
+    let mut out = [("", ""); CITY_N];
+    let mut i = 0;
+    while i < CITY_N {
+        out[i] = (crate::widget_logic::CITIES[i].id, crate::widget_logic::CITIES[i].name);
+        i += 1;
+    }
+    out
+};
+/// The same for the weather, which stays off until a city is chosen.
+const WEATHER_OPTS: [(&str, &str); CITY_N + 1] = {
+    let mut out = [("", "Off"); CITY_N + 1];
+    let mut i = 0;
+    while i < CITY_N {
+        out[i + 1] = CITY_OPTS[i];
+        i += 1;
+    }
+    out
+};
+
 const WG_GRID_OPTS: &[(&str, &str)] = &[("8", "Fine (8 px)"), ("16", "Normal (16 px)"), ("24", "Wide (24 px)"), ("32", "Extra wide (32 px)")];
 pub(super) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
     ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
@@ -593,6 +615,18 @@ pub fn pages() -> Vec<Page> {
                 })
                 .i('\u{E7F4}')
                 .g("Color & transparency"),
+                item("shell", "alttab", "Alt+Tab style", "How open windows look while you switch", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Previews"), ("1", "App icons"), ("2", "Reel on the left"), ("3", "Carousel"), ("4", "List")],
+                })
+                .i('\u{E7C4}')
+                .g("Switching windows"),
+                item("shell", "alttabanim", "Alt+Tab transition", "Automatic picks the one that suits the style", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Automatic"), ("1", "Fade"), ("2", "Slide"), ("3", "Zoom"), ("4", "None")],
+                })
+                .i('\u{E8B1}')
+                .g("Switching windows"),
                 t("shell", "search", "Search button", "Show search on the taskbar", true).i('\u{E721}').g("Items"),
                 t("shell", "trayclock", "Clock", "Show the time and date in the corner", true).i('\u{E917}').g("Items"),
                 t("shell", "small", "Small icons", "Fit more on the taskbar", false).i('\u{E73F}').g("Items"),
@@ -686,13 +720,20 @@ pub fn pages() -> Vec<Page> {
             subtitle: "Clock, calendar, system monitor, and more on the desktop",
             items: vec![
                 t("shell", "widgets", "Desktop widgets", "Right-click the desktop to add more", true).i('\u{E80A}').g("General"),
-                widget(act(Act::EditDesktopWidgets, "Arrange widgets", "Move and resize them on the desktop")).i('\u{E70F}').g("General"),
+                widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 35 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
                 widget(t("shell", "desklayer", "Keep behind windows", "Widgets never cover your apps", true)).i('\u{E81E}').g("General"),
                 widget(t("widgets", "snap", "Snap to grid", "Line widgets up while you move them", true)).i('\u{E80A}').g("General"),
                 item("widgets", "grid", "Grid size", "Space between snap points", Kind::Choice { def: "16", opts: WG_GRID_OPTS })
                     .i('\u{E744}')
                     .g("General")
                     .req("widgets", "snap", "1", "1"),
+                widget(item("widgets", "city", "Weather city", "The city's position is sent to Open-Meteo to get the forecast", Kind::Choice { def: "", opts: &WEATHER_OPTS }))
+                    .i('\u{E753}')
+                    .g("Weather & clocks"),
+                widget(item("widgets", "clock1", "World clock 1", "First clock in the World Clocks widget", Kind::Choice { def: "jakarta", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock2", "World clock 2", "Second clock", Kind::Choice { def: "london", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock3", "World clock 3", "Third clock", Kind::Choice { def: "newyork", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(item("widgets", "clock4", "World clock 4", "Fourth clock", Kind::Choice { def: "tokyo", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
                 widget(act(Act::ApplyWidgetPreset("productivity"), "Productivity", "Clock, calendar, upcoming events, and notes")).i('\u{E787}').g("Ready-made layouts"),
                 widget(act(Act::ApplyWidgetPreset("power"), "Power user", "System monitor, clock, events, quick launch, and battery"))
                     .i('\u{E9D9}')

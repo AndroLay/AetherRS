@@ -86,6 +86,8 @@ pub fn icon_size() -> i32 {
         ICON_PX_SM
     } else if MODE.get() == MODE_DOCK {
         32
+    } else if MODE.get() == super::state::MODE_SEGMENTED {
+        28
     } else {
         ICON_PX
     };
@@ -102,7 +104,7 @@ pub fn src_px() -> i32 {
     (icon_size() as f32 * 1.28).ceil() as i32
 }
 
-// ---------------------------------------------------------------- apps.txt (C++ 600â€“769)
+// ---------------------------------------------------------------- apps.txt (C++ 600–769)
 
 /// `MAX_PATH` C (260 WCHAR termasuk NUL). Konstanta lokal: `MAX_PATH` crate windows bertipe u32 dan belum diimpor di sini.
 const MAX_PATH: usize = 260;
@@ -135,7 +137,7 @@ fn expand_env(teks: &str) -> Option<String> {
     Some(from_wide(&buf[..]))
 }
 
-/// Target `.lnk` lewat `IShellLinkW` + `IPersistFile` (C++ 640â€“645). None bila salah satu langkah gagal.
+/// Target `.lnk` lewat `IShellLinkW` + `IPersistFile` (C++ 640–645). None bila salah satu langkah gagal.
 fn shell_link_target(path: &str) -> Option<String> {
     let wp = to_wide_z(path);
     let sl: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None::<&IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
@@ -181,7 +183,7 @@ fn app_identity(a: &App) -> &str {
     if a.aumid.is_empty() { &a.launch } else { &a.aumid }
 }
 
-/// `AppFromShellItem` (C++ 600â€“611): isi `name` dan `exe` (dari PKEY target), lalu ikon dari `IShellItem`.
+/// `AppFromShellItem` (C++ 600–611): isi `name` dan `exe` (dari PKEY target), lalu ikon dari `IShellItem`.
 fn app_from_shell_item(si: &IShellItem, a: &mut App) {
     if a.name.is_empty() {
         if let Ok(p) = unsafe { si.GetDisplayName(SIGDN_NORMALDISPLAY) } {
@@ -206,7 +208,7 @@ fn app_from_shell_item(si: &IShellItem, a: &mut App) {
     a.icon.src = icon_from_shell_item(si, src_px());
 }
 
-/// `ResolveEntry` (C++ 614â€“659): satu baris apps.txt menjadi `App` dengan pin = -1. None bila gagal (C: false).
+/// `ResolveEntry` (C++ 614–659): satu baris apps.txt menjadi `App` dengan pin = -1. None bila gagal (C: false).
 pub fn resolve_entry(entry: &str) -> Option<App> {
     let mut a = App { pin: -1, ..App::default() };
     let is_path = entry.contains('\\') || entry.contains('/');
@@ -283,9 +285,9 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
     Some(a)
 }
 
-// ---------------------------------------------------------------- apps.txt: teks default dan baca/tulis (C++ 661â€“704)
+// ---------------------------------------------------------------- apps.txt: teks default dan baca/tulis (C++ 661–704)
 
-/// Teks awal apps.txt (C++ 661â€“667). Semuanya ASCII, jadi bytenya sama dengan UTF-8 tanpa BOM.
+/// Teks awal apps.txt (C++ 661–667). Semuanya ASCII, jadi bytenya sama dengan UTF-8 tanpa BOM.
 const DEFAULT_APPS: &str = concat!(
     "# AetherRS - aplikasi tersemat di taskbar.\r\n",
     "# Satu entri per baris: AUMID aplikasi (lihat Get-StartApps), path .exe, atau path .lnk.\r\n",
@@ -295,13 +297,13 @@ const DEFAULT_APPS: &str = concat!(
     "Microsoft.Windows.Photos_8wekyb3d8bbwe!App\r\nMicrosoft.WindowsCalculator_8wekyb3d8bbwe!App\r\n",
 );
 
-/// Dua baris header yang ditulis SaveApps (C++ 749â€“750). Sama dengan dua baris pertama DEFAULT_APPS.
+/// Dua baris header yang ditulis SaveApps (C++ 749–750). Sama dengan dua baris pertama DEFAULT_APPS.
 const APPS_HEADER: &str = concat!(
     "# AetherRS - aplikasi tersemat di taskbar.\r\n",
     "# Satu entri per baris: AUMID aplikasi (lihat Get-StartApps), path .exe, atau path .lnk.\r\n",
 );
 
-/// `ReadTextFile` (C++ 669â€“693). None bila â‰¥ 1 MiB atau gagal dibuka/dibaca (C: nullptr).
+/// `ReadTextFile` (C++ 669–693). None bila ≥ 1 MiB atau gagal dibuka/dibaca (C: nullptr).
 /// BOM FF FE = UTF-16LE; selain itu BOM UTF-8 dilewati lalu didekode UTF-8 (byte rusak jadi U+FFFD).
 /// NUL di dalam teks tidak dipotong di sini; pemotongan per baris dilakukan di `load_apps`, seperti C.
 fn read_text_file(path: &str) -> Option<String> {
@@ -323,7 +325,7 @@ fn read_text_file(path: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&b[skip..]).into_owned())
 }
 
-/// `WriteUtf8File` (C++ 695â€“704): tulis teks sebagai UTF-8 tanpa NUL. CREATE_ALWAYS dan share 0 seperti C.
+/// `WriteUtf8File` (C++ 695–704): tulis teks sebagai UTF-8 tanpa NUL. CREATE_ALWAYS dan share 0 seperti C.
 fn write_utf8_file(path: &str, text: &str) {
     use std::io::Write;
     use std::os::windows::fs::OpenOptionsExt;
@@ -338,7 +340,7 @@ fn write_utf8_file(path: &str, text: &str) {
     }
 }
 
-/// `FindAppByIdentity` (C++ 3732â€“3739) atas daftar `list` (= g_apps[0..g_napps)). Dengan AUMID: cocok bila
+/// `FindAppByIdentity` (C++ 3732–3739) atas daftar `list` (= g_apps[0..g_napps)). Dengan AUMID: cocok bila
 /// AUMID sama (`_wcsicmp`, di sini `eq_ignore_ascii_case`). Tanpa AUMID: cocok bila entri juga tanpa AUMID
 /// dan exe serta launch sama persis.
 fn find_app_by_identity(s: &App, list: &[App]) -> Option<usize> {
@@ -351,7 +353,7 @@ fn find_app_by_identity(s: &App, list: &[App]) -> Option<usize> {
     })
 }
 
-/// `LoadApps` (C++ 710â€“744). Membuat apps.txt dari DEFAULT_APPS bila belum ada, lalu memuat `APPS`.
+/// `LoadApps` (C++ 710–744). Membuat apps.txt dari DEFAULT_APPS bila belum ada, lalu memuat `APPS`.
 /// Beda dari C: `APPS_TXT` kosong ditolak (diisi di `w_win_main`, core_c4b.rs); daftar disusun lokal lalu diganti sekaligus.
 pub fn load_apps() {
     let path: String = APPS_TXT.borrow().clone();
@@ -361,7 +363,7 @@ pub fn load_apps() {
     }
     let wp = to_wide_z(&path);
     if unsafe { GetFileAttributesW(pcw(&wp)) } == INVALID_FILE_ATTRIBUTES {
-        // C++ 713â€“714: CREATE_NEW lalu tulis DEFAULT_APPS; kegagalan diabaikan seperti C
+        // C++ 713–714: CREATE_NEW lalu tulis DEFAULT_APPS; kegagalan diabaikan seperti C
         if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             if let Err(e) = f.write_all(DEFAULT_APPS.as_bytes()) {
                 crate::log::log(&format!("load_apps: tulis apps.txt awal gagal: {e}"));
@@ -438,7 +440,7 @@ pub fn load_apps() {
     *APPS.borrow_mut() = list;
 }
 
-/// `SaveApps` (C++ 746â€“769). Menulis `APPS` ke apps.txt. Isi dibatasi 23000 unit UTF-16 seperti C (buffer 24000).
+/// `SaveApps` (C++ 746–769). Menulis `APPS` ke apps.txt. Isi dibatasi 23000 unit UTF-16 seperti C (buffer 24000).
 pub fn save_apps() {
     let path: String = APPS_TXT.borrow().clone();
     if path.is_empty() {
@@ -483,7 +485,7 @@ pub fn save_apps() {
     write_utf8_file(&path, &buf);
 }
 
-// ---------------------------------------------------------------- pelacakan jendela (C 770â€“919)
+// ---------------------------------------------------------------- pelacakan jendela (C 770–919)
 
 /// Identitas satu jendela (`WinInfo`): AUMID dan nama exe (huruf kecil) hasil `resolve_window`.
 #[derive(Clone, Debug)]
@@ -662,7 +664,7 @@ pub fn window_identity(h: HWND) -> Option<WinInfo> {
     Some(info)
 }
 
-// ---------------------------------------------------------------- pencocokan & aplikasi berjalan (C 852â€“918)
+// ---------------------------------------------------------------- pencocokan & aplikasi berjalan (C 852–918)
 
 /// Indeks aplikasi di `APPS` yang cocok dengan jendela `w` (`MatchApp`), atau `None`.
 /// Urutan: AUMID persis, lalu AUMID berawalan "X." (mis. "MSEdge" vs "MSEdge.Profile"), lalu nama exe.

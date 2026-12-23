@@ -4,6 +4,23 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Widgets
+- 27 new desktop widgets, 35 in total: analog and world clocks, focus timer, today, this week, up next, year progress, CPU, memory, GPU, network, storage, battery ring, this PC, to do, sticky note, folders, recent files, Recycle Bin, notifications, mini player, photos, sound, quick controls, weather, moon phase and a daily thought.
+- New gallery with sections, scrolling and a picture of every widget as it will look. Adding one finds free space, leaves the others where they are, and says so when there is no room.
+- Weather is off until you pick a city in Settings. Then only that city's position goes to Open-Meteo.
+- To Do is a plain text file (`todo.txt`); a click ticks a task off.
+
+### Alt+Tab
+- Five styles in Settings, Taskbar: previews, app icons (one per app), a reel on the left, a carousel and a list. Transitions: fade, slide, zoom or none. The mouse wheel moves through the windows.
+
+### Taskbar
+- Segmented: the strip and line across the whole screen behind maximized windows are gone, and the bar is slightly larger.
+- The pop-up over the volume icon follows the volume while you scroll, and is dark in the dark theme. Battery and network pop-ups update too.
+
+### Wallpaper Engine next to Windows Explorer
+- When AetherRS hands the desktop back to Explorer and Windows' own picture stays, the wallpaper app is asked to attach again (up to four times in the first minute), and Windows' picture is moved below the live wallpaper when it covers it.
+- Taskbar, notch and widgets notice the live wallpaper in side-by-side mode instead of using colors of the Windows picture.
+
 ### AI agents and other programs
 - Folders that other programs open now show in AetherRS File Explorer: `explorer <folder>`, `explorer /select`, `start .`, "Show in folder" and similar, with the file selected. The Explorer process Windows starts for this is ended again. Settings > File Explorer > **Open folders from other apps**.
 - New `aether` command: open and reveal folders and files, read which files are selected, manage windows and tabs, start apps, change settings, move files to the Recycle Bin, and show status in the notch. `aether help` lists everything.

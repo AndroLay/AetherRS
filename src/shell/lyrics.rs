@@ -190,6 +190,12 @@ fn url_encode(s: &str) -> String {
 }
 
 fn winhttp_get_lrclib(path_and_query: &str) -> Option<String> {
+    https_get("lrclib.net", path_and_query)
+}
+
+/// One HTTPS GET, at most `MAX_LYRICS_BYTES`. Blocks: call it from a worker thread.
+pub(super) fn https_get(host: &str, path_and_query: &str) -> Option<String> {
+    let host_w = to_wide_z(host);
     unsafe {
         let h_sess = winhttp_open(
             w!("AetherRS/1.0"),
@@ -202,7 +208,7 @@ fn winhttp_get_lrclib(path_and_query: &str) -> Option<String> {
             return None;
         }
         let _ = winhttp_set_timeouts(h_sess, 4000, 4000, 6000, 10000);
-        let h_conn = winhttp_connect(h_sess, w!("lrclib.net"), 443, 0);
+        let h_conn = winhttp_connect(h_sess, pcw(&host_w), 443, 0);
         if h_conn.is_null() {
             winhttp_close(h_sess);
             return None;

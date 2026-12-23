@@ -656,13 +656,14 @@ impl WidgetBoard {
     ) -> (i32, i32) {
         let m = margin.max(8);
         let g = gap.max(8);
-        // Try right-hand column first (top-to-bottom), then left-hand column, then second column from right.
-        let cols = [
-            work_area.right - m - w,
-            work_area.left + m,
-            work_area.right - m - w - (w + g),
-            work_area.left + m + (w + g),
-        ];
+        // Right-hand column first, then the left one, then every column in between from right to left.
+        let (first, last) = (work_area.left + m, work_area.right - m - w);
+        let mut cols = vec![last, first, last - (w + g), first + w + g];
+        let mut x = last;
+        while x >= first {
+            cols.push(x);
+            x -= g + 32;
+        }
         for &cx in &cols {
             if cx < work_area.left || cx + w > work_area.right {
                 continue;
@@ -676,7 +677,7 @@ impl WidgetBoard {
                 if !occupied.iter().any(|o| o.intersects(padded)) {
                     return (fx, fy);
                 }
-                cy += g + 32;
+                cy += 16;
             }
         }
         // Fallback: cascade slightly inside work area.
