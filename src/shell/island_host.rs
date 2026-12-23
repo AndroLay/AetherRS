@@ -274,8 +274,47 @@ pub fn dismiss_activity(activity_id: &str) {
     post_ui_update();
 }
 
+/// An activity of AetherRS itself, with a short notice.
+pub fn publish(act: Option<Activity>, alert: Option<(String, u16, bool, u32)>) {
+    // SAFETY: no arguments.
+    let now = unsafe { GetTickCount64() };
+    with_state(|st| {
+        if let Some(mut a) = act {
+            // The last known percentage stays until the drawing thread brings the next one.
+            if a.progress.is_none() && a.state != ActivityState::Completed {
+                a.progress = st.mgr.all().into_iter().find(|o| o.id == a.id && o.state != ActivityState::Completed).and_then(|o| o.progress);
+            }
+            st.mgr.upsert(a, now);
+        }
+        if let Some(a) = alert.filter(|_| st.pending_alerts.len() < 8) {
+            st.pending_alerts.push(a);
+        }
+    });
+    post_ui_update();
+}
+
+/// Take back an activity of AetherRS itself; nothing happens when it is not there.
+pub fn retract(id: &str) {
+    if with_state(|st| st.mgr.dismiss(id)) == Some(true) {
+        post_ui_update();
+    }
+}
+
+/// Change an activity that is shown and still running.
+pub fn change(id: &str, f: impl FnOnce(&mut Activity)) {
+    with_state(|st| {
+        if let Some(a) = st.mgr.get_mut(id).filter(|a| a.state != ActivityState::Completed) {
+            f(a);
+        }
+    });
+}
+
 /// Trigger an IPC v2 action callback (or validated deep_link) for an external Island activity.
 pub fn trigger_action(activity_id: &str, action_id: &str) -> bool {
+    if super::downloads::ours(activity_id) {
+        super::downloads::act(activity_id, action_id);
+        return true;
+    }
     let reply = with_state(|st| {
         st.mgr
             .all()
@@ -303,6 +342,7 @@ pub fn handle_ipc() {
     })
     .unwrap_or_default();
 
+    super::downloads::add_percent();
     for (msg, glyph, red, ms) in alerts {
         super::notch::notch_alert(&msg, glyph, red, ms);
     }

@@ -602,13 +602,19 @@ fn nt_draw_peek(w: f32, h: f32) {
             } else {
                 p.accent
             };
-            let dr = sf(3.2);
-            fill_rr(x, cy - dr, x + dr * 2.0, cy + dr, dr, dot_c, 1.0);
-            x += sf(10.0);
+            if let Some(pr) = act.progress {
+                let r = sf(7.0);
+                nt_ring(x + r, cy, r, sf(2.4), pr.clamp(0.0, 1.0), dot_c);
+                x += r * 2.0 + sf(8.0);
+            } else {
+                let dr = sf(3.2);
+                fill_rr(x, cy - dr, x + dr * 2.0, cy + dr, dr, dot_c, 1.0);
+                x += sf(10.0);
+            }
             let line = if let Some(b) = &act.badge {
                 format!("{} \u{00B7} {}", act.title, b)
             } else if let Some(pr) = act.progress {
-                format!("{} \u{00B7} {}%", act.title, (pr.clamp(0.0, 1.0) * 100.0).round() as i32)
+                format!("{}% \u{00B7} {}", (pr.clamp(0.0, 1.0) * 100.0).round() as i32, act.title)
             } else {
                 act.title.clone()
             };
@@ -636,6 +642,10 @@ fn nt_draw_peek(w: f32, h: f32) {
     }
     let tone = nt_tone();
     nt_tint(0.0, 0.0, w, h, h * 0.5, tone, if LIGHT.get() { 0.24 } else { 0.32 }, 0.0);
+    // Music keeps the view; a running download is a thin line below it.
+    if let Some(pr) = super::island_host::primary_activity().and_then(|a| a.progress) {
+        nt_bar(h * 0.5, h - sf(4.0), w - h * 0.5, sf(2.0), pr.clamp(0.0, 1.0), p.accent);
+    }
     let art = sf(44.0);
     let ax = sf(10.0);
     draw_art(ax, cy - art / 2.0, art);
@@ -1430,7 +1440,14 @@ fn nt_draw_open(w: f32, h: f32) {
     } else if tab == NTT_HOME {
         let cols = home_columns(w, pad, sf(10.0));
         nt_home_media(cols[0].0, b0, cols[0].1, b1);
-        nt_home_timer(cols[1].0, b0, cols[1].1, b1);
+        // While music has the first card, a download or another activity takes the place of the idle timer.
+        let act = nt_has_media() && PM_STATE.get() == 0 && super::island_host::primary_activity().is_some();
+        if act {
+            nt_card(cols[1].0, b0, cols[1].1, b1);
+        }
+        if !act || !nt_home_activity(cols[1].0, b0, cols[1].1, b1) {
+            nt_home_timer(cols[1].0, b0, cols[1].1, b1);
+        }
         nt_home_sys(cols[2].0, b0, cols[2].1, b1);
     } else if tab == NTT_SHELF {
         nt_shelf_tab(pad, b0, w - pad, b1);
@@ -2623,6 +2640,7 @@ pub fn notch_create() {
     NT_BRI_REG.set(reg.unwrap_or(HPOWERNOTIFY(0)));
     nt_shelf_register_drop(h);
     super::island_host::start();
+    super::downloads::start();
     notch_sync();
 }
 

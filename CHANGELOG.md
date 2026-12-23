@@ -10,6 +10,7 @@ All notable changes to **AetherRS** are documented in this file.
 - File Explorer: a yellow folder with three coloured tabs that shine through its glass front.
 
 ### Added
+- Notch: downloads of any browser and of Steam, with speed, percentage and time left, and buttons to open the finished file or its folder. Other programs that show progress on their taskbar button appear there too.
 - Seven languages: English, Bahasa Indonesia, Deutsch, Español, Português (Brasil), Русский and 简体中文. Choose one in Settings › Appearance › Language. A language is one text file in the `lang` folder; texts without a translation stay in English.
 - Snipping Tool: copy text out of a picture. The Text button (Ctrl+T) marks the words; drag to select, then copy. It uses the recognizer that comes with Windows, and nothing leaves the PC.
 - Search of the whole PC from an index: a search only reads folders that changed since the last one. Used by Fast File Search and by AI agents (`search.find`).

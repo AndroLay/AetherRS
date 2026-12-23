@@ -154,6 +154,24 @@ pub fn notch_preview(dir: &str, light: bool) {
     NT_TAB.set(NTT_HOME);
     set_media(false);
     shoot("open-home-quiet", NT_OPEN);
+    use aether_island_sdk::{Activity, ActivityState};
+    let n = crate::downloads::Now { count: 1, size: 412 << 20, speed: 11.4e6, ..Default::default() };
+    let act = Activity::new("aether.downloads", "Downloads", "Annual report with all pictures 2026.pdf").subtitle(crate::downloads::line(&n, Some(0.43)));
+    super::island_host::publish(Some(act.clone().progress(0.43).action("show", "Show in folder")), None);
+    shoot("dl-peek", NT_PEEK);
+    shoot("dl-home", NT_OPEN);
+    set_media(true);
+    shoot("dl-peek-music", NT_PEEK);
+    shoot("dl-home-music", NT_OPEN);
+    set_media(false);
+    let done = act.state(ActivityState::Completed).subtitle("Download finished").action("open", "Open").action("show", "Show in folder");
+    super::island_host::publish(Some(done), None);
+    shoot("dl-home-done", NT_OPEN);
+    super::island_host::retract("aether.downloads");
+    nt_set_msg("Downloaded: Annual report with all pictures 2026.pdf");
+    NT_MSG_GLYPH.set(0xE896);
+    NT_HUD_KIND.set(HUD_MSG);
+    shoot("dl-hud", NT_HUD);
     NT_SET.set(true);
     for sec in 0..4 {
         NT_SET_SEC.set(sec);

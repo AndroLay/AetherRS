@@ -443,6 +443,10 @@ impl ActivityManager {
         self.sort();
     }
 
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Activity> {
+        self.entries.iter_mut().find(|e| e.activity.id == id).map(|e| &mut e.activity)
+    }
+
     pub fn dismiss(&mut self, id: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| e.activity.id != id);

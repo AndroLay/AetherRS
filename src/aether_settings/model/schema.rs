@@ -740,6 +740,7 @@ pub fn pages() -> Vec<Page> {
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
                 notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                notch(t("shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done", true)).i('\u{E896}').g("Notifications"),
                 t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", true)
                     .i('\u{E7ED}')
                     .g("Notifications")

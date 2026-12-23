@@ -153,6 +153,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             .unwrap_or(false);
             if changed {
                 invalidate_pills(true, false);
+                super::downloads::progress_changed();
             }
         }
         TB_STATE => {
@@ -168,6 +169,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             .unwrap_or(false);
             if changed {
                 invalidate_pills(true, false);
+                super::downloads::progress_changed();
             }
         }
         TB_OVERLAY => {
@@ -187,6 +189,16 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
 /// Progress of one window: (TBPF_* state, value, has a badge). For tests and diagnosis.
 pub fn button_state(h: HWND) -> Option<(u32, f32, bool)> {
     BUTTONS.borrow().iter().find(|b| b.hwnd == h.0 as isize).map(|b| (b.state, b.value, b.overlay.src.is_some()))
+}
+
+/// Windows that report progress: (window, TBPF_* state, value). UI thread only.
+pub fn all_progress() -> Vec<(HWND, u32, f32)> {
+    BUTTONS
+        .borrow()
+        .iter()
+        .filter(|b| matches!(b.state, TBPF_NORMAL | TBPF_PAUSED))
+        .map(|b| (HWND(b.hwnd as *mut _), b.state, b.value))
+        .collect()
 }
 
 /// The program asked to have no taskbar button for this window.
@@ -369,8 +381,8 @@ pub fn balloon_click(id: &str) -> Option<bool> {
     Some(balloon_tell(&b, NIN_BALLOONUSERCLICK))
 }
 
-/// Program file name behind a tray icon, for notifications without a better name.
-pub fn app_name_of(pid: u32) -> String {
+/// Full path of a running program; empty when Windows does not tell.
+pub fn program_path(pid: u32) -> String {
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     let mut buf = [0u16; 520];
     let mut n = buf.len() as u32;
@@ -381,10 +393,15 @@ pub fn app_name_of(pid: u32) -> String {
         let _ = CloseHandle(h);
         ok
     };
-    if !ok {
-        return String::new();
+    if ok { from_wide(&buf) } else { String::new() }
+}
+
+/// Program file name behind a tray icon, for notifications without a better name.
+pub fn app_name_of(pid: u32) -> String {
+    let path = program_path(pid);
+    if path.is_empty() {
+        return path;
     }
-    let path = from_wide(&buf);
     file_description(&path, 80).filter(|d| !d.trim().is_empty()).unwrap_or_else(|| {
         std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     })

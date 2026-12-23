@@ -345,6 +345,7 @@ pub fn load_settings() {
     NOTCH_ALWAYS.set(ini_int("shell", "notchalways", 0) != 0);
     // notchlyrics=1 (default): lirik tersinkron dari LRCLIB; notchmedtemp=1: pulau media hanya sementara.
     NOTCH_LYRICS.set(ini_int("shell", "notchlyrics", 1) != 0);
+    crate::shell::downloads::ON.store(ini_int("shell", "notchdownloads", 1) != 0, std::sync::atomic::Ordering::Relaxed);
     NOTCH_MEDIA_TEMP.set(ini_int("shell", "notchmedtemp", 0) != 0);
     // Default 0: pulau media menampilkan judul dan kontrol. notchcompact=1 untuk kembali ke pulau ringkas tanpa judul.
     NOTCH_COMPACT.set(ini_int("shell", "notchcompact", 0) != 0);
