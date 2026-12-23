@@ -1153,6 +1153,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::notch::notch_invalidate();
             return LRESULT(0);
         }
+        WM_W12_OPENREST => {
+            super::hotkeys::open_rest_deliver();
+            return LRESULT(0);
+        }
         WM_W12_WIDGET_IPC => {
             super::widgets::widgets_handle_ipc();
             return LRESULT(0);
@@ -1909,7 +1913,9 @@ pub fn w_win_main() -> i32 {
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         unsafe {
             let _ = TranslateMessage(&msg);
+            let t0 = Instant::now();
             DispatchMessageW(&msg);
+            crate::log::note_stall(t0.elapsed(), msg.message, msg.wParam.0);
         }
     }
     log("keluar: loop pesan selesai");

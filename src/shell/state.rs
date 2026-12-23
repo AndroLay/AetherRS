@@ -65,6 +65,8 @@ pub const WM_W12_TASKMGR: u32 = WM_APP + 34;
 pub const WM_W12_CALSYNC: u32 = WM_APP + 35;
 /// External desktop widget IPC message arrived on `\\.\pipe\aether-widgets` (widgets.rs).
 pub const WM_W12_WIDGET_IPC: u32 = WM_APP + 36;
+/// A launch worker handed targets back (`hotkeys::open_rest_deliver`).
+pub const WM_W12_OPENREST: u32 = WM_APP + 44;
 pub const WM_W12_ISLAND: u32 = WM_APP + 37;
 
 // ---- Timer ----

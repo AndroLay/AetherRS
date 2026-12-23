@@ -1,7 +1,7 @@
 //! aethercopy engine tests. Every file is created inside a fresh folder under the temp directory,
 //! and the folder is removed when the test ends.
 
-use aether_rs::copy_dlg::{is_into_self, run_transfer, ProgressSnap};
+use aether_rs::copy_dlg::{describe, is_into_self, run_transfer, run_transfer_asking, Answer, ProgressSnap, Question};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -382,4 +382,116 @@ fn write_pattern(path: &Path, len: u64) {
         f.write_all(&chunk[..n]).expect("write chunk");
         left -= n as u64;
     }
+}
+
+/// Opens `p` so that nobody else can read, write or delete it.
+fn lock(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(p).expect("lock file")
+}
+
+/// Runs a transfer and answers each question with `f`.
+fn ask_run(src: &[PathBuf], dst: &Path, is_move: bool, f: &mut dyn FnMut(Question) -> Answer) -> Run {
+    let r = Run::new();
+    run_transfer_asking(src, dst, is_move, false, &r.paused, &r.cancelled, &r.live, &r.snap, None, f);
+    r
+}
+
+#[test]
+fn locked_file_is_asked_about_and_retried() {
+    let s = Scratch::new("locked_retry");
+    let (a, b) = (s.path().join("a.txt"), s.path().join("b.txt"));
+    write(&a, b"alpha");
+    write(&b, b"beta");
+    let mut held = Some(lock(&a));
+    let dst = s.path().join("out");
+    let mut asked = 0;
+    let r = ask_run(&[a.clone(), b.clone()], &dst, false, &mut |q| {
+        let Question::Item(p) = q else { panic!("nothing should be left at the end") };
+        asked += 1;
+        assert_eq!(p.path, a);
+        assert!(p.code == 32, "{p:?}");
+        assert!(p.reason.contains("using it"), "{}", p.reason);
+        held = None; // the other program lets go
+        Answer::Retry
+    });
+    assert_eq!(asked, 1);
+    assert_eq!(read(&dst.join("a.txt")), b"alpha");
+    assert_eq!(read(&dst.join("b.txt")), b"beta");
+    assert_eq!(r.error(), None);
+    let snap = r.snap.lock().unwrap();
+    assert!(snap.finished && snap.failed.is_empty());
+    assert_eq!((snap.done_files, snap.total_files), (2, 2));
+}
+
+#[test]
+fn skipped_items_are_listed_and_can_be_tried_again() {
+    let s = Scratch::new("locked_skip");
+    let files: Vec<PathBuf> = (0..4).map(|i| s.path().join(format!("{i}.txt"))).collect();
+    for f in &files {
+        write(f, b"data");
+    }
+    let mut held = vec![lock(&files[1]), lock(&files[2])];
+    let dst = s.path().join("out");
+    let (mut items, mut lists) = (0, 0);
+    let r = ask_run(&files, &dst, true, &mut |q| match q {
+        Question::Item(_) => {
+            items += 1;
+            Answer::SkipAll // one question is enough
+        }
+        Question::Summary(l) => {
+            lists += 1;
+            assert_eq!(l.len(), 2);
+            assert!(files[1].exists() && files[2].exists(), "originals stay");
+            held.clear();
+            Answer::Retry
+        }
+    });
+    assert_eq!((items, lists), (1, 1));
+    for f in &files {
+        assert!(!f.exists() && dst.join(f.file_name().unwrap()).exists(), "{f:?}");
+    }
+    assert_eq!(r.error(), None);
+}
+
+#[test]
+fn leaving_items_out_reports_them_and_keeps_the_source_folder() {
+    let s = Scratch::new("locked_leave");
+    let dir = s.path().join("album");
+    write(&dir.join("one.jpg"), b"1");
+    write(&dir.join("sub").join("two.jpg"), b"2");
+    let _held = lock(&dir.join("sub").join("two.jpg"));
+    let dst = s.path().join("out");
+    write(&dst.join("album").join("one.jpg"), b"old"); // forces a file-by-file move
+    let r = ask_run(std::slice::from_ref(&dir), &dst, true, &mut |_| Answer::Skip);
+    assert!(dir.join("sub").join("two.jpg").exists(), "never delete what was not moved");
+    assert_eq!(read(&dst.join("album").join("one.jpg")), b"1");
+    let snap = r.snap.lock().unwrap();
+    assert_eq!(snap.failed.len(), 1);
+    assert!(snap.error.as_ref().unwrap().contains("two.jpg"));
+    assert!(!dst.join("album").join("sub").read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("aethertmp")));
+}
+
+#[test]
+fn cancel_from_a_question_stops_everything() {
+    let s = Scratch::new("locked_cancel");
+    let (a, b) = (s.path().join("a.txt"), s.path().join("b.txt"));
+    write(&a, b"a");
+    write(&b, b"b");
+    let _held = lock(&a);
+    let dst = s.path().join("out");
+    let r = ask_run(&[a, b], &dst, false, &mut |_| Answer::Cancel);
+    assert!(r.snap.lock().unwrap().cancelled);
+    assert!(!dst.join("b.txt").exists());
+    assert_eq!(dst.read_dir().unwrap().count(), 0, "no partial files");
+}
+
+#[test]
+fn a_vanished_item_is_reported() {
+    let s = Scratch::new("vanished");
+    let gone = s.path().join("gone.txt");
+    let r = Run::new();
+    r.go(std::slice::from_ref(&gone), &s.path().join("out"), false, false, None);
+    let e = r.error().expect("an error");
+    assert!(e.contains("gone.txt") && e.contains(describe(2)), "{e}");
 }

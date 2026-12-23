@@ -696,6 +696,9 @@ pub fn match_app(w: &WinInfo) -> Option<usize> {
     None
 }
 
+/// Programs that ran in this session, by (AUMID, exe, icon size): their name, launch target and icon.
+static KNOWN_APPS: SyncCell<RefCell<Vec<((String, String, i32), App)>>> = SyncCell::new(RefCell::new(Vec::new()));
+
 /// Tambah aplikasi baru untuk jendela `h` dari identitas `w` (`AddRunningApp`).
 /// Mengembalikan indeks baru, atau `None` bila `APPS` penuh.
 pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
@@ -709,6 +712,15 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
     };
     a.aumid = copy_wide(&w.aumid, 256);
     a.exe = copy_wide(&w.exe, MAX_PATH);
+    // Seen before in this session: name and icon without touching the disk.
+    let key = (a.aumid.clone(), a.exe.clone(), src_px());
+    let known = KNOWN_APPS.borrow().iter().find(|k| k.0 == key).map(|(_, k)| (k.name.clone(), k.launch.clone(), k.icon_name.clone(), k.icon.src.clone()));
+    if let Some((name, launch, icon_name, src)) = known {
+        (a.name, a.launch, a.icon_name, a.icon.src) = (name, launch, icon_name, src);
+        let mut apps = APPS.borrow_mut();
+        apps.push(a);
+        return Some(apps.len() - 1);
+    }
     if !a.aumid.is_empty() {
         let pn = copy_wide(&format!("shell:AppsFolder\\{}", a.aumid), 600);
         let item: Option<IShellItem> =
@@ -757,6 +769,21 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
     }
     if a.launch.is_empty() && !afh {
         a.launch = copy_wide(&a.exe, 600);
+    }
+    // Only icons that belong to the program itself; a window's own icon can differ next time.
+    if !a.icon_name.is_empty() && a.icon.src.is_some() {
+        let copy = App {
+            name: a.name.clone(),
+            launch: a.launch.clone(),
+            icon_name: a.icon_name.clone(),
+            icon: Icon { src: a.icon.src.clone(), ..Icon::new() },
+            ..App::default()
+        };
+        let mut k = KNOWN_APPS.borrow_mut();
+        if k.len() >= 48 {
+            k.remove(0);
+        }
+        k.push((key, copy));
     }
     let mut apps = APPS.borrow_mut();
     if apps.len() >= MAXAPPS as usize {
@@ -809,6 +836,7 @@ pub fn window_icon_src(h: HWND, px: i32) -> Option<IWICBitmapSource> {
 
 /// Muat ulang ikon aplikasi yang punya `icon_name` dan ikon catatan (`ReloadIcons`).
 pub fn reload_icons() {
+    KNOWN_APPS.borrow_mut().clear();
     // Snapshot metadata dulu agar tidak ada borrow APPS saat membuat ikon, dan agar perubahan mode AetherRS-only <-> Side-by-side langsung memperbarui ikon.
     let entries: Vec<(usize, String, String, String, String, String)> = APPS
         .borrow()

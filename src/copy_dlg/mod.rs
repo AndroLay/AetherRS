@@ -2,6 +2,10 @@
 //! Win11 Mica transfer progress window with live throughput graph (`area_grad`),
 //! Pause/Resume, Cancel, ETA, items remaining, and expandable details.
 
+mod problem;
+
+pub use problem::{describe, Answer, Ask, Problem, Question};
+
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -117,6 +121,12 @@ pub struct ProgressSnap {
     pub finished: bool,
     pub cancelled: bool,
     pub error: Option<String>,
+    /// The transfer waits for an answer about this item.
+    pub question: Option<Problem>,
+    /// What was not transferred. Final once `finished` is set; the window then offers another try.
+    pub failed: Vec<Problem>,
+    /// Everything was tried and `failed` is not empty: "Try again" or close.
+    pub asking_again: bool,
 }
 
 /// True when `dest` is `src` or lies below it (junction targets resolved), so a folder
@@ -176,6 +186,8 @@ enum Hit {
     Pause,
     Cancel,
     ToggleDetails,
+    Say(Answer),
+    CopyList,
 }
 
 struct AppState {
@@ -190,6 +202,12 @@ struct AppState {
     cancelled: Arc<AtomicBool>,
     live_bytes: Arc<AtomicU64>,
     snap: Arc<Mutex<ProgressSnap>>,
+    /// The answer to `ProgressSnap::question`, taken by the worker.
+    reply: Arc<Mutex<Option<Answer>>>,
+    /// The window was closed: it goes away once the worker has cleaned up.
+    closing: Option<Instant>,
+    /// The question the user has already been alerted to.
+    alerted: bool,
     started_at: Instant,
     last_sample_t: Instant,
     last_sample_b: u64,
@@ -314,7 +332,7 @@ fn remove_empty_tree(dir: &Path) {
 fn collect_files(
     plan: &[(PathBuf, PathBuf, bool)],
     links: &mut usize,
-    unreadable: &mut usize,
+    unreadable: &mut Vec<Problem>,
 ) -> Vec<(PathBuf, PathBuf, u64)> {
     let mut out = Vec::new();
     for (s, target, _) in plan {
@@ -326,20 +344,26 @@ fn collect_files(
             let mut stack = vec![(s.clone(), target.clone())];
             while let Some((src_d, dst_d)) = stack.pop() {
                 // A folder or entry we cannot list is not copied, so the source must be kept.
-                let Ok(rd) = std::fs::read_dir(&src_d) else {
-                    *unreadable += 1;
-                    continue;
+                let rd = match std::fs::read_dir(&src_d) {
+                    Ok(rd) => rd,
+                    Err(e) => {
+                        unreadable.push(Problem::new(&src_d, e.raw_os_error().unwrap_or(0) as u32));
+                        continue;
+                    }
                 };
                 for ent in rd {
-                    let Ok(ent) = ent else {
-                        *unreadable += 1;
-                        continue;
+                    let ent = match ent {
+                        Ok(ent) => ent,
+                        Err(e) => {
+                            unreadable.push(Problem::new(&src_d, e.raw_os_error().unwrap_or(0) as u32));
+                            continue;
+                        }
                     };
                     let p = ent.path();
                     let t = dst_d.join(ent.file_name());
                     // DirEntry::file_type does not follow links, so loops through junctions cannot happen.
                     let Ok(ft) = ent.file_type() else {
-                        *unreadable += 1;
+                        unreadable.push(Problem::new(&p, 0));
                         continue;
                     };
                     if ft.is_symlink() {
@@ -498,6 +522,11 @@ fn notify_shell_dir(dir: &Path) {
     }
 }
 
+/// The Win32 error behind a `windows` crate error.
+fn win_code(e: &windows::core::Error) -> u32 {
+    (e.code().0 as u32) & 0xFFFF
+}
+
 /// Temporary name beside `dst` for an in-progress copy.
 fn temp_sibling(dst: &Path) -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -536,6 +565,41 @@ unsafe extern "system" fn copy_progress_cb(
     PROGRESS_CONTINUE
 }
 
+/// The failed items as text for the clipboard.
+fn failed_text(list: &[Problem]) -> String {
+    list.iter().map(|p| format!("{}\t{}", p.path.display(), p.reason)).collect::<Vec<_>>().join("\r\n")
+}
+
+/// Show the question and wait for a button. Closing the window counts as Cancel.
+fn wait_answer(q: Question, snap: &Mutex<ProgressSnap>, reply: &Mutex<Option<Answer>>, cancelled: &AtomicBool) -> Answer {
+    if let Ok(mut r) = reply.lock() {
+        *r = None;
+    }
+    if let Ok(mut s) = snap.lock() {
+        match q {
+            Question::Item(p) => s.question = Some(p.clone()),
+            Question::Summary(list) => {
+                s.failed = list.to_vec();
+                s.asking_again = true;
+            }
+        }
+    }
+    let answer = loop {
+        if cancelled.load(Ordering::Relaxed) {
+            break Answer::Cancel;
+        }
+        if let Some(a) = reply.lock().ok().and_then(|mut r| r.take()) {
+            break a;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    if let Ok(mut s) = snap.lock() {
+        s.question = None;
+        s.asking_again = false;
+    }
+    answer
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_transfer(
     sources: Vec<PathBuf>,
@@ -546,9 +610,11 @@ fn spawn_transfer(
     cancelled: Arc<AtomicBool>,
     live_bytes: Arc<AtomicU64>,
     snap: Arc<Mutex<ProgressSnap>>,
+    reply: Arc<Mutex<Option<Answer>>>,
 ) {
     std::thread::spawn(move || {
-        run_transfer(
+        let mut ask = |q: Question| wait_answer(q, &snap, &reply, &cancelled);
+        run_transfer_asking(
             &sources,
             &dest,
             is_move,
@@ -558,6 +624,7 @@ fn spawn_transfer(
             &live_bytes,
             &snap,
             Some(&undo_journal_path()),
+            &mut ask,
         );
         std::thread::spawn(|| {
             let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
@@ -581,6 +648,23 @@ pub fn run_transfer(
     snap: &Arc<Mutex<ProgressSnap>>,
     undo_journal: Option<&Path>,
 ) {
+    run_transfer_asking(sources, dest, is_move, keep_both, paused, cancelled, live_bytes, snap, undo_journal, &mut |_| Answer::Skip)
+}
+
+/// `run_transfer` that asks what to do about an item it could not transfer. `ask` may block.
+#[allow(clippy::too_many_arguments)]
+pub fn run_transfer_asking(
+    sources: &[PathBuf],
+    dest: &Path,
+    is_move: bool,
+    keep_both: bool,
+    paused: &Arc<AtomicBool>,
+    cancelled: &Arc<AtomicBool>,
+    live_bytes: &Arc<AtomicU64>,
+    snap: &Arc<Mutex<ProgressSnap>>,
+    undo_journal: Option<&Path>,
+    ask: Ask,
+) {
     let fail = |msg: String| {
         if let Ok(mut s) = snap.lock() {
             s.error = Some(msg);
@@ -591,7 +675,10 @@ pub fn run_transfer(
         fail(format!("Cannot {} {} into itself", if is_move { "move" } else { "copy" }, bad.display()));
         return;
     }
-    let _ = std::fs::create_dir_all(dest);
+    if let Err(e) = std::fs::create_dir_all(dest) {
+        fail(format!("Cannot open {}: {}", dest.display(), describe(e.raw_os_error().unwrap_or(0) as u32)));
+        return;
+    }
     let mut skipped_links = 0usize;
     let sources: Vec<PathBuf> = sources
         .iter()
@@ -603,6 +690,11 @@ pub fn run_transfer(
         .cloned()
         .collect();
     let sources = &sources[..];
+    // An item that vanished since it was picked: say so instead of leaving it out silently.
+    let mut failed: Vec<Problem> = sources
+        .iter()
+        .filter_map(|s| std::fs::symlink_metadata(s).err().map(|e| Problem::new(s, e.raw_os_error().unwrap_or(2) as u32)))
+        .collect();
     let plan = plan_targets(sources, dest, is_move, keep_both);
     let dest = dest.to_path_buf();
     let paused = Arc::clone(paused);
@@ -645,15 +737,8 @@ pub fn run_transfer(
             remaining.push((s.clone(), target.clone(), *existed));
         }
 
-        let mut unreadable = 0usize;
-        let jobs = collect_files(&remaining, &mut skipped_links, &mut unreadable);
-        if unreadable > 0 {
-            if let Ok(mut s) = snap.lock() {
-                s.error.get_or_insert(format!(
-                    "{unreadable} folder(s) or item(s) could not be read; the source was kept"
-                ));
-            }
-        }
+        // Folders that could not be listed: their contents were not copied, so the source is kept.
+        let jobs = collect_files(&remaining, &mut skipped_links, &mut failed);
         let total_files = fast_moved_count + jobs.len();
         let total_bytes: u64 = jobs.iter().map(|j| j.2).sum();
         if let Ok(mut s) = snap.lock() {
@@ -671,7 +756,13 @@ pub fn run_transfer(
             base_bytes: 0,
         };
 
-        for (idx, (src, dst, sz)) in jobs.iter().enumerate() {
+        let mut queue: Vec<usize> = (0..jobs.len()).collect();
+        let mut settled = 0usize;
+        let mut skip_all = false;
+        'rounds: loop {
+        let mut again: Vec<(usize, Problem)> = Vec::new();
+        for &idx in &queue {
+            let (src, dst, sz) = &jobs[idx];
             if cancelled.load(Ordering::Relaxed) {
                 break;
             }
@@ -685,7 +776,7 @@ pub fn run_transfer(
             ctx.base_bytes = done_bytes;
             if let Ok(mut s) = snap.lock() {
                 s.current_name = cur_name;
-                s.done_files = fast_moved_count + idx;
+                s.done_files = fast_moved_count + settled;
             }
             if let Some(parent) = dst.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -694,10 +785,12 @@ pub fn run_transfer(
             let dst_w = long_path_wide(dst);
             let data_ptr = &ctx as *const ProgressCtx as *const c_void;
 
+            let mut tries = 0u32;
+            let ok = loop {
             // Same-volume moves are a single atomic rename and cannot leave a partial file.
             // Everything else copies to a temporary name first, so an existing destination
             // survives a cancel or error and only a complete copy replaces it.
-            let ok = if is_move && same_volume(src, dst) {
+            let result: Result<(), u32> = if is_move && same_volume(src, dst) {
                 unsafe {
                     MoveFileWithProgressW(
                         pcw(&src_w),
@@ -707,7 +800,7 @@ pub fn run_transfer(
                         MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING,
                     )
                 }
-                .is_ok()
+                .map_err(|e| win_code(&e))
             } else {
                 let tmp = temp_sibling(dst);
                 let tmp_w = long_path_wide(&tmp);
@@ -723,17 +816,49 @@ pub fn run_transfer(
                         COPYFILE_FLAGS(0),
                     )
                 }
-                .is_ok();
-                let swapped = copied
-                    && unsafe { MoveFileExW(pcw(&tmp_w), pcw(&dst_w), MOVEFILE_REPLACE_EXISTING) }.is_ok();
-                if !swapped {
+                .map_err(|e| win_code(&e));
+                let swapped = copied.and_then(|_| {
+                    unsafe { MoveFileExW(pcw(&tmp_w), pcw(&dst_w), MOVEFILE_REPLACE_EXISTING) }.map_err(|e| win_code(&e))
+                });
+                if swapped.is_err() {
                     let _ = std::fs::remove_file(&tmp);
                 }
                 // The source goes only after the copy is in place under its final name.
-                swapped && (!is_move || std::fs::remove_file(src).is_ok())
+                swapped.and_then(|_| {
+                    if is_move { std::fs::remove_file(src).map_err(|e| e.raw_os_error().unwrap_or(5) as u32) } else { Ok(()) }
+                })
+            };
+
+            let Err(code) = result else { break true };
+            if cancelled.load(Ordering::Relaxed) {
+                break false;
+            }
+            // Virus scanners and indexers hold a new file for a moment: that is not worth a question.
+            tries += 1;
+            if problem::is_busy(code) && tries <= 3 {
+                std::thread::sleep(Duration::from_millis(120 * tries as u64));
+                continue;
+            }
+            let p = Problem::new(src, code);
+            let answer = if skip_all { Answer::Skip } else { ask(Question::Item(&p)) };
+            match answer {
+                Answer::Retry => {
+                    tries = 0;
+                    live_bytes.store(done_bytes, Ordering::Relaxed);
+                    continue;
+                }
+                Answer::SkipAll => skip_all = true,
+                Answer::Skip => {}
+                Answer::Cancel => cancelled.store(true, Ordering::Relaxed),
+            }
+            if !cancelled.load(Ordering::Relaxed) {
+                again.push((idx, p));
+            }
+            break false;
             };
 
             if ok {
+                settled += 1;
                 if fresh[idx] {
                     done_pairs.push((src.clone(), dst.clone()));
                 }
@@ -741,18 +866,29 @@ pub fn run_transfer(
                 live_bytes.store(done_bytes, Ordering::Relaxed);
                 if let Ok(mut s) = snap.lock() {
                     s.done_bytes = done_bytes;
-                    s.done_files = fast_moved_count + idx + 1;
+                    s.done_files = fast_moved_count + settled;
                 }
-            } else {
-                if !cancelled.load(Ordering::Relaxed) {
-                    if let Ok(mut s) = snap.lock() {
-                        s.error = Some(format!(
-                            "Could not {} {}",
-                            if is_move { "move" } else { "copy" },
-                            src.display()
-                        ));
-                    }
-                }
+            }
+        }
+        failed.retain(|p| !jobs.iter().any(|j| j.0 == p.path));
+        failed.extend(again.iter().map(|(_, p)| p.clone()));
+        if failed.is_empty() || cancelled.load(Ordering::Relaxed) {
+            break 'rounds;
+        }
+        if ask(Question::Summary(&failed)) != Answer::Retry {
+            break 'rounds;
+        }
+        skip_all = false;
+        queue = again.into_iter().map(|(i, _)| i).collect();
+        }
+        if !failed.is_empty() {
+            if let Ok(mut s) = snap.lock() {
+                let verb = if is_move { "move" } else { "copy" };
+                s.error = Some(match &failed[..] {
+                    [one] => format!("Could not {verb} {}: {}", one.path.display(), one.reason),
+                    many => format!("Could not {verb} {} items", many.len()),
+                });
+                s.failed = failed.clone();
             }
         }
 
@@ -794,7 +930,7 @@ pub fn run_transfer(
 
         if let Ok(mut s) = snap.lock() {
             s.done_bytes = done_bytes;
-            s.done_files = if cancelled.load(Ordering::Relaxed) { s.done_files } else { total_files.max(1) };
+            s.done_files = if cancelled.load(Ordering::Relaxed) || !failed.is_empty() { fast_moved_count + settled } else { total_files.max(1) };
             s.cancelled = cancelled.load(Ordering::Relaxed);
             s.finished = true;
         };
@@ -846,6 +982,7 @@ impl AppState {
             finished: false,
             cancelled: false,
             error: None,
+            ..Default::default()
         });
         let paused = self.paused.load(Ordering::Relaxed);
         let frac = if snap.total_bytes > 0 {
@@ -859,7 +996,12 @@ impl AppState {
 
         let pad = 18.0;
         let verb = if snap.is_move { "Moving" } else { "Copying" };
-        let head = if snap.cancelled {
+        let head = if snap.question.is_some() {
+            format!("{verb} is waiting for you")
+        } else if snap.asking_again {
+            let n = snap.failed.len();
+            format!("{n} item{} not {}", if n == 1 { " was" } else { "s were" }, if snap.is_move { "moved" } else { "copied" })
+        } else if snap.cancelled {
             "Transfer cancelled".into()
         } else if snap.finished {
             format!("Completed {} {} items to {}", verb.to_lowercase(), snap.total_files, snap.to_label)
@@ -867,6 +1009,16 @@ impl AppState {
             format!("{verb} {} items from {} to {}", snap.total_files, snap.from_label, snap.to_label)
         };
         c.text(&head, &f_h1, Rect { left: pad, top: 14.0, right: self.w - pad, bottom: 38.0 }, text);
+
+        if snap.question.is_some() || snap.asking_again {
+            let pal = [text, sub, card, border, btn_bg, btn_hov];
+            match &snap.question {
+                Some(p) => self.paint_question(c, p, snap.is_move, pal, &mut hits),
+                None => self.paint_failed(c, &snap, pal, &mut hits),
+            }
+            self.hits = hits;
+            return;
+        }
 
         // Percentage + Pause/Cancel buttons
         let state_lbl = if paused { format!("{pct}% — Paused") } else { format!("{pct}% complete") };
@@ -990,6 +1142,97 @@ impl AppState {
         self.hits = hits;
     }
 
+    /// A row of buttons at the bottom right, first one highlighted.
+    fn paint_buttons(&self, c: &Canvas, pal: [Color; 6], items: &[(&str, f32, Hit)], hits: &mut Vec<(Rect, Hit)>) {
+        let f = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
+        let [text, _, _, border, bg, hov] = pal;
+        let mut x = self.w - 18.0 - items.iter().map(|b| b.1 + 8.0).sum::<f32>() + 8.0;
+        for (i, (label, w, hit)) in items.iter().enumerate() {
+            let r = Rect { left: x, top: self.h - 50.0, right: x + w, bottom: self.h - 18.0 };
+            let hot = self.hover == Some(hits.len());
+            if i == 0 {
+                c.fill(r, 6.0, rgba(26, 168, 76, if hot { 0.86 } else { 1.0 }));
+                c.text(label, &f, r, rgba(255, 255, 255, 1.0));
+            } else {
+                c.fill(r, 6.0, if hot { hov } else { bg });
+                c.stroke(r, 6.0, border, 1.0);
+                c.text(label, &f, r, text);
+            }
+            hits.push((r, *hit));
+            x += w + 8.0;
+        }
+    }
+
+    fn paint_question(&self, c: &Canvas, p: &Problem, is_move: bool, pal: [Color; 6], hits: &mut Vec<(Rect, Hit)>) {
+        let [text, sub, card, border, ..] = pal;
+        let f_name = Font::new("Segoe UI Variable Text", 14.0, 600, false, self.scale);
+        let f_body = Font::new("Segoe UI Variable Text", 12.5, 400, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let (pad, right) = (18.0, self.w - 18.0);
+        let r = Rect { left: pad, top: 52.0, right, bottom: 172.0 };
+        c.fill(r, 9.0, card);
+        c.stroke(r, 9.0, border, 1.0);
+        c.fill(Rect { left: pad, top: 62.0, right: pad + 4.0, bottom: 162.0 }, 2.0, rgba(245, 158, 11, 1.0));
+        let line = |y: f32, h: f32| Rect { left: pad + 18.0, top: y, right: right - 14.0, bottom: y + h };
+        c.text(&p.name(), &f_name, line(62.0, 24.0), text);
+        c.text(&format!("Could not {} it: {}.", if is_move { "move" } else { "copy" }, p.reason), &f_body, line(90.0, 22.0), text);
+        let tip = if problem::is_busy(p.code) { "Close the file in that program, then try again." } else { "Fix the cause and try again, or go on without it." };
+        c.text(tip, &f_body, line(112.0, 22.0), sub);
+        let folder = p.path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        c.text(&folder, &f_sub, line(140.0, 20.0), sub);
+        c.text("Skipped items are listed at the end, and nothing is lost: the originals stay where they are.", &f_sub, Rect { left: pad, top: 184.0, right, bottom: 206.0 }, sub);
+        self.paint_buttons(
+            c,
+            pal,
+            &[
+                ("Try again", 96.0, Hit::Say(Answer::Retry)),
+                ("Skip", 72.0, Hit::Say(Answer::Skip)),
+                ("Skip all problems", 132.0, Hit::Say(Answer::SkipAll)),
+                ("Cancel", 80.0, Hit::Say(Answer::Cancel)),
+            ],
+            hits,
+        );
+    }
+
+    fn paint_failed(&self, c: &Canvas, snap: &ProgressSnap, pal: [Color; 6], hits: &mut Vec<(Rect, Hit)>) {
+        let [text, sub, card, border, ..] = pal;
+        let f_body = Font::new("Segoe UI Variable Text", 12.5, 600, false, self.scale);
+        let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let (pad, right) = (18.0, self.w - 18.0);
+        let done = format!("{} of {} are in {}. The originals of these stay where they are:", snap.done_files, snap.total_files, snap.to_label);
+        c.text(&done, &f_sub, Rect { left: pad, top: 40.0, right, bottom: 60.0 }, sub);
+        let bottom = self.h - 62.0;
+        c.fill(Rect { left: pad, top: 66.0, right, bottom }, 9.0, card);
+        c.stroke(Rect { left: pad, top: 66.0, right, bottom }, 9.0, border, 1.0);
+        let rows = (((bottom - 72.0) / 38.0).floor().max(1.0)) as usize;
+        // The last row tells how many more there are.
+        let shown = if snap.failed.len() > rows { rows - 1 } else { snap.failed.len() };
+        for (i, p) in snap.failed.iter().take(shown).enumerate() {
+            let y = 72.0 + i as f32 * 38.0;
+            c.text(&p.name(), &f_body, Rect { left: pad + 12.0, top: y, right: right - 12.0, bottom: y + 18.0 }, text);
+            c.text(&p.reason, &f_sub, Rect { left: pad + 12.0, top: y + 17.0, right: right - 12.0, bottom: y + 34.0 }, sub);
+        }
+        if shown < snap.failed.len() {
+            let y = 72.0 + shown as f32 * 38.0;
+            c.text(&format!("and {} more", snap.failed.len() - shown), &f_sub, Rect { left: pad + 12.0, top: y + 4.0, right: right - 12.0, bottom: y + 24.0 }, sub);
+        }
+        self.paint_buttons(
+            c,
+            pal,
+            &[("Try again", 96.0, Hit::Say(Answer::Retry)), ("Copy list", 88.0, Hit::CopyList), ("Close", 76.0, Hit::Say(Answer::Skip))],
+            hits,
+        );
+    }
+
+    fn answer(&mut self, a: Answer) {
+        if let Ok(mut r) = self.reply.lock() {
+            *r = Some(a);
+        }
+        self.alerted = false;
+        self.hover = None;
+        self.started_at = Instant::now();
+    }
+
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
         for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
             if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
@@ -1062,8 +1305,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_TIMER => {
             if wp.0 == TIMER_UI {
                 let mut should_close = false;
+                let mut alert = false;
                 STATE.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
+                        if let Some(t) = st.closing {
+                            // A stuck network call must not keep an invisible process alive for ever.
+                            let done = st.snap.lock().map_or(true, |s| s.finished);
+                            should_close = done || t.elapsed() > Duration::from_secs(20);
+                            return;
+                        }
+                        let waiting = st.snap.lock().is_ok_and(|s| s.question.is_some() || s.asking_again);
+                        if waiting {
+                            alert = !std::mem::replace(&mut st.alerted, true);
+                            st.last_sample_t = Instant::now(); // waiting is not transfer time
+                            return;
+                        }
                         if !st.demo {
                             let paused = st.paused.load(Ordering::Relaxed);
                             let live = st.live_bytes.load(Ordering::Relaxed);
@@ -1108,7 +1364,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                         s.speed_bps = spd;
                                         s.history.push((spd / 1_048_576.0) as f32);
                                     }
-                                    if !s.cancelled && s.error.is_none() {
+                                    // The list of failed items was already shown and closed.
+                                    if !s.cancelled && (s.error.is_none() || !s.failed.is_empty()) {
                                         let fin_t = *st.finished_at.get_or_insert_with(Instant::now);
                                         if fin_t.elapsed() >= Duration::from_millis(380) {
                                             should_close = true;
@@ -1119,8 +1376,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 });
+                if alert {
+                    let f = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: h, dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 };
+                    let _ = FlashWindowEx(&f);
+                }
                 if should_close {
-                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    let _ = KillTimer(Some(h), TIMER_UI);
+                    let _ = DestroyWindow(h);
                 } else {
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -1181,12 +1443,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 let p = !st.paused.load(Ordering::Relaxed);
                                 st.paused.store(p, Ordering::Relaxed);
                             }
-                            Hit::Cancel => {
-                                st.cancelled.store(true, Ordering::Relaxed);
+                            Hit::Say(Answer::Cancel) | Hit::Cancel => {
                                 let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
                             }
                             Hit::ToggleDetails => {
                                 st.details = !st.details;
+                            }
+                            Hit::Say(a) => st.answer(a),
+                            Hit::CopyList => {
+                                let list = st.snap.lock().map(|s| failed_text(&s.failed)).unwrap_or_default();
+                                let _ = crate::files::extras::clip_set(h, &list);
                             }
                         }
                         let _ = InvalidateRect(Some(h), None, false);
@@ -1195,14 +1461,42 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             });
             return LRESULT(0);
         }
-        WM_CLOSE => {
-            STATE.with(|c| {
-                if let Some(st) = c.borrow().as_ref() {
-                    st.cancelled.store(true, Ordering::Relaxed);
+        WM_KEYDOWN => {
+            let act = STATE.with(|c| {
+                let mut g = c.borrow_mut();
+                let st = g.as_mut()?;
+                let waiting = st.snap.lock().is_ok_and(|s| s.question.is_some() || s.asking_again);
+                match wp.0 as u16 {
+                    0x0D if waiting => st.answer(Answer::Retry),
+                    0x53 if waiting => st.answer(Answer::Skip),
+                    0x1B => return Some(()),
+                    _ => {}
                 }
+                None
             });
-            let _ = KillTimer(Some(h), TIMER_UI);
-            let _ = DestroyWindow(h);
+            if act.is_some() {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            // The worker removes its half-written file first; the timer closes the window after that.
+            let now = STATE.with(|c| {
+                let mut g = c.borrow_mut();
+                let Some(st) = g.as_mut() else { return true };
+                st.cancelled.store(true, Ordering::Relaxed);
+                let done = st.demo || st.snap.lock().map_or(true, |s| s.finished);
+                if !done && st.closing.is_none() {
+                    st.closing = Some(Instant::now());
+                }
+                done
+            });
+            if now {
+                let _ = KillTimer(Some(h), TIMER_UI);
+                let _ = DestroyWindow(h);
+            } else {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
             return LRESULT(0);
         }
         WM_DESTROY => {
@@ -1221,6 +1515,7 @@ pub fn run() -> i32 {
 
     let mut is_move = false;
     let mut demo = false;
+    let mut demo_kind = String::new();
     let mut dest: Option<PathBuf> = None;
     let mut sources: Vec<PathBuf> = Vec::new();
     for a in std::env::args().skip(1) {
@@ -1228,6 +1523,9 @@ pub fn run() -> i32 {
             is_move = true;
         } else if a.eq_ignore_ascii_case("--demo") {
             demo = true;
+        } else if let Some(k) = a.strip_prefix("--demo=") {
+            demo = true;
+            demo_kind = k.to_string();
         } else if let Some(d) = a.strip_prefix("--to=") {
             dest = Some(PathBuf::from(d));
         } else if !a.starts_with('-') {
@@ -1341,6 +1639,7 @@ pub fn run() -> i32 {
             finished: false,
             cancelled: false,
             error: None,
+            ..Default::default()
         }
     } else {
         let from_label = sources[0]
@@ -1367,10 +1666,31 @@ pub fn run() -> i32 {
             finished: false,
             cancelled: false,
             error: None,
+            ..Default::default()
         }
     };
 
+    let mut init_snap = init_snap;
+    if demo {
+        let p = |n: &str, code, reason: &str| Problem { path: PathBuf::from(format!(r"C:\Users\you\Documents\{n}")), code, reason: reason.into() };
+        match demo_kind.as_str() {
+            "question" => init_snap.question = Some(p("Budget 2027.xlsx", 32, "Excel is using it")),
+            "failed" => {
+                init_snap.asking_again = true;
+                init_snap.failed = vec![
+                    p("Budget 2027.xlsx", 32, "Excel is using it"),
+                    p("holiday.mp4", 112, describe(112)),
+                    p("notes.txt", 5, describe(5)),
+                    p("backup.zip", 223, describe(223)),
+                    p("scan.pdf", 2, describe(2)),
+                    p("old.doc", 5, describe(5)),
+                ];
+            }
+            _ => {}
+        }
+    }
     let snap = Arc::new(Mutex::new(init_snap));
+    let reply = Arc::new(Mutex::new(None));
     if !is_demo {
         if let Some(d) = dest {
             spawn_transfer(
@@ -1382,6 +1702,7 @@ pub fn run() -> i32 {
                 Arc::clone(&cancelled),
                 Arc::clone(&live_bytes),
                 Arc::clone(&snap),
+                Arc::clone(&reply),
             );
         }
     }
@@ -1400,6 +1721,9 @@ pub fn run() -> i32 {
             cancelled,
             live_bytes,
             snap,
+            reply,
+            closing: None,
+            alerted: false,
             started_at: now,
             last_sample_t: now,
             last_sample_b: 0,

@@ -553,35 +553,106 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
         crate::shell::nightlight::open_settings();
         return;
     }
-    // Pictures, text files, and other types: honor user's explicit "Always" default first,
-    // then enabled AetherRS replacement apps, then silent ShellExecuteExW(NO_UI) -> AetherRS Open With picker.
-    let mut is_plain_file = false;
-    if args.is_none() {
-        let p = std::path::Path::new(target);
-        if p.is_file() {
-            record_opened_file(target);
-            let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-            is_plain_file = !matches!(
-                ext.as_str(),
-                "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr"
-            );
-            if is_plain_file {
-                if crate::files::openwith::open_with_user_default(HWND::default(), p) {
-                    return;
-                }
-                if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(target) {
-                    return;
-                }
-                if !crate::files::openwith::has_default_assoc(p) {
-                    let exe = crate::log::exe_dir().join("aetherfiles.exe");
-                    if exe.is_file() {
-                        let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
-                        return;
-                    }
-                }
+    // Files are looked at and started on a worker: a sleeping disk, a network folder or a slow virus scan must not
+    // hold the taskbar. What isn't a plain document comes back through `open_rest_deliver`.
+    if args.is_none() && crate::apps::is_disk_path(target) {
+        let t = target.to_string();
+        let msg = MSG.get().0 as isize;
+        launch_thread(move || {
+            if !open_document(&t) {
+                OPEN_REST.lock().unwrap_or_else(|e| e.into_inner()).push(t);
+                // SAFETY: posting to our message window; it fails harmlessly while the shell closes.
+                let _ = unsafe { PostMessageW(Some(HWND(msg as *mut std::ffi::c_void)), WM_W12_OPENREST, WPARAM(0), LPARAM(0)) };
             }
+        });
+        return;
+    }
+    open_rest(target, args);
+}
+
+/// Targets a worker handed back: programs, shortcuts, and paths that are not files.
+static OPEN_REST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn open_rest_deliver() {
+    let list = std::mem::take(&mut *OPEN_REST.lock().unwrap_or_else(|e| e.into_inner()));
+    for t in list {
+        open_rest(&t, None);
+    }
+}
+
+/// Run `f` on its own thread with COM, for calls into the shell that can take long.
+fn launch_thread(f: impl FnOnce() + Send + 'static) {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    let _ = std::thread::Builder::new().name("launch".into()).spawn(move || {
+        // SAFETY: COM is balanced on this thread.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+        f();
+        if com {
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
+/// Open a document with the user's default, an AetherRS app, or the Open With window. False when `target` is a
+/// program, a shortcut, or not a file at all. Runs on a worker thread: no shell state here.
+fn open_document(target: &str) -> bool {
+    let p = std::path::Path::new(target);
+    if !p.is_file() {
+        return false;
+    }
+    record_opened_file(target);
+    let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr") {
+        return false;
+    }
+    if crate::files::openwith::open_with_user_default(HWND::default(), p) {
+        return true;
+    }
+    if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(target) {
+        return true;
+    }
+    if crate::files::openwith::has_default_assoc(p) {
+        let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
+        // Without error boxes, so a stale default never opens Windows 11's broken OpenWith.exe.
+        if shell_exec_wait(target, None, dir.as_deref(), true) > 32 {
+            return true;
         }
     }
+    open_with_window(target);
+    true
+}
+
+fn open_with_window(target: &str) {
+    let exe = crate::log::exe_dir().join("aetherfiles.exe");
+    if exe.is_file() {
+        let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
+    }
+}
+
+/// `shell_exec` for a worker thread: Windows finishes the launch before this returns. Above 32 = started.
+fn shell_exec_wait(file: &str, params: Option<&str>, dir: Option<&str>, quiet: bool) -> isize {
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    let f = to_wide_z(file);
+    let p = params.map(to_wide_z);
+    let d = dir.map(to_wide_z);
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: if quiet { SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI } else { SEE_MASK_NOASYNC },
+        lpFile: pcw(&f),
+        lpParameters: opt_pcw(&p),
+        lpDirectory: opt_pcw(&d),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: every buffer lives until the call returns.
+    match unsafe { ShellExecuteExW(&mut sei) } {
+        Ok(()) => 33,
+        Err(_) => (sei.hInstApp.0 as isize).min(32),
+    }
+}
+
+/// Everything `shell_open_with` does for targets that are not documents. UI thread.
+fn open_rest(target: &str, args: Option<&str>) {
     // Built-in Windows apps replaced by switched-on AetherRS apps (Task Manager, Disk Cleanup, Notepad, Calculator, Clock).
     if crate::apps::open_builtin(target, args) {
         return;
@@ -596,37 +667,14 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     if SHELL_MODE.get() && shell_mode_open(target, args) {
         return;
     }
-    if is_plain_file {
-        // Use SEE_MASK_FLAG_NO_UI so broken/stale defaults never spawn broken Windows 11 OpenWith.exe.
-        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
-        let verb = to_wide_z("open");
-        let file_w = to_wide_z(target);
-        let dir = std::path::Path::new(target).parent().map(|d| to_wide_z(&d.to_string_lossy()));
-        let mut sei = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
-            lpVerb: pcw(&verb),
-            lpFile: pcw(&file_w),
-            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        if unsafe { ShellExecuteExW(&mut sei) }.is_err() {
-            let exe = crate::log::exe_dir().join("aetherfiles.exe");
-            if exe.is_file() {
-                let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
-            }
+    let (t, a) = (target.to_string(), args.map(str::to_string));
+    launch_thread(move || {
+        let r = shell_exec_wait(&t, a.as_deref(), None, false);
+        // SE_ERR_NOASSOC: AetherRS's own Open With window.
+        if r == 31 && a.is_none() && std::path::Path::new(&t).is_file() {
+            open_with_window(&t);
         }
-        return;
-    }
-    let r = shell_exec(None, target, args, None);
-    if r == 31 && args.is_none() && std::path::Path::new(target).is_file() {
-        // SE_ERR_NOASSOC: launch AetherRS's centered scrollable Open With picker directly.
-        let exe = crate::log::exe_dir().join("aetherfiles.exe");
-        if exe.is_file() {
-            let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
-        }
-    }
+    });
 }
 
 // ---------------------------------------------------------------- "needs Explorer" message and mode switching
