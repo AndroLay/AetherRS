@@ -220,6 +220,9 @@ fn feeds_deliver() {
     for f in FEEDS {
         if dirty & (1 << f as u32) != 0 {
             invalidate_widget_by_id(f.widget());
+            if f == Feed::Weather && super::state::BAR_WEATHER.get() {
+                bar_widget_repaint(super::state::IT_WEATHER);
+            }
         }
     }
     if dirty != 0 {
@@ -604,7 +607,7 @@ fn wg_visible(id: &str) -> bool {
     let ids = SLOT_IDS.borrow();
     let pills = PILLS.borrow();
     ids.iter().enumerate().any(|(slot, s)| {
-        s.as_deref() == Some(id)
+        s.as_deref().is_some_and(|s| wg_kind(s) == id)
             && pills.get(wg_slot_to_pill(slot) as usize).is_some_and(|p| !p.h.0.is_null() && p.shown && !widget_covered(p))
     })
 }
@@ -620,6 +623,9 @@ pub fn widgets_on_sample() {
     }
     for id in SAMPLED {
         invalidate_widget_by_id(id);
+    }
+    if super::state::BAR_STAT.get() {
+        bar_widget_repaint(super::state::IT_STAT);
     }
 }
 
@@ -754,14 +760,21 @@ mod tests {
     }
 
     #[test]
-    fn gallery_cards_never_overlap() {
-        let flags: Vec<bool> = (0..20).map(|i| i % 3 == 0).collect();
-        let (r, h) = gallery_grid(&flags, 560.0);
-        for a in 0..r.len() {
-            assert!(r[a][2] <= 560.5 && r[a][3] <= h + 0.5);
-            for b in a + 1..r.len() {
-                assert!(r[a][2] <= r[b][0] || r[b][2] <= r[a][0] || r[a][3] <= r[b][1] || r[b][3] <= r[a][1], "{a} {b}");
-            }
+    fn cards_on_the_shelf_never_overlap() {
+        let sizes = [(150.0, 150.0), (316.0, 150.0), (300.0, 420.0), (900.0, 60.0), (150.0, 0.0)];
+        let (row, all) = shelf_row(&sizes, 104.0, 96.0, 14.0);
+        for w in row.windows(2) {
+            assert!(w[0].0 + w[0].1 + 13.9 <= w[1].0, "{row:?}");
         }
+        assert!(row.iter().all(|c| c.1 >= 96.0 && c.1 <= 229.0));
+        assert!((row[4].0 + row[4].1 - all).abs() < 0.1);
+        assert_eq!(shelf_row(&[], 104.0, 96.0, 14.0), (vec![], 0.0));
+    }
+
+    #[test]
+    fn a_copy_is_the_same_kind_of_widget() {
+        assert_eq!(wg_kind("clock-2"), "clock");
+        assert_eq!(wg_kind("calendar"), "calendar");
+        assert_eq!(wg_kind("somebody-elses-2"), "somebody-elses-2");
     }
 }

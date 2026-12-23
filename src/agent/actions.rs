@@ -224,7 +224,6 @@ pub fn close(window: i64, tab: Option<i64>) -> Outcome {
 pub const APPS: &[(&str, &str)] = &[
     ("files", "aetherfiles.exe"),
     ("notepad", "aethernotepad.exe"),
-    ("paint", "aetherpaint.exe"),
     ("photos", "aetherphotos.exe"),
     ("media", "aethermedia.exe"),
     ("calculator", "aethercalc.exe"),
@@ -253,7 +252,7 @@ pub fn open_app(name: &str, arg: Option<&str>) -> Outcome {
             }
             format!("--page={page}")
         }
-        ("files" | "notepad" | "paint" | "photos" | "media", Some(p)) => {
+        ("files" | "notepad" | "photos" | "media", Some(p)) => {
             quoted(&existing(p)?.to_string_lossy())
         }
         (_, Some(_)) => return Err(format!("{key} does not open files")),

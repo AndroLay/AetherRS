@@ -280,6 +280,9 @@ pub fn shell_mode_start() {
         log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
     } else {
         super::compat_desktop::publish(desk);
+        if super::prelude::ini_int("shell", "uwphost", 1) != 0 {
+            super::compat_immersive::publish();
+        }
     }
     super::uwp_watch::start();
 }
@@ -316,6 +319,7 @@ pub fn shell_mode_stop() {
     super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
     super::uwp_host::uwp_host_on_exit();
     super::compat_desktop::withdraw();
+    super::compat_immersive::withdraw();
     hotkeys_stop();
     tasks_stop();
     super::desk_icons::desk_icons_clear();

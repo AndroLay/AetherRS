@@ -818,6 +818,7 @@ fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
 /// C++ Shutdown. Urutan langkah sama dengan C. Dipanggil dari WM_DESTROY / akhir wWinMain.
 pub fn shutdown_app() {
     log("exit: shutdown_app started");
+    super::personal::stop();
     QUITTING.set(true);
     kill_timer(T_START_TRIM);
     kb_hook_stop();
@@ -1409,7 +1410,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETMODE => {
             let mode = wp.0 as i32;
-            if (MODE_SEGMENTED..=MODE_CLASSIC).contains(&mode) && mode != MODE.get() {
+            if (MODE_SEGMENTED..=super::state::MODE_SPLIT).contains(&mode) && mode != MODE.get() {
                 set_mode(mode);
             }
             return LRESULT(0);
@@ -1578,6 +1579,8 @@ pub fn w_win_main() -> i32 {
             MODE_DOCK
         } else if has("classic") {
             MODE_CLASSIC
+        } else if has("split") {
+            super::state::MODE_SPLIT
         } else {
             MODE_SEGMENTED
         };
@@ -1858,6 +1861,7 @@ pub fn w_win_main() -> i32 {
     HK_WEV_LOC.set(hook(0x000A, EVENT_SYSTEM_MOVESIZEEND)); // EVENT_SYSTEM_MOVESIZESTART..MOVESIZEEND
     HK_WEV_LIFE.set(hook(0x8001, 0x8002)); // EVENT_OBJECT_DESTROY..SHOW
     kb_hook_start();
+    super::personal::reload();
     set_timer(T_START_TRIM, 5000);
 
     // C++ 5247-5259: mode shell atau taskbar native, dok, flyout, jendela animasi, dan tampilan awal.

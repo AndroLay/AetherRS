@@ -41,7 +41,7 @@ Turn it off in Settings > File Explorer > **Open folders from other apps**.
 | Clock | list, timer, alarm |
 | Media (any player) | status, play, pause, next, previous, seek, info |
 | Volume | list, set, mute, for the PC or one app |
-| Photos and Paint | info; export: convert, resize, turn into a new file |
+| Photos | info; export: convert, resize, turn into a new file |
 | Snipping Tool | capture the screen or one window; the notch tells the user |
 | Camera | open; only the user takes pictures |
 | Windows | list, arrange |

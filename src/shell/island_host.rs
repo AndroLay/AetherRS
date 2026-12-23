@@ -499,7 +499,8 @@ fn ingest_line(line: &str, client_pid: u32) {
 
 fn pipe_loop() {
     let pipe_w = to_wide_z(PIPE_NAME);
-    let sec = CurrentUserPipeSec::build();
+    // Without the list of who may send, Windows' default rights would apply: rather no pipe at all.
+    let Some(sec) = CurrentUserPipeSec::build() else { return };
     loop {
         let h: HANDLE = unsafe {
             CreateNamedPipeW(
@@ -510,7 +511,7 @@ fn pipe_loop() {
                 0,
                 MAX_ISLAND_LINE_BYTES as u32,
                 0,
-                sec.as_ref().map(|s| s.as_ptr()),
+                Some(sec.as_ptr()),
             )
         };
         if h.is_invalid() {
@@ -523,19 +524,7 @@ fn pipe_loop() {
         if connected {
             let mut client_pid = 0u32;
             let _ = unsafe { GetNamedPipeClientProcessId(h, &mut client_pid) };
-            let mut acc = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let mut got = 0u32;
-                let ok = unsafe { ReadFile(h, Some(&mut chunk), Some(&mut got), None) }.is_ok();
-                if !ok || got == 0 {
-                    break;
-                }
-                if acc.len().saturating_add(got as usize) > MAX_ISLAND_LINE_BYTES * 2 {
-                    break;
-                }
-                acc.extend_from_slice(&chunk[..got as usize]);
-            }
+            let acc = crate::shell_ipc::read_client(h, MAX_ISLAND_LINE_BYTES * 2, crate::shell_ipc::CLIENT_MS);
             if let Ok(text) = std::str::from_utf8(&acc) {
                 for line in text.lines() {
                     ingest_line(line, client_pid);

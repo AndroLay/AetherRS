@@ -43,12 +43,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
+    DestroyWindow, EnumWindows, FindWindowExW, GetClassNameW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
     SetTimer, WM_CLOSE, WM_USER,
 };
 
 /// CLSID_ImmersiveShell: registered at run time only by the shell Explorer (no registry entry).
-const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xc2f03a33_21f5_47fa_b4bb_156362a2f239);
+pub const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xc2f03a33_21f5_47fa_b4bb_156362a2f239);
 /// Explorer's own "exit" message to Shell_TrayWnd (also used by aetherboot `MSG_SWITCH`).
 const MSG_EXIT_EXPLORER: u32 = WM_USER + 436;
 
@@ -68,6 +68,9 @@ const READY_TIMEOUT_MS: u64 = 30_000;
 const EXIT_WAIT_MS: u64 = 15_000;
 /// Longest time SetShellWindow is retried after Explorer left.
 const SHELL_RETRY_MS: u64 = 20_000;
+
+/// A dialog that was asked for but not recognised keeps Explorer this long: typing a password takes time.
+const DIALOG_WAIT_MS: u64 = 5 * 60_000;
 
 const EV_REQUEST: usize = 1;
 const EV_READY: usize = 2;
@@ -131,6 +134,11 @@ static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// Explorer runs as the hidden shell (Releasing..Retaking). Readable from any thread.
 static EXPLORER_UP: AtomicBool = AtomicBool::new(false);
+/// The state above for other threads (compat_immersive.rs).
+static IS_READY: AtomicBool = AtomicBool::new(false);
+static IS_OFF: AtomicBool = AtomicBool::new(true);
+/// Tick until which Explorer stays for a Windows dialog that has not been seen yet; 0 = no dialog asked for.
+static DIALOG_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_HAD_WINDOW: AtomicBool = AtomicBool::new(true);
 /// Tick until which folder windows of a replacement Explorer are closed.
 static CLEAN_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -152,6 +160,9 @@ fn host() -> Host {
 }
 
 fn set_host(h: Host) {
+    // Nothing waits for Explorer to go while the desktop is still being taken back.
+    IS_READY.store(h.st == St::Ready, Ordering::Release);
+    IS_OFF.store(h.st == St::Off && h.shell_pending == 0, Ordering::Release);
     HOST.set(h);
 }
 
@@ -205,6 +216,21 @@ pub(crate) fn uwp_host_submit(job: HkLaunchJob) {
 /// Start the hidden Explorer without an app of our own to open (any thread).
 pub fn uwp_host_rescue() {
     post(EV_RESCUE, 0);
+}
+
+/// Explorer is there and answers. Any thread.
+pub fn uwp_host_ready() -> bool {
+    IS_READY.load(Ordering::Acquire)
+}
+
+/// No Explorer, and AetherRS holds the desktop: a new session can begin. Any thread.
+pub fn uwp_host_off() -> bool {
+    IS_OFF.load(Ordering::Acquire)
+}
+
+/// A Windows dialog (sign-in, pairing, sharing) is about to open: Explorer stays until it is closed. Any thread.
+pub fn uwp_host_expect_dialog() {
+    DIALOG_UNTIL.store(now() + DIALOG_WAIT_MS, Ordering::Release);
 }
 
 /// Did the last hosting session show an app window? Any thread.
@@ -386,6 +412,7 @@ fn begin() {
     };
     EXPLORER_UP.store(true, Ordering::Relaxed);
     drop_tray_host();
+    super::compat_immersive::withdraw(); // before Explorer starts: it registers the same class
     super::compat_desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
     release_taskman();
     h.st = St::Releasing;
@@ -728,6 +755,39 @@ fn uwp_windows_open() -> bool {
     false
 }
 
+/// Window classes of Windows' own dialogs: sign-in and pairing, the password prompt, and dialogs over an app.
+pub fn is_dialog_class(class: &str) -> bool {
+    matches!(class, "Windows.UI.Core.CoreWindow" | "Credential Dialog Xaml Host" | "Shell_Dialog" | "Shell_SystemDialog")
+}
+
+/// A visible Windows dialog. Only asked while a session was started for one.
+fn dialog_open() -> bool {
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+        let mut name = [0u16; 64];
+        // SAFETY: h comes from EnumWindows; the buffers live for the calls; lp points at the caller's bool.
+        unsafe {
+            if !IsWindowVisible(h).as_bool() {
+                return true.into();
+            }
+            let n = GetClassNameW(h, &mut name).max(0) as usize;
+            if !is_dialog_class(&String::from_utf16_lossy(&name[..n])) {
+                return true.into();
+            }
+            let mut cloaked: u32 = 0;
+            let r = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut std::ffi::c_void, 4);
+            if r.is_ok() && cloaked != 0 {
+                return true.into();
+            }
+            *(lp.0 as *mut bool) = true;
+        }
+        false.into()
+    }
+    let mut found = false;
+    // SAFETY: found outlives the call. The error only says that the search was stopped early.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut bool as isize)) };
+    found
+}
+
 /// Close File Explorer windows (CabinetWClass) of Explorer process `pid` (restored folder windows, or the
 /// window a non-shell Explorer opens). Our own File Explorer uses a different class.
 fn close_cabinet_windows(pid: u32) {
@@ -819,13 +879,17 @@ fn ready_tick(mut h: Host, t: u64) {
         return;
     }
     h.last_scan = t;
-    if uwp_windows_open() {
+    let dialog = DIALOG_UNTIL.load(Ordering::Acquire);
+    if uwp_windows_open() || (dialog != 0 && dialog_open()) {
         h.seen = true;
         h.last_uwp = t;
     }
     set_host(h);
     let busy = IN_FLIGHT.load(Ordering::SeqCst) != 0 || !queue_empty();
     if busy {
+        return;
+    }
+    if !h.seen && t < dialog {
         return;
     }
     let idle = if h.seen {
@@ -841,6 +905,7 @@ fn ready_tick(mut h: Host, t: u64) {
 fn stop() {
     let tray = tray_wnd();
     LAST_HAD_WINDOW.store(host().seen, Ordering::Relaxed);
+    DIALOG_UNTIL.store(0, Ordering::Release);
     log("UWP host: no Windows app open; asking the hidden Explorer to exit");
     set_state(St::Stopping);
     // Dismiss any cloaked/prelaunched UWP splash frames before Explorer drops DWM_CLOAKED_SHELL.
@@ -901,6 +966,7 @@ fn shell_pending_tick() {
         set_host(h);
         arrange_hide_minimized();
         super::compat_desktop::publish(desk);
+        super::compat_immersive::publish();
         log("UWP host: AetherRS desktop is the shell window again");
         return;
     }

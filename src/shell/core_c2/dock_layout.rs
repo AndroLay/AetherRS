@@ -368,10 +368,38 @@ pub fn wg_scale(pi: i32) -> f32 {
 }
 
 /// Sumber: BarH (:1524).
+/// The dock look: one floating capsule with the apps (Dock, and the lower part of "Top bar and dock").
+pub fn dock_look() -> bool {
+    matches!(MODE.get(), MODE_DOCK | super::state::MODE_SPLIT)
+}
+
+/// Are Start and the tray at the top of the screen? Panels then open downward.
+pub fn bar_on_top() -> bool {
+    super::state::BAR_TOP.get() && MODE.get() != super::state::MODE_SPLIT || MODE.get() == super::state::MODE_SPLIT
+}
+
+/// Height of the slim upper bar of "Top bar and dock".
+pub fn slim_h() -> i32 {
+    s(if SMALL.get() { 32.0 } else { 38.0 })
+}
+
+/// Screen space kept free for the taskbar: (at the top, at the bottom).
+pub fn reserved() -> (i32, i32) {
+    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
+    let one = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
+    if MODE.get() == super::state::MODE_SPLIT {
+        (slim_h(), floating)
+    } else if bar_on_top() {
+        (one, 0)
+    } else {
+        (0, one)
+    }
+}
+
 pub fn bar_h() -> i32 {
     let v: i32 = if SMALL.get() {
         BAR_H_SMALL
-    } else if MODE.get() == MODE_DOCK {
+    } else if dock_look() {
         60
     } else if MODE.get() == MODE_SEGMENTED {
         BAR_H_SEG
@@ -397,7 +425,7 @@ pub fn slot_w() -> f32 {
 pub fn tray_w() -> f32 {
     let v: i32 = if SMALL.get() {
         TRAY_SLOT_SMALL
-    } else if MODE.get() == MODE_DOCK {
+    } else if dock_look() {
         36
     } else if MODE.get() == MODE_SEGMENTED {
         33
@@ -460,6 +488,25 @@ pub fn net_slot_w() -> f32 {
     tray_w()
 }
 
+/// Longest name shown next to an icon.
+const LABEL_MAX: f32 = 132.0;
+
+/// Name to show next to the icon of app `i`: only when names are on and the app is running.
+pub fn app_label(i: i32) -> Option<String> {
+    if !super::state::APP_LABELS.get() {
+        return None;
+    }
+    APPS.borrow().get(i as usize).filter(|a| !a.wins.is_empty() && !a.name.is_empty()).map(|a| a.name.clone())
+}
+
+/// Width of an app on the taskbar: the icon, and its name when that is shown.
+fn app_w(i: i32, slot: f32) -> f32 {
+    app_label(i).map_or(slot, |n| {
+        let _own = crate::lang::raw(); // names of programs are not translated
+        (slot + measure_text(&n, TF_TRAY.borrow().as_ref()).min(sf(LABEL_MAX)) + sf(8.0)).ceil()
+    })
+}
+
 /// Sumber: `BuildBottom` (:1548). Mengisi item dok bawah sesuai mode dan daftar app.
 pub fn build_bottom() {
     let seg = MODE.get() == MODE_SEGMENTED;
@@ -470,7 +517,9 @@ pub fn build_bottom() {
     if SEARCH.get() {
         add_item(IT_SEARCH, -1, gs, slot);
     }
-    add_item(IT_TASKVIEW, -1, gs, slot);
+    if super::state::BAR_TASKVIEW.get() {
+        add_item(IT_TASKVIEW, -1, gs, slot);
+    }
     let napps = apps_count();
     if seg {
         // 3-Island Floating Segmented Taskbar:
@@ -481,35 +530,43 @@ pub fn build_bottom() {
         for i in 0..napps {
             let (pin, nw) = app_pin_nw(i);
             if pin >= 0 || (nw > 0 && !seg_split) {
-                add_item(IT_APP, i, G_LEFT, slot);
+                add_item(IT_APP, i, G_LEFT, app_w(i, slot));
             }
         }
         if seg_split {
             for i in 0..napps {
                 let (pin, nw) = app_pin_nw(i);
                 if pin < 0 && nw > 0 {
-                    add_item(IT_APP, i, super::state::G_RUN, slot);
+                    add_item(IT_APP, i, super::state::G_RUN, app_w(i, slot));
                 }
             }
         }
     } else {
         // satu deret aplikasi mengikuti urutan (bisa digeser).
         // 2026-11-15 Dock: aplikasi berjalan yang tidak disematkan dipisah garis (G_RUN), seperti dok macOS.
-        let dock_split = MODE.get() == MODE_DOCK && super::core_c1::ini_int("shell", "dockrun", 1) != 0;
+        let dock_split = dock_look() && super::core_c1::ini_int("shell", "dockrun", 1) != 0;
         for i in 0..napps {
             let (pin, nw) = app_pin_nw(i);
             if pin >= 0 || (nw > 0 && !dock_split) {
-                add_item(IT_APP, i, G_LEFT, slot);
+                add_item(IT_APP, i, G_LEFT, app_w(i, slot));
             }
         }
         if dock_split {
             for i in 0..napps {
                 let (pin, nw) = app_pin_nw(i);
                 if pin < 0 && nw > 0 {
-                    add_item(IT_APP, i, super::state::G_RUN, slot);
+                    add_item(IT_APP, i, super::state::G_RUN, app_w(i, slot));
                 }
             }
         }
+    }
+    // Widgets on the taskbar. Fixed widths, so nothing moves when a number changes.
+    if super::state::BAR_STAT.get() {
+        let w = measure_text("100%", TF_XS.borrow().as_ref()) + measure_text("RAM", TF_XS.borrow().as_ref());
+        add_item(super::state::IT_STAT, -1, G_TRAY, w + sf(24.0));
+    }
+    if super::state::BAR_WEATHER.get() {
+        add_item(super::state::IT_WEATHER, -1, G_TRAY, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0));
     }
     add_item(IT_CHEV, -1, G_TRAY, sf(if SMALL.get() { 24.0 } else { 28.0 }));
     add_item(IT_NET, -1, G_TRAY, net_slot_w());
@@ -583,8 +640,10 @@ pub fn place_bottom() {
     let my_bot = mon.bottom;
     let mode = MODE.get();
     let h = bar_h();
-    let y = my_bot - s(if mode == MODE_DOCK { 12.0 } else { MARGIN_B as f32 }) - h;
-    let pad = sf(if mode == MODE_DOCK { 10.0 } else { PILL_PAD as f32 });
+    let split = mode == super::state::MODE_SPLIT;
+    let margin = s(if dock_look() { 12.0 } else { MARGIN_B as f32 });
+    let y = if bar_on_top() && !split { mon.top + margin } else { my_bot - margin - h };
+    let pad = sf(if dock_look() { 10.0 } else { PILL_PAD as f32 });
     let gap = sf(GAP as f32);
     let gc = G_COUNT as usize;
     let mut gw = [0.0f32; G_COUNT as usize];
@@ -609,7 +668,7 @@ pub fn place_bottom() {
             let mut pills = PILLS.borrow_mut();
             let p0 = &mut pills[0];
             p0.x = mx;
-            p0.y = my_bot - h;
+            p0.y = if bar_on_top() { mon.top } else { my_bot - h };
             p0.w = sw;
             p0.ht = h;
             p0.want = true;
@@ -626,7 +685,7 @@ pub fn place_bottom() {
         if nb > 1 {
             block += gapc * (nb - 1) as f32;
         }
-        let mut ix = ((sw as f32 - block) / 2.0).floor();
+        let mut ix = if super::state::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor() };
         let mut k = 0usize;
         for g in 0..G_TRAY as usize {
             if !has[g] {
@@ -728,6 +787,23 @@ pub fn place_bottom() {
         }
         return;
     }
+    if split {
+        // The slim bar: Start, search, and task view on the left, the tray and the clock on the right.
+        {
+            let mut pills = PILLS.borrow_mut();
+            let p = &mut pills[2];
+            (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, slim_h(), true);
+        }
+        place_group(G_NOTE, 2, sf(8.0));
+        place_group(G_TRAY, 2, sw as f32 - sf(8.0) - gw[G_TRAY as usize]);
+        // They are placed; the dock below only has the apps.
+        for g in [G_NOTE, G_TRAY] {
+            has[g as usize] = false;
+        }
+        if !has.contains(&true) {
+            return;
+        }
+    }
     // Dock: satu kapsul; garis pemisah setelah tombol sistem dan sebelum tray (desain)
     let sepw = sf(17.0);
     let gapg = sf(2.0);
@@ -785,7 +861,7 @@ pub fn place_top() {
     pills_ensure();
     let mon = super::monitors::target_monitor().monitor;
     let mx = mon.left;
-    let my = mon.top;
+    let my = mon.top + reserved().0;
     let sw = (mon.right - mon.left).max(640);
     let sh = (mon.bottom - mon.top).max(480);
     let m = s(22.0);
@@ -825,14 +901,15 @@ pub fn place_top() {
                 p.w = s(392.0);
                 p.ht = s(84.0);
                 p.x = sw - m - p.w;
-                p.y = m;
+                p.y = my + m;
                 p.want = true;
                 let ctl = sf(34.0) + sf(42.0) + sf(34.0) + sf(12.0);
                 it.pill = P_MEDIA;
                 it.x = 0.0;
                 it.w = p.w as f32 - ctl;
                 x = it.w;
-            } else if it.ty > IT_MEDIA_MAIN {
+            } else if it.ty > IT_MEDIA_MAIN && it.group < 0 {
+                // Only the media buttons; items of the tray also have higher numbers.
                 it.pill = P_MEDIA;
                 it.x = x;
                 x += it.w;
@@ -1030,6 +1107,7 @@ pub fn apply_pills(repaint: bool) {
     if DESK_Z_DIRTY.get() {
         pills_to_desk(None); // sebelum pil pertama kali tampil
     }
+    super::personal::on_fullscreen(FULLSCREEN.get());
     let mut repaint = repaint;
     for i in 0..MAXPILLS {
         let iu = i as usize;
@@ -1076,6 +1154,7 @@ pub fn apply_pills(repaint: bool) {
     widgets_visibility();
     glow_update();
     notch_sync();
+    super::mirror::arrange();
 }
 
 /// Sumber: `InvalidatePills` (aethershell.cpp:1757). Menggambar ulang pil yang sedang tampil.

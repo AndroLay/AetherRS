@@ -2,6 +2,7 @@
 //! Its COM interface is used, not its command line: no window, no text to take apart, real progress.
 
 use super::winget_api::Microsoft::Management::Deployment as wg;
+use super::Work;
 use windows::core::{Interface, GUID};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
 
@@ -127,16 +128,18 @@ pub fn check() -> Result<Vec<AppUpdate>, String> {
     Ok(v)
 }
 
-/// Progress of one update for the row text.
-pub fn progress_text(state: i32, download: f64, install: f64) -> String {
-    let pct = |v: f64| (v.clamp(0.0, 1.0) * 100.0).round() as u32;
+/// Progress of one update for its row. `size` in bytes, 0 = not known.
+pub fn progress(state: i32, download: f64, size: u64, install: f64) -> Work {
+    let part = |v: f64| (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
+    let work = |text: String, part: Option<u16>, can_pause: bool| Work { text, part, can_pause };
     match state {
-        0 => "Waiting…".into(),
-        1 => format!("Downloading, {}%", pct(download)),
-        2 if install > 0.0 && install < 1.0 => format!("Installing, {}%", pct(install)),
-        2 => "Installing…".into(),
-        3 => "Finishing…".into(),
-        _ => "Done".into(),
+        0 => work("Waiting…".into(), None, true),
+        1 => work(super::download_text(part(download), size), Some(part(download)), true),
+        // An installer that is stopped halfway could leave a broken app behind.
+        2 if install > 0.0 && install < 1.0 => work(format!("Installing, {}%", (install * 100.0).round() as u32), Some(part(install)), false),
+        2 => work("Installing…".into(), None, false),
+        3 => work("Finishing…".into(), Some(1000), false),
+        _ => work("Done".into(), Some(1000), false),
     }
 }
 
@@ -160,11 +163,18 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
     }
 }
 
-/// Result of one update: Ok(true) = done, but the PC must restart.
-pub type Outcome = Result<bool, String>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// `restart`: the PC must restart to finish.
+    Done { restart: bool },
+    Paused,
+}
 
-/// Update the apps with these ids one after the other. `say(id, text)` gets the progress, `end(id, outcome)` the result.
-pub fn upgrade(ids: &[String], say: impl Fn(&str, String) + Send + Sync + 'static, end: impl Fn(&str, Outcome)) {
+pub type Outcome = Result<End, String>;
+
+/// Update the apps with these ids one after the other. `begin(id)` says whether its turn still counts, `stop()` whether
+/// the one in work should pause, `say(id, work)` gets the progress and `end(id, outcome)` the result.
+pub fn upgrade(ids: &[String], begin: impl Fn(&str) -> bool, stop: impl Fn() -> bool, say: impl Fn(&str, Work) + Send + Sync + 'static, end: impl Fn(&str, Outcome)) {
     let _com = Com::start();
     let say = std::sync::Arc::new(say);
     let start = || -> Result<(wg::PackageManager, Vec<wg::CatalogPackage>), String> {
@@ -174,32 +184,50 @@ pub fn upgrade(ids: &[String], say: impl Fn(&str, String) + Send + Sync + 'stati
     };
     let (m, all) = match start() {
         Ok(v) => v,
-        Err(e) => return ids.iter().for_each(|id| end(id, Err(e.clone()))),
+        Err(e) => return ids.iter().filter(|id| begin(id)).for_each(|id| end(id, Err(e.clone()))),
     };
     for id in ids {
+        if !begin(id) {
+            continue;
+        }
         let Some(p) = all.iter().find(|p| p.Id().map(|x| x.to_string() == *id).unwrap_or(false)) else {
             end(id, Err("No longer installed".into()));
             continue;
         };
-        end(id, upgrade_one(&m, p, id, say.clone()));
+        end(id, upgrade_one(&m, p, id, &stop, say.clone()));
     }
 }
 
-fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, id: &str, say: std::sync::Arc<impl Fn(&str, String) + Send + Sync + 'static>) -> Outcome {
+fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, id: &str, stop: &impl Fn() -> bool, say: std::sync::Arc<impl Fn(&str, Work) + Send + Sync + 'static>) -> Outcome {
     let text = |e: windows::core::Error| why_failed(wg::InstallResultStatus::InternalError, e.code().0 as u32, 0);
     let opt: wg::InstallOptions = make(&CLSID_INSTALL).map_err(text)?;
     let op = m.UpgradePackageAsync(p, &opt).map_err(text)?;
     let who = id.to_string();
     let _ = op.SetProgress(&windows_future::AsyncOperationProgressHandler::new(
         move |_, pr: windows::core::Ref<'_, wg::InstallProgress>| {
-            say(&who, progress_text(pr.State.0, pr.DownloadProgress, pr.InstallationProgress));
+            say(&who, progress(pr.State.0, pr.DownloadProgress, pr.BytesRequired, pr.InstallationProgress));
             Ok(())
         },
     ));
-    let r = op.get().map_err(text)?;
+    let mut stopped = false;
+    while op.Status().map_err(text)? == windows_future::AsyncStatus::Started {
+        if !stopped && stop() {
+            stopped = true;
+            let _ = op.Cancel();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    if stopped && op.Status().map_err(text)? == windows_future::AsyncStatus::Canceled {
+        return Ok(End::Paused);
+    }
+    let r = op.GetResults().map_err(text)?;
     let status = r.Status().map_err(text)?;
     if status == wg::InstallResultStatus::Ok {
-        return Ok(r.RebootRequired().unwrap_or(false));
+        return Ok(End::Done { restart: r.RebootRequired().unwrap_or(false) });
+    }
+    // It stopped, but calls that a failure.
+    if stopped && status == wg::InstallResultStatus::DownloadError {
+        return Ok(End::Paused);
     }
     Err(why_failed(status, r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0), r.InstallerErrorCode().unwrap_or(0)))
 }

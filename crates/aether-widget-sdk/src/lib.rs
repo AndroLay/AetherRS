@@ -17,6 +17,8 @@
 
 use std::io::Write;
 
+pub mod edit;
+
 /// Local Windows Named Pipe endpoint listened to by the AetherRS desktop widget host.
 pub const PIPE_NAME: &str = r"\\.\pipe\aether-widgets";
 

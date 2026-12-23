@@ -2,6 +2,7 @@
 //! Replaces Windows `cleanmgr.exe` and Storage usage with a Win11 Mica UI, live background scan,
 //! mandatory confirmation modal before any deletion, and drive storage breakdown.
 
+pub mod map;
 pub mod scan;
 
 use std::cell::RefCell;
@@ -32,6 +33,11 @@ const CLASS: &str = "AetherRSCleanup";
 const WM_SCAN_CATS: u32 = WM_APP + 1;
 const WM_SCAN_STORAGE: u32 = WM_APP + 2;
 const WM_CLEAN_DONE: u32 = WM_APP + 3;
+const WM_MAP: u32 = WM_APP + 4;
+/// While the disk is read, the number in the text goes on.
+const T_MAP: usize = 7;
+/// Reading of the map with this number may go on.
+static MAP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -46,6 +52,7 @@ fn accent_color() -> Color {
 enum Tab {
     Cleanup,
     Storage,
+    Map,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +62,10 @@ enum Hit {
     Tab(Tab),
     Row(usize),
     OpenBucket(usize),
+    /// A box of the disk map; one folder up; show the folder in File Explorer.
+    MapBox(usize),
+    MapUp,
+    MapShow,
     SelectAll,
     SelectNone,
     Rescan,
@@ -98,6 +109,11 @@ struct AppState {
     cats_out: Arc<Mutex<Option<CatsPayload>>>,
     storage_out: Arc<Mutex<Option<StoragePayload>>>,
     clean_out: Arc<Mutex<Option<CleanReport>>>,
+    /// The disk map: what was read, of which drive, and the folder shown.
+    map: Option<map::Node>,
+    map_drive: Option<usize>,
+    map_way: Vec<usize>,
+    map_out: Arc<Mutex<Option<(u64, map::Node)>>>,
     tracking: bool,
     msg_settings: u32,
 }
@@ -184,11 +200,123 @@ impl AppState {
         });
     }
 
+    /// Read the chosen drive for the map, unless that has been done. Only when the tab is opened: it takes a while.
+    fn start_map(&mut self, again: bool) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(d) = self.drives.get(self.drive_idx) else { return };
+        if self.map_drive == Some(self.drive_idx) && !again {
+            return;
+        }
+        self.map_drive = Some(self.drive_idx);
+        self.map = None;
+        self.map_way.clear();
+        let gen = MAP_GEN.fetch_add(1, SeqCst) + 1;
+        let root = self.sandbox.clone().unwrap_or_else(|| PathBuf::from(&d.root));
+        let (out, raw) = (Arc::clone(&self.map_out), self.hwnd.0 as usize);
+        std::thread::spawn(move || {
+            let n = map::read(&root, &|| MAP_GEN.load(SeqCst) == gen);
+            if MAP_GEN.load(SeqCst) == gen {
+                if let Ok(mut g) = out.lock() {
+                    *g = Some((gen, n));
+                }
+                // SAFETY: a window that is gone makes the call fail.
+                let _ = unsafe { PostMessageW(Some(HWND(raw as *mut _)), WM_MAP, WPARAM(0), LPARAM(0)) };
+            }
+        });
+        // SAFETY: timer of our own window.
+        unsafe { SetTimer(Some(self.hwnd), T_MAP, 400, None) };
+    }
+
+    fn paint_map(&mut self, c: &Canvas, r: Rect, text: Color, sub: Color, btn: (Color, Color)) {
+        let f_body = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
+        let f_small = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, self.scale);
+        let Some(root) = &self.map else {
+            let got = scan::fmt_bytes(map::BYTES.load(std::sync::atomic::Ordering::Relaxed));
+            let line = Rect { left: r.left + 16.0, top: r.top + 14.0, right: r.right - 16.0, bottom: r.top + 40.0 };
+            return c.text(&format!("Reading the disk: {got} so far"), &f_body, line, sub);
+        };
+        let Some(n) = map::at(root, &self.map_way) else { return };
+        // Where we are, and the ways out.
+        let row = Rect { left: r.left + 12.0, top: r.top + 10.0, right: r.right - 12.0, bottom: r.top + 38.0 };
+        let mut x = row.left;
+        if !self.map_way.is_empty() {
+            let b = Rect { left: x, top: row.top, right: x + 64.0, bottom: row.bottom };
+            c.fill(b, 6.0, if self.hover == Hit::MapUp { btn.1 } else { btn.0 });
+            c.text("Back", &f_btn, b, text);
+            self.hits.push((b, Hit::MapUp));
+            x = b.right + 12.0;
+        }
+        let show = Rect { left: row.right - 132.0, top: row.top, right: row.right, bottom: row.bottom };
+        c.fill(show, 6.0, if self.hover == Hit::MapShow { btn.1 } else { btn.0 });
+        c.text("Open folder", &f_btn, show, text);
+        self.hits.push((show, Hit::MapShow));
+        let place = map::path(root, &self.map_way).to_string_lossy().into_owned();
+        let size = scan::fmt_bytes(n.bytes);
+        let sw = c.text_w(&size, &f_body) + 6.0;
+        c.text(&size, &f_body, Rect { left: show.left - 14.0 - sw, top: row.top + 4.0, right: show.left - 10.0, bottom: row.bottom }, text);
+        c.text(crate::lang::keep(&place), &f_body, Rect { left: x, top: row.top + 4.0, right: show.left - 24.0 - sw, bottom: row.bottom }, text);
+        // The box under the mouse is named below the map: small boxes have no room for a name.
+        let foot = Rect { left: row.left, top: r.bottom - 26.0, right: row.right, bottom: r.bottom - 6.0 };
+        let hint = match self.hover {
+            Hit::MapBox(i) if n.kids.get(i).is_some() => {
+                let k = &n.kids[i];
+                let part = k.bytes as f64 * 100.0 / n.bytes.max(1) as f64;
+                format!("{}: {} ({part:.0}%)", k.name, scan::fmt_bytes(k.bytes))
+            }
+            _ => "Click a folder to look inside. Nothing can be deleted here.".into(),
+        };
+        c.text(&hint, &f_small, foot, sub);
+        let m = [row.left, row.bottom + 10.0, row.right, foot.top - 6.0];
+        let sizes: Vec<u64> = n.kids.iter().map(|k| k.bytes).collect();
+        for (i, (k, b)) in n.kids.iter().zip(map::boxes(&sizes, m)).enumerate() {
+            let q = Rect { left: b[0] + 1.0, top: b[1] + 1.0, right: b[2] - 1.0, bottom: b[3] - 1.0 };
+            let (w, h) = (q.right - q.left, q.bottom - q.top);
+            if w < 2.0 || h < 2.0 {
+                continue;
+            }
+            let (cr, cg, cb) = map::hue(&k.name, k.folder);
+            c.fill(q, 5.0_f32.min(w * 0.25).min(h * 0.25), rgba(cr, cg, cb, if self.hover == Hit::MapBox(i) { 1.0 } else { 0.82 }));
+            let white = rgba(255, 255, 255, 1.0);
+            if w > 62.0 && h > 24.0 {
+                c.text(crate::lang::keep(&k.name), &f_body, Rect { left: q.left + 8.0, top: q.top + 5.0, right: q.right - 6.0, bottom: q.top + 24.0 }, white);
+            }
+            if w > 62.0 && h > 44.0 {
+                c.text(&scan::fmt_bytes(k.bytes), &f_small, Rect { left: q.left + 8.0, top: q.top + 23.0, right: q.right - 6.0, bottom: q.top + 40.0 }, rgba(255, 255, 255, 0.86));
+            }
+            self.hits.push((q, Hit::MapBox(i)));
+        }
+    }
+
+    fn map_click(&mut self, h: Hit) {
+        match h {
+            Hit::MapUp => {
+                self.map_way.pop();
+            }
+            Hit::MapBox(i) => {
+                let inside = self.map.as_ref().and_then(|r| map::at(r, &self.map_way)).and_then(|n| n.kids.get(i)).is_some_and(|k| k.folder && !k.kids.is_empty());
+                if inside {
+                    self.map_way.push(i);
+                }
+            }
+            Hit::MapShow => {
+                if let Some(r) = &self.map {
+                    let p = to_wide_z(&map::path(r, &self.map_way).to_string_lossy());
+                    // SAFETY: the text lives for the call.
+                    unsafe { ShellExecuteW(None, windows::core::w!("open"), pcw(&p), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+                }
+            }
+            _ => {}
+        }
+        self.hover = Hit::None;
+    }
+
     fn max_scroll(&self) -> f32 {
         let list_h = (self.h - 240.0).max(120.0);
         let content_h = match self.tab {
             Tab::Cleanup => self.cats.len() as f32 * 60.0 + 12.0,
             Tab::Storage => self.buckets.len() as f32 * 56.0 + 80.0,
+            Tab::Map => 0.0,
         };
         (content_h - list_h).max(0.0)
     }
@@ -284,7 +412,7 @@ impl AppState {
 
         // Tabs: Disk Cleanup | Storage
         let tab_y = 122.0f32;
-        for (idx, (t, label)) in [(Tab::Cleanup, "Disk Cleanup"), (Tab::Storage, "Storage Usage")].into_iter().enumerate() {
+        for (idx, (t, label)) in [(Tab::Cleanup, "Disk Cleanup"), (Tab::Storage, "Storage Usage"), (Tab::Map, "Disk map")].into_iter().enumerate() {
             let left = pad + idx as f32 * 136.0;
             let r = Rect { left, top: tab_y, right: left + 128.0, bottom: tab_y + 32.0 };
             let active = self.tab == t;
@@ -326,6 +454,7 @@ impl AppState {
         c.set_clip(Some(list_r));
 
         match self.tab {
+            Tab::Map => self.paint_map(c, list_r, text, sub, (btn_bg, btn_hov)),
             Tab::Cleanup => {
                 let mut y = list_r.top + 8.0 - self.scroll;
                 for (i, cat) in self.cats.iter().enumerate() {
@@ -595,6 +724,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             });
             return LRESULT(0);
         }
+        WM_MAP => {
+            let _ = KillTimer(Some(h), T_MAP);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    let got = st.map_out.lock().ok().and_then(|mut g| g.take());
+                    if let Some((_, n)) = got.filter(|g| g.0 == MAP_GEN.load(std::sync::atomic::Ordering::SeqCst)) {
+                        st.map = Some(n);
+                    }
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == T_MAP => {
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
         WM_CLEAN_DONE => {
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
@@ -674,11 +820,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             if i != st.drive_idx && i < st.drives.len() {
                                 st.drive_idx = i;
                                 st.start_scan();
+                                if st.tab == Tab::Map {
+                                    st.start_map(false);
+                                }
                             }
                         }
                         Hit::Tab(t) => {
                             st.tab = t;
                             st.scroll = 0.0;
+                            if t == Tab::Map {
+                                st.start_map(false);
+                            }
                         }
                         Hit::Row(i) => {
                             if let Some(cat) = st.cats.get_mut(i) {
@@ -701,6 +853,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             st.status.clear();
                         }
+                        Hit::Rescan if st.tab == Tab::Map => st.start_map(true),
+                        h @ (Hit::MapBox(_) | Hit::MapUp | Hit::MapShow) => st.map_click(h),
                         Hit::Rescan => st.start_scan(),
                         Hit::CleanBtn => {
                             st.confirm_open = true;
@@ -892,6 +1046,10 @@ pub fn run() -> i32 {
         cats_out: Arc::new(Mutex::new(None)),
         storage_out: Arc::new(Mutex::new(None)),
         clean_out: Arc::new(Mutex::new(None)),
+        map: None,
+        map_drive: None,
+        map_way: Vec::new(),
+        map_out: Arc::new(Mutex::new(None)),
         tracking: false,
         msg_settings: settings_msg(),
     });

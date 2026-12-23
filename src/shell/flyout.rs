@@ -1950,7 +1950,13 @@ pub fn wifi_activate(id: i32) {
         };
         if let Some(n) = pick {
             if !n.saved {
-                pan_uri("ms-availablenetworks:"); // jaringan baru: sandi diisi di daftar Windows
+                // A new network: its password is typed in AetherRS Settings.
+                let exe = crate::log::exe_dir().join("aethersettings.exe");
+                if exe.is_file() {
+                    super::hotkeys::start_aside(&exe.to_string_lossy(), Some("--page=wifi".into()), None);
+                } else {
+                    pan_uri("ms-availablenetworks:");
+                }
                 return;
             }
             *WL_JOIN.borrow_mut() = n.ssid.chars().take(32).collect::<String>(); // lstrcpynW(.., 33)

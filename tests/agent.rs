@@ -134,7 +134,7 @@ fn the_table_of_actions_is_sound() {
         assert_eq!(apps::find(n).unwrap().risk, Risk::Remove);
     }
     // every app is there
-    for app in ["files", "copy", "search", "notepad", "calculator", "clock", "media", "volume", "photos", "paint", "snip", "camera", "taskmanager", "cleanup", "tools", "calendar", "notes", "notch", "settings", "windows"] {
+    for app in ["files", "copy", "search", "notepad", "calculator", "clock", "media", "volume", "photos", "snip", "camera", "taskmanager", "cleanup", "tools", "calendar", "notes", "notch", "settings", "windows"] {
         assert!(ACTIONS.iter().any(|a| a.name.starts_with(&format!("{app}."))), "{app}");
     }
 }

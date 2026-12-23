@@ -335,7 +335,7 @@ static LAST_CENTERED_DLG: SyncCell<Cell<(HWND, u64)>> =
     SyncCell::new(Cell::new((HWND(std::ptr::null_mut()), 0)));
 
 /// Read lowercase executable basename for a top-level window (resolving UWP CoreWindow child if hosted).
-unsafe fn window_exe_basename(h: HWND) -> Option<String> {
+pub(crate) unsafe fn window_exe_basename(h: HWND) -> Option<String> {
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -896,6 +896,7 @@ pub unsafe extern "system" fn win_event_proc(
             center_stuck_system_dialog(h);
             if is_new_app_window(h) {
                 pills_hide_for();
+                super::personal::window_shown(h);
             }
         }
         return;
@@ -908,6 +909,7 @@ pub unsafe extern "system" fn win_event_proc(
         // dan jaga saudara grup snap tetap tampil (tidak tertutup jendela latar).
         if has_h && is_win && is_self && is_known_app_window(h) {
             super::snap::snap_on_window_closed(h);
+            super::personal::window_gone(h);
             quiet_start(1000);
             schedule_refresh();
         }
@@ -945,6 +947,7 @@ pub unsafe extern "system" fn win_event_proc(
             crate::files::picker::watch(h);
         }
         center_stuck_system_dialog(h);
+        super::personal::on_foreground(h);
     }
     if ev == EVENT_SYSTEM_FOREGROUND || ev == EVENT_SYSTEM_MINIMIZESTART || ev == EVENT_SYSTEM_MINIMIZEEND {
         update_foreground(false);
@@ -1157,7 +1160,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            if (pi == 0 && MODE.get() == MODE_DOCK) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED) {
+            if (pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED) {
                 // kilau bibir dok/segmen mengikuti kursor (render hanya saat bergerak > 2 px)
                 let nx = lp_x(lp) as f32;
                 let hx = DOCK_HX.get();

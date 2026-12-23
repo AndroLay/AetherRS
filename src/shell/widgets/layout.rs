@@ -65,6 +65,7 @@ fn assign_slots() {
             .iter()
             .filter(|d| d.id != "system" && d.id != "calendar" && on(d.id, d.default_enabled))
             .map(|d| d.id.to_string())
+            .chain(board.items.iter().filter(|p| p.enabled && wg_kind(&p.id) != p.id).map(|p| p.id.clone())) // copies
             .chain(EXTERNAL_SPECS.borrow().iter().filter(|e| on(&e.id, true)).map(|e| e.id.clone()))
             .collect()
     };
@@ -174,6 +175,7 @@ pub fn widgets_on_settings_reload() {
 
 fn base_size_for_id(id: &str) -> (i32, i32) {
     let picked = BOARD.borrow().get(id).map_or(0, |p| p.size);
+    let id = wg_kind(id);
     if let Some((w, h)) = card_size(id, picked) {
         return (s(w), s(h));
     }

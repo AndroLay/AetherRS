@@ -312,7 +312,15 @@ pub fn w12_update(h: HWND) -> bool {
 /// `LoadSettings()` (`aethershell.cpp:139`).
 pub fn load_settings() {
     let mode = ini_int("shell", "mode", MODE_DOCK);
-    MODE.set(if (0..=2).contains(&mode) { mode } else { MODE_SEGMENTED });
+    MODE.set(if (0..=super::state::MODE_SPLIT).contains(&mode) { mode } else { MODE_SEGMENTED });
+    crate::app_frame::publish_accent_choice(&ini_string("shell", "accent", "", 16));
+    super::state::BAR_TOP.set(ini_int("shell", "barpos", 0) == 1);
+    super::state::BAR_STAT.set(ini_int("shell", "barstat", 0) == 1);
+    super::state::BAR_WEATHER.set(ini_int("shell", "barweather", 0) == 1);
+    super::state::BAR_TASKVIEW.set(ini_int("shell", "taskview", 1) != 0);
+    super::state::ALL_SCREENS.set(ini_int("shell", "allscreens", 0) == 1);
+    super::state::ICONS_LEFT.set(ini_int("shell", "iconsleft", 0) == 1);
+    super::state::APP_LABELS.set(ini_int("shell", "applabels", 0) == 1);
     SMALL.set(ini_int("shell", "small", 0) != 0);
     SEARCH.set(ini_int("shell", "search", 1) != 0);
     TRAY_CLOCK.set(ini_int("shell", "trayclock", 1) != 0);

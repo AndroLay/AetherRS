@@ -232,6 +232,30 @@ pub fn load_app_icons() -> (HICON, HICON) {
 
 const REG_WALLPAPER_ACCENT: &str = "WallpaperAccent";
 
+/// The accent color chosen in Settings, for every program of AetherRS: bit 24 = own color, `ACCENT_WINDOWS` = the one
+/// of Windows, 0 or missing = from the wallpaper.
+const REG_ACCENT_CHOICE: &str = "AccentChoice";
+const ACCENT_WINDOWS: u32 = 0x0200_0000;
+
+/// Value for `[shell] accent`: "" = wallpaper, "windows", or `RRGGBB`.
+pub fn accent_choice(v: &str) -> u32 {
+    let v = v.trim().trim_start_matches('#');
+    if v.eq_ignore_ascii_case("windows") {
+        ACCENT_WINDOWS
+    } else if v.len() == 6 {
+        u32::from_str_radix(v, 16).map_or(0, |c| 0x0100_0000 | c)
+    } else {
+        0
+    }
+}
+
+/// Make the choice known to all programs. true = it is a new one.
+pub fn publish_accent_choice(v: &str) -> bool {
+    let new = accent_choice(v);
+    let old = crate::reg::get_dword(crate::reg::OUR_KEY, REG_ACCENT_CHOICE).unwrap_or(0);
+    old != new && crate::reg::set_our_dword(REG_ACCENT_CHOICE, new)
+}
+
 pub use aether_theme::{contrast_on_accent, dominant_wallpaper_rgb, harmonize_accent};
 
 /// Persist the desktop wallpaper's dominant accent in `HKCU\Software\AetherRS\WallpaperAccent`
@@ -262,9 +286,15 @@ pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 
+    // 0. The user's own choice comes first.
+    let choice = crate::reg::get_dword(crate::reg::OUR_KEY, REG_ACCENT_CHOICE).unwrap_or(0);
+    if choice & 0xFF00_0000 == 0x0100_0000 {
+        return harmonize_accent((choice >> 16) as u8, (choice >> 8) as u8, choice as u8, dark);
+    }
+
     // 1. Live dominant wallpaper accent (unless Windows AutoColorization is explicitly active,
     //    in which case Windows already updates AccentPalette from the wallpaper).
-    let win_auto = crate::reg::get_dword(r"Control Panel\Desktop", "AutoColorization").unwrap_or(0) != 0;
+    let win_auto = choice == ACCENT_WINDOWS || crate::reg::get_dword(r"Control Panel\Desktop", "AutoColorization").unwrap_or(0) != 0;
     if !win_auto {
         if let Some(v) = crate::reg::get_dword(crate::reg::OUR_KEY, REG_WALLPAPER_ACCENT) {
             if (v & 0x0100_0000) != 0 {

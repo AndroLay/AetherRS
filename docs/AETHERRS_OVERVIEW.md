@@ -82,7 +82,6 @@ AetherRS is intentionally designed to be **non-destructive, user-space-only, and
 | `aethermedia.exe` | ~0.5 MB | Lightweight media player. |
 | `aethernotepad.exe` | ~0.4 MB | Text and Markdown in tabs, with a live preview. |
 | `aethercalc.exe` | ~0.4 MB | Native calculator. |
-| `aetherpaint.exe` | ~0.5 MB | Lightweight drawing & image editor. |
 | `aethercam.exe` | ~0.5 MB | Native camera viewer. |
 | `aethervolmixer.exe` | ~0.4 MB | Per-app Windows audio volume mixer. |
 | `aethercopy.exe` | ~0.4 MB | Dedicated file copy/move progress dialog. |
@@ -114,7 +113,7 @@ AetherRS is intentionally designed to be **non-destructive, user-space-only, and
 7. **File Explorer (`files`)**
    - Smart switch between AetherRS File Explorer (*AetherRS only* vs *Side by Side* with Windows Explorer), default startup behavior, sidebar/preview defaults.
 8. **Apps (`apps`)**
-   - Individual On/Off and *AetherRS only* vs *Side by Side* toggles for every built-in app (Photos, Task Manager, Clock, Snip, Notepad, Calc, Paint, Media, VolMixer, Cleanup, Camera, Search).
+   - Individual On/Off and *AetherRS only* vs *Side by Side* toggles for every built-in app (Photos, Task Manager, Clock, Snip, Notepad, Calc, Media, VolMixer, Cleanup, Camera, Search).
 9. **Performance & RAM (`performance`)**
    - Smart RAM Presets, Shell & Explorer replacement toggles, Background Resource Governor (`aethergov.exe`) controls (*Run Now*, *Restore*).
 10. **System (`system`)**

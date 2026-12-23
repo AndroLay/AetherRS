@@ -492,6 +492,7 @@ fn item_tooltip(it: &Item) -> String {
         }
         IT_CHEV => "Show hidden icons".to_string(),
         IT_BELL => "Notifications".to_string(),
+        super::state::IT_STAT | super::state::IT_WEATHER => super::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
@@ -546,7 +547,9 @@ pub fn tip_show() {
         return;
     };
     let mut x = p.x + (it.x + it.w / 2.0) as i32 - tw / 2;
-    let y = if it.pill >= P_CLOCK { p.y + p.ht + s(8.0) } else { p.y - th - s(8.0) };
+    // Above the bar, or below it when it is at the top of the screen.
+    let below = it.pill >= P_CLOCK || p.y - th - s(8.0) < super::monitors::target_monitor().monitor.top;
+    let y = if below { p.y + p.ht + s(8.0) } else { p.y - th - s(8.0) };
     if x < s(4.0) {
         x = s(4.0);
     }
@@ -756,8 +759,9 @@ pub fn activate_item(idx: i32, middle: bool) {
         None => return,
     };
     // jangkar pil: g_pills[pill].x + (item.x + item.w/2), y pil
-    let ax = p.x + (it.x + it.w / 2.0) as i32;
-    let ay = p.y;
+    let (ox, oy) = super::mirror::anchor_offset(); // clicked on the taskbar of another screen
+    let ax = p.x + (it.x + it.w / 2.0) as i32 + ox;
+    let ay = p.y + oy;
     match it.ty {
         IT_APP => click_app(it.app, middle),
         IT_NOTE => {
@@ -785,6 +789,8 @@ pub fn activate_item(idx: i32, middle: bool) {
             }
         }
         IT_CHEV => toggle_tray_flyout(ax, ay),
+        super::state::IT_STAT => crate::apps::launch_taskmgr(None),
+        super::state::IT_WEATHER => super::widgets::bar_weather_click(),
         IT_USB => usb_menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
         IT_MEDIA_PREV => media_cmd(0, "dok"),
@@ -958,11 +964,7 @@ pub fn restore_native_taskbar() {
 }
 
 pub fn reserve_h() -> i32 {
-    if MODE.get() == MODE_CLASSIC {
-        bar_h()
-    } else {
-        bar_h() + s(MARGIN_B as f32) + s(RESERVE_GAP as f32)
-    }
+    super::core_c2::reserved().1
 }
 
 /// Jendela maksimal di monitor utama beserta rect layarnya, dicatat sebelum area kerja berubah.
@@ -1157,10 +1159,13 @@ static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0
 /// Tidak menyiarkan bila tidak berubah: WM_SETTINGCHANGE memicu Relayout.
 /// Sumber: `ShellWorkArea` (aethershell.cpp:3290).
 pub(crate) fn shell_work_area(reserve: bool) {
+    super::mirror::work_areas(reserve);
     let mon = super::monitors::target_monitor().monitor;
     let mut r = mon;
     if reserve {
-        r.bottom -= reserve_h();
+        let (top, bottom) = super::core_c2::reserved();
+        r.top += top;
+        r.bottom -= bottom;
     }
     let mut cur = RECT::default();
     let got = unsafe {
@@ -1234,6 +1239,24 @@ pub(crate) fn app_bar_set_pos() {
     // memaksa 1128, sehingga keduanya bolak-balik dan jendela maksimal terus berubah ukuran. Sekarang geseran itu
     // dikompensasi: rect diperpendek sebesar geseran agar puncaknya tetap di sh - reserve.
     let mon = super::monitors::target_monitor().monitor;
+    if super::core_c2::bar_on_top() {
+        // At the top nothing of Explorer is in the way: its hidden taskbar sits at the bottom. "Top bar and dock"
+        // can only register one edge; the dock then stays above maximized windows until Explorer leaves again.
+        let rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + super::core_c2::reserved().0 };
+        if unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
+            return;
+        }
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: MSG.get(),
+            uEdge: windows::Win32::UI::Shell::ABE_TOP,
+            rc,
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+        AB_LAST_RC.set(rc);
+        return;
+    }
     let sh = mon.bottom;
     let reserve = reserve_h();
     let mut ab = APPBARDATA {

@@ -30,7 +30,7 @@ $newFiles  = Join-Path $src 'aetherfiles.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
 # AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
-$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aetherpaint.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aetherrecorder.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe', 'aether.exe')
+$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aetherrecorder.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe', 'aether.exe')
 $ourKey    = 'HKCU:\Software\AetherRS'
 $stage     = 'init'
 # Full shell mode: aetherboot.exe is the login shell and launches "aethershell.exe --shell".

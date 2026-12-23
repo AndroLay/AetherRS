@@ -139,7 +139,6 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethercalc.exe",
     "aetherclock.exe",
     "aethersnip.exe",
-    "aetherpaint.exe",
     "aethervolmixer.exe",
     "aethercopy.exe",
     "aetheradmin.exe",
@@ -155,6 +154,9 @@ const PAYLOAD_EXES: &[&str] = &[
     "lang\\ru.txt",
     "lang\\zh-CN.txt",
 ];
+
+/// Programs of older versions; an update takes them away.
+const RETIRED: &[&str] = &["aetherpaint.exe", "aetherpaint.exe.prev"];
 
 /// The language files lie in a folder of their own.
 fn make_parent(file: &Path) {
@@ -213,7 +215,6 @@ impl InstallModules {
             | "aethercalc.exe"
             | "aetherclock.exe"
             | "aethersnip.exe"
-            | "aetherpaint.exe"
             | "aethervolmixer.exe"
             | "aetheradmin.exe"
             | "aethercam.exe"
@@ -384,6 +385,9 @@ pub fn perform_install_progress(
     }
     if !dry_run {
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
+        for old in RETIRED {
+            let _ = std::fs::remove_file(dst_dir.join(old));
+        }
         let manifest = dst_dir.join("install-manifest.txt");
         let _ = std::fs::write(&manifest, copied.join("\n"));
         // Register per-user entry in Windows Settings > Apps > Installed apps.

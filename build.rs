@@ -22,7 +22,6 @@ fn main() {
         "aethercalc.rc", "aethercalc.manifest",
         "aetherclock.rc", "aetherclock.manifest",
         "aethersnip.rc", "aethersnip.manifest",
-        "aetherpaint.rc", "aetherpaint.manifest",
         "aethervolmixer.rc", "aethervolmixer.manifest",
         "aethercopy.rc", "aethercopy.manifest",
         "aetheradmin.rc", "aetheradmin.manifest",
@@ -37,7 +36,7 @@ fn main() {
     for ico in [
         "aetherfiles.ico", "aethertaskmgr.ico", "aetherphotos.ico", "aethermedia.ico",
         "aethercleanup.ico", "aethernotepad.ico", "aethercalc.ico", "aetherclock.ico",
-        "aethersnip.ico", "aetherpaint.ico", "aethervolmixer.ico", "aethercopy.ico",
+        "aethersnip.ico", "aethervolmixer.ico", "aethercopy.ico",
         "aetheradmin.ico", "aethersearch.ico", "aethercam.ico", "aetherrecorder.ico", "aethersetup.ico",
     ] {
         println!("cargo:rerun-if-changed=assets/icons/{ico}");
@@ -141,7 +140,6 @@ fn main() {
         "aethercalc",
         "aetherclock",
         "aethersnip",
-        "aetherpaint",
         "aethervolmixer",
         "aethercopy",
         "aetheradmin",

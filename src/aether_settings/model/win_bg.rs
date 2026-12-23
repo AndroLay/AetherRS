@@ -6,7 +6,7 @@ use windows::Win32::Foundation::HWND;
 
 use super::proc_ctrl::notify_shell;
 use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, POWER_PLAN_OPTS, LiveChoiceId};
-const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
+pub(super) const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
 pub(super) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";
 const WIN_DESK_KEY: &str = r"Control Panel\Desktop";
 const WIN_COLORS_KEY: &str = r"Control Panel\Colors";
@@ -73,6 +73,7 @@ pub fn active_power_plan_name() -> String {
 /// Read the active option index for a live Windows Personalization HKCU Registry choice.
 pub fn live_choice_state(id: LiveChoiceId) -> usize {
     match id {
+        LiveChoiceId::Power(v) => super::power::power_index(v.opts(), super::power::power_value(v)),
         LiveChoiceId::BackgroundType => {
             let t = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
             BG_TYPE_OPTS.iter().position(|(v, _)| v.parse::<u32>().ok() == Some(t)).unwrap_or(0)
@@ -113,6 +114,7 @@ pub fn live_choice_state(id: LiveChoiceId) -> usize {
 /// Write a live Windows Personalization HKCU Registry choice and notify both Windows and AetherRS.
 pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
     match id {
+        LiveChoiceId::Power(v) => super::power::set_power_value(v, idx),
         LiveChoiceId::PowerPlan => super::sys_actions::set_power_plan(match idx {
             0 => "saver",
             2 => "high",
@@ -224,16 +226,94 @@ pub(super) fn pick_and_set_wallpaper() -> String {
     let Some(path) = picked else {
         return "No picture selected".into();
     };
-    crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
-    crate::reg::set_string(WIN_DESK_KEY, "WallPaper", &path);
-    crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", &path);
-    apply_windows_wallpaper(&path);
-    let _ = notify_shell();
+    use_picture(&path);
     let name = path.rsplit('\\').next().unwrap_or(&path);
     format!("Wallpaper set to {name} (synced with Windows)")
 }
 
-fn base64_encode(data: &[u8]) -> String {
+/// Make `path` the desktop picture, in Windows and in AetherRS.
+pub(super) fn use_picture(path: &str) {
+    crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
+    crate::reg::set_string(WIN_DESK_KEY, "WallPaper", path);
+    crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", path);
+    super::gallery::remember(path);
+    apply_windows_wallpaper(path);
+    let _ = notify_shell();
+}
+
+/// The desktop picture; `None` for a plain color, a slideshow, or Spotlight.
+pub(super) fn current_picture() -> Option<String> {
+    let kind = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
+    crate::reg::get_string(WIN_DESK_KEY, "WallPaper").filter(|p| kind == 0 && std::path::Path::new(p).is_file())
+}
+
+/// Windows' file dialog for a theme; `None` when it was closed.
+pub(super) fn theme_dialog(save: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    use windows::core::{w, Interface};
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    let filt = [COMDLG_FILTERSPEC { pszName: w!("AetherRS theme"), pszSpec: w!("*.aethertheme") }];
+    // SAFETY: plain COM calls on the UI thread; the returned text is copied and freed once.
+    unsafe {
+        let dlg: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+        dlg.SetFileTypes(&filt).ok()?;
+        let _ = dlg.SetDefaultExtension(w!("aethertheme"));
+        if save {
+            let d = crate::wide::to_wide_z(&dir.to_string_lossy());
+            if let Ok(it) = SHCreateItemFromParsingName::<_, _, IShellItem>(crate::wide::pcw(&d), None) {
+                let _ = dlg.SetFolder(&it);
+            }
+            let name = crate::wide::to_wide_z(&crate::lang::tr("My look"));
+            let _ = dlg.SetFileName(crate::wide::pcw(&name));
+        }
+        dlg.Show(windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow().into()).ok()?;
+        let p = dlg.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s.map(Into::into)
+    }
+}
+
+/// A program or shortcut chosen by the user.
+pub fn pick_program(owner: windows::Win32::Foundation::HWND) -> Option<String> {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_NODEREFERENCELINKS, SIGDN_FILESYSPATH};
+    let filt = [COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe;*.lnk") }];
+    // SAFETY: plain COM calls on the UI thread; the returned text is copied and freed once.
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetFileTypes(&filt).ok()?;
+        let _ = d.GetOptions().and_then(|o| d.SetOptions(o | FOS_NODEREFERENCELINKS));
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s
+    }
+}
+
+/// Windows' color dialog. `now` and the result are RRGGBB.
+pub fn pick_color(owner: windows::Win32::Foundation::HWND, now: &str) -> Option<String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
+    let c = u32::from_str_radix(now.trim(), 16).unwrap_or(0x3B82F6);
+    let swap = |c: u32| (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF; // RRGGBB <-> BBGGRR
+    let mut own = [0x00FF_FFFFu32; 16];
+    // SAFETY: all zeros is a valid CHOOSECOLORW; it and `own` live for the call.
+    unsafe {
+        let mut cc: CHOOSECOLORW = std::mem::zeroed();
+        cc.lStructSize = std::mem::size_of::<CHOOSECOLORW>() as u32;
+        cc.hwndOwner = owner.0;
+        cc.rgbResult = swap(c);
+        cc.lpCustColors = own.as_mut_ptr();
+        cc.Flags = CC_ANYCOLOR | CC_FULLOPEN | CC_RGBINIT;
+        (ChooseColorW(&mut cc) != 0).then(|| format!("{:06X}", swap(cc.rgbResult)))
+    }
+}
+
+pub(super) fn base64_encode(data: &[u8]) -> String {
     const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {

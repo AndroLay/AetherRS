@@ -121,6 +121,8 @@ pub const TOP_M: i32 = 6;
 pub const MODE_SEGMENTED: i32 = 0;
 pub const MODE_DOCK: i32 = 1;
 pub const MODE_CLASSIC: i32 = 2;
+/// A slim bar at the top with Start and the tray, and a dock with the apps at the bottom.
+pub const MODE_SPLIT: i32 = 3;
 pub const MAXW: i32 = 24;
 pub const MAXAPPS: i32 = 48;
 pub const NET_NONE: i32 = 0;
@@ -147,6 +149,9 @@ pub const IT_MEDIA_PREV: i32 = 13;
 pub const IT_MEDIA_PLAY: i32 = 14;
 pub const IT_MEDIA_NEXT: i32 = 15;
 pub const IT_USB: i32 = 16;
+/// Processor and memory use, and the weather, on the taskbar.
+pub const IT_STAT: i32 = 17;
+pub const IT_WEATHER: i32 = 18;
 pub const MAXITEMS: i32 = 96;
 pub const NBOTTOM: i32 = 6;
 pub const P_SYS: i32 = 6;
@@ -303,6 +308,17 @@ pub static INI: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::n
 pub static APPS_TXT: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(MODE_SEGMENTED));
 pub static SMALL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// `[shell] barpos=1`: the taskbar is at the top of the screen.
+pub static BAR_TOP: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// `[shell] barstat=1`, `barweather=1`, `taskview=0`, `iconsleft=1`: what is on the taskbar and where it begins.
+pub static BAR_STAT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub static BAR_WEATHER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub static BAR_TASKVIEW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// `[shell] allscreens`: the taskbar is on every screen (mirror.rs).
+pub static ALL_SCREENS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// `[shell] applabels=1`: running apps show their name next to the icon.
+pub static APP_LABELS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true);
 pub static GLASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));

@@ -12,6 +12,7 @@ lists who answers. Numbers were recorded on Windows 11, build 26300; check them 
 | `ITaskbarList` | messages to the window in the property `TaskbandHWND` of `Shell_TrayWnd`, see below | `compat.rs` `band_proc` |
 | "Start as the normal user" (`IShellWindows`, `SWC_DESKTOP`) | COM object registered by the desktop | `shell/compat_desktop.rs` |
 | Windows apps (Settings, Store, Security) | the immersive shell inside Explorer | `shell/uwp_host.rs`; `shell/uwp_watch.rs` for launches by other programs |
+| Microsoft sign-in, choosing an account, pairing, sharing | `CLSID_ImmersiveShell`, service `faacf24c-…` (`IModalExperienceManager`) | `shell/compat_immersive.rs` starts the hidden Explorer and hands its service over |
 | Opening folders | Explorer window | `files/takeover.rs` |
 | Startup apps, RunOnce, Store startup tasks | Explorer at sign-in | Explorer itself runs for the first 20 s (`aetherboot --switch --login`) |
 
@@ -36,6 +37,10 @@ nobody is at the PC).
 
 - `updates/windows_update.rs` uses the Windows Update Agent. Looking needs no rights; installing runs
   `aethersettings.exe --install-windows-updates` with administrator rights. No service or policy is changed.
+- Pausing: Settings makes the event `Local\AetherRSWindowsUpdatePause`; the installing copy looks at it, stops the download
+  (`IDownloadJob::RequestAbort`) and starts it again later. Installations are never interrupted. winget has no pause, so an
+  app update is cancelled while it downloads and requested again on Resume.
+- `aethersettings.exe --page=updates --demo-updates` (debug builds) shows made-up updates in every state.
 - `updates/apps.rs` uses the COM interface of the Windows Package Manager. `winget_api.rs` is generated.
 - `updates/pending.rs`: an update waits for a restart when `...\WindowsUpdate\Auto Update\RebootRequired` exists or
   `...\WindowsUpdate\Orchestrator\ShutdownFlyoutOptions` is not 0. The power menu then uses `SHUTDOWN_INSTALL_UPDATES`.

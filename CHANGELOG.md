@@ -4,6 +4,47 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Make it your own
+- **Settings > Windows & shortcuts**: your own keys for 14 actions and 5 programs, actions for the corners of the screen, automatic arranging of windows, and dimming windows in the background.
+- **Apps can have their own place.** Arrange a window as you like, right-click its app on the taskbar, and choose Always open like this.
+- **Accent color**: from the wallpaper, the one of Windows, one of ten, or any color you like, for all of AetherRS.
+- **On the taskbar**: processor and memory use and the weather, icons at the left in the classic style, and the button for all windows can be hidden.
+- **The taskbar on every screen.** Panels open on the screen that was clicked.
+- **Disk Cleanup has a map of the disk** that shows what takes up the room. It only reads.
+- What is switched off has no window, timer, or hook.
+
+### Taskbar models
+- **The taskbar can be at the top of the screen**, in every style. Start, panels, tips, the notch, and widgets follow it, and other programs are told where it is.
+- **New style: Top bar and dock.** Start, the tray, and the clock are in a slim bar at the top, your apps in a dock at the bottom.
+- **App names**: running apps can show their name next to the icon.
+- Themes include these choices.
+
+### A new way to arrange the desktop
+- **Edit desktop opens a shelf at the bottom of the screen** with a small live picture of every widget, sections, and a search box. Drag a widget onto the desktop, or click it to have it placed.
+- **Undo, redo, and cancel** while arranging. Cancel brings back the desktop as it was.
+- **Up to nine of the same widget**, each with its own size and look. A widget has buttons for its options, a copy, and removing it.
+- **Lines show what a widget lines up with**: other widgets and the middle and edges of the screen. Hold Alt to place it freely.
+- The shelf replaces the separate gallery window and edit bar, and uses no memory outside edit mode.
+
+### Sign in with Microsoft, and more settings without Windows' own pages
+- **Windows' own dialogs can open without Explorer**: signing in with a Microsoft account, choosing an account, Bluetooth pairing, sharing. They failed at once before. A hidden Explorer runs while such a dialog is open.
+- **Settings > System**: when the screen and the PC go to sleep, and what the lid and the power button do.
+- **Settings > Privacy**: camera, microphone, location, and advertising ID.
+- **Settings > Network**: join a Wi-Fi network and type its password. Networks of companies and schools still use the dialog of Windows.
+- **Settings > Background**: a gallery with your last pictures and those of Windows, and every background option in one place. It is the same setting as in Windows, so both always match. Right-click the desktop and choose Change background to get there.
+- **Settings > Themes**: change the whole look with one click, save your own, and share it as a file. A theme file can only change the look.
+
+### Pause updates and see how far they are
+- **Windows updates and app updates can be paused and resumed** in Settings > Updates, all at once or one app at a time. A download stops right away. An installation that has begun is finished first, because stopping it halfway could do damage.
+- Every update has its own progress bar with percent and size, and the taskbar button of Settings shows the progress of all of them.
+- Closing Settings while Windows updates are paused ends the installation; Windows keeps what was downloaded. While it is paused, the PC may go to sleep.
+- Fixed: descriptions on two lines stayed in English in other languages, and many messages about updates had no translation.
+
+### AetherRS Paint is gone
+- Windows has a good Paint of its own, so AetherRS no longer brings one. "Paint" in Start, search and "Open with" is Microsoft's again; updating removes the old program.
+- If Paint is your default app for pictures, File Explorer now opens them in it.
+- For AI agents, `paint.export` is now `photos.export`. It keeps transparency in PNG files.
+
 ### New logo and icons
 - **The AetherRS logo is a kite that is the letter A**: free and light, and its folded peak and two legs make four panes, like a window.
 - All app icons are redrawn as one family, with a separate drawing for small sizes so they stay sharp on the taskbar. Volume Mixer shows sliders, Disk Cleanup a broom, System Tools a gear with a checklist, and Setup has an icon of its own.

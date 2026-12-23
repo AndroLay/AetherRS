@@ -292,6 +292,7 @@ fn build_main_items() -> Vec<MenuRow> {
         "",
         DeskAct::PersonalizeAether,
     ));
+    items.push(MenuRow::item(IconStyle::Accent(0xE91B), "Change background", "", DeskAct::ChooseWallpaper));
     items.push(MenuRow::sep());
     items.push(MenuRow::item(IconStyle::Mono(0xE712), "Show more options", "Shift+F10", DeskAct::Sub(SubId::MoreOptions)));
     items
@@ -877,7 +878,7 @@ fn execute_act(act: DeskAct) {
         DeskAct::DisplaySettings => super::hotkeys::shell_open("ms-settings:display"),
         DeskAct::PersonalizeAether => open_aether_settings(Some("--page=appearance")),
         DeskAct::NextWallpaper => super::slideshow::slideshow_next(),
-        DeskAct::ChooseWallpaper => open_aether_settings(Some("--page=appearance")),
+        DeskAct::ChooseWallpaper => open_aether_settings(Some("--page=background")),
         DeskAct::EmptyRecycleBin => super::desk_icons::desk_recycle_empty(),
         DeskAct::WindowsPersonalize => super::hotkeys::shell_open("ms-settings:personalization"),
         DeskAct::AetherTaskbarMenu => main_menu(MSG.get(), pt, false),

@@ -84,7 +84,7 @@ pub static NOTE_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon:
 pub fn icon_size() -> i32 {
     let base = if SMALL.get() {
         ICON_PX_SM
-    } else if MODE.get() == MODE_DOCK {
+    } else if matches!(MODE.get(), MODE_DOCK | super::state::MODE_SPLIT) {
         32
     } else if MODE.get() == super::state::MODE_SEGMENTED {
         28

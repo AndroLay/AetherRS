@@ -543,7 +543,7 @@ fn id_list_ok(p: &[u8]) -> bool {
     false
 }
 
-fn base64_decode(s: &[u8]) -> Option<Vec<u8>> {
+pub fn base64_decode(s: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for &c in s {

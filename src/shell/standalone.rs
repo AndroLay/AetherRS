@@ -352,6 +352,10 @@ pub fn run_standalone_widgets() -> i32 {
         THEME_PREF.set(if light { 2 } else { 1 });
         load_theme();
         create_formats();
+        if args.iter().any(|a| a == "--taskbar") {
+            super::widgets::taskbar_preview(args.get(i + 1).map(String::as_str).unwrap_or("."));
+            return 0;
+        }
         super::widgets::widgets_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
         super::overlay::switcher_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
         return 0;

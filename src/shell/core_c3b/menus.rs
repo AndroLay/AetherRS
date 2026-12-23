@@ -40,6 +40,7 @@ pub const CMD_TBSETTINGS: i32 = 107;
 pub const CMD_EXIT: i32 = 108;
 pub const CMD_AUTOSTART: i32 = 109;
 pub const CMD_SWITCH: i32 = 110;
+pub const CMD_SPLIT: i32 = 119;
 pub const CMD_APP_OPEN: i32 = 200;
 pub const CMD_APP_PIN: i32 = 201;
 pub const CMD_APP_CLOSE: i32 = 202;
@@ -47,6 +48,7 @@ pub const CMD_APP_SPIN: i32 = 203;
 pub const CMD_APP_GROUP: i32 = 204;
 pub const CMD_APP_ADMIN: i32 = 205;
 pub const CMD_APP_LOC: i32 = 206;
+pub const CMD_APP_RULE: i32 = 207;
 pub const CMD_WIN0: i32 = 300;
 pub const CMD_RECENT0: i32 = 400;
 pub const JL_MAX: u32 = 8;
@@ -110,6 +112,7 @@ pub fn settings_reload() {
     }
     super::notch::notch_cfg_reset();
     super::notif_worker::apply_settings();
+    super::personal::reload();
     if MODE.get() != old_mode {
         set_mode(MODE.get());
     }
@@ -356,6 +359,14 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     };
     let _ = unsafe {
         crate::lang::AppendMenuW(
+            sub,
+            menu_flags(MF_STRING, MF_CHECKED, mode == super::state::MODE_SPLIT),
+            CMD_SPLIT as usize,
+            w!("Top bar and dock"),
+        )
+    };
+    let _ = unsafe {
+        crate::lang::AppendMenuW(
             m,
             menu_flags(MF_STRING, MF_CHECKED, SMALL.get()),
             CMD_SMALL as usize,
@@ -421,6 +432,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_SEGMENTED => set_mode(MODE_SEGMENTED),
         CMD_DOCK => set_mode(MODE_DOCK),
         CMD_CLASSIC => set_mode(MODE_CLASSIC),
+        CMD_SPLIT => set_mode(super::state::MODE_SPLIT),
         CMD_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }
@@ -620,6 +632,10 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     if !snap.exe.is_empty() {
         append_text(m, MF_STRING, CMD_APP_LOC, "Open file location");
     }
+    let ruled = super::personal::rule_of(&snap.exe).is_some();
+    if !snap.exe.is_empty() && (nwin > 0 || ruled) {
+        append_text(m, menu_flags(MF_STRING, MF_CHECKED, ruled), CMD_APP_RULE, "Always open like this");
+    }
     if nwin > 0 {
         // SAFETY: separator tanpa teks.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
@@ -649,6 +665,9 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
                 let _ = unsafe { PostMessageW(Some(hw), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) };
             }
         }
+    } else if cmd == CMD_APP_RULE {
+        let on = super::personal::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
+        hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
     } else if cmd == CMD_APP_PIN {
         toggle_pin(&snap);
     } else if cmd == CMD_APP_SPIN {

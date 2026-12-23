@@ -2,11 +2,16 @@
 //! rights; downloading and installing does, so that part runs in a second copy of Settings after Windows asked for
 //! permission. The update service, its schedule and its settings stay as they are.
 
-use windows::core::BSTR;
+use super::{download_text, Report, Step, Work};
+use windows::core::{IUnknown, Ref, BSTR};
 use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::UpdateAgent::{
-    orcSucceeded, orcSucceededWithErrors, IUpdate, IUpdate3, IUpdateCollection, IUpdateSession, UpdateCollection, UpdateSession,
+    orcSucceeded, orcSucceededWithErrors, IDownloadCompletedCallback, IDownloadCompletedCallbackArgs, IDownloadCompletedCallback_Impl, IDownloadJob,
+    IDownloadProgressChangedCallback, IDownloadProgressChangedCallbackArgs, IDownloadProgressChangedCallback_Impl, IInstallationCompletedCallback,
+    IInstallationCompletedCallbackArgs, IInstallationCompletedCallback_Impl, IInstallationJob, IInstallationProgressChangedCallback,
+    IInstallationProgressChangedCallbackArgs, IInstallationProgressChangedCallback_Impl, IUpdate, IUpdate3, IUpdateCollection, IUpdateSession,
+    UpdateCollection, UpdateSession,
 };
 
 const APP_ID: &str = "AetherRS";
@@ -96,54 +101,208 @@ pub struct Installed {
     pub done: u32,
     pub failed: u32,
     pub restart: bool,
+    /// Settings was closed while it was paused.
+    pub stopped: bool,
+}
+
+/// What the installing copy needs from outside.
+pub struct Hooks<'a> {
+    pub say: &'a dyn Fn(Report),
+    /// The user wants it to pause.
+    pub held: &'a dyn Fn() -> bool,
+    pub can_hold: bool,
+    /// Nobody is there any more to let it go on.
+    pub gone: &'a dyn Fn() -> bool,
+    pub awake: &'a dyn Fn(bool),
+}
+
+/// Windows tells its progress to an object. We ask for it instead, so this one only has to be there.
+#[windows::core::implement(IDownloadProgressChangedCallback, IDownloadCompletedCallback, IInstallationProgressChangedCallback, IInstallationCompletedCallback)]
+struct Quiet;
+
+impl IDownloadProgressChangedCallback_Impl for Quiet_Impl {
+    fn Invoke(&self, _: Ref<'_, IDownloadJob>, _: Ref<'_, IDownloadProgressChangedCallbackArgs>) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+impl IDownloadCompletedCallback_Impl for Quiet_Impl {
+    fn Invoke(&self, _: Ref<'_, IDownloadJob>, _: Ref<'_, IDownloadCompletedCallbackArgs>) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+impl IInstallationProgressChangedCallback_Impl for Quiet_Impl {
+    fn Invoke(&self, _: Ref<'_, IInstallationJob>, _: Ref<'_, IInstallationProgressChangedCallbackArgs>) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+impl IInstallationCompletedCallback_Impl for Quiet_Impl {
+    fn Invoke(&self, _: Ref<'_, IInstallationJob>, _: Ref<'_, IInstallationCompletedCallbackArgs>) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+fn bytes(d: windows::Win32::Foundation::DECIMAL) -> u64 {
+    // SAFETY: every bit pattern is a valid number in these unions.
+    let (low, scale) = unsafe { (d.Anonymous2.Lo64, d.Anonymous1.Anonymous.scale) };
+    low / 10u64.pow(scale.min(19) as u32)
+}
+
+/// Where the whole installation is, in thousandths: a download counts for the first half of its update.
+pub fn overall(at: usize, count: usize, installing: bool, part: u16) -> u16 {
+    let own = part.min(1000) as usize / 2 + if installing { 500 } else { 0 };
+    ((at * 1000 + own) / count.max(1)).min(1000) as u16
+}
+
+/// One update on its way.
+struct One<'a> {
+    hooks: &'a Hooks<'a>,
+    title: String,
+    at: usize,
+    count: usize,
+}
+
+const TICK: std::time::Duration = std::time::Duration::from_millis(300);
+
+impl One<'_> {
+    fn tell(&self, all: &str, installing: bool, step: Step) {
+        let part = match &step {
+            Step::Working(w) => w.part.unwrap_or(0),
+            Step::Paused(p) => p.unwrap_or(0),
+            _ => 1000,
+        };
+        let text = if self.count > 1 { format!("{all} ({} of {})", self.at + 1, self.count) } else { all.to_string() };
+        // During the last installation there is nothing left that could wait.
+        let can_pause = self.hooks.can_hold && !(installing && self.at + 1 >= self.count);
+        (self.hooks.say)(Report { all: Work { text, part: Some(overall(self.at, self.count, installing, part)), can_pause }, one: Some((self.title.clone(), step)) });
+    }
+
+    /// Stays here while it is paused. False when nobody can let it go on.
+    fn may_go(&self, installing: bool, part: Option<u16>) -> bool {
+        if !(self.hooks.held)() {
+            return true;
+        }
+        self.tell("Paused", installing, Step::Paused(part));
+        (self.hooks.awake)(false);
+        while (self.hooks.held)() {
+            if (self.hooks.gone)() {
+                return false;
+            }
+            std::thread::sleep(TICK);
+        }
+        (self.hooks.awake)(true);
+        true
+    }
+
+    /// Some(success), or None when it was paused and nobody is there any more. Windows keeps what it has downloaded.
+    unsafe fn download(&self, s: &IUpdateSession, u: &IUpdate, col: &IUpdateCollection) -> windows::core::Result<Option<bool>> {
+        let mut last = 0;
+        loop {
+            if !self.may_go(false, Some(last)) {
+                return Ok(None);
+            }
+            if u.IsDownloaded()?.as_bool() {
+                return Ok(Some(true));
+            }
+            let d = s.CreateUpdateDownloader()?;
+            d.SetUpdates(col)?;
+            let quiet: IUnknown = Quiet.into();
+            let job = d.BeginDownload(&quiet, &quiet, &Default::default())?;
+            let mut stopped = false;
+            while !job.IsCompleted()?.as_bool() {
+                if !stopped && (self.hooks.held)() {
+                    stopped = true;
+                    let _ = job.RequestAbort();
+                }
+                if let Ok(p) = job.GetProgress() {
+                    last = (p.PercentComplete().unwrap_or(0).clamp(0, 100) * 10) as u16;
+                    let text = if stopped { "Pausing…".into() } else { download_text(last, p.TotalBytesToDownload().map_or(0, bytes)) };
+                    self.tell("Downloading", false, Step::Working(Work { text, part: Some(last), can_pause: false }));
+                }
+                std::thread::sleep(TICK);
+            }
+            let code = d.EndDownload(&job)?.ResultCode()?;
+            let _ = job.CleanUp();
+            if code == orcSucceeded || code == orcSucceededWithErrors {
+                return Ok(Some(true));
+            }
+            if !stopped {
+                return Ok(Some(false));
+            }
+        }
+    }
+
+    /// (success, restart). Once it has begun, an installation is not interrupted.
+    unsafe fn install(&self, s: &IUpdateSession, col: &IUpdateCollection) -> windows::core::Result<(bool, bool)> {
+        let ins = s.CreateUpdateInstaller()?;
+        ins.SetUpdates(col)?;
+        let quiet: IUnknown = Quiet.into();
+        let job = ins.BeginInstall(&quiet, &quiet, &Default::default())?;
+        while !job.IsCompleted()?.as_bool() {
+            if let Ok(p) = job.GetProgress() {
+                let part = (p.PercentComplete().unwrap_or(0).clamp(0, 100) * 10) as u16;
+                let text = if part == 0 { "Installing…".to_string() } else { format!("Installing, {}%", part / 10) };
+                let wait = (self.hooks.held)() && self.at + 1 < self.count;
+                self.tell(if wait { "Pausing after this update" } else { "Installing" }, true, Step::Working(Work { text, part: Some(part), can_pause: false }));
+            }
+            std::thread::sleep(TICK);
+        }
+        let r = ins.EndInstall(&job)?;
+        let _ = job.CleanUp();
+        let code = r.ResultCode()?;
+        Ok((code == orcSucceeded || code == orcSucceededWithErrors, r.RebootRequired()?.as_bool()))
+    }
+
+    unsafe fn run(&self, s: &IUpdateSession, u: &IUpdate) -> windows::core::Result<Option<(bool, bool)>> {
+        if !u.EulaAccepted()?.as_bool() {
+            u.AcceptEula()?;
+        }
+        let col: IUpdateCollection = CoCreateInstance(&UpdateCollection, None, CLSCTX_INPROC_SERVER)?;
+        col.Add(u)?;
+        match self.download(s, u, &col)? {
+            None => return Ok(None),
+            Some(false) => return Ok(Some((false, false))),
+            Some(true) => {}
+        }
+        if !self.may_go(true, None) {
+            return Ok(None);
+        }
+        self.install(s, &col).map(Some)
+    }
 }
 
 /// Download and install everything that is not optional. Needs administrator rights.
-pub fn install(say: impl Fn(String)) -> Result<Installed, String> {
+pub fn install(hooks: &Hooks) -> Result<Installed, String> {
     let _com = Com::start();
     let mut out = Installed::default();
     // SAFETY: COM calls on objects of this thread.
     unsafe {
-        say("Looking for updates…".into());
+        (hooks.say)(Report { all: "Looking for updates…".into(), one: None });
         let (s, all) = search(true).map_err(text)?;
         let n = all.Count().map_err(text)?;
         let todo: Vec<IUpdate> = (0..n).filter_map(|i| all.get_Item(i).ok()).filter(|u| !is_optional(u)).collect();
-        for (i, u) in todo.iter().enumerate() {
-            let title = u.Title().map(|t| t.to_string()).unwrap_or_default();
-            let at = if todo.len() > 1 { format!(" ({} of {})", i + 1, todo.len()) } else { String::new() };
-            let one = || -> windows::core::Result<(bool, bool)> {
-                if !u.EulaAccepted()?.as_bool() {
-                    u.AcceptEula()?;
+        for (at, u) in todo.iter().enumerate() {
+            let one = One { hooks, title: u.Title().map(|t| t.to_string()).unwrap_or_default(), at, count: todo.len() };
+            let step = match one.run(&s, u) {
+                Ok(None) => {
+                    out.stopped = true;
+                    break;
                 }
-                let col: IUpdateCollection = CoCreateInstance(&UpdateCollection, None, CLSCTX_INPROC_SERVER)?;
-                col.Add(u)?;
-                if !u.IsDownloaded()?.as_bool() {
-                    say(format!("Downloading{at}: {title}"));
-                    let d = s.CreateUpdateDownloader()?;
-                    d.SetUpdates(&col)?;
-                    let code = d.Download()?.ResultCode()?;
-                    if code != orcSucceeded && code != orcSucceededWithErrors {
-                        return Ok((false, false));
-                    }
-                }
-                say(format!("Installing{at}: {title}"));
-                let ins = s.CreateUpdateInstaller()?;
-                ins.SetUpdates(&col)?;
-                let r = ins.Install()?;
-                let code = r.ResultCode()?;
-                Ok((code == orcSucceeded || code == orcSucceededWithErrors, r.RebootRequired()?.as_bool()))
-            };
-            match one() {
-                Ok((ok, restart)) => {
-                    out.done += ok as u32;
-                    out.failed += !ok as u32;
+                Ok(Some((true, restart))) => {
+                    out.done += 1;
                     out.restart |= restart;
+                    Step::Done { restart }
+                }
+                Ok(Some((false, _))) => {
+                    out.failed += 1;
+                    Step::Failed("This update failed. Windows will try again later.".into())
                 }
                 Err(e) => {
-                    crate::log::log(&format!("windows update: {title}: 0x{:08X}", e.code().0 as u32));
+                    crate::log::log(&format!("windows update: {}: 0x{:08X}", one.title, e.code().0 as u32));
                     out.failed += 1;
+                    Step::Failed(text(e))
                 }
-            }
+            };
+            one.tell("Installing", true, step);
         }
     }
     Ok(out)

@@ -60,7 +60,6 @@ $cases = @(
     @{ Exe = 'aethercalc.exe';     Args = @() },
     @{ Exe = 'aetherclock.exe';    Args = @("--no-session") },
     @{ Exe = 'aethersnip.exe';     Args = @() },
-    @{ Exe = 'aetherpaint.exe';    Args = @() },
     @{ Exe = 'aethervolmixer.exe'; Args = @() },
     @{ Exe = 'aethercopy.exe';     Args = @("--demo") },
     @{ Exe = 'aetheradmin.exe';    Args = @() },

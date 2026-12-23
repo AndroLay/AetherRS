@@ -8,7 +8,7 @@
 - [ ] `crates/aether-island-sdk` / `apps/aether-island-ctl`
 - [ ] `aethersettings`
 - [ ] `aetherfiles` / `aethercopy`
-- [ ] Standalone apps (`taskmgr`, `photos`, `search`, `media`, `cleanup`, `notepad`, `calc`, `clock`, `snip`, `paint`, `volmixer`, `admin`, `camera`)
+- [ ] Standalone apps (`taskmgr`, `photos`, `search`, `media`, `cleanup`, `notepad`, `calc`, `clock`, `snip`, `volmixer`, `admin`, `camera`)
 - [ ] Installer / Scripts / Docs / CI
 
 ## Visual Proof (for UI changes)

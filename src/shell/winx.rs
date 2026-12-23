@@ -124,7 +124,7 @@ fn winx_anchor() -> POINT {
                     if pl.shown {
                         return POINT {
                             x: pl.x + it.x as i32,
-                            y: pl.y,
+                            y: if super::core_c2::bar_on_top() { pl.y + pl.ht } else { pl.y },
                         };
                     }
                 }
@@ -141,10 +141,7 @@ fn winx_anchor() -> POINT {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
-    POINT {
-        x: work.left,
-        y: work.bottom,
-    }
+    POINT { x: work.left, y: if super::core_c2::bar_on_top() { work.top } else { work.bottom } }
 }
 
 /// `WinXStartOwner` (w12winx.inc 70–78). Pemilik menu Win+X: HWND pil tombol Start bila tampil;

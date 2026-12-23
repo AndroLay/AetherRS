@@ -120,8 +120,8 @@
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/aether-paint.png" alt="AetherRS Paint" /><br />
-      <sub><b>Paint</b> · Brushes, shapes, flood fill, eyedropper, text tool &amp; 16-color palette</sub>
+      <img src="docs/screenshots/aether-calc.png" alt="AetherRS Calculator" /><br />
+      <sub><b>Calculator</b> · Standard, scientific, programmer and unit conversion</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/aether-setup.png" alt="AetherRS Setup Installer" /><br />
@@ -162,7 +162,7 @@ AetherRS is built as a **Modular Monorepo (Cargo Workspace)** — every app shar
 - **Session Supervisor &amp; Resource Governor (`aetherboot.exe`, `aetherguard.exe`, `aethergov.exe`)** — Automatic Explorer fallback on crash loops and non-admin EcoQoS / background RAM trimming that protects games and active apps.
 
 ### 16 Native Replacement Apps &amp; CLI Bridge
-- **Settings (`aethersettings.exe`)** · **Task Manager (`aethertaskmgr.exe`)** · **Photos (`aetherphotos.exe`)** · **Fast File Search (`aethersearch.exe`)** · **Media Player (`aethermedia.exe`)** · **Disk Cleanup (`aethercleanup.exe`)** · **Notepad (`aethernotepad.exe`)** · **Paint (`aetherpaint.exe`)** · **Snipping Tool (`aethersnip.exe`)** · **Calculator (`aethercalc.exe`)** · **Clock (`aetherclock.exe`)** · **Volume Mixer (`aethervolmixer.exe`)** · **Camera (`aethercam.exe`)** · **Copy Dialog (`aethercopy.exe`)** · **Admin Tools (`aetheradmin.exe`)** · **Per-User Setup (`aethersetup.exe`)** · **Aether Island CLI (`aether-island-ctl.exe`)**.
+- **Settings (`aethersettings.exe`)** · **Task Manager (`aethertaskmgr.exe`)** · **Photos (`aetherphotos.exe`)** · **Fast File Search (`aethersearch.exe`)** · **Media Player (`aethermedia.exe`)** · **Disk Cleanup (`aethercleanup.exe`)** · **Notepad (`aethernotepad.exe`)** · **Snipping Tool (`aethersnip.exe`)** · **Calculator (`aethercalc.exe`)** · **Clock (`aetherclock.exe`)** · **Volume Mixer (`aethervolmixer.exe`)** · **Camera (`aethercam.exe`)** · **Copy Dialog (`aethercopy.exe`)** · **Admin Tools (`aetheradmin.exe`)** · **Per-User Setup (`aethersetup.exe`)** · **Aether Island CLI (`aether-island-ctl.exe`)**.
 
 <details>
 <summary><b>View all 24 release binaries &amp; exact sizes (14.41 MB total — v0.3.0)</b></summary>
@@ -193,7 +193,6 @@ Release builds use `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, and `
 | `aetherclock.exe` | 411.5 KB | Clock (Focus Sessions, World Clock, Timer, Stopwatch, Alarms, adaptive ~0% idle timer) |
 | `aethernotepad.exe` | 401.0 KB | Text and Markdown in tabs: live preview, themes, command palette, and notes that are kept without saving |
 | `aetherboot.exe` | 396.0 KB | Session supervisor with automatic Windows Explorer fallback |
-| `aetherpaint.exe` | 390.5 KB | Paint (brushes, shapes, fill, eyedropper, native text/resize dialogs, zoom, PNG/JPG/BMP) |
 | `aethersnip.exe` | 382.0 KB | Snipping Tool (screen &amp; window capture + annotations) |
 | `aethervolmixer.exe` | 352.0 KB | WASAPI per-app Volume Mixer with real-time peak meters |
 | `aetherguard.exe` | 336.0 KB | Lightweight crash watchdog (max 3 restarts / 2 minutes) |
@@ -332,7 +331,6 @@ cargo build --release --workspace --bins -j 2
 | `Alt+Tab` | DWM live-thumbnail task switcher |
 | ``Ctrl+Shift+` `` / ``Ctrl+` `` *(Files)* | Toggle embedded ConPTY terminal / switch focus |
 | `Ctrl+K` *(Photos)* | Enter interactive Crop mode (`Enter` saves, `Esc` cancels) |
-| `T` / `Ctrl++` / `Ctrl+-` / `Ctrl+0` *(Paint)* | Text tool / Zoom In / Zoom Out / Reset 100% |
 
 </details>
 

@@ -34,10 +34,27 @@ pub enum Phase {
     Failed(String),
 }
 
-/// What happens to one app right now.
+/// Something that is being worked on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub text: String,
+    /// How far it is, in thousandths. None = nobody knows.
+    pub part: Option<u16>,
+    pub can_pause: bool,
+}
+
+impl From<&str> for Work {
+    fn from(t: &str) -> Self {
+        Self { text: t.into(), ..Default::default() }
+    }
+}
+
+/// What happens to one app or one Windows update right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
-    Working(String),
+    Working(Work),
+    /// Stopped by the user; it can go on.
+    Paused(Option<u16>),
     Done { restart: bool },
     Failed(String),
 }
@@ -50,8 +67,15 @@ pub struct State {
     pub steps: Vec<(String, Step)>,
     pub win: Phase,
     pub win_list: Vec<WinUpdate>,
-    /// Line of the running Windows installation; None = none is running.
-    pub win_step: Option<String>,
+    /// The app that is in work, and whether the user wants to pause it.
+    pub active: Option<String>,
+    pub stop_active: bool,
+    /// The running Windows installation; None = none is running.
+    pub win_step: Option<Work>,
+    /// The user wants the Windows installation to pause.
+    pub win_paused: bool,
+    /// Progress and results by title.
+    pub win_steps: Vec<(String, Step)>,
     /// Result of the last Windows installation.
     pub win_result: Option<String>,
 }
@@ -84,16 +108,92 @@ fn worker(name: &str, f: impl FnOnce() + Send + 'static) {
     });
 }
 
+fn put(list: &mut Vec<(String, Step)>, key: &str, s: Step) {
+    match list.iter_mut().find(|(i, _)| i == key) {
+        Some(e) => e.1 = s,
+        None => list.push((key.to_string(), s)),
+    }
+}
+
 impl State {
     pub fn step(&self, id: &str) -> Option<&Step> {
         self.steps.iter().find(|(i, _)| i == id).map(|(_, s)| s)
     }
 
+    pub fn win_step_of(&self, title: &str) -> Option<&Step> {
+        self.win_steps.iter().find(|(i, _)| i == title).map(|(_, s)| s)
+    }
+
     pub fn set_step(&mut self, id: &str, s: Step) {
-        match self.steps.iter_mut().find(|(i, _)| i == id) {
-            Some(e) => e.1 = s,
-            None => self.steps.push((id.to_string(), s)),
+        put(&mut self.steps, id, s);
+    }
+
+    /// The turn of `id` has come. False when it was paused or updated in the meantime.
+    pub fn begin(&mut self, id: &str) -> bool {
+        let go = matches!(self.step(id), Some(Step::Working(_)));
+        if go {
+            (self.active, self.stop_active) = (Some(id.to_string()), false);
         }
+        go
+    }
+
+    /// Progress of the app in work. True when there is something new to show.
+    pub fn progress(&mut self, id: &str, w: Work) -> bool {
+        // Too late: it is being installed already.
+        self.stop_active &= w.can_pause;
+        let new = !self.stop_active && matches!(self.step(id), Some(Step::Working(old)) if *old != w);
+        if new {
+            self.set_step(id, Step::Working(w));
+        }
+        new
+    }
+
+    pub fn finish(&mut self, id: &str, out: &apps::Outcome) {
+        let at = self.step(id).and_then(|s| if let Step::Working(w) = s { w.part } else { None });
+        self.set_step(id, match out {
+            Ok(apps::End::Done { restart }) => Step::Done { restart: *restart },
+            Ok(apps::End::Paused) => Step::Paused(at),
+            Err(e) => Step::Failed(e.clone()),
+        });
+        (self.active, self.stop_active) = (None, false);
+    }
+
+    /// Pause one app: at once while it waits, otherwise as soon as its download has stopped.
+    pub fn pause(&mut self, id: &str) {
+        let Some(Step::Working(w)) = self.step(id).filter(|_| self.can_pause(id)) else { return };
+        if self.active.as_deref() == Some(id) {
+            let w = Work { text: "Pausing\u{2026}".into(), can_pause: false, ..w.clone() };
+            self.stop_active = true;
+            self.set_step(id, Step::Working(w));
+        } else {
+            self.set_step(id, Step::Paused(None));
+        }
+    }
+
+    pub fn can_pause(&self, id: &str) -> bool {
+        matches!(self.step(id), Some(Step::Working(w)) if w.can_pause)
+    }
+
+    /// Apps that would stop now.
+    pub fn pausable(&self) -> Vec<String> {
+        self.steps.iter().map(|(i, _)| i.clone()).filter(|i| self.can_pause(i)).collect()
+    }
+
+    /// Everything that runs, 0..1, and whether it is paused: for the button on the taskbar.
+    pub fn overall(&self) -> Option<(f32, bool)> {
+        if let Some(w) = &self.win_step {
+            return Some((w.part.unwrap_or(0) as f32 / 1000.0, self.win_paused));
+        }
+        if !self.busy() {
+            return None;
+        }
+        let of = |s: &Step| match s {
+            Step::Working(w) => w.part.unwrap_or(0) as f32 / 1000.0,
+            Step::Paused(_) => 0.0,
+            _ => 1.0,
+        };
+        let going: Vec<f32> = self.steps.iter().filter(|s| !matches!(s.1, Step::Paused(_))).map(|s| of(&s.1)).collect();
+        Some((going.iter().sum::<f32>() / going.len().max(1) as f32, false))
     }
 
     pub fn busy(&self) -> bool {
@@ -113,8 +213,8 @@ pub fn apps_text(s: &State) -> String {
         Phase::Idle => "See which installed apps have a newer version".into(),
         Phase::Checking => "Checking your apps…".into(),
         Phase::Failed(e) => e.clone(),
+        Phase::Known if s.busy() => "Updating…".into(),
         Phase::Known => match s.open_ids().len() {
-            0 if s.busy() => "Updating…".into(),
             0 => "Your apps are up to date".into(),
             1 => "1 app can be updated".into(),
             n => format!("{n} apps can be updated"),
@@ -125,7 +225,8 @@ pub fn apps_text(s: &State) -> String {
 /// Text next to one app: progress, result, or the versions.
 pub fn app_text(s: &State, a: &AppUpdate) -> String {
     match s.step(&a.id) {
-        Some(Step::Working(t)) => t.clone(),
+        Some(Step::Working(w)) => w.text.clone(),
+        Some(Step::Paused(at)) => paused_text(*at),
         Some(Step::Done { restart: true }) => "Updated. Restart the PC to finish.".into(),
         Some(Step::Done { restart: false }) => format!("Updated to {}", a.to),
         Some(Step::Failed(e)) => e.clone(),
@@ -134,10 +235,44 @@ pub fn app_text(s: &State, a: &AppUpdate) -> String {
     }
 }
 
+fn percent(part: u16) -> u32 {
+    (part as u32 + 5) / 10
+}
+
+pub fn paused_text(at: Option<u16>) -> String {
+    match at {
+        Some(p) if p > 0 => format!("Paused at {}%", percent(p)),
+        _ => "Paused".into(),
+    }
+}
+
+/// "Downloading, 43% of 280 MB". `size` in bytes, 0 = not known.
+pub fn download_text(part: u16, size: u64) -> String {
+    let mb = size as f64 / 1_048_576.0;
+    let p = percent(part);
+    match size {
+        0 => format!("Downloading, {p}%"),
+        _ if mb < 1.0 => format!("Downloading, {p}% of {} KB", size / 1024),
+        _ if mb < 1000.0 => format!("Downloading, {p}% of {mb:.0} MB"),
+        _ => format!("Downloading, {p}% of {:.1} GB", mb / 1024.0),
+    }
+}
+
+/// Text next to one Windows update.
+pub fn win_item_text(s: &State, title: &str, about: &str) -> String {
+    match s.win_step_of(title) {
+        Some(Step::Working(w)) => w.text.clone(),
+        Some(Step::Paused(at)) => paused_text(*at),
+        Some(Step::Done { .. }) => "Installed".into(),
+        Some(Step::Failed(e)) => e.clone(),
+        None => about.into(),
+    }
+}
+
 /// Text next to "Windows Update". `restart` = an installed update waits for a restart.
 pub fn win_text(s: &State, restart: bool) -> String {
-    if let Some(t) = &s.win_step {
-        return t.clone();
+    if let Some(w) = &s.win_step {
+        return w.text.clone();
     }
     if let Some(t) = &s.win_result {
         return t.clone();
@@ -162,6 +297,7 @@ pub fn win_text(s: &State, restart: bool) -> String {
 pub fn installed_text(r: &Result<windows_update::Installed, String>) -> String {
     match r {
         Err(e) => e.clone(),
+        Ok(i) if i.done + i.failed == 0 && i.stopped => "Paused. What was downloaded is kept.".into(),
         Ok(i) if i.done + i.failed == 0 => "There was nothing to install".into(),
         Ok(i) => {
             let mut t = match i.done {
@@ -209,7 +345,8 @@ pub fn update_apps(ids: Vec<String>) {
     let ids = with(|s| {
         let open = s.open_ids();
         let ids: Vec<String> = ids.into_iter().filter(|i| open.contains(i)).collect();
-        ids.iter().for_each(|i| s.set_step(i, Step::Working("Waiting…".into())));
+        let wait = Work { can_pause: true, ..Work::from("Waiting…") };
+        ids.iter().for_each(|i| s.set_step(i, Step::Working(wait.clone())));
         ids
     });
     if ids.is_empty() {
@@ -220,35 +357,26 @@ pub fn update_apps(ids: Vec<String>) {
         // Installers must not run side by side: a second request waits for the first.
         static ONE: Mutex<()> = Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let say = |id: &str, t: String| {
-            let new = with(|s| {
-                let st = Step::Working(t);
-                let new = s.step(id) != Some(&st) && matches!(s.step(id), Some(Step::Working(_)));
-                if new {
-                    s.set_step(id, st);
-                }
-                new
-            });
-            if new {
+        let say = |id: &str, w: Work| {
+            if with(|s| s.progress(id, w)) {
                 tell();
             }
         };
-        apps::upgrade(&ids, say, |id, out| {
+        let begin = |id: &str| with(|s| s.begin(id));
+        apps::upgrade(&ids, begin, || with(|s| s.stop_active), say, |id, out| {
             if let Err(e) = &out {
                 crate::log::log(&format!("app update: {id}: {e}"));
             }
-            with(|s| {
-                s.set_step(
-                    id,
-                    match out {
-                        Ok(restart) => Step::Done { restart },
-                        Err(e) => Step::Failed(e),
-                    },
-                )
-            });
+            with(|s| s.finish(id, &out));
             tell();
         });
     });
+}
+
+/// Pause these apps. `update_apps` lets them go on.
+pub fn pause_apps(ids: &[String]) {
+    with(|s| ids.iter().for_each(|i| s.pause(i)));
+    tell();
 }
 
 /// Ask Windows Update.
@@ -258,6 +386,7 @@ pub fn check_windows() {
         if go {
             s.win = Phase::Checking;
             s.win_list.clear();
+            s.win_steps.clear();
             s.win_result = None;
         }
         go
@@ -277,6 +406,35 @@ pub fn check_windows() {
     }
 }
 
+/// While this is set, the installing copy pauses. This copy makes it: that one has more rights, and what it makes could
+/// not be changed from here.
+const PAUSE_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\AetherRSWindowsUpdatePause");
+static PAUSE: AtomicIsize = AtomicIsize::new(0);
+
+fn signal_pause(on: bool) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent};
+    // SAFETY: the event stays open for the life of the process.
+    unsafe {
+        if PAUSE.load(Ordering::SeqCst) == 0 {
+            if let Ok(h) = CreateEventW(None, true, false, PAUSE_EVENT) {
+                PAUSE.store(h.0 as isize, Ordering::SeqCst);
+            }
+        }
+        let h = HANDLE(PAUSE.load(Ordering::SeqCst) as *mut _);
+        !h.0.is_null() && if on { SetEvent(h) } else { ResetEvent(h) }.is_ok()
+    }
+}
+
+/// Pause the Windows installation, or let it go on.
+pub fn pause_windows(on: bool) {
+    let ok = with(|s| s.win_step.is_some()) && signal_pause(on);
+    if ok {
+        with(|s| s.win_paused = on);
+        tell();
+    }
+}
+
 /// Install the Windows updates in a copy with administrator rights that reports to window `h`.
 pub fn install_windows(h: HWND) {
     use crate::wide::{pcw, to_wide_z};
@@ -288,12 +446,15 @@ pub fn install_windows(h: HWND) {
         if go {
             s.win_step = Some("Waiting for permission…".into());
             s.win_result = None;
+            s.win_paused = false;
+            s.win_steps.clear();
         }
         go
     });
     if !go {
         return;
     }
+    signal_pause(false);
     tell();
     let raw = h.0 as isize;
     worker("windows-install", move || {
@@ -323,19 +484,65 @@ pub fn install_windows(h: HWND) {
         };
         with(|s| {
             // The last line of the installing copy is its result.
-            let last = s.win_step.take();
+            let last = s.win_step.take().map(|w| w.text);
             s.win_result = end.or(last);
             s.win = Phase::Idle;
+            s.win_paused = false;
             s.win_list.clear();
+            s.win_steps.clear();
         });
     });
 }
 
+/// What the installing copy tells: the whole installation, and the update it works on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub all: Work,
+    pub one: Option<(String, Step)>,
+}
+
+const SEP: char = '\u{1F}';
+
+impl Report {
+    pub fn write(&self) -> String {
+        let part = |p: Option<u16>| p.map_or(String::new(), |p| p.to_string());
+        let mut v = vec![self.all.text.clone(), part(self.all.part), u8::from(self.all.can_pause).to_string()];
+        if let Some((title, s)) = &self.one {
+            v.push(title.clone());
+            v.extend(match s {
+                Step::Working(w) => ["w".into(), part(w.part), w.text.clone()],
+                Step::Paused(p) => ["p".into(), part(*p), String::new()],
+                Step::Done { restart } => ["d".into(), String::new(), u8::from(*restart).to_string()],
+                Step::Failed(e) => ["f".into(), String::new(), e.clone()],
+            });
+        }
+        v.join(&SEP.to_string())
+    }
+
+    pub fn read(line: &str) -> Report {
+        let v: Vec<&str> = line.split(SEP).collect();
+        let get = |i: usize| v.get(i).copied().unwrap_or("");
+        let part = |i: usize| get(i).parse::<u16>().ok().map(|p| p.min(1000));
+        let step = match get(4) {
+            "w" => Some(Step::Working(Work { text: get(6).into(), part: part(5), can_pause: false })),
+            "p" => Some(Step::Paused(part(5))),
+            "d" => Some(Step::Done { restart: get(6) == "1" }),
+            "f" => Some(Step::Failed(get(6).into())),
+            _ => None,
+        };
+        Report { all: Work { text: get(0).into(), part: part(1), can_pause: get(2) == "1" }, one: step.map(|s| (get(3).to_string(), s)) }
+    }
+}
+
 /// A progress line arrived from the installing copy.
-pub fn on_progress(text: String) {
+pub fn on_progress(line: &str) {
+    let r = Report::read(line);
     with(|s| {
         if s.win_step.is_some() {
-            s.win_step = Some(text);
+            s.win_step = Some(r.all);
+            if let Some((title, step)) = r.one {
+                put(&mut s.win_steps, &title, step);
+            }
         }
     });
 }
@@ -343,10 +550,13 @@ pub fn on_progress(text: String) {
 /// The installing copy itself: `aethersettings.exe --install-windows-updates <window>`.
 pub fn run_install(window: isize) -> i32 {
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-    use windows::Win32::System::Threading::CreateMutexW;
-    let say = |t: String| {
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    use windows::Win32::System::Threading::{CreateMutexW, OpenEventW, WaitForSingleObject, SYNCHRONIZATION_SYNCHRONIZE};
+    // SAFETY: only asks.
+    let gone = || !unsafe { IsWindow(Some(HWND(window as *mut _))) }.as_bool();
+    let say = |r: Report| {
         let h = HWND(window as *mut _);
-        let u: Vec<u16> = t.encode_utf16().collect();
+        let u: Vec<u16> = r.write().encode_utf16().collect();
         let cds = COPYDATASTRUCT { dwData: COPY_PROGRESS, cbData: (u.len() * 2) as u32, lpData: u.as_ptr() as _ };
         // SAFETY: u and cds live for the call. When Settings was closed, the installation goes on without it.
         unsafe {
@@ -359,13 +569,20 @@ pub fn run_install(window: isize) -> i32 {
     unsafe {
         let _one = CreateMutexW(None, false, windows::core::w!("AetherRSWindowsUpdateInstall"));
         if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
-            say("Another installation is running. Try again when it is done.".into());
+            say(Report { all: "Another installation is running. Try again when it is done.".into(), one: None });
             return 1;
         }
-        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        let r = windows_update::install(say);
-        SetThreadExecutionState(ES_CONTINUOUS);
-        say(installed_text(&r));
+        // Another user's administrator account may not see it; then nothing can be paused.
+        let pause = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, PAUSE_EVENT).ok();
+        let held = || pause.is_some_and(|p| WaitForSingleObject(p, 0) == WAIT_OBJECT_0);
+        // While it is paused, the PC may go to sleep.
+        let awake = |on: bool| {
+            SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+        };
+        awake(true);
+        let r = windows_update::install(&windows_update::Hooks { say: &say, held: &held, can_hold: pause.is_some(), gone: &gone, awake: &awake });
+        awake(false);
+        say(Report { all: Work::from(installed_text(&r).as_str()), one: None });
         crate::log::log(&format!("windows update: {}", installed_text(&r)));
         i32::from(r.is_err())
     }
@@ -418,5 +635,25 @@ pub fn start_reminder(on: impl Fn() -> bool + Send + 'static, show: impl Fn(Stri
             }
             std::thread::sleep(std::time::Duration::from_secs(3600));
         }
+    });
+}
+
+/// Made-up updates in every state, to look at the page (debug builds: `aethersettings.exe --page=updates --demo-updates`).
+#[cfg(debug_assertions)]
+pub fn demo() {
+    let w = |part: u16, size: u64| Step::Working(Work { text: download_text(part, size), part: Some(part), can_pause: true });
+    let app = |id: &str, from: &str, to: &str| AppUpdate { id: id.into(), name: id.into(), from: from.into(), to: to.into(), store: false };
+    let win = |t: &str| WinUpdate { title: t.into(), ..Default::default() };
+    with(|s| {
+        (s.apps, s.win) = (Phase::Known, Phase::Known);
+        s.win_list = vec![win("Security Intelligence Update (KB2267602)"), win("2026-12 Cumulative Update for Windows 11 (KB5079999)"), win("2026-12 .NET Framework Update (KB5078888)")];
+        s.win_step = Some(Work { text: "Downloading (2 of 3)".into(), part: Some(windows_update::overall(1, 3, false, 430)), can_pause: true });
+        s.win_steps = vec![(s.win_list[0].title.clone(), Step::Done { restart: false }), (s.win_list[1].title.clone(), w(430, 612 << 20))];
+        s.app_list = vec![app("Example Browser", "131.0", "132.0"), app("Example Editor", "1.95", "1.96"), app("Example Player", "3.0.20", "3.0.21"), app("Example Tool", "7.4", "7.5")];
+        s.steps = vec![
+            ("Example Browser".into(), Step::Done { restart: false }),
+            ("Example Editor".into(), w(640, 98 << 20)),
+            ("Example Player".into(), Step::Paused(Some(250))),
+        ];
     });
 }

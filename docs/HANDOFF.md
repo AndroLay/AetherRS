@@ -213,7 +213,6 @@ self-extracting single-exe installer are implemented and deployed to `install\`:
   - `aethertaskmgr.exe` v3 (Win11 24H2 UI, wired to `Ctrl+Shift+Esc`, `Win+X`, taskbar menu, widgets, Startup apps, `Set affinity` submenu [All / Half / per-CPU], `Go to details` / `Go to service(s)`, and `Resource Monitor` launcher on Performance page).
   - `aethernotepad.exe` (`Ctrl+G` Go To Line + open-tab session persistence, `--no-session` test guard).
   - `aetherclock.exe` (persistent Focus duration, timers, and alarms, `--no-session` test guard).
-  - `aetherpaint.exe` (`Ctrl+C`/`Ctrl+V` DIB clipboard, `Ctrl+W` canvas resize, `Tool::Text` [`T`] with anti-aliased GDI text rendering, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` keyboard zoom).
   - `aethersnip.exe` (fullscreen + `Window` capture via `PrintWindow`, 0s/3s/5s delay, Pen/Mark/Box/Arrow/Eraser/Undo/Copy/Save).
   - `aethercleanup.exe`, `aethercalc.exe`, `aethervolmixer.exe`, `aethercopy.exe`, `aetheradmin.exe` (with service startup-type editing, event level filters, and registry value editing), `aethersearch.exe` (wired to global `Win+Shift+F`, NTFS MFT/USN journal indexer + scope toggle), `aethercam.exe`, and `aethersettings.exe` (live display info, Core Audio mute, WinRT Wi-Fi/Bluetooth radio toggles, Power & Battery plan status/switcher, and Fast File Search shortcut entry).
 - **Testing, CI, Licensing & Standalone Installer**:

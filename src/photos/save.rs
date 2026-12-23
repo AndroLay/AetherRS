@@ -70,9 +70,15 @@ unsafe fn write_pixels(f: &IWICImagingFactory, frame: &IWICBitmapFrameEncode, sr
     }
 }
 
+/// In the same folder, so putting it in place is one step for the disk.
+fn temp_path(target: &Path) -> PathBuf {
+    let name = target.file_name().map_or_else(|| "image".into(), |n| n.to_string_lossy().into_owned());
+    target.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+}
+
 /// Runs `write` on a temporary file next to `target`, then puts it in place. The old file survives every failure.
 fn swap_in(target: &Path, write: impl FnOnce(&Path) -> Res<()>) -> Result<(), String> {
-    let tmp = crate::paint::logic::save_temp_path(target);
+    let tmp = temp_path(target);
     let done = write(&tmp).map_err(|e| e.message()).and_then(|_| {
         if !target.exists() {
             return std::fs::rename(&tmp, target).map_err(|e| e.to_string());
@@ -230,6 +236,92 @@ pub fn save_cropped(path: &str, turns: u32, flip: bool, part: [f64; 4]) -> Resul
     Ok((target.to_string_lossy().into_owned(), size.0, size.1))
 }
 
+/// Largest side and total size of a picture that is worked with (100 million pixels are 400 MB in memory).
+const MAX_SIDE: u32 = 32_000;
+const MAX_PIXELS: u64 = 100_000_000;
+
+fn size_ok(w: u32, h: u32) -> bool {
+    (1..=MAX_SIDE).contains(&w) && (1..=MAX_SIDE).contains(&h) && w as u64 * h as u64 <= MAX_PIXELS
+}
+
+/// Width and height the way the camera was held.
+pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    let f = factory().ok()?;
+    let (mut w, mut h) = (0, 0);
+    // SAFETY: only asks.
+    let turns = unsafe {
+        let frame = crate::picfile::decoder(&f, path).and_then(|d| d.GetFrame(0)).ok()?;
+        frame.GetSize(&mut w, &mut h).ok()?;
+        geom::orient_turns(super::img::orientation(&frame), 0).0
+    };
+    Some(if turns % 2 == 1 { (h, w) } else { (w, h) })
+}
+
+/// Convert, resize and turn a picture into the new file `to` (its name decides the format). A missing side keeps the
+/// shape. Returns the size.
+pub fn export(from: &Path, to: &Path, w: Option<i32>, h: Option<i32>, turns: i32) -> Result<(i32, i32), String> {
+    let bad = |_| format!("{} is not a picture Windows can read", from.display());
+    let f = factory().map_err(bad)?;
+    // SAFETY: plain WIC calls; the buffer has the size that is named.
+    unsafe {
+        let frame = crate::picfile::decoder(&f, from).and_then(|d| d.GetFrame(0)).map_err(bad)?;
+        let (mut pw, mut ph) = (0, 0);
+        frame.GetSize(&mut pw, &mut ph).map_err(bad)?;
+        if !size_ok(pw, ph) {
+            return Err(format!("{} is too large", from.display()));
+        }
+        let (own, flip) = geom::orient_turns(super::img::orientation(&frame), 0);
+        let pic = turned(&f, &frame, own + turns.rem_euclid(4) as u32, flip).map_err(bad)?;
+        pic.GetSize(&mut pw, &mut ph).map_err(bad)?;
+        let side = |a: u32, b: u32, n: i32| ((a as f64 * n as f64 / b as f64).round() as i32).max(1);
+        let (nw, nh) = match (w, h) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, side(ph, pw, w)),
+            (None, Some(h)) => (side(pw, ph, h), h),
+            (None, None) => (pw as i32, ph as i32),
+        };
+        if nw < 1 || nh < 1 || !size_ok(nw as u32, nh as u32) {
+            return Err("The size must be 1 to 32000 pixels a side and at most 100 million in all".to_string());
+        }
+        let container = match to.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+            Some("png") => GUID_ContainerFormatPng,
+            Some("bmp") => GUID_ContainerFormatBmp,
+            _ => GUID_ContainerFormatJpeg,
+        };
+        swap_in(to, |tmp| {
+            // Shrinking works on colours multiplied by their alpha, or see-through edges would turn dark.
+            let cv = f.CreateFormatConverter()?;
+            cv.Initialize(&pic, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)?;
+            let mut src: IWICBitmapSource = cv.cast()?;
+            if (nw as u32, nh as u32) != (pw, ph) {
+                let s = f.CreateBitmapScaler()?;
+                s.Initialize(&src, nw as u32, nh as u32, WICBitmapInterpolationModeFant)?;
+                src = s.cast()?;
+            }
+            let mut px = vec![0u8; nw as usize * nh as usize * 4];
+            src.CopyPixels(std::ptr::null(), nw as u32 * 4, &mut px)?;
+            if container != GUID_ContainerFormatPng {
+                // These formats have no transparency: it becomes white.
+                for p in px.chunks_exact_mut(4) {
+                    let rest = 255 - p[3];
+                    p.iter_mut().for_each(|v| *v = v.saturating_add(rest));
+                }
+            }
+            let bmp = f.CreateBitmapFromMemory(nw as u32, nh as u32, &GUID_WICPixelFormat32bppPBGRA, nw as u32 * 4, &px)?;
+            encode(&f, tmp, &container, |to, bag| {
+                if let Some(bag) = bag.filter(|_| container == GUID_ContainerFormatJpeg) {
+                    let p = PROPBAG2 { pstrName: windows::core::PWSTR(w!("ImageQuality").0 as *mut _), ..Default::default() };
+                    let _ = bag.Write(1, &p, &VARIANT::from(0.92f32));
+                }
+                to.Initialize(bag)?;
+                write_pixels(&f, to, &bmp.cast()?, GUID_WICPixelFormat32bppBGRA)
+            })
+        })
+        .map_err(|e| format!("{} could not be written: {e}", to.display()))?;
+        Ok((nw, nh))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +450,30 @@ mod tests {
             let (t, f) = geom::orient_turns(o, 0);
             assert_eq!(orientation_of(t, f) as u32, o);
         }
+    }
+
+    #[test]
+    fn a_picture_is_converted_turned_and_resized() {
+        let d = dir("export");
+        let a = d.join("a.png");
+        sample(&a, GUID_ContainerFormatPng);
+        assert_eq!(picture_size(&a), Some((W, H)));
+        for ext in ["png", "jpg", "bmp"] {
+            let b = d.join(format!("b.{ext}"));
+            assert_eq!(export(&a, &b, Some(300), None, 0).unwrap(), (300, 4), "{ext}");
+            let (w, h, _, px) = read(&b);
+            assert_eq!((w, h), (300, 4));
+            near(&px, w, 50, 1, RED);
+            near(&px, w, 250, 1, BLUE);
+        }
+        let c = d.join("c.bmp");
+        assert_eq!(export(&a, &c, None, None, 1).unwrap(), (H as i32, W as i32));
+        near(&read(&c).3, H, 5, 100, RED);
+        assert!(export(&a, &d.join("x.png"), Some(40_000), None, 0).is_err() && export(&d.join("none.png"), &c, None, None, 0).is_err());
+        // What is see-through turns white where the format has no transparency.
+        write_png(&d.join("clear.png").to_string_lossy(), &[0; 16], 2, 2).unwrap();
+        export(&d.join("clear.png"), &d.join("clear.jpg"), None, None, 0).unwrap();
+        near(&read(&d.join("clear.jpg")).3, 2, 0, 0, [255, 255, 255]);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

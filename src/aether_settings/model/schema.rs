@@ -15,6 +15,14 @@ pub enum LiveSwitch {
     Bluetooth,
     /// Sound of the default speaker, off = muted.
     Sound,
+    /// Windows' privacy switches of this user (`privacy.rs`): for apps, and for ordinary desktop programs.
+    Camera,
+    CameraDesktop,
+    Microphone,
+    MicrophoneDesktop,
+    Location,
+    LocationDesktop,
+    AdvertisingId,
 }
 
 /// Live segmented choice backed directly by Windows HKCU Personalization Registry (2-way synced, 0 extra RAM).
@@ -30,6 +38,8 @@ pub enum LiveChoiceId {
     SlideshowInterval,
     /// Active Windows power plan (read with `PowerGetActiveScheme`, set with `powercfg`).
     PowerPlan,
+    /// One value of the active plan: screen and sleep times, lid, power button (`power.rs`).
+    Power(super::power::PowerValue),
 }
 
 /// How an enabled AetherRS module coexists with its built-in Windows counterpart.
@@ -86,7 +96,6 @@ pub enum AppMod {
     Calc,
     Clock,
     Snip,
-    Paint,
     VolMixer,
     Copy,
     Admin,
@@ -104,7 +113,6 @@ pub const ALL_APP_MODS: &[AppMod] = &[
     AppMod::Calc,
     AppMod::Clock,
     AppMod::Snip,
-    AppMod::Paint,
     AppMod::VolMixer,
     AppMod::Copy,
     AppMod::Admin,
@@ -124,7 +132,6 @@ impl AppMod {
             AppMod::Calc => "calc",
             AppMod::Clock => "clock",
             AppMod::Snip => "snip",
-            AppMod::Paint => "paint",
             AppMod::VolMixer => "volmixer",
             AppMod::Copy => "copy",
             AppMod::Admin => "admin",
@@ -144,7 +151,6 @@ impl AppMod {
             AppMod::Calc => "Calculator",
             AppMod::Clock => "Clock",
             AppMod::Snip => "Snipping Tool",
-            AppMod::Paint => "Paint",
             AppMod::VolMixer => "Volume Mixer",
             AppMod::Copy => "Copy Progress",
             AppMod::Admin => "System Tools",
@@ -164,7 +170,6 @@ impl AppMod {
             AppMod::Calc => "aethercalc.exe",
             AppMod::Clock => "aetherclock.exe",
             AppMod::Snip => "aethersnip.exe",
-            AppMod::Paint => "aetherpaint.exe",
             AppMod::VolMixer => "aethervolmixer.exe",
             AppMod::Copy => "aethercopy.exe",
             AppMod::Admin => "aetheradmin.exe",
@@ -185,7 +190,6 @@ impl AppMod {
             AppMod::Calc => &["CalculatorApp.exe"],
             AppMod::Clock => &["Time.exe"],
             AppMod::Snip => &["SnippingTool.exe", "ScreenClippingHost.exe"],
-            AppMod::Paint => &["mspaint.exe"],
             AppMod::VolMixer => &["SndVol.exe"],
             AppMod::Copy => &[],
             AppMod::Admin => &["mmc.exe", "regedit.exe"],
@@ -226,6 +230,12 @@ pub enum Kind {
     SmartPreset,
     /// A place anywhere in the world, chosen by searching (`places.rs`). `off`: "Off" is a choice.
     Place { def: &'static str, off: bool },
+    /// The Wi-Fi networks around, to join one (`crate::wifi`).
+    WifiList,
+    /// Small pictures of the backgrounds to choose from (`gallery.rs`).
+    Gallery,
+    /// A shortcut of the user's own: click, then press the keys (`shell/personal.rs`).
+    Keys,
     /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
     Slider { def: i32, min: i32, max: i32, unit: &'static str },
     /// Action button.
@@ -297,6 +307,16 @@ pub enum Act {
     OpenScreenshotFolder,
     /// Clear `[capture] folder` so screenshots go to the Windows Screenshots folder again.
     ResetScreenshotFolder,
+    /// Settings > Themes (`themes.rs`): use the theme with this number, save the look, open a file, show the folder.
+    ApplyTheme(usize),
+    SaveTheme,
+    OpenTheme,
+    ThemeFolder,
+    /// Settings > Windows & shortcuts: choose the program for shortcut 1..5, forget the window rule with this number.
+    KeyApp(usize),
+    RuleRemove(usize),
+    /// Any color as the accent color, with the color dialog of Windows.
+    AccentPick,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -334,12 +354,12 @@ pub enum Look {
 }
 
 impl Item {
-    fn g(mut self, group: &'static str) -> Self {
+    pub(super) fn g(mut self, group: &'static str) -> Self {
         self.group = group;
         self
     }
 
-    fn i(mut self, icon: char) -> Self {
+    pub(super) fn i(mut self, icon: char) -> Self {
         self.icon = icon;
         self
     }
@@ -359,6 +379,7 @@ impl Item {
         matches!(
             self.kind,
             Kind::Toggle { .. }
+                | Kind::Keys
                 | Kind::Choice { .. }
                 | Kind::Slider { .. }
                 | Kind::SmartModule(ModuleId::Files | ModuleId::App(_))
@@ -420,7 +441,7 @@ fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'stati
     Item { sec, key, title, desc, kind, group: "", req: None, icon: '\0', look: Look::Auto }
 }
 
-fn t(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, def: bool) -> Item {
+pub(super) fn t(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, def: bool) -> Item {
     item(sec, key, title, desc, Kind::Toggle { def })
 }
 
@@ -435,7 +456,7 @@ fn choice(
     item(sec, key, title, desc, Kind::Choice { def, opts })
 }
 
-fn act(a: Act, title: &'static str, desc: &'static str) -> Item {
+pub(super) fn act(a: Act, title: &'static str, desc: &'static str) -> Item {
     item("", "", title, desc, Kind::Action(a))
 }
 
@@ -564,7 +585,7 @@ pub fn pages() -> Vec<Page> {
             tint: (217, 70, 160),
             section: 1,
             title: "Appearance",
-            subtitle: "Theme, effects, and desktop background",
+            subtitle: "Dark or light, language, and effects",
             items: vec![
                 item("shell", "theme", "Theme", "Used by the taskbar, Start, the notch, and AetherRS apps", Kind::Choice {
                     def: "dark",
@@ -584,6 +605,13 @@ pub fn pages() -> Vec<Page> {
                     ],
                 })
                 .i('\u{F2B7}'),
+                item("shell", "accent", "Accent color", "For buttons, selections, and lights in all of AetherRS", Kind::Choice {
+                    def: "",
+                    opts: ACCENTS,
+                })
+                .i('\u{E790}')
+                .g("Accent color"),
+                act(Act::AccentPick, "Your own color", "Any color you like").i('\u{EF3C}').g("Accent color"),
                 t("shell", "glass", "Glass effect", "See-through background on the taskbar and panels", true).i('\u{EB42}').g("Effects"),
                 item("shell", "animpreset", "Animations", "Quality is the smoothest, Fast is the lightest", Kind::Choice {
                     def: "performance",
@@ -591,13 +619,24 @@ pub fn pages() -> Vec<Page> {
                 })
                 .i('\u{E916}')
                 .g("Effects"),
-                live_choice(LiveChoiceId::BackgroundType, BG_TYPE_OPTS, "Background", "Stays in sync with Windows").i('\u{E91B}').g("Desktop background"),
-                act(Act::ChooseWallpaper, "Choose a picture", "Use one of your own images").i('\u{EB9F}').g("Desktop background"),
-                live_choice(LiveChoiceId::WallpaperFit, BG_FIT_OPTS, "Picture fit", "How the picture fills the screen").i('\u{E9A6}').g("Desktop background"),
+            ],
+        },
+        Page {
+            id: "background",
+            icon: '\u{E91B}',
+            tint: (46, 160, 120),
+            section: 1,
+            title: "Background",
+            subtitle: "The picture, color, or slideshow on your desktop",
+            items: vec![
+                live_choice(LiveChoiceId::BackgroundType, BG_TYPE_OPTS, "Background", "Windows and AetherRS always show the same one").i('\u{E91B}'),
+                item("", "", "Pictures", "Recently used, and those that come with Windows", Kind::Gallery).i('\u{EB9F}').g("Picture"),
+                act(Act::ChooseWallpaper, "Choose another picture", "Use one of your own images").i('\u{E838}').g("Picture"),
+                live_choice(LiveChoiceId::WallpaperFit, BG_FIT_OPTS, "Picture fit", "How the picture fills the screen").i('\u{E9A6}').g("Picture"),
                 live_choice(LiveChoiceId::SolidBgColor, BG_SOLID_OPTS, "Solid color", "Picking one replaces the picture with a plain color")
                     .look(Look::Swatches)
                     .i('\u{E771}')
-                    .g("Desktop background"),
+                    .g("Picture"),
                 act(Act::ChooseSlideshowFolder, "Slideshow folder", "Pick the folder with the pictures to show").i('\u{E8B7}').g("Slideshow"),
                 live_choice(LiveChoiceId::SlideshowInterval, BG_INTERVAL_OPTS, "Change picture every", "How long each picture stays").i('\u{E916}').g("Slideshow"),
                 live(LiveSwitch::SlideshowShuffle, "Shuffle", "Show pictures in random order").i('\u{E8B1}').g("Slideshow"),
@@ -608,10 +647,17 @@ pub fn pages() -> Vec<Page> {
                 t("shell", "wallpaperapps", "Live wallpaper apps", "Let Wallpaper Engine and Lively draw behind the desktop icons", true)
                     .i('\u{E768}')
                     .g("More"),
-                act(Act::LaunchTarget("ms-settings:personalization-background"), "Windows background settings", "Open the same options in Windows Settings")
-                    .i('\u{E713}')
-                    .g("More"),
             ],
+        },
+        Page {
+            id: "themes",
+            icon: '\u{E771}',
+            tint: (236, 122, 60),
+            section: 1,
+            title: "Themes",
+            subtitle: "Change the whole look with one click",
+            // Filled when the page is opened: reading the files needs the other pages.
+            items: Vec::new(),
         },
         Page {
             id: "dock",
@@ -621,11 +667,17 @@ pub fn pages() -> Vec<Page> {
             title: "Taskbar",
             subtitle: "Shape, color, and what the taskbar shows",
             items: vec![
-                item("shell", "mode", "Style", "The shape of the bar at the bottom of the screen", Kind::Choice {
+                item("shell", "mode", "Style", "The shape of the taskbar", Kind::Choice {
                     def: "1",
-                    opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic")],
+                    opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic"), ("3", "Top bar and dock")],
                 })
                 .i('\u{E90E}'),
+                item("shell", "barpos", "Position", "Which edge of the screen the taskbar is on", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Bottom"), ("1", "Top")],
+                })
+                .i('\u{E74A}'),
+                t("shell", "applabels", "App names", "Show the name of running apps next to their icon", false).i('\u{E8D2}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Wallpaper"), ("1", "Neutral"), ("2", "Custom")],
@@ -662,6 +714,11 @@ pub fn pages() -> Vec<Page> {
                 })
                 .i('\u{E8B1}')
                 .g("Switching windows"),
+                t("shell", "allscreens", "On every screen", "The same taskbar on all connected screens", false).i('\u{E7F9}'),
+                t("shell", "iconsleft", "Icons on the left", "Start and your apps begin at the left edge", false).i('\u{E8E4}').g("Items").req("shell", "mode", "2", "1"),
+                t("shell", "taskview", "All windows button", "Shows all open windows and desktops", true).i('\u{E7C4}').g("Items"),
+                t("shell", "barstat", "Processor and memory", "Small numbers next to the tray", false).i('\u{E9D9}').g("Items"),
+                t("shell", "barweather", "Weather", "For the city chosen under Widgets", false).i('\u{E753}').g("Items"),
                 t("shell", "search", "Search button", "Show search on the taskbar", true).i('\u{E721}').g("Items"),
                 t("shell", "trayclock", "Clock", "Show the time and date in the corner", true).i('\u{E917}').g("Items"),
                 t("shell", "small", "Small icons", "Fit more on the taskbar", false).i('\u{E73F}').g("Items"),
@@ -832,6 +889,15 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page {
+            id: "windows",
+            icon: '\u{E737}',
+            tint: (96, 112, 230),
+            section: 2,
+            title: "Windows & shortcuts",
+            subtitle: "Arrange windows, your own keys, and screen corners",
+            items: window_items(),
+        },
+        Page {
             id: "files",
             icon: '\u{E8B7}',
             tint: (234, 160, 30),
@@ -879,7 +945,6 @@ pub fn pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::Media), "Media Player", "Music and videos").g("Media"),
                 smart(ModuleId::App(AppMod::Camera), "Camera", "Take photos and videos").g("Media"),
                 smart(ModuleId::App(AppMod::Recorder), "Sound Recorder", "Record and play voice notes").g("Media"),
-                smart(ModuleId::App(AppMod::Paint), "Paint", "Draw and edit images").g("Media"),
                 smart(ModuleId::App(AppMod::VolMixer), "Volume Mixer", "Set the volume of each app").g("Media"),
                 smart(ModuleId::App(AppMod::Notepad), "Notepad", "Text and code in tabs").g("Everyday"),
                 smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
@@ -953,7 +1018,10 @@ pub fn pages() -> Vec<Page> {
             subtitle: "Power, Windows apps, and troubleshooting",
             items: vec![
                 live_choice(LiveChoiceId::PowerPlan, POWER_PLAN_OPTS, "Power mode", "Save battery or get the most speed").i('\u{E945}').g("Power"),
-                act(Act::LaunchTarget("ms-settings:powersleep"), "Battery and sleep", "Charge level, screen, and sleep times").i('\u{E83F}').g("Power"),
+            ]
+            .into_iter()
+            .chain(power_rows())
+            .chain([
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
@@ -966,6 +1034,25 @@ pub fn pages() -> Vec<Page> {
                 stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
                 act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
                 act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
+            ])
+            .collect(),
+        },
+        Page {
+            id: "privacy",
+            icon: '\u{E72E}',
+            tint: (124, 92, 220),
+            section: 3,
+            title: "Privacy",
+            subtitle: "What apps may see and hear",
+            items: vec![
+                live(LiveSwitch::Camera, "Camera", "Apps may use the camera").i('\u{E722}').g("Camera"),
+                live(LiveSwitch::CameraDesktop, "Camera in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E722}').g("Camera"),
+                live(LiveSwitch::Microphone, "Microphone", "Apps may listen").i('\u{E720}').g("Microphone"),
+                live(LiveSwitch::MicrophoneDesktop, "Microphone in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E720}').g("Microphone"),
+                live(LiveSwitch::Location, "Location", "Apps may see where this PC is. Windows also needs it to list Wi-Fi networks.").i('\u{E81D}').g("Location"),
+                live(LiveSwitch::LocationDesktop, "Location in desktop programs", "Browsers and other programs that aren't from the Store").i('\u{E81D}').g("Location"),
+                live(LiveSwitch::AdvertisingId, "Advertising ID", "Lets apps show ads that match what you do").i('\u{E7C1}').g("Ads"),
+                act(Act::LaunchTarget("ms-settings:privacy"), "Choose app by app", "All privacy settings of Windows").i('\u{E713}').g("More"),
             ],
         },
         Page {
@@ -992,7 +1079,8 @@ pub fn pages() -> Vec<Page> {
             subtitle: "Wi-Fi, adapters, and paired devices",
             items: vec![
                 live(LiveSwitch::Wifi, "Wi-Fi", "Wireless internet").i('\u{E701}').g("Network"),
-                act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi networks", "Connect and manage saved networks").i('\u{E774}').g("Network"),
+                item("", "", "Wi-Fi networks", "Choose a network to join it", Kind::WifiList).i('\u{E774}').g("Network"),
+                act(Act::LaunchTarget("ms-settings:network-wifi"), "More Wi-Fi options", "Saved networks and hidden networks").i('\u{E713}').g("Network"),
                 act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "IP address, DNS, and Ethernet").i('\u{E839}').g("Network"),
                 live(LiveSwitch::Bluetooth, "Bluetooth", "Headphones, mice, phones, and controllers").i('\u{E702}').g("Bluetooth"),
                 act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth devices", "Pair headphones, phones, and controllers").i('\u{E772}').g("Bluetooth"),
@@ -1001,8 +1089,104 @@ pub fn pages() -> Vec<Page> {
     ]
 }
 
+/// Accent colors to choose from. Any other color is kept as RRGGBB.
+const ACCENTS: &[(&str, &str)] = &[
+    ("", "From the wallpaper"),
+    ("windows", "Same as Windows"),
+    ("3B82F6", "Blue"),
+    ("06B6D4", "Cyan"),
+    ("10B981", "Green"),
+    ("84CC16", "Lime"),
+    ("F59E0B", "Amber"),
+    ("F97316", "Orange"),
+    ("EF4444", "Red"),
+    ("EC4899", "Pink"),
+    ("8B5CF6", "Violet"),
+    ("64748B", "Slate"),
+];
+
+/// What a screen corner can do; the actions are those of `shell/personal.rs`.
+const CORNER_OPTS: &[(&str, &str)] = &[
+    ("", "Nothing"),
+    ("start", "Open Start"),
+    ("desktop", "Show the desktop"),
+    ("taskview", "Show all windows"),
+    ("notifications", "Notifications and calendar"),
+    ("tile", "Arrange all windows"),
+    ("lock", "Lock the PC"),
+    ("nextback", "Next background"),
+];
+
+/// Rows of Windows & shortcuts. The rules for windows come from a file.
+pub fn window_items() -> Vec<Item> {
+    use crate::shell::personal::{rules_load, Place, ACTIONS, APP_SLOTS};
+    let mut v = vec![
+        t("windows", "autotile", "Arrange windows automatically", "Every new window gets its place next to the others, without overlapping", false).i('\u{F0E2}').g("Windows"),
+        item("windows", "dim", "Dim windows in the background", "The window you use stands out", Kind::Choice {
+            def: "0",
+            opts: &[("0", "Off"), ("20", "A little"), ("40", "Medium"), ("60", "Strong")],
+        })
+        .i('\u{E706}')
+        .g("Windows"),
+    ];
+    let rules = rules_load();
+    if rules.is_empty() {
+        v.push(act(Act::UpdInfo, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
+    }
+    for (i, r) in rules.iter().enumerate() {
+        let what = match (r.place, r.on_top) {
+            (Place::Max, false) => "Opens maximized",
+            (Place::Max, true) => "Opens maximized and stays on top",
+            (_, false) => "Opens in its own place",
+            (_, true) => "Opens in its own place and stays on top",
+        };
+        v.push(act(Act::RuleRemove(i), keep(r.exe.trim_end_matches(".exe")), what).i('\u{E73F}').g("Apps with their own place"));
+    }
+    for (key, title) in [("tl", "Top left"), ("tr", "Top right"), ("bl", "Bottom left"), ("br", "Bottom right")] {
+        v.push(item("corners", key, title, "Rest the mouse in this corner", Kind::Choice { def: "", opts: CORNER_OPTS }).i('\u{E8B0}').g("Screen corners"));
+    }
+    for (id, title) in ACTIONS {
+        v.push(item("keys", id, title, "", Kind::Keys).i('\u{E765}').g("Your own shortcuts"));
+    }
+    const APPS: [(&str, &str, &str); APP_SLOTS] = [
+        ("app1", "App 1", "Keys for app 1"),
+        ("app2", "App 2", "Keys for app 2"),
+        ("app3", "App 3", "Keys for app 3"),
+        ("app4", "App 4", "Keys for app 4"),
+        ("app5", "App 5", "Keys for app 5"),
+    ];
+    for (n, (id, title, keys)) in APPS.into_iter().enumerate() {
+        v.push(act(Act::KeyApp(n + 1), title, "Choose the program").i('\u{E71D}').g("Shortcuts for apps"));
+        v.push(item("keys", id, keys, "Starts the program above", Kind::Keys).i('\u{E765}').g("Shortcuts for apps"));
+    }
+    v
+}
+
+/// Screen, sleep, lid, and power button. Rows for a battery or a lid only appear on a PC that has one.
+fn power_rows() -> Vec<Item> {
+    use super::power::{has_battery, has_lid, PowerValue as P, BUTTON_OPTS, IDLE_OPTS};
+    let row = |v: P, title, desc, icon: char| live_choice(LiveChoiceId::Power(v), v.opts(), title, desc).i(icon).g("Power");
+    let (battery, lid) = (has_battery(), has_lid());
+    let mut v = vec![row(P::ScreenPlugged, "Turn off the screen", if battery { "When plugged in and not used for this long" } else { "When not used for this long" }, '\u{E7F4}')];
+    if battery {
+        v.push(row(P::ScreenBattery, "Turn off the screen on battery", "When not used for this long", '\u{E7F4}'));
+    }
+    v.push(row(P::SleepPlugged, "Sleep", if battery { "When plugged in and not used for this long" } else { "When not used for this long" }, '\u{E708}'));
+    if battery {
+        v.push(row(P::SleepBattery, "Sleep on battery", "When not used for this long", '\u{E708}'));
+    }
+    if lid {
+        v.push(row(P::LidPlugged, "Closing the lid", "When plugged in", '\u{E7F8}'));
+        if battery {
+            v.push(row(P::LidBattery, "Closing the lid on battery", "What the PC does then", '\u{E7F8}'));
+        }
+    }
+    v.push(row(P::Button, "Power button", "What pressing it does", '\u{E7E8}'));
+    v
+}
+
 /// Rows are `&'static str`; names of found updates are kept once each for the life of the window.
-fn keep(s: &str) -> &'static str {
+pub(super) fn keep(s: &str) -> &'static str {
     use std::collections::HashSet;
     static KEPT: std::sync::Mutex<Option<HashSet<&'static str>>> = std::sync::Mutex::new(None);
     let mut g = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1031,7 +1215,7 @@ pub fn update_items() -> Vec<Item> {
             let d = if u.optional { "Optional, install it in Windows Settings" } else if u.downloaded { "Downloaded" } else { "Not downloaded yet" };
             v.push(act(Act::UpdInfo, keep(&u.title), d).i('\u{E946}').g("Windows"));
         }
-        v.push(act(Act::LaunchTarget("ms-settings:windowsupdate"), "More update options", "Pause updates, active hours, optional updates and history").i('\u{E713}').g("Windows"));
+        v.push(act(Act::LaunchTarget("ms-settings:windowsupdate"), "More update options", "Pause updates for weeks, active hours, optional updates and history").i('\u{E713}').g("Windows"));
         v.push(act(Act::UpdAppsCheck, "App updates", "See which installed apps have a newer version").i('\u{E71D}').g("Apps"));
         if s.open_ids().len() > 1 {
             v.push(act(Act::UpdAppsAll, "Update all apps", "One after the other. Save your work first: an app may be closed for its update.").i('\u{E896}').g("Apps"));

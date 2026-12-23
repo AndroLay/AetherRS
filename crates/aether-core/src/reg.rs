@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
     RRF_RT_REG_SZ,
 };
 
@@ -69,6 +69,55 @@ pub fn get_string(subkey: &str, name: &str) -> Option<String> {
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
+            pcw(&sub),
+            pcw(&nm),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut cb),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let chars = (cb as usize / 2).min(buf.len());
+    Some(crate::wide::from_wide(&buf[..chars]))
+}
+
+/// The same for the whole PC (HKLM). There is no writer: that needs administrator rights.
+pub fn get_dword_lm(subkey: &str, name: &str) -> Option<u32> {
+    let sub = to_wide_z(subkey);
+    let nm = to_wide_z(name);
+    let mut v: u32 = 0;
+    let mut cb: u32 = std::mem::size_of::<u32>() as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            pcw(&sub),
+            pcw(&nm),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut c_void),
+            Some(&mut cb),
+        )
+    };
+    if rc == ERROR_SUCCESS {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Text of the whole PC (HKLM).
+pub fn get_string_lm(subkey: &str, name: &str) -> Option<String> {
+    let sub = to_wide_z(subkey);
+    let nm = to_wide_z(name);
+    // Buffer 1024 karakter; cukup untuk nilai konfigurasi AetherRS.
+    let mut buf = vec![0u16; 1024];
+    let mut cb: u32 = (buf.len() * 2) as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
             pcw(&sub),
             pcw(&nm),
             RRF_RT_REG_SZ,

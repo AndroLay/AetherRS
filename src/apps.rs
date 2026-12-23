@@ -118,14 +118,6 @@ pub const SNIP: App = App {
     types: &[],
 };
 
-pub const PAINT: App = App {
-    key: "paint",
-    exe: "aetherpaint.exe",
-    name: "AetherRS Paint",
-    desc: "Draw and edit raster images with brush, fill, shapes, rotate, flip, and PNG export.",
-    types: &[],
-};
-
 pub const VOLMIXER: App = App {
     key: "volmixer",
     exe: "aethervolmixer.exe",
@@ -179,7 +171,7 @@ pub const APPS: &[&App] = &[&PHOTOS, &MEDIA, &NOTEPAD];
 
 /// All AetherRS replacement apps (including utility apps without file associations).
 pub const ALL_APPS: &[&App] = &[
-    &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &PAINT, &VOLMIXER, &COPY_DLG, &ADMIN,
+    &PHOTOS, &MEDIA, &NOTEPAD, &TASKMGR, &CLEANUP, &CALC, &CLOCK, &SNIP, &VOLMIXER, &COPY_DLG, &ADMIN,
     &SEARCH, &CAMERA, &RECORDER,
 ];
 
@@ -438,15 +430,6 @@ fn match_builtin_target(
         return Some(BuiltinTarget::App(&SNIP));
     }
 
-    if is_leaf("mspaint.exe")
-        || is_leaf("mspaint")
-        || is_leaf("paint.lnk")
-        || contains("microsoft.paint")
-        || name_low == "paint"
-    {
-        return Some(BuiltinTarget::App(&PAINT));
-    }
-
     if is_leaf("photos.lnk")
         || target_low.starts_with("ms-photos:")
         || contains("microsoft.windows.photos")
@@ -668,7 +651,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
                         cmd.arg(a.trim());
                     }
                 }
-            } else if app.key == NOTEPAD.key || app.key == PAINT.key {
+            } else if app.key == NOTEPAD.key {
                 if let Some(a) = args {
                     let a = a.trim().trim_matches('"');
                     if !a.is_empty() {

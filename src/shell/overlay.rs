@@ -3623,7 +3623,7 @@ pub fn switcher_preview(dir: &str, light: bool) {
         ("Calculator", format!("{bin}\\aethercalc.exe")),
         ("Command Prompt", format!("{sys}\\System32\\cmd.exe")),
         ("Settings", format!("{bin}\\aethersettings.exe")),
-        ("Paint", format!("{bin}\\aetherpaint.exe")),
+        ("Photos", format!("{bin}\\aetherphotos.exe")),
         ("Clock", format!("{bin}\\aetherclock.exe")),
     ] {
         apps.push(App { name: name.into(), exe, ..Default::default() });

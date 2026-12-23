@@ -265,10 +265,6 @@ pub fn wg_style(pi: i32) -> WidgetStyle {
 
 /// Active desktop widget edit-mode session (always starts `false` so widgets are locked against accidental drag/resize).
 static WG_EDIT_MODE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Floating top-center banner HWND displayed while `WG_EDIT_MODE` is active.
-static WG_EDIT_BAR: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-/// Hover button index inside the floating Edit Mode banner (-1 none, 0 Add widget, 1 Auto-arrange, 2 Snap, 3 Done).
-static WG_EDIT_BAR_HOVER: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 /// Floating Widget Gallery / Picker drawer HWND opened from "+ Add widget" in Edit Mode.
 static WG_GALLERY_HWND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 /// True while the Widget Gallery drawer is open.
@@ -426,7 +422,7 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let on = SAMPLED.iter().any(|id| wg_visible(id));
+    let on = SAMPLED.iter().any(|id| wg_visible(id)) || super::state::BAR_STAT.get() && !FULLSCREEN.get();
     second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);
@@ -492,14 +488,14 @@ fn invalidate_widget_by_id(target_id: &str) {
     let ids = SLOT_IDS.borrow();
     let pills = PILLS.borrow();
     for (slot, maybe_id) in ids.iter().enumerate() {
-        if maybe_id.as_deref() == Some(target_id) {
+        // All copies of a kind show the same data; a copy by its own name only itself.
+        if maybe_id.as_deref().is_some_and(|id| id == target_id || wg_kind(id) == target_id) {
             let pi = wg_slot_to_pill(slot) as usize;
             if let Some(p) = pills.get(pi) {
                 if !p.h.0.is_null() && p.shown && !widget_covered(p) {
                     w12_invalidate(p.h, None, false);
                 }
             }
-            break;
         }
     }
 }
@@ -517,7 +513,7 @@ pub fn widgets_on_status_tick() {
         invalidate_widget_by_id(id);
     }
     for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Photo, Feed::Weather] {
-        if wg_visible(f.widget()) {
+        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && super::state::BAR_WEATHER.get() {
             feed_want(f);
         }
     }
@@ -553,7 +549,11 @@ pub fn widgets_start_ipc() {
 
 fn widget_pipe_loop() {
     let pipe_w = to_wide_z(PIPE_NAME);
-    let sec = crate::shell_ipc::CurrentUserPipeSec::build();
+    // Without the list of who may send, Windows' default rights would apply: rather no pipe at all.
+    let Some(sec) = crate::shell_ipc::CurrentUserPipeSec::build() else {
+        IPC_STARTED.store(false, Ordering::SeqCst);
+        return;
+    };
     loop {
         if QUITTING.get() {
             break;
@@ -572,7 +572,7 @@ fn widget_pipe_loop() {
                 0,
                 32 * 1024,
                 0,
-                sec.as_ref().map(|s| s.as_ptr()),
+                Some(sec.as_ptr()),
             )
         };
         if h == INVALID_HANDLE_VALUE || h.0.is_null() {
@@ -584,20 +584,7 @@ fn widget_pipe_loop() {
             Err(e) => e.code() == windows::core::HRESULT::from_win32(ERROR_PIPE_CONNECTED.0),
         };
         if connected && !QUITTING.get() {
-            let mut data = Vec::with_capacity(1024);
-            let mut chunk = [0u8; 2048];
-            loop {
-                let mut n = 0u32;
-                let ok = unsafe { ReadFile(h, Some(&mut chunk), Some(&mut n), None) }.is_ok();
-                if !ok || n == 0 {
-                    break;
-                }
-                let take = (n as usize).min(32 * 1024 - data.len());
-                data.extend_from_slice(&chunk[..take]);
-                if data.len() >= 32 * 1024 {
-                    break;
-                }
-            }
+            let data = crate::shell_ipc::read_client(h, 32 * 1024, crate::shell_ipc::CLIENT_MS);
             let text = String::from_utf8_lossy(&data);
             let mut pushed = false;
             for line in text.lines() {

@@ -1498,7 +1498,7 @@ fn notch_render() {
     let mon = super::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
     let shape_x = mon.left as f32 + (sw as f32 - g.w) * 0.5;
-    let shape_y = mon.top as f32 + s(NT_TOP as f32) as f32;
+    let shape_y = (mon.top + super::core_c2::reserved().0) as f32 + s(NT_TOP as f32) as f32; // below a taskbar at the top
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
     let sx = shape_x - x0 as f32;
@@ -1655,7 +1655,7 @@ fn notch_render() {
 // Pointer relative to the top center of the notch monitor.
 fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     let mon = super::monitors::target_monitor().monitor;
-    (pt.x - (mon.left + (mon.right - mon.left) / 2), pt.y - mon.top)
+    (pt.x - (mon.left + (mon.right - mon.left) / 2), pt.y - mon.top - super::core_c2::reserved().0)
 }
 
 // Cursor polling schedule (timer id 5), only when the period changes (w12notch.inc:925-931).

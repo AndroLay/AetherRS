@@ -23,7 +23,7 @@ EVERY APP
                                                aether do volume.set 40 app=spotify
 
 SHORTCUTS
-  aether app <name> [file]                     notepad, paint, photos, media, calculator, clock, camera,
+  aether app <name> [file]                     notepad, photos, media, calculator, clock, camera,
                                                snip, taskmanager, volume, search, cleanup, tools, settings
   aether notify <title> [text] [--progress 0-100] [--id name]
                                                show status in the notch

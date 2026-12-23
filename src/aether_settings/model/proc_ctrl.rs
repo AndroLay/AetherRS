@@ -198,6 +198,7 @@ impl Store {
             Kind::Toggle { def } => self.toggle(it) != *def,
             Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
             Kind::Slider { def, .. } => self.slider(it) != *def,
+            Kind::Keys => self.get(it.sec, it.key).is_some_and(|v| !v.trim().is_empty()),
             Kind::Place { def, .. } => self.get(it.sec, it.key).unwrap_or_default().trim() != *def && self.get(it.sec, it.key).is_some(),
             Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
                 let (on, mode) = module_state(self, *m);
@@ -214,6 +215,7 @@ impl Store {
             if self.is_custom(it) {
                 let ok = match &it.kind {
                     Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
+                    Kind::Keys => self.set(it.sec, it.key, None),
                     Kind::Choice { def, .. } | Kind::Place { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
                     Kind::Slider { def, .. } => {
                         let s = def.to_string();
@@ -343,6 +345,15 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
         Act::CheckUpdates => check_aether_updates(),
+        Act::UpdWindowsCheck if crate::updates::with(|s| s.win_step.is_some()) => {
+            let on = crate::updates::with(|s| !s.win_paused);
+            crate::updates::pause_windows(on);
+            if on { "Pausing Windows updates".into() } else { "Windows updates continue".into() }
+        }
+        Act::UpdAppsCheck if crate::updates::with(|s| s.busy()) => {
+            crate::updates::pause_apps(&crate::updates::with(|s| s.pausable()));
+            "Pausing app updates".into()
+        }
         Act::UpdWindowsCheck => {
             crate::updates::check_windows();
             "Asking Windows Update".into()
@@ -368,9 +379,20 @@ pub fn run_action(a: Act) -> String {
         }
         Act::UpdApp(i) => {
             let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
+            if crate::updates::with(|s| s.can_pause(&a.id)) {
+                crate::updates::pause_apps(&[a.id]);
+                return format!("Pausing {}", a.name);
+            }
             crate::updates::update_apps(vec![a.id]);
             format!("Updating {}", a.name)
         }
+        Act::ThemeFolder => {
+            let _ = std::fs::create_dir_all(super::themes::folder());
+            open(&super::themes::folder().to_string_lossy());
+            "Opened the themes folder".into()
+        }
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick => String::new(), // also the window's work
+        Act::ApplyTheme(_) | Act::SaveTheme | Act::OpenTheme => String::new(), // the window does it, it has the settings
         Act::ExportBackup => export_aether_backup(&dir),
         Act::ImportBackup => import_aether_backup(&dir),
         Act::CalSignInGoogle => {
@@ -611,11 +633,14 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
     if let Some(q) = quick_state(sw) {
         return q == Quick::On;
     }
+    if let Some(on) = super::privacy::privacy_state(sw) {
+        return on;
+    }
     let key = match sw {
         LiveSwitch::Startup => 0,
         LiveSwitch::Governor => 1,
         LiveSwitch::SlideshowShuffle => 2,
-        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => return false, // handled above
+        _ => return false, // handled above
     };
     let now = std::time::Instant::now();
     if let Some(v) = LIVE_SW_CACHE.with(|c| {
@@ -627,7 +652,7 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
         LiveSwitch::Startup => startup_enabled(),
         LiveSwitch::Governor => is_process_running("aethergov.exe"),
         LiveSwitch::SlideshowShuffle => crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Shuffle").unwrap_or(0) != 0,
-        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => false,
+        _ => false,
     };
     LIVE_SW_CACHE.with(|c| {
         c.borrow_mut().insert(key, (now, val));
@@ -638,6 +663,9 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
 /// Apply a unified single On/Off switch and return a concise user status string.
 pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
     LIVE_SW_CACHE.with(|c| c.borrow_mut().clear());
+    if let Some(said) = super::privacy::set_privacy(sw, on) {
+        return said;
+    }
     let dir = install_dir();
     match sw {
         LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => quick_set(sw, on),
@@ -648,6 +676,7 @@ pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
             let _ = notify_shell();
             format!("Slideshow shuffle {} (synced with Windows Personalization)", if on { "On" } else { "Off" })
         }
+        _ => String::new(), // privacy switches, handled above
     }
 }
 
@@ -1256,7 +1285,6 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
         "aethercalc.exe",
         "aetherclock.exe",
         "aethersnip.exe",
-        "aetherpaint.exe",
         "aethervolmixer.exe",
         "aethercopy.exe",
         "aetheradmin.exe",
@@ -1267,14 +1295,14 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     ];
     // Ask editor apps to close gracefully via WM_CLOSE first so unsaved work is protected.
     let mut asked_editors = false;
-    for ed in ["aethernotepad.exe", "aetherpaint.exe"] {
+    for ed in ["aethernotepad.exe"] {
         if close_windows_for_exe(ed) > 0 {
             asked_editors = true;
         }
     }
     if asked_editors {
         for _ in 0..10 {
-            if !is_process_running("aethernotepad.exe") && !is_process_running("aetherpaint.exe") {
+            if !is_process_running("aethernotepad.exe") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(150));

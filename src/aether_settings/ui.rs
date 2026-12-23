@@ -38,7 +38,10 @@ const COME_IN_MS: f32 = 240.0;
 /// How an AetherRS module lives next to its Windows counterpart (index = `ModuleMode::as_index`).
 const MODE_LABELS: [&str; 2] = ["Replaces Windows", "Side by side"];
 /// Pages that show the small desktop.
-const STAGED: [&str; 4] = ["appearance", "dock", "notch", "widgets"];
+const STAGED: [&str; 6] = ["appearance", "background", "themes", "dock", "notch", "widgets"];
+/// One picture of the gallery, and the room between two.
+const PIC_H: f32 = 78.0;
+const PIC_GAP: f32 = 12.0;
 /// Mode cards on Home (index = Smart RAM preset): title, description.
 const MODE_CARDS: [(&str, &str); 3] = [
     ("AetherRS only", "Uses the least memory. Replaces the desktop."),
@@ -95,6 +98,7 @@ const KNOB: u8 = 5;
 const ROW: u8 = 6;
 const TOAST: u8 = 7;
 const CARD: u8 = 8;
+const BAR: u8 = 9;
 
 /// One display row: the sky on Home, the small desktop, subheading, setting (page, item), or the page reset button.
 #[derive(Clone, PartialEq)]
@@ -203,6 +207,12 @@ struct App {
     /// The sky, while Home is on screen.
     hero: Option<Hero>,
     wallpaper: Wallpaper,
+    /// Settings > Background: the pictures, and which one is on the desktop.
+    gallery: Vec<std::path::PathBuf>,
+    /// Row whose shortcut is being pressed now.
+    recording: Option<usize>,
+    in_use: Option<usize>,
+    thumbs: scene::Thumbs,
     /// The sky may move now.
     flies: bool,
     /// It has not come to rest.
@@ -418,6 +428,7 @@ impl App {
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
+                        (Kind::Gallery, _) => (ROW_H + self.gallery.len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
                         _ => (ROW_H, 0.0),
                     }
                 }
@@ -431,6 +442,7 @@ impl App {
         self.tops = tops;
         self.heights = heights;
         self.drop = None;
+        self.recording = None;
         self.arm = None;
         self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
         self.total_h = y;
@@ -456,6 +468,108 @@ impl App {
         self.scroll = scroll.min(self.max_scroll());
         self.scroll_to = self.scroll;
         self.focus = focus.filter(|&f| f < self.entries.len());
+    }
+
+    /// Keys pressed while a shortcut is being chosen. true = used.
+    fn record_keys(&mut self, vk: u16) -> bool {
+        use crate::shell::personal::{keys_allowed, keys_text};
+        let Some(e) = self.recording else { return false };
+        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        if matches!(VIRTUAL_KEY(vk), VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
+            return true; // more is coming
+        }
+        self.recording = None;
+        let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return true };
+        let it = self.item(p, i);
+        let (sec, key, title) = (it.sec, it.key, it.title);
+        let mods = [(VK_LWIN, 8), (VK_RWIN, 8), (VK_CONTROL, 2), (VK_MENU, 1), (VK_SHIFT, 4)].into_iter().filter(|k| held(k.0)).fold(0u32, |m, k| m | k.1);
+        if mods == 0 && VIRTUAL_KEY(vk) == VK_ESCAPE {
+            return true;
+        }
+        let value = if mods == 0 && matches!(VIRTUAL_KEY(vk), VK_BACK | VK_DELETE) {
+            None
+        } else {
+            match keys_text(mods, u32::from(vk)).filter(|_| keys_allowed(mods, u32::from(vk))) {
+                Some(t) => Some(t),
+                None => {
+                    self.set_status("Use the Windows key, or two of Ctrl, Alt, and Shift with another key".into(), false);
+                    return true;
+                }
+            }
+        };
+        // The same keys can only do one thing.
+        let twin = value.as_ref().and_then(|v| {
+            self.pages.iter().flat_map(|p| &p.items).find(|o| matches!(o.kind, Kind::Keys) && o.key != key && self.store.get(o.sec, o.key).as_deref() == Some(v)).map(|o| o.title)
+        });
+        if let Some(o) = twin {
+            self.set_status(format!("Already used for: {}", crate::lang::tr(o)), false);
+            return true;
+        }
+        if self.store.set(sec, key, value.as_deref()) {
+            self.changed(&format!("{title}: {}", value.unwrap_or_else(|| "None".into())));
+        }
+        true
+    }
+
+    /// Settings > Windows & shortcuts, and the accent color: rows that need a dialog or the list of rules.
+    fn own(&mut self, a: model::Act) {
+        use crate::shell::personal::{rules_load, rules_save};
+        match a {
+            model::Act::RuleRemove(i) => {
+                let mut r = rules_load();
+                if i < r.len() {
+                    let name = r.remove(i).exe;
+                    if rules_save(&r) {
+                        self.changed(&format!("Removed: {name}"));
+                    }
+                }
+                if let Some(p) = self.pages.iter().position(|p| p.id == "windows") {
+                    self.pages[p].items = model::window_items();
+                }
+                self.rebuild();
+            }
+            model::Act::KeyApp(n) => {
+                if let Some(p) = model::pick_program(self.h) {
+                    if self.store.set("keys", &format!("app{n}path"), Some(&p)) {
+                        self.changed(&format!("App {n}: {}", p.rsplit('\\').next().unwrap_or(&p)));
+                    }
+                }
+            }
+            _ => {
+                let now = self.store.get("shell", "accent").unwrap_or_default();
+                if let Some(c) = model::pick_color(self.h, &now) {
+                    if self.store.set("shell", "accent", Some(&c)) {
+                        self.changed(&format!("Accent color: {c}"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Use, save, or open a theme, then show the list as it is now.
+    fn theme(&mut self, a: model::Act) {
+        let r = match a {
+            model::Act::ApplyTheme(i) => model::apply_theme(&self.store, i),
+            model::Act::SaveTheme => model::save_theme(&self.store),
+            _ => model::open_theme(&self.store),
+        };
+        match r {
+            Ok(s) if s.is_empty() => {} // the file dialog was closed
+            Ok(s) => self.changed(&s),
+            Err(s) => self.set_status(s, false),
+        }
+        self.themes_opened();
+        self.rebuild();
+        self.scroll = self.scroll.min(self.max_scroll());
+        self.scroll_to = self.scroll;
+        self.focus = self.focus.filter(|&f| f < self.entries.len());
+    }
+
+    /// The rows of the Themes page come from files.
+    fn themes_opened(&mut self) {
+        if let Some(p) = self.pages.iter().position(|p| p.id == "themes") {
+            self.pages[p].items = model::theme_items();
+        }
     }
 
     /// The Updates page was opened: look once, without a click.
@@ -662,6 +776,11 @@ impl App {
         }
         let changed = i != self.page || self.searching();
         self.page = i;
+        match self.pages[i].id {
+            "themes" => self.themes_opened(),
+            "background" => self.background_opened(),
+            _ => self.thumbs.forget(),
+        }
         self.search.clear();
         self.caret_on = false;
         if changed {
@@ -696,6 +815,7 @@ impl App {
         if let Some(ap) = self.store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
         }
+        crate::app_frame::publish_accent_choice(&self.store.get("shell", "accent").unwrap_or_default());
         self.shell_ok = model::notify_shell();
         let msg = if self.shell_ok { format!("{what}") } else { format!("{what}. Takes effect when AetherRS is running") };
         self.set_status(msg, true);
@@ -805,11 +925,19 @@ impl App {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
-                    Kind::Place { .. } => return self.open_picker(e),
+                    Kind::Place { .. } | Kind::WifiList => return self.open_picker(e),
+                    Kind::Gallery => {
+                        let Some(file) = opt.and_then(|o| self.gallery.get(o)).cloned() else { return };
+                        let said = model::use_gallery_picture(&file);
+                        // The order stays while the page is open, so nothing jumps under the mouse.
+                        self.in_use = self.gallery.iter().position(|p| model::in_use(p));
+                        return self.set_status(said, true);
+                    }
                     Kind::LiveChoice { id, opts } => {
                         let cur = model::live_choice_state(*id);
                         let next = opt.unwrap_or((cur + 1) % opts.len());
-                        Err((model::set_live_choice(*id, next), true))
+                        let said = model::set_live_choice(*id, next);
+                        Err((if matches!(id, model::LiveChoiceId::Power(_)) { format!("{title}: {said}") } else { said }, true))
                     }
                     Kind::Slider { min, max, unit, .. } => {
                         let cur = self.store.slider(it);
@@ -821,6 +949,13 @@ impl App {
                         } else {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
+                    }
+                    Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick)) => return self.own(*a),
+                    Kind::Keys => {
+                        // The next keys pressed are the shortcut (`key`). A second click gives up.
+                        self.recording = if self.recording == Some(e) { None } else { Some(e) };
+                        return;
                     }
                     Kind::Action(a) => Err((model::run_action(*a), true)),
                 }
@@ -886,15 +1021,24 @@ impl App {
     /// Open the search list of a place row; a second click closes it.
     fn open_picker(&mut self, e: usize) {
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
-        let Kind::Place { def, off } = self.item(p, i).kind else { return };
+        let (def, off, wifi) = match self.item(p, i).kind {
+            Kind::Place { def, off } => (def, off, false),
+            Kind::WifiList => ("", false, true),
+            _ => return,
+        };
         if self.drop.is_some_and(|d| d.0 == e) {
             self.drop = None;
             self.picker = None;
             return;
         }
+        if wifi {
+            crate::wifi::look(self.h);
+        }
         let it = self.item(p, i);
         let now = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
-        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), all: crate::places::Places::load() };
+        let mode = if wifi { Pick::Networks } else { Pick::Place };
+        let all = if wifi { None } else { crate::places::Places::load() };
+        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), all, mode, nets: Vec::new() };
         pk.fill();
         self.picker = Some(pk);
         self.drop = Some((e, 0));
@@ -902,7 +1046,86 @@ impl App {
         self.kick_anim();
     }
 
+    /// A network was clicked, or a row below the password box.
+    fn pick_wifi(&mut self, o: usize) {
+        let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) else { return };
+        let (net, password) = match &mut pk.mode {
+            Pick::Password { show, .. } if o == 1 => {
+                *show = !*show;
+                pk.fill();
+                self.drop = Some((e, 1));
+                return;
+            }
+            Pick::Password { net, .. } => {
+                if !crate::wifi::password_fits(&pk.q) {
+                    return self.set_status("A Wi-Fi password has at least 8 characters".into(), false);
+                }
+                (net.clone(), std::mem::take(&mut pk.q))
+            }
+            _ => {
+                let Some(net) = pk.nets.get(o).cloned() else { return };
+                if net.connected {
+                    self.drop = None;
+                    self.picker = None;
+                    return;
+                }
+                match (net.profile.is_empty(), net.lock) {
+                    (true, crate::wifi::Lock::Password { .. }) => {
+                        pk.q.clear();
+                        pk.mode = Pick::Password { net, show: false };
+                        pk.fill();
+                        self.drop = Some((e, 0));
+                        self.drop_t = Some(std::time::Instant::now());
+                        self.kick_anim();
+                        return;
+                    }
+                    (true, crate::wifi::Lock::Other) => {
+                        // A user name or a certificate: Windows' own dialog.
+                        self.drop = None;
+                        self.picker = None;
+                        let said = model::run_action(model::Act::LaunchTarget("ms-availablenetworks:"));
+                        return self.set_status(said, true);
+                    }
+                    _ => (net, String::new()),
+                }
+            }
+        };
+        self.drop = None;
+        self.picker = None;
+        self.set_status(format!("Connecting: {}", net.name), true);
+        crate::wifi::join(self.h, net, password);
+    }
+
+    /// `WM_WIFI`: other networks, or an attempt to join has ended.
+    fn wifi_changed(&mut self) {
+        if let Some(pk) = self.picker.as_mut().filter(|p| matches!(p.mode, Pick::Networks)) {
+            pk.fill();
+            let n = pk.rows.len();
+            if let Some((e, o)) = self.drop {
+                self.drop = Some((e, o.min(n.saturating_sub(1))));
+            }
+        }
+        use crate::wifi::Outcome::*;
+        match crate::wifi::take_outcome() {
+            Some(Connected(n)) => self.set_status(format!("Connected: {n}"), true),
+            Some(WrongPassword(n)) => self.set_status(format!("Wrong password: {n}"), false),
+            Some(Failed(n)) => self.set_status(format!("Could not connect: {n}"), false),
+            None => {}
+        }
+    }
+
+    /// `--page=wifi`: the network page with the list already open.
+    fn open_wifi_list(&mut self) {
+        let at = self.entries.iter().position(|e| matches!(e, Entry::Row(p, i) if matches!(self.item(*p, *i).kind, Kind::WifiList)));
+        if let Some(e) = at.filter(|_| self.drop.is_none()) {
+            self.open_picker(e);
+        }
+    }
+
     fn pick_place(&mut self, o: usize) {
+        if self.picker.as_ref().is_some_and(|p| !matches!(p.mode, Pick::Place)) {
+            return self.pick_wifi(o);
+        }
         let Some((e, _)) = self.drop.take() else { return };
         let Some(value) = self.picker.take().and_then(|p| p.rows.into_iter().nth(o)).map(|r| r.value) else { return };
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
@@ -936,6 +1159,7 @@ impl App {
                 self.drop = None;
                 self.picker = None;
             }
+            _ if matches!(pk.mode, Pick::Password { .. }) => return crate::text_edit::key_secret(WIFI_BOX, &mut pk.q, vk, 64),
             _ => {
                 let old = pk.q.clone();
                 let used = crate::text_edit::key(PLACE_BOX, &mut pk.q, vk, 60);
@@ -950,7 +1174,7 @@ impl App {
     }
 
     fn open_drop(&mut self, e: usize) {
-        if matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Place { .. })) {
+        if matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Place { .. } | Kind::WifiList)) {
             return self.open_picker(e);
         }
         self.picker = None;
@@ -1099,7 +1323,9 @@ impl App {
 
     fn type_char(&mut self, unit: u16) {
         if let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) {
-            if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
+            if matches!(pk.mode, Pick::Password { .. }) {
+                crate::text_edit::typed_secret(WIFI_BOX, &mut pk.q, unit, 64);
+            } else if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
                 pk.fill();
                 self.drop = Some((e, 0));
             }
@@ -1754,8 +1980,10 @@ impl App {
         let time = format!("{:02}:{:02}", t.wHour, t.wMinute);
         let _own = crate::lang::raw();
 
+        // A taskbar at the top moves the notch and the widgets down.
+        let push = if self.val("mode", "1") == "3" || on("barpos", "0") { if self.val("mode", "1") == "1" || self.val("mode", "1") == "0" { 56.0 } else { 40.0 } } else { 0.0 };
         if on("widgets", "1") {
-            let c = rf(r.left + 18.0, r.top + 18.0, r.left + 138.0, r.top + 82.0);
+            let c = rf(r.left + 18.0, r.top + 18.0 + push, r.left + 138.0, r.top + 82.0 + push);
             self.fill(c, 12.0, alpha(ui, 0.74));
             self.text(&time, &self.fonts.title, rf(c.left + 14.0, c.top + 4.0, c.right, c.top + 42.0), ink);
             self.fill(rf(c.left + 15.0, c.bottom - 17.0, c.left + 74.0, c.bottom - 12.0), 2.5, alpha(ink, 0.45));
@@ -1786,6 +2014,7 @@ impl App {
             }
         }
         if on("notch", "1") {
+            let nt = r.top + push;
             let c = match self.val("notchstyle", "0").as_str() {
                 "1" => alpha(ui, 0.30),
                 "2" => rgb(10, 10, 16),
@@ -1796,13 +2025,13 @@ impl App {
             let a = self.val("notchopacity", "84").parse::<f32>().unwrap_or(84.0) / 100.0;
             let light = c.r + c.g + c.b > 1.8;
             let c = alpha(c, if c.a < 1.0 { 1.0 } else { a.clamp(0.2, 1.0) });
-            self.fill(rf(cx - 82.0, r.top - 20.0, cx + 82.0, r.top + 25.0), 13.0, c);
+            self.fill(rf(cx - 82.0, nt - if push > 0.0 { 0.0 } else { 20.0 }, cx + 82.0, nt + 25.0), 13.0, c);
             let on_c = if light { dark_ui } else { light_ui };
-            self.text("\u{E8D6}", &self.fonts.icon_s, rf(cx - 74.0, r.top, cx - 50.0, r.top + 24.0), on_c);
-            self.fill(rf(cx - 44.0, r.top + 9.5, cx + 28.0, r.top + 14.5), 2.5, alpha(on_c, 0.65));
+            self.text("\u{E8D6}", &self.fonts.icon_s, rf(cx - 74.0, nt, cx - 50.0, nt + 24.0), on_c);
+            self.fill(rf(cx - 44.0, nt + 9.5, cx + 28.0, nt + 14.5), 2.5, alpha(on_c, 0.65));
             for (i, high) in [4.0f32, 8.0, 5.5, 9.0].into_iter().enumerate() {
                 let x = cx + 48.0 + i as f32 * 6.0;
-                self.fill(rf(x, r.top + 12.0 - high * 0.5, x + 3.0, r.top + 12.0 + high * 0.5), 1.5, accent);
+                self.fill(rf(x, nt + 12.0 - high * 0.5, x + 3.0, nt + 12.0 + high * 0.5), 1.5, accent);
             }
         }
 
@@ -1827,7 +2056,14 @@ impl App {
         let mid = step * apps.len() as f32;
         let last = if clock { 50.0 } else { 0.0 };
         let mode = self.val("mode", "1");
-        let bottom = if mode == "2" { r.bottom } else { r.bottom - 12.0 };
+        let split = mode == "3";
+        let up = split || on("barpos", "0"); // on(..) = the value is 1
+        let bottom = match (up, mode.as_str()) {
+            (true, "2" | "3") => r.top + high,
+            (true, _) => r.top + 12.0 + high,
+            (_, "2") => r.bottom,
+            _ => r.bottom - 12.0,
+        };
         let (top, cy) = (bottom - high, bottom - high * 0.5);
         let pill = |l: f32, w: f32| {
             let q = rf(l - 7.0, top, l + w + 7.0, bottom);
@@ -1847,9 +2083,17 @@ impl App {
                 (l, l + first + 24.0, l + first + mid + 48.0)
             }
             "2" => {
-                self.fill(rf(r.left, top, r.right, bottom + 16.0), 0.0, bar);
+                self.fill(rf(r.left, if up { top - 16.0 } else { top }, r.right, if up { bottom } else { bottom + 16.0 }), 0.0, bar);
                 let l = cx - (first + mid) * 0.5;
                 (l, l + first, r.right - last - 16.0)
+            }
+            "3" => {
+                self.fill(rf(r.left, top - 16.0, r.right, bottom), 0.0, bar);
+                let l = cx - mid * 0.5;
+                let (t, b) = (r.bottom - 12.0 - high, r.bottom - 12.0);
+                self.fill(rf(l - 7.0, t, l + mid + 7.0, b), 12.0, bar);
+                self.stroke(rf(l - 6.5, t + 0.5, l + mid + 6.5, b - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
+                (r.left + 12.0, l, r.right - last - 16.0)
             }
             _ => {
                 let l = cx - (first + mid + last) * 0.5;
@@ -1869,7 +2113,8 @@ impl App {
         for (i, exe) in apps.into_iter().enumerate() {
             let h = self.app_icon(exe, icon);
             if !h.0.is_null() {
-                cv.icon(h, x_apps + step * (i as f32 + 0.5) - icon * 0.5, cy - icon * 0.5, icon, 1.0);
+                let ay = if split { r.bottom - 12.0 - high * 0.5 } else { cy };
+                cv.icon(h, x_apps + step * (i as f32 + 0.5) - icon * 0.5, ay - icon * 0.5, icon, 1.0);
             }
         }
         if clock {
@@ -1880,6 +2125,8 @@ impl App {
 
     /// Split `s` into at most two lines that fit `w` (the second line gets an ellipsis if still too long).
     fn wrap2(&self, s: &str, f: &Font, w: f32) -> (String, Option<String>) {
+        // In the language on screen first: half a sentence has no translation.
+        let s = &*crate::lang::tr(s);
         if self.text_w(s, f) <= w {
             return (s.to_string(), None);
         }
@@ -1936,7 +2183,8 @@ impl App {
         }
         self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
 
-        let tiles = it.look == Look::SwitchTiles;
+        let gallery = matches!(it.kind, Kind::Gallery);
+        let tiles = it.look == Look::SwitchTiles || gallery;
         let cy = y + if tiles { ROW_H * 0.5 } else { rh * 0.5 };
         let right = x1 - 18.0;
         self.row_icon(it, x0 + 16.0, cy, enabled);
@@ -1948,7 +2196,8 @@ impl App {
         let (tc, dc) = if enabled { (p.text, p.sub) } else { (p.faint, p.faint) };
         let desc = if enabled { self.row_desc(it) } else { self.req_reason(it) };
         let (d1, d2) = self.wrap2(&desc, &self.fonts.small, tw);
-        let ty = cy - if d2.is_some() { 28.0 } else { 20.0 };
+        let bar = if d2.is_none() { update_part(it) } else { None };
+        let ty = cy - if d2.is_some() { 28.0 } else if bar.is_some() { 25.0 } else { 20.0 };
         // Names of apps and Windows updates stay as they are.
         let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo)).then(crate::lang::raw);
         self.text(it.title, &self.fonts.group, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
@@ -1964,7 +2213,19 @@ impl App {
         if let Some(d2) = d2 {
             self.text(&d2, &self.fonts.small, rf(tx0, ty + 37.0, tx0 + tw, ty + 54.0), dc);
         }
-        if tiles {
+        if let Some((part, paused)) = bar {
+            // The bar glides from one report to the next.
+            let part = self.ease_from((BAR, e, 0), 0.0, part, 7.0);
+            let (l, r, t) = (tx0, tx0 + tw - 8.0, ty + 43.0);
+            self.fill(rf(l, t, r, t + 4.0), 2.0, p.track);
+            let done = rf(l, t, l + ((r - l) * part).max(4.0), t + 4.0);
+            let live = self.ease((BAR, e, 1), f32::from(!paused), 8.0);
+            self.fill(done, 2.0, alpha(p.faint, 1.0 - live));
+            self.glow(done, 2.0, live);
+        }
+        if gallery {
+            self.draw_gallery(e, tx0, right, y + ROW_H);
+        } else if tiles {
             self.draw_tiles(e, it, tx0, right, y + ROW_H, enabled);
         }
     }
@@ -1982,14 +2243,20 @@ impl App {
             Kind::Action(model::Act::ChooseScreenshotFolder) => {
                 crate::snip::screenshot_dir(&self.store.get("capture", "folder").unwrap_or_default())
             }
-            Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
-            Kind::Action(model::Act::LaunchTarget("ms-settings:powersleep")) => {
-                model::battery_text().unwrap_or_else(|| it.desc.to_string())
+            Kind::Action(model::Act::KeyApp(n)) => {
+                let p = self.store.get("keys", &format!("app{n}path")).unwrap_or_default();
+                p.rsplit('\\').next().filter(|n| !n.is_empty()).map_or_else(|| it.desc.to_string(), str::to_string)
             }
+            Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
+            Kind::LiveChoice { id: model::LiveChoiceId::PowerPlan, .. } => {
+                model::battery_text().map_or_else(|| it.desc.to_string(), |b| format!("Battery: {b}"))
+            }
+            Kind::LiveToggle(sw) if model::locked(sw) => "Your organization or this PC's administrator decides this".to_string(),
             Kind::Action(model::Act::UpdWindowsCheck) => {
                 let restart = crate::updates::pending::ready();
                 crate::updates::with(|s| crate::updates::win_text(s, restart))
             }
+            Kind::Action(model::Act::UpdInfo) => crate::updates::with(|s| crate::updates::win_item_text(s, it.title, it.desc)),
             Kind::Action(model::Act::UpdAppsCheck) => crate::updates::with(|s| crate::updates::apps_text(s)),
             Kind::Action(model::Act::UpdApp(i)) => {
                 crate::updates::with(|s| s.app_list.get(i).map(|a| crate::updates::app_text(s, a)).unwrap_or_default())
@@ -2024,6 +2291,7 @@ impl App {
                     let own = match (&it.kind, labels.get(cur)) {
                         (_, Some(l)) => l.to_string(),
                         (Kind::LiveChoice { id: model::LiveChoiceId::PowerPlan, .. }, None) => model::active_power_plan_name(),
+                        (Kind::LiveChoice { id: model::LiveChoiceId::Power(v), .. }, None) => model::power_label(*v),
                         _ => "Choose".into(),
                     };
                     self.draw_combo(e, &own, &labels, right, cy, enabled)
@@ -2034,6 +2302,25 @@ impl App {
             Kind::Place { def, .. } => {
                 let v = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
                 self.draw_combo(e, &place_label(&v), &[], right, cy, enabled)
+            }
+            Kind::Gallery => right,
+            Kind::Keys => {
+                let v = self.store.get(it.sec, it.key).filter(|v| !v.trim().is_empty());
+                let live = self.recording == Some(e);
+                let _own = v.as_ref().filter(|_| !live).map(|_| crate::lang::raw());
+                let label = if live { "Press the keys\u{2026}" } else { v.as_deref().unwrap_or("None") };
+                let w = (self.text_w(label, &self.fonts.center) + 32.0).max(96.0);
+                let r = rf(right - w, cy - 16.0, right, cy + 16.0);
+                self.fill(r, 8.0, mix(p.btn, p.btn_hot, self.ease((ROW, e, 1), f32::from(hot || live), 18.0)));
+                if live {
+                    self.stroke(r, 8.0, p.accent, 1.5);
+                }
+                self.text(label, &self.fonts.center, r, if v.is_some() || live { p.text } else { p.sub });
+                r.left
+            }
+            Kind::WifiList => {
+                let label = if crate::wifi::joining().is_some() { "Connecting\u{2026}" } else { "Choose" };
+                self.draw_combo(e, label, &[], right, cy, enabled)
             }
             Kind::Slider { min, max, unit, .. } => {
                 let val = self.store.slider(it);
@@ -2063,7 +2350,7 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
-                    if matches!(a, model::Act::UpdInfo | model::Act::UpdApp(_)) {
+                    if matches!(a, model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
@@ -2200,6 +2487,34 @@ impl App {
         let w = self.text_w(name, &self.fonts.small);
         self.text(name, &self.fonts.small, rf(left - 10.0 - w, cy - 10.0, left - 6.0, cy + 10.0), if enabled { p.sub } else { p.faint });
         left - nw - 12.0
+    }
+
+    /// The backgrounds to choose from; the one in use has a frame.
+    fn draw_gallery(&self, e: usize, x0: f32, x1: f32, y: f32) {
+        let (Some(cv), p) = (&self.cv, self.pal) else { return };
+        let n = model::gallery::ACROSS;
+        let w = (x1 - x0 - PIC_GAP * (n - 1) as f32) / n as f32;
+        for (o, file) in self.gallery.iter().enumerate() {
+            let (l, t) = (x0 + (o % n) as f32 * (w + PIC_GAP), y + (o / n) as f32 * (PIC_H + PIC_GAP));
+            let r = rf(l, t, l + w, t + PIC_H);
+            match self.thumbs.get(file, self.h) {
+                Some(s) => cv.cover(s.id, &s.px, s.w, s.h, r, 9.0),
+                None => self.fill(r, 9.0, p.field),
+            }
+            let warm = self.heat(Hit::Opt(e, o));
+            if self.in_use == Some(o) {
+                self.stroke(rf(r.left - 2.0, r.top - 2.0, r.right + 2.0, r.bottom + 2.0), 11.0, p.accent, 2.5);
+            } else {
+                self.stroke(r, 9.0, mix(p.line, p.text, warm), 1.0 + warm);
+            }
+            self.push_hit(Hit::Opt(e, o), r);
+        }
+    }
+
+    /// The Background page was opened, or another picture is on the desktop.
+    fn background_opened(&mut self) {
+        self.gallery = model::gallery();
+        self.in_use = self.gallery.iter().position(|p| model::in_use(p));
     }
 
     /// Previews under the row text.
@@ -2361,17 +2676,25 @@ impl App {
         self.fill(r, 12.0, p.menu);
         self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 11.5, p.line, 1.0);
         // Search box
-        self.text("\u{E721}", &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 36.0, r.top + BOX), p.sub);
+        let (glyph, hint, id) = match &pk.mode {
+            Pick::Place => ("\u{E721}", "Search for a city", PLACE_BOX),
+            Pick::Networks => ("\u{E721}", "Search for a network", PLACE_BOX),
+            Pick::Password { .. } => ("\u{E72E}", "Password", WIFI_BOX),
+        };
+        self.text(glyph, &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 36.0, r.top + BOX), p.sub);
         let tx = rf(r.left + 40.0, r.top + 2.0, r.right - 12.0, r.top + BOX);
-        let (caret, sel) = crate::text_edit::view(PLACE_BOX, &pk.q);
-        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(crate::lang::keep(&pk.q[..at]), &self.fonts.body) };
+        let (caret, sel) = crate::text_edit::view(id, &pk.q);
+        // A password shows as dots, one for each character.
+        let hidden = matches!(pk.mode, Pick::Password { show: false, .. });
+        let seen = |s: &str| if hidden { "\u{2022}".repeat(s.chars().count()) } else { s.to_string() };
+        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(crate::lang::keep(&seen(&pk.q[..at])), &self.fonts.body) };
         if !sel.is_empty() {
             self.fill(rf(x_of(sel.start), tx.top + 9.0, x_of(sel.end).min(tx.right), tx.bottom - 9.0), 3.0, alpha(p.accent, 0.4));
         }
         if pk.q.is_empty() {
-            self.text("Search for a city", &self.fonts.body, tx, p.faint);
+            self.text(hint, &self.fonts.body, tx, p.faint);
         } else {
-            self.text(crate::lang::keep(&pk.q), &self.fonts.body, tx, p.text);
+            self.text(crate::lang::keep(&seen(&pk.q)), &self.fonts.body, tx, p.text);
         }
         if sel.is_empty() {
             let cx = x_of(caret).min(tx.right) + 1.0;
@@ -2379,7 +2702,11 @@ impl App {
         }
         self.line(r.left + 1.0, r.top + BOX, r.right - 1.0, r.top + BOX, p.line, 1.0);
         if pk.rows.is_empty() {
-            let t = if pk.all.is_some() { "No city found" } else { "The list of places is missing. Install AetherRS again" };
+            let t = match pk.mode {
+                Pick::Place if pk.all.is_some() => "No city found",
+                Pick::Place => "The list of places is missing. Install AetherRS again",
+                _ => crate::wifi::trouble().unwrap_or(if pk.q.is_empty() { "Looking for networks\u{2026}" } else { "No network found" }),
+            };
             self.text(t, &self.fonts.body, rf(r.left + 14.0, r.top + BOX + 4.0, r.right - 12.0, r.top + BOX + 4.0 + ROW), p.sub);
         }
         for (o, row) in pk.rows.iter().enumerate() {
@@ -2388,15 +2715,16 @@ impl App {
             if self.hot == Some(Hit::DropItem(o)) || o == focus {
                 self.fill(ir, 5.0, p.hover);
             }
-            if row.value == pk.now {
+            if row.value == pk.now && matches!(pk.mode, Pick::Place) || row.value == CONNECTED {
                 self.fill(rf(ir.left, y + 11.0, ir.left + 3.0, y + ROW - 11.0), 1.5, p.accent);
             }
+            // Names of places and networks are never translated.
             let place = row.value.starts_with('@');
             let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
             let nw = self.text_w(name, &self.fonts.body).min(240.0);
             let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
             self.text(name, &self.fonts.body, rf(ir.left + 10.0, y, ir.left + 12.0 + nw, y + ROW), p.text);
-            let sub: &str = if place { crate::lang::keep(&row.sub) } else { &row.sub };
+            let sub: &str = if place && matches!(pk.mode, Pick::Place) || matches!(pk.mode, Pick::Password { .. }) { crate::lang::keep(&row.sub) } else { &row.sub };
             self.text(sub, &self.fonts.small, rf(ir.left + 22.0 + nw, y + 1.0, ir.right - 8.0, y + ROW), p.sub);
             self.push_hit(Hit::DropItem(o), ir);
         }
@@ -2549,7 +2877,17 @@ impl App {
 fn action_label(a: model::Act) -> Option<&'static str> {
     use model::Act::*;
     Some(match a {
-        CheckUpdates | UpdWindowsCheck | UpdAppsCheck => "Check now",
+        CheckUpdates => "Check now",
+        UpdWindowsCheck => {
+            return crate::updates::with(|s| match &s.win_step {
+                Some(_) if s.win_paused => Some("Resume"),
+                Some(w) => w.can_pause.then_some("Pause"),
+                None => Some("Check now"),
+            })
+        }
+        UpdAppsCheck => {
+            return crate::updates::with(|s| if !s.busy() { Some("Check now") } else { (!s.pausable().is_empty()).then_some("Pause") })
+        }
         UpdWindowsInstall => "Install",
         UpdRestart => "Restart",
         UpdAppsAll => "Update all",
@@ -2558,12 +2896,19 @@ fn action_label(a: model::Act) -> Option<&'static str> {
             return crate::updates::with(|s| {
                 let id = s.app_list.get(i).map(|a| a.id.clone()).unwrap_or_default();
                 match s.step(&id) {
-                    Some(Step::Working(_) | Step::Done { .. }) => None,
+                    Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
+                    Some(Step::Paused(_)) => Some("Resume"),
+                    Some(Step::Done { .. }) => None,
                     Some(Step::Failed(_)) => Some("Try again"),
                     None => Some("Update"),
                 }
             });
         }
+        ApplyTheme(_) => "Use",
+        KeyApp(_) | AccentPick => "Choose",
+        RuleRemove(_) => "Remove",
+        SaveTheme => "Save",
+        OpenTheme => "Open",
         ExportBackup => "Back up",
         ImportBackup => "Restore",
         ClearRunHistory => "Clear",
@@ -2585,6 +2930,51 @@ fn action_label(a: model::Act) -> Option<&'static str> {
     })
 }
 
+/// How far the update of this row is (0..1), and whether it is paused.
+fn update_part(it: &Item) -> Option<(f32, bool)> {
+    use crate::updates::{with, Step};
+    let Kind::Action(a) = it.kind else { return None };
+    let of = |s: Option<&Step>| match s {
+        Some(Step::Working(w)) => w.part.map(|p| (p as f32 / 1000.0, false)),
+        Some(Step::Paused(p)) => p.map(|p| (p as f32 / 1000.0, true)),
+        _ => None,
+    };
+    with(|s| match a {
+        model::Act::UpdWindowsCheck => s.win_step.as_ref().and_then(|w| w.part).map(|p| (p as f32 / 1000.0, s.win_paused)),
+        model::Act::UpdInfo => of(s.win_step_of(it.title)),
+        model::Act::UpdApp(i) => of(s.app_list.get(i).and_then(|a| s.step(&a.id))),
+        _ => None,
+    })
+}
+
+/// The progress of all updates on the button of Settings on the taskbar, so it can be seen while the window is away.
+fn show_on_taskbar(h: HWND) {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED};
+    thread_local! {
+        static BAR: RefCell<(Option<ITaskbarList3>, Option<(u64, bool)>)> = const { RefCell::new((None, None)) };
+    }
+    let now = crate::updates::with(|s| s.overall()).map(|(p, paused)| ((p * 100.0).round() as u64, paused));
+    BAR.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.1 == now {
+            return;
+        }
+        b.1 = now;
+        // SAFETY: COM runs on this thread; the window is ours.
+        unsafe {
+            if b.0.is_none() {
+                b.0 = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER).ok().filter(|t| t.HrInit().is_ok());
+            }
+            let Some(t) = &b.0 else { return };
+            let _ = match now {
+                None => t.SetProgressState(h, TBPF_NOPROGRESS),
+                Some((p, paused)) => t.SetProgressState(h, if paused { TBPF_PAUSED } else { TBPF_NORMAL }).and_then(|_| t.SetProgressValue(h, p.max(1), 100)),
+            };
+        }
+    });
+}
+
 /// Actions that remove or overwrite something ask for a second click.
 fn needs_confirm(a: model::Act) -> bool {
     use model::Act::*;
@@ -2593,14 +2983,25 @@ fn needs_confirm(a: model::Act) -> bool {
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_))) = it.kind {
+    if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
-    matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_))
+    matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys)
 }
 
 /// Box id of the place search for `text_edit`.
 const PLACE_BOX: &str = "settings-place";
+/// The same for a Wi-Fi password: nothing is copied out of it.
+const WIFI_BOX: &str = "settings-wifi";
+/// `PlaceRow::value` of the network in use.
+const CONNECTED: &str = "@connected";
+
+/// What the search popup is for.
+enum Pick {
+    Place,
+    Networks,
+    Password { net: crate::wifi::Net, show: bool },
+}
 
 struct PlaceRow {
     name: String,
@@ -2615,6 +3016,9 @@ struct Picker {
     now: String,
     rows: Vec<PlaceRow>,
     all: Option<crate::places::Places>,
+    mode: Pick,
+    /// The network of each row.
+    nets: Vec<crate::wifi::Net>,
 }
 
 impl Picker {
@@ -2622,8 +3026,31 @@ impl Picker {
     fn fill(&mut self) {
         use crate::places::{country, last, AUTO};
         const MOST: usize = 8;
-        let q = self.q.trim().to_string();
         self.rows.clear();
+        match &self.mode {
+            Pick::Place => {}
+            Pick::Networks => {
+                let q = self.q.trim().to_lowercase();
+                self.nets = crate::wifi::networks().into_iter().filter(|n| n.name.to_lowercase().contains(&q)).take(MOST).collect();
+                for n in &self.nets {
+                    let sub = match (n.connected, n.profile.is_empty(), n.lock) {
+                        (true, ..) => "Connected",
+                        (_, false, _) => "Saved",
+                        (_, _, crate::wifi::Lock::Open) => "Open, anyone nearby could read along",
+                        (_, _, crate::wifi::Lock::OpenEncrypted) => "Open, encrypted",
+                        _ => "Needs a password",
+                    };
+                    self.rows.push(PlaceRow { name: n.name.clone(), sub: sub.into(), value: if n.connected { CONNECTED } else { "@net" }.into() });
+                }
+                return;
+            }
+            Pick::Password { net, show } => {
+                self.rows.push(PlaceRow { name: "Connect".into(), sub: crate::lang::keep(&net.name).to_string(), value: String::new() });
+                self.rows.push(PlaceRow { name: if *show { "Hide password" } else { "Show password" }.into(), sub: String::new(), value: String::new() });
+                return;
+            }
+        }
+        let q = self.q.trim().to_string();
         if q.is_empty() {
             let here = last().map_or(String::new(), |(p, _)| p.name);
             self.rows.push(PlaceRow { name: "Automatic".into(), sub: if here.is_empty() { "Where this PC is".into() } else { here }, value: AUTO.into() });
@@ -2953,8 +3380,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             with_app(|a| a.scroll_by(-delta / 120.0 * 104.0));
             LRESULT(0)
         }
+        WM_SYSKEYDOWN if with_app(|a| a.recording.is_some()).unwrap_or(false) => {
+            with_app(|a| a.record_keys(wp.0 as u16));
+            redraw(h);
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
-            if with_app(|a| a.key(wp.0 as u16)).unwrap_or(false) {
+            if with_app(|a| a.record_keys(wp.0 as u16) || a.key(wp.0 as u16)).unwrap_or(false) {
                 redraw(h);
                 return LRESULT(0);
             }
@@ -3046,19 +3478,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 with_app(|a| {
                     if let Some(i) = a.pages.iter().position(|p| p.id.eq_ignore_ascii_case(page_id(&id))) {
                         a.set_page(i);
+                        if id == "wifi" {
+                            a.open_wifi_list();
+                        }
                     }
                 });
                 redraw(h);
             }
             if cds.dwData == crate::updates::COPY_PROGRESS && !cds.lpData.is_null() {
-                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(400));
-                crate::updates::on_progress(String::from_utf16_lossy(units));
+                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
+                crate::updates::on_progress(&String::from_utf16_lossy(units));
+                show_on_taskbar(h);
                 redraw(h);
             }
             LRESULT(1)
         }
+        crate::wifi::WM_WIFI => {
+            with_app(|a| if wp.0 == 1 { a.open_wifi_list() } else { a.wifi_changed() });
+            redraw(h);
+            LRESULT(0)
+        }
         crate::updates::WM_UPDATES => {
             with_app(|a| a.updates_changed());
+            show_on_taskbar(h);
             redraw(h);
             LRESULT(0)
         }
@@ -3190,12 +3632,17 @@ fn forward_to(prev: HWND, page: Option<&str>) {
 fn page_id(id: &str) -> &str {
     match id.trim() {
         "input" => "search",
+        "wifi" => "network",
         id => id,
     }
 }
 
 /// Entry point. `--page=<id>` opens a specific page; the ids are in `model::pages`.
 pub fn run() -> i32 {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|a| a == "--demo-updates") {
+        crate::updates::demo();
+    }
     let _ = crate::log::cleanup_prev_binaries();
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
     let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL);
@@ -3260,6 +3707,7 @@ pub fn run() -> i32 {
         }
         let dark = want_dark(&store);
         let pages = model::pages();
+        let wifi = want.as_deref() == Some("wifi");
         let wanted = want.or_else(|| crate::reg::get_string(crate::reg::OUR_KEY, REG_PAGE));
         let page = wanted.and_then(|id| pages.iter().position(|p| p.id.eq_ignore_ascii_case(page_id(&id)))).unwrap_or(0);
         apply_frame(h, dark, &palette(dark));
@@ -3305,6 +3753,10 @@ pub fn run() -> i32 {
                 back: None,
                 hero: None,
                 wallpaper: Wallpaper::default(),
+                gallery: Vec::new(),
+                recording: None,
+                in_use: None,
+                thumbs: Default::default(),
                 flies: false,
                 sky_moving: false,
                 active: true,
@@ -3320,6 +3772,8 @@ pub fn run() -> i32 {
                 hits: RefCell::new(Vec::new()),
                 logo: std::cell::Cell::new((0, HICON::default())),
             };
+            app.themes_opened();
+            app.background_opened();
             app.rebuild();
             app.sky_clock();
             crate::updates::set_window(h);
@@ -3340,6 +3794,10 @@ pub fn run() -> i32 {
             let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
             crate::app_frame::show_first(h);
+        }
+        if wifi {
+            // Once the window has its size: a new size closes open lists.
+            let _ = PostMessageW(Some(h), crate::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
         }
         run_window();
         APP.with(|a| a.borrow_mut().take());

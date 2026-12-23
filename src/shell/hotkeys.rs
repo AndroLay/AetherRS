@@ -1771,6 +1771,9 @@ pub fn hotkeys_stop() {
 
 /// Run the shortcut action for WM_HOTKEY id `id`. false when the id is not in this table (source HotkeyRun, 663–694).
 pub fn hotkey_run(id: i32) -> bool {
+    if super::personal::key_pressed(id) {
+        return true;
+    }
     let i = id - HK_ID0;
     if i < 0 || !SHELL_MODE.get() {
         return false;
@@ -1783,6 +1786,29 @@ pub fn hotkey_run(id: i32) -> bool {
             None => return false,
         }
     };
+    run_def(def);
+    true
+}
+
+/// An action chosen by name (personal.rs): the same code as the built-in shortcut.
+pub(crate) fn action_run(name: &str) {
+    let (act, arg) = match name {
+        "start" => (HK_START, 0),
+        "desktop" => (HK_SHELLKEY, b'D' as i32),
+        "taskview" => (HK_TASK, TK_TASKVIEW),
+        "notifications" => (HK_CAL, 0),
+        "tile" => (HK_TILEALL, 0),
+        "snap" => (HK_SNAPMENU, 0),
+        "shot" => (HK_SHOT_AREA, 0),
+        "clipboard" => (HK_CLIP, 0),
+        "emoji" => (HK_EMOJI, 0),
+        "mic" => (HK_MIC, 0),
+        _ => return,
+    };
+    run_def(HkDef { mods: 0, vk: 0, act, arg, arg2: 0, text: "" });
+}
+
+fn run_def(def: HkDef) {
     match def.act {
         HK_SHELLKEY => {
             shell_key(def.arg);
@@ -1875,5 +1901,4 @@ pub fn hotkey_run(id: i32) -> bool {
         }
         _ => {}
     }
-    true
 }

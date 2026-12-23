@@ -3,7 +3,7 @@
 
 use aether_rs::shell::compat::*;
 use aether_rs::shell::uwp_watch::needs_explorer;
-use aether_rs::updates::{self, apps, Phase, State, Step};
+use aether_rs::updates::{self, apps, Phase, State, Step, Work};
 
 #[test]
 fn progress_values_and_states() {
@@ -110,9 +110,70 @@ fn app_rows_follow_the_work() {
 
 #[test]
 fn progress_lines() {
-    assert_eq!(apps::progress_text(1, 0.426, 0.0), "Downloading, 43%");
-    assert_eq!(apps::progress_text(1, 7.0, 0.0), "Downloading, 100%");
-    assert_eq!(apps::progress_text(2, 1.0, 0.0), "Installing…");
+    let line = |state, download, size, install| apps::progress(state, download, size, install).text;
+    assert_eq!(line(1, 0.426, 0, 0.0), "Downloading, 43%");
+    assert_eq!(line(1, 0.426, 280 << 20, 0.0), "Downloading, 43% of 280 MB");
+    assert_eq!(line(1, 0.5, 3 << 30, 0.0), "Downloading, 50% of 3.0 GB");
+    assert_eq!(line(1, 7.0, 0, 0.0), "Downloading, 100%");
+    assert_eq!(line(2, 1.0, 0, 0.0), "Installing…");
+    // A download can wait, an installer cannot.
+    assert!(apps::progress(1, 0.5, 0, 0.0).can_pause && !apps::progress(2, 1.0, 0, 0.5).can_pause);
+}
+
+fn loading(part: u16) -> Work {
+    Work { text: updates::download_text(part, 0), part: Some(part), can_pause: true }
+}
+
+#[test]
+fn an_app_update_pauses_and_goes_on() {
+    use apps::End;
+    let wait = || Step::Working(Work { can_pause: true, ..Work::from("Waiting…") });
+    let mut s = State { apps: Phase::Known, app_list: vec![app("A", "Alpha"), app("B", "Beta")], ..Default::default() };
+    s.set_step("A", wait());
+    s.set_step("B", wait());
+    assert!(s.begin("A") && s.progress("A", loading(430)));
+    // One that waits stops at once, the one in work when its download has stopped.
+    s.pause("B");
+    assert_eq!(s.step("B"), Some(&Step::Paused(None)));
+    s.pause("A");
+    assert!(s.stop_active && s.busy() && !s.can_pause("A"));
+    assert!(!s.progress("A", loading(440)), "a late report changes nothing");
+    s.finish("A", &Ok(End::Paused));
+    assert_eq!(updates::app_text(&s, &s.app_list[0]), "Paused at 43%");
+    // Its turn is over, and both can go on.
+    assert!(!s.begin("B") && !s.busy() && s.overall().is_none());
+    assert_eq!(s.open_ids(), ["A", "B"]);
+    s.set_step("A", wait());
+    assert!(s.begin("A") && !s.stop_active);
+    s.finish("A", &Ok(End::Done { restart: false }));
+    assert!(!s.begin("A"), "a second request finds it done");
+}
+
+#[test]
+fn a_pause_that_comes_too_late_does_no_harm() {
+    let mut s = State::default();
+    s.set_step("A", Step::Working(loading(990)));
+    assert!(s.begin("A"));
+    s.pause("A");
+    let installing = apps::progress(2, 1.0, 0, 0.3);
+    assert!(s.progress("A", installing.clone()) && !s.stop_active);
+    assert_eq!(s.step("A"), Some(&Step::Working(installing)));
+    s.pause("A");
+    assert!(!s.stop_active, "an installer is not stopped");
+}
+
+#[test]
+fn reports_of_the_installing_copy_arrive_whole() {
+    use updates::{windows_update::overall, Report};
+    let all = Work { text: "Downloading (2 of 3)".into(), part: Some(433), can_pause: true };
+    let plain = |w: Work| Step::Working(Work { can_pause: false, ..w });
+    for step in [plain(loading(600)), Step::Paused(Some(600)), Step::Done { restart: true }, Step::Failed("No".into())] {
+        let r = Report { all: all.clone(), one: Some(("2026-12 Update | KB5 (x64)".into(), step)) };
+        assert_eq!(Report::read(&r.write()), r);
+    }
+    let r = Report { all: "Looking for updates…".into(), one: None };
+    assert_eq!(Report::read(&r.write()), r);
+    assert_eq!((overall(0, 2, false, 0), overall(0, 2, true, 0), overall(1, 2, false, 0), overall(1, 2, true, 1000)), (0, 250, 500, 1000));
 }
 
 #[test]
@@ -123,7 +184,7 @@ fn windows_update_lines() {
     assert_eq!(updates::win_text(&s, true), "Restart the PC to finish an update");
     s.win_step = Some("Downloading (1 of 2): KB1".into());
     assert_eq!(updates::win_text(&s, true), "Downloading (1 of 2): KB1");
-    let done = |done, failed, restart| updates::installed_text(&Ok(updates::windows_update::Installed { done, failed, restart }));
+    let done = |done, failed, restart| updates::installed_text(&Ok(updates::windows_update::Installed { done, failed, restart, stopped: false }));
     assert_eq!(done(0, 0, false), "There was nothing to install");
     assert_eq!(done(2, 1, true), "2 updates installed. 1 update failed. Restart the PC to finish.");
     assert_eq!(done(0, 1, false), "1 update failed.");
@@ -290,4 +351,42 @@ fn live_update_checks() {
     let (t, win) = win.join().unwrap();
     println!("windows: {win:?} in {:?}", t.elapsed());
     win.expect("Windows Update");
+}
+
+#[test]
+fn only_dialogs_start_explorer() {
+    use aether_rs::shell::{compat_immersive::*, uwp_host::is_dialog_class};
+    assert!(starts_explorer(&SID_DIALOGS));
+    // The question for virtual desktops comes from many programs, all day long.
+    assert!(!starts_explorer(&windows::core::GUID::from_u128(0xc5e048d6_d6d8_4b2c_9ff3_8b5a4c5c5a6a)));
+    assert!(is_dialog_class("Windows.UI.Core.CoreWindow"));
+    assert!(!is_dialog_class("Shell_TrayWnd"));
+    assert!(!is_dialog_class("CabinetWClass"));
+}
+
+/// Answers for Explorer, and stops answering at once when it is taken back.
+#[test]
+#[ignore = "registers the immersive shell in the signed-in session; only without Explorer"]
+fn live_immersive_shell_answers() {
+    use aether_rs::shell::{compat_immersive as im, uwp_host::CLSID_IMMERSIVE_SHELL};
+    use windows::core::{Interface, GUID};
+    use windows::Win32::System::Com::*;
+    // SAFETY: plain COM calls on this thread; every pointer lives for its call.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let ask = || CoCreateInstance::<_, IServiceProvider>(&CLSID_IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER);
+        if ask().is_ok() {
+            eprintln!("Explorer or AetherRS already answers; nothing to test");
+            return;
+        }
+        im::publish();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let p = ask().expect("the class answers");
+        let mut out = std::ptr::null_mut();
+        let other = GUID::from_u128(0xc5e048d6_d6d8_4b2c_9ff3_8b5a4c5c5a6a);
+        assert!((Interface::vtable(&p).QueryService)(p.as_raw(), &other, &other, &mut out).is_err());
+        assert!(out.is_null());
+        im::withdraw();
+        assert!(ask().is_err(), "gone before Explorer starts");
+    }
 }

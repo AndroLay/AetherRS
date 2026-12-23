@@ -311,6 +311,9 @@ fn compat_taskbar_rect() -> RECT {
         )
     }
     .is_ok();
+    if super::core_c2::bar_on_top() {
+        return RECT { left: 0, top: 0, right: sw, bottom: super::core_c2::reserved().0 };
+    }
     let top = if ok && wa.bottom > 0 && wa.bottom < sh { wa.bottom } else { sh - s(48.0) };
     RECT { left: 0, top, right: sw, bottom: sh }
 }
@@ -338,7 +341,7 @@ unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
             }
             let mut abd: AppBarData3264 = std::ptr::read_unaligned(pv as *const AppBarData3264);
             abd.rc = compat_taskbar_rect();
-            abd.edge = 3; // ABE_BOTTOM
+            abd.edge = if super::core_c2::bar_on_top() { 1 } else { 3 }; // ABE_TOP, ABE_BOTTOM
             std::ptr::write_unaligned(pv as *mut AppBarData3264, abd);
             let _ = windows::Win32::UI::Shell::SHUnlockShared(pv);
             1

@@ -162,7 +162,8 @@ pub fn panel_activate(id: i32) {
 fn panel_place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let anchor = PAN_ANCHOR.get();
     let bar = PAN_BAR.get();
-    let pt = POINT { x: anchor, y: bar - 1 };
+    let down = super::core_c2::bar_on_top();
+    let pt = POINT { x: anchor, y: if down { bar + 1 } else { bar - 1 } };
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -176,6 +177,11 @@ fn panel_place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let edge = s(PAN_EDGE as f32);
     let gap = s(PAN_GAP as f32);
     let centered = PANEL_OPEN.get() == PN_START;
+    if down {
+        // The bar is at the top: the panel hangs below it. The work area begins where the bar ends.
+        let r = place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, wa.bottom, (cw, ch), centered, edge, gap, m);
+        return (r.0, wa.top + gap.min(edge) - m, r.2, r.3);
+    }
     place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, bar, (cw, ch), centered, edge, gap, m)
 }
 

@@ -39,7 +39,7 @@ aether-rs/
 │   ├── taskmgr/                   # Native Task Manager (CPU/GPU/RAM/Services/Startup)
 │   ├── photos/                    # Low-RAM Direct2D Photo Viewer
 │   ├── fastsearch/                # Instant file search with category filters
-│   └── ...                        # Media, Cleanup, Notepad, Calc, Clock, Snip, Paint, VolMixer, Admin, Camera
+│   └── ...                        # Media, Cleanup, Notepad, Calc, Clock, Snip, VolMixer, Admin, Camera
 ├── tests/                         # Logic & parity test suite
 ├── scripts/
 │   ├── build-module.ps1           # Build & package any standalone app or all modules

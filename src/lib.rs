@@ -35,6 +35,7 @@ pub mod dock_logic;
 pub mod switcher_logic;
 pub mod widget_logic;
 pub mod places;
+pub mod wifi;
 pub mod tasks_logic;
 pub mod media_calm;
 pub mod downloads;
@@ -70,8 +71,6 @@ pub mod calc;
 pub mod clock;
 /// Snipping Tool editor (`aethersnip.exe`).
 pub mod snip;
-/// Paint (`aetherpaint.exe`).
-pub mod paint;
 /// Volume Mixer (`aethervolmixer.exe`).
 pub mod volmixer;
 /// File Copy/Move Progress Dialog (`aethercopy.exe`).

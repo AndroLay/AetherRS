@@ -32,7 +32,6 @@ $catalog = [ordered]@{
     "calc"       = @{ Name = "AetherRS-Calc";       Pkg = "aether-rs";               Bins = @("aethercalc"); Desc = "Standard & scientific Calculator" }
     "clock"      = @{ Name = "AetherRS-Clock";      Pkg = "aether-rs";               Bins = @("aetherclock"); Desc = "World Clock, Timer, Stopwatch, and Alarm" }
     "snip"       = @{ Name = "AetherRS-Snip";       Pkg = "aether-rs";               Bins = @("aethersnip"); Desc = "Screenshot & annotation editor" }
-    "paint"      = @{ Name = "AetherRS-Paint";      Pkg = "aether-rs";               Bins = @("aetherpaint"); Desc = "Lightweight Direct2D Paint" }
     "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-rs";               Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
     "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-rs";               Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }
     "recorder"   = @{ Name = "AetherRS-SoundRecorder"; Pkg = "aether-rs";            Bins = @("aetherrecorder"); Desc = "Sound Recorder" }

@@ -197,368 +197,6 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
     }
 }
 
-// ============================================================================
-// Desktop Widgets Edit Mode Banner & Interactive Widget Gallery Drawer
-// ============================================================================
-
-const WG_EDIT_BAR_CLS: PCWSTR = w!("AetherRSWidgetEditBar");
-static WG_EDIT_BAR_DOWN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-static WG_EDIT_BAR_TRACK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-
-fn wg_edit_bar_btn_rects(w: f32, h: f32) -> [D2D_RECT_F; 4] {
-    let pad = sf(10.0);
-    let bh = sf(30.0);
-    let bt = (h - bh) * 0.5;
-    let bb = bt + bh;
-    let done_w = sf(84.0);
-    let snap_w = sf(84.0);
-    let arr_w = sf(98.0);
-    let add_w = sf(108.0);
-    let gap = sf(7.0);
-    let r3 = w - pad;
-    let l3 = r3 - done_w;
-    let r2 = l3 - gap;
-    let l2 = r2 - snap_w;
-    let r1 = l2 - gap;
-    let l1 = r1 - arr_w;
-    let r0 = l1 - gap;
-    let l0 = r0 - add_w;
-    [
-        rf(l0, bt, r0, bb), // 0: + Add widget
-        rf(l1, bt, r1, bb), // 1: Auto-arrange
-        rf(l2, bt, r2, bb), // 2: Snap: On/Off
-        rf(l3, bt, r3, bb), // 3: ✓ Done
-    ]
-}
-
-fn wg_edit_bar_paint(h: HWND) {
-    let mut rc = RECT::default();
-    let _ = unsafe { GetClientRect(h, &mut rc) };
-    let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
-    if cw <= 0 || ch <= 0 {
-        return;
-    }
-    let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
-    let hdc = unsafe { windows::Win32::Graphics::Gdi::BeginPaint(h, &mut ps) };
-    let (fw, fh) = (cw as f32, ch as f32);
-    if !MEMDC.get().0.is_null() {
-        ensure_mem(cw, ch);
-        let rt_opt = RT.borrow().clone();
-        if let Some(rt) = rt_opt {
-            let br = RECT { left: 0, top: 0, right: cw, bottom: ch };
-            if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_ok() {
-                unsafe {
-                    rt.BeginDraw();
-                    rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-                }
-                let pal = *PALETTE.borrow();
-                let light = LIGHT.get();
-                let rad = fh * 0.5;
-                let bg = if light { rgba(250, 251, 254, 0.96) } else { rgba(24, 26, 34, 0.96) };
-                fill_rr(0.0, 0.0, fw, fh, rad, bg, 1.0);
-                // Subtle adaptive accent tint + crisp glass rim
-                fill_rr(
-                    0.0,
-                    0.0,
-                    fw,
-                    fh,
-                    rad,
-                    D2D1_COLOR_F { r: pal.accent.r, g: pal.accent.g, b: pal.accent.b, a: if light { 0.04 } else { 0.06 } },
-                    1.0,
-                );
-                if let Some(br_d2) = BR.borrow().as_ref() {
-                    set_color(if light { rgba(15, 23, 42, 0.14) } else { rgba(255, 255, 255, 0.16) }, 1.0);
-                    unsafe {
-                        rt.DrawRoundedRectangle(
-                            &wg_rrect(0.75, 0.75, fw - 0.75, fh - 0.75, (rad - 0.75).max(0.0)),
-                            br_d2,
-                            sf(1.2).max(1.0),
-                            None::<&ID2D1StrokeStyle>,
-                        );
-                    }
-                }
-                let btns = wg_edit_bar_btn_rects(fw, fh);
-                let hov = WG_EDIT_BAR_HOVER.get();
-                let down = WG_EDIT_BAR_DOWN.get();
-                let gal_open = WG_GALLERY_OPEN.get();
-                let badge_cx = sf(24.0);
-                let badge_cy = fh * 0.5;
-                fill_rr(badge_cx - sf(12.0), badge_cy - sf(12.0), badge_cx + sf(12.0), badge_cy + sf(12.0), sf(12.0), pal.accent_soft, 1.0);
-                glyph(0xE70F, TF_GLYPH_SM.borrow().as_ref(), badge_cx, badge_cy, sf(8.5), pal.accent, 1.0);
-                text(
-                    "Edit desktop  \u{00B7}  Drag to arrange",
-                    TF_SS.borrow().as_ref(),
-                    sf(43.0),
-                    0.0,
-                    btns[0].left - sf(8.0),
-                    fh,
-                    pal.text,
-                    1.0,
-                );
-                let snap_on = BOARD.borrow().config.snap_to_grid;
-                let labels = [
-                    if gal_open { "Close list" } else { "+ Add widget" },
-                    "Auto-arrange",
-                    if snap_on { "Snap: On" } else { "Snap: Off" },
-                    "Done",
-                ];
-                for (i, b) in btns.iter().enumerate() {
-                    let is_done = i == 3;
-                    let is_add = i == 0;
-                    let is_hov = hov == i as i32;
-                    let is_down = down == i as i32;
-                    let dy = if is_down { sf(0.8) } else { 0.0 };
-                    let br_r = rf(b.left, b.top + dy, b.right, b.bottom + dy);
-                    let brad = sf(15.0);
-
-                    if is_done {
-                        // Harmonious high-contrast interactive Emerald/Teal "Done" pill (distinct, inviting, tactile!)
-                        let base = if light { rgba(16, 148, 92, 1.0) } else { rgba(34, 197, 122, 1.0) };
-                        let hot_c = if light { rgba(13, 168, 102, 1.0) } else { rgba(56, 218, 142, 1.0) };
-                        let prs_c = if light { rgba(12, 124, 76, 1.0) } else { rgba(24, 168, 102, 1.0) };
-                        let fill = if is_down { prs_c } else if is_hov { hot_c } else { base };
-                        let ink = if light { rgba(255, 255, 255, 1.0) } else { rgba(10, 22, 16, 1.0) };
-                        if is_hov && !is_down {
-                            // Subtle outer halo glow on hover
-                            fill_rr(br_r.left - sf(1.5), br_r.top - sf(1.5), br_r.right + sf(1.5), br_r.bottom + sf(1.5), brad + sf(1.5), base, 0.28);
-                        }
-                        fill_rr(br_r.left, br_r.top, br_r.right, br_r.bottom, brad, fill, 1.0);
-                        if let Some(br_d2) = BR.borrow().as_ref() {
-                            set_color(rgba(255, 255, 255, if is_hov { 0.45 } else { 0.22 }), 1.0);
-                            unsafe {
-                                rt.DrawRoundedRectangle(
-                                    &wg_rrect(br_r.left + 0.5, br_r.top + 0.5, br_r.right - 0.5, br_r.bottom - 0.5, brad - 0.5),
-                                    br_d2,
-                                    1.0,
-                                    None::<&ID2D1StrokeStyle>,
-                                );
-                            }
-                        }
-                        let gcx = br_r.left + sf(22.0);
-                        let gcy = (br_r.top + br_r.bottom) * 0.5;
-                        glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), gcx, gcy, sf(8.0), ink, 1.0);
-                        text(labels[i], TF_SS.borrow().as_ref(), br_r.left + sf(34.0), br_r.top, br_r.right - sf(10.0), br_r.bottom, ink, 1.0);
-                    } else {
-                        let fill = if is_add && (gal_open || is_hov) {
-                            D2D1_COLOR_F { r: pal.accent.r, g: pal.accent.g, b: pal.accent.b, a: if is_down { 0.28 } else { 0.22 } }
-                        } else if is_down {
-                            pal.chip_hover
-                        } else if is_hov {
-                            pal.chip_hover
-                        } else if is_add {
-                            pal.accent_soft
-                        } else {
-                            pal.chip
-                        };
-                        let fg = if is_add { pal.accent } else { pal.text };
-                        fill_rr(br_r.left, br_r.top, br_r.right, br_r.bottom, brad, fill, 1.0);
-                        if let Some(br_d2) = BR.borrow().as_ref() {
-                            let rim = if is_hov {
-                                if is_add { pal.accent } else { pal.line }
-                            } else {
-                                pal.line
-                            };
-                            set_color(rim, if is_hov { 0.75 } else { 0.45 });
-                            unsafe {
-                                rt.DrawRoundedRectangle(
-                                    &wg_rrect(br_r.left + 0.5, br_r.top + 0.5, br_r.right - 0.5, br_r.bottom - 0.5, brad - 0.5),
-                                    br_d2,
-                                    1.0,
-                                    None::<&ID2D1StrokeStyle>,
-                                );
-                            }
-                        }
-                        text(labels[i], TF_SSC.borrow().as_ref(), br_r.left, br_r.top, br_r.right, br_r.bottom, fg, 1.0);
-                    }
-                }
-                let _ = unsafe { rt.EndDraw(None, None) };
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::BitBlt(
-                        hdc,
-                        0,
-                        0,
-                        cw,
-                        ch,
-                        Some(MEMDC.get()),
-                        0,
-                        0,
-                        windows::Win32::Graphics::Gdi::SRCCOPY,
-                    );
-                }
-            }
-        }
-    }
-    let _ = unsafe { windows::Win32::Graphics::Gdi::EndPaint(h, &ps) };
-}
-
-unsafe extern "system" fn wg_edit_bar_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        WM_PAINT => {
-            wg_edit_bar_paint(h);
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
-        WM_SETCURSOR => {
-            if WG_EDIT_BAR_HOVER.get() >= 0 {
-                if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
-                    let _ = SetCursor(Some(cur));
-                    return LRESULT(1);
-                }
-            }
-            DefWindowProcW(h, msg, wp, lp)
-        }
-        WM_MOUSEMOVE => {
-            if !WG_EDIT_BAR_TRACK.get() {
-                let mut tme = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: h,
-                    dwHoverTime: 0,
-                };
-                if TrackMouseEvent(&mut tme).is_ok() {
-                    WG_EDIT_BAR_TRACK.set(true);
-                }
-            }
-            let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let btns = wg_edit_bar_btn_rects((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
-            let mut hit = -1;
-            for (i, b) in btns.iter().enumerate() {
-                if in_rf(b, x, y) {
-                    hit = i as i32;
-                    break;
-                }
-            }
-            if WG_EDIT_BAR_HOVER.get() != hit {
-                WG_EDIT_BAR_HOVER.set(hit);
-                let _ = InvalidateRect(Some(h), None, false);
-            }
-            LRESULT(0)
-        }
-        windows::Win32::UI::Controls::WM_MOUSELEAVE => {
-            WG_EDIT_BAR_TRACK.set(false);
-            if WG_EDIT_BAR_HOVER.get() != -1 || WG_EDIT_BAR_DOWN.get() != -1 {
-                WG_EDIT_BAR_HOVER.set(-1);
-                WG_EDIT_BAR_DOWN.set(-1);
-                let _ = InvalidateRect(Some(h), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_LBUTTONDOWN => {
-            let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let btns = wg_edit_bar_btn_rects((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
-            let mut hit = -1;
-            for (i, b) in btns.iter().enumerate() {
-                if in_rf(b, x, y) {
-                    hit = i as i32;
-                    break;
-                }
-            }
-            WG_EDIT_BAR_DOWN.set(hit);
-            let _ = InvalidateRect(Some(h), None, false);
-            LRESULT(0)
-        }
-        WM_LBUTTONUP => {
-            WG_EDIT_BAR_DOWN.set(-1);
-            let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let btns = wg_edit_bar_btn_rects((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
-            if in_rf(&btns[0], x, y) {
-                wg_gallery_show(!WG_GALLERY_OPEN.get());
-                let _ = InvalidateRect(Some(h), None, false);
-            } else if in_rf(&btns[1], x, y) {
-                let _ = wg_handle_desktop_cmd(CMD_DESK_AUTOARRANGE);
-                let _ = InvalidateRect(Some(h), None, false);
-            } else if in_rf(&btns[2], x, y) {
-                let _ = wg_handle_desktop_cmd(CMD_DESK_SNAP);
-                let _ = InvalidateRect(Some(h), None, false);
-            } else if in_rf(&btns[3], x, y) {
-                wg_set_edit_mode(false);
-            } else {
-                let _ = InvalidateRect(Some(h), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wp.0 == VK_ESCAPE.0 as usize {
-                if WG_GALLERY_OPEN.get() {
-                    wg_gallery_show(false);
-                    let _ = InvalidateRect(Some(h), None, false);
-                } else {
-                    wg_set_edit_mode(false);
-                }
-            }
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, msg, wp, lp),
-    }
-}
-
-fn wg_edit_bar_show(show: bool) {
-    let cur = WG_EDIT_BAR.get();
-    if !show {
-        wg_gallery_show(false);
-        if !cur.0.is_null() {
-            let _ = unsafe { ShowWindow(cur, SW_HIDE) };
-        }
-        WG_EDIT_BAR_HOVER.set(-1);
-        return;
-    }
-    let wa = super::monitors::target_monitor().work;
-    let bw = s(720.0).min((wa.right - wa.left - s(24.0)).max(s(480.0)));
-    let bh = s(44.0);
-    let bx = wa.left + ((wa.right - wa.left) - bw) / 2;
-    let by = wa.top + s(56.0);
-    let hwnd = if cur.0.is_null() {
-        reg_class(WG_EDIT_BAR_CLS, Some(wg_edit_bar_proc), WNDCLASS_STYLES(0), true);
-        let h = unsafe {
-            CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                WG_EDIT_BAR_CLS,
-                w!("AetherRS Widget Edit Mode"),
-                WS_POPUP,
-                bx,
-                by,
-                bw,
-                bh,
-                None,
-                None,
-                Some(HI.get()),
-                None,
-            )
-        }
-        .unwrap_or(HWND(std::ptr::null_mut()));
-        if !h.0.is_null() {
-            let corner: u32 = 2; // DWMWCP_ROUND
-            let _ = unsafe {
-                windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                    h,
-                    windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-                    &corner as *const u32 as *const c_void,
-                    std::mem::size_of::<u32>() as u32,
-                )
-            };
-            WG_EDIT_BAR.set(h);
-        }
-        h
-    } else {
-        cur
-    };
-    if !hwnd.0.is_null() {
-        let _ = unsafe {
-            SetWindowPos(hwnd, Some(HWND_TOPMOST), bx, by, bw, bh, SWP_SHOWWINDOW)
-        };
-        let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
-    }
-}
-
 /// Enter or exit Desktop Widget Edit Mode. Exiting saves positions and locks all widgets against drag/resize.
 pub fn wg_set_edit_mode(on: bool) {
     if on {
@@ -568,10 +206,10 @@ pub fn wg_set_edit_mode(on: bool) {
             relayout();
         }
         WG_EDIT_MODE.set(true);
-        wg_edit_bar_show(true);
+        wg_shelf_show(true);
     } else {
         WG_EDIT_MODE.set(false);
-        wg_edit_bar_show(false);
+        wg_shelf_show(false);
         widgets_save();
     }
     invalidate_pills(false, true);
@@ -933,6 +571,7 @@ fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, h: f32) {
         hits: Vec::new(),
         bg: None,
     };
+    let id = wg_kind(id);
     if draw_extra(id, &mut cx) {
         SLOT_HITS.borrow_mut()[slot] = cx.hits;
         SLOT_BG_ACT.borrow_mut()[slot] = cx.bg;
@@ -1092,33 +731,9 @@ pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
     let slot = k as usize;
     let Some(id) = wg_id_for_pill(pi) else { return false };
 
-    // In Edit Mode, clicking the top-right "×" hides the widget and clicking the adjacent "⚙" opens its
-    // style/size menu; normal widget actions are paused so arranging never accidentally launches apps.
     if wg_is_edit_mode() {
-        let sc = wg_scale(pi).max(0.5);
-        if let Some(p) = PILLS.borrow().get(pi as usize).copied() {
-            let uw = (p.w as f32 / sc).round() as i32;
-            let badge = s(28.0);
-            if y <= badge && x >= uw - badge {
-                if let Some(pl) = BOARD.borrow_mut().get_mut(&id) {
-                    pl.enabled = false;
-                }
-                widgets_save();
-                relayout();
-                let gh = WG_GALLERY_HWND.get();
-                if WG_GALLERY_OPEN.get() && !gh.0.is_null() {
-                    let _ = unsafe { InvalidateRect(Some(gh), None, false) };
-                }
-                return true;
-            }
-            if y <= badge && x >= uw - badge * 2 && x < uw - badge {
-                let mut pt = POINT::default();
-                let _ = unsafe { GetCursorPos(&mut pt) };
-                wg_menu(p.h, pi, pt);
-                return true;
-            }
-        }
-        return false;
+        let sc = wg_scale(pi); // back to window pixels
+        return wg_edit_click(pi, &id, (x as f32 * sc) as i32, (y as f32 * sc) as i32);
     }
 
     if id == "system" {
@@ -1200,11 +815,7 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
         p.w = (bw as f32 * clamped).round() as i32;
         p.ht = (bh as f32 * clamped).round() as i32;
     }
-    let (sx, sy) = if resize {
-        (x, y)
-    } else {
-        BOARD.borrow().snap_point(x, y)
-    };
+    let (sx, sy) = if resize { (x, y) } else { wg_drop_point(pi, x, y, p.w, p.ht) };
     p.x = sx;
     p.y = sy;
     wg_clamp(&mut p);
@@ -1238,6 +849,7 @@ pub fn wg_down(h: HWND, pi: i32, x: i32, y: i32) {
         let _ = unsafe { SetCapture(h) };
         return;
     }
+    wg_remember();
     WG_MODE.set(if wg_in_grip(h, x, y) { 3 } else { 1 });
     let mut down = WG_DOWN.get();
     let _ = unsafe { GetCursorPos(&mut down) };
@@ -1284,12 +896,14 @@ pub fn wg_up() -> bool {
     let moved = mode == 2 || mode == 4;
     WG_MODE.set(0);
     WG_PILL.set(-1);
+    wg_guides(&[]);
     let cap = unsafe { GetCapture() };
     if !cap.0.is_null() {
         let _ = unsafe { ReleaseCapture() };
     }
     if moved {
         widgets_save();
+        gallery_repaint(); // Undo has something to do now
     }
     moved
 }
@@ -1306,6 +920,7 @@ pub fn wg_step(pi: i32, d: f32) {
         Some(p) => (p.x, p.y),
         None => return,
     };
+    wg_remember();
     let sc = WG_SCALE.get()[k as usize] + d;
     wg_apply(pi, x, y, sc, true);
     widgets_save();
@@ -1469,11 +1084,11 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         let _ = crate::lang::AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
         let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         // Card size, for widgets that have more than one
-        let sizes = sizes_of(&id);
+        let sizes = sizes_of(wg_kind(&id));
         if !sizes.is_empty() {
             if let Ok(sz_m) = CreatePopupMenu() {
                 let now = BOARD.borrow().get(&id).map_or(0, |p| p.size);
-                let own = BUILTIN_WIDGETS.iter().find(|d| d.id == id).map(|d| d.size.base_dips()).unwrap_or_default();
+                let own = BUILTIN_WIDGETS.iter().find(|d| d.id == wg_kind(&id)).map(|d| d.size.base_dips()).unwrap_or_default();
                 let fits = |n: u8| now == n || (now == 0 && card_size(&id, n) == Some((own.0 as f32, own.1 as f32)));
                 for (n, name) in [(1u8, w!("Small")), (2, w!("Medium")), (3, w!("Large"))] {
                     if sizes.contains(&n) {
@@ -1536,6 +1151,9 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
     }
 
     let mut style_changed = false;
+    if cmd != 0 {
+        wg_remember();
+    }
     match cmd {
         1 => wg_step(pi, 0.1),
         2 => wg_step(pi, -0.1),
@@ -1550,11 +1168,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         }
         5 => main_menu(h, pt, true),
         6 => {
-            if let Some(pl) = BOARD.borrow_mut().get_mut(&id) {
-                pl.enabled = false;
-            }
-            widgets_save();
-            relayout();
+            let _ = wg_set_enabled(&id, false);
         }
         10..=13 => {
             let sf = match cmd {

@@ -92,7 +92,7 @@ pub const ACTIONS: &[Action] = &[
     act("volume.set", "of the PC, or of one app", &[i("percent"), o(t("app"))], Change, |q| volume(text(q, "app"), int(q, "percent"), None)),
     act("volume.mute", "", &[b("on"), o(t("app"))], Change, |q| volume(text(q, "app"), None, q.get("on").bool())),
     act("photos.info", "", &[t("path")], Read, photos_info),
-    act("paint.export", "convert, resize or turn a picture into a new file (png, jpg, bmp)", &[t("path"), t("to"), o(i("width")), o(i("height")), o(i("turns"))], Change, paint_export),
+    act("photos.export", "convert, resize or turn a picture into a new file (png, jpg, bmp)", &[t("path"), t("to"), o(i("width")), o(i("height")), o(i("turns"))], Change, photos_export),
     act("snip.capture", "the screen, or a window by id from windows.list, to a PNG; the user is told", &[o(i("id")), o(t("to"))], Change, snip_capture),
     act("snip.text", "the text in a picture file, in a window by id from windows.list, or on the screen; the user is told", &[o(t("path")), o(i("id"))], Change, snip_text),
     act("camera.open", "the user takes the picture", &[], Change, |_| actions::open_app("camera", None)),
@@ -114,7 +114,7 @@ pub const ACTIONS: &[Action] = &[
     }),
     act("settings.find", "", &[o(t("find"))], Read, |q| actions::settings(text(q, "find").unwrap_or(""))),
     act("settings.change", "only when the user asks", &[t("name"), t("value")], Change, |q| actions::change_setting(text(q, "name").unwrap_or(""), text(q, "value").unwrap_or(""))),
-    act("app.open", "files, notepad, paint, photos, media, calculator, clock, camera, snip, taskmanager, volume, search, cleanup, tools, settings", &[t("name"), o(t("file"))], Change, |q| {
+    act("app.open", "files, notepad, photos, media, calculator, clock, camera, snip, taskmanager, volume, search, cleanup, tools, settings", &[t("name"), o(t("file"))], Change, |q| {
         actions::open_app(text(q, "name").unwrap_or(""), text(q, "file"))
     }),
 ];
@@ -564,7 +564,7 @@ fn volume(app: Option<&str>, percent: Option<i64>, mute: Option<bool>) -> Outcom
 fn photos_info(q: &Json) -> Outcome {
     com();
     let p = existing(text(q, "path").unwrap_or(""))?;
-    let (w, h) = crate::paint::picture_size(&p).ok_or_else(|| format!("{} is not a picture Windows can read", p.display()))?;
+    let (w, h) = crate::photos::save::picture_size(&p).ok_or_else(|| format!("{} is not a picture Windows can read", p.display()))?;
     let rows = crate::photos::actions::file_info(&p.to_string_lossy(), Some((w, h)));
     Ok(Json::Obj(rows.into_iter().map(|(k, v)| (k.to_lowercase().replace(' ', "_"), v.replace(['\u{200E}', '\u{200F}'], "").into())).collect()))
 }
@@ -581,7 +581,7 @@ fn new_file(p: &str) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-fn paint_export(q: &Json) -> Outcome {
+fn photos_export(q: &Json) -> Outcome {
     com();
     let from = existing(text(q, "path").unwrap_or(""))?;
     let to = new_file(text(q, "to").unwrap_or(""))?;
@@ -590,7 +590,7 @@ fn paint_export(q: &Json) -> Outcome {
         return Err("The new file must end in .png, .jpg or .bmp".to_string());
     }
     let n = |k: &str| int(q, k).map(|v| v.clamp(-1, 100_000) as i32);
-    let (w, h) = crate::paint::export(&from, &to, n("width"), n("height"), n("turns").unwrap_or(0))?;
+    let (w, h) = crate::photos::save::export(&from, &to, n("width"), n("height"), n("turns").unwrap_or(0))?;
     Ok(Json::obj([("path", to.to_string_lossy().into_owned().into()), ("width", (w as i64).into()), ("height", (h as i64).into())]))
 }
 

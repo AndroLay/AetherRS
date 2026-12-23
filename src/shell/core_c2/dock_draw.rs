@@ -862,7 +862,9 @@ pub fn draw_item(idx: i32, h: f32) {
     let ic = icon_size() as f32;
     let top = it.pill >= P_TOP;
     let pressed = PRESSED.get() == idx;
-    let dock = MODE.get() == MODE_DOCK && !top;
+    // In the slim bar of "Top bar and dock" things look like in the classic bar.
+    let slim = MODE.get() == super::state::MODE_SPLIT && it.pill == 2;
+    let dock = super::core_c2::dock_look() && !top && !slim;
     let ins = if top { sf(3.0) } else { sf(1.0) };
     let vins = if dock { ((h - sf(42.0)) / 2.0).round() } else { sf(4.0) };
     let bg = rf(x + ins, vins, x + w - ins, h - vins);
@@ -909,6 +911,9 @@ pub fn draw_item(idx: i32, h: f32) {
                 s -= sf(2.0);
             }
             let mut lift = (s - ic) * 0.55;
+            // With a name the icon sits at the left and the marks below it follow.
+            let label = super::core_c2::app_label(it.app);
+            let cx = if label.is_some() { (x + slot_w() / 2.0).round() } else { cx };
             let bouncing = {
                 let bk = BOUNCE_KEY.borrow();
                 !bk.is_empty() && *bk == launch && nw == 0
@@ -921,6 +926,11 @@ pub fn draw_item(idx: i32, h: f32) {
             }
             if let Some(a) = APPS.borrow_mut().get_mut(it.app as usize) {
                 draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
+            }
+            if let Some(n) = label {
+                let _own = crate::lang::raw();
+                let lx = x + slot_w() - sf(2.0);
+                text(&n, TF_TRAY.borrow().as_ref(), lx, 0.0, x + w - sf(6.0), h, mix_c(pal.sub, pal.text, 0.35 + 0.65 * it.act), 1.0);
             }
             let wins = APPS.borrow().get(it.app as usize).map(|a| a.wins.clone()).unwrap_or_default();
             let by = h - sf(if dock { 6.0 } else { 4.0 });
@@ -956,6 +966,7 @@ pub fn draw_item(idx: i32, h: f32) {
             text(&DATE_SHORT.borrow(), TF_XS.borrow().as_ref(), x + sf(10.0), cy, x + w, cy + sf(17.0), pal.sub, 1.0);
         }
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        super::state::IT_STAT | super::state::IT_WEATHER => super::widgets::bar_widget_draw(it.ty, x, w, h),
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         IT_CHEV => glyph(
             if FLY_OPEN.get() { 0xE70D } else { 0xE70E },
@@ -1150,7 +1161,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     let fh = ht as f32;
     let widget = wg_idx(pi) >= 0;
     // Lengkungan dok dan pil Segmented ~1/3 tinggi; Classic tetap bilah lurus tanpa sudut.
-    let classic = MODE.get() == MODE_CLASSIC && pi == 0;
+    let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == super::state::MODE_SPLIT && pi == 2;
     let ws = if widget { wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { super::widgets::wg_style(pi) } else { Default::default() };
     let rad = if widget {
@@ -1175,7 +1186,8 @@ pub fn render_pill(h: HWND, pi: i32) {
             fill_rr(0.0, 0.0, fw, fh, 0.0, tb_fill, 1.0);
         }
         let line = if !LIGHT.get() { rgba(255, 255, 255, 0.14) } else { pal.line };
-        fill_rr(0.0, 0.0, fw, 1.0, 0.0, line, 1.0);
+        let ly = if super::core_c2::bar_on_top() { fh - 1.0 } else { 0.0 }; // the line faces the desktop
+        fill_rr(0.0, ly, fw, ly + 1.0, 0.0, line, 1.0);
     } else if widget {
         super::widgets::widget_draw_backdrop(pi, fw, fh, rad, WG_HOVER.get() == pi || WG_PILL.get() == pi);
     } else if pi < NBOTTOM {
@@ -1191,7 +1203,7 @@ pub fn render_pill(h: HWND, pi: i32) {
         widget_draw(pi, fw / ws, fh / ws);
         unsafe { rt.SetTransform(&id) };
         if super::widgets::wg_is_edit_mode() {
-            // In Desktop Edit Mode: always show accent corner resize grip, plus top-right customize ("⚙") and hide ("×") badges.
+            // In Desktop Edit Mode: always show accent corner resize grip, plus the buttons at the top right.
             let gx = fw - sf(9.0);
             let gy = fh - sf(9.0);
             for k in 0..3 {
@@ -1201,14 +1213,12 @@ pub fn render_pill(h: HWND, pi: i32) {
                     fill_rr(dx - sf(1.4), dy - sf(1.4), dx + sf(1.4), dy + sf(1.4), sf(1.4), pal.accent, 0.95);
                 }
             }
-            let bs = sf(20.0);
-            let by = sf(6.0);
-            let bx_close = fw - bs - sf(6.0);
-            let bx_gear = bx_close - bs - sf(4.0);
-            fill_rr(bx_gear, by, bx_gear + bs, by + bs, bs * 0.5, pal.chip_hover, 0.92);
-            glyph(0xE713, TF_GLYPH.borrow().as_ref(), bx_gear + bs * 0.5, by + bs * 0.5, sf(9.0), pal.text, 1.0);
-            fill_rr(bx_close, by, bx_close + bs, by + bs, bs * 0.5, pal.chip_hover, 0.92);
-            text("\u{00D7}", TF_XSC.borrow().as_ref(), bx_close, by, bx_close + bs, by + bs, pal.text, 1.0);
+            // Options, copy, remove. A soft disc keeps them readable on pictures.
+            for (r, g) in super::widgets::wg_tool_rects(fw).iter().zip([0xE713u16, 0xE8C8, 0xE711]) {
+                let (cx, cy) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+                fill_rr(r.left, r.top, r.right, r.bottom, (r.right - r.left) * 0.5, if LIGHT.get() { rgba(255, 255, 255, 0.94) } else { rgba(44, 46, 56, 0.94) }, 1.0);
+                glyph(g, TF_GLYPH_SM.borrow().as_ref(), cx, cy, sf(7.5), pal.text, 1.0);
+            }
         }
     } else {
         let n = NITEMS.get();
@@ -1224,14 +1234,14 @@ pub fn render_pill(h: HWND, pi: i32) {
         if DRAG_ON.get() && DRAG_PILL.get() == pi && DRAG_ITEM.get() >= 0 {
             draw_item(DRAG_ITEM.get(), fh); // ikon yang digeser di atas
         }
-        if (pi == 0 && MODE.get() == MODE_DOCK) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
+        if (pi == 0 && super::core_c2::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
             let sep = SEP_X.get();
             for s in 0..NSEP.get() {
                 let sx = sep[s as usize].round();
                 fill_rr(sx, (fh * 0.24).round(), sx + 1.0, (fh * 0.76).round(), 0.0, pal.sep, 1.0);
             }
         }
-        if ((pi == 0 && MODE.get() == MODE_DOCK) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
+        if ((pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
             && super::state::DOCK_HPILL.get() == pi
             && DOCK_HX.get() >= 0.0
         {
@@ -1246,6 +1256,9 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
     }
     layer_present(h, &wr, if widget { wg_st.window_alpha() } else { 255 });
+    if pi < NBOTTOM {
+        super::mirror::show(pi, &wr, 255);
+    }
 }
 
 /// `GlowUpdate` (C++ 2579–2615): cahaya lembut di belakang dok (jendela berlapis tembus klik di bawah dok).
@@ -1256,7 +1269,7 @@ pub fn glow_update() {
     }
     pills_ensure();
     let d = PILLS.borrow()[0];
-    let vis = MODE.get() == MODE_DOCK && !d.h.0.is_null() && d.shown && !FULLSCREEN.get();
+    let vis = super::core_c2::dock_look() && !d.h.0.is_null() && d.shown && !FULLSCREEN.get();
     if !vis {
         if unsafe { IsWindowVisible(glow) }.as_bool() {
             unsafe {

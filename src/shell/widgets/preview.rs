@@ -52,12 +52,80 @@ pub fn widgets_preview(dir: &str, light: bool) {
             });
         }
     }
-    let (gw, gh) = (sf(GAL_W), sf(620.0));
+    let (gw, gh) = (sf(SH_W), shelf_open_height());
+    WG_EDIT_MODE.set(true);
+    WG_GALLERY_OPEN.set(true);
     for sec in [0usize, 2, 4, 5, 6] {
         GAL_CAT.set(sec);
         WG_GALLERY_HOVER.set(if sec == 0 { 1 } else { -1 });
-        shoot(&format!("gallery{sec}"), gw, gh, &|| gallery_draw(&rt, gw, gh));
+        shoot(&format!("shelf{sec}"), gw, gh, &|| gallery_draw(&rt, gw, gh));
     }
+    GAL_FIND.borrow_mut().push_str("clock");
+    GAL_CAT.set(0);
+    shoot("shelf-search", gw, gh, &|| gallery_draw(&rt, gw, gh));
+    GAL_FIND.borrow_mut().clear();
+    WG_GALLERY_OPEN.set(false);
+    shoot("shelf-folded", gw, sf(SH_TOOLS), &|| gallery_draw(&rt, gw, sf(SH_TOOLS)));
+    WG_EDIT_MODE.set(false);
+}
+
+/// Every model of the taskbar as it looks with some apps: one picture per window and a list of where each belongs.
+/// The windows are created but never shown on the user's desktop (the caller runs on another one).
+pub fn taskbar_preview(dir: &str) {
+    let dir = std::path::Path::new(dir);
+    let _ = std::fs::create_dir_all(dir);
+    HAS_BAT.set(true);
+    BAT.set(84);
+    clock_update();
+    pills_ensure();
+    {
+        let mut apps = APPS.borrow_mut();
+        apps.clear();
+        for (i, (name, exe)) in [("Files", "aetherfiles.exe"), ("Photos", "aetherphotos.exe"), ("Notepad", "aethernotepad.exe"), ("Calculator", "aethercalc.exe")].into_iter().enumerate() {
+            let mut a = super::core_c1::App { name: name.into(), exe: exe.into(), launch: exe.into(), pin: if i < 3 { i as i32 } else { -1 }, ..Default::default() };
+            if i != 1 {
+                a.wins.push(HWND(1 as *mut _)); // counts as running
+            }
+            a.fg = i == 2;
+            apps.push(a);
+        }
+    }
+    let mut list = String::new();
+    let mon = super::monitors::target_monitor().monitor;
+    list.push_str(&format!("screen {} {}\n", mon.right - mon.left, mon.bottom - mon.top));
+    for (name, mode, top, labels) in [
+        ("classic", 2, false, false), ("classic-top", 2, true, false), ("dock", 1, false, false), ("dock-top", 1, true, false),
+        ("segmented", 0, false, false), ("segmented-top", 0, true, false), ("split", 3, false, false), ("classic-names", 2, false, true), ("dock-names", 1, false, true),
+    ] {
+        MODE.set(mode);
+        super::state::BAR_TOP.set(top);
+        super::state::APP_LABELS.set(labels);
+        NITEMS.set(0);
+        build_bottom();
+        place_bottom();
+        {
+            let mut items = ITEMS.borrow_mut();
+            for it in items.iter_mut() {
+                it.dx = it.x;
+            }
+        }
+        let r = super::core_c2::reserved();
+        list.push_str(&format!("model {name} reserved {} {}\n", r.0, r.1));
+        for pi in 0..NBOTTOM {
+            let p = PILLS.borrow()[pi as usize];
+            if !p.want {
+                continue;
+            }
+            let h = if p.h.0.is_null() { create_pill(pi) } else { p.h };
+            PILLS.borrow_mut()[pi as usize].h = h;
+            let _ = unsafe { SetWindowPos(h, None, p.x, p.y, p.w, p.ht, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) };
+            render_pill(h, pi);
+            super::notch::preview_save(&dir.join(format!("{name}-{pi}.bmp")), p.w, p.ht);
+            list.push_str(&format!("pill {name}-{pi} {} {} {} {}\n", p.x - mon.left, p.y - mon.top, p.w, p.ht));
+            let _ = unsafe { ShowWindow(h, SW_HIDE) };
+        }
+    }
+    let _ = std::fs::write(dir.join("list.txt"), list);
 }
 
 /// Runs the real add, remove, gallery and layout code with real windows (`aetherwidgets.exe --selftest`). Meant for
@@ -133,18 +201,54 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
     wg_gallery_show(true);
     let g = WG_GALLERY_HWND.get();
     pump(100);
-    for hit in [101, 102, 103, 104, 105, 106, 107, 100, 0, 0, 3, 200, 201, 202, 203] {
+    for hit in [101, 102, 103, 104, 105, 106, 107, 100] {
         gallery_click(g, hit);
         gallery_scroll(g, sf(300.0));
         pump(60);
     }
-    check("gallery", unsafe { IsWindowVisible(g) }.as_bool(), GAL_NOTE.borrow().clone());
+    check("shelf", unsafe { IsWindowVisible(g) }.as_bool(), String::new());
+    wg_remember();
+    let _ = wg_handle_desktop_cmd(CMD_DESK_PRESET_POWER);
+    pump(60);
     let n = shown().len();
     check("preset leaves its own widgets", n == 5, n.to_string());
-    gallery_click(g, 300);
-    wg_set_edit_mode(false);
+    // Two more clocks, one of them a copy with its size, then back step by step.
+    let begin = shown();
+    wg_copy("clock");
+    pump(60);
+    wg_copy("clock");
+    pump(60);
+    let ids = || shown().into_iter().map(|s| s.0).collect::<Vec<_>>();
+    check("copies", ids().contains(&"clock-2".to_string()) && ids().contains(&"clock-3".to_string()), format!("{:?}", ids()));
+    wg_remove("clock-2");
+    pump(60);
+    check("one copy removed", shown().len() == n + 1 && BOARD.borrow().get("clock-2").is_none(), String::new());
+    wg_undo(false);
+    pump(60);
+    check("undo brings it back", ids().contains(&"clock-2".to_string()), String::new());
+    wg_undo(false);
+    wg_undo(false);
+    pump(60);
+    check("undo removes both copies", ids() == begin.iter().map(|b| b.0.clone()).collect::<Vec<_>>(), format!("{:?}", ids()));
+    wg_undo(true);
+    pump(60);
+    check("redo", ids().contains(&"clock-2".to_string()), String::new());
+    let at = POINT { x: s(400.0), y: s(300.0) };
+    let placed = wg_add("clock", Some(at)).ok().and_then(|id| BOARD.borrow().get(&id).map(|p| (p.x, p.y)));
+    check("a dropped widget stays where it was dropped", placed.is_some_and(|p| p.0 < at.x && p.1 < at.y && p.0 > 0), format!("{placed:?}"));
+    wg_guides(&[Guide { vertical: true, at: 100, from: 0, to: 200 }]);
+    check("guide line", unsafe { IsWindowVisible(GUIDES.get()[0]) }.as_bool(), String::new());
+    gallery_click(g, T_FOLD);
+    pump(60);
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(g, &mut rc) };
+    check("folded", rc.bottom == s(SH_TOOLS), rc.bottom.to_string());
+    gallery_click(g, T_CANCEL);
     pump(100);
-    check("gallery closed", !unsafe { IsWindowVisible(g) }.as_bool(), String::new());
+    check("cancel brings the first board back", shown().len() == BUILTIN_WIDGETS.len(), shown().len().to_string());
+    check("shelf and lines are gone", unsafe { !IsWindow(Some(g)).as_bool() } && GUIDES.get()[0].0.is_null() && !wg_is_edit_mode(), String::new());
+    let _ = wg_handle_desktop_cmd(CMD_DESK_PRESET_POWER);
+    pump(60);
     widgets_load();
     relayout();
     pump(100);

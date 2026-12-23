@@ -190,7 +190,64 @@ impl Wallpaper {
     }
 }
 
+/// Small pictures for the gallery, read one after the other on one thread, so the page opens at once.
+#[derive(Clone, Default)]
+pub struct Thumbs(Arc<Mutex<ThumbState>>);
+
+#[derive(Default)]
+struct ThumbState {
+    /// `None` = asked for but not read yet, or not readable.
+    done: std::collections::HashMap<PathBuf, Option<Arc<Small>>>,
+    waiting: std::collections::VecDeque<PathBuf>,
+    busy: bool,
+}
+
+impl Thumbs {
+    pub fn get(&self, file: &Path, h: HWND) -> Option<Arc<Small>> {
+        let mut s = self.0.lock().ok()?;
+        if let Some(p) = s.done.get(file) {
+            return p.clone();
+        }
+        s.done.insert(file.to_path_buf(), None);
+        s.waiting.push_back(file.to_path_buf());
+        if !s.busy {
+            s.busy = true;
+            let (to, window) = (self.0.clone(), h.0 as isize);
+            let started = std::thread::Builder::new().name("gallery".into()).spawn(move || loop {
+                let next = to.lock().ok().and_then(|mut s| {
+                    let n = s.waiting.pop_front();
+                    s.busy = n.is_some();
+                    n
+                });
+                let Some(file) = next else { return };
+                let picture = read_to_width(&file, 320.0).map(Arc::new);
+                if let Ok(mut s) = to.lock() {
+                    s.done.insert(file, picture);
+                }
+                // SAFETY: repainting a window that is gone does nothing.
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(window as _)), None, false);
+                }
+            });
+            s.busy = started.is_ok();
+        }
+        None
+    }
+
+    /// The page was left: give the memory back.
+    pub fn forget(&self) {
+        if let Ok(mut s) = self.0.lock() {
+            s.waiting.clear();
+            s.done.clear();
+        }
+    }
+}
+
 fn read_small(file: &Path) -> Option<Small> {
+    read_to_width(file, 1280.0)
+}
+
+fn read_to_width(file: &Path, most: f32) -> Option<Small> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     // SAFETY: COM on this thread only; the buffer has the size that is passed.
@@ -200,7 +257,7 @@ fn read_small(file: &Path) -> Option<Small> {
         let frame = crate::picfile::decoder(&f, file).ok()?.GetFrame(0).ok()?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
-        let k = (1280.0 / w.max(1) as f32).min(1.0);
+        let k = (most / w.max(1) as f32).min(1.0);
         let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
         let scaler = f.CreateBitmapScaler().ok()?;
         scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant).ok()?;

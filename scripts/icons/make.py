@@ -210,15 +210,6 @@ def admin(small=False):
     if small: s.add(ln('M128 154H206',22,'#3A5AA8')+ln('M128 198H170',22,'#FF7A6B'))
     else: s.add(ci(120,148,8,'fill="#2FBF8F"')+ln('M144 148H210',12,'#3A5080',.9)+ci(120,176,8,'fill="#2FBF8F"')+ln('M144 176H196',12,'#3A5080',.6)+ci(120,204,8,f'fill="{s.warm(112,196,128,212)}"')+ln('M144 204H204',12,'#3A5080',.6))
     return s
-def paint(small=False):
-    s=Icon('paint',small)
-    s.base(pa('M118 34 C58 34 16 78 16 134 C16 190 60 232 116 232 C136 232 146 220 144 204 C142 190 150 178 166 178 L190 178 C212 178 226 162 226 140 C226 78 180 34 118 34Z',f'fill="{s.grad(30,40,210,230,(0,"#FFFFFF",1),(.45,"#E9E4FF",1),(1,"#A996F2",1))}" stroke="{s.grad(30,40,210,230,(0,"#6A4BD8",.12),(1,"#4A25C8",.6))}" stroke-width="{3 if not small else 7}"'))
-    R=17 if not small else 24
-    for x,y,c in ((68,112,'#FF5E7A'),(112,78,'#FFB02E'),(62,164,'#2FC98F')): s.add(ci(x,y,R,f'fill="{c}"'))
-    if not small: s.add(ci(106,194,17,'fill="#3B8BFF"'))
-    s.shadow(ln('M214 42L142 136',30,'#000'),pa('M118 34 C58 34 16 78 16 134 C16 190 60 232 116 232 C136 232 146 220 144 204 C142 190 150 178 166 178 L190 178 C212 178 226 162 226 140 C226 78 180 34 118 34Z'),'#1A1450',8,.4)
-    s.add(ln('M222 34L160 114',26 if not small else 34,s.grad(222,34,150,124,(0,'#9B7DFF',1),(1,'#4A25D8',1))))
-    s.add(pa('M168 126 C160 146 140 160 112 160 C124 150 126 138 130 124 C134 108 148 102 160 110 C168 115 170 120 168 126Z',f'fill="{s.warm(112,104,170,160)}"')); return s
 def snip(small=False):
     s=Icon('snip',small)
     s.base(rr(18,18,220,220,58,f'fill="{s.g2("#C58BFF","#4B1FC9")}"'))
@@ -240,7 +231,7 @@ def setup(small=False):
     s.base(pa('M20 152 C20 140 28 132 40 132 H70 C80 132 86 138 90 146 C96 160 110 168 128 168 C146 168 160 160 166 146 C170 138 176 132 186 132 H216 C228 132 236 140 236 152 V200 C236 220 222 234 202 234 H54 C34 234 20 220 20 200Z',f'fill="{s.g2("#6F43F2","#2A12A0",(20,130,236,236))}"'))
     s.add(rr(*((160,194,46,16,8) if not small else (140,186,68,26,13)),f'fill="{s.warm(160,194,206,210)}"')); return s
 
-ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aetherclock=clock,aethersnip=snip,aetherpaint=paint,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
+ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aetherclock=clock,aethersnip=snip,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
 
 # ---- output
 def kite_rs():

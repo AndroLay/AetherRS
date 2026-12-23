@@ -67,6 +67,44 @@ pub fn is_safe_action_uri(uri: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("ms-settings:")
 }
 
+/// Everything a program sends over a pipe until it hangs up, at most `max` bytes and for at most `ms` milliseconds.
+/// One thread serves all senders, so a sender that stays silent must not keep the others waiting.
+pub fn read_client(h: windows::Win32::Foundation::HANDLE, max: usize, ms: u64) -> Vec<u8> {
+    use windows::Win32::Storage::FileSystem::ReadFile;
+    use windows::Win32::System::Pipes::PeekNamedPipe;
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while data.len() < max {
+        let mut ready = 0u32;
+        // SAFETY: `ready` lives for the call. It fails once the sender has hung up and everything was read.
+        if unsafe { PeekNamedPipe(h, None, 0, None, Some(&mut ready), None) }.is_err() {
+            break;
+        }
+        if ready == 0 {
+            if std::time::Instant::now() >= end {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            continue;
+        }
+        let want = (max - data.len()).min(chunk.len()).min(ready as usize);
+        let mut got = 0u32;
+        // SAFETY: the buffer is at least `want` bytes long; the data is there already, so this does not wait.
+        if unsafe { ReadFile(h, Some(&mut chunk[..want]), Some(&mut got), None) }.is_err() || got == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..got as usize]);
+        if std::time::Instant::now() >= end {
+            break;
+        }
+    }
+    data
+}
+
+/// How long one sender may take.
+pub const CLIENT_MS: u64 = 2000;
+
 /// Explicit current-user-only `SECURITY_ATTRIBUTES` DACL for local Named Pipes.
 /// Grants `GENERIC_ALL` exclusively to the active process user's SID (blocking Everyone, NETWORK, and other accounts).
 pub struct CurrentUserPipeSec {

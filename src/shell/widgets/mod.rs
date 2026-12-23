@@ -6,5 +6,6 @@ include!("layout.rs");
 include!("data.rs");
 include!("extra.rs");
 include!("gallery.rs");
+include!("bar.rs");
 #[cfg(debug_assertions)]
 include!("preview.rs");
