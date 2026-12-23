@@ -2,7 +2,7 @@
 //! Engine events arrive on a Media Foundation thread and are posted to the window as `WM_MF_EVENT`
 //! (`WPARAM` = event, `LPARAM` = param1, or the HRESULT for errors).
 
-use windows::core::{implement, Interface, BSTR, HRESULT};
+use windows::core::{implement, Interface, BSTR, GUID, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, S_OK, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -169,6 +169,58 @@ impl Engine {
         }
     }
 
+    /// Audio tracks of the open file: (stream, name, playing now). Files with one track give one entry.
+    pub fn audio_tracks(&self) -> Vec<(u32, String, bool)> {
+        use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+        let Ok(ex) = self.me.cast::<IMFMediaEngineEx>() else { return Vec::new() };
+        let mut out = Vec::new();
+        // SAFETY: getters with local out-parameters; the variants are cleared and the strings freed here.
+        unsafe {
+            let text = |i: u32, key: &GUID| -> Option<String> {
+                let mut v = ex.GetStreamAttribute(i, key).ok()?;
+                let s = PropVariantToStringAlloc(&v).ok().map(|p| {
+                    let s = p.to_string().unwrap_or_default();
+                    windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+                    s
+                });
+                let _ = PropVariantClear(&mut v);
+                s.filter(|s| !s.trim().is_empty())
+            };
+            let guid_audio = "73647561"; // MFMediaType_Audio starts with the letters "auds"
+            for i in 0..ex.GetNumberOfStreams().unwrap_or(0).min(64) {
+                let major = text(i, &MF_MT_MAJOR_TYPE).unwrap_or_default();
+                if !major.to_ascii_lowercase().contains(guid_audio) {
+                    continue;
+                }
+                let on = ex.GetStreamSelection(i).is_ok_and(|b| b.as_bool());
+                let name = text(i, &MF_SD_STREAM_NAME);
+                let lang = text(i, &MF_SD_LANGUAGE).map(|l| language_name(&l));
+                let label = match (name, lang) {
+                    (Some(n), Some(l)) if !n.eq_ignore_ascii_case(&l) => format!("{n} ({l})"),
+                    (Some(n), _) => n,
+                    (None, Some(l)) => l,
+                    _ => format!("Track {}", out.len() + 1),
+                };
+                out.push((i, label, on));
+            }
+        }
+        out
+    }
+
+    /// Play audio stream `pick` and no other. The position stays where it is.
+    pub fn select_audio(&self, pick: u32) -> bool {
+        let Ok(ex) = self.me.cast::<IMFMediaEngineEx>() else { return false };
+        // SAFETY: plain setters; nothing changes until ApplyStreamSelections.
+        unsafe {
+            for (i, _, _) in self.audio_tracks() {
+                if ex.SetStreamSelection(i, i == pick).is_err() {
+                    return false;
+                }
+            }
+            ex.ApplyStreamSelections().is_ok()
+        }
+    }
+
     /// Readable text for the last error.
     pub fn error_text(&self, hr: i32) -> String {
         // SAFETY: plain getters.
@@ -191,6 +243,78 @@ impl Engine {
         unsafe {
             let _ = self.me.Shutdown();
             let _ = MFShutdown();
+        }
+    }
+}
+
+/// "en" or "jpn" as a word; the code itself when Windows doesn't know it.
+fn language_name(code: &str) -> String {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SENGLISHLANGUAGENAME};
+    let code = code.trim();
+    if code.is_empty() || code.eq_ignore_ascii_case("und") {
+        return "Unknown language".into();
+    }
+    let mut b = [0u16; 80];
+    let w = crate::wide::to_wide_z(code);
+    // SAFETY: NUL-terminated name, local buffer.
+    let n = unsafe { GetLocaleInfoEx(crate::wide::pcw(&w), LOCALE_SENGLISHLANGUAGENAME, Some(&mut b)) };
+    let s = crate::wide::from_wide(&b);
+    if n > 1 && !s.is_empty() && !s.starts_with("Unknown") { s } else { code.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+    use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    #[test]
+    fn language_codes_become_words() {
+        assert_eq!(language_name("en"), "English");
+        assert_eq!(language_name("id"), "Indonesian");
+        assert_eq!(language_name("und"), "Unknown language");
+        assert_eq!(language_name("x-odd-code"), "x-odd-code");
+    }
+
+    /// Needs a video with two audio tracks in AETHER_TWO_TRACKS. Plays muted, in a window that is never shown.
+    #[test]
+    #[ignore]
+    fn switches_between_audio_tracks() {
+        let file = std::env::var("AETHER_TWO_TRACKS").expect("AETHER_TWO_TRACKS");
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!(""), WS_POPUP, 0, 0, 64, 64, None, None, None, None).unwrap();
+            let mut dev = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None).unwrap();
+            let e = Engine::new(h, dev.as_ref().unwrap()).unwrap();
+            e.set_volume(0.0, true);
+            e.open(&file, true).unwrap();
+            let pump = |ms: u64| {
+                let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                let mut m = MSG::default();
+                while std::time::Instant::now() < end {
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            pump(1500);
+            let t = e.audio_tracks();
+            println!("{t:?} at {:.1}", e.time());
+            assert_eq!(t.len(), 2);
+            assert_eq!(t.iter().filter(|x| x.2).count(), 1, "one plays at a time");
+            let other = t.iter().find(|x| !x.2).unwrap().0;
+            let before = e.time();
+            assert!(e.select_audio(other));
+            pump(1200);
+            let t = e.audio_tracks();
+            println!("{t:?} at {:.1}", e.time());
+            assert!(t.iter().find(|x| x.0 == other).unwrap().2);
+            assert_eq!(t.iter().filter(|x| x.2).count(), 1);
+            assert!(e.time() > before, "keeps playing");
+            e.shutdown();
         }
     }
 }

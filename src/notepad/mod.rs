@@ -176,6 +176,9 @@ enum Hit {
     ReplOne,
     ReplAll,
     FindClose,
+    FindCase,
+    FindWord,
+    FindAround,
 }
 
 struct AppState {
@@ -199,6 +202,7 @@ struct AppState {
     find_open: bool,
     replace_open: bool,
     find_status: String,
+    find_opts: FindOpts,
     ln: usize,
     col: usize,
     char_count: usize,
@@ -508,24 +512,58 @@ fn fold_unit(u: u16) -> u32 {
     }
 }
 
-fn same_units(a: &[u16], b: &[u16]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| fold_unit(x) == fold_unit(y))
+/// Switches in the find bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FindOpts {
+    case: bool,
+    word: bool,
+    /// Go on at the other end of the text.
+    around: bool,
 }
 
-/// Start positions of every case-insensitive match, overlapping ones included.
-fn find_all(text: &[u16], q: &[u16]) -> Vec<usize> {
+const FIND_VALUE: &str = "NotepadFind";
+
+impl FindOpts {
+    fn from_bits(b: u32) -> Self {
+        FindOpts { case: b & 1 != 0, word: b & 2 != 0, around: b & 4 == 0 }
+    }
+
+    fn bits(self) -> u32 {
+        self.case as u32 | (self.word as u32) << 1 | (!self.around as u32) << 2
+    }
+}
+
+fn same_units(a: &[u16], b: &[u16], case: bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| x == y || (!case && fold_unit(x) == fold_unit(y)))
+}
+
+fn is_word_unit(u: u16) -> bool {
+    // Halves of a surrogate pair (rare letters, emoji) count as part of a word, so a pair is never cut.
+    (0xD800..=0xDFFF).contains(&u) || char::from_u32(u as u32).is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Nothing that belongs to a word directly before or after `at..end`.
+fn stands_alone(text: &[u16], at: usize, end: usize) -> bool {
+    let joins = |a: usize, b: usize| is_word_unit(text[a]) && is_word_unit(text[b]);
+    !(at > 0 && at < text.len() && joins(at - 1, at)) && !(end > 0 && end < text.len() && joins(end - 1, end))
+}
+
+/// Start positions of every match, overlapping ones included.
+fn find_all(text: &[u16], q: &[u16], o: FindOpts) -> Vec<usize> {
     if q.is_empty() || q.len() > text.len() {
         return Vec::new();
     }
-    (0..=text.len() - q.len()).filter(|&i| same_units(&text[i..i + q.len()], q)).collect()
+    (0..=text.len() - q.len())
+        .filter(|&i| same_units(&text[i..i + q.len()], q, o.case) && (!o.word || stands_alone(text, i, i + q.len())))
+        .collect()
 }
 
 /// Replaces the non-overlapping matches in one pass, so the replacement is never matched again.
-fn replace_all_units(text: &[u16], q: &[u16], repl: &[u16]) -> (Vec<u16>, usize) {
+fn replace_all_units(text: &[u16], q: &[u16], repl: &[u16], o: FindOpts) -> (Vec<u16>, usize) {
     let mut out = Vec::with_capacity(text.len());
     let mut at = 0;
     let mut count = 0;
-    for h in find_all(text, q) {
+    for h in find_all(text, q, o) {
         if h < at {
             continue;
         }
@@ -995,7 +1033,7 @@ impl AppState {
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
             return;
         }
-        let matches = find_all(&t_u16, &q_u16);
+        let matches = find_all(&t_u16, &q_u16, self.find_opts);
         if matches.is_empty() {
             self.find_status = "No matches".into();
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
@@ -1011,10 +1049,19 @@ impl AppState {
                 Some(LPARAM(&mut s1 as *mut u32 as isize)),
             );
         }
-        let picked = if forward {
-            matches.iter().position(|&m| m >= s1 as usize).unwrap_or(0)
+        let ahead = if forward {
+            matches.iter().position(|&m| m >= s1 as usize)
         } else {
-            matches.iter().rposition(|&m| m < s0 as usize).unwrap_or(matches.len() - 1)
+            matches.iter().rposition(|&m| m < s0 as usize)
+        };
+        let picked = match ahead {
+            Some(k) => k,
+            None if self.find_opts.around => if forward { 0 } else { matches.len() - 1 },
+            None => {
+                self.find_status = format!("No more {}", if forward { "below" } else { "above" });
+                let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+                return;
+            }
         };
         let pos = matches[picked];
         unsafe {
@@ -1045,7 +1092,11 @@ impl AppState {
         let sel_is_match = {
             let text: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
             let q_u16: Vec<u16> = q.encode_utf16().collect();
-            (s1 as usize) <= text.len() && s0 < s1 && same_units(&text[s0 as usize..s1 as usize], &q_u16)
+            let (a, b) = (s0 as usize, s1 as usize);
+            b <= text.len()
+                && a < b
+                && same_units(&text[a..b], &q_u16, self.find_opts.case)
+                && (!self.find_opts.word || stands_alone(&text, a, b))
         };
         if sel_is_match {
             let rw = to_wide_z(&repl);
@@ -1065,7 +1116,7 @@ impl AppState {
         let cur: Vec<u16> = read_edit_text(self.editor).encode_utf16().collect();
         let q_u16: Vec<u16> = q.encode_utf16().collect();
         let r_u16: Vec<u16> = repl.encode_utf16().collect();
-        let (next, count) = replace_all_units(&cur, &q_u16, &r_u16);
+        let (next, count) = replace_all_units(&cur, &q_u16, &r_u16, self.find_opts);
         if count > 0 {
             let next = String::from_utf16_lossy(&next);
             let tw = to_wide_z(&next);
@@ -1161,8 +1212,24 @@ impl AppState {
                 c.text(lbl, &f_btn, r, text);
                 self.hits.push((r, h));
             }
+            let o = self.find_opts;
+            let mut x = 392.0;
+            for (h, lbl, w, on) in [(Hit::FindCase, "Match case", 82.0, o.case), (Hit::FindWord, "Whole word", 86.0, o.word), (Hit::FindAround, "Wrap around", 92.0, o.around)] {
+                let r = Rect { left: x, top: 75.0, right: x + w, bottom: 102.0 };
+                x += w + 6.0;
+                if x > self.w - 40.0 {
+                    break; // narrow window: the switches keep their state
+                }
+                let (ar, ag, ab) = crate::app_frame::adaptive_accent(self.dark);
+                c.fill(r, 5.0, if on { rgba(ar, ag, ab, 0.24) } else if self.hover == h { hov_bg } else { rgba(255, 255, 255, 0.04) });
+                c.stroke(r, 5.0, if on { rgba(ar, ag, ab, 0.75) } else { border }, 1.0);
+                c.text(lbl, &f_btn, r, text);
+                self.hits.push((r, h));
+            }
+            // The result sits next to Replace all when that row is open, else after the switches.
+            let (sx, sy) = if self.replace_open { (434.0, 115.0) } else { (x + 4.0, 81.0) };
             if !self.find_status.is_empty() {
-                c.text(&self.find_status, &f_sub, Rect { left: 392.0, top: 81.0, right: self.w - 46.0, bottom: 100.0 }, sub);
+                c.text(&self.find_status, &f_sub, Rect { left: sx, top: sy, right: self.w - 46.0, bottom: sy + 19.0 }, sub);
             }
             if self.replace_open {
                 let rbox = Rect { left: 14.0, top: 108.0, right: 252.0, bottom: 137.0 };
@@ -1670,6 +1737,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         Hit::Menu(m) => popup_menu = Some(m),
                         Hit::FindNext => st.find_step(true),
                         Hit::FindPrev => st.find_step(false),
+                        hit @ (Hit::FindCase | Hit::FindWord | Hit::FindAround) => {
+                            let o = &mut st.find_opts;
+                            let v = match hit {
+                                Hit::FindCase => &mut o.case,
+                                Hit::FindWord => &mut o.word,
+                                _ => &mut o.around,
+                            };
+                            *v = !*v;
+                            crate::reg::set_dword(crate::reg::OUR_KEY, FIND_VALUE, st.find_opts.bits());
+                            st.find_status.clear();
+                        }
                         Hit::ReplOne => st.replace_one(),
                         Hit::ReplAll => st.replace_all(),
                         Hit::FindClose => {
@@ -1996,6 +2074,7 @@ pub fn run() -> i32 {
         find_open: false,
         replace_open: false,
         find_status: String::new(),
+        find_opts: FindOpts::from_bits(crate::reg::get_dword(crate::reg::OUR_KEY, FIND_VALUE).unwrap_or(0)),
         ln: 1,
         col: 1,
         char_count: 0,

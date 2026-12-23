@@ -1687,7 +1687,7 @@ impl App {
             "1" => {
                 boxed(cx, cy, w * 0.40, 15.0, 8.0, panel);
                 for i in 0..5 {
-                    boxed(cx + (i as f32 - 2.0) * w * 0.15, cy, 6.5, 6.5, 3.5, if i == 1 { on } else { card });
+                    boxed(cx + (i as f32 - 2.0) * w * 0.155, cy, 5.5, 5.5, 3.0, if i == 1 { on } else { card });
                 }
             }
             "2" => {

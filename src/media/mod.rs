@@ -435,6 +435,14 @@ impl Player {
         self.redraw();
     }
 
+    pub fn audio_tracks(&self) -> Vec<(u32, String, bool)> {
+        self.eng.as_ref().map(|e| e.audio_tracks()).unwrap_or_default()
+    }
+
+    pub fn select_audio(&self, stream: u32) -> bool {
+        self.eng.as_ref().is_some_and(|e| e.select_audio(stream))
+    }
+
     /// Hand `queue[pos]` to the engine.
     pub fn load(&mut self, autoplay: bool) {
         let Some(path) = self.current().map(str::to_string) else { return };
