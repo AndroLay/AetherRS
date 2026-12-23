@@ -71,6 +71,8 @@ const C_TOGGLE_SUB: u32 = 26;
 const C_SAVE_M3U: u32 = 27;
 const C_ASPECT_CYCLE: u32 = 28;
 const C_ASPECT_BASE: u32 = 120;
+/// Audio track menu: base + stream number.
+const C_AUDIO: u32 = 400;
 const C_LIB_PLAY: u32 = 220;
 const C_LIB_NEXT: u32 = 221;
 const C_LIB_ADD: u32 = 222;
@@ -368,6 +370,12 @@ fn player_command(p: &mut Player, id: u32) {
             p.say(format!("Aspect: {}", p.aspect.label()));
             p.redraw();
         }
+        x if (C_AUDIO..C_AUDIO + 64).contains(&x) => {
+            let name = p.audio_tracks().into_iter().find(|t| t.0 == x - C_AUDIO).map(|t| t.1).unwrap_or_default();
+            let ok = p.select_audio(x - C_AUDIO);
+            p.say(if ok { format!("Audio: {name}") } else { "This audio track can't be played".to_string() });
+            p.redraw();
+        }
         x if (C_ASPECT_BASE..C_ASPECT_BASE + 4).contains(&x) => {
             p.aspect = match x - C_ASPECT_BASE {
                 0 => Aspect::Fit,
@@ -488,6 +496,14 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
         } else {
             None
         };
+        // Only when there is something to choose.
+        let tracks = if row.is_none() && has { with(|p| p.audio_tracks()).unwrap_or_default() } else { Vec::new() };
+        let audio_m = if tracks.len() > 1 { CreatePopupMenu().ok() } else { None };
+        if let Some(am) = audio_m {
+            for (i, name, on) in &tracks {
+                add(am, C_AUDIO + i, &name.replace('&', "&&"), true, *on);
+            }
+        }
         let aspect_m = if row.is_none() {
             let am = CreatePopupMenu().ok();
             if let Some(am) = am {
@@ -522,6 +538,9 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             if let Some(sm) = speed {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
             }
+            if let Some(am) = audio_m {
+                let _ = AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
+            }
             if let Some(am) = aspect_m {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
             }
@@ -537,6 +556,9 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_FULL, if full { "Exit full screen\tF11" } else { "Full screen\tF11" }, true, false);
             if let Some(sm) = speed {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
+            }
+            if let Some(am) = audio_m {
+                let _ = AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
             }
             if let Some(am) = aspect_m {
                 let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));

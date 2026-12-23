@@ -188,10 +188,10 @@ fn units(s: &str) -> Vec<u16> {
 
 #[test]
 fn find_ignores_case_and_keeps_overlaps() {
-    assert_eq!(find_all(&units("Hello hello HELLO"), &units("hello")), vec![0, 6, 12]);
-    assert_eq!(find_all(&units("aaaa"), &units("aa")), vec![0, 1, 2]);
-    assert!(find_all(&units("abc"), &units("abcd")).is_empty());
-    assert!(find_all(&units("abc"), &[]).is_empty());
+    assert_eq!(find_all(&units("Hello hello HELLO"), &units("hello"), ANY), vec![0, 6, 12]);
+    assert_eq!(find_all(&units("aaaa"), &units("aa"), ANY), vec![0, 1, 2]);
+    assert!(find_all(&units("abc"), &units("abcd"), ANY).is_empty());
+    assert!(find_all(&units("abc"), &[], ANY).is_empty());
 }
 
 #[test]
@@ -199,27 +199,27 @@ fn surrogate_pairs_do_not_match_each_other() {
     // Two different emoji share the high surrogate; they must not count as the same text.
     let grin = units("\u{1F600}");
     let smile = units("\u{1F601}");
-    assert!(find_all(&smile, &grin).is_empty());
-    assert_eq!(find_all(&grin, &grin), vec![0]);
+    assert!(find_all(&smile, &grin, ANY).is_empty());
+    assert_eq!(find_all(&grin, &grin, ANY), vec![0]);
 }
 
 #[test]
 fn replace_all_does_not_rematch_its_own_output() {
-    let (out, n) = replace_all_units(&units("ab AB"), &units("ab"), &units("abab"));
+    let (out, n) = replace_all_units(&units("ab AB"), &units("ab"), &units("abab"), ANY);
     assert_eq!(String::from_utf16_lossy(&out), "abab abab");
     assert_eq!(n, 2);
 }
 
 #[test]
 fn replace_all_skips_overlaps_without_panicking() {
-    let (out, n) = replace_all_units(&units("aaa"), &units("aa"), &units("X"));
+    let (out, n) = replace_all_units(&units("aaa"), &units("aa"), &units("X"), ANY);
     assert_eq!(String::from_utf16_lossy(&out), "Xa");
     assert_eq!(n, 1);
 }
 
 #[test]
 fn replace_all_with_no_match_is_unchanged() {
-    let (out, n) = replace_all_units(&units("text"), &units("zzz"), &units("y"));
+    let (out, n) = replace_all_units(&units("text"), &units("zzz"), &units("y"), ANY);
     assert_eq!(String::from_utf16_lossy(&out), "text");
     assert_eq!(n, 0);
 }
@@ -238,4 +238,30 @@ fn column_counts_characters() {
     assert_eq!(count_chars(&units("ab")), 2);
     assert_eq!(count_chars(&units("a\u{1F600}b")), 3);
     assert_eq!(count_chars(&[]), 0);
+}
+
+const ANY: FindOpts = FindOpts { case: false, word: false, around: true };
+
+#[test]
+fn match_case_and_whole_word() {
+    let text = units("Cat cat catalog, bobcat; cat_1 cat");
+    let case = FindOpts { case: true, ..ANY };
+    let word = FindOpts { word: true, ..ANY };
+    assert_eq!(find_all(&text, &units("cat"), ANY).len(), 6);
+    assert_eq!(find_all(&text, &units("Cat"), case), vec![0]);
+    // Not in catalog, bobcat or cat_1.
+    assert_eq!(find_all(&text, &units("cat"), word), vec![0, 4, 31]);
+    assert_eq!(find_all(&text, &units("cat"), FindOpts { case: true, word: true, around: true }), vec![4, 31]);
+    // Punctuation is its own word: "C++" is found next to letters only when they don't join it.
+    assert_eq!(find_all(&units("C++ and C++"), &units("C++"), word), vec![0, 8]);
+    let (out, n) = replace_all_units(&text, &units("cat"), &units("dog"), FindOpts { case: true, word: true, around: true });
+    assert_eq!((String::from_utf16_lossy(&out).as_str(), n), ("Cat dog catalog, bobcat; cat_1 dog", 2));
+}
+
+#[test]
+fn find_switches_are_remembered() {
+    assert_eq!(FindOpts::from_bits(0), ANY);
+    for b in 0..8 {
+        assert_eq!(FindOpts::from_bits(b).bits(), b);
+    }
 }
