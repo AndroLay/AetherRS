@@ -72,7 +72,8 @@ fn condition_with(text: &str, paths: &[String]) -> Option<ICondition> {
         let leaves: Vec<Option<ICondition>> = paths
             .iter()
             .filter_map(|p| {
-                let key = &windows::Win32::Storage::EnhancedStorage::PKEY_ItemPathDisplay;
+                // Not PKEY_ItemPathDisplay: that one shows folders under the names Explorer gives them.
+                let key = &windows::Win32::Storage::EnhancedStorage::PKEY_ParsingPath;
                 f.CreateStringLeaf::<_, _, ICondition>(key, COP_EQUAL, &HSTRING::from(p.as_str()), PCWSTR::null(), CONDITION_CREATION_DEFAULT).ok()
             })
             .map(Some)
@@ -379,6 +380,37 @@ mod tests {
         assert_eq!(names(&d, "laporan date:today").len(), 2);
         assert_eq!(names(&d, "content:\"zebra\""), ["Laporan Awal.txt"]);
         assert!(names(&d, "tidakada").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The folder may be named in the short form (`RUNNER~1`), or show another name than it has on disk.
+    #[test]
+    fn found_by_real_path_whatever_the_folder_shows() {
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+        let d = std::env::temp_dir().join(format!("aether long folder name {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let sub = d.join("RealName");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("desktop.ini"), "[.ShellClassInfo]\r\nLocalizedResourceName=Shown Name\r\n").unwrap();
+        for (p, a) in [(sub.join("desktop.ini"), "+h"), (sub.clone(), "+r")] {
+            assert!(std::process::Command::new("attrib").arg(a).arg(p).status().unwrap().success());
+        }
+        std::fs::write(sub.join("b.md"), "a zebra").unwrap();
+        std::fs::write(d.join("c.rs"), "a zebra").unwrap();
+        let sorted = |root: &std::path::Path| {
+            let mut n = names(root, "content:zebra");
+            n.sort();
+            n
+        };
+        assert_eq!(sorted(&d), ["b.md", "c.rs"]);
+        let long = HSTRING::from(d.as_os_str());
+        let mut b = [0u16; 512];
+        // SAFETY: both buffers live for the call.
+        let n = unsafe { GetShortPathNameW(&long, Some(&mut b)) } as usize;
+        let short = String::from_utf16_lossy(&b[..n]);
+        // Drives can have short names switched off; then this is the long name again.
+        assert_eq!(sorted(std::path::Path::new(&short)), ["b.md", "c.rs"], "{short}");
+        let _ = std::process::Command::new("attrib").arg("-r").arg(&sub).status();
         let _ = std::fs::remove_dir_all(&d);
     }
 

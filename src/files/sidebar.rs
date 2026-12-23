@@ -1911,6 +1911,8 @@ mod tests {
             )
             .unwrap();
             let h = create(frame, true, COLORREF(0));
+            // The real folders come first, also on a slow PC; they must not arrive in the middle of a test.
+            settle(h, 20_000);
             let _ = SetWindowPos(h, None, 0, 0, 300, 400, SWP_NOZORDER | SWP_NOACTIVATE);
             let mut s = STATES.borrow_mut();
             let st = s.get_mut(&(h.0 as isize)).unwrap();

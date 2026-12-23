@@ -50,6 +50,7 @@ pub struct Found {
 /// Every file below `root` whose text contains `needle`, ignoring case. Blocks: call it from a worker thread.
 pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
     let needle = needle.to_lowercase();
+    let root = &long_path(root);
     let mut files: Vec<PathBuf> = Vec::new();
     let mut cloud = 0;
     let mut dirs = VecDeque::from([root.to_path_buf()]);
@@ -99,6 +100,16 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
     let mut paths = hits.into_inner().unwrap_or_else(|e| e.into_inner());
     paths.sort();
     Found { paths, cloud, more: full.into_inner() }
+}
+
+/// `C:\Users\RUNNER~1` in full, the way Windows names the files it lists.
+fn long_path(p: &Path) -> PathBuf {
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    let w = windows::core::HSTRING::from(p.as_os_str());
+    let mut b = vec![0u16; 1024];
+    // SAFETY: both buffers live for the call; the length is checked.
+    let n = unsafe { GetLongPathNameW(&w, Some(&mut b)) } as usize;
+    if n == 0 || n >= b.len() { p.to_path_buf() } else { PathBuf::from(String::from_utf16_lossy(&b[..n])) }
 }
 
 fn ext_of(p: &Path) -> String {
