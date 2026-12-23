@@ -297,7 +297,7 @@ fn self_oriented(path: &str) -> bool {
     matches!(ext_of(path).as_str(), "heic" | "heif" | "hif" | "avif")
 }
 
-unsafe fn orientation(frame: &IWICBitmapFrameDecode) -> u32 {
+pub(super) unsafe fn orientation(frame: &IWICBitmapFrameDecode) -> u32 {
     unsafe {
         let Ok(q) = frame.GetMetadataQueryReader() else { return 1 };
         for name in [w!("System.Photo.Orientation"), w!("/app1/ifd/{ushort=274}"), w!("/ifd/{ushort=274}")] {

@@ -208,7 +208,7 @@ pub fn set_background(path: &str, img: Option<&Decoded>) -> Result<(), String> {
         let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("AetherRS").join("Photos");
         let _ = std::fs::create_dir_all(&dir);
         let out = dir.join("Background.png").to_string_lossy().into_owned();
-        save_png(&out, img).map_err(|e| format!("The picture can't be converted: {}", e.message()))?;
+        super::save::write_png(&out, &img.px, img.w, img.h).map_err(|e| format!("The picture can't be converted: {e}"))?;
         out
     };
     let _ = crate::reg::set_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType", 0);
@@ -217,28 +217,6 @@ pub fn set_background(path: &str, img: Option<&Decoded>) -> Result<(), String> {
     unsafe {
         SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wz.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
             .map_err(|e| e.message())
-    }
-}
-
-fn save_png(out: &str, img: &Decoded) -> windows::core::Result<()> {
-    // SAFETY: WIC objects used on this thread; the pixel buffer outlives WritePixels.
-    unsafe {
-        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let st = f.CreateStream()?;
-        st.InitializeFromFilename(&HSTRING::from(out), GENERIC_WRITE.0)?;
-        let enc = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        enc.Initialize(&st, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        let mut bag = None;
-        enc.CreateNewFrame(&mut frame, &mut bag)?;
-        let frame = frame.ok_or_else(windows::core::Error::empty)?;
-        frame.Initialize(bag.as_ref())?;
-        frame.SetSize(img.w, img.h)?;
-        let mut fmt = GUID_WICPixelFormat32bppPBGRA;
-        frame.SetPixelFormat(&mut fmt)?;
-        frame.WritePixels(img.h, img.w * 4, &img.px)?;
-        frame.Commit()?;
-        enc.Commit()
     }
 }
 
@@ -291,75 +269,6 @@ pub fn crop_bgra(px: &[u8], w: u32, h: u32, x: u32, y: u32, cw: u32, ch: u32) ->
     Some((out, ow, oh))
 }
 
-/// Save a cropped premultiplied BGRA image alongside `path` as `<stem>_cropped.png`.
-pub fn save_cropped(path: &str, px: &[u8], w: u32, h: u32) -> Result<String, String> {
-    let p = std::path::Path::new(path);
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
-    let dst = p.with_file_name(format!("{stem}_cropped.png")).to_string_lossy().into_owned();
-    unsafe {
-        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-            .map_err(|e| e.message())?;
-        let st = f.CreateStream().map_err(|e| e.message())?;
-        st.InitializeFromFilename(&HSTRING::from(dst.as_str()), GENERIC_WRITE.0)
-            .map_err(|e| e.message())?;
-        let enc = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).map_err(|e| e.message())?;
-        enc.Initialize(&st, WICBitmapEncoderNoCache).map_err(|e| e.message())?;
-        let mut frame = None;
-        let mut bag = None;
-        enc.CreateNewFrame(&mut frame, &mut bag).map_err(|e| e.message())?;
-        let frame = frame.ok_or_else(|| "Encoder frame failed".to_string())?;
-        frame.Initialize(bag.as_ref()).map_err(|e| e.message())?;
-        frame.SetSize(w, h).map_err(|e| e.message())?;
-        let mut fmt = GUID_WICPixelFormat32bppPBGRA;
-        frame.SetPixelFormat(&mut fmt).map_err(|e| e.message())?;
-        frame.WritePixels(h, w * 4, px).map_err(|e| e.message())?;
-        frame.Commit().map_err(|e| e.message())?;
-        enc.Commit().map_err(|e| e.message())?;
-    }
-    Ok(dst)
-}
-
-/// Persist the current rotated view to disk (overwrites PNG/JPG/BMP, or writes `_rotated.png` for other formats).
-pub fn save_rotated(path: &str, img: &Decoded, turns: u32, flip: bool) -> Result<String, String> {
-    if turns % 4 == 0 && !flip {
-        return Ok(path.to_string());
-    }
-    let (out_px, ow, oh) = transform_bgra(&img.px, img.w, img.h, turns, flip);
-    let ext = super::img::ext_of(path);
-    let (dst_path, fmt_guid) = match ext.as_str() {
-        "png" => (path.to_string(), GUID_ContainerFormatPng),
-        "jpg" | "jpeg" | "jpe" => (path.to_string(), GUID_ContainerFormatJpeg),
-        "bmp" => (path.to_string(), GUID_ContainerFormatBmp),
-        _ => {
-            let p = std::path::Path::new(path);
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
-            let out = p.with_file_name(format!("{stem}_rotated.png")).to_string_lossy().into_owned();
-            (out, GUID_ContainerFormatPng)
-        }
-    };
-    unsafe {
-        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-            .map_err(|e| e.message())?;
-        let st = f.CreateStream().map_err(|e| e.message())?;
-        st.InitializeFromFilename(&HSTRING::from(dst_path.as_str()), GENERIC_WRITE.0)
-            .map_err(|e| e.message())?;
-        let enc = f.CreateEncoder(&fmt_guid, std::ptr::null()).map_err(|e| e.message())?;
-        enc.Initialize(&st, WICBitmapEncoderNoCache).map_err(|e| e.message())?;
-        let mut frame = None;
-        let mut bag = None;
-        enc.CreateNewFrame(&mut frame, &mut bag).map_err(|e| e.message())?;
-        let frame = frame.ok_or_else(|| "Encoder frame failed".to_string())?;
-        frame.Initialize(bag.as_ref()).map_err(|e| e.message())?;
-        frame.SetSize(ow, oh).map_err(|e| e.message())?;
-        let mut fmt = GUID_WICPixelFormat32bppPBGRA;
-        frame.SetPixelFormat(&mut fmt).map_err(|e| e.message())?;
-        frame.WritePixels(oh, ow * 4, &out_px).map_err(|e| e.message())?;
-        frame.Commit().map_err(|e| e.message())?;
-        enc.Commit().map_err(|e| e.message())?;
-    }
-    Ok(dst_path)
-}
-
 /// Set as > Lock screen using Windows WinRT LockScreen API (per-user, no admin required).
 pub fn set_lockscreen(path: &str, img: Option<&Decoded>) -> Result<(), String> {
     let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
@@ -368,7 +277,7 @@ pub fn set_lockscreen(path: &str, img: Option<&Decoded>) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&dir);
     let out = dir.join("LockScreen.png").to_string_lossy().into_owned();
     if let Some(d) = img {
-        save_png(&out, d).map_err(|e| format!("Could not prepare lock screen image: {}", e.message()))?;
+        super::save::write_png(&out, &d.px, d.w, d.h).map_err(|e| format!("The lock screen picture can't be prepared: {e}"))?;
     } else if std::path::Path::new(path).is_file() {
         std::fs::copy(path, &out).map_err(|e| e.to_string())?;
     } else {

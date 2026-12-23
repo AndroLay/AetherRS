@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatBmp, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
+    CLSID_WICImagingFactory, IWICBitmapFrameDecode, WICBitmapTransformOptions, GUID_ContainerFormatBmp, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
     GUID_WICPixelFormat32bppBGRA, IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
     WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
@@ -60,9 +60,8 @@ pub(crate) struct Img {
 
 impl Img {
     pub fn blank(w: i32, h: i32, bg: u32) -> Self {
-        let w = w.clamp(1, 8192);
-        let h = h.clamp(1, 8192);
-        Self { w, h, px: vec![bg | 0xFF00_0000; (w * h) as usize] }
+        let (w, h) = super::logic::fit_size(w, h);
+        Self { w, h, px: vec![bg | 0xFF00_0000; w as usize * h as usize] }
     }
 
     #[inline]
@@ -557,8 +556,7 @@ impl Img {
     }
 
     pub fn expand_or_crop_canvas(&mut self, nw: i32, nh: i32, bg: u32) {
-        let nw = nw.clamp(16, 4096);
-        let nh = nh.clamp(16, 4096);
+        let (nw, nh) = super::logic::fit_size(nw, nh);
         let mut next = vec![bg | 0xFF00_0000; (nw * nh) as usize];
         let cw = self.w.min(nw) as usize;
         let ch = self.h.min(nh) as usize;
@@ -611,7 +609,7 @@ impl Img {
         if text.is_empty() || self.w <= 0 || self.h <= 0 {
             return;
         }
-        let bw = (self.w - x).clamp(1, 2048);
+        let bw = (self.w - x).clamp(1, 8192);
         let bh = (self.h - y).clamp(1, 1024);
         unsafe {
             let mdc = CreateCompatibleDC(None);
@@ -701,8 +699,7 @@ impl Img {
 }
 
 pub(crate) fn resize_img_bilinear(img: &Img, nw: i32, nh: i32) -> Img {
-    let nw = nw.clamp(16, 4096);
-    let nh = nh.clamp(16, 4096);
+    let (nw, nh) = super::logic::fit_size(nw, nh);
     let mut px = vec![0xFFFF_FFFFu32; (nw * nh) as usize];
     for y in 0..nh {
         let sy = ((y as f32 + 0.5) * (img.h as f32 / nh as f32) - 0.5).clamp(0.0, (img.h - 1) as f32);
@@ -735,25 +732,79 @@ pub(crate) fn resize_img_bilinear(img: &Img, nw: i32, nh: i32) -> Img {
     Img { w: nw, h: nh, px }
 }
 
+/// Why a picture could not be opened.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoadError {
+    Unreadable,
+    TooLarge(u32, u32),
+}
+
 pub(crate) fn load_wic(path: &Path) -> Option<Img> {
-    let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    load_picture(path).ok()
+}
+
+/// How a camera held the picture (EXIF orientation), as a turn or mirror for WIC. None = as stored.
+fn stored_turn(frame: &IWICBitmapFrameDecode) -> Option<WICBitmapTransformOptions> {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt32};
+    // SAFETY: the variant is cleared after reading.
+    let n = unsafe {
+        let q = frame.GetMetadataQueryReader().ok()?;
+        let mut v = Default::default();
+        q.GetMetadataByName(windows::core::w!("/app1/ifd/{ushort=274}"), &mut v).ok()?;
+        let n = PropVariantToUInt32(&v).ok();
+        let _ = PropVariantClear(&mut v);
+        n?
+    };
+    let or = |a: WICBitmapTransformOptions, b: WICBitmapTransformOptions| WICBitmapTransformOptions(a.0 | b.0);
+    Some(match n {
+        2 => WICBitmapTransformFlipHorizontal,
+        3 => WICBitmapTransformRotate180,
+        4 => WICBitmapTransformFlipVertical,
+        5 => or(WICBitmapTransformRotate270, WICBitmapTransformFlipHorizontal),
+        6 => WICBitmapTransformRotate90,
+        7 => or(WICBitmapTransformRotate90, WICBitmapTransformFlipHorizontal),
+        8 => WICBitmapTransformRotate270,
+        _ => return None,
+    })
+}
+
+pub(crate) fn load_picture(path: &Path) -> Result<Img, LoadError> {
+    let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.map_err(|_| LoadError::Unreadable)?;
     let pw = to_wide_z(&path.to_string_lossy());
-    let dec = unsafe { f.CreateDecoderFromFilename(pcw(&pw), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }.ok()?;
-    let frame = unsafe { dec.GetFrame(0) }.ok()?;
+    let frame = unsafe { f.CreateDecoderFromFilename(pcw(&pw), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).and_then(|d| d.GetFrame(0)) }
+        .map_err(|_| LoadError::Unreadable)?;
     let (mut w, mut h) = (0u32, 0u32);
-    unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
-        return None;
+    unsafe { frame.GetSize(&mut w, &mut h) }.map_err(|_| LoadError::Unreadable)?;
+    if !super::logic::size_ok(w as i64, h as i64) {
+        return Err(if w == 0 || h == 0 { LoadError::Unreadable } else { LoadError::TooLarge(w, h) });
     }
-    let src: &IWICBitmapSource = &frame;
+    decode(&f, &frame).ok_or(LoadError::Unreadable)
+}
+
+fn decode(f: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Option<Img> {
+    let src: &IWICBitmapSource = frame;
     let conv = unsafe { f.CreateFormatConverter() }.ok()?;
     unsafe {
         conv.Initialize(src, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
     }
     .ok()?;
-    let mut px = vec![0u32; (w * h) as usize];
+    let mut out: IWICBitmapSource = windows::core::Interface::cast(&conv).ok()?;
+    if let Some(t) = stored_turn(frame) {
+        // Kept in memory first: turning straight from a JPEG decodes it once per row.
+        let turned = unsafe {
+            f.CreateBitmapFromSource(&conv, windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad)
+                .and_then(|b| f.CreateBitmapFlipRotator().and_then(|r| r.Initialize(&b, t).map(|_| r)))
+        };
+        if let Ok(r) = turned {
+            out = windows::core::Interface::cast(&r).ok()?;
+        }
+    }
+    let (mut w, mut h) = (0u32, 0u32);
+    unsafe { out.GetSize(&mut w, &mut h) }.ok()?;
+    let mut px = vec![0u32; w as usize * h as usize];
     let raw = unsafe { std::slice::from_raw_parts_mut(px.as_mut_ptr() as *mut u8, px.len() * 4) };
-    unsafe { conv.CopyPixels(std::ptr::null(), w * 4, raw) }.ok()?;
+    unsafe { out.CopyPixels(std::ptr::null(), w * 4, raw) }.ok()?;
     for p in &mut px {
         let a = (*p >> 24) & 0xFF;
         if a < 255 {
@@ -795,7 +846,38 @@ pub(crate) fn save_image(path: &Path, img: &Img) -> bool {
     true
 }
 
+const QUALITY_VALUE: &str = "PaintJpegQuality";
+
+/// JPEG quality in percent (File menu); 90 until changed.
+pub(crate) fn jpeg_quality() -> u32 {
+    crate::reg::get_dword(crate::reg::OUR_KEY, QUALITY_VALUE).unwrap_or(90).clamp(10, 100)
+}
+
+pub(crate) fn set_quality(q: u32) {
+    crate::reg::set_dword(crate::reg::OUR_KEY, QUALITY_VALUE, q);
+}
+
+fn set_jpeg_quality(bag: &windows::Win32::System::Com::StructuredStorage::IPropertyBag2, percent: u32) {
+    use windows::Win32::System::Com::StructuredStorage::PROPBAG2;
+    use windows::Win32::System::Variant::VARIANT;
+    let set = |name: &str, v: VARIANT| {
+        let mut n = to_wide_z(name);
+        let p = PROPBAG2 { pstrName: windows::core::PWSTR(n.as_mut_ptr()), ..Default::default() };
+        // SAFETY: name and value live until the call returns; an unknown option is refused and changes nothing.
+        let _ = unsafe { bag.Write(1, &p, &v) };
+    };
+    set("ImageQuality", VARIANT::from(percent as f32 / 100.0));
+    if percent >= 95 {
+        // Full colour resolution (4:4:4): thin red lines and small text stay sharp.
+        set("JpegYCrCbSubsampling", VARIANT::from(3u8));
+    }
+}
+
 fn write_encoded(path: &Path, img: &Img, container: windows::core::GUID) -> bool {
+    encode_with(path, img, container, jpeg_quality())
+}
+
+fn encode_with(path: &Path, img: &Img, container: windows::core::GUID, quality: u32) -> bool {
     let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }) else {
         return false;
     };
@@ -808,24 +890,40 @@ fn write_encoded(path: &Path, img: &Img, container: windows::core::GUID) -> bool
     if unsafe { enc.Initialize(&stream, WICBitmapEncoderNoCache) }.is_err() {
         return false;
     }
-    let mut frame = None;
-    if unsafe { enc.CreateNewFrame(&mut frame, std::ptr::null_mut()) }.is_err() {
+    let (mut frame, mut bag) = (None, None);
+    if unsafe { enc.CreateNewFrame(&mut frame, &mut bag) }.is_err() {
         return false;
     }
     let Some(frame) = frame else { return false };
-    if unsafe { frame.Initialize(None) }.is_err() || unsafe { frame.SetSize(img.w as u32, img.h as u32) }.is_err() {
+    if container == GUID_ContainerFormatJpeg {
+        if let Some(bag) = &bag {
+            set_jpeg_quality(bag, quality);
+        }
+    }
+    if unsafe { frame.Initialize(bag.as_ref()) }.is_err() || unsafe { frame.SetSize(img.w as u32, img.h as u32) }.is_err() {
         return false;
     }
     let mut fmt = GUID_WICPixelFormat32bppBGRA;
     if unsafe { frame.SetPixelFormat(&mut fmt) }.is_err() {
         return false;
     }
+    // The encoder answers with the format it really takes (JPEG: 24-bit), so the pixels go through a converter.
+    // Raw 32-bit rows handed to a 24-bit encoder come out as coloured noise.
     let raw = unsafe { std::slice::from_raw_parts(img.px.as_ptr() as *const u8, img.px.len() * 4) };
-    if unsafe { frame.WritePixels(img.h as u32, (img.w * 4) as u32, raw) }.is_err() {
+    let written = unsafe {
+        f.CreateBitmapFromMemory(img.w as u32, img.h as u32, &GUID_WICPixelFormat32bppBGRA, (img.w * 4) as u32, raw).and_then(|bmp| {
+            if fmt == GUID_WICPixelFormat32bppBGRA {
+                return frame.WriteSource(&bmp, std::ptr::null());
+            }
+            let conv = f.CreateFormatConverter()?;
+            conv.Initialize(&bmp, &fmt, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)?;
+            frame.WriteSource(&conv, std::ptr::null())
+        })
+    };
+    if written.is_err() {
         return false;
     }
-    let _ = unsafe { frame.Commit() };
-    unsafe { enc.Commit() }.is_ok()
+    unsafe { frame.Commit().and_then(|_| enc.Commit()) }.is_ok()
 }
 
 pub(crate) fn copy_img_clipboard(hwnd: HWND, img: &Img) -> bool {
@@ -884,7 +982,7 @@ pub(crate) fn paste_img_clipboard(hwnd: HWND) -> Option<Img> {
             let top_down = hdr.biHeight < 0;
             let h = hdr.biHeight.abs();
             let bpp = hdr.biBitCount;
-            let res = if w > 0 && h > 0 && w <= 8192 && h <= 8192 && (bpp == 32 || bpp == 24) {
+            let res = if w > 0 && h > 0 && super::logic::size_ok(w as i64, h as i64) && (bpp == 32 || bpp == 24) {
                 let src_base = ptr.add(hdr.biSize as usize);
                 let stride = (((w as usize * bpp as usize) + 31) / 32) * 4;
                 let mut px = vec![0xFFFF_FFFFu32; (w * h) as usize];
@@ -909,5 +1007,92 @@ pub(crate) fn paste_img_clipboard(hwnd: HWND) -> Option<Img> {
         })();
         let _ = CloseClipboard();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("aether-paint-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn com() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+    }
+
+    /// Colourful noise: hard to compress, so the quality setting shows.
+    fn noisy(w: i32, h: i32) -> Img {
+        let mut img = Img::blank(w, h, 0);
+        let mut x = 7u32;
+        for p in &mut img.px {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *p = 0xFF00_0000 | (x >> 8);
+        }
+        img
+    }
+
+    #[test]
+    fn jpeg_quality_reaches_the_file() {
+        com();
+        let d = scratch("quality");
+        let img = noisy(160, 120);
+        let len = |q: u32| {
+            let p = d.join(format!("{q}.jpg"));
+            assert!(encode_with(&p, &img, GUID_ContainerFormatJpeg, q));
+            let back = load_wic(&p).unwrap();
+            assert_eq!((back.w, back.h), (160, 120));
+            std::fs::metadata(&p).unwrap().len()
+        };
+        let (small, good, best) = (len(75), len(90), len(100));
+        assert!(small < good && good < best, "{small} {good} {best}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_wide_picture_opens_and_saves() {
+        com();
+        let d = scratch("wide");
+        let p = d.join("wide.png");
+        // Wider than the old limit of 8192.
+        let mut img = Img::blank(12_000, 40, 0xFFFF_FFFF);
+        img.plot(11_999, 39, 0xFF12_3456);
+        assert!(save_image(&p, &img));
+        let back = load_picture(&p).unwrap();
+        assert_eq!((back.w, back.h, back.px[back.px.len() - 1]), (12_000, 40, 0xFF12_3456));
+        std::fs::write(d.join("broken.png"), b"not a picture").unwrap();
+        assert_eq!(load_picture(&d.join("broken.png")).err(), Some(LoadError::Unreadable));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Four coloured quarters must come back where they were, in every format.
+    #[test]
+    fn colours_survive_every_format() {
+        com();
+        let d = scratch("colours");
+        let quarters = [0xFFE0_2020u32, 0xFF20_C040, 0xFF20_40E0, 0xFFF0_F0F0];
+        let mut img = Img::blank(64, 48, 0);
+        for y in 0..48 {
+            for x in 0..64 {
+                img.px[(y * 64 + x) as usize] = quarters[(y / 24 * 2 + x / 32) as usize];
+            }
+        }
+        for ext in ["png", "bmp", "jpg"] {
+            let p = d.join(format!("a.{ext}"));
+            assert!(save_image(&p, &img), "{ext}");
+            let b = load_wic(&p).unwrap();
+            for (i, want) in quarters.iter().enumerate() {
+                let (x, y) = (16 + 32 * (i % 2), 12 + 24 * (i / 2));
+                let got = b.px[y * 64 + x];
+                for sh in [16, 8, 0] {
+                    let diff = ((got >> sh) & 0xFF).abs_diff((want >> sh) & 0xFF);
+                    assert!(diff <= 6, "{ext} quarter {i}: {got:08X} instead of {want:08X}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -10,6 +10,7 @@ pub mod geom;
 pub(crate) mod actions;
 mod gfx;
 mod img;
+pub(crate) mod save;
 mod win;
 
 use std::rc::Rc;

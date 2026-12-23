@@ -34,3 +34,16 @@ pub fn zoom_about(old: f32, new: f32, pan: (f32, f32), mid: (f32, f32), at: (f32
     let (qx, qy) = ((at.0 - (mid.0 + pan.0)) / old, (at.1 - (mid.1 + pan.1)) / old);
     (at.0 - qx * new - mid.0, at.1 - qy * new - mid.1)
 }
+
+/// Turns a part given as fractions (left, top, right, bottom) into x, y, width and height in pixels: at least one
+/// pixel, never outside the picture.
+pub fn crop_pixels(w: u32, h: u32, part: [f64; 4]) -> (u32, u32, u32, u32) {
+    let along = |len: u32, a: f64, b: f64| {
+        let (a, b) = (a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0));
+        let start = ((a * len as f64).round() as u32).min(len.saturating_sub(1));
+        let end = ((b * len as f64).round() as u32).clamp(start + 1, len.max(start + 1));
+        (start, end - start)
+    };
+    let ((x, cw), (y, ch)) = (along(w, part[0], part[2]), along(h, part[1], part[3]));
+    (x, y, cw, ch)
+}

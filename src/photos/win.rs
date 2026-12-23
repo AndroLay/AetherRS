@@ -216,13 +216,13 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
         C_SAVE_ROT => {
             let req = with(|v| {
                 let p = v.path()?.to_string();
-                let d = v.shown()?.clone();
+                let orient = v.shown()?.orient;
                 let (turns, flip) = v.turns();
-                Some((p, d, turns, flip))
+                Some((p, orient, turns, flip))
             })
             .flatten();
-            if let Some((p, d, turns, flip)) = req {
-                match actions::save_rotated(&p, &d, turns, flip) {
+            if let Some((p, orient, turns, flip)) = req {
+                match super::save::save_rotated(&p, orient, turns, flip) {
                     Ok(saved) => {
                         with(|v| {
                             v.rot = 0;
@@ -263,38 +263,25 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                 let cr = v.crop_rect?;
                 let ir = v.img_screen_rect()?;
                 let p = v.path()?.to_string();
-                let d = v.shown()?.clone();
+                v.shown()?;
                 let (turns, flip) = v.turns();
-                Some((p, d, turns, flip, cr, ir))
+                Some((p, turns, flip, cr, ir))
             })
             .flatten();
-            if let Some((p, d, turns, flip, cr, ir)) = req {
-                let (tpx, tw, th) = actions::transform_bgra(&d.px, d.w, d.h, turns, flip);
-                let iw = (ir.right - ir.left).max(1.0);
-                let ih = (ir.bottom - ir.top).max(1.0);
-                let nx0 = ((cr.left - ir.left) / iw).clamp(0.0, 1.0);
-                let ny0 = ((cr.top - ir.top) / ih).clamp(0.0, 1.0);
-                let nx1 = ((cr.right - ir.left) / iw).clamp(0.0, 1.0);
-                let ny1 = ((cr.bottom - ir.top) / ih).clamp(0.0, 1.0);
-                let cx = (nx0 * tw as f32).floor() as u32;
-                let cy = (ny0 * th as f32).floor() as u32;
-                let cw = ((nx1 - nx0) * tw as f32).round().max(1.0) as u32;
-                let ch = ((ny1 - ny0) * th as f32).round().max(1.0) as u32;
-                if let Some((cpx, ow, oh)) = actions::crop_bgra(&tpx, tw, th, cx, cy, cw, ch) {
-                    match actions::save_cropped(&p, &cpx, ow, oh) {
-                        Ok(saved) => {
-                            with(|v| {
-                                v.cancel_crop();
-                                v.rot = 0;
-                                v.cache.retain(|c| c.path != saved);
-                                v.open(&saved);
-                                v.say(&format!("Saved cropped image ({ow} x {oh})"));
-                            });
-                        }
-                        Err(e) => say(&e),
+            if let Some((p, turns, flip, cr, ir)) = req {
+                let (iw, ih) = ((ir.right - ir.left).max(1.0), (ir.bottom - ir.top).max(1.0));
+                let part = [(cr.left - ir.left) / iw, (cr.top - ir.top) / ih, (cr.right - ir.left) / iw, (cr.bottom - ir.top) / ih];
+                match super::save::save_cropped(&p, turns, flip, part.map(f64::from)) {
+                    Ok((saved, ow, oh)) => {
+                        with(|v| {
+                            v.cancel_crop();
+                            v.rot = 0;
+                            v.cache.retain(|c| c.path != saved);
+                            v.open(&saved);
+                            v.say(&format!("Saved cropped image ({ow} x {oh})"));
+                        });
                     }
-                } else {
-                    say("Select a valid crop region first");
+                    Err(e) => say(&e),
                 }
             }
         }

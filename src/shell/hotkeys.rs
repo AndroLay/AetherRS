@@ -1260,7 +1260,7 @@ unsafe fn hk_save_png_com(wic: &IWICImagingFactory, path: &[u16], bits: &[u8], w
     let mut pf = GUID_WICPixelFormat32bppBGRA;
     fr.SetPixelFormat(&mut pf).map_err(|e| hr("SetPixelFormat", e))?;
     if pf != GUID_WICPixelFormat32bppBGRA {
-        return Err("format piksel ditolak".into());
+        return Err("pixel format refused".into());
     }
     fr.WritePixels(h as u32, (w * 4) as u32, bits).map_err(|e| hr("WritePixels", e))?;
     fr.Commit().map_err(|e| hr("frame.Commit", e))?;

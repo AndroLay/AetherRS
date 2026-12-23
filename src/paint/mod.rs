@@ -73,6 +73,9 @@ const PALETTE: &[u32] = &[
     0xFFFF_FFFF, 0xFFC3_C3C3, 0xFFB9_7A57, 0xFFFF_AEC9, 0xFFFF_C90E, 0xFFEF_E4B0, 0xFFB5_E61D, 0xFF99_D9EA, 0xFF70_92BE, 0xFFC8_BFE7,
 ];
 
+/// JPEG quality choices in the File menu.
+const QUALITIES: &[(u32, &str)] = &[(75, "Small file (75%)"), (90, "Good (90%)"), (95, "High (95%)"), (100, "Best (100%)")];
+
 const SIZES: &[i32] = &[1, 2, 4, 8, 14, 24, 36];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -466,7 +469,7 @@ impl AppState {
 
     fn zoom_at(&mut self, factor: f32, cursor_dip: Option<(f32, f32)>) {
         let old_z = self.zoom;
-        let new_z = (old_z * factor).clamp(0.25, 8.0);
+        let new_z = (old_z * factor).clamp(0.02, 8.0);
         if (new_z - old_z).abs() < 0.001 {
             return;
         }
@@ -492,7 +495,7 @@ impl AppState {
         let avail_h = (wr.bottom - wr.top - 48.0).max(40.0);
         let zx = avail_w / self.img.w.max(1) as f32;
         let zy = avail_h / self.img.h.max(1) as f32;
-        self.zoom = zx.min(zy).clamp(0.25, 4.0);
+        self.zoom = zx.min(zy).clamp(0.02, 4.0);
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
     }
@@ -512,6 +515,43 @@ impl AppState {
             }
         }
         None
+    }
+
+    /// Draw only what shows of `img`, at the size it shows. A 100-megapixel picture costs no more than a small one.
+    fn draw_part(&self, c: &Canvas, img: &Img, r: Rect, wr: Rect) {
+        let k = self.zoom * self.scale;
+        let (vw, vh) = ((wr.right - wr.left) * self.scale, (wr.bottom - wr.top) * self.scale);
+        let (x, y) = ((r.left - wr.left) * self.scale, (r.top - wr.top) * self.scale);
+        let Some((l, t, pw, ph)) = logic::visible_part(img.w, img.h, k, x, y, vw, vh) else { return };
+        let (ow, oh) = if k < 1.0 { (((pw as f32 * k).round() as i32).max(1), ((ph as f32 * k).round() as i32).max(1)) } else { (pw, ph) };
+        let px = logic::view_pixels(&img.px, img.w, l, t, pw, ph, ow, oh);
+        let to = Rect {
+            left: r.left + l as f32 * self.zoom,
+            top: r.top + t as f32 * self.zoom,
+            right: r.left + (l + pw) as f32 * self.zoom,
+            bottom: r.top + (t + ph) as f32 * self.zoom,
+        };
+        c.image(&px, ow, oh, to, false, false);
+    }
+
+    /// A picture that was just opened. The history starts over: undoing into another picture would put that one
+    /// under this file's name.
+    fn show_opened(&mut self, img: Img, p: PathBuf) -> String {
+        self.floating = None;
+        self.sel = None;
+        self.undo.clear();
+        self.redo.clear();
+        self.img = img;
+        self.dirty = false;
+        self.zoom = 1.0;
+        let wr = self.work_rect();
+        if self.img.w as f32 > wr.right - wr.left - 32.0 || self.img.h as f32 > wr.bottom - wr.top - 32.0 {
+            self.fit_zoom();
+        }
+        (self.scroll_x, self.scroll_y) = (0.0, 0.0);
+        self.status = format!("Opened {} ({} x {})", p.display(), self.img.w, self.img.h);
+        self.path = Some(p);
+        self.window_title()
     }
 
     fn paint(&mut self, hdc: HDC) {
@@ -558,7 +598,7 @@ impl AppState {
             2.0,
             rgba(0, 0, 0, if dark { 0.36 } else { 0.12 }),
         );
-        c.image(&self.img.px, self.img.w, self.img.h, cr, false, self.zoom < 1.0);
+        self.draw_part(c, &self.img, cr, wr);
 
         // Floating selection / paste overlay
         if let Some((fr, ref patch)) = self.floating {
@@ -568,7 +608,7 @@ impl AppState {
                 right: cr.left + (fr.x + fr.w) as f32 * self.zoom,
                 bottom: cr.top + (fr.y + fr.h) as f32 * self.zoom,
             };
-            c.image(&patch.px, patch.w, patch.h, dr, false, self.zoom < 1.0);
+            self.draw_part(c, patch, dr, wr);
         }
 
         // Pixel gridlines at high zoom
@@ -1023,27 +1063,35 @@ fn confirm_discard(h: HWND) -> bool {
     r == IDNO
 }
 
+fn say(h: HWND, text: &str) {
+    let (msg, cap) = (to_wide_z(text), to_wide_z("Paint"));
+    unsafe { MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_OK | MB_ICONWARNING) };
+}
+
+/// Open `p` in place of the current picture. Unsaved changes were asked about before.
+fn open_path(h: HWND, p: PathBuf) {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match img::load_picture(&p) {
+        Ok(img) => {
+            if let Some(t) = with_state(|st| st.show_opened(img, p)) {
+                let w = to_wide_z(&t);
+                unsafe { let _ = SetWindowTextW(h, pcw(&w)); }
+            }
+            unsafe { let _ = InvalidateRect(Some(h), None, false); }
+        }
+        Err(img::LoadError::TooLarge(w, hh)) => {
+            say(h, &format!("{name} is too large for Paint.\n\nIt has {w} x {hh} pixels; Paint opens up to 100 million pixels."))
+        }
+        Err(img::LoadError::Unreadable) => say(h, &format!("{name} can't be opened. It may be damaged, or not a picture Windows can read.")),
+    }
+}
+
 fn run_deferred_ui(h: HWND, ui: DeferredUi) {
     match ui {
         DeferredUi::Open => {
-            if let Some(p) = pick_open(h) {
-                if let Some(img) = load_wic(&p) {
-                    let title = with_state(|st| {
-                        st.clear_selection();
-                        st.push_undo();
-                        st.img = img;
-                        st.path = Some(p.clone());
-                        st.dirty = false;
-                        st.scroll_x = 0.0;
-                        st.scroll_y = 0.0;
-                        st.status = format!("Opened {}", p.display());
-                        st.window_title()
-                    });
-                    if let Some(t) = title {
-                        let w = to_wide_z(&t);
-                        unsafe { let _ = SetWindowTextW(h, pcw(&w)); }
-                    }
-                    unsafe { let _ = InvalidateRect(Some(h), None, false); }
+            if confirm_discard(h) {
+                if let Some(p) = pick_open(h) {
+                    open_path(h, p);
                 }
             }
         }
@@ -1054,7 +1102,12 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
             })
             .flatten();
             let target = if matches!(ui, DeferredUi::Save) {
-                cur_path.or_else(|| pick_save(h, None))
+                // Opened from a format Paint can't write (GIF, WebP): ask for a name instead of putting PNG data in it.
+                match cur_path {
+                    Some(p) if logic::can_write(&p) => Some(p),
+                    Some(p) => pick_save(h, Some(&p.with_extension("png"))),
+                    None => pick_save(h, None),
+                }
             } else {
                 pick_save(h, cur_path.as_ref())
             };
@@ -1073,6 +1126,8 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
                             unsafe { let _ = SetWindowTextW(h, pcw(&w)); }
                         }
                         unsafe { let _ = InvalidateRect(Some(h), None, false); }
+                    } else {
+                        say(h, &format!("{} could not be saved. The disk may be full or the folder protected.\n\nYour picture is still open, and the old file is unchanged.", p.display()));
                     }
                 }
             }
@@ -1168,6 +1223,14 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
                     add(102, "Open...\tCtrl+O", true, false);
                     add(103, "Save\tCtrl+S", true, false);
                     add(104, "Save as...\tCtrl+Shift+S", true, false);
+                    if let Ok(q) = unsafe { CreatePopupMenu() } {
+                        let now = img::jpeg_quality();
+                        for (i, (v, label)) in QUALITIES.iter().enumerate() {
+                            let w = to_wide_z(label);
+                            unsafe { let _ = AppendMenuW(q, if *v == now { MF_STRING | MF_CHECKED } else { MF_STRING }, 110 + i, pcw(&w)); }
+                        }
+                        unsafe { let _ = AppendMenuW(menu, MF_POPUP, q.0 as usize, windows::core::w!("JPEG quality")); }
+                    }
                     sep();
                     add(105, "Resize image...\tCtrl+W", true, false);
                     sep();
@@ -1210,6 +1273,7 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
             unsafe { let _ = DestroyMenu(menu); }
 
             match cmd {
+                101 if !confirm_discard(h) => {}
                 101 => {
                     let t = with_state(|st| {
                         st.clear_selection();
@@ -1230,6 +1294,11 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
                 102 => run_deferred_ui(h, DeferredUi::Open),
                 103 => run_deferred_ui(h, DeferredUi::Save),
                 104 => run_deferred_ui(h, DeferredUi::SaveAs),
+                x if (110..110 + QUALITIES.len() as i32).contains(&(x as i32)) => {
+                    let (v, label) = QUALITIES[(x as i32 - 110) as usize];
+                    img::set_quality(v);
+                    with_state(|st| st.status = format!("JPEG pictures are saved in {} quality", label.split(' ').next().unwrap_or("").to_lowercase()));
+                }
                 105 | 305 => run_deferred_ui(h, DeferredUi::ResizeDlg),
                 106 => unsafe { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); },
                 201 => {
@@ -1373,20 +1442,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             DragFinish(hdrop);
             if got > 0 {
                 let p = PathBuf::from(String::from_utf16_lossy(&buf[..got]));
-                if let Some(img) = load_wic(&p) {
-                    let eff = with_state(|st| {
-                        st.clear_selection();
-                        st.push_undo();
-                        st.img = img;
-                        st.path = Some(p.clone());
-                        st.dirty = false;
-                        st.scroll_x = 0.0;
-                        st.scroll_y = 0.0;
-                        st.status = format!("Opened {}", p.display());
-                        WinEffects { invalidate: true, title: Some(st.window_title()), ..Default::default() }
-                    })
-                    .unwrap_or_default();
-                    apply_effects(h, eff);
+                if confirm_discard(h) {
+                    open_path(h, p);
                 }
             }
             return LRESULT(0);
@@ -1449,8 +1506,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
                 if let Some(edge) = st.resize_edge {
                     let cr = st.canvas_rect();
-                    let nw = ((dx - cr.left) / st.zoom).round().clamp(16.0, 4096.0) as i32;
-                    let nh = ((dy - cr.top) / st.zoom).round().clamp(16.0, 4096.0) as i32;
+                    let nw = ((dx - cr.left) / st.zoom).round().clamp(16.0, logic::MAX_SIDE as f32) as i32;
+                    let nh = ((dy - cr.top) / st.zoom).round().clamp(16.0, logic::MAX_SIDE as f32) as i32;
                     st.resize_target = Some(match edge {
                         ResizeEdge::Right => (nw, st.img.h),
                         ResizeEdge::Bottom => (st.img.w, nh),
@@ -2047,10 +2104,14 @@ pub fn run() -> i32 {
     let mut status = String::new();
     if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with('-')) {
         let p = PathBuf::from(&arg);
-        if let Some(loaded) = load_wic(&p) {
+        match img::load_picture(&p) {
+            Err(img::LoadError::TooLarge(w, h)) => status = format!("{} is too large ({w} x {h})", p.display()),
+            Err(_) => status = format!("{} can't be opened", p.display()),
+            Ok(loaded) => {
             img = loaded;
             status = format!("Opened {}", p.display());
             path = Some(p);
+            }
         }
     }
 
@@ -2142,8 +2203,8 @@ pub fn export(from: &std::path::Path, to: &std::path::Path, w: Option<i32>, h: O
         (None, Some(h)) => (scale(img.w, img.h, h), h),
         (None, None) => (img.w, img.h),
     };
-    if !(1..=16384).contains(&nw) || !(1..=16384).contains(&nh) {
-        return Err("The size must be 1 to 16384 pixels".to_string());
+    if !logic::size_ok(nw as i64, nh as i64) {
+        return Err("The size must be 1 to 32000 pixels a side and at most 100 million in all".to_string());
     }
     if (nw, nh) != (img.w, img.h) {
         img = img::resize_img_bilinear(&img, nw, nh);
