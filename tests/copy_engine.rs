@@ -156,6 +156,32 @@ fn folder_into_itself_is_refused() {
     }
 }
 
+/// The same through another name of the folder: a link further up, and the short name where the drive has them.
+#[test]
+fn folder_into_itself_is_refused_under_other_names() {
+    let s = Scratch::new("folder_into_itself_link");
+    let real = s.path().join("a long folder name");
+    let a = real.join("a");
+    write(&a.join("x.txt"), b"keep");
+    let link = s.path().join("link");
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().unwrap();
+    assert!(made.status.success());
+    let mut names = vec![link.join("a")];
+    let mut b = [0u16; 600];
+    let w: Vec<u16> = a.to_string_lossy().encode_utf16().chain([0]).collect();
+    // SAFETY: both buffers live for the call.
+    let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(windows::core::PCWSTR(w.as_ptr()), Some(&mut b)) };
+    names.push(PathBuf::from(String::from_utf16_lossy(&b[..n as usize])));
+    for other in names {
+        let inner = other.join("new").join("inner");
+        let run = Run::new();
+        run.go(std::slice::from_ref(&a), &inner, false, false, None);
+        assert!(run.error().is_some_and(|e| e.contains("into itself")), "{}", other.display());
+        assert!(!a.join("new").exists());
+    }
+    let _ = std::fs::remove_dir(&link);
+}
+
 #[test]
 fn folder_onto_itself_is_refused() {
     let s = Scratch::new("folder_onto_itself");

@@ -6,6 +6,9 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [0.5.0] - 2026-12-23
 
+### Copying files
+- Copying a folder into itself is also noticed when the destination is a new folder reached through a link or a short name (`NAME~1`). Before, that copy did not end.
+
 ### Text boxes
 - Every text box now knows the usual shortcuts: Ctrl+A, Ctrl+Backspace and Ctrl+Delete for a whole word, Ctrl+Left/Right, Shift with the arrows to select, Ctrl+C/X/V, Ctrl+Z/Y. This covers the ones AetherRS draws itself (Start, Settings, Open With, emoji panel, quick note, Calculator's formulas, Quick Settings) and Windows' own, including the one for renaming a file. Passwords and PINs are never copied.
 

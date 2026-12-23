@@ -133,7 +133,12 @@ pub struct ProgressSnap {
 /// cannot be copied or moved into itself.
 pub fn is_into_self(src: &Path, dest: &Path) -> bool {
     let norm = |p: &Path| -> String {
-        let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // The destination may not exist yet. Its nearest existing folder decides then: a short name such as
+        // RUNNER~1 or a link further up would otherwise hide that the folder is copied into itself, without end.
+        let c = p
+            .ancestors()
+            .find_map(|a| Some(std::fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?)))
+            .unwrap_or_else(|| p.to_path_buf());
         let s = c.to_string_lossy().replace('/', "\\");
         s.strip_prefix(r"\\?\").unwrap_or(&s).trim_end_matches('\\').to_ascii_lowercase()
     };
