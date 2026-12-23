@@ -296,6 +296,7 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
                     WPARAM(mem.0 as usize),
                     LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize),
                 );
+                crate::app_frame::draw_cue(h, mem);
                 if !bits.is_null() {
                     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
                     for p in px.iter_mut() {
@@ -1396,6 +1397,10 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 600.0, 400.0);
+        return LRESULT(0);
+    }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
@@ -1777,7 +1782,7 @@ pub fn run() -> i32 {
     };
     let edit_brush = unsafe { CreateSolidBrush(if dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) }) };
     if !edit.0.is_null() {
-        let cue = to_wide_z("Search files (e.g. *.rs \"exact name\" ext:pdf,docx size:>5mb -tmp)...");
+        let cue = to_wide_z("Search files, for example *.rs or ext:pdf size:>5mb");
         let th = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
         unsafe {
             let _ = SetWindowTheme(edit, pcw(&th), PCWSTR::null());

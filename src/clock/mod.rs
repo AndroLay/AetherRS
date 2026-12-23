@@ -245,6 +245,8 @@ struct AppState {
     sw_laps: Vec<(Duration, Duration)>, // (split, total)
     // Banner when timer/alarm completes
     banner: Option<String>,
+    /// First row shown in the timer, alarm and lap lists (mouse wheel).
+    top_row: usize,
     hover: Option<usize>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
@@ -546,6 +548,20 @@ impl AppState {
             hits.push((r, hit));
         };
 
+        // Lists move by whole rows. Returns the first row to draw; a thin bar on the right shows the place.
+        let mut top_row = self.top_row;
+        let mut list_from = |rows: usize, y: f32, row_h: f32, bottom: f32| -> usize {
+            let fit = (((bottom - y) / row_h).floor().max(1.0)) as usize;
+            top_row = top_row.min(rows.saturating_sub(fit));
+            if rows > fit {
+                let (track_h, x) = (bottom - y, cx0 + cw + 8.0);
+                let len = (track_h * fit as f32 / rows as f32).max(24.0);
+                let at = y + (track_h - len) * top_row as f32 / (rows - fit) as f32;
+                c.fill(Rect { left: x, top: at, right: x + 4.0, bottom: at + len }, 2.0, sub);
+            }
+            top_row
+        };
+
         match self.page {
             Page::Focus => {
                 let card_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: self.h - 20.0 };
@@ -553,12 +569,16 @@ impl AppState {
                 c.stroke(card_r, 10.0, border, 1.0);
 
                 let mid_x = (card_r.left + card_r.right) * 0.5;
-                let ring_y = card_r.top + 122.0;
+                // The ring takes the height that is left; the buttons take the width that is there.
+                let ring = ((card_r.bottom - card_r.top - 206.0) * 0.5).clamp(56.0, 104.0);
+                let k = ((card_r.right - card_r.left - 28.0) / 420.0).min(1.0);
+                let at = |off: f32| mid_x + off * k;
+                let ring_y = card_r.top + ring + 18.0;
                 let phase_mins = if self.focus_is_rest { self.rest_mins } else { self.focus_mins };
                 let total = (phase_mins * 60 * 1000).max(1) as f32;
                 let frac = self.focus_rem_ms as f32 / total;
                 let ring_col = if self.focus_is_rest { rgba(46, 196, 128, 1.0) } else { self.accent };
-                draw_ring(&c, mid_x, ring_y, 88.0, frac, track, ring_col);
+                draw_ring(&c, mid_x, ring_y, ring, frac, track, ring_col);
                 c.text(
                     if self.focus_is_rest { "REST" } else { "FOCUS" },
                     f_ring,
@@ -573,23 +593,23 @@ impl AppState {
                 );
 
                 // Focus & Rest flexible controls (click value to type any duration 1..999m)
-                let dur_y = ring_y + 104.0;
-                draw_btn(&mut hits, Rect { left: mid_x - 210.0, top: dur_y, right: mid_x - 166.0, bottom: dur_y + 30.0 }, "-5m", false, Hit::FocusMinus);
-                draw_btn(&mut hits, Rect { left: mid_x - 162.0, top: dur_y, right: mid_x - 56.0, bottom: dur_y + 30.0 }, &format!("Focus {}m", self.focus_mins), false, Hit::FocusEdit);
-                draw_btn(&mut hits, Rect { left: mid_x - 52.0, top: dur_y, right: mid_x - 8.0, bottom: dur_y + 30.0 }, "+5m", false, Hit::FocusPlus);
+                let dur_y = ring_y + ring + 16.0;
+                draw_btn(&mut hits, Rect { left: at(-210.0), top: dur_y, right: at(-166.0), bottom: dur_y + 30.0 }, "-5m", false, Hit::FocusMinus);
+                draw_btn(&mut hits, Rect { left: at(-162.0), top: dur_y, right: at(-56.0), bottom: dur_y + 30.0 }, &format!("Focus {}m", self.focus_mins), false, Hit::FocusEdit);
+                draw_btn(&mut hits, Rect { left: at(-52.0), top: dur_y, right: at(-8.0), bottom: dur_y + 30.0 }, "+5m", false, Hit::FocusPlus);
 
-                draw_btn(&mut hits, Rect { left: mid_x + 8.0, top: dur_y, right: mid_x + 52.0, bottom: dur_y + 30.0 }, "-1m", false, Hit::RestMinus);
-                draw_btn(&mut hits, Rect { left: mid_x + 56.0, top: dur_y, right: mid_x + 162.0, bottom: dur_y + 30.0 }, &format!("Rest {}m", self.rest_mins), false, Hit::RestEdit);
-                draw_btn(&mut hits, Rect { left: mid_x + 166.0, top: dur_y, right: mid_x + 210.0, bottom: dur_y + 30.0 }, "+1m", false, Hit::RestPlus);
+                draw_btn(&mut hits, Rect { left: at(8.0), top: dur_y, right: at(52.0), bottom: dur_y + 30.0 }, "-1m", false, Hit::RestMinus);
+                draw_btn(&mut hits, Rect { left: at(56.0), top: dur_y, right: at(162.0), bottom: dur_y + 30.0 }, &format!("Rest {}m", self.rest_mins), false, Hit::RestEdit);
+                draw_btn(&mut hits, Rect { left: at(166.0), top: dur_y, right: at(210.0), bottom: dur_y + 30.0 }, "+1m", false, Hit::RestPlus);
 
                 // Quick presets + phase toggle
                 let pre_y = dur_y + 38.0;
-                draw_btn(&mut hits, Rect { left: mid_x - 180.0, top: pre_y, right: mid_x - 98.0, bottom: pre_y + 26.0 }, "25 / 5", false, Hit::FocusPreset(25, 5));
-                draw_btn(&mut hits, Rect { left: mid_x - 90.0, top: pre_y, right: mid_x - 8.0, bottom: pre_y + 26.0 }, "50 / 10", false, Hit::FocusPreset(50, 10));
-                draw_btn(&mut hits, Rect { left: mid_x + 0.0, top: pre_y, right: mid_x + 82.0, bottom: pre_y + 26.0 }, "90 / 20", false, Hit::FocusPreset(90, 20));
+                draw_btn(&mut hits, Rect { left: at(-180.0), top: pre_y, right: at(-98.0), bottom: pre_y + 26.0 }, "25 / 5", false, Hit::FocusPreset(25, 5));
+                draw_btn(&mut hits, Rect { left: at(-90.0), top: pre_y, right: at(-8.0), bottom: pre_y + 26.0 }, "50 / 10", false, Hit::FocusPreset(50, 10));
+                draw_btn(&mut hits, Rect { left: at(0.0), top: pre_y, right: at(82.0), bottom: pre_y + 26.0 }, "90 / 20", false, Hit::FocusPreset(90, 20));
                 draw_btn(
                     &mut hits,
-                    Rect { left: mid_x + 90.0, top: pre_y, right: mid_x + 180.0, bottom: pre_y + 26.0 },
+                    Rect { left: at(90.0), top: pre_y, right: at(180.0), bottom: pre_y + 26.0 },
                     if self.focus_is_rest { "To Focus" } else { "To Rest" },
                     false,
                     Hit::FocusPhaseSwitch,
@@ -598,15 +618,15 @@ impl AppState {
                 let act_y = pre_y + 36.0;
                 draw_btn(
                     &mut hits,
-                    Rect { left: mid_x - 135.0, top: act_y, right: mid_x + 15.0, bottom: act_y + 36.0 },
+                    Rect { left: at(-135.0), top: act_y, right: at(15.0), bottom: act_y + 36.0 },
                     if self.focus_running { "Pause" } else if self.focus_is_rest { "Start rest" } else { "Start focus" },
                     true,
                     Hit::FocusToggle,
                 );
-                draw_btn(&mut hits, Rect { left: mid_x + 25.0, top: act_y, right: mid_x + 135.0, bottom: act_y + 36.0 }, "Reset", false, Hit::FocusReset);
+                draw_btn(&mut hits, Rect { left: at(25.0), top: act_y, right: at(135.0), bottom: act_y + 36.0 }, "Reset", false, Hit::FocusReset);
 
                 let daily = format!("Completed today: {} focus session{}", self.focus_done_today, if self.focus_done_today == 1 { "" } else { "s" });
-                c.text(&daily, &f_sub, Rect { left: card_r.left + 16.0, top: card_r.bottom - 30.0, right: card_r.right - 16.0, bottom: card_r.bottom - 10.0 }, sub);
+                c.text(&daily, &f_sub, Rect { left: card_r.left + 16.0, top: act_y + 42.0, right: card_r.right - 16.0, bottom: act_y + 60.0 }, sub);
             }
             Page::Timer => {
                 // Quick-add timer buttons
@@ -619,9 +639,10 @@ impl AppState {
                 let cols = if cw >= 520.0 { 2 } else { 1 };
                 let card_w = (cw - (cols as f32 - 1.0) * 12.0) / cols as f32;
                 let card_h = 166.0;
-                for (i, t) in self.timers.iter().enumerate() {
+                let first = list_from(self.timers.len().div_ceil(cols), cy, card_h + 12.0, self.h + 2.0);
+                for (i, t) in self.timers.iter().enumerate().skip(first * cols) {
                     let col = i % cols;
-                    let row = i / cols;
+                    let row = i / cols - first;
                     let x = cx0 + col as f32 * (card_w + 12.0);
                     let y = cy + row as f32 * (card_h + 12.0);
                     if y + card_h > self.h - 10.0 {
@@ -668,15 +689,26 @@ impl AppState {
                     Rect { left: add_r.left + 16.0, top: add_r.top + 10.0, right: add_r.left + 110.0, bottom: add_r.bottom - 8.0 },
                     text,
                 );
-                draw_btn(&mut hits, Rect { left: add_r.left + 116.0, top: add_r.top + 11.0, right: add_r.left + 158.0, bottom: add_r.bottom - 11.0 }, "-1h", false, Hit::AlarmAddHour(-1));
-                draw_btn(&mut hits, Rect { left: add_r.left + 164.0, top: add_r.top + 11.0, right: add_r.left + 206.0, bottom: add_r.bottom - 11.0 }, "+1h", false, Hit::AlarmAddHour(1));
-                draw_btn(&mut hits, Rect { left: add_r.left + 216.0, top: add_r.top + 11.0, right: add_r.left + 260.0, bottom: add_r.bottom - 11.0 }, "-5m", false, Hit::AlarmAddMin(-5));
-                draw_btn(&mut hits, Rect { left: add_r.left + 266.0, top: add_r.top + 11.0, right: add_r.left + 310.0, bottom: add_r.bottom - 11.0 }, "+5m", false, Hit::AlarmAddMin(5));
-                draw_btn(&mut hits, Rect { left: add_r.right - 118.0, top: add_r.top + 11.0, right: add_r.right - 12.0, bottom: add_r.bottom - 11.0 }, "+ Add alarm", true, Hit::AlarmCreate);
+                // Narrow window: a shorter label, and the step buttons move closer together.
+                let wide = cw >= 446.0;
+                let add_w = if wide { 106.0 } else { 58.0 };
+                let k = ((cw - 110.0 - add_w - 20.0) / 200.0).clamp(0.6, 1.0);
+                for (lbl, from, to, hit) in [
+                    ("-1h", 6.0, 48.0, Hit::AlarmAddHour(-1)),
+                    ("+1h", 54.0, 96.0, Hit::AlarmAddHour(1)),
+                    ("-5m", 106.0, 150.0, Hit::AlarmAddMin(-5)),
+                    ("+5m", 156.0, 200.0, Hit::AlarmAddMin(5)),
+                ] {
+                    let left = add_r.left + 110.0;
+                    draw_btn(&mut hits, Rect { left: left + from * k, top: add_r.top + 11.0, right: left + to * k, bottom: add_r.bottom - 11.0 }, lbl, false, hit);
+                }
+                draw_btn(&mut hits, Rect { left: add_r.right - 12.0 - add_w, top: add_r.top + 11.0, right: add_r.right - 12.0, bottom: add_r.bottom - 11.0 }, if wide { "+ Add alarm" } else { "Add" }, true, Hit::AlarmCreate);
                 cy += 64.0;
 
-                for (i, a) in self.alarms.iter().enumerate() {
-                    let r = Rect { left: cx0, top: cy + i as f32 * 68.0, right: cx0 + cw, bottom: cy + i as f32 * 68.0 + 60.0 };
+                let first = list_from(self.alarms.len(), cy, 68.0, self.h - 6.0);
+                for (i, a) in self.alarms.iter().enumerate().skip(first) {
+                    let y = cy + (i - first) as f32 * 68.0;
+                    let r = Rect { left: cx0, top: y, right: cx0 + cw, bottom: y + 60.0 };
                     if r.bottom > self.h - 14.0 {
                         break;
                     }
@@ -713,7 +745,8 @@ impl AppState {
                     c.text("Split", &f_sub, Rect { left: card_r.left + 120.0, top: ly, right: card_r.left + 260.0, bottom: ly + 20.0 }, sub);
                     c.text("Total", &f_sub, Rect { left: card_r.left + 270.0, top: ly, right: card_r.right - 20.0, bottom: ly + 20.0 }, sub);
                     ly += 24.0;
-                    for (idx, (split, total)) in self.sw_laps.iter().enumerate() {
+                    let first = list_from(self.sw_laps.len(), ly, 26.0, card_r.bottom - 10.0);
+                    for (idx, (split, total)) in self.sw_laps.iter().enumerate().skip(first) {
                         if ly + 26.0 > card_r.bottom - 10.0 {
                             break;
                         }
@@ -762,6 +795,7 @@ impl AppState {
             }
         }
 
+        self.top_row = top_row;
         self.hits = hits;
         if let Some(c) = self.cv.as_ref() {
             c.blit(hdc);
@@ -779,6 +813,10 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 560.0, 440.0);
+        return LRESULT(0);
+    }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
@@ -867,6 +905,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = EndPaint(h, &ps);
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL => {
+            let up = (wp.0 >> 16) as u16 as i16 > 0;
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.top_row = if up { st.top_row.saturating_sub(1) } else { st.top_row + 1 };
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
@@ -908,7 +956,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
-                            Hit::Nav(p) => st.page = p,
+                            Hit::Nav(p) => {
+                                st.page = p;
+                                st.top_row = 0;
+                            }
                             Hit::DismissBanner => st.banner = None,
                             Hit::FocusMinus => {
                                 if !st.focus_running {
@@ -1143,7 +1194,11 @@ fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], focus_mins: u64)
         let clean = a.label.replace(['|', '\r', '\n'], " ");
         out.push_str(&format!("A|{}|{}|{}|{}\n", a.hour, a.minute, a.enabled as u8, clean));
     }
-    let _ = std::fs::write(p, out);
+    // A crash halfway must not cost the alarms: write next to the file, then swap.
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, out).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
 }
 
 fn load_clock_state() -> Option<(Vec<TimerItem>, Vec<AlarmItem>, u64)> {
@@ -1312,6 +1367,7 @@ pub fn run() -> i32 {
             sw_started: None,
             sw_laps: Vec::new(),
             banner: None,
+            top_row: 0,
             hover: None,
             hits: Vec::new(),
             tracking: false,

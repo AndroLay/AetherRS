@@ -1327,6 +1327,7 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                     WPARAM(mem.0 as usize),
                     LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize),
                 );
+                crate::app_frame::draw_cue(h, mem);
                 if !bits.is_null() {
                     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
                     for p in px.iter_mut() {

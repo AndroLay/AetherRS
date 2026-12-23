@@ -44,6 +44,13 @@ All notable changes to **AetherRS** are documented in this file.
 - Notepad: Match case, Whole word and Wrap around in Find and Replace.
 - Media Player: choose the audio track of a video.
 
+### Clock, Calculator, Task Manager, Snipping Tool and Search
+- Calculator: the graphing keypad has all digits and the decimal point; 3, 4, 5, 6 and "." were missing.
+- Clock: timers, alarms and laps scroll with the mouse wheel. Items below the window's edge could not be reached. Buttons no longer overlap in a small window, and alarms are saved safely.
+- Snipping Tool and Paint: the toolbar fits narrow windows instead of drawing colors over Undo, Copy and Save.
+- Task Manager: names get the room that an empty Status column took.
+- Hint text in search boxes is readable in the dark theme.
+
 ### Start and notifications
 - Start forgives typing mistakes and puts the apps you open most first.
 - Notifications show the icon of the app that sent them.
