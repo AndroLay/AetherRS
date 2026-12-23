@@ -435,8 +435,19 @@ impl windows::Win32::UI::Shell::ICommDlgBrowser_Impl for FmPickFilter_Impl {
             .into_iter()
             .filter(|p| std::path::Path::new(p).is_file())
             .collect();
-        if crate::files::picker::accept(files) {
+        if crate::files::picker::accept(files.clone()) {
             return Ok(());
+        }
+        // Programs are started by the taskbar: it says at once that the file is opening, ignores more clicks, and
+        // follows a setup to its end even when this window is closed.
+        if let [one] = files.as_slice() {
+            if crate::shell::starting::is_program(one) {
+                // SAFETY: lets the taskbar bring the permission prompt to the front.
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY) };
+                if crate::shell_ipc::ask_shell_open(one) {
+                    return Ok(());
+                }
+            }
         }
         Err(windows::core::Error::from_hresult(windows::Win32::Foundation::S_FALSE))
     }

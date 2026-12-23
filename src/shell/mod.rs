@@ -13,6 +13,7 @@ pub mod desk_menu_ui;
 pub mod notch;
 pub mod island_host;
 pub mod downloads;
+pub mod starting;
 pub mod lyrics;
 pub mod media_worker;
 pub mod net_watch;

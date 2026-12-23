@@ -553,6 +553,9 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
         crate::shell::nightlight::open_settings();
         return;
     }
+    if args.is_none() && super::starting::again(target) {
+        return;
+    }
     // Files are looked at and started on a worker: a sleeping disk, a network folder or a slow virus scan must not
     // hold the taskbar. What isn't a plain document comes back through `open_rest_deliver`.
     if args.is_none() && crate::apps::is_disk_path(target) {
@@ -680,6 +683,10 @@ fn open_rest(target: &str, args: Option<&str>) {
     }
     let (t, a) = (target.to_string(), args.map(str::to_string));
     launch_thread(move || {
+        if a.is_none() && super::starting::is_program(&t) {
+            super::starting::run(&t);
+            return;
+        }
         let r = shell_exec_wait(&t, a.as_deref(), None, false);
         // SE_ERR_NOASSOC: AetherRS's own Open With window.
         if r == 31 && a.is_none() && std::path::Path::new(&t).is_file() {
