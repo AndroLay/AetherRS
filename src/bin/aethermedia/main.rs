@@ -3,5 +3,6 @@
 
 fn main() {
     aether_rs::crash::install_crash_hook("aethermedia");
+    aether_rs::text_edit::install();
     std::process::exit(aether_rs::media::run());
 }

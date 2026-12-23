@@ -77,6 +77,7 @@ const EM_GETSEL: u32 = 0x00B0;
 const EM_SETSEL: u32 = 0x00B1;
 const EM_LINEFROMCHAR: u32 = 0x00C9;
 const EM_GETLINECOUNT: u32 = 0x00BA;
+const EM_GETLINE: u32 = 0x00C4;
 const EM_LINEINDEX: u32 = 0x00BB;
 const EM_SCROLLCARET: u32 = 0x00B7;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
@@ -654,15 +655,14 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
         return LRESULT(0);
     }
     let res = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), h, msg, wp, lp);
-    if matches!(msg, WM_KEYUP | WM_LBUTTONUP | WM_CHAR) && GetDlgCtrlID(h) as usize == ID_EDITOR {
-        if let Ok(parent) = GetParent(h) {
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.update_caret_stats();
-                    let _ = InvalidateRect(Some(parent), None, false);
-                }
-            });
-        }
+    crate::app_frame::after_edit(h, msg, wp);
+    // Typing arrives as EN_CHANGE; this is for moving the caret.
+    if matches!(msg, WM_KEYUP | WM_LBUTTONUP) && GetDlgCtrlID(h) as usize == ID_EDITOR {
+        STATE.with(|c| {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|b| b.as_mut()) {
+                st.refresh_caret_stats();
+            }
+        });
     }
     res
 }
@@ -894,12 +894,26 @@ impl AppState {
             let idx = SendMessageW(self.editor, EM_LINEINDEX, Some(WPARAM(line)), Some(LPARAM(0))).0 as usize;
             self.ln = line + 1;
             // The column counts characters, not UTF-16 units, so an emoji is one column.
-            // Only the text up to the caret is read, which keeps this cheap on long files.
-            let mut prefix = vec![0u16; s1 as usize + 1];
-            let got = GetWindowTextW(self.editor, &mut prefix).max(0) as usize;
-            let start = idx.min(got);
-            self.col = count_chars(&prefix[start..got]) + 1;
+            // Only the caret's own line is read, which keeps this cheap on long files.
+            let room = (s1 as usize).saturating_sub(idx).min(u16::MAX as usize - 1);
+            let mut text = vec![0u16; room + 1];
+            text[0] = room as u16; // EM_GETLINE reads the size of the buffer from its first unit
+            let got = if room == 0 {
+                0
+            } else {
+                SendMessageW(self.editor, EM_GETLINE, Some(WPARAM(line)), Some(LPARAM(text.as_mut_ptr() as isize))).0 as usize
+            };
+            self.col = count_chars(&text[..got.min(room)]) + 1;
             self.char_count = GetWindowTextLengthW(self.editor).max(0) as usize;
+        }
+    }
+
+    /// The same, repainting the status bar only when a number in it changed.
+    fn refresh_caret_stats(&mut self) {
+        let old = (self.ln, self.col, self.char_count);
+        self.update_caret_stats();
+        if old != (self.ln, self.col, self.char_count) {
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
         }
     }
 

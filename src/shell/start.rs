@@ -117,7 +117,6 @@ pub static ST_ALL_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ST_ALL_SELECTED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static ST_ALL_ROW_STEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ST_ALL_VIEW_HEIGHT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static ST_QUERY_ALL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static ST_IDX: SyncCell<RefCell<Vec<StIdx>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_IDX_BUSY: AtomicBool = AtomicBool::new(false);
 pub static ST_IDX_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
@@ -593,7 +592,7 @@ pub fn st_idx_register_notify() {
             }
         }
         if entries.is_empty() {
-            crate::log::log("appidx: folder Start Menu tidak ditemukan; hanya pemindaian berkala");
+            crate::log::log("appidx: Start Menu folder not found; periodic scans only");
             return;
         }
         // SHCNRF_InterruptLevel | SHCNRF_ShellLevel (pola desk_icons.rs ensure_notify).
@@ -606,7 +605,7 @@ pub fn st_idx_register_notify() {
             entries.as_ptr(),
         );
         if id == 0 {
-            crate::log::log("appidx: SHChangeNotifyRegister gagal; hanya pemindaian berkala");
+            crate::log::log("appidx: SHChangeNotifyRegister failed; periodic scans only");
             return;
         }
     }
@@ -662,7 +661,7 @@ pub fn st_idx_install(lp: LPARAM) {
     // SAFETY: GetTickCount tidak punya prasyarat.
     ST_IDX_TICK.set(unsafe { GetTickCount64() });
     ST_N_HITS.set(0);
-    crate::log::log(&format!("appidx: daftar berubah, {n} aplikasi (enumerasi {ms} ms)"));
+    crate::log::log(&format!("appidx: list changed, {n} apps (read in {ms} ms)"));
     st_search();
     // Start terbuka: gambar ulang agar aplikasi baru langsung terlihat, tidak hanya saat mengetik atau di Semua aplikasi.
     if PANEL_OPEN.get() == PN_START {

@@ -8,6 +8,7 @@
 /// Foundational zero-bloat primitives (`app_frame`, `canvas`, `crash`, `fmt`, `ini`, `log`, `reg`, `sync`, `wide`).
 pub use aether_core as core;
 pub use aether_core::app_frame;
+pub use aether_core::text_edit;
 pub use aether_core::canvas;
 pub use aether_core::crash;
 pub use aether_core::fmt;

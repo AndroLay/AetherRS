@@ -3,15 +3,20 @@
 //! Results are a Windows search folder with a query condition: Windows walks the files itself
 //! (with its index where there is one), results arrive while it works, and the list keeps its menus, columns,
 //! sorting and preview. The query is Windows' own search syntax, so `kind:picture`, `size:>10MB`, `date:today`
-//! and `content:word` work too; the magnifier menu writes the common ones.
+//! and `content:word` work too; the magnifier menu writes the common ones. For `content:` our own reader
+//! (content.rs) adds the file types Windows cannot look into.
 //! (Until 2026-12-22 results came from our own index through IExplorerBrowser::FillFromObject, which fails here.)
 
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IEnumUnknown, CLSCTX_ALL};
+use windows::Win32::System::Search::Common::{COP_EQUAL, CT_AND_CONDITION, CT_OR_CONDITION};
 use windows::Win32::System::Search::{
-    ICondition, IQueryParser, IQueryParserManager, IQuerySolution, QueryParserManager, SQRO_DONT_SPLIT_WORDS,
+    CONDITION_CREATION_DEFAULT, ConditionFactory, ICondition, IConditionFactory2,
+    IQueryParser, IQueryParserManager, IQuerySolution, QueryParserManager, SQRO_DONT_SPLIT_WORDS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -19,12 +24,12 @@ use windows::Win32::UI::Shell::{
     ISearchFolderItemFactory, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem,
     SearchFolderItemFactory,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
 
 use crate::files::app::{fm_active, fm_focus_view, fm_status};
 use crate::files::flat;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
-use crate::files::state::FmWin;
+use crate::files::state::{FmWin, MSG_SEARCH_DONE};
 use crate::wide::from_wide;
 
 fn set_text(h: HWND, s: &str) {
@@ -53,9 +58,36 @@ fn condition(text: &str) -> Option<ICondition> {
     }
 }
 
+/// `text`, or one of the files our own reader found that also passes the other filters in `text`.
+fn condition_with(text: &str, paths: &[String]) -> Option<ICondition> {
+    let whole = condition(text)?;
+    if paths.is_empty() {
+        return Some(whole);
+    }
+    let rest = crate::files::content::split_query(text).map(|q| q.1).unwrap_or_default();
+    // SAFETY: COM is initialized on this thread; every object is reference counted.
+    unsafe {
+        let f: IConditionFactory2 = CoCreateInstance(&ConditionFactory, None, CLSCTX_ALL).ok()?;
+        let any = |list: &[Option<ICondition>]| f.CreateCompoundFromArray::<ICondition>(CT_OR_CONDITION, list, CONDITION_CREATION_DEFAULT).ok();
+        let leaves: Vec<Option<ICondition>> = paths
+            .iter()
+            .filter_map(|p| {
+                let key = &windows::Win32::Storage::EnhancedStorage::PKEY_ItemPathDisplay;
+                f.CreateStringLeaf::<_, _, ICondition>(key, COP_EQUAL, &HSTRING::from(p.as_str()), PCWSTR::null(), CONDITION_CREATION_DEFAULT).ok()
+            })
+            .map(Some)
+            .collect();
+        let mut ours = any(&leaves)?;
+        if !rest.is_empty() {
+            ours = f.CreateCompoundFromArray(CT_AND_CONDITION, &[Some(ours), Some(condition(&rest)?)], CONDITION_CREATION_DEFAULT).ok()?;
+        }
+        any(&[Some(whole), Some(ours)])
+    }
+}
+
 /// A search folder over `root`. Free the PIDL with CoTaskMemFree.
-fn results_folder(text: &str, root: &str) -> Option<*mut ITEMIDLIST> {
-    let c = condition(text)?;
+fn results_folder(text: &str, root: &str, paths: &[String]) -> Option<*mut ITEMIDLIST> {
+    let c = condition_with(text, paths)?;
     // SAFETY: COM as above; GetIDList hands over ownership of the PIDL.
     unsafe {
         let f: ISearchFolderItemFactory = CoCreateInstance(&SearchFolderItemFactory, None, CLSCTX_ALL).ok()?;
@@ -79,11 +111,84 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
         fm_status(w, "Open a folder to search in it", true);
         return;
     };
-    let Some(pidl) = results_folder(text, &root) else {
+    stop_reading();
+    if let Some((needle, _)) = crate::files::content::split_query(text) {
+        if std::path::Path::new(&root).is_dir() && read_files(w.h, text, &root, needle) {
+            fm_status(w, "Looking inside the files\u{2026} Esc to stop", false);
+            return;
+        }
+    }
+    show_results(w, text, &root, &[]);
+}
+
+/// Our own reader at work for a `content:` search. Setting its flag ends it without a result.
+static READING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+struct Read {
+    text: String,
+    root: String,
+    found: crate::files::content::Found,
+    stop: Arc<AtomicBool>,
+}
+
+/// True when a reader was still busy.
+pub(crate) fn stop_reading() -> bool {
+    let old = READING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    old.map(|f| f.store(true, Ordering::Relaxed)).is_some()
+}
+
+/// Read the files on a worker thread; `MSG_SEARCH_DONE` brings the result. False when it could not start.
+fn read_files(h: HWND, text: &str, root: &str, needle: String) -> bool {
+    let stop = Arc::new(AtomicBool::new(false));
+    *READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop.clone());
+    let (h, text, root) = (h.0 as isize, text.to_string(), root.to_string());
+    let done = move || {
+        let found = crate::files::content::find(std::path::Path::new(&root), &needle, &stop);
+        let read = Box::into_raw(Box::new(Read { text, root, found, stop }));
+        // SAFETY: the window procedure takes the box back; it is freed here when the window is gone.
+        unsafe {
+            if PostMessageW(Some(HWND(h as *mut _)), MSG_SEARCH_DONE, WPARAM(0), LPARAM(read as isize)).is_err() {
+                drop(Box::from_raw(read));
+            }
+        }
+    };
+    let ok = std::thread::Builder::new().name("search-files".into()).spawn(done).is_ok();
+    if !ok {
+        stop_reading();
+    }
+    ok
+}
+
+/// `MSG_SEARCH_DONE`: show what the reader found together with what Windows finds.
+pub(crate) fn on_read(w: &mut FmWin, lp: LPARAM) {
+    // SAFETY: made by `read_files`, delivered once.
+    let r = unsafe { Box::from_raw(lp.0 as *mut Read) };
+    if r.stop.load(Ordering::Relaxed) {
+        return;
+    }
+    stop_reading();
+    show_results(w, &r.text, &r.root, &r.found.paths);
+    let note = match (r.found.more, r.found.cloud) {
+        (true, _) => "Many files match; not all of them are shown. Add more words to narrow it down".to_string(),
+        (_, 0) => return,
+        (_, 1) => "1 file that is only in the cloud was not searched".to_string(),
+        (_, n) => format!("{n} files that are only in the cloud were not searched"),
+    };
+    fm_status(w, &note, false);
+}
+
+/// The window is gone: free the result.
+pub(crate) fn drop_read(lp: LPARAM) {
+    // SAFETY: made by `read_files`; `on_read` did not run for it.
+    drop(unsafe { Box::from_raw(lp.0 as *mut Read) });
+}
+
+fn show_results(w: &mut FmWin, text: &str, root: &str, paths: &[String]) {
+    let Some(pidl) = results_folder(text, root, paths) else {
         fm_status(w, "This search is not valid. Check the filters in the search box", true);
         return;
     };
-    if !flat::go(w, pidl, &root, text) {
+    if !flat::go(w, pidl, root, text) {
         fm_status(w, "The search could not be started", true);
     }
     // SAFETY: the browser copied the PIDL.
@@ -92,6 +197,9 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
 
 /// Esc: empty the box and go back from the results to the folder.
 pub fn fm_search_cancel(w: &mut FmWin) {
+    if stop_reading() {
+        fm_status(w, "", false);
+    }
     if !w.search.0.is_null() {
         set_text(w.search, "");
     }
@@ -229,7 +337,12 @@ mod tests {
         // SAFETY: test-only COM use on this thread; names and the PIDL are freed.
         unsafe {
             let _ = windows::Win32::System::Ole::OleInitialize(None);
-            let pidl = results_folder(text, &root.to_string_lossy()).expect("valid search");
+            let pidl = {
+                let own = crate::files::content::split_query(text)
+                    .map(|q| crate::files::content::find(root, &q.0, &AtomicBool::new(false)).paths)
+                    .unwrap_or_default();
+                results_folder(text, &root.to_string_lossy(), &own)
+            }.expect("valid search");
             let it: IShellItem = SHCreateItemFromIDList(pidl).unwrap();
             CoTaskMemFree(Some(pidl as *const _));
             let e: IEnumShellItems = it.BindToHandler(None, &BHID_EnumItems).unwrap();
@@ -266,6 +379,44 @@ mod tests {
         assert_eq!(names(&d, "laporan date:today").len(), 2);
         assert_eq!(names(&d, "content:\"zebra\""), ["Laporan Awal.txt"]);
         assert!(names(&d, "tidakada").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Types without a Windows reader are found too, and the other filters still apply.
+    #[test]
+    fn words_inside_code_and_office_files() {
+        let d = std::env::temp_dir().join(format!("aether-content-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("deep")).unwrap();
+        for n in ["a.txt", "b.md", "c.rs", "d.json", "deep/e.log"] {
+            std::fs::write(d.join(n), "first line\nthe Zebra crossing\n").unwrap();
+        }
+        std::fs::write(d.join("other.md"), "nothing here").unwrap();
+        // A Word file whose text is split over two runs, stored without compression.
+        let xml = b"<w:p><w:r><w:t>the ze</w:t></w:r><w:r><w:t>bra crossing</w:t></w:r></w:p>";
+        let (name, n) = (b"word/document.xml", xml.len() as u32);
+        let mut z = b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+        z.extend([n.to_le_bytes(), n.to_le_bytes()].concat());
+        z.extend([name.len() as u8, 0, 0, 0]);
+        z.extend(name);
+        z.extend(xml);
+        let dir_at = z.len() as u32;
+        z.extend(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        z.extend([n.to_le_bytes(), n.to_le_bytes()].concat());
+        z.extend([name.len() as u8, 0]);
+        z.extend([0u8; 12]);
+        z.extend([0u8; 4]);
+        z.extend(name);
+        let dir_len = z.len() as u32 - dir_at;
+        z.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+        z.extend([dir_len.to_le_bytes(), dir_at.to_le_bytes()].concat());
+        z.extend([0, 0]);
+        std::fs::write(d.join("deep/f.docx"), z).unwrap();
+        let mut all = names(&d, "content:\"zebra crossing\"");
+        all.sort();
+        assert_eq!(all, ["a.txt", "b.md", "c.rs", "d.json", "e.log", "f.docx"]);
+        assert_eq!(names(&d, "content:\"zebra crossing\" ext:.md"), ["b.md"]);
+        assert!(names(&d, "content:\"no such words\"").is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

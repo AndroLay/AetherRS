@@ -137,7 +137,7 @@ pub fn settings_reload() {
     mica_reload_wallpaper_if_changed(true, true);
     super::cal_sync::sync_async();
     super::notch::notch_invalidate();
-    log("settings: settings.ini dimuat ulang dari AetherRS Settings");
+    log("settings: settings.ini reloaded");
 }
 
 /// Buka AetherRS Settings (aethersettings.exe di folder shell); bila belum terpasang, Settings Windows bagian taskbar.

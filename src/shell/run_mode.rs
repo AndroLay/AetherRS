@@ -58,7 +58,6 @@ fn set_cmd_query(rest: &str) {
         q[..units.len()].copy_from_slice(&units);
     }
     ST_Q_LEN.set(units.len() as i32);
-    ST_QUERY_ALL.set(false);
     ST_SEL.set(0);
 }
 

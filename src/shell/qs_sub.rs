@@ -232,6 +232,11 @@ pub fn on_wheel(delta: i32) -> bool {
 }
 
 /// Handle keyboard input for inline Bluetooth PIN/Passkey & VPN Login fields.
+/// These boxes show their cursor at the end only, so keys that would move it are left out.
+fn text_key(vk: u16) -> bool {
+    !matches!(vk, 0x23..=0x27)
+}
+
 pub fn on_key(vk: u16) -> bool {
     if !is_open() {
         return false;
@@ -250,9 +255,14 @@ pub fn on_key(vk: u16) -> bool {
                 qs_ops::bt_submit_auth(pin);
                 return true;
             }
-            if vk == VK_BACK.0 && matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) {
-                BT_PIN_BUF.borrow_mut().pop();
-                return true;
+            if matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) && text_key(vk) {
+                let mut b = BT_PIN_BUF.borrow_mut();
+                if crate::text_edit::key_secret("bt-pin", &mut b, vk, 16) {
+                    if prompt.kind == BtAuthKind::PasskeyInput {
+                        b.retain(|c| c.is_ascii_digit());
+                    }
+                    return true;
+                }
             }
         }
     } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
@@ -273,13 +283,15 @@ pub fn on_key(vk: u16) -> bool {
             }
             return true;
         }
-        if vk == VK_BACK.0 {
-            if VPN_FOCUS_PASS.get() {
-                VPN_PASS_BUF.borrow_mut().pop();
+        if text_key(vk) {
+            let used = if VPN_FOCUS_PASS.get() {
+                crate::text_edit::key_secret("vpn-pass", &mut VPN_PASS_BUF.borrow_mut(), vk, 64)
             } else {
-                VPN_USER_BUF.borrow_mut().pop();
+                crate::text_edit::key("vpn-user", &mut VPN_USER_BUF.borrow_mut(), vk, 64)
+            };
+            if used {
+                return true;
             }
-            return true;
         }
     }
     if vk == VK_ESCAPE.0 {
@@ -303,24 +315,15 @@ pub fn on_char(ch: u16) -> bool {
                 if prompt.kind == BtAuthKind::PasskeyInput && !c.is_ascii_digit() {
                     return true;
                 }
-                let mut buf = BT_PIN_BUF.borrow_mut();
-                if buf.len() < 16 {
-                    buf.push(c);
-                }
+                crate::text_edit::typed_secret("bt-pin", &mut BT_PIN_BUF.borrow_mut(), ch, 16);
                 return true;
             }
         }
     } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
         if VPN_FOCUS_PASS.get() {
-            let mut b = VPN_PASS_BUF.borrow_mut();
-            if b.len() < 64 {
-                b.push(c);
-            }
+            crate::text_edit::typed_secret("vpn-pass", &mut VPN_PASS_BUF.borrow_mut(), ch, 64);
         } else {
-            let mut b = VPN_USER_BUF.borrow_mut();
-            if b.len() < 64 {
-                b.push(c);
-            }
+            crate::text_edit::typed("vpn-user", &mut VPN_USER_BUF.borrow_mut(), ch, 64);
         }
         return true;
     }

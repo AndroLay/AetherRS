@@ -677,7 +677,7 @@ pub fn start(msg: HWND) {
         restore_banners();
     }
     if !on {
-        log("notif: dinonaktifkan (notchnotif=0)");
+        log("notif: turned off (notchnotif=0)");
         return;
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -778,7 +778,7 @@ fn run() {
     let listener = match UserNotificationListener::Current() {
         Ok(l) => l,
         Err(e) => {
-            log(&format!("notif: UserNotificationListener gagal hr=0x{:08X}", e.code().0 as u32));
+            log(&format!("notif: UserNotificationListener failed hr=0x{:08X}", e.code().0 as u32));
             return;
         }
     };
@@ -802,7 +802,7 @@ fn run() {
     let chg = if tok.is_some() { None } else { notif_db_watch() };
     let poll_ms: u32 = if tok.is_some() { 5_000 } else { 2_000 };
     log(&format!(
-        "notif: pendengar siap (event={}, pantau-db={}, notchonly={})",
+        "notif: listener ready (events={}, watching-db={}, notchonly={})",
         tok.is_some(),
         chg.is_some(),
         ONLY.load(Ordering::SeqCst)
@@ -905,7 +905,7 @@ fn run() {
                 if logged < 200 {
                     logged += 1;
                     log(&format!(
-                        "notif: baru src={} app={} judul_len={} isi_len={}",
+                        "notif: new src={} app={} title_len={} body_len={}",
                         it.source,
                         it.app,
                         it.title.chars().count(),
@@ -1341,7 +1341,7 @@ fn suppress_banner(aumid: &str) {
         let _ = reg::set_dword(BACKUP_KEY, aumid, cur.unwrap_or(2));
     }
     if reg::set_dword(&key, "ShowBanner", 0) {
-        log(&format!("notif: banner Windows dialihkan ke notch untuk {}", aumid));
+        log(&format!("notif: Windows banner moved to the notch for {}", aumid));
     }
 }
 
@@ -1408,7 +1408,7 @@ fn suppress_existing() {
             n += 1;
         }
     }
-    log(&format!("notif: {} aplikasi dialihkan ke notch", n));
+    log(&format!("notif: {} apps moved to the notch", n));
 }
 
 /// Kembalikan nilai ShowBanner asli dari cadangan (dipanggil saat `notchonly=0`).
@@ -1432,5 +1432,5 @@ pub fn restore_banners() {
         let _ = reg::delete_value(BACKUP_KEY, &a);
         n += 1;
     }
-    log(&format!("notif: banner Windows dipulihkan untuk {} aplikasi", n));
+    log(&format!("notif: Windows banners restored for {} apps", n));
 }

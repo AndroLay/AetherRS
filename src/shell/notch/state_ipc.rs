@@ -414,49 +414,6 @@ fn nt_copy(s: &str) {
     }
 }
 
-// ---------------------------------------------------------------- incoming clipboard (paste into notes)
-fn nt_paste() {
-    // SAFETY: the clipboard is opened on the notch window; data memory is locked and unlocked before CloseClipboard.
-    unsafe {
-        if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
-            return;
-        }
-        if OpenClipboard(Some(NT_WND.get())).is_err() {
-            return;
-        }
-        if let Ok(hd) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
-            let g = HGLOBAL(hd.0);
-            let p = GlobalLock(g) as *const u16;
-            if !p.is_null() {
-                {
-                    let mut note = NT_NOTE.borrow_mut();
-                    let mut n = NT_NOTE_LEN.get().clamp(0, 300) as usize;
-                    let mut i = 0usize;
-                    while n < 300 {
-                        let mut c = *p.add(i);
-                        if c == 0 {
-                            break;
-                        }
-                        i += 1;
-                        if c == '\r' as u16 || c == '\n' as u16 || c == '\t' as u16 {
-                            c = ' ' as u16;
-                        }
-                        if c < 32 {
-                            continue;
-                        }
-                        note[n] = c;
-                        n += 1;
-                    }
-                    note[n] = 0;
-                    NT_NOTE_LEN.set(n as i32);
-                }
-                let _ = GlobalUnlock(g);
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}
-
 // ---------------------------------------------------------------- media: track position (GSMTC timeline)
 // Replaces IMediaTimeline in the source: GSMTC gives a TimeSpan (Duration) and a DateTime (UniversalTime), both 100 ns.
 fn nt_filetime_now() -> i64 {

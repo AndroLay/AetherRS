@@ -29,7 +29,7 @@ pub const CITIES: &[City] = &[
     c("balikpapan", "Balikpapan", "Singapore Standard Time", -1.24, 116.85),
     c("jayapura", "Jayapura", "Tokyo Standard Time", -2.53, 140.72),
     c("singapore", "Singapore", "Singapore Standard Time", 1.35, 103.82),
-    c("kualalumpur", "Kuala Lumpur", "Singapore Standard Time", 3.14, 101.69),
+    c("kualalumpur", "Kuala Lumpur", "Singapore Standard Time", 3.139, 101.69),
     c("bangkok", "Bangkok", "SE Asia Standard Time", 13.76, 100.50),
     c("manila", "Manila", "Singapore Standard Time", 14.60, 120.98),
     c("hongkong", "Hong Kong", "China Standard Time", 22.32, 114.17),
@@ -291,4 +291,168 @@ pub fn cover(sw: f32, sh: f32, dw: f32, dh: f32) -> [f32; 4] {
     let k = (dw / sw).max(dh / sh);
     let (w, h) = (dw / k, dh / k);
     [(sw - w) / 2.0, (sh - h) / 2.0, (sw + w) / 2.0, (sh + h) / 2.0]
+}
+
+// ---------------------------------------------------------------- news, markets, sports
+
+/// (id, name, host, path) of the news sources in Settings. Nothing is fetched until one is chosen.
+pub const NEWS: &[(&str, &str, &str, &str)] = &[
+    ("antara", "ANTARA News", "www.antaranews.com", "/rss/terkini.xml"),
+    ("cnnid", "CNN Indonesia", "www.cnnindonesia.com", "/nasional/rss"),
+    ("bbcworld", "BBC World", "feeds.bbci.co.uk", "/news/world/rss.xml"),
+    ("bbctech", "BBC Technology", "feeds.bbci.co.uk", "/news/technology/rss.xml"),
+    ("aljazeera", "Al Jazeera", "www.aljazeera.com", "/xml/rss/all.xml"),
+];
+
+/// (id, name, path on ESPN's score service)
+pub const LEAGUES: &[(&str, &str, &str)] = &[
+    ("epl", "Premier League", "soccer/eng.1"),
+    ("ucl", "Champions League", "soccer/uefa.champions"),
+    ("laliga", "La Liga", "soccer/esp.1"),
+    ("seriea", "Serie A", "soccer/ita.1"),
+    ("bundesliga", "Bundesliga", "soccer/ger.1"),
+    ("nba", "NBA", "basketball/nba"),
+];
+
+/// (id, name, [(symbol, name)])
+pub const MARKETS: &[(&str, &str, &[(&str, &str)])] = &[
+    ("indonesia", "Indonesia", &[
+        ("^JKSE", "IDX Composite"), ("BBCA.JK", "Bank Central Asia"), ("BBRI.JK", "Bank Rakyat"), ("BMRI.JK", "Bank Mandiri"),
+        ("TLKM.JK", "Telkom"), ("ASII.JK", "Astra"),
+    ]),
+    ("world", "World indexes", &[
+        ("^GSPC", "S&P 500"), ("^IXIC", "Nasdaq"), ("^DJI", "Dow Jones"), ("^N225", "Nikkei 225"), ("^FTSE", "FTSE 100"), ("^HSI", "Hang Seng"),
+    ]),
+    ("tech", "US technology", &[
+        ("AAPL", "Apple"), ("MSFT", "Microsoft"), ("NVDA", "Nvidia"), ("GOOGL", "Alphabet"), ("AMZN", "Amazon"), ("META", "Meta"),
+    ]),
+    ("currency", "Currencies in rupiah", &[
+        ("USDIDR=X", "US dollar"), ("EURIDR=X", "Euro"), ("SGDIDR=X", "Singapore dollar"), ("MYRIDR=X", "Ringgit"), ("JPYIDR=X", "Yen"),
+        ("AUDIDR=X", "Australian dollar"),
+    ]),
+    ("crypto", "Crypto", &[
+        ("BTC-USD", "Bitcoin"), ("ETH-USD", "Ethereum"), ("SOL-USD", "Solana"), ("XRP-USD", "XRP"), ("BNB-USD", "BNB"), ("DOGE-USD", "Dogecoin"),
+    ]),
+];
+
+/// The symbols for `[widgets] stocks`: a list from `MARKETS`, or your own such as `BBCA.JK, AAPL`. At most six.
+pub fn stock_list(set: &str) -> Vec<(String, String)> {
+    let set = set.trim();
+    if let Some(m) = MARKETS.iter().find(|m| m.0.eq_ignore_ascii_case(set)) {
+        return m.2.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    }
+    set.split(',')
+        .map(|x| x.trim().to_ascii_uppercase())
+        .filter(|x| !x.is_empty() && x.len() <= 16 && x.chars().all(|c| c.is_ascii_alphanumeric() || "^.=-".contains(c)))
+        .take(6)
+        .map(|x| (x.clone(), x))
+        .collect()
+}
+
+/// A symbol inside a web address.
+pub fn symbol_url(sym: &str) -> String {
+    sym.replace('^', "%5E").replace('=', "%3D")
+}
+
+/// 7,412.35 / 5,975 / 0.0842: fewer decimals for larger numbers.
+pub fn price_text(v: f64) -> String {
+    let dec = match v.abs() {
+        x if x >= 10_000.0 => 0,
+        x if x >= 1.0 => 2,
+        _ => 4,
+    };
+    let t = format!("{:.*}", dec, v.abs());
+    let (int, frac) = t.split_once('.').unwrap_or((&t, ""));
+    let mut out = String::new();
+    for (i, ch) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if !frac.is_empty() && frac.bytes().any(|b| b != b'0') {
+        out.push('.');
+        out.push_str(frac);
+    }
+    if v < 0.0 { format!("-{out}") } else { out }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Story {
+    pub title: String,
+    pub link: String,
+    /// Unix time, 0 when the feed doesn't say.
+    pub at: i64,
+}
+
+fn tag<'a>(x: &'a str, name: &str) -> Option<&'a str> {
+    let at = x.find(&format!("<{name}")).filter(|i| matches!(x.as_bytes().get(i + name.len() + 1), Some(b'>' | b' ')))?;
+    let from = at + x[at..].find('>')? + 1;
+    let to = from + x[from..].find(&format!("</{name}>"))?;
+    Some(x[from..to].trim())
+}
+
+/// The stories of an RSS feed, newest first as the source lists them.
+pub fn rss(x: &str, max: usize) -> Vec<Story> {
+    let mut out = Vec::new();
+    for item in x.split("<item").skip(1) {
+        let item = item.split("</item>").next().unwrap_or("");
+        let plain = |t: &str| {
+            let t = t.strip_prefix("<![CDATA[").and_then(|t| t.strip_suffix("]]>")).unwrap_or(t);
+            // Feeds often escape twice ("&amp;#8217;").
+            let once = crate::files::content::xml_text(t);
+            crate::files::content::xml_text(&once).split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let (title, link) = (tag(item, "title").map(plain).unwrap_or_default(), tag(item, "link").map(plain).unwrap_or_default());
+        if title.is_empty() || !web_link(&link) {
+            continue;
+        }
+        out.push(Story { title, link, at: tag(item, "pubDate").and_then(|t| http_date(&plain(t))).unwrap_or(0) });
+        if out.len() == max {
+            break;
+        }
+    }
+    out
+}
+
+/// Only plain web addresses are ever opened from a feed.
+pub fn web_link(l: &str) -> bool {
+    (l.starts_with("https://") || l.starts_with("http://")) && l.len() < 2000 && !l.contains(|c: char| c.is_whitespace() || c.is_control() || "\"<>\\^`{|}".contains(c))
+}
+
+/// "Wed, 23 Dec 2026 07:10:00 +0700" to Unix time.
+pub fn http_date(t: &str) -> Option<i64> {
+    let t = t.split_once(", ").map_or(t, |x| x.1);
+    let mut w = t.split_whitespace();
+    let day: u32 = w.next()?.parse().ok()?;
+    let mon = w.next()?;
+    let m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|x| mon.starts_with(x))? as u32 + 1;
+    let year: i32 = w.next()?.parse().ok()?;
+    let mut hms = w.next()?.split(':').map(|x| x.parse::<i64>().ok());
+    let (h, mi, s) = (hms.next()??, hms.next()??, hms.next().flatten().unwrap_or(0));
+    let zone = w.next().unwrap_or("GMT");
+    let off = match zone.as_bytes() {
+        [sign @ (b'+' | b'-'), rest @ ..] if rest.len() == 4 => {
+            let n: i64 = zone[1..].parse().ok()?;
+            (n / 100 * 3600 + n % 100 * 60) * if *sign == b'-' { -1 } else { 1 }
+        }
+        _ => 0,
+    };
+    Some(days_from_civil(year, m, day) * 86_400 + h * 3600 + mi * 60 + s - off)
+}
+
+/// "2026-12-23T12:00Z" to Unix time.
+pub fn iso_date(t: &str) -> Option<i64> {
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    Some(days_from_civil(n(0..4)? as i32, n(5..7)? as u32, n(8..10)? as u32) * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60)
+}
+
+/// "now", "12 min", "3 h", "2 d".
+pub fn age_text(sec: i64) -> String {
+    match sec {
+        i64::MIN..=59 => "now".into(),
+        60..=3599 => format!("{} min", sec / 60),
+        3600..=86_399 => format!("{} h", sec / 3600),
+        _ => format!("{} d", sec / 86_400),
+    }
 }

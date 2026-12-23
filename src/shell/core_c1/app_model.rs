@@ -289,9 +289,9 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
 
 /// Teks awal apps.txt (C++ 661–667). Semuanya ASCII, jadi bytenya sama dengan UTF-8 tanpa BOM.
 const DEFAULT_APPS: &str = concat!(
-    "# AetherRS - aplikasi tersemat di taskbar.\r\n",
-    "# Satu entri per baris: AUMID aplikasi (lihat Get-StartApps), path .exe, atau path .lnk.\r\n",
-    "# [left] = grup sebelah kiri Start, [right] = grup sebelah kanan. Simpan, lalu jalankan ulang AetherRS.\r\n",
+    "# AetherRS - apps pinned to the taskbar.\r\n",
+    "# One entry per line: an app id (see Get-StartApps), a path to an .exe, or a path to a .lnk.\r\n",
+    "# [left] = left of Start, [right] = right of Start. Save, then restart AetherRS.\r\n",
     "[left]\r\nMSEdge\r\nMicrosoft.Office.POWERPNT.EXE.15\r\nMicrosoft.Office.EXCEL.EXE.15\r\nMSTeams_8wekyb3d8bbwe!MSTeams\r\n",
     "[right]\r\nwindows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel\r\nMicrosoft.Windows.Explorer\r\n",
     "Microsoft.Windows.Photos_8wekyb3d8bbwe!App\r\nMicrosoft.WindowsCalculator_8wekyb3d8bbwe!App\r\n",
@@ -299,8 +299,8 @@ const DEFAULT_APPS: &str = concat!(
 
 /// Dua baris header yang ditulis SaveApps (C++ 749–750). Sama dengan dua baris pertama DEFAULT_APPS.
 const APPS_HEADER: &str = concat!(
-    "# AetherRS - aplikasi tersemat di taskbar.\r\n",
-    "# Satu entri per baris: AUMID aplikasi (lihat Get-StartApps), path .exe, atau path .lnk.\r\n",
+    "# AetherRS - apps pinned to the taskbar.\r\n",
+    "# One entry per line: an app id (see Get-StartApps), a path to an .exe, or a path to a .lnk.\r\n",
 );
 
 /// `ReadTextFile` (C++ 669–693). None bila ≥ 1 MiB atau gagal dibuka/dibaca (C: nullptr).
@@ -333,10 +333,10 @@ fn write_utf8_file(path: &str, text: &str) {
     match std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode(0).open(path) {
         Ok(mut f) => {
             if let Err(e) = f.write_all(text.as_bytes()) {
-                crate::log::log(&format!("write_utf8_file: tulis gagal: {e}"));
+                crate::log::log(&format!("write_utf8_file: write failed: {e}"));
             }
         }
-        Err(e) => crate::log::log(&format!("write_utf8_file: buka gagal: {e}")),
+        Err(e) => crate::log::log(&format!("write_utf8_file: open failed: {e}")),
     }
 }
 
@@ -358,7 +358,7 @@ fn find_app_by_identity(s: &App, list: &[App]) -> Option<usize> {
 pub fn load_apps() {
     let path: String = APPS_TXT.borrow().clone();
     if path.is_empty() {
-        crate::log::log("load_apps: APPS_TXT kosong, apps.txt tidak dimuat");
+        crate::log::log("load_apps: APPS_TXT is empty, apps.txt not loaded");
         return;
     }
     let wp = to_wide_z(&path);
@@ -366,7 +366,7 @@ pub fn load_apps() {
         // C++ 713–714: CREATE_NEW lalu tulis DEFAULT_APPS; kegagalan diabaikan seperti C
         if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             if let Err(e) = f.write_all(DEFAULT_APPS.as_bytes()) {
-                crate::log::log(&format!("load_apps: tulis apps.txt awal gagal: {e}"));
+                crate::log::log(&format!("load_apps: writing the first apps.txt failed: {e}"));
             }
         }
     }
@@ -444,7 +444,7 @@ pub fn load_apps() {
 pub fn save_apps() {
     let path: String = APPS_TXT.borrow().clone();
     if path.is_empty() {
-        crate::log::log("save_apps: APPS_TXT kosong, apps.txt tidak ditulis");
+        crate::log::log("save_apps: APPS_TXT is empty, apps.txt not written");
         return;
     }
     let list = APPS.borrow();

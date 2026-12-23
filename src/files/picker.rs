@@ -67,6 +67,8 @@ struct Bar {
     font: isize,
     /// The app's file types and the chosen one.
     types: Vec<String>,
+    /// "Show every file" is on.
+    every: bool,
     type_at: usize,
     /// Words of the app's own button, such as "Save" or "Select Folder".
     verb: String,
@@ -150,6 +152,13 @@ fn float_boxes(h: HWND) -> Option<Vec<HWND>> {
         let _ = EnumChildWindows(Some(h), Some(cb), LPARAM(&mut f as *mut Found as isize));
     }
     (!f.1).then_some(f.0)
+}
+
+impl Bar {
+    /// There is something to choose in the list of file types.
+    fn has_types(&self) -> bool {
+        self.types.len() > 1 || (self.kind == Kind::Open && !self.exts.is_empty())
+    }
 }
 
 fn save_edit_in(combo: HWND) -> Option<HWND> {
@@ -317,7 +326,7 @@ pub(crate) fn begin(arg: &str) -> Option<String> {
     let verb = unsafe { GetDlgItem(Some(h), IDOK.0) }.map(text_of).unwrap_or_default().replace('&', "");
     BAR.with(|b| {
         let mut b = b.borrow_mut();
-        b.exts = filter_exts(&filter);
+        b.exts = type_exts(&filter);
         (b.filter, b.types, b.type_at, b.kind) = (filter, types, type_at, kind);
         b.verb = if verb.trim().is_empty() { "Open".into() } else { verb };
     });
@@ -333,6 +342,54 @@ pub fn filter_exts(s: &str) -> Vec<String> {
             return Vec::new();
         }
         out.push(e.to_ascii_lowercase());
+    }
+    out
+}
+
+/// What a type stands for when Windows leaves out the endings, which it does while "File name extensions" are
+/// hidden: "Image files", "JPG File", "Microsoft Word Document". Empty when it can't be told, or for all files.
+pub fn type_exts(s: &str) -> Vec<String> {
+    let known = filter_exts(s);
+    if !known.is_empty() || s.contains("*.") {
+        return known;
+    }
+    let low = s.to_lowercase();
+    let own = |l: &[&str]| l.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+    let has = |w: &[&str]| w.iter().any(|w| low.contains(w));
+    if has(&["all ", "any ", "custom", "semua", "supported"]) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if has(&["image", "picture", "photo", "gambar"]) {
+        out.extend(crate::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
+        out.push("svg".into());
+    }
+    if has(&["video"]) {
+        out.extend(own(crate::media::VIDEO));
+    }
+    if has(&["audio", "music", "sound"]) {
+        out.extend(own(crate::media::AUDIO));
+    }
+    if has(&["pdf"]) {
+        out.push("pdf".into());
+    }
+    if has(&["word"]) {
+        out.extend(own(&["doc", "docx", "docm", "rtf"]));
+    }
+    if has(&["excel"]) {
+        out.extend(own(&["xls", "xlsx", "xlsm", "csv"]));
+    }
+    if has(&["powerpoint"]) {
+        out.extend(own(&["ppt", "pptx", "pptm"]));
+    }
+    if out.is_empty() {
+        // "JPG File", as Windows names a type without a program.
+        let mut w = s.split_whitespace();
+        if let (Some(e), Some(f), None) = (w.next(), w.next(), w.next()) {
+            if f.eq_ignore_ascii_case("file") && (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+                out.push(e.to_ascii_lowercase());
+            }
+        }
     }
     out
 }
@@ -372,7 +429,7 @@ pub(crate) fn allows(name: &str) -> bool {
         if b.kind == Kind::Folder {
             return false;
         }
-        if b.exts.is_empty() {
+        if b.exts.is_empty() || b.every {
             return true;
         }
         let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
@@ -550,7 +607,7 @@ pub(crate) fn layout(cw: i32, top: i32, height: i32) {
 }
 
 fn place_name_box(bar: HWND, cw: i32) {
-    let Some((edit, r)) = BAR.with(|b| b.try_borrow().ok().map(|b| (b.edit, name_rect(cw as f32 / scale_of(bar), !b.types.is_empty())))) else { return };
+    let Some((edit, r)) = BAR.with(|b| b.try_borrow().ok().map(|b| (b.edit, name_rect(cw as f32 / scale_of(bar), b.has_types())))) else { return };
     if edit != 0 {
         let s = scale_of(bar);
         let px = |v: f32| (v * s).round() as i32;
@@ -805,13 +862,11 @@ fn name_rect(w: f32, types: bool) -> Rect {
 
 /// The app's file types as a menu; the choice goes to its hidden list as if it was clicked there.
 fn choose_type(bar: HWND) {
-    let (types, at) = BAR.with(|b| {
+    let (types, at, every, filtered) = BAR.with(|b| {
         let b = b.borrow();
-        (b.types.clone(), b.type_at)
+        (b.types.clone(), b.type_at, b.every, !b.exts.is_empty() && b.kind == Kind::Open)
     });
-    if types.len() < 2 {
-        return;
-    }
+    const EVERY: usize = 900;
     let s = scale_of(bar);
     let mut rc = RECT::default();
     // SAFETY: a menu created, shown and destroyed here.
@@ -822,11 +877,27 @@ fn choose_type(bar: HWND) {
             let t = to_wide_z(&t.replace('&', "&&"));
             let _ = AppendMenuW(m, if i == at { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, pcw(&t));
         }
+        if filtered {
+            if !types.is_empty() {
+                let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+            let _ = AppendMenuW(m, if every { MF_STRING | MF_CHECKED } else { MF_STRING }, EVERY, w!("Show every file"));
+        }
         let r = type_rect((rc.right - rc.left) as f32 / s);
         let n = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, rc.left + (r.left * s) as i32, rc.top + (r.top * s) as i32, None, bar, None);
         let _ = DestroyMenu(m);
         n.0
     };
+    if pick == EVERY as i32 {
+        let frame = BAR.with(|b| {
+            let mut b = b.borrow_mut();
+            b.every = !every;
+            hw(b.frame)
+        });
+        redraw(bar.0 as isize);
+        crate::files::app::fm_with_win(frame, |w| crate::files::extras::refresh_view(w));
+        return;
+    }
     if let Some(i) = usize::try_from(pick - 1).ok().filter(|i| *i != at) {
         apply_type(bar, i);
     }
@@ -858,8 +929,9 @@ fn apply_type(bar: HWND, i: usize) {
         let mut b = b.borrow_mut();
         b.type_at = i;
         b.filter = types[i].clone();
-        b.exts = filter_exts(&types[i]);
-        b.exts.first().cloned()
+        b.exts = type_exts(&types[i]);
+        // Only an ending the app named itself is put on a file name.
+        filter_exts(&types[i]).first().cloned()
     });
     if let (Kind::Save, Some(ext)) = (kind, ext) {
         // report.txt becomes report.md when another type is chosen.
@@ -895,7 +967,7 @@ fn hit(h: HWND, lp: LPARAM) -> i32 {
     }
     let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32 / s, ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s);
     let t = type_rect(rc.right as f32 / s);
-    if x >= t.left && x < t.right && y >= t.top && y < t.bottom && BAR.with(|b| b.try_borrow().is_ok_and(|b| b.types.len() > 1)) {
+    if x >= t.left && x < t.right && y >= t.top && y < t.bottom && BAR.with(|b| b.try_borrow().is_ok_and(|b| b.has_types())) {
         return B_TYPE;
     }
     buttons(rc.right as f32 / s).iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map_or(0, |b| b.0)
@@ -933,13 +1005,13 @@ fn draw(c: &Canvas, b: &Bar, w: f32, s: f32) {
     let center = Font::new("Segoe UI Variable Text", 14.0, 400, true, s);
     c.clear(bg);
     c.line(0.0, 0.5, w, 0.5, line, 1.0);
-    let types = b.types.len() > 1;
+    let types = b.has_types();
     let right = if types { type_rect(w).left - 12.0 } else { w - 256.0 };
     if types {
         let r = type_rect(w);
         c.fill(r, 6.0, if b.hover == B_TYPE { btn_hot } else { btn });
         c.stroke(r, 6.0, line, 1.0);
-        c.text(&b.filter, &small, Rect { left: r.left + 10.0, top: r.top, right: r.right - 24.0, bottom: r.bottom }, text);
+        c.text(if b.every { "Every file" } else { &b.filter }, &small, Rect { left: r.left + 10.0, top: r.top, right: r.right - 24.0, bottom: r.bottom }, text);
         c.text("\u{E70D}", &Font::new("Segoe Fluent Icons", 9.0, 400, true, s), Rect { left: r.right - 24.0, top: r.top, right: r.right - 6.0, bottom: r.bottom }, sub);
     }
     let warn = col(230, 120, 60, 1.0);

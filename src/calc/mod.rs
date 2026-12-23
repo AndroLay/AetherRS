@@ -813,6 +813,17 @@ impl AppState {
                     } else {
                         &self.eng.graph_exprs[i]
                     };
+                    let expr = &self.eng.graph_exprs[i];
+                    if active {
+                        let (at, sel) = crate::text_edit::view("graph", expr);
+                        let x_of = |at: usize| (row.left + 66.0 + if at == 0 { 0.0 } else { c.text_w(&expr[..at], &f_mode_l) }).min(row.right - 8.0);
+                        if !sel.is_empty() {
+                            let r = Rect { left: x_of(sel.start), top: row.top + 4.0, right: x_of(sel.end), bottom: row.bottom - 4.0 };
+                            c.fill(r, 3.0, Color { a: 0.35, ..curve_colors[i] });
+                        } else if !expr.is_empty() {
+                            c.line(x_of(at) + 0.5, row.top + 6.0, x_of(at) + 0.5, row.bottom - 6.0, text, 1.0);
+                        }
+                    }
                     c.text(val, &f_mode_l, Rect { left: row.left + 66.0, top: row.top, right: row.right - 8.0, bottom: row.bottom }, if self.eng.graph_exprs[i].is_empty() { sub } else { text });
                     hits.push((row, BtnAct::GraphSelect(i)));
                     ey += 32.0;
@@ -1461,6 +1472,11 @@ fn nice_step(raw: f64) -> f64 {
     m * pow
 }
 
+/// Characters a graph formula can hold.
+fn in_formula(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "+-*/^(). ".contains(c)
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
@@ -1684,10 +1700,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         return;
                     }
                     if st.eng.mode == Mode::Graphing {
-                        if ch.is_ascii_alphanumeric() || "+-*/^(). ".contains(ch) {
+                        if in_formula(ch) {
                             let s = &mut st.eng.graph_exprs[st.eng.graph_active];
-                            if s.len() < 64 {
-                                s.push(ch);
+                            if crate::text_edit::typed("graph", s, wp.0 as u16, 64) {
                                 let _ = InvalidateRect(Some(h), None, false);
                             }
                         }
@@ -1729,6 +1744,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let formula = STATE.with(|c| {
+                let mut b = c.borrow_mut();
+                let Some(st) = b.as_mut().filter(|st| st.eng.mode == Mode::Graphing && !st.nav_open) else { return false };
+                let s = &mut st.eng.graph_exprs[st.eng.graph_active];
+                // Ctrl+C without a selection copies the whole formula, below.
+                if ctrl && vk == b'C' as u16 && crate::text_edit::view("graph", s).1.is_empty() {
+                    return false;
+                }
+                let used = crate::text_edit::key("graph", s, vk, 64);
+                if used {
+                    if s.contains(|c| !in_formula(c)) {
+                        *s = s.replace('\u{2212}', "-").chars().filter(|c| in_formula(*c)).collect();
+                    }
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                used
+            });
+            if formula {
+                return LRESULT(0);
+            }
             if ctrl {
                 match vk {
                     x if x == b'C' as u16 => {
@@ -1806,6 +1841,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             x if x == VK_BACK.0 => {
                                 st.edit_backspace();
+                                while ctrl && st.edit_caret.is_some_and(|p| p > 0) {
+                                    let at = st.edit_caret;
+                                    st.edit_backspace();
+                                    if st.edit_caret == at {
+                                        break;
+                                    }
+                                }
                                 let _ = InvalidateRect(Some(h), None, false);
                                 return;
                             }

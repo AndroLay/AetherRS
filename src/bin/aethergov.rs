@@ -244,16 +244,16 @@ fn waktu_mulai(h: HANDLE) -> Option<u64> {
     Some(((buat.dwHighDateTime as u64) << 32) | buat.dwLowDateTime as u64)
 }
 
-// peran: "latar" = dibatasi | "aktif" = fokus/kebal, tidak dibatasi | lainnya = pulih ke default Windows
+// peran: "background" = dibatasi | "active" = fokus/kebal, tidak dibatasi | lainnya = pulih ke default Windows
 fn set_keadaan(h: HANDLE, peran: &str, tingkat: usize, cfg: &GovernorConfig) -> bool {
     let (cm, sm, mem, gpu): (u32, u32, u32, i32) = match peran {
-        "latar" => (
+        "background" => (
             if cfg.eco_qos { 1 } else { 0 },
             if cfg.eco_qos { 1 } else { 0 },
             if cfg.mem_priority { if tingkat >= 1 { 1 } else { 3 } } else { 5 },
             if cfg.gpu_priority { 1 } else { 2 },
         ),
-        "aktif" => (1, 0, 5, 2),
+        "active" => (1, 0, 5, 2),
         _ => (0, 0, 5, 2),
     };
     let ppt = PROCESS_POWER_THROTTLING_STATE {
@@ -312,7 +312,7 @@ fn baca_keadaan(h: HANDLE) -> (String, u32, String) {
     let eco = if okp {
         format!("{}/{}", ppt.ControlMask, ppt.StateMask)
     } else {
-        "gagal".to_string()
+        "failed".to_string()
     };
     let gpu = if rc == 0 { g.to_string() } else { format!("rc=0x{:08X}", rc as u32) };
     (eco, mi.MemoryPriority.0, gpu)
@@ -386,7 +386,7 @@ fn putaran(cache: &mut HashMap<(u32, u64), (u8, u8, u8)>, tingkat: usize, cfg: &
     for p in daftar.iter().filter(|p| p.pid != saya) {
         // Protect focused apps, fullscreen games/video (D3D/QUNS_BUSY), and exempt system/launcher processes.
         let is_active = p.nama == fokus || (fs_busy && p.nama == fokus) || KEBAL.contains(&p.nama.as_str());
-        let peran = if is_active { "aktif" } else { "latar" };
+        let peran = if is_active { "active" } else { "background" };
         let Some(h) = buka(p.pid) else {
             hasil.ditolak += 1;
             continue;
@@ -418,7 +418,7 @@ fn pulihkan_semua() -> u32 {
     let mut n = 0;
     for p in daftar_proses().iter().filter(|p| p.pid != saya) {
         if let Some(h) = buka(p.pid) {
-            if set_keadaan(h, "pulih", 0, &cfg) {
+            if set_keadaan(h, "restored", 0, &cfg) {
                 n += 1;
             }
             tutup(h);
@@ -432,25 +432,25 @@ fn pulihkan_semua() -> u32 {
 fn cmd_status() {
     let cfg = load_config();
     let Some(tersedia) = ram_tersedia() else {
-        println!("RAM: GetPerformanceInfo gagal");
+        println!("RAM: GetPerformanceInfo failed");
         return;
     };
     let jendela = jendela_terbuka().len();
     let t = tingkat_dari(tersedia, jendela, &cfg);
     println!("Profile                    : {}", cfg.profile.label());
-    println!("RAM tersedia (incl. standby): {:.2} GB", tersedia as f64 / GB as f64);
-    println!("Jendela terbuka            : {jendela} (ambang {})", cfg.window_threshold);
-    println!("Tingkat sekarang           : {}", NAMA_TINGKAT[t]);
+    println!("Available RAM (incl. standby): {:.2} GB", tersedia as f64 / GB as f64);
+    println!("Open windows               : {jendela} (limit {})", cfg.window_threshold);
+    println!("Current tier               : {}", NAMA_TINGKAT[t]);
     println!(
         "Controls                   : EcoQoS={} Mem={} GPU={} Interval={}s",
         cfg.eco_qos, cfg.mem_priority, cfg.gpu_priority, cfg.interval_sec
     );
-    let status_tugas = if tugas_ada() { "terpasang" } else { "belum dipasang" };
-    println!("Tugas saat logon           : {status_tugas}");
+    let status_tugas = if tugas_ada() { "installed" } else { "not installed" };
+    println!("Task at sign-in            : {status_tugas}");
     if let Ok(isi) = fs::read_to_string(dir_kerja().join("governor.log")) {
         let baris: Vec<&str> = isi.lines().collect();
         if !baris.is_empty() {
-            println!("Log terakhir:");
+            println!("Latest log lines:");
             for b in &baris[baris.len().saturating_sub(5)..] {
                 println!("{b}");
             }
@@ -475,31 +475,31 @@ fn cmd_scan() {
         baris.push((bytes, p.pid, p.nama.clone()));
     }
     baris.sort_by(|a, b| b.0.cmp(&a.0));
-    println!("{:<28} {:>7} {:>7}  {:<7} {}", "Nama", "PID", "MB", "Jendela", "Peran");
+    println!("{:<28} {:>7} {:>7}  {:<7} {}", "Name", "PID", "MB", "Window", "Role");
     for (bytes, pid, nama) in baris.iter().take(25) {
         let peran = if *nama == fokus {
-            "fokus"
+            "focus"
         } else if KEBAL.contains(&nama.as_str()) {
-            "kebal"
+            "exempt"
         } else {
-            "latar"
+            "background"
         };
-        let jw = if jendela.contains(pid) { "ya" } else { "-" };
+        let jw = if jendela.contains(pid) { "yes" } else { "-" };
         println!("{:<28} {:>7} {:>7}  {:<7} {}", nama, pid, bytes / (1024 * 1024), jw, peran);
     }
 }
 
 fn uji_pada(h: HANDLE) -> String {
     let cfg = GovernorConfig::default();
-    let mut out = String::from("Tahap   Set    EcoQoS    Memori  GPU\n");
+    let mut out = String::from("Stage      Set    EcoQoS    Memory  GPU\n");
     let awal = baca_keadaan(h);
-    out += &format!("{:<7} {:<6} {:<9} {:<7} {}\n", "awal", "-", awal.0, awal.1, awal.2);
-    for (tahap, peran) in [("latar", "latar"), ("aktif", "aktif"), ("pulih", "pulih")] {
+    out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", "before", "-", awal.0, awal.1, awal.2);
+    for (tahap, peran) in [("background", "background"), ("active", "active"), ("restored", "restored")] {
         let set = set_keadaan(h, peran, 1, &cfg);
         let k = baca_keadaan(h);
-        out += &format!("{:<7} {:<6} {:<9} {:<7} {}\n", tahap, set, k.0, k.1, k.2);
+        out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", tahap, set, k.0, k.1, k.2);
     }
-    out += "Harapan: latar 1/1, 1, 1 | aktif 1/0, 5, 2 | pulih 0/0, 5, 2 (EcoQoS, Memori, GPU)\n";
+    out += "Expected: background 1/1, 1, 1 | active 1/0, 5, 2 | restored 0/0, 5, 2 (EcoQoS, Memory, GPU)\n";
     out
 }
 
@@ -514,7 +514,7 @@ fn cmd_test() {
     {
         Ok(a) => a,
         Err(e) => {
-            println!("Gagal menjalankan proses uji: {e}");
+            println!("The test process could not be started: {e}");
             return;
         }
     };
@@ -524,7 +524,7 @@ fn cmd_test() {
             print!("{}", uji_pada(h));
             tutup(h);
         }
-        None => println!("OpenProcess ditolak untuk proses uji"),
+        None => println!("OpenProcess was refused for the test process"),
     }
     let _ = anak.kill();
     let _ = anak.wait();
@@ -538,7 +538,7 @@ fn cmd_apply() {
         return;
     }
     let Some(tersedia) = ram_tersedia() else {
-        println!("GetPerformanceInfo gagal");
+        println!("GetPerformanceInfo failed");
         return;
     };
     let t = tingkat_dari(tersedia, jendela_terbuka().len(), &cfg);
@@ -548,8 +548,8 @@ fn cmd_apply() {
 
 fn cmd_restore() {
     let n = pulihkan_semua();
-    catat("Restore manual");
-    println!("Dikembalikan: {n} proses");
+    catat("Manual restore");
+    println!("Restored: {n} processes");
 }
 
 fn sembunyikan_konsol() {
@@ -574,7 +574,7 @@ fn cmd_run(tersembunyi: bool) {
         }
         h.ok()
     };
-    catat(&format!("Run mulai (PID {})", std::process::id()));
+    catat(&format!("Run started (PID {})", std::process::id()));
     let mut tingkat = 0usize;
     let mut tenang = 0u32;
     let mut galat_akhir = String::new();
@@ -606,13 +606,13 @@ fn cmd_run(tersembunyi: bool) {
                 if mentah > tingkat {
                     tingkat = mentah;
                     tenang = 0;
-                    catat(&format!("tingkat naik: {} (tersedia {gb:.2} GB, jendela {jendela})", NAMA_TINGKAT[mentah]));
+                    catat(&format!("tier up: {} (available {gb:.2} GB, windows {jendela})", NAMA_TINGKAT[mentah]));
                 } else if mentah < tingkat {
                     tenang += 1;
                     if tenang >= TURUN_SETELAH {
                         tingkat = mentah;
                         tenang = 0;
-                        catat(&format!("tingkat turun: {} (tersedia {gb:.2} GB, jendela {jendela})", NAMA_TINGKAT[mentah]));
+                        catat(&format!("tier down: {} (available {gb:.2} GB, windows {jendela})", NAMA_TINGKAT[mentah]));
                     }
                 } else {
                     tenang = 0;
@@ -620,9 +620,9 @@ fn cmd_run(tersembunyi: bool) {
                 putaran(&mut cache, tingkat, &cfg);
             }
             None => {
-                let pesan = "GetPerformanceInfo gagal";
+                let pesan = "GetPerformanceInfo failed";
                 if galat_akhir != pesan {
-                    catat(&format!("galat: {pesan}"));
+                    catat(&format!("error: {pesan}"));
                     galat_akhir = pesan.to_string();
                 }
             }
@@ -657,15 +657,15 @@ fn cmd_install() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!(
-            "schtasks kode {:?}: {}{}",
+            "schtasks code {:?}: {}{}",
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).trim(),
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    catat(&format!("Install: tugas {NAMA_TUGAS} didaftarkan (akun {})", std::env::var("USERNAME").unwrap_or_default()));
-    println!("Tugas {NAMA_TUGAS} didaftarkan. Berjalan otomatis saat logon berikutnya.");
-    println!("Untuk sekarang: schtasks /Run /TN {NAMA_TUGAS}");
+    catat(&format!("Install: task {NAMA_TUGAS} registered (account {})", std::env::var("USERNAME").unwrap_or_default()));
+    println!("Task {NAMA_TUGAS} registered. It starts at the next sign-in.");
+    println!("To start it now: schtasks /Run /TN {NAMA_TUGAS}");
     Ok(())
 }
 
@@ -685,8 +685,8 @@ fn cmd_uninstall() {
             .output();
     }
     let n = pulihkan_semua();
-    catat(&format!("Uninstall: tugas dihapus, loop dihentikan, {n} proses dikembalikan"));
-    println!("Tugas dihapus, loop dihentikan, {n} proses dikembalikan ke default.");
+    catat(&format!("Uninstall: task removed, loop stopped, {n} processes restored"));
+    println!("Task removed, loop stopped, {n} processes restored to their defaults.");
 }
 
 fn main() {
@@ -703,10 +703,10 @@ fn main() {
         "run" => cmd_run(tersembunyi),
         "install" => {
             if let Err(e) = cmd_install() {
-                println!("Gagal memasang tugas: {e}");
+                println!("The task could not be installed: {e}");
             }
         }
         "uninstall" => cmd_uninstall(),
-        _ => println!("Pemakaian: aethergov [status|scan|test|apply|restore|run|install|uninstall]"),
+        _ => println!("Usage: aethergov [status|scan|test|apply|restore|run|install|uninstall]"),
     }
 }

@@ -291,7 +291,7 @@ pub(crate) fn media_log(cmd: i32, src: &str) {
     // Win32 GetLocalTime bersifat unsafe; hanya membaca jam sistem.
     let t = unsafe { GetLocalTime() };
     let line = format!(
-        "{:02}:{:02}:{:02}.{:03} media {} dari {}{}",
+        "{:02}:{:02}:{:02}.{:03} media {} from {}{}",
         t.wHour,
         t.wMinute,
         t.wSecond,

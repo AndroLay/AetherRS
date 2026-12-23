@@ -71,6 +71,7 @@ pub fn on_timer(id: i32) {
                 invalidate_pan();
             }
             super::nightlight::tick_schedule();
+            super::diag_ui::usage_tick();
             if let Some(msg) = super::cal_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
             }
@@ -499,7 +500,7 @@ unsafe extern "system" fn kb_thread(_param: *mut c_void) -> u32 {
             let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook_proc), Some(HI.get()), 0).ok();
             KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
             if hook.is_none() {
-                crate::log::log("kait keyboard: pasang ulang gagal");
+                crate::log::log("keyboard hook: reinstalling failed");
             }
         }
     }
@@ -737,7 +738,7 @@ fn app_cmd_skip_allowed() -> bool {
     if at.len() >= 4 {
         APPCMD_BLOCK.set(Some(now + Duration::from_secs(60)));
         at.clear();
-        crate::log::log("media: lompat lagu dari APPCOMMAND > 4 kali dalam 10 dtk, diblokir 60 dtk");
+        crate::log::log("media: more than 4 track skips from APPCOMMAND in 10 s, blocked for 60 s");
         return false;
     }
     at.push(now);
@@ -816,7 +817,7 @@ fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
 
 /// C++ Shutdown. Urutan langkah sama dengan C. Dipanggil dari WM_DESTROY / akhir wWinMain.
 pub fn shutdown_app() {
-    log("keluar: shutdown_app mulai");
+    log("exit: shutdown_app started");
     QUITTING.set(true);
     kill_timer(T_START_TRIM);
     kb_hook_stop();
@@ -891,7 +892,7 @@ pub fn shutdown_app() {
     }
     *OP_MGR.borrow_mut() = None;
     *MGR.borrow_mut() = None;
-    log("keluar: shutdown_app selesai");
+    log("exit: shutdown_app done");
 }
 
 // ---------------------------------------------------------------- MsgProc (C++ 4931-5080)
@@ -1649,7 +1650,7 @@ pub fn w_win_main() -> i32 {
                 .map_or(true, |h| h.0.is_null());
             if progman_absent {
                 log(&format!(
-                    "--shell: Progman (Explorer) selesai keluar setelah {} ms; masuk mode shell penuh",
+                    "--shell: Progman (Explorer) exited after {} ms; entering shell mode",
                     attempt * 50
                 ));
                 break;
@@ -1660,7 +1661,7 @@ pub fn w_win_main() -> i32 {
     SHELL_MODE.set(shell_mode);
     if has("--shell") && !progman_absent {
         // PORT: log tambahan (2026-11-14) agar boot.log menunjukkan sebab mode shell tidak aktif.
-        log("--shell diabaikan: Progman (Explorer) masih berjalan setelah 2500 ms; berjalan tanpa mode shell");
+        log("--shell ignored: Progman (Explorer) is still running after 2500 ms; running without shell mode");
     }
 
     // C++ 5149-5154: DPI dan folder program.
@@ -1913,7 +1914,7 @@ pub fn w_win_main() -> i32 {
             crate::log::note_stall(t0.elapsed(), msg.message, msg.wParam.0);
         }
     }
-    log("keluar: loop pesan selesai");
+    log("exit: message loop done");
 
     // C++ 5274-5282: lepas mutex; bila "Beralih ke Windows biasa", jalankan explorer.exe.
     if let Some(m) = mtx {
@@ -1928,6 +1929,6 @@ pub fn w_win_main() -> i32 {
             ShellExecuteW(None, w!("open"), pcw(&to_wide_z(&path)), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
         };
     }
-    log("keluar: wWinMain selesai");
+    log("exit: wWinMain done");
     0
 }

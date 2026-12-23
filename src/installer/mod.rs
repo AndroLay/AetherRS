@@ -140,6 +140,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aetherguard.exe",
     "aethergov.exe",
     "aether-island-ctl.exe",
+    "aether.exe",
     "aetherfiles.exe",
     "aethersettings.exe",
     "aethertaskmgr.exe",
@@ -1536,5 +1537,20 @@ mod tests {
         assert!(dry_sel.contains("Dry-run verified 3 components"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod payload_tests {
+    /// Every program of the project is in the installer; `aether.exe` was once forgotten.
+    #[test]
+    fn installer_holds_every_program() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for dir in ["src/bin", "apps"] {
+            for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+                let exe = format!("{}.exe", e.path().file_stem().unwrap().to_string_lossy());
+                assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+            }
+        }
     }
 }

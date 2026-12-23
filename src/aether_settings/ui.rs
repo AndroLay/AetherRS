@@ -177,6 +177,9 @@ pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
+/// Longest text in the search box.
+const SEARCH_MAX: usize = 40;
+
 fn alpha(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { a: (c.a * a).clamp(0.0, 1.0), ..c }
 }
@@ -840,10 +843,9 @@ impl App {
         self.scroll_by(s - self.scroll_to);
     }
 
-    fn type_char(&mut self, c: char) {
+    fn type_char(&mut self, unit: u16) {
         self.set_caret(true);
-        if self.search.chars().count() < 40 && !(c == ' ' && self.search.is_empty()) {
-            self.search.push(c);
+        if !(unit == b' ' as u16 && self.search.is_empty()) && crate::text_edit::typed("settings", &mut self.search, unit, SEARCH_MAX) {
             self.rebuild();
         }
     }
@@ -868,6 +870,19 @@ impl App {
                 _ => self.drop = None,
             }
             return true;
+        }
+        let edits = self.caret_on
+            || (ctrl && vk == b'V' as u16)
+            || (self.searching() && (VIRTUAL_KEY(vk) == VK_BACK || (ctrl && vk == b'A' as u16)));
+        if edits {
+            let old = self.search.clone();
+            if crate::text_edit::key("settings", &mut self.search, vk, SEARCH_MAX) {
+                self.set_caret(true);
+                if self.search != old {
+                    self.rebuild();
+                }
+                return true;
+            }
         }
         match VIRTUAL_KEY(vk) {
             VK_TAB if ctrl => {
@@ -902,13 +917,6 @@ impl App {
                 _ if self.searching() => self.move_focus(true),
                 _ => return false,
             },
-            VK_BACK => {
-                if self.search.pop().is_none() {
-                    return false;
-                }
-                self.set_caret(true);
-                self.rebuild();
-            }
             VK_ESCAPE => {
                 if self.searching() {
                     self.search.clear();
@@ -1133,11 +1141,17 @@ impl App {
         let tx = rf(sr.left + 38.0, sr.top, sr.right - 12.0, sr.bottom);
         if self.search.is_empty() {
             self.text("Find a setting", &self.fonts.body, tx, p.faint);
-        } else {
+        }
+        let (caret, sel) = crate::text_edit::view("settings", &self.search);
+        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(&self.search[..at], &self.fonts.body) };
+        if self.caret_on && !sel.is_empty() {
+            self.fill(rf(x_of(sel.start), sr.top + 8.0, x_of(sel.end).min(tx.right), sr.bottom - 8.0), 3.0, alpha(p.accent, 0.4));
+        }
+        if !self.search.is_empty() {
             self.text(&self.search, &self.fonts.body, tx, p.text);
         }
-        if self.caret_on && self.caret_vis {
-            let cx = tx.left + if self.search.is_empty() { 0.0 } else { self.text_w(&self.search, &self.fonts.body) } + 1.0;
+        if self.caret_on && self.caret_vis && sel.is_empty() {
+            let cx = x_of(caret).min(tx.right) + 1.0;
             self.line(cx, sr.top + 10.0, cx, sr.bottom - 10.0, p.text, 1.0);
         }
         self.push_hit(Hit::Search, sr);
@@ -2133,11 +2147,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_CHAR => {
             // Type anywhere to search (control characters are handled by WM_KEYDOWN).
-            let c = char::from_u32(wp.0 as u32).unwrap_or('\0');
+            let c = char::from_u32(wp.0 as u32).unwrap_or('?'); // half of an emoji counts as text
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let space_ok = c != ' ' || with_app(|a| a.space_types()).unwrap_or(false);
             if !c.is_control() && !ctrl && space_ok {
-                with_app(|a| a.type_char(c));
+                with_app(|a| a.type_char(wp.0 as u16));
                 redraw(h);
             }
             LRESULT(0)

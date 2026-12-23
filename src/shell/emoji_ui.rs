@@ -165,30 +165,25 @@ fn emo_visible() -> Vec<&'static EmoItem> {
 /// Tambah satu karakter ke kueri (huruf kecil, maksimal EMO_QUERY_MAX). Karakter kontrol
 /// (Backspace, Tab, Enter, Esc) dan surrogate diabaikan karena ditangani di WM_KEYDOWN atau tidak valid.
 fn emo_query_add(code: u32) {
-    let Some(ch) = char::from_u32(code) else {
-        return;
-    };
-    if ch.is_control() {
-        return;
-    }
-    {
-        let mut q = emo_qcell().borrow_mut();
-        if q.chars().count() >= EMO_QUERY_MAX {
-            return;
-        }
-        q.extend(ch.to_lowercase());
-    }
-    EMO_SEL_IDX.set(0);
-    emo_repaint();
+    emo_query_edit(|q| crate::text_edit::typed("emoji", q, code as u16, EMO_QUERY_MAX));
 }
 
-/// Hapus satu karakter terakhir dari kueri.
-fn emo_query_pop() {
-    let removed = emo_qcell().borrow_mut().pop().is_some();
-    if removed {
+/// Edit the query; the grid starts again at its first result. True = the key was for the text.
+fn emo_query_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
+    let (used, new) = {
+        let mut q = emo_qcell().borrow_mut();
+        let old = q.clone();
+        let used = edit(&mut q);
+        if q.chars().any(char::is_uppercase) {
+            *q = q.to_lowercase();
+        }
+        (used, *q != old)
+    };
+    if new {
         EMO_SEL_IDX.set(0);
         emo_repaint();
     }
+    used
 }
 
 /// Kosongkan kueri. Mengembalikan false bila kueri memang sudah kosong (Esc lalu menutup panel).
@@ -285,6 +280,11 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
+            // The arrows move in the grid; everything else about the text works as in other boxes.
+            let grid = [VK_LEFT.0, VK_RIGHT.0, 0x23, 0x24].contains(&vk);
+            if !grid && emo_query_edit(|q| crate::text_edit::key("emoji", q, vk, EMO_QUERY_MAX)) {
+                return LRESULT(0);
+            }
             if vk == VK_ESCAPE.0 {
                 // Esc: hapus kueri dulu; bila kueri sudah kosong, tutup panel.
                 if emo_query_clear() {
@@ -296,8 +296,6 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 emo_pick(EMO_SEL_IDX.get());
             } else if vk == VK_TAB.0 {
                 emo_set_cat(EMO_CAT.get() + 1);
-            } else if vk == VK_BACK.0 {
-                emo_query_pop();
             } else if vk == VK_LEFT.0 {
                 emo_move(-1, 0);
             } else if vk == VK_RIGHT.0 {

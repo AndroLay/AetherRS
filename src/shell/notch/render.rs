@@ -1064,13 +1064,19 @@ fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
     if NT_NOTE_LEN.get() != 0 {
         let note = nt_wstr(&NT_NOTE.borrow()[..]);
         let mw = measure_text(&note, TF_S.borrow().as_ref());
-        let tx = if mw > x1 - x0 - sf(4.0) { x1 - sf(4.0) - mw } else { x0 }; // long text: show its tail
+        let (at, sel) = crate::text_edit::view("note", &note);
+        let w_of = |i: usize| measure_text(&note[..i], TF_S.borrow().as_ref());
+        // Long text: keep the cursor in view, with its tail as far right as it goes.
+        let tx = if mw > x1 - x0 - sf(4.0) { (x1 - sf(4.0) - mw).max(x0 - (w_of(at) - sf(12.0)).max(0.0)) } else { x0 };
         let clip = rf(x0, t, x1, b);
         {
             let rt_g = RT.borrow();
             if let Some(rt) = rt_g.as_ref() {
                 unsafe { rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
             }
+        }
+        if !sel.is_empty() && active {
+            fill_rr(tx + w_of(sel.start), cy - sf(9.0), tx + w_of(sel.end), cy + sf(9.0), sf(3.0), p.accent, 0.4);
         }
         text(&note, TF_S.borrow().as_ref(), tx, t, tx + mw + sf(4.0), b, p.text, 1.0);
         {
@@ -1079,7 +1085,7 @@ fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
                 unsafe { rt.PopAxisAlignedClip() };
             }
         }
-        caret = tx + mw + sf(1.0);
+        caret = if sel.is_empty() { tx + w_of(at) + sf(1.0) } else { -1.0 };
     } else {
         let saved = nt_tick64().wrapping_sub(NT_SAVED.get()) < 1600;
         let (msg, mc) = if saved {
@@ -1089,7 +1095,7 @@ fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
         };
         text(msg, TF_S.borrow().as_ref(), x0 + sf(3.0), t, x1, b, mc, 1.0);
     }
-    if active {
+    if active && caret >= 0.0 {
         fill_rr(caret, cy - sf(8.0), caret + sf(1.5), cy + sf(8.0), 0.0, p.accent_ink, 1.0);
     }
     bt_card(r - sf(60.0), cy - sf(10.0), r - sf(12.0), cy + sf(10.0), sf(6.0), &p.chip, &p.line, 1.0);
@@ -2126,15 +2132,8 @@ fn nt_key(vk: VIRTUAL_KEY) {
     }
     if vk == VK_RETURN {
         nt_note_save();
-    } else if vk == VK_BACK && NT_NOTE_LEN.get() > 0 {
-        let mut note = NT_NOTE.borrow_mut();
-        let mut len = (NT_NOTE_LEN.get() - 1) as usize;
-        // UTF-16 surrogate pairs are deleted together
-        if len > 0 && (0xDC00..=0xDFFF).contains(&note[len]) && (0xD800..=0xDBFF).contains(&note[len - 1]) {
-            len -= 1;
-        }
-        note[len] = 0;
-        NT_NOTE_LEN.set(len as i32);
+    } else if vk != VK_TAB && nt_note_edit(|n| crate::text_edit::key("note", n, vk.0, NOTE_MAX)) {
+        // the text, the cursor or the selection changed
     } else if vk == VK_TAB {
         const ORDER: [i32; 6] = [NTT_HOME, NTT_SHELF, NTT_TIMER, NTT_NOTES, NTT_NOTIF, NTT_CAL];
         let raw = unsafe { GetKeyState(VK_SHIFT.0 as i32) };
@@ -2152,25 +2151,37 @@ fn nt_key(vk: VIRTUAL_KEY) {
     nt_inval();
 }
 
-// Note text characters; Ctrl+V pastes (w12notch.inc:1012-1019).
-fn nt_char(c: u16) {
-    if NT_STATE.get() != NT_OPEN {
-        return;
-    }
-    if c == 0x16 {
-        nt_paste(); // Ctrl+V
-    } else if c >= 32 && c != 127 && NT_NOTE_LEN.get() < 300 {
-        let len = NT_NOTE_LEN.get() as usize;
-        {
-            let mut note = NT_NOTE.borrow_mut();
-            note[len] = c;
-            note[len + 1] = 0;
+/// Longest quick note.
+const NOTE_MAX: usize = 300;
+
+/// Edit the quick note. True = the key was for the text.
+fn nt_note_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
+    let old = nt_wstr(&NT_NOTE.borrow()[..]);
+    let mut t = old.clone();
+    let used = edit(&mut t);
+    if t != old {
+        let mut note = NT_NOTE.borrow_mut();
+        note.fill(0);
+        let mut n = 0;
+        for ch in t.chars() {
+            let mut u = [0u16; 2];
+            let u = ch.encode_utf16(&mut u);
+            if n + u.len() > NOTE_MAX {
+                break;
+            }
+            note[n..n + u.len()].copy_from_slice(u);
+            n += u.len();
         }
-        NT_NOTE_LEN.set(len as i32 + 1);
-    } else {
-        return;
+        NT_NOTE_LEN.set(n as i32);
     }
-    nt_inval();
+    used
+}
+
+// Note text characters; the shortcuts, such as Ctrl+V, arrive in nt_key.
+fn nt_char(c: u16) {
+    if NT_STATE.get() == NT_OPEN && nt_note_edit(|n| crate::text_edit::typed("note", n, c, NOTE_MAX)) {
+        nt_inval();
+    }
 }
 
 // Pomodoro finished: system sound then a 5-second HUD message (w12notch.inc:1021-1032).

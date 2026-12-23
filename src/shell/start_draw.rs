@@ -222,11 +222,7 @@ fn open_quick_links_editor() {
         save_quick_links(if items.is_empty() { &defaults } else { &items });
     }
     panel_close();
-    let dir = DIR.borrow().clone();
-    let np = format!("{dir}\\aethernotepad.exe");
-    if std::path::Path::new(&np).is_file() {
-        let _ = std::process::Command::new(np).arg(&path).spawn();
-    } else {
+    if !crate::apps::edit_text(&path) {
         shell_open(&path);
     }
 }
@@ -260,7 +256,6 @@ pub fn start_measure(cw: &mut i32, ch: &mut i32) {
 pub fn start_reset() {
     ST_QUERY.borrow_mut()[0] = 0;
     ST_Q_LEN.set(0);
-    ST_QUERY_ALL.set(false);
     ST_POWER.set(0);
     ST_SEL.set(0);
     ST_HOME_SEL.set(-1);
@@ -288,13 +283,30 @@ pub fn start_char(ch: u16) {
         return;
     }
     super::run_mode::run_mode_typed();
-    let len = {
+    st_query_edit(|q| crate::text_edit::typed("start", q, ch, START_MAXQ as usize));
+}
+
+/// The text in the search box.
+pub fn st_query_text() -> String {
+    let q = ST_QUERY.borrow();
+    let n = (ST_Q_LEN.get().max(0) as usize).min(q.len());
+    String::from_utf16_lossy(&q[..n])
+}
+
+/// Edit the search text; the first result is selected again when it changed. True = the key was for the text.
+fn st_query_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
+    let old = st_query_text();
+    let mut t = old.clone();
+    let used = edit(&mut t);
+    if t != old {
+        let units: Vec<u16> = t.encode_utf16().take(START_MAXQ as usize).collect();
         let mut q = ST_QUERY.borrow_mut();
-        w12_start_query_insert_char(&mut q[..], ST_Q_LEN.get(), ST_QUERY_ALL.get(), ch)
-    };
-    ST_Q_LEN.set(len);
-    ST_QUERY_ALL.set(false);
-    ST_SEL.set(0);
+        q.fill(0);
+        q[..units.len()].copy_from_slice(&units);
+        ST_Q_LEN.set(units.len() as i32);
+        ST_SEL.set(0);
+    }
+    used
 }
 
 /// Fokus keyboard pada halaman Beranda: indeks 0..pins adalah Disematkan, lalu Terbaru. -1 = tanpa fokus.
@@ -564,42 +576,19 @@ pub fn start_power_do(what: i32) {
 /// Enter menjalankan hasil pertama lalu menutup panel.
 pub fn start_key(vk: i32) -> bool {
     let is = |k: VIRTUAL_KEY| vk == k.0 as i32;
-    let ctrl = || (unsafe { GetKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000) != 0;
 
     if is(VK_ESCAPE) && ST_POWER.get() != 0 {
         ST_POWER.set(0); // Esc menutup menu Daya dulu
         return true;
     }
-    if vk == b'A' as i32 && ST_Q_LEN.get() != 0 && ST_POWER.get() == 0 && ctrl() {
-        let all = w12_start_query_select_all(ST_Q_LEN.get());
-        ST_QUERY_ALL.set(all);
-        return all;
-    }
-    if is(VK_BACK) || is(VK_DELETE) {
-        if ST_POWER.get() != 0 || ST_Q_LEN.get() == 0 {
-            return false;
-        }
-        if ST_QUERY_ALL.get() {
-            let len = {
-                let mut q = ST_QUERY.borrow_mut();
-                w12_start_query_clear_selection(&mut q[..], ST_Q_LEN.get(), true)
-            };
-            ST_Q_LEN.set(len);
-            ST_QUERY_ALL.set(false);
-            ST_SEL.set(0);
+    if ST_POWER.get() == 0 {
+        let before = ST_Q_LEN.get();
+        if st_query_edit(|q| crate::text_edit::key("start", q, vk as u16, START_MAXQ as usize)) {
+            if ST_Q_LEN.get() > before {
+                super::run_mode::run_mode_typed(); // pasted
+            }
             return true;
         }
-        if is(VK_DELETE) {
-            return false;
-        }
-        let c = ctrl();
-        let len = {
-            let mut q = ST_QUERY.borrow_mut();
-            w12_search_backspace(&mut q[..], ST_Q_LEN.get() as usize, c) as i32
-        };
-        ST_Q_LEN.set(len);
-        ST_SEL.set(0);
-        return true;
     }
     if is(VK_ESCAPE) {
         if ST_Q_LEN.get() == 0 {
@@ -707,7 +696,6 @@ pub fn start_key(vk: i32) -> bool {
     start_build_lists();
     if is(VK_DOWN) || is(VK_UP) {
         // baris terakhir (indeks g_stNHits) = "Cari di web"
-        ST_QUERY_ALL.set(false);
         let n = ST_N_HITS.get() + 1;
         let delta = if is(VK_DOWN) { 1 } else { n - 1 };
         ST_SEL.set((ST_SEL.get() + delta) % n);
@@ -1577,42 +1565,16 @@ fn start_query_draw(m: f32, top: f32, lx1: f32) {
     }
     let x = m + sf(44.0);
     let right = lx1 - sf(14.0);
-    let q_buf: Vec<u16> = {
-        let qb = ST_QUERY.borrow();
-        let n = (q_len.max(0) as usize).min(qb.len());
-        qb[..n].to_vec()
-    };
-    // lebar teks, None bila layout gagal dibuat (C++: `measured` = false)
-    let mut lebar: Option<f32> = None;
-    if let (Some(dw), Some(f)) = (DW.borrow().as_ref().cloned(), TF_B.borrow().as_ref()) {
-        if let Ok(lay) = unsafe { dw.CreateTextLayout(&q_buf, f, sf(2000.0), sf(44.0)) } {
-            // PORT: GetMetrics di binding windows 0.61 memakai out-parameter, bukan nilai kembalian.
-            let mut tm = DWRITE_TEXT_METRICS::default();
-            if unsafe { lay.GetMetrics(&mut tm) }.is_ok() {
-                lebar = Some(tm.widthIncludingTrailingWhitespace);
-            }
-        }
+    let q = st_query_text();
+    let (caret, sel) = crate::text_edit::view("start", &q);
+    let x_of = |at: usize| (x + super::core_c1::measure_text(&q[..at], TF_B.borrow().as_ref())).min(right);
+    if !sel.is_empty() {
+        fill_rr(x_of(sel.start) - sf(1.0), top + sf(10.0), x_of(sel.end) + sf(1.0), top + sf(34.0), sf(4.0), p.accent, 0.45);
     }
-    let semua = ST_QUERY_ALL.get();
-    if semua {
-        if let Some(wd) = lebar {
-            let width = wd + sf(4.0);
-            let clipped = if width < right - x { width } else { right - x };
-            if clipped > 0.0 {
-                fill_rr(x - sf(2.0), top + sf(8.0), x + clipped, top + sf(36.0), sf(4.0), p.accent, 1.0);
-            }
-        }
-    }
-    let teks = from_wide(&q_buf);
-    let warna = if semua { p.accent_ink } else { p.text };
-    text(&teks, TF_B.borrow().as_ref(), x, top, right, top + sf(44.0), warna, 1.0);
-    if !semua {
-        if let Some(wd) = lebar {
-            let cx = x + wd + sf(2.0);
-            if cx < right {
-                fill_rr(cx, top + sf(13.0), cx + sf(1.5), top + sf(31.0), 0.0, p.accent, 1.0);
-            }
-        }
+    text(&q, TF_B.borrow().as_ref(), x, top, right, top + sf(44.0), p.text, 1.0);
+    if sel.is_empty() {
+        let cx = x_of(caret) + sf(1.0);
+        fill_rr(cx, top + sf(13.0), cx + sf(1.5), top + sf(31.0), 0.0, p.accent, 1.0);
     }
 }
 

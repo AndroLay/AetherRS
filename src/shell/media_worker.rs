@@ -122,7 +122,7 @@ pub fn start(msg: HWND) -> bool {
         match unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
             Ok(h) => WAKE.store(h.0 as isize, Ordering::SeqCst),
             Err(e) => {
-                mlog(&format!("media: CreateEventW gagal {:?}", e.code()));
+                mlog(&format!("media: CreateEventW failed {:?}", e.code()));
                 RUNNING.store(false, Ordering::SeqCst);
                 return false;
             }
@@ -133,7 +133,7 @@ pub fn start(msg: HWND) -> bool {
         .stack_size(512 * 1024)
         .spawn(worker_main);
     if spawned.is_err() {
-        mlog("media: thread pekerja gagal dibuat");
+        mlog("media: the worker thread could not be created");
         RUNNING.store(false, Ordering::SeqCst);
         return false;
     }
@@ -190,11 +190,11 @@ fn now_ms() -> u64 {
 fn worker_main() {
     // SAFETY: inisialisasi COM untuk thread ini saja; dipasangkan dengan CoUninitialize di bawah.
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    mlog(&format!("media: pekerja GSMTC mulai (MTA hr=0x{:08X})", hr.0 as u32));
+    mlog(&format!("media: GSMTC worker started (MTA hr=0x{:08X})", hr.0 as u32));
     let mut w = Worker::default();
     w.run();
     w.unhook_all();
-    mlog("media: pekerja GSMTC berhenti");
+    mlog("media: GSMTC worker stopped");
     // SAFETY: pasangan CoInitializeEx di awal fungsi ini.
     unsafe { CoUninitialize() };
     RUNNING.store(false, Ordering::SeqCst);
@@ -280,7 +280,7 @@ impl Worker {
             Ok(m) => m,
             Err(e) => {
                 if !self.mgr_fail_logged {
-                    mlog(&format!("media: RequestAsync gagal hr=0x{:08X}; coba lagi tiap 5 dtk", e.code().0 as u32));
+                    mlog(&format!("media: RequestAsync failed hr=0x{:08X}; trying again every 5 s", e.code().0 as u32));
                     self.mgr_fail_logged = true;
                 }
                 return false;
@@ -299,7 +299,7 @@ impl Worker {
             }))
             .unwrap_or(0);
         mlog(&format!(
-            "media: manager GSMTC siap (event sesi={} daftar={})",
+            "media: GSMTC manager ready (session events={} list={})",
             self.tok_cur != 0,
             self.tok_list != 0
         ));
@@ -358,7 +358,7 @@ impl Worker {
             .unwrap_or(0);
         let app = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
         mlog(&format!(
-            "media: sesi aktif app={} event play={} props={} timeline={}",
+            "media: active session app={} event play={} props={} timeline={}",
             app,
             self.tok_play != 0,
             self.tok_props != 0,
@@ -398,7 +398,7 @@ impl Worker {
             if let Some(s) = cur {
                 self.hook_sess(s, key);
             } else {
-                mlog("media: tidak ada sesi media");
+                mlog("media: no media session");
             }
             props_needed = true;
         }
@@ -462,7 +462,7 @@ impl Worker {
                                 next.art_seq = self.art_seq;
                                 self.art_key = key;
                                 mlog(&format!(
-                                    "media: metadata berubah app={} judul_len={} artis_len={} status={} sampul={} B",
+                                    "media: metadata changed app={} title_len={} artist_len={} status={} cover={} B",
                                     next.app,
                                     next.title.chars().count(),
                                     next.artist.chars().count(),
@@ -474,7 +474,7 @@ impl Worker {
                                 if next.title != self.snap.title || next.artist != self.snap.artist {
                                     next.art_seq = 0;
                                     mlog(&format!(
-                                        "media: metadata berubah app={} judul_len={} artis_len={} status={} sampul=belum",
+                                        "media: metadata changed app={} title_len={} artist_len={} status={} cover=pending",
                                         next.app,
                                         next.title.chars().count(),
                                         next.artist.chars().count(),
@@ -486,7 +486,7 @@ impl Worker {
                         }
                     }
                 }
-                Err(e) => mlog(&format!("media: TryGetMediaPropertiesAsync gagal hr=0x{:08X}", e.code().0 as u32)),
+                Err(e) => mlog(&format!("media: TryGetMediaPropertiesAsync failed hr=0x{:08X}", e.code().0 as u32)),
             }
         }
         if next.status != self.snap.status {
@@ -520,7 +520,7 @@ impl Worker {
             };
             match r {
                 Ok(ok) => mlog(&format!("media: perintah {} diterima={}", name, ok)),
-                Err(e) => mlog(&format!("media: perintah {} gagal hr=0x{:08X}", name, e.code().0 as u32)),
+                Err(e) => mlog(&format!("media: command {} failed hr=0x{:08X}", name, e.code().0 as u32)),
             }
         }
         // Status sesudah perintah dibaca di langkah berikutnya; event PlaybackInfoChanged juga akan datang.

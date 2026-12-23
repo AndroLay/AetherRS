@@ -2,6 +2,7 @@
 //! process rows (Apps / Background processes / Windows processes) like Windows 11 Task Manager.
 
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM};
@@ -28,6 +29,9 @@ pub struct Meta {
     pub path: Option<String>,
     pub desc: String,
     pub user: Option<String>,
+    /// Lower-case exe name, and whether it lies in the Windows folder: needed every second for every process.
+    pub lname: String,
+    pub in_windir: bool,
 }
 
 #[derive(Clone)]
@@ -49,7 +53,7 @@ pub struct Proc {
     pub kind: Kind,
     /// Main window title (for app processes).
     pub title: Option<String>,
-    pub meta: Meta,
+    pub meta: Rc<Meta>,
     /// Services running in this process (svchost).
     pub services: Vec<String>,
 }
@@ -155,7 +159,7 @@ pub struct Model {
     prev: HashMap<(u32, i64), (i64, u64)>,
     last: Instant,
     pub procs: Vec<Proc>,
-    metas: HashMap<(u32, i64), Meta>,
+    metas: HashMap<(u32, i64), Rc<Meta>>,
     descs: HashMap<String, String>,
     pub mem: sys::MemInfo,
     pub mem_spec: sys::MemSpec,
@@ -364,7 +368,7 @@ impl Model {
         self.app_hist.clear();
     }
 
-    fn meta(&mut self, p: &RawProc) -> Meta {
+    fn meta(&mut self, p: &RawProc) -> Rc<Meta> {
         let key = (p.pid, p.create);
         if let Some(m) = self.metas.get(&key) {
             return m.clone();
@@ -381,7 +385,8 @@ impl Model {
             },
             None => plain_name(&p.name),
         };
-        let m = Meta { path, desc, user: None };
+        let in_windir = path.as_deref().is_some_and(|x| x.to_ascii_lowercase().starts_with(&self.windir));
+        let m = Rc::new(Meta { path, desc, user: None, lname: p.name.to_ascii_lowercase(), in_windir });
         self.metas.insert(key, m.clone());
         m
     }
@@ -565,26 +570,24 @@ impl Model {
                 None => (0.0, 0, 0.0, 0.0),
             };
             next_prev.insert(key, (p.cpu, p.io));
-            let meta = if p.pid == 0 { Meta { desc: "System Idle Process".into(), ..Default::default() } } else { self.meta(p) };
-            let lname = p.name.to_ascii_lowercase();
+            let meta = if p.pid == 0 { Rc::new(Meta { desc: "System Idle Process".into(), ..Default::default() }) } else { self.meta(p) };
+            let lname = meta.lname.as_str();
             let title = wins.get(&p.pid).cloned();
-            let in_windir = meta.path.as_deref().is_some_and(|x| x.to_ascii_lowercase().starts_with(&self.windir));
+            let in_windir = meta.in_windir;
             let kind = if title.is_some() && lname != "explorer.exe" || (lname == "explorer.exe" && title.is_some() && p.session != 0) {
                 Kind::App
-            } else if p.pid <= 4 || CRITICAL.contains(&lname.as_str()) || (p.session == 0 && in_windir) {
+            } else if p.pid <= 4 || CRITICAL.contains(&lname) || (p.session == 0 && in_windir) {
                 Kind::Windows
             } else {
                 Kind::Background
             };
             // Accumulate lightweight per-app history counters.
             if p.pid > 4 && (dcpu_s > 0.0 || dio > 0 || kind == Kind::App) {
-                let e = self.app_hist.entry(lname.clone()).or_insert_with(|| AppHistEntry {
-                    name: meta.desc.clone(),
-                    path: meta.path.clone(),
-                    cpu_secs: 0.0,
-                    io_bytes: 0,
-                    is_app: kind == Kind::App,
-                });
+                if !self.app_hist.contains_key(lname) {
+                    let e = AppHistEntry { name: meta.desc.clone(), path: meta.path.clone(), cpu_secs: 0.0, io_bytes: 0, is_app: kind == Kind::App };
+                    self.app_hist.insert(lname.to_string(), e);
+                }
+                let Some(e) = self.app_hist.get_mut(lname) else { continue };
                 e.cpu_secs += dcpu_s;
                 e.io_bytes = e.io_bytes.saturating_add(dio);
                 if kind == Kind::App {
@@ -672,9 +675,9 @@ impl Model {
         }
         let u = super::users::process_user(pid).unwrap_or_else(|| if self.procs[i].session == 0 { "SYSTEM".into() } else { String::new() });
         if let Some(m) = self.metas.get_mut(&key) {
-            m.user = Some(u.clone());
+            Rc::make_mut(m).user = Some(u.clone());
         }
-        self.procs[i].meta.user = Some(u.clone());
+        Rc::make_mut(&mut self.procs[i].meta).user = Some(u.clone());
         u
     }
 }

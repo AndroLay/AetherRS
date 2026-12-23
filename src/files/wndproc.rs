@@ -739,6 +739,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             if let Ok(side) = side {
                 crate::files::sidebar::refresh_drives(side);
             }
+            crate::files::thispc::refresh(h);
             None
         }
         WM_ERASEBKGND => Some(LRESULT(1)),
@@ -786,6 +787,12 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         MSG_NAV_FAILED => {
             fm_with_win(h, |w| fm_tab_navigation_failed(w, wp.0 as i32));
+            Some(LRESULT(0))
+        }
+        crate::files::state::MSG_SEARCH_DONE => {
+            if fm_with_win(h, |w| crate::files::search_ui::on_read(w, lp)).is_none() {
+                crate::files::search_ui::drop_read(lp);
+            }
             Some(LRESULT(0))
         }
         crate::files::ops::MSG_SELSIZE => {

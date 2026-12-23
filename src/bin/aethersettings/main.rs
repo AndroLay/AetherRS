@@ -3,5 +3,6 @@
 
 fn main() {
     aether_rs::crash::install_crash_hook("aethersettings");
+    aether_rs::text_edit::install();
     std::process::exit(aether_rs::aether_settings::run());
 }

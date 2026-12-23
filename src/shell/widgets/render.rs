@@ -967,11 +967,7 @@ fn open_notes_file() {
             "# AetherRS Quick Notes (each line appears on your desktop Notes widget)\r\nShip AetherRS desktop widgets\r\n",
         );
     }
-    let dir = DIR.borrow().clone();
-    let np = format!("{dir}\\aethernotepad.exe");
-    if std::path::Path::new(&np).is_file() {
-        let _ = std::process::Command::new(np).arg(&path).spawn();
-    } else {
+    if !crate::apps::edit_text(&path) {
         shell_open(&path);
     }
 }
@@ -981,11 +977,7 @@ fn open_widgets_ini_file() {
     if !std::path::Path::new(&path).is_file() {
         widgets_save();
     }
-    let dir = DIR.borrow().clone();
-    let np = format!("{dir}\\aethernotepad.exe");
-    if std::path::Path::new(&np).is_file() {
-        let _ = std::process::Command::new(np).arg(&path).spawn();
-    } else {
+    if !crate::apps::edit_text(&path) {
         shell_open(&path);
     }
 }

@@ -4,6 +4,28 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Text boxes
+- Every text box now knows the usual shortcuts: Ctrl+A, Ctrl+Backspace and Ctrl+Delete for a whole word, Ctrl+Left/Right, Shift with the arrows to select, Ctrl+C/X/V, Ctrl+Z/Y. This covers the ones AetherRS draws itself (Start, Settings, Open With, emoji panel, quick note, Calculator's formulas, Quick Settings) and Windows' own, including the one for renaming a file. Passwords and PINs are never copied.
+- **Notepad**: letters show as they are typed. They used to stay invisible until the window was drawn again, and long files got slower with every key.
+- **Text editor** (Settings › Apps): notes, lists and text files can open in Quillpad instead of AetherRS Notepad.
+
+### File Explorer
+- **Search inside files** finds words in Word, Excel, PowerPoint and OpenDocument files, e-books, Markdown, code, JSON and logs, also without the Windows Search service. Files that are only in the cloud are not downloaded; the status bar says how many were left out.
+- **This PC** has its own page: cards with the free space of every drive, red when a drive is nearly full. Details, List and the icon views still show the Windows list.
+- **Choosing a file for an app**: the window shows the types the app accepts even when Windows hides file name extensions, with "Show every file" to turn that off.
+
+### Widgets
+- Three more, 38 in total: **News** (ANTARA, CNN Indonesia, BBC, Al Jazeera), **Markets** (Indonesian and world stocks, currencies in rupiah, crypto; from Yahoo Finance) and **Sports** (football leagues and NBA; from ESPN). Each is off, and connects to nothing, until you choose a source in Settings › Widgets.
+
+### Also
+- [docs/RECOVERY.md](docs/RECOVERY.md): every way back to Windows, for when AetherRS doesn't start.
+- boot.log gets one line per hour with the memory and processor use of the taskbar.
+- The last Indonesian messages are in English, among them the questions before uninstalling an app and after removing a USB drive.
+- Shapes are drawn with less work in all apps.
+- The installer now includes `aether.exe`, the program AI agents use.
+
 ### Copying and moving files
 - A file that is in use no longer ends as a red line: the window names the program that has it open and offers Try again, Skip, or Skip all problems. A file held for a moment (virus scan, indexing) is retried by itself.
 - Whatever was not transferred is listed at the end with the reason, and can be tried again or copied as a list. Items that vanished and folders that cannot be read are listed too; they used to be left out silently.

@@ -85,7 +85,7 @@ fn launch(exe: &str, dir: &str) -> Option<HANDLE> {
 /// Tambah satu baris ke `crash.log` di folder exe (UTF-8, CRLF). Setara `CreateFileW` FILE_APPEND_DATA + OPEN_ALWAYS di C.
 fn append_crash(dir: &Path, code: u32, restart_no: u32) {
     let line = format!(
-        "{} guard: shell keluar kode=0x{:08X}, restart ke-{}\r\n",
+        "{} guard: shell exited, code=0x{:08X}, restart no. {}\r\n",
         timestamp(),
         code,
         restart_no

@@ -278,6 +278,9 @@ fn draw_extra(id: &str, c: &mut Cx) -> bool {
         "sound" => x_sound(c),
         "toggles" => x_toggles(c),
         "weather" => x_weather(c),
+        "news" => x_news(c),
+        "stocks" => x_stocks(c),
+        "sports" => x_sports(c),
         "moon" => x_moon(c),
         "quote" => x_quote(c),
         "notifs" => x_notifs(c),
@@ -1176,6 +1179,178 @@ fn x_quote(c: &mut Cx) {
     text_wrap(wl::thought(days), wf(18.0, SEMI, Al::L).as_ref(), sf(18.0), sf(42.0), c.w - sf(18.0), c.h - sf(12.0), ink, 1.0);
 }
 
+/// Header of an online widget, and its message while there is nothing to list. True = the caller draws the list.
+fn online_head(c: &mut Cx, title: &str, credit: &str, chosen: bool, failed: bool, n: usize, none: &str) -> bool {
+    let r = c.wd() - 16.0;
+    c.t(title, 12.0, SEMI, Al::L, [16.0, 10.0, if credit.is_empty() { r } else { r - 84.0 }, 27.0], c.pal.text);
+    if n > 0 {
+        c.t(credit, 9.0, REG, Al::R, [r - 110.0, 12.0, r, 26.0], c.pal.sub);
+        return true;
+    }
+    let (head, sub) = match (chosen, failed) {
+        (false, _) => ("Choose what to show", "Click to open Widgets in Settings"),
+        (_, true) => ("No connection", "Trying again soon"),
+        _ => (none, ""),
+    };
+    let y = c.h / sf(1.0) / 2.0 - 12.0;
+    c.t(head, 14.0, SEMI, Al::L, [16.0, y, r, y + 20.0], c.pal.text);
+    c.t(sub, 11.0, REG, Al::L, [16.0, y + 20.0, r, y + 36.0], c.pal.sub);
+    c.bg = Some(if chosen { "wx:online".into() } else { "wx:weather_city".into() });
+    false
+}
+
+fn x_news(c: &mut Cx) {
+    let id = online_source(Feed::News);
+    let src = wl::NEWS.iter().find(|n| n.0 == id);
+    let now = unix_now();
+    let (list, failed) = if c.preview {
+        let s = |t: &str, m: i64| wl::Story { title: t.into(), link: String::new(), at: now - m * 60 };
+        (vec![s("City opens its new riverside park to the public", 8), s("Researchers map a coral reef in record detail", 42), s("Night train returns after eleven years", 130)], false)
+    } else {
+        if src.is_some() {
+            feed_want(Feed::News);
+        }
+        let e = extra();
+        (if e.news.of == id { e.news.list.clone() } else { Vec::new() }, e.news.failed)
+    };
+    let title = src.map_or("News", |s| s.1);
+    if !online_head(c, title, "Click to read", src.is_some() || c.preview, failed, list.len(), "Getting the news\u{2026}") {
+        return;
+    }
+    let r = c.wd() - 16.0;
+    let rows = (((c.h / sf(1.0)) - 34.0) / 37.0).floor().max(1.0) as usize;
+    for (i, s) in list.iter().take(rows).enumerate() {
+        let y = 32.0 + i as f32 * 37.0;
+        fill_rr(sf(16.0), sf(y + 3.0), sf(18.5), sf(y + 30.0), sf(1.2), col(RED), 1.0);
+        text_wrap(&s.title, wf(11.5, SEMI, Al::L).as_ref(), sf(26.0), sf(y), sf(r - 42.0), sf(y + 33.0), c.pal.text, 1.0);
+        if s.at > 0 {
+            c.t(&wl::age_text(now - s.at), 10.0, REG, Al::R, [r - 40.0, y + 1.0, r, y + 15.0], c.pal.sub);
+        }
+        c.hit(rf(sf(10.0), sf(y - 1.0), sf(r + 6.0), sf(y + 34.0)), format!("wx:web:{}", s.link));
+    }
+}
+
+fn x_stocks(c: &mut Cx) {
+    let set = online_source(Feed::Stocks);
+    let chosen = !wl::stock_list(&set).is_empty();
+    let (list, failed) = if c.preview {
+        let q = |n: &str, price: f64, pct: f64, l: [f32; 6]| Quote { sym: n.into(), name: n.into(), price, pct, line: l.to_vec() };
+        (vec![q("Market index", 7412.35, 0.84, [1.0, 1.4, 1.2, 2.0, 2.4, 3.0]), q("Example Bank", 5975.0, -0.42, [3.0, 2.6, 2.8, 2.0, 1.6, 1.2]), q("Telecom", 3120.0, 1.3, [1.0, 1.1, 1.8, 1.6, 2.2, 2.9])], false)
+    } else {
+        if chosen {
+            feed_want(Feed::Stocks);
+        }
+        let e = extra();
+        (if e.stocks.of == set { e.stocks.list.clone() } else { Vec::new() }, e.stocks.failed)
+    };
+    let title = wl::MARKETS.iter().find(|m| m.0 == set).map_or("Markets", |m| m.1);
+    let small = c.wd() < 200.0;
+    if !online_head(c, title, if small { "" } else { "Yahoo Finance" }, chosen || c.preview, failed, list.len(), "Getting prices\u{2026}") {
+        return;
+    }
+    let r = c.wd() - 16.0;
+    let step = if small || c.h < sf(200.0) { 38.0 } else { 46.0 };
+    let rows = (((c.h / sf(1.0)) - 32.0) / step).floor().max(1.0) as usize;
+    for (i, q) in list.iter().take(rows).enumerate() {
+        let y = 31.0 + i as f32 * step;
+        let up = q.pct >= 0.0;
+        let tint = col(match (up, dark_now()) {
+            (true, true) => GREEN,
+            (true, false) => 0x1E8E3E,
+            (false, _) => 0xE5484D,
+        });
+        let sign = if up { "+" } else { "\u{2212}" };
+        let change = format!("{sign}{:.2}%", q.pct.abs());
+        c.t(&q.name, 12.0, SEMI, Al::L, [16.0, y, if small { r - 48.0 } else { r - 156.0 }, y + 17.0], c.pal.text);
+        if small {
+            c.t(&wl::price_text(q.price), 10.5, REG, Al::L, [16.0, y + 15.0, r, y + 30.0], c.pal.sub);
+            c.t(&change, 10.5, SEMI, Al::R, [r - 56.0, y + 1.0, r, y + 16.0], tint);
+            continue;
+        }
+        if q.name != q.sym {
+            c.t(&q.sym, 10.0, REG, Al::L, [16.0, y + 15.0, r - 156.0, y + 30.0], c.pal.sub);
+        }
+        spark([sf(r - 148.0), sf(y + 5.0), sf(r - 82.0), sf(y + 27.0)], &q.line, tint);
+        c.t(&wl::price_text(q.price), 12.0, SEMI, Al::R, [r - 78.0, y, r, y + 17.0], c.pal.text);
+        c.t(&change, 10.5, SEMI, Al::R, [r - 78.0, y + 15.0, r, y + 30.0], tint);
+        c.hit(rf(sf(10.0), sf(y - 2.0), sf(r + 6.0), sf(y + 32.0)), format!("wx:web:https://finance.yahoo.com/quote/{}", wl::symbol_url(&q.sym)));
+    }
+}
+
+/// A line over its own range, filling the box.
+fn spark(r: [f32; 4], v: &[f32], c: D2D1_COLOR_F) {
+    if v.len() < 2 {
+        return;
+    }
+    let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |a, x| (a.0.min(*x), a.1.max(*x)));
+    let span = (hi - lo).max(hi.abs() * 1e-6).max(f32::MIN_POSITIVE);
+    let at = |i: usize, y: f32| (r[0] + (r[2] - r[0]) * i as f32 / (v.len() - 1) as f32, r[3] - (r[3] - r[1]) * (y - lo) / span);
+    let line: Vec<(f32, f32)> = v.iter().enumerate().map(|(i, y)| at(i, *y)).collect();
+    path(&line, sf(1.6), c, false);
+}
+
+fn x_sports(c: &mut Cx) {
+    let id = online_source(Feed::Sports);
+    let league = wl::LEAGUES.iter().find(|l| l.0 == id);
+    let now = unix_now();
+    let (list, failed) = if c.preview {
+        let g = |a: &str, x: &str, b: &str, y: &str, state, note: &str| Game { side: [(a.into(), x.into()), (b.into(), y.into())], at: now + 7200, state, note: note.into() };
+        (vec![g("Harbour", "2", "United", "1", 1, "63'"), g("Rovers", "", "City", "", 0, ""), g("Athletic", "0", "Lions", "3", 2, "FT")], false)
+    } else {
+        if league.is_some() {
+            feed_want(Feed::Sports);
+        }
+        let e = extra();
+        (if e.sports.of == id { e.sports.list.clone() } else { Vec::new() }, e.sports.failed)
+    };
+    let loaded = extra().sports.of == id;
+    if !online_head(c, league.map_or("Sports", |l| l.1), "ESPN", league.is_some() || c.preview, failed, list.len(), if loaded { "No games right now" } else { "Getting scores\u{2026}" }) {
+        return;
+    }
+    let r = c.wd() - 16.0;
+    let rows = (((c.h / sf(1.0)) - 32.0) / 38.0).floor().max(1.0) as usize;
+    for (i, g) in list.iter().take(rows).enumerate() {
+        let y = 31.0 + i as f32 * 38.0;
+        fill_rr(sf(12.0), sf(y), c.w - sf(12.0), sf(y + 34.0), sf(9.0), fade(c.pal.text, 0.06), 1.0);
+        let mid = c.wd() / 2.0;
+        c.t(&g.side[0].0, 12.0, SEMI, Al::R, [20.0, y + 8.0, mid - 38.0, y + 26.0], c.pal.text);
+        c.t(&g.side[1].0, 12.0, SEMI, Al::L, [mid + 38.0, y + 8.0, r - 4.0, y + 26.0], c.pal.text);
+        let (top, sub, tint) = match g.state {
+            0 => {
+                let (h, m, day) = local_time(g.at);
+                (clock_text(h, m), day, c.pal.sub)
+            }
+            1 => (format!("{} \u{2013} {}", g.side[0].1, g.side[1].1), g.note.clone(), col(RED)),
+            _ => (format!("{} \u{2013} {}", g.side[0].1, g.side[1].1), g.note.clone(), c.pal.sub),
+        };
+        c.t(&top, if g.state == 0 { 12.0 } else { 14.0 }, BOLD, Al::C, [mid - 38.0, y + 2.0, mid + 38.0, y + 20.0], c.pal.text);
+        c.t(&sub, 9.5, SEMI, Al::C, [mid - 38.0, y + 18.0, mid + 38.0, y + 32.0], tint);
+    }
+    c.bg = Some("wx:online".into());
+}
+
+/// Local hour, minute, and "Today" / "Tomorrow" / "Fri 25" for a Unix time.
+fn local_time(unix: i64) -> (i32, i32, String) {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let ticks = ((unix + 11_644_473_600) * 10_000_000) as u64;
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut t) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // SAFETY: local structures.
+    let now = unsafe {
+        let _ = FileTimeToSystemTime(&ft, &mut utc);
+        let _ = SystemTimeToTzSpecificLocalTime(None, &utc, &mut t);
+        GetLocalTime()
+    };
+    let d = |t: &SYSTEMTIME| wl::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
+    let day = match d(&t) - d(&now) {
+        0 => "Today".to_string(),
+        1 => "Tomorrow".to_string(),
+        _ => format!("{} {}", wday(t.wDayOfWeek as i32, false), t.wDay),
+    };
+    (t.wHour as i32, t.wMinute as i32, day)
+}
+
 fn x_notifs(c: &mut Cx) {
     let list: Vec<(String, String)> = if c.preview {
         [("Mail", "Design review moved to 14:00"), ("Messages", "See you at the station"), ("Calendar", "Dentist tomorrow")]
@@ -1214,14 +1389,12 @@ fn run_own(exe: &str, arg: Option<&str>) {
     }
 }
 
-/// Open a text file in Notepad, creating it with `first` when it isn't there.
+/// Open a text file in the chosen text editor, creating it with `first` when it isn't there.
 fn edit_text(path: &str, first: &str) {
     if !std::path::Path::new(path).is_file() {
         let _ = std::fs::write(path, first);
     }
-    if std::path::Path::new(&format!("{}\\aethernotepad.exe", DIR.borrow())).is_file() {
-        run_own("aethernotepad.exe", Some(path));
-    } else {
+    if !crate::apps::edit_text(path) {
         shell_open(path);
     }
 }
@@ -1281,6 +1454,18 @@ fn wx_action(a: &str) -> bool {
         "notifs" => super::notch::notch_open_notifications(),
         "weather_city" => open_aether_settings(Some("--page=widgets")),
         "weather_open" => feed_refresh(Feed::Weather),
+        "online" => {
+            for f in [Feed::News, Feed::Stocks, Feed::Sports] {
+                if wg_visible(f.widget()) {
+                    feed_refresh(f);
+                }
+            }
+        }
+        "web" => {
+            if wl::web_link(rest) {
+                shell_open(rest);
+            }
+        }
         "tog" => match rest {
             "wifi" => {
                 super::qs::rad_start(1, RAD_WIFI.get() != 1);

@@ -4,5 +4,6 @@
 
 fn main() {
     aether_rs::crash::install_crash_hook("aetherfiles");
+    aether_rs::text_edit::install();
     std::process::exit(aether_rs::files::frame::fm_main());
 }
