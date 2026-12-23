@@ -6,7 +6,6 @@ use windows::Win32::System::SystemServices::{
     APPCOMMAND_MEDIA_NEXTTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE, APPCOMMAND_MEDIA_PREVIOUSTRACK,
     APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP,
 };
-use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, CreateThread, RegisterWaitForSingleObject, Sleep, UnregisterWait,
     WaitForSingleObject, INFINITE, THREAD_CREATION_FLAGS, WT_EXECUTEONLYONCE,
@@ -127,9 +126,7 @@ pub fn on_timer(id: i32) {
                     }
                     unsafe {
                         windows::Win32::System::Com::CoFreeUnusedLibraries();
-                        if let Ok(heap) = GetProcessHeap() {
-                            HeapCompact(heap, HEAP_FLAGS(0));
-                        }
+                        crate::log::trim_heaps();
                     }
                 }
             }
@@ -145,10 +142,8 @@ pub fn on_timer(id: i32) {
             }
             unsafe {
                 windows::Win32::System::Com::CoFreeUnusedLibraries();
-                if let Ok(heap) = GetProcessHeap() {
-                    HeapCompact(heap, HEAP_FLAGS(0));
-                }
             }
+            crate::log::trim_heaps();
             deactivate_native_start_processes();
         }
         T_START_TRIM => {

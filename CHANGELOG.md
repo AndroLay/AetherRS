@@ -18,6 +18,13 @@ All notable changes to **AetherRS** are documented in this file.
 - The desktop keeps the icons of unchanged files instead of reading all of them again, and the taskbar remembers the icons of apps it has seen.
 - Anything that still blocks for a quarter second is noted in boot.log ("stall").
 
+### Less work in the background
+- New notifications are found with a tiny query. Before, reading the list changed Windows' database, which triggered the next read a few seconds later, all day long. New notifications also show sooner.
+- The app list for Start is read again when something is installed or Start opens, not every minute.
+- Memory is given back after a panel closes, including Windows' own heap caches, in the taskbar and the apps.
+- File Explorer loads its sidebar and the folder at the same time, so its window shows sooner.
+- Volume Mixer redraws only when a volume changes.
+
 ### Widgets
 - 27 new desktop widgets, 35 in total: analog and world clocks, focus timer, today, this week, up next, year progress, CPU, memory, GPU, network, storage, battery ring, this PC, to do, sticky note, folders, recent files, Recycle Bin, notifications, mini player, photos, sound, quick controls, weather, moon phase and a daily thought.
 - New gallery with sections, scrolling and a picture of every widget as it will look. Adding one finds free space, leaves the others where they are, and says so when there is no room.

@@ -238,6 +238,8 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
             fm_navigate_to(&mut w, s, select);
         }
     }
+    let side = rc.borrow().sidebar;
+    crate::files::sidebar::settle(side, 200);
     // The first window returns to where the last one was closed; further ones cascade from Windows' default.
     let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::picker::active();
     if !(own && WINS.borrow().len() == 1 && crate::app_frame::restore_window(h, PLACE_KEY)) {

@@ -1486,11 +1486,6 @@ pub fn arm_clock() {
 /// Windows Memory Compression (`SetProcessWorkingSetSize(-1, -1)` causes severe compression/hard-fault
 /// thrashing on Windows 10/11).
 pub fn trim_working_set(_force: bool) {
-    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
     crate::shell::core_c4b::deactivate_native_start_processes();
-    unsafe {
-        if let Ok(heap) = GetProcessHeap() {
-            let _ = HeapCompact(heap, HEAP_FLAGS(0));
-        }
-    }
+    crate::log::trim_heaps();
 }

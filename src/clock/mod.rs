@@ -852,12 +852,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         st.cv = None;
                     }
                 });
-                if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
-                    let _ = windows::Win32::System::Memory::HeapCompact(
-                        heap,
-                        windows::Win32::System::Memory::HEAP_FLAGS(0),
-                    );
-                }
+                crate::log::trim_heaps();
                 return LRESULT(0);
             }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;

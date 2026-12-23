@@ -1020,6 +1020,30 @@ fn preload(h: HWND, row: i32) {
 
 /// Build the tree again but keep the branches the user opened or closed. Never called with the state borrowed.
 fn rebuild_roots(h: HWND) {
+    load_roots(h, 200);
+}
+
+/// Wait (briefly) for the sidebar started by `create`, so a new window shows complete.
+pub(crate) fn settle(h: HWND, wait_ms: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+    let key = h.0 as isize;
+    if h.0.is_null() {
+        return;
+    }
+    loop {
+        let ready = LATE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| matches!(l, Late::Roots { h, .. } if *h == key));
+        if ready {
+            take_late(h);
+            return;
+        }
+        if STATES.borrow().get(&key).is_none_or(|st| !st.roots.is_empty()) || std::time::Instant::now() >= end {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+fn load_roots(h: HWND, wait_ms: u64) {
     fn key(parent: &str, n: &TreeNode) -> String {
         // Tag labels carry a count that changes; their path does not.
         format!("{parent}/{}", n.path.as_deref().unwrap_or(&n.label))
@@ -1053,7 +1077,7 @@ fn rebuild_roots(h: HWND) {
         None => return,
     };
     let key = h.0 as isize;
-    let done = off_thread(h, 200, move || {
+    let done = off_thread(h, wait_ms, move || {
         let mut roots = build_roots();
         apply(&mut roots, "", &open);
         resolve_icons(&mut roots, &mut himl);
@@ -1774,7 +1798,8 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
         };
         rebuild_flat(&mut st);
         STATES.borrow_mut().insert(h.0 as isize, st);
-        rebuild_roots(h);
+        // The folder view loads meanwhile; `settle` collects the result just before the window shows.
+        load_roots(h, 0);
         crate::files::navdrop::register(h, true);
         check_pins(h);
     }
