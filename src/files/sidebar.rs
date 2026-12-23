@@ -619,6 +619,9 @@ fn known_pins() -> Vec<String> {
 }
 
 fn check_pins(h: HWND) {
+    if cfg!(test) {
+        return; // on a PC that never saved its pins this loads the real folders into a test's tree
+    }
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     let h = h.0 as isize;
     std::thread::spawn(move || {

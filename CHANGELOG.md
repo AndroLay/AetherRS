@@ -8,8 +8,15 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Text boxes
 - Every text box now knows the usual shortcuts: Ctrl+A, Ctrl+Backspace and Ctrl+Delete for a whole word, Ctrl+Left/Right, Shift with the arrows to select, Ctrl+C/X/V, Ctrl+Z/Y. This covers the ones AetherRS draws itself (Start, Settings, Open With, emoji panel, quick note, Calculator's formulas, Quick Settings) and Windows' own, including the one for renaming a file. Passwords and PINs are never copied.
-- **Notepad**: letters show as they are typed. They used to stay invisible until the window was drawn again, and long files got slower with every key.
-- **Text editor** (Settings › Apps): notes, lists and text files can open in Quillpad instead of AetherRS Notepad.
+
+### Notepad
+- **All new**, grown out of the author's own editor Quillpad: Markdown with a live preview, 28 color themes, a command palette (Ctrl+K), a quick switcher for recent files (Ctrl+P), focus mode, line numbers, export to HTML, and a comparison with the saved file (Ctrl+D). By default it looks like the rest of AetherRS, light or dark.
+- Letters show as they are typed. In the old Notepad they could stay invisible until the window was drawn again.
+- Notes and unsaved changes are kept without asking and come back at the next start. A file itself changes only when you save it; "Save files while typing" in Notepad's settings changes that.
+- Everything careful stays: encodings (UTF-8, UTF-16, ANSI) and line endings are kept, files are saved through a temporary file, and Match case, Whole word, Go to line (Ctrl+G), time and date (F5) and the actions for AI agents work as before.
+
+### Snipping Tool
+- A new screenshot showed up as an empty window when the folder is synced, because OneDrive still had the file open. The Snipping Tool, Photos and Paint now read pictures that are in use, and say so when a picture can't be opened.
 
 ### File Explorer
 - **Search inside files** finds words in Word, Excel, PowerPoint and OpenDocument files, e-books, Markdown, code, JSON and logs, also without the Windows Search service. Files that are only in the cloud are not downloaded; the status bar says how many were left out.

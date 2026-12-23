@@ -1389,7 +1389,7 @@ fn run_own(exe: &str, arg: Option<&str>) {
     }
 }
 
-/// Open a text file in the chosen text editor, creating it with `first` when it isn't there.
+/// Open a text file in Notepad, creating it with `first` when it isn't there.
 fn edit_text(path: &str, first: &str) {
     if !std::path::Path::new(path).is_file() {
         let _ = std::fs::write(path, first);

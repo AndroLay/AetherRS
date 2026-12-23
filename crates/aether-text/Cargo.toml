@@ -1,0 +1,9 @@
+[package]
+name = "aether-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Text buffer with undo, search, diff and a Markdown parser for AetherRS Notepad; no dependencies"
+
+[dependencies]
