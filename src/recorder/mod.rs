@@ -97,9 +97,16 @@ impl Fonts {
     }
 }
 
+/// Shown when the recordings go to the other folder.
+pub const BLOCKED: &str = "Windows Security protects your Documents folder. Recordings are saved in the AetherRS folder instead.";
+
 struct App {
     h: HWND,
     dir: PathBuf,
+    /// Second choice, see `files::spare_folder`.
+    spare: Option<PathBuf>,
+    /// The last recording went there.
+    in_spare: bool,
     /// `--no-hw`: tone instead of the microphone, silent playback.
     test: bool,
     dark: bool,
@@ -165,7 +172,7 @@ pub fn trouble_text(t: Trouble, kept: bool) -> (&'static str, bool) {
         Trouble::NotAllowed => ("Windows doesn't let desktop apps use the microphone.", true),
         Trouble::Lost if kept => ("The microphone was disconnected. The recording until then is saved.", false),
         Trouble::Lost => ("The microphone was disconnected.", false),
-        Trouble::File => ("The recording couldn't be saved. Check the free space of the drive.", false),
+        Trouble::File => ("The recording couldn't be saved. The drive may be full or the folder protected.", false),
         Trouble::Other(_) => ("The microphone couldn't be started. Another app may be using it.", false),
     }
 }
@@ -227,7 +234,7 @@ impl App {
     /// Read the folder again and keep the chosen recording.
     fn refresh(&mut self, choose: Option<PathBuf>) {
         let want = choose.or_else(|| self.item().map(|i| i.path.clone()));
-        let mut new = files::list(&self.dir);
+        let mut new = files::list_all(&self.dir, self.spare.as_deref());
         for n in &mut new {
             n.seconds = self.items.iter().find(|o| o.path == n.path && o.when == n.when).and_then(|o| o.seconds);
         }
@@ -372,12 +379,17 @@ impl App {
             p.pause();
         }
         self.note = None;
-        if std::fs::create_dir_all(&self.dir).is_err() {
+        let Some(to) = files::place(&self.dir, self.spare.as_deref()) else {
+            crate::log::log(&format!("sound recorder: no folder can be written ({})", self.dir.display()));
             self.note = Some((trouble_text(Trouble::File, false).0.into(), false));
             return self.redraw();
+        };
+        self.in_spare = to != self.dir;
+        if self.in_spare {
+            self.note = Some((BLOCKED.into(), false));
         }
         let from = if self.test { Source::Tone } else { Source::Mic(self.mic.clone()) };
-        self.rec = Some(Recording::start(&files::free_name(&self.dir), from));
+        self.rec = Some(Recording::start(&files::free_name(&to), from));
         self.saving = false;
         self.sync_timer();
         self.redraw();
@@ -747,7 +759,7 @@ fn act(h: HWND, hit: Hit) {
             }
         }
         Hit::Folder => {
-            if let Some(dir) = with(|a| a.dir.to_string_lossy().into_owned()) {
+            if let Some(dir) = with(|a| a.spare.as_ref().filter(|_| a.in_spare).unwrap_or(&a.dir).to_string_lossy().into_owned()) {
                 if !crate::shell_ipc::ask_shell_open(&dir) {
                     open(&dir);
                 }
@@ -1016,7 +1028,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
 pub fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let test = args.iter().any(|a| a == "--no-hw");
-    let dir = args.iter().find_map(|a| a.strip_prefix("--folder=")).map(PathBuf::from).unwrap_or_else(files::folder);
+    let own = args.iter().find_map(|a| a.strip_prefix("--folder=")).map(PathBuf::from);
+    let spare = if own.is_none() { files::spare_folder() } else { None };
+    let dir = own.unwrap_or_else(files::folder);
     let class = to_wide_z(CLASS);
     // SAFETY: standard window start-up on the UI thread.
     unsafe {
@@ -1065,6 +1079,8 @@ pub fn run() -> i32 {
             *a.borrow_mut() = Some(Box::new(App {
                 h,
                 dir,
+                in_spare: false,
+                spare,
                 test,
                 dark,
                 scale,

@@ -24,6 +24,25 @@ impl Drop for Dir {
     }
 }
 
+/// A folder that can't be written must not cost a recording: it goes to the other one, and the list shows both.
+#[test]
+fn a_protected_folder_is_not_the_end() {
+    use aether_rs::recorder::files::{list_all, place};
+    let d = Dir::new("place");
+    let (good, spare) = (d.0.join("Docs"), d.0.join("Spare"));
+    assert_eq!(place(&good, Some(&spare)), Some(good.clone()));
+    assert!(!spare.exists(), "the other folder is only made when it is needed");
+    assert_eq!(std::fs::read_dir(&good).unwrap().count(), 0, "nothing is left behind");
+    // A file in its place: no folder can be made there.
+    let bad = d.0.join("blocked");
+    std::fs::write(&bad, b"x").unwrap();
+    assert_eq!(place(&bad, Some(&spare)), Some(spare.clone()));
+    assert_eq!(place(&bad, None), None);
+    std::fs::write(good.join("One.m4a"), b"1").unwrap();
+    std::fs::write(spare.join("Two.m4a"), b"2").unwrap();
+    assert_eq!(list_all(&good, Some(&spare)).len(), 2);
+}
+
 fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     let t = Instant::now();
     while !ok() {

@@ -31,6 +31,40 @@ pub fn folder() -> PathBuf {
         .join("Sound Recordings")
 }
 
+/// Used when Windows doesn't let us write to Documents: "Controlled folder access" protects it, also inside OneDrive.
+pub fn spare_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AetherRS").join("Sound Recordings"))
+}
+
+/// Can a file be made in `dir`? The folder is created when it is missing.
+fn usable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!("~aether-{}.tmp", std::process::id()));
+    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    if ok {
+        let _ = std::fs::remove_file(&probe);
+    }
+    ok
+}
+
+/// Where the next recording goes: `dir`, or `spare` when `dir` can't be written. None = neither works.
+pub fn place(dir: &Path, spare: Option<&Path>) -> Option<PathBuf> {
+    if usable(dir) {
+        return Some(dir.to_path_buf());
+    }
+    spare.filter(|s| usable(s)).map(Path::to_path_buf)
+}
+
+/// Recordings in both folders, newest first.
+pub fn list_all(dir: &Path, spare: Option<&Path>) -> Vec<Item> {
+    let mut v = list(dir);
+    v.extend(spare.map(list).unwrap_or_default());
+    v.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
+    v
+}
+
 /// Recordings in `dir`, newest first.
 pub fn list(dir: &Path) -> Vec<Item> {
     let mut v: Vec<Item> = std::fs::read_dir(dir)
