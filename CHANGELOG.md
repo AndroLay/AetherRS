@@ -16,6 +16,16 @@ All notable changes to **AetherRS** are documented in this file.
 - Removing AetherRS has a page of its own that asks first.
 - Works with the keyboard alone, and stands still when animations are switched off in Windows.
 
+### New look of AetherRS Settings
+- The same sky as in the installer: Home greets you with the flying kite and says how AetherRS is doing. The light theme has a morning sky.
+- A small desktop on Appearance, Taskbar, Notch and Widgets shows every change at once, with your own wallpaper.
+- Calmer: line icons, soft cards, no title bar, and pictures for the three ways AetherRS can run. Every setting is where it was.
+- The sky moves only while you use Home, and rests on battery saver and when animations are off.
+- The switch for the Spotify launcher is gone.
+- Smooth on every screen: the graphics card draws the window, in step with 60, 120 or more pictures a second. Before, scrolling reached about 20 to 40.
+- Messages rise from the bottom with a sign that is drawn, choices and pages glide, and the scrollbar can be dragged.
+- The state of AetherRS at the lower left shows its memory and leads to Home.
+
 ### Added
 - Notch: downloads of any browser and of Steam, with speed, percentage and time left, and buttons to open the finished file or its folder. Other programs that show progress on their taskbar button appear there too.
 - Seven languages: English, Bahasa Indonesia, Deutsch, Español, Português (Brasil), Русский and 简体中文. Choose one in Settings › Appearance › Language. A language is one text file in the `lang` folder; texts without a translation stay in English.

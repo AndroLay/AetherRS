@@ -327,10 +327,6 @@ pub struct Item {
 pub enum Look {
     /// Buttons for up to three options, a dropdown for more.
     Auto,
-    /// Large previews of the light and dark theme.
-    ThemeTiles,
-    /// Large previews of the taskbar shapes.
-    BarTiles,
     /// Small pictures of the Alt+Tab styles.
     SwitchTiles,
     /// Color dots; the option value is `RRGGBB` or `R G B`.
@@ -574,7 +570,6 @@ pub fn pages() -> Vec<Page> {
                     def: "dark",
                     opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Same as Windows")],
                 })
-                .look(Look::ThemeTiles)
                 .i('\u{E793}'),
                 item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
                     def: "en",
@@ -630,7 +625,6 @@ pub fn pages() -> Vec<Page> {
                     def: "1",
                     opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic")],
                 })
-                .look(Look::BarTiles)
                 .i('\u{E90E}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
@@ -970,7 +964,6 @@ pub fn pages() -> Vec<Page> {
                 stop("CrossDeviceResume.exe", "Stop Resume from phone", "Continue phone apps on this PC").g("Save memory"),
                 stop("AppActions.exe", "Stop App actions", "Windows suggestions for files and pictures").g("Save memory"),
                 stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
-                stop("SpotifyLauncher.exe", "Stop the Spotify launcher", "Background launcher of Spotify").g("Save memory"),
                 act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
                 act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
             ],

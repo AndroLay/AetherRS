@@ -3,7 +3,7 @@
 //! Tes di `tests/stophosts.rs` memakai data in-memory. Nama kanonik dikembalikan sebagai `&str` (ASCII).
 
 /// Jumlah nama di whitelist (`W12STOP_COUNT`). Tipe `usize` karena dipakai sebagai ukuran array.
-pub const W12STOP_COUNT: usize = 8;
+pub const W12STOP_COUNT: usize = 7;
 /// Jumlah kemunculan yang dicatat per nama (`W12STOP_LIMIT`). Tipe `usize` karena dipakai sebagai ukuran array.
 pub const W12STOP_LIMIT: usize = 3;
 
@@ -24,7 +24,6 @@ pub const W12_STOP_NAME_TABLE: [&str; W12STOP_COUNT] = [
     "CrossDeviceResume.exe",
     "AppActions.exe",
     "SDXHelper.exe",
-    "SpotifyLauncher.exe",
 ];
 
 /// Huruf ASCII A..Z menjadi a..z; unit lain tidak diubah (`W12StopLower`).

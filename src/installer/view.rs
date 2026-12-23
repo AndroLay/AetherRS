@@ -7,9 +7,14 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 
-use super::sky::{at, linear, rgb, Moment, Sky, H, W};
 use super::InstallModules;
 use crate::lang::tr;
+use crate::sky::{at, linear, rgb, Moment, Scene, Sky, Words};
+
+/// The size of the window.
+pub const W: f32 = 900.0;
+pub const H: f32 = 560.0;
+const SCENE: Scene = Scene { left: 0.0, width: W, height: H, kite: (262.0, 292.0), zoom: 1.0, words: Words::Right, morning: false, ground: None };
 
 /// The column with the words.
 const X: f32 = 528.0;
@@ -236,7 +241,7 @@ impl View {
         unsafe { rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
         let across = |a, b| linear(rt, at(X, 0.0), at(X + COL, 0.0), &[(0.0, a, 1.0), (1.0, b, 1.0)]);
         Ok(Self {
-            sky: Sky::new(rt, factory)?,
+            sky: Sky::new(rt, factory, SCENE)?,
             fonts: Fonts { dw, all },
             fill: across(0x7B4DF3, 0x2E6AEE)?,
             danger: across(0xC93A55, 0xB02C5E)?,
@@ -307,7 +312,7 @@ impl View {
 
     pub fn draw(&self, st: &State) {
         self.hits.borrow_mut().clear();
-        self.sky.draw(&st.moment);
+        self.sky.draw(&st.moment, H);
         // Two passes: first how high the page is, then drawn in the middle of the window.
         let high = self.page(st, 0.0, 0.0, false);
         let e = st.entered.clamp(0.0, 1.0);
@@ -566,7 +571,7 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sky;
+    use crate::sky;
     use super::*;
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::*;
@@ -587,7 +592,7 @@ mod tests {
     #[test]
     fn every_page_is_whole() {
         let f = sky::factory().unwrap();
-        let (dc_rt, rt) = sky::on_dc(&f).unwrap();
+        let (dc_rt, rt) = sky::on_dc(&f, true).unwrap();
         unsafe {
             let dc = CreateCompatibleDC(None);
             let screen = GetDC(None);

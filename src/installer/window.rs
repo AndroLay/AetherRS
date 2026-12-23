@@ -17,9 +17,9 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::sky::{self, Moment};
-use super::view::{Hit, Page, State, View, SWITCHES};
+use super::view::{Hit, Page, State, View, H, SWITCHES, W};
 use super::{InstallModules, Language};
+use crate::sky::{self, Moment};
 use crate::wide::{pcw, to_wide_z};
 use aether_core::anim::exp_smooth;
 
@@ -65,6 +65,8 @@ struct App {
     /// Pixels per unit of the pages.
     scale: f32,
     last: Instant,
+    /// Something moves: pictures follow one another as fast as the screen shows them.
+    running: bool,
     speed: f32,
     /// Movement is switched off in Windows or AetherRS: everything still works, nothing floats.
     still: bool,
@@ -111,7 +113,7 @@ impl App {
         }
         let home = if start.again { Page::Update } else { Page::Start };
         Self {
-            hwnd, start, st, home, picked: false, factory, target: None, scale, last: Instant::now(), speed: 1.0,
+            hwnd, start, st, home, picked: false, factory, target: None, scale, last: Instant::now(), running: true, speed: 1.0,
             still: no_motion(), work: None, part: 0.0, tracking: false,
         }
     }
@@ -127,6 +129,10 @@ impl App {
             view.draw(&self.st);
             rt.EndDraw(None, None)
         };
+        if cfg!(debug_assertions) {
+            // For tests: how many pictures there were.
+            unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) + 1) };
+        }
         // The graphics card was reset or changed: a new target with the next picture.
         if ended.is_err() {
             self.target = None;
@@ -137,7 +143,7 @@ impl App {
         let mut r = RECT::default();
         unsafe { GetClientRect(self.hwnd, &mut r)? };
         let size = D2D_SIZE_U { width: r.right.max(1) as u32, height: r.bottom.max(1) as u32 };
-        let own = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_NONE };
+        let own = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY };
         let rt = unsafe { self.factory.CreateHwndRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES::default(), &own)? };
         unsafe { rt.SetDpi(96.0 * self.scale, 96.0 * self.scale) };
         let view = View::new(&rt.cast()?, &self.factory)?;
@@ -162,8 +168,10 @@ impl App {
     }
 
     fn wake(&mut self) {
-        self.last = Instant::now();
-        unsafe { SetTimer(Some(self.hwnd), T_FRAME, aether_core::anim::frame_ms(), None) };
+        if !self.running {
+            self.last = Instant::now();
+            self.running = true;
+        }
     }
 
     /// One step in time.
@@ -211,7 +219,7 @@ impl App {
         }
         let settled = before == (m.height, m.dim, m.glow, self.st.entered, self.st.lit, self.st.knobs);
         if self.still && settled && self.work.is_none() && !busy {
-            let _ = unsafe { KillTimer(Some(self.hwnd), T_FRAME) };
+            self.running = false;
         }
         if !unsafe { IsIconic(self.hwnd) }.as_bool() {
             self.draw();
@@ -506,6 +514,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = SetWindowPos(h, None, r.left, r.top, w, hi, SWP_NOZORDER | SWP_NOACTIVATE);
             return LRESULT(0);
         }
+        // While the window is moved, Windows takes the messages: a timer keeps the kite flying.
+        WM_ENTERSIZEMOVE => {
+            SetTimer(Some(h), T_FRAME, aether_core::anim::frame_ms(), None);
+        }
+        WM_EXITSIZEMOVE => {
+            let _ = KillTimer(Some(h), T_FRAME);
+        }
         WM_SIZE => {
             with(|a| {
                 a.target = None;
@@ -534,9 +549,45 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 fn measure(dpi: f32) -> (f32, i32, i32) {
     let mut work = RECT::default();
     let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
-    let room = ((work.right - work.left) as f32 / sky::W).min((work.bottom - work.top) as f32 / sky::H) * 0.96;
+    let room = ((work.right - work.left) as f32 / W).min((work.bottom - work.top) as f32 / H) * 0.96;
     let scale = if room > 0.3 { dpi.min(room) } else { dpi };
-    (scale, (sky::W * scale).round() as i32, (sky::H * scale).round() as i32)
+    (scale, (W * scale).round() as i32, (H * scale).round() as i32)
+}
+
+/// Messages, and pictures between them while something moves, each when the desktop has shown the one before.
+fn messages() {
+    let mut msg = MSG::default();
+    loop {
+        // SAFETY: messages of this thread; the rest only waits.
+        unsafe {
+            if with(|a| a.running) != Some(true) {
+                if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    return;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let begun = Instant::now();
+            let small = with(|a| {
+                a.tick();
+                IsIconic(a.hwnd).as_bool()
+            });
+            let waited = small == Some(false) && DwmFlush().is_ok();
+            let least = if small == Some(true) { 100 } else if waited { 2 } else { 8 };
+            let left = least - (begun.elapsed().as_millis() as i64).min(least);
+            if left > 0 {
+                MsgWaitForMultipleObjectsEx(None, left as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+    }
 }
 
 pub fn show(start: Start) -> i32 {
@@ -578,18 +629,18 @@ pub fn show(start: Start) -> i32 {
         let _ = SetWindowPos(hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
         // The first picture is there before the window is.
         with(App::draw);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        if cfg!(debug_assertions) && std::env::args().any(|a| a == "--aside") {
+            // A test looks at it: beside the screen, and it never takes the keyboard.
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize);
+            let _ = SetWindowPos(hwnd, None, -6000, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
     with(App::wake);
     aether_core::anim::boost_begin();
-    let mut msg = MSG::default();
-    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+    messages();
     aether_core::anim::boost_end();
     APP.with(|c| *c.borrow_mut() = None);
     0

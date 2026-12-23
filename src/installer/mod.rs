@@ -1,10 +1,8 @@
 //! AetherRS Per-User Installer & Uninstaller (`aethersetup.exe`).
-//! One window with a moving picture (`sky.rs`), few words (`view.rs`) and the work behind it (`window.rs`): installs/upgrades AetherRS in place under `%LOCALAPPDATA%\AetherRS`
+//! One window with a moving picture (`crate::sky`), few words (`view.rs`) and the work behind it (`window.rs`): installs/upgrades AetherRS in place under `%LOCALAPPDATA%\AetherRS`
 //! (or custom `--dir=<path>`), registers Settings > Apps > Installed apps (`HKCU\...\Uninstall\AetherRS`),
 //! records every installed file in `install-manifest.txt`, and supports full clean `--uninstall` rollback.
 
-mod kite;
-mod sky;
 mod view;
 mod window;
 

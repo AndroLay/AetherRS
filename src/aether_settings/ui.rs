@@ -1,14 +1,15 @@
 //! AetherRS Settings window: navigation + search on the left, grouped settings cards on the right,
-//! drawn with Direct2D/DirectWrite. Changes are saved to settings.ini immediately and the shell is asked to reload.
+//! drawn by the graphics card (`gpu.rs`), with the sky and the small desktop from `scene.rs`. Changes are saved to settings.ini immediately and the shell is asked to reload.
 
-use super::canvas::{Canvas, Font};
+use super::gpu::{Canvas, Font};
 use super::model::{self, Item, Kind, Look, ModuleId, Page, Store};
+use super::scene::{self, Backdrop, Hero, Wallpaper, GROUND};
 use std::cell::RefCell;
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::Dwm::{DwmGetColorizationColor, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, MonitorFromRect, FW_NORMAL, FW_SEMIBOLD, HDC, MONITOR_DEFAULTTONULL, PAINTSTRUCT};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetColorizationColor, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, MonitorFromRect, FW_NORMAL, FW_SEMIBOLD, MONITOR_DEFAULTTONULL, PAINTSTRUCT};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
@@ -17,36 +18,41 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("AetherRSSettings");
-const NAV_W: f32 = 268.0;
+const NAV_W: f32 = 240.0;
+/// Height of the window buttons; the window is moved by the free space beside them.
+const TITLE_H: f32 = 36.0;
 const ROW_H: f32 = 64.0;
 const HEAD_H: f32 = 46.0;
 const RESET_H: f32 = 64.0;
-const HERO_H: f32 = 96.0;
-const LINKS_H: f32 = 60.0;
-const MODES_H: f32 = 112.0;
+const HERO_H: f32 = 238.0;
+const STAGE_H: f32 = 214.0;
+const MODES_H: f32 = 152.0;
 const TILE_H: f32 = 84.0;
 const DROP_ROW: f32 = 36.0;
 const SECTION_GAP: f32 = 10.0;
-const CONTENT_TOP: f32 = 96.0;
-const TOGGLE_MS: f32 = 150.0;
-const DROP_MS: f32 = 130.0;
-const VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"));
+/// Where the rows of a page begin; on Home they begin under the sky and move over it.
+const CONTENT_TOP: f32 = 116.0;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How long a page or a list takes to come in.
+const COME_IN_MS: f32 = 240.0;
 /// How an AetherRS module lives next to its Windows counterpart (index = `ModuleMode::as_index`).
 const MODE_LABELS: [&str; 2] = ["Replaces Windows", "Side by side"];
-/// Home shortcuts: page id and label.
-const LINKS: [(&str, &str); 4] = [("appearance", "Theme"), ("dock", "Taskbar"), ("widgets", "Widgets"), ("apps", "Apps")];
-/// Mode cards on Home (index = Smart RAM preset): glyph, title, description.
-const MODE_CARDS: [(char, &str, &str); 3] = [
-    ('\u{E945}', "AetherRS only", "Uses the least memory. Replaces the desktop."),
-    ('\u{E89F}', "Side by side", "AetherRS and the Windows desktop run together."),
-    ('\u{E977}', "Windows only", "Turns AetherRS off and brings Windows back."),
+/// Pages that show the small desktop.
+const STAGED: [&str; 4] = ["appearance", "dock", "notch", "widgets"];
+/// Mode cards on Home (index = Smart RAM preset): title, description.
+const MODE_CARDS: [(&str, &str); 3] = [
+    ("AetherRS only", "Uses the least memory. Replaces the desktop."),
+    ("Side by side", "AetherRS and the Windows desktop run together."),
+    ("Windows only", "Turns AetherRS off and brings Windows back."),
 ];
 const T_STATUS: usize = 1;
-const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
 const T_ARM: usize = 4;
 const T_TRIM: usize = 5;
 const T_LIVE: usize = 6;
+const T_SKY: usize = 7;
+/// How often it looks whether the sky may move.
+const SKY_MS: u32 = 250;
 const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
@@ -64,16 +70,37 @@ enum Hit {
     DropItem(usize),
     /// Anywhere outside the open dropdown.
     DropClose,
-    /// Home shortcut to a page.
+    /// Button on Home that opens a page.
     Link(usize),
+    /// "Check for updates" on Home.
+    Update,
     Reset,
+    Min,
+    Max,
+    Close,
+    /// Scrollbar.
+    Bar,
+    /// State of AetherRS at the lower left.
+    Status,
+    Toast,
 }
 
-/// One display row: Home status, Home shortcuts, subheading, setting (page, item), or the page reset button.
+/// What an eased value belongs to: a kind, and up to two numbers.
+type Key = (u8, usize, usize);
+const HOT: u8 = 1;
+const NAV: u8 = 2;
+const CHOICE: u8 = 3;
+const SWITCH: u8 = 4;
+const KNOB: u8 = 5;
+const ROW: u8 = 6;
+const TOAST: u8 = 7;
+const CARD: u8 = 8;
+
+/// One display row: the sky on Home, the small desktop, subheading, setting (page, item), or the page reset button.
 #[derive(Clone, PartialEq)]
 enum Entry {
     Hero,
-    Links,
+    Stage,
     Head(String),
     Row(usize, usize),
     Reset,
@@ -101,9 +128,12 @@ struct Pal {
     on_accent: D2D1_COLOR_F,
     ok: D2D1_COLOR_F,
     bad: D2D1_COLOR_F,
+    /// What is chosen or on: from the first colour to the second.
+    glow: [D2D1_COLOR_F; 2],
 }
 
 struct Fonts {
+    big: Font,
     title: Font,
     h: Font,
     body: Font,
@@ -111,6 +141,7 @@ struct Fonts {
     group: Font,
     icon: Font,
     icon_s: Font,
+    cap: Font,
     center: Font,
     pill: Font,
 }
@@ -133,13 +164,28 @@ struct App {
     scroll_to: f32,
     anim_t: Option<std::time::Instant>,
     page_t0: Option<std::time::Instant>,
-    anim_boost: bool,
+    /// Something moves: pictures follow one another as fast as the screen shows them.
+    running: bool,
+    /// Values on their way to where they should be, by what they belong to. See `ease`.
+    eased: RefCell<std::collections::HashMap<Key, f32>>,
+    /// One of them has not arrived yet.
+    moving: std::cell::Cell<bool>,
+    /// Time since the last picture (s).
+    dt: std::cell::Cell<f32>,
+    painted: std::time::Instant,
+    /// The scrollbar is held at this distance from its upper end.
+    drag_bar: Option<f32>,
+    /// Upper end of the scrollbar's way, and how long the way is.
+    bar_at: std::cell::Cell<(f32, f32)>,
     focus: Option<usize>,
     kb_focus: bool,
     hot: Option<Hit>,
     drag_slider: Option<(usize, f32, f32)>,
     status: String,
     status_ok: bool,
+    /// The message is on screen, or coming; false = going.
+    toast_on: bool,
+    toast_at: std::time::Instant,
     reset_armed: bool,
     /// Entry and option waiting for a confirming second click.
     arm: Option<(usize, usize)>,
@@ -151,10 +197,17 @@ struct App {
     drop_t: Option<std::time::Instant>,
     /// Dropdown button of the open list, set while painting.
     drop_at: std::cell::Cell<D2D_RECT_F>,
-    /// Switch being animated: entry and start time.
-    tog: Option<(usize, std::time::Instant)>,
-    /// Memory in use and installed (GB).
-    mem: (f32, f32),
+    /// Memory AetherRS uses (MB).
+    mem: u32,
+    back: Option<Backdrop>,
+    /// The sky, while Home is on screen.
+    hero: Option<Hero>,
+    wallpaper: Wallpaper,
+    /// The sky may move now.
+    flies: bool,
+    /// It has not come to rest.
+    sky_moving: bool,
+    active: bool,
     /// Folder with the AetherRS programs, for their icons.
     dir: std::path::PathBuf,
     icons: RefCell<std::collections::HashMap<(&'static str, i32), HICON>>,
@@ -182,6 +235,11 @@ pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
 /// Longest text in the search box.
 const SEARCH_MAX: usize = 40;
 
+fn mix(a: D2D1_COLOR_F, b: D2D1_COLOR_F, k: f32) -> D2D1_COLOR_F {
+    let m = |x: f32, y: f32| x + (y - x) * k;
+    D2D1_COLOR_F { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
+}
+
 fn alpha(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { a: (c.a * a).clamp(0.0, 1.0), ..c }
 }
@@ -201,56 +259,57 @@ pub(crate) fn accent(dark: bool) -> D2D1_COLOR_F {
     rgb(r, g, b)
 }
 
+/// The colours of the logo. Settings always wears them; the desktop and the other apps follow the wallpaper.
 fn palette(dark: bool) -> Pal {
-    let (ar, ag, ab) = crate::app_frame::adaptive_accent(dark);
-    let (tr, tg, tb) = crate::app_frame::contrast_on_accent(ar, ag, ab);
-    let a = rgb(ar, ag, ab);
-    let on_a = rgb(tr, tg, tb);
     let white = |a: f32| D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a };
-    let ink = |a: f32| D2D1_COLOR_F { r: 0.06, g: 0.09, b: 0.16, a };
+    let ink = |a: f32| D2D1_COLOR_F { r: 0.13, g: 0.10, b: 0.36, a };
+    let hex = |c: u32| rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let glow = [hex(0x7B4DF3), hex(0x4B5FEC)];
     if dark {
         Pal {
-            bg: rgb(28, 29, 33),
-            nav_sel: white(0.085),
-            card: rgb(39, 40, 46),
-            card_hot: rgb(47, 48, 55),
+            bg: hex(GROUND[0]),
+            nav_sel: white(0.07),
+            card: white(0.055),
+            card_hot: white(0.085),
             hover: white(0.05),
-            btn: rgb(54, 56, 63),
-            btn_hot: rgb(64, 66, 74),
-            menu: rgb(46, 48, 55),
-            track: rgb(84, 87, 97),
-            knob: rgb(68, 71, 80),
-            field: rgb(31, 32, 37),
-            text: rgb(246, 247, 250),
-            sub: rgb(174, 180, 192),
-            faint: rgb(122, 128, 142),
-            line: white(0.075),
-            accent: a,
-            on_accent: on_a,
-            ok: rgb(108, 203, 95),
-            bad: rgb(255, 148, 160),
+            btn: white(0.085),
+            btn_hot: white(0.14),
+            menu: hex(0x1E1B35),
+            track: white(0.20),
+            knob: hex(0x3A3560),
+            field: white(0.07),
+            text: hex(0xF4F2FF),
+            sub: hex(0xB7B1D3),
+            faint: hex(0x837DA3),
+            line: white(0.085),
+            accent: hex(0x9A7BFF),
+            on_accent: white(1.0),
+            ok: hex(0x6FDC8C),
+            bad: hex(0xFF8FA3),
+            glow,
         }
     } else {
         Pal {
-            bg: rgb(243, 244, 248),
-            nav_sel: ink(0.07),
-            card: rgb(255, 255, 255),
-            card_hot: rgb(249, 250, 252),
-            hover: ink(0.035),
-            btn: rgb(250, 250, 252),
-            btn_hot: rgb(240, 242, 246),
-            menu: rgb(255, 255, 255),
-            track: rgb(196, 201, 212),
-            knob: rgb(255, 255, 255),
-            field: rgb(247, 248, 251),
-            text: rgb(22, 26, 34),
-            sub: rgb(88, 97, 113),
-            faint: rgb(140, 148, 162),
+            bg: hex(GROUND[1]),
+            nav_sel: ink(0.06),
+            card: white(0.82),
+            card_hot: white(1.0),
+            hover: ink(0.04),
+            btn: ink(0.055),
+            btn_hot: ink(0.10),
+            menu: white(1.0),
+            track: ink(0.18),
+            knob: white(1.0),
+            field: ink(0.055),
+            text: hex(0x1B1838),
+            sub: hex(0x5C577C),
+            faint: hex(0x8E89AC),
             line: ink(0.10),
-            accent: a,
-            on_accent: on_a,
-            ok: rgb(15, 138, 45),
-            bad: rgb(196, 43, 28),
+            accent: hex(0x6E45E8),
+            on_accent: white(1.0),
+            ok: hex(0x12853A),
+            bad: hex(0xC22B47),
+            glow,
         }
     }
 }
@@ -264,19 +323,21 @@ fn want_dark(store: &Store) -> bool {
     }
 }
 
-fn make_fonts(scale: f32) -> Fonts {
-    let (ui, disp, ic) = ("Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe Fluent Icons");
+fn make_fonts() -> Fonts {
+    let (ui, disp, ic) = (w!("Segoe UI Variable Text"), w!("Segoe UI Variable Display"), w!("Segoe Fluent Icons"));
     let (n, sb) = (FW_NORMAL.0 as i32, FW_SEMIBOLD.0 as i32);
     Fonts {
-        title: Font::new(disp, 28.0, sb, false, scale),
-        h: Font::new(disp, 19.0, sb, false, scale),
-        body: Font::new(ui, 14.0, n, false, scale),
-        small: Font::new(ui, 12.0, n, false, scale),
-        group: Font::new(ui, 14.0, sb, false, scale),
-        icon: Font::new(ic, 16.0, n, true, scale),
-        icon_s: Font::new(ic, 12.0, n, true, scale),
-        center: Font::new(ui, 13.0, n, true, scale),
-        pill: Font::new(ui, 12.5, sb, true, scale),
+        big: Font::new(disp, 33.0, sb, false),
+        title: Font::new(disp, 30.0, sb, false),
+        h: Font::new(disp, 19.0, sb, false),
+        body: Font::new(ui, 14.0, n, false),
+        small: Font::new(ui, 12.0, n, false),
+        group: Font::new(ui, 14.0, sb, false),
+        icon: Font::new(ic, 16.0, n, true),
+        icon_s: Font::new(ic, 12.0, n, true),
+        cap: Font::new(ic, 10.0, n, true),
+        center: Font::new(ui, 13.0, n, true),
+        pill: Font::new(ui, 12.5, sb, true),
     }
 }
 
@@ -327,7 +388,8 @@ impl App {
             let pg = &self.pages[self.page];
             if pg.id == "home" {
                 out.push(Entry::Hero);
-                out.push(Entry::Links);
+            } else if STAGED.contains(&pg.id) {
+                out.push(Entry::Stage);
             }
             for (i, it) in pg.items.iter().enumerate() {
                 if !it.group.is_empty() && it.group != last {
@@ -340,20 +402,22 @@ impl App {
                 out.push(Entry::Reset);
             }
         }
+        // A page whose first rows have no heading needs some room under the small desktop.
+        let pg_starts_plain = matches!(out.get(1), Some(Entry::Row(..)));
         let mut y = 0.0;
         let mut tops = Vec::with_capacity(out.len());
         let mut heights = Vec::with_capacity(out.len());
         for (n, e) in out.iter().enumerate() {
             let (h, after) = match e {
-                Entry::Hero => (HERO_H, 8.0),
-                Entry::Links => (LINKS_H, 0.0),
+                Entry::Hero => (HERO_H - 14.0, 0.0),
+                Entry::Stage => (STAGE_H, if pg_starts_plain { 14.0 } else { 0.0 }),
                 // The first heading sits right under the page title.
                 Entry::Head(_) => (if n == 0 { HEAD_H - 12.0 } else { HEAD_H }, 0.0),
                 Entry::Row(p, i) => {
                     let it = &self.pages[*p].items[*i];
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
-                        (_, Look::ThemeTiles | Look::BarTiles | Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
+                        (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         _ => (ROW_H, 0.0),
                     }
                 }
@@ -368,7 +432,7 @@ impl App {
         self.heights = heights;
         self.drop = None;
         self.arm = None;
-        self.tog = None;
+        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
         self.total_h = y;
         self.focus = None;
         self.reset_armed = false;
@@ -415,10 +479,11 @@ impl App {
         unsafe {
             let _ = GetClientRect(self.h, &mut rc);
         }
-        let ok = self.cv.as_ref().is_some_and(|c| c.w == rc.right.max(1) && c.h == rc.bottom.max(1));
-        if !ok {
+        let (w, h) = (rc.right.max(1), rc.bottom.max(1));
+        let fits = self.cv.as_mut().is_some_and(|c| (c.w == w && c.h == h) || c.resize(w, h));
+        if !fits {
             self.cv = None;
-            self.cv = Canvas::new(rc.right, rc.bottom, self.scale);
+            self.cv = Canvas::new(self.h, w, h, self.scale);
         }
     }
 
@@ -433,39 +498,128 @@ impl App {
     }
 
     fn view_h(&self) -> f32 {
-        (self.size().1 - CONTENT_TOP - 16.0).max(1.0)
+        (self.size().1 - self.top0() - 16.0).max(1.0)
     }
 
-    fn max_scroll(&self) -> f32 {
-        (self.total_h + 40.0 - self.view_h()).max(0.0)
+    fn at_home(&self) -> bool {
+        self.pages[self.page].id == "home" && !self.searching()
     }
 
+    /// Where the first entry begins when nothing is scrolled.
+    fn top0(&self) -> f32 {
+        if self.at_home() { 0.0 } else { CONTENT_TOP }
+    }
+
+    /// Someone can see the sky: Home, in front, not scrolled away.
+    fn sky_seen(&self) -> bool {
+        self.at_home() && self.active && self.scroll < HERO_H - TITLE_H && self.cv.is_some()
+    }
+
+    /// Start or stop looking after the sky, and let it go when Home is left.
+    fn sky_clock(&mut self) {
+        let home = self.at_home() && self.active;
+        if !self.at_home() {
+            self.hero = None;
+        }
+        if !home {
+            (self.flies, self.sky_moving) = (false, false);
+        }
+        // SAFETY: timer owned by this window.
+        unsafe {
+            if home {
+                let _ = SetTimer(Some(self.h), T_SKY, SKY_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.h), T_SKY);
+            }
+        }
+    }
+
+    fn sky_check(&mut self) {
+        self.flies = self.shell_ok && self.sky_seen() && aether_core::anim::is_enabled() && scene::may_move();
+    }
+
+    /// Whether the next picture is wanted right away: `Some(true)` as fast as the screen, `Some(false)` for the sky alone.
+    fn wants_picture(&self) -> Option<bool> {
+        if self.cv.is_none() {
+            None
+        } else if self.running {
+            Some(true)
+        } else {
+            (self.sky_moving || self.flies).then_some(false)
+        }
+    }
+
+    /// The next picture of what moves.
+    fn picture(&mut self) {
+        let more = self.anim_step();
+        self.paint();
+        self.running = more || self.moving.get();
+    }
+
+    /// A value that glides to `to`; `rate` = how briskly. The first time it is there at once.
+    fn ease(&self, key: Key, to: f32, rate: f32) -> f32 {
+        self.ease_from(key, to, to, rate)
+    }
+
+    /// The same, coming from `start` the first time.
+    fn ease_from(&self, key: Key, start: f32, to: f32, rate: f32) -> f32 {
+        if !aether_core::anim::is_enabled() {
+            return to;
+        }
+        let mut all = self.eased.borrow_mut();
+        let v = all.entry(key).or_insert(start);
+        *v = aether_core::anim::exp_smooth(*v, to, rate, self.dt.get());
+        // Half a hundredth is less than anyone sees, also of a position on the screen.
+        if (*v - to).abs() < 0.005 * to.abs().max(1.0).min(40.0) {
+            *v = to;
+        } else {
+            self.moving.set(true);
+        }
+        *v
+    }
+
+    /// 0..1: how much something is lit by the pointer.
+    fn heat(&self, h: Hit) -> f32 {
+        let (a, b) = match h {
+            Hit::Nav(i) => (i, 1),
+            Hit::Link(i) => (i, 2),
+            Hit::Drop(e) => (e, 3),
+            Hit::DropItem(o) => (o, 4),
+            Hit::Slider(e, ..) => (e, 5),
+            Hit::Opt(e, o) => (e, 100 + o),
+            Hit::Search => (0, 6),
+            Hit::Update => (0, 7),
+            Hit::Reset => (0, 8),
+            Hit::Min => (0, 9),
+            Hit::Max => (0, 10),
+            Hit::Close => (0, 11),
+            Hit::Bar => (0, 12),
+            Hit::Status => (0, 13),
+            Hit::Toast => (0, 14),
+            Hit::Row(e) => (e, 15),
+            Hit::DropClose => (0, 16),
+        };
+        let on = match (h, self.hot) {
+            (Hit::Slider(e, ..), Some(Hit::Slider(j, ..))) => e == j,
+            (h, hot) => hot == Some(h),
+        };
+        self.ease((HOT, a, b), f32::from(on), 20.0)
+    }
+
+    /// Things start to move.
     fn kick_anim(&mut self) {
         if !aether_core::anim::is_enabled() {
             self.scroll = self.scroll_to;
             self.page_t0 = None;
-            self.tog = None;
             self.drop_t = None;
+            redraw_soon(self.h);
             return;
         }
-        if self.anim_t.is_none() {
-            self.anim_t = Some(std::time::Instant::now());
-        }
-        if !self.anim_boost {
-            self.anim_boost = true;
-            aether_core::anim::boost_begin();
-        }
-        // SAFETY: timer owned by this window.
-        unsafe {
-            let _ = SetTimer(Some(self.h), T_ANIM, aether_core::anim::frame_ms(), None);
-        }
+        self.running = true;
     }
 
-    fn stop_anim_boost(&mut self) {
-        if self.anim_boost {
-            self.anim_boost = false;
-            aether_core::anim::boost_end();
-        }
+    fn max_scroll(&self) -> f32 {
+        (self.total_h + 40.0 - self.view_h()).max(0.0)
     }
 
     fn scroll_by(&mut self, d: f32) {
@@ -474,48 +628,31 @@ impl App {
         self.kick_anim();
     }
 
-    /// One scroll & page-transition animation step. Returns false when finished.
+    /// Scrolling and what comes in, one step on. Returns false when it has arrived.
     fn anim_step(&mut self) -> bool {
         let now = std::time::Instant::now();
-        let dt = self
-            .anim_t
-            .map(|p| now.duration_since(p).as_secs_f32())
-            .unwrap_or(0.008)
-            .clamp(0.001, 0.033);
+        // After a pause the first step is a small one.
+        let dt = self.anim_t.map_or(1.0, |p| now.duration_since(p).as_secs_f32());
+        let dt = if dt > 0.12 { 0.008 } else { dt.clamp(0.001, 0.05) };
         self.anim_t = Some(now);
-
         let mut active = false;
         let d = self.scroll_to - self.scroll;
-        if d.abs() < 0.35 {
+        if d.abs() < 0.25 {
             self.scroll = self.scroll_to;
         } else {
-            self.scroll = aether_core::anim::exp_smooth(self.scroll, self.scroll_to, 13.5, dt);
+            self.scroll = aether_core::anim::exp_smooth(self.scroll, self.scroll_to, 14.0, dt);
             active = true;
         }
-        if let Some(t0) = self.page_t0 {
-            if now.duration_since(t0).as_secs_f32() * 1000.0 < 160.0 {
-                active = true;
-            } else {
-                self.page_t0 = None;
+        for t in [&mut self.page_t0, &mut self.drop_t] {
+            if t.is_some_and(|t0| now.duration_since(t0).as_secs_f32() * 1000.0 >= COME_IN_MS) {
+                *t = None;
             }
+            active |= t.is_some();
         }
-        if let Some(t0) = self.drop_t {
-            if now.duration_since(t0).as_secs_f32() * 1000.0 < DROP_MS {
-                active = true;
-            } else {
-                self.drop_t = None;
-            }
-        }
-        if let Some((_, t0)) = self.tog {
-            if now.duration_since(t0).as_secs_f32() * 1000.0 < TOGGLE_MS {
-                active = true;
-            } else {
-                self.tog = None;
-            }
-        }
-        if !active {
-            self.stop_anim_boost();
-        }
+        // The tick of a message is drawn while one watches.
+        active |= self.toast_on && now.duration_since(self.toast_at).as_secs_f32() < 0.8;
+        let flies = self.flies && self.sky_seen();
+        self.sky_moving = self.hero.as_mut().is_some_and(|k| k.tick(flies, dt));
         active
     }
 
@@ -532,17 +669,26 @@ impl App {
             self.hot = None;
             self.page_t0 = Some(std::time::Instant::now());
             self.kick_anim();
+            self.sky_clock();
             self.updates_opened();
         }
     }
 
     fn set_status(&mut self, s: String, ok: bool) {
+        // A slider says the same thing with another number many times: the message stays and only its number changes.
+        let same = self.toast_on && self.status_ok == ok && s.split(": ").next() == self.status.split(": ").next();
         self.status = s;
         self.status_ok = ok;
+        self.toast_on = true;
+        if !same {
+            self.toast_at = std::time::Instant::now();
+            self.eased.borrow_mut().retain(|k, _| k.0 != TOAST);
+        }
         // SAFETY: timer owned by this window.
         unsafe {
-            let _ = SetTimer(Some(self.h), T_STATUS, 5000, None);
+            let _ = SetTimer(Some(self.h), T_STATUS, if ok { 3600 } else { 7000 }, None);
         }
+        self.kick_anim();
     }
 
     /// After writing settings.ini: notify the shell and update the app theme if needed.
@@ -689,7 +835,6 @@ impl App {
             }
         }
         if was_on.is_some() && self.switch_on(p, i) != was_on {
-            self.tog = Some((e, std::time::Instant::now()));
             self.kick_anim();
         }
     }
@@ -1102,8 +1247,42 @@ impl App {
                 }
             }
             Some(Hit::Reset) => self.reset(),
-            None => {}
+            Some(Hit::Status) => {
+                if let Some(i) = self.pages.iter().position(|p| p.id == "home") {
+                    self.set_page(i);
+                }
+                self.scroll_by(-1.0e6);
+            }
+            Some(Hit::Toast) => {
+                self.toast_on = false;
+                self.kick_anim();
+            }
+            Some(Hit::Bar) => {
+                let (base, way) = self.bar_at.get();
+                let ty = base + way * (self.scroll / self.max_scroll().max(1.0));
+                // Beside the bar: it comes to the pointer.
+                let thumb = self.view_h() - 8.0 - (base - self.top0()) - way;
+                self.drag_bar = Some(if y >= ty && y <= ty + thumb { y - ty } else { thumb * 0.5 });
+                self.drag_to(y);
+                // SAFETY: released when the button goes up.
+                unsafe { let _ = SetCapture(self.h); }
+            }
+            Some(Hit::Update) => {
+                let of = |e: &Entry| matches!(e, Entry::Row(p, i) if matches!(self.item(*p, *i).kind, Kind::Action(model::Act::CheckUpdates)));
+                if let Some(e) = self.entries.iter().position(of) {
+                    self.activate(e, None);
+                }
+            }
+            // The window buttons act when the button is released.
+            Some(Hit::Min | Hit::Max | Hit::Close) | None => {}
         }
+    }
+
+    /// The scrollbar follows the pointer.
+    fn drag_to(&mut self, y: f32) {
+        let (Some(grab), (base, way)) = (self.drag_bar, self.bar_at.get()) else { return };
+        self.scroll = ((y - grab - base) / way.max(1.0)).clamp(0.0, 1.0) * self.max_scroll();
+        self.scroll_to = self.scroll;
     }
 
     fn apply_slider_x(&mut self, e: usize, l: f32, r: f32, x: f32) {
@@ -1164,24 +1343,77 @@ impl App {
         self.cv.as_ref().map_or(s.chars().count() as f32 * 7.0, |cv| cv.text_w(s, f))
     }
 
+    /// What is chosen or on.
+    fn glow(&self, r: D2D_RECT_F, rad: f32, a: f32) {
+        if let Some(cv) = &self.cv {
+            let [from, to] = self.pal.glow;
+            cv.fill_across(r, rad, alpha(from, a), alpha(to, a));
+        }
+    }
+
     fn push_hit(&self, h: Hit, r: D2D_RECT_F) {
         self.hits.borrow_mut().push((h, r));
     }
 
-    fn paint(&mut self, to: HDC) {
+    fn paint(&mut self) {
         self.ensure_canvas();
         let (w, h) = self.size();
         self.hits.borrow_mut().clear();
+        self.moving.set(false);
+        let dt = self.painted.elapsed().as_secs_f32();
+        self.painted = std::time::Instant::now();
+        self.dt.set(if dt > 0.12 { 0.008 } else { dt.max(0.001) });
+        let Some((cw, ch)) = self.cv.as_ref().map(|c| (c.w, c.h)) else { return };
+        let (r, g, b) = self.pages[self.page].tint;
+        let tint = (!self.at_home() && !self.searching()).then(|| (r as u32) << 16 | (g as u32) << 8 | b as u32);
+        self.back = Some(Backdrop::get(self.back.take(), cw, ch, self.scale, self.dark, tint));
         let Some(cv) = &self.cv else { return };
-        // Opaque surface: crisp ClearType text everywhere.
-        cv.set_mica(false);
-        cv.set_clip(None);
-        cv.clear(self.pal.bg);
+        cv.begin();
+        if let Some(b) = &self.back {
+            cv.cover(b.id, &b.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
+        }
+        self.draw_sky();
         self.draw_nav(h);
         self.draw_content(w, h);
+        self.draw_buttons(w);
+        self.draw_drop(h);
+        self.draw_picker(h);
         self.draw_status(w, h);
+        if cfg!(debug_assertions) {
+            // For tests: how many pictures there were.
+            // SAFETY: own window, a number nobody else uses.
+            unsafe { SetWindowLongPtrW(self.h, GWLP_USERDATA, GetWindowLongPtrW(self.h, GWLP_USERDATA) + 1) };
+        }
+        // The graphics card was reset: everything it held is made again with the next picture.
+        if self.cv.as_ref().is_some_and(|cv| !cv.end()) {
+            self.cv = None;
+            redraw_soon(self.h);
+        }
+    }
+
+    fn draw_sky(&mut self) {
+        let seen = HERO_H - self.scroll;
+        if !self.at_home() || seen <= 0.0 {
+            return;
+        }
         if let Some(cv) = &self.cv {
-            cv.blit(to);
+            self.hero.get_or_insert_default().draw(cv, NAV_W, HERO_H, seen, self.dark, !self.shell_ok);
+        }
+    }
+
+    /// Minimize, maximize, close.
+    fn draw_buttons(&self, w: f32) {
+        let p = self.pal;
+        // SAFETY: valid window handle.
+        let max = unsafe { IsZoomed(self.h) }.as_bool();
+        for (i, (hit, glyph)) in [(Hit::Min, "\u{E921}"), (Hit::Max, if max { "\u{E923}" } else { "\u{E922}" }), (Hit::Close, "\u{E8BB}")].into_iter().enumerate() {
+            let r = rf(w - 138.0 + 46.0 * i as f32, 0.0, w - 92.0 + 46.0 * i as f32, TITLE_H);
+            let k = self.heat(hit);
+            let red = hit == Hit::Close;
+            self.fill(r, 0.0, if red { alpha(rgb(196, 43, 60), k) } else { alpha(p.btn, k) });
+            let c = if self.active { p.text } else { p.faint };
+            self.text(glyph, &self.fonts.cap, r, if red { mix(c, p.on_accent, k) } else { mix(c, p.text, k) });
+            self.push_hit(hit, r);
         }
     }
 
@@ -1211,15 +1443,7 @@ impl App {
         new
     }
 
-    /// Icon for navigation tiles and hero elements: white glyph on a colored rounded square.
-    fn badge(&self, glyph: char, tint: D2D1_COLOR_F, x: f32, y: f32, size: f32) {
-        self.fill(rf(x, y, x + size, y + size), size * 0.28, tint);
-        let f = if size >= 32.0 { &self.fonts.icon } else { &self.fonts.icon_s };
-        self.text(&glyph.to_string(), f, rf(x, y, x + size, y + size), rgb(255, 255, 255));
-    }
-
-    /// The real icon of an AetherRS app, extracted at the exact pixel size and cached. Null when unavailable.
-    fn app_icon(&self, exe: &'static str, dip: f32) -> HICON {
+        fn app_icon(&self, exe: &'static str, dip: f32) -> HICON {
         let px = (dip * self.scale).round() as i32;
         if let Some(h) = self.icons.borrow().get(&(exe, px)) {
             return *h;
@@ -1251,14 +1475,20 @@ impl App {
 
     fn draw_nav(&self, h: f32) {
         let p = self.pal;
+        self.fill(rf(0.0, 0.0, NAV_W, h), 0.0, alpha(p.card, if self.dark { 0.5 } else { 0.6 }));
+        self.line(NAV_W - 0.5, 0.0, NAV_W - 0.5, h, p.line, 1.0);
+        let logo = self.logo_icon(28.0);
+        if let (Some(cv), false) = (&self.cv, logo.0.is_null()) {
+            cv.icon(logo, 22.0, 15.0, 28.0, 1.0);
+        }
+        self.text("AetherRS", &self.fonts.h, rf(60.0, 12.0, NAV_W - 10.0, 46.0), p.text);
         // Search box.
-        let sr = rf(16.0, 14.0, NAV_W - 12.0, 50.0);
-        let s_hot = self.hot == Some(Hit::Search);
+        let sr = rf(14.0, 58.0, NAV_W - 14.0, 94.0);
         let active = self.caret_on || self.searching();
-        self.fill(sr, 8.0, p.field);
-        self.stroke(sr, 8.0, if active { p.accent } else if s_hot { p.faint } else { p.line }, if active { 1.6 } else { 1.0 });
-        self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 8.0, sr.top, sr.left + 32.0, sr.bottom), p.sub);
-        let tx = rf(sr.left + 38.0, sr.top, sr.right - 12.0, sr.bottom);
+        self.fill(sr, 18.0, p.field);
+        self.stroke(sr, 18.0, if active { p.accent } else { mix(p.line, p.faint, self.heat(Hit::Search)) }, if active { 1.6 } else { 1.0 });
+        self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 10.0, sr.top, sr.left + 34.0, sr.bottom), p.sub);
+        let tx = rf(sr.left + 40.0, sr.top, sr.right - 12.0, sr.bottom);
         if self.search.is_empty() {
             self.text("Find a setting", &self.fonts.body, tx, p.faint);
         }
@@ -1278,39 +1508,69 @@ impl App {
 
         // Pages; spacing tightens on short windows so every page stays visible.
         let gaps = self.pages.windows(2).filter(|w| w[0].section != w[1].section).count() as f32 * SECTION_GAP;
-        let top = 64.0;
-        let step = ((h - top - 52.0 - gaps) / self.pages.len().max(1) as f32).clamp(26.0, 40.0);
-        let row_h = step - 3.0;
+        let top = 108.0;
+        let step = ((h - top - 76.0 - gaps) / self.pages.len().max(1) as f32).clamp(23.5, 38.0);
+        let row_h = step - 2.0;
+        // The light under the chosen page glides to the next one.
+        let mut at = top;
+        for i in 1..=self.page {
+            at += step + if self.pages[i - 1].section != self.pages[i].section { SECTION_GAP } else { 0.0 };
+        }
+        let shown = self.ease((NAV, 0, 0), f32::from(!self.searching()), 16.0);
+        let at = self.ease((NAV, 1, h.to_bits() as usize), at, 19.0);
+        let lamp = rf(12.0, at, NAV_W - 12.0, at + row_h);
+        for g in [6.0f32, 4.0, 2.0] {
+            self.glow(rf(lamp.left - g * 0.5, lamp.top + 3.0, lamp.right + g * 0.5, lamp.bottom + g), 9.0 + g, 0.09 * shown);
+        }
+        self.glow(lamp, 9.0, shown);
         let mut y = top;
         for (i, pg) in self.pages.iter().enumerate() {
             if i > 0 && self.pages[i - 1].section != pg.section {
                 y += SECTION_GAP;
             }
-            let r = rf(12.0, y, NAV_W - 8.0, y + row_h);
+            let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
             let sel = i == self.page && !self.searching();
-            if sel || self.hot == Some(Hit::Nav(i)) {
-                self.fill(r, 7.0, if sel { p.nav_sel } else { alpha(p.nav_sel, 0.5) });
-            }
-            let b = (row_h - 10.0).clamp(18.0, 24.0);
-            let (tr, tg, tb) = pg.tint;
-            self.badge(pg.icon, rgb(tr, tg, tb), 22.0, y + (row_h - b) * 0.5, b);
-            self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(58.0, y, NAV_W - 14.0, y + row_h), p.text);
+            // As much as the light covers the row, its words are white.
+            let k = (1.0 - (at - y).abs() / row_h).clamp(0.0, 1.0) * shown;
+            self.fill(r, 9.0, alpha(p.nav_sel, self.heat(Hit::Nav(i)) * (1.0 - k)));
+            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(22.0, y, 46.0, y + row_h), mix(p.sub, p.on_accent, k));
+            self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(57.0, y, NAV_W - 16.0, y + row_h), mix(p.text, p.on_accent, k));
             self.push_hit(Hit::Nav(i), r);
             y += step;
         }
 
-        // Running state and version.
-        let fy = h - 38.0;
-        self.circle(28.0, fy + 12.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
-        let s = format!("{} · {}", if self.shell_ok { "Running" } else { "Not running" }, VERSION);
-        self.text(&s, &self.fonts.small, rf(42.0, fy, NAV_W - 14.0, fy + 24.0), p.sub);
+        self.draw_state(rf(12.0, h - 66.0, NAV_W - 12.0, h - 12.0));
+    }
+
+    /// How AetherRS is doing, at the lower left. A click leads to Home.
+    fn draw_state(&self, r: D2D_RECT_F) {
+        let p = self.pal;
+        let k = self.heat(Hit::Status);
+        self.fill(r, 13.0, mix(p.card, p.card_hot, k));
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 12.5, mix(p.line, alpha(p.accent, 0.55), k), 1.0);
+        let (cx, cy) = (r.left + 25.0, (r.top + r.bottom) * 0.5);
+        let on = self.ease((CARD, 0, 0), f32::from(self.shell_ok), 6.0);
+        let c = mix(p.faint, p.ok, on);
+        if let Some(cv) = &self.cv {
+            // A light that breathes as long as the sky moves, too.
+            let breath = self.hero.as_ref().map_or(0.5, |m| 0.5 + 0.5 * (m.moment.time * 1.9).sin()) * on;
+            cv.circle(cx, cy, 12.5, alpha(c, 0.10 + 0.07 * breath));
+            cv.circle(cx, cy, 8.0, alpha(c, 0.18 + 0.10 * breath));
+            cv.circle(cx, cy, 4.5, c);
+            cv.circle(cx - 1.2, cy - 1.4, 1.5, D2D1_COLOR_F { a: 0.55 * on, ..p.on_accent });
+        }
+        self.text(if self.shell_ok { "Running" } else { "Not running" }, &self.fonts.group, rf(r.left + 47.0, cy - 19.0, r.right - 24.0, cy + 1.0), p.text);
+        let about = if self.shell_ok { format!("{} MB · version {VERSION}", self.mem) } else { format!("version {VERSION}") };
+        self.text(&about, &self.fonts.small, rf(r.left + 47.0, cy, r.right - 12.0, cy + 18.0), p.sub);
+        self.text("\u{E76C}", &self.fonts.cap, rf(r.right - 28.0 + 3.0 * k, r.top, r.right - 10.0 + 3.0 * k, r.bottom), alpha(p.sub, k));
+        self.push_hit(Hit::Status, r);
     }
 
     fn content_x(&self, w: f32) -> (f32, f32) {
-        let avail = (w - NAV_W - 52.0).max(260.0);
+        let avail = (w - NAV_W - 64.0).max(260.0);
         // Cards stretch with the window like Windows 11 Settings (cap only for ultrawide screens).
         let col_w = avail.min(1600.0);
-        let x0 = NAV_W + 24.0 + (avail - col_w) * 0.5;
+        let x0 = NAV_W + 32.0 + (avail - col_w) * 0.5;
         (x0, x0 + col_w)
     }
 
@@ -1330,16 +1590,51 @@ impl App {
             let pg = &self.pages[self.page];
             (pg.title, pg.subtitle.to_string())
         };
-        self.text(title, &self.fonts.title, rf(x0, 14.0, x1, 54.0), p.text);
-        self.text(&sub, &self.fonts.body, rf(x0, 54.0, x1, 78.0), p.sub);
+        if !self.at_home() {
+            self.text(title, &self.fonts.title, rf(x0 + 2.0, 34.0, x1, 76.0), p.text);
+            self.text(&sub, &self.fonts.body, rf(x0 + 3.0, 77.0, x1, 101.0), p.sub);
+        }
+        let top0 = self.top0();
 
-        let slide = self.page_t0.map_or(0.0, |t0| {
-            let k = (t0.elapsed().as_secs_f32() * 1000.0 / 160.0).clamp(0.0, 1.0);
-            (1.0 - aether_core::anim::ease_out_cubic(k)) * 14.0
-        });
+        let come = self.page_t0.map_or(1.0, |t0| aether_core::anim::ease_out_cubic((t0.elapsed().as_secs_f32() * 1000.0 / COME_IN_MS).clamp(0.0, 1.0)));
+        let slide = (1.0 - come) * 22.0;
+        // Whole pixels, so words stay sharp on the way.
+        let scroll = (self.scroll * self.scale).round() / self.scale;
         let Some(cv) = &self.cv else { return };
-        cv.set_clip(Some(rf(x0 - 4.0, CONTENT_TOP - 4.0, w, h)));
-        let top = |e: usize| CONTENT_TOP + self.tops[e] - self.scroll + slide;
+        // On Home the rows pass under the window buttons once the sky is gone.
+        let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, h);
+        cv.faded(clip, come, || self.draw_rows(x0, x1, h, clip, top0 - scroll, slide));
+        if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
+            let cy = CONTENT_TOP + 56.0;
+            self.text("No settings match your search", &self.fonts.group, rf(x0, cy, x1, cy + 28.0), p.text);
+            self.text(
+                "Try other words, such as \"theme\", \"sound\", or \"startup\". Press Esc to clear.",
+                &self.fonts.body,
+                rf(x0, cy + 32.0, x1, cy + 60.0),
+                p.sub,
+            );
+        }
+        // The scrollbar is thin until the pointer comes near.
+        let ms = self.max_scroll();
+        if ms > 0.0 {
+            let vh = self.view_h();
+            let base = top0.max(TITLE_H + 4.0);
+            let track = vh - 8.0 - (base - top0);
+            let thumb = (track * vh / (vh + ms)).max(40.0);
+            let ty = base + (track - thumb) * (self.scroll / ms).clamp(0.0, 1.0);
+            let k = if self.drag_bar.is_some() { 1.0 } else { self.heat(Hit::Bar) };
+            let wide = 4.0 + 4.0 * k;
+            self.fill(rf(w - 7.0 - wide, ty, w - 7.0, ty + thumb), wide * 0.5, alpha(mix(p.faint, p.accent, k), 0.6 + 0.35 * k));
+            self.bar_at.set((base, track - thumb));
+            self.push_hit(Hit::Bar, rf(w - 20.0, base, w, base + track));
+        }
+    }
+
+    fn draw_rows(&self, x0: f32, x1: f32, h: f32, clip: D2D_RECT_F, from: f32, slide: f32) {
+        let p = self.pal;
+        let Some(cv) = &self.cv else { return };
+        cv.set_clip(Some(clip));
+        let top = |e: usize| from + self.tops[e] + if matches!(self.entries[e], Entry::Hero) { 0.0 } else { slide };
         // One continuous surface behind each run of rows.
         let mut e = 0;
         while e < self.entries.len() {
@@ -1352,20 +1647,23 @@ impl App {
                 e += 1;
             }
             let r = rf(x0, top(first), x1, top(e) + self.heights[e]);
-            if r.bottom > CONTENT_TOP - 8.0 && r.top < h {
-                self.fill(r, 10.0, p.card);
-                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.0, p.line, 1.0);
+            if r.bottom > clip.top - 4.0 && r.top < h {
+                self.fill(r, 14.0, p.card);
+                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
             }
             e += 1;
         }
         for (e, entry) in self.entries.iter().enumerate() {
             let y = top(e);
-            if y > h || y + self.heights[e] < CONTENT_TOP - 8.0 {
+            if y > h || y + self.heights[e] < clip.top - 4.0 {
                 continue;
             }
             match entry {
                 Entry::Hero => self.draw_hero(x0, x1, y),
-                Entry::Links => self.draw_links(x0, x1, y),
+                Entry::Stage => {
+                    self.draw_stage(rf(x0, y, x1, y + STAGE_H), clip);
+                    cv.set_clip(Some(clip));
+                }
                 Entry::Head(t) => self.text(t, &self.fonts.group, rf(x0 + 4.0, y + self.heights[e] - 30.0, x1, y + self.heights[e] - 4.0), p.text),
                 Entry::Row(pi, ii) => {
                     if e > 0 && self.on_card(e) && self.on_card(e - 1) {
@@ -1376,29 +1674,7 @@ impl App {
                 Entry::Reset => self.draw_reset(x0, x1, y),
             }
         }
-        if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
-            let cy = CONTENT_TOP + 56.0;
-            self.text("No settings match your search", &self.fonts.group, rf(x0, cy, x1, cy + 28.0), p.text);
-            self.text(
-                "Try other words, such as \"theme\", \"sound\", or \"startup\". Press Esc to clear.",
-                &self.fonts.body,
-                rf(x0, cy + 32.0, x1, cy + 60.0),
-                p.sub,
-            );
-        }
         cv.set_clip(None);
-
-        // Thin scrollbar when the content is taller than the view.
-        let ms = self.max_scroll();
-        if ms > 0.0 {
-            let vh = self.view_h();
-            let track = vh - 8.0;
-            let thumb = (track * vh / (vh + ms)).max(32.0);
-            let ty = CONTENT_TOP + (track - thumb) * (self.scroll / ms);
-            self.fill(rf(w - 11.0, ty, w - 7.0, ty + thumb), 2.0, alpha(p.faint, 0.7));
-        }
-        self.draw_drop(h);
-        self.draw_picker(h);
     }
 
     /// Rows that sit on a shared card (everything except the mode cards on Home).
@@ -1406,60 +1682,200 @@ impl App {
         matches!(self.entries.get(e), Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::SmartPreset))
     }
 
-    /// Home: logo, running state, and memory in use.
+    /// Home: a greeting and how AetherRS is doing, on the sky.
     fn draw_hero(&self, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
-        let r = rf(x0, y, x1, y + HERO_H);
-        self.fill(r, 12.0, p.card);
-        self.fill(r, 12.0, alpha(p.accent, if self.dark { 0.10 } else { 0.08 }));
-        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 12.0, p.line, 1.0);
-        let cy = y + HERO_H * 0.5;
-        let logo = self.logo_icon(48.0);
-        if let (Some(cv), false) = (&self.cv, logo.0.is_null()) {
-            cv.icon(logo, x0 + 22.0, cy - 24.0, 48.0);
-        }
-        let mem_w = 220.0;
-        let tx1 = x1 - mem_w - 44.0;
-        let (head, sub) = match (self.shell_ok, model::smart_preset_state(&self.store)) {
-            (false, _) => ("AetherRS is off", "You're using the normal Windows desktop"),
-            (true, 1) => ("AetherRS is running", "Side by side mode"),
-            (true, _) => ("AetherRS is running", "Full desktop mode"),
+        // SAFETY: only reads the clock.
+        let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
+        let hello = match hour {
+            5..=10 => "Good morning",
+            11..=17 => "Good afternoon",
+            _ => "Good evening",
         };
-        self.text(head, &self.fonts.h, rf(x0 + 88.0, cy - 25.0, tx1, cy + 1.0), p.text);
-        self.circle(x0 + 93.0, cy + 13.0, 4.0, if self.shell_ok { p.ok } else { p.faint });
-        self.text(sub, &self.fonts.body, rf(x0 + 104.0, cy + 2.0, tx1, cy + 24.0), p.sub);
-
-        let (used, total) = self.mem;
-        if total > 0.0 {
-            let (l, rr) = (x1 - mem_w - 24.0, x1 - 24.0);
-            self.text("Memory in use", &self.fonts.small, rf(l, cy - 26.0, rr, cy - 8.0), p.sub);
-            let v = format!("{used:.1} of {total:.1} GB");
-            let vw = self.text_w(&v, &self.fonts.small);
-            self.text(&v, &self.fonts.small, rf(rr - vw - 1.0, cy - 26.0, rr + 2.0, cy - 8.0), p.text);
-            let k = (used / total).clamp(0.02, 1.0);
-            self.fill(rf(l, cy + 2.0, rr, cy + 10.0), 4.0, p.track);
-            self.fill(rf(l, cy + 2.0, l + (rr - l) * k, cy + 10.0), 4.0, if k > 0.9 { p.bad } else { p.accent });
+        let (first, second) = match (self.shell_ok, model::smart_preset_state(&self.store)) {
+            (false, _) => ("AetherRS is off", "You're using the normal Windows desktop".to_string()),
+            (true, 1) => ("AetherRS is running next to the Windows desktop", format!("It uses {} MB of memory", self.mem)),
+            (true, _) => ("AetherRS is running in place of the Windows desktop", format!("It uses {} MB of memory", self.mem)),
+        };
+        let x = x0 + 2.0;
+        self.text(hello, &self.fonts.big, rf(x, y + 48.0, x1, y + 94.0), p.text);
+        self.text(first, &self.fonts.body, rf(x + 1.0, y + 97.0, x1, y + 119.0), p.text);
+        self.text(&second, &self.fonts.body, rf(x + 1.0, y + 119.0, x1, y + 141.0), p.sub);
+        let look = self.pages.iter().position(|pg| pg.id == "appearance").unwrap_or(0);
+        let mut l = x;
+        for (hit, label) in [(Hit::Update, "Check for updates"), (Hit::Link(look), "Change the look")] {
+            let r = rf(l, y + 157.0, l + self.text_w(label, &self.fonts.pill) + 42.0, y + 195.0);
+            let hot = self.heat(hit);
+            if hit == Hit::Update {
+                for g in [10.0f32, 7.0, 4.0] {
+                    self.glow(rf(r.left - g * 0.4, r.top + 5.0, r.right + g * 0.4, r.bottom + g), 9.0 + g, 0.08 + 0.05 * hot);
+                }
+                self.glow(r, 9.0, 1.0);
+                self.fill(r, 9.0, D2D1_COLOR_F { a: 0.12 * hot, ..p.on_accent });
+            } else {
+                self.fill(r, 9.0, mix(p.btn, p.btn_hot, hot));
+            }
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.5, if hit == Hit::Update { alpha(p.on_accent, 0.2) } else { p.line }, 1.0);
+            self.text(label, &self.fonts.pill, r, if hit == Hit::Update { p.on_accent } else { p.text });
+            self.push_hit(hit, r);
+            l = r.right + 10.0;
         }
     }
 
-    /// Home: large shortcuts to the most used pages.
-    fn draw_links(&self, x0: f32, x1: f32, y: f32) {
+    fn val(&self, key: &str, def: &str) -> String {
+        self.store.get("shell", key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| def.to_string())
+    }
+
+    /// The desktop as it looks with these settings: background, taskbar, notch, widgets, and a window in the theme.
+    fn draw_stage(&self, r: D2D_RECT_F, clip: D2D_RECT_F) {
+        let Some(cv) = &self.cv else { return };
         let p = self.pal;
-        let gap = 8.0;
-        let n = LINKS.len() as f32;
-        let w = (x1 - x0 - gap * (n - 1.0)) / n;
-        for (k, (id, label)) in LINKS.iter().enumerate() {
-            let Some(i) = self.pages.iter().position(|pg| pg.id == *id) else { continue };
-            let l = x0 + k as f32 * (w + gap);
-            let r = rf(l, y, l + w, y + LINKS_H);
-            let hot = self.hot == Some(Hit::Link(i));
-            self.fill(r, 10.0, if hot { p.card_hot } else { p.card });
-            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.0, p.line, 1.0);
-            let (tr, tg, tb) = self.pages[i].tint;
-            self.badge(self.pages[i].icon, rgb(tr, tg, tb), l + 14.0, y + (LINKS_H - 32.0) * 0.5, 32.0);
-            self.text(label, &self.fonts.group, rf(l + 56.0, y, r.right - 8.0, y + LINKS_H), p.text);
-            self.push_hit(Hit::Link(i), r);
+        let on = |key: &str, def: &str| self.val(key, def) == "1";
+        for i in (1..=5).rev() {
+            let g = i as f32 * 2.0;
+            self.fill(rf(r.left - g * 0.5, r.top + g, r.right + g * 0.5, r.bottom + g), 14.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.05, a: if self.dark { 0.06 } else { 0.022 } });
         }
+        if let Some(pic) = self.wallpaper.picture(self.h) {
+            cv.cover(pic.id, &pic.px, pic.w, pic.h, r, 14.0);
+        } else {
+            let plain = crate::reg::get_string(r"Control Panel\Colors", "Background").filter(|c| !c.trim().is_empty());
+            match plain {
+                Some(c) => self.fill(r, 14.0, parse_color(&c)),
+                None => self.glow(r, 14.0, 1.0),
+            }
+        }
+        cv.set_clip(Some(rf(r.left.max(clip.left), r.top.max(clip.top), r.right, r.bottom)));
+        let (dark_ui, light_ui) = (rgb(22, 22, 32), rgb(243, 244, 250));
+        let (ui, ink) = if self.dark { (dark_ui, light_ui) } else { (light_ui, dark_ui) };
+        let accent = accent(self.dark);
+        let cx = (r.left + r.right) * 0.5;
+        // SAFETY: only reads the clock.
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let time = format!("{:02}:{:02}", t.wHour, t.wMinute);
+        let _own = crate::lang::raw();
+
+        if on("widgets", "1") {
+            let c = rf(r.left + 18.0, r.top + 18.0, r.left + 138.0, r.top + 82.0);
+            self.fill(c, 12.0, alpha(ui, 0.74));
+            self.text(&time, &self.fonts.title, rf(c.left + 14.0, c.top + 4.0, c.right, c.top + 42.0), ink);
+            self.fill(rf(c.left + 15.0, c.bottom - 17.0, c.left + 74.0, c.bottom - 12.0), 2.5, alpha(ink, 0.45));
+            let c = rf(c.right + 10.0, c.top, c.right + 86.0, c.bottom);
+            self.fill(c, 12.0, alpha(ui, 0.74));
+            for i in 0..15 {
+                let (x, y) = (c.left + 15.0 + (i % 5) as f32 * 11.5, c.top + 18.0 + (i / 5) as f32 * 14.0);
+                self.circle(x, y, if i == 8 { 5.0 } else { 2.4 }, if i == 8 { accent } else { alpha(ink, 0.5) });
+            }
+        }
+        if self.pages[self.page].id == "appearance" {
+            let c = rf(r.right - 246.0, r.top + 30.0, r.right - 30.0, r.top + 138.0);
+            if c.left > cx + 90.0 {
+                for i in (1..=4).rev() {
+                    let g = i as f32 * 2.0;
+                    self.fill(rf(c.left - g, c.top - g + 4.0, c.right + g, c.bottom + g + 4.0), 10.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.06 });
+                }
+                self.fill(c, 10.0, if self.dark { rgb(32, 31, 46) } else { rgb(252, 252, 255) });
+                for i in 0..3 {
+                    self.circle(c.right - 14.0 - i as f32 * 12.0, c.top + 13.0, 2.4, alpha(ink, 0.4));
+                }
+                self.fill(rf(c.left + 14.0, c.top + 11.0, c.left + 62.0, c.top + 16.0), 2.5, alpha(ink, 0.75));
+                for (i, w) in [120.0f32, 160.0, 92.0].into_iter().enumerate() {
+                    let y = c.top + 38.0 + i as f32 * 14.0;
+                    self.fill(rf(c.left + 14.0, y, c.left + 14.0 + w, y + 5.0), 2.5, alpha(ink, 0.26));
+                }
+                self.fill(rf(c.right - 74.0, c.bottom - 26.0, c.right - 14.0, c.bottom - 10.0), 5.0, accent);
+            }
+        }
+        if on("notch", "1") {
+            let c = match self.val("notchstyle", "0").as_str() {
+                "1" => alpha(ui, 0.30),
+                "2" => rgb(10, 10, 16),
+                "3" => accent,
+                "4" => parse_color(&self.val("notchcolor", "141828")),
+                _ => rgb(14, 14, 22),
+            };
+            let a = self.val("notchopacity", "84").parse::<f32>().unwrap_or(84.0) / 100.0;
+            let light = c.r + c.g + c.b > 1.8;
+            let c = alpha(c, if c.a < 1.0 { 1.0 } else { a.clamp(0.2, 1.0) });
+            self.fill(rf(cx - 82.0, r.top - 20.0, cx + 82.0, r.top + 25.0), 13.0, c);
+            let on_c = if light { dark_ui } else { light_ui };
+            self.text("\u{E8D6}", &self.fonts.icon_s, rf(cx - 74.0, r.top, cx - 50.0, r.top + 24.0), on_c);
+            self.fill(rf(cx - 44.0, r.top + 9.5, cx + 28.0, r.top + 14.5), 2.5, alpha(on_c, 0.65));
+            for (i, high) in [4.0f32, 8.0, 5.5, 9.0].into_iter().enumerate() {
+                let x = cx + 48.0 + i as f32 * 6.0;
+                self.fill(rf(x, r.top + 12.0 - high * 0.5, x + 3.0, r.top + 12.0 + high * 0.5), 1.5, accent);
+            }
+        }
+
+        // The taskbar.
+        let plain = if self.dark { dark_ui } else { light_ui };
+        let base = match self.val("tbcolormode", "0").as_str() {
+            "1" => plain,
+            "2" => parse_color(&self.val("tbcolor", "12162E")),
+            _ => mix(plain, accent, if self.dark { 0.30 } else { 0.22 }),
+        };
+        let see = on("glass", "1") && self.val("tbstyle", "0") != "3";
+        let a = if see { (self.val("tbopacity", "70").parse::<f32>().unwrap_or(70.0) / 100.0).clamp(0.06, 1.0) } else { 1.0 };
+        let bar = alpha(base, a);
+        // What stands on the bar has to stand out from it.
+        let on_bar = if base.r * 0.3 + base.g * 0.6 + base.b * 0.1 > 0.55 && a > 0.35 { dark_ui } else if a > 0.35 { light_ui } else { ink };
+        let icon = if on("small", "0") { 18.0 } else { 23.0 };
+        let (step, high) = (icon + 11.0, icon + 17.0);
+        let search = on("search", "1");
+        let apps = ["aetherfiles.exe", "aetherphotos.exe", "aethermedia.exe", "aethernotepad.exe", "aethercalc.exe"];
+        let clock = on("trayclock", "1");
+        let first = step * if search { 2.0 } else { 1.0 };
+        let mid = step * apps.len() as f32;
+        let last = if clock { 50.0 } else { 0.0 };
+        let mode = self.val("mode", "1");
+        let bottom = if mode == "2" { r.bottom } else { r.bottom - 12.0 };
+        let (top, cy) = (bottom - high, bottom - high * 0.5);
+        let pill = |l: f32, w: f32| {
+            let q = rf(l - 7.0, top, l + w + 7.0, bottom);
+            self.fill(q, 12.0, bar);
+            self.stroke(rf(q.left + 0.5, q.top + 0.5, q.right - 0.5, q.bottom - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
+        };
+        // Where the three groups begin.
+        let (x_start, x_apps, x_clock) = match mode.as_str() {
+            "0" => {
+                let all = first + mid + last + if clock { 48.0 } else { 24.0 };
+                let l = cx - all * 0.5;
+                pill(l, first);
+                pill(l + first + 24.0, mid);
+                if clock {
+                    pill(l + first + mid + 48.0, last);
+                }
+                (l, l + first + 24.0, l + first + mid + 48.0)
+            }
+            "2" => {
+                self.fill(rf(r.left, top, r.right, bottom + 16.0), 0.0, bar);
+                let l = cx - (first + mid) * 0.5;
+                (l, l + first, r.right - last - 16.0)
+            }
+            _ => {
+                let l = cx - (first + mid + last) * 0.5;
+                pill(l, first + mid + last);
+                (l, l + first, l + first + mid)
+            }
+        };
+        let (sx, half) = (x_start + step * 0.5, icon * 0.43);
+        for (i, c) in [rgb(76, 206, 255), rgb(36, 178, 255), rgb(18, 150, 245), rgb(0, 120, 212)].into_iter().enumerate() {
+            let (dx, dy) = ((i % 2) as f32, (i / 2) as f32);
+            let (l, t) = (sx - half + dx * (half + 0.8), cy - half + dy * (half + 0.8));
+            self.fill(rf(l, t, l + half - 0.8, t + half - 0.8), 1.5, c);
+        }
+        if search {
+            self.text("\u{E721}", &self.fonts.icon_s, rf(x_start + step, top, x_start + step * 2.0, bottom), on_bar);
+        }
+        for (i, exe) in apps.into_iter().enumerate() {
+            let h = self.app_icon(exe, icon);
+            if !h.0.is_null() {
+                cv.icon(h, x_apps + step * (i as f32 + 0.5) - icon * 0.5, cy - icon * 0.5, icon, 1.0);
+            }
+        }
+        if clock {
+            self.text(&time, &self.fonts.pill, rf(x_clock, top, x_clock + last, bottom), on_bar);
+        }
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
     }
 
     /// Split `s` into at most two lines that fit `w` (the second line gets an ellipsis if still too long).
@@ -1490,7 +1906,7 @@ impl App {
         if let (Some(exe), Some(cv)) = (exe, &self.cv) {
             let h = self.app_icon(exe, 26.0);
             if !h.0.is_null() {
-                cv.icon(h, x, cy - 13.0, 26.0);
+                cv.icon(h, x, cy - 13.0, 26.0, if enabled { 1.0 } else { 0.45 });
                 return;
             }
         }
@@ -1513,15 +1929,14 @@ impl App {
         let rh = self.heights[e];
         let enabled = self.store.req_ok(it);
         let hot = enabled && matches!(self.hot, Some(Hit::Row(j)) | Some(Hit::Opt(j, _)) | Some(Hit::Drop(j)) if j == e);
-        if hot && row_clickable(it) {
-            self.fill(rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0), 7.0, p.hover);
-        }
+        let warm = self.ease((ROW, e, 0), f32::from(hot && row_clickable(it)), 18.0);
+        self.fill(rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0), 10.0, alpha(p.hover, warm));
         if self.kb_focus && self.focus == Some(e) {
             self.stroke(rf(x0 + 3.0, y + 3.0, x1 - 3.0, y + rh - 3.0), 8.0, p.accent, 2.0);
         }
         self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
 
-        let tiles = matches!(it.look, Look::ThemeTiles | Look::BarTiles | Look::SwitchTiles);
+        let tiles = it.look == Look::SwitchTiles;
         let cy = y + if tiles { ROW_H * 0.5 } else { rh * 0.5 };
         let right = x1 - 18.0;
         self.row_icon(it, x0 + 16.0, cy, enabled);
@@ -1536,11 +1951,11 @@ impl App {
         let ty = cy - if d2.is_some() { 28.0 } else { 20.0 };
         // Names of apps and Windows updates stay as they are.
         let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo)).then(crate::lang::raw);
-        self.text(it.title, &self.fonts.body, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
+        self.text(it.title, &self.fonts.group, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
         drop(name);
         if enabled && self.store.is_custom(it) {
             // "Changed from default" marker.
-            let w = self.text_w(it.title, &self.fonts.body);
+            let w = self.text_w(it.title, &self.fonts.group);
             if w + 14.0 < tw {
                 self.circle(tx0 + w + 9.0, ty + 11.0, 2.5, p.accent);
             }
@@ -1627,12 +2042,18 @@ impl App {
                 let (track_l, track_r) = (right - lbl_w - 168.0, right - lbl_w - 8.0);
                 let kx = track_l + (track_r - track_l) * frac;
                 self.fill(rf(track_l, cy - 2.0, track_r, cy + 2.0), 2.0, p.track);
-                self.fill(rf(track_l, cy - 2.0, kx.max(track_l + 4.0), cy + 2.0), 2.0, if enabled { p.accent } else { p.faint });
+                let done = rf(track_l, cy - 2.0, kx.max(track_l + 4.0), cy + 2.0);
+                if enabled {
+                    self.glow(done, 2.0, 1.0);
+                } else {
+                    self.fill(done, 2.0, p.faint);
+                }
                 let live = enabled
                     && (matches!(self.hot, Some(Hit::Slider(j, _, _)) if j == e)
                         || matches!(self.drag_slider, Some((j, _, _)) if j == e));
                 self.circle(kx, cy, 10.0, p.knob);
-                self.circle(kx, cy, if live { 7.0 } else { 5.5 }, if enabled { p.accent } else { p.faint });
+                let big = 5.5 + 2.0 * self.ease((KNOB, e, 0), f32::from(live), 20.0);
+                self.circle(kx, cy, big, if enabled { p.accent } else { p.faint });
                 self.text(&format!("{val}{unit}"), &self.fonts.center, rf(right - lbl_w, cy - 12.0, right + 4.0, cy + 12.0), if enabled { p.text } else { p.faint });
                 if enabled {
                     self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 10.0, cy - 16.0, track_r + 10.0, cy + 16.0));
@@ -1647,13 +2068,12 @@ impl App {
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
                     let r = rf(right - 24.0, cy - 12.0, right, cy + 12.0);
-                    self.text("\u{E8A7}", &self.fonts.icon_s, r, if hot { p.text } else { p.sub });
+                    self.text("\u{E8A7}", &self.fonts.icon_s, r, mix(p.sub, p.text, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
                     return r.left;
                 };
                 let w = (self.text_w(label, &self.fonts.center) + 32.0).max(84.0);
                 let br = rf(right - w, cy - 16.0, right, cy + 16.0);
-                self.fill(br, 6.0, if hot { p.btn_hot } else { p.btn });
-                self.stroke(br, 6.0, p.line, 1.0);
+                self.fill(br, 8.0, mix(p.btn, p.btn_hot, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
                 self.text(label, &self.fonts.center, br, if enabled { p.text } else { p.faint });
                 br.left
             }
@@ -1672,24 +2092,24 @@ impl App {
         let p = self.pal;
         let r = rf(right - 42.0, cy - 11.0, right, cy + 11.0);
         let hot = enabled && matches!(self.hot, Some(Hit::Row(j)) | Some(Hit::Opt(j, 100 | 101)) if j == e);
-        // 0 = off, 1 = on; animated right after a change.
-        let k = match self.tog {
-            Some((j, t0)) if j == e => {
-                let t = aether_core::anim::ease_out_cubic((t0.elapsed().as_secs_f32() * 1000.0 / TOGGLE_MS).clamp(0.0, 1.0));
-                if on { t } else { 1.0 - t }
-            }
-            _ => on as u8 as f32,
-        };
+        // 0 = off, 1 = on, and between them on the way.
+        let k = self.ease((SWITCH, e, 0), f32::from(on), 17.0);
         if k < 1.0 {
             self.fill(r, 11.0, p.field);
-            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.5, p.faint, 1.2);
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.5, alpha(p.faint, 1.0 - k), 1.2);
         }
         if k > 0.0 {
-            self.fill(r, 11.0, if enabled { alpha(p.accent, k) } else { alpha(p.faint, 0.45) });
+            if enabled {
+                self.glow(r, 11.0, k);
+            } else {
+                self.fill(r, 11.0, alpha(p.faint, 0.45));
+            }
         }
         let kx = r.left + 11.0 + (r.right - r.left - 22.0) * k;
-        let kc = if !enabled { p.faint } else if on { p.on_accent } else { p.sub };
-        self.circle(kx, cy, if hot { 7.5 } else { 6.5 }, kc);
+        let kc = if !enabled { p.faint } else { mix(p.sub, p.on_accent, k) };
+        // It stretches a little while it moves, and grows under the pointer.
+        let (big, long) = (6.3 + 0.7 * k + 0.9 * self.ease((KNOB, e, 0), f32::from(hot), 20.0), 2.6 * (1.0 - (2.0 * k - 1.0).abs()));
+        self.fill(rf(kx - big - long, cy - big, kx + big + long, cy + big), big, kc);
         let l = r.left - 34.0;
         self.text(if on { "On" } else { "Off" }, &self.fonts.center, rf(l, cy - 12.0, r.left - 6.0, cy + 12.0), if enabled { p.sub } else { p.faint });
         if enabled {
@@ -1703,18 +2123,27 @@ impl App {
         let widths: Vec<f32> = labels.iter().map(|l| (self.text_w(l, &self.fonts.center) + 26.0).max(56.0)).collect();
         let mut x = right - widths.iter().sum::<f32>() - 6.0;
         let left = x;
-        self.fill(rf(left, cy - 17.0, right, cy + 17.0), 8.0, p.field);
-        self.stroke(rf(left, cy - 17.0, right, cy + 17.0), 8.0, p.line, 1.0);
+        self.fill(rf(left, cy - 17.0, right, cy + 17.0), 10.0, p.field);
         x += 3.0;
+        if cur < labels.len() {
+            // The light glides from one choice to the next.
+            let to = widths[..cur].iter().sum::<f32>();
+            let l = x + self.ease((CHOICE, e, 0), to, 19.0);
+            let lamp = rf(l, cy - 14.0, l + self.ease((CHOICE, e, 1), widths[cur], 19.0), cy + 14.0);
+            if enabled {
+                self.glow(rf(lamp.left - 0.5, lamp.top + 1.5, lamp.right + 0.5, lamp.bottom + 2.5), 8.0, 0.16);
+                self.glow(lamp, 7.0, 1.0);
+            } else {
+                self.fill(lamp, 7.0, alpha(p.faint, 0.35));
+            }
+        }
         for (o, label) in labels.iter().enumerate() {
             let r = rf(x, cy - 14.0, x + widths[o], cy + 14.0);
-            let sel = o == cur;
-            if sel {
-                self.fill(r, 6.0, if enabled { p.accent } else { alpha(p.faint, 0.35) });
-            } else if enabled && self.hot == Some(Hit::Opt(e, o)) {
-                self.fill(r, 6.0, p.hover);
+            let sel = self.ease((CHOICE, e, 10 + o), f32::from(o == cur), 19.0);
+            if enabled {
+                self.fill(r, 7.0, alpha(p.hover, self.heat(Hit::Opt(e, o)) * (1.0 - sel)));
             }
-            self.text(label, &self.fonts.center, r, if !enabled { p.faint } else if sel { p.on_accent } else { p.text });
+            self.text(label, &self.fonts.center, r, if enabled { mix(p.text, p.on_accent, sel) } else { p.faint });
             if enabled {
                 self.push_hit(Hit::Opt(e, o), r);
             }
@@ -1729,9 +2158,11 @@ impl App {
         let widest = labels.iter().map(|l| self.text_w(l, &self.fonts.body)).fold(self.text_w(label, &self.fonts.body), f32::max).min(240.0);
         let r = rf(right - (widest + 52.0).max(120.0), cy - 16.0, right, cy + 16.0);
         let open = self.drop.is_some_and(|d| d.0 == e);
-        let hot = enabled && self.hot == Some(Hit::Drop(e));
-        self.fill(r, 6.0, if hot || open { p.btn_hot } else { p.btn });
-        self.stroke(r, 6.0, if open { p.accent } else { p.line }, 1.0);
+        let hot = if open { 1.0 } else if enabled { self.heat(Hit::Drop(e)) } else { 0.0 };
+        self.fill(r, 8.0, mix(p.btn, p.btn_hot, hot));
+        if open {
+            self.stroke(r, 8.0, p.accent, 1.0);
+        }
         self.text(label, &self.fonts.body, rf(r.left + 12.0, r.top, r.right - 30.0, r.bottom), if enabled { p.text } else { p.faint });
         self.text("\u{E70D}", &self.fonts.icon_s, rf(r.right - 30.0, r.top, r.right - 6.0, r.bottom), p.sub);
         if open {
@@ -1771,7 +2202,7 @@ impl App {
         left - nw - 12.0
     }
 
-    /// Previews under the row text: theme or taskbar shape.
+    /// Previews under the row text.
     fn draw_tiles(&self, e: usize, it: &Item, x0: f32, x1: f32, y: f32, enabled: bool) {
         let p = self.pal;
         let Kind::Choice { opts, .. } = &it.kind else { return };
@@ -1783,11 +2214,7 @@ impl App {
             let l = x0 + o as f32 * (w + gap);
             let r = rf(l, y, l + w, y + TILE_H);
             let sel = o == cur;
-            match it.look {
-                Look::ThemeTiles => self.theme_preview(v, r),
-                Look::SwitchTiles => self.switch_preview(v, r),
-                _ => self.bar_preview(v, r),
-            }
+            self.switch_preview(v, r);
             let hot = enabled && self.hot == Some(Hit::Opt(e, o));
             if sel {
                 self.stroke(rf(r.left - 2.0, r.top - 2.0, r.right + 2.0, r.bottom + 2.0), 11.0, p.accent, 2.5);
@@ -1798,29 +2225,6 @@ impl App {
             self.text(label, f, rf(r.left, r.bottom + 6.0, r.right, r.bottom + 28.0), if sel || hot { p.text } else { p.sub });
             if enabled {
                 self.push_hit(Hit::Opt(e, o), rf(r.left, r.top, r.right, r.bottom + 28.0));
-            }
-        }
-    }
-
-    fn theme_preview(&self, v: &str, r: D2D_RECT_F) {
-        let (desk_d, win_d, ink_d) = (rgb(28, 32, 48), rgb(44, 48, 62), rgb(120, 128, 150));
-        let (desk_l, win_l, ink_l) = (rgb(206, 218, 238), rgb(250, 251, 253), rgb(170, 178, 196));
-        let mid = (r.left + r.right) * 0.5;
-        let half = |desk: D2D1_COLOR_F, win: D2D1_COLOR_F, ink: D2D1_COLOR_F, a: f32, b: f32| {
-            // A desktop slice from x = a to b with its part of a window and the taskbar.
-            self.fill(rf(a, r.top, b, r.bottom), 9.0, desk);
-            let (wl, wr) = (a.max(r.left + (r.right - r.left) * 0.18), b.min(r.right - (r.right - r.left) * 0.18));
-            self.fill(rf(wl, r.top + 14.0, wr, r.bottom - 22.0), 5.0, win);
-            self.fill(rf(wl + 8.0, r.top + 22.0, (wl + 44.0).min(wr - 6.0), r.top + 26.0), 2.0, self.pal.accent);
-            self.fill(rf(wl + 8.0, r.top + 32.0, (wl + 66.0).min(wr - 6.0), r.top + 35.0), 1.5, ink);
-            self.fill(rf(a + 8.0, r.bottom - 14.0, b - 8.0, r.bottom - 6.0), 4.0, win);
-        };
-        match v {
-            "dark" => half(desk_d, win_d, ink_d, r.left, r.right),
-            "light" => half(desk_l, win_l, ink_l, r.left, r.right),
-            _ => {
-                half(desk_l, win_l, ink_l, r.left, mid - 1.0);
-                half(desk_d, win_d, ink_d, mid + 1.0, r.right);
             }
         }
     }
@@ -1874,44 +2278,26 @@ impl App {
         }
     }
 
-    fn bar_preview(&self, v: &str, r: D2D_RECT_F) {
-        let (desk, bar, dot) = if self.dark {
-            (rgb(44, 52, 80), rgb(20, 22, 32), rgb(196, 204, 222))
-        } else {
-            (rgb(196, 210, 236), rgb(250, 251, 253), rgb(104, 114, 138))
+    /// A desktop with the bar of AetherRS, with both bars, or with the one of Windows.
+    fn mode_picture(&self, o: usize, r: D2D_RECT_F) {
+        let Some(cv) = &self.cv else { return };
+        let (a, b) = match (o, self.dark) {
+            (2, _) => (rgb(14, 82, 156), rgb(110, 184, 250)),
+            (_, true) => (rgb(44, 34, 106), rgb(146, 92, 184)),
+            _ => (rgb(150, 134, 240), rgb(246, 176, 176)),
         };
-        self.fill(r, 9.0, desk);
+        cv.fill_across(r, 9.0, a, b);
         let cx = (r.left + r.right) * 0.5;
-        let (t, b) = (r.bottom - 22.0, r.bottom - 8.0);
-        let dots = |c: f32, n: i32| {
-            for i in 0..n {
-                let x = c + (i as f32 - (n - 1) as f32 * 0.5) * 10.0;
-                self.fill(rf(x - 3.0, t + 4.0, x + 3.0, b - 4.0), 2.0, if i == 0 { self.pal.accent } else { dot });
-            }
-        };
-        match v {
-            // Separate pills.
-            "0" => {
-                for (c, n) in [(cx - 40.0, 1), (cx, 4), (cx + 40.0, 1)] {
-                    let hw = n as f32 * 5.0 + 5.0;
-                    self.fill(rf(c - hw, t, c + hw, b), 7.0, bar);
-                    dots(c, n);
-                }
-            }
-            // One floating dock.
-            "1" => {
-                self.fill(rf(cx - 40.0, t, cx + 40.0, b), 7.0, bar);
-                dots(cx, 6);
-            }
-            // Full-width bar attached to the bottom edge.
-            _ => {
-                self.fill(rf(r.left, r.bottom - 18.0, r.right, r.bottom), 9.0, bar);
-                self.fill(rf(r.left, r.bottom - 18.0, r.right, r.bottom - 8.0), 0.0, bar);
-                for i in 0..6 {
-                    let x = cx + (i as f32 - 2.5) * 10.0;
-                    self.fill(rf(x - 3.0, r.bottom - 12.0, x + 3.0, r.bottom - 6.0), 2.0, if i == 0 { self.pal.accent } else { dot });
-                }
-            }
+        let dots = |x: f32, y: f32, c: D2D1_COLOR_F| (0..6).for_each(|i| self.circle(x + i as f32 * 10.0, y, 2.0, if i == 0 { rgb(255, 154, 124) } else { c }));
+        if o < 2 {
+            let y = r.bottom - if o == 0 { 14.0 } else { 26.0 };
+            self.fill(rf(cx - 44.0, y - 7.0, cx + 44.0, y + 7.0), 7.0, rgb(16, 13, 34));
+            dots(cx - 25.0, y, rgb(236, 234, 250));
+        }
+        if o > 0 {
+            let (bar, dot) = if o == 2 { (rgb(232, 242, 255), rgb(60, 110, 170)) } else { (rgb(30, 25, 62), rgb(170, 164, 206)) };
+            cv.clipped(rf(r.left, r.bottom - 12.0, r.right, r.bottom), || self.fill(rf(r.left, r.bottom - 30.0, r.right, r.bottom), 9.0, bar));
+            dots(r.left + 12.0, r.bottom - 6.0, dot);
         }
     }
 
@@ -1919,41 +2305,30 @@ impl App {
     fn draw_mode_cards(&self, e: usize, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let cur = model::smart_preset_state(&self.store);
-        let gap = 8.0;
+        let gap = 12.0;
         let w = (x1 - x0 - gap * 2.0) / 3.0;
-        for (o, (glyph, title, desc)) in MODE_CARDS.iter().enumerate() {
+        for (o, (title, desc)) in MODE_CARDS.iter().enumerate() {
             let l = x0 + o as f32 * (w + gap);
             let r = rf(l, y, l + w, y + MODES_H);
             let sel = o == cur;
-            let hot = self.hot == Some(Hit::Opt(e, o));
-            self.fill(r, 10.0, if hot { p.card_hot } else { p.card });
-            if sel {
-                self.fill(r, 10.0, alpha(p.accent, 0.10));
-                self.stroke(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), 9.5, p.accent, 2.0);
-            } else {
-                self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.0, p.line, 1.0);
-            }
-            self.text(&glyph.to_string(), &self.fonts.icon, rf(l + 14.0, y + 14.0, l + 38.0, y + 38.0), if sel { p.accent } else { p.text });
-            // Radio mark.
-            let (rx, ry) = (r.right - 24.0, y + 26.0);
-            if sel {
-                self.circle(rx, ry, 8.0, p.accent);
-                self.circle(rx, ry, 3.2, p.on_accent);
-            } else {
-                self.stroke(rf(rx - 8.0, ry - 8.0, rx + 8.0, ry + 8.0), 8.0, p.faint, 1.2);
-            }
+            self.fill(r, 14.0, mix(p.card, p.card_hot, self.heat(Hit::Opt(e, o))));
+            let k = self.ease((CHOICE, e, o), f32::from(sel), 12.0);
+            self.glow(r, 14.0, k * if self.dark { 0.22 } else { 0.10 });
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, alpha(p.line, 1.0 - k), 1.0);
+            self.stroke(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), 13.0, alpha(p.accent, k), 2.0);
+            self.mode_picture(o, rf(l + 11.0, y + 11.0, r.right - 11.0, y + 79.0));
             let armed = self.arm == Some((e, o));
-            self.text(title, &self.fonts.group, rf(l + 16.0, y + 44.0, r.right - 12.0, y + 66.0), p.text);
+            self.text(title, &self.fonts.group, rf(l + 14.0, y + 87.0, r.right - 10.0, y + 108.0), p.text);
             let (d, c) = if armed { ("Click again to turn AetherRS off", p.bad) } else { (*desc, p.sub) };
-            let (d1, d2) = self.wrap2(d, &self.fonts.small, w - 30.0);
-            self.text(&d1, &self.fonts.small, rf(l + 16.0, y + 66.0, r.right - 12.0, y + 83.0), c);
+            let (d1, d2) = self.wrap2(d, &self.fonts.small, w - 26.0);
+            self.text(&d1, &self.fonts.small, rf(l + 14.0, y + 107.0, r.right - 10.0, y + 124.0), c);
             if let Some(d2) = d2 {
-                self.text(&d2, &self.fonts.small, rf(l + 16.0, y + 82.0, r.right - 12.0, y + 99.0), c);
+                self.text(&d2, &self.fonts.small, rf(l + 14.0, y + 123.0, r.right - 10.0, y + 140.0), c);
             }
             self.push_hit(Hit::Opt(e, o), r);
         }
         if self.kb_focus && self.focus == Some(e) {
-            self.stroke(rf(x0 - 3.0, y - 3.0, x1 + 3.0, y + MODES_H + 3.0), 13.0, p.accent, 2.0);
+            self.stroke(rf(x0 - 3.0, y - 3.0, x1 + 3.0, y + MODES_H + 3.0), 16.0, p.accent, 2.0);
         }
     }
 
@@ -1982,12 +2357,9 @@ impl App {
         let r = rf((a.right - 420.0).max(NAV_W + 8.0), top, a.right, top + mh);
         self.push_hit(Hit::DropClose, rf(0.0, 0.0, 1.0e5, 1.0e5));
         self.push_hit(Hit::Search, r); // clicks between the rows keep it open
-        for i in (1..=6).rev() {
-            let g = i as f32 * 1.5;
-            self.fill(rf(r.left - g, r.top - g + 3.0, r.right + g, r.bottom + g + 3.0), 8.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.045 });
-        }
-        self.fill(r, 8.0, p.menu);
-        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.0, p.line, 1.0);
+        self.shade(r, 12.0);
+        self.fill(r, 12.0, p.menu);
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 11.5, p.line, 1.0);
         // Search box
         self.text("\u{E721}", &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 36.0, r.top + BOX), p.sub);
         let tx = rf(r.left + 40.0, r.top + 2.0, r.right - 12.0, r.top + BOX);
@@ -2041,33 +2413,29 @@ impl App {
         let r = rf(a.left, top, a.right, top + mh);
         // Any click outside the list closes it.
         self.push_hit(Hit::DropClose, rf(0.0, 0.0, 1.0e5, 1.0e5));
-        // Unfold away from the button.
-        if let (Some(t0), Some(cv)) = (self.drop_t, &self.cv) {
-            let k = aether_core::anim::ease_out_cubic((t0.elapsed().as_secs_f32() * 1000.0 / DROP_MS).clamp(0.0, 1.0));
-            let shown = mh * (0.35 + 0.65 * k);
-            let clip = if top > a.top { rf(r.left - 12.0, r.top - 12.0, r.right + 12.0, r.top + shown) } else { rf(r.left - 12.0, r.bottom - shown, r.right + 12.0, r.bottom + 14.0) };
-            cv.set_clip(Some(clip));
-        }
-        for i in (1..=6).rev() {
-            let g = i as f32 * 1.5;
-            self.fill(rf(r.left - g, r.top - g + 3.0, r.right + g, r.bottom + g + 3.0), 8.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.045 });
-        }
-        self.fill(r, 8.0, p.menu);
-        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 8.0, p.line, 1.0);
+        // It comes from the button.
+        let come = self.drop_t.map_or(1.0, |t0| aether_core::anim::ease_out_cubic((t0.elapsed().as_secs_f32() * 1000.0 / COME_IN_MS).clamp(0.0, 1.0)));
+        let off = (1.0 - come) * if top > a.top { -10.0 } else { 10.0 };
+        let r = rf(r.left, r.top + off, r.right, r.bottom + off);
+        let Some(cv) = &self.cv else { return };
+        cv.faded(rf(r.left - 20.0, r.top - 20.0, r.right + 20.0, r.bottom + 24.0), come, || self.draw_list(r, &labels, cur, focus));
+    }
+
+    fn draw_list(&self, r: D2D_RECT_F, labels: &[&'static str], cur: usize, focus: usize) {
+        let p = self.pal;
+        self.shade(r, 12.0);
+        self.fill(r, 12.0, p.menu);
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 11.5, p.line, 1.0);
         for (o, label) in labels.iter().enumerate() {
             let y = r.top + 4.0 + o as f32 * DROP_ROW;
             let ir = rf(r.left + 4.0, y + 1.0, r.right - 4.0, y + DROP_ROW - 1.0);
-            if self.hot == Some(Hit::DropItem(o)) || (self.kb_focus && o == focus) {
-                self.fill(ir, 5.0, p.hover);
-            }
+            let k = if self.kb_focus && o == focus { 1.0 } else { self.heat(Hit::DropItem(o)) };
+            self.fill(ir, 8.0, alpha(p.btn_hot, k));
+            self.text(label, if o == cur { &self.fonts.group } else { &self.fonts.body }, rf(ir.left + 10.0, y, ir.right - 26.0, y + DROP_ROW), p.text);
             if o == cur {
-                self.fill(rf(ir.left, y + 10.0, ir.left + 3.0, y + DROP_ROW - 10.0), 1.5, p.accent);
+                self.tick(ir.right - 16.0, y + DROP_ROW * 0.5, 0.82, 1.0, p.accent);
             }
-            self.text(label, &self.fonts.body, rf(ir.left + 10.0, y, ir.right - 6.0, y + DROP_ROW), p.text);
             self.push_hit(Hit::DropItem(o), ir);
-        }
-        if let Some(cv) = &self.cv {
-            cv.set_clip(None);
         }
     }
 
@@ -2075,41 +2443,105 @@ impl App {
         let p = self.pal;
         let label = if self.reset_armed { "Click again to reset this page" } else { "Reset this page" };
         let r = rf(x0, y + 16.0, (x0 + self.text_w(label, &self.fonts.body) + 52.0).min(x1), y + 48.0);
-        let hot = self.hot == Some(Hit::Reset);
         let focused = self.kb_focus && self.focus.and_then(|f| self.entries.get(f)) == Some(&Entry::Reset);
-        self.fill(r, 6.0, if self.reset_armed { alpha(p.bad, 0.15) } else if hot { p.btn_hot } else { p.btn });
-        self.stroke(r, 6.0, if focused { p.accent } else { p.line }, if focused { 2.0 } else { 1.0 });
+        self.fill(r, 8.0, if self.reset_armed { alpha(p.bad, 0.15) } else { mix(p.btn, p.btn_hot, self.heat(Hit::Reset)) });
+        self.stroke(r, 8.0, if focused { p.accent } else { p.line }, if focused { 2.0 } else { 1.0 });
         let c = if self.reset_armed { p.bad } else { p.text };
         self.text("\u{E72C}", &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 32.0, r.bottom), c);
         self.text(label, &self.fonts.body, rf(r.left + 38.0, r.top, r.right, r.bottom), c);
         self.push_hit(Hit::Reset, r);
     }
 
-    /// Short confirmation at the bottom center of the content area.
+    /// The soft shadow of what lies above the page.
+    fn shade(&self, r: D2D_RECT_F, rad: f32) {
+        let c = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.05, a: if self.dark { 0.055 } else { 0.022 } };
+        for i in (1..=8).rev() {
+            let g = i as f32 * 2.0;
+            self.fill(rf(r.left - g, r.top - g + 5.0, r.right + g, r.bottom + g + 5.0), rad + g, c);
+        }
+    }
+
+    /// A tick, drawn up to `part` (0..1) of its way.
+    fn tick(&self, x: f32, y: f32, size: f32, part: f32, c: D2D1_COLOR_F) {
+        let p = [(-5.2f32, 0.3f32), (-1.6, 3.9), (5.4, -3.9)].map(|(a, b)| (x + a * size, y + b * size));
+        let first = (part / 0.38).min(1.0);
+        let second = ((part - 0.38) / 0.62).clamp(0.0, 1.0);
+        let to = |a: (f32, f32), b: (f32, f32), k: f32| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+        let thick = 2.1 * size;
+        let (a, b) = (to(p[0], p[1], first), to(p[1], p[2], second));
+        if part > 0.0 {
+            self.line(p[0].0, p[0].1, a.0, a.1, c, thick);
+            self.circle(p[0].0, p[0].1, thick * 0.5, c);
+            self.circle(a.0, a.1, thick * 0.5, c);
+        }
+        if second > 0.0 {
+            self.line(p[1].0, p[1].1, b.0, b.1, c, thick);
+            self.circle(b.0, b.1, thick * 0.5, c);
+        }
+    }
+
+    /// What just happened, at the bottom of the page. It rises, its sign is drawn, and it sinks again.
     fn draw_status(&self, w: f32, h: f32) {
         if self.status.is_empty() {
             return;
         }
+        let k = self.ease_from((TOAST, 0, 0), 0.0, f32::from(self.toast_on), if self.toast_on { 11.0 } else { 15.0 });
+        if k <= 0.01 {
+            return;
+        }
         let p = self.pal;
-        let max = w - NAV_W - 140.0;
-        let (l1, l2) = self.wrap2(&self.status, &self.fonts.body, max);
-        let tw = l2.iter().map(|s| self.text_w(s, &self.fonts.body)).fold(self.text_w(&l1, &self.fonts.body), f32::max).min(max);
-        let bh = if l2.is_some() { 58.0 } else { 40.0 };
+        // In the chosen language first; then what it is about, and what it is now.
+        let all = crate::lang::tr(&self.status).into_owned();
+        let _own = crate::lang::raw();
+        let (head, tail) = match all.split_once(": ").or_else(|| all.split_once(". ")) {
+            Some((a, b)) if a.chars().count() < 60 => (a.to_string(), Some(b.to_string())),
+            _ => (all, None),
+        };
+        let max = (w - NAV_W - 150.0).min(520.0);
+        let (l1, l2) = match tail {
+            Some(t) => (head, Some(t)),
+            None => self.wrap2(&head, &self.fonts.group, max),
+        };
+        let second = &self.fonts.body;
+        let tw = self.text_w(&l1, &self.fonts.group).max(l2.as_ref().map_or(0.0, |s| self.text_w(s, second))).clamp(110.0, max);
+        let high = if l2.is_some() { 58.0 } else { 46.0 };
         let cx = (NAV_W + w) * 0.5;
-        let r = rf(cx - (tw + 60.0) * 0.5, h - 20.0 - bh, cx + (tw + 60.0) * 0.5, h - 20.0);
-        for i in (1..=5).rev() {
-            let g = i as f32 * 1.5;
-            self.fill(rf(r.left - g, r.top - g + 3.0, r.right + g, r.bottom + g + 3.0), 10.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.05 });
-        }
-        self.fill(r, 10.0, p.menu);
-        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 10.0, p.line, 1.0);
-        let (glyph, c) = if self.status_ok { ("\u{E73E}", p.ok) } else { ("\u{E7BA}", p.bad) };
-        self.text(glyph, &self.fonts.icon_s, rf(r.left + 14.0, r.top, r.left + 34.0, r.bottom), c);
-        let ty = r.top + 9.0;
-        self.text(&l1, &self.fonts.body, rf(r.left + 42.0, ty, r.right - 8.0, ty + 22.0), p.text);
-        if let Some(l2) = l2 {
-            self.text(&l2, &self.fonts.body, rf(r.left + 42.0, ty + 19.0, r.right - 8.0, ty + 41.0), p.text);
-        }
+        let y = h - 22.0 - high + (1.0 - k) * 26.0;
+        let r = rf(cx - (tw + 76.0) * 0.5, y, cx + (tw + 76.0) * 0.5, y + high);
+        let Some(cv) = &self.cv else { return };
+        cv.faded(rf(r.left - 24.0, r.top - 24.0, r.right + 24.0, h), k, || {
+            self.shade(r, 17.0);
+            self.fill(r, 17.0, p.menu);
+            let (from, to) = if self.status_ok { (rgb(74, 214, 140), rgb(32, 164, 118)) } else { (rgb(255, 138, 128), rgb(226, 66, 104)) };
+            cv.fill_across(r, 17.0, alpha(to, if self.dark { 0.20 } else { 0.13 }), alpha(to, 0.0));
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 16.5, mix(p.line, alpha(from, 0.6), 0.45), 1.0);
+            // The sign: a ring runs out from it, then it is drawn.
+            let t = self.toast_at.elapsed().as_secs_f32();
+            let still = !aether_core::anim::is_enabled();
+            let (bx, by) = (r.left + 31.0, (r.top + r.bottom) * 0.5);
+            let out = if still { 1.0 } else { aether_core::anim::ease_out_cubic((t / 0.7).clamp(0.0, 1.0)) };
+            cv.ring(bx, by, 13.0 + 13.0 * out, alpha(from, 0.55 * (1.0 - out)), 2.0);
+            let grow = if still { 1.0 } else { aether_core::anim::ease_out_cubic((t / 0.28).clamp(0.0, 1.0)) };
+            let b = 14.0 * (0.55 + 0.45 * grow);
+            cv.fill_across(rf(bx - b, by - b, bx + b, by + b), b, from, to);
+            let part = if still { 1.0 } else { ((t - 0.16) / 0.34).clamp(0.0, 1.0) };
+            if self.status_ok {
+                self.tick(bx, by + 0.4, 1.05, part, p.on_accent);
+            } else {
+                let end = by - 6.0 + 7.5 * part;
+                self.line(bx, by - 6.0, bx, end, p.on_accent, 2.4);
+                self.circle(bx, by - 6.0, 1.2, p.on_accent);
+                self.circle(bx, end, 1.2, p.on_accent);
+                self.circle(bx, by + 6.0, 1.5 * part, p.on_accent);
+            }
+            let x = r.left + 57.0;
+            let (y1, y2) = if l2.is_some() { (by - 21.0, by + 1.0) } else { (by - 11.0, by + 11.0) };
+            self.text(&l1, &self.fonts.group, rf(x, y1, r.right - 14.0, y1 + 22.0), p.text);
+            if let Some(l2) = &l2 {
+                self.text(l2, second, rf(x, y2 - 1.0, r.right - 14.0, y2 + 19.0), p.sub);
+            }
+        });
+        self.push_hit(Hit::Toast, r);
     }
 }
 
@@ -2244,26 +2676,24 @@ fn parse_color(v: &str) -> D2D1_COLOR_F {
     rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
 }
 
-/// Physical memory in use and installed, in GB.
-fn memory_gb() -> (f32, f32) {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    // SAFETY: local struct with its size set.
-    if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_err() {
-        return (0.0, 0.0);
-    }
-    let gb = |b: u64| (b as f64 / (1u64 << 30) as f64) as f32;
-    (gb(ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys)), gb(ms.ullTotalPhys))
-}
-
-// ---------------------------------------------------------------- window
-
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     // try_borrow_mut: ShellExecute can pump messages while App is borrowed; those messages are skipped.
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
 }
 
+/// Paint again when everything else is done; also while the state is in use.
+fn redraw_soon(h: HWND) {
+    // SAFETY: repainting a window that is gone does nothing.
+    unsafe {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
 fn redraw(h: HWND) {
+    // While pictures follow one another, the next one shows it anyway.
+    if with_app(|a| a.wants_picture().is_some()) == Some(true) {
+        return;
+    }
     // SAFETY: valid window handle.
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
@@ -2311,6 +2741,34 @@ fn restore_window(h: HWND) -> bool {
     }
 }
 
+/// Test builds only, `--aside=x,y,w,h`: the window is shown there and never takes the keyboard.
+fn aside(h: HWND) -> bool {
+    if !cfg!(debug_assertions) {
+        return false;
+    }
+    let Some(v) = std::env::args().find_map(|a| a.strip_prefix("--aside=").map(|v| v.split(',').filter_map(|n| n.parse::<i32>().ok()).collect::<Vec<_>>())) else {
+        return false;
+    };
+    let [x, y, w, hi] = v[..] else { return false };
+    // SAFETY: own window.
+    unsafe {
+        SetWindowLongPtrW(h, GWL_EXSTYLE, (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize);
+        let _ = SetWindowPos(h, None, x, y, w, hi, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    true
+}
+
+/// Width of the borders Windows keeps for resizing.
+fn frame_xy(h: HWND) -> (i32, i32) {
+    use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+    // SAFETY: system metrics only.
+    unsafe {
+        let dpi = GetDpiForWindow(h).max(96);
+        let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        (GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad, GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad)
+    }
+}
+
 fn trim_self() {
     crate::log::trim_heaps();
 }
@@ -2319,9 +2777,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     match m {
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(h, &mut ps);
-            with_app(|a| a.paint(dc));
+            let _ = BeginPaint(h, &mut ps);
             let _ = EndPaint(h, &ps);
+            with_app(|a| {
+                a.paint();
+                a.running |= a.moving.get();
+            });
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
@@ -2329,8 +2790,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let minimized = wp.0 as u32 == SIZE_MINIMIZED;
             with_app(|a| {
                 if minimized {
-                    // Minimized: release the pixel buffer; recreated when shown again.
+                    // Minimized: release the pixel buffers; recreated when shown again.
                     a.cv = None;
+                    a.back = None;
+                    a.hero = None;
+                    a.running = false;
                 }
                 a.drop = None;
                 let ms = a.max_scroll();
@@ -2351,7 +2815,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             with_app(|a| {
                 a.scale = dpi / 96.0;
                 a.cv = None;
-                a.fonts = make_fonts(a.scale);
                 a.drop_icons();
                 a.drop = None;
             });
@@ -2365,6 +2828,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let (x, y) = mouse_xy(lp, a.scale);
                 if let Some((e, l, r)) = a.drag_slider {
                     a.apply_slider_x(e, l, r, x);
+                    return true;
+                }
+                if a.drag_bar.is_some() {
+                    a.drag_to(y);
                     return true;
                 }
                 let hot = a.hit(x, y);
@@ -2381,11 +2848,84 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let was = with_app(|a| a.drag_slider.take().is_some()).unwrap_or(false);
+            let was = with_app(|a| a.drag_slider.take().is_some() | a.drag_bar.take().is_some()).unwrap_or(false);
             if was {
                 let _ = ReleaseCapture();
                 redraw(h);
+                return LRESULT(0);
             }
+            let hit = with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                a.hit(x, y)
+            });
+            match hit.flatten() {
+                Some(Hit::Min) => {
+                    let _ = ShowWindow(h, SW_MINIMIZE);
+                }
+                Some(Hit::Close) => {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        // The page reaches to the top edge; borders and shadow still come from Windows.
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            let p = lp.0 as *mut NCCALCSIZE_PARAMS;
+            let (fx, fy) = frame_xy(h);
+            (*p).rgrc[0].left += fx;
+            (*p).rgrc[0].right -= fx;
+            (*p).rgrc[0].bottom -= fy;
+            if IsZoomed(h).as_bool() {
+                (*p).rgrc[0].top += fy;
+            }
+            LRESULT(0)
+        }
+        WM_NCACTIVATE => DefWindowProcW(h, m, wp, LPARAM(-1)),
+        WM_NCHITTEST => {
+            let r = DefWindowProcW(h, m, wp, lp);
+            if r.0 != HTCLIENT as isize {
+                return r;
+            }
+            let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+            if !IsZoomed(h).as_bool() && pt.y < frame_xy(h).1 {
+                return LRESULT(HTTOP as isize);
+            }
+            let ht = with_app(|a| {
+                let (x, y) = (pt.x as f32 / a.scale, pt.y as f32 / a.scale);
+                if y >= TITLE_H {
+                    return HTCLIENT;
+                }
+                match a.hit(x, y) {
+                    // Windows shows its snap layouts over the maximize button.
+                    Some(Hit::Max) => HTMAXBUTTON,
+                    Some(_) => HTCLIENT,
+                    None => HTCAPTION,
+                }
+            });
+            LRESULT(ht.unwrap_or(HTCLIENT) as isize)
+        }
+        WM_NCMOUSEMOVE => {
+            let want = (wp.0 as u32 == HTMAXBUTTON).then_some(Hit::Max);
+            let changed = with_app(|a| std::mem::replace(&mut a.hot, want) != want).unwrap_or(false);
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: h, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            if changed {
+                redraw(h);
+            }
+            DefWindowProcW(h, m, wp, lp)
+        }
+        0x02A2 => {
+            // WM_NCMOUSELEAVE
+            if with_app(|a| a.hot == Some(Hit::Max) && a.hot.take().is_some()).unwrap_or(false) {
+                redraw(h);
+            }
+            LRESULT(0)
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTMAXBUTTON => LRESULT(0),
+        WM_NCLBUTTONUP if wp.0 as u32 == HTMAXBUTTON => {
+            let _ = ShowWindow(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
             LRESULT(0)
         }
         0x02A3 => {
@@ -2410,12 +2950,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
-            with_app(|a| {
-                a.scroll_by(-delta / 120.0 * 96.0);
-                let _ = a.anim_step();
-            });
-            redraw(h);
-            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+            with_app(|a| a.scroll_by(-delta / 120.0 * 104.0));
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -2440,15 +2975,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             match wp.0 {
                 T_STATUS => {
                     let _ = KillTimer(Some(h), T_STATUS);
-                    with_app(|a| a.status.clear());
+                    with_app(|a| {
+                        a.toast_on = false;
+                        a.kick_anim();
+                    });
                 }
-                T_ANIM => {
-                    if !with_app(|a| a.anim_step()).unwrap_or(false) {
-                        let _ = KillTimer(Some(h), T_ANIM);
-                        with_app(|a| a.anim_t = None);
-                    }
-                    redraw(h);
-                    let _ = windows::Win32::Graphics::Gdi::UpdateWindow(h);
+                T_SKY => {
+                    with_app(App::sky_check);
                     return LRESULT(0);
                 }
                 T_CARET => {
@@ -2483,13 +3016,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
                             _ => {}
                         }
-                        if pid != "home" && pid != "performance" && !a.searching() {
-                            return false;
-                        }
                         let sig = model::live_status_signature();
-                        let mem = memory_gb();
-                        // Redraw only when something visible changed (memory shows one decimal).
-                        let mem_new = pid == "home" && (mem.0 * 10.0).round() != (a.mem.0 * 10.0).round();
+                        let mem = scene::own_memory();
+                        let mem_new = mem != a.mem;
                         if sig != a.live_sig || mem_new {
                             a.live_sig = sig;
                             a.shell_ok = sig.0;
@@ -2550,7 +3079,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let sig = model::live_status_signature();
                 a.live_sig = sig;
                 a.shell_ok = sig.0;
-                a.mem = memory_gb();
+                a.mem = scene::own_memory();
+                a.active = active;
+                a.sky_clock();
                 if !active {
                     a.drop = None;
                     a.set_caret(false);
@@ -2589,6 +3120,57 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
 }
 
 /// Send `--page` to the already open instance, then activate its window.
+/// Messages, and pictures between them while something moves. A picture waits for the screen, so there are as many as
+/// it can show: 60 a second, or 120, or more.
+fn run_window() {
+    use std::time::{Duration, Instant};
+    let mut msg = MSG::default();
+    let dispatch = |msg: &MSG| {
+        // SAFETY: a message of this thread.
+        unsafe {
+            let _ = TranslateMessage(msg);
+            DispatchMessageW(msg);
+        }
+    };
+    loop {
+        let Some(fast) = with_app(|a| a.wants_picture()).flatten() else {
+            // SAFETY: waits for the next message.
+            if !unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+                return;
+            }
+            dispatch(&msg);
+            continue;
+        };
+        // SAFETY: takes what is there.
+        while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if msg.message == WM_QUIT {
+                return;
+            }
+            dispatch(&msg);
+        }
+        let begun = Instant::now();
+        let hidden = with_app(|a| {
+            let hidden = a.cv.as_ref().is_some_and(Canvas::hidden);
+            a.picture();
+            hidden
+        });
+        // Until the desktop has shown it: 60, 120 or more times a second.
+        // SAFETY: only waits.
+        let waited = hidden == Some(false) && unsafe { DwmFlush() }.is_ok();
+        // The sky alone is content with 60 pictures; what nobody sees needs hardly any.
+        let least = match (hidden, fast) {
+            (Some(true), _) => Duration::from_millis(100),
+            (_, true) => Duration::from_millis(if waited { 2 } else { 8 }),
+            _ => Duration::from_millis(15),
+        };
+        let left = least.saturating_sub(begun.elapsed()).as_millis() as u32;
+        if left > 0 {
+            // SAFETY: wakes up early for a message.
+            unsafe { MsgWaitForMultipleObjectsEx(None, left, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        }
+    }
+}
+
 fn forward_to(prev: HWND, page: Option<&str>) {
     // SAFETY: COPYDATA data lives for the duration of SendMessageW.
     unsafe {
@@ -2668,8 +3250,10 @@ pub fn run() -> i32 {
         ) else {
             return 1;
         };
+        // Without the title bar of Windows (WM_NCCALCSIZE).
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
-        let fonts = make_fonts(scale);
+        let fonts = make_fonts();
         let store = Store::new();
         if let Some(ap) = store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
@@ -2696,21 +3280,34 @@ pub fn run() -> i32 {
                 scroll_to: 0.0,
                 anim_t: None,
                 page_t0: None,
-                anim_boost: false,
+                running: false,
+                eased: RefCell::default(),
+                moving: std::cell::Cell::new(false),
+                dt: std::cell::Cell::new(0.008),
+                painted: std::time::Instant::now(),
+                drag_bar: None,
+                bar_at: std::cell::Cell::new((0.0, 1.0)),
                 focus: None,
                 kb_focus: false,
                 hot: None,
                 drag_slider: None,
                 status: String::new(),
                 status_ok: true,
+                toast_on: false,
+                toast_at: std::time::Instant::now(),
                 reset_armed: false,
                 arm: None,
                 drop: None,
                 picker: None,
                 drop_t: None,
                 drop_at: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
-                tog: None,
-                mem: memory_gb(),
+                mem: scene::own_memory(),
+                back: None,
+                hero: None,
+                wallpaper: Wallpaper::default(),
+                flies: false,
+                sky_moving: false,
+                active: true,
                 dir: model::install_dir(),
                 icons: RefCell::new(Default::default()),
                 shell_ok: model::shell_running(),
@@ -2724,6 +3321,7 @@ pub fn run() -> i32 {
                 logo: std::cell::Cell::new((0, HICON::default())),
             };
             app.rebuild();
+            app.sky_clock();
             crate::updates::set_window(h);
             app.updates_opened();
             *a.borrow_mut() = Some(app);
@@ -2731,9 +3329,11 @@ pub fn run() -> i32 {
         // T_CARET is started on demand by App::set_caret(true) so idle CPU stays ~0%.
         let _ = SetTimer(Some(h), T_LIVE, 2000, None);
         model::quick_window(h);
-        if !restore_window(h) {
-            // Initial size 1080x740 DIP centered in the work area.
-            let (ww, wh) = ((1080.0 * scale) as i32, (740.0 * scale) as i32);
+        if aside(h) {
+            // A test looks at it.
+        } else if !restore_window(h) {
+            // Initial size 1120x760 DIP centered in the work area.
+            let (ww, wh) = ((1120.0 * scale) as i32, (760.0 * scale) as i32);
             let mut work = RECT::default();
             let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
             let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
@@ -2741,11 +3341,7 @@ pub fn run() -> i32 {
             let _ = SetWindowPos(h, None, x, y, ww, wh, SWP_NOZORDER);
             crate::app_frame::show_first(h);
         }
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        run_window();
         APP.with(|a| a.borrow_mut().take());
         0
     }

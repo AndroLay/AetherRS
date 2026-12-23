@@ -1,7 +1,7 @@
 """The AetherRS logo and app icons, drawn as vector shapes. Original artwork.
 
 Writes assets/logo/aetherrs.ico, aetherrs-<size>.png, assets/icons/*.ico, the vector sources assets/icons/svg/*.svg and
-src/installer/kite.rs, the logo as shapes for the moving picture in the installer.
+src/sky/kite.rs, the logo as shapes for the moving picture in the installer and in Settings.
 
     python -m pip install pillow shapely
     python scripts/icons/make.py [--sheet sheet.png]
@@ -244,7 +244,7 @@ ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=not
 
 # ---- output
 def kite_rs():
-    """The panes of the logo, upright around (0, 0), as Rust data. The installer draws the ribbon itself: it moves."""
+    """The panes of the logo, upright around (0, 0), as Rust data. The picture draws the ribbon itself: it moves."""
     p,_=mark_shapes(False,ang=0,cx=0,cy=0,W=74,Wf=92,T=-104,y=8,inner=31,tail=False); f=lambda v:f'{v:.1f}'
     o=['//! The panes of the AetherRS logo, upright around (0, 0). Written by scripts/icons/make.py; do not edit by hand.','',
        '/// One pane: its outline, the two ends of its gradient, and the two colours (0xRRGGBB).','pub struct Pane {',
@@ -254,7 +254,7 @@ def kite_rs():
         b=p[n].bounds; pts=list(p[n].simplify(.05).exterior.coords)[:-1]; o+=['    Pane {','        outline: &[']
         o+=['            '+' '.join(f'({f(x)}, {f(y)}),' for x,y in pts[i:i+8]) for i in range(0,len(pts),8)]
         o+=['        ],',f'        from: ({f(b[0])}, {f(b[1])}),',f'        to: ({f(b[2])}, {f(b[3])}),',f'        colors: (0x{C[n][0][1:]}, 0x{C[n][1][1:]}),','    },']
-    with open(os.path.join(ROOT,'src','installer','kite.rs'),'w',encoding='utf-8',newline='\n') as out: out.write('\n'.join(o+['];','']))
+    with open(os.path.join(ROOT,'src','sky','kite.rs'),'w',encoding='utf-8',newline='\n') as out: out.write('\n'.join(o+['];','']))
 def render(svgs,cell=768,cols=6):
     """Each drawing as a transparent picture of `cell` pixels."""
     edge=next((e for e in EDGE if os.path.isfile(e)),None) or sys.exit('Microsoft Edge was not found')

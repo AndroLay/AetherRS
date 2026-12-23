@@ -89,6 +89,8 @@ pub mod recorder;
 pub mod camera;
 /// Per-user Installer & Uninstaller (`aethersetup.exe`).
 pub mod installer;
+/// The moving sky with the kite, for the installer and AetherRS Settings.
+pub mod sky;
 /// Switches, routing, and file-handler registration for the AetherRS apps.
 pub mod apps;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
