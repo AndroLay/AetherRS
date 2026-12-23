@@ -1527,38 +1527,38 @@ fn _legacy_desk_background_menu(pt: POINT) {
     unsafe {
         // 1. View >
         if let Ok(view) = CreatePopupMenu() {
-            let _ = AppendMenuW(view, chk(size == 96), ID_VIEW_LARGE as usize, w!("Large icons"));
-            let _ = AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Medium icons"));
-            let _ = AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Small icons"));
-            let _ = AppendMenuW(view, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(view, MF_STRING, ID_VIEW_AUTOARRANGE as usize, w!("Auto arrange icons"));
-            let _ = AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Show desktop icons"));
+            let _ = crate::lang::AppendMenuW(view, chk(size == 96), ID_VIEW_LARGE as usize, w!("Large icons"));
+            let _ = crate::lang::AppendMenuW(view, chk(size == 48), ID_VIEW_MEDIUM as usize, w!("Medium icons"));
+            let _ = crate::lang::AppendMenuW(view, chk(size == 32), ID_VIEW_SMALL as usize, w!("Small icons"));
+            let _ = crate::lang::AppendMenuW(view, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(view, MF_STRING, ID_VIEW_AUTOARRANGE as usize, w!("Auto arrange icons"));
+            let _ = crate::lang::AppendMenuW(view, chk(!hidden), ID_VIEW_SHOW as usize, w!("Show desktop icons"));
             let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
-            let _ = AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("View"));
+            let _ = crate::lang::AppendMenuW(hm, MF_POPUP, view.0 as usize, w!("View"));
             attach_icon(hm, pos, true, 0xE80A, false); // GridView
         }
         // 2. Sort by >
         if let Ok(sort) = CreatePopupMenu() {
-            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_NAME as usize, w!("Name"));
-            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_SIZE as usize, w!("Size"));
-            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_TYPE as usize, w!("Item type"));
-            let _ = AppendMenuW(sort, MF_STRING, ID_SORT_DATE as usize, w!("Date modified"));
+            let _ = crate::lang::AppendMenuW(sort, MF_STRING, ID_SORT_NAME as usize, w!("Name"));
+            let _ = crate::lang::AppendMenuW(sort, MF_STRING, ID_SORT_SIZE as usize, w!("Size"));
+            let _ = crate::lang::AppendMenuW(sort, MF_STRING, ID_SORT_TYPE as usize, w!("Item type"));
+            let _ = crate::lang::AppendMenuW(sort, MF_STRING, ID_SORT_DATE as usize, w!("Date modified"));
             let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
-            let _ = AppendMenuW(hm, MF_POPUP, sort.0 as usize, w!("Sort by"));
+            let _ = crate::lang::AppendMenuW(hm, MF_POPUP, sort.0 as usize, w!("Sort by"));
             attach_icon(hm, pos, true, 0xE8CB, false); // Sort
         }
         // 3. Refresh
-        let _ = AppendMenuW(hm, MF_STRING, 4, w!("Refresh"));
+        let _ = crate::lang::AppendMenuW(hm, MF_STRING, 4, w!("Refresh"));
         attach_icon(hm, 4, false, 0xE72C, false); // Refresh
 
-        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
 
         // 4. Paste / Paste shortcut
         let pf = if can_paste() { MF_STRING } else { MF_STRING | MF_GRAYED };
-        let _ = AppendMenuW(hm, pf, ID_PASTE as usize, w!("Paste\tCtrl+V"));
+        let _ = crate::lang::AppendMenuW(hm, pf, ID_PASTE as usize, w!("Paste\tCtrl+V"));
         attach_icon(hm, ID_PASTE as u32, false, 0xE77F, false); // Paste
         if can_paste() {
-            let _ = AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Paste shortcut"));
+            let _ = crate::lang::AppendMenuW(hm, pf, ID_PASTE_LINK as usize, w!("Paste shortcut"));
             attach_icon(hm, ID_PASTE_LINK as u32, false, 0xE71B, false); // Link
         }
     }
@@ -1575,7 +1575,7 @@ fn _legacy_desk_background_menu(pt: POINT) {
     }
 
     unsafe {
-        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
 
         // 6. Desktop widgets Edit Mode + submenu
         let edit_lbl = if editing_widgets {
@@ -1583,7 +1583,7 @@ fn _legacy_desk_background_menu(pt: POINT) {
         } else {
             w!("Edit")
         };
-        let _ = AppendMenuW(hm, chk(editing_widgets), ID_EDIT_WIDGETS as usize, edit_lbl);
+        let _ = crate::lang::AppendMenuW(hm, chk(editing_widgets), ID_EDIT_WIDGETS as usize, edit_lbl);
         attach_icon(hm, ID_EDIT_WIDGETS as u32, false, 0xE70F, editing_widgets); // Edit
 
         let wg_pos = GetMenuItemCount(Some(hm)).max(0) as u32;
@@ -1591,29 +1591,29 @@ fn _legacy_desk_background_menu(pt: POINT) {
         attach_icon(hm, wg_pos, true, 0xF246, false); // Widgets / ViewDashboard
 
         // 7. Open in Terminal
-        let _ = AppendMenuW(hm, MF_STRING, ID_OPEN_TERMINAL as usize, w!("Open in Terminal"));
+        let _ = crate::lang::AppendMenuW(hm, MF_STRING, ID_OPEN_TERMINAL as usize, w!("Open in Terminal"));
         attach_icon(hm, ID_OPEN_TERMINAL as u32, false, 0xE756, false); // CommandPrompt
 
-        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
 
         // 8. Display settings & Personalize (Windows 11 style)
-        let _ = AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
+        let _ = crate::lang::AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
         attach_icon(hm, 2, false, 0xE7F4, false); // TVMonitor
-        let _ = AppendMenuW(hm, MF_STRING, ID_PERSONALIZE_AETHER as usize, w!("Personalize"));
+        let _ = crate::lang::AppendMenuW(hm, MF_STRING, ID_PERSONALIZE_AETHER as usize, w!("Personalize"));
         attach_icon(hm, ID_PERSONALIZE_AETHER as u32, false, 0xE771, false); // Personalize / Brush
 
-        let _ = AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
 
         // 9. Show more options > (Wallpaper, Empty Recycle Bin, Windows Personalization, AetherRS menu)
         if let Ok(more) = CreatePopupMenu() {
             desk_wall_menu_add(more);
-            let _ = AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(more, MF_STRING, 5, w!("Empty Recycle Bin"));
-            let _ = AppendMenuW(more, MF_STRING, 1, w!("Windows Personalization"));
-            let _ = AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(more, MF_STRING, 3, w!("AetherRS taskbar menu"));
+            let _ = crate::lang::AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(more, MF_STRING, 5, w!("Empty Recycle Bin"));
+            let _ = crate::lang::AppendMenuW(more, MF_STRING, 1, w!("Windows Personalization"));
+            let _ = crate::lang::AppendMenuW(more, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(more, MF_STRING, 3, w!("AetherRS taskbar menu"));
             let pos = GetMenuItemCount(Some(hm)).max(0) as u32;
-            let _ = AppendMenuW(hm, MF_POPUP, more.0 as usize, w!("Show more options"));
+            let _ = crate::lang::AppendMenuW(hm, MF_POPUP, more.0 as usize, w!("Show more options"));
             attach_icon(hm, pos, true, 0xE712, false); // More
         }
     }

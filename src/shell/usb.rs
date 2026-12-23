@@ -287,8 +287,8 @@ pub fn usb_menu(x: i32, y: i32) {
     for (i, v) in snap.iter().enumerate() {
         let t_eject = to_wide_z(&format!("Eject {} ({}:)", v.label, v.letter));
         let t_open = to_wide_z(&format!("Open {}:", v.letter));
-        let _ = unsafe { AppendMenuW(m, MF_STRING, 100 + i, pcw(&t_eject)) };
-        let _ = unsafe { AppendMenuW(m, MF_STRING, 200 + i, pcw(&t_open)) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 100 + i, pcw(&t_eject)) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 200 + i, pcw(&t_open)) };
     }
     let cmd = track_menu_ex(
         m,

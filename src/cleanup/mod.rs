@@ -385,7 +385,7 @@ impl AppState {
                             c.fill(rr, 6.0, row_hov);
                         }
                         c.circle(rr.left + 16.0, rr.top + 25.0, 6.0, rgba(b.rgb.0, b.rgb.1, b.rgb.2, 1.0));
-                        c.text(&b.name, &f_body, Rect { left: rr.left + 32.0, top: rr.top + 7.0, right: rr.right - 180.0, bottom: rr.top + 27.0 }, text);
+                        c.text(crate::lang::keep(&b.name), &f_body, Rect { left: rr.left + 32.0, top: rr.top + 7.0, right: rr.right - 180.0, bottom: rr.top + 27.0 }, text);
                         let sub_s = b.path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "Operating system, installed apps, and uncategorized files".into());
                         c.text(&sub_s, &f_sub, Rect { left: rr.left + 32.0, top: rr.top + 27.0, right: rr.right - 180.0, bottom: rr.top + 45.0 }, sub);
                         let sz = scan::fmt_bytes(b.bytes);
@@ -828,7 +828,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Disk Cleanup");
+    let title_w = to_wide_z(&crate::lang::tr("Disk Cleanup"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

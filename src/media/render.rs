@@ -246,7 +246,7 @@ impl Gpu {
     }
 
     pub fn text_w(&self, s: &str, f: &IDWriteTextFormat) -> f32 {
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         // SAFETY: local layout; metrics written to a local.
         unsafe {
             let Ok(l) = self.dw.CreateTextLayout(&u, f, 10_000.0, 100.0) else { return 0.0 };
@@ -256,7 +256,7 @@ impl Gpu {
     }
 
     pub fn text_size(&self, s: &str, f: &IDWriteTextFormat, max_w: f32) -> (f32, f32) {
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         // SAFETY: local layout; metrics written to a local.
         unsafe {
             let Ok(l) = self.dw.CreateTextLayout(&u, f, max_w.max(16.0), 400.0) else {
@@ -316,7 +316,7 @@ impl Pen<'_> {
         if s.is_empty() || r.right <= r.left {
             return;
         }
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         // SAFETY: drawing during the frame; local text.
         unsafe {
             self.br.SetColor(&c);

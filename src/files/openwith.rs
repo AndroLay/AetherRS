@@ -1327,7 +1327,7 @@ impl OpenWithMenu {
 fn append_app_item(menu: HMENU, id: u32, app: &AssocApp, icon_px: i32, bitmaps: &mut Vec<HBITMAP>) {
     let label = app.ui_name.replace('&', "&&");
     let w = to_wide_z(&label);
-    let _ = unsafe { AppendMenuW(menu, MF_STRING, id as usize, pcw(&w)) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, MF_STRING, id as usize, pcw(&w)) };
     if let Some(bmp) = load_app_menu_bitmap(app, icon_px) {
         let mii = MENUITEMINFOW {
             cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
@@ -1359,7 +1359,7 @@ pub fn build_submenu(file_path: &Path, icon_px: i32) -> Option<OpenWithMenu> {
         let inline_other = if rec_count <= 2 { other_count.min(6) } else { 0 };
         if inline_other > 0 {
             if rec_count > 0 {
-                let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+                let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
             }
             for i in rec_count..(rec_count + inline_other) {
                 append_app_item(menu, OW_CMD_FIRST + i as u32, &handlers[i], icon_px, &mut bitmaps);
@@ -1368,24 +1368,24 @@ pub fn build_submenu(file_path: &Path, icon_px: i32) -> Option<OpenWithMenu> {
         let rest_start = rec_count + inline_other;
         if rest_start < handlers.len() {
             if rec_count > 0 || inline_other > 0 {
-                let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+                let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
             }
             if let Ok(sub) = unsafe { CreatePopupMenu() } {
                 for i in rest_start..handlers.len().min(64) {
                     append_app_item(sub, OW_CMD_FIRST + i as u32, &handlers[i], icon_px, &mut bitmaps);
                 }
                 let lbl = to_wide_z("More apps");
-                let _ = unsafe { AppendMenuW(menu, MF_POPUP, sub.0 as usize, pcw(&lbl)) };
+                let _ = unsafe { crate::lang::AppendMenuW(menu, MF_POPUP, sub.0 as usize, pcw(&lbl)) };
                 more_menu = Some(sub);
             }
         }
     }
 
     if !handlers.is_empty() {
-        let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+        let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     let choose = to_wide_z("&Choose another app...");
-    let _ = unsafe { AppendMenuW(menu, MF_STRING, OW_CMD_CHOOSE as usize, pcw(&choose)) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, MF_STRING, OW_CMD_CHOOSE as usize, pcw(&choose)) };
 
     Some(OpenWithMenu { menu, more_menu, handlers, bitmaps })
 }
@@ -1948,7 +1948,7 @@ impl DlgState {
                 c.icon(fi, 24.0, fy + 2.0, FILE_ICON_DIP);
                 fx = 46.0;
             }
-            c.text(&self.file_name, &f_file, Rect { left: fx, top: fy, right: self.w_dip - 24.0, bottom: fy + 20.0 }, sub);
+            c.text(crate::lang::keep(&self.file_name), &f_file, Rect { left: fx, top: fy, right: self.w_dip - 24.0, bottom: fy + 20.0 }, sub);
         } else {
             let note = "Windows didn't say which file to open. Choose it first.";
             c.text(note, &f_file, Rect { left: 24.0, top: fy, right: self.w_dip - 24.0, bottom: fy + 20.0 }, sub);
@@ -1969,7 +1969,7 @@ impl DlgState {
             } else {
                 c.fill(Rect { left: x_of(sel.start), top: sr.top + 5.0, right: x_of(sel.end), bottom: sr.bottom - 5.0 }, 2.0, Color { a: 0.4, ..acc_ui });
             }
-            c.text(&self.filter, &f_file, Rect { left: x0, top: sr.top, right: x1, bottom: sr.bottom }, text);
+            c.text(crate::lang::keep(&self.filter), &f_file, Rect { left: x0, top: sr.top, right: x1, bottom: sr.bottom }, text);
             let xr = self.clear_search_rect();
             if self.hover_btn == 6 {
                 c.fill(xr, 3.0, hover_bg);
@@ -2180,7 +2180,7 @@ fn dlg_trigger_action(action: i32) {
                 let msg = to_wide_z("The selected app could not open this file. Choose another app.");
                 let title = to_wide_z("Open with");
                 unsafe {
-                    let _ = MessageBoxW(None, pcw(&msg), pcw(&title), MB_OK | MB_ICONWARNING);
+                    let _ = crate::lang::MessageBoxW(None, pcw(&msg), pcw(&title), MB_OK | MB_ICONWARNING);
                 }
             }
         }

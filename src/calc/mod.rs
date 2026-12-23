@@ -1220,7 +1220,7 @@ impl AppState {
             for (i, &(name, _)) in units.iter().enumerate() {
                 let w = to_wide_z(name);
                 let flags = MF_STRING | if i == cur { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
-                let _ = AppendMenuW(menu, flags, i + 1, pcw(&w));
+                let _ = crate::lang::AppendMenuW(menu, flags, i + 1, pcw(&w));
             }
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -1252,15 +1252,15 @@ impl AppState {
             let m_paste = to_wide_z("Paste\tCtrl+V");
             let m_sel = to_wide_z("Select All\tCtrl+A");
             let m_clr = to_wide_z("Clear\tEsc");
-            let _ = AppendMenuW(menu, MF_STRING, 1, pcw(&m_copy));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 1, pcw(&m_copy));
             if self.eng.mode != Mode::DateCalc {
-                let _ = AppendMenuW(menu, MF_STRING, 2, pcw(&m_paste));
+                let _ = crate::lang::AppendMenuW(menu, MF_STRING, 2, pcw(&m_paste));
             }
             if self.editable_display_mode() {
-                let _ = AppendMenuW(menu, MF_STRING, 3, pcw(&m_sel));
+                let _ = crate::lang::AppendMenuW(menu, MF_STRING, 3, pcw(&m_sel));
             }
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 4, pcw(&m_clr));
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 4, pcw(&m_clr));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let cmd = TrackPopupMenu(
@@ -1974,7 +1974,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Calculator");
+    let title_w = to_wide_z(&crate::lang::tr("Calculator"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

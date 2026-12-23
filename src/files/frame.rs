@@ -26,7 +26,7 @@ use windows::Win32::UI::Shell::{IInputObject, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetAncestor, GetMessageW, GetWindowTextW, LoadCursorW,
     RegisterClassExW, SendMessageW, ShowWindow, TranslateMessage, CS_DBLCLKS, CW_USEDEFAULT, GA_ROOT, HWND_MESSAGE,
-    IDC_ARROW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, MSG, SW_SHOW, SW_SHOWNORMAL,
+    IDC_ARROW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, SW_SHOW, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WM_COPYDATA, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
     WINDOW_STYLE,
 };
@@ -782,7 +782,7 @@ fn fm_fallback_explorer(cmd: &str) {
         let caption = to_wide_z("File Explorer");
         // SAFETY: text and caption are NUL-terminated and live for the call.
         let _ = unsafe {
-            MessageBoxW(None, pcw(&text), pcw(&caption), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST)
+            crate::lang::MessageBoxW(None, pcw(&text), pcw(&caption), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST)
         };
         return;
     }

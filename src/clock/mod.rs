@@ -651,7 +651,7 @@ impl AppState {
                     let r = Rect { left: x, top: y, right: x + card_w, bottom: y + card_h };
                     c.fill(r, 10.0, card);
                     c.stroke(r, 10.0, border, 1.0);
-                    c.text(&t.name, &f_body, Rect { left: r.left + 14.0, top: r.top + 10.0, right: r.right - 40.0, bottom: r.top + 30.0 }, text);
+                    c.text(crate::lang::keep(&t.name), &f_body, Rect { left: r.left + 14.0, top: r.top + 10.0, right: r.right - 40.0, bottom: r.top + 30.0 }, text);
                     draw_btn(&mut hits, Rect { left: r.right - 34.0, top: r.top + 8.0, right: r.right - 8.0, bottom: r.top + 32.0 }, "\u{2715}", false, Hit::TimerDelete(i));
 
                     let frac = t.rem_ms as f32 / t.total_ms.max(1) as f32;
@@ -1275,7 +1275,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Clock");
+    let title_w = to_wide_z(&crate::lang::tr("Clock"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

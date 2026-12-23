@@ -272,10 +272,10 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
             let tl = lx + 60.0 * s;
             let line2 = tags.line2();
             if line2.is_empty() {
-                pen.text(&tags.title, &pen.f.title, rect(tl, cy - 12.0 * s, left_max, cy + 12.0 * s), pl.text);
+                pen.text(crate::lang::keep(&tags.title), &pen.f.title, rect(tl, cy - 12.0 * s, left_max, cy + 12.0 * s), pl.text);
             } else {
-                pen.text(&tags.title, &pen.f.title, rect(tl, cy - 21.0 * s, left_max, cy + 1.0 * s), pl.text);
-                pen.text(&line2, &pen.f.small, rect(tl, cy + 1.0 * s, left_max, cy + 20.0 * s), pl.dim);
+                pen.text(crate::lang::keep(&tags.title), &pen.f.title, rect(tl, cy - 21.0 * s, left_max, cy + 1.0 * s), pl.text);
+                pen.text(crate::lang::keep(&line2), &pen.f.small, rect(tl, cy + 1.0 * s, left_max, cy + 20.0 * s), pl.dim);
             }
         }
     }
@@ -341,8 +341,8 @@ fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let cx = (area.left + area.right) / 2.0;
     if side < 80.0 * s {
         let cy = (area.top + area.bottom) / 2.0;
-        pen.text(&tags.title, &pen.f.big_title, rect(area.left + 24.0 * s, cy - 30.0 * s, area.right - 24.0 * s, cy + 10.0 * s), pl.text);
-        pen.text(&tags.line2(), &pen.f.center, rect(area.left + 24.0 * s, cy + 10.0 * s, area.right - 24.0 * s, cy + 34.0 * s), pl.dim);
+        pen.text(crate::lang::keep(&tags.title), &pen.f.big_title, rect(area.left + 24.0 * s, cy - 30.0 * s, area.right - 24.0 * s, cy + 10.0 * s), pl.text);
+        pen.text(crate::lang::keep(&tags.line2()), &pen.f.center, rect(area.left + 24.0 * s, cy + 10.0 * s, area.right - 24.0 * s, cy + 34.0 * s), pl.dim);
         return;
     }
     let total = side + 24.0 * s + 40.0 * s + 26.0 * s;
@@ -356,8 +356,8 @@ fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         }
     }
     let ty = a.bottom + 24.0 * s;
-    pen.text(&tags.title, &pen.f.big_title, rect(area.left + 24.0 * s, ty, area.right - 24.0 * s, ty + 40.0 * s), pl.text);
-    pen.text(&tags.line2(), &pen.f.center, rect(area.left + 24.0 * s, ty + 40.0 * s, area.right - 24.0 * s, ty + 64.0 * s), pl.dim);
+    pen.text(crate::lang::keep(&tags.title), &pen.f.big_title, rect(area.left + 24.0 * s, ty, area.right - 24.0 * s, ty + 40.0 * s), pl.text);
+    pen.text(crate::lang::keep(&tags.line2()), &pen.f.center, rect(area.left + 24.0 * s, ty + 40.0 * s, area.right - 24.0 * s, ty + 64.0 * s), pl.dim);
 }
 
 fn error(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, msg: &str) {
@@ -365,7 +365,7 @@ fn error(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, msg: &str) {
     let cy = (area.top + area.bottom) / 2.0;
     let name = p.current().map(meta::name_of).unwrap_or("").to_string();
     pen.glyph('\u{E783}', &pen.f.icon_huge, rect(area.left, cy - 150.0 * s, area.right, cy - 40.0 * s), pl.off);
-    pen.text(&name, &pen.f.big_title, rect(area.left + 24.0 * s, cy - 36.0 * s, area.right - 24.0 * s, cy + 4.0 * s), pl.text);
+    pen.text(crate::lang::keep(&name), &pen.f.big_title, rect(area.left + 24.0 * s, cy - 36.0 * s, area.right - 24.0 * s, cy + 4.0 * s), pl.text);
     let w = (area.right - area.left - 48.0 * s).min(520.0 * s);
     let mx = (area.left + area.right) / 2.0;
     pen.text(msg, &pen.f.wrap, rect(mx - w / 2.0, cy + 12.0 * s, mx + w / 2.0, cy + 90.0 * s), pl.dim);
@@ -419,10 +419,10 @@ fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: b
         let line2 = tags.line2();
         let color = if cur { acc } else { pl.text };
         if line2.is_empty() {
-            pen.text(&tags.title, &pen.f.text, rect(r.left + 14.0 * s, y, tr, y + rh), color);
+            pen.text(crate::lang::keep(&tags.title), &pen.f.text, rect(r.left + 14.0 * s, y, tr, y + rh), color);
         } else {
-            pen.text(&tags.title, &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, tr, y + 30.0 * s), color);
-            pen.text(&line2, &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, tr, y + 48.0 * s), pl.dim);
+            pen.text(crate::lang::keep(&tags.title), &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, tr, y + 30.0 * s), color);
+            pen.text(crate::lang::keep(&line2), &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, tr, y + 48.0 * s), pl.dim);
         }
         pen.text(&dur, &pen.f.small, rect(r.right - 12.0 * s - dw, y, r.right, y + rh), pl.dim);
         let vis = rect(r.left, r.top.max(list.top), r.right, r.bottom.min(list.bottom));
@@ -468,7 +468,7 @@ fn library_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark:
         }
         let name = meta::name_of(&path).to_string();
         let kind = if meta::is_video_type(&path) { "Video" } else { "Audio" };
-        pen.text(&name, &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, r.right - 14.0 * s, y + 30.0 * s), if cur { acc } else { pl.text });
+        pen.text(crate::lang::keep(&name), &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, r.right - 14.0 * s, y + 30.0 * s), if cur { acc } else { pl.text });
         pen.text(kind, &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, r.right - 14.0 * s, y + 48.0 * s), pl.dim);
         let vis = rect(r.left, r.top.max(list.top), r.right, r.bottom.min(list.bottom));
         if vis.bottom > vis.top {
@@ -533,7 +533,7 @@ pub fn paint(p: &mut Player) {
         if let Some(path) = p.current().map(str::to_string) {
             let title = p.tags.get(&path).title.clone();
             pen.vgrad(rect(0.0, 0.0, w, 72.0 * s), rgba(0.0, 0.0, 0.0, 0.6), rgba(0.0, 0.0, 0.0, 0.0));
-            pen.text(&title, &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
+            pen.text(crate::lang::keep(&title), &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
         }
     }
     if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() && !p.mini {

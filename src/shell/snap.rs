@@ -179,23 +179,23 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
 
 /// Item menu tata letak (`kItems` di SnapLayoutMenu). Id 0 adalah pemisah.
 const SNAP_MENU: &[(i32, &str)] = &[
-    (SNL_LEFT, "&1  Setengah kiri"),
-    (SNL_RIGHT, "&2  Setengah kanan"),
-    (SNL_TOP, "&3  Setengah atas"),
-    (SNL_BOTTOM, "&4  Setengah bawah"),
+    (SNL_LEFT, "&1  Left half"),
+    (SNL_RIGHT, "&2  Right half"),
+    (SNL_TOP, "&3  Top half"),
+    (SNL_BOTTOM, "&4  Bottom half"),
     (0, ""),
-    (SNL_TL, "&5  Kiri atas"),
-    (SNL_TR, "&6  Kanan atas"),
-    (SNL_BL, "&7  Kiri bawah"),
-    (SNL_BR, "&8  Kanan bawah"),
+    (SNL_TL, "&5  Top left"),
+    (SNL_TR, "&6  Top right"),
+    (SNL_BL, "&7  Bottom left"),
+    (SNL_BR, "&8  Bottom right"),
     (0, ""),
-    (SNL_L3, "&Q  Sepertiga kiri"),
-    (SNL_C3, "&W  Sepertiga tengah"),
-    (SNL_R3, "&E  Sepertiga kanan"),
-    (SNL_L23, "&A  Dua pertiga kiri"),
-    (SNL_R23, "&S  Dua pertiga kanan"),
+    (SNL_L3, "&Q  Left third"),
+    (SNL_C3, "&W  Center third"),
+    (SNL_R3, "&E  Right third"),
+    (SNL_L23, "&A  Left two-thirds"),
+    (SNL_R23, "&S  Right two-thirds"),
     (0, ""),
-    (SNL_MAX, "&M  Maksimalkan"),
+    (SNL_MAX, "&M  Maximize"),
 ];
 
 /// Indeks catatan `h`. Bila belum ada, buat catatan baru (RESTORED). Bila penuh, buang yang paling lama.
@@ -855,12 +855,12 @@ pub fn snap_layout_menu() {
     for &(id, text) in SNAP_MENU {
         if id == 0 {
             unsafe {
-                let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             }
         } else {
             let t = to_wide_z(text);
             unsafe {
-                let _ = AppendMenuW(m, MF_STRING, id as usize, pcw(&t));
+                let _ = crate::lang::AppendMenuW(m, MF_STRING, id as usize, pcw(&t));
             }
         }
     }

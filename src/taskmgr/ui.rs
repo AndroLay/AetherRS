@@ -962,7 +962,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let msg = crate::wide::to_wide_z("Ending a Windows process can make Windows unstable or shut it down, and unsaved data may be lost.\n\nEnd this process anyway?");
             let cap = crate::wide::to_wide_z("Task Manager");
             // SAFETY: local strings live for the duration of the dialog.
-            let r = unsafe { MessageBoxW(Some(h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+            let r = unsafe { crate::lang::MessageBoxW(Some(h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
             if r == IDYES {
                 let tree = wp.0 != 0;
                 with_app(|a| a.end_task_confirmed(tree));
@@ -990,7 +990,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         (3, "Exit", MENU_ITEM_FLAGS(0)),
                     ] {
                         let t = crate::wide::to_wide_z(lbl);
-                        let _ = AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
+                        let _ = crate::lang::AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
                     }
                     let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
                     let _ = DestroyMenu(menu);
@@ -1426,7 +1426,7 @@ fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
         let _ = SetLayeredWindowAttributes(e, COLORREF(0), 255, LWA_ALPHA);
         let _ = windows::Win32::UI::Controls::SetWindowTheme(e, w!("DarkMode_Explorer"), PCWSTR::null());
         let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        let c = crate::wide::to_wide_z(cue);
+        let c = crate::wide::to_wide_z(&crate::lang::tr(cue));
         let _ = SendMessageW(e, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(c.as_ptr() as isize)));
         let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as isize);
         SetWindowLongPtrW(e, GWLP_USERDATA, old);

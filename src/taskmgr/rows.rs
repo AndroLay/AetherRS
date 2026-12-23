@@ -582,7 +582,7 @@ impl App {
             let msg = crate::wide::to_wide_z("Efficiency mode will lower process priority and improve power efficiency, but may cause instability for certain processes.\n\nDo you want to turn on Efficiency mode?");
             let cap = crate::wide::to_wide_z("Task Manager");
             // SAFETY: local strings live for the duration of the dialog.
-            let r = unsafe { MessageBoxW(Some(self.h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONQUESTION) };
+            let r = unsafe { crate::lang::MessageBoxW(Some(self.h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONQUESTION) };
             if r != IDYES {
                 return;
             }
@@ -1001,13 +1001,13 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
         let t = crate::wide::to_wide_z(label);
         // SAFETY: the menu belongs to this function; local strings.
         unsafe {
-            let _ = AppendMenuW(m, MF_STRING | flags, id, crate::wide::pcw(&t));
+            let _ = crate::lang::AppendMenuW(m, MF_STRING | flags, id, crate::wide::pcw(&t));
         }
     };
     let sep = |m: HMENU| {
         // SAFETY: the menu belongs to this function.
         unsafe {
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         }
     };
     // SAFETY: temporary menu destroyed after use.
@@ -1050,7 +1050,7 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
                 let t = crate::wide::to_wide_z("Set priority");
                 // SAFETY: local submenu and string.
                 unsafe {
-                    let _ = AppendMenuW(menu, MF_POPUP | if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, sub.0 as usize, crate::wide::pcw(&t));
+                    let _ = crate::lang::AppendMenuW(menu, MF_POPUP | if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, sub.0 as usize, crate::wide::pcw(&t));
                 }
             }
             if let Ok(asub) = unsafe { CreatePopupMenu() } {
@@ -1076,7 +1076,7 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
                 }
                 let t = crate::wide::to_wide_z("Set affinity");
                 unsafe {
-                    let _ = AppendMenuW(menu, MF_POPUP | if has_p && sm != 0 { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, asub.0 as usize, crate::wide::pcw(&t));
+                    let _ = crate::lang::AppendMenuW(menu, MF_POPUP | if has_p && sm != 0 { MENU_ITEM_FLAGS(0) } else { MF_GRAYED }, asub.0 as usize, crate::wide::pcw(&t));
                 }
             }
             sep(menu);
@@ -1228,13 +1228,13 @@ pub(super) fn column_menu(h: HWND, pt: POINT) {
         let t = crate::wide::to_wide_z(label);
         let fl = if mask & bit != 0 { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
         unsafe {
-            let _ = AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
         }
     }
     unsafe {
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         let rst = crate::wide::to_wide_z("Reset column widths");
-        let _ = AppendMenuW(menu, MF_STRING, 50, crate::wide::pcw(&rst));
+        let _ = crate::lang::AppendMenuW(menu, MF_STRING, 50, crate::wide::pcw(&rst));
     }
     let id = unsafe {
         let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
@@ -1286,7 +1286,7 @@ pub(super) fn settings_dropdown(h: HWND, idx: usize, pt: POINT) {
         let t = crate::wide::to_wide_z(lbl);
         let fl = if i == active { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
         unsafe {
-            let _ = AppendMenuW(menu, MF_STRING | fl, i + 1, crate::wide::pcw(&t));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING | fl, i + 1, crate::wide::pcw(&t));
         }
     }
     let picked = unsafe {
@@ -1318,18 +1318,18 @@ pub(super) fn perf_menu(h: HWND, pt: POINT) {
     let add = |m: HMENU, id: usize, label: &str, fl: MENU_ITEM_FLAGS| {
         let t = crate::wide::to_wide_z(label);
         unsafe {
-            let _ = AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
+            let _ = crate::lang::AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
         }
     };
     if sel == 0 {
         add(menu, 1, "Overall utilization", if !per_core { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
         add(menu, 2, "Logical processors", if per_core { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
         unsafe {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         }
         add(menu, 3, "Show kernel times", if show_kernel { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
         unsafe {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         }
     }
     add(menu, 10, "Copy", MENU_ITEM_FLAGS(0));
@@ -1378,7 +1378,7 @@ pub(super) fn more_menu(h: HWND, pt: POINT) {
         };
         let add = |m: HMENU, id: usize, label: &str, fl: MENU_ITEM_FLAGS| {
             let t = crate::wide::to_wide_z(label);
-            let _ = AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
+            let _ = crate::lang::AppendMenuW(m, MF_STRING | fl, id, crate::wide::pcw(&t));
         };
         for (i, l) in ["High", "Normal", "Low", "Paused"].iter().enumerate() {
             add(sub, 20 + i, l, if i == cur { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
@@ -1386,7 +1386,7 @@ pub(super) fn more_menu(h: HWND, pt: POINT) {
         add(menu, 1, "Refresh now", MENU_ITEM_FLAGS(0));
         add(menu, sub.0 as usize, "Update speed", MF_POPUP);
         if page == Page::Procs {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
             add(menu, 2, "Expand all", MENU_ITEM_FLAGS(0));
             add(menu, 3, "Collapse all", MENU_ITEM_FLAGS(0));
         }

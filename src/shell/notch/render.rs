@@ -613,7 +613,7 @@ fn nt_draw_peek(w: f32, h: f32) {
                 act.title.clone()
             };
             let fitted = nt_fit(&line, TF_S.borrow().as_ref(), (right_lim - x).max(sf(24.0)));
-            text(&fitted, TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
+            text(crate::lang::keep(&fitted), TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
             nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
             return;
         }
@@ -624,7 +624,7 @@ fn nt_draw_peek(w: f32, h: f32) {
                 x += sf(10.0);
                 let line = format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title);
                 let fitted = nt_fit(&line, TF_S.borrow().as_ref(), (right_lim - x).max(sf(24.0)));
-                text(&fitted, TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
+                text(crate::lang::keep(&fitted), TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
                 nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
                 return;
             }
@@ -648,9 +648,9 @@ fn nt_draw_peek(w: f32, h: f32) {
     let lyr_on = nt_lyric_line().is_some();
     let raw_title = nt_wstr(&MEDIA.borrow().title);
     let title = if raw_title.is_empty() { nt_media_meta() } else { raw_title };
-    let title = nt_fit(&title, TF_BS.borrow().as_ref(), max_tw);
+    let title = nt_fit(crate::lang::keep(&title), TF_BS.borrow().as_ref(), max_tw);
     let sub = nt_fit(&nt_media_sub(), TF_XS.borrow().as_ref(), max_tw);
-    text(&title, TF_BS.borrow().as_ref(), tx, sf(8.0), tr, sf(27.0), p.text, 1.0);
+    text(crate::lang::keep(&title), TF_BS.borrow().as_ref(), tx, sf(8.0), tr, sf(27.0), p.text, 1.0);
     text(&sub, TF_XS.borrow().as_ref(), tx, sf(26.0), tr, sf(43.0), if lyr_on { tone } else { p.sub }, 1.0);
     let (mut pos, mut dur) = (0i32, 0i32);
     if nt_timeline(&mut pos, &mut dur) && dur > 0 {
@@ -828,7 +828,7 @@ fn nt_home_activity(l: f32, t: f32, r: f32, b: f32) -> bool {
         nt_hit(l + pad, title_y, r - pad, title_y + sf(42.0), NI_ACT_OPEN);
     }
     let title_show = nt_fit(&act.title, TF_SS.borrow().as_ref(), (r - l - 2.0 * pad).max(sf(40.0)));
-    text(&title_show, TF_SS.borrow().as_ref(), l + pad, title_y, r - pad, title_y + sf(22.0), p.text, 1.0);
+    text(crate::lang::keep(&title_show), TF_SS.borrow().as_ref(), l + pad, title_y, r - pad, title_y + sf(22.0), p.text, 1.0);
     let sub_line = if !act.subtitle.is_empty() {
         act.subtitle.clone()
     } else if let Some(bd) = &act.badge {
@@ -1256,7 +1256,7 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
             nt_segment(cl + sf(124.0), y + sf(4.0), cr, y + rh0 - sf(4.0), &HOLD, hs, NI_ST_HOLD);
             y += rh0;
             row_sep(y);
-            const STYLES: [&str; 5] = ["Default", "Clear", "Solid", "Accent", "Custom"];
+            const STYLES: [&str; 5] = ["Default", "Transparent", "Solid", "Accent", "Custom"];
             let st_sel = super::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
             nt_set_row(cl, y, cl + sf(92.0), rh0, "Surface", "");
             nt_segment(cl + sf(96.0), y + sf(4.0), cr, y + rh0 - sf(4.0), &STYLES, st_sel, NI_ST_STYLE);

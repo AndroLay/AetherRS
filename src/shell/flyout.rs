@@ -1375,12 +1375,12 @@ pub fn batt_draw(w: f32, h: f32) {
     fill_rr(kx - sf(7.0), cy - sf(7.0), kx + sf(7.0), cy + sf(7.0), sf(7.0), knob, 1.0);
 
     // mode daya: tiga tombol paket bawaan
-    text("Mode daya", TF_BS.borrow().as_ref(), lx, sf(194.0), rx - sf(150.0), sf(216.0), pal.text, 1.0);
+    text("Power mode", TF_BS.borrow().as_ref(), lx, sf(194.0), rx - sf(150.0), sf(216.0), pal.text, 1.0);
     let custom = BM_CUSTOM.get();
     if custom {
-        bt_text_r("Diatur paket daya kustom", TF_S.borrow().as_ref(), rx, sf(194.0), sf(216.0), pal.sub);
+        bt_text_r("Set by a custom power plan", TF_S.borrow().as_ref(), rx, sf(194.0), sf(216.0), pal.sub);
     }
-    let ml = ["Efisiensi", "Seimbang", "Performa"];
+    let ml = ["Efficiency", "Balanced", "Performance"];
     let bw = (rx - lx - 2.0 * sf(8.0)) / 3.0;
     let b0 = sf(221.0);
     let b1 = sf(285.0);
@@ -1402,7 +1402,7 @@ pub fn batt_draw(w: f32, h: f32) {
     }
 
     // riwayat 24 jam: satu batang per jam; terang = sempat mengisi
-    text("Riwayat baterai", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(120.0), sf(321.0), pal.text, 1.0);
+    text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(120.0), sf(321.0), pal.text, 1.0);
     bt_text_r("24 jam terakhir", TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), pal.sub);
     let gl = lx + sf(36.0);
     let gb = sf(395.0);
@@ -1463,8 +1463,8 @@ fn batt_menu() {
     };
     let t1 = to_wide_z("Power && battery settings");
     let t2 = to_wide_z("Battery usage per app");
-    let _ = unsafe { AppendMenuW(mn, MF_STRING, 1, pcw(&t1)) };
-    let _ = unsafe { AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
+    let _ = unsafe { crate::lang::AppendMenuW(mn, MF_STRING, 1, pcw(&t1)) };
+    let _ = unsafe { crate::lang::AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
     let cmd = track_menu_ex(
@@ -1689,7 +1689,7 @@ pub fn wifi_draw(w: f32, h: f32) {
         glyph(0xE839, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), ecy, sf(12.0), pal.accent_ink, 1.0);
         let name = ETH_NAME.borrow().clone();
         let name_s = if name.is_empty() { "Ethernet".to_string() } else { name };
-        text(&name_s, TF_BS.borrow().as_ref(), lx + sf(48.0), e0 + sf(8.0), rx - sf(14.0), e0 + sf(28.0), pal.text, 1.0);
+        text(crate::lang::keep(&name_s), TF_BS.borrow().as_ref(), lx + sf(48.0), e0 + sf(8.0), rx - sf(14.0), e0 + sf(28.0), pal.text, 1.0);
         text("Connected", TF_S.borrow().as_ref(), lx + sf(48.0), e0 + sf(27.0), rx - sf(14.0), e0 + sf(44.0), pal.accent_ink, 1.0);
         let mut parts: Vec<String> = Vec::new();
         let speed = ETH_SPEED.get();
@@ -1722,7 +1722,7 @@ pub fn wifi_draw(w: f32, h: f32) {
         let bl = br - measure_text("Disconnect", TF_S.borrow().as_ref()) - sf(28.0);
         let tr = bl - sf(8.0);
         let ssid: &str = if rv.con_ssid.is_empty() { "Wi-Fi" } else { rv.con_ssid.as_str() };
-        text(ssid, TF_BS.borrow().as_ref(), lx + sf(48.0), c0 + sf(9.0), tr, c0 + sf(29.0), pal.text, 1.0);
+        text(crate::lang::keep(ssid), TF_BS.borrow().as_ref(), lx + sf(48.0), c0 + sf(9.0), tr, c0 + sf(29.0), pal.text, 1.0);
         let disc = busy && run == WL_DISC;
         let stc: &str = if disc {
             "Disconnecting\u{2026}"
@@ -1879,7 +1879,7 @@ pub fn wifi_draw(w: f32, h: f32) {
             } else {
                 format!("Secured{}", saved_s)
             };
-            text(&n.ssid, TF_BS.borrow().as_ref(), lx + sf(48.0), t + sf(6.0), rx - sf(14.0), t + sf(26.0), pal.text, 1.0);
+            text(crate::lang::keep(&n.ssid), TF_BS.borrow().as_ref(), lx + sf(48.0), t + sf(6.0), rx - sf(14.0), t + sf(26.0), pal.text, 1.0);
             let sc = if is_join { pal.accent_ink } else { pal.sub };
             text(&sub, TF_S.borrow().as_ref(), lx + sf(48.0), t + sf(25.0), rx - sf(14.0), t + sf(42.0), sc, 1.0);
         }

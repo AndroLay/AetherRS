@@ -172,13 +172,13 @@ pub fn winx_start_owner() -> HWND {
 fn winx_item(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
     let w = to_wide_z(text);
     // SAFETY: menu adalah handle menu yang valid; w hidup sampai pemanggilan selesai.
-    let _ = unsafe { AppendMenuW(menu, flags, id, pcw(&w)) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, flags, id, pcw(&w)) };
 }
 
 /// Tambah pemisah ke menu.
 fn winx_sep(menu: HMENU) {
     // SAFETY: menu adalah handle menu yang valid dari CreatePopupMenu.
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
 /// `WinXMenu` (w12winx.inc 82–115). `owner`: jendela yang diklik (klik kanan tombol Start), atau None

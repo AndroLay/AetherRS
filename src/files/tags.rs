@@ -595,7 +595,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         let f_h1 = Font::new("Segoe UI Variable Display", 17.0, 600, false, st.scale);
                         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, st.scale);
                         let f_mono = Font::new("Consolas", 11.5, 400, false, st.scale);
-                        cv.text(&st.title, &f_h1, Rect { left: 18.0, top: 12.0, right: st.w - 18.0, bottom: 38.0 }, text);
+                        cv.text(crate::lang::keep(&st.title), &f_h1, Rect { left: 18.0, top: 12.0, right: st.w - 18.0, bottom: 38.0 }, text);
                         cv.text(&st.meta, &f_sub, Rect { left: 18.0, top: 38.0, right: st.w - 18.0, bottom: 56.0 }, sub);
                         let box_r = Rect { left: 16.0, top: 64.0, right: st.w - 16.0, bottom: st.h - 16.0 };
                         cv.fill(box_r, 8.0, card);
@@ -606,7 +606,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 if y + 16.0 > box_r.bottom - 8.0 {
                                     break;
                                 }
-                                cv.text(line, &f_mono, Rect { left: box_r.left + 12.0, top: y, right: box_r.right - 12.0, bottom: y + 16.0 }, text);
+                                cv.text(crate::lang::keep(line), &f_mono, Rect { left: box_r.left + 12.0, top: y, right: box_r.right - 12.0, bottom: y + 16.0 }, text);
                                 y += 16.5;
                             }
                         } else {

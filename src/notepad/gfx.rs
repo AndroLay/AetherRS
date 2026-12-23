@@ -354,7 +354,7 @@ impl Canvas {
         if s.is_empty() {
             return;
         }
-        with_units(s, |w| unsafe {
+        with_units(&crate::lang::tr(s), |w| unsafe {
             SelectObject(self.dc, font);
             SetTextColor(self.dc, cr(c));
             TextOutW(self.dc, x, y, w.as_ptr(), w.len() as i32);
@@ -364,7 +364,7 @@ impl Canvas {
     /// Teks di dalam kotak dengan DrawTextW. `flags` berisi DT_* (mis. DT_CENTER | DT_VCENTER | DT_SINGLELINE).
     pub fn text_box(&self, font: HFONT, r: R, s: &str, c: u32, flags: u32) {
         let mut rc = r.rc();
-        with_units(s, |w| unsafe {
+        with_units(&crate::lang::tr(s), |w| unsafe {
             SelectObject(self.dc, font);
             SetTextColor(self.dc, cr(c));
             DrawTextW(self.dc, w.as_ptr(), w.len() as i32, &mut rc, flags);
@@ -377,7 +377,7 @@ impl Canvas {
             return 0;
         }
         let mut sz: SIZE = unsafe { std::mem::zeroed() };
-        with_units(s, |w| unsafe {
+        with_units(&crate::lang::tr(s), |w| unsafe {
             SelectObject(self.dc, font);
             GetTextExtentPoint32W(self.dc, w.as_ptr(), w.len() as i32, &mut sz);
         });

@@ -35,7 +35,7 @@ use windows::Win32::UI::Shell::{
     SVGIO_SELECTION, SVGIO_ALLVIEW, SVSI_SELECT, FOLDERVIEWMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetClientRect, GetMenuItemCount, GetMenuItemInfoW,
+    CreatePopupMenu, DestroyMenu, DestroyWindow, GetClientRect, GetMenuItemCount, GetMenuItemInfoW,
     SendMessageW, CreateWindowExW, SetTimer, CW_USEDEFAULT, HMENU, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_STRING, MIIM_ID,
     MIIM_SUBMENU, SW_SHOWNORMAL, TrackPopupMenu, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WINDOW_STYLE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WS_EX_TOPMOST, WS_POPUP,
@@ -1185,7 +1185,7 @@ fn fm_popup(w: &FmWin, c: i32, labels: &[&str], checked: i32, base: i32) -> i32 
         let i = i as i32;
         let flags = if i == checked { MF_STRING | MF_CHECKED } else { MF_STRING };
         let text = to_wide_z(label);
-        let _ = unsafe { AppendMenuW(menu, flags, (base + i) as usize, pcw(&text)) };
+        let _ = unsafe { crate::lang::AppendMenuW(menu, flags, (base + i) as usize, pcw(&text)) };
     }
     let r = chrome::cmd_rect(w, c as usize);
     let mut pt = POINT { x: r.left, y: r.bottom };

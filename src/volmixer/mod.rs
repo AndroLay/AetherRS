@@ -599,7 +599,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Volume Mixer");
+    let title_w = to_wide_z(&crate::lang::tr("Volume Mixer"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

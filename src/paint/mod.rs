@@ -1059,7 +1059,7 @@ fn confirm_discard(h: HWND) -> bool {
     }
     let msg = to_wide_z("Save changes to this picture?");
     let cap = to_wide_z("Paint");
-    let r = unsafe { MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_YESNOCANCEL | MB_ICONQUESTION) };
+    let r = unsafe { crate::lang::MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_YESNOCANCEL | MB_ICONQUESTION) };
     if r == IDYES {
         run_deferred_ui(h, DeferredUi::Save);
         // Still dirty means the save was cancelled or failed; keep the window open.
@@ -1070,7 +1070,7 @@ fn confirm_discard(h: HWND) -> bool {
 
 fn say(h: HWND, text: &str) {
     let (msg, cap) = (to_wide_z(text), to_wide_z("Paint"));
-    unsafe { MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_OK | MB_ICONWARNING) };
+    unsafe { crate::lang::MessageBoxW(Some(h), pcw(&msg), pcw(&cap), MB_OK | MB_ICONWARNING) };
 }
 
 /// Open `p` in place of the current picture. Unsaved changes were asked about before.
@@ -1218,9 +1218,9 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
                     fl |= MF_CHECKED;
                 }
                 let w = to_wide_z(txt);
-                unsafe { let _ = AppendMenuW(menu, fl, id, pcw(&w)); }
+                unsafe { let _ = crate::lang::AppendMenuW(menu, fl, id, pcw(&w)); }
             };
-            let sep = || unsafe { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); };
+            let sep = || unsafe { let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); };
 
             match kind {
                 0 => {
@@ -1232,9 +1232,9 @@ fn run_deferred_ui(h: HWND, ui: DeferredUi) {
                         let now = img::jpeg_quality();
                         for (i, (v, label)) in QUALITIES.iter().enumerate() {
                             let w = to_wide_z(label);
-                            unsafe { let _ = AppendMenuW(q, if *v == now { MF_STRING | MF_CHECKED } else { MF_STRING }, 110 + i, pcw(&w)); }
+                            unsafe { let _ = crate::lang::AppendMenuW(q, if *v == now { MF_STRING | MF_CHECKED } else { MF_STRING }, 110 + i, pcw(&w)); }
                         }
-                        unsafe { let _ = AppendMenuW(menu, MF_POPUP, q.0 as usize, windows::core::w!("JPEG quality")); }
+                        unsafe { let _ = crate::lang::AppendMenuW(menu, MF_POPUP, q.0 as usize, windows::core::w!("JPEG quality")); }
                     }
                     sep();
                     add(105, "Resize image...\tCtrl+W", true, false);

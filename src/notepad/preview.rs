@@ -85,6 +85,7 @@ struct Tok {
 
 /// Tata letak semua blok untuk area selebar `width` piksel.
 pub fn layout(cx: &mut Ctx, blocks: &[Block], width: i32, st: &Style, widths: &mut Widths) -> Layout {
+    let _raw = crate::lang::raw();
     let mut ops: Vec<Op> = Vec::new();
     let pad = cx.px(24);
     let x0 = pad;

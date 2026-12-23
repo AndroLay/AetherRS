@@ -1335,30 +1335,30 @@ pub fn wg_append_desktop_menu(parent: HMENU) {
     let editing = wg_is_edit_mode();
     unsafe {
         let edit_lbl = if editing { w!("Done editing") } else { w!("Edit") };
-        let _ = AppendMenuW(sub, chk(editing), CMD_DESK_LOCK as usize, edit_lbl);
-        let _ = AppendMenuW(sub, chk(WIDGETS.get()), CMD_DESK_TOGGLE_MASTER as usize, w!("Show desktop widgets"));
-        let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(sub, chk(editing), CMD_DESK_LOCK as usize, edit_lbl);
+        let _ = crate::lang::AppendMenuW(sub, chk(WIDGETS.get()), CMD_DESK_TOGGLE_MASTER as usize, w!("Show desktop widgets"));
+        let _ = crate::lang::AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
 
-        let _ = AppendMenuW(sub, MF_STRING, CMD_DESK_ADD as usize, w!("Add widgets..."));
+        let _ = crate::lang::AppendMenuW(sub, MF_STRING, CMD_DESK_ADD as usize, w!("Add widgets..."));
         // Only what is on the desktop now; the gallery has the full list.
         for (i, (_, label, _)) in entries.iter().enumerate().filter(|(_, e)| e.2) {
             let lbl_w = to_wide_z(&label.replace('&', "&&"));
-            let _ = AppendMenuW(sub, chk(true), (CMD_DESK_WIDGET_FIRST + i as i32) as usize, pcw(&lbl_w));
+            let _ = crate::lang::AppendMenuW(sub, chk(true), (CMD_DESK_WIDGET_FIRST + i as i32) as usize, pcw(&lbl_w));
         }
 
-        let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
         if let Ok(pre) = CreatePopupMenu() {
-            let _ = AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_MIN as usize, w!("Minimal (Clock + System)"));
-            let _ = AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_PROD as usize, w!("Productivity (Clock + Calendar + Agenda + Notes)"));
-            let _ = AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_POWER as usize, w!("Power (System + Clock + Agenda + Launch + Battery)"));
-            let _ = AppendMenuW(sub, MF_POPUP, pre.0 as usize, w!("Layout presets"));
+            let _ = crate::lang::AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_MIN as usize, w!("Minimal (Clock + System)"));
+            let _ = crate::lang::AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_PROD as usize, w!("Productivity (Clock + Calendar + Agenda + Notes)"));
+            let _ = crate::lang::AppendMenuW(pre, MF_STRING, CMD_DESK_PRESET_POWER as usize, w!("Power (System + Clock + Agenda + Launch + Battery)"));
+            let _ = crate::lang::AppendMenuW(sub, MF_POPUP, pre.0 as usize, w!("Layout presets"));
         }
-        let _ = AppendMenuW(sub, chk(cfg.snap_to_grid), CMD_DESK_SNAP as usize, w!("Snap to grid (16 px)"));
-        let _ = AppendMenuW(sub, MF_STRING, CMD_DESK_AUTOARRANGE as usize, w!("Auto-arrange active widgets"));
-        let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(sub, MF_STRING, CMD_DESK_OPEN_INI as usize, w!("Edit widgets.ini..."));
-        let _ = AppendMenuW(sub, MF_STRING, CMD_DESK_RESET_ALL as usize, w!("Reset all widget layouts"));
-        let _ = AppendMenuW(parent, MF_POPUP, sub.0 as usize, w!("Desktop widgets"));
+        let _ = crate::lang::AppendMenuW(sub, chk(cfg.snap_to_grid), CMD_DESK_SNAP as usize, w!("Snap to grid (16 px)"));
+        let _ = crate::lang::AppendMenuW(sub, MF_STRING, CMD_DESK_AUTOARRANGE as usize, w!("Auto-arrange active widgets"));
+        let _ = crate::lang::AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(sub, MF_STRING, CMD_DESK_OPEN_INI as usize, w!("Edit widgets.ini..."));
+        let _ = crate::lang::AppendMenuW(sub, MF_STRING, CMD_DESK_RESET_ALL as usize, w!("Reset all widget layouts"));
+        let _ = crate::lang::AppendMenuW(parent, MF_POPUP, sub.0 as usize, w!("Desktop widgets"));
     }
 }
 
@@ -1466,8 +1466,8 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
     sync_popup_menu_theme(!LIGHT.get());
     unsafe {
         let edit_lbl = if !locked { w!("Done editing") } else { w!("Edit") };
-        let _ = AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         // Card size, for widgets that have more than one
         let sizes = sizes_of(&id);
         if !sizes.is_empty() {
@@ -1477,55 +1477,55 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
                 let fits = |n: u8| now == n || (now == 0 && card_size(&id, n) == Some((own.0 as f32, own.1 as f32)));
                 for (n, name) in [(1u8, w!("Small")), (2, w!("Medium")), (3, w!("Large"))] {
                     if sizes.contains(&n) {
-                        let _ = AppendMenuW(sz_m, chk(fits(n)), 60 + n as usize, name);
+                        let _ = crate::lang::AppendMenuW(sz_m, chk(fits(n)), 60 + n as usize, name);
                     }
                 }
-                let _ = AppendMenuW(m, MF_POPUP, sz_m.0 as usize, w!("Size"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, sz_m.0 as usize, w!("Size"));
             }
         }
         // Visual Style submenu
         if let Ok(sf_m) = CreatePopupMenu() {
-            let _ = AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Glass), 10, w!("Glass (Mica)"));
-            let _ = AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Tinted), 11, w!("Accent Tinted"));
-            let _ = AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Solid), 12, w!("Solid Card"));
-            let _ = AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Transparent), 13, w!("Transparent"));
-            let _ = AppendMenuW(m, MF_POPUP, sf_m.0 as usize, w!("Surface style"));
+            let _ = crate::lang::AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Glass), 10, w!("Glass (Mica)"));
+            let _ = crate::lang::AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Tinted), 11, w!("Accent Tinted"));
+            let _ = crate::lang::AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Solid), 12, w!("Solid Card"));
+            let _ = crate::lang::AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Transparent), 13, w!("Transparent"));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, sf_m.0 as usize, w!("Surface style"));
         }
         // Opacity submenu
         if let Ok(op_m) = CreatePopupMenu() {
             let op = st.clamped_opacity();
-            let _ = AppendMenuW(op_m, chk(op >= 95), 20, w!("100% (Full)"));
-            let _ = AppendMenuW(op_m, chk((80..95).contains(&op)), 21, w!("85% (Balanced)"));
-            let _ = AppendMenuW(op_m, chk((65..80).contains(&op)), 22, w!("70% (Translucent)"));
-            let _ = AppendMenuW(op_m, chk(op < 65), 23, w!("55% (Subtle)"));
-            let _ = AppendMenuW(m, MF_POPUP, op_m.0 as usize, w!("Opacity"));
+            let _ = crate::lang::AppendMenuW(op_m, chk(op >= 95), 20, w!("100% (Full)"));
+            let _ = crate::lang::AppendMenuW(op_m, chk((80..95).contains(&op)), 21, w!("85% (Balanced)"));
+            let _ = crate::lang::AppendMenuW(op_m, chk((65..80).contains(&op)), 22, w!("70% (Translucent)"));
+            let _ = crate::lang::AppendMenuW(op_m, chk(op < 65), 23, w!("55% (Subtle)"));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, op_m.0 as usize, w!("Opacity"));
         }
         // Corners submenu
         if let Ok(co_m) = CreatePopupMenu() {
-            let _ = AppendMenuW(co_m, chk(st.corners == WidgetCorners::Sharp), 30, w!("Sharp (8 px)"));
-            let _ = AppendMenuW(co_m, chk(st.corners == WidgetCorners::Rounded), 31, w!("Rounded (18 px)"));
-            let _ = AppendMenuW(co_m, chk(st.corners == WidgetCorners::Soft), 32, w!("Soft (26 px)"));
-            let _ = AppendMenuW(m, MF_POPUP, co_m.0 as usize, w!("Corners"));
+            let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Sharp), 30, w!("Sharp (8 px)"));
+            let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Rounded), 31, w!("Rounded (18 px)"));
+            let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Soft), 32, w!("Soft (26 px)"));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, co_m.0 as usize, w!("Corners"));
         }
         // Accent color submenu
         if let Ok(ac_m) = CreatePopupMenu() {
             for (i, (name, rgb)) in ACCENT_PRESETS.iter().enumerate() {
                 let nw = to_wide_z(name);
-                let _ = AppendMenuW(ac_m, chk(st.accent_rgb == *rgb), 40 + i, pcw(&nw));
+                let _ = crate::lang::AppendMenuW(ac_m, chk(st.accent_rgb == *rgb), 40 + i, pcw(&nw));
             }
-            let _ = AppendMenuW(m, MF_POPUP, ac_m.0 as usize, w!("Accent color"));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, ac_m.0 as usize, w!("Accent color"));
         }
-        let _ = AppendMenuW(m, chk(st.border), 50, w!("Show border"));
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING | gr(locked || sc >= 1.8), 1, w!("Bigger\tCtrl+Wheel Up"));
-        let _ = AppendMenuW(m, MF_STRING | gr(locked || sc <= 0.7), 2, w!("Smaller\tCtrl+Wheel Down"));
-        let _ = AppendMenuW(m, MF_STRING | gr(locked || (sc - 1.0).abs() < 0.01), 3, w!("Normal size (100%)"));
-        let _ = AppendMenuW(m, MF_STRING | gr(locked || !has_pos), 4, w!("Reset position"));
-        let _ = AppendMenuW(m, MF_STRING, 6, w!("Hide this widget"));
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, chk(st.border), 50, w!("Show border"));
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || sc >= 1.8), 1, w!("Bigger\tCtrl+Wheel Up"));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || sc <= 0.7), 2, w!("Smaller\tCtrl+Wheel Down"));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || (sc - 1.0).abs() < 0.01), 3, w!("Normal size (100%)"));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || !has_pos), 4, w!("Reset position"));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, 6, w!("Hide this widget"));
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         wg_append_desktop_menu(m);
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, 5, w!("AetherRS menu"));
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, 5, w!("AetherRS menu"));
     }
 
     let cmd = track_menu(m, h, pt, true);

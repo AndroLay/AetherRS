@@ -116,12 +116,12 @@ fn add(m: HMENU, id: u32, label: &str, enabled: bool) {
     let w = to_wide_z(label);
     let f = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
     // SAFETY: w NUL-terminated selama pemanggilan.
-    let _ = unsafe { AppendMenuW(m, f, id as usize, pcw(&w)) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, f, id as usize, pcw(&w)) };
 }
 
 fn sep(m: HMENU) {
     // SAFETY: separator tanpa teks.
-    let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
 /// Isi menu utama. `sub` (bila ada) dipasang sebagai "Opsi lainnya".
@@ -148,7 +148,7 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
         // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
         if unsafe { GetMenuItemCount(Some(s)) } > 0 {
             sep(m);
-            let _ = unsafe { AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
+            let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
         }
     }
 }
@@ -241,7 +241,7 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
         app.name
     ));
     // SAFETY: msg hidup selama pemanggilan.
-    let r = unsafe { MessageBoxW(None, pcw(&msg), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) };
+    let r = unsafe { crate::lang::MessageBoxW(None, pcw(&msg), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) };
     if r != IDYES {
         return;
     }

@@ -363,6 +363,7 @@ pub fn load_settings() {
     }
     let ap = ini_string("shell", "animpreset", "performance", 16);
     aether_core::anim::set_preset_str(&ap);
+    crate::lang::follow(&ini_string("shell", "language", "en", 16));
     super::state::NOTCH_FS_VIDEO.set(ini_int("shell", "notchfsvideo", 1).clamp(0, 2) as u8);
     super::state::NOTCH_FS_GAME.set(ini_int("shell", "notchfsgame", 1).clamp(0, 2) as u8);
     let theme = ini_string("shell", "theme", "dark", 16);

@@ -882,7 +882,7 @@ fn draw_wrapped(dc: HDC, r: &RECT, s: &str, color: u32, font: HFONT) -> i32 {
     if s.is_empty() {
         return 0; // DrawTextW reads past an empty buffer
     }
-    let mut w = to_wide(s);
+    let mut w = to_wide(&crate::lang::tr(s));
     let fmt = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_END_ELLIPSIS;
     let mut m = RECT { left: 0, top: 0, right: r.right - r.left, bottom: 0 };
     let mut out = *r;
@@ -1026,7 +1026,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             let visible = ((inner.bottom - inner.top) / line_h).max(1) as usize;
             let start = st.text_scroll.min(info.text_lines.len().saturating_sub(visible));
             let snippet = info.text_lines[start..(start + visible).min(info.text_lines.len())].join("\n");
-            draw_wrapped(mem, &RECT { left: inner.left + d(4), ..inner }, &snippet, p.text, f.code);
+            draw_wrapped(mem, &RECT { left: inner.left + d(4), ..inner }, crate::lang::keep(&snippet), p.text, f.code);
         } else if !info.thumb.0.is_null() && info.thumb_w > 0 && info.thumb_h > 0 {
             draw_bitmap(mem, (info.thumb, info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
         }
@@ -1044,7 +1044,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
 
     // Name and kind.
     let name_h = if has_com { d(22) } else { d(44) };
-    y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + name_h }, &info.name, p.text, f.title) + d(2);
+    y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + name_h }, crate::lang::keep(&info.name), p.text, f.title) + d(2);
     let kind = if has_com {
         format!("{} \u{00B7} {} \u{00B7} {}", info.kind, info.size_str, info.modified)
     } else {

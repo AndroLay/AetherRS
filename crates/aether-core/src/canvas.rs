@@ -516,7 +516,7 @@ impl Canvas {
     /// Single-line text, vertically centered, truncated with "…" when it does not fit.
     /// In Mica mode, preserves alpha on opaque surfaces and renders anti-aliased premultiplied text over transparent Mica.
     pub fn text(&self, s: &str, f: &Font, r: Rect, c: Color) {
-        let mut u: Vec<u16> = s.encode_utf16().collect();
+        let mut u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         if u.is_empty() {
             return;
         }
@@ -671,7 +671,7 @@ impl Canvas {
 
     /// Text width in DIP.
     pub fn text_w(&self, s: &str, f: &Font) -> f32 {
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         let mut sz = SIZE::default();
         // SAFETY: valid DC and font.
         unsafe {

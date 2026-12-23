@@ -256,6 +256,7 @@ fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, 
 /// Gambar editor di `r`. `caret` = karet sedang tampil (kedipan). `follow` = geser scroll agar karet terlihat.
 /// Pemanggil harus sudah menjalankan `find.refresh` agar kecocokan sesuai isi buffer.
 pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret: bool, follow: bool) {
+    let _raw = crate::lang::raw();
     let th = cx.th;
     let cv = &cx.cv;
     cv.fill(r, th.editor_bg);

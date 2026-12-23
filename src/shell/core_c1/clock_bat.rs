@@ -141,8 +141,8 @@ pub fn clock_update() {
     let long_d = if date_mode == 2 {
         Some(format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay))
     } else {
-        date_text(PCWSTR::null(), DATE_LONGDATE, &st, PCWSTR::null(), 64)
-            .or_else(|| date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("dddd, d MMMM yyyy"), 64))
+        date_text(crate::lang::locale(), DATE_LONGDATE, &st, PCWSTR::null(), 64)
+            .or_else(|| date_text(crate::lang::locale(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("dddd, d MMMM yyyy"), 64))
     };
     if let Some(d) = long_d {
         *DATE.borrow_mut() = d;
@@ -152,7 +152,7 @@ pub fn clock_update() {
     let short_d = match date_mode {
         1 => date_text(PCWSTR::null(), DATE_SHORTDATE, &st, PCWSTR::null(), 48),
         2 => Some(format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)),
-        _ => date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("ddd, d MMM"), 48)
+        _ => date_text(crate::lang::locale(), ENUM_DATE_FORMATS_FLAGS(0), &st, w!("ddd, d MMM"), 48)
             .or_else(|| date_text(PCWSTR::null(), DATE_SHORTDATE, &st, PCWSTR::null(), 48)),
     };
     if let Some(d) = short_d {

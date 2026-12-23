@@ -996,7 +996,7 @@ pub fn draw_item(idx: i32, h: f32) {
             } else {
                 copy_wide(if !artist.is_empty() { &artist } else { &src }, 300)
             };
-            text(&title, TF_T2.borrow().as_ref(), tx, cy - sf(21.0), x + w - sf(4.0), cy, pal.text, 1.0);
+            text(crate::lang::keep(&title), TF_T2.borrow().as_ref(), tx, cy - sf(21.0), x + w - sf(4.0), cy, pal.text, 1.0);
             let sub_s: &str = if sub.is_empty() { " " } else { &sub };
             text(sub_s, TF_S.borrow().as_ref(), tx, cy + sf(1.0), x + w - sf(4.0), cy + sf(20.0), pal.sub, 1.0);
         }

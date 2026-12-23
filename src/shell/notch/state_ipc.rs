@@ -732,9 +732,9 @@ fn nt_draw_notif(w: f32, h: f32) {
     text(&app, TF_XS.borrow().as_ref(), tx, sf(10.0), r - aw - sf(8.0), sf(27.0), p.sub, 1.0);
     nt_text_r(&when, TF_XS.borrow().as_ref(), r, sf(10.0), sf(27.0), p.sub);
     let title = if n.title.is_empty() { app.clone() } else { n.title.clone() };
-    text(&title, TF_BS.borrow().as_ref(), tx, sf(26.0), r, sf(46.0), p.text, 1.0);
+    text(crate::lang::keep(&title), TF_BS.borrow().as_ref(), tx, sf(26.0), r, sf(46.0), p.text, 1.0);
     if !n.body.is_empty() {
-        text(&n.body, TF_XS.borrow().as_ref(), tx, sf(45.0), r, sf(63.0), p.sub, 1.0);
+        text(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), tx, sf(45.0), r, sf(63.0), p.sub, 1.0);
     }
     let hot_x = NT_HOV.get() == NI_NOTIF_HUD_X;
     if hot_x {
@@ -750,12 +750,12 @@ fn nt_notif_row_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: 
     let title_h = if n.title.is_empty() {
         0.0
     } else {
-        super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(40.0))
+        super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(40.0))
     };
     let body_h = if n.body.is_empty() {
         0.0
     } else {
-        super::core_c1::measure_text_wrap_h(&n.body, TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(76.0))
+        super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(76.0))
     };
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(32.0)).clamp(sf(98.0), sf(186.0))
 }
@@ -895,7 +895,7 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
                 format!("{} \u{2014} {}", n.title, n.body)
             };
             let text_r = time_r - tw - sf(8.0);
-            text(&line, TF_XS.borrow().as_ref(), badge_l + bw + sf(8.0), y, text_r, row_b, p.text, 1.0);
+            text(crate::lang::keep(&line), TF_XS.borrow().as_ref(), badge_l + bw + sf(8.0), y, text_r, row_b, p.text, 1.0);
             nt_text_r(&when, TF_XS.borrow().as_ref(), time_r, y, row_b, p.sub);
             let x_t = y + (rh - x_sz) * 0.5;
             if hov == del_id {
@@ -918,13 +918,13 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
             let mut ty = badge_b + sf(5.0);
             let tr = cr - sf(8.0);
             if !n.title.is_empty() {
-                let th = super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(40.0));
-                super::core_c1::text_wrap(&n.title, TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, p.text, 1.0);
+                let th = super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(40.0));
+                super::core_c1::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, p.text, 1.0);
                 ty += th + sf(3.0);
             }
             if !n.body.is_empty() {
                 let bh = (row_b - sf(32.0) - ty).max(sf(15.0));
-                super::core_c1::text_wrap(&n.body, TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, p.sub, 1.0);
+                super::core_c1::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, p.sub, 1.0);
             }
             // Expanded inline action bar: Open | Copy | Double-click hint | Delete
             let ab_b = row_b - sf(6.0);
@@ -991,7 +991,7 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
     let hdr = if cnt > 0 { format!("Notifications ({cnt})") } else { "Notifications".to_string() };
     text(&hdr, TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(156.0), t + pad + sf(18.0), p.text, 1.0);
     nt_button(r - pad - sf(150.0), t + sf(8.0), r - pad - sf(78.0), t + sf(32.0), "Clear", NI_NOTIF_CLEAR, false);
-    nt_button(r - pad - sf(72.0), t + sf(8.0), r - pad, t + sf(32.0), "Center", NI_NOTIF_CENTER, false);
+    nt_button(r - pad - sf(72.0), t + sf(8.0), r - pad, t + sf(32.0), "Open", NI_NOTIF_CENTER, false);
     let top = t + sf(40.0);
     let bot = b - sf(8.0);
     if !nt_notif_list(l + pad, top, r - pad, bot, true) {

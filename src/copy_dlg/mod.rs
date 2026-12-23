@@ -1179,12 +1179,12 @@ impl AppState {
         c.stroke(r, 9.0, border, 1.0);
         c.fill(Rect { left: pad, top: 62.0, right: pad + 4.0, bottom: 162.0 }, 2.0, rgba(245, 158, 11, 1.0));
         let line = |y: f32, h: f32| Rect { left: pad + 18.0, top: y, right: right - 14.0, bottom: y + h };
-        c.text(&p.name(), &f_name, line(62.0, 24.0), text);
+        c.text(crate::lang::keep(&p.name()), &f_name, line(62.0, 24.0), text);
         c.text(&format!("Could not {} it: {}.", if is_move { "move" } else { "copy" }, p.reason), &f_body, line(90.0, 22.0), text);
         let tip = if problem::is_busy(p.code) { "Close the file in that program, then try again." } else { "Fix the cause and try again, or go on without it." };
         c.text(tip, &f_body, line(112.0, 22.0), sub);
         let folder = p.path.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        c.text(&folder, &f_sub, line(140.0, 20.0), sub);
+        c.text(crate::lang::keep(&folder), &f_sub, line(140.0, 20.0), sub);
         c.text("Skipped items are listed at the end, and nothing is lost: the originals stay where they are.", &f_sub, Rect { left: pad, top: 184.0, right, bottom: 206.0 }, sub);
         self.paint_buttons(
             c,
@@ -1214,7 +1214,7 @@ impl AppState {
         let shown = if snap.failed.len() > rows { rows - 1 } else { snap.failed.len() };
         for (i, p) in snap.failed.iter().take(shown).enumerate() {
             let y = 72.0 + i as f32 * 38.0;
-            c.text(&p.name(), &f_body, Rect { left: pad + 12.0, top: y, right: right - 12.0, bottom: y + 18.0 }, text);
+            c.text(crate::lang::keep(&p.name()), &f_body, Rect { left: pad + 12.0, top: y, right: right - 12.0, bottom: y + 18.0 }, text);
             c.text(&p.reason, &f_sub, Rect { left: pad + 12.0, top: y + 17.0, right: right - 12.0, bottom: y + 34.0 }, sub);
         }
         if shown < snap.failed.len() {

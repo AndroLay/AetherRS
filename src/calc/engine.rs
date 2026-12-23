@@ -175,7 +175,7 @@ impl ConvKind {
     pub fn label(self) -> &'static str {
         match self {
             ConvKind::Currency => "Currency",
-            ConvKind::Volume => "Volume",
+            ConvKind::Volume => "Volume and capacity",
             ConvKind::Length => "Length",
             ConvKind::Mass => "Weight and mass",
             ConvKind::Temperature => "Temperature",

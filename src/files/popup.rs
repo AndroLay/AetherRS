@@ -199,7 +199,7 @@ fn paint_popup(h: HWND, dc: HDC) {
                         let of = SelectObject(mem, HGDIOBJ(st.font_small.0));
                         SetTextColor(mem, rgb(dim));
                         let mut tr = RECT { left: r.left + px(12, dpi), top: r.top, right: r.right - px(10, dpi), bottom: r.bottom };
-                        let mut wtxt = to_wide(txt);
+                        let mut wtxt = to_wide(&crate::lang::tr(txt));
                         let _ = DrawTextW(mem, &mut wtxt, &mut tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                         SelectObject(mem, of);
                     }
@@ -271,7 +271,7 @@ fn paint_popup(h: HWND, dc: HDC) {
                         SetTextColor(mem, rgb(tc));
                         let sc_w = if shortcut.is_empty() { px(12, dpi) } else { px(74, dpi) };
                         let mut lr = RECT { left: gx + gw + px(8, dpi), top: r.top, right: r.right - sc_w, bottom: r.bottom };
-                        let mut wl = to_wide(label);
+                        let mut wl = to_wide(&crate::lang::tr(label));
                         let _ = DrawTextW(mem, &mut wl, &mut lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                         SelectObject(mem, of);
 
@@ -511,7 +511,7 @@ pub(crate) fn show_animated_menu(
         let of = SelectObject(dc, HGDIOBJ(font_semi.0));
         for it in &items {
             if let FmMenuItem::Action { label, shortcut, .. } = it {
-                let wl = to_wide(label);
+                let wl = to_wide(&crate::lang::tr(label));
                 let mut sz = windows::Win32::Foundation::SIZE::default();
                 let _ = GetTextExtentPoint32W(dc, &wl, &mut sz);
                 let extra = px(56, dpi) + if shortcut.is_empty() { px(26, dpi) } else { px(84, dpi) };

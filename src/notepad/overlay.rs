@@ -517,7 +517,7 @@ fn theme_preview(cx: &mut Ctx, pane: R, c: usize, face: &str, base: i32) {
     let inner = pane.inset(px(dpi, 16), px(dpi, 14));
 
     let mut y = inner.t;
-    cx.cv.text_box(head, R::new(inner.l, y, inner.r, y + lh + px(dpi, 6)), "Judul", ac, LEFT_VC);
+    cx.cv.text_box(head, R::new(inner.l, y, inner.r, y + lh + px(dpi, 6)), "Heading", ac, LEFT_VC);
     y += lh + px(dpi, 12);
     cx.cv.text_box(body, R::new(inner.l, y, inner.r, y + lh), "A paragraph of plain text.", fg, LEFT_VC);
     y += lh + px(dpi, 10);
@@ -530,10 +530,10 @@ fn theme_preview(cx: &mut Ctx, pane: R, c: usize, face: &str, base: i32) {
     cx.cv.text_box(mono, R::new(cl.l, cl.t + half, cl.r, cl.b), "print(nilai);", mix(fg, ac, 120), LEFT_VC);
     y = code.b + px(dpi, 10);
 
-    cx.cv.text_box(body, R::new(inner.l, y, inner.r, y + lh), "Tautan contoh", ac, LEFT_VC);
+    cx.cv.text_box(body, R::new(inner.l, y, inner.r, y + lh), "A sample link", ac, LEFT_VC);
     y += lh + px(dpi, 8);
     cx.cv.fill(R::new(inner.l, y, inner.l + px(dpi, 3), y + lh), ac);
-    cx.cv.text_box(body, R::new(inner.l + px(dpi, 12), y, inner.r, y + lh), "Kutipan", mix(fg, bg, 90), LEFT_VC);
+    cx.cv.text_box(body, R::new(inner.l + px(dpi, 12), y, inner.r, y + lh), "A quote", mix(fg, bg, 90), LEFT_VC);
 }
 
 fn file_label(p: &std::path::Path) -> String {

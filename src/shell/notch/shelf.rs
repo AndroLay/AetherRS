@@ -693,7 +693,7 @@ fn nt_shelf_tab(l: f32, t: f32, r: f32, b: f32) {
         let name_fit = nt_fit(&item.name, TF_SS.borrow().as_ref(), max_tw);
         let meta_fit = nt_fit(&item.meta, TF_XS.borrow().as_ref(), max_tw);
         let mid = (y0 + y1) * 0.5;
-        text(&name_fit, TF_SS.borrow().as_ref(), tx0, y0 + sf(5.0), tx1, mid + sf(2.0), p.text, 1.0);
+        text(crate::lang::keep(&name_fit), TF_SS.borrow().as_ref(), tx0, y0 + sf(5.0), tx1, mid + sf(2.0), p.text, 1.0);
         text(&meta_fit, TF_XS.borrow().as_ref(), tx0, mid, tx1, y1 - sf(4.0), p.sub, 1.0);
 
         // Per-item remove button (registered after card hit so click takes priority)

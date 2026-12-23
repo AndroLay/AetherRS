@@ -88,6 +88,13 @@ pub fn select_monitor(list: &[MonitorBox], pref: i32) -> MonitorBox {
     list.iter().copied().find(|m| m.primary).unwrap_or(list[0])
 }
 
+/// (the window fills its screen, and that screen is the one with the taskbar). Only then the taskbar and the notch
+/// make room: a film on the second screen leaves them alone.
+pub fn full_screen(win: RECT, screen: RECT, bar: RECT) -> (bool, bool) {
+    let fills = win.left <= screen.left && win.top <= screen.top && win.right >= screen.right && win.bottom >= screen.bottom;
+    (fills, fills && screen == bar)
+}
+
 /// Union bounding box across all monitors (for cross-monitor widget clamping).
 pub fn union_rects(list: &[MonitorBox]) -> RECT {
     let Some(first) = list.first() else {
@@ -135,6 +142,17 @@ pub fn virtual_desktop_rect() -> RECT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_screen_on_the_other_screen_leaves_the_taskbar_alone() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let (one, two) = (r(0, 0, 1920, 1200), r(1920, 0, 4480, 1440));
+        assert_eq!(full_screen(one, one, one), (true, true));
+        assert_eq!(full_screen(two, two, one), (true, false));
+        assert_eq!(full_screen(r(1912, -8, 4488, 1448), two, one), (true, false));
+        assert_eq!(full_screen(r(0, 0, 1920, 1140), one, one), (false, false), "maximized above the taskbar");
+        assert_eq!(full_screen(two, two, two), (true, true), "taskbar moved to the second screen");
+    }
 
     #[test]
     fn multi_monitor_selection_and_union_work() {

@@ -390,10 +390,10 @@ fn menu(h: HWND, pt: POINT, more: bool) {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |id: u32, text: &str, on: bool| {
             let t = HSTRING::from(text);
-            let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id as usize, &t);
+            let _ = crate::lang::AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id as usize, &t);
         };
         let sep = || {
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         };
         if more {
             add(C_OPEN, "Open...\tCtrl+O", true);

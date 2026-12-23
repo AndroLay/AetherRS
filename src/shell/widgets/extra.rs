@@ -198,11 +198,20 @@ fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
     path(&line, sf(1.8), c, false);
 }
 
-fn wday(d: i32, long: bool) -> &'static str {
+fn wday(d: i32, long: bool) -> std::borrow::Cow<'static, str> {
     const S: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const L: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     let i = d.rem_euclid(7) as usize;
-    if long { L[i] } else { S[i] }
+    crate::lang::tr(if long { L[i] } else { S[i] })
+}
+
+/// One letter for the head of a calendar column.
+fn wday_letter(d: i32) -> String {
+    wday(d, false).chars().next().into_iter().collect()
+}
+
+fn month(m: i32) -> std::borrow::Cow<'static, str> {
+    crate::lang::tr(MONTHS[(m as usize).clamp(1, 12) - 1])
 }
 
 const MONTHS: [&str; 12] =
@@ -306,7 +315,7 @@ fn x_clock(c: &mut Cx) {
         let x = 15.0 + measure_text(&main, f.as_ref()) / sf(1.0) + 6.0;
         c.t(&tail, 16.0, REG, Al::L, [x, 66.0, r, 90.0], c.pal.sub);
     }
-    c.t(&format!("{} {}, {}", MONTHS[(t.wMonth as usize).clamp(1, 12) - 1], t.wDay, t.wYear), 13.0, REG, Al::L, [18.0, 104.0, r, 124.0], c.pal.sub);
+    c.t(&format!("{} {}, {}", &month(t.wMonth as i32), t.wDay, t.wYear), 13.0, REG, Al::L, [18.0, 104.0, r, 124.0], c.pal.sub);
     c.bg = Some("app:clock".into());
 }
 
@@ -314,8 +323,8 @@ fn x_clock(c: &mut Cx) {
 fn x_month(c: &mut Cx) {
     let (y, m) = cal_month();
     let r = c.wd() - 16.0;
-    c.t(MONTHS[(m as usize).clamp(1, 12) - 1], 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], col(RED));
-    let mw = measure_text(MONTHS[(m as usize).clamp(1, 12) - 1], wf(15.0, BOLD, Al::L).as_ref()) / sf(1.0);
+    c.t(&month(m as i32), 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], col(RED));
+    let mw = measure_text(&month(m as i32), wf(15.0, BOLD, Al::L).as_ref()) / sf(1.0);
     c.t(&y.to_string(), 15.0, REG, Al::L, [18.0 + mw + 6.0, 11.0, r - 64.0, 35.0], c.pal.sub);
     CAL_HEAD.set(rf(sf(16.0), sf(8.0), c.w - sf(80.0), sf(38.0)));
     for (cell, l, g) in [(&CAL_PREV, r - 54.0, 0xE76Bu16), (&CAL_NEXT, r - 24.0, 0xE76C)] {
@@ -325,7 +334,7 @@ fn x_month(c: &mut Cx) {
     let cw = (c.wd() - 24.0) / 7.0;
     for i in 0..7 {
         let cx = 12.0 + cw * (i as f32 + 0.5);
-        c.t(&wday(i, false)[..1], 10.5, SEMI, Al::C, [cx - 16.0, 42.0, cx + 16.0, 60.0], c.pal.sub);
+        c.t(&wday_letter(i), 10.5, SEMI, Al::C, [cx - 16.0, 42.0, cx + 16.0, 60.0], c.pal.sub);
     }
     let now = unsafe { GetLocalTime() };
     let first = first_dow(y, m);
@@ -372,7 +381,7 @@ fn x_agenda(c: &mut Cx) {
         fill_rr(sf(16.0), sf(y), sf(19.0), sf(y + 33.0), sf(1.5), col(if *today { RED } else { BLUE }), 1.0);
         let join = e.meeting_url.is_some() && !small;
         let right = if join { r - 58.0 } else { r };
-        c.t(&e.title, 12.5, SEMI, Al::L, [26.0, y - 1.0, right, y + 17.0], c.pal.text);
+        c.t(crate::lang::keep(&e.title), 12.5, SEMI, Al::L, [26.0, y - 1.0, right, y + 17.0], c.pal.text);
         let when = if *today { e.time_label() } else { format!("Tomorrow, {}", e.time_label()) };
         c.t(&when, 11.0, REG, Al::L, [26.0, y + 16.0, right, y + 33.0], c.pal.sub);
         if let (true, Some(u)) = (join, &e.meeting_url) {
@@ -516,7 +525,7 @@ fn x_today(c: &mut Cx) {
     match next {
         Some(e) => {
             fill_rr(sf(15.0), sf(93.0), sf(18.0), sf(131.0), sf(1.5), col(RED), 1.0);
-            c.t(&e.title, 12.0, SEMI, Al::L, [24.0, 92.0, r, 110.0], c.pal.text);
+            c.t(crate::lang::keep(&e.title), 12.0, SEMI, Al::L, [24.0, 92.0, r, 110.0], c.pal.text);
             c.t(&e.time_label(), 11.0, REG, Al::L, [24.0, 109.0, r, 127.0], c.pal.sub);
         }
         None => c.t("No events today", 11.5, REG, Al::L, [15.0, 110.0, r, 128.0], c.pal.sub),
@@ -527,14 +536,14 @@ fn x_today(c: &mut Cx) {
 fn x_week(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let today = wl::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
-    c.t(MONTHS[(t.wMonth as usize).clamp(1, 12) - 1], 13.0, BOLD, Al::L, [16.0, 11.0, 200.0, 29.0], col(RED));
+    c.t(&month(t.wMonth as i32), 13.0, BOLD, Al::L, [16.0, 11.0, 200.0, 29.0], col(RED));
     let cw = (c.wd() - 24.0) / 7.0;
     for i in 0..7 {
         let (y, m, d) = civil_from_days(today + i);
         let cx = 12.0 + cw * (i as f32 + 0.5);
         let wd = (t.wDayOfWeek as i32 + i as i32).rem_euclid(7);
         let weekend = wd == 0 || wd == 6;
-        c.t(&wday(wd, false)[..1], 10.5, SEMI, Al::C, [cx - 18.0, 33.0, cx + 18.0, 47.0], c.pal.sub);
+        c.t(&wday_letter(wd), 10.5, SEMI, Al::C, [cx - 18.0, 33.0, cx + 18.0, 47.0], c.pal.sub);
         if i == 0 {
             disc(sf(cx), sf(61.0), sf(13.0), col(RED));
         }
@@ -551,7 +560,7 @@ fn x_week(c: &mut Cx) {
     for (i, (e, is_today)) in list.iter().enumerate() {
         let y = 91.0 + i as f32 * 24.0;
         fill_rr(sf(16.0), sf(y + 2.0), sf(19.0), sf(y + 18.0), sf(1.5), col(if *is_today { RED } else { BLUE }), 1.0);
-        c.t(&e.title, 12.0, SEMI, Al::L, [25.0, y, c.wd() - 108.0, y + 20.0], c.pal.text);
+        c.t(crate::lang::keep(&e.title), 12.0, SEMI, Al::L, [25.0, y, c.wd() - 108.0, y + 20.0], c.pal.text);
         let when = if *is_today { e.time_label() } else { format!("Tomorrow {}", e.time_label()) };
         c.t(&when, 11.0, REG, Al::R, [c.wd() - 106.0, y, c.wd() - 14.0, y + 20.0], c.pal.sub);
     }
@@ -576,7 +585,7 @@ fn x_nextup(c: &mut Cx) {
     match super::cal_sync::next_imminent() {
         Some((e, min)) => {
             c.t(&wl::until_text(min), 19.0, SEMI, Al::L, [15.0, 32.0, r, 58.0], c.pal.text);
-            text_wrap(&e.title, wf(12.5, SEMI, Al::L).as_ref(), sf(15.0), sf(66.0), sf(r), sf(102.0), c.pal.text, 1.0);
+            text_wrap(crate::lang::keep(&e.title), wf(12.5, SEMI, Al::L).as_ref(), sf(15.0), sf(66.0), sf(r), sf(102.0), c.pal.text, 1.0);
             c.t(&e.time_label(), 11.0, REG, Al::L, [15.0, 112.0, r, 130.0], c.pal.sub);
             c.bg = Some(e.meeting_url.map_or("wx:calendar".into(), |u| format!("open:{u}")));
         }
@@ -1106,7 +1115,7 @@ fn x_weather(c: &mut Cx) {
     let cw = (c.wd() - 20.0) / n.max(1) as f32;
     for (i, (wd, code, _, hi)) in w.days.iter().take(5).enumerate() {
         let cx = 10.0 + cw * (i as f32 + 0.5);
-        c.t(if i == 0 { "Today" } else { wday(*wd, false) }, 10.5, SEMI, Al::C, [cx - 28.0, 82.0, cx + 28.0, 96.0], fade(ink, 0.85));
+        c.t(&if i == 0 { "Today".into() } else { wday(*wd, false) }, 10.5, SEMI, Al::C, [cx - 28.0, 82.0, cx + 28.0, 96.0], fade(ink, 0.85));
         sky_icon(sf(cx), sf(109.0), sf(11.0), wl::sky(*code), true);
         c.t(&format!("{hi:.0}°"), 11.5, SEMI, Al::C, [cx - 28.0, 121.0, cx + 28.0, 137.0], ink);
     }
@@ -1117,7 +1126,7 @@ fn x_weather(c: &mut Cx) {
         let hi = w.days.iter().map(|d| d.3).fold(f64::MIN, f64::max).max(lo + 1.0);
         for (i, (wd, code, a, b)) in w.days.iter().take(5).enumerate() {
             let y = 152.0 + i as f32 * 30.0;
-            c.t(if i == 0 { "Today" } else { wday(*wd, true) }, 12.5, SEMI, Al::L, [16.0, y, 104.0, y + 28.0], ink);
+            c.t(&if i == 0 { "Today".into() } else { wday(*wd, true) }, 12.5, SEMI, Al::L, [16.0, y, 104.0, y + 28.0], ink);
             sky_icon(sf(118.0), sf(y + 14.0), sf(10.0), wl::sky(*code), true);
             c.t(&format!("{a:.0}°"), 12.0, REG, Al::R, [130.0, y, 166.0, y + 28.0], fade(ink, 0.8));
             let (x0, x1) = (174.0, r - 40.0);

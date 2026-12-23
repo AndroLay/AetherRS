@@ -50,6 +50,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path install | Out-Null
           Copy-Item -Force target/release/aether*.exe install/
+          Copy-Item -Recurse -Force lang install/
           powershell -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
           $hash = (Get-FileHash install\AetherRS-Setup.exe -Algorithm SHA256).Hash
           "$hash  AetherRS-Setup.exe" | Set-Content -Encoding ASCII install\SHA256SUMS.txt

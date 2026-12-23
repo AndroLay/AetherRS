@@ -12,6 +12,7 @@ pub mod app_frame;
 pub mod canvas;
 pub mod fmt;
 pub mod ini;
+pub mod lang;
 pub mod log;
 pub mod motion;
 pub mod reg;

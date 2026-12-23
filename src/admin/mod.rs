@@ -283,8 +283,8 @@ impl AppState {
                         } else if hover == Some(idx) {
                             c.fill(rr, 4.0, btn_bg);
                         }
-                        c.text(&s.display, &f_body, Rect { left: rr.left + 10.0, top: rr.top + 5.0, right: rr.right - 260.0, bottom: rr.bottom - 3.0 }, text);
-                        c.text(&s.name, &f_sub, Rect { left: rr.right - 250.0, top: rr.top + 6.0, right: rr.right - 110.0, bottom: rr.bottom - 3.0 }, sub);
+                        c.text(crate::lang::keep(&s.display), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 5.0, right: rr.right - 260.0, bottom: rr.bottom - 3.0 }, text);
+                        c.text(crate::lang::keep(&s.name), &f_sub, Rect { left: rr.right - 250.0, top: rr.top + 6.0, right: rr.right - 110.0, bottom: rr.bottom - 3.0 }, sub);
                         let st_col = if s.running { rgba(68, 200, 120, 1.0) } else { sub };
                         c.text(s.state, &f_sub, Rect { left: rr.right - 100.0, top: rr.top + 6.0, right: rr.right - 46.0, bottom: rr.bottom - 3.0 }, st_col);
                         if s.pid > 0 {
@@ -313,7 +313,7 @@ impl AppState {
                         c.fill(Rect { left: rr.left + 6.0, top: rr.top + 6.0, right: rr.left + 10.0, bottom: rr.bottom - 6.0 }, 2.0, col);
                         c.text(&format!("{}  (ID {})  —  {}", ev.level, ev.event_id, ev.source), &f_sec, Rect { left: rr.left + 18.0, top: rr.top + 4.0, right: rr.right - 110.0, bottom: rr.top + 20.0 }, text);
                         c.text(&ev.time_str, &f_sub, Rect { left: rr.right - 104.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, sub);
-                        c.text(&ev.summary, &f_sub, Rect { left: rr.left + 18.0, top: rr.top + 21.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
+                        c.text(crate::lang::keep(&ev.summary), &f_sub, Rect { left: rr.left + 18.0, top: rr.top + 21.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
                     }
                     y += 44.0;
                 }
@@ -340,7 +340,7 @@ impl AppState {
                         } else if hover == Some(idx) {
                             c.fill(rr, 4.0, btn_bg);
                         }
-                        c.text(&v.name, &f_body, Rect { left: rr.left + 10.0, top: rr.top + 4.0, right: rr.left + 210.0, bottom: rr.bottom - 2.0 }, text);
+                        c.text(crate::lang::keep(&v.name), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 4.0, right: rr.left + 210.0, bottom: rr.bottom - 2.0 }, text);
                         c.text(v.kind, &f_sub, Rect { left: rr.left + 216.0, top: rr.top + 5.0, right: rr.left + 318.0, bottom: rr.bottom - 2.0 }, sub);
                         c.text(&v.data, &f_sub, Rect { left: rr.left + 324.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
                         hits.push((rr, Hit::RegValSelect(vi)));
@@ -353,7 +353,7 @@ impl AppState {
                     let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 28.0 };
                     if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
                         c.text(&d.class, &f_sub, Rect { left: rr.left + 10.0, top: rr.top + 6.0, right: rr.left + 170.0, bottom: rr.bottom - 2.0 }, accent);
-                        c.text(&d.name, &f_body, Rect { left: rr.left + 178.0, top: rr.top + 5.0, right: rr.right - 170.0, bottom: rr.bottom - 2.0 }, text);
+                        c.text(crate::lang::keep(&d.name), &f_body, Rect { left: rr.left + 178.0, top: rr.top + 5.0, right: rr.right - 170.0, bottom: rr.bottom - 2.0 }, text);
                         c.text(&d.mfg, &f_sub, Rect { left: rr.right - 164.0, top: rr.top + 6.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
                     }
                     y += 30.0;
@@ -671,7 +671,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("System Tools");
+    let title_w = to_wide_z(&crate::lang::tr("System Tools"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

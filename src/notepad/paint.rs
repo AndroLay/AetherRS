@@ -149,6 +149,7 @@ impl App {
                         for op in &c.layout.ops {
                             match op {
                                 Op::Text { x, y, font, color, text } => {
+                                    let _raw = crate::lang::raw();
                                     if oy + y < pv.b && oy + y + px(zd, 60) > pv.t {
                                         cx.cv.text(*font, ox + x, oy + y, text, *color);
                                     }

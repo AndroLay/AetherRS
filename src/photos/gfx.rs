@@ -266,7 +266,7 @@ impl Gfx {
     /// Text width in pixels for the given format kind (0 = body, 1 = small).
     pub fn text_w(&self, s: &str, small: bool) -> f32 {
         let Some(f) = &self.fmts else { return 0.0 };
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         // SAFETY: local text layout; metrics written to a local struct.
         unsafe {
             let Ok(l) = self.dw.CreateTextLayout(&u, if small { &f.dim } else { &f.text }, 10_000.0, 100.0) else { return 0.0 };
@@ -312,7 +312,7 @@ impl P<'_> {
         if s.is_empty() || r.right <= r.left {
             return;
         }
-        let u: Vec<u16> = s.encode_utf16().collect();
+        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
         // SAFETY: valid target during drawing; local text buffer.
         unsafe {
             self.br.SetColor(&c);

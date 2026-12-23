@@ -13,6 +13,7 @@ pub use aether_core::canvas;
 pub use aether_core::crash;
 pub use aether_core::fmt;
 pub use aether_core::ini;
+pub use aether_core::lang;
 pub use aether_core::log;
 pub use aether_core::reg;
 pub use aether_core::sync;

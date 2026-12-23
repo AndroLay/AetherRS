@@ -35,7 +35,7 @@ use windows::Win32::UI::Shell::{
     SSF_SHOWALLOBJECTS, SSF_SHOWEXTENSIONS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetSubMenu, MoveWindow, SendMessageTimeoutW,
+    CreatePopupMenu, DestroyMenu, DestroyWindow, GetSubMenu, MoveWindow, SendMessageTimeoutW,
     SetMenuItemInfoW, ShowWindow, TrackPopupMenu, HMENU, HWND_BROADCAST, MENUITEMINFOW, MF_CHECKED, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MIIM_BITMAP, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_TOPALIGN, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_SETTINGCHANGE,
@@ -334,7 +334,7 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
     for (i, (name, it)) in kids.iter().enumerate() {
         let mut s = name.clone();
         s.push(0);
-        let _ = unsafe { AppendMenuW(menu, MF_STRING, i + 1, PCWSTR(s.as_ptr())) };
+        let _ = unsafe { crate::lang::AppendMenuW(menu, MF_STRING, i + 1, PCWSTR(s.as_ptr())) };
         let bmp = item_icon(it, icon_px);
         if !bmp.is_invalid() {
             let mii = MENUITEMINFOW {
@@ -806,11 +806,11 @@ fn add(menu: HMENU, id: usize, label: &str, checked: bool, enabled: bool) {
     if !enabled {
         f |= MF_GRAYED;
     }
-    let _ = unsafe { AppendMenuW(menu, f, id, pcw(&s)) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, f, id, pcw(&s)) };
 }
 
 fn sep(menu: HMENU) {
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
 // ---- Explorer contextual commands (2026-11-24): Undo, Share, ZIP, Extract, background, rotate ----

@@ -348,7 +348,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     };
     let mode = MODE.get();
     let _ = unsafe {
-        AppendMenuW(
+        crate::lang::AppendMenuW(
             sub,
             menu_flags(MF_STRING, MF_CHECKED, mode == MODE_SEGMENTED),
             CMD_SEGMENTED as usize,
@@ -356,10 +356,10 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         )
     };
     let _ = unsafe {
-        AppendMenuW(sub, menu_flags(MF_STRING, MF_CHECKED, mode == MODE_DOCK), CMD_DOCK as usize, w!("Dock"))
+        crate::lang::AppendMenuW(sub, menu_flags(MF_STRING, MF_CHECKED, mode == MODE_DOCK), CMD_DOCK as usize, w!("Dock"))
     };
     let _ = unsafe {
-        AppendMenuW(
+        crate::lang::AppendMenuW(
             sub,
             menu_flags(MF_STRING, MF_CHECKED, mode == MODE_CLASSIC),
             CMD_CLASSIC as usize,
@@ -367,7 +367,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         )
     };
     let _ = unsafe {
-        AppendMenuW(
+        crate::lang::AppendMenuW(
             m,
             menu_flags(MF_STRING, MF_CHECKED, SMALL.get()),
             CMD_SMALL as usize,
@@ -375,22 +375,22 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         )
     };
     let _ = unsafe {
-        AppendMenuW(m, menu_flags(MF_STRING, MF_CHECKED, SEARCH.get()), CMD_SEARCH as usize, w!("Search"))
+        crate::lang::AppendMenuW(m, menu_flags(MF_STRING, MF_CHECKED, SEARCH.get()), CMD_SEARCH as usize, w!("Search"))
     };
-    let _ = unsafe { AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Taskbar modes")) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Taskbar modes")) };
     let _ = unsafe {
-        AppendMenuW(
+        crate::lang::AppendMenuW(
             m,
             menu_flags(MF_STRING, MF_CHECKED, TRAY_CLOCK.get()),
             CMD_TRAYCLOCK as usize,
             w!("Clock on taskbar"),
         )
     };
-    let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let editing_wg = super::widgets::wg_is_edit_mode();
     let edit_lbl = if editing_wg { w!("Done editing") } else { w!("Edit") };
     let _ = unsafe {
-        AppendMenuW(
+        crate::lang::AppendMenuW(
             m,
             menu_flags(MF_STRING, MF_CHECKED, editing_wg),
             super::widgets::WG_DESK_CMD_BASE as usize + 2, // CMD_DESK_LOCK -> wg_toggle_edit_mode
@@ -398,9 +398,9 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         )
     };
     super::widgets::wg_append_desktop_menu(m);
-    let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
-    let _ = unsafe { AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
     let mb = *MENU_BMP.borrow();
     set_item_bitmap(m, CMD_SMALL as u32, false, mb[0]);
     set_item_bitmap(m, CMD_SEARCH as u32, false, mb[1]);
@@ -523,7 +523,7 @@ pub fn jump_list_open(owner: HWND, item: &IShellItem) {
 fn append_text(m: HMENU, flags: MENU_ITEM_FLAGS, id: i32, text: &str) {
     let wt = to_wide_z(text);
     // SAFETY: wt NUL-terminated dan hidup selama pemanggilan.
-    let _ = unsafe { AppendMenuW(m, flags, id as usize, pcw(&wt)) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, flags, id as usize, pcw(&wt)) };
 }
 
 /// `AppMenu(owner, pt, ai)`: menu klik kanan app di bilah (jendela, jump list "Terbaru", sematkan, tutup).
@@ -570,7 +570,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     }
     if nw > 0 {
         // SAFETY: separator tidak memakai teks (lpnewitem null), sama seperti nullptr di C.
-        let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     // Jump list "Terbaru": AUMID dari app; bila kosong, dari jendela pertama. Tanpa AUMID, bagian ini dilewati.
     let mut aumid = snap.aumid.clone();
@@ -585,7 +585,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     let jl_n = jl.len();
     if jl_n > 0 {
         // SAFETY: "Terbaru" adalah literal wide; item abu-abu (MF_GRAYED) tanpa perintah.
-        let _ = unsafe { AppendMenuW(m, MF_STRING | MF_GRAYED, 0, w!("Recent")) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING | MF_GRAYED, 0, w!("Recent")) };
         for (i, name) in jl.iter().enumerate() {
             // C: '&' digandakan agar tidak menjadi tanda mnemonik menu; batas 598 karakter.
             let mut t: Vec<u16> = Vec::new();
@@ -600,10 +600,10 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             }
             t.push(0);
             // SAFETY: t NUL-terminated dan hidup selama pemanggilan.
-            let _ = unsafe { AppendMenuW(m, MF_STRING, (CMD_RECENT0 + i as i32) as usize, pcw(&t)) };
+            let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, (CMD_RECENT0 + i as i32) as usize, pcw(&t)) };
         }
         // SAFETY: separator tanpa teks.
-        let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     // 2026-11-15: menu dilengkapi (admin, sematkan Start, grup segmented, lokasi file), label Bahasa Indonesia.
     let ident = if snap.aumid.is_empty() { snap.launch.clone() } else { snap.aumid.clone() };
@@ -615,7 +615,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             append_text(m, MF_STRING, CMD_APP_ADMIN, "Run as administrator");
         }
         // SAFETY: separator tanpa teks.
-        let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     if !snap.launch.is_empty() || snap.pin >= 0 {
         let teks = if snap.pin >= 0 { "Unpin from taskbar" } else { "Pin to taskbar" };
@@ -634,7 +634,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     }
     if nwin > 0 {
         // SAFETY: separator tanpa teks.
-        let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
         let teks = if nwin > 1 { "Close all windows" } else { "Close window" };
         append_text(m, MF_STRING, CMD_APP_CLOSE, teks);
     }

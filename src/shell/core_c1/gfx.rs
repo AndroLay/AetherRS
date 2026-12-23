@@ -207,6 +207,7 @@ pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f
 #[allow(clippy::too_many_arguments)]
 pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {
     let Some(f) = f else { return };
+    let s = &*crate::lang::tr(s);
     if s.is_empty() {
         return;
     }
@@ -238,6 +239,7 @@ pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f
 #[allow(clippy::too_many_arguments)]
 pub fn text_wrap(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {
     let Some(f) = f else { return };
+    let s = &*crate::lang::tr(s);
     if s.is_empty() || r <= l || b <= t {
         return;
     }
@@ -273,6 +275,7 @@ pub fn text_wrap(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32,
 /// Measure the height needed to render word-wrapped text `s` within width `max_w`.
 pub fn measure_text_wrap_h(s: &str, f: Option<&IDWriteTextFormat>, max_w: f32) -> f32 {
     let Some(f) = f else { return 0.0 };
+    let s = &*crate::lang::tr(s);
     if s.is_empty() || max_w <= 1.0 {
         return 0.0;
     }
@@ -307,6 +310,7 @@ pub fn glyph(g: u16, f: Option<&IDWriteTextFormat>, cx: f32, cy: f32, bx: f32, c
 /// `MeasureText` (:434-445): lebar teks termasuk spasi akhir, dibulatkan ke atas. 0 bila gagal.
 pub fn measure_text(s: &str, f: Option<&IDWriteTextFormat>) -> f32 {
     let Some(f) = f else { return 0.0 };
+    let s = &*crate::lang::tr(s);
     if s.is_empty() {
         return 0.0;
     }

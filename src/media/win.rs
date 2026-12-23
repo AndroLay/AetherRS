@@ -463,14 +463,14 @@ fn add(m: HMENU, id: u32, text: &str, enabled: bool, checked: bool) {
     }
     // SAFETY: the menu copies the text.
     unsafe {
-        let _ = AppendMenuW(m, flags, id as usize, &t);
+        let _ = crate::lang::AppendMenuW(m, flags, id as usize, &t);
     }
 }
 
 fn sep(m: HMENU) {
     // SAFETY: plain call.
     unsafe {
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
     }
 }
 
@@ -536,13 +536,13 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_SAVE_M3U, "Save playlist (.m3u)...", has, false);
             sep(m);
             if let Some(sm) = speed {
-                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
             }
             if let Some(am) = audio_m {
-                let _ = AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
             }
             if let Some(am) = aspect_m {
-                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
             }
             sep(m);
             add(m, C_SHOW_FOLDER, "Show in folder", cur_ok, false);
@@ -555,13 +555,13 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             sep(m);
             add(m, C_FULL, if full { "Exit full screen\tF11" } else { "Full screen\tF11" }, true, false);
             if let Some(sm) = speed {
-                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
             }
             if let Some(am) = audio_m {
-                let _ = AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, am.0 as usize, w!("Audio track"));
             }
             if let Some(am) = aspect_m {
-                let _ = AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
             }
             sep(m);
             add(m, C_OPEN_FILE, "Open file(s)...\tCtrl+O", true, false);
@@ -1189,7 +1189,7 @@ pub fn run() -> i32 {
         let gpu = match Gpu::new(h) {
             Ok(g) => g,
             Err(_) => {
-                let _ = MessageBoxW(Some(h), w!("Media Player can't start because Direct3D isn't available."), TITLE, MB_ICONERROR);
+                let _ = crate::lang::MessageBoxW(Some(h), w!("Media Player can't start because Direct3D isn't available."), TITLE, MB_ICONERROR);
                 return 1;
             }
         };

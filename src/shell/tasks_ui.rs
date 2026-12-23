@@ -572,9 +572,9 @@ unsafe fn pwstr_to_string(p: PWSTR) -> String {
 pub fn desk_wall_menu_add(m: HMENU) {
     unsafe {
         if super::slideshow::slideshow_current().is_some() {
-            let _ = AppendMenuW(m, MF_STRING, DW_NEXT as usize, w!("Next desktop background"));
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, DW_NEXT as usize, w!("Next desktop background"));
         }
-        let _ = AppendMenuW(m, MF_STRING, DW_PICK as usize, w!("Choose wallpaper..."));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, DW_PICK as usize, w!("Choose wallpaper..."));
     }
     let cur = desk_wall_style();
     if let Ok(sub) = unsafe { CreatePopupMenu() } {
@@ -582,12 +582,12 @@ pub fn desk_wall_menu_add(m: HMENU) {
             let wn = to_wide_z(name);
             let flags = if *style == cur { MF_STRING | MF_CHECKED } else { MF_STRING };
             unsafe {
-                let _ = AppendMenuW(sub, flags, (DW_STYLE + i as i32) as usize, pcw(&wn));
+                let _ = crate::lang::AppendMenuW(sub, flags, (DW_STYLE + i as i32) as usize, pcw(&wn));
             }
         }
         unsafe {
-            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Wallpaper fit"));
-            let _ = AppendMenuW(m, MF_STRING, DW_SETTINGS as usize, w!("Background settings..."));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Wallpaper fit"));
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, DW_SETTINGS as usize, w!("Background settings..."));
         }
     }
 }

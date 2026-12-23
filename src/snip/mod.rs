@@ -820,8 +820,10 @@ impl AppState {
         let sep = |x: f32| c.line(x, 16.0, x, 36.0, border, 1.0);
 
         let mut x = 10.0f32;
-        draw_btn(&mut hits, Rect { left: x, top: 10.0, right: x + 64.0, bottom: 42.0 }, "+  New", true, Hit::NewCapture);
-        x += 70.0;
+        let new_w = (c.text_w("New", &f_btn) + 40.0).max(64.0);
+        let new_r = Rect { left: x, top: 10.0, right: x + new_w, bottom: 42.0 };
+        draw_btn(&mut hits, new_r, &format!("+  {}", crate::lang::tr("New")), true, Hit::NewCapture);
+        x += new_w + 6.0;
         draw_ico(&mut hits, x, "\u{E737}", false, Hit::CaptureWindow);
         x += 38.0;
         if self.delay_sec > 0 {
@@ -1287,7 +1289,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     title.clone()
                                 };
                                 let tw = to_wide_z(&short);
-                                let _ = AppendMenuW(menu, MF_STRING, i + 1, pcw(&tw));
+                                let _ = crate::lang::AppendMenuW(menu, MF_STRING, i + 1, pcw(&tw));
                             }
                             let mut pt = POINT { x: px as i32, y: py as i32 };
                             let _ = ClientToScreen(h, &mut pt);
@@ -1500,7 +1502,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Snipping Tool");
+    let title_w = to_wide_z(&crate::lang::tr("Snipping Tool"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),

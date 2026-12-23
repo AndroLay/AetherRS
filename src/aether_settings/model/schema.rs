@@ -581,6 +581,19 @@ pub fn pages() -> Vec<Page> {
                 })
                 .look(Look::ThemeTiles)
                 .i('\u{E793}'),
+                item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
+                    def: "en",
+                    opts: &[
+                        ("en", "English"),
+                        ("id", "Bahasa Indonesia"),
+                        ("de", "Deutsch"),
+                        ("es", "Espa\u{F1}ol"),
+                        ("pt-BR", "Portugu\u{EA}s (Brasil)"),
+                        ("ru", "\u{420}\u{443}\u{441}\u{441}\u{43A}\u{438}\u{439}"),
+                        ("zh-CN", "\u{7B80}\u{4F53}\u{4E2D}\u{6587}"),
+                    ],
+                })
+                .i('\u{F2B7}'),
                 t("shell", "glass", "Glass effect", "See-through background on the taskbar and panels", true).i('\u{EB42}').g("Effects"),
                 item("shell", "animpreset", "Animations", "Quality is the smoothest, Fast is the lightest", Kind::Choice {
                     def: "performance",
@@ -992,7 +1005,7 @@ pub fn pages() -> Vec<Page> {
 
 /// Normalize text for search: lowercase, no punctuation.
 fn norm(s: &str) -> String {
-    s.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' }).collect()
+    s.chars().map(|c| if c.is_alphanumeric() { c.to_lowercase().next().unwrap_or(c) } else { ' ' }).collect()
 }
 
 /// Common ways people name a setting: a query word also matches these whole words in a setting's text.
@@ -1046,7 +1059,14 @@ const SYNONYMS: &[(&str, &str)] = &[
 /// Match the query against the title, description, group, and page title. Every query word must be
 /// present, either as text or as one of its synonyms (whole words only, so short synonyms do not spread).
 pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
-    let hay = norm(&format!("{} {} {} {}", it.title, it.desc, it.group, page.title));
+    let mut hay = norm(&format!("{} {} {} {}", it.title, it.desc, it.group, page.title));
+    // and in the language on screen
+    for t in [it.title, it.desc, it.group, page.title] {
+        if let std::borrow::Cow::Owned(t) = crate::lang::tr(t) {
+            hay.push(' ');
+            hay.push_str(&norm(&t));
+        }
+    }
     let tokens: Vec<&str> = hay.split_whitespace().collect();
     norm(query).split_whitespace().all(|w| {
         hay.contains(w)

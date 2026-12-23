@@ -158,6 +158,12 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethersearch.exe",
     "aethercam.exe",
     "aethersetup.exe",
+    "lang\\de.txt",
+    "lang\\es.txt",
+    "lang\\id.txt",
+    "lang\\pt-BR.txt",
+    "lang\\ru.txt",
+    "lang\\zh-CN.txt",
 ];
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
@@ -167,6 +173,13 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 fn accent_color() -> Color {
     let (r, g, b) = crate::app_frame::adaptive_accent(want_dark());
     rgba(r, g, b, 1.0)
+}
+
+/// The language files lie in a folder of their own.
+fn make_parent(file: &Path) {
+    if let Some(d) = file.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
 }
 
 fn default_install_dir() -> PathBuf {
@@ -338,6 +351,7 @@ pub fn perform_install_progress(
                 src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
                 let mut buf = vec![0u8; ent.size as usize];
                 src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                make_parent(&dst);
                 std::fs::write(&dst, &buf).map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
             }
             copied.push(ent.name.clone());
@@ -377,6 +391,7 @@ pub fn perform_install_progress(
                     let _ = std::fs::remove_file(&bak);
                     let _ = std::fs::rename(&dst, &bak);
                 }
+                make_parent(&dst);
                 std::fs::copy(&src, &dst).map_err(|e| format!("Failed to copy {name}: {e}"))?;
             }
             copied.push((**name).to_string());
@@ -609,6 +624,7 @@ pub fn perform_uninstall_progress(
         }
         on_progress(0.90, "Cleaning per-user registry & file associations...");
         let _ = std::fs::remove_file(&manifest);
+        let _ = std::fs::remove_dir(dst_dir.join("lang")); // only when empty
         unsafe {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(UNINSTALL_KEY).as_ptr()));
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(r"Software\AetherRS").as_ptr()));

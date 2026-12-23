@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub fn want_dark() -> bool {
     let st = crate::ini::IniStore::new();
     crate::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
+    crate::lang::follow(&st.get("shell", "language").unwrap_or_default());
     match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),

@@ -4,6 +4,21 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Seven languages: English, Bahasa Indonesia, Deutsch, Español, Português (Brasil), Русский and 简体中文. Choose one in Settings › Appearance › Language. A language is one text file in the `lang` folder; texts without a translation stay in English.
+- Snipping Tool: copy text out of a picture. The Text button (Ctrl+T) marks the words; drag to select, then copy. It uses the recognizer that comes with Windows, and nothing leaves the PC.
+- Search of the whole PC from an index: a search only reads folders that changed since the last one. Used by Fast File Search and by AI agents (`search.find`).
+- AI agents can read the text in a picture, a window or the screen (`snip.text`). You are told when they read a window or the screen.
+
+### Changed
+- The taskbar no longer wakes up again and again while a web player flips between playing and paused.
+- Settings search also finds settings by their name in the chosen language.
+
+### Fixed
+- Two screens: a full-screen video or game on the other screen no longer hides the taskbar and the notch.
+- Snipping Tool: the picture no longer flashes while you draw on it.
+- A few labels were still in Indonesian (battery panel, network messages, snap menu).
+
 ## [0.5.0] - 2026-12-23
 
 ### Copying files

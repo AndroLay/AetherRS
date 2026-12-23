@@ -2052,7 +2052,7 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
                 let title = sw_name(&it);
                 let x_right = if is_sel || is_hot { r - sf(40.0) } else { r - sf(14.0) };
                 let app_w = if app.is_empty() || app == title { 0.0 } else { sf(130.0) };
-                text(&title, TF_S.borrow().as_ref(), l + sf(52.0), t, x_right - app_w - sf(8.0), b, c.text, 1.0);
+                text(crate::lang::keep(&title), TF_S.borrow().as_ref(), l + sf(52.0), t, x_right - app_w - sf(8.0), b, c.text, 1.0);
                 if app_w > 0.0 {
                     text(&app, TF_XS.borrow().as_ref(), x_right - app_w, t, x_right, b, c.sub, 1.0);
                 }
@@ -2062,7 +2062,7 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
                 let isz = sf(20.0) * (0.75 + 0.25 * it.dim);
                 sw_draw_item_icon(&it, tl + sf(2.0), (t + tt - isz) / 2.0, isz);
                 let right = if is_sel || is_hot { r - sf(36.0) } else { tx };
-                text(&sw_name(&it), TF_S.borrow().as_ref(), tl + isz + sf(10.0), t, right, tt, c.text, it.dim);
+                text(crate::lang::keep(&sw_name(&it)), TF_S.borrow().as_ref(), tl + isz + sf(10.0), t, right, tt, c.text, it.dim);
                 fill_rr(tl, tt, tx, tb, sf(10.0), thumb_bg, it.dim);
                 // Minimized windows often have an empty preview: show the icon there too.
                 if it.th == 0 || unsafe { IsIconic(it.h) }.as_bool() {
@@ -2090,7 +2090,7 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
         });
         if let Some(name) = name {
             let (t, b) = alt::icon_name_band(hf, sf(1.0));
-            text(&name, TF_SSC.borrow().as_ref(), sf(16.0), t, wf - sf(16.0), b, c.text, 1.0);
+            text(crate::lang::keep(&name), TF_SSC.borrow().as_ref(), sf(16.0), t, wf - sf(16.0), b, c.text, 1.0);
         }
     }
 }
@@ -2345,7 +2345,7 @@ fn ov_render_switch() {
             let right = if show_x { xr.left as f32 - sf(4.0) } else if it.gn > 0 { l + seg_w * (k + 1) as f32 - sf(4.0) } else { tx };
             sw_draw_item_icon(&m, sx, iy, head_isz);
             let name = sw_name(&m);
-            text(&name, TF_S.borrow().as_ref(), sx + head_isz + sf(SW_TEXT_GAP0), t, right, tt, c.text, 1.0);
+            text(crate::lang::keep(&name), TF_S.borrow().as_ref(), sx + head_isz + sf(SW_TEXT_GAP0), t, right, tt, c.text, 1.0);
             if show_x {
                 let hx = i as i32 == hot_i && OV_HOT_X.get() && OV_HOT_M.get() == k as i32;
                 if hx {
@@ -2806,17 +2806,17 @@ fn tv_menu(i: i32, pt: POINT) {
             continue;
         }
         let t = to_wide_z(&format!("Desktop {}", k + 1));
-        let _ = unsafe { AppendMenuW(sub, MF_STRING, (100 + k) as usize, pcw(&t)) };
+        let _ = unsafe { crate::lang::AppendMenuW(sub, MF_STRING, (100 + k) as usize, pcw(&t)) };
     }
     if cnt < VD_MAX {
         let t = to_wide_z("New desktop");
-        let _ = unsafe { AppendMenuW(sub, MF_STRING, (100 + cnt) as usize, pcw(&t)) };
+        let _ = unsafe { crate::lang::AppendMenuW(sub, MF_STRING, (100 + cnt) as usize, pcw(&t)) };
     }
     let t_pindah = to_wide_z("Move to");
-    let _ = unsafe { AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
-    let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let t_tutup = to_wide_z("Close window");
-    let _ = unsafe { AppendMenuW(m, MF_STRING, 1, pcw(&t_tutup)) };
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 1, pcw(&t_tutup)) };
     let c = track_menu(m, OV_UI.get(), pt, false);
     let _ = unsafe { DestroyMenu(m) };
     if OV_MODE.get() != OV_TV {
@@ -3145,7 +3145,7 @@ fn acc_rect(c: i32) -> Option<RECT> {
 
 fn acc_name(c: i32) -> Option<String> {
     if c == ACC_CHILDID_SELF {
-        return Some("Pengalih aplikasi".to_string());
+        return Some("App switcher".to_string());
     }
     if !acc_ok(c) {
         return None;

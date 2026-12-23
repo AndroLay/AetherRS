@@ -941,7 +941,7 @@ fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             );
             let name_top = if d.connected { *y + sf(9.0) } else { *y + sf(4.0) };
             let fmt = if d.connected { TF_BS.borrow() } else { TF_S.borrow() };
-            text(&d.name, fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(12.0), name_top + sf(20.0), pal.text, 1.0);
+            text(crate::lang::keep(&d.name), fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(12.0), name_top + sf(20.0), pal.text, 1.0);
 
             let st_s = if d.connected {
                 "Connected · Click to disconnect"
@@ -1009,7 +1009,7 @@ fn draw_audio_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             }
             glyph(d.glyph, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(11.0), if d.is_default { pal.accent_ink } else { pal.glyph }, 1.0);
             let fmt = if d.is_default { TF_BS.borrow() } else { TF_S.borrow() };
-            text(&d.name, fmt.as_ref(), lx + sf(44.0), *y, rx - sf(28.0), r1, pal.text, 1.0);
+            text(crate::lang::keep(&d.name), fmt.as_ref(), lx + sf(44.0), *y, rx - sf(28.0), r1, pal.text, 1.0);
             if d.is_default {
                 glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
             }
@@ -1042,7 +1042,7 @@ fn draw_audio_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
         let r1 = *y + app_h - sf(6.0);
         if r1 > vt && *y < vb {
             draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.line);
-            text(&a.name, TF_S.borrow().as_ref(), bar_l, *y + sf(5.0), rx - sf(12.0), *y + sf(23.0), pal.text, 1.0);
+            text(crate::lang::keep(&a.name), TF_S.borrow().as_ref(), bar_l, *y + sf(5.0), rx - sf(12.0), *y + sf(23.0), pal.text, 1.0);
             let scy = *y + sf(34.0);
             let ct = (*y).max(vt);
             let cb = r1.min(vb);
@@ -1135,7 +1135,7 @@ fn draw_vpn_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             }
             glyph(0xE705, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(12.0), if v.connected { pal.accent_ink } else { pal.glyph }, 1.0);
             let fmt = if v.connected { TF_BS.borrow() } else { TF_S.borrow() };
-            text(&v.name, fmt.as_ref(), lx + sf(48.0), *y + sf(6.0), main_r - sf(10.0), *y + sf(26.0), pal.text, 1.0);
+            text(crate::lang::keep(&v.name), fmt.as_ref(), lx + sf(48.0), *y + sf(6.0), main_r - sf(10.0), *y + sf(26.0), pal.text, 1.0);
             text(
                 if v.connected { "Connected · Click to disconnect" } else { "Disconnected · Click to connect" },
                 TF_SUB.borrow().as_ref(),
@@ -1341,7 +1341,7 @@ fn draw_devices_body(lx: f32, rx: f32, y: &mut f32) {
             let r1 = *y + sf(40.0);
             draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
             glyph(d.glyph, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (*y + r1) * 0.5, sf(10.5), pal.accent_ink, 1.0);
-            text(&d.name, TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
+            text(crate::lang::keep(&d.name), TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
             *y = r1 + sf(6.0);
         }
         *y += sf(4.0);

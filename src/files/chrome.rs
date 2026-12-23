@@ -347,6 +347,14 @@ pub(crate) fn text(dc: HDC, r: &RECT, s: &str, c: u32, f: HFONT, fmt: DRAW_TEXT_
 }
 
 fn text_w(dc: HDC, r: &RECT, s: &mut [u16], c: u32, f: HFONT, fmt: DRAW_TEXT_FORMAT) {
+    let mut other;
+    let s = match crate::lang::tr16(s) {
+        std::borrow::Cow::Owned(v) => {
+            other = v;
+            &mut other[..]
+        }
+        std::borrow::Cow::Borrowed(_) => s,
+    };
     if s.is_empty() {
         return;
     }
@@ -362,6 +370,7 @@ fn text_w(dc: HDC, r: &RECT, s: &mut [u16], c: u32, f: HFONT, fmt: DRAW_TEXT_FOR
 
 pub(crate) fn text_width(dc: HDC, s: &[u16], f: HFONT) -> i32 {
     let mut sz = SIZE::default();
+    let s = &*crate::lang::tr16(s);
     unsafe {
         let old = SelectObject(dc, HGDIOBJ(f.0));
         let _ = GetTextExtentPoint32W(dc, s, &mut sz);
@@ -1485,6 +1494,7 @@ fn btn_fill(dc: HDC, r: &RECT, hot: bool, pressed: bool, p: &Pal, dpi: i32) {
 }
 
 fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
+    let _raw = crate::lang::raw();
     let n = w.tabs.n.clamp(0, w.tab.len() as i32);
     let is_hot = |i: i32| (w.hot.kind == FM_HIT_TAB || w.hot.kind == FM_HIT_TABCLOSE) && w.hot.index == i;
     let icon_sz = px(16, g.dpi);
@@ -1560,6 +1570,7 @@ fn paint_box(dc: HDC, r: &RECT, p: &Pal, focused: bool, accent: COLORREF, dpi: i
 }
 
 fn paint_addr(w: &mut FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
+    let _raw = crate::lang::raw();
     let ab = addr_box(g);
     paint_box(dc, &ab, p, w.editing, w.accent, g.dpi);
     w.crumb_rects.clear();

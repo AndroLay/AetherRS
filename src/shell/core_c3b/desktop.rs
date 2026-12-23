@@ -902,7 +902,8 @@ pub fn update_foreground(force: bool) {
         return;
     }
     let mut valid = false;
-    let mut fs = false;
+    // `fs`: on the screen with the taskbar; `any_fs`: on any screen (the keyboard hook steps aside for games).
+    let (mut any_fs, mut fs) = (false, false);
     let mut fr = RECT::default();
     if ada_fg
         && unsafe { IsWindowVisible(fg) }.as_bool()
@@ -932,10 +933,7 @@ pub fn update_foreground(force: bool) {
         mi.cbSize = size_of::<MONITORINFO>() as u32;
         let mon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) };
         if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
-            fs = wr.left <= mi.rcMonitor.left
-                && wr.top <= mi.rcMonitor.top
-                && wr.right >= mi.rcMonitor.right
-                && wr.bottom >= mi.rcMonitor.bottom;
+            (any_fs, fs) = super::monitors::full_screen(wr, mi.rcMonitor, super::monitors::target_monitor().monitor);
         }
     }
     if valid {
@@ -974,9 +972,9 @@ pub fn update_foreground(force: bool) {
     FG_RECT.set(fr);
     FULLSCREEN.set(fs);
     // Mode game: kait keyboard membaca GAME_FS. Dengan gamehook=0 (di luar mode shell) kait dilepas selama fullscreen.
-    let game_was = GAME_FS.swap(fs, std::sync::atomic::Ordering::Relaxed);
-    if game_was != fs && !GAME_HOOK.get() && !SHELL_MODE.get() {
-        if fs {
+    let game_was = GAME_FS.swap(any_fs, std::sync::atomic::Ordering::Relaxed);
+    if game_was != any_fs && !GAME_HOOK.get() && !SHELL_MODE.get() {
+        if any_fs {
             crate::shell::core_c4b::kb_hook_stop();
             log("mode game: fullscreen, kait keyboard dilepas (gamehook=0)");
         } else {

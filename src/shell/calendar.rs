@@ -214,7 +214,7 @@ fn date_text(st: &SYSTEMTIME, fmt: &str, cap: usize) -> String {
     let mut out = vec![0u16; cap];
     unsafe {
         GetDateFormatEx(
-            PCWSTR::null(),
+            crate::lang::locale(),
             ENUM_DATE_FORMATS_FLAGS(0),
             Some(st as *const SYSTEMTIME),
             pcw(&fmt_w),
@@ -247,12 +247,12 @@ fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w
     let title_h = if n.title.is_empty() {
         0.0
     } else {
-        super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(42.0))
+        super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(42.0))
     };
     let body_h = if n.body.is_empty() {
         0.0
     } else {
-        super::core_c1::measure_text_wrap_h(&n.body, TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(84.0))
+        super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(84.0))
     };
     // Header (source + timestamp) + title + body + action pills bar + padding
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(34.0)).clamp(sf(104.0), sf(204.0))
@@ -423,13 +423,13 @@ pub fn cal_draw(w: f32, h: f32) {
                 let mut ty = badge_b + sf(5.0);
                 let tr = content_r - sf(10.0);
                 if !n.title.is_empty() {
-                    let th = super::core_c1::measure_text_wrap_h(&n.title, TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
-                    super::core_c1::text_wrap(&n.title, TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
+                    let th = super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
+                    super::core_c1::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
                     ty += th + sf(3.0);
                 }
                 if !n.body.is_empty() {
                     let bh = (row_b - sf(34.0) - ty).max(sf(15.0));
-                    super::core_c1::text_wrap(&n.body, TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
+                    super::core_c1::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
                 }
                 // Action pills row at bottom of expanded card
                 let ab_b = row_b - sf(6.0);
@@ -697,7 +697,7 @@ pub fn cal_draw(w: f32, h: f32) {
                 let time_w = sf(46.0);
                 text(&time_s, TF_XS.borrow().as_ref(), lx + sf(18.0), ry, lx + sf(18.0) + time_w, ry + row_h - sf(2.0), c_sub, 1.0);
                 let title_r = if has_join { rx - sf(50.0) } else { rx - sf(10.0) };
-                text(&ev.title, TF_S.borrow().as_ref(), lx + sf(66.0), ry, title_r, ry + row_h - sf(2.0), c_text, 1.0);
+                text(crate::lang::keep(&ev.title), TF_S.borrow().as_ref(), lx + sf(66.0), ry, title_r, ry + row_h - sf(2.0), c_text, 1.0);
                 if has_join {
                     let white = rgba(255, 255, 255, 1.0);
                     fill_rr(rx - sf(46.0), ry + sf(5.0), rx - sf(8.0), ry + row_h - sf(7.0), sf(8.0), c_accent, 1.0);

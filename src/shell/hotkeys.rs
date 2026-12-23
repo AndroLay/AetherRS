@@ -745,7 +745,7 @@ pub fn hk_need_explorer(target: String) {
     let caption = to_wide_z("AetherRS");
     // SAFETY: text and caption are NUL-terminated and live for the call.
     let r = unsafe {
-        MessageBoxW(
+        crate::lang::MessageBoxW(
             None,
             pcw(&text),
             pcw(&caption),
@@ -819,7 +819,7 @@ pub fn normal_switch_to_shell() {
     let caption = to_wide_z("AetherRS");
     // SAFETY: text and caption are NUL-terminated and live for the call.
     let r = unsafe {
-        MessageBoxW(
+        crate::lang::MessageBoxW(
             None,
             pcw(&text),
             pcw(&caption),

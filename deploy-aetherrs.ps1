@@ -231,6 +231,12 @@ try {
             "$app installed."
         }
     }
+    # Language files
+    $langFrom = Join-Path $proj 'lang'
+    if (Test-Path $langFrom) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir 'lang') | Out-Null
+        Copy-Item (Join-Path $langFrom '*.txt') (Join-Path $dir 'lang') -Force
+    }
     if (-not (Test-Path $bootPath) -or (Get-FileHash $bootPath -Algorithm SHA256).Hash -ne $hashBoot) {
         if (Test-Path $bootPath) {
             # Running aetherboot.exe cannot be overwritten directly; rename aside for next login.

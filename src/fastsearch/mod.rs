@@ -745,13 +745,13 @@ impl AppState {
             let m_cp = to_wide_z("Copy full path\tCtrl+Shift+C");
             let m_cn = to_wide_z("Copy file name");
             let m_prop = to_wide_z("Properties");
-            let _ = AppendMenuW(menu, MF_STRING, 1, pcw(&m_open));
-            let _ = AppendMenuW(menu, MF_STRING, 2, pcw(&m_rev));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 3, pcw(&m_cp));
-            let _ = AppendMenuW(menu, MF_STRING, 4, pcw(&m_cn));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 5, pcw(&m_prop));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 1, pcw(&m_open));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 2, pcw(&m_rev));
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 3, pcw(&m_cp));
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 4, pcw(&m_cn));
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(menu, MF_STRING, 5, pcw(&m_prop));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let cmd = TrackPopupMenu(
@@ -919,11 +919,11 @@ impl AppState {
                         // Color-coded type badge for instant visual scanning
                         let (badge_col, badge_txt) = if is_dir {
                             (rgba(232, 178, 56, 0.24), "D")
-                        } else if has_ext(name_s, &["exe", "msi", "lnk"]) {
+                        } else if has_ext(crate::lang::keep(name_s), &["exe", "msi", "lnk"]) {
                             (rgba(74, 158, 255, 0.24), "A")
-                        } else if has_ext(name_s, &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
+                        } else if has_ext(crate::lang::keep(name_s), &["png", "jpg", "jpeg", "webp", "mp3", "mp4", "mkv"]) {
                             (rgba(232, 102, 168, 0.24), "M")
-                        } else if has_ext(name_s, &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
+                        } else if has_ext(crate::lang::keep(name_s), &["rs", "py", "ts", "js", "json", "toml", "md", "pdf", "docx", "txt"]) {
                             (rgba(62, 198, 134, 0.24), "F")
                         } else {
                             (rgba(160, 164, 176, 0.18), "·")
@@ -932,8 +932,8 @@ impl AppState {
                         c.fill(br, 4.0, badge_col);
                         c.text(badge_txt, &f_badge, br, text);
 
-                        c.text(name_s, &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(&dir_str, &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
+                        c.text(crate::lang::keep(name_s), &f_body, Rect { left: rr.left + 33.0, top: rr.top + 4.0, right: rr.left + 268.0, bottom: rr.bottom - 2.0 }, text);
+                        c.text(crate::lang::keep(&dir_str), &f_sub, Rect { left: rr.left + 274.0, top: rr.top + 6.0, right: rr.right - 146.0, bottom: rr.bottom - 2.0 }, sub);
                         if !is_dir {
                             c.text(&fmt_bytes(sz), &f_sub, Rect { left: rr.right - 140.0, top: rr.top + 6.0, right: rr.right - 64.0, bottom: rr.bottom - 2.0 }, sub);
                         }
@@ -1306,7 +1306,7 @@ pub fn run() -> i32 {
 
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z("Fast File Search");
+    let title_w = to_wide_z(&crate::lang::tr("Fast File Search"));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -1365,7 +1365,7 @@ pub fn run() -> i32 {
     };
     let edit_brush = unsafe { CreateSolidBrush(if dark { COLORREF(0x0024_2020) } else { COLORREF(0x00FF_FFFF) }) };
     if !edit.0.is_null() {
-        let cue = to_wide_z("Search files, for example *.rs or ext:pdf size:>5mb");
+        let cue = to_wide_z(&crate::lang::tr("Search files, for example *.rs or ext:pdf size:>5mb"));
         let th = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
         unsafe {
             let _ = SetWindowTheme(edit, pcw(&th), PCWSTR::null());

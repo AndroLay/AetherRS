@@ -901,7 +901,7 @@ fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32
     let Some(f) = f else { return };
     let Some(dw) = DW.borrow().as_ref().cloned() else { return };
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-    let wide = to_wide(text_s);
+    let wide = to_wide(&crate::lang::tr(text_s));
     let Ok(lay) = (unsafe { dw.CreateTextLayout(&wide, f, r - l, b - t) }) else { return };
     unsafe {
         let _ = lay.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -1126,7 +1126,7 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     text(st_text, TF_SUB.borrow().as_ref(), l + inn + sf(26.0), sy0, r - inn - sf(8.0), sy0 + sf(26.0), p.text, 1.0);
     if has_phone {
         let phone_name = nd.name.clone().unwrap_or_else(|| "Android Phone".to_string());
-        text(&phone_name, TF_T2.borrow().as_ref(), l + inn, t + sf(196.0), r - inn, t + sf(220.0), p.text, 1.0);
+        text(crate::lang::keep(&phone_name), TF_T2.borrow().as_ref(), l + inn, t + sf(196.0), r - inn, t + sf(220.0), p.text, 1.0);
         let route = if !nd.online {
             "Disconnected"
         } else if nd.link == "relay" {
@@ -1693,7 +1693,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
                 }
             }
             let nama = st_all_app_name(rf);
-            text(&nama, TF_S.borrow().as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
+            text(crate::lang::keep(&nama), TF_S.borrow().as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
         }
         if let Some(rt) = RT.borrow().as_ref() {
             unsafe { rt.PopAxisAlignedClip() };

@@ -982,17 +982,17 @@ fn settings_menu(h: HWND, at: POINT) {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |id: usize, text: &str, checked: bool| {
             let t = HSTRING::from(text);
-            let _ = AppendMenuW(m, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, id, &t);
+            let _ = crate::lang::AppendMenuW(m, MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED }, id, &t);
         };
         add(M_GRID, "Framing grid", grid);
         add(M_MIRROR, "Mirror preview", mirror);
         if !names.is_empty() {
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             for (i, n) in names.iter().enumerate() {
                 add(M_CAM + i, n, i == idx);
             }
         }
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         add(M_ROLL, "Open Camera Roll", false);
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, Some(0), h, None).0 as usize;
         let _ = DestroyMenu(m);
@@ -1050,7 +1050,7 @@ fn activate(h: HWND, hit: Hit) {
                 let Ok(m) = CreatePopupMenu() else { return };
                 for (i, d) in DELAYS.iter().enumerate() {
                     let t = HSTRING::from(if *d == 0 { "Off".to_string() } else { format!("{d} seconds") });
-                    let _ = AppendMenuW(m, MF_STRING | if i == cur { MF_CHECKED } else { MF_UNCHECKED }, i + 1, &t);
+                    let _ = crate::lang::AppendMenuW(m, MF_STRING | if i == cur { MF_CHECKED } else { MF_UNCHECKED }, i + 1, &t);
                 }
                 let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTBUTTON, pt.x, pt.y, Some(0), h, None).0 as usize;
                 let _ = DestroyMenu(m);
@@ -1322,7 +1322,7 @@ pub fn run() -> i32 {
     unsafe { RegisterClassExW(&wc) };
     // SAFETY: plain call.
     let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.0;
-    let title_w = to_wide_z("Camera");
+    let title_w = to_wide_z(&crate::lang::tr("Camera"));
     // SAFETY: class registered above; strings live for the call.
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(

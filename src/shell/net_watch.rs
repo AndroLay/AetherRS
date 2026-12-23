@@ -54,13 +54,13 @@ pub fn on_change(was: i32) {
         INET.set(-1);
     } else if nw && !ww {
         let name = wifi_current_ssid().unwrap_or_else(|| "Wi-Fi".to_string());
-        notch_alert(&format!("Wi-Fi tersambung \u{00B7} {}", name), G_WIFI, false, 3000);
+        notch_alert(&format!("Wi-Fi connected \u{00B7} {}", name), G_WIFI, false, 3000);
     } else if ne && !we {
-        notch_alert("Ethernet tersambung", G_ETH, false, 3000);
+        notch_alert("Ethernet connected", G_ETH, false, 3000);
     } else if !nw && ww {
-        notch_alert("Wi-Fi terputus \u{00B7} memakai Ethernet", G_WIFI, false, 3000);
+        notch_alert("Wi-Fi disconnected \u{00B7} using Ethernet", G_WIFI, false, 3000);
     } else if !ne && we {
-        notch_alert("Ethernet dilepas \u{00B7} memakai Wi-Fi", G_ETH, false, 3000);
+        notch_alert("Ethernet unplugged \u{00B7} using Wi-Fi", G_ETH, false, 3000);
     }
     log(&format!("jaringan: {} -> {}", was, now));
     // NCSI butuh beberapa detik setelah antarmuka berubah.

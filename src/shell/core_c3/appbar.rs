@@ -416,7 +416,7 @@ fn long_date_text() -> String {
         let mut buf = [0u16; 256];
         // LOCALE_NAME_USER_DEFAULT di winnls.h didefinisikan sebagai NULL.
         let n = GetDateFormatEx(
-            PCWSTR::null(),
+            crate::lang::locale(),
             DATE_LONGDATE,
             Some(&st),
             PCWSTR::null(),
@@ -1063,7 +1063,9 @@ unsafe extern "system" fn flow_fit_enum(h: HWND, lp: LPARAM) -> BOOL {
     if cl.is_ok() && cloaked != 0 {
         return BOOL(1);
     }
-    let origin = POINT { x: 0, y: 0 };
+    // windows on the screen with the taskbar
+    let m = super::monitors::target_monitor().monitor;
+    let origin = POINT { x: (m.left + m.right) / 2, y: (m.top + m.bottom) / 2 };
     if MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) {
         return BOOL(1);
     }

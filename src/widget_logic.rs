@@ -129,7 +129,7 @@ pub fn sky(code: i64) -> Sky {
 
 pub fn sky_text(code: i64) -> &'static str {
     match code {
-        0 => "Clear",
+        0 => "Clear skies",
         1 => "Mostly clear",
         2 => "Partly cloudy",
         3 => "Cloudy",

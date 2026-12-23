@@ -875,13 +875,13 @@ fn choose_type(bar: HWND) {
         let Ok(m) = CreatePopupMenu() else { return };
         for (i, t) in types.iter().enumerate() {
             let t = to_wide_z(&t.replace('&', "&&"));
-            let _ = AppendMenuW(m, if i == at { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, pcw(&t));
+            let _ = crate::lang::AppendMenuW(m, if i == at { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, pcw(&t));
         }
         if filtered {
             if !types.is_empty() {
-                let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             }
-            let _ = AppendMenuW(m, if every { MF_STRING | MF_CHECKED } else { MF_STRING }, EVERY, w!("Show every file"));
+            let _ = crate::lang::AppendMenuW(m, if every { MF_STRING | MF_CHECKED } else { MF_STRING }, EVERY, w!("Show every file"));
         }
         let r = type_rect((rc.right - rc.left) as f32 / s);
         let n = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN, rc.left + (r.left * s) as i32, rc.top + (r.top * s) as i32, None, bar, None);
