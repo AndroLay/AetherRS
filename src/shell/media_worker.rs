@@ -70,6 +70,8 @@ const D_PLAY: u32 = 2;
 const D_PROPS: u32 = 4;
 const D_TL: u32 = 8;
 const D_CMD: u32 = 16;
+/// The notch was shown or hidden.
+const D_VIEW: u32 = 32;
 
 /// Batas catatan per proses agar boot.log tidak membengkak (lagu berganti terus selama Spotify diputar).
 const LOG_MAX: u32 = 400;
@@ -215,20 +217,18 @@ struct Worker {
     art_key: String,
     art_seq: u32,
     last_props: u64,
-    last_refresh: u64,
     mgr_fail_logged: bool,
+    calm: crate::media_calm::Calm,
+    noisy: bool,
 }
 
-/// Jeda minimum antar-penyegaran yang hanya dipicu event garis waktu saat notch tersembunyi (2026-11-19).
-/// Peramban mengirim TimelinePropertiesChanged berkali-kali per detik; tiap penyegaran = beberapa panggilan RPC.
-/// UI mengekstrapolasi posisi dari tl_pos + tl_upd, jadi pembaruan jarang tetap akurat.
-const TL_IDLE_MS: u64 = 4000;
+/// The notch is on screen, so the position in the song matters.
 static TL_HOT: AtomicBool = AtomicBool::new(false);
 
 /// Dipanggil UI saat notch tampil/tersembunyi: tampil = event garis waktu langsung diproses (lirik, bar progres).
 pub fn set_tl_hot(hot: bool) {
-    if TL_HOT.swap(hot, Ordering::SeqCst) != hot && hot {
-        wake(D_TL);
+    if TL_HOT.swap(hot, Ordering::SeqCst) != hot && RUNNING.load(Ordering::SeqCst) {
+        wake(D_VIEW);
     }
 }
 
@@ -256,21 +256,23 @@ impl Worker {
                 DIRTY.fetch_or(D_SESSION | D_PROPS, Ordering::SeqCst);
             }
             let bits = DIRTY.swap(0, Ordering::SeqCst);
-            if bits == D_TL && !TL_HOT.load(Ordering::SeqCst) {
-                let since = now_ms().wrapping_sub(self.last_refresh);
-                if since < TL_IDLE_MS {
-                    DIRTY.fetch_or(D_TL, Ordering::SeqCst); // tetap tertunda; event lain membangunkan lebih awal
-                    self.wait((TL_IDLE_MS - since) as u32);
-                    continue;
-                }
-            }
-            self.last_refresh = now_ms();
             self.refresh(bits);
+            self.listen();
+            let noisy = self.sess.is_some() && self.calm.noisy();
+            if std::mem::replace(&mut self.noisy, noisy) != noisy {
+                mlog(if noisy {
+                    "media: the player keeps switching between playing and paused; looking every 2 s until it settles"
+                } else {
+                    "media: the player settled; listening to its events again"
+                });
+            }
             if STOP.load(Ordering::SeqCst) {
                 break;
             }
             // Event adalah pemicu utama; batas waktu hanya jaring pengaman bila event terlewat.
-            let timeout = if self.snap.status == 4 { 4000 } else { 20000 };
+            let timeout = if noisy {
+                crate::media_calm::LOOK_MS
+            } else if self.snap.status == 4 { 4000 } else { 20000 };
             self.wait(timeout);
         }
     }
@@ -338,34 +340,54 @@ impl Worker {
     }
 
     fn hook_sess(&mut self, s: Session, key: usize) {
-        self.tok_play = s
-            .PlaybackInfoChanged(&TypedEventHandler::new(|_, _| {
-                wake(D_PLAY);
-                Ok(())
-            }))
-            .unwrap_or(0);
         self.tok_props = s
             .MediaPropertiesChanged(&TypedEventHandler::new(|_, _| {
                 wake(D_PROPS);
                 Ok(())
             }))
             .unwrap_or(0);
-        self.tok_tl = s
-            .TimelinePropertiesChanged(&TypedEventHandler::new(|_, _| {
-                wake(D_TL);
-                Ok(())
-            }))
-            .unwrap_or(0);
         let app = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
         mlog(&format!(
-            "media: active session app={} event play={} props={} timeline={}",
+            "media: active session app={} event props={}",
             app,
-            self.tok_play != 0,
-            self.tok_props != 0,
-            self.tok_tl != 0
+            self.tok_props != 0
         ));
         self.sess = Some(s);
         self.sess_key = key;
+        self.listen();
+    }
+
+    /// Listen only to what is needed now. Every event is a call from another process, and browsers send the
+    /// position many times a second: that one counts only while the notch shows it, and neither counts while the
+    /// player flickers. The timed looks in `run` cover the rest.
+    fn listen(&mut self) {
+        let Some(s) = self.sess.clone() else {
+            return;
+        };
+        let play = !self.calm.noisy();
+        let line = play && TL_HOT.load(Ordering::SeqCst);
+        if play && self.tok_play == 0 {
+            self.tok_play = s
+                .PlaybackInfoChanged(&TypedEventHandler::new(|_, _| {
+                    wake(D_PLAY);
+                    Ok(())
+                }))
+                .unwrap_or(0);
+        } else if !play && self.tok_play != 0 {
+            let _ = s.RemovePlaybackInfoChanged(self.tok_play);
+            self.tok_play = 0;
+        }
+        if line && self.tok_tl == 0 {
+            self.tok_tl = s
+                .TimelinePropertiesChanged(&TypedEventHandler::new(|_, _| {
+                    wake(D_TL);
+                    Ok(())
+                }))
+                .unwrap_or(0);
+        } else if !line && self.tok_tl != 0 {
+            let _ = s.RemoveTimelinePropertiesChanged(self.tok_tl);
+            self.tok_tl = 0;
+        }
     }
 
     fn publish(&mut self, next: MediaSnap) {
@@ -395,6 +417,7 @@ impl Worker {
         let mut props_needed = (bits & (D_SESSION | D_PROPS)) != 0;
         if key != self.sess_key {
             self.unhook_sess();
+            self.calm.reset();
             if let Some(s) = cur {
                 self.hook_sess(s, key);
             } else {
@@ -424,7 +447,8 @@ impl Worker {
 
         // 3. Status dan kontrol.
         if let Ok(pi) = s.GetPlaybackInfo() {
-            next.status = pi.PlaybackStatus().map(|v| v.0).unwrap_or(0);
+            let raw = pi.PlaybackStatus().map(|v| v.0).unwrap_or(0);
+            next.status = self.calm.see(raw, now_ms(), (bits & D_CMD) != 0);
             if let Ok(c) = pi.Controls() {
                 next.can_prev = c.IsPreviousEnabled().unwrap_or(true);
                 next.can_next = c.IsNextEnabled().unwrap_or(true);

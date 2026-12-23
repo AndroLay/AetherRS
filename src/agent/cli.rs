@@ -204,6 +204,9 @@ pub fn main() -> i32 {
     if cmd == "mcp" {
         return crate::agent::mcp::serve();
     }
+    if cmd == "index" {
+        return crate::pcindex::run_aside();
+    }
     let a = match parse_args(&cmd, &all[1..]) {
         Ok(a) => a,
         Err(e) => return wrong(&e),

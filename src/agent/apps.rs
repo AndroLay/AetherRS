@@ -94,6 +94,7 @@ pub const ACTIONS: &[Action] = &[
     act("photos.info", "", &[t("path")], Read, photos_info),
     act("paint.export", "convert, resize or turn a picture into a new file (png, jpg, bmp)", &[t("path"), t("to"), o(i("width")), o(i("height")), o(i("turns"))], Change, paint_export),
     act("snip.capture", "the screen, or a window by id from windows.list, to a PNG; the user is told", &[o(i("id")), o(t("to"))], Change, snip_capture),
+    act("snip.text", "the text in a picture file, in a window by id from windows.list, or on the screen; the user is told", &[o(t("path")), o(i("id"))], Change, snip_text),
     act("camera.open", "the user takes the picture", &[], Change, |_| actions::open_app("camera", None)),
     act("windows.list", "all app windows", &[], Read, |_| windows_list()),
     act("windows.arrange", "how: focus, left, right, maximize, minimize, restore, close", &[i("id"), t("how")], Change, windows_arrange),
@@ -282,17 +283,55 @@ fn copy_start(q: &Json) -> Outcome {
     done("started; the user sees the progress")
 }
 
+/// The answer from the index. None: there is none yet, or it has nothing from that folder.
+fn search_index(query: &str, folder: Option<&Path>, n: usize) -> Option<Json> {
+    use crate::pcindex::{self, Sort};
+    let Some(index) = pcindex::current(false, false) else {
+        pcindex::build_aside();
+        return None;
+    };
+    let under = match folder {
+        Some(f) => vec![index.dir_of(f).filter(|&d| !index.is_closed(d))?],
+        None => Vec::new(),
+    };
+    let found = index.find(query, &|_, _| true, &under, Sort::Best, n, Instant::now() + Duration::from_secs(5));
+    if found.total == 0 && folder.is_some() {
+        return None; // the folder may hold caches the index leaves out
+    }
+    let rows = found
+        .items
+        .iter()
+        .map(|&it| {
+            let p = index.path(it);
+            // The file itself knows its size best.
+            let now = std::fs::symlink_metadata(&p).map_or(index.size(it), |m| m.len());
+            let is_dir = it.file == pcindex::NONE;
+            Json::obj([("path", p.to_string_lossy().into_owned().into()), ("size", if is_dir { "folder".into() } else { size(now) })])
+        })
+        .collect();
+    let mut out = vec![("matches".to_string(), Json::from(found.total as i64)), ("files".to_string(), Json::Arr(rows))];
+    if !found.complete {
+        out.insert(1, ("note".into(), "Time ran out; name a folder to search all of it".into()));
+    } else if found.total == 0 {
+        out.insert(1, ("note".into(), "Caches, package stores and the Windows folder are left out; name a folder to search them".into()));
+    }
+    Some(Json::Obj(out))
+}
+
 fn search_find(q: &Json) -> Outcome {
     use crate::fastsearch;
     let query = text(q, "query").unwrap_or("").trim();
     if query.is_empty() {
         return Err("Words to look for are needed".to_string());
     }
-    let roots = match text(q, "folder") {
-        Some(f) => vec![existing(f)?],
-        None => fastsearch::pc_roots(),
-    };
-    let r = fastsearch::find_live(roots, query, limit(q, 25), Duration::from_secs(6), text(q, "folder").is_none());
+    let n = limit(q, 25);
+    let folder = text(q, "folder").map(existing).transpose()?;
+    if let Some(out) = search_index(query, folder.as_deref(), n) {
+        return Ok(out);
+    }
+    let whole = folder.is_none();
+    let roots = folder.map_or_else(fastsearch::pc_roots, |f| vec![f]);
+    let r = fastsearch::find_live(roots, query, n, Duration::from_secs(6), whole);
     let rows = r
         .hits
         .into_iter()
@@ -579,6 +618,22 @@ fn snip_capture(q: &Json) -> Outcome {
     let what = if win.is_some() { "a window" } else { "the screen" };
     let _ = notify("Screenshot taken", &format!("An AI agent captured {what}"), Some("aether-capture"), None, "AetherRS");
     Ok(Json::obj([("path", to.to_string_lossy().into_owned().into()), ("width", (w as i64).into()), ("height", (h as i64).into())]))
+}
+
+fn snip_text(q: &Json) -> Outcome {
+    com();
+    let file = text(q, "path").map(existing).transpose()?;
+    let win = match int(q, "id") {
+        Some(id) if file.is_none() => Some(window_by_id(id)?),
+        _ => None,
+    };
+    let found = crate::snip::read_text(win, file.as_deref())?;
+    if file.is_none() {
+        // always visible to the user
+        let what = if win.is_some() { "a window" } else { "the screen" };
+        let _ = notify("Text read", &format!("An AI agent read the text in {what}"), Some("aether-capture"), None, "AetherRS");
+    }
+    Ok(Json::obj([("text", found.into())]))
 }
 
 // ---------------------------------------------------------------- windows

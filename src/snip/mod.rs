@@ -1,6 +1,9 @@
 //! AetherRS Snipping Tool (`aethersnip.exe`).
 //! Win11 Mica screenshot capture & annotation editor: New capture, Open image, Pen, Highlighter,
 //! Rectangle, Arrow, Eraser, Undo, Copy to Clipboard (`CF_DIB`), and Save PNG via WIC.
+//! Text: `ocr.rs` finds the words in the picture; drag over them to select, copy like any text.
+
+pub mod ocr;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -11,7 +14,7 @@ use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRES
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
-    DeleteObject, EndPaint, GetDC, InvalidateRect, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, HALFTONE,
+    DeleteObject, EndPaint, ExcludeClipRect, GetDC, RestoreDC, SaveDC, InvalidateRect, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, HALFTONE,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::Graphics::Imaging::{
@@ -46,6 +49,8 @@ use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, w
 use crate::wide::{pcw, to_wide_z};
 
 const CLASS: &str = "AetherRSSnip";
+/// The words of the picture are ready. wParam = which request, lParam = boxed `Result<Vec<Word>, String>`.
+const MSG_WORDS: u32 = WM_APP + 41;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -77,6 +82,7 @@ enum Hit {
     /// Narrow window: one swatch; a click takes the next color.
     ColorNext,
     SizeNext,
+    Text,
     Undo,
     Copy,
     Save,
@@ -167,6 +173,13 @@ impl ImageBuf {
 }
 
 struct AppState {
+    /// Text mode: the words are marked and can be selected.
+    text_on: bool,
+    words: Option<Vec<ocr::Word>>,
+    /// First and last selected word, in the order they were picked.
+    sel: Option<(usize, usize)>,
+    selecting: bool,
+    text_req: u32,
     hwnd: HWND,
     dark: bool,
     accent: Color,
@@ -479,6 +492,16 @@ pub fn capture_to(window: Option<HWND>, path: &Path) -> Result<(i32, i32), Strin
     if save_png_wic(path, &img) { Ok((img.w, img.h)) } else { Err(format!("{} could not be written", path.display())) }
 }
 
+/// The text on the screen, in one window, or in a picture file, without opening the app.
+pub fn read_text(window: Option<HWND>, file: Option<&Path>) -> Result<String, String> {
+    let img = match (file, window) {
+        (Some(p), _) => load_image_wic(p).ok_or_else(|| format!("{} could not be opened as a picture", p.display()))?,
+        (None, Some(h)) => capture_window_buf(h, 0).ok_or("Windows did not deliver a picture")?,
+        (None, None) => capture_screen_buf(HWND::default(), 0).ok_or("Windows did not deliver a picture")?,
+    };
+    ocr::read(&img.px, img.w as u32, img.h as u32).map(|w| ocr::join(&w))
+}
+
 /// Folder for captures from the settings.
 pub fn capture_dir() -> String {
     screenshot_dir(&settings_capture_folder())
@@ -587,7 +610,116 @@ fn pick_save(owner: HWND) -> Option<PathBuf> {
 }
 
 impl AppState {
+    /// The picture changed: words found earlier no longer belong to it.
+    fn text_off(&mut self) {
+        self.text_on = false;
+        self.selecting = false;
+        self.words = None;
+        self.sel = None;
+        self.text_req = self.text_req.wrapping_add(1);
+    }
+
+    fn toggle_text(&mut self) {
+        if self.text_on {
+            self.text_off();
+            self.status.clear();
+            return;
+        }
+        let Some(img) = &self.img else {
+            self.status = "Capture or open a picture first".into();
+            return;
+        };
+        self.text_req = self.text_req.wrapping_add(1);
+        self.text_on = true;
+        self.status = "Looking for text\u{2026}".into();
+        let (px, w, h) = (img.px.clone(), img.w as u32, img.h as u32);
+        let (to, req) = (self.hwnd.0 as isize, self.text_req);
+        std::thread::spawn(move || {
+            // SAFETY: COM for this thread only, closed below.
+            let com = unsafe { CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+            let res = Box::into_raw(Box::new(ocr::read(&px, w, h)));
+            // SAFETY: the window takes the box over; when it is gone, the box is freed here.
+            unsafe {
+                if PostMessageW(Some(HWND(to as *mut c_void)), MSG_WORDS, WPARAM(req as usize), LPARAM(res as isize)).is_err() {
+                    drop(Box::from_raw(res));
+                }
+                if com.is_ok() {
+                    CoUninitialize();
+                }
+            }
+        });
+    }
+
+    fn words_ready(&mut self, req: u32, res: Result<Vec<ocr::Word>, String>) {
+        if !self.text_on || req != self.text_req {
+            return;
+        }
+        match res {
+            Ok(w) if w.is_empty() => {
+                self.text_off();
+                self.status = "No text found in this picture".into();
+            }
+            Ok(w) => {
+                let many = if w.len() == 1 { "1 word".to_string() } else { format!("{} words", w.len()) };
+                self.status = format!("{many} found. Drag over the text to select it, or press Copy for all of it");
+                self.words = Some(w);
+            }
+            Err(e) => {
+                self.text_off();
+                self.status = e;
+            }
+        }
+    }
+
+    /// Copy the selected words, or all of them. False when no words are shown.
+    fn copy_words(&mut self) -> bool {
+        let Some(words) = self.words.as_ref().filter(|_| self.text_on) else { return false };
+        let part = match self.sel {
+            Some((a, b)) => &words[a.min(b)..=a.max(b)],
+            None => &words[..],
+        };
+        self.status = if copy_text_to_clipboard(self.hwnd, &ocr::join(part)) {
+            format!("Copied {}", if part.len() == 1 { format!("\u{201C}{}\u{201D}", part[0].text) } else { format!("{} words", part.len()) })
+        } else {
+            "The clipboard is in use by another app. Try again".into()
+        };
+        true
+    }
+
+    /// The picture with the words marked, while text is being selected.
+    fn marked(&self) -> Option<Vec<u32>> {
+        let (img, words) = (self.img.as_ref()?, self.words.as_ref().filter(|_| self.text_on)?);
+        let sel = self.sel.map(|(a, b)| a.min(b)..=a.max(b));
+        let a = self.accent;
+        let ink = [(a.r * 255.0) as u32, (a.g * 255.0) as u32, (a.b * 255.0) as u32];
+        let mut px = img.px.clone();
+        for (i, w) in words.iter().enumerate() {
+            let on = sel.as_ref().is_some_and(|s| s.contains(&i));
+            let share = if on { 115 } else { 30 };
+            let m = w.h * 0.12;
+            // A selection runs through to the next word on the line.
+            let next = words.get(i + 1).filter(|n| on && n.line == w.line && n.x > w.x && sel.as_ref().is_some_and(|s| s.contains(&(i + 1))));
+            let right = next.map_or(w.x + w.w + m, |n| n.x - m);
+            let (x0, x1) = (((w.x - m).max(0.0)) as usize, (right.max(0.0) as usize).min(img.w as usize));
+            let (y0, y1) = (((w.y - m).max(0.0)) as usize, ((w.y + w.h + m) as usize).min(img.h as usize));
+            for y in y0..y1 {
+                for p in &mut px[y * img.w as usize..][x0.min(x1)..x1] {
+                    let mix = |s: u32, c: u32| (((*p >> s) & 255) * (255 - share) + c * share) / 255;
+                    *p = 0xFF00_0000 | mix(16, ink[0]) << 16 | mix(8, ink[1]) << 8 | mix(0, ink[2]);
+                }
+            }
+        }
+        Some(px)
+    }
+
+    /// The picture position under a window position, also outside the picture.
+    fn img_pos(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let (r, z) = self.canvas_fit_rect()?;
+        Some(((x - r.left) / z, (y - r.top) / z))
+    }
+
     fn set_image(&mut self, img: ImageBuf, status: &str) {
+        self.text_off();
         self.base_px = img.px.clone();
         self.img = Some(img);
         self.undo.clear();
@@ -710,14 +842,14 @@ impl AppState {
             (Tool::Eraser, "\u{E75C}"),
             (Tool::PickColor, "\u{EF3C}"),
         ] {
-            draw_ico(&mut hits, x, glyph, self.tool == t, Hit::Tool(t));
+            draw_ico(&mut hits, x, glyph, !self.text_on && self.tool == t, Hit::Tool(t));
             x += 38.0;
         }
         x += 5.0;
         sep(x);
         x += 10.0;
         // All swatches need room next to the buttons on the right; a narrow window shows only the chosen one.
-        let all = x + SWATCHES.len() as f32 * 26.0 + 42.0 <= self.w - 132.0;
+        let all = x + SWATCHES.len() as f32 * 26.0 + 42.0 <= self.w - 170.0;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
             if !all && i != self.color_idx {
                 continue;
@@ -740,7 +872,8 @@ impl AppState {
         c.circle(x + 18.0, 26.0, 1.5 + self.size_idx as f32 * 2.2, text);
         hits.push((zr, Hit::SizeNext));
 
-        // Right-aligned Undo / Copy / Save
+        // Right-aligned Text / Undo / Copy / Save
+        draw_ico(&mut hits, self.w - 162.0, "\u{E8D2}", self.text_on, Hit::Text);
         draw_ico(&mut hits, self.w - 124.0, "\u{E7A7}", false, Hit::Undo);
         draw_ico(&mut hits, self.w - 86.0, "\u{E8C8}", false, Hit::Copy);
         draw_ico(&mut hits, self.w - 48.0, "\u{E74E}", false, Hit::Save);
@@ -773,6 +906,8 @@ impl AppState {
             Hit::ColorNext => "Next color",
             Hit::SizeNext => "Line width",
             Hit::Undo => "Undo",
+            Hit::Text => "Select and copy the text in the picture (Ctrl+T)",
+            Hit::Copy if self.words.is_some() => "Copy the text",
             Hit::Copy => "Copy",
             Hit::Save => "Save as",
         });
@@ -788,7 +923,17 @@ impl AppState {
         c.text(&st_txt, &f_sub, Rect { left: 12.0, top: self.h - 21.0, right: self.w - 12.0, bottom: self.h - 4.0 }, sub);
 
         self.hits = hits;
+        // Leave the picture's place alone: painting it empty first made it flash while drawing.
+        let saved = unsafe { SaveDC(hdc) };
+        if let Some((r, _)) = self.canvas_fit_rect() {
+            let at = |v: f32| (v * self.scale).round() as i32;
+            // SAFETY: only narrows what this paint may touch; restored right after.
+            unsafe { ExcludeClipRect(hdc, at(r.left), at(r.top), at(r.right), at(r.bottom)) };
+        }
         c.blit(hdc);
+        // SAFETY: gives back the state saved above.
+        let _ = unsafe { RestoreDC(hdc, saved) };
+        let marked = self.marked();
 
         // Blit the annotated image on top of the canvas viewport using StretchDIBits.
         if let (Some(img), Some((r, _))) = (&self.img, self.canvas_fit_rect()) {
@@ -826,7 +971,7 @@ impl AppState {
                     0,
                     img.w,
                     img.h,
-                    Some(img.px.as_ptr() as *const c_void),
+                    Some(marked.as_ref().unwrap_or(&img.px).as_ptr() as *const c_void),
                     &bi,
                     DIB_RGB_COLORS,
                     SRCCOPY,
@@ -847,7 +992,7 @@ impl AppState {
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
-        crate::app_frame::keep_min_size(h, lp, 640.0, 400.0);
+        crate::app_frame::keep_min_size(h, lp, 700.0, 400.0);
         return LRESULT(0);
     }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
@@ -971,6 +1116,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                         return;
                     }
+                    if st.selecting {
+                        let to = st.img_pos(dx, dy).and_then(|(x, y)| ocr::nearest(st.words.as_deref()?, x, y));
+                        if let (Some(to), Some((from, was))) = (to, st.sel) {
+                            if to != was {
+                                st.sel = Some((from, to));
+                                let _ = InvalidateRect(Some(h), None, false);
+                            }
+                        }
+                        return;
+                    }
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1024,22 +1179,43 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     format!("Capture delay: {} seconds", st.delay_sec)
                                 };
                             }
-                            Hit::Tool(t) => st.tool = t,
+                            Hit::Tool(t) => {
+                                if st.text_on {
+                                    st.text_off();
+                                    st.status.clear();
+                                }
+                                st.tool = t;
+                            }
+                            Hit::Text => st.toggle_text(),
                             Hit::Color(i) => st.color_idx = i,
                             Hit::ColorNext => st.color_idx = (st.color_idx + 1) % SWATCHES.len(),
                             Hit::SizeNext => st.size_idx = (st.size_idx + 1) % SIZES.len(),
                             Hit::Undo => {
+                                st.text_off();
                                 if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
                                     img.px = prev;
                                 }
                             }
                             Hit::Copy => {
-                                if let Some(img) = &st.img {
+                                if st.copy_words() {
+                                } else if let Some(img) = &st.img {
                                     if copy_image_to_clipboard(h, img) {
                                         st.status = "Copied to clipboard".into();
                                     }
                                 }
                             }
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
+                    if st.text_on {
+                        let hit = st.img_pos(dx, dy).zip(st.words.as_ref()).and_then(|((x, y), w)| {
+                            ocr::on_word(w, x, y).then(|| ocr::nearest(w, x, y)).flatten()
+                        });
+                        st.sel = hit.map(|i| (i, i));
+                        if hit.is_some() {
+                            st.selecting = true;
+                            let _ = SetCapture(h);
                         }
                         let _ = InvalidateRect(Some(h), None, false);
                         return;
@@ -1173,8 +1349,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONUP => {
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
-                    if st.drawing {
+                    if st.drawing || st.selecting {
                         st.drawing = false;
+                        st.selecting = false;
                         let _ = ReleaseCapture();
                     }
                 }
@@ -1184,9 +1361,38 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let done = STATE.with(|c| {
+                let mut g = c.borrow_mut();
+                let Some(st) = g.as_mut() else { return false };
+                let did = match vk {
+                    0x54 if ctrl => {
+                        st.toggle_text();
+                        true
+                    }
+                    0x1B if st.text_on => {
+                        st.text_off();
+                        st.status.clear();
+                        true
+                    }
+                    0x41 if ctrl && st.words.is_some() => {
+                        st.sel = st.words.as_ref().map(|w| (0, w.len() - 1));
+                        true
+                    }
+                    0x43 if ctrl => st.copy_words(),
+                    _ => false,
+                };
+                if did {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                did
+            });
+            if done {
+                return LRESULT(0);
+            }
             if ctrl && vk == b'Z' as u16 {
                 STATE.with(|c| {
                     if let Some(st) = c.borrow_mut().as_mut() {
+                        st.text_off();
                         if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
                             img.px = prev;
                             let _ = InvalidateRect(Some(h), None, false);
@@ -1226,6 +1432,33 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                 });
                 return LRESULT(0);
+            }
+        }
+        MSG_WORDS => {
+            // SAFETY: the box made by the reading thread; this message is its only owner.
+            let res = Box::from_raw(lp.0 as *mut Result<Vec<ocr::Word>, String>);
+            STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().as_mut() {
+                    st.words_ready(wp.0 as u32, *res);
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+            let text = STATE.with(|c| {
+                c.try_borrow().ok().and_then(|g| {
+                    let st = g.as_ref()?;
+                    let (x, y) = st.img_pos(pt.x as f32 / st.scale, pt.y as f32 / st.scale)?;
+                    Some(st.selecting || (st.text_on && ocr::on_word(st.words.as_deref()?, x, y)))
+                })
+            });
+            if text == Some(true) {
+                let _ = SetCursor(LoadCursorW(None, IDC_IBEAM).ok());
+                return LRESULT(1);
             }
         }
         WM_CLOSE => {
@@ -1322,6 +1555,11 @@ pub fn run() -> i32 {
         hover: None,
         hits: Vec::new(),
         tracking: false,
+        text_on: false,
+        words: None,
+        sel: None,
+        selecting: false,
+        text_req: 0,
         msg_settings: settings_msg(),
     });
 

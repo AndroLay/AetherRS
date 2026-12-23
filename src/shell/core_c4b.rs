@@ -167,6 +167,7 @@ pub fn on_timer(id: i32) {
         T_FSSTART => {
             kill_timer(T_FSSTART); // indeks berkas dimulai 60 s setelah jendela tampil
             fs_start();
+            crate::pcindex::build_aside();
             trim_soon();
         }
         T_DIAG => diag_tick(),

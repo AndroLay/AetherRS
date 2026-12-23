@@ -34,6 +34,7 @@ pub mod dock_logic;
 pub mod switcher_logic;
 pub mod widget_logic;
 pub mod tasks_logic;
+pub mod media_calm;
 pub mod stophosts;
 pub mod diag;
 pub mod lazy;
@@ -76,6 +77,7 @@ pub mod copy_dlg;
 pub mod admin;
 /// Fast File Search (`aethersearch.exe`).
 pub mod fastsearch;
+pub mod pcindex;
 /// Camera (`aethercam.exe`).
 pub mod camera;
 /// Per-user Installer & Uninstaller (`aethersetup.exe`).
