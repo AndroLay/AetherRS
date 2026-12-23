@@ -1,0 +1,1094 @@
+// ============================================================================
+// The extra widgets: compact cards in three sizes (small 150x150, medium 316x150, large 316x316 DIP).
+// Every draw function works in base-size pixels (`sf`), so the gallery can draw the same card smaller.
+// ============================================================================
+
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
+
+const THIN: i32 = 300;
+const REG: i32 = 400;
+const SEMI: i32 = 600;
+const BOLD: i32 = 700;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Al {
+    L,
+    C,
+    R,
+}
+
+/// Widget text formats by (size in 1/10 px, weight, alignment). Font sizes already include the display scale.
+static WF: SyncCell<RefCell<Vec<((i32, i32, u8), IDWriteTextFormat)>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
+    let px = sf(dip);
+    let key = ((px * 10.0).round() as i32, weight, al as u8);
+    if let Some(f) = WF.borrow().iter().find(|(k, _)| *k == key) {
+        return Some(f.1.clone());
+    }
+    let family = if dip >= 20.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" };
+    let f = make_format(family, px, DWRITE_FONT_WEIGHT(weight), al == Al::C)?;
+    if al == Al::R {
+        let _ = unsafe { f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING) };
+    }
+    let mut c = WF.borrow_mut();
+    if c.len() > 80 {
+        c.clear(); // the display scale changed a few times
+    }
+    c.push((key, f.clone()));
+    Some(f)
+}
+
+/// What a widget needs while it draws, and what it leaves behind for clicks.
+struct Cx {
+    pal: Palette,
+    acc: D2D1_COLOR_F,
+    rad: f32,
+    w: f32,
+    h: f32,
+    /// Drawn in the gallery: no network, nothing to click.
+    preview: bool,
+    clear: bool,
+    hits: Vec<ActionHit>,
+    bg: Option<String>,
+}
+
+impl Cx {
+    fn hit(&mut self, r: D2D_RECT_F, act: impl Into<String>) {
+        self.hits.push(ActionHit { rect: r, action_id: act.into() });
+    }
+
+    fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
+        text(s, wf(dip, wt, al).as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
+    }
+
+    /// Width in DIP.
+    fn wd(&self) -> f32 {
+        self.w / sf(1.0)
+    }
+
+    /// Fill the whole card with a vertical blend; skipped for the Transparent surface.
+    fn flood(&self, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F) {
+        if self.clear {
+            return;
+        }
+        let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+        let stops = [
+            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 0.0, color: top },
+            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 1.0, color: bottom },
+        ];
+        let p = windows::Win32::Graphics::Direct2D::D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: Vector2 { X: 0.0, Y: 0.0 },
+            endPoint: Vector2 { X: 0.0, Y: self.h },
+        };
+        // SAFETY: a valid render target between BeginDraw and EndDraw.
+        unsafe {
+            let brush = rt
+                .CreateGradientStopCollection(
+                    &stops,
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                )
+                .and_then(|sc| rt.CreateLinearGradientBrush(&p, None, &sc));
+            if let Ok(b) = brush {
+                rt.FillRoundedRectangle(&wg_rrect(0.0, 0.0, self.w, self.h, self.rad), &b);
+            }
+        }
+    }
+}
+
+fn col(hex: u32) -> D2D1_COLOR_F {
+    rgb_to_d2d(hex, 1.0)
+}
+
+fn fade(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { a: c.a * a, ..c }
+}
+
+const RED: u32 = 0xFF453A;
+const ORANGE: u32 = 0xFF9F0A;
+const GREEN: u32 = 0x30D158;
+const BLUE: u32 = 0x0A84FF;
+const TEAL: u32 = 0x40C8E0;
+const VIOLET: u32 = 0xBF5AF2;
+
+/// Rounded-cap stroke along `pts` (pixels); `close` fills the shape instead.
+fn path(pts: &[(f32, f32)], thick: f32, c: D2D1_COLOR_F, close: bool) {
+    if pts.len() < 2 {
+        return;
+    }
+    let Some(f) = D2D.borrow().as_ref().cloned() else { return };
+    // SAFETY: COM objects owned here; the sink is closed before the geometry is drawn.
+    unsafe {
+        let Ok(g) = f.CreatePathGeometry() else { return };
+        let Ok(k) = g.Open() else { return };
+        k.BeginFigure(
+            Vector2 { X: pts[0].0, Y: pts[0].1 },
+            if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW },
+        );
+        for p in &pts[1..] {
+            k.AddLine(Vector2 { X: p.0, Y: p.1 });
+        }
+        k.EndFigure(if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        let _ = k.Close();
+        stroke_or_fill(&f, &g, thick, c, close);
+    }
+}
+
+unsafe fn stroke_or_fill(f: &ID2D1Factory, g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 10.0,
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.0,
+    };
+    set_color(c, 1.0);
+    let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
+    if let (Some(rt), Some(br)) = (rt, br) {
+        if fill {
+            rt.FillGeometry(g, &br, None::<&ID2D1Brush>);
+        } else if let Ok(ss) = f.CreateStrokeStyle(&props, None) {
+            rt.DrawGeometry(g, &br, thick, &ss);
+        }
+    }
+}
+
+/// Arc in degrees, clockwise from 12 o'clock.
+fn arc(cx: f32, cy: f32, r: f32, from: f32, sweep: f32, thick: f32, c: D2D1_COLOR_F) {
+    let n = ((sweep.abs() / 5.0).ceil() as usize).max(2);
+    let pts: Vec<(f32, f32)> = (0..=n)
+        .map(|i| {
+            let a = (from + sweep * i as f32 / n as f32 - 90.0).to_radians();
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect();
+    path(&pts, thick, c, false);
+}
+
+fn disc(cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
+    fill_rr(cx - r, cy - r, cx + r, cy + r, r, c, 1.0);
+}
+
+/// Ring with a track; `v` runs 0..1.
+fn gauge(cx: f32, cy: f32, r: f32, v: f32, thick: f32, c: D2D1_COLOR_F) {
+    arc(cx, cy, r, 0.0, 360.0, thick, fade(c, 0.20));
+    if v > 0.004 {
+        arc(cx, cy, r, 0.0, 360.0 * v.min(1.0), thick, c);
+    }
+}
+
+/// Filled line graph inside `r` (pixels); `max` is the top of the scale.
+fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
+    let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    fill_rr(r[0], r[3] - 1.0, r[2], r[3], 0.0, fade(c, 0.25), 1.0);
+    if v.len() < 2 {
+        return;
+    }
+    let step = w / (HIST_LEN - 1) as f32;
+    let x0 = r[2] - step * (v.len() - 1) as f32;
+    let line: Vec<(f32, f32)> =
+        v.iter().enumerate().map(|(i, y)| (x0 + step * i as f32, r[3] - h * (y / max.max(0.001)).clamp(0.0, 1.0))).collect();
+    let mut area = line.clone();
+    area.push((r[2], r[3]));
+    area.push((x0, r[3]));
+    path(&area, 0.0, fade(c, 0.22), true);
+    path(&line, sf(1.8), c, false);
+}
+
+fn wday(d: i32, long: bool) -> &'static str {
+    const S: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const L: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let i = d.rem_euclid(7) as usize;
+    if long { L[i] } else { S[i] }
+}
+
+const MONTHS: [&str; 12] =
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+fn clock_text(h: i32, m: i32) -> String {
+    // 24-hour unless the user (or Windows) uses 12-hour time.
+    let shown = TIME.borrow().to_ascii_uppercase();
+    if shown.contains("AM") || shown.contains("PM") {
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+        format!("{h12}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{m:02}")
+    }
+}
+
+/// Clock face with hands. `sec` < 0 leaves the second hand out.
+fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
+    let (face, ink) = if night { (col(0x1C1C1E), col(0xF2F2F7)) } else { (col(0xFFFFFF), col(0x1C1C1E)) };
+    disc(cx, cy, r, face);
+    let small = r < sf(40.0);
+    for i in 0..if small { 12 } else { 60 } {
+        let big = small || i % 5 == 0;
+        let a = (i as f32 * if small { 30.0 } else { 6.0 } - 90.0).to_radians();
+        let (r1, r2) = (r * 0.93, r * if big { 0.83 } else { 0.88 });
+        let th = if big { r * 0.030 } else { r * 0.012 };
+        path(&[(cx + r1 * a.cos(), cy + r1 * a.sin()), (cx + r2 * a.cos(), cy + r2 * a.sin())], th.max(1.0), fade(ink, if big { 0.85 } else { 0.35 }), false);
+    }
+    let hand = |deg: f32, len: f32, tail: f32, th: f32, c: D2D1_COLOR_F| {
+        let a = (deg - 90.0).to_radians();
+        path(&[(cx - tail * a.cos(), cy - tail * a.sin()), (cx + len * a.cos(), cy + len * a.sin())], th, c, false);
+    };
+    hand((h % 12) as f32 * 30.0 + m as f32 * 0.5, r * 0.50, 0.0, r * 0.075, ink);
+    hand(m as f32 * 6.0 + sec.max(0) as f32 * 0.1, r * 0.76, 0.0, r * 0.060, ink);
+    if sec >= 0 {
+        hand(sec as f32 * 6.0, r * 0.82, r * 0.16, r * 0.022, col(ORANGE));
+    }
+    disc(cx, cy, r * 0.055, col(ORANGE));
+    disc(cx, cy, r * 0.022, face);
+}
+
+/// Draw widget `id`; false when it isn't one of the extras.
+fn draw_extra(id: &str, c: &mut Cx) -> bool {
+    match id {
+        "analog" => x_analog(c),
+        "worldclock" => x_world(c),
+        "timer" => x_timer(c),
+        "today" => x_today(c),
+        "week" => x_week(c),
+        "nextup" => x_nextup(c),
+        "year" => x_year(c),
+        "cpu" => x_load(c, 0, "CPU", CPU.get(), BLUE),
+        "memory" => x_load(c, 1, "Memory", RAM.get(), GREEN),
+        "gpu" => x_load(c, 2, "GPU", GPU.get(), VIOLET),
+        "network" => x_network(c),
+        "storage" => x_storage(c),
+        "pc" => x_pc(c),
+        "batteryring" => x_battery(c),
+        "todo" => x_todo(c),
+        "sticky" => x_sticky(c),
+        "folders" => x_folders(c),
+        "recent" => x_recent(c),
+        "bin" => x_bin(c),
+        "photo" => x_photo(c),
+        "mini" => x_mini(c),
+        "sound" => x_sound(c),
+        "toggles" => x_toggles(c),
+        "weather" => x_weather(c),
+        "moon" => x_moon(c),
+        "quote" => x_quote(c),
+        "notifs" => x_notifs(c),
+        _ => return false,
+    }
+    true
+}
+
+fn x_analog(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let r = c.w.min(c.h) / 2.0 - sf(12.0);
+    let sec = if c.preview { 36 } else { t.wSecond as i32 };
+    clock_face(c.w / 2.0, c.h / 2.0, r, t.wHour as i32, t.wMinute as i32, sec, false);
+    c.bg = Some("app:clock".into());
+}
+
+fn world_cities() -> Vec<&'static wl::City> {
+    (0..4)
+        .map(|i| {
+            let set = super::core_c1::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 40);
+            wl::city(&set).or_else(|| wl::city(wl::WORLD_DEFAULT[i])).unwrap_or(&wl::CITIES[0])
+        })
+        .collect()
+}
+
+fn x_world(c: &mut Cx) {
+    let cw = c.w / 4.0;
+    for (i, city) in world_cities().into_iter().enumerate() {
+        let cx = cw * (i as f32 + 0.5);
+        let Some((h, m, day)) = zone_time(city.zone) else { continue };
+        clock_face(cx, sf(54.0), sf(30.0), h, m, -1, !(6..18).contains(&h));
+        let (l, r) = ((cx - cw / 2.0) / sf(1.0) + 2.0, (cx + cw / 2.0) / sf(1.0) - 2.0);
+        c.t(city.name, 11.5, SEMI, Al::C, [l, 91.0, r, 107.0], c.pal.text);
+        c.t(&clock_text(h, m), 11.0, REG, Al::C, [l, 106.0, r, 121.0], c.pal.text);
+        let d = match day {
+            0 => "Today",
+            1.. => "Tomorrow",
+            _ => "Yesterday",
+        };
+        c.t(d, 10.0, REG, Al::C, [l, 121.0, r, 136.0], c.pal.sub);
+    }
+    c.bg = Some("app:clock".into());
+}
+
+fn x_timer(c: &mut Cx) {
+    let (st, left, total) = super::notch::focus_view();
+    let (cx, cy) = (c.w / 2.0, sf(64.0));
+    let tint = col(if total <= 5 * 60 { TEAL } else { ORANGE });
+    let part = if st == 0 { 1.0 } else { left as f32 / total as f32 };
+    gauge(cx, cy, sf(43.0), part, sf(6.5), if st == 2 { fade(tint, 0.6) } else { tint });
+    let mid = c.wd() / 2.0;
+    c.t(&format!("{}:{:02}", left / 60, left % 60), 22.0, SEMI, Al::C, [mid - 40.0, 47.0, mid + 40.0, 75.0], c.pal.text);
+    let state = ["Focus", "Running", "Paused"][st.clamp(0, 2) as usize];
+    c.t(state, 10.0, REG, Al::C, [mid - 36.0, 73.0, mid + 36.0, 87.0], c.pal.sub);
+    for (i, (g, act)) in [(if st == 1 { 0xE769u16 } else { 0xE768 }, "wx:pm"), (if st == 0 { 0xE916 } else { 0xE71A }, "wx:pmreset")].into_iter().enumerate() {
+        let x = cx + if i == 0 { -sf(24.0) } else { sf(24.0) };
+        let y = sf(129.0);
+        disc(x, y, sf(13.0), if i == 0 { tint } else { fade(c.pal.text, 0.12) });
+        glyph(g, TF_GLYPH_SM.borrow().as_ref(), x, y, sf(9.0), if i == 0 { col(0xFFFFFF) } else { c.pal.text }, 1.0);
+        c.hit(rf(x - sf(18.0), y - sf(16.0), x + sf(18.0), y + sf(18.0)), act);
+    }
+}
+
+/// Today's date and the first thing that is still ahead.
+fn x_today(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let r = c.wd() - 14.0;
+    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [15.0, 12.0, r, 28.0], col(RED));
+    c.t(&t.wDay.to_string(), 46.0, THIN, Al::L, [13.0, 24.0, r, 82.0], c.pal.text);
+    let next = super::cal_sync::upcoming_list(1).into_iter().find(|(_, today)| *today).map(|(e, _)| e);
+    match next {
+        Some(e) => {
+            fill_rr(sf(15.0), sf(93.0), sf(18.0), sf(131.0), sf(1.5), col(RED), 1.0);
+            c.t(&e.title, 12.0, SEMI, Al::L, [24.0, 92.0, r, 110.0], c.pal.text);
+            c.t(&e.time_label(), 11.0, REG, Al::L, [24.0, 109.0, r, 127.0], c.pal.sub);
+        }
+        None => c.t("No events today", 11.5, REG, Al::L, [15.0, 110.0, r, 128.0], c.pal.sub),
+    }
+    c.bg = Some("wx:calendar".into());
+}
+
+fn x_week(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let today = wl::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
+    c.t(MONTHS[(t.wMonth as usize).clamp(1, 12) - 1], 13.0, BOLD, Al::L, [16.0, 11.0, 200.0, 29.0], col(RED));
+    let cw = (c.wd() - 24.0) / 7.0;
+    for i in 0..7 {
+        let (y, m, d) = civil_from_days(today + i);
+        let cx = 12.0 + cw * (i as f32 + 0.5);
+        let wd = (t.wDayOfWeek as i32 + i as i32).rem_euclid(7);
+        let weekend = wd == 0 || wd == 6;
+        c.t(&wday(wd, false)[..1], 10.5, SEMI, Al::C, [cx - 18.0, 33.0, cx + 18.0, 47.0], c.pal.sub);
+        if i == 0 {
+            disc(sf(cx), sf(61.0), sf(13.0), col(RED));
+        }
+        let ink = if i == 0 { col(0xFFFFFF) } else if weekend { c.pal.sub } else { c.pal.text };
+        c.t(&d.to_string(), 13.5, if i == 0 { BOLD } else { REG }, Al::C, [cx - 18.0, 50.0, cx + 18.0, 72.0], ink);
+        if super::cal_sync::has_events_on(y, m as u8, d as u8) {
+            disc(sf(cx), sf(79.0), sf(1.9), c.pal.sub);
+        }
+    }
+    let list = super::cal_sync::upcoming_list(2);
+    if list.is_empty() {
+        c.t("Nothing planned for today or tomorrow", 11.5, REG, Al::L, [16.0, 100.0, c.wd() - 14.0, 120.0], c.pal.sub);
+    }
+    for (i, (e, is_today)) in list.iter().enumerate() {
+        let y = 91.0 + i as f32 * 24.0;
+        fill_rr(sf(16.0), sf(y + 2.0), sf(19.0), sf(y + 18.0), sf(1.5), col(if *is_today { RED } else { BLUE }), 1.0);
+        c.t(&e.title, 12.0, SEMI, Al::L, [25.0, y, c.wd() - 108.0, y + 20.0], c.pal.text);
+        let when = if *is_today { e.time_label() } else { format!("Tomorrow {}", e.time_label()) };
+        c.t(&when, 11.0, REG, Al::R, [c.wd() - 106.0, y, c.wd() - 14.0, y + 20.0], c.pal.sub);
+    }
+    c.bg = Some("wx:calendar".into());
+}
+
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    ((yoe + era * 400 + (m <= 2) as i64) as i32, m, d)
+}
+
+fn x_nextup(c: &mut Cx) {
+    let r = c.wd() - 14.0;
+    c.t("UP NEXT", 11.0, BOLD, Al::L, [15.0, 12.0, r, 28.0], col(VIOLET));
+    match super::cal_sync::next_imminent() {
+        Some((e, min)) => {
+            c.t(&wl::until_text(min), 19.0, SEMI, Al::L, [15.0, 32.0, r, 58.0], c.pal.text);
+            text_wrap(&e.title, wf(12.5, SEMI, Al::L).as_ref(), sf(15.0), sf(66.0), sf(r), sf(102.0), c.pal.text, 1.0);
+            c.t(&e.time_label(), 11.0, REG, Al::L, [15.0, 112.0, r, 130.0], c.pal.sub);
+            c.bg = Some(e.meeting_url.map_or("wx:calendar".into(), |u| format!("open:{u}")));
+        }
+        None => {
+            glyph(0xE73E, TF_GLYPH_LG.borrow().as_ref(), sf(31.0), sf(58.0), sf(26.0), col(VIOLET), 1.0);
+            c.t("All clear", 17.0, SEMI, Al::L, [15.0, 82.0, r, 106.0], c.pal.text);
+            c.t("Next 3 hours", 11.0, REG, Al::L, [15.0, 106.0, r, 124.0], c.pal.sub);
+            c.bg = Some("wx:calendar".into());
+        }
+    }
+}
+
+/// One dot per day of the year.
+fn x_year(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let (day, all) = wl::year_progress(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
+    let r = c.wd() - 16.0;
+    c.t(&t.wYear.to_string(), 14.0, BOLD, Al::L, [16.0, 11.0, 120.0, 31.0], c.pal.text);
+    c.t(&format!("{}% · {} days left", (day * 100) / all, all - day), 11.5, REG, Al::R, [110.0, 11.0, r, 31.0], c.pal.sub);
+    let cols = 37;
+    let (gx, gy) = ((c.wd() - 32.0) / cols as f32, 10.0);
+    for i in 0..all {
+        let (x, y) = (16.0 + gx * ((i % cols) as f32 + 0.5), 42.0 + gy * ((i / cols) as f32 + 0.5));
+        let (rr, k) = if i + 1 == day { (3.4, c.acc) } else if i + 1 < day { (2.5, fade(c.pal.text, 0.75)) } else { (2.5, fade(c.pal.text, 0.16)) };
+        disc(sf(x), sf(y), sf(rr), k);
+    }
+}
+
+fn x_load(c: &mut Cx, which: usize, name: &str, now: f32, tint: u32) {
+    let k = col(tint);
+    let r = c.wd() - 14.0;
+    c.t(name, 12.0, SEMI, Al::L, [15.0, 12.0, r, 29.0], k);
+    let shown = if now < 0.0 { "…".to_string() } else { format!("{now:.0}%") };
+    c.t(&shown, 32.0, SEMI, Al::L, [14.0, 27.0, r, 67.0], c.pal.text);
+    let mut v = hist(which);
+    if c.preview && v.len() < 8 {
+        v = (0..HIST_LEN).map(|i| 34.0 + 22.0 * (i as f32 * 0.42).sin() + 9.0 * (i as f32 * 1.3).cos()).collect();
+    }
+    graph([sf(15.0), sf(76.0), c.w - sf(15.0), c.h - sf(15.0)], &v, 100.0, k);
+    c.bg = Some("app:taskmgr".into());
+}
+
+fn x_network(c: &mut Cx) {
+    let (mut rx, mut tx) = (hist(3), hist(4));
+    if c.preview && rx.len() < 8 {
+        rx = (0..HIST_LEN).map(|i| 9.0e5 + 6.0e5 * (i as f32 * 0.35).sin()).collect();
+        tx = (0..HIST_LEN).map(|i| 2.2e5 + 1.2e5 * (i as f32 * 0.5).cos()).collect();
+    }
+    let r = c.wd() - 16.0;
+    let mid = c.wd() / 2.0;
+    c.t("Network", 12.0, SEMI, Al::L, [16.0, 11.0, r, 28.0], c.pal.text);
+    let last = |v: &[f32]| v.last().map_or("…".to_string(), |b| wl::speed_text(*b));
+    let ssid = SSID.borrow().clone();
+    let via = match NET.get() {
+        NET_WIFI | NET_BOTH if !ssid.is_empty() => ssid,
+        NET_WIFI => "Wi-Fi".into(),
+        NET_ETH | NET_BOTH => "Ethernet".into(),
+        _ => "Offline".into(),
+    };
+    c.t(&via, 11.0, REG, Al::R, [110.0, 11.0, r, 28.0], c.pal.sub);
+    for (i, (v, g, tint, lab)) in [(&rx, 0xE74Bu16, TEAL, "Download"), (&tx, 0xE74A, VIOLET, "Upload")].into_iter().enumerate() {
+        let l = if i == 0 { 16.0 } else { mid + 8.0 };
+        let k = col(tint);
+        glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(l + 6.0), sf(47.0), sf(9.0), k, 1.0);
+        c.t(&last(v), 15.0, SEMI, Al::L, [l + 17.0, 36.0, l + mid - 26.0, 58.0], c.pal.text);
+        c.t(lab, 10.0, REG, Al::L, [l, 57.0, l + mid - 26.0, 71.0], c.pal.sub);
+        let max = v.iter().copied().fold(64.0 * 1024.0, f32::max) * 1.15;
+        graph([sf(l), sf(76.0), sf(l + mid - 24.0), c.h - sf(15.0)], v, max, k);
+    }
+    c.bg = Some("open:ms-settings:network".into());
+}
+
+fn x_storage(c: &mut Cx) {
+    feed_want(Feed::Drives);
+    let drives = extra().drives.clone();
+    let r = c.wd() - 16.0;
+    c.t("Storage", 12.0, SEMI, Al::L, [16.0, 11.0, r, 28.0], c.pal.text);
+    let n = drives.len().clamp(1, 3);
+    let gap = if n == 1 { 0.0 } else { 34.0 };
+    for (i, d) in drives.iter().take(3).enumerate() {
+        let y = if n == 1 { 58.0 } else { 34.0 + i as f32 * gap + if n == 2 { 12.0 } else { 0.0 } };
+        let used = 1.0 - d.free as f32 / d.total as f32;
+        let k = col(if used > 0.92 { RED } else if used > 0.80 { ORANGE } else { BLUE });
+        c.t(&format!("Disk {}", d.name), 11.5, SEMI, Al::L, [16.0, y, 130.0, y + 16.0], c.pal.text);
+        c.t(&format!("{} free of {}", wl::size_text(d.free), wl::size_text(d.total)), 10.5, REG, Al::R, [100.0, y, r, y + 16.0], c.pal.sub);
+        let (l, rr, t) = (sf(16.0), sf(r), sf(y + 19.0));
+        fill_rr(l, t, rr, t + sf(6.0), sf(3.0), fade(c.pal.text, 0.12), 1.0);
+        fill_rr(l, t, l + ((rr - l) * used).max(sf(6.0)), t + sf(6.0), sf(3.0), k, 1.0);
+        c.hit(rf(l, sf(y - 2.0), rr, t + sf(10.0)), format!("wx:drive:{}", d.name));
+    }
+    c.bg = Some("app:cleanup".into());
+}
+
+fn x_pc(c: &mut Cx) {
+    let r = c.wd() - 14.0;
+    let up = tick_now() / 60_000;
+    let (d, h, m) = (up / 1440, up / 60 % 24, up % 60);
+    let main = if d > 0 { format!("{d}d {h}h") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m} min") };
+    disc(sf(29.0), sf(29.0), sf(14.0), col(BLUE));
+    glyph(0xE977, TF_GLYPH.borrow().as_ref(), sf(29.0), sf(29.0), sf(10.0), col(0xFFFFFF), 1.0);
+    c.t(&main, 21.0, SEMI, Al::L, [15.0, 54.0, r, 82.0], c.pal.text);
+    c.t("since last restart", 11.0, REG, Al::L, [15.0, 81.0, r, 97.0], c.pal.sub);
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    c.t(&name, 11.5, SEMI, Al::L, [15.0, 114.0, r, 132.0], c.pal.sub);
+    c.bg = Some("open:ms-settings:about".into());
+}
+
+fn x_battery(c: &mut Cx) {
+    let mid = c.wd() / 2.0;
+    let has = HAS_BAT.get() && BAT.get() >= 0;
+    let pct = if has { BAT.get().clamp(0, 100) } else { 100 };
+    let chg = CHARGING.get();
+    let k = col(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
+    gauge(c.w / 2.0, sf(62.0), sf(42.0), pct as f32 / 100.0, sf(8.0), k);
+    glyph(if has { 0xE83F } else { 0xE7E8 }, TF_GLYPH_LG.borrow().as_ref(), c.w / 2.0, sf(62.0), sf(26.0), c.pal.text, 1.0);
+    let main = if has { format!("{pct}%") } else { "AC power".into() };
+    c.t(&main, 17.0, SEMI, Al::C, [mid - 60.0, 108.0, mid + 60.0, 128.0], c.pal.text);
+    let sub = if !has { "No battery" } else if chg { "Charging" } else { "On battery" };
+    c.t(sub, 10.5, REG, Al::C, [mid - 60.0, 126.0, mid + 60.0, 141.0], c.pal.sub);
+    c.bg = Some("open:ms-settings:powersleep".into());
+}
+
+fn x_todo(c: &mut Cx) {
+    let mut list = wl::todo_parse(&cached_text(&todo_path()));
+    if c.preview && list.is_empty() {
+        list = [("Water the plants", true), ("Call the bank", false), ("Pack for Saturday", false)]
+            .iter()
+            .enumerate()
+            .map(|(line, (t, done))| wl::Todo { line, done: *done, text: t.to_string() })
+            .collect();
+    }
+    let open = list.iter().filter(|t| !t.done).count();
+    let r = c.wd() - 16.0;
+    c.t("To Do", 14.0, BOLD, Al::L, [16.0, 12.0, 200.0, 32.0], col(ORANGE));
+    c.t(&open.to_string(), 20.0, SEMI, Al::R, [200.0, 9.0, r, 35.0], c.pal.text);
+    if list.is_empty() {
+        c.t("Nothing here yet. Click to add a task.", 12.0, REG, Al::L, [16.0, 48.0, r, 70.0], c.pal.sub);
+    }
+    // Open tasks first, each part in the order of the file.
+    list.sort_by_key(|t| t.done);
+    let rows = (((c.h / sf(1.0)) - 74.0) / 27.0).floor().max(1.0) as usize;
+    for (i, t) in list.iter().take(rows).enumerate() {
+        let y = 42.0 + i as f32 * 27.0;
+        let (cx, cy) = (sf(25.0), sf(y + 12.0));
+        if t.done {
+            disc(cx, cy, sf(8.5), col(ORANGE));
+            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), cx, cy, sf(8.0), col(0xFFFFFF), 1.0);
+        } else {
+            arc(cx, cy, sf(8.0), 0.0, 360.0, sf(1.5), fade(c.pal.text, 0.45));
+        }
+        c.t(&t.text, 12.5, REG, Al::L, [42.0, y, r, y + 24.0], if t.done { c.pal.sub } else { c.pal.text });
+        c.hit(rf(sf(10.0), sf(y), sf(r), sf(y + 25.0)), format!("wx:todo:{}:{}", t.line, t.text));
+    }
+    if list.len() > rows {
+        let foot = c.h / sf(1.0) - 28.0;
+        c.t(&format!("{} more", list.len() - rows), 11.0, REG, Al::L, [42.0, foot, r, foot + 16.0], c.pal.sub);
+    }
+    c.bg = Some("wx:todo_edit".into());
+}
+
+fn sticky_path() -> String {
+    format!("{}\\sticky.txt", DIR.borrow())
+}
+
+fn x_sticky(c: &mut Cx) {
+    c.flood(col(0xFFE27A), col(0xFFD54A));
+    let ink = if c.clear { c.pal.text } else { col(0x3A2E05) };
+    let body = cached_text(&sticky_path());
+    let body = body.trim();
+    let shown = if body.is_empty() { "Click to write a note" } else { body };
+    text_wrap(shown, wf(14.0, REG, Al::L).as_ref(), sf(15.0), sf(14.0), c.w - sf(14.0), c.h - sf(12.0), fade(ink, if body.is_empty() { 0.55 } else { 1.0 }), 1.0);
+    c.bg = Some("wx:sticky_edit".into());
+}
+
+fn x_folders(c: &mut Cx) {
+    const F: [(&str, u16, u32); 8] = [
+        ("Downloads", 0xE896, GREEN),
+        ("Documents", 0xE8A5, BLUE),
+        ("Pictures", 0xE8B9, TEAL),
+        ("Desktop", 0xE7F4, VIOLET),
+        ("Music", 0xE8D6, RED),
+        ("Videos", 0xE8B2, ORANGE),
+        ("This PC", 0xE977, BLUE),
+        ("Recycle Bin", 0xE74D, 0x8E8E93),
+    ];
+    let cw = (c.wd() - 20.0) / 4.0;
+    for (i, (name, g, tint)) in F.iter().enumerate() {
+        let cx = 10.0 + cw * ((i % 4) as f32 + 0.5);
+        let y = 13.0 + (i / 4) as f32 * 66.0;
+        let q = 18.0;
+        fill_rr(sf(cx - q), sf(y), sf(cx + q), sf(y + q * 2.0), sf(10.0), col(*tint), 1.0);
+        glyph(*g, TF_GLYPH.borrow().as_ref(), sf(cx), sf(y + q), sf(11.0), col(0xFFFFFF), 1.0);
+        c.t(name, 10.0, REG, Al::C, [cx - cw / 2.0, y + 38.0, cx + cw / 2.0, y + 54.0], c.pal.text);
+        c.hit(rf(sf(cx - cw / 2.0), sf(y - 3.0), sf(cx + cw / 2.0), sf(y + 56.0)), format!("wx:folder:{name}"));
+    }
+}
+
+fn file_tint(name: &str) -> (u32, u16) {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "heic" => (TEAL, 0xE8B9),
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => (VIOLET, 0xE8B2),
+        "mp3" | "flac" | "wav" | "m4a" | "ogg" => (RED, 0xE8D6),
+        "pdf" => (RED, 0xEA90),
+        "xls" | "xlsx" | "csv" => (GREEN, 0xE80A),
+        "ppt" | "pptx" => (ORANGE, 0xE786),
+        "zip" | "rar" | "7z" => (0x8E8E93, 0xE7B8),
+        _ => (BLUE, 0xE8A5),
+    }
+}
+
+fn x_recent(c: &mut Cx) {
+    feed_want(Feed::Recents);
+    let list = if c.preview {
+        ["Budget 2027.xlsx", "Harbour walk.jpg", "Meeting notes.docx", "Trip plan.pdf"].map(|s| (s.to_string(), String::new())).to_vec()
+    } else {
+        extra().recents.clone()
+    };
+    let r = c.wd() - 14.0;
+    c.t("Recent files", 12.0, SEMI, Al::L, [16.0, 10.0, r, 27.0], c.pal.text);
+    if list.is_empty() {
+        c.t("Files you open will show up here", 11.5, REG, Al::L, [16.0, 60.0, r, 80.0], c.pal.sub);
+    }
+    for (i, (name, _)) in list.iter().enumerate() {
+        let y = 32.0 + i as f32 * 27.0;
+        let (tint, g) = file_tint(name);
+        fill_rr(sf(16.0), sf(y + 1.0), sf(38.0), sf(y + 23.0), sf(6.0), col(tint), 1.0);
+        glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(27.0), sf(y + 12.0), sf(9.0), col(0xFFFFFF), 1.0);
+        c.t(name, 12.0, REG, Al::L, [46.0, y, r, y + 24.0], c.pal.text);
+        c.hit(rf(sf(10.0), sf(y - 1.0), sf(r), sf(y + 25.0)), format!("wx:recent:{i}"));
+    }
+}
+
+fn x_bin(c: &mut Cx) {
+    feed_want(Feed::Bin);
+    let bin = extra().bin;
+    let r = c.wd() - 14.0;
+    let (n, bytes) = bin.unwrap_or((0, 0));
+    disc(sf(31.0), sf(31.0), sf(16.0), col(if n > 0 { ORANGE } else { 0x8E8E93 }));
+    glyph(0xE74D, TF_GLYPH.borrow().as_ref(), sf(31.0), sf(31.0), sf(11.0), col(0xFFFFFF), 1.0);
+    let main = if n == 0 { "Empty".to_string() } else { wl::size_text(bytes) };
+    c.t(&main, 21.0, SEMI, Al::L, [15.0, 60.0, r, 88.0], c.pal.text);
+    let sub = match n {
+        0 => "Nothing to clean up".to_string(),
+        1 => "1 item".into(),
+        _ => format!("{n} items"),
+    };
+    c.t(&sub, 11.0, REG, Al::L, [15.0, 87.0, r, 103.0], c.pal.sub);
+    c.t("Recycle Bin", 11.5, SEMI, Al::L, [15.0, 114.0, r, 132.0], c.pal.sub);
+    c.bg = Some("wx:folder:Recycle Bin".into());
+}
+
+/// Fill the card with a picture, rounded like the card.
+fn cover_card(c: &Cx, bmp: &ID2D1Bitmap) {
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    // SAFETY: drawing inside BeginDraw/EndDraw; the brush keeps the bitmap alive.
+    unsafe {
+        let sz = bmp.GetSize();
+        let src = wl::cover(sz.width, sz.height, c.w, c.h);
+        let k = c.w / (src[2] - src[0]).max(0.01);
+        let m = windows_numerics::Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: -src[0] * k, M32: -src[1] * k };
+        let Ok(br) = rt.CreateBitmapBrush(bmp, None, None) else { return };
+        br.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        br.SetTransform(&m);
+        rt.FillRoundedRectangle(&wg_rrect(0.0, 0.0, c.w, c.h, c.rad), &br);
+    }
+}
+
+fn x_photo(c: &mut Cx) {
+    feed_want(Feed::Photo);
+    static BMP: SyncCell<RefCell<Option<(u32, i32, ID2D1Bitmap)>>> = SyncCell::new(RefCell::new(None));
+    let gen = RT_GEN.get();
+    let (serial, none, path) = {
+        let e = extra();
+        (e.photo.serial, e.photo_none, e.photo.path.clone())
+    };
+    let fresh = BMP.borrow().as_ref().is_some_and(|b| b.0 == serial && b.1 == gen);
+    if serial > 0 && !fresh {
+        let rt = RT.borrow().as_ref().cloned();
+        let e = extra();
+        let made = rt.and_then(|rt| d2d_bitmap_bgra(&rt, e.photo.w, e.photo.h, &e.photo.px, e.photo.w * 4));
+        drop(e);
+        *BMP.borrow_mut() = made.map(|b| (serial, gen, b));
+    }
+    let bmp = BMP.borrow().as_ref().map(|b| b.2.clone());
+    match bmp {
+        Some(b) => {
+            cover_card(c, &b);
+            // Next picture: a quiet button in the corner.
+            let (x, y) = (c.w - sf(24.0), c.h - sf(24.0));
+            disc(x, y, sf(12.0), rgba(0, 0, 0, 0.38));
+            glyph(0xE72A, TF_GLYPH_SM.borrow().as_ref(), x, y, sf(8.0), col(0xFFFFFF), 1.0);
+            c.hit(rf(x - sf(18.0), y - sf(18.0), c.w, c.h), "wx:photo_next");
+            c.bg = Some(format!("wx:open:{path}"));
+        }
+        None => {
+            c.flood(col(0x5AC8FA), col(0x2C6BE0));
+            glyph(0xE8B9, TF_GLYPH_LG.borrow().as_ref(), c.w / 2.0, c.h / 2.0 - sf(10.0), sf(26.0), col(0xFFFFFF), 1.0);
+            let mid = c.wd() / 2.0;
+            let y = c.h / sf(1.0) / 2.0 + 22.0;
+            c.t(if none { "No pictures found" } else { "Photos" }, 12.0, SEMI, Al::C, [mid - 90.0, y, mid + 90.0, y + 20.0], col(0xFFFFFF));
+            c.bg = Some("wx:folder:Pictures".into());
+        }
+    }
+}
+
+fn x_mini(c: &mut Cx) {
+    let (title, artist, playing) = {
+        let m = MEDIA.borrow();
+        let s = |b: &[u16]| from_wide(&b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())]);
+        (s(&m.title), s(&m.artist), m.status == 4)
+    };
+    let has = !title.is_empty();
+    let art = if has { icon_bitmap(&mut MEDIA.borrow_mut().art) } else { None };
+    match art {
+        Some(b) => {
+            cover_card(c, &b);
+            c.flood(rgba(0, 0, 0, 0.10), rgba(0, 0, 0, 0.78));
+        }
+        None => c.flood(col(0xFC5C7D), col(0x6A5AE0)),
+    }
+    let r = c.wd() - 46.0;
+    let ink = if c.clear { c.pal.text } else { col(0xFFFFFF) };
+    if !has {
+        glyph(0xE8D6, TF_GLYPH_LG.borrow().as_ref(), sf(36.0), sf(38.0), sf(26.0), ink, 1.0);
+    }
+    c.t(if has { &title } else { "Not playing" }, 12.5, SEMI, Al::L, [14.0, 104.0, r, 121.0], ink);
+    c.t(if has { &artist } else { "Open Media Player" }, 11.0, REG, Al::L, [14.0, 120.0, r, 136.0], fade(ink, 0.8));
+    if has {
+        let (x, y) = (c.w - sf(27.0), c.h - sf(29.0));
+        disc(x, y, sf(15.0), rgba(255, 255, 255, 0.92));
+        glyph(if playing { 0xE769 } else { 0xE768 }, TF_GLYPH_SM.borrow().as_ref(), x, y, sf(9.0), col(0x1C1C1E), 1.0);
+        c.hit(rf(x - sf(18.0), y - sf(18.0), c.w, c.h), "cmd:media_toggle");
+    }
+    c.bg = Some("app:media".into());
+}
+
+fn x_sound(c: &mut Cx) {
+    let v = VOL.get();
+    let mute = MUTE.get() || v < 0;
+    let r = c.wd() - 14.0;
+    let k = col(if mute { 0x8E8E93 } else { BLUE });
+    c.t("Sound", 12.0, SEMI, Al::L, [15.0, 12.0, r, 29.0], k);
+    let shown = if v < 0 { "No device".to_string() } else if MUTE.get() { "Muted".into() } else { format!("{v}%") };
+    c.t(&shown, if v < 0 { 19.0 } else { 30.0 }, SEMI, Al::L, [14.0, 30.0, r, 68.0], c.pal.text);
+    let (l, rr, t) = (sf(15.0), c.w - sf(15.0), sf(78.0));
+    fill_rr(l, t, rr, t + sf(6.0), sf(3.0), fade(c.pal.text, 0.12), 1.0);
+    if v > 0 {
+        fill_rr(l, t, l + ((rr - l) * v as f32 / 100.0).max(sf(6.0)), t + sf(6.0), sf(3.0), k, 1.0);
+    }
+    let gl = [(0xE738u16, "wx:vol:down"), (if mute { 0xE74F } else { 0xE767 }, "wx:mute"), (0xE710, "wx:vol:up")];
+    for (i, (g, act)) in gl.into_iter().enumerate() {
+        let x = c.w / 2.0 + (i as f32 - 1.0) * sf(40.0);
+        let y = sf(118.0);
+        disc(x, y, sf(15.0), fade(c.pal.text, 0.10));
+        glyph(g, TF_GLYPH.borrow().as_ref(), x, y, sf(10.0), c.pal.text, 1.0);
+        c.hit(rf(x - sf(19.0), y - sf(18.0), x + sf(19.0), y + sf(20.0)), act);
+    }
+    c.bg = Some("app:volmixer".into());
+}
+
+fn dark_now() -> bool {
+    crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
+}
+
+fn x_toggles(c: &mut Cx) {
+    let wifi = RAD_WIFI.get() == 1 || (RAD_WIFI.get() < 0 && matches!(NET.get(), NET_WIFI | NET_BOTH));
+    let ssid = SSID.borrow().clone();
+    let onoff = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
+    let tiles: [(&str, u16, bool, String, u32, &str); 4] = [
+        ("Wi-Fi", 0xE701, wifi, if wifi && !ssid.is_empty() { ssid } else { onoff(wifi) }, BLUE, "wx:tog:wifi"),
+        ("Bluetooth", 0xE702, super::qs::RAD_BT.get() == 1, onoff(super::qs::RAD_BT.get() == 1), BLUE, "wx:tog:bt"),
+        ("Night light", 0xE708, super::nightlight::is_on(), onoff(super::nightlight::is_on()), ORANGE, "wx:tog:night"),
+        ("Dark mode", 0xE793, dark_now(), onoff(dark_now()), VIOLET, "wx:tog:dark"),
+    ];
+    // The first look at the radios; the answer repaints the widget. Not again for a minute when there is none.
+    static ASKED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+    let now = tick_now();
+    if !c.preview && super::qs::RAD_BT.get() < 0 && now >= ASKED.get() {
+        ASKED.set(now + 60_000);
+        super::qs::rad_start(0, false);
+    }
+    let (tw, th) = ((c.wd() - 36.0) / 2.0, 57.0);
+    for (i, (name, g, on, sub, tint, act)) in tiles.into_iter().enumerate() {
+        let (l, t) = (13.0 + (i % 2) as f32 * (tw + 10.0), 13.0 + (i / 2) as f32 * (th + 10.0));
+        let r = rf(sf(l), sf(t), sf(l + tw), sf(t + th));
+        fill_rr(r.left, r.top, r.right, r.bottom, sf(14.0), fade(c.pal.text, 0.08), 1.0);
+        let (x, y) = (sf(l + 26.0), sf(t + th / 2.0));
+        disc(x, y, sf(16.0), if on { col(tint) } else { fade(c.pal.text, 0.14) });
+        glyph(g, TF_GLYPH.borrow().as_ref(), x, y, sf(11.0), if on { col(0xFFFFFF) } else { c.pal.text }, 1.0);
+        c.t(name, 12.0, SEMI, Al::L, [l + 50.0, t + 11.0, l + tw - 6.0, t + 29.0], c.pal.text);
+        c.t(&sub, 10.5, REG, Al::L, [l + 50.0, t + 28.0, l + tw - 6.0, t + 44.0], c.pal.sub);
+        c.hit(r, act);
+    }
+}
+
+/// Weather picture centred on (cx, cy); `r` is about half its size (pixels).
+fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
+    let sun = |x: f32, y: f32, r: f32| {
+        if day {
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                path(&[(x + r * 1.38 * a.cos(), y + r * 1.38 * a.sin()), (x + r * 1.72 * a.cos(), y + r * 1.72 * a.sin())], (r * 0.2).max(1.0), col(0xFFD60A), false);
+            }
+            disc(x, y, r, col(0xFFD60A));
+        } else {
+            moon_shape(x, y, r * 1.25, 0.16, col(0xF5E6B3), None);
+        }
+    };
+    let cloud = |x: f32, y: f32, r: f32, c: D2D1_COLOR_F| {
+        disc(x - r * 0.62, y + r * 0.10, r * 0.46, c);
+        disc(x - r * 0.05, y - r * 0.22, r * 0.62, c);
+        disc(x + r * 0.62, y + r * 0.06, r * 0.50, c);
+        fill_rr(x - r * 1.06, y + r * 0.02, x + r * 1.10, y + r * 0.56, r * 0.27, c, 1.0);
+    };
+    let white = col(0xFFFFFF);
+    let grey = col(0xD5DEEA);
+    match s {
+        wl::Sky::Clear => sun(cx, cy, r * 0.56),
+        wl::Sky::PartlyCloudy => {
+            sun(cx + r * 0.35, cy - r * 0.32, r * 0.42);
+            cloud(cx - r * 0.10, cy + r * 0.22, r * 0.82, white);
+        }
+        wl::Sky::Cloudy => {
+            cloud(cx + r * 0.25, cy - r * 0.18, r * 0.70, grey);
+            cloud(cx - r * 0.08, cy + r * 0.16, r * 0.88, white);
+        }
+        wl::Sky::Fog => {
+            for i in 0..4 {
+                let y = cy - r * 0.5 + i as f32 * r * 0.34;
+                let k = if i % 2 == 0 { 0.8 } else { 0.55 };
+                path(&[(cx - r * k, y), (cx + r * k, y)], (r * 0.14).max(1.0), white, false);
+            }
+        }
+        wl::Sky::Rain | wl::Sky::Storm | wl::Sky::Snow => {
+            cloud(cx, cy - r * 0.22, r * 0.86, white);
+            for i in 0..3 {
+                let x = cx + (i as f32 - 1.0) * r * 0.46;
+                if s == wl::Sky::Snow {
+                    disc(x, cy + r * if i == 1 { 0.82 } else { 0.62 }, r * 0.11, white);
+                } else if s == wl::Sky::Rain || i != 1 {
+                    path(&[(x + r * 0.10, cy + r * 0.50), (x - r * 0.08, cy + r * 0.86)], (r * 0.14).max(1.0), col(0x9AD8FF), false);
+                }
+            }
+            if s == wl::Sky::Storm {
+                let b = [(0.10, 0.36), (-0.18, 0.74), (0.04, 0.74), (-0.10, 1.10), (0.26, 0.62), (0.04, 0.62), (0.22, 0.36)];
+                path(&b.map(|(x, y)| (cx + x * r, cy + y * r)), 0.0, col(0xFFD60A), true);
+            }
+        }
+    }
+}
+
+fn x_weather(c: &mut Cx) {
+    let set = weather_city();
+    let w = if c.preview {
+        let days = [(1, 2, 24.0, 32.0), (2, 61, 24.0, 30.0), (3, 0, 25.0, 33.0), (4, 3, 24.0, 31.0), (5, 95, 23.0, 29.0)];
+        Some(Weather { city: set.map_or("Your city", |x| x.name).into(), temp: 29.0, code: 2, day: true, days: days.to_vec() })
+    } else {
+        if set.is_some() {
+            feed_want(Feed::Weather);
+        }
+        extra().weather.clone().filter(|w| set.is_some_and(|s| s.name == w.city))
+    };
+    let night = w.as_ref().is_some_and(|w| !w.day);
+    let dull = w.as_ref().is_some_and(|w| !matches!(wl::sky(w.code), wl::Sky::Clear | wl::Sky::PartlyCloudy));
+    let (a, b) = match (night, dull) {
+        (true, _) => (0x101B3B, 0x35406E),
+        (_, true) => (0x5B7189, 0x8FA3B5),
+        _ => (0x2F80E4, 0x73B7F5),
+    };
+    c.flood(col(a), col(b));
+    let ink = if c.clear { c.pal.text } else { col(0xFFFFFF) };
+    let r = c.wd() - 16.0;
+    let Some(w) = w else {
+        let failed = extra().weather_failed;
+        sky_icon(sf(44.0), sf(46.0), sf(24.0), wl::Sky::PartlyCloudy, true);
+        let (head, sub) = match set {
+            None => ("Choose your city".to_string(), "Click to open Widgets in Settings"),
+            Some(s) if failed => (s.name.to_string(), "No connection. Trying again soon."),
+            Some(s) => (s.name.to_string(), "Getting the forecast…"),
+        };
+        c.t(&head, 16.0, SEMI, Al::L, [16.0, 84.0, r, 106.0], ink);
+        c.t(sub, 11.5, REG, Al::L, [16.0, 106.0, r, 124.0], fade(ink, 0.85));
+        c.bg = Some("wx:weather_city".into());
+        return;
+    };
+    c.t(&w.city, 14.0, SEMI, Al::L, [16.0, 10.0, 190.0, 30.0], ink);
+    c.t(&format!("{:.0}°", w.temp), 36.0, THIN, Al::L, [15.0, 26.0, 130.0, 72.0], ink);
+    sky_icon(sf(r - 18.0), sf(30.0), sf(19.0), wl::sky(w.code), w.day);
+    c.t(wl::sky_text(w.code), 11.5, SEMI, Al::R, [130.0, 48.0, r, 64.0], ink);
+    if let Some(d) = w.days.first() {
+        c.t(&format!("H:{:.0}°  L:{:.0}°", d.3, d.2), 11.0, REG, Al::R, [130.0, 63.0, r, 78.0], fade(ink, 0.85));
+    }
+    let n = w.days.len().min(5);
+    let cw = (c.wd() - 20.0) / n.max(1) as f32;
+    for (i, (wd, code, _, hi)) in w.days.iter().take(5).enumerate() {
+        let cx = 10.0 + cw * (i as f32 + 0.5);
+        c.t(if i == 0 { "Today" } else { wday(*wd, false) }, 10.5, SEMI, Al::C, [cx - 28.0, 82.0, cx + 28.0, 96.0], fade(ink, 0.85));
+        sky_icon(sf(cx), sf(109.0), sf(11.0), wl::sky(*code), true);
+        c.t(&format!("{hi:.0}°"), 11.5, SEMI, Al::C, [cx - 28.0, 121.0, cx + 28.0, 137.0], ink);
+    }
+    // Credit for the free forecast data, as its licence asks.
+    c.t("Open-Meteo", 8.0, REG, Al::R, [r - 80.0, 137.0, r + 8.0, 148.0], fade(ink, 0.6));
+    c.bg = Some("wx:weather_open".into());
+}
+
+/// The lit part of a moon at `phase` (0 = new, 0.5 = full), over an optional dark disc.
+fn moon_shape(cx: f32, cy: f32, r: f32, phase: f32, lit: D2D1_COLOR_F, dark: Option<D2D1_COLOR_F>) {
+    if let Some(d) = dark {
+        disc(cx, cy, r, d);
+    }
+    // The bright limb is a half circle on one side; the terminator is half an ellipse.
+    let waxing = phase < 0.5;
+    let k = (phase * std::f32::consts::TAU).cos();
+    let side = if waxing { 1.0 } else { -1.0 };
+    let n = 36;
+    let mut pts = Vec::with_capacity(2 * n + 2);
+    for i in 0..=n {
+        let a = std::f32::consts::PI * i as f32 / n as f32;
+        pts.push((cx + side * r * a.sin(), cy - r * a.cos()));
+    }
+    for i in (0..=n).rev() {
+        let a = std::f32::consts::PI * i as f32 / n as f32;
+        pts.push((cx + side * k * r * a.sin(), cy - r * a.cos()));
+    }
+    path(&pts, 0.0, lit, true);
+}
+
+fn x_moon(c: &mut Cx) {
+    c.flood(col(0x0B1026), col(0x232A52));
+    let ink = if c.clear { c.pal.text } else { col(0xFFFFFF) };
+    let phase = wl::moon_phase(unix_now());
+    for (x, y, s) in [(22.0, 26.0, 1.1), (124.0, 20.0, 0.9), (132.0, 74.0, 1.2), (18.0, 78.0, 0.8), (112.0, 48.0, 0.7)] {
+        disc(sf(x), sf(y), sf(s), fade(ink, 0.7));
+    }
+    moon_shape(c.w / 2.0, sf(54.0), sf(33.0), phase as f32, col(0xF3EBD3), Some(rgba(255, 255, 255, 0.10)));
+    let mid = c.wd() / 2.0;
+    c.t(wl::moon_name(phase), 12.5, SEMI, Al::C, [mid - 70.0, 97.0, mid + 70.0, 114.0], ink);
+    let full = wl::days_to_full(phase);
+    let sub = format!("{:.0}% lit · {}", wl::moon_lit(phase) * 100.0, if full == 0 { "full today".into() } else { format!("full in {full}d") });
+    c.t(&sub, 10.5, REG, Al::C, [mid - 72.0, 115.0, mid + 72.0, 131.0], fade(ink, 0.75));
+}
+
+fn x_quote(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let days = wl::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
+    c.flood(col(0x3A3D98), col(0x8E54C9));
+    let ink = if c.clear { c.pal.text } else { col(0xFFFFFF) };
+    c.t("THOUGHT OF THE DAY", 10.5, BOLD, Al::L, [18.0, 14.0, 260.0, 30.0], fade(ink, 0.75));
+    text_wrap(wl::thought(days), wf(18.0, SEMI, Al::L).as_ref(), sf(18.0), sf(42.0), c.w - sf(18.0), c.h - sf(12.0), ink, 1.0);
+}
+
+fn x_notifs(c: &mut Cx) {
+    let list: Vec<(String, String)> = if c.preview {
+        [("Mail", "Design review moved to 14:00"), ("Messages", "See you at the station"), ("Calendar", "Dentist tomorrow")]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .to_vec()
+    } else {
+        super::notif_worker::recent_notifications().into_iter().take(3).map(|n| (n.app, if n.title.is_empty() { n.body } else { n.title })).collect()
+    };
+    let r = c.wd() - 14.0;
+    c.t("Notifications", 12.0, SEMI, Al::L, [16.0, 10.0, r, 27.0], c.pal.text);
+    if list.is_empty() {
+        c.t("You're all caught up", 12.0, REG, Al::L, [16.0, 62.0, r, 82.0], c.pal.sub);
+    }
+    for (i, (app, title)) in list.iter().enumerate() {
+        let y = 33.0 + i as f32 * 36.0;
+        fill_rr(sf(12.0), sf(y), c.w - sf(12.0), sf(y + 32.0), sf(9.0), fade(c.pal.text, 0.07), 1.0);
+        c.t(app, 10.0, REG, Al::L, [21.0, y + 2.0, r - 8.0, y + 16.0], c.pal.sub);
+        c.t(title, 11.5, SEMI, Al::L, [21.0, y + 14.0, r - 8.0, y + 30.0], c.pal.text);
+    }
+    c.bg = Some("wx:notifs".into());
+}
+
+// ============================================================================
+// Actions
+// ============================================================================
+
+/// Open one of our apps from the install folder.
+fn run_own(exe: &str, arg: Option<&str>) {
+    let p = format!("{}\\{exe}", DIR.borrow());
+    if std::path::Path::new(&p).is_file() {
+        let mut c = std::process::Command::new(p);
+        if let Some(a) = arg {
+            c.arg(a);
+        }
+        let _ = c.spawn();
+    }
+}
+
+/// Open a text file in Notepad, creating it with `first` when it isn't there.
+fn edit_text(path: &str, first: &str) {
+    if !std::path::Path::new(path).is_file() {
+        let _ = std::fs::write(path, first);
+    }
+    if std::path::Path::new(&format!("{}\\aethernotepad.exe", DIR.borrow())).is_file() {
+        run_own("aethernotepad.exe", Some(path));
+    } else {
+        shell_open(path);
+    }
+}
+
+fn wx_action(a: &str) -> bool {
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Videos};
+    let (verb, rest) = a.split_once(':').unwrap_or((a, ""));
+    match verb {
+        "pm" => super::notch::focus_toggle(),
+        "pmreset" => super::notch::focus_reset(),
+        "vol" => {
+            use windows::Win32::System::SystemServices::{APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_UP};
+            let up = rest == "up";
+            if FLY.get().0.is_null() {
+                send_keys(if up { 0xAF } else { 0xAE }, 0, 0); // standalone host: no shell to ask
+            } else {
+                super::core_c4b::vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
+            }
+        }
+        "mute" => super::qs::qs_toggle_mute(),
+        "photo_next" => feed_refresh(Feed::Photo),
+        "open" => shell_open(rest),
+        "recent" => {
+            let p = rest.parse::<usize>().ok().and_then(|i| extra().recents.get(i).cloned());
+            if let Some((_, lnk)) = p {
+                shell_open(&lnk);
+            }
+        }
+        "drive" => super::core_c3b::open_folder_window(&format!("{rest}\\")),
+        "folder" => match rest {
+            "This PC" => super::core_c3b::open_folder_window("shell:MyComputerFolder"),
+            "Recycle Bin" => super::core_c3b::open_folder_window("shell:RecycleBinFolder"),
+            _ => {
+                let id = match rest {
+                    "Downloads" => &FOLDERID_Downloads,
+                    "Documents" => &FOLDERID_Documents,
+                    "Desktop" => &FOLDERID_Desktop,
+                    "Music" => &FOLDERID_Music,
+                    "Videos" => &FOLDERID_Videos,
+                    _ => &windows::Win32::UI::Shell::FOLDERID_Pictures,
+                };
+                super::core_c3b::open_folder_window(&known_folder(id));
+            }
+        },
+        "todo" => {
+            let Some((line, item)) = rest.split_once(':') else { return false };
+            let path = todo_path();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            // The file may have changed since it was drawn: only the very same task is ticked.
+            if let Some(new) = line.parse().ok().and_then(|l| wl::todo_toggle(&text, l, item)) {
+                let _ = write_atomic(&path, &new);
+            }
+        }
+        "todo_edit" => edit_text(&todo_path(), "# One task per line. Click a task on the desktop to tick it off.\r\n- [ ] My first task\r\n"),
+        "sticky_edit" => edit_text(&sticky_path(), ""),
+        "calendar" => run_or_panel_calendar(),
+        "notifs" => super::notch::notch_open_notifications(),
+        "weather_city" => open_aether_settings(Some("--page=widgets")),
+        "weather_open" => feed_refresh(Feed::Weather),
+        "tog" => match rest {
+            "wifi" => {
+                super::qs::rad_start(1, RAD_WIFI.get() != 1);
+            }
+            "bt" => {
+                super::qs::rad_start(3, super::qs::RAD_BT.get() != 1);
+            }
+            "night" => {
+                super::nightlight::toggle();
+            }
+            "dark" => {
+                super::qs::QS_DARK.set(dark_now());
+                super::qs::qs_toggle_dark();
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn run_or_panel_calendar() {
+    // The calendar panel belongs to the shell; the standalone widget host has none.
+    if !FLY.get().0.is_null() {
+        let mon = super::monitors::target_monitor().monitor;
+        super::panel::panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - bar_h() - s(MARGIN_B as f32));
+    } else {
+        run_own("aetherclock.exe", None);
+    }
+}

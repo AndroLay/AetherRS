@@ -329,7 +329,6 @@ pub fn panel_close() {
     // halaman milik panel dibuang dari RAM 3 detik kemudian
     trim_soon();
     if close_fullscreen_peek {
-        base_update(false);
     }
     // pil atas kembali bila tidak ada lagi yang menutupinya
     apply_pills(false);

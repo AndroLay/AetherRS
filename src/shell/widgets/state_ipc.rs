@@ -1,7 +1,7 @@
 ﻿// AetherRS Desktop Widgets Host (`widgets.rs`).
 //
 // Powered by the zero-dependency `aether-widget-sdk` crate:
-// - Hosts 7 native built-in widgets (`system`, `calendar`, `clock`, `agenda`, `battery`, `notes`, `shortcuts`)
+// - Hosts the native widgets listed in `BUILTIN_WIDGETS`,
 //   plus unlimited external community widgets published over `\\.\pipe\aether-widgets`.
 // - Lazily creates Win32 layered HWNDs only for enabled widgets (disabled widgets consume 0 HWNDs & 0 RAM).
 // - Renders declarative `WidgetNode` trees natively in Direct2D with per-widget surface, opacity,
@@ -44,20 +44,61 @@ pub struct BuiltinWidgetDef {
     pub label: &'static str,
     pub default_enabled: bool,
     pub size: WidgetSize,
+    pub cat: Cat,
+    pub glyph: u16,
+    pub desc: &'static str,
+}
+
+/// Gallery sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cat {
+    Clock,
+    Calendar,
+    System,
+    Work,
+    Media,
+    World,
 }
 
 pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
-    BuiltinWidgetDef { id: "system", label: "System Monitor", default_enabled: true, size: WidgetSize::Custom(300, 138) },
-    BuiltinWidgetDef { id: "calendar", label: "Monthly Calendar", default_enabled: true, size: WidgetSize::Custom(300, 234) },
-    BuiltinWidgetDef { id: "media", label: "Now Playing", default_enabled: false, size: WidgetSize::Custom(316, 154) },
-    BuiltinWidgetDef { id: "clock", label: "Digital & World Clock", default_enabled: false, size: WidgetSize::Custom(300, 142) },
-    BuiltinWidgetDef { id: "agenda", label: "Upcoming Agenda", default_enabled: false, size: WidgetSize::Custom(316, 214) },
-    BuiltinWidgetDef { id: "battery", label: "Battery & Power", default_enabled: false, size: WidgetSize::Custom(280, 132) },
-    BuiltinWidgetDef { id: "notes", label: "Quick Notes", default_enabled: false, size: WidgetSize::Custom(300, 186) },
-    BuiltinWidgetDef { id: "shortcuts", label: "Quick Launch", default_enabled: false, size: WidgetSize::Custom(300, 152) },
+    BuiltinWidgetDef { id: "clock", label: "Digital Clock", default_enabled: false, size: WidgetSize::Custom(300, 142), cat: Cat::Clock, glyph: 0xE823, desc: "Time, date and time zone" },
+    BuiltinWidgetDef { id: "analog", label: "Analog Clock", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Clock, glyph: 0xE917, desc: "A clock face with a second hand" },
+    BuiltinWidgetDef { id: "worldclock", label: "World Clocks", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Clock, glyph: 0xE909, desc: "Four cities at a glance" },
+    BuiltinWidgetDef { id: "timer", label: "Focus Timer", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Clock, glyph: 0xE916, desc: "Start and pause a focus session" },
+    BuiltinWidgetDef { id: "calendar", label: "Monthly Calendar", default_enabled: true, size: WidgetSize::Custom(300, 234), cat: Cat::Calendar, glyph: 0xE787, desc: "The whole month" },
+    BuiltinWidgetDef { id: "today", label: "Today", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Calendar, glyph: 0xE8BF, desc: "Date and your next event" },
+    BuiltinWidgetDef { id: "week", label: "This Week", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Calendar, glyph: 0xE8C0, desc: "The next seven days" },
+    BuiltinWidgetDef { id: "agenda", label: "Upcoming Agenda", default_enabled: false, size: WidgetSize::Custom(316, 214), cat: Cat::Calendar, glyph: 0xE8FD, desc: "Events from your calendars" },
+    BuiltinWidgetDef { id: "nextup", label: "Up Next", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Calendar, glyph: 0xE121, desc: "Time until your next event" },
+    BuiltinWidgetDef { id: "year", label: "Year Progress", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Calendar, glyph: 0xE9D2, desc: "One dot for every day" },
+    BuiltinWidgetDef { id: "system", label: "System Monitor", default_enabled: true, size: WidgetSize::Custom(300, 138), cat: Cat::System, glyph: 0xE9D9, desc: "CPU, memory and GPU" },
+    BuiltinWidgetDef { id: "cpu", label: "CPU", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE950, desc: "Processor load with a graph" },
+    BuiltinWidgetDef { id: "memory", label: "Memory", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xEEA0, desc: "Memory use with a graph" },
+    BuiltinWidgetDef { id: "gpu", label: "GPU", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE7F4, desc: "Graphics load with a graph" },
+    BuiltinWidgetDef { id: "network", label: "Network", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::System, glyph: 0xEC05, desc: "Download and upload speed" },
+    BuiltinWidgetDef { id: "storage", label: "Storage", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::System, glyph: 0xEDA2, desc: "Free space on your disks" },
+    BuiltinWidgetDef { id: "battery", label: "Battery & Power", default_enabled: false, size: WidgetSize::Custom(280, 132), cat: Cat::System, glyph: 0xE83F, desc: "Charge level and power state" },
+    BuiltinWidgetDef { id: "batteryring", label: "Battery Ring", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xEBA6, desc: "Charge as a ring" },
+    BuiltinWidgetDef { id: "pc", label: "This PC", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE977, desc: "Time since the last restart" },
+    BuiltinWidgetDef { id: "todo", label: "To Do", default_enabled: false, size: WidgetSize::Custom(316, 214), cat: Cat::Work, glyph: 0xE73A, desc: "Tick tasks off on the desktop" },
+    BuiltinWidgetDef { id: "notes", label: "Quick Notes", default_enabled: false, size: WidgetSize::Custom(300, 186), cat: Cat::Work, glyph: 0xE70B, desc: "The notes from the notch" },
+    BuiltinWidgetDef { id: "sticky", label: "Sticky Note", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Work, glyph: 0xE70F, desc: "One yellow note" },
+    BuiltinWidgetDef { id: "shortcuts", label: "Quick Launch", default_enabled: false, size: WidgetSize::Custom(300, 152), cat: Cat::Work, glyph: 0xE71D, desc: "Buttons for AetherRS tools" },
+    BuiltinWidgetDef { id: "folders", label: "Folders", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Work, glyph: 0xE8B7, desc: "Jump to your folders" },
+    BuiltinWidgetDef { id: "recent", label: "Recent Files", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Work, glyph: 0xE81C, desc: "The last files you opened" },
+    BuiltinWidgetDef { id: "bin", label: "Recycle Bin", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Work, glyph: 0xE74D, desc: "How full the bin is" },
+    BuiltinWidgetDef { id: "notifs", label: "Notifications", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Work, glyph: 0xEA8F, desc: "The three latest" },
+    BuiltinWidgetDef { id: "media", label: "Now Playing", default_enabled: false, size: WidgetSize::Custom(316, 154), cat: Cat::Media, glyph: 0xE8D6, desc: "Song, lyrics and controls" },
+    BuiltinWidgetDef { id: "mini", label: "Mini Player", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Media, glyph: 0xE768, desc: "Cover art with one button" },
+    BuiltinWidgetDef { id: "photo", label: "Photos", default_enabled: false, size: WidgetSize::Custom(316, 316), cat: Cat::Media, glyph: 0xE8B9, desc: "Pictures from your folder" },
+    BuiltinWidgetDef { id: "sound", label: "Sound", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Media, glyph: 0xE767, desc: "Volume and mute" },
+    BuiltinWidgetDef { id: "toggles", label: "Quick Controls", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Media, glyph: 0xE713, desc: "Wi-Fi, Bluetooth, night light, dark mode" },
+    BuiltinWidgetDef { id: "weather", label: "Weather", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE753, desc: "Now and the next five days" },
+    BuiltinWidgetDef { id: "moon", label: "Moon Phase", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::World, glyph: 0xE708, desc: "Tonight's moon" },
+    BuiltinWidgetDef { id: "quote", label: "Daily Thought", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE8BD, desc: "A short line every day" },
 ];
 
-pub const BUILTIN_IDS: &[&str] = &["system", "calendar", "media", "clock", "agenda", "battery", "notes", "shortcuts"];
+pub const BUILTIN_IDS: &[&str] = &["clock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda", "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery", "batteryring", "pc", "todo", "notes", "sticky", "shortcuts", "folders", "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "moon", "quote"];
 
 /// Command ID base for the shared "Desktop widgets" context submenu (used by `desk_icons.rs` and `wg_menu`).
 pub const WG_DESK_CMD_BASE: i32 = 4200;
@@ -72,7 +113,8 @@ const CMD_DESK_RESET_ALL: i32 = WG_DESK_CMD_BASE + 5;
 const CMD_DESK_PRESET_MIN: i32 = WG_DESK_CMD_BASE + 6;
 const CMD_DESK_PRESET_PROD: i32 = WG_DESK_CMD_BASE + 7;
 const CMD_DESK_PRESET_POWER: i32 = WG_DESK_CMD_BASE + 8;
-const CMD_DESK_WIDGET_FIRST: i32 = WG_DESK_CMD_BASE + 20; // up to 30 built-in + external widgets
+const CMD_DESK_ADD: i32 = WG_DESK_CMD_BASE + 9;
+const CMD_DESK_WIDGET_FIRST: i32 = WG_DESK_CMD_BASE + 20; // index into `all_widget_entries`
 
 /// Preset accent swatch palette for quick right-click customization.
 const ACCENT_PRESETS: &[(&str, Option<u32>)] = &[
@@ -156,18 +198,21 @@ fn ipc_queue() -> &'static Mutex<Vec<WidgetEnvelope>> {
     IPC_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+const PREVIEW_SLOT: usize = MAX_WIDGET_SLOTS;
+
 fn ensure_slot_vecs() {
     let mut ids = SLOT_IDS.borrow_mut();
     if ids.len() < MAX_WIDGET_SLOTS {
         ids.resize(MAX_WIDGET_SLOTS, None);
     }
     let mut hits = SLOT_HITS.borrow_mut();
-    if hits.len() < MAX_WIDGET_SLOTS {
-        hits.resize_with(MAX_WIDGET_SLOTS, Vec::new);
+    // One more than the slots: the gallery draws its previews into `PREVIEW_SLOT`.
+    if hits.len() <= PREVIEW_SLOT {
+        hits.resize_with(PREVIEW_SLOT + 1, Vec::new);
     }
     let mut bg = SLOT_BG_ACT.borrow_mut();
-    if bg.len() < MAX_WIDGET_SLOTS {
-        bg.resize(MAX_WIDGET_SLOTS, None);
+    if bg.len() <= PREVIEW_SLOT {
+        bg.resize(PREVIEW_SLOT + 1, None);
     }
 }
 
@@ -358,6 +403,19 @@ fn widget_covered(p: &Pill) -> bool {
     fg.left <= p.x && fg.top <= p.y && fg.right >= p.x + p.w && fg.bottom >= p.y + p.ht
 }
 
+/// Tick once a second only while something on screen moves every second.
+fn second_timer() {
+    static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+    let want = wg_visible("analog") || (super::notch::focus_view().0 == 1 && wg_visible("timer"));
+    if want != ON.replace(want) {
+        if want {
+            set_timer(T_WGSEC, 1000);
+        } else {
+            kill_timer(T_WGSEC);
+        }
+    }
+}
+
 /// Enable/pause `T_SYSW` sampling depending on whether the System Monitor widget is visible and uncovered,
 /// and lazily launch the external widget Named Pipe listener when desktop widgets are enabled.
 pub fn widgets_visibility() {
@@ -365,8 +423,8 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let p = PILLS.borrow()[P_SYS as usize];
-    let on = !p.h.0.is_null() && p.shown && !widget_covered(&p);
+    let on = SAMPLED.iter().any(|id| wg_visible(id));
+    second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);
         sys_sample();
@@ -445,24 +503,38 @@ fn invalidate_widget_by_id(target_id: &str) {
 
 /// Repaint clock/calendar/agenda widgets only if enabled, shown, and uncovered.
 pub fn widgets_on_clock_tick() {
-    invalidate_widget_by_id("clock");
-    invalidate_widget_by_id("agenda");
+    for id in ["clock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc"] {
+        invalidate_widget_by_id(id);
+    }
 }
 
 /// Repaint battery and notes widgets on slow 10s status ticks when visible and uncovered.
 pub fn widgets_on_status_tick() {
-    invalidate_widget_by_id("battery");
-    invalidate_widget_by_id("notes");
+    for id in ["battery", "batteryring", "notes", "todo", "sticky", "notifs", "toggles", "timer"] {
+        invalidate_widget_by_id(id);
+    }
+    for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Photo, Feed::Weather] {
+        if wg_visible(f.widget()) {
+            feed_want(f);
+        }
+    }
+    second_timer();
+}
+
+/// Wi-Fi or Bluetooth was switched, or its state was read.
+pub fn widgets_on_radio() {
+    invalidate_widget_by_id("toggles");
 }
 
 /// Repaint calendar and agenda widgets immediately when iCal feeds finish syncing.
 pub fn widgets_on_calsync() {
-    invalidate_widget_by_id("calendar");
-    invalidate_widget_by_id("agenda");
+    for id in ["calendar", "agenda", "today", "week", "nextup"] {
+        invalidate_widget_by_id(id);
+    }
 }
 
 // ============================================================================
-// External SDK Named Pipe Server (`\\.\pipe\aether-widgets`) â€” 0% Idle CPU
+// External SDK Named Pipe Server (`\\.\pipe\aether-widgets`) — 0% Idle CPU
 // ============================================================================
 
 /// Start the blocking Named Pipe listener thread once when desktop widgets are enabled.
@@ -553,6 +625,7 @@ fn widget_pipe_loop() {
 
 /// Process queued external SDK widget envelopes on the UI thread (`WM_W12_WIDGET_IPC`).
 pub fn widgets_handle_ipc() {
+    feeds_deliver();
     let batch: Vec<WidgetEnvelope> = match ipc_queue().lock() {
         Ok(mut q) => q.drain(..).collect(),
         Err(_) => return,

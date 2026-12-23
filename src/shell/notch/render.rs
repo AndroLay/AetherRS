@@ -2450,7 +2450,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 nt_inval();
             }
             if NT_STATE.get() == NT_PEEK || NT_STATE.get() == NT_HUD {
-                // cursor left: disappears Â±1 second later
+                // cursor left: disappears ±1 second later
                 let _ = unsafe { SetTimer(Some(h), 2, if NT_HOVER_PEEK.get() { 500 } else { 1200 }, None) };
             }
             return LRESULT(0);
@@ -2730,6 +2730,13 @@ pub fn notch_sync() {
 }
 
 // Notch shortcut: open or close the island (w12notch.inc:1209-1214).
+/// Open the notch on its notification list.
+pub fn notch_open_notifications() {
+    if !NT_WND.get().0.is_null() && NT_SHOWN.get() {
+        nt_open(NTT_NOTIF);
+    }
+}
+
 pub fn notch_hotkey() {
     if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return;

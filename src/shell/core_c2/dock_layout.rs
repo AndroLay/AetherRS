@@ -1,4 +1,4 @@
-﻿// Sumber: aethershell.cpp:1330â€“2635 (owner C2: media, item dan pil, mica, gambar pil).
+﻿// Sumber: aethershell.cpp:1330–2635 (owner C2: media, item dan pil, mica, gambar pil).
 // Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Stub lintas-owner sudah diganti fungsi pub (widgets.rs, notch.rs).
 
 use super::prelude::*;
@@ -16,7 +16,7 @@ use super::core_c1::{decode_art_bytes, icon_free, kill_timer, s, set_timer, sf, 
 use super::media_worker;
 use super::notch::notch_invalidate;
 use super::state::{
-    ART_PX, BAR_H, BAR_H_SMALL, G_COUNT, MAXITEMS, MAXPILLS, MODE, MODE_DOCK, MSG, NITEMS, P_CAL, P_SYS,
+    ART_PX, BAR_H, BAR_H_SEG, BAR_H_SMALL, G_COUNT, MAXITEMS, MAXPILLS, MODE, MODE_DOCK, MSG, NITEMS, P_CAL, P_SYS,
     SLOT, SLOT_SMALL, SMALL, TRAY_SLOT, TRAY_SLOT_SMALL, T_MEDIA, WG_SCALE,
 };
 use super::core_c1::{measure_text, APPS, SEARCH, TRAY_CLOCK};
@@ -100,7 +100,7 @@ macro_rules! nv2 {
     }};
 }
 
-// ---- tipe item dan pil (aethershell.cpp:1483â€“1484) ----
+// ---- tipe item dan pil (aethershell.cpp:1483–1484) ----
 
 /// Sumber: `struct Item` (:1483). Field `type` (kata kunci Rust) menjadi `ty`.
 #[derive(Clone, Copy, Default)]
@@ -154,7 +154,7 @@ pub fn pills_ensure() {
     }
 }
 
-// ---- media (aethershell.cpp:1330â€“1475) ----
+// ---- media (aethershell.cpp:1330–1475) ----
 
 /// Sumber: `static int s_lines` di MediaLog (:1456).
 static S_LINES: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -350,7 +350,7 @@ pub fn media_seek(frac: f32) {
     media_worker::send(media_worker::Cmd::Seek(frac));
 }
 
-// ---- widget dan ukuran dok (aethershell.cpp:1507â€“1526) ----
+// ---- widget dan ukuran dok (aethershell.cpp:1507–1526) ----
 
 /// Widget slot index (`0..MAX_WIDGET_SLOTS`) for pill `pi`, or `-1` if not a desktop widget.
 pub fn wg_idx(pi: i32) -> i32 {
@@ -373,6 +373,8 @@ pub fn bar_h() -> i32 {
         BAR_H_SMALL
     } else if MODE.get() == MODE_DOCK {
         60
+    } else if MODE.get() == MODE_SEGMENTED {
+        BAR_H_SEG
     } else {
         BAR_H
     };
@@ -383,7 +385,7 @@ pub fn bar_h() -> i32 {
 pub fn slot_w() -> f32 {
     let v: i32 = if SMALL.get() {
         SLOT_SMALL
-    } else if MODE.get() == MODE_DOCK {
+    } else if MODE.get() != MODE_CLASSIC {
         48
     } else {
         SLOT
@@ -397,13 +399,15 @@ pub fn tray_w() -> f32 {
         TRAY_SLOT_SMALL
     } else if MODE.get() == MODE_DOCK {
         36
+    } else if MODE.get() == MODE_SEGMENTED {
+        33
     } else {
         TRAY_SLOT
     };
     sf(v as f32)
 }
 
-// ---- tata letak dok dan pil (aethershell.cpp:1527â€“1722) ----
+// ---- tata letak dok dan pil (aethershell.cpp:1527–1722) ----
 
 /// Sumber: `g_nsep` (:1488). Jumlah garis pemisah dok yang dipasang `place_bottom`.
 pub static NSEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));

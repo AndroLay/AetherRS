@@ -58,39 +58,36 @@ fn sync_scales_from_board() {
 
 fn assign_slots() {
     ensure_slot_vecs();
-    let mut ids = SLOT_IDS.borrow_mut();
-    for s in ids.iter_mut() {
-        *s = None;
+    let wanted: Vec<String> = {
+        let board = BOARD.borrow();
+        let on = |id: &str, def: bool| board.get(id).map_or(def, |p| p.enabled);
+        BUILTIN_WIDGETS
+            .iter()
+            .filter(|d| d.id != "system" && d.id != "calendar" && on(d.id, d.default_enabled))
+            .map(|d| d.id.to_string())
+            .chain(EXTERNAL_SPECS.borrow().iter().filter(|e| on(&e.id, true)).map(|e| e.id.clone()))
+            .collect()
+    };
+    {
+        let mut ids = SLOT_IDS.borrow_mut();
+        ids[0] = Some("system".to_string());
+        ids[1] = Some("calendar".to_string());
+        // A widget keeps its window: adding or removing one leaves the others alone.
+        for s in ids.iter_mut().skip(2) {
+            if s.as_ref().is_some_and(|id| !wanted.contains(id)) {
+                *s = None;
+            }
+        }
+        for id in &wanted {
+            if ids.iter().any(|s| s.as_ref() == Some(id)) {
+                continue;
+            }
+            match ids.iter_mut().skip(2).find(|s| s.is_none()) {
+                Some(free) => *free = Some(id.clone()),
+                None => break, // every slot is in use; `wg_add` says so before it gets here
+            }
+        }
     }
-    ids[0] = Some("system".to_string());
-    ids[1] = Some("calendar".to_string());
-
-    let mut next = 2usize;
-    let board = BOARD.borrow();
-    // Assign remaining built-ins when enabled.
-    for def in BUILTIN_WIDGETS.iter().skip(2) {
-        if next >= MAX_WIDGET_SLOTS {
-            break;
-        }
-        if board.get(def.id).map_or(def.default_enabled, |p| p.enabled) {
-            ids[next] = Some(def.id.to_string());
-            next += 1;
-        }
-    }
-    // Assign external SDK widgets when enabled.
-    let exts = EXTERNAL_SPECS.borrow();
-    for spec in exts.iter() {
-        if next >= MAX_WIDGET_SLOTS {
-            break;
-        }
-        if board.get(&spec.id).map_or(true, |p| p.enabled) {
-            ids[next] = Some(spec.id.clone());
-            next += 1;
-        }
-    }
-    drop(exts);
-    drop(board);
-    drop(ids);
     sync_scales_from_board();
 }
 
@@ -164,6 +161,15 @@ fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
 pub fn widgets_on_settings_reload() {
     widgets_load();
     relayout();
+    // The weather city or the photo folder may be another one now.
+    for f in [Feed::Weather, Feed::Photo] {
+        if wg_visible(f.widget()) {
+            feed_refresh(f);
+        }
+    }
+    for id in ["weather", "worldclock"] {
+        invalidate_widget_by_id(id);
+    }
 }
 
 fn base_size_for_id(id: &str) -> (i32, i32) {

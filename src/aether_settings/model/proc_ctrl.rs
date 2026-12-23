@@ -423,7 +423,7 @@ pub fn run_action(a: Act) -> String {
             } else {
                 open(&feeds.to_string_lossy());
             }
-            "calendars.txt opened â€” paste Google/Outlook/iCloud .ics URL and save".into()
+            "calendars.txt opened — paste Google/Outlook/iCloud .ics URL and save".into()
         }
         Act::SyncCalendars => {
             if notify_shell() {
@@ -467,32 +467,32 @@ pub fn run_action(a: Act) -> String {
             } else {
                 open(&ini.to_string_lossy());
             }
-            "widgets.ini opened â€” save changes and reload settings".into()
+            "widgets.ini opened — save changes and reload settings".into()
         }
         Act::ApplyWidgetPreset(preset) => {
             let ini = dir.join("widgets.ini");
-            let all_ids = ["system", "calendar", "clock", "agenda", "battery", "notes", "shortcuts"];
+            let all_ids = crate::shell::widgets::BUILTIN_IDS;
             let mut board = match std::fs::read_to_string(&ini) {
                 Ok(text) => crate::widget_sdk::WidgetBoard::parse_ini(&text),
                 Err(_) => crate::widget_sdk::WidgetBoard::new(),
             };
             let msg = match preset {
                 "minimal" => {
-                    board.apply_preset(crate::widget_sdk::LayoutPreset::Minimal, &all_ids);
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Minimal, all_ids);
                     "Applied Minimal widget layout"
                 }
                 "productivity" => {
-                    board.apply_preset(crate::widget_sdk::LayoutPreset::Productivity, &all_ids);
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Productivity, all_ids);
                     "Applied Productivity widget layout"
                 }
                 "power" => {
-                    board.apply_preset(crate::widget_sdk::LayoutPreset::Power, &all_ids);
+                    board.apply_preset(crate::widget_sdk::LayoutPreset::Power, all_ids);
                     "Applied Power widget layout"
                 }
                 _ => {
                     board = crate::widget_sdk::WidgetBoard::new();
-                    for (i, id) in all_ids.iter().enumerate() {
-                        board.ensure(id, i < 2);
+                    for d in crate::shell::widgets::BUILTIN_WIDGETS {
+                        board.ensure(d.id, d.default_enabled);
                     }
                     "Desktop widget layout reset to defaults"
                 }
@@ -698,9 +698,9 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
                 if mode == ModuleMode::Replace {
                     let closed = close_cabinet_windows();
                     if closed > 0 {
-                        format!("File Explorer On (AetherRS only) Â· closed {closed} Windows Explorer window(s)")
+                        format!("File Explorer On (AetherRS only) · closed {closed} Windows Explorer window(s)")
                     } else {
-                        "File Explorer On (AetherRS only â€” replaces Windows Explorer)".into()
+                        "File Explorer On (AetherRS only — replaces Windows Explorer)".into()
                     }
                 } else {
                     "File Explorer On (Side by Side with Windows Explorer)".into()
@@ -708,9 +708,9 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
             } else {
                 let closed = close_windows_for_exe("aetherfiles.exe");
                 if closed > 0 {
-                    "File Explorer Off Â· switched to Windows Explorer & closed AetherRS Files".into()
+                    "File Explorer Off · switched to Windows Explorer & closed AetherRS Files".into()
                 } else {
-                    "File Explorer Off Â· using Windows File Explorer".into()
+                    "File Explorer Off · using Windows File Explorer".into()
                 }
             }
         }
@@ -723,9 +723,9 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
                 if mode == ModuleMode::Replace {
                     let closed = stop_windows_counterparts(a);
                     if closed > 0 {
-                        format!("{} On (AetherRS only) Â· closed Windows counterpart to save RAM", a.label())
+                        format!("{} On (AetherRS only) · closed Windows counterpart to save RAM", a.label())
                     } else {
-                        format!("{} On (AetherRS only â€” replaces Windows app)", a.label())
+                        format!("{} On (AetherRS only — replaces Windows app)", a.label())
                     }
                 } else {
                     format!("{} On (Side by Side with Windows app)", a.label())
@@ -733,9 +733,9 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
             } else {
                 let closed = close_windows_for_exe(a.aether_exe());
                 if closed > 0 {
-                    format!("{} Off Â· switched to Windows app & closed AetherRS process", a.label())
+                    format!("{} Off · switched to Windows app & closed AetherRS process", a.label())
                 } else {
-                    format!("{} Off Â· using built-in Windows app", a.label())
+                    format!("{} Off · using built-in Windows app", a.label())
                 }
             }
         }
@@ -759,7 +759,7 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
                     start_aether_side_by_side(&dir)
                 }
             } else {
-                format!("Shell mode set to {} â€” turn switch On to start", mode.label())
+                format!("Shell mode set to {} — turn switch On to start", mode.label())
             }
         }
         ModuleId::Files => {
@@ -769,7 +769,7 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
             if on && mode == ModuleMode::Replace {
                 let closed = close_cabinet_windows();
                 if closed > 0 {
-                    return format!("File Explorer: AetherRS only Â· closed {closed} Windows Explorer window(s)");
+                    return format!("File Explorer: AetherRS only · closed {closed} Windows Explorer window(s)");
                 }
             }
             if on {
@@ -787,7 +787,7 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
             if on && mode == ModuleMode::Replace {
                 let closed = stop_windows_counterparts(a);
                 if closed > 0 {
-                    return format!("{}: AetherRS only Â· closed Windows counterpart to save RAM", a.label());
+                    return format!("{}: AetherRS only · closed Windows counterpart to save RAM", a.label());
                 }
             }
             if on {
@@ -833,7 +833,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             sync_startup_if_enabled();
             let _ = set_governor_running(true, &dir);
             let _ = start_aether_shell(&dir);
-            "Max RAM Saver applied Â· AetherRS replaces Explorer, background hosts & built-in apps".into()
+            "Max RAM Saver applied · AetherRS replaces Explorer, background hosts & built-in apps".into()
         }
         1 => {
             let _ = store.set("shell", "shell_mode", Some("sidebyside"));
@@ -847,7 +847,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             crate::apps::sync();
             sync_startup_if_enabled();
             let _ = start_aether_side_by_side(&dir);
-            "Side by Side applied Â· AetherRS runs alongside Windows Explorer & built-in apps".into()
+            "Side by Side applied · AetherRS runs alongside Windows Explorer & built-in apps".into()
         }
         _ => {
             let (stopped, _) = stop_all_aether_processes(&dir, true);
@@ -856,7 +856,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
                 let _ = store.set("apps", a.key(), Some("0"));
             }
             crate::apps::sync();
-            format!("Windows 11 Only applied Â· restored Windows 11 desktop first & stopped {stopped} process(es)")
+            format!("Windows 11 Only applied · restored Windows 11 desktop first & stopped {stopped} process(es)")
         }
     }
 }
@@ -1017,7 +1017,7 @@ fn startup_enabled() -> bool {
 fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     if !enable {
         if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
-            return "Start with Windows: Off â€” AetherRS only runs when you turn it on here".into();
+            return "Start with Windows: Off — AetherRS only runs when you turn it on here".into();
         }
         return "Start with Windows is already Off".into();
     }
@@ -1285,9 +1285,9 @@ fn stop_all_aether_safely(dir: &Path) -> String {
         "started Windows 11 Explorer"
     };
     if stopped == 0 {
-        format!("{desk} Â· AetherRS is already stopped")
+        format!("{desk} · AetherRS is already stopped")
     } else {
-        format!("{desk} Â· stopped {stopped} AetherRS process(es)")
+        format!("{desk} · stopped {stopped} AetherRS process(es)")
     }
 }
 
@@ -1389,7 +1389,7 @@ fn set_governor_running(enable: bool, dir: &Path) -> String {
     if !enable {
         let _ = terminate_by_name("aethergov.exe");
         let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
-        return "Resource Governor: Off Â· normal Windows process priorities restored".into();
+        return "Resource Governor: Off · normal Windows process priorities restored".into();
     }
     let store = Store::new();
     if store.get("governor", "profile").is_some_and(|v| v.trim().eq_ignore_ascii_case("off")) {

@@ -305,6 +305,8 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
                     let _ = net_update();
                     widgets_on_status_tick();
                 }
+                T_SYSW => super::widgets::widgets_on_sample(),
+                T_WGSEC => super::widgets::widgets_on_second(),
                 T_TRIM => {
                     kill_timer(T_TRIM);
                     unsafe {
@@ -340,11 +342,32 @@ pub fn run_standalone_widgets() -> i32 {
         send_exit_to(WIDGETS_CLS);
         return 0;
     }
-    if full_shell_running() {
+    #[cfg(debug_assertions)]
+    if let Some(i) = args.iter().position(|a| a == "--preview") {
+        if !init_d2d_runtime() {
+            return 1;
+        }
+        load_settings();
+        let light = args.iter().any(|a| a == "--light");
+        THEME_PREF.set(if light { 2 } else { 1 });
+        load_theme();
+        create_formats();
+        super::widgets::widgets_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
+        super::overlay::switcher_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
+        return 0;
+    }
+    #[cfg(debug_assertions)]
+    if args.iter().any(|a| a == "--selftest-windows") {
+        super::overlay::selftest_windows();
+        return 0;
+    }
+    // The self-test runs on a desktop of its own, next to the running shell.
+    let selftest = cfg!(debug_assertions) && args.iter().any(|a| a == "--selftest");
+    if !selftest && full_shell_running() {
         return 0;
     }
     let mtx = unsafe { CreateMutexW(None, false, w!("AetherRSWidgetsStandalone")) }.ok();
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    if !selftest && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
     }
     if !init_d2d_runtime() {
@@ -378,6 +401,26 @@ pub fn run_standalone_widgets() -> i32 {
     clock_update();
     net_update();
     battery_update();
+    #[cfg(debug_assertions)]
+    if selftest {
+        let pump = |ms: u64| {
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            let mut m = MSG::default();
+            while std::time::Instant::now() < end {
+                while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        };
+        let a = super::widgets::widgets_selftest(&pump);
+        let b = super::overlay::switcher_selftest(&pump);
+        println!("{}", if a && b { "ALL OK" } else { "FAILED" });
+        return if a && b { 0 } else { 1 };
+    }
     let mon = super::monitors::target_monitor().monitor;
     widgets_place((mon.right - mon.left).max(640), (mon.bottom - mon.top).max(480));
     widgets_visibility();

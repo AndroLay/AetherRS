@@ -315,15 +315,15 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
 }
 
 // ---------------------------------------------------------------------------
-// Mica(b): tangkapan layar penuh dan posisi jendela (C++ 2166â€“2261)
+// Mica(b): tangkapan layar penuh dan posisi jendela (C++ 2166–2261)
 // ---------------------------------------------------------------------------
 
-/// `(HANDLE)(INT_PTR)(v)` untuk `SetPropW` (C++ 2250â€“2251). Hanya penanda bilangan bulat.
+/// `(HANDLE)(INT_PTR)(v)` untuk `SetPropW` (C++ 2250–2251). Hanya penanda bilangan bulat.
 fn prop_value(v: i32) -> HANDLE {
     HANDLE((v as isize) as *mut std::ffi::c_void)
 }
 
-/// Salin piksel DIB 32-bit hasil `StretchBlt` dari layar (C++ 2173â€“2196). `None` bila gagal.
+/// Salin piksel DIB 32-bit hasil `StretchBlt` dari layar (C++ 2173–2196). `None` bila gagal.
 /// Deviasi: C++ mengolah piksel DIB di tempat; port menyalinnya ke `Vec`, lalu DIB dibebaskan.
 fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
     unsafe {
@@ -394,7 +394,7 @@ fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
     }
 }
 
-/// `MicaCaptureFullscreen` (C++ 2166â€“2235): ambil wallpaper dari layar penuh sebagai kaca.
+/// `MicaCaptureFullscreen` (C++ 2166–2235): ambil wallpaper dari layar penuh sebagai kaca.
 /// `true` bila kaca diganti. Dipanggil saat mode layar penuh aktif.
 pub fn mica_capture_fullscreen() -> bool {
     if !super::core_c1::glass_wanted() {
@@ -441,7 +441,7 @@ pub fn mica_capture_fullscreen() -> bool {
     let Ok(captured) = src else {
         return false;
     };
-    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc) lalu ganti sumber (C++ 2216â€“2224).
+    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc) lalu ganti sumber (C++ 2216–2224).
     MICA_BR.replace(None);
     MICA_BMP.replace(None);
     MICA_SRC.replace(Some(captured));
@@ -457,7 +457,7 @@ pub fn mica_capture_fullscreen() -> bool {
     true
 }
 
-/// `MicaRestoreWallpaper` (C++ 2237â€“2243): kembalikan kaca dari wallpaper setelah layar penuh selesai.
+/// `MicaRestoreWallpaper` (C++ 2237–2243): kembalikan kaca dari wallpaper setelah layar penuh selesai.
 pub fn mica_restore_wallpaper() {
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
         return;
@@ -467,7 +467,7 @@ pub fn mica_restore_wallpaper() {
     apply_wallpaper_surface_tint();
 }
 
-/// `MicaBegin` (C++ 2246â€“2252): catat posisi layar jendela yang sedang dirender.
+/// `MicaBegin` (C++ 2246–2252): catat posisi layar jendela yang sedang dirender.
 pub fn mica_begin(h: HWND, wr: &RECT) {
     MICA_ORG.set(POINT {
         x: wr.left,
@@ -479,7 +479,7 @@ pub fn mica_begin(h: HWND, wr: &RECT) {
     }
 }
 
-/// `MicaMoved` (C++ 2255â€“2261): jendela pindah dari posisi render terakhir, jadi gambar ulang.
+/// `MicaMoved` (C++ 2255–2261): jendela pindah dari posisi render terakhir, jadi gambar ulang.
 pub fn mica_moved(h: HWND, lp: LPARAM) {
     if !GLASS_OK.get() || lp.0 == 0 {
         return;
@@ -502,7 +502,7 @@ pub fn mica_moved(h: HWND, lp: LPARAM) {
 }
 
 // ---------------------------------------------------------------------------
-// Sisa C2 (C++ 2264â€“2634): MicaFill, Surface, TextPair, MediaSourceName, DrawItem, DockRim,
+// Sisa C2 (C++ 2264–2634): MicaFill, Surface, TextPair, MediaSourceName, DrawItem, DockRim,
 // LayerPresent, RenderPill, GlowUpdate, StartAnim, DragTargetX. Ditulis integrator (Tahap B).
 // ---------------------------------------------------------------------------
 
@@ -540,7 +540,7 @@ pub fn path_file_part(p: &str) -> &str {
     }
 }
 
-/// `MicaFill` (C++ 2264â€“2292): isi bentuk dengan wallpaper buram sesuai posisi layarnya.
+/// `MicaFill` (C++ 2264–2292): isi bentuk dengan wallpaper buram sesuai posisi layarnya.
 pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
     if !GLASS_OK.get() {
         return false;
@@ -710,7 +710,7 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     }
 }
 
-/// `Surface` (C++ 2295â€“2332): kaca Mica (bila aktif), lapisan warna, dan garis tepi 1 px.
+/// `Surface` (C++ 2295–2332): kaca Mica (bila aktif), lapisan warna, dan garis tepi 1 px.
 pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
     mica_fill(l, t, r, b, rad);
     fill_rr(l, t, r, b, rad, fill, 1.0);
@@ -759,7 +759,7 @@ pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
     }
 }
 
-/// `TextPair` (C++ 2335â€“2354): dua teks berbeda ukuran pada satu garis dasar ("21.41" besar + "WIB" kecil).
+/// `TextPair` (C++ 2335–2354): dua teks berbeda ukuran pada satu garis dasar ("21.41" besar + "WIB" kecil).
 #[allow(clippy::too_many_arguments)]
 pub fn text_pair(
     a: &str,
@@ -794,7 +794,7 @@ pub fn text_pair(
     }
 }
 
-/// `MediaSourceName` (C++ 2357â€“2371): nama aplikasi sumber media ("Spotify"). Hasil dipotong ke `cch - 1` karakter.
+/// `MediaSourceName` (C++ 2357–2371): nama aplikasi sumber media ("Spotify"). Hasil dipotong ke `cch - 1` karakter.
 pub fn media_source_name(cch: usize) -> String {
     let s = from_wide(&MEDIA.borrow().src);
     if s.is_empty() {
@@ -845,7 +845,7 @@ pub fn media_source_name(cch: usize) -> String {
     out
 }
 
-/// `DrawItem` (C++ 2373â€“2469): gambar satu item bilah (aplikasi, Start, jam, media, ikon tray).
+/// `DrawItem` (C++ 2373–2469): gambar satu item bilah (aplikasi, Start, jam, media, ikon tray).
 pub fn draw_item(idx: i32, h: f32) {
     let (it, prev, next) = {
         let v = ITEMS.borrow();
@@ -1018,7 +1018,7 @@ pub fn draw_item(idx: i32, h: f32) {
     }
 }
 
-/// `DockRim` (C++ 2472â€“2507): kilau bibir dok mengikuti kursor, ditambah pendar lembut di dalam.
+/// `DockRim` (C++ 2472–2507): kilau bibir dok mengikuti kursor, ditambah pendar lembut di dalam.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RimBrushKey {
     gen: i32,
@@ -1104,7 +1104,7 @@ pub fn dock_rim(w: f32, h: f32, rad: f32) {
     }
 }
 
-/// `LayerPresent` (C++ 2510â€“2516): pasang isi DIB bersama (`MEMDC`) ke jendela berlapis. C++ default `alpha` = 255.
+/// `LayerPresent` (C++ 2510–2516): pasang isi DIB bersama (`MEMDC`) ke jendela berlapis. C++ default `alpha` = 255.
 pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     let src = POINT { x: 0, y: 0 };
     let dst = POINT { x: wr.left, y: wr.top };
@@ -1120,7 +1120,7 @@ pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     }
 }
 
-/// `RenderPill` (C++ 2518â€“2574): gambar satu pil (bilah, dok, pil atas, atau widget) ke jendela berlapisnya.
+/// `RenderPill` (C++ 2518–2574): gambar satu pil (bilah, dok, pil atas, atau widget) ke jendela berlapisnya.
 pub fn render_pill(h: HWND, pi: i32) {
     unsafe {
         let _ = RemovePropW(h, w!("w12p"));
@@ -1246,7 +1246,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     layer_present(h, &wr, if widget { wg_st.window_alpha() } else { 255 });
 }
 
-/// `GlowUpdate` (C++ 2579â€“2615): cahaya lembut di belakang dok (jendela berlapis tembus klik di bawah dok).
+/// `GlowUpdate` (C++ 2579–2615): cahaya lembut di belakang dok (jendela berlapis tembus klik di bawah dok).
 pub fn glow_update() {
     let glow = GLOW.get();
     if glow.0.is_null() {
@@ -1317,7 +1317,7 @@ pub fn start_anim() {
     }
 }
 
-/// `DragTargetX` (C++ 2621â€“2634): posisi tujuan item saat aplikasi digeser.
+/// `DragTargetX` (C++ 2621–2634): posisi tujuan item saat aplikasi digeser.
 pub fn drag_target_x(i: i32) -> f32 {
     let items = ITEMS.borrow();
     let xi = |k: i32| items.get(k as usize).map_or(0.0, |it| it.x);

@@ -152,16 +152,6 @@ fn raise_pills() {
 
 // ---------------------------------------------------------------- alas adaptif (aethershell.cpp:4020-4118)
 
-/// Sumber: `g_base`, `g_baseWant`, `g_baseA`, `g_baseFrom`, `g_baseT0` (:4025-4028).
-/// `g_baseT0` (LARGE_INTEGER dari QueryPerformanceCounter) diganti `Instant`; fungsinya sama.
-pub static BASE_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-pub static BASE_WANT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-pub static BASE_A: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-pub static BASE_FROM: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-pub static BASE_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
-/// Sumber: `enum { BASE_MS = 170 }` (:4029).
-pub const BASE_MS: f64 = 170.0;
-
 /// Sumber: `ZoomedOnPrimary` (:4031). Jendela maksimal yang terlihat, tidak tercloak, di monitor utama.
 pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
     if w.0.is_null() {
@@ -187,180 +177,6 @@ pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
         let center = POINT { x: (tmon.left + tmon.right) / 2, y: (tmon.top + tmon.bottom) / 2 };
         MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST)
     }
-}
-
-/// Sumber: `BaseRender` (:4040). Menggambar alas kaca, lalu menampilkannya dengan alfa smoothstep dari `BASE_A`.
-fn base_render() {
-    let base = BASE_WND.get();
-    if base.0.is_null() {
-        return;
-    }
-    let Some(rt) = RT.borrow().as_ref().cloned() else {
-        return;
-    };
-    let mon = super::monitors::target_monitor().monitor;
-    let sw = (mon.right - mon.left).max(1);
-    let rh = reserve_h();
-    let wr = RECT { left: mon.left, top: mon.bottom - rh, right: mon.right, bottom: mon.bottom };
-    ensure_mem(sw, rh);
-    let br = RECT { left: 0, top: 0, right: sw, bottom: rh };
-    if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
-        return;
-    }
-    let pal = *PALETTE.borrow();
-    let tb_fill = taskbar_backdrop_fill();
-    let (swf, rhf) = (sw as f32, rh as f32);
-    unsafe {
-        rt.BeginDraw();
-        rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-    }
-    mica_begin(base, &wr);
-    if taskbar_wants_static_mica() {
-        mica_fill(0.0, 0.0, swf, rhf, 0.0);
-    }
-    if tb_fill.a > 0.005 {
-        fill_rr(0.0, 0.0, swf, rhf, 0.0, tb_fill, 1.0);
-    }
-    // Garis rambut di atas alas: warna terang untuk mode terang, putih transparan untuk mode gelap.
-    let rule = if LIGHT.get() { pal.line } else { rgba(255, 255, 255, 0.12) };
-    fill_rr(0.0, 0.0, swf, 1.0, 0.0, rule, 1.0);
-    if let Err(e) = unsafe { rt.EndDraw(None, None) } {
-        if e.code() == D2DERR_RECREATE_TARGET {
-            create_target();
-            return;
-        }
-    }
-    let a = BASE_A.get().clamp(0.0, 1.0);
-    let e = a * a * (3.0 - 2.0 * a); // smoothstep
-    layer_present(base, &wr, (255.0 * e) as u8);
-}
-
-/// Sumber: `BaseProc` (:4060).
-pub unsafe extern "system" fn base_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match m {
-        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_TIMER => {
-            let elapsed_ms = BASE_T0.get().map_or(0.0, |t0| t0.elapsed().as_secs_f64() * 1000.0);
-            let mut u = (elapsed_ms / BASE_MS) as f32;
-            if u > 1.0 {
-                u = 1.0;
-            }
-            let target = if BASE_WANT.get() { 1.0 } else { 0.0 };
-            let from = BASE_FROM.get();
-            BASE_A.set(from + (target - from) * u);
-            if u >= 1.0 {
-                let _ = unsafe { KillTimer(Some(h), 1) };
-                base_boost_set(false);
-                if !BASE_WANT.get() {
-                    let _ = unsafe { ShowWindow(h, SW_HIDE) };
-                    return LRESULT(0);
-                }
-            }
-            base_render();
-            LRESULT(0)
-        }
-        _ => unsafe { DefWindowProcW(h, m, wp, lp) },
-    }
-}
-
-/// Sumber: `BaseUpdate` (:4084). `force`: gambar ulang walau keadaan sama (wallpaper, tema, mode, DPI berubah).
-/// Dipanggil oleh WinEventProc, timer, dan panel.rs (lihat PORT-MAP / shell-split.md:64).
-pub fn base_update(force: bool) {
-    // Only Segmented mode uses the full-width bottom backdrop behind maximized windows.
-    // In Dock mode, only the floating dock capsule itself is blurred/frosted; everything outside it stays 100% transparent.
-    let mut want = MODE.get() == MODE_SEGMENTED
-        && (!FULLSCREEN.get() || FULLSCREEN_START_PEEK.get())
-        && !QUITTING.get();
-    if want {
-        want = zoomed_on_primary(unsafe { GetForegroundWindow() });
-        if !want {
-            // Salin dulu daftar jendela agar peminjaman APPS tidak aktif saat memanggil Win32.
-            let cands: Vec<HWND> = {
-                let apps = APPS.borrow();
-                apps.iter()
-                    .flat_map(|a| a.wins.iter().copied())
-                    .collect()
-            };
-            want = cands.into_iter().any(zoomed_on_primary);
-        }
-    }
-    if want == BASE_WANT.get() && !force {
-        return;
-    }
-    if want && BASE_WND.get().0.is_null() {
-        let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
-        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-        wc.lpfnWndProc = Some(base_proc);
-        wc.hInstance = HI.get();
-        wc.lpszClassName = w!("AetherRSShellBase");
-        let _ = unsafe { RegisterClassExW(&wc) };
-        let created = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                w!("AetherRSShellBase"),
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                None,
-                None,
-                Some(HI.get()),
-                None,
-            )
-        };
-        if let Ok(h) = created {
-            BASE_WND.set(h);
-        }
-    }
-    let base = BASE_WND.get();
-    if base.0.is_null() {
-        return;
-    }
-    if want == BASE_WANT.get() {
-        // force tanpa perubahan keadaan
-        if want && unsafe { IsWindowVisible(base) }.as_bool() {
-            base_render();
-        }
-        return;
-    }
-    BASE_WANT.set(want);
-    BASE_FROM.set(BASE_A.get());
-    BASE_T0.set(Some(Instant::now()));
-    if want && !unsafe { IsWindowVisible(base) }.as_bool() {
-        BASE_A.set(0.0);
-        BASE_FROM.set(0.0);
-        base_render(); // isi dan ukuran dipasang dulu pada alfa 0
-        let _ = unsafe {
-            SetWindowPos(
-                base,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )
-        };
-        raise_pills(); // pil tetap di atas alas
-    }
-    if !aether_core::anim::is_enabled() {
-        BASE_A.set(if want { 1.0 } else { 0.0 });
-        if want {
-            base_render();
-            let _ = unsafe {
-                SetWindowPos(base, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
-            };
-            raise_pills();
-        } else {
-            let _ = unsafe { ShowWindow(base, SW_HIDE) };
-        }
-        return;
-    }
-    base_boost_set(true);
-    let _ = unsafe { SetTimer(Some(base), 1, aether_core::anim::frame_ms(), None) };
 }
 
 // ---------------------------------------------------------------- animasi minimize (aethershell.cpp:4120-4157)
@@ -1192,7 +1008,6 @@ pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     GLASS_OK.set(mica_load());
     apply_wallpaper_surface_tint();
     if repaint {
-        base_update(true);
         invalidate_pills(true, true);
         notch_invalidate();
         let pan = PAN.get();

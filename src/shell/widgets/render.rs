@@ -202,7 +202,6 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
 // ============================================================================
 
 const WG_EDIT_BAR_CLS: PCWSTR = w!("AetherRSWidgetEditBar");
-const WG_GALLERY_CLS: PCWSTR = w!("AetherRSWidgetGallery");
 static WG_EDIT_BAR_DOWN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static WG_EDIT_BAR_TRACK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
@@ -499,463 +498,6 @@ unsafe extern "system" fn wg_edit_bar_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
             LRESULT(0)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
-    }
-}
-
-struct GalleryCardInfo {
-    id: String,
-    title: String,
-    desc: String,
-    glyph: u16,
-    enabled: bool,
-}
-
-fn gallery_cards() -> Vec<GalleryCardInfo> {
-    let board = BOARD.borrow();
-    let mut out = Vec::new();
-    for def in BUILTIN_WIDGETS {
-        let (desc, gl) = match def.id {
-            "system" => ("CPU, RAM & GPU live rings", 0xE9D9u16),
-            "calendar" => ("Monthly calendar grid", 0xE787u16),
-            "media" => ("Music, video, lyrics & controls", 0xE8D6u16),
-            "clock" => ("Digital clock, date & timezone", 0xE823u16),
-            "agenda" => ("Synced iCal events & alerts", 0xE8FDu16),
-            "battery" => ("Battery level & power status", 0xE83Fu16),
-            "notes" => ("Quick editable desktop notes", 0xE70Bu16),
-            "shortcuts" => ("One-click Files, Search & apps", 0xE71Du16),
-            _ => ("Built-in desktop widget", 0xF246u16),
-        };
-        let enabled = board.get(def.id).map_or(def.default_enabled, |p| p.enabled);
-        out.push(GalleryCardInfo {
-            id: def.id.to_string(),
-            title: def.label.to_string(),
-            desc: desc.to_string(),
-            glyph: gl,
-            enabled,
-        });
-    }
-    for sp in EXTERNAL_SPECS.borrow().iter() {
-        let enabled = board.get(&sp.id).map_or(true, |p| p.enabled);
-        out.push(GalleryCardInfo {
-            id: sp.id.clone(),
-            title: sp.title.clone(),
-            desc: "External SDK widget".to_string(),
-            glyph: 0xF246u16,
-            enabled,
-        });
-    }
-    out
-}
-
-fn gallery_layout(n_cards: usize, fw: f32) -> (Vec<D2D_RECT_F>, [D2D_RECT_F; 5], f32) {
-    let pad = sf(16.0);
-    let gap = sf(10.0);
-    let head_h = sf(52.0);
-    let card_h = sf(108.0);
-    let cols = 2usize;
-    let cw = (fw - pad * 2.0 - gap) / 2.0;
-    let mut rects = Vec::with_capacity(n_cards);
-    for i in 0..n_cards {
-        let c = i % cols;
-        let r = i / cols;
-        let l = pad + c as f32 * (cw + gap);
-        let t = head_h + r as f32 * (card_h + gap);
-        rects.push(rf(l, t, l + cw, t + card_h));
-    }
-    let rows = n_cards.div_ceil(cols).max(1);
-    let foot_top = head_h + rows as f32 * (card_h + gap) + sf(6.0);
-    let bt = foot_top + sf(12.0);
-    let bb = bt + sf(28.0);
-    let widths = [sf(72.0), sf(94.0), sf(64.0), sf(68.0), sf(86.0)];
-    let mut x = pad + sf(62.0);
-    let mut fbtns = [rf(0.0, 0.0, 0.0, 0.0); 5];
-    for (i, &w) in widths.iter().enumerate() {
-        fbtns[i] = rf(x, bt, x + w, bb);
-        x += w + sf(6.0);
-    }
-    let total_h = bb + pad;
-    (rects, fbtns, total_h)
-}
-
-/// Draw a live miniature visual preview of each widget inside its Widget Gallery card.
-fn draw_gallery_mini_preview(id: &str, r: &D2D_RECT_F, pal: &Palette) {
-    let bg = if LIGHT.get() { rgba(255, 255, 255, 0.72) } else { rgba(16, 18, 24, 0.76) };
-    fill_rr(r.left, r.top, r.right, r.bottom, sf(8.0), bg, 1.0);
-    let pw = r.right - r.left;
-    let ph = r.bottom - r.top;
-    let cy = r.top + ph * 0.5;
-    match id {
-        "system" => {
-            let vals = [CPU.get().max(18.0), RAM.get().max(42.0), GPU.get().max(12.0)];
-            let labs = ["CPU", "RAM", "GPU"];
-            for i in 0..3 {
-                let cx = r.left + pw * (i as f32 + 0.5) / 3.0;
-                let rad = sf(11.0);
-                let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy - sf(3.0) }, radiusX: rad, radiusY: rad };
-                set_color(pal.track, 1.0);
-                draw_ellipse_br(&e, sf(2.6));
-                set_color(pal.accent, 0.9);
-                draw_ellipse_br(&e, sf(2.6) * (vals[i] / 100.0).clamp(0.35, 1.0));
-                text(labs[i], TF_XSC.borrow().as_ref(), cx - sf(18.0), cy + sf(9.0), cx + sf(18.0), r.bottom - sf(2.0), pal.sub, 1.0);
-            }
-        }
-        "calendar" => {
-            let now = unsafe { GetLocalTime() };
-            let m_txt = format!("{:02}/{}", now.wMonth, now.wYear);
-            text(&m_txt, TF_XS.borrow().as_ref(), r.left + sf(8.0), r.top + sf(4.0), r.right - sf(8.0), r.top + sf(18.0), pal.text, 1.0);
-            let gx = r.left + sf(8.0);
-            let cw = (pw - sf(16.0)) / 7.0;
-            for row in 0..3 {
-                for col in 0..7 {
-                    let x = gx + col as f32 * cw + cw * 0.5;
-                    let y = r.top + sf(22.0) + row as f32 * sf(10.0);
-                    let is_hi = row == 1 && col == 3;
-                    let dr = if is_hi { sf(3.8) } else { sf(1.8) };
-                    fill_rr(x - dr, y - dr, x + dr, y + dr, dr, if is_hi { pal.accent } else { pal.sub2 }, 1.0);
-                }
-            }
-        }
-        "media" => {
-            let art = sf(34.0);
-            let al = r.left + sf(8.0);
-            let at = cy - art * 0.5;
-            if MEDIA.borrow().title[0] != 0 {
-                draw_art(al, at, art);
-            } else {
-                fill_rr(al, at, al + art, at + art, sf(7.0), pal.accent_soft, 1.0);
-                glyph(0xE8D6, TF_GLYPH.borrow().as_ref(), al + art * 0.5, cy, sf(10.0), pal.accent, 1.0);
-            }
-            let tx = al + art + sf(8.0);
-            let title_raw = {
-                let m = MEDIA.borrow();
-                let n = m.title.iter().position(|&c| c == 0).unwrap_or(m.title.len());
-                String::from_utf16_lossy(&m.title[..n])
-            };
-            let show_t = if title_raw.is_empty() { "Music & Video" } else { title_raw.as_str() };
-            text(show_t, TF_XS.borrow().as_ref(), tx, r.top + sf(7.0), r.right - sf(8.0), r.top + sf(22.0), pal.text, 1.0);
-            let py = r.top + sf(28.0);
-            fill_rr(tx, py, r.right - sf(10.0), py + sf(3.0), sf(1.5), pal.track, 1.0);
-            fill_rr(tx, py, tx + (r.right - sf(10.0) - tx) * 0.55, py + sf(3.0), sf(1.5), pal.accent, 1.0);
-            for i in 0..3 {
-                let gx = tx + sf(12.0) + i as f32 * sf(22.0);
-                let g = [0xE892u16, 0xE768, 0xE893][i];
-                glyph(g, TF_GLYPH_SM.borrow().as_ref(), gx, r.bottom - sf(10.0), sf(7.0), if i == 1 { pal.accent } else { pal.sub }, 1.0);
-            }
-        }
-        "clock" => {
-            let tm = TIME.borrow().clone();
-            let dt = DATE_SHORT.borrow().clone();
-            text(&tm, TF_B.borrow().as_ref(), r.left + sf(10.0), r.top + sf(6.0), r.right - sf(10.0), r.top + sf(32.0), pal.text, 1.0);
-            text(&dt, TF_XS.borrow().as_ref(), r.left + sf(10.0), r.top + sf(32.0), r.right - sf(10.0), r.bottom - sf(4.0), pal.accent, 1.0);
-        }
-        "agenda" => {
-            for i in 0..2 {
-                let y = r.top + sf(9.0) + i as f32 * sf(18.0);
-                fill_rr(r.left + sf(8.0), y, r.left + sf(11.0), y + sf(12.0), sf(1.5), pal.accent, 0.9);
-                let wbar = if i == 0 { pw * 0.62 } else { pw * 0.45 };
-                fill_rr(r.left + sf(17.0), y + sf(2.0), r.left + sf(17.0) + wbar, y + sf(10.0), sf(4.0), pal.chip_hover, 1.0);
-            }
-        }
-        "battery" => {
-            let pct = if HAS_BAT.get() { BAT.get().clamp(0, 100) } else { 85 };
-            let txt = format!("{pct}%");
-            text(&txt, TF_SS.borrow().as_ref(), r.left + sf(10.0), r.top + sf(8.0), r.left + sf(60.0), r.top + sf(26.0), pal.text, 1.0);
-            let bl = r.left + sf(10.0);
-            let br = r.right - sf(10.0);
-            let by = r.top + sf(32.0);
-            fill_rr(bl, by, br, by + sf(8.0), sf(4.0), pal.track, 1.0);
-            fill_rr(bl, by, bl + (br - bl) * (pct as f32 / 100.0), by + sf(8.0), sf(4.0), pal.accent, 1.0);
-        }
-        "notes" => {
-            for i in 0..3 {
-                let y = r.top + sf(10.0) + i as f32 * sf(12.0);
-                let wbar = pw * [0.72, 0.56, 0.42][i];
-                fill_rr(r.left + sf(10.0), y, r.left + sf(10.0) + wbar, y + sf(5.0), sf(2.5), if i == 0 { pal.accent } else { pal.sub2 }, 0.75);
-            }
-        }
-        "shortcuts" => {
-            let gap = sf(5.0);
-            let bw = (pw - sf(16.0) - gap * 3.0) / 4.0;
-            let gls = [0xE8B7u16, 0xE721, 0xE9D9, 0xE713];
-            for (i, &g) in gls.iter().enumerate() {
-                let x = r.left + sf(8.0) + i as f32 * (bw + gap);
-                fill_rr(x, r.top + sf(10.0), x + bw, r.bottom - sf(10.0), sf(6.0), pal.chip_hover, 1.0);
-                glyph(g, TF_GLYPH_SM.borrow().as_ref(), x + bw * 0.5, cy, sf(8.0), pal.accent, 1.0);
-            }
-        }
-        _ => {
-            glyph(0xF246, TF_GLYPH.borrow().as_ref(), r.left + pw * 0.5, cy, sf(12.0), pal.accent, 1.0);
-        }
-    }
-}
-
-fn wg_gallery_paint(h: HWND) {
-    let mut rc = RECT::default();
-    let _ = unsafe { GetClientRect(h, &mut rc) };
-    let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
-    let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
-    let hdc = unsafe { windows::Win32::Graphics::Gdi::BeginPaint(h, &mut ps) };
-    if cw <= 0 || ch <= 0 {
-        let _ = unsafe { windows::Win32::Graphics::Gdi::EndPaint(h, &ps) };
-        return;
-    }
-    let cards = gallery_cards();
-    let (fw, fh) = (cw as f32, ch as f32);
-    let (crects, fbtns, _) = gallery_layout(cards.len(), fw);
-    let hov = WG_GALLERY_HOVER.get();
-
-    if !MEMDC.get().0.is_null() {
-        ensure_mem(cw, ch);
-        let rt_opt = RT.borrow().clone();
-        if let Some(rt) = rt_opt {
-            let br = RECT { left: 0, top: 0, right: cw, bottom: ch };
-            if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_ok() {
-                unsafe {
-                    rt.BeginDraw();
-                    rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-                }
-                let pal = *PALETTE.borrow();
-                let bg = if LIGHT.get() { rgba(247, 249, 253, 0.98) } else { rgba(26, 28, 36, 0.98) };
-                fill_rr(0.0, 0.0, fw, fh, sf(14.0), bg, 1.0);
-                if let Some(br_d2) = BR.borrow().as_ref() {
-                    set_color(pal.line, 1.0);
-                    unsafe {
-                        rt.DrawRoundedRectangle(
-                            &wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, sf(13.5)),
-                            br_d2,
-                            1.0,
-                            None::<&ID2D1StrokeStyle>,
-                        );
-                    }
-                }
-                let pad = sf(16.0);
-                text("Add & manage desktop widgets", TF_B.borrow().as_ref(), pad, sf(10.0), fw - pad, sf(32.0), pal.text, 1.0);
-                text(
-                    "Click any widget below to add or remove it on your desktop",
-                    TF_XS.borrow().as_ref(),
-                    pad,
-                    sf(30.0),
-                    fw - pad,
-                    sf(46.0),
-                    pal.sub,
-                    1.0,
-                );
-
-                for (i, (c, r)) in cards.iter().zip(crects.iter()).enumerate() {
-                    let hot = hov == i as i32;
-                    let card_bg = if hot {
-                        pal.chip_hover
-                    } else if c.enabled {
-                        pal.accent_soft
-                    } else {
-                        pal.chip
-                    };
-                    fill_rr(r.left, r.top, r.right, r.bottom, sf(10.0), card_bg, 1.0);
-                    if c.enabled {
-                        if let Some(br_d2) = BR.borrow().as_ref() {
-                            set_color(pal.accent, 0.55);
-                            unsafe {
-                                rt.DrawRoundedRectangle(
-                                    &wg_rrect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5, sf(9.5)),
-                                    br_d2,
-                                    1.0,
-                                    None::<&ID2D1StrokeStyle>,
-                                );
-                            }
-                        }
-                    }
-                    // Top row: widget title + "+ Add / ✓ Added" pill
-                    let pill_w = sf(68.0);
-                    let pill_l = r.right - pill_w - sf(10.0);
-                    let pill_t = r.top + sf(8.0);
-                    let pill_b = pill_t + sf(22.0);
-                    text(
-                        &c.title,
-                        TF_SS.borrow().as_ref(),
-                        r.left + sf(10.0),
-                        r.top + sf(7.0),
-                        pill_l - sf(6.0),
-                        r.top + sf(27.0),
-                        pal.text,
-                        1.0,
-                    );
-                    let pill_bg = if c.enabled { pal.chip_hover } else { pal.accent };
-                    let pill_fg = if c.enabled { pal.text } else { pal.accent_ink };
-                    let pill_lbl = if c.enabled { "\u{2713} Added" } else { "+ Add" };
-                    fill_rr(pill_l, pill_t, r.right - sf(10.0), pill_b, sf(11.0), pill_bg, 0.95);
-                    text(pill_lbl, TF_XSC.borrow().as_ref(), pill_l, pill_t, r.right - sf(10.0), pill_b, pill_fg, 1.0);
-
-                    // Live miniature visual preview of how the widget appears on the desktop
-                    let prev_r = rf(r.left + sf(10.0), r.top + sf(36.0), r.right - sf(10.0), r.bottom - sf(10.0));
-                    draw_gallery_mini_preview(&c.id, &prev_r, &pal);
-                }
-
-                // Footer separator + Presets row
-                let sep_y = fbtns[0].top - sf(10.0);
-                fill_rr(pad, sep_y, fw - pad, sep_y + 1.0, 0.0, pal.sep, 1.0);
-                text("Presets:", TF_XS.borrow().as_ref(), pad, fbtns[0].top, pad + sf(58.0), fbtns[0].bottom, pal.sub, 1.0);
-                let flabels = ["Minimal", "Productivity", "Power", "Reset", "widgets.ini"];
-                for (i, b) in fbtns.iter().enumerate() {
-                    let hot = hov == 100 + i as i32;
-                    fill_rr(b.left, b.top, b.right, b.bottom, sf(14.0), if hot { pal.chip_hover } else { pal.chip }, 1.0);
-                    text(flabels[i], TF_XSC.borrow().as_ref(), b.left, b.top, b.right, b.bottom, pal.text, 1.0);
-                }
-
-                let _ = unsafe { rt.EndDraw(None, None) };
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::BitBlt(
-                        hdc,
-                        0,
-                        0,
-                        cw,
-                        ch,
-                        Some(MEMDC.get()),
-                        0,
-                        0,
-                        windows::Win32::Graphics::Gdi::SRCCOPY,
-                    );
-                }
-            }
-        }
-    }
-    let _ = unsafe { windows::Win32::Graphics::Gdi::EndPaint(h, &ps) };
-}
-
-unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        WM_PAINT => {
-            wg_gallery_paint(h);
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
-        WM_MOUSEMOVE => {
-            let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let cards = gallery_cards();
-            let (crects, fbtns, _) = gallery_layout(cards.len(), (rc.right - rc.left) as f32);
-            let mut hit = -1;
-            for (i, r) in crects.iter().enumerate() {
-                if in_rf(r, x, y) {
-                    hit = i as i32;
-                    break;
-                }
-            }
-            if hit < 0 {
-                for (i, b) in fbtns.iter().enumerate() {
-                    if in_rf(b, x, y) {
-                        hit = 100 + i as i32;
-                        break;
-                    }
-                }
-            }
-            if WG_GALLERY_HOVER.get() != hit {
-                WG_GALLERY_HOVER.set(hit);
-                let _ = InvalidateRect(Some(h), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_LBUTTONUP => {
-            let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let cards = gallery_cards();
-            let (crects, fbtns, _) = gallery_layout(cards.len(), (rc.right - rc.left) as f32);
-            for (i, r) in crects.iter().enumerate() {
-                if in_rf(r, x, y) {
-                    let _ = wg_handle_desktop_cmd(CMD_DESK_WIDGET_FIRST + i as i32);
-                    let _ = InvalidateRect(Some(h), None, false);
-                    return LRESULT(0);
-                }
-            }
-            for (i, b) in fbtns.iter().enumerate() {
-                if in_rf(b, x, y) {
-                    let cmd = match i {
-                        0 => CMD_DESK_PRESET_MIN,
-                        1 => CMD_DESK_PRESET_PROD,
-                        2 => CMD_DESK_PRESET_POWER,
-                        3 => CMD_DESK_RESET_ALL,
-                        _ => CMD_DESK_OPEN_INI,
-                    };
-                    let _ = wg_handle_desktop_cmd(cmd);
-                    let _ = InvalidateRect(Some(h), None, false);
-                    return LRESULT(0);
-                }
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wp.0 == VK_ESCAPE.0 as usize {
-                wg_gallery_show(false);
-                let bar = WG_EDIT_BAR.get();
-                if !bar.0.is_null() {
-                    let _ = InvalidateRect(Some(bar), None, false);
-                }
-            }
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, msg, wp, lp),
-    }
-}
-
-fn wg_gallery_show(show: bool) {
-    let cur = WG_GALLERY_HWND.get();
-    WG_GALLERY_OPEN.set(show);
-    if !show {
-        if !cur.0.is_null() {
-            let _ = unsafe { ShowWindow(cur, SW_HIDE) };
-        }
-        WG_GALLERY_HOVER.set(-1);
-        return;
-    }
-    let wa = super::monitors::target_monitor().work;
-    let cards = gallery_cards();
-    let gw = s(620.0).min((wa.right - wa.left - s(24.0)).max(s(460.0)));
-    let (_, _, gh_f) = gallery_layout(cards.len(), gw as f32);
-    let gh = (gh_f.ceil() as i32).min(wa.bottom - wa.top - s(130.0));
-    let gx = wa.left + ((wa.right - wa.left) - gw) / 2;
-    let gy = wa.top + s(108.0);
-
-    let hwnd = if cur.0.is_null() {
-        reg_class(WG_GALLERY_CLS, Some(wg_gallery_proc), WNDCLASS_STYLES(0), true);
-        let h = unsafe {
-            CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                WG_GALLERY_CLS,
-                w!("AetherRS Widget Gallery"),
-                WS_POPUP,
-                gx,
-                gy,
-                gw,
-                gh,
-                None,
-                None,
-                Some(HI.get()),
-                None,
-            )
-        }
-        .unwrap_or(HWND(std::ptr::null_mut()));
-        if !h.0.is_null() {
-            let corner: u32 = 2; // DWMWCP_ROUND
-            let _ = unsafe {
-                windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                    h,
-                    windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-                    &corner as *const u32 as *const c_void,
-                    std::mem::size_of::<u32>() as u32,
-                )
-            };
-            WG_GALLERY_HWND.set(h);
-        }
-        h
-    } else {
-        cur
-    };
-    if !hwnd.0.is_null() {
-        let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), gx, gy, gw, gh, SWP_SHOWWINDOW) };
-        let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
     }
 }
 
@@ -1268,7 +810,7 @@ fn build_agenda_nodes() -> Vec<WidgetNode> {
     let mut items = Vec::new();
     for (ev, is_today) in list.iter().take(4) {
         let day_tag = if *is_today { "Today" } else { "Tomorrow" };
-        let sub = format!("{day_tag} Â· {}{}", ev.time_label(), if ev.meeting_url.is_some() { " Â· Join" } else { "" });
+        let sub = format!("{day_tag} · {}{}", ev.time_label(), if ev.meeting_url.is_some() { " · Join" } else { "" });
         let act = match &ev.meeting_url {
             Some(u) => format!("open:{u}"),
             None => "cmd:cal_feeds".into(),
@@ -1288,7 +830,7 @@ fn build_battery_nodes() -> Vec<WidgetNode> {
     if !HAS_BAT.get() || BAT.get() < 0 {
         return vec![
             WidgetNode::header("Power", Some("Desktop AC power"), Some("AC")),
-            WidgetNode::big_stat("AC Power", Some("No battery detected Â· Click for power settings"), true),
+            WidgetNode::big_stat("AC Power", Some("No battery detected · Click for power settings"), true),
         ];
     }
     let pct = BAT.get().clamp(0, 100);
@@ -1318,7 +860,7 @@ fn build_notes_nodes() -> Vec<WidgetNode> {
         });
     } else {
         for l in lines {
-            nodes.push(WidgetNode::text(format!("â€¢ {l}"), false, false));
+            nodes.push(WidgetNode::text(format!("• {l}"), false, false));
         }
     }
     nodes
@@ -1578,8 +1120,38 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
 
     let Some(id) = wg_id_for_pill(pi) else { return };
     let style = wg_style(pi);
+    widget_draw_id(&id, slot, style, w, h);
+    if wg_is_edit_mode() {
+        // Pictures and coloured cards cover the outline of the backdrop: draw it again on top.
+        let pal = *PALETTE.borrow();
+        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+            set_color(widget_accent_colors(style, &pal).0, 0.8);
+            let rad = (sf(style.corners.radius_dips()) - 1.0).max(0.0);
+            unsafe { rt.DrawRoundedRectangle(&wg_rrect(1.0, 1.0, w - 1.0, h - 1.0, rad), br, sf(2.0).max(1.5), None::<&ID2D1StrokeStyle>) };
+        }
+    }
+}
 
-    match id.as_str() {
+/// Draw widget `id` at base size `w` x `h`. The gallery uses `PREVIEW_SLOT`, whose clicks go nowhere.
+fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, h: f32) {
+    let pal = *PALETTE.borrow();
+    let mut cx = Cx {
+        acc: widget_accent_colors(style, &pal).0,
+        pal,
+        rad: sf(style.corners.radius_dips()),
+        w,
+        h,
+        preview: slot == PREVIEW_SLOT,
+        clear: style.surface == WidgetSurface::Transparent,
+        hits: Vec::new(),
+        bg: None,
+    };
+    if draw_extra(id, &mut cx) {
+        SLOT_HITS.borrow_mut()[slot] = cx.hits;
+        SLOT_BG_ACT.borrow_mut()[slot] = cx.bg;
+        return;
+    }
+    match id {
         "system" => draw_system_widget(style, w),
         "calendar" => draw_calendar_widget(style, w),
         "media" => draw_media_widget(slot, style, w, h),
@@ -1657,6 +1229,14 @@ fn open_widgets_ini_file() {
 }
 
 fn dispatch_action(action: &str) -> bool {
+    if let Some(a) = action.strip_prefix("wx:") {
+        let done = wx_action(a);
+        widgets_visibility();
+        for id in ["timer", "todo", "toggles", "sound"] {
+            invalidate_widget_by_id(id);
+        }
+        return done;
+    }
     if let Some(uri) = action.strip_prefix("open:") {
         let t = uri.trim();
         if crate::shell_ipc::is_safe_action_uri(t) {
@@ -1696,6 +1276,8 @@ fn dispatch_action(action: &str) -> bool {
                     let _ = std::process::Command::new(exe).spawn();
                 }
             }
+            "cleanup" => run_own("aethercleanup.exe", None),
+            "volmixer" => run_own("aethervolmixer.exe", None),
             "terminal" => {
                 shell_open("wt.exe");
             }
@@ -1975,7 +1557,7 @@ pub fn wg_step(pi: i32, d: f32) {
     widgets_save();
 }
 
-/// List all available widgets `(id, display_name, enabled)` â€” built-in first, then external SDK widgets.
+/// List all available widgets `(id, display_name, enabled)` — built-in first, then external SDK widgets.
 fn all_widget_entries() -> Vec<(String, String, bool)> {
     let board = BOARD.borrow();
     let mut out = Vec::new();
@@ -2003,9 +1585,11 @@ pub fn wg_append_desktop_menu(parent: HMENU) {
         let _ = AppendMenuW(sub, chk(WIDGETS.get()), CMD_DESK_TOGGLE_MASTER as usize, w!("Show desktop widgets"));
         let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
 
-        for (i, (_, label, on)) in entries.iter().take(28).enumerate() {
-            let lbl_w = to_wide_z(label);
-            let _ = AppendMenuW(sub, chk(*on), (CMD_DESK_WIDGET_FIRST + i as i32) as usize, pcw(&lbl_w));
+        let _ = AppendMenuW(sub, MF_STRING, CMD_DESK_ADD as usize, w!("Add widgets..."));
+        // Only what is on the desktop now; the gallery has the full list.
+        for (i, (_, label, _)) in entries.iter().enumerate().filter(|(_, e)| e.2) {
+            let lbl_w = to_wide_z(&label.replace('&', "&&"));
+            let _ = AppendMenuW(sub, chk(true), (CMD_DESK_WIDGET_FIRST + i as i32) as usize, pcw(&lbl_w));
         }
 
         let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
@@ -2055,6 +1639,10 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
             widgets_save();
             relayout();
         }
+        CMD_DESK_ADD => {
+            wg_set_edit_mode(true);
+            wg_gallery_show(true);
+        }
         CMD_DESK_OPEN_INI => open_widgets_ini_file(),
         CMD_DESK_RESET_ALL => {
             let mut fresh = WidgetBoard::new();
@@ -2088,24 +1676,15 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
         }
         c if c >= CMD_DESK_WIDGET_FIRST => {
             let idx = (c - CMD_DESK_WIDGET_FIRST) as usize;
-            let entries = all_widget_entries();
-            if let Some((id, _, was_on)) = entries.get(idx) {
-                let mut b = BOARD.borrow_mut();
-                let pl = b.ensure(id, !*was_on);
-                pl.enabled = !*was_on;
-                if pl.enabled && !WIDGETS.get() {
-                    WIDGETS.set(true);
-                    drop(b);
-                    save_settings();
-                } else {
-                    drop(b);
-                }
-                widgets_save();
-                relayout();
+            if let Some((id, _, on)) = all_widget_entries().get(idx) {
+                let _ = wg_set_enabled(id, !on);
             }
         }
         _ => return false,
     }
+    // A window may have changed hands without moving, so everything is drawn again.
+    invalidate_pills(false, true);
+    gallery_repaint();
     true
 }
 

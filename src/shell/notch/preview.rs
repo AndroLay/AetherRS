@@ -4,7 +4,7 @@
 
 /// Save the shared DIB (premultiplied BGRA) over a soft gradient as a 32-bit BMP.
 #[cfg(debug_assertions)]
-fn preview_save(path: &std::path::Path, w: i32, h: i32) {
+pub fn preview_save(path: &std::path::Path, w: i32, h: i32) {
     use windows::Win32::Graphics::Gdi::{GetCurrentObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, OBJ_BITMAP};
     let mut bi = BITMAPINFO::default();
     bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;

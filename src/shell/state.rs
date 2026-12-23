@@ -96,9 +96,13 @@ pub const T_ALLSCROLL: i32 = 22;
 pub const T_APPIDX_DEBOUNCE: i32 = 23;
 /// Pemindaian berkala indeks aplikasi, untuk aplikasi Store/paket yang tidak memberi pemberitahuan.
 pub const T_APPIDX_POLL: i32 = 25;
+/// Desktop widgets that move every second (second hand, running focus timer).
+pub const T_WGSEC: i32 = 27;
 
 // ---- Tata letak, mode, jaringan (C1) ----
 pub const BAR_H: i32 = 48;
+/// Segmented taskbar height.
+pub const BAR_H_SEG: i32 = 54;
 pub const BAR_H_SMALL: i32 = 38;
 pub const ICON_PX: i32 = 26;
 pub const ICON_PX_SM: i32 = 22;
@@ -150,7 +154,7 @@ pub const P_MEDIA: i32 = 9;
 /// First dynamic desktop widget pill slot (slots `P_WG_EXT..MAXPILLS` host additional built-in and SDK widgets).
 pub const P_WG_EXT: i32 = 10;
 /// Total simultaneous desktop widget slots: `P_SYS` (0), `P_CAL` (1), and `P_WG_EXT..MAXPILLS` (2..10).
-pub const MAX_WIDGET_SLOTS: usize = 10;
+pub const MAX_WIDGET_SLOTS: usize = 48;
 pub const MAXPILLS: i32 = P_WG_EXT + (MAX_WIDGET_SLOTS as i32 - 2);
 pub const P_TOP: i32 = P_SYS;
 pub const PN_START: i32 = 0;
@@ -299,6 +303,9 @@ pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true)
 pub static GLASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static DESK_LAYER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static NOTCH_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// [shell] alttab / alttabanim: Alt+Tab style and opening transition (`switcher_logic`).
+pub static ALT_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+pub static ALT_ANIM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// [shell] notchhold: ms the pointer must rest on the top edge before the notch opens; 0 = never (Win+Alt+N only).
 pub static NOTCH_HOLD: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(500));
 pub static NOTCH_HUD: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

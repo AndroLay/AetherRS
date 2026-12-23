@@ -1,5 +1,5 @@
 ﻿// Inti shell AetherRS (C1): INI, tema, palet, aksen, DPI, timer, pembaruan jendela berlapis, helper gambar D2D/DWrite, ikon, dan model aplikasi.
-// Sumber: aethershell.cpp 1â€“1329. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+// Sumber: aethershell.cpp 1–1329. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
 
 use super::prelude::*;
 
@@ -87,7 +87,7 @@ use windows::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, SOCKADDR_IN};
 use crate::sync::SyncCell;
 use crate::ui_logic::{w12_decode_windows_accent, w12_tint_surface, W12Rgb8};
 use crate::wide::{from_pcwstr, from_wide, pcw, to_wide, to_wide_z};
-// Baterai, jam, dan media (C 1066â€“1329).
+// Baterai, jam, dan media (C 1066–1329).
 use crate::ui_logic::w12_battery_alert;
 use std::sync::atomic::{AtomicI32, Ordering};
 use windows::core::{w, HSTRING};
@@ -271,7 +271,7 @@ pub fn trim_soon() {
     set_timer(T_TRIM, 3000);
 }
 
-// ---------------------------------------------------------------- jendela berlapis (C1: 64â€“84)
+// ---------------------------------------------------------------- jendela berlapis (C1: 64–84)
 
 /// `IsLayeredOurs(h)` (`aethershell.cpp:69`): jendela berlapis milik kita (prop "w12l").
 pub fn is_layered_ours(h: HWND) -> bool {
@@ -307,7 +307,7 @@ pub fn w12_update(h: HWND) -> bool {
     unsafe { UpdateWindow(h) }.as_bool()
 }
 
-// ---------------------------------------------------------------- konfigurasi (C1: 116â€“170)
+// ---------------------------------------------------------------- konfigurasi (C1: 116–170)
 
 /// `LoadSettings()` (`aethershell.cpp:139`).
 pub fn load_settings() {
@@ -337,6 +337,8 @@ pub fn load_settings() {
     NOTCH_HUD.set(ini_int("shell", "notchhud", 1) != 0);
     // 2026-11-15: default 0 = notch auto-hide (permintaan pengguna). Media hanya mengintip 3 dtk saat lagu berganti
     // atau putar/jeda, lalu hilang; muncul lagi saat kursor ke tepi atas tengah. notchlive=1: pulau media menetap.
+    super::state::ALT_STYLE.set(ini_int("shell", "alttab", 0).clamp(0, 4));
+    super::state::ALT_ANIM.set(ini_int("shell", "alttabanim", 0).clamp(0, 4));
     super::state::NOTCH_HOLD.set(ini_int("shell", "notchhold", 500).clamp(0, 3000) as u32);
     NOTCH_LIVE.set(ini_int("shell", "notchlive", 0) != 0);
     // notchalways=1: garis notch tetap terlihat di tepi atas tengah (tidak auto-hide).
@@ -394,7 +396,7 @@ pub fn save_settings() {
     ini_write("shell", "theme", theme);
 }
 
-// ---------------------------------------------------------------- LoadTheme (C1: 269â€“294)
+// ---------------------------------------------------------------- LoadTheme (C1: 269–294)
 
 /// `LoadTheme()` (`aethershell.cpp:269`): kaca Mica (bila belum tampilan layar penuh), palet, lalu aksen.
 pub fn load_theme() {
@@ -450,9 +452,9 @@ pub fn load_theme() {
     load_accent_colors();
 }
 
-// ---------------------------------------------------------------- warna dan tema (C1: aethershell.cpp 184â€“294)
+// ---------------------------------------------------------------- warna dan tema (C1: aethershell.cpp 184–294)
 
-/// `RGBA(r, g, b, a)` (`aethershell.cpp:184`): komponen 0â€“255 dibagi 255.
+/// `RGBA(r, g, b, a)` (`aethershell.cpp:184`): komponen 0–255 dibagi 255.
 pub fn rgba(r: i32, g: i32, b: i32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: r as f32 / 255.0,
@@ -538,7 +540,7 @@ pub fn load_accent_colors() {
     p.dot = accent_ink;
 }
 
-/// `ColorChannel8(float)` (`aethershell.cpp:230`): dibulatkan lalu dijepit ke 0â€“255.
+/// `ColorChannel8(float)` (`aethershell.cpp:230`): dibulatkan lalu dijepit ke 0–255.
 pub fn color_channel8(value: f32) -> u8 {
     (value * 255.0).round().clamp(0.0, 255.0) as u8
 }

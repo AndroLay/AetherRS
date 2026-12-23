@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, GetShellWindow, GetWindow, GetWindowLongPtrW,
     GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer, RegisterClassExW, SetParent, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, GW_HWNDPREV,
-    HWND_BOTTOM, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    HWND_BOTTOM, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SWP_SHOWWINDOW, SW_HIDE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_CHILD,
     WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -181,15 +181,12 @@ pub fn is_wallpaper_app_window(h: HWND) -> bool {
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(
-        exe.as_str(),
-        "wallpaper32.exe" | "wallpaper64.exe" | "webwallpaper32.exe" | "lively.exe" | "livelywpf.exe"
-    )
+    WALLPAPER_EXES.contains(&exe.as_str())
 }
 
-/// The desktop sits above a live wallpaper now.
+/// A live wallpaper shows behind the desktop: hosted by AetherRS, or by Windows Explorer in side-by-side mode.
 pub fn wallapps_active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    ACTIVE.load(Ordering::Relaxed) || SIDE_LIVE.load(Ordering::Relaxed)
 }
 
 /// Primary visible top-level `WorkerW` container holding a live wallpaper (used by Task View
@@ -703,4 +700,214 @@ fn leave_live() {
     apply_pills(false);
     invalidate_pills(true, true);
     log("wallpaper apps: live wallpaper stopped; restored static wallpaper & widgets on shell desktop");
+}
+
+// ---------------------------------------------------------------- side by side with Windows Explorer
+//
+// Explorer owns the desktop here, so AetherRS only watches it:
+// - a live wallpaper behind Explorer's icons switches the taskbar, notch and widgets to see-through glass
+//   (the picture Windows reports is not what is on screen);
+// - when AetherRS hands the desktop to Explorer, the wallpaper app loses the window it was drawing in. It attaches
+//   again on "TaskbarCreated", but sometimes before Explorer's desktop is ready, and Windows' own picture stays.
+//   `SideRescue` decides when to repeat that message, to the wallpaper app only.
+
+/// A live wallpaper is showing on Explorer's desktop.
+static SIDE_LIVE: AtomicBool = AtomicBool::new(false);
+static SIDE: Mutex<SideRescue> = Mutex::new(SideRescue::new());
+static SIDE_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// When to ask a wallpaper app to attach again. Pure state, one per Explorer instance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SideRescue {
+    explorer: u32,
+    since_ms: u64,
+    tries: u32,
+    /// The wallpaper was seen on this Explorer's desktop: any later absence is the user's or the app's choice.
+    seen: bool,
+}
+
+impl SideRescue {
+    /// Only the first minute of an Explorer instance counts as a hand-over.
+    pub const WINDOW_MS: u64 = 60_000;
+    pub const MAX_TRIES: u32 = 4;
+
+    pub const fn new() -> Self {
+        SideRescue { explorer: 0, since_ms: 0, tries: 0, seen: false }
+    }
+
+    /// Still watching a fresh Explorer closely?
+    pub fn pending(&self, now_ms: u64) -> bool {
+        !self.seen && self.tries < Self::MAX_TRIES && now_ms.saturating_sub(self.since_ms) <= Self::WINDOW_MS
+    }
+
+    /// One look at the desktop. `app_running` is only asked while it matters. True = nudge the app now.
+    pub fn step(&mut self, now_ms: u64, explorer: u32, live: bool, app_running: impl FnOnce() -> bool) -> bool {
+        if explorer != self.explorer {
+            *self = SideRescue { explorer, since_ms: now_ms, tries: 0, seen: false };
+        }
+        if live {
+            self.seen = true;
+            return false;
+        }
+        // 4 s, then every 8 s: the app needs time to load its scene after a nudge.
+        let due = self.since_ms + 4_000 + self.tries as u64 * 8_000;
+        if !self.pending(now_ms) || now_ms < due || !app_running() {
+            return false;
+        }
+        self.tries += 1;
+        true
+    }
+}
+
+impl Default for SideRescue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+const WALLPAPER_EXES: [&str; 6] =
+    ["wallpaper32.exe", "wallpaper64.exe", "webwallpaper32.exe", "webwallpaper64.exe", "lively.exe", "livelywpf.exe"];
+
+fn wallpaper_pids() -> Vec<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    // SAFETY: the snapshot handle is closed below; the entry has its size set.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut pe).is_ok();
+        while more {
+            let name = from_wide(&pe.szExeFile).to_ascii_lowercase();
+            if WALLPAPER_EXES.contains(&name.as_str()) {
+                out.push(pe.th32ProcessID);
+            }
+            more = Process32NextW(snap, &mut pe).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+/// A shown wallpaper app window directly inside `parent` (Explorer's own windows are skipped by pid).
+fn app_child(parent: HWND, explorer: u32) -> Option<HWND> {
+    let mut c = first_child(parent);
+    while let Some(ch) = c {
+        c = next_sibling(ch);
+        let pid = window_pid(ch);
+        if pid == 0 || pid == explorer || !visible(ch.0 as isize) {
+            continue;
+        }
+        let mut rc = RECT::default();
+        let big = unsafe { GetWindowRect(ch, &mut rc) }.is_ok() && rc.right - rc.left >= 64 && rc.bottom - rc.top >= 64;
+        if big && is_wallpaper_app_window(ch) {
+            return Some(ch);
+        }
+    }
+    None
+}
+
+/// The live wallpaper on Explorer's desktop, if one shows: in Progman, in a WorkerW inside it (Windows 11 24H2 and
+/// later), or in a top-level WorkerW (before 24H2).
+fn side_wallpaper(progman: HWND, explorer: u32) -> Option<HWND> {
+    if let Some(app) = app_child(progman, explorer) {
+        uncover(progman, app, explorer);
+        return Some(app);
+    }
+    let mut c = first_child(progman);
+    while let Some(ch) = c {
+        c = next_sibling(ch);
+        if window_class(ch) == "WorkerW" && visible(ch.0 as isize) {
+            if let Some(app) = app_child(ch, explorer) {
+                return Some(app);
+            }
+        }
+    }
+    let mut after: Option<HWND> = None;
+    for _ in 0..64 {
+        // SAFETY: plain window query.
+        let w = unsafe { FindWindowExW(None, after, w!("WorkerW"), PCWSTR::null()) }.unwrap_or_default();
+        if w.0.is_null() {
+            break;
+        }
+        after = Some(w);
+        if window_pid(w) == explorer && visible(w.0 as isize) {
+            if let Some(app) = app_child(w, explorer) {
+                return Some(app);
+            }
+        }
+    }
+    None
+}
+
+/// Explorer's own picture (an empty WorkerW next to the app's window) belongs below the live wallpaper. After a
+/// theme or picture change it can come back on top of it.
+fn uncover(progman: HWND, app: HWND, explorer: u32) {
+    let mut c = first_child(progman);
+    while let Some(ch) = c {
+        if ch == app {
+            return; // reached the wallpaper first: nothing covers it
+        }
+        c = next_sibling(ch);
+        if window_pid(ch) == explorer && visible(ch.0 as isize) && window_class(ch) == "WorkerW" && first_child(ch).is_none() {
+            // SAFETY: z-order only, among the children of the desktop; async so a busy Explorer can't block us.
+            let _ = unsafe {
+                SetWindowPos(ch, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+            };
+            log("side by side: Windows' picture was above the live wallpaper; moved below it");
+            return;
+        }
+    }
+}
+
+/// Ask the running wallpaper apps to attach to the desktop again, as Windows does when Explorer restarts.
+fn nudge_wallpaper_apps() {
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: `lp` is the pid list of the caller, alive during EnumWindows.
+        let pids = unsafe { &*(lp.0 as *const Vec<u32>) };
+        if pids.contains(&window_pid(h)) {
+            let _ = unsafe { PostMessageW(Some(h), WM_TASKBARCREATED.get(), WPARAM(0), LPARAM(0)) };
+        }
+        BOOL(1)
+    }
+    let pids = wallpaper_pids();
+    // SAFETY: `pids` outlives the call.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&pids as *const Vec<u32> as isize)) };
+}
+
+/// Called twice a second; looks once a second while a hand-over is recent, otherwise every five seconds.
+pub fn side_tick() {
+    if SHELL_MODE.get() || !WALLPAPER_APPS.load(Ordering::Relaxed) {
+        SIDE_LIVE.store(false, Ordering::Relaxed);
+        return;
+    }
+    // SAFETY: plain queries.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    if now < SIDE_NEXT.load(Ordering::Relaxed) {
+        return;
+    }
+    let progman = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default();
+    let explorer = if progman.0.is_null() { 0 } else { window_pid(progman) };
+    let live = explorer != 0 && side_wallpaper(progman, explorer).is_some();
+    let (nudge, pending) = {
+        let mut s = SIDE.lock().unwrap_or_else(|e| e.into_inner());
+        let ready = explorer != 0;
+        let n = ready && s.step(now, explorer, live, || !FULLSCREEN.get() && !wallpaper_pids().is_empty());
+        (n, !ready || s.pending(now))
+    };
+    SIDE_NEXT.store(now + if pending { 1_000 } else { 5_000 }, Ordering::Relaxed);
+    if nudge {
+        log("side by side: the live wallpaper did not come back after Explorer started; asked it to attach again");
+        nudge_wallpaper_apps();
+    }
+    if SIDE_LIVE.swap(live, Ordering::Relaxed) != live {
+        log(if live { "side by side: live wallpaper on Explorer's desktop" } else { "side by side: live wallpaper gone" });
+        if !live {
+            let _ = super::core_c4::mica_reload_wallpaper_if_changed(true, true);
+        }
+        DESK_Z_DIRTY.set(true);
+        invalidate_pills(true, true);
+        super::notch::notch_invalidate();
+    }
 }
