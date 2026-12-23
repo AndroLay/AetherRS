@@ -204,7 +204,7 @@ fn load_recents() -> bool {
         }
     }
     list.sort_by(|a, b| b.0.cmp(&a.0));
-    let new: Vec<(String, String)> = list.into_iter().take(4).map(|(_, n, p)| (n, p)).collect();
+    let new: Vec<(String, String)> = list.into_iter().take(10).map(|(_, n, p)| (n, p)).collect();
     let mut e = extra();
     let changed = e.recents != new;
     e.recents = new;

@@ -503,6 +503,17 @@ pub fn run_action(a: Act) -> String {
         }
         Act::ChooseWallpaper => pick_and_set_wallpaper(),
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
+        Act::ChoosePhotoFolder => {
+            let store = Store::new();
+            let Some(folder) = pick_folder("Choose the pictures for the Photos widget", &store.get("widgets", "photos").unwrap_or_default()) else {
+                return "Photo folder unchanged".into();
+            };
+            if !store.set("widgets", "photos", Some(&folder)) {
+                return "Could not save the setting".into();
+            }
+            let _ = notify_shell();
+            format!("The Photos widget shows pictures from {folder}")
+        }
         Act::NextBackground => advance_background_now(),
         Act::ChooseScreenshotFolder => {
             let store = Store::new();

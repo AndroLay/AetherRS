@@ -528,6 +528,8 @@ pub struct WidgetPlacement {
     pub x: i32,
     pub y: i32,
     pub scale: f32,
+    /// Card size chosen by the user: 0 = the widget's own, 1 = small, 2 = medium, 3 = large.
+    pub size: u8,
     pub style: WidgetStyle,
 }
 
@@ -539,6 +541,7 @@ impl WidgetPlacement {
             x: NO_POS,
             y: NO_POS,
             scale: 1.0,
+            size: 0,
             style: WidgetStyle::default(),
         }
     }
@@ -775,6 +778,7 @@ impl WidgetBoard {
                         p.scale = Self::clamp_scale(pct as f32 / 100.0);
                     }
                 }
+                "size" => p.size = ["", "small", "medium", "large"].iter().position(|n| val.eq_ignore_ascii_case(n)).unwrap_or(0) as u8,
                 "surface" => p.style.surface = WidgetSurface::parse(val),
                 "opacity" => {
                     if let Ok(op) = val.parse::<u8>() {
@@ -816,6 +820,9 @@ impl WidgetBoard {
             }
             let pct = (Self::clamp_scale(p.scale) * 100.0).round() as i32;
             out.push_str(&format!("scale={}\r\n", pct));
+            if let Some(n) = [None, Some("small"), Some("medium"), Some("large")].get(p.size as usize).copied().flatten() {
+                out.push_str(&format!("size={n}\r\n"));
+            }
             out.push_str(&format!("surface={}\r\n", p.style.surface.as_str()));
             out.push_str(&format!("opacity={}\r\n", p.style.clamped_opacity()));
             out.push_str(&format!("corners={}\r\n", p.style.corners.as_str()));

@@ -173,6 +173,10 @@ pub fn widgets_on_settings_reload() {
 }
 
 fn base_size_for_id(id: &str) -> (i32, i32) {
+    let picked = BOARD.borrow().get(id).map_or(0, |p| p.size);
+    if let Some((w, h)) = card_size(id, picked) {
+        return (s(w), s(h));
+    }
     if id == "calendar" {
         return (s(300.0), s(78.0) + cal_rows() * s(26.0));
     }
@@ -185,6 +189,44 @@ fn base_size_for_id(id: &str) -> (i32, i32) {
         return (s(w as f32), s(h as f32));
     }
     (s(300.0), s(148.0))
+}
+
+/// Card sizes a widget can take besides its own: 1 = small, 2 = medium, 3 = large.
+pub fn sizes_of(id: &str) -> &'static [u8] {
+    match id {
+        "cpu" | "memory" | "gpu" => &[1, 2],
+        "weather" | "network" | "todo" | "agenda" | "recent" | "notifs" => &[1, 2, 3],
+        "photo" | "mini" | "sticky" | "analog" => &[1, 2, 3],
+        _ => &[],
+    }
+}
+
+/// Width and height in DIP for a chosen size; None = the widget's own size.
+fn card_size(id: &str, size: u8) -> Option<(f32, f32)> {
+    if !sizes_of(id).contains(&size) {
+        return None;
+    }
+    Some(match size {
+        1 => (150.0, 150.0),
+        2 => (316.0, 150.0),
+        _ => (316.0, 316.0),
+    })
+}
+
+/// Change the size of widget `id` in place; it moves only when it would cover another one.
+fn wg_set_size(id: &str, size: u8) {
+    if let Some(p) = BOARD.borrow_mut().get_mut(id) {
+        p.size = size;
+    }
+    relayout();
+    if wg_overlaps(id) {
+        if let Some(p) = BOARD.borrow_mut().get_mut(id) {
+            (p.x, p.y) = (NO_POS, NO_POS);
+        }
+        relayout();
+    }
+    widgets_save();
+    invalidate_widget_by_id(id);
 }
 
 fn wg_base(pi: i32) -> (i32, i32) {

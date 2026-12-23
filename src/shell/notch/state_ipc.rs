@@ -711,6 +711,36 @@ fn nt_notif_next() -> bool {
     }
 }
 
+/// Icons of the apps that sent notifications, by AUMID. An empty icon = there is none; it is not looked up again.
+static NT_APP_ICONS: SyncCell<RefCell<Vec<(String, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+/// Draw the icon of `aumid` in a square at (x, y). False when the app has none.
+fn nt_app_icon(aumid: &str, x: f32, y: f32, size: f32) -> bool {
+    if aumid.is_empty() {
+        return false;
+    }
+    let at = NT_APP_ICONS.borrow().iter().position(|i| i.0 == aumid);
+    let at = at.unwrap_or_else(|| {
+        let mut ic = Icon::new();
+        // No borrow held: reading an icon can deliver messages.
+        ic.src = icon_from_parsing_name(&format!("shell:AppsFolder\\{aumid}"), s(40.0));
+        let mut v = NT_APP_ICONS.borrow_mut();
+        if v.len() >= 40 {
+            let mut old = v.remove(0).1;
+            icon_free(&mut old);
+        }
+        v.push((aumid.to_string(), ic));
+        v.len() - 1
+    });
+    let mut v = NT_APP_ICONS.borrow_mut();
+    let ic = &mut v[at].1;
+    if ic.src.is_none() {
+        return false;
+    }
+    draw_icon_at(ic, x, y, size, 1.0);
+    true
+}
+
 /// Notification card: icon circle, app name, timestamp, title, body, and interactive dismiss `×`.
 fn nt_draw_notif(w: f32, h: f32) {
     let p = *PALETTE.borrow();
@@ -726,8 +756,10 @@ fn nt_draw_notif(w: f32, h: f32) {
     nt_hit(0.0, 0.0, xl - sf(4.0), h, NI_NOTIF);
     nt_hit(xl, xt, xl + x_sz, xt + x_sz, NI_NOTIF_HUD_X);
 
-    fill_rr(cx - sf(18.0), cy - sf(18.0), cx + sf(18.0), cy + sf(18.0), sf(12.0), p.accent_soft, 1.0);
-    glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(10.0), p.accent_ink, 1.0);
+    if !nt_app_icon(&n.aumid, cx - sf(17.0), cy - sf(17.0), sf(34.0)) {
+        fill_rr(cx - sf(18.0), cy - sf(18.0), cx + sf(18.0), cy + sf(18.0), sf(12.0), p.accent_soft, 1.0);
+        glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(10.0), p.accent_ink, 1.0);
+    }
     let tx = sf(62.0);
     let r = xl - sf(8.0);
     let src = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
@@ -877,7 +909,9 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
         let x_l = cr - x_sz;
         let time_r = if exp { cr - sf(6.0) } else { x_l - sf(6.0) };
 
-        let badge_l = l + sf(10.0);
+        let icon_y = if exp { y + sf(5.0) } else { y + (rh - sf(18.0)) * 0.5 };
+        let has_icon = nt_app_icon(&n.aumid, l + sf(10.0), icon_y, sf(18.0));
+        let badge_l = l + if has_icon { sf(34.0) } else { sf(10.0) };
         let badge_txt = format!("{app_src} \u{2197}");
         let badge_max_w = ((time_r - tw - badge_l - sf(8.0)).max(sf(56.0))).min(if exp { sf(260.0) } else { sf(160.0) });
         let bw = (measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0)).min(badge_max_w).max(sf(44.0));

@@ -348,7 +348,7 @@ impl App {
                     let it = &self.pages[*p].items[*i];
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
-                        (_, Look::ThemeTiles | Look::BarTiles) => (ROW_H + TILE_H + 42.0, 0.0),
+                        (_, Look::ThemeTiles | Look::BarTiles | Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         _ => (ROW_H, 0.0),
                     }
                 }
@@ -1386,7 +1386,7 @@ impl App {
         }
         self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
 
-        let tiles = matches!(it.look, Look::ThemeTiles | Look::BarTiles);
+        let tiles = matches!(it.look, Look::ThemeTiles | Look::BarTiles | Look::SwitchTiles);
         let cy = y + if tiles { ROW_H * 0.5 } else { rh * 0.5 };
         let right = x1 - 18.0;
         self.row_icon(it, x0 + 16.0, cy, enabled);
@@ -1623,10 +1623,10 @@ impl App {
             let l = x0 + o as f32 * (w + gap);
             let r = rf(l, y, l + w, y + TILE_H);
             let sel = o == cur;
-            if it.look == Look::ThemeTiles {
-                self.theme_preview(v, r);
-            } else {
-                self.bar_preview(v, r);
+            match it.look {
+                Look::ThemeTiles => self.theme_preview(v, r),
+                Look::SwitchTiles => self.switch_preview(v, r),
+                _ => self.bar_preview(v, r),
             }
             let hot = enabled && self.hot == Some(Hit::Opt(e, o));
             if sel {
@@ -1661,6 +1661,55 @@ impl App {
             _ => {
                 half(desk_l, win_l, ink_l, r.left, mid - 1.0);
                 half(desk_d, win_d, ink_d, mid + 1.0, r.right);
+            }
+        }
+    }
+
+    /// A tiny Alt+Tab panel: the selected card in the accent color.
+    fn switch_preview(&self, v: &str, r: D2D_RECT_F) {
+        let (desk, panel, card) = if self.dark {
+            (rgb(44, 52, 80), rgb(24, 27, 38), rgb(92, 102, 128))
+        } else {
+            (rgb(196, 210, 236), rgb(250, 251, 253), rgb(172, 182, 204))
+        };
+        let on = self.pal.accent;
+        self.fill(r, 9.0, desk);
+        let (w, cx, cy) = (r.right - r.left, (r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let boxed = |x: f32, y: f32, hw: f32, hh: f32, rad: f32, c: D2D1_COLOR_F| self.fill(rf(x - hw, y - hh, x + hw, y + hh), rad, c);
+        match v {
+            "0" => {
+                boxed(cx, cy, w * 0.40, 28.0, 5.0, panel);
+                for (i, dy) in [(0, -12.5f32), (1, -12.5), (2, -12.5), (3, 12.5), (4, 12.5)] {
+                    let x = cx + if i < 3 { (i as f32 - 1.0) * w * 0.25 } else { (i as f32 - 3.5) * w * 0.25 };
+                    boxed(x, cy + dy, w * 0.105, 9.5, 2.5, if i == 1 { on } else { card });
+                }
+            }
+            "1" => {
+                boxed(cx, cy, w * 0.40, 15.0, 8.0, panel);
+                for i in 0..5 {
+                    boxed(cx + (i as f32 - 2.0) * w * 0.15, cy, 6.5, 6.5, 3.5, if i == 1 { on } else { card });
+                }
+            }
+            "2" => {
+                let x = r.left + 8.0 + w * 0.15;
+                self.fill(rf(r.left + 6.0, r.top + 5.0, r.left + 10.0 + w * 0.30, r.bottom - 5.0), 5.0, panel);
+                for (dy, k) in [(-25.0f32, 0.78f32), (0.0, 1.0), (25.0, 0.78)] {
+                    boxed(x, cy + dy, w * 0.125 * k, 11.0 * k, 2.5, if dy == 0.0 { on } else { card });
+                }
+            }
+            "3" => {
+                boxed(cx, cy, w * 0.44, 24.0, 7.0, panel);
+                boxed(cx, cy, w * 0.17, 18.0, 3.0, on);
+                for d in [-1.0f32, 1.0] {
+                    boxed(cx + d * w * 0.31, cy, w * 0.10, 11.0, 2.5, card);
+                }
+            }
+            _ => {
+                boxed(cx, cy, w * 0.33, 29.0, 5.0, panel);
+                for i in 0..4 {
+                    let y = cy + (i as f32 - 1.5) * 13.0;
+                    boxed(cx, y, w * 0.29, 4.5, 2.5, if i == 1 { on } else { card });
+                }
             }
         }
     }
@@ -1861,7 +1910,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         OpenCalendarFeeds => "Add",
         SyncCalendars => "Sync",
         EditDesktopWidgets => "Arrange",
-        ChooseWallpaper | ChooseSlideshowFolder => "Browse",
+        ChooseWallpaper | ChooseSlideshowFolder | ChoosePhotoFolder => "Browse",
         ChooseScreenshotFolder => "Change",
         NextBackground => "Next",
         ResetScreenshotFolder => "Reset",
