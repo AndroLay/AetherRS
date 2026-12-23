@@ -2,8 +2,12 @@
 //! menus, saved window position, and borderless full screen.
 
 use windows::core::{w, BOOL, PCSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, DrawTextW, FillRect, GetPixel, SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_NOPREFIX,
+    DT_SINGLELINE, HDC, HGDIOBJ, TRANSPARENT,
+};
 use windows::Win32::Graphics::Gdi::{UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -550,5 +554,52 @@ pub fn busy_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32
             WM_ERASEBKGND => windows::Win32::Foundation::LRESULT(1),
             _ => DefWindowProcW(h, msg, wp, lp),
         }
+    }
+}
+
+/// Answer to WM_GETMINMAXINFO: the window can't get smaller than its content needs (in DIP).
+pub fn keep_min_size(h: HWND, lp: LPARAM, w: f32, tall: f32) {
+    if lp.0 == 0 {
+        return;
+    }
+    // SAFETY: lp points to the MINMAXINFO of the message being handled.
+    unsafe {
+        let k = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as f32 / 96.0;
+        let mi = &mut *(lp.0 as *mut MINMAXINFO);
+        mi.ptMinTrackSize.x = (w * k).round() as i32;
+        mi.ptMinTrackSize.y = (tall * k).round() as i32;
+    }
+}
+
+/// Draws the hint of an empty text box again, readable: Windows' own is almost invisible on dark fields.
+/// `dc` already holds the painted box.
+pub fn draw_cue(edit: HWND, dc: HDC) {
+    const EM_GETCUEBANNER: u32 = 0x1502;
+    const EM_GETRECT: u32 = 0x00B2;
+    // SAFETY: messages to our own text box with buffers that outlive the calls; GDI objects are restored.
+    unsafe {
+        if GetWindowTextLengthW(edit) > 0 {
+            return;
+        }
+        let mut cue = [0u16; 160];
+        SendMessageW(edit, EM_GETCUEBANNER, Some(WPARAM(cue.as_mut_ptr() as usize)), Some(LPARAM(cue.len() as isize)));
+        let n = cue.iter().position(|&c| c == 0).unwrap_or(cue.len());
+        if n == 0 {
+            return;
+        }
+        let (mut all, mut rc) = (RECT::default(), RECT::default());
+        let _ = GetClientRect(edit, &mut all);
+        SendMessageW(edit, EM_GETRECT, None, Some(LPARAM(&mut rc as *mut RECT as isize)));
+        let bg = GetPixel(dc, 0, 0);
+        let dark = (bg.0 & 0xFF) + (bg.0 >> 8 & 0xFF) + (bg.0 >> 16 & 0xFF) < 384;
+        let br = CreateSolidBrush(bg);
+        FillRect(dc, &all, br);
+        let _ = DeleteObject(br.into());
+        let font = SendMessageW(edit, WM_GETFONT, None, None);
+        let old = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, COLORREF(if dark { 0x00AE_A6A2 } else { 0x006E_6662 }));
+        DrawTextW(dc, &mut cue[..n], &mut rc, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
     }
 }

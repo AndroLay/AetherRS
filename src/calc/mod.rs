@@ -821,14 +821,15 @@ impl AppState {
                 // Compact graphing keypad
                 let grid_top = ey + 2.0;
                 let grid_h = (self.h - grid_top - pad).max(110.0);
-                let rows: [[(&str, BtnStyle, BtnAct); 5]; 4] = [
+                let rows: [[(&str, BtnStyle, BtnAct); 5]; 5] = [
                     [("x", BtnStyle::Accent, BtnAct::GraphToken("x")), ("(", BtnStyle::Func, BtnAct::GraphToken("(")), (")", BtnStyle::Func, BtnAct::GraphToken(")")), ("^", BtnStyle::Func, BtnAct::GraphToken("^")), ("\u{232B}", BtnStyle::Func, BtnAct::GraphBack)],
                     [("sin", BtnStyle::Func, BtnAct::GraphToken("sin(")), ("cos", BtnStyle::Func, BtnAct::GraphToken("cos(")), ("tan", BtnStyle::Func, BtnAct::GraphToken("tan(")), ("sqrt", BtnStyle::Func, BtnAct::GraphToken("sqrt(")), ("C", BtnStyle::Func, BtnAct::GraphClear)],
                     [("7", BtnStyle::Num, BtnAct::GraphToken("7")), ("8", BtnStyle::Num, BtnAct::GraphToken("8")), ("9", BtnStyle::Num, BtnAct::GraphToken("9")), ("/", BtnStyle::Func, BtnAct::GraphToken("/")), ("*", BtnStyle::Func, BtnAct::GraphToken("*"))],
-                    [("1", BtnStyle::Num, BtnAct::GraphToken("1")), ("2", BtnStyle::Num, BtnAct::GraphToken("2")), ("0", BtnStyle::Num, BtnAct::GraphToken("0")), ("-", BtnStyle::Func, BtnAct::GraphToken("-")), ("+", BtnStyle::Func, BtnAct::GraphToken("+"))],
+                    [("4", BtnStyle::Num, BtnAct::GraphToken("4")), ("5", BtnStyle::Num, BtnAct::GraphToken("5")), ("6", BtnStyle::Num, BtnAct::GraphToken("6")), ("-", BtnStyle::Func, BtnAct::GraphToken("-")), ("+", BtnStyle::Func, BtnAct::GraphToken("+"))],
+                    [("1", BtnStyle::Num, BtnAct::GraphToken("1")), ("2", BtnStyle::Num, BtnAct::GraphToken("2")), ("3", BtnStyle::Num, BtnAct::GraphToken("3")), ("0", BtnStyle::Num, BtnAct::GraphToken("0")), (".", BtnStyle::Num, BtnAct::GraphToken("."))],
                 ];
                 let bw = (calc_w - pad * 2.0 - 16.0) / 5.0;
-                let bh = (grid_h - 12.0) / 4.0;
+                let bh = (grid_h - 16.0) / 5.0;
                 for (ri, row) in rows.iter().enumerate() {
                     for (ci, &(lbl, st, act)) in row.iter().enumerate() {
                         let x = pad + ci as f32 * (bw + 4.0);

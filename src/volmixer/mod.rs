@@ -357,6 +357,10 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 420.0, 360.0);
+        return LRESULT(0);
+    }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {

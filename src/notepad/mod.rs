@@ -637,6 +637,7 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
                     WPARAM(mem.0 as usize),
                     LPARAM(PRF_CLIENT as isize),
                 );
+                crate::app_frame::draw_cue(h, mem);
                 if !bits.is_null() {
                     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
                     for p in px.iter_mut() {
@@ -1526,6 +1527,10 @@ fn confirm_all_tabs() -> bool {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 400.0, 280.0);
+        return LRESULT(0);
+    }
     // A text box repainting during a resize asks for its colors while the state is in use.
     if msg == WM_CTLCOLOREDIT && STATE.with(|c| c.try_borrow().is_err()) {
         if let Some(l) = EDIT_LOOK.with(|l| l.get()).into_iter().find(|l| l.0 == lp.0 && l.3 != 0) {

@@ -383,7 +383,7 @@ impl App {
         let has_totals = cols.iter().any(|c| c.total.is_some());
         let head_h = if has_totals { HEAD_H } else { 32.0 };
         let custom = &self.col_widths[i];
-        let eff_w: Vec<f32> = cols
+        let mut eff_w: Vec<f32> = cols
             .iter()
             .enumerate()
             .map(|(ci, c)| {
@@ -391,9 +391,18 @@ impl App {
                 if cw > 0.0 { cw } else { c.w }
             })
             .collect();
+        // Little room: the name matters more than the status, which is empty for most processes.
+        let short = 220.0 - (area.right - area.left - eff_w.iter().sum::<f32>());
+        if short > 0.0 && eff_w.contains(&0.0) {
+            if let Some(si) = cols.iter().position(|c| c.title == "Status" && c.w > 0.0) {
+                if custom.get(si).copied().unwrap_or(0.0) <= 0.0 {
+                    eff_w[si] = (eff_w[si] - short).max(if self.page == Page::Procs { 64.0 } else { 86.0 });
+                }
+            }
+        }
         let fixed: f32 = eff_w.iter().sum();
         let flex = eff_w.iter().filter(|&&w| w == 0.0).count().max(1) as f32;
-        let flex_w = ((area.right - area.left - fixed) / flex).clamp(140.0, 620.0);
+        let flex_w = ((area.right - area.left - fixed) / flex).clamp(180.0, 620.0);
         let mut xs = Vec::with_capacity(cols.len() + 1);
         let mut x = area.left;
         for w in eff_w {

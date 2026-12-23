@@ -893,9 +893,14 @@ impl AppState {
             hits.push((r, Hit::ColorSlot(slot)));
         }
         let px0 = gx + 75.0;
+        // A narrow window shows fewer ready-made colors, so the button for all colors always fits.
+        let shown = (((self.w - 70.0 - px0) / 22.0).floor()).clamp(0.0, 10.0);
         for (i, &col) in PALETTE.iter().enumerate() {
             let ci = (i % 10) as f32;
             let ri = (i / 10) as f32;
+            if ci >= shown {
+                continue;
+            }
             let sr = Rect {
                 left: px0 + ci * 22.0,
                 top: if ri < 0.5 { top_r + 2.0 } else { row2_r + 2.0 },
@@ -908,7 +913,7 @@ impl AppState {
             hits.push((sr, Hit::Color(i)));
         }
         // Custom colors column (if width permits)
-        let ex0 = px0 + 224.0;
+        let ex0 = px0 + shown * 22.0 + 4.0;
         if ex0 + 54.0 <= self.w - 8.0 {
             let ec_r = Rect { left: ex0, top: top_r, right: ex0 + 52.0, bottom: row2_r + bh };
             let (_, ect) = push_btn(hits, ec_r, false, Hit::EditColors);
@@ -1401,6 +1406,10 @@ fn finish_active_drag(st: &mut AppState) -> WinEffects {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 720.0, 460.0);
+        return LRESULT(0);
+    }
     let settings_m = MSG_SETTINGS.load(Ordering::Relaxed);
     if settings_m != 0 && msg == settings_m {
         with_state(|st| {

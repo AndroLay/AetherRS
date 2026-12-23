@@ -74,6 +74,8 @@ enum Hit {
     OpenFile,
     Tool(Tool),
     Color(usize),
+    /// Narrow window: one swatch; a click takes the next color.
+    ColorNext,
     SizeNext,
     Undo,
     Copy,
@@ -715,14 +717,19 @@ impl AppState {
         x += 5.0;
         sep(x);
         x += 10.0;
+        // All swatches need room next to the buttons on the right; a narrow window shows only the chosen one.
+        let all = x + SWATCHES.len() as f32 * 26.0 + 42.0 <= self.w - 132.0;
         for (i, &(r, g, b)) in SWATCHES.iter().enumerate() {
+            if !all && i != self.color_idx {
+                continue;
+            }
             let sr = Rect { left: x, top: 14.0, right: x + 24.0, bottom: 38.0 };
             c.circle(x + 12.0, 26.0, 9.0, border);
             c.circle(x + 12.0, 26.0, 8.0, rgba(r, g, b, 1.0));
             if self.color_idx == i {
                 c.stroke(Rect { left: x + 0.5, top: 14.5, right: x + 23.5, bottom: 37.5 }, 11.5, accent, 2.0);
             }
-            hits.push((sr, Hit::Color(i)));
+            hits.push((sr, if all { Hit::Color(i) } else { Hit::ColorNext }));
             x += 26.0;
         }
         x += 6.0;
@@ -764,6 +771,7 @@ impl AppState {
             Hit::Tool(Tool::Eraser) => "Eraser",
             Hit::Tool(Tool::PickColor) => "Pick a color from the picture",
             Hit::Color(_) => "Color",
+            Hit::ColorNext => "Next color",
             Hit::SizeNext => "Line width",
             Hit::Undo => "Undo",
             Hit::Copy => "Copy",
@@ -839,6 +847,10 @@ impl AppState {
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        crate::app_frame::keep_min_size(h, lp, 640.0, 400.0);
+        return LRESULT(0);
+    }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
     // child, for example). It gets the default handling instead of ending the app.
     if STATE.with(|c| c.try_borrow().is_err()) {
@@ -1015,6 +1027,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             }
                             Hit::Tool(t) => st.tool = t,
                             Hit::Color(i) => st.color_idx = i,
+                            Hit::ColorNext => st.color_idx = (st.color_idx + 1) % SWATCHES.len(),
                             Hit::SizeNext => st.size_idx = (st.size_idx + 1) % SIZES.len(),
                             Hit::Undo => {
                                 if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
