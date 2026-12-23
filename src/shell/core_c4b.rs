@@ -167,7 +167,7 @@ pub fn on_timer(id: i32) {
         T_FSSTART => {
             kill_timer(T_FSSTART);
             // Bring the list of file names up to date in a program of its own. Start's own index opens with the first search.
-            crate::pcindex::build_aside();
+            let _ = std::thread::Builder::new().name("launch".into()).spawn(crate::pcindex::build_aside);
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),
