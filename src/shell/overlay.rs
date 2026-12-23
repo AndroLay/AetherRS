@@ -44,6 +44,8 @@ struct OvItem {
     gth: [isize; 4],
     /// Alt+Tab reel styles: 1 = the selected card, less for its neighbours.
     dim: f32,
+    /// The live preview was last set to be visible (checked by the self-test).
+    live: bool,
 }
 
 fn ov_item_new(w: HWND) -> OvItem {
@@ -62,6 +64,7 @@ fn ov_item_new(w: HWND) -> OvItem {
         gf: [[0.0; 4]; 4],
         gth: [0; 4],
         dim: 1.0,
+        live: false,
     }
 }
 
@@ -669,6 +672,7 @@ fn ov_thumbs() {
             if th_i != 0 {
                 ov_thumb_props(th_i, thumb, None, false, false);
             }
+            OV_ITEMS.borrow_mut()[i].live = false;
             continue;
         }
         if th_i == 0 {
@@ -683,7 +687,10 @@ fn ov_thumbs() {
         }
         if OV_MODE.get() == OV_SWITCH {
             let dim = OV_ITEMS.borrow()[i].dim;
-            ov_thumb_props_alpha(th_i, sw_view_rect(thumb), None, true, true, (SW_ALPHA.get() as f32 * dim) as u8);
+            // Never 0: that hides the preview, and the fade (`sw_thumb_alpha`) only changes the opacity afterwards.
+            let a = ((SW_ALPHA.get() as f32 * dim) as u8).max(1);
+            ov_thumb_props_alpha(th_i, sw_view_rect(thumb), None, true, true, a);
+            OV_ITEMS.borrow_mut()[i].live = a > 0;
         } else {
             ov_thumb_props(th_i, thumb, None, true, true);
         }
@@ -3653,8 +3660,9 @@ pub fn switcher_selftest(pump: &dyn Fn(u64)) -> bool {
             let _ = unsafe { GetWindowRect(OV_UI.get(), &mut wr) };
             let settled = SW_ROLL.get().is_none() && e >= 1.0 && SW_ALPHA.get() == 255 && wr.left == rc.left && wr.top == rc.top;
             let at = !alt::scrolls(style) || pos == sel as f32;
-            let thumbs = OV_ITEMS.borrow().iter().filter(|i| i.th != 0).count();
-            let good = n > 0 && OV_SHOWN.get() && settled && at;
+            let thumbs = OV_ITEMS.borrow().iter().filter(|i| i.th != 0 && i.live).count();
+            let want = if matches!(style, alt::STYLE_ICONS | alt::STYLE_LIST) { 0 } else { n };
+            let good = n > 0 && OV_SHOWN.get() && settled && at && thumbs == want;
             ok &= good;
             if !good || anim == alt::ANIM_AUTO {
                 println!("{} alt+tab style {style} anim {anim}: {n} cards, {thumbs} previews, selected {sel}, at {pos}, settled {settled}", if good { "ok  " } else { "FAIL" });
