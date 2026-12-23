@@ -2,7 +2,9 @@
 //! Run with `cargo test --test search_rank`.
 
 use aether_rs::fastsearch::{filter_query_matches, filter_query_matches_with_size, name_relevance};
-use aether_rs::search::{w12_search_build_fields, w12_search_make_query, w12_search_score, W12SearchQuery};
+use aether_rs::search::{
+    w12_search_build_fields, w12_search_fuzzy, w12_search_make_query, w12_search_score, w12_usage_boost, W12SearchQuery,
+};
 
 /// Matches `name` in folder `dir` for `query`, with the same lowercasing the window applies.
 fn hit(name: &str, dir: &str, query: &str) -> bool {
@@ -139,4 +141,41 @@ fn file_name_relevance_orders_exact_prefix_word_substring() {
     assert_eq!(name_relevance("myreadme", "readme"), 3);
     assert_eq!(name_relevance("notes", "readme"), 4);
     assert_eq!(name_relevance("anything", ""), 1);
+}
+
+fn slip(name: &str, typed: &str) -> i32 {
+    let f = w12_search_build_fields(name).unwrap();
+    let mut q = W12SearchQuery::default();
+    w12_search_make_query(typed, &mut q);
+    w12_search_fuzzy(&f.lower, &q)
+}
+
+#[test]
+fn a_slip_of_the_finger_is_forgiven() {
+    for (name, typed) in [
+        ("Calculator", "clacul"),        // swapped
+        ("Calculator", "calculater"),    // wrong letter
+        ("Notepad", "notpad"),           // missing
+        ("Spotify", "sppotify"),         // one too many
+        ("Visual Studio Code", "studoi"), // later word
+        ("WhatsApp", "whastapp"),
+    ] {
+        assert!(slip(name, typed) > 0, "{typed} should find {name}");
+    }
+    for (name, typed) in [("Calculator", "cal"), ("Calendar", "paint"), ("Notepad", "motepad"), ("Paint", "point it"), ("Maps", "mail")] {
+        assert_eq!(slip(name, typed), 0, "{typed} should not find {name}");
+    }
+    // Closer is better, and always below a real match.
+    assert!(slip("Calculator", "calculatr") > slip("Calculator", "calclatr"));
+    assert!(slip("Calculator", "clacul") < 400 - 60);
+}
+
+#[test]
+fn favourites_rise_but_do_not_take_over() {
+    assert_eq!(w12_usage_boost(0, 0), 0);
+    assert!(w12_usage_boost(20, 0) > w12_usage_boost(1, 0));
+    assert!(w12_usage_boost(20, 0) > w12_usage_boost(20, 30));
+    assert_eq!(w12_usage_boost(500, 200), 0, "forgotten apps");
+    // The start of the name (840 and up) stays above a favourite that matches in the middle (at most 400).
+    assert!(400 + w12_usage_boost(10_000, 0) < 840);
 }

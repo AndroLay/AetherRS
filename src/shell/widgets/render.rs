@@ -764,219 +764,6 @@ fn draw_nodes(slot: usize, nodes: &[WidgetNode], style: WidgetStyle, w: f32, h: 
 // Built-in Widget Node Builders & Native Draw Entrypoint
 // ============================================================================
 
-fn build_clock_nodes() -> Vec<WidgetNode> {
-    let time = TIME.borrow().clone();
-    let date = DATE.borrow().clone();
-    let tz = TZ.borrow().clone();
-    let badge = if tz.is_empty() { None } else { Some(tz.as_str()) };
-    vec![
-        WidgetNode::header("Clock", None, badge),
-        WidgetNode::big_stat(if time.is_empty() { "--:--".to_string() } else { time }, Some(&date), false),
-    ]
-}
-
-fn build_agenda_nodes() -> Vec<WidgetNode> {
-    let feeds = super::cal_sync::feed_count();
-    let list = super::cal_sync::upcoming_list(4);
-    let badge = if feeds > 0 { format!("{feeds} feed{}", if feeds == 1 { "" } else { "s" }) } else { "Local".into() };
-    let mut nodes = vec![WidgetNode::header("Upcoming Agenda", None, Some(&badge))];
-    if list.is_empty() {
-        nodes.push(WidgetNode::text(
-            if feeds == 0 { "No calendars connected yet." } else { "No upcoming events." },
-            true,
-            false,
-        ));
-        nodes.push(WidgetNode::Spacer { height: 6 });
-        nodes.push(WidgetNode::ActionRow {
-            vertical: false,
-            items: vec![
-                ActionItem {
-                    action_id: "cmd:cal_feeds".into(),
-                    label: if feeds == 0 { "+ Connect Calendar" } else { "Edit Feeds" }.into(),
-                    subtitle: None,
-                    accent: true,
-                },
-                ActionItem {
-                    action_id: "cmd:cal_sync".into(),
-                    label: "Sync".into(),
-                    subtitle: None,
-                    accent: false,
-                },
-            ],
-        });
-        return nodes;
-    }
-
-    let mut items = Vec::new();
-    for (ev, is_today) in list.iter().take(4) {
-        let day_tag = if *is_today { "Today" } else { "Tomorrow" };
-        let sub = format!("{day_tag} · {}{}", ev.time_label(), if ev.meeting_url.is_some() { " · Join" } else { "" });
-        let act = match &ev.meeting_url {
-            Some(u) => format!("open:{u}"),
-            None => "cmd:cal_feeds".into(),
-        };
-        items.push(ActionItem {
-            action_id: act,
-            label: ev.title.clone(),
-            subtitle: Some(sub),
-            accent: ev.meeting_url.is_some(),
-        });
-    }
-    nodes.push(WidgetNode::ActionRow { vertical: true, items });
-    nodes
-}
-
-fn build_battery_nodes() -> Vec<WidgetNode> {
-    if !HAS_BAT.get() || BAT.get() < 0 {
-        return vec![
-            WidgetNode::header("Power", Some("Desktop AC power"), Some("AC")),
-            WidgetNode::big_stat("AC Power", Some("No battery detected · Click for power settings"), true),
-        ];
-    }
-    let pct = BAT.get().clamp(0, 100);
-    let chg = CHARGING.get();
-    let badge = if chg { "Charging" } else { "Battery" };
-    let status = if chg { "Plugged in & charging" } else { "Running on battery" };
-    vec![
-        WidgetNode::header("Battery & Power", Some(status), Some(badge)),
-        WidgetNode::progress("Charge level", format!("{pct}%"), pct as f32, true),
-    ]
-}
-
-fn build_notes_nodes() -> Vec<WidgetNode> {
-    let lines = read_notes_lines();
-    let mut nodes = vec![WidgetNode::header("Quick Notes", None, Some("Edit"))];
-    if lines.is_empty() {
-        nodes.push(WidgetNode::text("Click to write desktop notes in notes.txt.", true, false));
-        nodes.push(WidgetNode::Spacer { height: 8 });
-        nodes.push(WidgetNode::ActionRow {
-            vertical: false,
-            items: vec![ActionItem {
-                action_id: "cmd:edit_notes".into(),
-                label: "Open Notes".into(),
-                subtitle: None,
-                accent: true,
-            }],
-        });
-    } else {
-        for l in lines {
-            nodes.push(WidgetNode::text(format!("• {l}"), false, false));
-        }
-    }
-    nodes
-}
-
-fn build_shortcuts_nodes() -> Vec<WidgetNode> {
-    vec![
-        WidgetNode::header("Quick Launch", Some("AetherRS tools"), None),
-        WidgetNode::ActionRow {
-            vertical: false,
-            items: vec![
-                ActionItem { action_id: "app:files".into(), label: "Files".into(), subtitle: None, accent: true },
-                ActionItem { action_id: "app:search".into(), label: "Search".into(), subtitle: None, accent: false },
-                ActionItem { action_id: "app:taskmgr".into(), label: "Tasks".into(), subtitle: None, accent: false },
-                ActionItem { action_id: "app:settings".into(), label: "Settings".into(), subtitle: None, accent: false },
-                ActionItem { action_id: "app:snip".into(), label: "Snip".into(), subtitle: None, accent: false },
-                ActionItem { action_id: "app:terminal".into(), label: "Terminal".into(), subtitle: None, accent: false },
-            ],
-        },
-    ]
-}
-
-fn draw_system_widget(style: WidgetStyle, w: f32) {
-    let pal = *PALETTE.borrow();
-    let (_, acc_ink) = widget_accent_colors(style, &pal);
-    let pad = sf(16.0);
-    text("System", TF_H.borrow().as_ref(), pad, sf(14.0), w - pad, sf(34.0), pal.text, 1.0);
-    let lab = ["CPU", "RAM", "GPU"];
-    let val = [CPU.get(), RAM.get(), GPU.get()];
-    let colw = (w - 2.0 * pad) / 3.0;
-    for i in 0..3usize {
-        let cx = (pad + colw * (i as f32 + 0.5)).round();
-        let cy = sf(44.0) + sf(30.0);
-        ring_colored(cx, cy, sf(26.0), if val[i] < 0.0 { 0.0 } else { val[i] }, acc_ink);
-        let t = if val[i] < 0.0 {
-            "\u{2013}".to_string()
-        } else {
-            format!("{}%", val[i].round() as i32)
-        };
-        text(&t, TF_MEDC.borrow().as_ref(), cx - sf(30.0), cy - sf(12.0), cx + sf(30.0), cy + sf(12.0), pal.text, 1.0);
-        text(lab[i], TF_SC.borrow().as_ref(), cx - sf(30.0), cy + sf(33.0), cx + sf(30.0), cy + sf(51.0), pal.sub, 1.0);
-    }
-}
-
-fn draw_calendar_widget(style: WidgetStyle, w: f32) {
-    let pal = *PALETTE.borrow();
-    let (acc, acc_ink) = widget_accent_colors(style, &pal);
-    let pad = sf(16.0);
-    let (y, m) = cal_month();
-    let st = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: 1, ..Default::default() };
-    let loc = to_wide_z("en-US");
-    let fmt = to_wide_z("MMMM yyyy");
-    let mut out = [0u16; 48];
-    let n = unsafe {
-        GetDateFormatEx(
-            pcw(&loc),
-            ENUM_DATE_FORMATS_FLAGS(0),
-            Some(&st as *const SYSTEMTIME),
-            pcw(&fmt),
-            Some(&mut out[..]),
-            PCWSTR::null(),
-        )
-    };
-    let title = if n > 0 {
-        let end = out.iter().position(|&c| c == 0).unwrap_or(out.len());
-        String::from_utf16_lossy(&out[..end])
-    } else {
-        format!("{m}/{y}")
-    };
-    text(&title, TF_H.borrow().as_ref(), pad, sf(14.0), w - sf(80.0), sf(34.0), pal.text, 1.0);
-
-    CAL_HEAD.set(rf(pad, sf(10.0), w - sf(80.0), sf(38.0)));
-    let bx = w - pad - sf(56.0);
-    CAL_PREV.set(rf(bx, sf(11.0), bx + sf(26.0), sf(37.0)));
-    CAL_NEXT.set(rf(bx + sf(30.0), sf(11.0), bx + sf(56.0), sf(37.0)));
-    let pr = CAL_PREV.get();
-    let nx = CAL_NEXT.get();
-    glyph(0xE76B, TF_GLYPH_SM.borrow().as_ref(), (pr.left + pr.right) / 2.0, (pr.top + pr.bottom) / 2.0, sf(12.0), pal.sub, 1.0);
-    glyph(0xE76C, TF_GLYPH_SM.borrow().as_ref(), (nx.left + nx.right) / 2.0, (nx.top + nx.bottom) / 2.0, sf(12.0), pal.sub, 1.0);
-
-    const WD: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    let gx = pad - sf(4.0);
-    let gw = w - 2.0 * gx;
-    let cw = gw / 7.0;
-    let top = sf(44.0);
-    for (i, name) in WD.iter().enumerate() {
-        let fi = i as f32;
-        text(name, TF_XSC.borrow().as_ref(), gx + fi * cw, top, gx + (fi + 1.0) * cw, top + sf(20.0), pal.sub2, 1.0);
-    }
-
-    let now = unsafe { GetLocalTime() };
-    let first = first_dow(y, m);
-    let days = days_in(y, m);
-    for d in 1..=days {
-        let cell = first + d - 1;
-        let r = cell / 7;
-        let c = cell % 7;
-        let cx = (gx + (c as f32 + 0.5) * cw).round();
-        let cy = (top + sf(20.0) + r as f32 * sf(26.0) + sf(13.0)).round();
-        let t = d.to_string();
-        let today = now.wYear as i32 == y && now.wMonth as i32 == m && now.wDay as i32 == d;
-        let has_ev = super::cal_sync::has_events_on(y, m as u8, d as u8);
-        if today {
-            let rr = sf(12.0);
-            fill_rr(cx - rr, cy - rr, cx + rr, cy + rr, rr, acc, 1.0);
-            text(&t, TF_SSC.borrow().as_ref(), cx - sf(16.0), cy - sf(12.0), cx + sf(16.0), cy + sf(12.0), rgba(255, 255, 255, 1.0), 1.0);
-        } else {
-            text(&t, TF_SC.borrow().as_ref(), cx - sf(16.0), cy - sf(12.0), cx + sf(16.0), cy + sf(12.0), pal.text, 1.0);
-            if has_ev {
-                let dr = sf(2.0);
-                fill_rr(cx - dr, cy + sf(8.5), cx + dr, cy + sf(8.5) + dr * 2.0, dr, acc_ink, 1.0);
-            }
-        }
-    }
-}
-
 /// Format seconds as `m:ss` or `h:mm:ss` for long videos/tracks.
 fn wg_fmt_dur(sec: i32) -> String {
     let s = sec.max(0);
@@ -1152,32 +939,7 @@ fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, h: f32) {
         return;
     }
     match id {
-        "system" => draw_system_widget(style, w),
-        "calendar" => draw_calendar_widget(style, w),
         "media" => draw_media_widget(slot, style, w, h),
-        "clock" => {
-            SLOT_BG_ACT.borrow_mut()[slot] = Some("app:clock".into());
-            let nodes = build_clock_nodes();
-            draw_nodes(slot, &nodes, style, w, h);
-        }
-        "agenda" => {
-            let nodes = build_agenda_nodes();
-            draw_nodes(slot, &nodes, style, w, h);
-        }
-        "battery" => {
-            SLOT_BG_ACT.borrow_mut()[slot] = Some("open:ms-settings:powersleep".into());
-            let nodes = build_battery_nodes();
-            draw_nodes(slot, &nodes, style, w, h);
-        }
-        "notes" => {
-            SLOT_BG_ACT.borrow_mut()[slot] = Some("cmd:edit_notes".into());
-            let nodes = build_notes_nodes();
-            draw_nodes(slot, &nodes, style, w, h);
-        }
-        "shortcuts" => {
-            let nodes = build_shortcuts_nodes();
-            draw_nodes(slot, &nodes, style, w, h);
-        }
         ext_id => {
             let spec_opt = EXTERNAL_SPECS.borrow().iter().find(|sp| sp.id == ext_id).cloned();
             if let Some(spec) = spec_opt {
@@ -1714,6 +1476,21 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         let edit_lbl = if !locked { w!("Done editing") } else { w!("Edit") };
         let _ = AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        // Card size, for widgets that have more than one
+        let sizes = sizes_of(&id);
+        if !sizes.is_empty() {
+            if let Ok(sz_m) = CreatePopupMenu() {
+                let now = BOARD.borrow().get(&id).map_or(0, |p| p.size);
+                let own = BUILTIN_WIDGETS.iter().find(|d| d.id == id).map(|d| d.size.base_dips()).unwrap_or_default();
+                let fits = |n: u8| now == n || (now == 0 && card_size(&id, n) == Some((own.0 as f32, own.1 as f32)));
+                for (n, name) in [(1u8, w!("Small")), (2, w!("Medium")), (3, w!("Large"))] {
+                    if sizes.contains(&n) {
+                        let _ = AppendMenuW(sz_m, chk(fits(n)), 60 + n as usize, name);
+                    }
+                }
+                let _ = AppendMenuW(m, MF_POPUP, sz_m.0 as usize, w!("Size"));
+            }
+        }
         // Visual Style submenu
         if let Ok(sf_m) = CreatePopupMenu() {
             let _ = AppendMenuW(sf_m, chk(st.surface == WidgetSurface::Glass), 10, w!("Glass (Mica)"));
@@ -1822,6 +1599,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
                 style_changed = true;
             }
         }
+        61..=63 => wg_set_size(&id, (cmd - 60) as u8),
         50 => {
             let mut b = BOARD.borrow_mut();
             let p = b.ensure(&id, true);

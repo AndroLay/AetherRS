@@ -270,6 +270,8 @@ pub enum Act {
     ChooseWallpaper,
     /// Pick a slideshow folder via Windows Folder picker (writes Windows `SlideshowDirectoryPath1` & switches to Slideshow).
     ChooseSlideshowFolder,
+    /// Pick the folder of the Photos widget (`[widgets] photos`).
+    ChoosePhotoFolder,
     /// Advance to the next Slideshow or Spotlight background immediately.
     NextBackground,
     /// Pick the folder screenshots are saved to (`[capture] folder`).
@@ -312,6 +314,8 @@ pub enum Look {
     ThemeTiles,
     /// Large previews of the taskbar shapes.
     BarTiles,
+    /// Small pictures of the Alt+Tab styles.
+    SwitchTiles,
     /// Color dots; the option value is `RRGGBB` or `R G B`.
     Swatches,
 }
@@ -617,8 +621,9 @@ pub fn pages() -> Vec<Page> {
                 .g("Color & transparency"),
                 item("shell", "alttab", "Alt+Tab style", "How open windows look while you switch", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Previews"), ("1", "App icons"), ("2", "Reel on the left"), ("3", "Carousel"), ("4", "List")],
+                    opts: &[("0", "Previews"), ("1", "App icons"), ("2", "Left reel"), ("3", "Carousel"), ("4", "List")],
                 })
+                .look(Look::SwitchTiles)
                 .i('\u{E7C4}')
                 .g("Switching windows"),
                 item("shell", "alttabanim", "Alt+Tab transition", "Automatic picks the one that suits the style", Kind::Choice {
@@ -734,6 +739,7 @@ pub fn pages() -> Vec<Page> {
                 widget(item("widgets", "clock2", "World clock 2", "Second clock", Kind::Choice { def: "london", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
                 widget(item("widgets", "clock3", "World clock 3", "Third clock", Kind::Choice { def: "newyork", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
                 widget(item("widgets", "clock4", "World clock 4", "Fourth clock", Kind::Choice { def: "tokyo", opts: &CITY_OPTS })).i('\u{E909}').g("Weather & clocks"),
+                widget(act(Act::ChoosePhotoFolder, "Photo folder", "Pictures shown by the Photos widget")).i('\u{E8B9}').g("Photos"),
                 widget(act(Act::ApplyWidgetPreset("productivity"), "Productivity", "Clock, calendar, upcoming events, and notes")).i('\u{E787}').g("Ready-made layouts"),
                 widget(act(Act::ApplyWidgetPreset("power"), "Power user", "System monitor, clock, events, quick launch, and battery"))
                     .i('\u{E9D9}')

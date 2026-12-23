@@ -351,3 +351,66 @@ pub fn w12_search_lower_into(src: &str, dst: &mut [u16], n: i32) {
     dst[len] = 0;
     lower_units(&mut dst[..len]);
 }
+
+/// Letters that differ between `a` and `b`: inserted, missing, wrong, or two swapped neighbours. Stops above `max`.
+fn typos(a: &[u16], b: &[u16], max: usize) -> usize {
+    if a.len().abs_diff(b.len()) > max {
+        return max + 1;
+    }
+    let (mut before, mut prev) = (Vec::new(), (0..=b.len()).collect::<Vec<usize>>());
+    for i in 1..=a.len() {
+        let mut row = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            row[j] = (prev[j] + 1).min(row[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                let swapped: usize = before[j - 2];
+                row[j] = row[j].min(swapped + 1);
+            }
+        }
+        if row.iter().min().is_some_and(|m| *m > max) {
+            return max + 1;
+        }
+        before = std::mem::replace(&mut prev, row);
+    }
+    prev[b.len()]
+}
+
+/// Score for a name that only fits when a slip of the finger is forgiven: `clacul` finds Calculator. One wrong
+/// letter from 4 letters on, two from 8. The first letter must be right, which keeps out most nonsense. 0 = no match.
+pub fn w12_search_fuzzy(name: &[u16], q: &W12SearchQuery) -> i32 {
+    let name = until_nul(name);
+    let n = q.length.max(0) as usize;
+    let want = &q.lower[..n];
+    let max = match n {
+        0..=3 => return 0,
+        4..=7 => 1,
+        _ => 2,
+    };
+    let mut best = 0;
+    for i in 0..name.len() {
+        if is_sep(name[i]) || (i > 0 && !is_sep(name[i - 1])) || name[i] != want[0] {
+            continue;
+        }
+        let rest = &name[i..];
+        // The typed text may be the start of a longer word: compare with pieces of about its length.
+        for len in n.saturating_sub(max)..=(n + max).min(rest.len()) {
+            let d = typos(want, &rest[..len], max);
+            if d <= max {
+                best = best.max(340 - 60 * d as i32 - i.min(40) as i32 - i32::from(len != n) * 5);
+            }
+        }
+    }
+    best
+}
+
+/// Extra points for an app opened `count` times, last `days` days ago. Enough to lift a favourite above other names
+/// that match equally well, never enough to beat a clearly better match.
+pub fn w12_usage_boost(count: u32, days: i64) -> i32 {
+    if count == 0 || days > 90 {
+        return 0;
+    }
+    let often = 30.0 * (1.0 + count as f32).log2().min(3.0);
+    let fresh = if days <= 3 { 1.0 } else if days <= 14 { 0.8 } else { 0.5 };
+    (often * fresh) as i32
+}

@@ -1182,6 +1182,44 @@ fn ov_make_wnd(ex: WINDOW_EX_STYLE) -> HWND {
     .unwrap_or_default()
 }
 
+/// A panel on its way out: nothing else refers to it, clicks go through it.
+static SW_OUT: SyncCell<Cell<(HWND, Option<Instant>)>> = SyncCell::new(Cell::new((HWND(std::ptr::null_mut()), None)));
+const TKT_SWOUT: i32 = 8;
+const SW_OUT_MS: f32 = 110.0;
+
+fn sw_leave(h: HWND) {
+    let (old, _) = SW_OUT.replace((ov_null(), None));
+    if !old.0.is_null() {
+        let _ = unsafe { DestroyWindow(old) };
+    }
+    if h.0.is_null() {
+        return;
+    }
+    SW_OUT.set((h, Some(Instant::now())));
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT.0 as isize);
+    }
+    sw_out_tick();
+}
+
+fn sw_out_tick() {
+    let (h, Some(t0)) = SW_OUT.get() else { return };
+    let p = t0.elapsed().as_secs_f32() * 1000.0 / aether_core::anim::scale_ms(SW_OUT_MS).max(1.0);
+    if p >= 1.0 || unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWOUT as usize, aether_core::anim::frame_ms(), None) } == 0 {
+        sw_leave(ov_null());
+        return;
+    }
+    let bf = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: (255.0 * (1.0 - p)) as u8,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    // SAFETY: only the opacity of our own layered window changes; its picture stays.
+    let _ = unsafe { UpdateLayeredWindow(h, None, None, None, None, None, COLORREF(0), Some(&bf), ULW_ALPHA) };
+}
+
 /// `OvClose`: tutup Alt+Tab / Task View dan lepas semua sumber daya overlay.
 fn ov_close() {
     let tk = TK_MSG.get();
@@ -1210,6 +1248,12 @@ fn ov_close() {
     if OV_MODE.get() == OV_NONE {
         return;
     }
+    // Icon and list panels fade out; panels with live previews leave at once, because Windows draws those previews.
+    let fades = OV_MODE.get() == OV_SWITCH
+        && OV_SHOWN.get()
+        && matches!(ALT_STYLE.get(), alt::STYLE_ICONS | alt::STYLE_LIST)
+        && ALT_ANIM.get() != alt::ANIM_NONE
+        && aether_core::anim::is_enabled();
     ov_unthumb();
     let bgth = OV_BG_TH.get();
     if bgth != 0 {
@@ -1227,8 +1271,10 @@ fn ov_close() {
     OV_TH.set(ov_null());
     OV_UI.set(ov_null());
     OV_BG.set(ov_null());
+    let keep = if fades { ws[1] } else { ov_null() };
+    sw_leave(keep);
     for w in ws {
-        if !w.0.is_null() {
+        if !w.0.is_null() && w != keep {
             let _ = unsafe { DestroyWindow(w) };
         }
     }
@@ -3400,6 +3446,8 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 sw_fade_tick();
             } else if id == TKT_SWGLIDE as usize {
                 sw_glide_tick();
+            } else if id == TKT_SWOUT as usize {
+                sw_out_tick();
             } else if id == TKT_FOCUS as usize {
                 vd_focus_now();
             } else if id == TKT_HUD as usize {

@@ -247,6 +247,13 @@ fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
 /// Draw widget `id`; false when it isn't one of the extras.
 fn draw_extra(id: &str, c: &mut Cx) -> bool {
     match id {
+        "clock" => x_clock(c),
+        "calendar" => x_month(c),
+        "agenda" => x_agenda(c),
+        "system" => x_system(c),
+        "battery" => x_power(c),
+        "notes" => x_notes(c),
+        "shortcuts" => x_launch(c),
         "analog" => x_analog(c),
         "worldclock" => x_world(c),
         "timer" => x_timer(c),
@@ -277,6 +284,168 @@ fn draw_extra(id: &str, c: &mut Cx) -> bool {
         _ => return false,
     }
     true
+}
+
+fn x_clock(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let r = c.wd() - 18.0;
+    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [18.0, 14.0, 200.0, 31.0], col(RED));
+    c.t(&TZ.borrow().clone(), 11.0, SEMI, Al::R, [200.0, 14.0, r, 31.0], c.pal.sub);
+    // Hours and minutes large, seconds and AM/PM small behind them.
+    let shown = TIME.borrow().clone();
+    let (main, tail) = match shown.split_once(' ') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (shown, String::new()),
+    };
+    let f = wf(54.0, THIN, Al::L);
+    text(&main, f.as_ref(), sf(15.0), sf(30.0), c.w - sf(40.0), sf(98.0), c.pal.text, 1.0);
+    if !tail.is_empty() {
+        let x = 15.0 + measure_text(&main, f.as_ref()) / sf(1.0) + 6.0;
+        c.t(&tail, 16.0, REG, Al::L, [x, 66.0, r, 90.0], c.pal.sub);
+    }
+    c.t(&format!("{} {}, {}", MONTHS[(t.wMonth as usize).clamp(1, 12) - 1], t.wDay, t.wYear), 13.0, REG, Al::L, [18.0, 104.0, r, 124.0], c.pal.sub);
+    c.bg = Some("app:clock".into());
+}
+
+/// The month grid. Row height and header match `base_size_for_id`; arrows and title are clicked through `CAL_*`.
+fn x_month(c: &mut Cx) {
+    let (y, m) = cal_month();
+    let r = c.wd() - 16.0;
+    c.t(MONTHS[(m as usize).clamp(1, 12) - 1], 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], col(RED));
+    let mw = measure_text(MONTHS[(m as usize).clamp(1, 12) - 1], wf(15.0, BOLD, Al::L).as_ref()) / sf(1.0);
+    c.t(&y.to_string(), 15.0, REG, Al::L, [18.0 + mw + 6.0, 11.0, r - 64.0, 35.0], c.pal.sub);
+    CAL_HEAD.set(rf(sf(16.0), sf(8.0), c.w - sf(80.0), sf(38.0)));
+    for (cell, l, g) in [(&CAL_PREV, r - 54.0, 0xE76Bu16), (&CAL_NEXT, r - 24.0, 0xE76C)] {
+        cell.set(rf(sf(l), sf(10.0), sf(l + 26.0), sf(36.0)));
+        glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(l + 13.0), sf(23.0), sf(9.0), c.pal.sub, 1.0);
+    }
+    let cw = (c.wd() - 24.0) / 7.0;
+    for i in 0..7 {
+        let cx = 12.0 + cw * (i as f32 + 0.5);
+        c.t(&wday(i, false)[..1], 10.5, SEMI, Al::C, [cx - 16.0, 42.0, cx + 16.0, 60.0], c.pal.sub);
+    }
+    let now = unsafe { GetLocalTime() };
+    let first = first_dow(y, m);
+    for d in 1..=days_in(y, m) {
+        let cell = first + d - 1;
+        let (row, dow) = (cell / 7, cell % 7);
+        let (cx, cy) = (12.0 + cw * (dow as f32 + 0.5), 64.0 + row as f32 * 26.0 + 13.0);
+        let today = (now.wYear as i32, now.wMonth as i32, now.wDay as i32) == (y, m, d);
+        if today {
+            disc(sf(cx), sf(cy), sf(12.0), col(RED));
+        } else if super::cal_sync::has_events_on(y, m as u8, d as u8) {
+            disc(sf(cx), sf(cy + 11.0), sf(1.7), col(BLUE));
+        }
+        let ink = if today { col(0xFFFFFF) } else if dow == 0 || dow == 6 { c.pal.sub } else { c.pal.text };
+        c.t(&d.to_string(), 12.0, if today { BOLD } else { REG }, Al::C, [cx - 16.0, cy - 11.0, cx + 16.0, cy + 11.0], ink);
+    }
+}
+
+fn x_agenda(c: &mut Cx) {
+    let feeds = super::cal_sync::feed_count();
+    let hh = c.h / sf(1.0);
+    let small = c.wd() < 200.0;
+    let r = c.wd() - 15.0;
+    let rows = (((hh - 46.0) / 40.0).floor() as usize).max(1);
+    let list = super::cal_sync::upcoming_list(rows);
+    c.t("Upcoming", 14.0, BOLD, Al::L, [16.0, 11.0, r - 30.0, 31.0], col(RED));
+    if !small {
+        glyph(0xE72C, TF_GLYPH_SM.borrow().as_ref(), sf(r - 9.0), sf(21.0), sf(9.0), c.pal.sub, 1.0);
+        c.hit(rf(sf(r - 24.0), sf(6.0), c.w, sf(36.0)), "cmd:cal_sync");
+    }
+    if list.is_empty() {
+        let msg = if feeds == 0 { if small { "No calendar yet" } else { "No calendar connected" } } else { if small { "Nothing planned" } else { "Nothing today or tomorrow" } };
+        c.t(msg, 12.5, REG, Al::L, [16.0, 42.0, r, 62.0], c.pal.sub);
+        if feeds == 0 {
+            let b = rf(sf(16.0), sf(74.0), sf(if small { r } else { 156.0 }), sf(104.0));
+            fill_rr(b.left, b.top, b.right, b.bottom, sf(15.0), col(BLUE), 1.0);
+            text("Connect calendar", wf(12.0, SEMI, Al::C).as_ref(), b.left, b.top, b.right, b.bottom, col(0xFFFFFF), 1.0);
+            c.hit(b, "cmd:cal_feeds");
+        }
+        return;
+    }
+    for (i, (e, today)) in list.iter().enumerate() {
+        let y = 40.0 + i as f32 * 40.0;
+        fill_rr(sf(16.0), sf(y), sf(19.0), sf(y + 33.0), sf(1.5), col(if *today { RED } else { BLUE }), 1.0);
+        let join = e.meeting_url.is_some() && !small;
+        let right = if join { r - 58.0 } else { r };
+        c.t(&e.title, 12.5, SEMI, Al::L, [26.0, y - 1.0, right, y + 17.0], c.pal.text);
+        let when = if *today { e.time_label() } else { format!("Tomorrow, {}", e.time_label()) };
+        c.t(&when, 11.0, REG, Al::L, [26.0, y + 16.0, right, y + 33.0], c.pal.sub);
+        if let (true, Some(u)) = (join, &e.meeting_url) {
+            let b = rf(sf(r - 52.0), sf(y + 4.0), sf(r), sf(y + 28.0));
+            fill_rr(b.left, b.top, b.right, b.bottom, sf(12.0), col(GREEN), 1.0);
+            text("Join", wf(11.5, SEMI, Al::C).as_ref(), b.left, b.top, b.right, b.bottom, col(0xFFFFFF), 1.0);
+            c.hit(b, format!("open:{u}"));
+        }
+    }
+    c.bg = Some("wx:calendar".into());
+}
+
+fn x_system(c: &mut Cx) {
+    c.t("System", 12.0, SEMI, Al::L, [18.0, 11.0, 200.0, 28.0], c.pal.text);
+    let cw = (c.wd() - 24.0) / 3.0;
+    for (i, (name, v, k)) in [("CPU", CPU.get(), BLUE), ("Memory", RAM.get(), GREEN), ("GPU", GPU.get(), VIOLET)].into_iter().enumerate() {
+        let cx = 12.0 + cw * (i as f32 + 0.5);
+        gauge(sf(cx), sf(68.0), sf(28.0), v.max(0.0) / 100.0, sf(6.0), col(k));
+        let shown = if v < 0.0 { "…".into() } else { format!("{v:.0}%") };
+        c.t(&shown, 14.0, SEMI, Al::C, [cx - 28.0, 57.0, cx + 28.0, 79.0], c.pal.text);
+        c.t(name, 11.0, REG, Al::C, [cx - 40.0, 104.0, cx + 40.0, 121.0], c.pal.sub);
+    }
+}
+
+fn x_power(c: &mut Cx) {
+    let has = HAS_BAT.get() && BAT.get() >= 0;
+    let pct = if has { BAT.get().clamp(0, 100) } else { 100 };
+    let chg = CHARGING.get();
+    let k = col(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
+    let mid = c.h / sf(1.0) / 2.0;
+    gauge(sf(62.0), sf(mid), sf(38.0), pct as f32 / 100.0, sf(8.0), k);
+    glyph(if has { 0xE83F } else { 0xE7E8 }, TF_GLYPH_LG.borrow().as_ref(), sf(62.0), sf(mid), sf(26.0), c.pal.text, 1.0);
+    let r = c.wd() - 14.0;
+    let main = if has { format!("{pct}%") } else { "AC power".into() };
+    c.t(&main, if has { 32.0 } else { 22.0 }, SEMI, Al::L, [122.0, mid - 36.0, r, mid + 4.0], c.pal.text);
+    let sub = if !has { "No battery" } else if chg { "Charging" } else { "On battery" };
+    c.t(sub, 12.5, REG, Al::L, [122.0, mid + 6.0, r, mid + 26.0], c.pal.sub);
+    c.bg = Some("open:ms-settings:powersleep".into());
+}
+
+fn x_notes(c: &mut Cx) {
+    let lines = read_notes_lines();
+    let r = c.wd() - 16.0;
+    c.t("Notes", 14.0, BOLD, Al::L, [16.0, 11.0, r, 31.0], col(ORANGE));
+    if lines.is_empty() {
+        c.t("Click to write something down", 12.5, REG, Al::L, [16.0, 42.0, r, 62.0], c.pal.sub);
+    }
+    let rows = (((c.h / sf(1.0)) - 44.0) / 28.0).floor().max(1.0) as usize;
+    for (i, l) in lines.iter().take(rows).enumerate() {
+        let y = 38.0 + i as f32 * 28.0;
+        c.t(l, 12.5, if i == 0 { SEMI } else { REG }, Al::L, [16.0, y, r, y + 26.0], c.pal.text);
+        if i + 1 < lines.len().min(rows) {
+            fill_rr(sf(16.0), sf(y + 27.0), c.w - sf(16.0), sf(y + 27.0) + 1.0, 0.0, fade(c.pal.text, 0.10), 1.0);
+        }
+    }
+    c.bg = Some("cmd:edit_notes".into());
+}
+
+fn x_launch(c: &mut Cx) {
+    const A: [(&str, u16, u32, &str); 6] = [
+        ("Files", 0xE8B7, BLUE, "app:files"),
+        ("Search", 0xE721, TEAL, "app:search"),
+        ("Tasks", 0xE9D9, GREEN, "app:taskmgr"),
+        ("Settings", 0xE713, 0x8E8E93, "app:settings"),
+        ("Snip", 0xE7C5, VIOLET, "app:snip"),
+        ("Terminal", 0xE756, 0x48484A, "app:terminal"),
+    ];
+    let cw = (c.wd() - 20.0) / 3.0;
+    for (i, (name, g, tint, act)) in A.iter().enumerate() {
+        let cx = 10.0 + cw * ((i % 3) as f32 + 0.5);
+        let y = 14.0 + (i / 3) as f32 * 66.0;
+        fill_rr(sf(cx - 18.0), sf(y), sf(cx + 18.0), sf(y + 36.0), sf(10.0), col(*tint), 1.0);
+        glyph(*g, TF_GLYPH.borrow().as_ref(), sf(cx), sf(y + 18.0), sf(11.0), col(0xFFFFFF), 1.0);
+        c.t(name, 10.5, REG, Al::C, [cx - cw / 2.0, y + 38.0, cx + cw / 2.0, y + 54.0], c.pal.text);
+        c.hit(rf(sf(cx - cw / 2.0), sf(y - 4.0), sf(cx + cw / 2.0), sf(y + 58.0)), *act);
+    }
 }
 
 fn x_analog(c: &mut Cx) {
@@ -447,7 +616,24 @@ fn x_load(c: &mut Cx, which: usize, name: &str, now: f32, tint: u32) {
     c.bg = Some("app:taskmgr".into());
 }
 
+/// Small network card: both speeds, one above the other.
+fn x_network_small(c: &mut Cx) {
+    let last = |v: Vec<f32>, demo: f32| v.last().copied().or(c.preview.then_some(demo)).map_or("…".to_string(), wl::speed_text);
+    c.t("Network", 12.0, SEMI, Al::L, [15.0, 12.0, 136.0, 29.0], c.pal.text);
+    for (i, (v, g, tint, lab)) in [(last(hist(3), 9.0e5), 0xE74Bu16, TEAL, "Download"), (last(hist(4), 2.0e5), 0xE74A, VIOLET, "Upload")].into_iter().enumerate() {
+        let y = 40.0 + i as f32 * 48.0;
+        disc(sf(28.0), sf(y + 18.0), sf(13.0), fade(col(tint), 0.22));
+        glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(28.0), sf(y + 18.0), sf(8.0), col(tint), 1.0);
+        c.t(&v, 14.0, SEMI, Al::L, [48.0, y + 1.0, 142.0, y + 20.0], c.pal.text);
+        c.t(lab, 10.5, REG, Al::L, [48.0, y + 19.0, 142.0, y + 34.0], c.pal.sub);
+    }
+    c.bg = Some("open:ms-settings:network".into());
+}
+
 fn x_network(c: &mut Cx) {
+    if c.wd() < 200.0 {
+        return x_network_small(c);
+    }
     let (mut rx, mut tx) = (hist(3), hist(4));
     if c.preview && rx.len() < 8 {
         rx = (0..HIST_LEN).map(|i| 9.0e5 + 6.0e5 * (i as f32 * 0.35).sin()).collect();
@@ -538,14 +724,15 @@ fn x_todo(c: &mut Cx) {
     }
     let open = list.iter().filter(|t| !t.done).count();
     let r = c.wd() - 16.0;
-    c.t("To Do", 14.0, BOLD, Al::L, [16.0, 12.0, 200.0, 32.0], col(ORANGE));
-    c.t(&open.to_string(), 20.0, SEMI, Al::R, [200.0, 9.0, r, 35.0], c.pal.text);
+    c.t("To Do", 14.0, BOLD, Al::L, [16.0, 12.0, r - 34.0, 32.0], col(ORANGE));
+    c.t(&open.to_string(), 20.0, SEMI, Al::R, [r - 40.0, 9.0, r, 35.0], c.pal.text);
     if list.is_empty() {
         c.t("Nothing here yet. Click to add a task.", 12.0, REG, Al::L, [16.0, 48.0, r, 70.0], c.pal.sub);
     }
     // Open tasks first, each part in the order of the file.
     list.sort_by_key(|t| t.done);
-    let rows = (((c.h / sf(1.0)) - 74.0) / 27.0).floor().max(1.0) as usize;
+    let room = (c.h / sf(1.0)) - 46.0;
+    let rows = if list.len() as f32 * 27.0 <= room { list.len().max(1) } else { ((room - 26.0) / 27.0).floor().max(1.0) as usize };
     for (i, t) in list.iter().take(rows).enumerate() {
         let y = 42.0 + i as f32 * 27.0;
         let (cx, cy) = (sf(25.0), sf(y + 12.0));
@@ -623,12 +810,13 @@ fn x_recent(c: &mut Cx) {
     } else {
         extra().recents.clone()
     };
+    let rows = (((c.h / sf(1.0)) - 36.0) / 27.0).floor().max(1.0) as usize;
     let r = c.wd() - 14.0;
     c.t("Recent files", 12.0, SEMI, Al::L, [16.0, 10.0, r, 27.0], c.pal.text);
     if list.is_empty() {
         c.t("Files you open will show up here", 11.5, REG, Al::L, [16.0, 60.0, r, 80.0], c.pal.sub);
     }
-    for (i, (name, _)) in list.iter().enumerate() {
+    for (i, (name, _)) in list.iter().take(rows).enumerate() {
         let y = 32.0 + i as f32 * 27.0;
         let (tint, g) = file_tint(name);
         fill_rr(sf(16.0), sf(y + 1.0), sf(38.0), sf(y + 23.0), sf(6.0), col(tint), 1.0);
@@ -891,6 +1079,19 @@ fn x_weather(c: &mut Cx) {
         c.bg = Some("wx:weather_city".into());
         return;
     };
+    if c.wd() < 200.0 {
+        // Small: city, temperature, sky.
+        c.t(&w.city, 13.0, SEMI, Al::L, [15.0, 11.0, 138.0, 29.0], ink);
+        c.t(&format!("{:.0}°", w.temp), 38.0, THIN, Al::L, [14.0, 28.0, 138.0, 76.0], ink);
+        sky_icon(sf(30.0), sf(94.0), sf(13.0), wl::sky(w.code), w.day);
+        c.t(wl::sky_text(w.code), 11.5, SEMI, Al::L, [15.0, 109.0, 138.0, 125.0], ink);
+        if let Some(d) = w.days.first() {
+            c.t(&format!("H:{:.0}° L:{:.0}°", d.3, d.2), 11.0, REG, Al::L, [15.0, 124.0, 84.0, 140.0], fade(ink, 0.85));
+        }
+        c.t("Open-Meteo", 8.0, REG, Al::R, [80.0, 128.0, 140.0, 140.0], fade(ink, 0.6));
+        c.bg = Some("wx:weather_open".into());
+        return;
+    }
     c.t(&w.city, 14.0, SEMI, Al::L, [16.0, 10.0, 190.0, 30.0], ink);
     c.t(&format!("{:.0}°", w.temp), 36.0, THIN, Al::L, [15.0, 26.0, 130.0, 72.0], ink);
     sky_icon(sf(r - 18.0), sf(30.0), sf(19.0), wl::sky(w.code), w.day);
@@ -906,8 +1107,26 @@ fn x_weather(c: &mut Cx) {
         sky_icon(sf(cx), sf(109.0), sf(11.0), wl::sky(*code), true);
         c.t(&format!("{hi:.0}°"), 11.5, SEMI, Al::C, [cx - 28.0, 121.0, cx + 28.0, 137.0], ink);
     }
+    if c.h > sf(250.0) {
+        // Large: the same days as rows with their whole range.
+        fill_rr(sf(16.0), sf(146.0), sf(r), sf(146.0) + 1.0, 0.0, fade(ink, 0.25), 1.0);
+        let lo = w.days.iter().map(|d| d.2).fold(f64::MAX, f64::min);
+        let hi = w.days.iter().map(|d| d.3).fold(f64::MIN, f64::max).max(lo + 1.0);
+        for (i, (wd, code, a, b)) in w.days.iter().take(5).enumerate() {
+            let y = 152.0 + i as f32 * 30.0;
+            c.t(if i == 0 { "Today" } else { wday(*wd, true) }, 12.5, SEMI, Al::L, [16.0, y, 104.0, y + 28.0], ink);
+            sky_icon(sf(118.0), sf(y + 14.0), sf(10.0), wl::sky(*code), true);
+            c.t(&format!("{a:.0}°"), 12.0, REG, Al::R, [130.0, y, 166.0, y + 28.0], fade(ink, 0.8));
+            let (x0, x1) = (174.0, r - 40.0);
+            let at = |v: f64| x0 + (x1 - x0) * ((v - lo) / (hi - lo)) as f32;
+            fill_rr(sf(x0), sf(y + 12.0), sf(x1), sf(y + 16.0), sf(2.0), fade(ink, 0.22), 1.0);
+            fill_rr(sf(at(*a)), sf(y + 12.0), sf(at(*b).max(at(*a) + 4.0)), sf(y + 16.0), sf(2.0), col(0xFFD60A), 1.0);
+            c.t(&format!("{b:.0}°"), 12.0, SEMI, Al::R, [r - 36.0, y, r, y + 28.0], ink);
+        }
+    }
     // Credit for the free forecast data, as its licence asks.
-    c.t("Open-Meteo", 8.0, REG, Al::R, [r - 80.0, 137.0, r + 8.0, 148.0], fade(ink, 0.6));
+    let foot = c.h / sf(1.0) - 13.0;
+    c.t("Open-Meteo", 8.0, REG, Al::R, [r - 80.0, foot, r + 8.0, foot + 11.0], fade(ink, 0.6));
     c.bg = Some("wx:weather_open".into());
 }
 
@@ -963,7 +1182,7 @@ fn x_notifs(c: &mut Cx) {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .to_vec()
     } else {
-        super::notif_worker::recent_notifications().into_iter().take(3).map(|n| (n.app, if n.title.is_empty() { n.body } else { n.title })).collect()
+        super::notif_worker::recent_notifications().into_iter().take((((c.h / sf(1.0)) - 36.0) / 36.0).floor().max(1.0) as usize).map(|n| (n.app, if n.title.is_empty() { n.body } else { n.title })).collect()
     };
     let r = c.wd() - 14.0;
     c.t("Notifications", 12.0, SEMI, Al::L, [16.0, 10.0, r, 27.0], c.pal.text);

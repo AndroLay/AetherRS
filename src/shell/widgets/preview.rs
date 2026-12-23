@@ -41,6 +41,17 @@ pub fn widgets_preview(dir: &str, light: bool) {
             widget_draw_id(d.id, PREVIEW_SLOT, WidgetStyle::default(), c.size.0, c.size.1);
         });
     }
+    for d in BUILTIN_WIDGETS {
+        for &n in sizes_of(d.id) {
+            let Some((w, h)) = card_size(d.id, n) else { continue };
+            shoot(&format!("s{n}-{}", d.id), sf(w), sf(h), &|| {
+                let mut v = PALETTE.borrow().veil;
+                v.a = if light { 0.86 } else { 0.80 };
+                fill_rr(0.0, 0.0, sf(w), sf(h), sf(18.0), v, 1.0);
+                widget_draw_id(d.id, PREVIEW_SLOT, WidgetStyle::default(), sf(w), sf(h));
+            });
+        }
+    }
     let (gw, gh) = (sf(GAL_W), sf(620.0));
     for sec in [0usize, 2, 4, 5, 6] {
         GAL_CAT.set(sec);
