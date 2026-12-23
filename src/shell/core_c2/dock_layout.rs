@@ -54,7 +54,7 @@ use super::core_c1::{
     tile_margin, Icon, PALETTE, WIFI_Q,
 };
 use super::state::{
-    BAT, BR, CHARGING, D2D, LIGHT, MUTE, NET, NET_BOTH, NET_ETH, NET_WIFI, RT, RT_GEN, START_MARK,
+    BAT, BR, CHARGING, D2D, LIGHT, MUTE, NET, NET_BOTH, NET_ETH, NET_WIFI, RT, RT_GEN, START_BRUSH,
     TF_GLYPH, TF_GLYPH_MD, VOL, WIC,
 };
 use windows::Win32::Graphics::Imaging::{

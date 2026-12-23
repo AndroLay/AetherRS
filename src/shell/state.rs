@@ -359,9 +359,7 @@ pub static DW: SyncCell<RefCell<Option<IDWriteFactory>>> = SyncCell::new(RefCell
 pub static WIC: SyncCell<RefCell<Option<IWICImagingFactory>>> = SyncCell::new(RefCell::new(None));
 pub static RT: SyncCell<RefCell<Option<ID2D1DCRenderTarget>>> = SyncCell::new(RefCell::new(None));
 pub static BR: SyncCell<RefCell<Option<ID2D1SolidColorBrush>>> = SyncCell::new(RefCell::new(None));
-/// The panes of the Start button's logo with their gradients; made anew with the render target.
-pub static START_MARK: SyncCell<RefCell<Vec<(windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, ID2D1LinearGradientBrush)>>> =
-    SyncCell::new(RefCell::new(Vec::new()));
+pub static START_BRUSH: SyncCell<RefCell<Option<ID2D1LinearGradientBrush>>> = SyncCell::new(RefCell::new(None));
 pub static RT_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 pub static TF_TITLE: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_SUB: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
@@ -389,6 +387,8 @@ pub static TF_T2: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(R
 pub static TF_CLOCK: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_DATE: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
 pub static TF_MED: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
+pub static START_STOPS: SyncCell<RefCell<Option<windows::Win32::Graphics::Direct2D::ID2D1GradientStopCollection>>> =
+    SyncCell::new(RefCell::new(None));
 pub static MEMDC: SyncCell<Cell<HDC>> = SyncCell::new(Cell::new(HDC(std::ptr::null_mut())));
 
 // ---- Global C1: aplikasi, jaringan, baterai, waktu ----

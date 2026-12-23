@@ -1,7 +1,6 @@
 """The AetherRS logo and app icons, drawn as vector shapes. Original artwork.
 
-Writes assets/logo/aetherrs.ico, aetherrs-<size>.png, assets/icons/*.ico, the vector sources assets/icons/svg/*.svg and
-src/shell/start_mark.rs, the shapes of the Start button.
+Writes assets/logo/aetherrs.ico, aetherrs-<size>.png, assets/icons/*.ico and the vector sources assets/icons/svg/*.svg.
 
     python -m pip install pillow shapely
     python scripts/icons/make.py [--sheet sheet.png]
@@ -243,21 +242,6 @@ def setup(small=False):
 ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aetherclock=clock,aethersnip=snip,aetherpaint=paint,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
 
 # ---- output
-def start_mark():
-    """The logo without its tail as Rust data: the taskbar draws it as shapes, sharp at every size."""
-    k=dict(ang=6,cx=128,cy=132,W=82,Wf=104,T=-122,y=6,F=108,inner=34,g=24,soft=9,tail=False); p,_=mark_shapes(True,**k)
-    q=[(n,list(p[n].simplify(.25).exterior.coords)[:-1],p[n].bounds) for n in ('tl','tr','bl','br')]
-    x0,y0,x1,y1=(f(b[i] for *_,b in q) for i,f in enumerate((min,min,max,max))); f=lambda v:f'{v:.1f}'
-    o=['//! The AetherRS logo for the Start button. Written by scripts/icons/make.py; do not edit by hand.','',
-       '/// One pane: its outline, the two ends of its gradient, and the two colours (0xRRGGBB).',
-       'pub struct Pane {','    pub outline: &\'static [(f32, f32)],','    pub from: (f32, f32),','    pub to: (f32, f32),','    pub colors: (u32, u32),','}','',
-       '/// Left, top, right and bottom of the whole mark.',f'pub const BOUNDS: (f32, f32, f32, f32) = ({f(x0)}, {f(y0)}, {f(x1)}, {f(y1)});','',
-       '/// The folded peak (two panes) and the two legs, in drawing order.','#[rustfmt::skip]','pub static PANES: [Pane; 4] = [']
-    for n,pts,b in q:
-        o.append('    Pane {'); o.append('        outline: &[')
-        for i in range(0,len(pts),8): o.append('            '+' '.join(f'({f(x)}, {f(y)}),' for x,y in pts[i:i+8]))
-        o+=['        ],',f'        from: ({f(b[0])}, {f(b[1])}),',f'        to: ({f(b[2])}, {f(b[3])}),',f'        colors: (0x{C[n][0][1:]}, 0x{C[n][1][1:]}),','    },']
-    open(os.path.join(ROOT,'src','shell','start_mark.rs'),'w',encoding='utf-8',newline='\n').write('\n'.join(o+['];','']))
 def render(svgs,cell=768,cols=6):
     """Each drawing as a transparent picture of `cell` pixels."""
     edge=next((e for e in EDGE if os.path.isfile(e)),None) or sys.exit('Microsoft Edge was not found')
@@ -269,7 +253,6 @@ def render(svgs,cell=768,cols=6):
         im=Image.open(shot).convert('RGBA'); im.load()
     return [im.crop((i%cols*cell,i//cols*cell,(i%cols+1)*cell,(i//cols+1)*cell)) for i in range(len(svgs))]
 def main():
-    start_mark()
     names=list(ALL); n=len(names); svg=[ALL[k](s).svg() for s in (False,True) for k in names]; im=render(svg)
     at=lambda i,s: im[i+(n if s<=24 else 0)].resize((s,s),Image.LANCZOS)
     logos,icons=os.path.join(ROOT,'assets','logo'),os.path.join(ROOT,'assets','icons'); src=os.path.join(icons,'svg'); os.makedirs(src,exist_ok=True)
