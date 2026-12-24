@@ -97,8 +97,13 @@ fn searching_goes_through_the_tree_like_windows() {
         let want = Want { text: text.into(), keys: true, values: true, data: true, whole };
         let from = from.unwrap_or(Found { root: Hkcu, key: p.0.clone(), value: None });
         let mut hits = Vec::new();
-        // Only the way to this place and what is below it.
-        look(&[Hkcu], Some(&from), &want, &mut |f| { hits.push(f); true }, &|k| p.0.starts_with(k) || k.starts_with(&p.0));
+        // Only the way to this place and what is below it. Windows may write "SOFTWARE".
+        let low = |s: &str| s.to_lowercase();
+        look(&[Hkcu], Some(&from), &want, &mut |f| { hits.push(f); true }, &|k| low(&p.0).starts_with(&low(k)) || low(k).starts_with(&low(&p.0)));
+        for h in &mut hits {
+            assert_eq!(low(&h.key[..p.0.len()]), low(&p.0));
+            h.key.replace_range(..p.0.len(), &p.0);
+        }
         hits
     };
     let text = Found { root: Hkcu, key: p.at(r"a\b"), value: Some("Text".into()) };
