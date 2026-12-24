@@ -18,7 +18,7 @@ use aether_ical::{CalDate, CalEvent};
 use windows::core::{w, PCWSTR};
 
 use super::flyout::{
-    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data,
+    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data,
     winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
 };
 use crate::wide::{pcw, to_wide_z};
@@ -108,6 +108,11 @@ pub struct OAuthClientCfg {
     pub ms_client_id: String,
 }
 
+/// AetherRS as Google knows it. With it, signing in with the own Google account is all there is to do. Google calls the
+/// second one a secret, but in a program that everybody has it isn't one; what protects the sign-in is PKCE.
+/// They are given when AetherRS is built, and `calendar-login.ini` goes before them.
+const GOOGLE_CLIENT: (Option<&str>, Option<&str>) = (option_env!("AETHER_GOOGLE_CLIENT_ID"), option_env!("AETHER_GOOGLE_CLIENT_SECRET"));
+
 pub const OAUTH_CONFIG_TEMPLATE: &str = "\
 # AetherRS Calendar Sign-in (Google Calendar & Microsoft Outlook / 365)\r\n\
 # Fill in your OAuth Desktop Client ID below, save, then click 'Sign in' in Notch, Taskbar, or Settings.\r\n\
@@ -181,6 +186,9 @@ pub fn load_client_cfg(dir: &Path) -> OAuthClientCfg {
                 _ => {}
             }
         }
+    }
+    if let ("", (Some(id), secret)) = (cfg.google_client_id.as_str(), (GOOGLE_CLIENT.0.filter(|i| !i.is_empty()), GOOGLE_CLIENT.1)) {
+        (cfg.google_client_id, cfg.google_client_secret) = (id.trim().into(), secret.unwrap_or("").trim().into());
     }
     cfg
 }
@@ -435,7 +443,7 @@ fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
-fn sha256(input: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(input: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -539,6 +547,11 @@ fn url_decode(s: &str) -> String {
 // ---------------------------------------------------------------- WinHTTP HTTPS Helper
 
 fn winhttp_request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8]>) -> Option<String> {
+    request(method, url, headers, body_opt).map(|r| r.1).filter(|b| !b.is_empty())
+}
+
+/// The status of the answer, and what it says.
+fn request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8]>) -> Option<(u32, String)> {
     const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
     const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
     const MAX_RESP_BYTES: usize = 2 * 1024 * 1024;
@@ -613,7 +626,11 @@ fn winhttp_request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8
         let mut resp = Vec::new();
         let ok = winhttp_send_request(h_req, hdr_ptr, hdr_len, opt_ptr, opt_len, opt_len, 0) != 0
             && winhttp_receive_response(h_req, std::ptr::null_mut()) != 0;
+        let mut status = 0u32;
         if ok {
+            // WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
+            let mut len = 4u32;
+            winhttp_query_headers(h_req, 19 | 0x2000_0000, PCWSTR::null(), (&mut status as *mut u32).cast(), &mut len, std::ptr::null_mut());
             let mut buf = [0u8; 8192];
             loop {
                 let mut got = 0u32;
@@ -631,10 +648,10 @@ fn winhttp_request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8
         winhttp_close(h_req);
         winhttp_close(h_conn);
         winhttp_close(h_sess);
-        if !ok || resp.is_empty() {
+        if !ok {
             return None;
         }
-        String::from_utf8(resp).ok()
+        String::from_utf8(resp).ok().map(|b| (status, b))
     }
 }
 
@@ -939,7 +956,7 @@ fn build_auth_url(provider: CalProvider, client_id: &str, redirect_uri: &str, ch
             "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256&state={}",
             url_encode(client_id),
             url_encode(redirect_uri),
-            url_encode("https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/userinfo.email"),
+            url_encode("https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/userinfo.email"),
             url_encode(challenge),
             url_encode(state),
         ),
@@ -1429,6 +1446,9 @@ fn ensure_fresh_token(dir: &Path, acct: &mut OAuthAccount) -> bool {
 
 // ---------------------------------------------------------------- ISO-8601 Date/Time & API Event Parsers
 
+/// The times are in the time zone of this PC already; summer time was taken into account by the one who wrote them.
+const AS_WRITTEN: i32 = i32::MIN;
+
 /// Parse ISO-8601 date-time (`2026-12-02T14:30:00Z`, `2026-12-02T14:30:00+08:00`, or
 /// `2026-12-02T14:30:00.0000000` assuming UTC when `assume_utc == true`) into local `(CalDate, minutes)`.
 fn parse_iso_datetime(s: &str, local_off_min: i32, assume_utc: bool) -> Option<(CalDate, u16)> {
@@ -1463,7 +1483,7 @@ fn parse_iso_datetime(s: &str, local_off_min: i32, assume_utc: bool) -> Option<(
     };
 
     let mut total_min = hh * 60 + mm;
-    if let Some(src_off) = src_off_min {
+    if let Some(src_off) = src_off_min.filter(|_| local_off_min != AS_WRITTEN) {
         total_min += local_off_min - src_off;
     }
     let mut day_shift = 0i64;
@@ -1506,6 +1526,9 @@ fn extract_meeting_url_from_text(s: &str) -> Option<String> {
     None
 }
 
+/// An event over many days is shown on this many of them.
+const LONGEST: usize = 62;
+
 pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent> {
     let mut out = Vec::new();
     for item in json_array_objects(body, "items") {
@@ -1540,35 +1563,49 @@ pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent>
         };
         let end_obj = json_get_obj(item, "end");
         if let Some(sd) = json_get_str(start_obj, "date") {
-            if let Some(date) = parse_iso_date(&sd) {
-                out.push(CalEvent {
-                    uid: format!("gcal:{uid}"),
-                    title,
-                    date,
-                    start_min: 0,
-                    end_min: 1440,
-                    all_day: true,
-                    location,
-                    meeting_url,
-                });
+            if let Some(first) = parse_iso_date(&sd) {
+                // The end is the day after the last one.
+                let end = end_obj.and_then(|e| json_get_str(e, "date")).and_then(|d| parse_iso_date(&d)).unwrap_or(first.add_days(1));
+                let mut date = first;
+                for _ in 0..LONGEST {
+                    out.push(CalEvent {
+                        uid: format!("gcal:{uid}"),
+                        title: title.clone(),
+                        date,
+                        start_min: 0,
+                        end_min: 1440,
+                        all_day: true,
+                        location: location.clone(),
+                        meeting_url: meeting_url.clone(),
+                    });
+                    date = date.add_days(1);
+                    if date >= end {
+                        break;
+                    }
+                }
             }
         } else if let Some(sdt) = json_get_str(start_obj, "dateTime") {
             if let Some((date, start_min)) = parse_iso_datetime(&sdt, local_off_min, false) {
-                let end_min = end_obj
-                    .and_then(|eo| json_get_str(eo, "dateTime"))
-                    .and_then(|edt| parse_iso_datetime(&edt, local_off_min, false))
-                    .map(|(ed, em)| if ed > date { 1440 } else { em.max(start_min) })
-                    .unwrap_or_else(|| (start_min + 30).min(1440));
-                out.push(CalEvent {
-                    uid: format!("gcal:{uid}"),
-                    title,
-                    date,
-                    start_min,
-                    end_min,
-                    all_day: false,
-                    location,
-                    meeting_url,
-                });
+                let end = end_obj.and_then(|eo| json_get_str(eo, "dateTime")).and_then(|edt| parse_iso_datetime(&edt, local_off_min, false));
+                let (last, end_min) = end.unwrap_or((date, (start_min + 30).min(1440)));
+                let (mut day, mut from) = (date, start_min);
+                for _ in 0..LONGEST {
+                    out.push(CalEvent {
+                        uid: format!("gcal:{uid}"),
+                        title: title.clone(),
+                        date: day,
+                        start_min: from,
+                        end_min: if last > day { 1440 } else { end_min.max(from) },
+                        all_day: false,
+                        location: location.clone(),
+                        meeting_url: meeting_url.clone(),
+                    });
+                    (day, from) = (day.add_days(1), 0);
+                    // One that ends at midnight is over then.
+                    if day > last || (day == last && end_min == 0) {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1637,8 +1674,10 @@ pub fn parse_microsoft_events_json(body: &str, local_off_min: i32) -> Vec<CalEve
     out
 }
 
-pub fn fetch_all_oauth_events(dir: &Path, win_a: CalDate, win_b: CalDate, local_off_min: i32) -> (Vec<CalEvent>, Vec<String>) {
+pub fn fetch_all_oauth_events(dir: &Path, win_a: CalDate, win_b: CalDate, local_off_min: i32) -> (Vec<CalEvent>, Vec<String>, bool) {
     let mut accounts = load_accounts(dir);
+    let mut all = true;
+    let zone = time_zone();
     let mut events = Vec::new();
     let mut labels = Vec::new();
     let tmin = format!("{:04}-{:02}-{:02}T00:00:00Z", win_a.year, win_a.month, win_a.day);
@@ -1651,18 +1690,21 @@ pub fn fetch_all_oauth_events(dir: &Path, win_a: CalDate, win_b: CalDate, local_
             acct.email.clone()
         });
         if !ensure_fresh_token(dir, acct) {
+            all = false;
             continue;
         }
         match acct.provider {
             CalProvider::Google => {
                 let url = format!(
-                    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=120&timeMin={}&timeMax={}",
+                    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}{}",
                     url_encode(&tmin),
                     url_encode(&tmax),
+                    zone.as_deref().map_or(String::new(), |z| format!("&timeZone={}", url_encode(z))),
                 );
                 let hdr = format!("Authorization: Bearer {}\r\nAccept: application/json\r\n", acct.access_token);
-                if let Some(body) = winhttp_request("GET", &url, &hdr, None) {
-                    events.extend(parse_google_events_json(&body, local_off_min));
+                match request("GET", &url, &hdr, None) {
+                    Some((200, body)) => events.extend(parse_google_events_json(&body, if zone.is_some() { AS_WRITTEN } else { local_off_min })),
+                    _ => all = false,
                 }
             }
             CalProvider::Microsoft => {
@@ -1675,19 +1717,150 @@ pub fn fetch_all_oauth_events(dir: &Path, win_a: CalDate, win_b: CalDate, local_
                     "Authorization: Bearer {}\r\nAccept: application/json\r\nPrefer: outlook.timezone=\"UTC\"\r\n",
                     acct.access_token
                 );
-                if let Some(body) = winhttp_request("GET", &url, &hdr, None) {
-                    events.extend(parse_microsoft_events_json(&body, local_off_min));
+                match request("GET", &url, &hdr, None) {
+                    Some((200, body)) => events.extend(parse_microsoft_events_json(&body, local_off_min)),
+                    _ => all = false,
                 }
             }
             CalProvider::ICloud | CalProvider::Other => {}
         }
     }
-    (events, labels)
+    (events, labels, all)
+}
+
+// ---------------------------------------------------------------- Making, changing and deleting events (Google)
+
+/// The time zone of this PC the way calendars name it, for example "Asia/Jakarta".
+fn time_zone() -> Option<String> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    type Ask = unsafe extern "C" fn(*mut u16, i32, *mut i32) -> i32;
+    // SAFETY: icu.dll is a part of Windows since 10 1903; the function has this shape, and the buffer has the length given.
+    unsafe {
+        let h = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let f: Ask = std::mem::transmute(GetProcAddress(h, windows::core::s!("ucal_getDefaultTimeZone"))?);
+        let (mut b, mut e) = ([0u16; 80], 0);
+        let n = f(b.as_mut_ptr(), b.len() as i32, &mut e);
+        let s = String::from_utf16(b.get(..usize::try_from(n).ok()?)?).ok()?;
+        (e <= 0 && s.contains('/')).then_some(s)
+    }
+}
+
+/// What was typed for an event.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub title: String,
+    pub place: String,
+    pub date: (i32, u8, u8),
+    pub all_day: bool,
+    pub start_min: u16,
+    pub end_min: u16,
+    /// Nothing, or "DAILY", "WEEKLY", "MONTHLY", "YEARLY".
+    pub repeat: Option<&'static str>,
+}
+
+fn json_text(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => o.extend(['\\', c]),
+            '\n' => o += "\\n",
+            c if (c as u32) < 32 => o.push(' '),
+            c => o.push(c),
+        }
+    }
+    o + "\""
+}
+
+/// The event as Google wants it. `times` = the times are new, too; otherwise they stay as they are.
+pub fn event_json(d: &Draft, zone: Option<&str>, times: bool) -> String {
+    let mut o = format!("{{\"summary\":{},\"location\":{}", json_text(&d.title), json_text(&d.place));
+    if times {
+        let day = CalDate::new(d.date.0, d.date.1, d.date.2);
+        let text = |d: CalDate| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
+        if d.all_day {
+            o += &format!(",\"start\":{{\"date\":\"{}\",\"dateTime\":null}},\"end\":{{\"date\":\"{}\",\"dateTime\":null}}", text(day), text(day.add_days(1)));
+        } else {
+            let zone = json_text(zone.unwrap_or("UTC"));
+            // An end before the start is on the next day.
+            let last = if d.end_min <= d.start_min { day.add_days(1) } else { day };
+            let at = |d: CalDate, m: u16| {
+                let (d, m) = if m >= 1440 { (d.add_days(1), m - 1440) } else { (d, m) };
+                format!("{{\"dateTime\":\"{}T{:02}:{:02}:00\",\"date\":null,\"timeZone\":{zone}}}", text(d), m / 60, m % 60)
+            };
+            o += &format!(",\"start\":{},\"end\":{}", at(day, d.start_min), at(last, d.end_min));
+        }
+    }
+    if let Some(r) = d.repeat {
+        o += &format!(",\"recurrence\":[\"RRULE:FREQ={r}\"]");
+    }
+    o + "}"
+}
+
+fn google(dir: &Path, method: &str, id: &str, body: Option<&str>) -> Result<(), &'static str> {
+    const NO_NET: &str = "Google could not be reached. Nothing was changed.";
+    let mut accounts = load_accounts(dir);
+    let a = accounts.iter_mut().find(|a| a.provider == CalProvider::Google).ok_or("Sign in with Google first")?;
+    if !ensure_fresh_token(dir, a) {
+        return Err("Google asks you to sign in again");
+    }
+    let head = format!("Authorization: Bearer {}\r\nContent-Type: application/json; charset=utf-8\r\nAccept: application/json\r\n", a.access_token);
+    let slash = if id.is_empty() { "" } else { "/" };
+    let url = format!("https://www.googleapis.com/calendar/v3/calendars/primary/events{slash}{}", url_encode(id));
+    match request(method, &url, &head, body.map(str::as_bytes)).ok_or(NO_NET)?.0 {
+        200..=299 => Ok(()),
+        // Signed in when AetherRS could only read, or the right was taken back.
+        401 | 403 => Err("AetherRS may not change this calendar. Sign in with Google again and allow it."),
+        404 | 410 if method == "DELETE" => Ok(()),
+        404 | 410 => Err("This event is not there any more"),
+        _ => Err("Google did not accept this event"),
+    }
+}
+
+/// A new event, or with the number of one, a change. In a series only this one changes.
+pub fn save_event(dir: &Path, id: Option<&str>, d: &Draft, times: bool) -> Result<(), &'static str> {
+    let zone = time_zone();
+    if times && !d.all_day && zone.is_none() {
+        return Err("The time zone of this PC is not known to Google");
+    }
+    google(dir, if id.is_some() { "PATCH" } else { "POST" }, id.unwrap_or(""), Some(&event_json(d, zone.as_deref(), times)))
+}
+
+/// The number of the whole series, when this event is one of many.
+pub fn series_of(id: &str) -> Option<&str> {
+    let (base, at) = id.rsplit_once('_')?;
+    (at.len() >= 8 && at.as_bytes()[..8].iter().all(u8::is_ascii_digit)).then_some(base)
+}
+
+pub fn delete_event(dir: &Path, id: &str) -> Result<(), &'static str> {
+    google(dir, "DELETE", id, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_written_the_way_google_reads_them() {
+        let mut d = Draft { title: "Say \"hi\"".into(), date: (2026, 12, 31), start_min: 23 * 60, end_min: 30, repeat: Some("WEEKLY"), ..Default::default() };
+        let j = event_json(&d, Some("Asia/Jakarta"), true);
+        assert!(j.contains(r#""summary":"Say \"hi\"""#) && j.contains("2026-12-31T23:00:00") && j.contains("2027-01-01T00:30:00") && j.contains("RRULE:FREQ=WEEKLY"), "{j}");
+        (d.all_day, d.repeat) = (true, None);
+        assert!(event_json(&d, None, true).contains(r#""end":{"date":"2027-01-01""#));
+        assert!(!event_json(&d, None, false).contains("start"));
+        assert_eq!(series_of("abc123_20261224T100000Z"), Some("abc123"));
+        assert_eq!(series_of("abc123"), None);
+        assert!(time_zone().is_some_and(|z| z.contains('/')));
+    }
+
+    #[test]
+    fn long_events_are_on_every_day() {
+        let j = r#"{"items":[{"id":"a","summary":"Trip","start":{"date":"2026-12-30"},"end":{"date":"2027-01-02"}},
+            {"id":"b","summary":"Night","start":{"dateTime":"2026-12-24T22:00:00+07:00"},"end":{"dateTime":"2026-12-25T02:00:00+07:00"}}]}"#;
+        let e = parse_google_events_json(j, AS_WRITTEN);
+        assert_eq!(e.iter().filter(|e| e.uid == "gcal:a").count(), 3);
+        let n: Vec<_> = e.iter().filter(|e| e.uid == "gcal:b").map(|e| (e.date.day, e.start_min, e.end_min)).collect();
+        assert_eq!(n, [(24, 1320, 1440), (25, 0, 120)]);
+    }
 
     #[test]
     fn sha256_and_pkce_s256_vector() {
