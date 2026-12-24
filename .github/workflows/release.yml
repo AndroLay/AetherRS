@@ -40,7 +40,7 @@ jobs:
       - name: Run tests & Clippy gate
         shell: pwsh
         run: |
-          cargo test --workspace --tests
+          cargo test --workspace --no-fail-fast --tests
           cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
 
       - name: Build all release binaries

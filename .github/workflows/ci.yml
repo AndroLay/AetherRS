@@ -42,17 +42,17 @@ jobs:
       - name: Run reusable workspace crate tests
         shell: pwsh
         run: |
-          cargo test -p aether-core
-          cargo test -p aether-island-sdk
-          cargo test -p aether-theme
-          cargo test -p aether-tz
-          cargo test -p aether-ical
-          cargo test -p aether-widget-sdk
-          cargo test -p aether-island-ctl
+          cargo test --no-fail-fast -p aether-core
+          cargo test --no-fail-fast -p aether-island-sdk
+          cargo test --no-fail-fast -p aether-theme
+          cargo test --no-fail-fast -p aether-tz
+          cargo test --no-fail-fast -p aether-ical
+          cargo test --no-fail-fast -p aether-widget-sdk
+          cargo test --no-fail-fast -p aether-island-ctl
 
       - name: Run full workspace test suite
         shell: pwsh
-        run: cargo test --workspace --tests
+        run: cargo test --workspace --no-fail-fast --tests
 
       - name: Run Clippy correctness & suspicious lints across workspace
         shell: pwsh
