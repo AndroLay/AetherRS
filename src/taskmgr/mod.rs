@@ -3,6 +3,7 @@
 //! (`[apps] taskmgr=1`); Start, Win+X, and Ctrl+Shift+Esc in the shell open this version when enabled.
 
 pub mod sys;
+pub mod icons;
 pub mod model;
 pub mod users;
 pub mod actions;

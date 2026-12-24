@@ -63,6 +63,11 @@ pub const MEDIA: App = App {
     ],
 };
 
+/// Files Windows runs or installs. An app that registers for one of them makes Windows ask which program to use instead of
+/// running it. Notepad did that up to version 0.5; `sync` takes those entries away.
+pub const WINDOWS_RUNS: [&str; 16] =
+    ["exe", "com", "bat", "cmd", "reg", "inf", "msi", "msp", "ps1", "vbs", "vbe", "js", "jse", "wsf", "scr", "lnk"];
+
 pub const NOTEPAD: App = App {
     key: "notepad",
     exe: "aethernotepad.exe",
@@ -73,7 +78,7 @@ pub const NOTEPAD: App = App {
         icon: SIID_DOCASSOC,
         exts: &[
             "txt", "log", "ini", "cfg", "conf", "md", "markdown", "json", "toml", "yaml", "yml", "xml", "csv", "tsv",
-            "bat", "cmd", "ps1", "reg", "inf", "nfo",
+            "nfo",
         ],
     }],
 };
@@ -479,12 +484,7 @@ fn match_builtin_target(
     if is_leaf("regedit.exe") || is_leaf("regedit") || is_leaf("registry editor.lnk") || name_low == "registry editor" {
         return Some(BuiltinTarget::Admin("regedit"));
     }
-    if is_leaf("devmgmt.msc") || is_leaf("device manager.lnk") || name_low == "device manager" {
-        return Some(BuiltinTarget::Admin("devmgmt"));
-    }
-    if is_leaf("diskmgmt.msc") || is_leaf("disk management.lnk") || name_low == "disk management" {
-        return Some(BuiltinTarget::Admin("diskmgmt"));
-    }
+    // Device Manager and Disk Management stay Windows' own: ours only show lists.
     if is_leaf("compmgmt.msc")
         || is_leaf("computer management.lnk")
         || contains("8abd94fb-e7d6-84a6-a997-c918edde0ae5")
@@ -571,6 +571,12 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
         _ => return None,
     };
     if p.is_file() { Some(p) } else { None }
+}
+
+/// The Control Panel page of System Tools. `false` = switched off or missing.
+pub fn open_control_panel() -> bool {
+    let exe = exe_path(&ADMIN);
+    replaces_windows(&ADMIN) && exe.is_file() && start(std::process::Command::new(exe).arg("--page=control"))
 }
 
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)
@@ -755,7 +761,19 @@ fn register(app: &App) {
     set(REGISTERED, app.name, &caps);
 }
 
+/// Entries of older versions, see `WINDOWS_RUNS`.
+fn leave_what_windows_runs(app: &App) {
+    for e in WINDOWS_RUNS {
+        for t in app.types {
+            crate::reg::delete_value(&format!(r"{CLASSES}\.{e}\OpenWithProgids"), t.progid);
+        }
+        crate::reg::delete_value(&format!(r"{CLASSES}\Applications\{}\SupportedTypes", app.exe), &format!(".{e}"));
+        crate::reg::delete_value(&format!(r"{}\FileAssociations", capabilities_key(app)), &format!(".{e}"));
+    }
+}
+
 fn unregister(app: &App) {
+    leave_what_windows_runs(app);
     for t in app.types {
         delete_tree(&format!(r"{CLASSES}\{}", t.progid));
     }
@@ -768,12 +786,17 @@ fn unregister(app: &App) {
     crate::reg::delete_value(REGISTERED, app.name);
 }
 
+/// Every entry of every app goes: for the removal of AetherRS.
+pub fn forget_all() {
+    APPS.iter().for_each(|a| unregister(a));
+}
+
 /// Make the registry match the settings (register switched-on apps, remove the others). Cheap when nothing
 /// changed: the state is stamped in `HKCU\Software\AetherRS\AppsRegistered`.
 pub fn sync() {
     let dir = crate::aether_settings::model::install_dir();
     let state: Vec<String> = APPS.iter().map(|a| format!("{}={}", a.key, enabled(a) as u8)).collect();
-    let stamp = format!("3|{}|{}", dir.display(), state.join(","));
+    let stamp = format!("4|{}|{}", dir.display(), state.join(","));
     // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later.
     let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {
         let cmd = crate::reg::get_string(&format!(r"{CLASSES}\Applications\{}\shell\open\command", a.exe), "");
@@ -783,6 +806,7 @@ pub fn sync() {
         return;
     }
     for a in APPS {
+        leave_what_windows_runs(a);
         if enabled(a) {
             register(a);
         } else {

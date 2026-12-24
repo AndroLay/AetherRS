@@ -2,6 +2,8 @@
 //! All work happens on worker threads; the window reads `with` and is told by a message when something changed.
 
 pub mod apps;
+pub mod fetch;
+pub mod installed;
 pub mod pending;
 pub mod windows_update;
 #[rustfmt::skip]
@@ -9,6 +11,7 @@ pub mod windows_update;
 mod winget_api;
 
 use apps::AppUpdate;
+use fetch::Stop;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use windows_update::WinUpdate;
@@ -67,9 +70,10 @@ pub struct State {
     pub steps: Vec<(String, Step)>,
     pub win: Phase,
     pub win_list: Vec<WinUpdate>,
-    /// The app that is in work, and whether the user wants to pause it.
-    pub active: Option<String>,
-    pub stop_active: bool,
+    /// The apps that are in work right now: one can download while another one is installed.
+    pub active: Vec<String>,
+    /// Which of them shall stop, and how.
+    pub wishes: Vec<(String, Stop)>,
     /// The running Windows installation; None = none is running.
     pub win_step: Option<Work>,
     /// The user wants the Windows installation to pause.
@@ -132,16 +136,40 @@ impl State {
     pub fn begin(&mut self, id: &str) -> bool {
         let go = matches!(self.step(id), Some(Step::Working(_)));
         if go {
-            (self.active, self.stop_active) = (Some(id.to_string()), false);
+            self.leave(id);
+            self.active.push(id.to_string());
         }
         go
+    }
+
+    fn leave(&mut self, id: &str) {
+        self.active.retain(|i| i != id);
+        self.wishes.retain(|w| w.0 != id);
+    }
+
+    pub fn wish(&self, id: &str) -> Option<Stop> {
+        self.wishes.iter().find(|w| w.0 == id).map(|w| w.1)
+    }
+
+    /// Downloaded; now it waits until the installer before it is done. False when the user stopped it in this moment.
+    pub fn waits(&mut self, id: &str) -> bool {
+        let wish = self.wish(id);
+        self.leave(id);
+        self.set_step(id, Step::Working(Work { can_pause: true, ..Work::from("Waiting for its turn…") }));
+        match wish {
+            Some(w) => self.stop(id, w),
+            None => return true,
+        }
+        false
     }
 
     /// Progress of the app in work. True when there is something new to show.
     pub fn progress(&mut self, id: &str, w: Work) -> bool {
         // Too late: it is being installed already.
-        self.stop_active &= w.can_pause;
-        let new = !self.stop_active && matches!(self.step(id), Some(Step::Working(old)) if *old != w);
+        if !w.can_pause {
+            self.wishes.retain(|x| x.0 != id);
+        }
+        let new = self.wish(id).is_none() && matches!(self.step(id), Some(Step::Working(old)) if *old != w);
         if new {
             self.set_step(id, Step::Working(w));
         }
@@ -150,24 +178,37 @@ impl State {
 
     pub fn finish(&mut self, id: &str, out: &apps::Outcome) {
         let at = self.step(id).and_then(|s| if let Step::Working(w) = s { w.part } else { None });
-        self.set_step(id, match out {
-            Ok(apps::End::Done { restart }) => Step::Done { restart: *restart },
-            Ok(apps::End::Paused) => Step::Paused(at),
-            Err(e) => Step::Failed(e.clone()),
-        });
-        (self.active, self.stop_active) = (None, false);
+        self.leave(id);
+        match out {
+            Ok(apps::End::Done { restart }) => self.set_step(id, Step::Done { restart: *restart }),
+            Ok(apps::End::Stopped(Stop::Pause)) => self.set_step(id, Step::Paused(at)),
+            // As if nothing had happened: it can be updated another time.
+            Ok(apps::End::Stopped(Stop::Cancel)) => self.steps.retain(|s| s.0 != id),
+            Err(e) => self.set_step(id, Step::Failed(e.clone())),
+        }
     }
 
-    /// Pause one app: at once while it waits, otherwise as soon as its download has stopped.
-    pub fn pause(&mut self, id: &str) {
-        let Some(Step::Working(w)) = self.step(id).filter(|_| self.can_pause(id)) else { return };
-        if self.active.as_deref() == Some(id) {
-            let w = Work { text: "Pausing\u{2026}".into(), can_pause: false, ..w.clone() };
-            self.stop_active = true;
-            self.set_step(id, Step::Working(w));
+    /// Pause or cancel one app: at once while it waits, otherwise as soon as its download has stopped.
+    pub fn stop(&mut self, id: &str, how: Stop) {
+        let w = match self.step(id) {
+            Some(Step::Working(w)) if w.can_pause => w.clone(),
+            Some(Step::Paused(_)) if how == Stop::Cancel => Work::default(),
+            _ => return,
+        };
+        if self.active.iter().any(|i| i == id) {
+            let text = if how == Stop::Pause { "Pausing\u{2026}" } else { "Cancelling\u{2026}" };
+            self.wishes.push((id.to_string(), how));
+            self.set_step(id, Step::Working(Work { text: text.into(), can_pause: false, ..w }));
+        } else if how == Stop::Pause {
+            self.set_step(id, Step::Paused(w.part));
         } else {
-            self.set_step(id, Step::Paused(None));
+            self.steps.retain(|s| s.0 != id);
         }
+    }
+
+    /// Is there something to cancel?
+    pub fn can_cancel(&self, id: &str) -> bool {
+        self.can_pause(id) || matches!(self.step(id), Some(Step::Paused(_)))
     }
 
     pub fn can_pause(&self, id: &str) -> bool {
@@ -258,6 +299,20 @@ pub fn download_text(part: u16, size: u64) -> String {
     }
 }
 
+/// "Downloading, 43% of 280 MB at 8.5 MB/s". `speed` in bytes per second, 0 = not known yet.
+pub fn speed_text(part: u16, size: u64, speed: f64) -> String {
+    if size == 0 || speed < 1.0 {
+        return download_text(part, size);
+    }
+    let of = |b: f64| match b {
+        b if b < 1_048_576.0 => format!("{:.0} KB", b / 1024.0),
+        b if b < 10_485_760.0 => format!("{:.1} MB", b / 1_048_576.0),
+        b if b < 1_048_576_000.0 => format!("{:.0} MB", b / 1_048_576.0),
+        b => format!("{:.1} GB", b / 1_073_741_824.0),
+    };
+    format!("Downloading, {}% of {} at {}/s", percent(part), of(size as f64), of(speed))
+}
+
 /// Text next to one Windows update.
 pub fn win_item_text(s: &State, title: &str, about: &str) -> String {
     match s.win_step_of(title) {
@@ -331,6 +386,8 @@ pub fn check_apps() {
             let r = apps::check();
             with(|s| match r {
                 Ok(v) => {
+                    // What was paused before, also when Settings was closed since then, can go on.
+                    s.steps = v.iter().filter_map(|a| Some((a.id.clone(), Step::Paused(Some(fetch::held(&a.id, &a.to)?))))).collect();
                     s.app_list = v;
                     s.apps = Phase::Known;
                 }
@@ -342,41 +399,61 @@ pub fn check_apps() {
 
 /// Update these apps, one after the other. Apps already in work are left out.
 pub fn update_apps(ids: Vec<String>) {
-    let ids = with(|s| {
+    let list = with(|s| {
         let open = s.open_ids();
-        let ids: Vec<String> = ids.into_iter().filter(|i| open.contains(i)).collect();
-        let wait = Work { can_pause: true, ..Work::from("Waiting…") };
-        ids.iter().for_each(|i| s.set_step(i, Step::Working(wait.clone())));
-        ids
+        let list: Vec<AppUpdate> = s.app_list.iter().filter(|a| ids.contains(&a.id) && open.contains(&a.id)).cloned().collect();
+        for a in &list {
+            let part = match s.step(&a.id) {
+                Some(Step::Paused(p)) => *p,
+                _ => None,
+            };
+            s.set_step(&a.id, Step::Working(Work { can_pause: true, part, ..Work::from("Waiting…") }));
+        }
+        list
     });
-    if ids.is_empty() {
+    if list.is_empty() {
         return;
     }
     tell();
     worker("app-update", move || {
-        // Installers must not run side by side: a second request waits for the first.
-        static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let say = |id: &str, w: Work| {
             if with(|s| s.progress(id, w)) {
                 tell();
             }
         };
-        let begin = |id: &str| with(|s| s.begin(id));
-        apps::upgrade(&ids, begin, || with(|s| s.stop_active), say, |id, out| {
+        let end = |id: &str, out: apps::Outcome| {
             if let Err(e) = &out {
                 crate::log::log(&format!("app update: {id}: {e}"));
             }
             with(|s| s.finish(id, &out));
             tell();
-        });
+        };
+        let waits = |id: &str| {
+            let go = with(|s| s.waits(id));
+            tell();
+            go
+        };
+        apps::upgrade(&list, &apps::Hooks { begin: &|id| with(|s| s.begin(id)), wish: &|id| with(|s| s.wish(id)), waits: &waits, say, end: &end });
     });
 }
 
 /// Pause these apps. `update_apps` lets them go on.
 pub fn pause_apps(ids: &[String]) {
-    with(|s| ids.iter().for_each(|i| s.pause(i)));
+    with(|s| ids.iter().for_each(|i| s.stop(i, Stop::Pause)));
     tell();
+}
+
+/// Cancel these apps: nothing of their download stays.
+pub fn cancel_apps(ids: &[String]) {
+    let gone: Vec<AppUpdate> = with(|s| {
+        ids.iter().for_each(|i| s.stop(i, Stop::Cancel));
+        // Those in work clean up themselves when they have stopped.
+        s.app_list.iter().filter(|a| ids.contains(&a.id) && s.step(&a.id).is_none()).cloned().collect()
+    });
+    tell();
+    for a in gone {
+        fetch::forget(&a.id, &a.to);
+    }
 }
 
 /// Ask Windows Update.
@@ -641,8 +718,8 @@ pub fn start_reminder(on: impl Fn() -> bool + Send + 'static, show: impl Fn(Stri
 /// Made-up updates in every state, to look at the page (debug builds: `aethersettings.exe --page=updates --demo-updates`).
 #[cfg(debug_assertions)]
 pub fn demo() {
-    let w = |part: u16, size: u64| Step::Working(Work { text: download_text(part, size), part: Some(part), can_pause: true });
-    let app = |id: &str, from: &str, to: &str| AppUpdate { id: id.into(), name: id.into(), from: from.into(), to: to.into(), store: false };
+    let w = |part: u16, size: u64| Step::Working(Work { text: speed_text(part, size, 8.5e6), part: Some(part), can_pause: true });
+    let app = |id: &str, from: &str, to: &str| AppUpdate { id: id.into(), name: id.into(), from: from.into(), to: to.into(), store: false, scope: String::new() };
     let win = |t: &str| WinUpdate { title: t.into(), ..Default::default() };
     with(|s| {
         (s.apps, s.win) = (Phase::Known, Phase::Known);

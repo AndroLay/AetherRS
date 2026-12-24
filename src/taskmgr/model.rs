@@ -161,6 +161,8 @@ pub struct Model {
     pub procs: Vec<Proc>,
     metas: HashMap<(u32, i64), Rc<Meta>>,
     descs: HashMap<String, String>,
+    /// Apps of the Store by their file, in small letters.
+    pub store_apps: HashMap<String, String>,
     pub mem: sys::MemInfo,
     pub mem_spec: sys::MemSpec,
     pub mem_hist: Ring,
@@ -320,6 +322,7 @@ impl Model {
             procs: Vec::new(),
             metas: HashMap::new(),
             descs: HashMap::new(),
+            store_apps: HashMap::new(),
             mem,
             mem_spec: sys::MemSpec::default(),
             mem_hist: Ring::new(),
@@ -368,12 +371,24 @@ impl Model {
         self.app_hist.clear();
     }
 
+    /// Does this file lie in the Windows folder?
+    pub fn is_windows(&self, path: &str) -> bool {
+        path.to_ascii_lowercase().starts_with(&self.windir)
+    }
+
     fn meta(&mut self, p: &RawProc) -> Rc<Meta> {
         let key = (p.pid, p.create);
         if let Some(m) = self.metas.get(&key) {
             return m.clone();
         }
         let path = sys::image_path(p.pid);
+        if let Some(l) = path.as_ref().map(|p| p.to_ascii_lowercase()).filter(|l| l.contains(r"\windowsapps\") || l.contains(r"\systemapps\")) {
+            if !self.store_apps.contains_key(&l) {
+                if let Some(a) = super::icons::app_of(p.pid) {
+                    self.store_apps.insert(l, a);
+                }
+            }
+        }
         let desc = match &path {
             Some(pa) => match self.descs.get(pa) {
                 Some(d) => d.clone(),

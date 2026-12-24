@@ -186,7 +186,7 @@ pub fn long_path_wide(p: &Path) -> Vec<u16> {
     to_wide_z(&full)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Pause,
     Cancel,
@@ -947,19 +947,19 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(38, 38, 44, 0.78) } else { rgba(255, 255, 255, 0.86) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) };
         let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
@@ -1254,10 +1254,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 apply_frame(h, st.dark, true);
                 let _ = InvalidateRect(Some(h), None, false);
@@ -1284,7 +1284,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 );
             }
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = scale;
                 }
             });
@@ -1299,7 +1299,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -1312,7 +1312,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let mut should_close = false;
                 let mut alert = false;
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if let Some(t) = st.closing {
                             // A stuck network call must not keep an invisible process alive for ever.
                             let done = st.snap.lock().map_or(true, |s| s.finished);
@@ -1398,7 +1398,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -1408,7 +1408,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1430,7 +1430,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
                     let _ = InvalidateRect(Some(h), None, false);
@@ -1441,7 +1441,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
                             Hit::Pause => {

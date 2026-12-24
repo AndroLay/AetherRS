@@ -2,9 +2,11 @@
 //! Its COM interface is used, not its command line: no window, no text to take apart, real progress.
 
 use super::winget_api::Microsoft::Management::Deployment as wg;
+use super::fetch::{self, Got, Stop};
 use super::Work;
+use std::sync::{mpsc, Arc, Mutex};
 use windows::core::{Interface, GUID};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
 
 const CLSID_MANAGER: GUID = GUID::from_u128(0xc53a4f16_787e_42a4_b304_29effb4bf597);
 const CLSID_FIND: GUID = GUID::from_u128(0x572ded96_9c60_4526_8f92_ee7d91d38c1a);
@@ -20,6 +22,8 @@ pub struct AppUpdate {
     pub to: String,
     /// Comes from the Microsoft Store.
     pub store: bool,
+    /// "user" or "machine" when winget knows how it is installed.
+    pub scope: String,
 }
 
 /// COM for the length of one job on a worker thread.
@@ -59,15 +63,29 @@ fn put_description() {
 
 fn manager() -> Result<wg::PackageManager, String> {
     put_description();
-    make(&CLSID_MANAGER).map_err(|e| {
+    // Right after signing in, or while Windows renews its App Installer, the class is unknown for a moment
+    // (0x80040154): asked again a little later, it is there.
+    let mut got = make(&CLSID_MANAGER);
+    for wait in [700, 2_000, 5_000] {
+        match &got {
+            Err(e) if matches!(e.code().0 as u32, 0x8004_0154 | 0x8008_0005 | 0x8007_06BA) => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                got = make(&CLSID_MANAGER);
+            }
+            _ => break,
+        }
+    }
+    got.map_err(|e| {
         crate::log::log(&format!("app updates: the package manager did not start, 0x{:08X}", e.code().0 as u32));
         NO_WINGET.to_string()
     })
 }
 
 fn make<T: Interface>(clsid: &GUID) -> windows::core::Result<T> {
+    // A program with administrator rights only finds a class of the Store when it says that it may be one of the user.
+    const OF_THE_USER: CLSCTX = CLSCTX(0x0400_0000);
     // SAFETY: documented classes of the Windows Package Manager.
-    unsafe { CoCreateInstance(clsid, None, CLSCTX_LOCAL_SERVER) }
+    unsafe { CoCreateInstance(clsid, None, CLSCTX_LOCAL_SERVER).or_else(|_| CoCreateInstance(clsid, None, CLSCTX_LOCAL_SERVER | OF_THE_USER)) }
 }
 
 const NO_WINGET: &str = "The Windows Package Manager isn't available. Update \"App Installer\" in the Microsoft Store.";
@@ -115,7 +133,8 @@ fn describe(p: &wg::CatalogPackage) -> Option<AppUpdate> {
     }
     let to = p.DefaultInstallVersion().and_then(|v| v.Version()).map(|v| v.to_string()).unwrap_or_default();
     let name = p.Name().map(|v| v.to_string()).unwrap_or_else(|_| id.clone());
-    Some(AppUpdate { store: is_store_id(&id), id, name, from, to })
+    let scope = p.InstalledVersion().and_then(|v| v.GetMetadata(wg::PackageVersionMetadataField::InstalledScope)).map(|s| s.to_string().to_lowercase()).unwrap_or_default();
+    Some(AppUpdate { scope, store: is_store_id(&id), id, name, from, to })
 }
 
 /// Look for newer versions. Takes a few seconds; call it on a worker thread.
@@ -167,58 +186,112 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
 pub enum End {
     /// `restart`: the PC must restart to finish.
     Done { restart: bool },
-    Paused,
+    Stopped(Stop),
 }
 
 pub type Outcome = Result<End, String>;
 
-/// Update the apps with these ids one after the other. `begin(id)` says whether its turn still counts, `stop()` whether
-/// the one in work should pause, `say(id, work)` gets the progress and `end(id, outcome)` the result.
-pub fn upgrade(ids: &[String], begin: impl Fn(&str) -> bool, stop: impl Fn() -> bool, say: impl Fn(&str, Work) + Send + Sync + 'static, end: impl Fn(&str, Outcome)) {
-    let _com = Com::start();
-    let say = std::sync::Arc::new(say);
-    let start = || -> Result<(wg::PackageManager, Vec<wg::CatalogPackage>), String> {
-        let m = manager()?;
-        let all = installed_any(&m)?;
-        Ok((m, all))
-    };
-    let (m, all) = match start() {
-        Ok(v) => v,
-        Err(e) => return ids.iter().filter(|id| begin(id)).for_each(|id| end(id, Err(e.clone()))),
-    };
-    for id in ids {
-        if !begin(id) {
-            continue;
-        }
-        let Some(p) = all.iter().find(|p| p.Id().map(|x| x.to_string() == *id).unwrap_or(false)) else {
-            end(id, Err("No longer installed".into()));
-            continue;
-        };
-        end(id, upgrade_one(&m, p, id, &stop, say.clone()));
-    }
+/// How `upgrade` asks and tells. It works on two threads, so all of them can be called from both.
+pub struct Hooks<'a, S> {
+    /// Does the turn of this app still count?
+    pub begin: &'a (dyn Fn(&str) -> bool + Sync),
+    /// Shall the app in work stop?
+    pub wish: &'a (dyn Fn(&str) -> Option<Stop> + Sync),
+    /// It is downloaded and waits for the installer. False: it was stopped.
+    pub waits: &'a (dyn Fn(&str) -> bool + Sync),
+    pub say: S,
+    pub end: &'a (dyn Fn(&str, Outcome) + Sync),
 }
 
-fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, id: &str, stop: &impl Fn() -> bool, say: std::sync::Arc<impl Fn(&str, Work) + Send + Sync + 'static>) -> Outcome {
+/// Update these apps. While one is installed, the next one is downloaded already; installers never run side by side.
+pub fn upgrade(apps: &[AppUpdate], h: &Hooks<impl Fn(&str, Work) + Copy + Send + Sync + 'static>) {
+    // A second request waits for the first.
+    static LOADS: Mutex<()> = Mutex::new(());
+    static INSTALLS: Mutex<()> = Mutex::new(());
+    let (tx, rx) = mpsc::channel::<(&AppUpdate, bool)>();
+    std::thread::scope(|threads| {
+        let _ = std::thread::Builder::new().name("app-download".into()).spawn_scoped(threads, move || {
+            let _one = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+            fetch::tidy();
+            for a in apps {
+                let here = !a.store && {
+                    if !(h.begin)(&a.id) {
+                        continue;
+                    }
+                    let mut say = |have: u64, all: u64, speed: f64| {
+                        let part = if all == 0 { 0 } else { (have as f64 / all as f64 * 1000.0) as u16 };
+                        (h.say)(&a.id, Work { text: super::speed_text(part, all, speed), part: Some(part), can_pause: true });
+                    };
+                    let got = fetch::get(&a.id, &a.to, &a.scope, &|| (h.wish)(&a.id), &mut say);
+                    if let Got::Stopped(s) = got {
+                        (h.end)(&a.id, Ok(End::Stopped(s)));
+                        continue;
+                    }
+                    if !(h.waits)(&a.id) {
+                        continue;
+                    }
+                    if let Got::Leave(why) = &got {
+                        crate::log::log(&format!("app updates: {} is left to the package manager: {why}", a.id));
+                    }
+                    got == Got::Ready
+                };
+                if tx.send((a, here)).is_err() {
+                    return;
+                }
+            }
+        });
+        let _one = INSTALLS.lock().unwrap_or_else(|e| e.into_inner());
+        let _com = Com::start();
+        let ready = manager().and_then(|m| installed_any(&m).map(|all| (m, all)));
+        for (a, here) in rx {
+            if !(h.begin)(&a.id) {
+                continue;
+            }
+            let (m, all) = match &ready {
+                Ok(r) => r,
+                Err(e) => {
+                    (h.end)(&a.id, Err(e.clone()));
+                    continue;
+                }
+            };
+            let Some(p) = all.iter().find(|p| p.Id().map(|x| x.to_string() == a.id).unwrap_or(false)) else {
+                (h.end)(&a.id, Err("No longer installed".into()));
+                continue;
+            };
+            (h.end)(&a.id, upgrade_one(m, p, a, here, h.wish, Arc::new(h.say)));
+        }
+    });
+}
+
+/// `here`: its installer is downloaded already.
+fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, a: &AppUpdate, here: bool, wish: &dyn Fn(&str) -> Option<Stop>, say: Arc<impl Fn(&str, Work) + Send + Sync + 'static>) -> Outcome {
     let text = |e: windows::core::Error| why_failed(wg::InstallResultStatus::InternalError, e.code().0 as u32, 0);
     let opt: wg::InstallOptions = make(&CLSID_INSTALL).map_err(text)?;
     let op = m.UpgradePackageAsync(p, &opt).map_err(text)?;
-    let who = id.to_string();
+    let who = a.id.clone();
     let _ = op.SetProgress(&windows_future::AsyncOperationProgressHandler::new(
         move |_, pr: windows::core::Ref<'_, wg::InstallProgress>| {
-            say(&who, progress(pr.State.0, pr.DownloadProgress, pr.BytesRequired, pr.InstallationProgress));
+            // It only looks at the file that is there. When it wants another one after all, that shows.
+            let looks = here && pr.State.0 < 2 && (pr.DownloadProgress <= 0.0 || pr.DownloadProgress >= 1.0);
+            say(&who, if looks { Work { can_pause: true, ..Work::from("Preparing…") } } else { progress(pr.State.0, pr.DownloadProgress, pr.BytesRequired, pr.InstallationProgress) });
             Ok(())
         },
     ));
-    let mut stopped = false;
+    let mut stopped = None;
     while op.Status().map_err(text)? == windows_future::AsyncStatus::Started {
-        if !stopped && stop() {
-            stopped = true;
-            let _ = op.Cancel();
+        if stopped.is_none() {
+            stopped = wish(&a.id);
+            if stopped.is_some() {
+                let _ = op.Cancel();
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
     }
-    if stopped && op.Status().map_err(text)? == windows_future::AsyncStatus::Canceled {
-        return Ok(End::Paused);
+    if let Some(s) = stopped.filter(|_| op.Status().is_ok_and(|x| x == windows_future::AsyncStatus::Canceled)) {
+        if s == Stop::Cancel {
+            fetch::forget(&a.id, &a.to);
+        }
+        return Ok(End::Stopped(s));
     }
     let r = op.GetResults().map_err(text)?;
     let status = r.Status().map_err(text)?;
@@ -226,8 +299,8 @@ fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, id: &str, stop: &
         return Ok(End::Done { restart: r.RebootRequired().unwrap_or(false) });
     }
     // It stopped, but calls that a failure.
-    if stopped && status == wg::InstallResultStatus::DownloadError {
-        return Ok(End::Paused);
+    if let Some(s) = stopped.filter(|_| status == wg::InstallResultStatus::DownloadError) {
+        return Ok(End::Stopped(s));
     }
     Err(why_failed(status, r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0), r.InstallerErrorCode().unwrap_or(0)))
 }

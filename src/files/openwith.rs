@@ -1790,7 +1790,7 @@ impl DlgState {
         let tr = self.scrollbar_track_rect();
         let vh = (tr.bottom - tr.top).max(1.0);
         let total = self.content_height().max(vh);
-        let th = (vh * (vh / total)).clamp(32.0, vh);
+        let th = (vh * (vh / total)).max(32.0).min(vh);
         let ty = tr.top + (self.scroll / max_s) * (vh - th);
         let w = if self.hover_sb || self.drag_sb.is_some() { 6.0 } else { 3.0 };
         Some(Rect { left: self.w_dip - 5.0 - w, top: ty, right: self.w_dip - 5.0, bottom: ty + th })
@@ -1898,8 +1898,8 @@ impl DlgState {
 
         let dark = self.dark;
         let white = c_rgba(255, 255, 255, 1.0);
-        let body_bg = if dark { c_rgba(32, 32, 32, 0.96) } else { c_rgba(243, 243, 243, 0.97) };
-        let foot_bg = if dark { c_rgba(26, 26, 26, 1.0) } else { c_rgba(234, 234, 234, 1.0) };
+        let body_bg = Color { a: 0.97, ..aether_core::canvas::tint(dark, 0.05) };
+        let foot_bg = aether_core::canvas::tint(dark, 0.0);
         let hover_bg = if dark { c_rgba(255, 255, 255, 0.06) } else { c_rgba(0, 0, 0, 0.04) };
         let sel_bg = if dark { c_rgba(255, 255, 255, 0.09) } else { c_rgba(0, 0, 0, 0.06) };
         let btn_bg = if dark { c_rgba(255, 255, 255, 0.07) } else { c_rgba(255, 255, 255, 1.0) };
@@ -2226,7 +2226,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 );
             }
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if (st.scale - scale).abs() > 0.01 {
                         st.scale = scale;
                         if let Some(old) = st.file_icon.take() {
@@ -2263,7 +2263,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (x, y) = (px / st.scale, py / st.scale);
                     if let Some((sy, sscroll)) = st.drag_sb {
                         let tr = st.scrollbar_track_rect();
@@ -2301,7 +2301,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_MOUSELEAVE => {
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     if st.hover_row.is_some() || st.hover_btn != 0 || st.hover_sb {
                         st.hover_row = None;
@@ -2316,7 +2316,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scroll = (st.scroll - delta * 62.0).clamp(0.0, st.max_scroll());
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -2328,7 +2328,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mut action = 0i32;
             let mut drag = false;
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (x, y) = (px / st.scale, py / st.scale);
                     let btn = st.hit_test_btn(x, y);
                     if btn == 1 || btn == 8 {
@@ -2386,7 +2386,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_LBUTTONUP => {
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.drag_sb.take().is_some() {
                         let _ = ReleaseCapture();
                         let _ = InvalidateRect(Some(h), None, false);
@@ -2422,7 +2422,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if vk == VK_ESCAPE.0 {
                 ACTIVE_DLG.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if !st.filter.is_empty() {
                             st.filter.clear();
                             st.scroll = 0.0;
@@ -2452,7 +2452,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     1000
                 };
                 ACTIVE_DLG.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.move_sel(delta);
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -2462,7 +2462,7 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_CLOSE => {
             ACTIVE_DLG.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.done = true;
                 }
             });
@@ -2632,7 +2632,7 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
 
     let mut msg = MSG::default();
     loop {
-        let done = ACTIVE_DLG.with(|c| c.borrow().as_ref().map_or(true, |s| s.done));
+        let done = ACTIVE_DLG.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(true, |s| s.done));
         if done || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             break;
         }

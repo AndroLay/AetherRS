@@ -65,7 +65,7 @@ impl Drop for SessionRow {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     MasterMute,
     MasterSlider,
@@ -245,13 +245,13 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(40, 40, 46, 0.76) } else { rgba(255, 255, 255, 0.84) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.84) };
         let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
@@ -320,7 +320,7 @@ impl AppState {
         if self.sessions.is_empty() {
             c.text("No active audio apps right now. Play audio in any app and click Refresh.", &f_sub, Rect { left: list_r.left + 16.0, top: list_r.top + 20.0, right: list_r.right - 16.0, bottom: list_r.top + 44.0 }, sub);
         } else {
-            let mut y = list_r.top + 8.0 - self.scroll;
+            let mut y = list_r.top + 8.0 - c.glide(1, self.scroll);
             for (i, s) in self.sessions.iter().enumerate() {
                 let rr = Rect { left: list_r.left + 10.0, top: y, right: list_r.right - 10.0, bottom: y + 60.0 };
                 if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
@@ -348,7 +348,7 @@ impl AppState {
         c.set_clip(None);
 
         self.hits = hits;
-        c.blit(hdc);
+        c.blit_with(hdc, &self.hits);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -371,10 +371,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
@@ -390,7 +390,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -402,7 +402,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = (dpi.max(96) as f32) / 96.0;
                 }
             });
@@ -412,7 +412,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_TIMER => {
             if wp.0 == TIMER_REFRESH {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if st.dragging.is_none() && !IsIconic(h).as_bool() {
                             let before = st.levels();
                             if let Some(ep) = &st.endpoint {
@@ -437,7 +437,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -447,7 +447,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
                     if let Some((target, sr)) = st.dragging {
                         st.apply_slider(target, sr, dx);
@@ -475,7 +475,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
                     let _ = InvalidateRect(Some(h), None, false);
@@ -486,7 +486,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 208.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 40.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
@@ -497,7 +497,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
                     if let Some(idx) = st.hit_at(dx, dy) {
                         let (r, hit) = st.hits[idx];
@@ -537,7 +537,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONUP => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.dragging.is_some() {
                         st.dragging = None;
                         let _ = ReleaseCapture();
@@ -654,6 +654,7 @@ pub fn run() -> i32 {
     st.reload_audio();
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
+    crate::app_frame::follow_title(hwnd, "Volume Mixer");
     if !restore_window(hwnd, "VolMixerWindow") {
         crate::app_frame::show_first(hwnd);
     }

@@ -614,6 +614,14 @@ fn place_name_box(bar: HWND, cw: i32) {
         // SAFETY: our child window; the frame around it is painted by the bar.
         unsafe {
             let _ = MoveWindow(hw(edit), px(r.left + 10.0), px(r.top + 6.0), px(r.right - r.left - 20.0), px(r.bottom - r.top - 11.0), true);
+            // While it was narrower the text was pushed to the left, and Windows leaves it there: only the end of
+            // the name was to be seen.
+            let (mut from, mut to) = (0u32, 0u32);
+            let at = |p: &mut u32| p as *mut u32 as usize;
+            SendMessageW(hw(edit), 0x00B0 /* EM_GETSEL */, Some(WPARAM(at(&mut from))), Some(LPARAM(at(&mut to) as isize)));
+            SendMessageW(hw(edit), 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(hw(edit), 0x00B7 /* EM_SCROLLCARET */, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(hw(edit), 0x00B1, Some(WPARAM(from as usize)), Some(LPARAM(to as isize)));
         }
     }
 }
@@ -731,12 +739,50 @@ fn dialog_open(d: HWND) -> bool {
     unsafe { IsWindow(Some(d)).as_bool() && IsWindowVisible(d).as_bool() }
 }
 
+/// The Save dialog only notices text that arrives like typing: select all, then replace.
+fn type_over(edit: HWND, text: &str) -> Option<usize> {
+    let text = to_wide_z(text);
+    send(edit, 0x00B1 /* EM_SETSEL */, 0, -1, 800).and_then(|_| send(edit, 0x00C2 /* EM_REPLACESEL */, 1, pcw(&text).0 as isize, 2000))
+}
+
+/// The folder of `path` when its name is still the one the app suggested.
+///
+/// Windows hides the ending of known file types in that name and adds it again when saving, but only as long as nobody
+/// types over it. So such a name is left alone, and the dialog is only sent to the folder.
+pub fn folder_for_suggestion<'a>(path: &'a str, suggested: &str) -> Option<&'a str> {
+    let p = Path::new(path);
+    let same = !suggested.is_empty() && p.file_name().is_some_and(|n| n.to_string_lossy() == suggested);
+    p.parent().and_then(Path::to_str).filter(|d| same && !d.is_empty())
+}
+
+fn go_to_folder(d: HWND, edit: HWND, folder: &str) -> bool {
+    let name = text_of(edit);
+    if type_over(edit, folder).is_none() {
+        return false;
+    }
+    // SAFETY: posting the button's command to the dialog.
+    unsafe {
+        let ok = GetDlgItem(Some(d), IDOK.0).unwrap_or_default();
+        let _ = PostMessageW(Some(d), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(ok.0 as isize));
+    }
+    // There it puts the name back into the box by itself.
+    (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        text_of(edit) == name
+    })
+}
+
 fn deliver(d: HWND, kind: Kind, paths: &[String]) -> bool {
     let Some(edit) = path_edit(d, kind) else { return false };
     let text = to_wide_z(&name_box_text(paths));
-    let typed = if kind == Kind::Save {
-        // The Save dialog only notices text that arrives like typing: select all, then replace.
-        send(edit, 0x00B1 /* EM_SETSEL */, 0, -1, 800).and_then(|_| send(edit, 0x00C2 /* EM_REPLACESEL */, 1, pcw(&text).0 as isize, 2000))
+    let folder = match paths {
+        [one] if kind == Kind::Save => folder_for_suggestion(one, &text_of(edit)),
+        _ => None,
+    };
+    let typed = if folder.is_some_and(|f| go_to_folder(d, edit, f)) {
+        Some(0)
+    } else if kind == Kind::Save {
+        type_over(edit, &name_box_text(paths))
     } else {
         send(edit, WM_SETTEXT, 0, pcw(&text).0 as isize, 2000)
     };

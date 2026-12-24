@@ -314,6 +314,9 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == T_OPEN => {
+            if !aether_core::anim::beat_taken(h, T_OPEN) {
+                return LRESULT(0);
+            }
             let mut done = true;
             let mut pos = (0, 0);
             let mut alpha = 255u8;
@@ -331,12 +334,12 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let _ = SetWindowPos(h, None, pos.0, pos.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA);
             if done {
-                let _ = KillTimer(Some(h), T_OPEN);
+                aether_core::anim::beat_end(h, T_OPEN);
             }
             return LRESULT(0);
         }
         WM_SETCURSOR => {
-            let hand = POPUP.with(|c| c.borrow().as_ref().is_some_and(|st| st.hover >= 0));
+            let hand = POPUP.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.hover >= 0));
             let _ = SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
             return LRESULT(1);
         }
@@ -376,7 +379,7 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSELEAVE => {
             POPUP.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = -1;
                 }
@@ -408,7 +411,7 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let vk = wp.0 as u16;
             if vk == VK_ESCAPE.0 {
                 POPUP.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.closed = true;
                     }
                 });
@@ -458,7 +461,7 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) == 0 {
                 POPUP.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.closed = true;
                     }
                 });
@@ -614,7 +617,7 @@ pub(crate) fn show_animated_menu(
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         if anim_on {
-            let _ = SetTimer(Some(hwnd), T_OPEN, aether_core::anim::frame_ms(), None);
+            aether_core::anim::beat(hwnd, T_OPEN);
         }
         let mut msg = MSG::default();
         loop {
@@ -625,7 +628,7 @@ pub(crate) fn show_animated_menu(
             }
             let _ = TranslateMessage(&msg);
             let _ = DispatchMessageW(&msg);
-            let done = POPUP.with(|c| c.borrow().as_ref().is_none_or(|s| s.closed));
+            let done = POPUP.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_none_or(|s| s.closed));
             if done {
                 break;
             }

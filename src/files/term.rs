@@ -1122,6 +1122,8 @@ pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
 }
 
 fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
+    // A tool installed since this window was opened has to be found.
+    crate::envs::refresh();
     unsafe {
         let (mut in_r, mut in_w, mut out_r, mut out_w) =
             (HANDLE::default(), HANDLE::default(), HANDLE::default(), HANDLE::default());

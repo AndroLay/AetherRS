@@ -1,4 +1,4 @@
-//! Dolphin-style filter bar (2026-11-26): typing in the search box filters the active folder immediately
+//! Dolphin-style filter bar: typing in the search box filters the active folder immediately
 //! (no index, no folder change). Enter still runs a deep search (search_ui.rs).
 //!
 //! How it works: the filter is set via IFolderFilterSite::SetFilter and then
@@ -195,7 +195,7 @@ pub(crate) fn apply(w: &mut FmWin, text: &str) {
     }
     set(&t.filter, text);
     install(t);
-    let msg = if text.is_empty() { String::new() } else { format!("Filter: \"{text}\" · Enter = search subfolders · Esc = clear") };
+    let msg = if text.is_empty() { String::new() } else { format!("Filter: \"{text}\" · Enter: search subfolders · Esc: clear") };
     fm_status(w, &msg, false);
 }
 

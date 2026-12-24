@@ -1,4 +1,4 @@
-//! Port of aetherfiles.cpp:385-421 (FmOpen), 424-515 (FmCommand, FmTranslateView), 621-749 (FmOpenFromCommandLine, FmHandleKey, FmRunLoop, wWinMain).
+//! Opening windows, the command line, shortcuts, the message loop and the entry point.
 //! GetCommandLineW comes from the windows crate (Win32_System_Environment enabled).
 
 use std::ffi::c_void;
@@ -48,9 +48,8 @@ use crate::files::state::{CLASS_FRAME, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WIN
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
 use crate::wide::{from_wide, pcw, to_wide, to_wide_z};
 
-// aetherfiles.cpp:621-639. GetCommandLineW is called through the windows crate (Win32_System_Environment feature enabled in Cargo.toml).
 
-/// Initial FmWin value (replaces ZeroMemory + initialization in C++). Boxed, then installed via into_raw.
+/// The first state of a window. Boxed, then installed via into_raw.
 /// Initial window size in pixels for the system DPI (1100x720 DIP).
 fn px_sys(dip: i32) -> i32 {
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as i32;
@@ -150,7 +149,7 @@ pub(crate) fn fm_hinstance() -> HINSTANCE {
     }
 }
 
-/// FmOpen (aetherfiles.cpp:385-421). Full window: use the first window. Returns the HWND, or None on failure.
+/// FmOpen. Full window: use the first window. Returns the HWND, or None on failure.
 /// Registry value holding the window size and position.
 pub(crate) const PLACE_KEY: &str = "FilesWindow";
 
@@ -254,7 +253,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     Some(h)
 }
 
-/// FmNewWindow (aetherfiles.cpp:485-489): open a new window, then point its first tab at the active tab's folder.
+/// Open a new window, then point its first tab at the active tab's folder.
 fn fm_new_window(w: &mut FmWin) {
     let cur = match fm_active(w) {
         Some(t) => t.cur,
@@ -274,7 +273,7 @@ fn fm_new_window(w: &mut FmWin) {
     });
 }
 
-/// FmCommand (aetherfiles.cpp:424-490): run one accelerator action on window w.
+/// Run one accelerator action on window w.
 pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
     match cmd {
         W12FA_BACK => fm_hist_go(w, -1),
@@ -315,7 +314,7 @@ pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
     }
 }
 
-/// FmTranslateView (aetherfiles.cpp:503-515): forward the message to the active view's IInputObject.
+/// Forward the message to the active view's IInputObject.
 /// Returns true only when TranslateAcceleratorIO answers S_OK (S_FALSE counts as not handled).
 fn fm_translate_view(t: &FmTab, msg: &MSG) -> bool {
     let sv = match fm_current_view(t) {
@@ -354,7 +353,7 @@ pub(crate) fn fm_window_text(h: HWND) -> String {
     from_wide(&buf[..n])
 }
 
-/// FmHandleKey (aetherfiles.cpp:656-692): shortcuts and the address box are intercepted before DispatchMessage.
+/// Shortcuts and the address box are intercepted before DispatchMessage.
 /// Returns true when the message is handled, so it needs no translation or dispatch.
 fn fm_handle_key(msg: &MSG) -> bool {
     if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
@@ -419,7 +418,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     if in_side && plain && (crate::files::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
         return !crate::files::sidebar::wants_key(vk);
     }
-    // Explorer shortcuts take precedence (2026-11-26): F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
+    // Explorer shortcuts take precedence: F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
     // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
     // split view Ctrl+Shift+S, duplicate Ctrl+Shift+D, rating Alt+0..5.
     if vk == 0xC0 && ctrl && shift && !alt {
@@ -499,6 +498,9 @@ fn fm_handle_key(msg: &MSG) -> bool {
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text && crate::files::picker::cancel() {
         return true;
     }
+    if vk == VK_ESCAPE.0 as u32 && plain && !in_text && crate::files::archive::stop() {
+        return true;
+    }
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text {
         if fm_active(w).is_some_and(|t| t.filter.flat.load(std::sync::atomic::Ordering::Relaxed)) {
             fm_search_cancel(w);
@@ -541,7 +543,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         }
         return true;
     }
-    // Alt+P panel pratinjau, Alt+Shift+P panel detail (Explorer).
+    // Alt+P preview pane, Alt+Shift+P details pane (as in Explorer).
     if vk == 'P' as u32 && alt && !ctrl {
         crate::files::extras::pane_toggle(w, shift);
         return true;
@@ -655,7 +657,7 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
     true
 }
 
-/// FmRunLoop (aetherfiles.cpp:694-702): the main message pump. Stops when GetMessageW returns <= 0.
+/// The main message pump. Stops when GetMessageW returns <= 0.
 fn fm_run_loop() {
     // SAFETY: MSG is a POD struct; zeroed before GetMessageW uses it.
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -712,13 +714,13 @@ fn fm_run_loop() {
                 let _ = TranslateMessage(&msg);
                 let t0 = std::time::Instant::now();
                 let _ = DispatchMessageW(&msg);
-                crate::log::note_stall(t0.elapsed(), msg.message, msg.wParam.0);
+                crate::log::note_stall(t0.elapsed(), msg.hwnd, msg.message, msg.wParam.0);
             }
         }
     }
 }
 
-/// FmOpenFromCommandLine (aetherfiles.cpp:621-627): parse "[/select,]<path>" then open a window. No path = restore session or Home.
+/// Parse "[/select,]<path>" then open a window. No path = restore session or Home.
 pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
     let mut buf = [0u16; 1024];
     let mut sel = false;
@@ -745,7 +747,7 @@ pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
 }
 
 /// Whether the `explorer.exe` process is running (process snapshot).
-/// PORT: AetherRS registers its own `Shell_TrayWnd` class (core_c3.rs, core_c4b.rs), so that window cannot serve as an Explorer marker.
+/// AetherRS registers its own `Shell_TrayWnd` class, so that window does not mean that Explorer runs.
 pub(crate) fn explorer_process_running() -> bool {
     process_running("explorer.exe")
 }
@@ -771,8 +773,8 @@ pub fn process_running(exe: &str) -> bool {
     found
 }
 
-/// FmFallbackExplorer (aetherfiles.cpp:631-639): the browser failed to initialize, the path is opened via explorer.exe.
-/// PORT: only calls explorer.exe when Explorer is already running; otherwise it does not start Explorer (the AetherRS shell runs without Explorer).
+/// The browser failed to initialize, the path is opened via explorer.exe.
+/// Only calls explorer.exe when Explorer is already running; otherwise it does not start Explorer.
 fn fm_fallback_explorer(cmd: &str) {
     if !explorer_process_running() {
         // The AetherRS shell runs without Explorer: the fallback cannot be used. Tell the user, do not fail silently.
@@ -826,7 +828,7 @@ fn command_line_units() -> &'static [u16] {
 /// This process was started with `--separate`: it must not replace the saved session.
 pub(crate) static SEPARATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// wWinMain (aetherfiles.cpp:704-749): the file manager entry point. Returns the process exit code.
+/// wWinMain: the file manager entry point. Returns the process exit code.
 pub fn fm_main() -> i32 {
     // SAFETY: called once at process start, before any window is created.
     unsafe {

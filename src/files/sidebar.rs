@@ -409,7 +409,7 @@ fn detect_onedrive_dirs() -> Vec<(String, String)> {
     found
 }
 
-// ---- Cloud storage providers (2026-12-13) ----
+// ---- Cloud storage providers ----
 //
 // Same sources as the Windows navigation pane: OneDrive (environment), namespace folders pinned to the tree
 // (`Desktop\NameSpace` CLSIDs with `System.IsPinnedToNameSpaceTree=1` and a `TargetFolderPath`, used by
@@ -1624,13 +1624,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             if start_timer {
-                let _ = SetTimer(Some(h), 77, aether_core::anim::frame_ms(), None);
+                aether_core::anim::beat(h, 77);
             } else {
                 let _ = InvalidateRect(Some(h), None, false);
             }
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == 77 => {
+            if !aether_core::anim::beat_taken(h, 77) {
+                return LRESULT(0);
+            }
             let mut keep = false;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
                 let now = std::time::Instant::now();
@@ -1646,7 +1649,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 st.scroll = st.scroll_f.round() as i32;
             }
             if !keep {
-                let _ = KillTimer(Some(h), 77);
+                aether_core::anim::beat_end(h, 77);
             }
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);

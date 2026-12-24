@@ -53,7 +53,7 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CatFilter {
     All,
     Folders,
@@ -147,7 +147,7 @@ fn ends_with_ext_icase(name: &str, ext_low: &str) -> bool {
     ext.eq_ignore_ascii_case(ext_low)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SortCol {
     None,
     Name,
@@ -155,7 +155,7 @@ enum SortCol {
     Size,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Row(usize),
     Reveal(usize),
@@ -802,24 +802,24 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(40, 40, 46, 0.76) } else { rgba(255, 255, 255, 0.86) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) };
         let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
         let sel_bg = if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.07) };
-        let edit_bg = if dark { rgba(32, 32, 36, 1.0) } else { rgba(255, 255, 255, 1.0) };
+        let edit_bg = if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(255, 255, 255, 1.0) };
 
         let f_body = Font::new("Segoe UI Variable Text", 12.5, 500, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.0, 400, false, self.scale);
@@ -887,9 +887,9 @@ impl AppState {
         let hdr_name = Rect { left: list_r.left + 32.0, top: list_r.top + 3.0, right: list_r.left + 266.0, bottom: list_r.top + 25.0 };
         let hdr_path = Rect { left: list_r.left + 276.0, top: list_r.top + 3.0, right: list_r.right - 150.0, bottom: list_r.top + 25.0 };
         let hdr_size = Rect { left: list_r.right - 140.0, top: list_r.top + 3.0, right: list_r.right - 64.0, bottom: list_r.top + 25.0 };
-        c.text(&format!("Name{}", col_arrow(SortCol::Name)), &f_sub, hdr_name, if self.sort_col == SortCol::Name { text } else { sub });
-        c.text(&format!("Path{}", col_arrow(SortCol::Path)), &f_sub, hdr_path, if self.sort_col == SortCol::Path { text } else { sub });
-        c.text(&format!("Size{}", col_arrow(SortCol::Size)), &f_sub, hdr_size, if self.sort_col == SortCol::Size { text } else { sub });
+        c.text(&format!("{}{}", crate::lang::tr("Name"), col_arrow(SortCol::Name)), &f_sub, hdr_name, if self.sort_col == SortCol::Name { text } else { sub });
+        c.text(&format!("{}{}", crate::lang::tr("Path"), col_arrow(SortCol::Path)), &f_sub, hdr_path, if self.sort_col == SortCol::Path { text } else { sub });
+        c.text(&format!("{}{}", crate::lang::tr("Size"), col_arrow(SortCol::Size)), &f_sub, hdr_size, if self.sort_col == SortCol::Size { text } else { sub });
         hits.push((hdr_name, Hit::Sort(SortCol::Name)));
         hits.push((hdr_path, Hit::Sort(SortCol::Path)));
         hits.push((hdr_size, Hit::Sort(SortCol::Size)));
@@ -900,7 +900,7 @@ impl AppState {
 
         let f_badge = Font::new("Segoe UI Variable Text", 9.5, 700, true, self.scale);
         {
-            let mut y = body_r.top + 4.0 - self.scroll;
+            let mut y = body_r.top + 4.0 - c.glide(1, self.scroll);
             for (mi, &it) in self.matched.iter().enumerate() {
                 let rr = Rect { left: body_r.left + 6.0, top: y, right: body_r.right - 6.0, bottom: y + 28.0 };
                 if rr.bottom >= body_r.top && rr.top <= body_r.bottom {
@@ -939,7 +939,7 @@ impl AppState {
                         }
                         let rv = Rect { left: rr.right - 56.0, top: rr.top + 3.0, right: rr.right - 6.0, bottom: rr.bottom - 3.0 };
                         c.fill(rv, 4.0, btn_bg);
-                        c.text("Folder", &f_btn, rv, sub);
+                        c.text("Show", &f_btn, rv, sub);
                         hits.push((rr, Hit::Row(mi)));
                         hits.push((rv, Hit::Reveal(mi)));
                     }
@@ -987,10 +987,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 if !st.edit_brush.0.is_null() {
@@ -1055,7 +1055,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_COMMAND => {
             if (wp.0 & 0xFFFF) == ID_QUERY && ((wp.0 >> 16) & 0xFFFF) == EN_CHANGE as usize {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         let len = GetWindowTextLengthW(st.edit);
                         let mut buf = vec![0u16; len.max(0) as usize + 1];
                         let got = GetWindowTextW(st.edit, &mut buf) as usize;
@@ -1070,7 +1070,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_ACTIVATE if wp.0 & 0xFFFF != 0 => {
             // Back from another app: files may have changed.
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.index_done && !st.custom && st.looked.elapsed().as_secs() >= 5 {
                         st.start_index(false);
                     }
@@ -1079,7 +1079,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_INDEX_UPDATE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.refilter();
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -1102,7 +1102,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 );
             }
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = scale;
                 }
             });
@@ -1113,7 +1113,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -1123,7 +1123,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1145,7 +1145,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
                     let _ = InvalidateRect(Some(h), None, false);
@@ -1156,7 +1156,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let max_s = (st.matched.len() as f32 * 30.0 - (st.h - 130.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 60.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
@@ -1167,7 +1167,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
                             Hit::Row(i) => st.selected = i,
@@ -1211,7 +1211,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDBLCLK => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         if let Hit::Row(i) = st.hits[idx].1 {
                             st.selected = i;
@@ -1227,7 +1227,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut pt = POINT { x: px as i32, y: py as i32 };
             let _ = ClientToScreen(h, &mut pt);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         if let Hit::Row(i) | Hit::Reveal(i) = st.hits[idx].1 {
                             st.selected = i;
@@ -1254,7 +1254,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if vk == VK_DOWN.0 && st.selected + 1 < st.matched.len() {
                         st.selected += 1;
                     } else if vk == VK_UP.0 && st.selected > 0 {
@@ -1433,11 +1433,12 @@ pub fn run() -> i32 {
         let _ = unsafe { SetWindowTextW(edit, pcw(&qw)) };
     }
     STATE.with(|c| {
-        if let Some(st) = c.borrow_mut().as_mut() {
+        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
             st.start_index(false);
         }
     });
 
+    crate::app_frame::follow_title(hwnd, "Fast File Search");
     if !restore_window(hwnd, "SearchWindow") {
         crate::app_frame::show_first(hwnd);
     }

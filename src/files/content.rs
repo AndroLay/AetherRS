@@ -262,6 +262,11 @@ fn zip_entries(b: &[u8]) -> Vec<Entry> {
     read().unwrap_or_default()
 }
 
+/// The files in a ZIP: the name, and a function that unpacks it.
+pub fn unzip(b: &[u8]) -> impl Iterator<Item = (String, impl FnOnce() -> Option<Vec<u8>> + '_)> + '_ {
+    zip_entries(b).into_iter().map(move |e| (e.name.clone(), move || e.unpack(b)))
+}
+
 impl Entry {
     fn unpack(&self, b: &[u8]) -> Option<Vec<u8>> {
         if !b.get(self.at..)?.starts_with(b"PK\x03\x04") || self.size > MAX_PART {

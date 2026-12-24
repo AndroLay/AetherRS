@@ -1,4 +1,4 @@
-//! Source: w12fm_bar.inc:1-840 (used by aetherfiles.cpp). Full port.
+//! The title bar with tabs, the command bar, history, sorting and shell verbs.
 //! Deviation: GetPrivateProfileStringW via kernel32 FFI (the Win32_System_WindowsProgramming feature is now enabled, the declaration stays local).
 
 use std::ffi::c_void;
@@ -72,7 +72,7 @@ fn mul_div(a: i32, b: i32, c: i32) -> i32 {
     r as i32
 }
 
-/// Px(dip, dpi) from C: scale DIP to pixels.
+/// Scales DIP to pixels.
 fn px(dip: i32, dpi: i32) -> i32 {
     mul_div(dip, dpi, 96)
 }
@@ -124,7 +124,6 @@ fn fm_move_tab(w: &mut FmWin, from: i32, to: i32) {
 
 // ---- part 2: action, paint, and mouse functions ----
 
-/// FmRefreshSelection (w12fm_bar.inc:179).
 pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     // The active tab's view has selected items: IFolderView::ItemCount(SVGIO_SELECTION) > 0.
     let mut has = false;
@@ -200,7 +199,6 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     crate::files::ops::sel_changed(w);
 }
 
-/// FmHistRecord (w12fm_bar.inc:163).
 pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
     // Forward entries (index cur+1..n) are dropped first, like FmHistRecord in C.
     let start = usize::try_from(t.hist.cur + 1).unwrap_or(0);
@@ -223,7 +221,6 @@ pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
     }
 }
 
-/// FmApplySort (w12fm_bar.inc:222).
 pub(crate) fn fm_apply_sort(w: &mut FmWin) {
     let Some(t) = fm_active(w) else { return };
     if t.sort.col < 0 {
@@ -237,7 +234,7 @@ pub(crate) fn fm_apply_sort(w: &mut FmWin) {
     let _ = unsafe { fv.SetSortColumns(&[sc]) };
 }
 
-/// Sort column property keys (w12fm_bar.inc:200-208): 0 name, 1 date modified, 2 size, 3 type.
+/// Sort column property keys: 0 name, 1 date modified, 2 size, 3 type.
 /// GUIDs and pids from propkey.h are written locally because the EnhancedStorage feature is not enabled in Cargo.toml.
 fn fm_sort_key(col: i32) -> PROPERTYKEY {
     let fmtid = GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac);
@@ -250,12 +247,11 @@ fn fm_sort_key(col: i32) -> PROPERTYKEY {
     PROPERTYKEY { fmtid, pid }
 }
 
-/// IFolderView2 of the tab's active view (w12fm_bar.inc:211-219); None when the view is not ready.
+/// IFolderView2 of the tab's active view; None when the view is not ready.
 fn fm_folder_view(t: &FmTab) -> Option<IFolderView2> {
     fm_current_view(t).and_then(|sv| sv.cast::<IFolderView2>().ok())
 }
 
-/// FmHistGo (w12fm_bar.inc:236).
 pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
     let id = usize::try_from(w.tabs.active)
         .ok()
@@ -294,7 +290,6 @@ pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
     }
 }
 
-/// FmActivateTab (w12fm_bar.inc:254).
 pub(crate) fn fm_activate_tab(w: &mut FmWin) {
     fm_layout(w);
     fm_refresh_chrome(w);
@@ -307,7 +302,6 @@ pub(crate) fn fm_activate_tab(w: &mut FmWin) {
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// FmNavigateHome (w12fm_bar.inc:265).
 pub(crate) fn fm_navigate_home(w: &mut FmWin) {
     if fm_navigate(w, HOME_ADDRESS) {
         return;
@@ -328,7 +322,6 @@ pub(crate) fn fm_navigate_home(w: &mut FmWin) {
     free_pidl(home);
 }
 
-/// FmNewTab (w12fm_bar.inc:276).
 pub(crate) fn fm_new_tab(w: &mut FmWin) {
     let id = w12_tabs_add(&mut w.tabs, false);
     if id < 0 {
@@ -337,7 +330,7 @@ pub(crate) fn fm_new_tab(w: &mut FmWin) {
     }
     let pos = usize::try_from(w.tabs.active).unwrap_or(0);
     if !fm_tab_init(w, pos) {
-        // C: ZeroMemory on the tab slot. Rust uses fm_tab_empty() so hist.cur = -1 and sort.col = -1.
+        // Not zeroed: an empty tab has hist.cur = -1 and sort.col = -1.
         if let Some(slot) = w.tab.get_mut(pos) {
             *slot = fm_tab_empty();
         }
@@ -350,7 +343,7 @@ pub(crate) fn fm_new_tab(w: &mut FmWin) {
     fm_activate_tab(w);
 }
 
-// ---- tab context menu (2026-11-24) ----
+// ---- tab context menu ----
 
 thread_local! {
     /// Locations of closed tabs (newest last), for "Reopen closed tab" (Ctrl+Shift+T).
@@ -451,7 +444,6 @@ fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// FmCloseTab (w12fm_bar.inc:296).
 pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
     let n = w.tabs.n;
     if index < 0 || index >= n {
@@ -486,7 +478,7 @@ pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
         fm_tab_destroy(t);
     }
     if idx < last && last < w.tab.len() {
-        // memmove in C: shift the right tabs left; the destroyed tab moves to the last slot.
+        // Shift the right tabs left; the destroyed tab moves to the last slot.
         w.tab[idx..=last].rotate_left(1);
     }
     if let Some(slot) = w.tab.get_mut(last) {
@@ -594,7 +586,7 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     false
 }
 
-/// FmRunVerb (w12fm_bar.inc:353-388): run a canonical verb (cut, copy, paste, delete, rename, NewFolder)
+/// Run a canonical verb (cut, copy, paste, delete, rename, NewFolder)
 /// through the shell context menu. `background` = the folder background menu; otherwise = the selected items.
 pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
     let verb_s = String::from_utf16_lossy(verb).trim_end_matches('\0').to_string();
@@ -641,7 +633,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
         let mut ici: CMINVOKECOMMANDINFO = unsafe { std::mem::zeroed() }; // SAFETY: C POD struct; zero is a valid value.
         ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32;
         ici.hwnd = w.h;
-        // MAKEINTRESOURCEA(id - 1): offset relatif terhadap idCmdFirst = 1.
+        // MAKEINTRESOURCEA(id - 1): the offset from idCmdFirst = 1.
         ici.lpVerb = PCSTR((id - 1) as usize as *const u8);
         ici.nShow = SW_SHOWNORMAL.0;
         ok = unsafe { cm.InvokeCommand(&ici) }.is_ok();
@@ -660,7 +652,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
     }
 }
 
-/// FmSelectionMenu (w12fm_bar.inc:337-351): context menu of the selected items; None when nothing is selected.
+/// Context menu of the selected items; None when nothing is selected.
 fn fm_selection_menu(sv: &IShellView) -> Option<IContextMenu> {
     let fv: IFolderView2 = sv.cast().ok()?;
     let psia = unsafe { fv.GetSelection(false) }.ok()?;
@@ -670,7 +662,7 @@ fn fm_selection_menu(sv: &IShellView) -> Option<IContextMenu> {
     unsafe { psia.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) }.ok()
 }
 
-/// FmFindVerb (w12fm_bar.inc:314-334): find the command id (1..=0x7FFF) whose canonical verb equals `verb`;
+/// Find the command id (1..=0x7FFF) whose canonical verb equals `verb`;
 /// recursive into submenus. 0 when not found.
 fn fm_find_verb(cm: &IContextMenu, menu: HMENU, verb: &[u16]) -> u32 {
     let n = unsafe { GetMenuItemCount(Some(menu)) };
@@ -731,7 +723,7 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// FmDarkShell (w12fm_bar.inc:410): dark mode for the shell context menu and dialogs via uxtheme.
+/// Dark mode for the shell context menu and dialogs via uxtheme.
 /// Ordinals 135 and 133 are undocumented, so best effort. The uxtheme module is not freed (loaded for the whole process).
 fn fm_dark_shell(w: &FmWin) {
     let dll = to_wide_z("uxtheme.dll");
@@ -760,6 +752,7 @@ fn fm_dark_shell(w: &FmWin) {
 
 /// Refresh File Explorer dark/light theme and wallpaper-adaptive accent live (on wallpaper or settings changes).
 pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
+    crate::lang::start();
     let ini = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
@@ -824,10 +817,10 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     }
 }
 
-/// FmInitBar (w12fm_bar.inc:425): theme, colors, Mica, edit brush, a single-tool tooltip, and the selection status timer.
+/// Theme, colors, Mica, edit brush, a single-tool tooltip, and the selection status timer.
 /// Called from WM_CREATE after the address box is created.
 pub(crate) fn fm_init_bar(w: &mut FmWin) {
-    // settings.ini in the same folder as the exe (g_ini). If the exe path is unreadable, use a relative name like C.
+    // settings.ini in the same folder as the exe. If the exe path is unreadable, use a relative name.
     let ini = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
@@ -968,7 +961,7 @@ pub(crate) fn fm_paint(w: &mut FmWin, dc: HDC) {
     chrome::paint(w, dc, [can_back, can_fwd, true, true]);
 }
 
-/// Bar mouse handling (FmMouse, w12fm_bar.inc:750-840): highlight, press-release, tab dragging,
+/// Bar mouse handling: highlight, press-release, tab dragging,
 /// middle click closes a tab, double click on empty space = new tab.
 pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
     let raw = lp.0 as u32;
@@ -1195,7 +1188,7 @@ fn fm_popup(w: &FmWin, c: i32, labels: &[&str], checked: i32, base: i32) -> i32 
     cmd
 }
 
-// The "See more" menu moved to extras::more_menu (2026-11-19).
+// The "See more" menu moved to extras::more_menu.
 
 /// Sort column menu; the choice is applied to the active folder right away (FmBarCommand SORT).
 /// 2026-11-24: like Windows 11 Explorer, plus Ascending/Descending and a "Group by" submenu (IFolderView2::SetGroupBy).

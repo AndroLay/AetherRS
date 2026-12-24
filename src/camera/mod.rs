@@ -694,7 +694,7 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
@@ -1394,6 +1394,7 @@ pub fn run() -> i32 {
     });
     st.open_camera(0);
     STATE.with(|c| *c.borrow_mut() = Some(st));
+    crate::app_frame::follow_title(hwnd, "Camera");
     if !restore_window(hwnd, "CameraWindow") {
         // SAFETY: our window.
         crate::app_frame::show_first(hwnd);

@@ -33,7 +33,6 @@ const T_SAMPLE: usize = 1;
 const T_STATUS: usize = 2;
 const T_INIT: usize = 3;
 const T_HEAVY: usize = 4;
-const T_SCROLL: usize = 5;
 const WM_TRAY: u32 = WM_APP + 10;
 /// Posted by End task when Windows processes are selected; wparam = 1 for the tree.
 pub(super) const WM_END_CONFIRM: u32 = WM_APP + 11;
@@ -166,23 +165,25 @@ pub(super) struct Pal {
 
 pub(super) fn palette(dark: bool) -> Pal {
     let a = accent(dark);
+    // Every gray belongs to the accent color.
+    let t = |lift: f32| aether_core::canvas::tint(dark, lift);
     if dark {
         Pal {
-            bg: rgb(32, 32, 32),
-            surf: rgb(39, 39, 39),
-            nav_sel: rgb(47, 47, 47),
-            card: rgb(45, 45, 45),
-            header: rgb(39, 39, 39),
-            btn: rgb(52, 52, 52),
-            hot: rgb(50, 50, 50),
-            sel: rgb(56, 56, 56),
-            field: rgb(44, 44, 44),
+            bg: t(0.0),
+            surf: t(0.035),
+            nav_sel: t(0.09),
+            card: t(0.065),
+            header: t(0.045),
+            btn: t(0.095),
+            hot: t(0.085),
+            sel: t(0.12),
+            field: t(0.06),
             text: rgb(255, 255, 255),
             sub: rgb(198, 198, 198),
             faint: rgb(120, 120, 120),
-            line: rgb(55, 55, 55),
-            row_line: rgb(49, 49, 49),
-            card_stroke: rgb(54, 54, 54),
+            line: t(0.11),
+            row_line: t(0.075),
+            card_stroke: t(0.10),
             accent: a,
             on_accent: rgb(0, 0, 0),
             ok: rgb(108, 203, 95),
@@ -192,11 +193,11 @@ pub(super) fn palette(dark: bool) -> Pal {
         }
     } else {
         Pal {
-            bg: rgb(243, 243, 243),
-            surf: rgb(249, 249, 249),
+            bg: t(0.0),
+            surf: t(0.06),
             nav_sel: rgb(233, 233, 233),
             card: rgb(255, 255, 255),
-            header: rgb(249, 249, 249),
+            header: t(0.06),
             btn: rgb(253, 253, 253),
             hot: rgb(240, 240, 240),
             sel: rgb(232, 240, 250),
@@ -317,7 +318,11 @@ pub(super) struct App {
     pub show_all_hist: bool,
     pub eff_confirm: bool,
     pub proc_cols: u32,
-    pub icons: RefCell<HashMap<String, HICON>>,
+    /// By file; None: it has none.
+    pub icons: RefCell<HashMap<String, Option<HICON>>>,
+    /// When looking for icons began in this picture, and whether some are left for the next one.
+    /// Looks for the icons, on a thread of its own.
+    pub finder: super::icons::Finder,
     pub app_icon: HICON,
     pub active: bool,
     pub search_focused: bool,
@@ -460,8 +465,30 @@ impl App {
         self.layout_children();
         self.draw();
         if let Some(cv) = &self.cv {
+            aether_core::uia::present(self.h, false, self.nav_w(), self.scale, || self.spoken());
             cv.blit(dc);
         }
+    }
+
+    /// What a screen reader is told: every place that can be used. Using one is a click on it.
+    fn spoken(&self) -> Vec<aether_core::uia::Item> {
+        use aether_core::uia::{id_of, Item, Role};
+        let one = |(h, r): &(Hit, D2D_RECT_F)| {
+            let (role, name) = match h {
+                Hit::ScrollThumb | Hit::ScrollTrack | Hit::ColSplit(_) => return None,
+                Hit::Nav(i) => (Role::Tab(PAGES.get(*i).is_some_and(|p| p.0 == self.page)), ""),
+                Hit::Search => (Role::Edit, "Search"),
+                Hit::NavToggle => (Role::Button, "Show or hide the names of the pages"),
+                Hit::SearchClear => (Role::Button, "Clear"),
+                Hit::Expand(_) => (Role::Button, "Show the parts of this app"),
+                Hit::Min => (Role::Button, "Minimize"),
+                Hit::Max => (Role::Button, "Maximize"),
+                Hit::Close => (Role::Button, "Close"),
+                _ => (Role::Button, ""),
+            };
+            Some(Item::new(id_of(h), role, [r.left, r.top, r.right, r.bottom]).named(name))
+        };
+        self.hits.borrow().iter().filter_map(one).collect()
     }
 
     /// The search box (top) and the "Run new task" box (dialog) follow the layout.
@@ -690,34 +717,21 @@ impl App {
         hits.iter().rev().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|(h, _)| h.clone())
     }
 
-    pub fn icon_for(&self, path: Option<&str>) -> HICON {
-        let key = path.unwrap_or("").to_ascii_lowercase();
+    /// The icon of a program; `None` when it has none, or not yet. A new one is looked for beside this thread: Windows can
+    /// take seconds for the picture of an app from the Store.
+    pub fn icon_for(&self, path: Option<&str>) -> Option<HICON> {
+        let path = path.filter(|p| !p.is_empty())?;
+        let key = path.to_ascii_lowercase();
         // This Task Manager itself: same icon as the title bar (the exe embeds no icon).
         if key.ends_with("\\aethertaskmgr.exe") && !self.app_icon.is_invalid() {
-            return self.app_icon;
+            return Some(self.app_icon);
         }
         if let Some(h) = self.icons.borrow().get(&key) {
             return *h;
         }
-        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-        use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES};
-        let mut fi = SHFILEINFOW::default();
-        let (p, flags, attr) = match path {
-            Some(p) if !p.is_empty() => (crate::wide::to_wide_z(p), SHGFI_ICON | SHGFI_LARGEICON, Default::default()),
-            _ => (crate::wide::to_wide_z(".exe"), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL),
-        };
-        // SAFETY: local output struct; icons are destroyed when the app closes.
-        unsafe {
-            SHGetFileInfoW(PCWSTR(p.as_ptr()), attr, Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, flags);
-        }
-        let h = fi.hIcon;
-        if h.is_invalid() && path.is_some() {
-            let d = self.icon_for(None);
-            self.icons.borrow_mut().insert(key, d);
-            return d;
-        }
-        self.icons.borrow_mut().insert(key, h);
-        h
+        self.finder.ask(&key, path, self.m.store_apps.get(&key).cloned());
+        self.icons.borrow_mut().insert(key, None);
+        None
     }
 }
 
@@ -726,7 +740,7 @@ impl Drop for App {
         // SAFETY: GDI objects/icons owned by this app.
         unsafe {
             let mut seen = HashSet::new();
-            for h in self.icons.borrow().values() {
+            for h in self.icons.borrow().values().flatten() {
                 if !h.is_invalid() && seen.insert(h.0 as usize) {
                     let _ = DestroyIcon(*h);
                 }
@@ -738,7 +752,7 @@ impl Drop for App {
 }
 
 pub(super) fn window_text(h: HWND) -> String {
-    // SAFETY: buffer lokal.
+    // SAFETY: a local buffer.
     unsafe {
         let n = GetWindowTextLengthW(h);
         let mut buf = vec![0u16; n.max(0) as usize + 1];
@@ -755,7 +769,7 @@ fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
 
 fn save_window(h: HWND) {
     let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    // SAFETY: struktur lokal.
+    // SAFETY: a local struct.
     if unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() {
         let r = wp.rcNormalPosition;
         let max = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
@@ -926,6 +940,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let dc = BeginPaint(h, &mut ps);
             with_app(|a| a.paint_to(dc));
             let _ = EndPaint(h, &ps);
+            // Scrolling goes on with the screen, picture by picture, whatever its speed is. Painting comes after input,
+            // so the mouse and the keyboard never wait for it.
+            if with_app(|a| a.scroll_t.is_some() && a.scroll_step()).unwrap_or(false) {
+                let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                redraw(h);
+            }
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
@@ -956,6 +976,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             });
             redraw(h);
             LRESULT(0)
+        }
+        super::icons::WM_FOUND => {
+            // SAFETY: made by the finder for this message and taken back once.
+            let f = unsafe { Box::from_raw(lp.0 as *mut super::icons::Found) };
+            if with_app(|a| a.icons.borrow_mut().insert(f.key.clone(), Some(f.icon()))).is_some() {
+                redraw(h);
+            } else {
+                f.give_back();
+            }
+            return LRESULT(0);
         }
         WM_END_CONFIRM => {
             // Shown here, outside any app borrow, because the modal dialog pumps messages.
@@ -1201,12 +1231,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
-            let anim = with_app(|a| a.scroll_by(-delta / 120.0 * 3.0 * ROW_H)).unwrap_or(false);
-            if anim {
-                let _ = SetTimer(Some(h), T_SCROLL, aether_core::anim::frame_ms(), None);
-            } else {
-                redraw(h);
-            }
+            with_app(|a| a.scroll_by(-delta / 120.0 * 3.0 * ROW_H));
+            redraw(h);
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -1243,13 +1269,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     with_app(|a| a.status.clear());
                     redraw(h);
                 }
-                T_SCROLL => {
-                    let keep = with_app(|a| a.scroll_step()).unwrap_or(false);
-                    if !keep {
-                        let _ = KillTimer(Some(h), T_SCROLL);
-                    }
-                    redraw(h);
-                }
                 _ => {}
             }
             LRESULT(0)
@@ -1259,10 +1278,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_GETMINMAXINFO => {
-            let mi = &mut *(lp.0 as *mut MINMAXINFO);
-            let s = GetDpiForWindow(h).max(96) as i32;
-            mi.ptMinTrackSize.x = 640 * s / 96;
-            mi.ptMinTrackSize.y = 420 * s / 96;
+            crate::app_frame::keep_min_size(h, lp, 640.0, 420.0);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -1275,8 +1291,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             PostQuitMessage(0);
             LRESULT(0)
         }
+        // AetherRS Settings changed something: theme, accent color or language.
+        _ if m == settings_msg() => {
+            crate::lang::start();
+            with_app(|a| {
+                a.apply_theme();
+                set_cue(a.search, SEARCH_CUE);
+            });
+            redraw(h);
+            LRESULT(0)
+        }
         _ => DefWindowProcW(h, m, wp, lp),
     }
+}
+
+fn settings_msg() -> u32 {
+    thread_local! { static ID: u32 = crate::app_frame::settings_msg(); }
+    ID.with(|x| *x)
 }
 
 /// Edit box subclass: Enter/Esc/arrows are forwarded to the main window, and WM_PAINT fixes alpha=255
@@ -1402,6 +1433,17 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     res
 }
 
+const SEARCH_CUE: &str = "Type a name, publisher, or PID to search";
+
+fn set_cue(edit: HWND, cue: &str) {
+    let c = crate::wide::to_wide_z(&crate::lang::tr(cue));
+    // SAFETY: our own text box copies the text during the call.
+    unsafe {
+        let _ = SendMessageW(edit, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(c.as_ptr() as isize)));
+        let _ = InvalidateRect(Some(edit), None, true);
+    }
+}
+
 fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
     // SAFETY: child window of the main window; the subclass stores the original procedure in GWLP_USERDATA.
     unsafe {
@@ -1426,8 +1468,7 @@ fn make_edit(parent: HWND, id: usize, cue: &str, font: HFONT) -> HWND {
         let _ = SetLayeredWindowAttributes(e, COLORREF(0), 255, LWA_ALPHA);
         let _ = windows::Win32::UI::Controls::SetWindowTheme(e, w!("DarkMode_Explorer"), PCWSTR::null());
         let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        let c = crate::wide::to_wide_z(&crate::lang::tr(cue));
-        let _ = SendMessageW(e, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(c.as_ptr() as isize)));
+        set_cue(e, cue);
         let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as isize);
         SetWindowLongPtrW(e, GWLP_USERDATA, old);
         e
@@ -1498,7 +1539,7 @@ pub fn run() -> i32 {
         apply_frame(h, dark);
         let face = crate::wide::to_wide_z("Segoe UI Variable Text");
         let edit_font = CreateFontW(-((13.0 * scale) as i32), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, PCWSTR(face.as_ptr()));
-        let search = make_edit(h, ID_SEARCH, "Type a name, publisher, or PID to search", edit_font);
+        let search = make_edit(h, ID_SEARCH, SEARCH_CUE, edit_font);
         let run_edit = make_edit(h, ID_RUN, "Program, folder, document, or Internet resource", edit_font);
         let wanted = want.or_else(|| crate::reg::get_string(crate::reg::OUR_KEY, REG_PAGE));
         let page = wanted.and_then(|id| PAGES.iter().find(|p| p.3.eq_ignore_ascii_case(id.trim())).map(|p| p.0)).unwrap_or(Page::Procs);
@@ -1569,6 +1610,7 @@ pub fn run() -> i32 {
                 eff_confirm,
                 proc_cols,
                 icons: RefCell::new(HashMap::new()),
+                finder: super::icons::Finder::new(h),
                 app_icon: small,
                 active: true,
                 search_focused: false,

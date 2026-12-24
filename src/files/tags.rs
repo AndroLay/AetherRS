@@ -208,7 +208,7 @@ pub fn add_custom_tag(tag: &str, path: &Path) -> bool {
 // Populate `IExplorerBrowser` directly with all valid files/folders carrying `tag`.
 // Items behave natively: double-click opens the file directly, Details pane previews it, right-click works.
 // ----------------------------------------------------------------------------
-// Tags as virtual folders (2026-12-13)
+// Tags as virtual folders
 // ----------------------------------------------------------------------------
 //
 // `%LOCALAPPDATA%\AetherRS\Tags\<tag>` holds one shortcut per tagged item, rebuilt from file-tags.ini each
@@ -446,7 +446,7 @@ fn fmt_size(b: u64) -> String {
 }
 
 pub fn quick_look_close() {
-    let hwnd = QL.with(|c| c.borrow().as_ref().map(|s| s.hwnd));
+    let hwnd = QL.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.hwnd));
     if let Some(h) = hwnd {
         if !h.0.is_null() && unsafe { IsWindow(Some(h)) }.as_bool() {
             let _ = unsafe { DestroyWindow(h) };
@@ -555,7 +555,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             QL.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -570,7 +570,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 return LRESULT(0);
             }
             if vk == VK_RETURN.0 {
-                let target = QL.with(|c| c.borrow().as_ref().map(|s| (s.owner, s.path.clone())));
+                let target = QL.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| (s.owner, s.path.clone())));
                 quick_look_close();
                 if let Some((owner, p)) = target {
                     let _ = crate::files::openwith::activate_file(owner, &p);
@@ -590,7 +590,7 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         cv.clear_transparent();
                         let text = if st.dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
                         let sub = if st.dark { rgba(170, 174, 184, 1.0) } else { rgba(96, 100, 110, 1.0) };
-                        let card = if st.dark { rgba(34, 34, 40, 0.82) } else { rgba(255, 255, 255, 0.88) };
+                        let card = Color { a: 0.86, ..aether_core::canvas::tint(st.dark, 0.09) };
                         let border = if st.dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
                         let f_h1 = Font::new("Segoe UI Variable Display", 17.0, 600, false, st.scale);
                         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, st.scale);

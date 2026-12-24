@@ -1,4 +1,4 @@
-//! Dolphin-style file operations (2026-11-26):
+//! Dolphin-style file operations:
 //! - Ctrl+Shift+D: duplicate the selection in the same folder ("name - Copy.ext").
 //! - F2 with several items: batch rename via the address box (pattern `#` = zero-padded sequence number).
 //! - Total size of the selection (including folder contents) in the status bar, computed on a background thread.
@@ -946,7 +946,7 @@ pub(crate) fn rename_begin(w: &mut FmWin) -> bool {
     let pattern = format!("{} {}", split_name(&paths[0]).0, "#".repeat(digits));
     let n = paths.len();
     prompt_begin(w, Prompt::Rename(paths), &pattern);
-    fm_status(w, &format!("Rename {n} items · # = sequence number · Enter to apply · Esc to cancel"), false);
+    fm_status(w, &format!("Rename {n} items · # is the sequence number · Enter to apply · Esc to cancel"), false);
     true
 }
 

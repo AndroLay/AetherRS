@@ -156,7 +156,7 @@ impl App {
         let (w, h) = self.size();
         cv.set_clip(None);
         // Pure transparent pixels in title bar and left navigation rail reveal genuine Windows 11 Mica.
-        cv.clear_transparent();
+        cv.backdrop(self.dark);
         self.draw_title(w);
         self.draw_nav(h);
         let x0 = self.nav_w();
@@ -353,7 +353,7 @@ impl App {
         }
         let p = self.pal;
         let track_h = (view - 4.0).max(16.0);
-        let th = (track_h * view / content).clamp(28.0, track_h);
+        let th = (track_h * view / content).max(28.0).min(track_h);
         let max_s = (content - view).max(1.0);
         let ty = top + 2.0 + (track_h - th) * (scroll / max_s).clamp(0.0, 1.0);
         self.sb_geom.set((top + 2.0, track_h, ty, th));
@@ -533,10 +533,12 @@ impl App {
                     }
                     tl += 18.0;
                     if let Some(path) = &row.icon {
-                        let ic = self.icon_for(path.as_deref());
-                        if !ic.is_invalid() {
-                            if let Some(cv) = &self.cv {
-                                cv.icon(ic, tl, y + (ROW_H - 16.0) / 2.0, 16.0);
+                        match (self.icon_for(path.as_deref()), &self.cv) {
+                            (Some(ic), Some(cv)) => cv.icon(ic, tl, y + (ROW_H - 16.0) / 2.0, 16.0),
+                            _ => {
+                                // Gears for what belongs to Windows, a small window for every other program.
+                                let ours = path.as_deref().is_none_or(|p| self.m.is_windows(p));
+                                self.cv_text(if ours { "\u{E9F5}" } else { "\u{ECAA}" }, &self.fonts.icon_s, rf(tl - 2.0, y, tl + 18.0, y + ROW_H), p.sub);
                             }
                         }
                         tl += 22.0;

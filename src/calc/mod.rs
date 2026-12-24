@@ -53,7 +53,7 @@ fn today_date() -> (i32, u32, u32) {
     (st.wYear as i32, st.wMonth as u32, st.wDay as u32)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BtnAct {
     Digit(char),
     Dot,
@@ -337,13 +337,13 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, BtnAct)> = Vec::new();
         self.display_rect = Rect::default();
         self.graph_rect = Rect::default();
@@ -354,11 +354,11 @@ impl AppState {
         let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.09) };
         let num_bg = if dark { rgba(58, 58, 65, 0.88) } else { rgba(255, 255, 255, 0.94) };
         let num_hov = if dark { rgba(72, 72, 80, 0.95) } else { rgba(244, 245, 249, 0.99) };
-        let num_prs = if dark { rgba(48, 48, 54, 0.92) } else { rgba(232, 234, 240, 0.99) };
-        let fn_bg = if dark { rgba(46, 46, 53, 0.80) } else { rgba(245, 246, 250, 0.88) };
+        let num_prs = if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(232, 234, 240, 0.99) };
+        let fn_bg = if dark { rgba(255, 255, 255, 0.055) } else { rgba(245, 246, 250, 0.88) };
         let fn_hov = if dark { rgba(62, 62, 70, 0.92) } else { rgba(235, 236, 243, 0.97) };
-        let fn_prs = if dark { rgba(40, 40, 46, 0.92) } else { rgba(224, 226, 234, 0.98) };
-        let card_bg = if dark { rgba(40, 40, 47, 0.82) } else { rgba(252, 252, 255, 0.90) };
+        let fn_prs = if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(224, 226, 234, 0.98) };
+        let card_bg = if dark { rgba(255, 255, 255, 0.055) } else { rgba(252, 252, 255, 0.90) };
 
         let f_title = Font::new("Segoe UI Variable Display", 17.5, 600, false, self.scale);
         let f_mode = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
@@ -1090,7 +1090,7 @@ impl AppState {
             None
         };
         if let Some(hr) = hist_rect {
-            c.fill(hr, 8.0, if dark { rgba(34, 34, 41, 0.96) } else { rgba(249, 249, 252, 0.96) });
+            c.fill(hr, 8.0, if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(249, 249, 252, 0.96) });
             c.stroke(hr, 8.0, border, 1.0);
             c.text("History", &f_mode, Rect { left: hr.left + 12.0, top: hr.top + 10.0, right: hr.left + 90.0, bottom: hr.top + 30.0 }, text);
             if !self.eng.history.is_empty() {
@@ -1128,7 +1128,7 @@ impl AppState {
             hits.push((scrim, BtnAct::CloseNav));
 
             let drawer = Rect { left: 0.0, top: 0.0, right: dw, bottom: self.h };
-            c.fill(drawer, 0.0, if dark { rgba(32, 32, 39, 0.98) } else { rgba(247, 248, 252, 0.98) });
+            c.fill(drawer, 0.0, if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(247, 248, 252, 0.98) });
             c.line(dw - 1.0, 0.0, dw - 1.0, self.h, border, 1.0);
 
             // Close / hamburger button inside drawer header
@@ -1483,10 +1483,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
@@ -1502,7 +1502,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if wp.0 == TIMER_TOAST {
                 let _ = KillTimer(Some(h), TIMER_TOAST);
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.toast = None;
                     }
                 });
@@ -1518,7 +1518,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -1530,7 +1530,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = (dpi.max(96) as f32) / 96.0;
                 }
             });
@@ -1538,17 +1538,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_GETMINMAXINFO => {
-            let mmi = &mut *(lp.0 as *mut MINMAXINFO);
-            let s = STATE.with(|c| c.borrow().as_ref().map_or(1.0, |st| st.scale));
-            mmi.ptMinTrackSize.x = (360.0 * s).round() as i32;
-            mmi.ptMinTrackSize.y = (520.0 * s).round() as i32;
+            crate::app_frame::keep_min_size(h, lp, 360.0, 520.0);
             return LRESULT(0);
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -1558,7 +1555,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.nav_open {
                         st.nav_scroll = (st.nav_scroll - delta * 0.45).clamp(0.0, st.nav_max_scroll);
                         let _ = InvalidateRect(Some(h), None, false);
@@ -1573,7 +1570,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1610,7 +1607,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     let dirty = st.hover.is_some() || st.graph_hover.is_some();
                     st.hover = None;
@@ -1625,7 +1622,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let dx = px / st.scale;
                     let dy = py / st.scale;
                     st.pressed = st.hit_at(dx, dy);
@@ -1643,7 +1640,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             let _ = ReleaseCapture();
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let prev = st.pressed.take();
                     let dx = px / st.scale;
                     let dy = py / st.scale;
@@ -1662,7 +1659,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDBLCLK => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let dx = px / st.scale;
                     let dy = py / st.scale;
                     let dr = st.display_rect;
@@ -1680,7 +1677,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut pt = POINT { x: px as i32, y: py as i32 };
             let _ = ClientToScreen(h, &mut pt);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.nav_open {
                         st.show_display_context_menu();
                         let _ = InvalidateRect(Some(h), None, false);
@@ -1695,7 +1692,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.nav_open {
                         return;
                     }
@@ -1768,7 +1765,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 match vk {
                     x if x == b'C' as u16 => {
                         STATE.with(|c| {
-                            if let Some(st) = c.borrow_mut().as_mut() {
+                            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                 let v = st.eng.copy_value();
                                 copy_text_to_clipboard(h, &v);
                                 st.show_toast("Copied");
@@ -1780,7 +1777,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     x if x == b'V' as u16 => {
                         if let Some(s) = read_text_from_clipboard(h) {
                             STATE.with(|c| {
-                                if let Some(st) = c.borrow_mut().as_mut() {
+                                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                     if st.eng.paste_str(&s) {
                                         st.clear_edit();
                                         st.show_toast("Pasted");
@@ -1793,7 +1790,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                     x if x == b'A' as u16 => {
                         STATE.with(|c| {
-                            if let Some(st) = c.borrow_mut().as_mut() {
+                            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                 if st.editable_display_mode() {
                                     st.edit_caret = Some(st.eng.display.len());
                                     st.edit_select_all = true;
@@ -1807,7 +1804,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if vk == VK_ESCAPE.0 && st.nav_open {
                         st.nav_open = false;
                         let _ = InvalidateRect(Some(h), None, false);
@@ -2051,6 +2048,7 @@ pub fn run() -> i32 {
         }));
     });
 
+    crate::app_frame::follow_title(hwnd, "Calculator");
     if !restore_window(hwnd, "CalcWindow") {
         crate::app_frame::show_first(hwnd);
     }

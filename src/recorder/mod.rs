@@ -122,7 +122,6 @@ struct App {
     scale: f32,
     w: f32,
     ht: f32,
-    cv: Option<Canvas>,
     fonts: Fonts,
     items: Vec<Item>,
     sel: Option<usize>,
@@ -454,15 +453,12 @@ impl App {
 
     fn paint(&mut self, hdc: HDC) {
         let (pw, ph) = ((self.w * self.scale).round().max(1.0) as i32, (self.ht * self.scale).round().max(1.0) as i32);
-        if self.cv.as_ref().is_none_or(|c| c.w != pw || c.h != ph || (c.scale - self.scale).abs() > 0.001) {
-            self.cv = Canvas::new(pw, ph, self.scale);
-        }
         if (self.fonts.scale - self.scale).abs() > 0.001 {
             self.fonts = Fonts::new(self.scale);
         }
-        let Some(cv) = self.cv.take() else { return };
+        let Some(cv) = Canvas::lend(pw, ph, self.scale) else { return };
         cv.set_mica(true);
-        cv.clear_transparent();
+        cv.backdrop(self.dark);
         let mut hits = Vec::new();
         self.draw_list(&cv, &mut hits);
         self.draw_foot(&cv, &mut hits);
@@ -472,8 +468,8 @@ impl App {
             self.draw_player(&cv, &mut hits);
         }
         self.hits = hits;
-        cv.blit(hdc);
-        self.cv = Some(cv);
+        cv.blit_with(hdc, &self.hits);
+        cv.keep();
     }
 
     fn ink(&self) -> (Color, Color) {
@@ -512,7 +508,7 @@ impl App {
         let (top, bot) = (56.0, 56.0 + self.view_h());
         c.set_clip(Some(rc(0.0, top, LIST_W, bot)));
         for (i, it) in self.items.iter().enumerate() {
-            let y = top + i as f32 * ROW_H - self.scroll;
+            let y = top + i as f32 * ROW_H - c.glide(1, self.scroll);
             if y + ROW_H < top || y > bot {
                 continue;
             }
@@ -928,7 +924,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_SIZE => {
             with(|a| {
                 if wp.0 == 1 {
-                    a.cv = None; // minimized
+                    Canvas::release_cached_and_trim(); // minimized
                 } else {
                     a.w = ((lp.0 & 0xFFFF) as u16 as f32 / a.scale).max(1.0);
                     a.ht = (((lp.0 >> 16) & 0xFFFF) as u16 as f32 / a.scale).max(1.0);
@@ -1126,7 +1122,6 @@ pub fn run() -> i32 {
                 scale,
                 w: (cr.right as f32 / scale).max(1.0),
                 ht: (cr.bottom as f32 / scale).max(1.0),
-                cv: None,
                 fonts: Fonts::new(scale),
                 items: Vec::new(),
                 sel: None,
@@ -1154,6 +1149,7 @@ pub fn run() -> i32 {
             }))
         });
         with(|a| a.refresh(None));
+        crate::app_frame::follow_title(h, "Sound Recorder");
         if !restore_window(h, REG_WINDOW) {
             crate::app_frame::show_first(h);
         }

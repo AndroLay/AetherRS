@@ -368,18 +368,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("aether-find-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("sub").join("deep")).unwrap();
-        std::fs::write(d.join("laporan akhir.txt"), "isi biasa").unwrap();
-        std::fs::write(d.join("sub").join("Laporan Awal.txt"), "kata zebra di sini").unwrap();
+        std::fs::write(d.join("report final.txt"), "plain text").unwrap();
+        std::fs::write(d.join("sub").join("Report draft.txt"), "the word zebra is here").unwrap();
         std::fs::write(d.join("sub").join("deep").join("photo.png"), vec![0u8; 2 << 20]).unwrap();
-        assert_eq!(names(&d, "laporan"), ["Laporan Awal.txt", "laporan akhir.txt"]);
-        assert_eq!(names(&d, "lapo"), ["Laporan Awal.txt", "laporan akhir.txt"]);
+        assert_eq!(names(&d, "report"), ["Report draft.txt", "report final.txt"]);
+        assert_eq!(names(&d, "repo"), ["Report draft.txt", "report final.txt"]);
         assert_eq!(names(&d, "*.png"), ["photo.png"]);
         assert_eq!(names(&d, "kind:picture"), ["photo.png"]);
         assert_eq!(names(&d, "kind:folder"), ["deep", "sub"]);
         assert_eq!(names(&d, "size:>1MB"), ["photo.png"]);
-        assert_eq!(names(&d, "laporan date:today").len(), 2);
-        assert_eq!(names(&d, "content:\"zebra\""), ["Laporan Awal.txt"]);
-        assert!(names(&d, "tidakada").is_empty());
+        assert_eq!(names(&d, "report date:today").len(), 2);
+        assert_eq!(names(&d, "content:\"zebra\""), ["Report draft.txt"]);
+        assert!(names(&d, "nosuchname").is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
