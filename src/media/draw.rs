@@ -281,55 +281,16 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
     }
 }
 
-fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F, dark: bool) {
+/// Nothing is open: a black screen with one line that says how to begin. Recent files are in the menu.
+fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let s = p.scale;
-    let cy = (area.top + area.bottom) / 2.0;
-    pen.glyph('\u{E8D6}', &pen.f.icon_huge, rect(area.left, cy - 170.0 * s, area.right, cy - 50.0 * s), pl.off);
-    pen.text("Nothing is playing", &pen.f.big_title, rect(area.left, cy - 44.0 * s, area.right, cy - 4.0 * s), pl.text);
-    pen.text("Open music or videos, or drop them here.", &pen.f.center, rect(area.left, cy, area.right, cy + 24.0 * s), pl.dim);
-    let bw = 132.0 * s;
-    let mx = (area.left + area.right) / 2.0;
-    let b1 = rect(mx - bw - 6.0 * s, cy + 44.0 * s, mx - 6.0 * s, cy + 76.0 * s);
-    let b2 = rect(mx + 6.0 * s, cy + 44.0 * s, mx + bw + 6.0 * s, cy + 76.0 * s);
-    let acc = crate::aether_settings::ui::accent(dark);
-    let k = if p.hot == Some(Hit::OpenFile) { 0.9 } else { 1.0 };
-    pen.fill(b1, 4.0 * s, rgba(acc.r * k, acc.g * k, acc.b * k, 1.0));
-    pen.text("Open file(s)", &pen.f.center, b1, if dark { gray(0.0) } else { gray(1.0) });
-    pen.fill(b2, 4.0 * s, if p.hot == Some(Hit::OpenFolder) { pl.tile } else { pl.panel });
-    pen.fill(rect(b2.left, b2.bottom - 1.0, b2.right, b2.bottom), 0.0, pl.line);
-    pen.text("Open folder", &pen.f.center, b2, pl.text);
-    p.hits.push((b1, Hit::OpenFile));
-    p.hits.push((b2, Hit::OpenFolder));
-
-    // Recent files, then a Clear entry; only the rows that fit below the buttons.
-    if !p.recent.is_empty() {
-        let rh = 26.0 * s;
-        let rw = 360.0 * s;
-        let rl = mx - rw / 2.0;
-        let top = cy + 92.0 * s;
-        let fit = ((area.bottom - 12.0 * s - top) / rh).floor().max(0.0) as usize;
-        let n = p.recent.len().min(fit.saturating_sub(1));
-        for i in 0..n {
-            let y = top + i as f32 * rh;
-            let r = rect(rl, y, rl + rw, y + rh);
-            if p.hot == Some(Hit::Recent(i)) {
-                pen.fill(r, 4.0 * s, pl.hover);
-            }
-            let name = std::path::Path::new(&p.recent[i]).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-            let shown: String = if name.chars().count() > 52 { name.chars().take(51).chain(std::iter::once('\u{2026}')).collect() } else { name };
-            pen.text(&shown, &pen.f.text, rect(rl + 10.0 * s, y, rl + rw - 10.0 * s, y + rh), pl.text);
-            p.hits.push((r, Hit::Recent(i)));
-        }
-        if n > 0 {
-            let y = top + n as f32 * rh;
-            let r = rect(rl, y, rl + rw, y + rh);
-            if p.hot == Some(Hit::ClearRecent) {
-                pen.fill(r, 4.0 * s, pl.hover);
-            }
-            pen.text("Clear recent files", &pen.f.center, r, pl.dim);
-            p.hits.push((r, Hit::ClearRecent));
-        }
-    }
+    let (cx, cy) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+    let hint = "Drop a file here, or click to open one";
+    let half = p.gpu.text_w(hint, &pen.f.center) / 2.0 + 20.0 * s;
+    let r = rect(cx - half, cy - 18.0 * s, cx + half, cy + 18.0 * s);
+    let hot = p.hot == Some(Hit::OpenFile);
+    pen.text(hint, &pen.f.center, r, if hot { pl.text } else { pl.dim });
+    p.hits.push((r, Hit::OpenFile));
 }
 
 fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
@@ -490,41 +451,42 @@ fn float_label(p: &Player, pen: &Pen, pl: &Pal, text: &str, cx: f32, bottom: f32
 pub fn paint(p: &mut Player) {
     let s = p.scale;
     p.gpu.ensure_fmts(s);
-    let Some(tex) = p.gpu.begin() else { return };
+    if p.gpu.begin().is_none() {
+        return;
+    }
     let (Some(f), Some(br)) = (p.gpu.fmts.clone(), p.gpu.brush.clone()) else { return };
     let dc = p.gpu.dc.clone();
     let (w, h) = p.client();
     let video = p.video_mode();
-    let dark = p.dark || video;
+    let blank = p.queue.is_empty();
+    let dark = p.dark || video || blank;
     let pl = pal(dark);
     p.hits.clear();
     let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
     let content_w = (w - qw).max(1.0);
     if video {
-        // SAFETY: drawing on the back buffer of this frame.
-        unsafe {
-            dc.BeginDraw();
-            dc.Clear(Some(&gray(0.0)));
-            let _ = dc.EndDraw(None, None);
-        }
-        if let Some(e) = &p.eng {
-            e.transfer(&tex, video_rect(p.vsize, content_w, h, p.aspect));
+        if std::mem::take(&mut p.fresh) {
+            let size = p.vsize;
+            if let (Some(t), Some(e)) = (p.gpu.frame_target(size), &p.eng) {
+                p.gpu.framed |= e.transfer(&t, RECT { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 });
+            }
         }
     }
     // SAFETY: drawing on the back buffer of this frame.
     unsafe {
         dc.BeginDraw();
-        if !video {
-            dc.Clear(Some(&pl.bg));
-        }
+        dc.Clear(Some(&if video || blank { gray(0.0) } else { pl.bg }));
+    }
+    if video {
+        p.gpu.draw_frame(video_rect(p.vsize, content_w, h, p.aspect));
     }
     let pen = Pen { dc: &dc, br: &br, f: &f };
     let bar_on = p.bar_visible();
     let bar_top = (h - BAR * s).max(0.0);
-    let area = rect(0.0, 0.0, (w - qw).max(0.0), if video { h } else { bar_top });
+    let area = rect(0.0, 0.0, (w - qw).max(0.0), if video || blank { h } else { bar_top });
     p.hits.push((area, Hit::Content));
     if p.queue.is_empty() {
-        empty(p, &pen, &pl, area, dark);
+        empty(p, &pen, &pl, area);
     } else if let Some(msg) = p.err.clone() {
         error(p, &pen, &pl, area, &msg);
     } else if !video {

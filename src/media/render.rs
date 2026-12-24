@@ -37,6 +37,11 @@ pub struct Gpu {
     pub dw: IDWriteFactory,
     target: Option<ID2D1Bitmap1>,
     size: (u32, u32),
+    /// The last frame of the video in its own size. Scaled from here with a good filter; the video card's own scaler
+    /// is soft, and some draw garbage when they write into the window directly.
+    frame: Option<(ID3D11Texture2D, ID2D1Bitmap1, (u32, u32))>,
+    /// It holds a picture. An empty one is green.
+    pub framed: bool,
     pub fmts: Option<Fmts>,
     fmt_scale: f32,
     pub brush: Option<ID2D1SolidColorBrush>,
@@ -100,8 +105,54 @@ impl Gpu {
             let dc = d2dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetDpi(96.0, 96.0);
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), fmts: None, fmt_scale: 0.0, brush: None })
+            Ok(Gpu { hwnd, dev, chain: None, dc, dw, target: None, size: (0, 0), frame: None, framed: false, fmts: None, fmt_scale: 0.0, brush: None })
         }
+    }
+
+    /// The place for a video frame of this size.
+    pub fn frame_target(&mut self, size: (u32, u32)) -> Option<ID3D11Texture2D> {
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        if self.frame.as_ref().is_none_or(|f| f.2 != size) {
+            (self.frame, self.framed) = (None, false);
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: size.0,
+                Height: size.1,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            };
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            let mut t = None;
+            // SAFETY: objects of our own device; the bitmap keeps the texture alive.
+            unsafe {
+                self.dev.CreateTexture2D(&desc, None, Some(&mut t)).ok()?;
+                let t = t?;
+                let b = self.dc.CreateBitmapFromDxgiSurface(&t.cast::<IDXGISurface>().ok()?, Some(&props)).ok()?;
+                self.frame = Some((t, b, size));
+            }
+        }
+        self.frame.as_ref().map(|f| f.0.clone())
+    }
+
+    /// The last frame, between BeginDraw and EndDraw.
+    pub fn draw_frame(&self, to: RECT) {
+        let Some((_, b, size)) = self.frame.as_ref().filter(|_| self.framed) else { return };
+        let same = (to.right - to.left, to.bottom - to.top) == (size.0 as i32, size.1 as i32);
+        let how = if same { D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+        let r = rect(to.left as f32, to.top as f32, to.right as f32, to.bottom as f32);
+        // SAFETY: drawing during the frame with a bitmap of the same device.
+        unsafe { self.dc.DrawBitmap(b, Some(&r), 1.0, how, None, None) };
     }
 
     pub fn ensure_fmts(&mut self, s: f32) {
@@ -324,8 +375,13 @@ impl Pen<'_> {
         }
     }
 
+    /// An icon. On whole pixels and without colored edges, which are made for letters and look torn on a picture.
     pub fn glyph(&self, g: char, f: &IDWriteTextFormat, r: D2D_RECT_F, c: D2D1_COLOR_F) {
+        let r = rect(r.left.round(), r.top.round(), r.right.round(), r.bottom.round());
+        // SAFETY: a setting of the drawing, put back right after.
+        unsafe { self.dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
         self.text(&g.to_string(), f, r, c);
+        unsafe { self.dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT) };
     }
 
     /// Draw `b` filling `r`, cropped to keep its aspect ratio (`cover`) or letterboxed inside it.

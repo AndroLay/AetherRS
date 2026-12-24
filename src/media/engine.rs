@@ -46,6 +46,15 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(hwnd: HWND, dev: &ID3D11Device) -> windows::core::Result<Engine> {
+        Self::with(hwnd, dev, 0)
+    }
+
+    /// Without sound: the sound device isn't even opened (live wallpaper).
+    pub fn silent(hwnd: HWND, dev: &ID3D11Device) -> windows::core::Result<Engine> {
+        Self::with(hwnd, dev, MF_MEDIA_ENGINE_FORCEMUTE.0 as u32)
+    }
+
+    fn with(hwnd: HWND, dev: &ID3D11Device, flags: u32) -> windows::core::Result<Engine> {
         // SAFETY: Media Foundation objects created and used on the UI thread; the callback only posts messages.
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
@@ -62,7 +71,7 @@ impl Engine {
             attrs.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &mgr)?;
             attrs.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
-            let me = f.CreateInstance(0, &attrs)?;
+            let me = f.CreateInstance(flags, &attrs)?;
             Ok(Engine { me, _mgr: mgr })
         }
     }
@@ -102,6 +111,13 @@ impl Engine {
         let black = MFARGB { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbAlpha: 255 };
         // SAFETY: the texture belongs to the same D3D11 device the engine renders with.
         unsafe { self.me.TransferVideoFrame(tex, None, &dst, Some(&black)) }.is_ok()
+    }
+
+    /// The part `(left, top, right, bottom)` of the current frame, each from 0 to 1, stretched over `dst`.
+    pub fn transfer_part(&self, tex: &ID3D11Texture2D, part: (f32, f32, f32, f32), dst: RECT) -> bool {
+        let from = MFVideoNormalizedRect { left: part.0, top: part.1, right: part.2, bottom: part.3 };
+        // SAFETY: the texture belongs to the same D3D11 device the engine renders with.
+        unsafe { self.me.TransferVideoFrame(tex, Some(&from), &dst, None) }.is_ok()
     }
 
     pub fn video_size(&self) -> Option<(u32, u32)> {
@@ -205,6 +221,12 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// One picture on or back; the video stays paused.
+    pub fn step(&self, on: bool) -> bool {
+        // SAFETY: a plain call on our own engine.
+        self.me.cast::<IMFMediaEngineEx>().is_ok_and(|ex| unsafe { ex.FrameStep(on) }.is_ok())
     }
 
     /// Play audio stream `pick` and no other. The position stays where it is.

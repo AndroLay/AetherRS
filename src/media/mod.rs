@@ -5,9 +5,9 @@
 //! system media controls (`SystemMediaTransportControls`) so media keys, the lock screen, and the AetherRS notch
 //! can drive it. Shared plumbing (file handler registration, the `[apps] media` switch) lives in `crate::apps`.
 
-mod dialogs;
+pub mod dialogs;
 mod draw;
-mod engine;
+pub mod engine;
 pub mod extras;
 pub mod meta;
 pub mod recent;
@@ -44,6 +44,8 @@ pub const T_TOAST: usize = 2;
 pub const T_TIP: usize = 3;
 /// Polls for the first video frame after loading or seeking while paused.
 pub const T_FRAME: usize = 5;
+/// Draws the frames while a menu or a dialog is open; otherwise only the sound went on.
+pub const T_MODAL: usize = 6;
 
 /// Playback speeds offered in the Speed menu.
 pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -172,6 +174,10 @@ pub struct Player {
     awake: u32,
     /// Remaining `T_FRAME` polls.
     pub frame_wait: u8,
+    /// The engine has a frame that was not drawn yet.
+    pub fresh: bool,
+    /// Something else runs the message loop: a menu, a dialog, or moving the window. Frames come from `T_MODAL` then.
+    pub modal: bool,
 }
 
 impl Player {
@@ -239,6 +245,8 @@ impl Player {
             rng: seed | 1,
             awake: 0,
             frame_wait: 0,
+            fresh: false,
+            modal: false,
         };
         p.apply_volume();
         p
@@ -279,6 +287,15 @@ impl Player {
     /// Video is on screen (frames are drawn as they arrive).
     pub fn video_mode(&self) -> bool {
         self.loaded && self.has_video && self.err.is_none()
+    }
+
+    pub fn set_modal(&mut self, on: bool) {
+        self.modal = on;
+        if on {
+            self.timer(T_MODAL, 10);
+        } else {
+            self.kill(T_MODAL);
+        }
     }
 
     pub fn wants_frames(&self) -> bool {
@@ -451,6 +468,7 @@ impl Player {
         self.err = None;
         self.has_video = meta::is_video_type(&path);
         self.vsize = (0, 0);
+        self.gpu.framed = false;
         self.subs = extras::find_sidecar_subtitles(&path);
         self.playing = autoplay;
         if self.art_path != path {
@@ -674,6 +692,7 @@ impl Player {
             self.frame_wait = 0;
             self.kill(T_FRAME);
         }
+        self.fresh |= fresh;
         fresh
     }
 

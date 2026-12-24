@@ -61,6 +61,19 @@ pub fn open_files(h: HWND) -> Vec<String> {
     out
 }
 
+/// One video, for the live wallpaper.
+pub fn open_video() -> Option<String> {
+    let video = spec(&[VIDEO]);
+    // SAFETY: COM STA on the UI thread; the filter string lives until Show returns.
+    unsafe {
+        let dlg = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let _ = dlg.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Videos"), pszSpec: PCWSTR(video.as_ptr()) }]);
+        let _ = dlg.SetOptions(dlg.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+        dlg.Show(None).ok()?;
+        Some(pwstr_take(dlg.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?)).filter(|s| !s.is_empty())
+    }
+}
+
 /// Ctrl+Shift+O: pick a folder; its music and videos (and subfolders') are queued.
 pub fn open_folder(h: HWND) -> Option<String> {
     // SAFETY: COM STA on the UI thread.

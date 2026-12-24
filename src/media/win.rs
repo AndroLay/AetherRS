@@ -70,7 +70,17 @@ const C_LOAD_SUB: u32 = 25;
 const C_TOGGLE_SUB: u32 = 26;
 const C_SAVE_M3U: u32 = 27;
 const C_ASPECT_CYCLE: u32 = 28;
+const C_SLOWER: u32 = 29;
+const C_FASTER: u32 = 30;
+const C_STEP: u32 = 31;
+const C_STEP_BACK: u32 = 32;
+const C_NEXT_AUDIO: u32 = 33;
+const C_NORMAL: u32 = 34;
+const C_RESUME: u32 = 35;
+const C_CLEAR_RECENT: u32 = 36;
 const C_ASPECT_BASE: u32 = 120;
+/// Files opened lately.
+const C_RECENT: u32 = 500;
 /// Audio track menu: base + stream number.
 const C_AUDIO: u32 = 400;
 const C_LIB_PLAY: u32 = 220;
@@ -365,6 +375,34 @@ fn player_command(p: &mut Player, id: u32) {
             p.say(if p.subs_on { "Subtitles: on" } else { "Subtitles: off" });
             p.redraw();
         }
+        C_SLOWER | C_FASTER => {
+            let r = (p.rate + if id == C_FASTER { 0.1 } else { -0.1 }).clamp(0.25, 2.0);
+            p.set_rate((r * 100.0).round() / 100.0);
+        }
+        C_NORMAL => p.set_rate(1.0),
+        C_STEP | C_STEP_BACK if p.video_mode() => {
+            if p.playing {
+                p.toggle_play();
+            }
+            if p.eng.as_ref().is_some_and(|e| e.step(id == C_STEP)) {
+                p.want_frame();
+            }
+        }
+        C_NEXT_AUDIO => {
+            let t = p.audio_tracks();
+            let at = t.iter().position(|t| t.2).unwrap_or(0);
+            if t.len() > 1 {
+                let (i, name, _) = t[(at + 1) % t.len()].clone();
+                let ok = p.select_audio(i);
+                p.say(if ok { format!("Audio: {name}") } else { "This audio track can't be played".to_string() });
+            }
+        }
+        C_RESUME => {
+            if let Some((list, idx, t)) = load_queue() {
+                p.pending_seek = Some(t);
+                p.set_queue(list, idx, true);
+            }
+        }
         C_ASPECT_CYCLE => {
             p.aspect = p.aspect.next();
             p.say(format!("Aspect: {}", p.aspect.label()));
@@ -563,8 +601,29 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             if let Some(am) = aspect_m {
                 let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, am.0 as usize, w!("Aspect ratio"));
             }
+            let (lib_on, mini_on, subs_on, recent) = with(|p| (p.lib_open, p.mini, p.subs_on, p.recent.clone())).unwrap_or_default();
+            add(m, C_LOAD_SUB, "Load subtitles (.srt/.vtt)...", has, false);
+            add(m, C_TOGGLE_SUB, "Show subtitles\tV", has, subs_on);
             sep(m);
             add(m, C_OPEN_FILE, "Open file(s)...\tCtrl+O", true, false);
+            add(m, C_OPEN_FOLDER, "Open folder...\tCtrl+Shift+O", true, false);
+            if !has {
+                add(m, C_RESUME, "Continue where you stopped", load_queue().is_some(), false);
+            }
+            if let Some(rm) = CreatePopupMenu().ok().filter(|_| !recent.is_empty()) {
+                for (i, f) in recent.iter().take(12).enumerate() {
+                    let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().replace('&', "&&")).unwrap_or_default();
+                    let _own = crate::lang::raw();
+                    add(rm, C_RECENT + i as u32, &name, true, false);
+                }
+                sep(rm);
+                add(rm, C_CLEAR_RECENT, "Clear recent files", true, false);
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, rm.0 as usize, w!("Recent files"));
+            }
+            sep(m);
+            add(m, C_LIBRARY, "Library (Music & Videos)\tCtrl+L", true, lib_on);
+            add(m, C_MINI, "Mini player\tCtrl+M", true, mini_on);
+            sep(m);
             add(m, C_SHOW_FOLDER, "Show in folder", cur_ok, false);
             add(m, C_PROPS, "Properties", cur_ok, false);
         }
@@ -581,6 +640,8 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
         });
         match (id, row) {
             (0, _) => {}
+            (C_CLEAR_RECENT, _) => activate(h, Hit::ClearRecent),
+            (x, _) if (C_RECENT..C_RECENT + 12).contains(&x) => activate(h, Hit::Recent((x - C_RECENT) as usize)),
             (C_ROW_PLAY, Some(i)) => activate(h, Hit::Row(i)),
             (C_ROW_NEXT, Some(i)) => {
                 with(|p| p.play_next(i));
@@ -640,7 +701,18 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32> {
         VK_W if ctrl => C_CLOSE,
         VK_F11 => C_FULL,
         VK_F if !ctrl => C_FULL,
-        VK_A if !ctrl => C_ASPECT_CYCLE,
+        // The keys of mpv, for those who know them.
+        VK_A if !ctrl => C_NEXT_AUDIO,
+        VK_C if !ctrl => C_ASPECT_CYCLE,
+        VK_V if !ctrl => C_TOGGLE_SUB,
+        VK_Q => C_CLOSE,
+        VK_OEM_4 => C_SLOWER,
+        VK_OEM_6 => C_FASTER,
+        VK_BACK => C_NORMAL,
+        VK_OEM_COMMA if shift => C_PREV,
+        VK_OEM_PERIOD if shift => C_NEXT,
+        VK_OEM_COMMA => C_STEP_BACK,
+        VK_OEM_PERIOD => C_STEP,
         VK_ESCAPE => C_ESC,
         VK_HOME => C_SEEK_PCT,
         VK_MEDIA_PLAY_PAUSE => C_PLAY_PAUSE,
@@ -871,7 +943,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         p.lib_scroll = (p.lib_scroll - delta * ROW * p.scale * 1.5).clamp(0.0, max_s);
                         p.redraw();
                     } else {
-                        let v = if p.muted && delta > 0.0 { p.volume } else { p.volume + 0.05 * delta as f64 };
+                        let v = if p.muted && delta > 0.0 { p.volume } else { p.volume + 0.02 * delta as f64 };
                         p.set_volume(v, true);
                     }
                     p.poke();
@@ -928,6 +1000,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     T_FRAME => {
                         with(|p| {
                             if p.frame_tick() {
+                                draw::paint(p);
+                            }
+                        });
+                    }
+                    super::T_MODAL => {
+                        with(|p| {
+                            if p.wants_frames() && p.frame_tick() {
                                 draw::paint(p);
                             }
                         });
@@ -1027,12 +1106,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = SetForegroundWindow(h);
                 LRESULT(0)
             }
+            // Moving the window, and a dialog of ours in front of it.
+            WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE | WM_ENABLE => {
+                let on = if m == WM_ENABLE { wp.0 == 0 } else { m == WM_ENTERSIZEMOVE };
+                with(|p| p.set_modal(on));
+                DefWindowProcW(h, m, wp, lp)
+            }
             WM_ENTERMENULOOP => {
-                with(|p| p.menu_open = true);
+                with(|p| {
+                    p.menu_open = true;
+                    p.set_modal(true);
+                });
                 DefWindowProcW(h, m, wp, lp)
             }
             WM_EXITMENULOOP => {
-                with(|p| p.menu_open = false);
+                with(|p| {
+                    p.menu_open = false;
+                    p.set_modal(false);
+                });
                 DefWindowProcW(h, m, wp, lp)
             }
             WM_SETTINGCHANGE => {
@@ -1128,6 +1219,7 @@ fn forward(other: HWND, paths: &[String]) {
 fn frame_tick() {
     let drew = with(|p| {
         let fresh = p.eng.as_ref().and_then(|e| e.new_frame()).is_some();
+        p.fresh |= fresh;
         if fresh {
             draw::paint(p);
         }
@@ -1219,11 +1311,6 @@ pub fn run() -> i32 {
             // Files Explorer hands to more processes right after this one belong to the same queue.
             LAST_COPY.with(|l| *l.borrow_mut() = Some(Instant::now()));
             open_paths(args, false);
-        } else if let Some((list, idx, t)) = load_queue() {
-            with(|p| {
-                p.pending_seek = Some(t);
-                p.set_queue(list, idx, false);
-            });
         }
         let _ = UpdateWindow(h);
 
