@@ -18,6 +18,9 @@ static BUSY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 /// Locations taken over lately, to stop a loop when File Explorer keeps handing one back to Windows.
 static RECENT: Mutex<Vec<(Instant, String)>> = Mutex::new(Vec::new());
 
+/// When AetherRS closed the desktop's Explorer (seconds since 1970), written by aetherboot.
+pub const EXPLORER_LEFT: &str = "ExplorerLeft";
+
 fn busy() -> std::sync::MutexGuard<'static, Vec<isize>> {
     BUSY.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -75,6 +78,10 @@ fn run(raw: isize) -> bool {
         unsafe { CoUninitialize() };
     }
     let done = match place {
+        Some((folder, files)) if files.is_empty() && nobody_asked(&folder) => {
+            log("folder takeover: Windows started Explorer again after it was closed; its window is closed as well");
+            true
+        }
         Some((folder, files)) if !looping(&folder) => match show(&folder, &files) {
             Ok(()) => true,
             Err(e) => {
@@ -95,6 +102,15 @@ fn run(raw: isize) -> bool {
         conceal(h, false);
     }
     done
+}
+
+/// When the desktop's Explorer ends, Windows may start it again (Winlogon, AutoRestartShell). AetherRS holds the desktop
+/// by then, so all the new one does is to open its first page.
+fn nobody_asked(folder: &str) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let left = crate::reg::get_string(crate::reg::OUR_KEY, EXPLORER_LEFT).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let f = folder.to_uppercase();
+    now.saturating_sub(left) < 60 && now >= left && ["{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "{679F85CB-0220-4080-B29B-5540CC05AAB6}"].iter().any(|c| f.ends_with(c))
 }
 
 /// Windows keeps the process it started for one folder window for minutes, with about 200 MB. End it once it has
@@ -187,10 +203,12 @@ fn show(folder: &str, files: &[String]) -> Result<(), String> {
     use crate::agent::actions;
     // SAFETY: lets File Explorer come to the front.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // Folders like Fonts list things that are no files ("System Bold"): then the folder alone has to do.
+    let files: Vec<String> = files.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect();
     if files.is_empty() {
         actions::open_folder(folder, actions::Place::Window, None)?;
     } else {
-        actions::reveal(files)?;
+        actions::reveal(&files)?;
     }
     log("folder takeover: a folder opened by another program is shown in AetherRS File Explorer");
     Ok(())
@@ -201,7 +219,8 @@ fn show(folder: &str, files: &[String]) -> Result<(), String> {
 fn read(h: HWND) -> Option<(String, Vec<String>)> {
     let start = Instant::now();
     let mut found: Option<(Instant, String)> = None;
-    while start.elapsed() < Duration::from_secs(6) {
+    // A slow PC needs more than five seconds for the first folder window after the sign-in.
+    while start.elapsed() < Duration::from_secs(9) {
         // SAFETY: plain window query.
         if !unsafe { IsWindow(Some(h)) }.as_bool() {
             return None;

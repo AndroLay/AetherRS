@@ -137,7 +137,11 @@ pub fn publish() {
             let f: IClassFactory = Factory.into();
             match CoRegisterClassObject(&CLSID_IMMERSIVE_SHELL, &f, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) {
                 Ok(cookie) => {
+                    let wallpaper = super::compat_wallpaper::offer();
                     let _ = rx.recv(); // until withdraw() or the end of the program
+                    if let Some(w) = wallpaper {
+                        let _ = CoRevokeClassObject(w);
+                    }
                     let _ = CoRevokeClassObject(cookie);
                 }
                 Err(e) => log(&format!("immersive shell: not registered, 0x{:08X}", e.code().0 as u32)),

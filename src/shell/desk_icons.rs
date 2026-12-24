@@ -1,18 +1,17 @@
-//! Ikon desktop untuk mode shell (jendela "Progman" Rust, `core_c3b::desk_proc`).
-//!
-//! 2026-11-23: ditulis ulang agar setara Explorer (cadangan versi lama: %TEMP%\desk_icons-before-20261123.rs):
-//! - Isi dari namespace Desktop shell (`SHGetDesktopFolder` + EnumObjects): folder Desktop pengguna dan publik
-//!   tergabung, nama mengikuti pengaturan sembunyikan ekstensi, ikon sistem (Tempat Sampah, This PC, Jaringan,
-//!   Control Panel, folder pengguna) mengikuti "Desktop icon settings" (HideDesktopIcons\NewStartPanel), dan
-//!   "Tampilkan ikon desktop" (Advanced\HideIcons) dihormati.
-//! - Ukuran ikon dan sel mengikuti DPI dan metrik sistem; ikon tajam dari IShellItemImageFactory (alpha
-//!   premultiplied), panah pintasan dari ikon stok, font judul ikon sistem, sorotan transparan hover/pilih.
-//! - Menu konteks shell asli per ikon (IContextMenu3: Buka dengan, Kirim ke, dll.), pilihan ganda (Ctrl/Shift,
-//!   seret kotak), keyboard (Enter, Delete, F2, F5, panah, Ctrl+A/C/X/V, Alt+Enter, tombol menu), ganti nama
-//!   langsung di tempat, seret ke luar (SHDoDragDrop) dan jatuhkan ke desktop/ikon (IDropTarget diteruskan).
-//! - Pembaruan otomatis lewat SHChangeNotifyRegister (pemberitahuan shell; bukan ReadDirectoryChangesW buatan
-//!   sendiri yang pernah membocorkan IRP dan membuat freeze, catatan 2026-11-13).
-//! Posisi ikon selalu tersusun otomatis (kolom dari kiri atas, urut nama); posisi bebas belum didukung.
+//! Desktop icons for shell mode (AetherRS's window "Progman", `core_c3b::desk_proc`).
+//! They behave like Explorer's:
+//! - The content comes from the shell's Desktop namespace (`SHGetDesktopFolder` + EnumObjects): the user's and the
+//!   public Desktop together, names follow the setting that hides extensions, system icons (Recycle Bin, This PC,
+//!   Network, Control Panel, user folder) follow "Desktop icon settings" (HideDesktopIcons\NewStartPanel), and "Show
+//!   desktop icons" (Advanced\HideIcons) is respected.
+//! - Icon and cell sizes follow the DPI and the system's metrics; sharp icons from IShellItemImageFactory
+//!   (premultiplied alpha), the shortcut arrow from the stock icon, the system's icon title font, and transparent
+//!   highlights for hover and selection.
+//! - The original shell menu for each icon (IContextMenu3: Open with, Send to, etc.), multiple selection (Ctrl/Shift,
+//!   selection box), keyboard (Enter, Delete, F2, F5, arrows, Ctrl+A/C/X/V, Alt+Enter, menu key), renaming in place,
+//!   dragging out (SHDoDragDrop) and dropping on the desktop or an icon (IDropTarget passed on).
+//! - Updates through SHChangeNotifyRegister (shell messages; an own ReadDirectoryChangesW once leaked requests and
+//!   froze the PC). Icons are arranged automatically.
 
 use super::hotkeys::shell_open;
 use super::prelude::*;
@@ -43,24 +42,24 @@ use windows::Win32::UI::Shell::{
     SHSTOCKICONINFO, SIID_LINK, SIIGBF_ICONONLY,
 };
 
-/// Alamat Tempat Sampah. aetherfiles membukanya lewat SHParseDisplayName (files/app.rs fm_navigate_to), tanpa Explorer.
+/// The Recycle Bin's address. aetherfiles opens it with SHParseDisplayName, without Explorer.
 pub const RECYCLE_PATH: &str = "shell:::{645FF040-5081-101B-9F08-00AA002F954E}";
 const RECYCLE_CLSID: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 
-/// Batas jumlah ikon, supaya grid tidak meluap jauh dari layar.
+/// Most icons, so that the grid doesn't run far off the screen.
 const MAX_ICONS: usize = 400;
-/// Pesan pemberitahuan shell ke jendela desktop (SHChangeNotifyRegister).
+/// The shell's change message to the desktop window (SHChangeNotifyRegister).
 pub const WM_DESK_NOTIFY: u32 = WM_APP + 0x3D1;
-/// Timer jendela desktop: muat ulang tertunda setelah pemberitahuan (gabungan beberapa perubahan).
+/// The desktop window's timer: reloads a little after a message (joins several changes).
 pub const T_DESK_RELOAD: usize = 0xD35C;
-/// Id perintah menu konteks shell (idCmdFirst..idCmdLast).
+/// Ids of the shell menu's commands (idCmdFirst..idCmdLast).
 const CM_FIRST: u32 = 1;
 const CM_LAST: u32 = 0x7FFF;
-/// Id menu latar desktop untuk menu "Baru" (CLSID_NewMenu).
+/// Menu ids for "New" on the desktop background (CLSID_NewMenu).
 const NEW_FIRST: u32 = 0x1000;
 const NEW_LAST: u32 = 0x1FFF;
 
-// SFGAO_* (nilai Win32), ditulis sebagai angka agar tidak bergantung pada tipe binding.
+// SFGAO_* (Win32 values) as numbers, so that they don't depend on the binding's type.
 const SFGAO_LINK: u32 = 0x0001_0000;
 const SFGAO_STREAM: u32 = 0x0040_0000;
 const SFGAO_FOLDER: u32 = 0x2000_0000;
@@ -73,7 +72,7 @@ const SHGDN_FORPARSING: u32 = 0x8000;
 // SHCONTF_*
 const SHCONTF_FOLDERS: u32 = 0x20;
 const SHCONTF_NONFOLDERS: u32 = 0x40;
-// CMF_* dan CMIC_MASK_*
+// CMF_* and CMIC_MASK_*
 const CMF_NORMAL: u32 = 0;
 const CMF_DEFAULTONLY: u32 = 0x1;
 const CMF_CANRENAME: u32 = 0x10;
@@ -89,14 +88,14 @@ const SHCNE_MKDIR: i32 = 0x8;
 const SHCNE_ALLEVENTS: i32 = 0x7FFF_FFFF;
 const CF_HDROP: u32 = 15;
 
-/// Satu ikon desktop. `pidl` relatif terhadap Desktop (juga absolut) dan dimiliki ikon ini.
+/// One desktop icon. `pidl` is relative to the Desktop (so also absolute) and belongs to this icon.
 struct DeskIcon {
     label: String,
-    /// Nama penguraian: path file sistem, atau "::{CLSID}" untuk item virtual.
+    /// Parsing name: a file system path, or "::{CLSID}" for a virtual item.
     path: String,
     pidl: *mut ITEMIDLIST,
     attrs: u32,
-    /// Bitmap 32 bpp premultiplied seukuran ikon; dimiliki ikon ini.
+    /// A premultiplied 32 bpp bitmap as large as the icon; belongs to this icon.
     bmp: HBITMAP,
     /// Size and time of the file when `bmp` was made; 0 = always read again (virtual items such as the bin).
     stamp: u64,
@@ -116,7 +115,7 @@ impl DeskIcon {
 
 impl Drop for DeskIcon {
     fn drop(&mut self) {
-        // SAFETY: pidl dan bmp dimiliki ikon ini dan tidak dipakai lagi setelah drop.
+        // SAFETY: pidl and bmp belong to this icon and aren't used after the drop.
         unsafe {
             if !self.pidl.is_null() {
                 ILFree(Some(self.pidl));
@@ -128,7 +127,7 @@ impl Drop for DeskIcon {
     }
 }
 
-/// Ukuran turunan DPI. Dihitung ulang saat muat ulang.
+/// Sizes that follow the DPI. Worked out again on every reload.
 #[derive(Clone, Copy)]
 struct Metrics {
     icon_px: i32,
@@ -138,25 +137,25 @@ struct Metrics {
     margin: i32,
     pad: i32,
     font: HFONT,
-    /// Overlay panah pintasan seukuran ikon (dimiliki modul).
+    /// The shortcut arrow, as large as the icon (belongs to the module).
     link: HICON,
 }
 
-/// Seret kotak pilihan: titik awal, titik sekarang (koordinat klien), dan pilihan sebelum seret (Ctrl).
+/// Selection box: start point, current point (client coordinates), and the selection before it.
 struct Marquee {
     start: POINT,
     cur: POINT,
     base: Vec<bool>,
 }
 
-/// Tekan tombol kiri pada ikon: dipakai untuk ambang seret dan klik tanpa seret.
+/// The left button on an icon: for the drag threshold and a click without a drag.
 struct Press {
     pt: POINT,
     idx: usize,
     mods: u32,
 }
 
-/// Ganti nama di tempat: kotak edit dan pidl item (salinan, dilepas saat selesai).
+/// Renaming in place: the edit box and the item's pidl (a copy, freed at the end).
 struct Rename {
     edit: HWND,
     pidl: *mut ITEMIDLIST,
@@ -174,7 +173,7 @@ struct DeskState {
     rename: Option<Rename>,
     tracking_leave: bool,
     notify_id: u32,
-    /// Setelah "Baru": item yang dibuat dalam 8 detik langsung masuk mode ganti nama.
+    /// After "New": an item made within 8 seconds goes straight into renaming.
     pending_new: Option<Instant>,
     rename_path: Option<String>,
     ole_ok: Option<bool>,
@@ -205,9 +204,9 @@ static DESK_STATE: SyncCell<RefCell<DeskState>> = SyncCell::new(RefCell::new(Des
 }));
 
 thread_local! {
-    /// Menu shell yang sedang terbuka; pesan menu diteruskan ke sini (submenu Buka dengan, Kirim ke, Baru).
+    /// The shell menu that is open; menu messages are passed to it (Open with, Send to, New).
     static ACTIVE_CM: RefCell<Option<IContextMenu>> = const { RefCell::new(None) };
-    /// Target jatuhkan yang terdaftar (RegisterDragDrop memegang referensinya sendiri).
+    /// The registered drop target (RegisterDragDrop holds its own reference).
     static DROP_TARGET: RefCell<Option<IDropTarget>> = const { RefCell::new(None) };
 }
 
@@ -222,13 +221,13 @@ fn scale(v: i32, dpi: u32) -> i32 {
 // ---------------------------------------------------------------- namespace Desktop
 
 fn desktop_folder() -> Option<IShellFolder> {
-    // SAFETY: tanpa prasyarat selain COM aktif di thread ini (RoInitialize di w_win_main).
+    // SAFETY: only needs COM on this thread (RoInitialize in w_win_main).
     unsafe { SHGetDesktopFolder() }.ok()
 }
 
 fn display_name(sf: &IShellFolder, pidl: *const ITEMIDLIST, flags: u32) -> String {
     let mut sr: STRRET = unsafe { zeroed() };
-    // SAFETY: pidl milik pemanggil dan hidup selama pemanggilan; string hasil dibebaskan CoTaskMemFree.
+    // SAFETY: pidl belongs to the caller and lives during the call; the string is freed with CoTaskMemFree.
     unsafe {
         if sf.GetDisplayNameOf(pidl, SHGDNF(flags), &mut sr).is_err() {
             return String::new();
@@ -244,7 +243,7 @@ fn display_name(sf: &IShellFolder, pidl: *const ITEMIDLIST, flags: u32) -> Strin
 }
 
 fn known_folder_path(id: &GUID) -> Option<String> {
-    // SAFETY: string hasil dibebaskan CoTaskMemFree.
+    // SAFETY: the string is freed with CoTaskMemFree.
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let s = from_pcwstr(p.0);
@@ -261,8 +260,8 @@ fn desktop_dirs() -> Vec<String> {
         .collect()
 }
 
-/// Ikon virtual tampil bila nilai HideDesktopIcons\NewStartPanel\{CLSID} = 0. Tanpa nilai: hanya Tempat Sampah
-/// yang tampil (bawaan Windows).
+/// A virtual icon is shown when HideDesktopIcons\NewStartPanel\{CLSID} = 0. Without a value only the Recycle Bin is
+/// shown (the Windows default).
 fn virtual_visible(clsid: &str) -> bool {
     let k = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
     match reg::get_dword(k, clsid) {
@@ -271,7 +270,7 @@ fn virtual_visible(clsid: &str) -> bool {
     }
 }
 
-/// "Tampilkan ikon desktop" (Explorer\Advanced\HideIcons = 1 menyembunyikan semua).
+/// "Show desktop icons" (Explorer\Advanced\HideIcons = 1 hides them all).
 pub fn desk_icons_hidden() -> bool {
     reg::get_dword("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "HideIcons") == Some(1)
 }
@@ -285,7 +284,7 @@ pub fn desk_icons_set_hidden(hide: bool) {
     desk_icons_reload();
 }
 
-/// Ukuran ikon logis (32 kecil, 48 sedang, 96 besar) di HKCU\Software\AetherRS DeskIconSize.
+/// The logical icon size (32 small, 48 medium, 96 large) in HKCU\Software\AetherRS DeskIconSize.
 pub fn desk_icon_size() -> i32 {
     match reg::our_dword("DeskIconSize") {
         32 => 32,
@@ -299,7 +298,7 @@ pub fn desk_set_icon_size(px: i32) {
     desk_icons_reload();
 }
 
-/// Enumerasi item Desktop sesuai aturan Explorer. Hasil: (label, path, pidl milik pemanggil, atribut).
+/// Lists the Desktop's items by Explorer's rules. Gives (label, path, pidl owned by the caller, attributes).
 fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
     let mut out = Vec::new();
     if desk_icons_hidden() {
@@ -308,13 +307,13 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
     let Some(sf) = desktop_folder() else { return out };
     let dirs = desktop_dirs();
     let mut en: Option<IEnumIDList> = None;
-    // SAFETY: en diisi oleh shell; HWND pemilik boleh nol.
+    // SAFETY: the shell fills in en; the owner HWND may be null.
     let hr = unsafe { sf.EnumObjects(desk_hwnd(), SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &mut en) };
     let Some(en) = en.filter(|_| hr.is_ok()) else { return out };
     loop {
         let mut one: [*mut ITEMIDLIST; 1] = [std::ptr::null_mut()];
         let mut got = 0u32;
-        // SAFETY: satu slot; pidl hasil dimiliki pemanggil.
+        // SAFETY: one slot; the caller owns the pidl.
         if unsafe { en.Next(&mut one, Some(&mut got)) } != S_OK || got == 0 || one[0].is_null() {
             break;
         }
@@ -327,45 +326,45 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
             dirs.contains(&parent)
         };
         if !keep || out.len() >= MAX_ICONS {
-            // SAFETY: pidl milik kita dan tidak dipakai.
+            // SAFETY: the pidl is ours and no longer used.
             unsafe { ILFree(Some(pidl)) };
             continue;
         }
         let mut attrs: u32 = SFGAO_FOLDER | SFGAO_STREAM | SFGAO_LINK | SFGAO_FILESYSTEM;
         let arr = [pidl as *const ITEMIDLIST];
-        // SAFETY: satu pidl anak dari folder ini.
+        // SAFETY: one child pidl of this folder.
         if unsafe { sf.GetAttributesOf(&arr, &mut attrs) }.is_err() {
             attrs = 0;
         }
         let label = display_name(&sf, pidl, SHGDN_NORMAL);
         out.push((label, path, pidl, attrs));
     }
-    // Ikon sistem dulu (seperti Explorer), lalu urut nama alami.
+    // System icons first (like Explorer), then by name.
     out.sort_by(|a, b| {
         let va = a.1.starts_with("::");
         let vb = b.1.starts_with("::");
         vb.cmp(&va).then_with(|| {
             let wa = to_wide_z(&a.0);
             let wb = to_wide_z(&b.0);
-            // SAFETY: dua string berakhir NUL yang hidup selama pemanggilan.
+            // SAFETY: two strings with NUL that live during the call.
             unsafe { StrCmpLogicalW(pcw(&wa), pcw(&wb)) }.cmp(&0)
         })
     });
     out
 }
 
-// ---------------------------------------------------------------- metrik, ikon
+// ---------------------------------------------------------------- metrics, icons
 
 fn build_metrics() -> Metrics {
     let h = desk_hwnd();
-    // SAFETY: GetDpiForWindow menerima HWND apa pun; 0 bila tidak valid.
+    // SAFETY: GetDpiForWindow takes any HWND; 0 when it is invalid.
     let mut dpi = if h.0.is_null() { 0 } else { unsafe { GetDpiForWindow(h) } };
     if dpi == 0 {
         dpi = 96;
     }
     let icon_px = scale(desk_icon_size(), dpi);
     let mut lf: LOGFONTW = unsafe { zeroed() };
-    // SAFETY: lf hidup selama pemanggilan; ukuran sesuai SPI_GETICONTITLELOGFONT.
+    // SAFETY: lf lives during the call; its size is that of SPI_GETICONTITLELOGFONT.
     let ok = unsafe {
         SystemParametersInfoForDpi(
             SPI_GETICONTITLELOGFONT.0,
@@ -381,10 +380,10 @@ fn build_metrics() -> Metrics {
         let face: Vec<u16> = "Segoe UI".encode_utf16().collect();
         lf.lfFaceName[..face.len()].copy_from_slice(&face);
     }
-    // SAFETY: lf valid; HFONT dimiliki modul (dilepas di free_metrics).
+    // SAFETY: lf is valid; the module owns the HFONT (freed in free_metrics).
     let font = unsafe { CreateFontIndirectW(&lf) };
     let mut line_h = scale(16, dpi);
-    // SAFETY: DC layar sementara; font dipilih lalu dikembalikan.
+    // SAFETY: a temporary screen DC; the font is selected and put back.
     unsafe {
         let dc = GetDC(None);
         let old = SelectObject(dc, HGDIOBJ(font.0));
@@ -395,7 +394,7 @@ fn build_metrics() -> Metrics {
         SelectObject(dc, old);
         ReleaseDC(None, dc);
     }
-    // SAFETY: metrik sistem tanpa pointer.
+    // SAFETY: system metrics without pointers.
     let spacing = unsafe { GetSystemMetricsForDpi(SM_CXICONSPACING, dpi) };
     let cell_w = spacing.max(icon_px + scale(30, dpi));
     let pad = scale(4, dpi);
@@ -404,7 +403,7 @@ fn build_metrics() -> Metrics {
 }
 
 fn free_metrics(m: &Metrics) {
-    // SAFETY: objek dibuat build_metrics dan tidak dipakai lagi.
+    // SAFETY: the objects were made by build_metrics and are no longer used.
     unsafe {
         if !m.font.0.is_null() {
             let _ = DeleteObject(HGDIOBJ(m.font.0));
@@ -415,16 +414,17 @@ fn free_metrics(m: &Metrics) {
     }
 }
 
-/// Overlay panah pintasan tepat seukuran ikon (lokasi ikon stok SIID_LINK lewat PrivateExtractIconsW).
+/// The shortcut arrow exactly as large as the icon (the place of the stock icon SIID_LINK, through
+/// PrivateExtractIconsW).
 fn link_overlay(px: i32) -> HICON {
     let mut sii: SHSTOCKICONINFO = unsafe { zeroed() };
     sii.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
-    // SAFETY: sii diisi cbSize.
+    // SAFETY: cbSize of sii is set.
     if unsafe { SHGetStockIconInfo(SIID_LINK, SHGSI_ICONLOCATION, &mut sii) }.is_err() {
         return HICON::default();
     }
     let mut hi = [HICON::default()];
-    // SAFETY: szPath berakhir NUL; satu HICON hasil dimiliki pemanggil.
+    // SAFETY: szPath ends with a NUL; the caller owns the HICON.
     let n = unsafe { PrivateExtractIconsW(&sii.szPath, sii.iIcon, px, px, Some(&mut hi), None, 0) };
     if n == 0 || n == u32::MAX {
         return HICON::default();
@@ -432,10 +432,10 @@ fn link_overlay(px: i32) -> HICON {
     hi[0]
 }
 
-/// HBITMAP dari image factory -> DIB 32 bpp top-down premultiplied milik kita. `src` selalu dilepas.
+/// HBITMAP from the image factory -> our own top-down, premultiplied 32 bpp DIB. `src` is always freed.
 fn to_premultiplied(src: HBITMAP) -> HBITMAP {
     let mut out = HBITMAP::default();
-    // SAFETY: semua buffer berukuran sesuai header; src dilepas di akhir.
+    // SAFETY: every buffer is as large as its header says; src is freed at the end.
     unsafe {
         let mut bm: BITMAP = zeroed();
         if GetObjectW(HGDIOBJ(src.0), size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut c_void)) != 0
@@ -459,7 +459,7 @@ fn to_premultiplied(src: HBITMAP) -> HBITMAP {
                 if !any_alpha {
                     px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
                 } else if px.chunks_exact(4).any(|p| p[0] > p[3] || p[1] > p[3] || p[2] > p[3]) {
-                    // Belum premultiplied: kalikan warna dengan alpha.
+                    // Not premultiplied yet: multiply the colors with alpha.
                     for p in px.chunks_exact_mut(4) {
                         let a = p[3] as u32;
                         p[0] = (p[0] as u32 * a / 255) as u8;
@@ -484,7 +484,7 @@ fn to_premultiplied(src: HBITMAP) -> HBITMAP {
 }
 
 fn icon_bitmap(pidl: *const ITEMIDLIST, px: i32) -> HBITMAP {
-    // SAFETY: pidl absolut (anak Desktop) yang hidup selama pemanggilan.
+    // SAFETY: an absolute pidl (child of the Desktop) that lives during the call.
     unsafe {
         let Ok(si) = SHCreateItemFromIDList::<IShellItem>(pidl) else { return HBITMAP::default() };
         let Ok(f) = si.cast::<IShellItemImageFactory>() else { return HBITMAP::default() };
@@ -495,10 +495,10 @@ fn icon_bitmap(pidl: *const ITEMIDLIST, px: i32) -> HBITMAP {
     }
 }
 
-// ---------------------------------------------------------------- muat ulang, tata letak
+// ---------------------------------------------------------------- reload, layout
 
-/// Muat ulang daftar, metrik, dan ikon; pilihan dipertahankan menurut path. Dipanggil dari shell_mode_start,
-/// menu "Segarkan", F5, dan pemberitahuan shell.
+/// Loads list, metrics and icons again; the selection is kept by path. Called from shell_mode_start, "Refresh", F5
+/// and shell messages.
 pub fn desk_icons_reload() {
     reload(false);
 }
@@ -521,7 +521,7 @@ fn file_stamp(path: &str) -> u64 {
 
 fn reload(reuse: bool) {
     if DESK_STATE.borrow().rename.is_some() {
-        // Jangan mengganti daftar di tengah ganti nama; dicoba lagi setelah selesai.
+        // Don't replace the list during a rename; it is tried again afterwards.
         schedule_reload(400);
         return;
     }
@@ -586,7 +586,7 @@ fn reload(reuse: bool) {
     }
     desk_icons_layout();
     invalidate_all();
-    // Item baru dari menu "Baru": langsung ganti nama.
+    // A new item from the "New" menu: rename it right away.
     let want = DESK_STATE.borrow_mut().rename_path.take();
     if let Some(p) = want {
         let idx = DESK_STATE.borrow().icons.iter().position(|i| i.path.eq_ignore_ascii_case(&p));
@@ -598,7 +598,7 @@ fn reload(reuse: bool) {
     log(&format!("desk: {n} desktop icons loaded"));
 }
 
-/// Kosongkan ikon dan lepaskan sumber daya. Dipanggil dari shell_mode_stop.
+/// Drops the icons and frees everything. Called from shell_mode_stop.
 pub fn desk_icons_clear() {
     cancel_rename();
     let (icons, m, id) = {
@@ -607,12 +607,12 @@ pub fn desk_icons_clear() {
         (std::mem::take(&mut st.icons), st.m.take(), id)
     };
     if id != 0 {
-        // SAFETY: id dari SHChangeNotifyRegister.
+        // SAFETY: the id comes from SHChangeNotifyRegister.
         let _ = unsafe { SHChangeNotifyDeregister(id) };
     }
     let h = desk_hwnd();
     if DROP_TARGET.with(|d| d.borrow_mut().take()).is_some() && !h.0.is_null() {
-        // SAFETY: h terdaftar oleh ensure_drop_target.
+        // SAFETY: h was registered by ensure_drop_target.
         let _ = unsafe { RevokeDragDrop(h) };
     }
     drop(icons);
@@ -621,10 +621,10 @@ pub fn desk_icons_clear() {
     }
 }
 
-/// Area kerja layar utama (di atas bilah AetherRS karena shell_work_area), koordinat layar.
+/// The main screen's work area (above AetherRS's bar, because of shell_work_area), in screen coordinates.
 fn work_area() -> RECT {
     let mut rc = RECT::default();
-    // SAFETY: rc hidup selama pemanggilan.
+    // SAFETY: rc lives during the call.
     let ok = unsafe {
         SystemParametersInfoW(
             SPI_GETWORKAREA,
@@ -681,7 +681,8 @@ pub fn serialize_icon_slots(slots: &BTreeMap<String, (i32, i32)>) -> String {
 pub fn find_free_slot(desired: (i32, i32), max_cols: i32, max_rows: i32, occupied: &HashSet<(i32, i32)>) -> (i32, i32) {
     let rows = max_rows.max(1);
     let cols = max_cols.max(1);
-    let dc = desired.0.max(0);
+    // A place beyond the last column was saved on a larger screen.
+    let dc = desired.0.clamp(0, cols - 1);
     let dr = desired.1.clamp(0, rows - 1);
     if !occupied.contains(&(dc, dr)) {
         return (dc, dr);
@@ -759,12 +760,18 @@ pub fn desk_icons_layout() {
     for (idx, ic) in st.icons.iter().enumerate() {
         let k = icon_key(ic);
         if let Some(&saved) = st.slots.get(&k) {
-            let pos = find_free_slot(saved, cols, rows, &occupied);
+            let pos = find_free_slot(saved, all_columns(ox, m.cell_w, cols), rows, &occupied);
             occupied.insert(pos);
             assigned[idx] = Some(pos);
         }
     }
 
+    // A widget on the desktop would hide an icon below it. Icons somebody put there stay there.
+    let widgets = widget_places(vx, vy);
+    let covered = |c: i32, r: i32| {
+        let (l, t) = (ox + c * m.cell_w, oy + r * m.cell_h);
+        widgets.iter().any(|w| l < w.right && l + m.cell_w > w.left && t < w.bottom && t + m.cell_h > w.top)
+    };
     // Pass 2: place new/unsaved icons in the first free column-major grid slot.
     for idx in 0..st.icons.len() {
         if assigned[idx].is_some() {
@@ -773,7 +780,7 @@ pub fn desk_icons_layout() {
         let mut chosen = (0, 0);
         'outer: for c in 0..(cols + 64) {
             for r in 0..rows {
-                if !occupied.contains(&(c, r)) {
+                if !occupied.contains(&(c, r)) && !covered(c, r) {
                     chosen = (c, r);
                     break 'outer;
                 }
@@ -788,6 +795,23 @@ pub fn desk_icons_layout() {
         ic.x = ox + c * m.cell_w;
         ic.y = oy + r * m.cell_h;
     }
+}
+
+/// Columns up to the right end of all screens; `cols` = those of the main one.
+fn all_columns(left: i32, wide: i32, cols: i32) -> i32 {
+    // SAFETY: a plain question to Windows.
+    ((unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) } - left) / wide.max(1)).max(cols)
+}
+
+/// Where the widgets on the desktop are, inside the desktop window.
+fn widget_places(vx: i32, vy: i32) -> Vec<RECT> {
+    let pills = PILLS.borrow();
+    (P_TOP..MAXPILLS)
+        .filter(|i| super::core_c2::desk_layer(*i))
+        .filter_map(|i| pills.get(i as usize))
+        .filter(|p| p.shown && !p.h.0.is_null())
+        .map(|p| RECT { left: p.x - vx, top: p.y - vy, right: p.x + p.w - vx, bottom: p.y + p.ht - vy })
+        .collect()
 }
 
 /// Reset all saved desktop icon positions back to clean alphabetical auto-arrangement.
@@ -809,51 +833,73 @@ fn rows_per_column() -> i32 {
     (((wa.bottom - wa.top) - 2 * m.margin) / m.cell_h).max(1)
 }
 
-/// Rect ikon termasuk teks yang meluap saat terpilih (5 baris).
+/// The icon's rectangle with the longer text it has when selected (5 lines).
 fn icon_bounds(ic: &DeskIcon, m: &Metrics) -> RECT {
     RECT { left: ic.x, top: ic.y, right: ic.x + m.cell_w, bottom: ic.y + m.cell_h + 3 * m.line_h + m.pad }
 }
 
 fn invalidate_all() {
+    desk_icons_dirty();
+}
+
+/// The icons look different now: they are drawn once, after everything that is waiting. See desk_layer.rs.
+pub fn desk_icons_dirty() {
     let h = desk_hwnd();
-    if !h.0.is_null() {
-        // SAFETY: jendela desktop milik kita.
-        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    if !h.0.is_null() && !DIRTY.replace(true) {
+        // SAFETY: our own desktop window.
+        if unsafe { PostMessageW(Some(h), WM_DESK_LAYER, WPARAM(0), LPARAM(0)) }.is_err() {
+            DIRTY.set(false);
+        }
     }
+}
+
+static DIRTY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// Desktop window: draw the icons.
+const WM_DESK_LAYER: u32 = WM_APP + 0x3D3;
+
+/// The part of the desktop window that icons, names, and the selection frame take.
+fn used_area() -> Option<RECT> {
+    let st = DESK_STATE.borrow();
+    let m = st.m?;
+    let icons = st.icons.iter().map(|ic| icon_bounds(ic, &m));
+    let r = icons.chain(st.marquee.as_ref().map(|q| norm_rect(q.start, q.cur))).reduce(|a, b| RECT {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    })?;
+    // SAFETY: plain questions to Windows.
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
+    Some(RECT { left: r.left.max(0), top: r.top.max(0), right: r.right.min(w), bottom: r.bottom.min(h) })
+}
+
+fn draw_layer() {
+    DIRTY.set(false);
+    desk_icons_layout();
+    super::desk_layer::icons_show(desk_hwnd(), used_area(), desk_icons_paint);
 }
 
 fn invalidate_icon(i: i32) {
-    let h = desk_hwnd();
-    if h.0.is_null() || i < 0 {
-        return;
+    if i >= 0 {
+        desk_icons_dirty();
     }
-    let rc = {
-        let st = DESK_STATE.borrow();
-        let (Some(m), Some(ic)) = (st.m, st.icons.get(i as usize)) else { return };
-        icon_bounds(ic, &m)
-    };
-    // SAFETY: rc hidup selama pemanggilan.
-    let _ = unsafe { InvalidateRect(Some(h), Some(&rc), false) };
 }
 
-fn invalidate_rect(rc: &RECT) {
-    let h = desk_hwnd();
-    if !h.0.is_null() {
-        let _ = unsafe { InvalidateRect(Some(h), Some(rc), false) };
-    }
+fn invalidate_rect(_rc: &RECT) {
+    desk_icons_dirty();
 }
 
 fn schedule_reload(ms: u32) {
     let h = desk_hwnd();
     if !h.0.is_null() {
-        // SAFETY: timer pada jendela desktop milik kita.
+        // SAFETY: a timer on our own desktop window.
         unsafe { SetTimer(Some(h), T_DESK_RELOAD, ms, None) };
     }
 }
 
-// ---------------------------------------------------------------- menggambar
+// ---------------------------------------------------------------- drawing
 
-/// Isi persegi dengan warna `rgb` (0xRRGGBB) ber-alpha `a` lewat AlphaBlend 1x1.
+/// Fills a rectangle with the color `rgb` (0xRRGGBB) and alpha `a`, through a 1x1 AlphaBlend.
 fn fill_alpha(dc: HDC, rc: &RECT, rgb: u32, a: u8) {
     if rc.right <= rc.left || rc.bottom <= rc.top {
         return;
@@ -861,7 +907,7 @@ fn fill_alpha(dc: HDC, rc: &RECT, rgb: u32, a: u8) {
     let r = ((rgb >> 16) & 0xFF) * a as u32 / 255;
     let g = ((rgb >> 8) & 0xFF) * a as u32 / 255;
     let b = (rgb & 0xFF) * a as u32 / 255;
-    // SAFETY: DIB 1x1 dibuat, dipakai, lalu dilepas di fungsi ini.
+    // SAFETY: the 1x1 DIB is made, used and freed in this function.
     unsafe {
         let mut bi: BITMAPINFO = zeroed();
         bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -884,7 +930,7 @@ fn fill_alpha(dc: HDC, rc: &RECT, rgb: u32, a: u8) {
     }
 }
 
-/// Kotak sorot: isi + garis tepi 1 px (keduanya transparan).
+/// Highlight box: fill + 1 px border (both transparent).
 fn highlight(dc: HDC, rc: &RECT, rgb: u32, fill: u8, edge: u8) {
     fill_alpha(dc, &RECT { left: rc.left + 1, top: rc.top + 1, right: rc.right - 1, bottom: rc.bottom - 1 }, rgb, fill);
     fill_alpha(dc, &RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.top + 1 }, rgb, edge);
@@ -893,14 +939,13 @@ fn highlight(dc: HDC, rc: &RECT, rgb: u32, fill: u8, edge: u8) {
     fill_alpha(dc, &RECT { left: rc.right - 1, top: rc.top + 1, right: rc.right, bottom: rc.bottom - 1 }, rgb, edge);
 }
 
-/// Gambar ikon, label, sorotan, dan kotak seret. Dipanggil dari WM_PAINT desk_proc, setelah PaintDesktop.
-pub fn desk_icons_paint(dc: HDC) {
-    desk_icons_layout();
+/// Draws icons, labels, highlights and the selection box (desk_layer.rs calls it twice: on black and on white).
+fn desk_icons_paint(dc: HDC) {
     let st = DESK_STATE.borrow();
     let Some(m) = st.m else { return };
     let renaming = st.rename.as_ref().map(|r| r.pidl);
     let fmt = DRAW_TEXT_FORMAT(DT_CENTER.0 | DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_END_ELLIPSIS.0 | DT_EDITCONTROL.0);
-    // SAFETY: dc valid dari WM_PAINT; objek GDI dipilih lalu dikembalikan.
+    // SAFETY: dc is valid, from WM_PAINT; GDI objects are selected and put back.
     unsafe {
         let old_font = SelectObject(dc, HGDIOBJ(m.font.0));
         SetBkMode(dc, TRANSPARENT);
@@ -911,7 +956,7 @@ pub fn desk_icons_paint(dc: HDC) {
             let tx_top = ic.y + m.pad + m.icon_px + m.pad;
             let lines = if ic.selected { 5 } else { 2 };
             let mut buf: Vec<u16> = ic.label.encode_utf16().collect();
-            // Tinggi teks nyata (dibatasi jumlah baris) untuk kotak sorot.
+            // The real height of the text (limited in lines), for the highlight box.
             let mut calc = RECT { left: ic.x + m.pad, top: tx_top, right: ic.x + m.cell_w - m.pad, bottom: tx_top };
             let _ = DrawTextW(dc, &mut buf.clone(), &mut calc, DRAW_TEXT_FORMAT(fmt.0 | DT_CALCRECT.0));
             let text_h = (calc.bottom - calc.top).clamp(m.line_h, lines * m.line_h);
@@ -964,7 +1009,7 @@ fn norm_rect(a: POINT, b: POINT) -> RECT {
     RECT { left: a.x.min(b.x), top: a.y.min(b.y), right: a.x.max(b.x) + 1, bottom: a.y.max(b.y) + 1 }
 }
 
-// ---------------------------------------------------------------- pilihan
+// ---------------------------------------------------------------- selection
 
 fn hit(x: i32, y: i32) -> Option<usize> {
     let st = DESK_STATE.borrow();
@@ -974,7 +1019,7 @@ fn hit(x: i32, y: i32) -> Option<usize> {
         .position(|ic| x >= ic.x + 2 && x < ic.x + m.cell_w - 2 && y >= ic.y + 2 && y < ic.y + m.cell_h)
 }
 
-/// Terapkan pilihan baru dan gambar ulang hanya ikon yang berubah.
+/// Uses a new selection and only draws the icons that changed.
 fn apply_selection(f: impl Fn(usize, bool) -> bool) {
     let changed: Vec<i32> = {
         let mut st = DESK_STATE.borrow_mut();
@@ -1014,7 +1059,7 @@ fn selected_indices() -> Vec<usize> {
     DESK_STATE.borrow().icons.iter().enumerate().filter(|(_, i)| i.selected).map(|(k, _)| k).collect()
 }
 
-/// Salinan pidl (dilepas saat drop): aman dipakai melewati loop pesan (menu, seret) yang bisa memuat ulang ikon.
+/// Copies of pidls (freed on drop): safe across message loops (menu, drag) that can reload the icons.
 struct Pidls(Vec<*mut ITEMIDLIST>);
 
 impl Pidls {
@@ -1026,7 +1071,7 @@ impl Pidls {
 impl Drop for Pidls {
     fn drop(&mut self) {
         for p in &self.0 {
-            // SAFETY: salinan dari ILClone milik struktur ini.
+            // SAFETY: copies from ILClone that belong to this struct.
             unsafe { ILFree(Some(*p)) };
         }
     }
@@ -1038,7 +1083,7 @@ fn selected_pidls() -> Pidls {
         st.icons
             .iter()
             .filter(|i| i.selected && !i.pidl.is_null())
-            // SAFETY: pidl ikon valid selama borrow; salinannya dimiliki Pidls.
+            // SAFETY: the icon's pidl is valid during the borrow; Pidls owns the copy.
             .map(|i| unsafe { ILClone(i.pidl) })
             .filter(|p| !p.is_null())
             .collect(),
@@ -1047,7 +1092,7 @@ fn selected_pidls() -> Pidls {
 
 // ---------------------------------------------------------------- menu shell
 
-/// Diteruskan desk_proc untuk WM_INITMENUPOPUP/DRAWITEM/MEASUREITEM/MENUCHAR selama menu shell terbuka.
+/// desk_proc passes WM_INITMENUPOPUP/DRAWITEM/MEASUREITEM/MENUCHAR here while a shell menu is open.
 fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if !matches!(m, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
         return None;
@@ -1071,7 +1116,7 @@ fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     None
 }
 
-/// Tampilkan menu dengan notifikasi aktif (submenu shell diisi lewat WM_INITMENUPOPUP). Mengembalikan id.
+/// Shows a menu while its messages are passed on (the shell's submenus are filled on WM_INITMENUPOPUP). Gives the id.
 fn track_shell_menu(hm: HMENU, pt: POINT, cm: Option<IContextMenu>) -> i32 {
     let h = desk_hwnd();
     ACTIVE_CM.with(|c| *c.borrow_mut() = cm);
@@ -1087,7 +1132,7 @@ fn track_shell_menu(hm: HMENU, pt: POINT, cm: Option<IContextMenu>) -> i32 {
 
 fn key_mods() -> u32 {
     let mut f = 0;
-    // SAFETY: GetKeyState tanpa pointer.
+    // SAFETY: GetKeyState takes no pointers.
     unsafe {
         if GetKeyState(VK_SHIFT.0 as i32) < 0 {
             f |= CMIC_MASK_SHIFT_DOWN;
@@ -1110,7 +1155,7 @@ fn invoke_id(cm: &IContextMenu, id: usize, pt: Option<POINT>) -> bool {
     if let Some(p) = pt {
         ici.ptInvoke = p;
     }
-    // SAFETY: CMINVOKECOMMANDINFOEX diawali CMINVOKECOMMANDINFO; cbSize memberi tahu versi EX.
+    // SAFETY: CMINVOKECOMMANDINFOEX starts with CMINVOKECOMMANDINFO; cbSize tells that it is the EX version.
     unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO) }.is_ok()
 }
 
@@ -1124,13 +1169,13 @@ fn invoke_verb(cm: &IContextMenu, verb: &str) -> bool {
     ici.lpVerb = PCSTR(a.as_ptr());
     ici.lpVerbW = pcw(&w);
     ici.nShow = SW_SHOWNORMAL.0;
-    // SAFETY: a dan w hidup selama pemanggilan.
+    // SAFETY: a and w live during the call.
     unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO) }.is_ok()
 }
 
 fn command_verb(cm: &IContextMenu, id: usize) -> String {
     let mut buf = [0u16; 80];
-    // SAFETY: buffer 80 karakter wide; GCS_VERBW menulis string wide.
+    // SAFETY: a buffer of 80 wide characters; GCS_VERBW writes a wide string.
     let ok = unsafe { cm.GetCommandString(id, GCS_VERBW, None, PSTR(buf.as_mut_ptr() as *mut u8), 80) }.is_ok();
     if !ok {
         return String::new();
@@ -1140,11 +1185,11 @@ fn command_verb(cm: &IContextMenu, id: usize) -> String {
 }
 
 fn selection_menu(sf: &IShellFolder, pidls: &Pidls) -> Option<IContextMenu> {
-    // SAFETY: pidl anak Desktop yang hidup selama pemanggilan.
+    // SAFETY: a child pidl of the Desktop that lives during the call.
     unsafe { sf.GetUIObjectOf::<IContextMenu>(desk_hwnd(), &pidls.arr(), None) }.ok()
 }
 
-/// Jalankan verb pada pilihan (delete, copy, cut, properties) tanpa menampilkan menu.
+/// Runs a verb on the selection (delete, copy, cut, properties) without showing a menu.
 fn verb_on_selection(verb: &str) {
     let pidls = selected_pidls();
     if pidls.0.is_empty() {
@@ -1152,7 +1197,7 @@ fn verb_on_selection(verb: &str) {
     }
     let Some(sf) = desktop_folder() else { return };
     let Some(cm) = selection_menu(&sf, &pidls) else { return };
-    // SAFETY: menu sementara untuk QueryContextMenu (sebagian handler butuh sebelum InvokeCommand).
+    // SAFETY: a temporary menu for QueryContextMenu (some handlers need it before InvokeCommand).
     unsafe {
         if let Ok(hm) = CreatePopupMenu() {
             let _ = cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_NORMAL);
@@ -1165,7 +1210,8 @@ fn verb_on_selection(verb: &str) {
     }
 }
 
-/// Menu klik kanan untuk ikon terpilih: menu shell asli. "Ganti nama" dan "Buka" folder ditangani di sini.
+/// The right-click menu of the selected icons: the original shell menu. "Rename" and "Open" for folders are handled
+/// here.
 fn item_menu(pt: POINT, extended: bool) {
     let pidls = selected_pidls();
     if pidls.0.is_empty() {
@@ -1175,7 +1221,7 @@ fn item_menu(pt: POINT, extended: bool) {
     let Some(cm) = selection_menu(&sf, &pidls) else { return };
     let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
     let flags = CMF_NORMAL | CMF_CANRENAME | if extended { CMF_EXTENDEDVERBS } else { 0 };
-    // SAFETY: hm menu baru; rentang id CM_FIRST..CM_LAST.
+    // SAFETY: hm is a new menu; ids CM_FIRST..CM_LAST.
     if unsafe { cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, flags) }.is_err() {
         let _ = unsafe { DestroyMenu(hm) };
         return;
@@ -1196,7 +1242,7 @@ fn item_menu(pt: POINT, extended: bool) {
                 begin_rename(i);
             }
         }
-        // Folder dibuka di aetherfiles (di mode shell tidak ada Explorer).
+        // Folders open in aetherfiles (there is no Explorer in shell mode).
         "open" | "explore" | "opennewwindow" if sel.len() == 1 && DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             open_icon(sel[0]);
         }
@@ -1221,9 +1267,9 @@ fn item_menu(pt: POINT, extended: bool) {
     }
 }
 
-/// IContextMenu atau IDropTarget folder Desktop pengguna sebagai item (untuk Tempel dan jatuhkan ke latar).
+/// The IContextMenu or IDropTarget of the user's Desktop folder itself (for Paste, and drops on the background).
 fn desktop_item_ui<T: Interface>() -> Option<T> {
-    // SAFETY: pidl absolut dibebaskan di akhir; `last` menunjuk ke dalamnya dan dipakai sebelum ILFree.
+    // SAFETY: the absolute pidl is freed at the end; `last` points into it and is used before ILFree.
     unsafe {
         let abs = SHGetKnownFolderIDList(&FOLDERID_Desktop, 0, None).ok()?;
         let mut last: *mut ITEMIDLIST = std::ptr::null_mut();
@@ -1236,7 +1282,7 @@ fn desktop_item_ui<T: Interface>() -> Option<T> {
 }
 
 fn can_paste() -> bool {
-    // SAFETY: tanpa pointer.
+    // SAFETY: no pointers.
     unsafe {
         let idl = RegisterClipboardFormatW(w!("Shell IDList Array"));
         IsClipboardFormatAvailable(CF_HDROP).is_ok() || (idl != 0 && IsClipboardFormatAvailable(idl).is_ok())
@@ -1245,7 +1291,7 @@ fn can_paste() -> bool {
 
 fn paste(verb: &str) {
     let Some(cm) = desktop_item_ui::<IContextMenu>() else { return };
-    // SAFETY: menu sementara untuk QueryContextMenu.
+    // SAFETY: a temporary menu for QueryContextMenu.
     unsafe {
         if let Ok(hm) = CreatePopupMenu() {
             let _ = cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_NORMAL);
@@ -1257,9 +1303,9 @@ fn paste(verb: &str) {
     }
 }
 
-/// Menu "Baru" (CLSID_NewMenu) untuk folder Desktop pengguna.
+/// The "New" menu (CLSID_NewMenu) for the user's Desktop folder.
 fn new_menu() -> Option<IContextMenu> {
-    // SAFETY: objek COM in-proc; pidl folder dibebaskan setelah Initialize (NewMenu menyalinnya).
+    // SAFETY: an in-process COM object; the folder's pidl is freed after Initialize (NewMenu copies it).
     unsafe {
         let cm: IContextMenu = CoCreateInstance(&CLSID_NewMenu, None::<&IUnknown>, CLSCTX_INPROC_SERVER).ok()?;
         let abs = SHGetKnownFolderIDList(&FOLDERID_Desktop, 0, None).ok()?;
@@ -1523,7 +1569,7 @@ fn _legacy_desk_background_menu(pt: POINT) {
         }
     };
 
-    // SAFETY: semua menu valid; submenu dimiliki hm dan ikut dilepas DestroyMenu(hm).
+    // SAFETY: all menus are valid; the submenu belongs to hm and goes with DestroyMenu(hm).
     unsafe {
         // 1. View >
         if let Ok(view) = CreatePopupMenu() {
@@ -1663,17 +1709,17 @@ fn _legacy_desk_background_menu(pt: POINT) {
     }
 }
 
-/// Kosongkan Tempat Sampah. Flag 0: Windows menampilkan konfirmasi dan progres sendiri.
+/// Empties the Recycle Bin. Flags 0: Windows shows its own question and progress.
 pub fn desk_recycle_empty() {
     let h = desk_hwnd();
     let owner = (!h.0.is_null()).then_some(h);
-    // SAFETY: root null = semua drive.
+    // SAFETY: a null root means every drive.
     let r = unsafe { SHEmptyRecycleBinW(owner, PCWSTR::null(), 0) };
     log(&format!("desk: empty Recycle Bin -> {}", if r.is_ok() { "ok" } else { "cancelled or failed" }));
     schedule_reload(200);
 }
 
-// ---------------------------------------------------------------- buka
+// ---------------------------------------------------------------- open
 
 fn open_icon(i: usize) {
     let (path, folder) = {
@@ -1682,7 +1728,7 @@ fn open_icon(i: usize) {
         (ic.path.clone(), ic.is_folder())
     };
     if folder {
-        // Folder (juga virtual: This PC, Tempat Sampah) dibuka aetherfiles tanpa Explorer.
+        // Folders (also virtual ones: This PC, Recycle Bin) are opened by aetherfiles, without Explorer.
         let p = match path.strip_prefix("::") {
             Some(rest) => format!("shell:::{rest}"),
             None => path,
@@ -1691,15 +1737,15 @@ fn open_icon(i: usize) {
     } else if !path.starts_with("::") {
         shell_open(&path);
     } else {
-        // Item virtual bukan folder (mis. Control Panel): verb bawaan dari menu shell.
+        // A virtual item that isn't a folder (e.g. Control Panel): the default verb of its shell menu.
         let single = {
             let st = DESK_STATE.borrow();
-            // SAFETY: salinan pidl dimiliki Pidls.
+            // SAFETY: Pidls owns the copy.
             Pidls(vec![unsafe { ILClone(st.icons[i].pidl) }])
         };
         let Some(sf) = desktop_folder() else { return };
         let Some(cm) = selection_menu(&sf, &single) else { return };
-        // SAFETY: menu sementara.
+        // SAFETY: a temporary menu.
         unsafe {
             if let Ok(hm) = CreatePopupMenu() {
                 if cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_DEFAULTONLY).is_ok() {
@@ -1714,9 +1760,9 @@ fn open_icon(i: usize) {
     }
 }
 
-// ---------------------------------------------------------------- ganti nama
+// ---------------------------------------------------------------- rename
 
-/// Pesan ke jendela desktop: selesai ganti nama (wParam 1 = simpan).
+/// Message to the desktop window: renaming is done (wParam 1 = save).
 pub const WM_DESK_RENAME_END: u32 = WM_APP + 0x3D2;
 
 fn begin_rename(i: usize) {
@@ -1728,7 +1774,7 @@ fn begin_rename(i: usize) {
     let (pidl, text, rc, font, folder) = {
         let st = DESK_STATE.borrow();
         let (Some(m), Some(ic)) = (st.m, st.icons.get(i)) else { return };
-        // SAFETY: pidl ikon valid; salinannya dimiliki Rename.
+        // SAFETY: the icon's pidl is valid; Rename owns the copy.
         let pidl = unsafe { ILClone(ic.pidl) };
         let text = display_name(&sf, ic.pidl, SHGDN_INFOLDER | SHGDN_FOREDITING);
         let top = ic.y + m.pad + m.icon_px + m.pad;
@@ -1741,11 +1787,16 @@ fn begin_rename(i: usize) {
     }
     let wt = to_wide_z(&text);
     // ES_CENTER | ES_MULTILINE | ES_AUTOVSCROLL
-    let style = WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(0x1 | 0x4 | 0x40);
-    // SAFETY: kotak edit anak jendela desktop; dilepas end_rename.
+    // A window of its own: the desktop window shows no child windows (see desk_layer.rs).
+    let style = WS_POPUP | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(0x1 | 0x4 | 0x40);
+    let mut at = RECT::default();
+    // SAFETY: `at` lives for the call.
+    let _ = unsafe { GetWindowRect(h, &mut at) };
+    let rc = RECT { left: rc.left + at.left, top: rc.top + at.top, right: rc.right + at.left, bottom: rc.bottom + at.top };
+    // SAFETY: the edit window belongs to the desktop window; end_rename destroys it.
     let edit = unsafe {
         CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_TOOLWINDOW,
             w!("EDIT"),
             pcw(&wt),
             style,
@@ -1763,10 +1814,10 @@ fn begin_rename(i: usize) {
         unsafe { ILFree(Some(pidl)) };
         return;
     };
-    // Pilih nama tanpa ekstensi, seperti Explorer.
+    // Select the name without its extension, like Explorer.
     let stem = if folder { None } else { text.rfind('.').filter(|&p| p > 0) };
     let end = stem.map(|p| text[..p].encode_utf16().count() as isize).unwrap_or(-1);
-    // SAFETY: edit valid; subclass dilepas di WM_NCDESTROY.
+    // SAFETY: the edit is valid; its subclass is removed on WM_NCDESTROY.
     unsafe {
         SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
         SendMessageW(edit, 0x00B1, Some(WPARAM(0)), Some(LPARAM(end))); // EM_SETSEL
@@ -1801,7 +1852,7 @@ unsafe extern "system" fn rename_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _
 fn end_rename(save: bool) {
     let Some(r) = DESK_STATE.borrow_mut().rename.take() else { return };
     if save {
-        // SAFETY: edit masih hidup (dihancurkan di bawah).
+        // SAFETY: the edit is still alive (destroyed below).
         let text = unsafe {
             let n = GetWindowTextLengthW(r.edit).max(0) as usize;
             let mut buf = vec![0u16; n + 1];
@@ -1812,7 +1863,7 @@ fn end_rename(save: bool) {
         if !text.is_empty() && text != r.original {
             if let Some(sf) = desktop_folder() {
                 let wt = to_wide_z(&text);
-                // SAFETY: pidl salinan milik Rename; nama berakhir NUL.
+                // SAFETY: Rename owns the pidl; the name ends with a NUL.
                 let res = unsafe {
                     sf.SetNameOf(Some(desk_hwnd()), r.pidl, pcw(&wt), SHGDNF(SHGDN_INFOLDER | SHGDN_FOREDITING), None)
                 };
@@ -1822,7 +1873,7 @@ fn end_rename(save: bool) {
             }
         }
     }
-    // SAFETY: edit dan pidl milik Rename.
+    // SAFETY: edit and pidl belong to Rename.
     unsafe {
         let _ = DestroyWindow(r.edit);
         ILFree(Some(r.pidl));
@@ -1836,7 +1887,7 @@ fn cancel_rename() {
     end_rename(false);
 }
 
-// ---------------------------------------------------------------- pemberitahuan shell
+// ---------------------------------------------------------------- shell messages
 
 fn ensure_notify() {
     let h = desk_hwnd();
@@ -1844,7 +1895,8 @@ fn ensure_notify() {
         return;
     }
     let mut entries: Vec<SHChangeNotifyEntry> = Vec::new();
-    // SAFETY: pidl dibiarkan hidup selama proses (SHChangeNotifyRegister merujuknya); hanya tiga.
+    // SAFETY: these pidls stay alive as long as the process (SHChangeNotifyRegister refers to them); there are only
+    // three.
     unsafe {
         for id in [&FOLDERID_Desktop, &FOLDERID_PublicDesktop] {
             if let Ok(p) = SHGetKnownFolderIDList(id, 0, None) {
@@ -1859,7 +1911,7 @@ fn ensure_notify() {
         if entries.is_empty() {
             return;
         }
-        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel: perubahan dari proses mana pun ikut terlapor.
+        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel: changes made by any process are reported.
         let id = SHChangeNotifyRegister(h, SHCNRF_SOURCE(0x1 | 0x2), SHCNE_ALLEVENTS, WM_DESK_NOTIFY, entries.len() as i32, entries.as_ptr());
         if id == 0 {
             log("desk: SHChangeNotifyRegister failed; the desktop updates with Refresh (F5) only");
@@ -1872,11 +1924,11 @@ fn on_notify(wp: WPARAM, lp: LPARAM) {
     let event = lp.0 as i32;
     let recent = DESK_STATE.borrow().pending_new.is_some_and(|t| t.elapsed().as_secs() < 8);
     if recent && event & (SHCNE_CREATE | SHCNE_MKDIR) != 0 && wp.0 != 0 {
-        // Tanpa SHCNRF_NewDelivery: wParam menunjuk dua pidl absolut, berlaku selama pesan ini.
+        // Without SHCNRF_NewDelivery: wParam points to two absolute pidls, valid during this message.
         let first = unsafe { *(wp.0 as *const *const ITEMIDLIST) };
         if !first.is_null() {
             let mut buf = [0u16; 260];
-            // SAFETY: first valid selama pemrosesan pesan; buf 260 karakter.
+            // SAFETY: first is valid during the message; buf has 260 characters.
             if unsafe { SHGetPathFromIDListW(first, &mut buf) }.as_bool() {
                 let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
                 let mut st = DESK_STATE.borrow_mut();
@@ -1888,13 +1940,13 @@ fn on_notify(wp: WPARAM, lp: LPARAM) {
     schedule_reload(250);
 }
 
-// ---------------------------------------------------------------- seret dan jatuhkan
+// ---------------------------------------------------------------- drag and drop
 
 fn ensure_ole() -> bool {
     if let Some(v) = DESK_STATE.borrow().ole_ok {
         return v;
     }
-    // SAFETY: thread utama STA (RoInitialize); OleInitialize menambah hitungan referensi, tidak dilepas.
+    // SAFETY: the main thread is an STA (RoInitialize); OleInitialize adds a reference that is never released.
     let ok = unsafe { OleInitialize(None) }.is_ok();
     if !ok {
         log("desk: OleInitialize failed; drag and drop on the desktop is off");
@@ -1936,12 +1988,12 @@ fn start_drag(start_pt: POINT) {
         DESK_STATE.borrow_mut().internal_drag = None;
         return;
     };
-    // SAFETY: pidl salinan hidup selama pemanggilan.
+    // SAFETY: the copied pidls live during the call.
     let Ok(data) = (unsafe { sf.GetUIObjectOf::<IDataObject>(desk_hwnd(), &pidls.arr(), None) }) else {
         DESK_STATE.borrow_mut().internal_drag = None;
         return;
     };
-    // SHDoDragDrop menyediakan sumber seret dan gambar seret bawaan shell.
+    // SHDoDragDrop brings the shell's own drag source and picture.
     let _ = unsafe {
         SHDoDragDrop(
             Some(desk_hwnd()),
@@ -1956,7 +2008,7 @@ fn start_drag(start_pt: POINT) {
 struct DropSt {
     data: Option<IDataObject>,
     cur: Option<IDropTarget>,
-    /// Ikon target (-1 = latar desktop).
+    /// The target icon (-1 = the desktop background).
     cur_idx: i32,
     helper: Option<IDropTargetHelper>,
 }
@@ -1968,25 +2020,25 @@ struct DeskDrop {
 
 fn client_pt(pt: &POINTL) -> POINT {
     let mut p = POINT { x: pt.x, y: pt.y };
-    // SAFETY: jendela desktop milik kita.
+    // SAFETY: our own desktop window.
     let _ = unsafe { ScreenToClient(desk_hwnd(), &mut p) };
     p
 }
 
-/// Target untuk titik ini: ikon yang menerima jatuhan (folder, aplikasi, Tempat Sampah), selain itu latar.
+/// The target at this point: an icon that takes drops (folder, program, Recycle Bin), otherwise the background.
 fn target_at(pt: &POINTL) -> (i32, Option<IDropTarget>) {
     let p = client_pt(pt);
     if let Some(i) = hit(p.x, p.y) {
         let (pidl, sel) = {
             let st = DESK_STATE.borrow();
             let ic = &st.icons[i];
-            // SAFETY: salinan pidl dimiliki Pidls.
+            // SAFETY: Pidls owns the copy.
             (Pidls(vec![unsafe { ILClone(ic.pidl) }]), ic.selected)
         };
-        // Item yang sedang diseret tidak menjadi target dirinya sendiri.
+        // An item being dragged is not its own target.
         if !sel {
             if let Some(sf) = desktop_folder() {
-                // SAFETY: pidl valid selama pemanggilan.
+                // SAFETY: pidl is valid during the call.
                 if let Ok(t) = unsafe { sf.GetUIObjectOf::<IDropTarget>(desk_hwnd(), &pidl.arr(), None) } {
                     return (i as i32, Some(t));
                 }
@@ -2021,7 +2073,7 @@ impl IDropTarget_Impl for DeskDrop_Impl {
         if st.helper.is_none() {
             st.helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None::<&IUnknown>, CLSCTX_INPROC_SERVER) }.ok();
         }
-        // SAFETY: pdweffect dari OLE, valid selama panggilan.
+        // SAFETY: pdweffect comes from OLE and is valid during the call.
         unsafe {
             let mut eff = *pdweffect;
             if let (Some(t), Some(d)) = (&t, &data) {
@@ -2048,7 +2100,7 @@ impl IDropTarget_Impl for DeskDrop_Impl {
     fn DragOver(&self, grfkeystate: MODIFIERKEYS_FLAGS, pt: &POINTL, pdweffect: *mut DROPEFFECT) -> windows_core::Result<()> {
         let (idx, t) = target_at(pt);
         let mut st = self.st.borrow_mut();
-        // SAFETY: pdweffect dari OLE.
+        // SAFETY: pdweffect comes from OLE.
         let is_internal_bg = idx < 0 && DESK_STATE.borrow().internal_drag.is_some();
         unsafe {
             let mut eff = *pdweffect;
@@ -2095,7 +2147,7 @@ impl IDropTarget_Impl for DeskDrop_Impl {
 
     fn DragLeave(&self) -> windows_core::Result<()> {
         let mut st = self.st.borrow_mut();
-        // SAFETY: objek COM valid.
+        // SAFETY: a valid COM object.
         unsafe {
             if let Some(c) = st.cur.take() {
                 let _ = c.DragLeave();
@@ -2153,7 +2205,7 @@ impl IDropTarget_Impl for DeskDrop_Impl {
                             }
                         }
                         for (k, oc, or) in items {
-                            let snapped = find_free_slot((oc + dc, or + dr), cols, rows, &occupied);
+                            let snapped = find_free_slot((oc + dc, or + dr), all_columns(ox, m.cell_w, cols), rows, &occupied);
                             occupied.insert(snapped);
                             st.slots.insert(k, snapped);
                         }
@@ -2174,7 +2226,7 @@ impl IDropTarget_Impl for DeskDrop_Impl {
                 return Ok(());
             }
         }
-        // SAFETY: pdweffect dari OLE.
+        // SAFETY: pdweffect comes from OLE.
         unsafe {
             let mut eff = *pdweffect;
             match (&cur, &data) {
@@ -2206,7 +2258,7 @@ fn ensure_drop_target() {
         st: RefCell::new(DropSt { data: None, cur: None, cur_idx: -1, helper: None }),
     }
     .into();
-    // SAFETY: h jendela desktop milik kita; dicabut di desk_icons_clear.
+    // SAFETY: h is our own desktop window; revoked in desk_icons_clear.
     if unsafe { RegisterDragDrop(h, &t) }.is_ok() {
         DROP_TARGET.with(|d| *d.borrow_mut() = Some(t));
     } else {
@@ -2214,7 +2266,7 @@ fn ensure_drop_target() {
     }
 }
 
-// ---------------------------------------------------------------- pesan jendela desktop
+// ---------------------------------------------------------------- messages of the desktop window
 
 fn lparam_pt(lp: LPARAM) -> POINT {
     POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 }
@@ -2239,7 +2291,7 @@ fn on_lbutton_down(p: POINT, mods: u32) {
     if DESK_STATE.borrow().rename.is_some() {
         end_rename(true);
     }
-    // SAFETY: jendela milik kita.
+    // SAFETY: our own window.
     unsafe {
         let _ = SetFocus(Some(h));
     }
@@ -2273,7 +2325,7 @@ fn on_lbutton_down(p: POINT, mods: u32) {
 
 fn on_mouse_move(p: POINT, mods: u32) {
     let h = desk_hwnd();
-    // Ambang seret dari ikon.
+    // Drag threshold of an icon.
     let drag = {
         let st = DESK_STATE.borrow();
         st.press.as_ref().map(|pr| {
@@ -2408,8 +2460,8 @@ fn on_key(vk: u32) -> bool {
     true
 }
 
-/// Pesan jendela desktop yang ditangani modul ini (mouse, keyboard, menu, ganti nama, pemberitahuan).
-/// `None` = teruskan ke desk_proc/DefWindowProc.
+/// The desktop window's messages this module handles (mouse, keyboard, menu, rename, changes). `None` = pass on to
+/// desk_proc/DefWindowProc.
 pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if let Some(r) = menu_msg(m, wp, lp) {
         return Some(r);
@@ -2467,7 +2519,7 @@ pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option
             }
         }
         WM_CONTEXTMENU => {
-            // Hanya dari keyboard (tombol menu / Shift+F10); klik kanan ditangani WM_RBUTTONUP.
+            // Only from the keyboard (menu key / Shift+F10); a right click is handled in WM_RBUTTONUP.
             if lp.0 as i32 != -1 {
                 return Some(LRESULT(0));
             }
@@ -2486,6 +2538,7 @@ pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option
             }
         }
         WM_SYSKEYDOWN if wp.0 == VK_RETURN.0 as usize => verb_on_selection("properties"),
+        WM_DESK_LAYER => draw_layer(),
         WM_DESK_NOTIFY => on_notify(wp, lp),
         WM_DESK_RENAME_END => end_rename(wp.0 != 0),
         WM_TIMER if wp.0 == T_DESK_RELOAD => {
@@ -2497,7 +2550,7 @@ pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option
             return None;
         }
         WM_SETTINGCHANGE => {
-            // Font judul ikon, metrik ikon, atau ShellState (sembunyikan ekstensi) berubah.
+            // The icon title font, icon metrics or ShellState (hidden extensions) changed.
             let w = wp.0 as u32;
             if w == SPI_SETICONTITLELOGFONT.0 || w == SPI_SETICONMETRICS.0 || w == 0 {
                 schedule_reload(300);

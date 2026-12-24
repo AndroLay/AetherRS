@@ -1,8 +1,8 @@
-//! Source: w12hotkeys.inc lines 1–694. Status: code complete; cargo check lib+bins passed 2026-11-14; not runtime tested yet. Owner: H10.
+//! Global shortcuts, and starting programs, folders and Windows apps.
 //! Deviation: ShellOpen(target,args) became the one-argument shell_open(&str) (variant with args: shell_open_with); the appmodel GetProcAddress is replaced by direct Appx calls.
 use super::prelude::*;
 use std::ffi::c_void;
-// PORT: required by the #[windows_core::interface] expansion in IW12DesktopAppXActivator.
+// Required by the #[windows_core::interface] expansion in IW12DesktopAppXActivator.
 use windows::core::IUnknown_Vtbl;
 use windows::Win32::Storage::Packaging::Appx::{FindPackagesByPackageFamily, GetPackagePathByFullName};
 use windows::Win32::Storage::FileSystem::{DeleteFileW, GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
@@ -24,7 +24,7 @@ pub fn hk_toast(msg: &str, glyph: u16) {
     if super::notch::NT_WND.get().0.is_null() {
         return;
     }
-    // Buffer C 96 wchar_t: maksimal 95 karakter.
+    // at most 95 characters.
     *NT_MSG.borrow_mut() = msg.chars().take(95).collect();
     NT_MSG_WARN.set(false);
     NT_MSG_GLYPH.set(glyph);
@@ -72,7 +72,7 @@ fn hk_attr(tag: &[u8], name: &str) -> Option<String> {
     None
 }
 
-/// Tag mengandung needle (mis. `TrustLevel="mediumIL"`).
+/// A tag that contains needle (e.g. `TrustLevel="mediumIL"`).
 fn hk_has(tag: &[u8], needle: &str) -> bool {
     tag.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
@@ -142,6 +142,17 @@ fn hk_packaged_exe(pfn: &str, app_id: &str) -> Option<String> {
     hk_manifest_app(&hk_package_dir(pfn)?, app_id)
 }
 
+/// Win+G. Windows leaves this shortcut to Explorer. Game Bar can be removed, so it is looked for each time.
+fn game_bar() {
+    const FAMILY: &str = "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe";
+    if hk_package_dir(FAMILY).is_none() {
+        return hk_toast("Game Bar is not installed", 0xE946);
+    }
+    let app = format!("{FAMILY}!App");
+    log("Win+G: opening Game Bar");
+    hk_launch_packaged(&app, "", &format!("shell:AppsFolder\\{app}"));
+}
+
 /// Install folder of the main package of family `pfn`.
 fn hk_package_dir(pfn: &str) -> Option<String> {
     // PACKAGE_FILTER_HEAD | PACKAGE_FILTER_DIRECT
@@ -191,7 +202,7 @@ pub(crate) struct HkLaunchJob {
 }
 
 /// Send WM_W12_NEEDEXP to the shell window. LPARAM = raw Box<String>; the receiver must call
-/// `hk_need_explorer(*Box::from_raw(ptr))`. This contract differs from C (C: wchar_t* from _wcsdup).
+/// `hk_need_explorer(*Box::from_raw(ptr))`.
 fn hk_post_needexp(target: &str) {
     hk_post_needexp_kind(target, 0);
 }
@@ -251,7 +262,6 @@ fn hk_activate_daxa(job: &HkLaunchJob, exe: &str) -> Option<bool> {
 }
 
 /// ApplicationActivationManager (CLSID in twinui.appcore.dll, in-proc, not Explorer). Used for pure UWP apps.
-// PORT: new path (2026-11-14), not runtime tested yet; test with Explorer not running.
 // proto true = ActivateForProtocol with the URI as a shell item (ms-settings:<page>); false = ActivateApplication with args.
 fn hk_activate_mgr(aumid: &str, arg: &str, proto: bool) -> bool {
     // 2026-11-18: Camera (pure UWP) failed to open in shell mode. The official sample uses CLSCTX_LOCAL_SERVER;
@@ -347,12 +357,20 @@ fn hk_launch_packaged(aumid: &str, args: &str, orig: &str) {
 /// Open `ms-settings:<page>` via ActivateForProtocol to the Settings AUMID (no Win32 equivalent).
 /// Failure -> hk_launch_thread calls hk_post_needexp(uri) as usual.
 fn hk_launch_settings_uri(uri: &str) {
+    if let Some(page) = settings_page(uri) {
+        return hk_spawn_job(HkLaunchJob { aumid: HK_SETTINGS_AUMID.to_string(), args: format!("page={page}"), orig: "ms-settings:".to_string(), proto: false });
+    }
     hk_spawn_job(HkLaunchJob {
         aumid: HK_SETTINGS_AUMID.to_string(),
         args: uri.to_string(),
         orig: uri.to_string(),
         proto: true,
     });
+}
+
+/// "ms-settings:page=SettingsPageFonts": pages without an address of their own are opened by the name Windows has for them.
+fn settings_page(uri: &str) -> Option<&str> {
+    uri.strip_prefix(crate::aether_settings::model::winlist::TARGET).filter(|p| crate::aether_settings::model::winlist::is_page(p))
 }
 
 /// Hand the job to a new launcher thread. Thread creation fails -> the job is freed.
@@ -396,11 +414,11 @@ const HK_SETTINGS_ALT: [(&str, bool, &str, Option<&str>); 9] = [
     ("startupapps", false, "taskmgr.exe", Some("/0 /startup")),
 ];
 
-/// Windows Security AUMID (SecHealthUI packaged app). Verified with Get-StartApps on this machine (2026-11-14).
+/// Windows Security AUMID (SecHealthUI packaged app). Verified with Get-StartApps on this machine.
 /// There is no Win32 equivalent for `ms-settings:windowsdefender`, so shell mode activates the packaged app.
 const HK_SECHEALTH_AUMID: &str = "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI";
 
-/// Settings app AUMID (pure UWP). Verified with Get-StartApps on this machine (2026-11-14).
+/// Settings app AUMID (pure UWP). Verified with Get-StartApps on this machine.
 const HK_SETTINGS_AUMID: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
 /// Win32 equivalent for `ms-settings:<page>`: (file, arguments). None when there is no equivalent.
@@ -436,7 +454,7 @@ fn shell_exec(verb: Option<&str>, file: &str, params: Option<&str>, dir: Option<
 }
 
 /// Shell mode (ShellModeOpen): true when the target is handled (launched or offered a switch).
-/// false = ShellExecute biasa.
+/// false = a normal ShellExecute.
 fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     const APPS: &str = "shell:AppsFolder\\";
     // explorer.exe and control.exe called without special arguments would start the Explorer shell in shell mode.
@@ -446,7 +464,10 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     let arg = args.map(str::trim).unwrap_or("");
     if target.eq_ignore_ascii_case("control") || base.eq_ignore_ascii_case("control.exe") {
         if arg.is_empty() {
-            crate::shell::core_c3b::open_folder_window(CONTROL_PANEL_PATH);
+            // Our own page; Windows' one when System Tools is off or missing.
+            if !crate::apps::open_control_panel() {
+                crate::shell::core_c3b::open_folder_window(CONTROL_PANEL_PATH);
+            }
             return true;
         }
     } else if target.eq_ignore_ascii_case("explorer") || base.eq_ignore_ascii_case("explorer.exe") {
@@ -541,7 +562,35 @@ pub fn recent_opened_file(max_age_ms: u64) -> Option<String> {
 
 /// `ShellOpen(target)` without arguments (used by Rust callers). An empty target is ignored.
 pub fn shell_open(target: &str) {
-    shell_open_with(target, None);
+    if let Some(page) = own_page(target).filter(|_| ini_int("shell", "ownsettings", 1) != 0) {
+        return super::core_c3b::open_aether_settings(Some(&format!("--page={page}")));
+    }
+    match target.split_once(".exe --") {
+        Some((exe, args)) if !exe.contains(['\\', '/', ' ']) => shell_open_with(&format!("{exe}.exe"), Some(&format!("--{args}"))),
+        _ => shell_open_with(target, None),
+    }
+}
+
+/// The page of AetherRS Settings that has what this page of Windows Settings has. `None` = only Windows has it.
+pub fn own_page(target: &str) -> Option<&'static str> {
+    let page = target.get(..12).filter(|p| p.eq_ignore_ascii_case("ms-settings:")).and_then(|_| target.get(12..))?;
+    Some(match page.to_ascii_lowercase().as_str() {
+        "" => "home",
+        "display" | "sound" | "apps-volume" => "display",
+        "bluetooth" | "network" | "network-status" | "network-wifi" | "network-vpn" | "network-airplanemode" | "network-mobilehotspot" => "network",
+        "powersleep" | "batterysaver" | "batterysaver-usagedetails" => "system",
+        "personalization" => "personal",
+        "personalization-background" => "background",
+        "personalization-colors" => "appearance",
+        "themes" => "themes",
+        "taskbar" => "dock",
+        "notifications" => "notch",
+        "easeofaccess" => "access",
+        "dateandtime" => "time",
+        "privacy" | "privacy-webcam" | "privacy-microphone" | "privacy-location" => "privacy",
+        "windowsupdate" => "updates",
+        _ => return None,
+    })
 }
 
 /// `ShellOpen(target, args)`: shell mode via shell_mode_open, then a regular ShellExecute.
@@ -679,6 +728,15 @@ fn open_rest(target: &str, args: Option<&str>) {
         return;
     }
     if SHELL_MODE.get() && shell_mode_open(target, args) {
+        return;
+    }
+    if let Some(page) = settings_page(target) {
+        let args = format!("page={page}");
+        launch_thread(move || {
+            if !hk_activate_mgr(HK_SETTINGS_AUMID, &args, false) {
+                shell_exec_wait("ms-settings:", None, None, false);
+            }
+        });
         return;
     }
     let (t, a) = (target.to_string(), args.map(str::to_string));
@@ -852,7 +910,7 @@ pub fn normal_switch_to_shell() {
 }
 
 /// Some app window is visible and not minimized (using the same `is_task_window` filter).
-fn desk_ada_app_tampil() -> bool {
+fn desk_has_visible_app() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GetWindow, IsIconic, GW_HWNDNEXT};
     let mut w = unsafe { GetTopWindow(None) }.unwrap_or_default();
     while !w.0.is_null() {
@@ -864,7 +922,7 @@ fn desk_ada_app_tampil() -> bool {
     false
 }
 
-/// ShowDesktopToggle (aethershell.cpp:3648), changed: while some app is still visible (including ones opened after
+/// ShowDesktopToggle, changed: while some app is still visible (including ones opened after
 /// a previous Win+D, e.g. Task Manager), minimize all of them and MERGE them into the restore list. Restore only
 /// when no app is visible anymore. Before, one old window that was still minimized made the second press
 /// always restore, and new windows were not minimized.
@@ -872,20 +930,20 @@ pub fn show_desktop_toggle() {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::IsWindow;
     use super::core_c3b::SD_WINS;
-    if !desk_ada_app_tampil() && desk_restore_all() {
+    if !desk_has_visible_app() && desk_restore_all() {
         return;
     }
-    let sebelum: Vec<HWND> = SD_WINS.borrow().to_vec();
+    let earlier: Vec<HWND> = SD_WINS.borrow().to_vec();
     desk_minimize_all(None);
-    let mut gabung = SD_WINS.borrow_mut();
-    for h in sebelum {
-        if !gabung.contains(&h) && unsafe { IsWindow(Some(h)) }.as_bool() {
-            gabung.push(h);
+    let mut minimized = SD_WINS.borrow_mut();
+    for h in earlier {
+        if !minimized.contains(&h) && unsafe { IsWindow(Some(h)) }.as_bool() {
+            minimized.push(h);
         }
     }
 }
 
-// ---------------------------------------------------------------- dok, siklus app, item, kalender
+// ---------------------------------------------------------------- dock, cycling through programs, items, calendar
 
 /// Index of the n-th (1-based) dock item of type IT_APP (HkDockItem). None when there is none.
 fn hk_dock_item(n: i32) -> Option<usize> {
@@ -950,9 +1008,11 @@ fn hk_dock(n: i32, how: i32) {
             _ => return,
         }
     };
-    let pt = POINT {
-        x: pill.x + (item_x + item_w / 2.0) as i32,
-        y: pill.y,
+    let (mid, side) = ((item_x + item_w / 2.0) as i32, super::core_c2::bar_side());
+    let pt = if side == 0 {
+        POINT { x: pill.x + mid, y: pill.y }
+    } else {
+        POINT { x: if side == 1 { pill.x + pill.w } else { pill.x }, y: pill.y + mid }
     };
     app_menu(pill.h, pt, ai);
 }
@@ -1040,7 +1100,7 @@ fn hk_calendar() {
     panel_toggle(PN_CAL, work.right - s(170.0), work.bottom);
 }
 
-// ---------------------------------------------------------------- Win+, : intip desktop
+// ---------------------------------------------------------------- Win+, : peek at the desktop
 
 // Topmost window holding a DWM thumbnail of the AetherRS desktop (DESK). Source: g_hkPeekWnd, g_hkPeekTh, g_hkPeekT0.
 static HK_PEEK_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -1344,7 +1404,7 @@ fn hk_shot_rect(x: i32, y: i32, w: i32, h: i32) {
     let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
     bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
     bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h; // atas-ke-bawah
+    bi.bmiHeader.biHeight = -h; // top-down
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB.0;
@@ -1503,7 +1563,7 @@ fn hk_save_shot_in(dir: &str, stamp: &str, px: &[u8], w: i32, h: i32) -> Option<
     None
 }
 
-/// Win+Ctrl+C: color filter, only when its shortcut is allowed in Settings (source HkColorFilter, 538–544).
+/// Win+Ctrl+C: color filter, only when its shortcut is allowed in Settings.
 fn hk_color_filter() {
     // An unreadable value counts as 0, same as `DWORD on = 0` in the source.
     let on = crate::reg::get_dword("Software\\Microsoft\\ColorFiltering", "HotkeyEnabled").unwrap_or(0);
@@ -1531,12 +1591,11 @@ pub fn hk_task_list() {
         !MSG.get().0.is_null(),
     );
     if a != W12_STARTKEY_NONE {
-        // PORT: start_from_key takes an i32 (core_c4b.rs:431).
         start_from_key(a as i32);
     }
 }
 
-// ---------------------------------------------------------------- shortcut table (source w12hotkeys.inc 556–694)
+// ---------------------------------------------------------------- shortcut table
 
 const HK_SHELLKEY: i32 = 1;
 const HK_START: i32 = 2;
@@ -1561,6 +1620,7 @@ const HK_CLIP: i32 = 20; // Win+V: clipboard history panel (cliphist_ui)
 const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
 const HK_SHOT_AREA: i32 = 23; // PrtScn: capture overlay (Rectangle / Window / Full screen / Freeform / Record)
+const HK_GAMEBAR: i32 = 24; // Win+G: Xbox Game Bar
 
 const HK_ID0: i32 = 0x5700;
 const HK_MAXN: usize = 96;
@@ -1674,7 +1734,7 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm, VK_OEM_PERIOD.0 as u32, HK_EMOJI, 0, 0, "");
     hk_add(&mut t, wm, VK_OEM_1.0 as u32, HK_EMOJI, 0, 0, "");
     hk_add(&mut t, wm, b'H' as u32, HK_INFO, 0, 0, "Voice typing needs regular Windows");
-    hk_add(&mut t, wm, b'G' as u32, HK_INFO, 0, 0, "Game Bar is not installed");
+    hk_add(&mut t, wm, b'G' as u32, HK_GAMEBAR, 0, 0, "");
     // Plain PrtScn opens the capture overlay, like Windows 11. Win+PrtScn saves the full screen.
     // Alt+PrtScn: active window. Placed at the end so the indexes (WM_HOTKEY ids) of older shortcuts do not shift.
     hk_add(&mut t, 0, VK_SNAPSHOT.0 as u32, HK_SHOT_AREA, 0, 0, "");
@@ -1816,7 +1876,6 @@ fn run_def(def: HkDef) {
         HK_START => {
             // SAFETY: GetTickCount has no preconditions.
             WIN_KEY_TICK.set(unsafe { GetTickCount64() });
-            // PORT: start_from_key takes an i32 (core_c4b.rs:431).
             start_from_key(def.arg as i32);
         }
         HK_TASK => {
@@ -1851,7 +1910,11 @@ fn run_def(def: HkDef) {
             hk_cycle_dock(def.arg);
         }
         HK_TRAY => {
-            if !hk_item(IT_CHEV) {
+            if !super::core_c2::bar_on(crate::bar_plan::Part::Hidden) {
+                // The button is not on the taskbar; the icons still are within reach.
+                let work = super::monitors::target_monitor().work;
+                toggle_tray_flyout(work.right - s(200.0), work.bottom);
+            } else if !hk_item(IT_CHEV) {
                 hk_toast("No hidden tray icons", 0xE946);
             }
         }
@@ -1899,6 +1962,7 @@ fn run_def(def: HkDef) {
         HK_INFO => {
             hk_toast(def.text, 0xE946);
         }
+        HK_GAMEBAR => game_bar(),
         _ => {}
     }
 }

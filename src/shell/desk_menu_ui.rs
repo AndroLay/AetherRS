@@ -364,7 +364,7 @@ fn ensure_registered() {
 }
 
 fn apply_win11_chrome(h: HWND) {
-    let corner: u32 = 2; // DWMWCP_ROUND (8px Win11 signature curve)
+    let corner = aether_core::corners::dwm();
     let dark: i32 = if LIGHT.get() { 0 } else { 1 };
     // Subtle DWM border matching our Fluent surface stroke (COLORREF 0x00BBGGRR)
     let border_col: u32 = if LIGHT.get() { 0x00D6_D2CE } else { 0x0046_423E };
@@ -422,11 +422,11 @@ pub fn desk_menu_close() {
     };
     unsafe {
         if !h_sub.0.is_null() {
-            let _ = KillTimer(Some(h_sub), T_FADE_SUB);
+            aether_core::anim::beat_end(h_sub, T_FADE_SUB);
             let _ = DestroyWindow(h_sub);
         }
         if !h_main.0.is_null() {
-            let _ = KillTimer(Some(h_main), T_FADE_MAIN);
+            aether_core::anim::beat_end(h_main, T_FADE_MAIN);
             let _ = KillTimer(Some(h_main), T_WATCH);
             let _ = DestroyWindow(h_main);
         }
@@ -445,7 +445,7 @@ fn close_sub_only() {
     };
     if !h_sub.0.is_null() {
         unsafe {
-            let _ = KillTimer(Some(h_sub), T_FADE_SUB);
+            aether_core::anim::beat_end(h_sub, T_FADE_SUB);
             let _ = DestroyWindow(h_sub);
         }
     }
@@ -520,7 +520,7 @@ fn open_sub(sub: SubId, main_row_idx: usize) {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
         if aether_core::anim::is_enabled() {
-            let _ = SetTimer(Some(hwnd), T_FADE_SUB, aether_core::anim::frame_ms(), None);
+            aether_core::anim::beat(hwnd, T_FADE_SUB);
         }
     }
 }
@@ -604,7 +604,7 @@ pub fn desk_menu_open(pt: POINT) {
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
         if aether_core::anim::is_enabled() {
-            let _ = SetTimer(Some(hwnd), T_FADE_MAIN, aether_core::anim::frame_ms(), None);
+            aether_core::anim::beat(hwnd, T_FADE_MAIN);
         }
         OPEN_FG.with(|c| c.set(GetForegroundWindow().0 as isize));
         let _ = SetTimer(Some(hwnd), T_WATCH, 120, None);
@@ -643,11 +643,11 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - hw, cy - hh, cx + hw, cy + hh, sf(3.0), rgba(28, 30, 36, 1.0), 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(rgba(255, 255, 255, 0.22), 1.0);
-                let rr = D2D1_ROUNDED_RECT {
+                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - hw + 0.5, cy - hh + 0.5, cx + hw - 0.5, cy + hh - 0.5),
                     radiusX: sf(2.5),
                     radiusY: sf(2.5),
-                };
+                });
                 unsafe { rt.DrawRoundedRectangle(&rr, br, 1.0, None) };
             }
             glyph(0xE756, TF_GLYPH.borrow().as_ref(), cx, cy + sf(0.5), sf(6.5), rgba(242, 246, 255, 1.0), 1.0);
@@ -665,11 +665,11 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - rad, cy - rad, cx + rad, cy + rad, rad, pal.accent_soft, 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(pal.accent, 0.72);
-                let rr = D2D1_ROUNDED_RECT {
+                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - rad + 0.5, cy - rad + 0.5, cx + rad - 0.5, cy + rad - 0.5),
                     radiusX: rad - 0.5,
                     radiusY: rad - 0.5,
-                };
+                });
                 unsafe { rt.DrawRoundedRectangle(&rr, br, 1.0, None) };
             }
             glyph(0xE710, TF_GLYPH.borrow().as_ref(), cx, cy, sf(6.8), pal.accent, 1.0);
@@ -900,7 +900,7 @@ unsafe extern "system" fn dm_main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             };
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), next, LWA_ALPHA);
             if next == 255 {
-                let _ = KillTimer(Some(h), T_FADE_MAIN);
+                aether_core::anim::beat_end(h, T_FADE_MAIN);
             }
             LRESULT(0)
         }
@@ -1085,7 +1085,7 @@ unsafe extern "system" fn dm_sub_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             };
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), next, LWA_ALPHA);
             if next == 255 {
-                let _ = KillTimer(Some(h), T_FADE_SUB);
+                aether_core::anim::beat_end(h, T_FADE_SUB);
             }
             LRESULT(0)
         }
