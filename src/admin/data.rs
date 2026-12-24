@@ -307,12 +307,13 @@ fn read_wide_z(bytes: &[u8]) -> String {
 
 // ---- Registry Editor ----
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegRoot {
     Hkcu,
     Hklm,
     Hkcr,
     Hku,
+    Hkcc,
 }
 
 impl RegRoot {
@@ -322,6 +323,7 @@ impl RegRoot {
             RegRoot::Hklm => "HKLM",
             RegRoot::Hkcr => "HKCR",
             RegRoot::Hku => "HKU",
+            RegRoot::Hkcc => "HKCC",
         }
     }
     pub fn hkey(self) -> HKEY {
@@ -330,6 +332,7 @@ impl RegRoot {
             RegRoot::Hklm => HKEY_LOCAL_MACHINE,
             RegRoot::Hkcr => HKEY_CLASSES_ROOT,
             RegRoot::Hku => HKEY_USERS,
+            RegRoot::Hkcc => windows::Win32::System::Registry::HKEY_CURRENT_CONFIG,
         }
     }
 }

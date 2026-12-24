@@ -1,8 +1,19 @@
 //! AetherRS System Tools (`aetheradmin.exe`).
 //! Unified Win11 Mica replacement for Windows MMC admin tools:
-//! Services, Event Viewer, Registry Editor, Device Manager, and Disk Management.
+//! the Control Panel, Services, Event Viewer, and Registry Editor. Device Manager and Disk Management are Windows' own.
 
+pub mod control;
 pub mod data;
+pub mod events;
+pub mod page_env;
+pub mod page_events;
+pub mod page_registry;
+pub mod regedit;
+pub mod page_services;
+pub mod regdiff;
+pub mod registry;
+pub mod services;
+pub mod ui;
 
 use std::cell::RefCell;
 
@@ -15,17 +26,17 @@ use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{*};
 use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
-use crate::cleanup::scan::fmt_bytes;
 use crate::wide::{pcw, to_wide_z};
-use data::{DeviceRow, EventRow, RegRoot, RegValRow, ServiceRow, VolumeRow};
+use ui::{Ask, News, Tool, Ui};
 
 const CLASS: &str = "AetherRSAdmin";
+const NAV_W: f32 = 190.0;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -36,54 +47,59 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
+    Control,
     Services,
     Events,
     Registry,
-    Devices,
-    Disks,
+    Environment,
 }
 
 impl Page {
     fn all() -> [Page; 5] {
-        [Page::Services, Page::Events, Page::Registry, Page::Devices, Page::Disks]
+        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment]
     }
     fn label(self) -> &'static str {
         match self {
+            Page::Control => "Control Panel",
             Page::Services => "Services",
             Page::Events => "Event Viewer",
             Page::Registry => "Registry Editor",
-            Page::Devices => "Device Manager",
-            Page::Disks => "Disk Management",
+            Page::Environment => "Environment",
+        }
+    }
+    /// Its place in `AppState::pages`.
+    fn part(self) -> Option<usize> {
+        match self {
+            Page::Control => None,
+            Page::Services => Some(0),
+            Page::Events => Some(1),
+            Page::Registry => Some(2),
+            Page::Environment => Some(3),
         }
     }
     fn icon(self) -> &'static str {
         match self {
+            Page::Control => "\u{E8A9}",
             Page::Services => "\u{E912}",
             Page::Events => "\u{E7BA}",
             Page::Registry => "\u{E74C}",
-            Page::Devices => "\u{E964}",
-            Page::Disks => "\u{EDA2}",
+            Page::Environment => "\u{E943}",
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Nav(Page),
     Refresh,
-    SvcSelect(usize),
-    SvcStart,
-    SvcStop,
-    SvcMode(data::StartType),
-    EvChannel(u8), // 0=Application, 1=System
-    EvFilter(u8),  // 0=All, 1=Errors, 2=Warnings
-    RegRootBtn(RegRoot),
-    RegUp,
-    RegSub(usize),
-    RegValSelect(usize),
-    RegEditVal,
+    /// Something on one of the other pages, by its number.
+    Part(u32),
+    /// An entry of the Control Panel.
+    Tool(usize),
+    /// Windows' own version of this page.
+    Original,
 }
 
 struct AppState {
@@ -94,18 +110,17 @@ struct AppState {
     w: f32,
     h: f32,
     page: Page,
-    services: Vec<ServiceRow>,
-    sel_svc: Option<usize>,
-    ev_channel: u8,
-    ev_filter: u8,
-    events: Vec<EventRow>,
-    reg_root: RegRoot,
-    reg_path: String,
-    reg_subs: Vec<String>,
-    reg_vals: Vec<RegValRow>,
-    sel_reg_val: Option<usize>,
-    devices: Vec<DeviceRow>,
-    volumes: Vec<VolumeRow>,
+    /// Services, Event Viewer, Registry Editor; and which of them have been opened.
+    pages: [Box<dyn Tool>; 4],
+    opened: [bool; 4],
+    /// How far the list and the part at the right are scrolled, and how much there is to scroll.
+    ways: [f32; 2],
+    tall: [f32; 2],
+    /// Which list is shown: another one begins at its top.
+    list: String,
+    /// What was typed to look for a tool, and the entry chosen with the keyboard.
+    typed: String,
+    chosen: Option<usize>,
     status: String,
     scroll: f32,
     hover: Option<usize>,
@@ -123,43 +138,44 @@ impl AppState {
         self.page = p;
         self.scroll = 0.0;
         self.status.clear();
-        match p {
-            Page::Services => {
-                self.services = data::list_services();
-                let running = self.services.iter().filter(|s| s.running).count();
-                self.status = format!("{} services ({running} running)", self.services.len());
-            }
-            Page::Events => {
-                let ch = if self.ev_channel == 0 { "Application" } else { "System" };
-                self.events = data::list_events(ch, 150);
-                self.status = format!("Showing latest {} entries from {ch} log", self.events.len());
-            }
-            Page::Registry => {
-                let (subs, vals) = data::list_registry(self.reg_root, &self.reg_path);
-                self.reg_subs = subs;
-                self.reg_vals = vals;
-                self.status = format!("{} subkeys, {} values", self.reg_subs.len(), self.reg_vals.len());
-            }
-            Page::Devices => {
-                self.devices = data::list_devices();
-                self.status = format!("{} present hardware devices", self.devices.len());
-            }
-            Page::Disks => {
-                self.volumes = data::list_volumes();
-                self.status = format!("{} mounted volumes", self.volumes.len());
+        self.typed.clear();
+        self.chosen = None;
+        self.ways = [0.0; 2];
+        if let Some(i) = p.part() {
+            self.pages[i].typed("");
+            if !std::mem::replace(&mut self.opened[i], true) {
+                self.pages[i].open(News(self.hwnd.0 as isize));
             }
         }
     }
 
+    /// Read everything on the page again.
+    fn refresh(&mut self) {
+        match self.page.part() {
+            Some(i) => self.pages[i].open(News(self.hwnd.0 as isize)),
+            None => self.load_page(self.page),
+        }
+    }
+
+    /// The entries that fit what was typed, and where they are in the list.
+    fn tools(&self) -> (Vec<control::Placed>, f32) {
+        control::layout((self.w - NAV_W - 14.0 - 18.0).max(240.0) - 28.0, &control::found(&self.typed))
+    }
+
+    /// Bring the chosen entry into view.
+    fn show_chosen(&mut self) {
+        let Some(at) = self.chosen else { return };
+        let (places, _) = self.tools();
+        if let Some((_, r)) = places.iter().find(|(p, _)| matches!(p, control::Part::Entry(i) if *i == at)) {
+            let room = (self.h - 120.0).max(60.0);
+            self.scroll = self.scroll.clamp((r.1 + r.3 + 8.0 - room).max(0.0), (r.1 - 30.0).max(0.0).max(r.1 + r.3 + 8.0 - room));
+        }
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
     fn max_scroll(&self) -> f32 {
         let vh = (self.h - 150.0).max(100.0);
-        let ch = match self.page {
-            Page::Services => self.services.len() as f32 * 30.0,
-            Page::Events => self.events.len() as f32 * 44.0,
-            Page::Registry => (self.reg_subs.len() + self.reg_vals.len() + 2) as f32 * 28.0,
-            Page::Devices => self.devices.len() as f32 * 30.0,
-            Page::Disks => self.volumes.len() as f32 * 78.0,
-        };
+        let ch = self.tools().1 + 8.0;
         (ch - vh).max(0.0)
     }
 
@@ -168,19 +184,19 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(40, 40, 46, 0.76) } else { rgba(255, 255, 255, 0.86) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) };
         let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.15) } else { rgba(238, 238, 244, 0.98) };
@@ -193,7 +209,7 @@ impl AppState {
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
 
-        let nav_w = 190.0f32;
+        let nav_w = NAV_W;
         for (i, p) in Page::all().into_iter().enumerate() {
             let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
             let idx = hits.len();
@@ -225,44 +241,43 @@ impl AppState {
         let cx = nav_w + 14.0;
         let cw = (self.w - cx - 18.0).max(240.0);
         c.text(self.page.label(), &f_h1, Rect { left: cx, top: 14.0, right: cx + 320.0, bottom: 44.0 }, text);
-        draw_btn(&mut hits, Rect { left: cx + cw - 82.0, top: 16.0, right: cx + cw, bottom: 42.0 }, "Refresh", false, Hit::Refresh);
+        if self.page != Page::Control {
+            // Everything this page can't do is in Windows' own version.
+            let label = "Open the Windows version";
+            let w = c.text_w(label, &f_btn) + 26.0;
+            draw_btn(&mut hits, Rect { left: cx + cw - 92.0 - w, top: 16.0, right: cx + cw - 92.0, bottom: 42.0 }, label, false, Hit::Original);
+            draw_btn(&mut hits, Rect { left: cx + cw - 82.0, top: 16.0, right: cx + cw, bottom: 42.0 }, "Refresh", false, Hit::Refresh);
+        }
 
-        // Page-specific toolbar row (y: 50..80)
-        match self.page {
-            Page::Services => {
-                draw_btn(&mut hits, Rect { left: cx, top: 50.0, right: cx + 68.0, bottom: 78.0 }, "Start", false, Hit::SvcStart);
-                draw_btn(&mut hits, Rect { left: cx + 74.0, top: 50.0, right: cx + 140.0, bottom: 78.0 }, "Stop", false, Hit::SvcStop);
-                draw_btn(&mut hits, Rect { left: cx + 150.0, top: 50.0, right: cx + 206.0, bottom: 78.0 }, "Auto", false, Hit::SvcMode(data::StartType::Auto));
-                draw_btn(&mut hits, Rect { left: cx + 212.0, top: 50.0, right: cx + 278.0, bottom: 78.0 }, "Manual", false, Hit::SvcMode(data::StartType::Manual));
-                draw_btn(&mut hits, Rect { left: cx + 284.0, top: 50.0, right: cx + 356.0, bottom: 78.0 }, "Disabled", false, Hit::SvcMode(data::StartType::Disabled));
-                c.text(&self.status, &f_sub, Rect { left: cx + 368.0, top: 56.0, right: cx + cw, bottom: 76.0 }, sub);
+        if let Some(i) = self.page.part() {
+            let over = hover.and_then(|h| self.hits.get(h)).and_then(|h| if let Hit::Part(id) = h.1 { Some(id) } else { None });
+            let list = self.pages[i].list();
+            if self.list != list {
+                (self.list, self.ways[0]) = (list, 0.0);
             }
-            Page::Events => {
-                draw_btn(&mut hits, Rect { left: cx, top: 50.0, right: cx + 98.0, bottom: 78.0 }, "Application", self.ev_channel == 0, Hit::EvChannel(0));
-                draw_btn(&mut hits, Rect { left: cx + 104.0, top: 50.0, right: cx + 180.0, bottom: 78.0 }, "System", self.ev_channel == 1, Hit::EvChannel(1));
-                draw_btn(&mut hits, Rect { left: cx + 192.0, top: 50.0, right: cx + 236.0, bottom: 78.0 }, "All", self.ev_filter == 0, Hit::EvFilter(0));
-                draw_btn(&mut hits, Rect { left: cx + 242.0, top: 50.0, right: cx + 306.0, bottom: 78.0 }, "Errors", self.ev_filter == 1, Hit::EvFilter(1));
-                draw_btn(&mut hits, Rect { left: cx + 312.0, top: 50.0, right: cx + 390.0, bottom: 78.0 }, "Warnings", self.ev_filter == 2, Hit::EvFilter(2));
-                c.text(&self.status, &f_sub, Rect { left: cx + 402.0, top: 56.0, right: cx + cw, bottom: 76.0 }, sub);
+            let mut page = Ui::new(c, dark, accent, self.scale, over, self.ways, &self.typed);
+            c.text(&self.pages[i].status(), &f_sub, Rect { left: cx, top: 44.0, right: cx + cw, bottom: 62.0 }, sub);
+            self.pages[i].paint(&mut page, Rect { left: cx, top: 68.0, right: cx + cw, bottom: self.h - 14.0 });
+            (self.ways, self.tall) = (page.scroll, page.tall);
+            hits.extend(page.hits.into_iter().map(|(r, id)| (r, Hit::Part(id))));
+            self.hits = hits;
+            return;
+        }
+
+        {
+            let r = Rect { left: cx, top: 50.0, right: cx + cw.min(420.0), bottom: 80.0 };
+            c.fill(r, 6.0, btn_bg);
+            c.stroke(r, 6.0, border, 1.0);
+            c.text("\u{E721}", &f_ico, Rect { left: r.left + 6.0, top: r.top, right: r.left + 30.0, bottom: r.bottom }, sub);
+            let inside = Rect { left: r.left + 34.0, top: r.top, right: r.right - 10.0, bottom: r.bottom };
+            if self.typed.is_empty() {
+                c.text("Type to find a tool", &f_body, inside, sub);
+            } else {
+                c.text(crate::lang::keep(&self.typed), &f_body, inside, text);
+                let x = (inside.left + c.text_w(crate::lang::keep(&self.typed), &f_body) + 1.5).min(inside.right);
+                c.fill(Rect { left: x, top: r.top + 7.0, right: x + 1.2, bottom: r.bottom - 7.0 }, 0.0, accent);
             }
-            Page::Registry => {
-                let mut rx = cx;
-                for root in [RegRoot::Hkcu, RegRoot::Hklm, RegRoot::Hkcr, RegRoot::Hku] {
-                    draw_btn(&mut hits, Rect { left: rx, top: 50.0, right: rx + 54.0, bottom: 78.0 }, root.label(), self.reg_root == root, Hit::RegRootBtn(root));
-                    rx += 60.0;
-                }
-                draw_btn(&mut hits, Rect { left: rx + 4.0, top: 50.0, right: rx + 48.0, bottom: 78.0 }, "Up", false, Hit::RegUp);
-                draw_btn(&mut hits, Rect { left: rx + 54.0, top: 50.0, right: rx + 132.0, bottom: 78.0 }, "Edit Value", false, Hit::RegEditVal);
-                let full_p = if self.reg_path.is_empty() {
-                    self.reg_root.label().to_string()
-                } else {
-                    format!("{}\\{}", self.reg_root.label(), self.reg_path)
-                };
-                c.text(&full_p, &f_sub, Rect { left: rx + 142.0, top: 56.0, right: cx + cw, bottom: 76.0 }, text);
-            }
-            _ => {
-                c.text(&self.status, &f_sub, Rect { left: cx, top: 56.0, right: cx + cw, bottom: 76.0 }, sub);
-            }
+            c.text(&self.status, &f_sub, Rect { left: r.right + 14.0, top: 57.0, right: cx + cw, bottom: 78.0 }, sub);
         }
 
         // Scrollable list card
@@ -271,116 +286,34 @@ impl AppState {
         c.stroke(list_r, 8.0, border, 1.0);
         c.set_clip(Some(list_r));
 
-        let mut y = list_r.top + 8.0 - self.scroll;
+        let y = list_r.top + 8.0 - c.glide(1, self.scroll);
         match self.page {
-            Page::Services => {
-                for (i, s) in self.services.iter().enumerate() {
-                    let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 28.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        let idx = hits.len();
-                        if self.sel_svc == Some(i) {
-                            c.fill(rr, 4.0, sel_bg);
-                        } else if hover == Some(idx) {
-                            c.fill(rr, 4.0, btn_bg);
-                        }
-                        c.text(crate::lang::keep(&s.display), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 5.0, right: rr.right - 260.0, bottom: rr.bottom - 3.0 }, text);
-                        c.text(crate::lang::keep(&s.name), &f_sub, Rect { left: rr.right - 250.0, top: rr.top + 6.0, right: rr.right - 110.0, bottom: rr.bottom - 3.0 }, sub);
-                        let st_col = if s.running { rgba(68, 200, 120, 1.0) } else { sub };
-                        c.text(s.state, &f_sub, Rect { left: rr.right - 100.0, top: rr.top + 6.0, right: rr.right - 46.0, bottom: rr.bottom - 3.0 }, st_col);
-                        if s.pid > 0 {
-                            c.text(&s.pid.to_string(), &f_sub, Rect { left: rr.right - 44.0, top: rr.top + 6.0, right: rr.right - 6.0, bottom: rr.bottom - 3.0 }, sub);
-                        }
-                        hits.push((rr, Hit::SvcSelect(i)));
-                    }
-                    y += 30.0;
+            Page::Control => {
+                let (places, _) = self.tools();
+                if places.is_empty() {
+                    c.text("No tool fits. Try another word.", &f_body, Rect { left: list_r.left + 16.0, top: y + 8.0, right: list_r.right - 16.0, bottom: y + 34.0 }, sub);
                 }
-            }
-            Page::Events => {
-                for ev in &self.events {
-                    if self.ev_filter == 1 && ev.level != "Error" && ev.level != "Audit Fail" {
+                for (part, (l, t, w, h)) in &places {
+                    let rr = Rect { left: list_r.left + 14.0 + l, top: y + t + 4.0, right: list_r.left + 14.0 + l + w, bottom: y + t + 4.0 + h };
+                    if rr.bottom < list_r.top || rr.top > list_r.bottom {
                         continue;
                     }
-                    if self.ev_filter == 2 && ev.level != "Warning" {
-                        continue;
-                    }
-                    let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 40.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        let col = match ev.level {
-                            "Error" | "Audit Fail" => rgba(232, 76, 76, 1.0),
-                            "Warning" => rgba(240, 188, 52, 1.0),
-                            _ => rgba(76, 168, 240, 1.0),
-                        };
-                        c.fill(Rect { left: rr.left + 6.0, top: rr.top + 6.0, right: rr.left + 10.0, bottom: rr.bottom - 6.0 }, 2.0, col);
-                        c.text(&format!("{}  (ID {})  —  {}", ev.level, ev.event_id, ev.source), &f_sec, Rect { left: rr.left + 18.0, top: rr.top + 4.0, right: rr.right - 110.0, bottom: rr.top + 20.0 }, text);
-                        c.text(&ev.time_str, &f_sub, Rect { left: rr.right - 104.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.top + 20.0 }, sub);
-                        c.text(crate::lang::keep(&ev.summary), &f_sub, Rect { left: rr.left + 18.0, top: rr.top + 21.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
-                    }
-                    y += 44.0;
-                }
-            }
-            Page::Registry => {
-                for (i, subk) in self.reg_subs.iter().enumerate() {
-                    let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 26.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        let idx = hits.len();
-                        if hover == Some(idx) {
-                            c.fill(rr, 4.0, btn_bg);
-                        }
-                        c.text(&format!("\u{1F4C1} {subk}"), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 4.0, right: rr.right - 10.0, bottom: rr.bottom - 2.0 }, text);
-                        hits.push((rr, Hit::RegSub(i)));
-                    }
-                    y += 28.0;
-                }
-                for (vi, v) in self.reg_vals.iter().enumerate() {
-                    let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 26.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        let idx = hits.len();
-                        if self.sel_reg_val == Some(vi) {
-                            c.fill(rr, 4.0, sel_bg);
-                        } else if hover == Some(idx) {
-                            c.fill(rr, 4.0, btn_bg);
-                        }
-                        c.text(crate::lang::keep(&v.name), &f_body, Rect { left: rr.left + 10.0, top: rr.top + 4.0, right: rr.left + 210.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(v.kind, &f_sub, Rect { left: rr.left + 216.0, top: rr.top + 5.0, right: rr.left + 318.0, bottom: rr.bottom - 2.0 }, sub);
-                        c.text(&v.data, &f_sub, Rect { left: rr.left + 324.0, top: rr.top + 5.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
-                        hits.push((rr, Hit::RegValSelect(vi)));
-                    }
-                    y += 28.0;
-                }
-            }
-            Page::Devices => {
-                for d in &self.devices {
-                    let rr = Rect { left: list_r.left + 6.0, top: y, right: list_r.right - 6.0, bottom: y + 28.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        c.text(&d.class, &f_sub, Rect { left: rr.left + 10.0, top: rr.top + 6.0, right: rr.left + 170.0, bottom: rr.bottom - 2.0 }, accent);
-                        c.text(crate::lang::keep(&d.name), &f_body, Rect { left: rr.left + 178.0, top: rr.top + 5.0, right: rr.right - 170.0, bottom: rr.bottom - 2.0 }, text);
-                        c.text(&d.mfg, &f_sub, Rect { left: rr.right - 164.0, top: rr.top + 6.0, right: rr.right - 8.0, bottom: rr.bottom - 2.0 }, sub);
-                    }
-                    y += 30.0;
-                }
-            }
-            Page::Disks => {
-                for v in &self.volumes {
-                    let rr = Rect { left: list_r.left + 10.0, top: y, right: list_r.right - 10.0, bottom: y + 68.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
-                        c.fill(rr, 6.0, btn_bg);
-                        c.stroke(rr, 6.0, border, 1.0);
-                        let used = v.total.saturating_sub(v.free);
-                        c.text(&format!("{} ({})  —  {}  [{}]", v.label, v.root.trim_end_matches('\\'), v.kind, v.fs), &f_sec, Rect { left: rr.left + 12.0, top: rr.top + 8.0, right: rr.right - 220.0, bottom: rr.top + 28.0 }, text);
-                        let sz = format!("{} free of {}", fmt_bytes(v.free), fmt_bytes(v.total));
-                        let sw = c.text_w(&sz, &f_sub) + 6.0;
-                        c.text(&sz, &f_sub, Rect { left: rr.right - 12.0 - sw, top: rr.top + 10.0, right: rr.right - 12.0, bottom: rr.top + 28.0 }, sub);
-                        let bar = Rect { left: rr.left + 12.0, top: rr.top + 38.0, right: rr.right - 12.0, bottom: rr.top + 50.0 };
-                        c.fill(bar, 5.0, if dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) });
-                        let frac = (used as f64 / v.total.max(1) as f64).clamp(0.0, 1.0) as f32;
-                        let fw = (bar.right - bar.left) * frac;
-                        if fw > 2.0 {
-                            c.fill(Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom }, 5.0, accent);
+                    match part {
+                        control::Part::Group(name) => c.text(name, &f_sec, Rect { left: rr.left + 2.0, top: rr.top + 4.0, right: rr.right, bottom: rr.bottom }, sub),
+                        control::Part::Entry(i) => {
+                            let it = &control::ITEMS[*i];
+                            let on = hover == Some(hits.len()) || self.chosen == Some(*i);
+                            c.fill(rr, 7.0, if on { btn_hov } else { btn_bg });
+                            c.stroke(rr, 7.0, if self.chosen == Some(*i) { accent } else { border }, if self.chosen == Some(*i) { 1.6 } else { 1.0 });
+                            c.text(it.icon, &f_ico, Rect { left: rr.left + 8.0, top: rr.top, right: rr.left + 38.0, bottom: rr.bottom }, accent);
+                            c.text(it.name, &f_body, Rect { left: rr.left + 44.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, text);
+                            // Only what can be seen can be clicked.
+                            hits.push((Rect { left: rr.left, top: rr.top.max(list_r.top), right: rr.right, bottom: rr.bottom.min(list_r.bottom) }, Hit::Tool(*i)));
                         }
                     }
-                    y += 78.0;
                 }
             }
+            _ => {}
         }
         c.set_clip(None);
 
@@ -397,9 +330,154 @@ impl AppState {
     }
 }
 
-/// Pure native Win32 modal input dialog for editing a registry value (zero PowerShell / zero .NET).
-fn prompt_reg_value(owner: HWND, name: &str, kind: &str, initial: &str) -> Option<String> {
-    crate::app_frame::prompt_text(owner, "Edit Registry Value", &format!("Edit {kind} value for {name}:"), initial)
+/// What a page asked for: questions and other windows, while nothing holds the state.
+fn follow(h: HWND, first: Ask) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let mut ask = first;
+    loop {
+        let (id, text) = match ask {
+            Ask::Nothing => return,
+            Ask::Sure(title, text, id) => {
+                let t = crate::lang::tr;
+                let (a, b) = (to_wide_z(&t(&text)), to_wide_z(&t(&title)));
+                // SAFETY: both texts end with a zero and live for the call.
+                let yes = unsafe { crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) } == IDYES;
+                if !yes {
+                    return;
+                }
+                (id, String::new())
+            }
+            Ask::Text(title, what, now, id) => match crate::app_frame::prompt_text(h, &title, &what, &now) {
+                Some(t) => (id, t),
+                None => return,
+            },
+            Ask::Show(p) => return show(&p),
+            Ask::Copy(s) => {
+                // SAFETY: our own window; the text lives for the call.
+                unsafe { crate::notepad::win::clip_set(h.0, &s) };
+                return;
+            }
+            Ask::Save(name, s) => {
+                if let Some(p) = save_dialog(h, &name) {
+                    let ok = std::fs::write(&p, s).is_ok();
+                    say(h, if ok { "Saved" } else { "The file could not be written" });
+                }
+                return;
+            }
+            Ask::Open(id) => match open_dialog(h) {
+                Some(p) => (id, p.to_string_lossy().into_owned()),
+                None => return,
+            },
+            Ask::Admin => {
+                let page = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.page));
+                let page = match page { Some(Page::Services) => "--page=services", Some(Page::Events) => "--page=events", Some(Page::Environment) => "--page=environment --pc", _ => "--page=regchanges" };
+                let Ok(exe) = std::env::current_exe() else { return };
+                let (f, a) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(page));
+                // SAFETY: the texts live for the call. Windows asks for permission itself.
+                let r = unsafe { ShellExecuteW(Some(h), windows::core::w!("runas"), pcw(&f), pcw(&a), PCWSTR::null(), SW_SHOWNORMAL) };
+                if r.0 as usize > 32 {
+                    // SAFETY: our own window; the new one takes its place.
+                    let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                } else {
+                    say(h, "Permission was not given");
+                }
+                return;
+            }
+        };
+        ask = STATE.with(|c| {
+            let mut b = c.borrow_mut();
+            let Some(st) = b.as_mut() else { return Ask::Nothing };
+            let Some(i) = st.page.part() else { return Ask::Nothing };
+            st.pages[i].answer(id, &text)
+        });
+        // SAFETY: our own window.
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    }
+}
+
+pub(crate) fn save_dialog(owner: HWND, name: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH};
+    let n = to_wide_z(name);
+    // SAFETY: COM calls on the window's own thread; the text lives for the call and the path is freed once.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+        d.SetFileName(pcw(&n)).ok()?;
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s.map(Into::into)
+    }
+}
+
+pub(crate) fn open_dialog(owner: HWND) -> Option<std::path::PathBuf> {
+    open_file(owner, true)
+}
+
+/// Any file, not only `.reg`.
+pub(crate) fn open_any(owner: HWND) -> Option<std::path::PathBuf> {
+    open_file(owner, false)
+}
+
+fn open_file(owner: HWND, reg: bool) -> Option<std::path::PathBuf> {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    // SAFETY: COM calls on the window's own thread; the texts are constants and the path is freed once.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        if reg {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("*.reg"), pszSpec: w!("*.reg") }]).ok()?;
+        }
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s.map(Into::into)
+    }
+}
+
+fn say(h: HWND, s: &str) {
+    let (a, b) = (to_wide_z(&crate::lang::tr(s)), to_wide_z("System Tools"));
+    // SAFETY: both texts end with a zero and live for the call.
+    let _ = unsafe { crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OK) };
+}
+
+/// A folder is opened, a file is shown in its folder.
+fn show(p: &std::path::Path) {
+    if p.is_dir() {
+        let _ = crate::agent::actions::open_folder(&p.to_string_lossy(), crate::agent::actions::Place::Window, None);
+    } else {
+        let _ = crate::agent::actions::reveal(&[p.to_string_lossy().into_owned()]);
+    }
+}
+
+/// Starts a tool. Nothing holds the state meanwhile: Windows may ask for permission first and send messages.
+fn begin(h: HWND, hit: Hit) {
+    let page = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.page));
+    let done = match (hit, page) {
+        (Hit::Tool(i), _) => control::open(i),
+        (Hit::Original, Some(Page::Services)) => control::open_console("services.msc"),
+        (Hit::Original, Some(Page::Events)) => control::open_console("eventvwr.msc"),
+        (Hit::Original, Some(Page::Registry)) => control::open_registry(),
+        (Hit::Original, Some(Page::Environment)) => control::open_environment(),
+        _ => return,
+    };
+    STATE.with(|c| {
+        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+            match done {
+                Err(e) => st.status = e.into(),
+                Ok(()) if st.page == Page::Control => st.status.clear(),
+                Ok(()) => {}
+            }
+        }
+    });
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -408,10 +486,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
@@ -431,7 +509,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -443,7 +521,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = (dpi.max(96) as f32) / 96.0;
                 }
             });
@@ -454,7 +532,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -464,7 +542,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -486,7 +564,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
                     let _ = InvalidateRect(Some(h), None, false);
@@ -497,8 +575,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.scroll = (st.scroll - delta * 64.0).clamp(0.0, st.max_scroll());
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if st.page == Page::Control {
+                        st.scroll = (st.scroll - delta * 64.0).clamp(0.0, st.max_scroll());
+                    } else {
+                        // The part under the mouse moves.
+                        let mut at = windows::Win32::Foundation::POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
+                        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at);
+                        let x = at.x as f32 / st.scale;
+                        let right = !st.hits.iter().any(|(r, k)| matches!(k, Hit::Part(id) if *id >= 1000) && x <= r.right + 8.0);
+                        let i = usize::from(right);
+                        st.ways[i] = (st.ways[i] - delta * 80.0).clamp(0.0, st.tall[i].max(0.0));
+                    }
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -506,128 +594,158 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
-            let mut edit_req: Option<(RegRoot, String, String, String, String)> = None;
+            let mut ask = Ask::Nothing;
+            let mut start: Option<Hit> = None;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
+                            Hit::Nav(Page::Registry) => page_registry::open_editor(""),
                             Hit::Nav(p) => st.load_page(p),
-                            Hit::Refresh => {
-                                let p = st.page;
-                                st.load_page(p);
-                            }
-                            Hit::SvcSelect(i) => st.sel_svc = Some(i),
-                            Hit::SvcStart | Hit::SvcStop => {
-                                let start = st.hits[idx].1 == Hit::SvcStart;
-                                if let Some(i) = st.sel_svc {
-                                    if let Some(s) = st.services.get(i) {
-                                        let nm = s.name.clone();
-                                        match data::control_service(&nm, start) {
-                                            Ok(()) => st.load_page(Page::Services),
-                                            Err(e) => st.status = e,
-                                        }
+                            Hit::Refresh => st.refresh(),
+                            Hit::Part(id) => {
+                                if let Some(i) = st.page.part() {
+                                    ask = st.pages[i].click(id);
+                                    st.ways[1] = 0.0;
+                                    // What was typed belonged to the old list.
+                                    if st.pages[i].forgets(id) {
+                                        st.typed.clear();
+                                        st.pages[i].typed("");
                                     }
                                 }
                             }
-                            Hit::SvcMode(mode) => {
-                                if let Some(i) = st.sel_svc {
-                                    if let Some(s) = st.services.get(i) {
-                                        let nm = s.name.clone();
-                                        match data::set_service_start_type(&nm, mode) {
-                                            Ok(()) => {
-                                                st.status = format!("Updated startup type for {nm}");
-                                            }
-                                            Err(e) => st.status = e,
-                                        }
-                                    }
-                                }
-                            }
-                            Hit::EvChannel(ch) => {
-                                st.ev_channel = ch;
-                                st.load_page(Page::Events);
-                            }
-                            Hit::EvFilter(f) => {
-                                st.ev_filter = f;
-                                st.scroll = 0.0;
-                            }
-                            Hit::RegRootBtn(r) => {
-                                st.reg_root = r;
-                                st.reg_path.clear();
-                                st.sel_reg_val = None;
-                                st.load_page(Page::Registry);
-                            }
-                            Hit::RegUp => {
-                                if let Some(pos) = st.reg_path.rfind('\\') {
-                                    st.reg_path.truncate(pos);
-                                } else {
-                                    st.reg_path.clear();
-                                }
-                                st.sel_reg_val = None;
-                                st.load_page(Page::Registry);
-                            }
-                            Hit::RegSub(i) => {
-                                if let Some(name) = st.reg_subs.get(i).cloned() {
-                                    if st.reg_path.is_empty() {
-                                        st.reg_path = name;
-                                    } else {
-                                        st.reg_path.push('\\');
-                                        st.reg_path.push_str(&name);
-                                    }
-                                    st.sel_reg_val = None;
-                                    st.load_page(Page::Registry);
-                                }
-                            }
-                            Hit::RegValSelect(i) => st.sel_reg_val = Some(i),
-                            Hit::RegEditVal => {
-                                if let Some(vi) = st.sel_reg_val {
-                                    if let Some(v) = st.reg_vals.get(vi) {
-                                        let init = if v.kind == "REG_DWORD" {
-                                            v.data.split_whitespace().next().unwrap_or(&v.data).to_string()
-                                        } else {
-                                            v.data.clone()
-                                        };
-                                        edit_req = Some((
-                                            st.reg_root,
-                                            st.reg_path.clone(),
-                                            v.name.clone(),
-                                            v.kind.to_string(),
-                                            init,
-                                        ));
-                                    }
-                                } else {
-                                    st.status = "Select a registry value row first".into();
-                                }
-                            }
+                            h @ (Hit::Tool(_) | Hit::Original) => start = Some(h),
                         }
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
             });
-            if let Some((root, path, name, kind, init)) = edit_req {
-                if let Some(new_val) = prompt_reg_value(h, &name, &kind, &init) {
-                    let res = data::set_registry_value(root, &path, &name, &kind, &new_val);
-                    STATE.with(|c| {
-                        if let Some(st) = c.borrow_mut().as_mut() {
-                            match res {
-                                Ok(()) => {
-                                    st.load_page(Page::Registry);
-                                    st.status = format!("Updated {name}");
-                                }
-                                Err(e) => st.status = e,
-                            }
-                            let _ = InvalidateRect(Some(h), None, false);
-                        }
-                    });
-                }
+            if let Some(hit) = start {
+                begin(h, hit);
+            }
+            follow(h, ask);
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
+            // The row is chosen first, as in Windows; then its menu.
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let items = STATE.with(|c| {
+                let mut b = c.try_borrow_mut().ok()?;
+                let st = b.as_mut()?;
+                let Hit::Part(id @ 1000..) = st.hits[st.hit_at(px / st.scale, py / st.scale)?].1 else { return None };
+                let i = st.page.part()?;
+                st.pages[i].click(id);
+                st.ways[1] = 0.0;
+                Some(st.pages[i].menu())
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            let Some(items) = items.filter(|i| !i.is_empty()) else { return LRESULT(0) };
+            let mut at = windows::Win32::Foundation::POINT::default();
+            let _ = GetCursorPos(&mut at);
+            crate::app_frame::menu_theme(want_dark());
+            let Ok(m) = CreatePopupMenu() else { return LRESULT(0) };
+            for (text, id, on) in items {
+                let t = to_wide_z(&crate::lang::tr(text));
+                let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id as usize, pcw(&t));
+            }
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, h, None).0 as u32;
+            let _ = DestroyMenu(m);
+            if id != 0 {
+                let ask = STATE.with(|c| {
+                    let mut b = c.try_borrow_mut().ok()?;
+                    let st = b.as_mut()?;
+                    let i = st.page.part()?;
+                    Some(st.pages[i].click(id))
+                });
+                let _ = InvalidateRect(Some(h), None, false);
+                follow(h, ask.unwrap_or(Ask::Nothing));
             }
             return LRESULT(0);
         }
+        ui::WM_NEWS => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.pages.iter_mut().for_each(|p| p.news());
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CHAR => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    match char::from_u32(wp.0 as u32) {
+                        Some('\u{8}') => drop(st.typed.pop()),
+                        Some('\u{7f}') => st.typed.clear(), // Ctrl+Backspace
+                        Some(k) if !k.is_control() && st.typed.chars().count() < 40 && !(k == ' ' && st.typed.is_empty()) => st.typed.push(k),
+                        _ => return,
+                    }
+                    st.scroll = 0.0;
+                    st.status.clear();
+                    if let Some(i) = st.page.part() {
+                        st.pages[i].typed(&st.typed);
+                        st.ways[0] = 0.0;
+                    } else {
+                        st.chosen = if st.typed.is_empty() { None } else { control::found(&st.typed).first().copied() };
+                    }
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
         WM_KEYDOWN => {
+            let key = VIRTUAL_KEY(wp.0 as u16);
+            let mut start = None;
+            let used = STATE.with(|c| {
+                let mut b = c.borrow_mut();
+                let Some(st) = b.as_mut() else { return false };
+                if let Some(i) = st.page.part() {
+                    match key {
+                        VK_UP => st.pages[i].step(-1),
+                        VK_DOWN => st.pages[i].step(1),
+                        VK_ESCAPE => {
+                            st.typed.clear();
+                            st.pages[i].typed("");
+                        }
+                        _ => return false,
+                    }
+                    let _ = InvalidateRect(Some(h), None, false);
+                    return true;
+                }
+                let (dx, dy) = match key {
+                    VK_LEFT => (-1, 0),
+                    VK_RIGHT => (1, 0),
+                    VK_UP => (0, -1),
+                    VK_DOWN => (0, 1),
+                    VK_RETURN => {
+                        start = st.chosen;
+                        return start.is_some();
+                    }
+                    VK_ESCAPE => {
+                        st.typed.clear();
+                        st.chosen = None;
+                        (0, 0)
+                    }
+                    _ => return false,
+                };
+                if (dx, dy) != (0, 0) {
+                    let (places, _) = st.tools();
+                    st.chosen = control::step(&places, st.chosen, dx, dy);
+                    st.show_chosen();
+                }
+                let _ = InvalidateRect(Some(h), None, false);
+                true
+            });
+            if let Some(i) = start {
+                begin(h, Hit::Tool(i));
+            }
+            if used {
+                return LRESULT(0);
+            }
             if wp.0 as u16 == VK_F5.0 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
-                        let p = st.page;
-                        st.load_page(p);
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.refresh();
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 });
@@ -649,6 +767,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 pub fn run() -> i32 {
+    // Older versions of AetherRS ask for these two pages: Windows' own tools do that job.
+    for (page, msc) in [("--page=devmgmt", "devmgmt.msc"), ("--page=diskmgmt", "diskmgmt.msc")] {
+        if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case(page)) {
+            return i32::from(control::open_console(msc).is_err());
+        }
+    }
+    if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--page=regedit")) {
+        return regedit::run();
+    }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -700,12 +827,12 @@ pub fn run() -> i32 {
     unsafe { let _ = GetClientRect(hwnd, &mut cr); }
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
 
-    let mut start_page = Page::Services;
+    let mut start_page = Page::Control;
     for a in std::env::args().skip(1) {
         if a.eq_ignore_ascii_case("--page=events") { start_page = Page::Events; }
-        else if a.eq_ignore_ascii_case("--page=regedit") { start_page = Page::Registry; }
-        else if a.eq_ignore_ascii_case("--page=devmgmt") { start_page = Page::Devices; }
-        else if a.eq_ignore_ascii_case("--page=diskmgmt") { start_page = Page::Disks; }
+        else if a.eq_ignore_ascii_case("--page=regchanges") { start_page = Page::Registry; }
+        else if a.eq_ignore_ascii_case("--page=services") { start_page = Page::Services; }
+        else if a.eq_ignore_ascii_case("--page=environment") { start_page = Page::Environment; }
     }
 
     let mut st = Box::new(AppState {
@@ -716,18 +843,13 @@ pub fn run() -> i32 {
         w: (cr.right as f32 / wdpi).max(1.0),
         h: (cr.bottom as f32 / wdpi).max(1.0),
         page: start_page,
-        services: Vec::new(),
-        sel_svc: None,
-        ev_channel: 0,
-        ev_filter: 0,
-        events: Vec::new(),
-        reg_root: RegRoot::Hkcu,
-        reg_path: "Software\\AetherRS".into(),
-        reg_subs: Vec::new(),
-        reg_vals: Vec::new(),
-        sel_reg_val: None,
-        devices: Vec::new(),
-        volumes: Vec::new(),
+        pages: [Box::<page_services::Page>::default(), Box::<page_events::Page>::default(), Box::<page_registry::Page>::default(), Box::<page_env::Page>::default()],
+        opened: [false; 4],
+        ways: [0.0; 2],
+        tall: [0.0; 2],
+        list: String::new(),
+        typed: String::new(),
+        chosen: None,
         status: String::new(),
         scroll: 0.0,
         hover: None,
@@ -738,6 +860,7 @@ pub fn run() -> i32 {
     st.load_page(start_page);
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
+    crate::app_frame::follow_title(hwnd, "System Tools");
     if !restore_window(hwnd, "AdminWindow") {
         crate::app_frame::show_first(hwnd);
     }
