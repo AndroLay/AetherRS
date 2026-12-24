@@ -14,7 +14,7 @@ use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRES
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
-    DeleteObject, EndPaint, ExcludeClipRect, GetDC, RestoreDC, SaveDC, InvalidateRect, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, HALFTONE,
+    DeleteObject, EndPaint, GdiFlush, ExcludeClipRect, GetDC, RestoreDC, SaveDC, InvalidateRect, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, HALFTONE,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::Graphics::Imaging::{
@@ -61,7 +61,7 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
     Pen,
     Highlighter,
@@ -71,7 +71,7 @@ enum Tool {
     PickColor,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     NewCapture,
     CaptureWindow,
@@ -229,7 +229,7 @@ fn load_image_wic(path: &Path) -> Option<ImageBuf> {
     let frame = unsafe { dec.GetFrame(0) }.ok()?;
     let (mut w, mut h) = (0u32, 0u32);
     unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 {
         return None;
     }
     let src: &IWICBitmapSource = &frame;
@@ -758,13 +758,13 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
 
         let dark = self.dark;
         let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let bar = if dark { rgba(36, 36, 42, 0.88) } else { rgba(248, 248, 250, 0.92) };
+        let bar = if dark { rgba(255, 255, 255, 0.055) } else { rgba(248, 248, 250, 0.92) };
         let border = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.09) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
@@ -883,7 +883,7 @@ impl AppState {
         // Landing state when no image is loaded
         if self.img.is_none() {
             let card = Rect { left: (self.w - 420.0) * 0.5, top: (self.h - 150.0) * 0.5, right: (self.w + 420.0) * 0.5, bottom: (self.h + 150.0) * 0.5 };
-            c.fill(card, 10.0, if dark { rgba(40, 40, 46, 0.78) } else { rgba(255, 255, 255, 0.86) });
+            c.fill(card, 10.0, if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.86) });
             c.stroke(card, 10.0, border, 1.0);
             c.text("Snipping Tool", &f_h1, Rect { left: card.left + 16.0, top: card.top + 32.0, right: card.right - 16.0, bottom: card.top + 62.0 }, text);
             c.text("Press New to capture your screen,", &f_hint, Rect { left: card.left + 16.0, top: card.top + 70.0, right: card.right - 16.0, bottom: card.top + 90.0 }, sub);
@@ -932,7 +932,7 @@ impl AppState {
             // SAFETY: only narrows what this paint may touch; restored right after.
             unsafe { ExcludeClipRect(hdc, at(r.left), at(r.top), at(r.right), at(r.bottom)) };
         }
-        c.blit(hdc);
+        c.blit_with(hdc, &self.hits);
         // SAFETY: gives back the state saved above.
         let _ = unsafe { RestoreDC(hdc, saved) };
         let marked = self.marked();
@@ -959,25 +959,30 @@ impl AppState {
                 // 1:1: copy pixels exactly instead of resampling by a rounding pixel.
                 (dw, dh) = (img.w, img.h);
             }
+            // The window is see-through where a pixel has no alpha, and GDI writes none when it scales: the picture was
+            // mixed with the backdrop, so on a light theme only gray was left. Scaled beside, made opaque, then shown.
+            let mut own = bi;
+            (own.bmiHeader.biWidth, own.bmiHeader.biHeight) = (dw, -dh);
+            // SAFETY: a bitmap of our own as large as the header says; everything is given back.
             unsafe {
-                // HALFTONE averages pixels when shrinking; the default mode drops them (jagged, blurry text).
-                let _ = SetStretchBltMode(hdc, HALFTONE);
-                let _ = SetBrushOrgEx(hdc, 0, 0, None);
-                StretchDIBits(
-                    hdc,
-                    dx,
-                    dy,
-                    dw,
-                    dh,
-                    0,
-                    0,
-                    img.w,
-                    img.h,
-                    Some(marked.as_ref().unwrap_or(&img.px).as_ptr() as *const c_void),
-                    &bi,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
+                let mem = CreateCompatibleDC(Some(hdc));
+                let mut bits: *mut c_void = std::ptr::null_mut();
+                if let Ok(bmp) = CreateDIBSection(Some(mem), &own, DIB_RGB_COLORS, &mut bits, None, 0) {
+                    let old = SelectObject(mem, bmp.into());
+                    // HALFTONE averages pixels when shrinking; the default mode drops them (jagged, blurry text).
+                    let _ = SetStretchBltMode(mem, HALFTONE);
+                    let _ = SetBrushOrgEx(mem, 0, 0, None);
+                    let src = marked.as_ref().unwrap_or(&img.px).as_ptr() as *const c_void;
+                    StretchDIBits(mem, 0, 0, dw, dh, 0, 0, img.w, img.h, Some(src), &bi, DIB_RGB_COLORS, SRCCOPY);
+                    let _ = GdiFlush();
+                    for p in std::slice::from_raw_parts_mut(bits.cast::<u32>(), dw as usize * dh as usize) {
+                        *p |= 0xFF00_0000;
+                    }
+                    let _ = BitBlt(hdc, dx, dy, dw, dh, Some(mem), 0, 0, SRCCOPY);
+                    SelectObject(mem, old);
+                    let _ = DeleteObject(bmp.into());
+                }
+                let _ = DeleteDC(mem);
             }
         }
     }
@@ -1002,10 +1007,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
@@ -1021,7 +1026,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                 }
@@ -1033,7 +1038,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = (dpi.max(96) as f32) / 96.0;
                 }
             });
@@ -1049,7 +1054,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let p = PathBuf::from(String::from_utf16_lossy(&buf[..got]));
                 if let Some(img) = load_image_wic(&p) {
                     STATE.with(|c| {
-                        if let Some(st) = c.borrow_mut().as_mut() {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                             st.set_image(img, &format!("Opened {}", p.display()));
                             let _ = InvalidateRect(Some(h), None, false);
                         }
@@ -1062,7 +1067,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -1072,7 +1077,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
                     if st.drawing {
                         if let Some((ix, iy)) = st.dip_to_img(dx, dy) {
@@ -1149,7 +1154,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     if st.hover.is_some() {
                         st.hover = None;
@@ -1163,7 +1168,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             let mut deferred_hit: Option<Hit> = None;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
                     if let Some(idx) = st.hit_at(dx, dy) {
                         let hit = st.hits[idx].1;
@@ -1261,10 +1266,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some(hit) = deferred_hit {
                 match hit {
                     Hit::NewCapture => {
-                        let dsec = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.delay_sec));
+                        let dsec = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.delay_sec));
                         if let Some(img) = capture_screen_buf(h, dsec) {
                             STATE.with(|c| {
-                                if let Some(st) = c.borrow_mut().as_mut() {
+                                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                     let dims = format!("Captured {} x {} px", img.w, img.h);
                                     st.set_image(img, &dims);
                                     let _ = InvalidateRect(Some(h), None, false);
@@ -1276,7 +1281,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let wins = list_capturable_windows(h);
                         if wins.is_empty() {
                             STATE.with(|c| {
-                                if let Some(st) = c.borrow_mut().as_mut() {
+                                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                     st.status = "No other visible windows found to capture".into();
                                     let _ = InvalidateRect(Some(h), None, false);
                                 }
@@ -1297,18 +1302,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             let _ = DestroyMenu(menu);
                             if picked > 0 && picked <= wins.len() {
                                 let (target, ref title) = wins[picked - 1];
-                                let dsec = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.delay_sec));
+                                let dsec = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.delay_sec));
                                 if let Some(img) = capture_window_buf(target, dsec) {
                                     let msg = format!("Captured window \"{}\" ({} x {} px)", title, img.w, img.h);
                                     STATE.with(|c| {
-                                        if let Some(st) = c.borrow_mut().as_mut() {
+                                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                             st.set_image(img, &msg);
                                             let _ = InvalidateRect(Some(h), None, false);
                                         }
                                     });
                                 } else {
                                     STATE.with(|c| {
-                                        if let Some(st) = c.borrow_mut().as_mut() {
+                                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                             st.status = "Could not capture selected window".into();
                                             let _ = InvalidateRect(Some(h), None, false);
                                         }
@@ -1321,7 +1326,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         if let Some(p) = pick_open(h) {
                             if let Some(img) = load_image_wic(&p) {
                                 STATE.with(|c| {
-                                    if let Some(st) = c.borrow_mut().as_mut() {
+                                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                         st.set_image(img, &format!("Opened {}", p.display()));
                                         let _ = InvalidateRect(Some(h), None, false);
                                     }
@@ -1332,7 +1337,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     Hit::Save => {
                         if let Some(p) = pick_save(h) {
                             STATE.with(|c| {
-                                if let Some(st) = c.borrow_mut().as_mut() {
+                                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                                     if let Some(img) = &st.img {
                                         if save_png_wic(&p, img) {
                                             st.status = format!("Saved {}", p.display());
@@ -1350,7 +1355,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONUP => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.drawing || st.selecting {
                         st.drawing = false;
                         st.selecting = false;
@@ -1393,7 +1398,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if ctrl && vk == b'Z' as u16 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.text_off();
                         if let (Some(prev), Some(img)) = (st.undo.pop(), st.img.as_mut()) {
                             img.px = prev;
@@ -1415,7 +1420,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let hex = format!("#{r:02X}{g:02X}{b:02X}");
                     let _ = copy_text_to_clipboard(h, &hex);
                     STATE.with(|c| {
-                        if let Some(st) = c.borrow_mut().as_mut() {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                             st.status = format!("Screen color {hex}  RGB({r}, {g}, {b}) — copied");
                             let _ = InvalidateRect(Some(h), None, false);
                         }
@@ -1424,7 +1429,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             } else if ctrl && vk == b'C' as u16 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if let Some(img) = &st.img {
                             if copy_image_to_clipboard(h, img) {
                                 st.status = "Copied to clipboard".into();
@@ -1440,7 +1445,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             // SAFETY: the box made by the reading thread; this message is its only owner.
             let res = Box::from_raw(lp.0 as *mut Result<Vec<ocr::Word>, String>);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.words_ready(wp.0 as u32, *res);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -1575,6 +1580,7 @@ pub fn run() -> i32 {
     }
 
     STATE.with(|c| *c.borrow_mut() = Some(st));
+    crate::app_frame::follow_title(hwnd, "Snipping Tool");
     if !restore_window(hwnd, "SnipWindow") {
         crate::app_frame::show_first(hwnd);
     }
