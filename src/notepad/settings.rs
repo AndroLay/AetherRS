@@ -1,6 +1,6 @@
-//! Pengaturan sebagai pop-up di tengah jendela: navigasi kiri dan kartu pengaturan kanan.
-//! Kontrol mendaftarkan `Hit::Ctl(id)`, navigasi `Hit::Nav(i)`. Nilai dibaca dari `Config`
-//! yang aktif; setiap perubahan ditulis ke notepad.ini lewat `config::set`, lalu dimuat ulang.
+//! Settings as a pop-up in the middle of the window: navigation on the left, cards on the right. Controls register
+//! `Hit::Ctl(id)`, the navigation `Hit::Nav(i)`. Values come from the active `Config`; every change is written to
+//! notepad.ini through `config::set` and loaded again.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -12,9 +12,9 @@ use crate::notepad::icons::{self, Kind};
 use crate::notepad::win;
 
 pub const CTL_THEME: u8 = 1;
-/// Dropdown preset warna (mengisi mode Custom).
+/// Dropdown of color presets (fills the Custom mode).
 pub const CTL_PRESET: u8 = 2;
-/// Lima swatch aksen memakai id `CTL_ACCENT0 + i`.
+/// The five accent swatches use the ids `CTL_ACCENT0 + i`.
 pub const CTL_ACCENT0: u8 = 10;
 pub const CTL_FONT: u8 = 20;
 pub const CTL_SIZE_DN: u8 = 21;
@@ -26,10 +26,10 @@ pub const CTL_AUTOSAVE: u8 = 26;
 pub const CTL_WRAP: u8 = 27;
 pub const CTL_NUMBERS: u8 = 28;
 
-/// Label item navigasi. Urutannya sama dengan indeks `App.nav`.
+/// Labels of the navigation, in the order of `App.nav`.
 pub const NAV: [&str; 5] = ["Appearance", "Editor", "Preview", "Shortcuts", "Config File"];
 const ACCENTS: [u32; 5] = [0x4CA3FF, 0xA78BFA, 0x34D399, 0xFB923C, 0xF472B6];
-/// Preset warna untuk mode Custom: (nama, ed_bg, ed_fg, pv_bg, pv_fg, accent).
+/// Color presets for the Custom mode: (name, ed_bg, ed_fg, pv_bg, pv_fg, accent).
 const PRESETS: &[(&str, u32, u32, u32, u32, u32)] = &[
     ("Obsidian Dark", 0x1E1E22, 0xDDDDE3, 0x1E1E22, 0xDDDDE3, 0x7C6AF7),
     ("Nord Frost", 0x2E3440, 0xECEFF4, 0x2E3440, 0xE5E9F0, 0x88C0D0),
@@ -58,7 +58,7 @@ const PRESETS: &[(&str, u32, u32, u32, u32, u32)] = &[
     ("Night Owl", 0x011627, 0xD6DEEB, 0x011627, 0xD6DEEB, 0x82AAFF),
 ];
 
-/// Keluarga tema di Settings: nama dan indeks preset anggotanya (urutan = urutan varian).
+/// Theme families in Settings: name and preset indices (in the order of the variants).
 const FAMILIES: &[(&str, &[usize])] = &[
     ("Catppuccin", &[11, 10, 9, 8]),
     ("Rose Pine", &[18, 19, 7]),
@@ -82,7 +82,7 @@ const FAMILIES: &[(&str, &[usize])] = &[
 const FIXED: usize = 3;
 const FAMILY_SLOTS: usize = FIXED + FAMILIES.len();
 
-/// Nama slot `s`.
+/// The name of slot `s`.
 fn slot_name(s: usize) -> &'static str {
     match s {
         0 => "Like AetherRS",
@@ -92,7 +92,7 @@ fn slot_name(s: usize) -> &'static str {
     }
 }
 
-/// Jumlah varian pada slot `s`. Dark Mica dan Light Mica hanya punya satu.
+/// Number of variants in slot `s`. Dark Mica and Light Mica only have one.
 fn slot_variants(s: usize) -> usize {
     if s < FIXED {
         1
@@ -101,7 +101,7 @@ fn slot_variants(s: usize) -> usize {
     }
 }
 
-/// Pilihan tema (format `choice_label`) untuk slot `s` dan varian `v`.
+/// The theme choice (as in `choice_label`) for slot `s` and variant `v`.
 fn slot_choice(s: usize, v: usize) -> usize {
     if s < FIXED {
         s
@@ -110,7 +110,7 @@ fn slot_choice(s: usize, v: usize) -> usize {
     }
 }
 
-/// Slot dan varian dari pilihan tema `i`.
+/// Slot and variant of theme choice `i`.
 fn choice_slot(i: usize) -> (usize, usize) {
     if i < FIXED {
         return (i, 0);
@@ -122,7 +122,7 @@ fn choice_slot(i: usize) -> (usize, usize) {
         .unwrap_or((0, 0))
 }
 
-/// Nama varian `v` pada slot `s` tanpa awalan keluarga, mis. "Mocha" dari "Catppuccin Mocha".
+/// Name of variant `v` in slot `s` without the family, e.g. "Mocha" from "Catppuccin Mocha".
 fn variant_name(s: usize, v: usize) -> &'static str {
     if s < FIXED {
         return slot_name(s);
@@ -131,10 +131,10 @@ fn variant_name(s: usize, v: usize) -> &'static str {
     full.strip_prefix(slot_name(s)).map(str::trim).filter(|x| !x.is_empty()).unwrap_or(full)
 }
 
-/// Jumlah pilihan di pemilih tema: Dark, Light, lalu semua preset.
+/// Number of choices in the theme picker: Dark, Light, then every preset.
 pub const CHOICES: usize = FIXED + PRESETS.len();
 
-/// Nama dan keterangan pilihan tema `i` (0 Dark, 1 Light, sisanya preset Custom).
+/// Name and description of theme choice `i` (0 Dark, 1 Light, the rest are Custom presets).
 pub fn choice_label(i: usize) -> (String, String) {
     match i {
         0 => ("Like AetherRS".into(), "light or dark, your accent color".into()),
@@ -148,15 +148,15 @@ pub fn choice_label(i: usize) -> (String, String) {
     }
 }
 
-/// Latar tergolong gelap bila luminansi (bobot 299/587/114) <= 128.
+/// A background counts as dark when its luminance (weights 299/587/114) is <= 128.
 fn is_dark(c: u32) -> bool {
     let (r, g, b) = ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
     (r * 299 + g * 587 + b * 114) / 1000 <= 128
 }
 
-/// Terapkan preset `k` (indeks ke PRESETS) sebagai tema Custom, ditulis ke berkas.
+/// Uses preset `k` (index into PRESETS) as the Custom theme and writes it to the file.
 pub fn write_preset(app: &mut App, k: usize) {
-    // Nilai diambil dulu; set_cfg memuat ulang Config.
+    // Take the values first; set_cfg loads the Config again.
     let (_, ed_bg, ed_fg, pv_bg, pv_fg, accent) = PRESETS[k];
     app.set_cfg("ui", "theme", config::theme_key(ThemeKind::Custom));
     app.set_cfg("editor", "background", &config::hex(ed_bg));
@@ -166,7 +166,7 @@ pub fn write_preset(app: &mut App, k: usize) {
     app.set_cfg("ui", "accent", &config::hex(accent));
 }
 
-/// Tulis pilihan tema `i` (format `choice_label`) ke berkas.
+/// Writes theme choice `i` (as in `choice_label`) to the file.
 pub fn commit_choice(app: &mut App, i: usize) {
     match i {
         0 => app.set_cfg("ui", "theme", config::theme_key(ThemeKind::Auto)),
@@ -176,7 +176,7 @@ pub fn commit_choice(app: &mut App, i: usize) {
     }
 }
 
-/// Warna kecil untuk pratinjau pilihan: (latar editor, teks, aksen).
+/// Small colors that show a choice: (editor background, text, accent).
 pub fn choice_swatch(i: usize) -> (u32, u32, u32) {
     match i {
         0 => {
@@ -192,7 +192,7 @@ pub fn choice_swatch(i: usize) -> (u32, u32, u32) {
     }
 }
 
-/// Konfigurasi `base` dengan pilihan tema `i`. Tidak ditulis ke berkas; dipakai untuk pratinjau.
+/// The settings `base` with theme choice `i`. Not written to the file; used for the preview.
 pub fn choice_cfg(base: &Config, i: usize) -> Config {
     let mut c = base.clone();
     match i {
@@ -212,7 +212,7 @@ pub fn choice_cfg(base: &Config, i: usize) -> Config {
     c
 }
 
-/// Indeks pilihan yang sedang aktif untuk `c`. Custom yang tidak cocok dengan preset memakai 0.
+/// Index of the current choice for `c`. Custom colors that match no preset give 0.
 pub fn current_choice(c: &Config) -> usize {
     match c.theme {
         ThemeKind::Auto => 0,
@@ -237,21 +237,21 @@ const KEYS: [(&str, &str); 13] = [
     ("Redo", "Ctrl+Y"),
     ("Settings", "Ctrl+,"),
 ];
-/// Flag DrawText: kiri, tengah vertikal, satu baris, tanpa awalan '&'.
+/// DrawText flags: left, vertically centered, one line, no '&' prefix.
 const LEFT_VC: u32 = 4 | 32 | 2048;
-/// Flag DrawText: kanan, tengah vertikal, satu baris.
+/// DrawText flags: right, vertically centered, one line.
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
-/// Flag DrawText: tengah, tengah vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
-/// Tambahan flag DT_END_ELLIPSIS.
+/// Also DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
-/// Tinggi satu baris pengaturan (piksel logis).
+/// Height of one row of settings (logical pixels).
 const RH: i32 = 60;
 const PAD_MAX: i32 = 48;
 const SIZE_MIN: i32 = 8;
 const SIZE_MAX: i32 = 32;
 
-/// Persegi berpusat di `r` dengan sisi `s`.
+/// A square with side `s`, centered in `r`.
 fn sq(r: R, s: i32) -> R {
     let cx = (r.l + r.r) / 2;
     let cy = (r.t + r.b) / 2;
@@ -267,7 +267,7 @@ fn theme_label(t: &ThemeKind) -> &'static str {
     }
 }
 
-/// Tema berikutnya: Dark -> Light -> Custom -> Dark.
+/// The next theme: Dark -> Light -> Custom -> Dark.
 pub fn next_theme(t: &ThemeKind) -> ThemeKind {
     match t {
         ThemeKind::Auto => ThemeKind::Dark,
@@ -277,8 +277,8 @@ pub fn next_theme(t: &ThemeKind) -> ThemeKind {
     }
 }
 
-/// Indeks preset yang warnanya cocok dengan mode Custom saat ini. None bila tidak cocok.
-/// Aksen tidak ikut dicek, karena aksen bisa diubah terpisah.
+/// Index of the preset whose colors match the Custom mode now, or None. The accent isn't compared, because it can be
+/// changed separately.
 fn preset_index(c: &Config) -> Option<usize> {
     if c.theme != ThemeKind::Custom {
         return None;
@@ -288,12 +288,12 @@ fn preset_index(c: &Config) -> Option<usize> {
         .position(|p| p.1 == c.ed_bg && p.2 == c.ed_fg && p.3 == c.pv_bg && p.4 == c.pv_fg)
 }
 
-/// Kontrol `w` x `h` rata kanan di dalam baris `r`, dipusatkan vertikal.
+/// A control of `w` x `h` at the right of row `r`, vertically centered.
 fn ctl(cx: &Ctx, r: R, w: i32, h: i32) -> R {
     R::at(r.r - px(cx.dpi, 16) - w, r.t + (r.h() - h) / 2, w, h)
 }
 
-/// Tombol teks membulat. Sorotan saat kursor di atasnya.
+/// Rounded text button, highlighted under the pointer.
 fn button(cx: &mut Ctx, f: HFONT, r: R, text: &str, id: u8, hover: Option<Hit>) {
     let h = Hit::Ctl(id);
     let th = cx.th;
@@ -303,7 +303,7 @@ fn button(cx: &mut Ctx, f: HFONT, r: R, text: &str, id: u8, hover: Option<Hit>) 
     cx.hit(r, h);
 }
 
-/// Dropdown: nilai di kiri dan panah bawah di kanan. Klik mengganti nilai (lihat `settings_click`).
+/// Dropdown: value on the left, arrow on the right. A click changes the value (see `settings_click`).
 fn dropdown(cx: &mut Ctx, f: HFONT, r: R, text: &str, id: u8, hover: Option<Hit>) {
     let dpi = cx.dpi;
     let th = cx.th;
@@ -317,7 +317,7 @@ fn dropdown(cx: &mut Ctx, f: HFONT, r: R, text: &str, id: u8, hover: Option<Hit>
     cx.hit(r, h);
 }
 
-/// Stepper "- nilai +" rata kanan di baris `row_r`. Tombol `dn` dan `up` mengubah nilai.
+/// Stepper "- value +" at the right of row `row_r`. The buttons `dn` and `up` change the value.
 fn stepper(cx: &mut Ctx, f: HFONT, row_r: R, value: &str, dn: u8, up: u8, hover: Option<Hit>) {
     let dpi = cx.dpi;
     let bw = px(dpi, 28);
@@ -333,7 +333,7 @@ fn stepper(cx: &mut Ctx, f: HFONT, row_r: R, value: &str, dn: u8, up: u8, hover:
     button(cx, f, up_r, "+", up, hover);
 }
 
-/// Saklar on/off berbentuk pil. Seluruh pil adalah hit `Hit::Ctl(id)`.
+/// On/off switch. All of it is the hit `Hit::Ctl(id)`.
 fn toggle(cx: &mut Ctx, r: R, on: bool, id: u8) {
     let dpi = cx.dpi;
     let th = cx.th;
@@ -345,7 +345,7 @@ fn toggle(cx: &mut Ctx, r: R, on: bool, id: u8) {
     cx.hit(tr, Hit::Ctl(id));
 }
 
-/// Penggeser nilai 0..=`max` di persegi `r`. Seluruh `r` adalah hit `Hit::Ctl(id)`.
+/// Slider for 0..=`max` in `r`. All of `r` is the hit `Hit::Ctl(id)`.
 fn slider(cx: &mut Ctx, r: R, v: i32, max: i32, id: u8) {
     let dpi = cx.dpi;
     let th = cx.th;
@@ -359,7 +359,7 @@ fn slider(cx: &mut Ctx, r: R, v: i32, max: i32, id: u8) {
     cx.hit(r, Hit::Ctl(id));
 }
 
-/// Lima swatch aksen rata kanan di baris `r`. Swatch yang sama dengan `cur` diberi cincin.
+/// Five accent swatches at the right of row `r`. The one equal to `cur` has a ring.
 fn swatches(cx: &mut Ctx, r: R, cur: u32) {
     let dpi = cx.dpi;
     let th = cx.th;
@@ -379,47 +379,47 @@ fn swatches(cx: &mut Ctx, r: R, cur: u32) {
     }
 }
 
-/// Satu kontrol di dalam entri katalog. Nilai disimpan di sini agar bisa digambar dan diaktifkan lewat keyboard.
+/// One control in the list. Its value is kept here, so that it can be drawn and used from the keyboard.
 #[derive(Clone)]
 pub enum Ctrl {
-    /// Dropdown: id kontrol dan teks nilai.
+    /// Dropdown: control id and value text.
     Drop(u8, String),
-    /// Stepper: id turun, id naik, teks nilai.
+    /// Stepper: id down, id up, value text.
     Step(u8, u8, String),
-    /// Slider padding dengan nilai sekarang.
+    /// Padding slider with its current value.
     Slide(i32),
-    /// Saklar: id dan nilai.
+    /// Switch: id and value.
     Toggle(u8, bool),
-    /// Tombol teks: id dan label.
+    /// Text button: id and label.
     Button(u8, &'static str),
-    /// Deretan swatch aksen dengan warna terpilih.
+    /// A row of accent swatches with the chosen color.
     Swatch(u32),
-    /// Nilai teks rata kanan, tidak bisa diubah.
+    /// A text value on the right that can't be changed.
     Value(String),
-    /// Hanya keterangan.
+    /// Only a description.
     Info,
 }
 
-/// Satu pengaturan. Katalog ini sumber tunggal untuk daftar, pencarian, dan indikator "Modified".
+/// One setting. This list is the only source for the page, the search and the "Modified" mark.
 #[derive(Clone)]
 pub struct Entry {
     pub cat: u8,
     pub title: &'static str,
     pub hint: String,
-    /// Berbeda dari nilai bawaan `Config::default()`.
+    /// Different from `Config::default()`.
     pub modified: bool,
     pub ctrl: Ctrl,
-    /// Tinggi baris dalam px logis (96 DPI).
+    /// Row height in logical px (96 DPI).
     pub h: i32,
 }
 
 fn entry(cat: u8, title: &'static str, hint: &str, modified: bool, ctrl: Ctrl) -> Entry {
-    // Baris shortcut tanpa keterangan dibuat lebih pendek.
+    // Shortcut rows without a description are lower.
     let h = if hint.is_empty() { 34 } else { RH };
     Entry { cat, title, hint: hint.to_string(), modified, ctrl, h }
 }
 
-/// Semua pengaturan dari `cfg`, urut sesuai `NAV`.
+/// Every setting of `cfg`, in the order of `NAV`.
 pub fn entries(cfg: &Config) -> Vec<Entry> {
     let d = Config::default();
     let (s, sv) = choice_slot(current_choice(cfg));
@@ -435,7 +435,8 @@ pub fn entries(cfg: &Config) -> Vec<Entry> {
         entry(2, "Show preview", "Split view with rendered Markdown (Ctrl+Shift+M)", cfg.preview_on != d.preview_on, Ctrl::Toggle(CTL_SPLIT, cfg.preview_on)),
         entry(2, "Split position", "Editor share of the width, 20 to 80%. Drag the divider to change it for this session", cfg.split != d.split, Ctrl::Value(format!("{}% editor", cfg.split))),
     ];
-    // Varian hanya muncul bila keluarga aktif punya lebih dari satu (mis. Catppuccin: Mocha, Macchiato, Frappé, Latte).
+    // Variants only appear when the active family has more than one (e.g. Catppuccin: Mocha, Macchiato, Frappé,
+    // Latte).
     if slot_variants(s) > 1 {
         v.insert(1, entry(0, "Variant", "Color scheme inside the family", false, Ctrl::Drop(CTL_PRESET, variant_name(s, sv).to_string())));
     }
@@ -447,7 +448,7 @@ pub fn entries(cfg: &Config) -> Vec<Entry> {
     v
 }
 
-/// Entri yang tampil: kategori aktif, atau semua kategori bila ada pencarian.
+/// The entries on screen: the active category, or every category while searching.
 pub fn visible(all: Vec<Entry>, nav: u8, q: &str) -> Vec<Entry> {
     let q = q.trim().to_lowercase();
     all.into_iter()
@@ -463,17 +464,17 @@ pub fn visible(all: Vec<Entry>, nav: u8, q: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// Tinggi seluruh isi daftar, termasuk margin atas dan bawah.
+/// Height of the whole list, with the margins at the top and bottom.
 pub fn content_h(items: &[Entry], dpi: u32) -> i32 {
     px(dpi, 12) + items.iter().map(|e| px(dpi, e.h)).sum::<i32>()
 }
 
-/// Jarak gulir terjauh untuk viewport setinggi `view`.
+/// The furthest scroll position for a viewport of height `view`.
 pub fn max_scroll(items: &[Entry], view: i32, dpi: u32) -> i32 {
     (content_h(items, dpi) - view).max(0)
 }
 
-/// Geometri pop-up Settings. Dipakai saat menggambar dan saat menghitung gulir.
+/// Geometry of the Settings pop-up. Used for drawing and for scrolling.
 pub struct Geo {
     pub card: R,
     pub title: R,
@@ -497,7 +498,7 @@ pub fn geo(win: R, dpi: u32) -> Geo {
     }
 }
 
-/// Keadaan tampilan Settings yang dikirim ke `modal`.
+/// The state of the Settings view passed to `modal`.
 pub struct Panel<'a> {
     pub nav: u8,
     pub q: &'a str,
@@ -506,12 +507,13 @@ pub struct Panel<'a> {
     pub sel: usize,
 }
 
-/// Pop-up Settings di tengah `win`. Latar di luar kartu dan tombol × menutup (`Hit::SettingsClose`).
-/// Badan kartu didaftarkan sesudah latar, jadi klik di dalamnya (kotak cari, baris, sidebar) tidak menutup.
+/// The Settings pop-up in the middle of `win`. The background outside the card and the × button close it
+/// (`Hit::SettingsClose`). The card is registered after the background, so a click inside it (search box, rows,
+/// sidebar) doesn't close it.
 pub fn modal(cx: &mut Ctx, win: R, st: &Panel, face: &str, base: i32, hover: Option<Hit>) {
     let dpi = cx.dpi;
     let p = |v: i32| px(dpi, v);
-    // Didaftarkan pertama: kalah dari semua hit di dalam kartu (hit terakhir yang menang).
+    // Registered first: loses to every hit inside the card (the last hit wins).
     cx.hit(win, Hit::SettingsClose);
     let g = geo(win, dpi);
     let card = g.card;
@@ -558,13 +560,13 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
         cx.hit(r, h);
     }
 
-    // Judul: nama kategori, atau "Search results" saat ada pencarian.
+    // Title: the category's name, or "Search results" while searching.
     let searching = !st.q.trim().is_empty();
     let title = if searching { "Search results" } else { NAV.get(st.nav as usize).copied().unwrap_or("") };
     cx.cv.text_box(fh, g.title, title, th.text, LEFT_VC);
     cx.cv.fill(R::new(g.title.l, g.title.b + p(4), g.title.r, g.title.b + p(5)), th.line);
 
-    // Kotak pencarian. Keyboard selalu mengetik ke sini.
+    // Search box. The keyboard always types here.
     let sb = g.search;
     cx.cv.round(sb, p(6), th.editor_bg);
     cx.cv.round_frame(sb, p(6), th.line);
@@ -575,7 +577,7 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
         cx.cv.text_box(f, tr, st.q, th.text, LEFT_VC);
     }
 
-    // Daftar pengaturan: di-clip ke viewport, kontrol hanya didaftarkan bila baris utuh terlihat.
+    // The list: clipped to the viewport; controls are only registered when the whole row is visible.
     let list = g.list;
     cx.cv.round(list, p(10), th.card);
     cx.cv.round_frame(list, p(10), th.line);
@@ -613,7 +615,7 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
         let shown = if searching { format!("{} › {}", NAV[e.cat as usize], e.title) } else { e.title.to_string() };
         let cy = if e.hint.is_empty() { r.t + rh / 2 } else { r.t + p(22) };
         if e.modified {
-            // Titik aksen: tanda pengaturan berbeda dari bawaan.
+            // A dot in the accent color: this setting differs from the default.
             cx.cv.round(R::at(r.l + p(7), cy - p(3), p(6), p(6)), p(3), th.accent);
         }
         if e.hint.is_empty() {
@@ -648,7 +650,7 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
     }
     cx.cv.unclip();
 
-    // Penanda gulir: hanya bila isi lebih tinggi dari viewport.
+    // Scroll mark: only when the content is taller than the viewport.
     let content = content_h(st.items, dpi);
     if content > list.h() {
         let max = content - list.h();
@@ -659,12 +661,12 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
 }
 
 impl App {
-    /// Entri yang tampil sekarang: kategori aktif, atau hasil pencarian.
+    /// The entries on screen now: the active category, or the search results.
     pub fn settings_items(&self) -> Vec<Entry> {
         visible(entries(&self.cfg), self.nav, &self.settings_q)
     }
 
-    /// Jarak gulir terjauh untuk jendela sekarang.
+    /// The furthest scroll position for the window now.
     fn settings_max(&self, items: &[Entry]) -> i32 {
         let (w, h) = unsafe { win::client_size(self.hwnd) };
         max_scroll(items, geo(R::new(0, 0, w, h), self.dpi).list.h(), self.dpi)
@@ -675,7 +677,7 @@ impl App {
         self.settings_scroll = 0;
     }
 
-    /// Roda mouse saat Settings terbuka: menggulir daftar, tidak memperbesar editor.
+    /// Mouse wheel while Settings is open: scrolls the list, doesn't zoom the editor.
     pub fn settings_wheel(&mut self, delta: i32) {
         let items = self.settings_items();
         let max = self.settings_max(&items);
@@ -684,7 +686,7 @@ impl App {
         self.inval();
     }
 
-    /// Menggulir agar baris terpilih terlihat di dalam viewport.
+    /// Scrolls so that the selected row is inside the viewport.
     fn settings_reveal(&mut self, items: &[Entry]) {
         let dpi = self.dpi;
         let (w, h) = unsafe { win::client_size(self.hwnd) };
@@ -700,7 +702,7 @@ impl App {
         self.settings_scroll = self.settings_scroll.clamp(0, max_scroll(items, view, dpi));
     }
 
-    /// Tombol saat Settings terbuka. `None` untuk Ctrl/Alt agar pintasan biasa tetap jalan.
+    /// A key while Settings is open. `None` for Ctrl/Alt, so that the normal shortcuts keep working.
     pub fn settings_key(&mut self, vk: u32, ctrl: bool, alt: bool) -> Option<Next> {
         let old = self.settings_q.clone();
         // Arrows and Enter belong to the list; the rest of the text keys work as in other boxes.
@@ -719,7 +721,7 @@ impl App {
         self.settings_sel = self.settings_sel.min(n.saturating_sub(1));
         match vk {
             0x1B => {
-                // Esc: hapus pencarian dulu, baru tutup.
+                // Esc: clear the search first, then close.
                 if self.settings_q.is_empty() {
                     self.settings_open = false;
                 } else {
@@ -748,7 +750,7 @@ impl App {
         Some(Next::None)
     }
 
-    /// Karakter yang diketik saat Settings terbuka: masuk ke kotak pencarian.
+    /// A character typed while Settings is open goes to the search box.
     pub fn settings_type(&mut self, c: u16) {
         if crate::text_edit::typed("notepad-settings", &mut self.settings_q, c, 60) {
             self.settings_reset_view();
@@ -756,15 +758,15 @@ impl App {
         }
     }
 
-    /// Kontrol Settings ditekan. Setiap perubahan ditulis ke ini lalu dimuat ulang.
+    /// A control in Settings was used. Every change is written to the ini and loaded again.
     pub fn settings_click(&mut self, id: u8) -> Next {
-        // Membuka file memakai shell, jadi dijalankan pemanggil di luar borrow `App`.
+        // Opening a file uses the shell, so the caller does it while `App` is not borrowed.
         if id == CTL_OPEN {
             return Next::OpenConfig;
         }
         match id {
             CTL_THEME => {
-                // Pindah ke keluarga berikutnya, mulai dari varian pertama.
+                // The next family, starting at its first variant.
                 let (s, _) = choice_slot(current_choice(&self.cfg));
                 commit_choice(self, slot_choice((s + 1) % FAMILY_SLOTS, 0));
             }
@@ -781,7 +783,7 @@ impl App {
                 self.set_cfg("editor", "size", &n.to_string());
             }
             CTL_PRESET => {
-                // Varian berikutnya dalam keluarga aktif.
+                // The next variant of the active family.
                 let (s, v) = choice_slot(current_choice(&self.cfg));
                 commit_choice(self, slot_choice(s, (v + 1) % slot_variants(s)));
             }
@@ -801,7 +803,7 @@ impl App {
         Next::None
     }
 
-    /// Nilai padding (0..=48) dari posisi x pada slider. Memakai hit yang terdaftar saat paint.
+    /// The padding (0..=48) for an x on the slider. Uses the hits registered while painting.
     pub fn pad_at(&self, x: i32) -> Option<i32> {
         let r = self
             .hits

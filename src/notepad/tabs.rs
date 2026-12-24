@@ -1,5 +1,5 @@
-//! Tab dan berkas: aktivasi, buka, simpan, tutup, sesi, dan autosave.
-//! Semua catatan disimpan otomatis seperti Notepad: berkas ditulis ke disk, Untitled ke cadangan.
+//! Tabs and files: activate, open, save, close, session and autosave. Notes are kept automatically like in Notepad:
+//! files are written to disk, an Untitled to its backup.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -9,14 +9,14 @@ use crate::notepad::doc::Doc;
 use crate::notepad::recent;
 use crate::notepad::store::{self, Origin};
 
-/// Ringkasan tab untuk keputusan menutup.
+/// What the close question needs to know about a tab.
 pub enum Peek {
     Gone,
     Doc { untitled: bool, ask: bool, title: String },
 }
 
 impl App {
-    /// Jadikan tab `i` aktif.
+    /// Makes tab `i` active.
     pub fn activate(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
@@ -32,7 +32,7 @@ impl App {
         self.inval();
     }
 
-    /// Ctrl+Tab dan Ctrl+Shift+Tab.
+    /// Ctrl+Tab and Ctrl+Shift+Tab.
     pub fn step_tab(&mut self, back: bool) {
         let n = self.tabs.len();
         if n > 1 {
@@ -45,8 +45,8 @@ impl App {
         Doc::untitled(store::new_backup_path(&self.dir))
     }
 
-    /// Tab Untitled baru. Di layar sambutan, dokumen kosong yang ada dibuka sebagai editor
-    /// (sama seperti kartu "New Document"), tidak menambah tab lain.
+    /// A new Untitled tab. On the welcome screen the empty document that is there opens in the editor (like the "New
+    /// Document" card), without another tab.
     pub fn new_untitled(&mut self) {
         if self.is_welcome() {
             if let Some(d) = self.doc_mut() {
@@ -61,7 +61,7 @@ impl App {
         self.activate(self.tabs.len() - 1);
     }
 
-    /// Buka pop-up Settings di atas jendela. Tidak membuat tab.
+    /// Opens the Settings pop-up over the window. Doesn't add a tab.
     pub fn open_settings(&mut self) {
         self.settings_open = true;
         self.settings_q.clear();
@@ -70,7 +70,7 @@ impl App {
         self.inval();
     }
 
-    /// Tambah dokumen. Layar sambutan yang aktif diganti di tempat.
+    /// Adds a document. An active welcome screen is replaced.
     fn insert_doc(&mut self, d: Doc) {
         if self.is_welcome() {
             let a = self.active;
@@ -82,7 +82,7 @@ impl App {
         }
     }
 
-    /// Hapus tab tanpa bertanya. Cadangan Untitled ikut dihapus.
+    /// Removes a tab without asking. The backup of an Untitled is deleted too.
     pub fn remove_tab(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
@@ -101,7 +101,7 @@ impl App {
         let _ = self.persist_all();
     }
 
-    /// Buka berkas, atau pindah ke tab yang sudah membukanya.
+    /// Opens a file, or goes to the tab that has it open.
     pub fn open_file(&mut self, path: &Path) -> Result<(), String> {
         let p = norm(path);
         if let Some(i) = self.tab_index(&p) {
@@ -115,7 +115,8 @@ impl App {
         Ok(())
     }
 
-    /// Pulihkan sesi (atau layar sambutan), lalu buka berkas dari argumen. Mengembalikan pesan galat.
+    /// Restores the session (or shows the welcome screen), then opens the files from the arguments. Gives an error
+    /// message.
     pub fn startup(&mut self, args: Vec<PathBuf>) -> Vec<String> {
         if let Some((act, list)) = store::load_session(&self.dir) {
             for o in list {
@@ -140,7 +141,7 @@ impl App {
         errs
     }
 
-    /// Tulis semua dokumen yang perlu, lalu simpan sesi. Berkas bersih dan sambutan dilewati.
+    /// Writes every document that needs it, then the session. Unchanged files and the welcome screen are skipped.
     pub fn persist_all(&mut self) -> Result<(), String> {
         let mut errs = Vec::new();
         let mut items = Vec::new();
@@ -154,10 +155,13 @@ impl App {
                 d.drop_backup();
                 continue;
             }
+            let theirs = self.cfg.autosave_files && d.dirty() && d.changed_on_disk();
             let r = match d.origin {
                 // The file changes when the user saves, unless saving while typing is switched on.
                 Origin::File(_) if !self.cfg.autosave_files => d.keep_changes(&self.dir),
                 Origin::File(_) if !d.dirty() => Ok(()),
+                // Somebody else changed it: keep both, and ask when the user saves.
+                Origin::File(_) if theirs => d.keep_changes(&self.dir),
                 Origin::Untitled(_) if d.saved_ver == d.buf.ver && d.path().exists() => Ok(()),
                 _ => d.persist(),
             };
@@ -177,13 +181,30 @@ impl App {
         }
     }
 
+    /// Files that changed on disk are read again, unless there are unsaved changes: then saving asks.
+    pub fn look_at_files(&mut self) {
+        let mut any = false;
+        for t in &mut self.tabs {
+            let Tab::Doc(d) = t;
+            if !d.dirty() && d.changed_on_disk() {
+                any |= d.load_again().is_ok();
+            }
+        }
+        if any {
+            self.pcache = None;
+            self.refresh_diff();
+            self.relayout();
+            self.inval();
+        }
+    }
+
     /// Timer autosave.
     pub fn autosave(&mut self) {
         let _ = self.persist_all();
         self.inval();
     }
 
-    /// Simpan berkas di tab `i` ke path asalnya.
+    /// Saves the file of tab `i` to its path.
     pub fn save_file(&mut self, i: usize) -> Result<(), String> {
         if let Some(Tab::Doc(d)) = self.tabs.get_mut(i) {
             if d.file().is_some() {
@@ -194,7 +215,7 @@ impl App {
         Ok(())
     }
 
-    /// Save As untuk tab `i`. Menolak path yang sudah terbuka di tab lain.
+    /// Save As for tab `i`. Refuses a path that is open in another tab.
     pub fn save_as(&mut self, i: usize, path: PathBuf) -> Result<(), String> {
         let p = norm(&path);
         if self.tab_index(&p).is_some_and(|j| j != i) {
@@ -209,7 +230,7 @@ impl App {
         Ok(())
     }
 
-    /// Ringkasan tab `i` untuk prompt tutup.
+    /// What the close question needs to know about tab `i`.
     pub fn peek(&self, i: usize) -> Peek {
         match self.tabs.get(i) {
             None => Peek::Gone,

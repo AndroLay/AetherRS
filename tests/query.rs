@@ -1,5 +1,4 @@
-//! Port `tests/w12query_test.cpp` (42 baris non-kosong). Status: lengkap.
-//! Tes murni: tanpa registry, file, atau proses. Jalankan dengan `cargo test --test query`.
+//! Tests of the Start menu's query tools, without registry, files or processes.
 
 use aether_rs::query::{
     w12_calc_eval, w12_calc_format, w12_calc_looks_like, w12_query_classify, w12_url_encode,
@@ -55,7 +54,7 @@ fn kalkulator_gagal() {
     assert!(eval("1/0").is_none());
     assert!(eval("2+").is_none());
     assert!(eval("abc").is_none());
-    assert!(eval("1/(1/0)").is_none()); // pembagian nol tersembunyi tetap gagal
+    assert!(eval("1/(1/0)").is_none()); // a hidden division by zero still fails
     assert!(eval("sqrt(-1)").is_none());
 }
 
@@ -69,7 +68,7 @@ fn format_angka() {
     assert_eq!(fmt(2.5), "2,5");
     assert_eq!(fmt(0.1 + 0.2), "0,3");
     assert_eq!(fmt(1e21), "1e+21");
-    assert_eq!(fmt(-0.0), "0"); // -0 dinormalkan
+    assert_eq!(fmt(-0.0), "0"); // -0 becomes 0
 }
 
 #[test]
@@ -78,7 +77,7 @@ fn kalkulator_terdeteksi() {
     assert!(w12_calc_looks_like("12+3"));
     assert!(!w12_calc_looks_like("kalkulator"));
     assert!(!w12_calc_looks_like("x+1"));
-    assert!(w12_calc_looks_like("6 X 7")); // X kapital di antara dua angka
+    assert!(w12_calc_looks_like("6 X 7")); // a capital X between two numbers
 }
 
 #[test]
@@ -93,7 +92,7 @@ fn klasifikasi_prefiks() {
     assert_eq!(w12_query_classify("?cuaca", Some(&mut rest)), W12Q_WEB);
     assert_eq!(w12_query_classify("laporan", Some(&mut rest)), W12Q_NORMAL);
     assert_eq!(rest, "laporan");
-    assert_eq!(w12_query_classify("  =1+1", Some(&mut rest)), W12Q_CALC); // spasi depan diabaikan
+    assert_eq!(w12_query_classify("  =1+1", Some(&mut rest)), W12Q_CALC); // leading spaces are ignored
     assert_eq!(rest, "1+1");
 }
 

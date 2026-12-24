@@ -1,4 +1,4 @@
-﻿// Source: w12notch.inc (whole file). Status: code complete; cargo check lib+bins passed 2026-11-14; not runtime tested yet. Owner: H05.
+﻿// The notch's state and its pipe for messages from other programs.
 // Notch island: one layered window with per-pixel alpha; idle, peek, HUD, and open states.
 // Pomodoro uses a single one-shot timer; quick notes use notes.txt in the shell folder (UTF-8).
 use super::prelude::*;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
 };
-// PORT: GlobalFree lives in Win32::Foundation (already in the prelude), not System::Memory.
+// GlobalFree lives in Win32::Foundation (already in the prelude), not System::Memory.
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -23,21 +23,22 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 // Notch control IDs (the NI_* enum in the source). Used only in this file.
 /// Room around the open panel for its shadow (96-DPI units).
 const NT_SHADOW: f32 = 18.0;
+/// Width of the open notch, and from which width on the greeting has a place of its own.
+const NT_OPEN_W: f32 = 880.0;
+const NT_GREETS: f32 = 780.0;
 const NI_PREV: i32 = 1;
 const NI_PLAY: i32 = 2;
 const NI_NEXT: i32 = 3;
 const NI_MEDIA: i32 = 4;
 const NI_TAB: i32 = 10;
 const NI_RING: i32 = 20;
-const NI_PM25: i32 = 21;
-const NI_PM5: i32 = 22;
+const NI_FSKIP: i32 = 22;
 const NI_PMTOG: i32 = 23;
-const NI_PRESET: i32 = 24; // 24..29
 const NI_PMGO: i32 = 30;
 const NI_PMSTOP: i32 = 31;
-const NI_PMADJ_DN: i32 = 32; // custom timer: minus 5 minutes
-const NI_PMADJ_UP: i32 = 33; // custom timer: plus 5 minutes
-const NI_PMCUSTOM: i32 = 34; // custom timer: start with the NT_PM_CUSTOM duration
+const NI_FDOWN: i32 = 400; // 400..403: focus tab, less in this row (work, rest, long rest, rounds)
+const NI_FUP: i32 = 410; // 410..413: more
+const NI_FVAL: i32 = 420; // 420..422: type the length
 const NI_NOTE: i32 = 40;
 const NI_NOTEFILE: i32 = 41;
 const NI_SEEK: i32 = 42; // click on the media progress bar: seek to position
@@ -74,7 +75,6 @@ const NI_SHELF_CLEAR: i32 = 143;
 const NI_SHELF_ITEM: i32 = 150; // 150..213 (up to 64 items)
 const NI_SHELF_DEL: i32 = 220; // 220..283 (remove single item)
 const NT_SHELF_MAX: usize = 64;
-const NT_PRESETS: [i32; 6] = [5, 10, 15, 25, 45, 60];
 
 #[derive(Clone, Copy, Default)]
 struct NtGeo {
@@ -144,10 +144,11 @@ static NT_WHEEL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 // Last Caps Lock state (0 off, 1 on, -1 not read yet): message only on change.
 static NT_CAPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 // Pomodoro: 0 none, 1 running, 2 paused.
-static PM_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static PM_TOTAL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(25 * 60));
-static PM_PAUSED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static PM_END: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+/// Focus session shown instead of the real one, for pictures.
+static PM_SHOWN: SyncCell<RefCell<Option<crate::focus::Focus>>> = SyncCell::new(RefCell::new(None));
+/// The row of the focus tab that is typed into (-1 = none), and what was typed.
+static NT_F_EDIT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static NT_F_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 // Media paused: the island stays visible for at most NT_PAUSE_MS since the pause started (GetTickCount64).
 static NT_PAUSE_T0: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 const NT_PAUSE_MS: u64 = 5 * 60 * 1000;
@@ -159,7 +160,6 @@ static NT_TL_BAR: SyncCell<Cell<(f32, f32, f32)>> = SyncCell::new(Cell::new((0.0
 static NT_SCRUB_FRAC: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 static NT_SCRUB_LAST_MS: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 // Custom timer duration (minutes), limited to 5..180 and adjustable with the +/- buttons.
-static NT_PM_CUSTOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(25));
 
 #[derive(Clone)]
 struct ShelfItem {
@@ -189,72 +189,120 @@ fn nt_local_time() -> SYSTEMTIME {
     unsafe { GetLocalTime() }
 }
 
-// ---------------------------------------------------------------- Pomodoro
-fn pm_left() -> i32 {
-    let st = PM_STATE.get();
-    if st == 1 {
-        let d = PM_END.get() as i64 - nt_tick64() as i64;
-        return if d > 0 { ((d + 999) / 1000) as i32 } else { 0 };
-    }
-    if st == 2 {
-        PM_PAUSED.get()
-    } else {
-        PM_TOTAL.get()
+// ---------------------------------------------------------------- focus session (crate::focus)
+/// The line of the focus session among the live infos.
+pub const FOCUS_ID: &str = "aether.focus";
+
+fn pm() -> crate::focus::Focus {
+    PM_SHOWN.borrow().clone().unwrap_or_else(crate::focus::current)
+}
+
+/// 0 = idle, 1 = running, 2 = paused
+fn pm_state(f: &crate::focus::Focus) -> i32 {
+    match f.run {
+        crate::focus::Run::Idle => 0,
+        crate::focus::Run::Until(_) => 1,
+        crate::focus::Run::Paused(_) => 2,
     }
 }
 
-// A single one-shot timer until the session ends; no ticking while the notch is closed.
-fn pm_arm() {
+fn pm_left_of(f: &crate::focus::Focus) -> i32 {
+    f.left_ms(crate::focus::now_ms()).div_ceil(1000) as i32
+}
+
+fn pm_running() -> bool {
+    pm().running()
+}
+
+/// Shows the session as a live info and waits for the next moment at which it looks different: the next minute, in the
+/// last minute the next second, and the end. Nothing ticks while the session is idle or paused.
+fn pm_sync() {
     let wnd = NT_WND.get();
     if wnd.0.is_null() {
         return;
     }
-    if PM_STATE.get() != 1 {
-        // SAFETY: wnd is not null (checked above); KillTimer only uses the handle.
-        unsafe {
+    let f = pm();
+    let left = f.left_ms(crate::focus::now_ms());
+    if pm_state(&f) == 0 {
+        super::island_host::retract(FOCUS_ID);
+    } else {
+        use aether_island_sdk::{Activity, ActivityCategory, ActivityPriority, ActivityState};
+        let says = if left > 60_000 { format!("{} min", left.div_ceil(60_000)) } else { format!("{} s", left.div_ceil(1000)) };
+        let part = 1.0 - (left as f32 / f.total_ms().max(1) as f32).clamp(0.0, 1.0);
+        let tr = |s: &str| crate::lang::tr(s).into_owned();
+        let round = tr(&format!("Round {} of {}", f.round, f.rounds));
+        let a = Activity::new(FOCUS_ID, "Clock", tr(f.phase.label()))
+            .category(ActivityCategory::Timer)
+            .priority(ActivityPriority::High)
+            .state(if f.running() { ActivityState::Running } else { ActivityState::Paused })
+            .subtitle(if f.running() { format!("{says} \u{00B7} {round}") } else { format!("{} \u{00B7} {says}", tr("Paused")) })
+            .badge(says)
+            .progress(part)
+            .deep_link("app:clock")
+            .action("toggle", if f.running() { "Pause" } else { "Resume" })
+            .action("skip", "Skip")
+            .action("stop", "Stop");
+        super::island_host::publish(Some(a), None);
+    }
+    // SAFETY: a timer of the notch window, which exists (checked above).
+    unsafe {
+        if f.running() {
+            let step = if left > 60_000 { 60_000 } else { 1000 };
+            let wait = left.saturating_sub(1) % step + 20;
+            SetTimer(Some(wnd), 4, wait as u32, None);
+        } else {
             let _ = KillTimer(Some(wnd), 4);
         }
-        return;
-    }
-    let d = PM_END.get() as i64 - nt_tick64() as i64;
-    let ms = if d > 50 { d as u32 } else { 50 };
-    // SAFETY: wnd is not null; lptimerfunc None means WM_TIMER is sent to the window.
-    unsafe {
-        SetTimer(Some(wnd), 4, ms, None);
     }
 }
 
-fn pm_start(min: i32) {
-    PM_TOTAL.set(min * 60);
-    PM_END.set(nt_tick64() + PM_TOTAL.get() as u64 * 1000);
-    PM_STATE.set(1);
-    pm_arm();
+fn pm_change(f: impl FnOnce(&mut crate::focus::Focus)) {
+    crate::focus::change(f);
+    pm_sync();
 }
 
 fn pm_toggle() {
-    let st = PM_STATE.get();
-    if st == 1 {
-        PM_PAUSED.set(pm_left());
-        PM_STATE.set(2);
-    } else if st == 2 {
-        PM_END.set(nt_tick64() + PM_PAUSED.get() as u64 * 1000);
-        PM_STATE.set(1);
-    } else {
-        let m = PM_TOTAL.get() / 60;
-        pm_start(if m > 0 { m } else { 25 });
-        return;
+    pm_change(|f| f.toggle(crate::focus::now_ms()));
+}
+
+/// A button of the live info.
+pub fn focus_act(what: &str) {
+    match what {
+        "toggle" => pm_toggle(),
+        "skip" => pm_change(|f| f.skip(crate::focus::now_ms())),
+        "stop" => pm_change(|f| f.stop()),
+        _ => return,
     }
-    pm_arm();
+    notch_invalidate();
 }
 
-fn pm_stop() {
-    PM_STATE.set(0);
-    pm_arm();
+/// The session was changed by Clock or another part of the desktop.
+fn pm_news() {
+    crate::focus::forget();
+    pm_sync();
+    super::widgets::widgets_on_second();
+    super::widgets::second_timer();
+    notch_invalidate();
 }
 
-/// The focus timer for the desktop widget: state (0 = idle, 1 = running, 2 = paused), seconds left, session length.
+/// End the part that is over, ring, and say what comes now. Also called by the widget, for a desktop without a notch.
+pub fn focus_end_if_due() {
+    if crate::focus::current().due(crate::focus::now_ms()) {
+        if let Some(f) = crate::focus::finish_if_due() {
+            crate::tones::once();
+            nt_pm_done(&f);
+        }
+    }
+}
+
+/// The session for the desktop widget: state (0 = idle, 1 = running, 2 = paused), seconds left, length of this part.
 pub fn focus_view() -> (i32, i32, i32) {
-    (PM_STATE.get(), pm_left(), PM_TOTAL.get().max(1))
+    let f = pm();
+    (pm_state(&f), pm_left_of(&f), (f.total_ms() / 1000).max(1) as i32)
+}
+
+pub fn focus_phase() -> crate::focus::Phase {
+    pm().phase
 }
 
 pub fn focus_toggle() {
@@ -262,16 +310,63 @@ pub fn focus_toggle() {
     notch_invalidate();
 }
 
-/// Stop, or pick the next session length while idle.
+/// Stop, or pick the next length while idle.
 pub fn focus_reset() {
-    if PM_STATE.get() == 0 {
-        const LENGTHS: [i32; 5] = [5, 15, 25, 45, 60];
-        let now = PM_TOTAL.get() / 60;
-        PM_TOTAL.set(LENGTHS.iter().copied().find(|&m| m > now).unwrap_or(LENGTHS[0]) * 60);
-    } else {
-        pm_stop();
-    }
+    pm_change(|f| {
+        if f.run == crate::focus::Run::Idle {
+            const LENGTHS: [u32; 5] = [15, 25, 45, 60, 90];
+            let now = f.work / 60;
+            f.work = LENGTHS.iter().copied().find(|&m| m > now).unwrap_or(LENGTHS[0]) * 60;
+        } else {
+            f.stop();
+        }
+    });
     notch_invalidate();
+}
+
+/// The rows of the focus tab: less, more, or a typed length. Row 3 = rounds.
+fn focus_step(row: i32, by: i32) {
+    use crate::focus::Phase;
+    pm_change(|f| {
+        let (p, unit) = match row {
+            0 => (Phase::Work, 300),
+            1 => (Phase::Rest, 60),
+            2 => (Phase::Long, 300),
+            _ => {
+                f.rounds = f.rounds.saturating_add_signed(by).clamp(1, 12);
+                f.round = f.round.min(f.rounds);
+                return;
+            }
+        };
+        // From a typed 23 minutes on to 25, not to 28.
+        let now = f.length(p);
+        let to = if by > 0 { (now / unit + 1) * unit } else { now.saturating_sub(1) / unit * unit };
+        f.set_length(p, to.max(60));
+    });
+}
+
+/// Take over what was typed, when it is a length.
+fn focus_typed_done() {
+    use crate::focus::Phase;
+    let row = NT_F_EDIT.replace(-1);
+    let text = std::mem::take(&mut *NT_F_BUF.borrow_mut());
+    if let (0..=2, Some(secs)) = (row, crate::focus::read_length(&text)) {
+        pm_change(|f| f.set_length([Phase::Work, Phase::Rest, Phase::Long][row as usize], secs));
+    }
+}
+
+/// A character for the length being typed. True = it was for us.
+fn focus_char(c: u16) -> bool {
+    if NT_F_EDIT.get() < 0 {
+        return false;
+    }
+    let mut b = NT_F_BUF.borrow_mut();
+    match char::from_u32(u32::from(c)) {
+        Some('\u{8}') => drop(b.pop()),
+        Some(k) if (k.is_ascii_digit() || k == ':') && b.len() < 8 => b.push(k),
+        _ => {}
+    }
+    true
 }
 
 // ---------------------------------------------------------------- quick notes (notes.txt in the shell folder, UTF-8)
@@ -390,7 +485,7 @@ pub fn note_append(path: &std::path::Path, text: &str) -> Result<(), String> {
 }
 
 fn nt_copy(s: &str) {
-    let wide = to_wide_z(s); // termasuk NUL
+    let wide = to_wide_z(s); // with the NUL
     let bytes = wide.len() * 2;
     let wnd = NT_WND.get();
     // SAFETY: clipboard and global memory. After SetClipboardData succeeds, the system owns the memory.
@@ -523,7 +618,7 @@ fn nt_can_hover() -> bool {
     NT_STATE.get() == NT_PEEK && !NT_HOVER_PEEK.get()
 }
 
-// ---------------------------------------------------------------- alerts and notifications through the notch (2026-11-15)
+// ---------------------------------------------------------------- alerts and notifications through the notch
 
 /// HUD_MSG message glyph in red (network warnings, etc.). Reset on every nt_set_msg.
 static NT_ALERT_RED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -562,6 +657,9 @@ fn nt_notif_wheel(delta: i32) {
     nt_inval();
 }
 
+/// The icon of the program a message is about.
+static NT_MSG_APP: SyncCell<RefCell<Option<Icon>>> = SyncCell::new(RefCell::new(None));
+
 /// One-line message in the island: `glyph` 0 = info icon, `red` = red glyph (warning).
 /// Does not override a notification that is showing; not shown in full screen (NT_SHOWN false).
 pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
@@ -572,6 +670,11 @@ pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
         return;
     }
     nt_set_msg(text);
+    *NT_MSG_APP.borrow_mut() = super::starting::program_of(text).and_then(|p| icon_from_exe_file(&p, 64)).map(|src| {
+        let mut i = Icon::new();
+        i.src = Some(src);
+        i
+    });
     NT_ALERT_RED.set(red);
     NT_MSG_WARN.set(false);
     NT_MSG_GLYPH.set(glyph);

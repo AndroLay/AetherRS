@@ -1,4 +1,4 @@
-//! File app globals (declarations only). Sources: aetherfiles.cpp:23-74, w12fm_bar.inc:7-23, w12fm_search.inc:6-28.
+//! The state of the file manager.
 //! Functions live in app.rs, bar.rs, search_ui.rs. fm_logic types from P3, W12FxView from model.rs.
 //! Names in this file are used by F2 and F3. Do not rename without coordination.
 
@@ -15,7 +15,6 @@ use crate::files::model::W12FxView;
 use crate::fm_logic::{W12FmPalette, W12FmSort, W12Hist, W12Tabs, W12FC_COUNT, W12FM_MAXTABS};
 use crate::sync::SyncCell;
 
-// ---- aetherfiles.cpp:23-28 ----
 
 /// kClassFrame. Use with to_wide_z when calling Win32.
 pub const CLASS_FRAME: &str = "AetherRSFiles";
@@ -44,7 +43,6 @@ pub type PCIDLIST_ABSOLUTE = *const ITEMIDLIST;
 #[allow(non_camel_case_types)]
 pub type LPITEMIDLIST = *mut ITEMIDLIST;
 
-// ---- aetherfiles.cpp:37-49 ----
 
 /// One tab = one IExplorerBrowser. `eb` holds the COM reference. Drop releases it (replaces Release).
 pub struct FmTab {
@@ -77,7 +75,6 @@ pub struct FmTab {
     pub filter: crate::files::filter::FilterText,
 }
 
-// ---- aetherfiles.cpp:52-54 ----
 
 pub const FM_HIT_NONE: i32 = 0;
 pub const FM_HIT_TAB: i32 = 1;
@@ -104,7 +101,6 @@ pub struct FmHit {
     pub index: i32,
 }
 
-// ---- aetherfiles.cpp:55-72 ----
 
 pub struct FmWin {
     pub h: HWND,
@@ -175,7 +171,7 @@ pub struct FmWin {
     pub details_w: i32,
 }
 
-// ---- aetherfiles.cpp:74 (g_wins) ----
+// ---- open windows ----
 
 /// Shared FmWin slots owned via `Rc<RefCell<FmWin>>` to prevent mutable-reference aliasing
 /// during synchronous COM callbacks (`IExplorerBrowserEvents`) or Win32 message reentrancy.
@@ -186,8 +182,9 @@ pub static WINS: SyncCell<RefCell<Vec<(HWND, std::rc::Rc<std::cell::RefCell<FmWi
 pub const MSG_NAV_COMPLETE: u32 = WM_APP + 21;
 /// Deferred COM navigation failure when `OnNavigationFailed` fires while `FmWin` is borrowed.
 pub const MSG_NAV_FAILED: u32 = WM_APP + 22;
+/// Open the selected folder in this window (while a file is chosen for another app).
+pub const MSG_ENTER_FOLDER: u32 = WM_APP + 23;
 
-// ---- w12fm_bar.inc:7-23 ----
 
 /// FM_TIMER_SEL: selection status sync timer id (300 ms). usize type to match nIDEvent.
 pub const FM_TIMER_SEL: usize = 1;
@@ -236,7 +233,6 @@ pub struct FmGeo {
     pub pad: i32,
 }
 
-// ---- w12fm_search.inc:6-12 ----
 
 /// kMsgSearchDone: WM_APP + 0x31. Finished search results are sent to the UI thread.
 pub const MSG_SEARCH_DONE: u32 = WM_APP + 0x31;
@@ -248,7 +244,7 @@ pub const FM_SEARCH_PATH: usize = 1024;
 /// g_fxCs. Replaces CRITICAL_SECTION (the Win32_System_Kernel feature is now enabled in Cargo.toml; still uses std Mutex).
 /// All access to FX_VIEW, FX_OPEN, and FX_PATH must happen under `FX_CS.lock()`.
 pub static FX_CS: Mutex<()> = Mutex::new(());
-/// g_fxView. Zero initialization, same as the C++ global.
+/// The open file index; empty at first.
 pub static FX_VIEW: SyncCell<RefCell<W12FxView>> = SyncCell::new(RefCell::new(W12FxView {
     file: HANDLE(std::ptr::null_mut()),
     map: HANDLE(std::ptr::null_mut()),
@@ -262,7 +258,6 @@ pub static FX_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static FX_PATH: SyncCell<RefCell<[u16; MAX_PATH as usize]>> =
     SyncCell::new(RefCell::new([0u16; MAX_PATH as usize]));
 
-// ---- w12fm_search.inc:14-28 ----
 
 /// FmSearchJob: handed to the worker thread.
 #[derive(Clone, Copy)]
@@ -282,6 +277,6 @@ pub struct FmSearchResult {
     pub gen: u32,
     pub tab_id: i32,
     pub indexed: bool,
-    /// Result PIDL list (C: calloc'd array of FM_SEARCH_MAX, n = filled count).
+    /// The results' PIDLs (at most FM_SEARCH_MAX, n = how many).
     pub pidl: Vec<PCIDLIST_ABSOLUTE>,
 }

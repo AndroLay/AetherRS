@@ -1,11 +1,8 @@
-//! Penjaga sumber daya AetherRS (padanan "systemd" di Linux): mengatur EcoQoS, prioritas memori,
-//! dan prioritas GPU untuk proses latar saat banyak aplikasi terbuka. Tanpa admin: hanya proses
-//! milik akun ini yang diubah; proses sistem ditolak Windows dan dilewati.
-//! Port Rust dari `Pictures\AetherRS\tools\ram-governor.ps1` (angka dan aturan sama).
-//! Log: Documents\optimasi-backup\governor-log.txt
-//!
-//! Pemakaian: aethergov.exe [status|scan|test|apply|restore|run|install|uninstall]
-//!   run --tersembunyi   dipakai tugas saat logon (menyembunyikan jendela konsol)
+//! AetherRS's resource guard: sets EcoQoS, memory priority and GPU priority of background processes when many
+//! programs are open. No administrator rights: only this account's processes are changed; Windows refuses system
+//! processes and they are skipped. Log: Documents\optimasi-backup\governor-log.txt
+//! Usage: aethergov.exe [status|scan|test|apply|restore|run|install|uninstall]. `run --hidden` is what the sign-in
+//! task uses (it hides the console window).
 
 #![allow(non_snake_case, dead_code)]
 
@@ -44,17 +41,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use aether_rs::gov_logic::{GovernorConfig, GovernorProfile, GB};
 use aether_rs::log::{exe_dir, timestamp};
 
-// D3DKMT berada di gdi32.dll; modul Wdk tidak diaktifkan di Cargo.toml, jadi dideklarasikan langsung.
+// D3DKMT lives in gdi32.dll; the Wdk module is not enabled in Cargo.toml, so it is declared here.
 #[link(name = "gdi32")]
 extern "system" {
-    fn D3DKMTSetProcessSchedulingPriorityClass(h: *mut c_void, kelas: i32) -> i32;
-    fn D3DKMTGetProcessSchedulingPriorityClass(h: *mut c_void, kelas: *mut i32) -> i32;
+    fn D3DKMTSetProcessSchedulingPriorityClass(h: *mut c_void, class: i32) -> i32;
+    fn D3DKMTGetProcessSchedulingPriorityClass(h: *mut c_void, class: *mut i32) -> i32;
 }
 
 const ACCESS: u32 = 0x1600; // SET_INFORMATION | QUERY_INFORMATION | QUERY_LIMITED_INFORMATION
-const TURUN_SETELAH: u32 = 3; // consecutive quiet rounds before stepping down
-const NAMA_TINGKAT: [&str; 3] = ["normal", "pressure", "emergency"];
-const NAMA_TUGAS: &str = "AetherRS-ResourceGovernor";
+const STEP_DOWN_AFTER: u32 = 3; // consecutive quiet rounds before stepping down
+const TIER_NAMES: [&str; 3] = ["normal", "pressure", "emergency"];
+const TASK_NAME: &str = "AetherRS-ResourceGovernor";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn ini_path() -> PathBuf {
@@ -77,22 +74,22 @@ fn is_fullscreen_busy() -> bool {
     }
 }
 
-// Tidak pernah dibatasi (nama proses huruf kecil tanpa .exe)
-const KEBAL: &[&str] = &[
+// Never limited (process names in lower case, without .exe)
+const EXEMPT: &[&str] = &[
     "explorer", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "textinputhost",
     "applicationframehost", "sihost", "ctfmon", "audiodg", "aethershell", "aetherfiles",
     "aethertaskmgr", "aethersettings", "suhuaman",
     "robloxplayerbeta", "minecraft.windows", "powershell", "pwsh", "conhost", "windowsterminal",
-    // Game, launcher, dan anti-cheat (nama exe diperiksa di mesin ini 2026-11-18; vgc untuk Riot Vanguard bila dipasang).
-    // Proses ini tidak boleh kena EcoQoS/prioritas rendah walau sedang di latar (mis. setelah Alt+Tab keluar dari game).
+    // Games, launchers and anti-cheat programs (vgc is Riot Vanguard). They never get EcoQoS or a low priority, not
+    // even in the background (e.g. after Alt+Tab out of a game).
     "gamelaunchhelper", "robloxcrashhandler", "hyp", "hyphelper", "steam", "steamwebhelper", "prismlauncher",
     "javaw", "terraria", "wallpaper32", "wallpaper64", "vgc",
 ];
 
-const TEMPLATE_TUGAS: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
+const TASK_TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Penjaga sumber daya AetherRS (padanan systemd): EcoQoS, prioritas memori dan GPU untuk proses latar saat banyak aplikasi terbuka. Tanpa admin.</Description>
+    <Description>AetherRS resource guard: EcoQoS, memory and GPU priority for background processes while many programs are open. Needs no administrator rights.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -133,15 +130,15 @@ const TEMPLATE_TUGAS: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
   <Actions Context="Author">
     <Exec>
       <Command>__EXE__</Command>
-      <Arguments>run --tersembunyi</Arguments>
+      <Arguments>run --hidden</Arguments>
     </Exec>
   </Actions>
 </Task>
 "#;
 
-// ---------- utilitas ----------
+// ---------- helpers ----------
 
-fn dir_kerja() -> PathBuf {
+fn log_dir() -> PathBuf {
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(exe_dir)
@@ -151,13 +148,13 @@ fn dir_kerja() -> PathBuf {
     dir
 }
 
-fn catat(teks: &str) {
+fn note(text: &str) {
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir_kerja().join("governor.log"))
+        .open(log_dir().join("governor.log"))
     {
-        let _ = writeln!(f, "{} | {}", timestamp(), teks);
+        let _ = writeln!(f, "{} | {}", timestamp(), text);
     }
 }
 
@@ -168,37 +165,37 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn tugas_ada() -> bool {
+fn task_exists() -> bool {
     Command::new("schtasks")
-        .args(["/Query", "/TN", NAMA_TUGAS])
+        .args(["/Query", "/TN", TASK_NAME])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
 
-// ---------- proses ----------
+// ---------- processes ----------
 
-struct Proses {
+struct Proc {
     pid: u32,
-    nama: String, // huruf kecil tanpa .exe, seperti ProcessName di PowerShell
+    name: String, // lower case without .exe, like ProcessName in PowerShell
 }
 
-fn daftar_proses() -> Vec<Proses> {
-    let mut hasil = Vec::new();
+fn list_processes() -> Vec<Proc> {
+    let mut found = Vec::new();
     unsafe {
         let snap = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             Ok(h) => h,
-            Err(_) => return hasil,
+            Err(_) => return found,
         };
         let mut pe: PROCESSENTRY32W = zeroed();
         pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
         if Process32FirstW(snap, &mut pe).is_ok() {
             loop {
-                let panjang = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
-                let nama = String::from_utf16_lossy(&pe.szExeFile[..panjang]).to_lowercase();
-                let nama = nama.strip_suffix(".exe").unwrap_or(&nama).to_string();
-                hasil.push(Proses { pid: pe.th32ProcessID, nama });
+                let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
+                let name = String::from_utf16_lossy(&pe.szExeFile[..len]).to_lowercase();
+                let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
+                found.push(Proc { pid: pe.th32ProcessID, name });
                 if Process32NextW(snap, &mut pe).is_err() {
                     break;
                 }
@@ -206,51 +203,51 @@ fn daftar_proses() -> Vec<Proses> {
         }
         let _ = CloseHandle(snap);
     }
-    hasil.retain(|p| p.pid > 4);
-    hasil
+    found.retain(|p| p.pid > 4);
+    found
 }
 
-fn nama_fokus(daftar: &[Proses]) -> String {
+fn focused_name(procs: &[Proc]) -> String {
     let mut pid = 0u32;
     unsafe {
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid as *mut u32));
     }
-    daftar
+    procs
         .iter()
         .find(|p| p.pid == pid)
-        .map(|p| p.nama.clone())
+        .map(|p| p.name.clone())
         .unwrap_or_default()
 }
 
-fn buka(pid: u32) -> Option<HANDLE> {
+fn open_process(pid: u32) -> Option<HANDLE> {
     unsafe { OpenProcess(PROCESS_ACCESS_RIGHTS(ACCESS), false, pid).ok() }
 }
 
-fn tutup(h: HANDLE) {
+fn close(h: HANDLE) {
     unsafe {
         let _ = CloseHandle(h);
     }
 }
 
-// Waktu mulai (FILETIME) dipakai sebagai bagian kunci cache, agar PID yang dipakai ulang tidak salah cocok
-fn waktu_mulai(h: HANDLE) -> Option<u64> {
-    let mut buat: FILETIME = unsafe { zeroed() };
-    let mut sisa: FILETIME = unsafe { zeroed() };
+// The start time (FILETIME) is part of the cache key, so that a reused PID doesn't match by mistake
+fn start_time(h: HANDLE) -> Option<u64> {
+    let mut created: FILETIME = unsafe { zeroed() };
+    let mut exited: FILETIME = unsafe { zeroed() };
     let mut kernel: FILETIME = unsafe { zeroed() };
     let mut user: FILETIME = unsafe { zeroed() };
     unsafe {
-        GetProcessTimes(h, &mut buat, &mut sisa, &mut kernel, &mut user).ok()?;
+        GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user).ok()?;
     }
-    Some(((buat.dwHighDateTime as u64) << 32) | buat.dwLowDateTime as u64)
+    Some(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
 }
 
-// peran: "background" = dibatasi | "active" = fokus/kebal, tidak dibatasi | lainnya = pulih ke default Windows
-fn set_keadaan(h: HANDLE, peran: &str, tingkat: usize, cfg: &GovernorConfig) -> bool {
-    let (cm, sm, mem, gpu): (u32, u32, u32, i32) = match peran {
+// role: "background" = limited | "active" = has the focus or is exempt, not limited | anything else = back to the Windows default
+fn set_state(h: HANDLE, role: &str, tier: usize, cfg: &GovernorConfig) -> bool {
+    let (cm, sm, mem, gpu): (u32, u32, u32, i32) = match role {
         "background" => (
             if cfg.eco_qos { 1 } else { 0 },
             if cfg.eco_qos { 1 } else { 0 },
-            if cfg.mem_priority { if tingkat >= 1 { 1 } else { 3 } } else { 5 },
+            if cfg.mem_priority { if tier >= 1 { 1 } else { 3 } } else { 5 },
             if cfg.gpu_priority { 1 } else { 2 },
         ),
         "active" => (1, 0, 5, 2),
@@ -284,10 +281,10 @@ fn set_keadaan(h: HANDLE, peran: &str, tingkat: usize, cfg: &GovernorConfig) -> 
     true
 }
 
-// Kembalikan (EcoQoS, memori, GPU) untuk tabel uji
-fn baca_keadaan(h: HANDLE) -> (String, u32, String) {
+// Restores (EcoQoS, memory, GPU) for the test table
+fn read_state(h: HANDLE) -> (String, u32, String) {
     let mut ppt = PROCESS_POWER_THROTTLING_STATE {
-        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, // wajib diisi saat membaca
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, // has to be filled in when reading
         ControlMask: 0,
         StateMask: 0,
     };
@@ -318,7 +315,7 @@ fn baca_keadaan(h: HANDLE) -> (String, u32, String) {
     (eco, mi.MemoryPriority.0, gpu)
 }
 
-fn pemakaian_privat(h: HANDLE) -> u64 {
+fn private_bytes(h: HANDLE) -> u64 {
     let mut pmc: PROCESS_MEMORY_COUNTERS_EX = unsafe { zeroed() };
     let cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
     let ok = unsafe {
@@ -331,10 +328,10 @@ fn pemakaian_privat(h: HANDLE) -> u64 {
     }
 }
 
-// ---------- RAM dan jendela ----------
+// ---------- Memory and windows ----------
 
-// RAM tersedia = Standby + Free + Zero (sama dengan yang dihitung Task Manager sebagai "Tersedia")
-fn ram_tersedia() -> Option<u64> {
+// Available memory = Standby + Free + Zero (what Task Manager calls "Available")
+fn available_ram() -> Option<u64> {
     let mut pi: PERFORMANCE_INFORMATION = unsafe { zeroed() };
     let cb = size_of::<PERFORMANCE_INFORMATION>() as u32;
     pi.cb = cb;
@@ -344,9 +341,9 @@ fn ram_tersedia() -> Option<u64> {
     Some(pi.PhysicalAvailable as u64 * pi.PageSize as u64)
 }
 
-unsafe extern "system" fn cb_jendela(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let tanpa_pemilik = GetWindow(hwnd, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true);
-    if IsWindowVisible(hwnd).as_bool() && tanpa_pemilik {
+unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let no_owner = GetWindow(hwnd, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true);
+    if IsWindowVisible(hwnd).as_bool() && no_owner {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
         (*(lparam.0 as *mut HashSet<u32>)).insert(pid);
@@ -354,104 +351,104 @@ unsafe extern "system" fn cb_jendela(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-// PID (di atas 4) yang punya jendela tingkat atas yang terlihat. Pendekatan untuk MainWindowHandle.
-fn jendela_terbuka() -> HashSet<u32> {
+// PIDs (above 4) that own a visible top-level window. An approximation of MainWindowHandle.
+fn open_windows() -> HashSet<u32> {
     let mut set: HashSet<u32> = HashSet::new();
     unsafe {
-        let _ = EnumWindows(Some(cb_jendela), LPARAM(&mut set as *mut HashSet<u32> as isize));
+        let _ = EnumWindows(Some(collect_window), LPARAM(&mut set as *mut HashSet<u32> as isize));
     }
     set.retain(|&pid| pid > 4);
     set
 }
 
-fn tingkat_dari(tersedia: u64, jendela: usize, cfg: &GovernorConfig) -> usize {
-    cfg.tier_for(tersedia, jendela)
+fn tier_of(available: u64, window_count: usize, cfg: &GovernorConfig) -> usize {
+    cfg.tier_for(available, window_count)
 }
 
-// ---------- putaran ----------
+// ---------- one round ----------
 
-struct Hasil {
-    diatur: u32,
-    ditolak: u32,
+struct RoundResult {
+    tuned: u32,
+    refused: u32,
 }
 
-fn putaran(cache: &mut HashMap<(u32, u64), (u8, u8, u8)>, tingkat: usize, cfg: &GovernorConfig) -> Hasil {
-    let daftar = daftar_proses();
-    let fokus = nama_fokus(&daftar);
+fn run_round(cache: &mut HashMap<(u32, u64), (u8, u8, u8)>, tier: usize, cfg: &GovernorConfig) -> RoundResult {
+    let procs = list_processes();
+    let focus = focused_name(&procs);
     let fs_busy = is_fullscreen_busy();
-    let saya = std::process::id();
-    let mut baru: HashMap<(u32, u64), (u8, u8, u8)> = HashMap::with_capacity(cache.len().max(32));
-    let mut hasil = Hasil { diatur: 0, ditolak: 0 };
+    let me = std::process::id();
+    let mut fresh: HashMap<(u32, u64), (u8, u8, u8)> = HashMap::with_capacity(cache.len().max(32));
+    let mut found = RoundResult { tuned: 0, refused: 0 };
     let flags_bits: u8 = (cfg.eco_qos as u8) | ((cfg.mem_priority as u8) << 1) | ((cfg.gpu_priority as u8) << 2);
-    for p in daftar.iter().filter(|p| p.pid != saya) {
+    for p in procs.iter().filter(|p| p.pid != me) {
         // Protect focused apps, fullscreen games/video (D3D/QUNS_BUSY), and exempt system/launcher processes.
-        let is_active = p.nama == fokus || (fs_busy && p.nama == fokus) || KEBAL.contains(&p.nama.as_str());
-        let peran = if is_active { "active" } else { "background" };
-        let Some(h) = buka(p.pid) else {
-            hasil.ditolak += 1;
+        let is_active = p.name == focus || (fs_busy && p.name == focus) || EXEMPT.contains(&p.name.as_str());
+        let role = if is_active { "active" } else { "background" };
+        let Some(h) = open_process(p.pid) else {
+            found.refused += 1;
             continue;
         };
-        let Some(mulai) = waktu_mulai(h) else {
-            tutup(h);
+        let Some(started) = start_time(h) else {
+            close(h);
             continue;
         };
-        let kunci = (p.pid, mulai);
-        let cek = (u8::from(is_active), tingkat as u8, flags_bits);
-        let sama = cache.get(&kunci) == Some(&cek);
-        baru.insert(kunci, cek);
-        if !sama {
-            if set_keadaan(h, peran, tingkat, cfg) {
-                hasil.diatur += 1;
+        let key = (p.pid, started);
+        let want = (u8::from(is_active), tier as u8, flags_bits);
+        let same = cache.get(&key) == Some(&want);
+        fresh.insert(key, want);
+        if !same {
+            if set_state(h, role, tier, cfg) {
+                found.tuned += 1;
             } else {
-                hasil.ditolak += 1;
+                found.refused += 1;
             }
         }
-        tutup(h);
+        close(h);
     }
-    *cache = baru;
-    hasil
+    *cache = fresh;
+    found
 }
 
-fn pulihkan_semua() -> u32 {
+fn restore_all() -> u32 {
     let cfg = GovernorConfig::default();
-    let saya = std::process::id();
+    let me = std::process::id();
     let mut n = 0;
-    for p in daftar_proses().iter().filter(|p| p.pid != saya) {
-        if let Some(h) = buka(p.pid) {
-            if set_keadaan(h, "restored", 0, &cfg) {
+    for p in list_processes().iter().filter(|p| p.pid != me) {
+        if let Some(h) = open_process(p.pid) {
+            if set_state(h, "restored", 0, &cfg) {
                 n += 1;
             }
-            tutup(h);
+            close(h);
         }
     }
     n
 }
 
-// ---------- perintah ----------
+// ---------- commands ----------
 
 fn cmd_status() {
     let cfg = load_config();
-    let Some(tersedia) = ram_tersedia() else {
+    let Some(available) = available_ram() else {
         println!("RAM: GetPerformanceInfo failed");
         return;
     };
-    let jendela = jendela_terbuka().len();
-    let t = tingkat_dari(tersedia, jendela, &cfg);
+    let window_count = open_windows().len();
+    let t = tier_of(available, window_count, &cfg);
     println!("Profile                    : {}", cfg.profile.label());
-    println!("Available RAM (incl. standby): {:.2} GB", tersedia as f64 / GB as f64);
-    println!("Open windows               : {jendela} (limit {})", cfg.window_threshold);
-    println!("Current tier               : {}", NAMA_TINGKAT[t]);
+    println!("Available RAM (incl. standby): {:.2} GB", available as f64 / GB as f64);
+    println!("Open windows               : {window_count} (limit {})", cfg.window_threshold);
+    println!("Current tier               : {}", TIER_NAMES[t]);
     println!(
         "Controls                   : EcoQoS={} Mem={} GPU={} Interval={}s",
         cfg.eco_qos, cfg.mem_priority, cfg.gpu_priority, cfg.interval_sec
     );
-    let status_tugas = if tugas_ada() { "installed" } else { "not installed" };
-    println!("Task at sign-in            : {status_tugas}");
-    if let Ok(isi) = fs::read_to_string(dir_kerja().join("governor.log")) {
-        let baris: Vec<&str> = isi.lines().collect();
-        if !baris.is_empty() {
+    let task_state = if task_exists() { "installed" } else { "not installed" };
+    println!("Task at sign-in            : {task_state}");
+    if let Ok(log) = fs::read_to_string(log_dir().join("governor.log")) {
+        let rows: Vec<&str> = log.lines().collect();
+        if !rows.is_empty() {
             println!("Latest log lines:");
-            for b in &baris[baris.len().saturating_sub(5)..] {
+            for b in &rows[rows.len().saturating_sub(5)..] {
                 println!("{b}");
             }
         }
@@ -459,53 +456,53 @@ fn cmd_status() {
 }
 
 fn cmd_scan() {
-    let daftar = daftar_proses();
-    let fokus = nama_fokus(&daftar);
-    let jendela = jendela_terbuka();
-    let mut baris: Vec<(u64, u32, String)> = Vec::new();
-    for p in &daftar {
-        let bytes = match buka(p.pid) {
+    let procs = list_processes();
+    let focus = focused_name(&procs);
+    let window_count = open_windows();
+    let mut rows: Vec<(u64, u32, String)> = Vec::new();
+    for p in &procs {
+        let bytes = match open_process(p.pid) {
             Some(h) => {
-                let m = pemakaian_privat(h);
-                tutup(h);
+                let m = private_bytes(h);
+                close(h);
                 m
             }
             None => 0,
         };
-        baris.push((bytes, p.pid, p.nama.clone()));
+        rows.push((bytes, p.pid, p.name.clone()));
     }
-    baris.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
     println!("{:<28} {:>7} {:>7}  {:<7} {}", "Name", "PID", "MB", "Window", "Role");
-    for (bytes, pid, nama) in baris.iter().take(25) {
-        let peran = if *nama == fokus {
+    for (bytes, pid, name) in rows.iter().take(25) {
+        let role = if *name == focus {
             "focus"
-        } else if KEBAL.contains(&nama.as_str()) {
+        } else if EXEMPT.contains(&name.as_str()) {
             "exempt"
         } else {
             "background"
         };
-        let jw = if jendela.contains(pid) { "yes" } else { "-" };
-        println!("{:<28} {:>7} {:>7}  {:<7} {}", nama, pid, bytes / (1024 * 1024), jw, peran);
+        let shown = if window_count.contains(pid) { "yes" } else { "-" };
+        println!("{:<28} {:>7} {:>7}  {:<7} {}", name, pid, bytes / (1024 * 1024), shown, role);
     }
 }
 
-fn uji_pada(h: HANDLE) -> String {
+fn trial_on(h: HANDLE) -> String {
     let cfg = GovernorConfig::default();
     let mut out = String::from("Stage      Set    EcoQoS    Memory  GPU\n");
-    let awal = baca_keadaan(h);
-    out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", "before", "-", awal.0, awal.1, awal.2);
-    for (tahap, peran) in [("background", "background"), ("active", "active"), ("restored", "restored")] {
-        let set = set_keadaan(h, peran, 1, &cfg);
-        let k = baca_keadaan(h);
-        out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", tahap, set, k.0, k.1, k.2);
+    let before = read_state(h);
+    out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", "before", "-", before.0, before.1, before.2);
+    for (stage, role) in [("background", "background"), ("active", "active"), ("restored", "restored")] {
+        let set = set_state(h, role, 1, &cfg);
+        let k = read_state(h);
+        out += &format!("{:<10} {:<6} {:<9} {:<7} {}\n", stage, set, k.0, k.1, k.2);
     }
     out += "Expected: background 1/1, 1, 1 | active 1/0, 5, 2 | restored 0/0, 5, 2 (EcoQoS, Memory, GPU)\n";
     out
 }
 
 fn cmd_test() {
-    // Proses dummy milik sendiri (ping), dihentikan setelah uji
-    let mut anak = match Command::new("ping")
+    // Our own dummy process (ping), ended after the test
+    let mut child = match Command::new("ping")
         .args(["-n", "120", "127.0.0.1"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -519,48 +516,48 @@ fn cmd_test() {
         }
     };
     sleep(Duration::from_millis(1500));
-    match buka(anak.id()) {
+    match open_process(child.id()) {
         Some(h) => {
-            print!("{}", uji_pada(h));
-            tutup(h);
+            print!("{}", trial_on(h));
+            close(h);
         }
         None => println!("OpenProcess was refused for the test process"),
     }
-    let _ = anak.kill();
-    let _ = anak.wait();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn cmd_apply() {
     let cfg = load_config();
     if cfg.profile == GovernorProfile::Off {
-        let n = pulihkan_semua();
+        let n = restore_all();
         println!("Profile: Off | restored: {n} processes");
         return;
     }
-    let Some(tersedia) = ram_tersedia() else {
+    let Some(available) = available_ram() else {
         println!("GetPerformanceInfo failed");
         return;
     };
-    let t = tingkat_dari(tersedia, jendela_terbuka().len(), &cfg);
-    let r = putaran(&mut HashMap::new(), t, &cfg);
-    println!("Profile: {} | Tier: {} | tuned: {} | skipped: {}", cfg.profile.label(), NAMA_TINGKAT[t], r.diatur, r.ditolak);
+    let t = tier_of(available, open_windows().len(), &cfg);
+    let r = run_round(&mut HashMap::new(), t, &cfg);
+    println!("Profile: {} | Tier: {} | tuned: {} | skipped: {}", cfg.profile.label(), TIER_NAMES[t], r.tuned, r.refused);
 }
 
 fn cmd_restore() {
-    let n = pulihkan_semua();
-    catat("Manual restore");
+    let n = restore_all();
+    note("Manual restore");
     println!("Restored: {n} processes");
 }
 
-fn sembunyikan_konsol() {
+fn hide_console() {
     unsafe {
         let _ = ShowWindow(GetConsoleWindow(), SW_HIDE);
     }
 }
 
-fn cmd_run(tersembunyi: bool) {
-    if tersembunyi {
-        sembunyikan_konsol();
+fn cmd_run(hidden: bool) {
+    if hidden {
+        hide_console();
     }
     // Single-instance mutex (also probed cheaply via OpenMutexW from AetherRS Settings).
     let _gov_mutex = unsafe {
@@ -574,10 +571,10 @@ fn cmd_run(tersembunyi: bool) {
         }
         h.ok()
     };
-    catat(&format!("Run started (PID {})", std::process::id()));
-    let mut tingkat = 0usize;
-    let mut tenang = 0u32;
-    let mut galat_akhir = String::new();
+    note(&format!("Run started (PID {})", std::process::id()));
+    let mut tier = 0usize;
+    let mut quiet_rounds = 0u32;
+    let mut last_error = String::new();
     let mut cache: HashMap<(u32, u64), (u8, u8, u8)> = HashMap::new();
     let mut cfg = load_config();
     let mut last_ini_mtime = fs::metadata(ini_path()).and_then(|m| m.modified()).ok();
@@ -589,41 +586,41 @@ fn cmd_run(tersembunyi: bool) {
         }
         if cfg.profile == GovernorProfile::Off {
             if !cache.is_empty() {
-                let n = pulihkan_semua();
+                let n = restore_all();
                 cache.clear();
-                tingkat = 0;
-                tenang = 0;
-                catat(&format!("profile Off: restored {n} processes"));
+                tier = 0;
+                quiet_rounds = 0;
+                note(&format!("profile Off: restored {n} processes"));
             }
             sleep(Duration::from_secs(cfg.interval_sec));
             continue;
         }
-        match ram_tersedia() {
-            Some(tersedia) => {
-                let jendela = jendela_terbuka().len();
-                let mentah = tingkat_dari(tersedia, jendela, &cfg);
-                let gb = tersedia as f64 / GB as f64;
-                if mentah > tingkat {
-                    tingkat = mentah;
-                    tenang = 0;
-                    catat(&format!("tier up: {} (available {gb:.2} GB, windows {jendela})", NAMA_TINGKAT[mentah]));
-                } else if mentah < tingkat {
-                    tenang += 1;
-                    if tenang >= TURUN_SETELAH {
-                        tingkat = mentah;
-                        tenang = 0;
-                        catat(&format!("tier down: {} (available {gb:.2} GB, windows {jendela})", NAMA_TINGKAT[mentah]));
+        match available_ram() {
+            Some(available) => {
+                let window_count = open_windows().len();
+                let raw_tier = tier_of(available, window_count, &cfg);
+                let gb = available as f64 / GB as f64;
+                if raw_tier > tier {
+                    tier = raw_tier;
+                    quiet_rounds = 0;
+                    note(&format!("tier up: {} (available {gb:.2} GB, windows {window_count})", TIER_NAMES[raw_tier]));
+                } else if raw_tier < tier {
+                    quiet_rounds += 1;
+                    if quiet_rounds >= STEP_DOWN_AFTER {
+                        tier = raw_tier;
+                        quiet_rounds = 0;
+                        note(&format!("tier down: {} (available {gb:.2} GB, windows {window_count})", TIER_NAMES[raw_tier]));
                     }
                 } else {
-                    tenang = 0;
+                    quiet_rounds = 0;
                 }
-                putaran(&mut cache, tingkat, &cfg);
+                run_round(&mut cache, tier, &cfg);
             }
             None => {
-                let pesan = "GetPerformanceInfo failed";
-                if galat_akhir != pesan {
-                    catat(&format!("error: {pesan}"));
-                    galat_akhir = pesan.to_string();
+                let message = "GetPerformanceInfo failed";
+                if last_error != message {
+                    note(&format!("error: {message}"));
+                    last_error = message.to_string();
                 }
             }
         }
@@ -638,19 +635,19 @@ fn cmd_install() -> Result<(), String> {
         std::env::var("USERDOMAIN").unwrap_or_default(),
         std::env::var("USERNAME").unwrap_or_default()
     );
-    let xml = TEMPLATE_TUGAS
+    let xml = TASK_TEMPLATE
         .replace("__USER__", &xml_escape(&user))
         .replace("__EXE__", &xml_escape(&exe.to_string_lossy()));
-    // schtasks /XML menerima UTF-16 LE dengan BOM
+    // schtasks /XML takes UTF-16 LE with a BOM
     let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
     for u in xml.encode_utf16() {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
-    let berkas = dir_kerja().join("governor-task.xml");
-    fs::write(&berkas, &bytes).map_err(|e| e.to_string())?;
+    let file = log_dir().join("governor-task.xml");
+    fs::write(&file, &bytes).map_err(|e| e.to_string())?;
     let out = Command::new("schtasks")
-        .args(["/Create", "/TN", NAMA_TUGAS, "/XML"])
-        .arg(&berkas)
+        .args(["/Create", "/TN", TASK_NAME, "/XML"])
+        .arg(&file)
         .arg("/F")
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -663,44 +660,44 @@ fn cmd_install() -> Result<(), String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    catat(&format!("Install: task {NAMA_TUGAS} registered (account {})", std::env::var("USERNAME").unwrap_or_default()));
-    println!("Task {NAMA_TUGAS} registered. It starts at the next sign-in.");
-    println!("To start it now: schtasks /Run /TN {NAMA_TUGAS}");
+    note(&format!("Install: task {TASK_NAME} registered (account {})", std::env::var("USERNAME").unwrap_or_default()));
+    println!("Task {TASK_NAME} registered. It starts at the next sign-in.");
+    println!("To start it now: schtasks /Run /TN {TASK_NAME}");
     Ok(())
 }
 
 fn cmd_uninstall() {
-    if tugas_ada() {
+    if task_exists() {
         let _ = Command::new("schtasks")
-            .args(["/Delete", "/TN", NAMA_TUGAS, "/F"])
+            .args(["/Delete", "/TN", TASK_NAME, "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
-    let saya = std::process::id();
-    for p in daftar_proses().iter().filter(|p| p.nama == "aethergov" && p.pid != saya) {
-        let pid_teks = p.pid.to_string();
+    let me = std::process::id();
+    for p in list_processes().iter().filter(|p| p.name == "aethergov" && p.pid != me) {
+        let pid_text = p.pid.to_string();
         let _ = Command::new("taskkill")
-            .args(["/PID", pid_teks.as_str(), "/F"])
+            .args(["/PID", pid_text.as_str(), "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
-    let n = pulihkan_semua();
-    catat(&format!("Uninstall: task removed, loop stopped, {n} processes restored"));
+    let n = restore_all();
+    note(&format!("Uninstall: task removed, loop stopped, {n} processes restored"));
     println!("Task removed, loop stopped, {n} processes restored to their defaults.");
 }
 
 fn main() {
     aether_rs::crash::install_crash_hook("aethergov");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let perintah = args.first().map(|s| s.as_str()).unwrap_or("status");
-    let tersembunyi = args.iter().any(|a| a == "--tersembunyi");
-    match perintah {
+    let command = args.first().map(|s| s.as_str()).unwrap_or("status");
+    let hidden = args.iter().any(|a| a == "--hidden" || a == "--tersembunyi" /* older sign-in tasks */);
+    match command {
         "status" => cmd_status(),
         "scan" => cmd_scan(),
         "test" => cmd_test(),
         "apply" => cmd_apply(),
         "restore" => cmd_restore(),
-        "run" => cmd_run(tersembunyi),
+        "run" => cmd_run(hidden),
         "install" => {
             if let Err(e) = cmd_install() {
                 println!("The task could not be installed: {e}");

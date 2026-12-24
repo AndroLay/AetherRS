@@ -1,42 +1,39 @@
-//! Sumber: w12nl.inc (1–163). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
-//! NectarLink: hanya membaca /v1/devices lewat loopback; token tidak disimpan atau dicatat.
-//! Makro `w12_lazy!` TIDAK didefinisikan di sini: sudah ada di lazy.rs (`#[macro_export]`).
+//! NectarLink: only reads /v1/devices over loopback; the token is neither stored nor logged.
 use super::prelude::*;
 use std::ffi::c_void;
 use std::io::Read;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
-/// Port API lokal NectarLink (C: `out->port == 53320` dan `WinHttpConnect`).
+/// The port of NectarLink's local API.
 const NL_API_PORT: u16 = 53320;
-/// Kapasitas buffer respons (C: `char body[32769]`); data dibaca sampai 32768 byte.
+/// Capacity of the answer; at most 32768 bytes are read.
 const NL_API_BODY_CAP: usize = 32769;
 
-// Konstanta WinHTTP. Nilai sama dengan winhttp.h (dicek di windows-0.61.3); fitur Win32_Networking_WinHttp kini aktif di Cargo.toml (konstanta tetap ditulis lokal).
+// WinHTTP constants, as in winhttp.h.
 const NL_WH_ACCESS_NO_PROXY: u32 = 1;
 const NL_WH_OPTION_REDIRECT_POLICY: u32 = 88;
 const NL_WH_REDIRECT_POLICY_NEVER: u32 = 0;
 /// WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
 const NL_WH_QUERY_STATUS_NUMBER: u32 = 19 | 0x2000_0000;
 
-// Wrapper yang belum ada di flyout.rs. Memakai slot `G_WINHTTP` yang sama dengan flyout (seperti `g_hWinHttp` di C).
+// Calls that flyout.rs doesn't have. They share its `G_WINHTTP`.
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryDataAvailable", fn winhttp_query_data_available(h: *mut c_void, avail: *mut u32) -> i32, 0);
 
-/// Hasil perangkat NectarLink (C: `g_nlDevices`). `None` = dikosongkan (C: SecureZeroMemory).
-/// Dibuat `Option` karena `NlJsonDeviceList::default()` bukan const fn (lihat catatan PENDING di state.rs).
+/// The NectarLink devices. `None` = cleared.
 pub static NL_DEVICES: SyncCell<RefCell<Option<NlJsonDeviceList>>> = SyncCell::new(RefCell::new(None));
 
-// Penanda yang dibaca thread pembaca dan thread UI, jadi memakai atomik (C: volatile LONG).
+// Marks read by the reader thread and the UI thread, so they are atomic.
 static NL_API_OPEN: AtomicI32 = AtomicI32::new(0);
 static NL_API_BUSY: AtomicI32 = AtomicI32::new(0);
 static NL_API_GENERATION: AtomicU32 = AtomicU32::new(0);
 
-/// Hasil pembacaan (C: `NlApiResult`). Dibuat di thread pembaca; kepemilikan pindah ke UI lewat LPARAM.
+/// The result of a read. Made on the reader thread; the UI owns it after it arrived through LPARAM.
 struct NlApiResult {
     state: i32,
     devices: NlJsonDeviceList,
 }
 
-/// Pembungkus handle WinHTTP. Drop memanggil `winhttp_close` (urutan sama dengan label `done:` di C).
+/// A WinHTTP handle. Dropping it calls `winhttp_close`.
 struct NlWinHttpHandle(*mut c_void);
 
 impl Drop for NlWinHttpHandle {
@@ -47,7 +44,7 @@ impl Drop for NlWinHttpHandle {
     }
 }
 
-/// Pengganti `SecureZeroMemory`: tulis nol dengan `write_volatile` agar tidak dihapus kompilator.
+/// Writes zeros with `write_volatile`, so that the compiler doesn't remove them.
 fn nl_api_wipe<T: Default + Copy>(buf: &mut [T]) {
     for item in buf.iter_mut() {
         unsafe { std::ptr::write_volatile(item, T::default()) };
@@ -55,7 +52,7 @@ fn nl_api_wipe<T: Default + Copy>(buf: &mut [T]) {
     std::sync::atomic::compiler_fence(Ordering::SeqCst);
 }
 
-/// Kosongkan hasil perangkat lama (C: `SecureZeroMemory(&g_nlDevices)`).
+/// Clears the old devices.
 fn nl_api_clear_devices() {
     let old = NL_DEVICES.borrow_mut().take();
     if let Some(mut devices) = old {
@@ -63,7 +60,7 @@ fn nl_api_clear_devices() {
     }
 }
 
-/// `NlApiReadToken`: baca `%LOCALAPPDATA%\Nectarlink\api-token.json` (1..=4096 byte), uraikan, lalu pastikan port 53320.
+/// reads `%LOCALAPPDATA%\Nectarlink\api-token.json` (1..=4096 bytes), parses it, and checks that the port is 53320.
 fn nl_api_read_token(out: &mut NlJsonApiToken) -> bool {
     nl_api_wipe(std::slice::from_mut(&mut *out));
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
@@ -92,8 +89,8 @@ fn nl_api_read_token(out: &mut NlJsonApiToken) -> bool {
     ok
 }
 
-/// Loop `WinHttpQueryDataAvailable` / `WinHttpReadData` dari `NlApiFetch`.
-/// `Err` berisi kode hasil: NL_API_ERROR bila panggilan WinHTTP gagal, NL_API_BAD_DATA bila melebihi buffer.
+/// Reads the answer. `Err` holds the result code: NL_API_ERROR when WinHTTP fails, NL_API_BAD_DATA when it is larger
+/// than the buffer.
 fn nl_api_read_body(request: *mut c_void, body: &mut [u8]) -> Result<usize, i32> {
     let mut total: usize = 0;
     loop {
@@ -122,7 +119,7 @@ fn nl_api_read_body(request: *mut c_void, body: &mut [u8]) -> Result<usize, i32>
     Ok(total)
 }
 
-/// Bagian HTTP dari `NlApiFetch`: GET /v1/devices ke 127.0.0.1 dengan header Bearer, redirect dimatikan.
+/// GET /v1/devices from 127.0.0.1 with a Bearer header and without redirects.
 fn nl_api_http_get(token: &NlJsonApiToken, devices: &mut NlJsonDeviceList) -> i32 {
     let agent = to_wide_z("AetherRS/0.1");
     let session = NlWinHttpHandle(unsafe {
@@ -166,7 +163,7 @@ fn nl_api_http_get(token: &NlJsonApiToken, devices: &mut NlJsonDeviceList) -> i3
         return NL_API_ERROR;
     }
 
-    // Header seperti C: "Authorization: Bearer " + 64 karakter token + penutup, diakhiri NUL.
+    // The header: "Authorization: Bearer " + a token of 64 characters + the line end, with a NUL.
     let mut headers: Vec<u16> = "Authorization: Bearer ".encode_utf16().collect();
     headers.extend(token.token[..64].iter().map(|&b| b as u16));
     headers.extend("\r\nAccept: application/json\r\n".encode_utf16());
@@ -216,7 +213,7 @@ fn nl_api_http_get(token: &NlJsonApiToken, devices: &mut NlJsonDeviceList) -> i3
     result
 }
 
-/// `NlApiFetch`: baca token, lakukan GET, dan kembalikan kode status. Token dihapus dari memori setelah selesai.
+/// reads the token, does the GET, and gives a status code. The token is wiped from memory afterwards.
 fn nl_api_fetch(devices: &mut NlJsonDeviceList) -> i32 {
     let mut token = NlJsonApiToken::default();
     if !nl_api_read_token(&mut token) {
@@ -227,7 +224,7 @@ fn nl_api_fetch(devices: &mut NlJsonDeviceList) -> i32 {
     result
 }
 
-/// `PostMessageW` ke jendela shell dengan hasil; `raw` berpindah kepemilikan ke UI bila berhasil.
+/// sends the result to the shell's window; the UI owns `raw` when it succeeds.
 fn nl_api_post(hwnd: isize, generation: u32, raw: *mut NlApiResult) -> bool {
     unsafe {
         PostMessageW(
@@ -240,14 +237,14 @@ fn nl_api_post(hwnd: isize, generation: u32, raw: *mut NlApiResult) -> bool {
     .is_ok()
 }
 
-/// Membebaskan `NlApiResult` yang tidak sempat diterima UI (C: SecureZeroMemory + free).
+/// Frees an `NlApiResult` the UI never received.
 fn nl_api_free_result(raw: *mut NlApiResult) {
     let mut result = unsafe { Box::from_raw(raw) };
     nl_api_wipe(std::slice::from_mut(&mut result.devices));
 }
 
-/// `NlApiThread`: hitung hasil di thread latar, lalu kirim ke jendela shell (MSG) lewat WM_W12_NLRESULT.
-/// `hwnd` diambil di thread UI saat spawn (C membaca `g_msg` di thread; nilainya tidak berubah setelah start).
+/// works on a background thread and sends the result to the shell's window (MSG) with WM_W12_NLRESULT. `hwnd` is
+/// taken on the UI thread at the start.
 fn nl_api_thread(generation: u32, hwnd: isize) {
     let mut devices = NlJsonDeviceList::default();
     let state = nl_api_fetch(&mut devices);
@@ -259,7 +256,7 @@ fn nl_api_thread(generation: u32, hwnd: isize) {
     }
 }
 
-/// `NlApiRefresh`: mulai satu pembacaan latar bila panel terbuka dan belum ada yang berjalan.
+/// starts one background read when the panel is open and none is running.
 pub fn nl_api_refresh() {
     if NL_API_OPEN.load(Ordering::SeqCst) == 0 {
         return;
@@ -272,14 +269,14 @@ pub fn nl_api_refresh() {
     }
     let generation = NL_API_GENERATION.load(Ordering::SeqCst);
     let hwnd = MSG.get().0 as isize;
-    // Handle thread dilepas (sama dengan CloseHandle di C); thread berjalan terpisah.
+    // The thread runs on its own.
     let spawned = std::thread::Builder::new().spawn(move || nl_api_thread(generation, hwnd));
     if spawned.is_err() {
         NL_API_BUSY.store(0, Ordering::SeqCst);
     }
 }
 
-/// `NlApiOpen`: panel dibuka. Status jadi LOADING lalu pembacaan dimulai (tidak menunggu jaringan).
+/// the panel opened. The state becomes LOADING and a read starts (without waiting for the network).
 pub fn nl_api_open() {
     NL_API_OPEN.store(1, Ordering::SeqCst);
     NL_API_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -288,7 +285,7 @@ pub fn nl_api_open() {
     nl_api_refresh();
 }
 
-/// `NlApiClose`: panel ditutup. Hasil yang masih di thread akan diabaikan karena generasi berubah.
+/// the panel closed. A result still on its way is ignored, because the generation changed.
 pub fn nl_api_close() {
     NL_API_OPEN.store(0, Ordering::SeqCst);
     NL_API_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -296,8 +293,8 @@ pub fn nl_api_close() {
     nl_api_clear_devices();
 }
 
-/// `NlApiAcceptResult`: dipanggil dari WndProc (thread UI) saat WM_W12_NLRESULT.
-/// `value` adalah `*mut NlApiResult` dari `nl_api_thread`. Safety: hanya boleh diterima sekali dan berasal dari sana.
+/// called by the window procedure (UI thread) on WM_W12_NLRESULT. `value` is the `*mut NlApiResult` from
+/// `nl_api_thread`. Safety: may only be received once, and only from there.
 pub unsafe fn nl_api_accept_result(generation: WPARAM, value: LPARAM) {
     NL_API_BUSY.store(0, Ordering::SeqCst);
     if value.0 == 0 {
@@ -307,7 +304,7 @@ pub unsafe fn nl_api_accept_result(generation: WPARAM, value: LPARAM) {
     let current = NL_API_GENERATION.load(Ordering::SeqCst);
     if NL_API_OPEN.load(Ordering::SeqCst) != 0 && current == generation.0 as u32 {
         NL_API_STATE.set(result.state);
-        nl_api_clear_devices(); // wipe hasil lama sebelum diganti (C: SecureZeroMemory)
+        nl_api_clear_devices(); // wipe the old result before it is replaced
         *NL_DEVICES.borrow_mut() = Some(result.devices);
     }
     nl_api_wipe(std::slice::from_mut(&mut result.devices));

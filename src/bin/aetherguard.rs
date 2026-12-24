@@ -1,6 +1,5 @@
-//! Port `aetherguard.c` (baris 1–64). Status: lengkap.
-//! Keluar kode 0 berhenti; crash dicatat ke `crash.log`, taskbar bawaan ditampilkan, shell dijalankan ulang (maks 3 kali per 2 menit).
-//! Perbedaan kecil: `crash.log` lewat `std::fs` (mode berbagi lebih longgar daripada `FILE_SHARE_READ` di C).
+//! Watches the shell. Exit code 0 ends the watch; a crash is written to `crash.log`, the Windows taskbar is shown and
+//! the shell is started again (at most 3 times in 2 minutes).
 
 #![windows_subsystem = "windows"]
 
@@ -24,18 +23,18 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, ShowWindowAsync, SW_S
 use aether_rs::log::{exe_dir, timestamp};
 use aether_rs::wide::{pcw, to_wide_z};
 
-/// Nama mutex tunggal pengawas (sama dengan sumber C).
+/// Name of the mutex that allows only one guard.
 const MUTEX_NAME: &str = "AetherRSGuardSingleInstance";
-/// Kelas jendela taskbar bawaan yang ditampilkan saat shell mati.
+/// Class of the Windows taskbar, shown while the shell is dead.
 const TRAY_CLASS: &str = "Shell_TrayWnd";
-/// Panjang jendela hitung restart: 120000 ms (2 menit).
+/// Length of the window in which restarts are counted: 2 minutes.
 const WINDOW_MS: u32 = 120_000;
-/// Batas restart dalam jendela itu (`if (++restarts > 3) break;`).
+/// Most restarts within that window.
 const MAX_RESTARTS: u32 = 3;
-/// Jeda sebelum shell dijalankan ulang (`Sleep(1500)`).
+/// Pause before the shell is started again.
 const RESTART_DELAY_MS: u64 = 1500;
 
-/// Pid dari baris perintah: digit awal (setelah spasi), seperti `wcstoul(cmd, NULL, 10)`. Gagal = 0.
+/// The pid from the command line: the first digits (after spaces). 0 on failure.
 fn parse_pid() -> u32 {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -50,8 +49,8 @@ fn parse_pid() -> u32 {
     digits.parse::<u32>().unwrap_or(0)
 }
 
-/// Jalankan `"<exe>" --guarded` dengan folder kerja `dir` (setara `CreateProcessW` di C).
-/// Handle thread langsung ditutup seperti sumber. `None` bila gagal.
+/// Runs `"<exe>" --guarded` with `dir` as its working folder. The thread handle is closed right away. `None` on
+/// failure.
 fn launch(exe: &str, dir: &str) -> Option<HANDLE> {
     let app = to_wide_z(exe);
     let mut cl = to_wide_z(&format!("\"{}\" --guarded", exe));
@@ -82,7 +81,7 @@ fn launch(exe: &str, dir: &str) -> Option<HANDLE> {
     Some(pi.hProcess)
 }
 
-/// Tambah satu baris ke `crash.log` di folder exe (UTF-8, CRLF). Setara `CreateFileW` FILE_APPEND_DATA + OPEN_ALWAYS di C.
+/// Adds one line to `crash.log` in the program folder (UTF-8, CRLF).
 fn append_crash(dir: &Path, code: u32, restart_no: u32) {
     let line = format!(
         "{} guard: shell exited, code=0x{:08X}, restart no. {}\r\n",
@@ -99,7 +98,7 @@ fn append_crash(dir: &Path, code: u32, restart_no: u32) {
     }
 }
 
-/// Tampilkan lagi taskbar bawaan bila jendelanya ada (`FindWindowW` lalu `ShowWindowAsync(SW_SHOWNA)`).
+/// Shows the Windows taskbar again when its window exists.
 fn show_tray(cls: &[u16]) {
     if let Ok(tray) = unsafe { FindWindowW(pcw(cls), PCWSTR::null()) } {
         if !tray.0.is_null() {
@@ -112,7 +111,7 @@ fn show_tray(cls: &[u16]) {
 
 fn main() {
     aether_rs::crash::install_crash_hook("aetherguard");
-    // Mutex tunggal: bila sudah ada pengawas lain, keluar tanpa tindakan.
+    // Only one guard: leave without doing anything when another one runs.
     let mname = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&mname)) };
     let last = unsafe { GetLastError() };
@@ -125,7 +124,7 @@ fn main() {
     let dir_s = dir.to_string_lossy().into_owned();
     let tray_cls = to_wide_z(TRAY_CLASS);
 
-    // Proses yang diawasi (pid dari argumen). Gagal dibuka berarti tidak ada yang diawasi.
+    // The process to watch (pid from the arguments). If it can't be opened there is nothing to watch.
     let pid = parse_pid();
     let mut p: Option<HANDLE> = None;
     if pid != 0 {
@@ -150,7 +149,7 @@ fn main() {
             let _ = CloseHandle(ph);
         }
         if code == 0 {
-            break; // keluar normal (mis. menu "Exit AetherRS"): pengawas ikut berhenti
+            break; // normal exit (e.g. "Exit AetherRS" in the menu): the guard stops too
         }
 
         append_crash(&dir, code, restarts + 1);
@@ -163,7 +162,7 @@ fn main() {
         }
         restarts += 1;
         if restarts > MAX_RESTARTS {
-            break; // menyerah; taskbar bawaan tetap tampil
+            break; // give up; the Windows taskbar stays visible
         }
 
         std::thread::sleep(Duration::from_millis(RESTART_DELAY_MS));

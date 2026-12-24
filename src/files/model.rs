@@ -1,5 +1,4 @@
-//! F1 file index logic. Sources: w12files.cpp:1-535, w12files.h:1-38.
-//! Complete (every function of w12files.cpp:1-535 ported, no todo!()). Build, open, close, path, search implemented.
+//! The file index behind Start's file search: build, open, close, paths and search.
 //! Deviations: cancel uses AtomicI32; nullable pointers use Option; function names use the w12_ prefix.
 
 use std::collections::VecDeque;
@@ -28,7 +27,7 @@ use crate::search::{
     w12_search_score, w12_search_top_add, w12_search_top_sort, W12SearchHit, W12SearchQuery,
 };
 
-// ---- konstanta (w12files.h, w12files.cpp:11-15) ----
+// ---- constants ----
 
 pub const W12FX_MAGIC: u32 = 0x3158_4657;
 pub const W12FX_VERSION: u32 = 1;
@@ -62,7 +61,7 @@ const DOLLAR: u16 = b'$' as u16;
 
 // ---- index file structures (pack 4, same as C) ----
 
-/// Header file indeks: 32 byte.
+/// Header of the index file: 32 bytes.
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
 pub struct W12FxHeader {
@@ -99,7 +98,7 @@ pub struct W12FxView {
     pub pool: *const u16,
 }
 
-/// Statistik pembangunan indeks.
+/// Numbers about building the index.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct W12FxBuildStats {
     pub dirs: u32,
@@ -108,7 +107,7 @@ pub struct W12FxBuildStats {
     pub truncated: bool,
 }
 
-// ---- helper string (UTF-16, meniru wchar_t*) ----
+// ---- string helpers (UTF-16) ----
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -138,7 +137,7 @@ fn is_dot_name(name: &[u16]) -> bool {
     matches!(name, [DOT] | [DOT, DOT])
 }
 
-/// W12FileSkipEntry (w12files.cpp:27-41) for a UTF-16 name.
+/// W12FileSkipEntry for a UTF-16 name.
 fn skip_entry_w(name: &[u16], attrs: u32, reparse_tag: u32, is_dir: bool) -> bool {
     if name.is_empty() || is_dot_name(name) {
         return true;
@@ -167,7 +166,6 @@ pub fn w12_file_skip_entry(name: Option<&str>, attrs: u32, reparse_tag: u32, is_
     skip_entry_w(&w, attrs, reparse_tag, is_dir)
 }
 
-/// W12FxRankBonus (w12files.cpp:43-52).
 pub fn w12_fx_rank_bonus(mtime: u64, now: u64, flags: u32) -> i32 {
     let basis: i32 = if (flags & W12FX_RECENT) != 0 {
         -60
@@ -191,7 +189,7 @@ pub fn w12_fx_rank_bonus(mtime: u64, now: u64, flags: u32) -> i32 {
     }
 }
 
-/// DedupeLen (w12files.cpp:55-60): length without a trailing '\', at least 1.
+/// DedupeLen: length without a trailing '\', at least 1.
 fn dedupe_len(w: &[u16]) -> usize {
     let mut n = w.len();
     while n > 1 && w[n - 1] == BACKSLASH {
@@ -200,7 +198,6 @@ fn dedupe_len(w: &[u16]) -> usize {
     n
 }
 
-/// WithinRoot (w12files.cpp:63-67).
 fn within_root(p: &[u16], pn: usize, q: &[u16], qn: usize) -> bool {
     if pn < qn || !same_text(&p[..qn], &q[..qn]) {
         return false;
@@ -208,7 +205,7 @@ fn within_root(p: &[u16], pn: usize, q: &[u16], qn: usize) -> bool {
     pn == qn || p[qn] == BACKSLASH
 }
 
-/// Core of W12FxDedupeRoots (w12files.cpp:69-87): true = keep the root.
+/// Core of W12FxDedupeRoots: true = keep the root.
 fn dedupe_alive(w: &[Vec<u16>]) -> Vec<bool> {
     let n = w.len();
     let mut alive: Vec<bool> = w.iter().map(|r| !r.is_empty()).collect();
@@ -244,7 +241,7 @@ pub fn w12_fx_dedupe_roots(roots: &mut Vec<String>) -> usize {
     roots.len()
 }
 
-/// W12FxShortParent (w12files.cpp:89-108): parent relative to the profile; empty when it does not match.
+/// Parent relative to the profile; empty when it does not match.
 pub fn w12_fx_short_parent(full_path: Option<&str>, profile: Option<&str>, out: &mut [u16]) {
     if out.is_empty() {
         return;
@@ -286,7 +283,7 @@ pub fn w12_fx_short_parent(full_path: Option<&str>, profile: Option<&str>, out: 
     out[len] = 0;
 }
 
-// ---- FX: file index (port of w12files.cpp:131-534) ----
+// ---- file index ----
 
 const ATTR_DIRECTORY: u32 = 0x10;
 const FX_HDR_BYTES: usize = 32;
@@ -332,7 +329,7 @@ impl FxBuilder {
         }
     }
 
-    /// FxAddEntry (w12files.cpp:131-170): name + NUL, then a lowercase copy + NUL.
+    /// Name + NUL, then a lowercase copy + NUL.
     fn add_entry(&mut self, parent: u32, name: &[u16], flags: u16, mtime: u64) -> (FxRc, u32) {
         if self.entries.len() >= FX_MAX_ENTRIES {
             return (FxRc::Full, 0);
@@ -385,7 +382,7 @@ fn rd_u16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(s))
 }
 
-/// FileTimeToU64 (w12files.cpp:17-20): (high << 32) | low.
+/// FileTimeToU64: (high << 32) | low.
 fn fx_filetime(low: u32, high: u32) -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
@@ -405,7 +402,7 @@ fn fx_name_units(buf: &[u16]) -> &[u16] {
     &buf[..n]
 }
 
-/// Name ending in ".lnk" case-insensitively, and longer than 4 units (w12files.cpp:284-285).
+/// Name ending in ".lnk" case-insensitively, and longer than 4 units.
 fn fx_ends_lnk(name: &[u16]) -> bool {
     let nl = name.len();
     if nl <= 4 {
@@ -415,7 +412,7 @@ fn fx_ends_lnk(name: &[u16]) -> bool {
     unsafe { CompareStringOrdinal(&name[nl - 4..], &FX_LNK, true) == CSTR_EQUAL }
 }
 
-/// FxDirPrefix (w12files.cpp:194-208): the `\\?\` prefix (or `\\?\UNC\` for UNC), then the folder, ending with `\`.
+/// The `\\?\` prefix (or `\\?\UNC\` for UNC), then the folder, ending with `\`.
 fn fx_dir_prefix(dir: &[u16]) -> Vec<u16> {
     let (mut out, skip) = if dir.len() >= 2 && dir[0] == BACKSLASH && dir[1] == BACKSLASH {
         (utf16("\\\\?\\UNC\\"), 2)
@@ -429,7 +426,7 @@ fn fx_dir_prefix(dir: &[u16]) -> Vec<u16> {
     out
 }
 
-/// FxTrimLen (w12files.cpp:211-218): drop a trailing `\` (keep at least 1 unit); "X:\" stays 3 units.
+/// Drop a trailing `\` (keep at least 1 unit); "X:\" stays 3 units.
 fn fx_trim_len(s: &[u16]) -> usize {
     let n = s.len();
     let mut t = n;
@@ -442,7 +439,7 @@ fn fx_trim_len(s: &[u16]) -> usize {
     t
 }
 
-/// FxChainLen (w12files.cpp:221-226): number of entries from `idx` up to the root (inclusive), stops at 65.
+/// Number of entries from `idx` up to the root (inclusive), stops at 65.
 fn fx_chain_len(entries: &[W12FxEntry], idx: u32) -> usize {
     let mut n: usize = 0;
     let mut i = idx;
@@ -456,7 +453,7 @@ fn fx_chain_len(entries: &[W12FxEntry], idx: u32) -> usize {
     n
 }
 
-/// Validate the whole index file mapping (w12files.cpp:439-452). `b` holds the whole file.
+/// Validate the whole index file mapping. `b` holds the whole file.
 fn fx_validate(b: &[u8]) -> bool {
     let (Some(magic), Some(version), Some(count), Some(chars)) =
         (rd_u32(b, 0), rd_u32(b, 4), rd_u32(b, 8), rd_u32(b, 12))
@@ -512,7 +509,7 @@ fn fx_view_null() -> W12FxView {
     }
 }
 
-/// FindFirstFileExW (FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH; w12files.cpp:237-240). None on failure.
+/// FindFirstFileExW (FindExInfoBasic, FIND_FIRST_EX_LARGE_FETCH). None on failure.
 fn fx_find_first(pat: &[u16], data: &mut WIN32_FIND_DATAW) -> Option<HANDLE> {
     // SAFETY: pat is NUL-terminated and lives for the call; data is a valid WIN32_FIND_DATAW buffer.
     unsafe {
@@ -563,7 +560,7 @@ fn fx_unmap(base: *const u8) {
     }
 }
 
-/// FxScanDir (w12files.cpp:229-267): scan one folder, add entries, and queue subfolders.
+/// Scan one folder, add entries, and queue subfolders.
 fn fx_scan_dir(b: &mut FxBuilder, dir: &FxDirItem, cancel: Option<&AtomicI32>) -> FxRc {
     let mut pat = fx_dir_prefix(&dir.path);
     pat.push(FX_STAR);
@@ -637,7 +634,7 @@ fn fx_scan_dir(b: &mut FxBuilder, dir: &FxDirItem, cancel: Option<&AtomicI32>) -
     rc
 }
 
-/// FxScanRecent (w12files.cpp:270-293): scan `*.lnk` in the Recent folder as RECENT entries under the root.
+/// Scan `*.lnk` in the Recent folder as RECENT entries under the root.
 fn fx_scan_recent(
     b: &mut FxBuilder,
     root_idx: u32,
@@ -688,7 +685,7 @@ fn fx_scan_recent(
     rc
 }
 
-/// FxRunQueue (w12files.cpp:296-306): process the folder queue FIFO until empty or failed.
+/// Process the folder queue FIFO until empty or failed.
 fn fx_run_queue(b: &mut FxBuilder, cancel: Option<&AtomicI32>) -> FxRc {
     while let Some(item) = b.queue.pop_front() {
         let rc = fx_scan_dir(b, &item, cancel);
@@ -699,7 +696,7 @@ fn fx_run_queue(b: &mut FxBuilder, cancel: Option<&AtomicI32>) -> FxRc {
     FxRc::Ok
 }
 
-/// FxBuildCore (w12files.cpp:309-345): fill `b` from the roots, the Recent folder, then the folder queue.
+/// Fill `b` from the roots, the Recent folder, then the folder queue.
 fn fx_build_core(
     b: &mut FxBuilder,
     roots: &mut Vec<String>,
@@ -761,7 +758,7 @@ fn fx_build_core(
     rc
 }
 
-/// W12FxBuild wrapper (w12files.cpp:385-406): build, then save the index to `out_path`.
+/// W12FxBuild wrapper: build, then save the index to `out_path`.
 fn fx_build_impl(
     b: &mut FxBuilder,
     roots: &mut Vec<String>,
@@ -782,14 +779,14 @@ fn fx_build_impl(
     }
 }
 
-/// Write `bytes` to the file in 1 MB chunks (w12files.cpp:348-360).
+/// Write `bytes` to the file in 1 MB chunks.
 fn fx_write_all(file: &mut std::fs::File, bytes: &[u8]) -> bool {
     bytes
         .chunks(FX_WRITE_CHUNK)
         .all(|c| file.write_all(c).is_ok())
 }
 
-/// FxSave (w12files.cpp:363-382): write the header, entries, then the pool. On failure the file is deleted.
+/// Write the header, entries, then the pool. On failure the file is deleted.
 fn fx_save(b: &FxBuilder, out_path: &str) -> bool {
     let mut file = match OpenOptions::new()
         .write(true)
@@ -849,7 +846,7 @@ fn fx_save(b: &FxBuilder, out_path: &str) -> bool {
     true
 }
 
-/// W12FxBuild (w12files.cpp:385-406): build the index from the roots, then save it to `out_path`.
+/// Build the index from the roots, then save it to `out_path`.
 pub fn w12_fx_build(
     roots: &[Option<&str>],
     recent_dir: Option<&str>,
@@ -871,7 +868,7 @@ pub fn w12_fx_build(
     ok
 }
 
-/// W12FxOpen (w12files.cpp:409-465): open and map the index read-only, then validate it.
+/// Open and map the index read-only, then validate it.
 pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
     *v = fx_view_null();
     if path.is_empty() {
@@ -944,7 +941,7 @@ pub fn w12_fx_open(path: &str, v: &mut W12FxView) -> bool {
     true
 }
 
-/// W12FxClose (w12files.cpp:467-478): release the mapping and handles, then clear the view.
+/// Release the mapping and handles, then clear the view.
 pub fn w12_fx_close(v: &mut W12FxView) {
     if !v.h.is_null() {
         fx_unmap(v.h.cast::<u8>());
@@ -954,7 +951,7 @@ pub fn w12_fx_close(v: &mut W12FxView) {
     *v = fx_view_null();
 }
 
-/// W12FxPath (w12files.cpp:481-509): build the full path of entry `idx` from root to leaf into `out`.
+/// Build the full path of entry `idx` from root to leaf into `out`.
 /// Returns the length in units without NUL; 0 on failure or when `out` is too small.
 pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
     if v.h.is_null() || v.e.is_null() || v.pool.is_null() || out.is_empty() {
@@ -1002,7 +999,7 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
             out[pos] = BACKSLASH;
             pos += 1;
         }
-        // SAFETY: name_off + name_len lie inside the pool (validated by fx_validate); the original name, not lower (w12files.cpp:500).
+        // SAFETY: name_off + name_len lie inside the pool (validated by fx_validate); the original name, not lower.
         let name = unsafe { std::slice::from_raw_parts(v.pool.add(name_off), name_len) };
         out[pos..pos + name_len].copy_from_slice(name);
         pos += name_len;
@@ -1015,7 +1012,7 @@ pub fn w12_fx_path(v: &W12FxView, idx: u32, out: &mut [u16]) -> i32 {
     i32::try_from(pos).unwrap_or(0)
 }
 
-/// W12FxSearch (w12files.cpp:512-534): find entries matching `q` and store the top results in `out`.
+/// Find entries matching `q` and store the top results in `out`.
 /// Returns the number of hits collected; `out[..n]` is already sorted.
 pub fn w12_fx_search(v: &W12FxView, q: &W12SearchQuery, now: u64, out: &mut [W12SearchHit]) -> i32 {
     if v.h.is_null() || v.e.is_null() || v.pool.is_null() || out.is_empty() || q.length <= 0 {

@@ -1,5 +1,5 @@
-//! Riwayat clipboard (Win+V): pantau perubahan clipboard dan simpan teks terakhir di memori.
-//! Riwayat hanya hidup selama shell berjalan dan tidak pernah ditulis ke disk.
+//! Clipboard history (Win+V): watches the clipboard and keeps the last texts in memory. The history lives only while
+//! the shell runs and is never written to disk.
 use super::prelude::*;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
@@ -9,34 +9,34 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
-/// Sama dengan WM_CLIPBOARDUPDATE (797) dari windows::Win32::UI::WindowsAndMessaging.
+/// The same as WM_CLIPBOARDUPDATE in windows::Win32::UI::WindowsAndMessaging.
 pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
-/// Jumlah maksimal entri riwayat.
+/// Most entries in the history.
 pub const CH_MAX: usize = 25;
-/// Batas panjang satu entri (karakter UTF-16) agar memori tidak membengkak.
+/// Longest entry (UTF-16 characters), to keep memory small.
 const CH_MAX_CHARS: usize = 4096;
 
 static CH_HIST: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Pasang pemantau clipboard ke jendela pesan shell.
+/// Starts watching the clipboard with the shell's message window.
 pub fn ch_start(hwnd: HWND) {
-    // SAFETY: hwnd adalah jendela pesan milik shell; pemantau dilepas di ch_stop.
+    // SAFETY: hwnd is the shell's message window; ch_stop removes the listener.
     let _ = unsafe { AddClipboardFormatListener(hwnd) };
 }
 
-/// Lepas pemantau dan kosongkan riwayat.
+/// Stops watching and empties the history.
 pub fn ch_stop(hwnd: HWND) {
-    // SAFETY: pasangan AddClipboardFormatListener dari ch_start.
+    // SAFETY: pairs with AddClipboardFormatListener in ch_start.
     let _ = unsafe { RemoveClipboardFormatListener(hwnd) };
     CH_HIST.borrow_mut().clear();
 }
 
-/// Salinan riwayat (terbaru di depan) untuk ditampilkan.
+/// A copy of the history (newest first) for display.
 pub fn ch_items() -> Vec<String> {
     CH_HIST.borrow().clone()
 }
 
-/// Dipanggil saat WM_CLIPBOARDUPDATE: simpan teks baru di depan riwayat.
+/// On WM_CLIPBOARDUPDATE: puts the new text at the front of the history.
 pub fn ch_on_update() {
     let Some(text) = ch_read_text() else {
         return;
@@ -50,12 +50,12 @@ pub fn ch_on_update() {
     h.truncate(CH_MAX);
 }
 
-/// Hapus satu entri riwayat berdasarkan teksnya (bukan indeks, karena riwayat bisa bergeser saat panel terbuka).
+/// Deletes one entry by its text (not its index, because the history can move while the panel is open).
 pub fn ch_remove(text: &str) {
     CH_HIST.borrow_mut().retain(|s| s != text);
 }
 
-/// Kosongkan seluruh riwayat clipboard di memori.
+/// Deletes the whole clipboard history from memory.
 pub fn ch_clear() {
     CH_HIST.borrow_mut().clear();
 }
@@ -92,10 +92,11 @@ unsafe fn is_clipboard_excluded() -> bool {
     false
 }
 
-/// Baca CF_UNICODETEXT. None bila tidak ada teks, ditandai sensitif/password, atau clipboard sedang dipakai proses lain.
+/// Reads CF_UNICODETEXT. None without text, when it is marked as sensitive or a password, or while another process
+/// uses the clipboard.
 fn ch_read_text() -> Option<String> {
-    // SAFETY: clipboard dibuka tanpa jendela pemilik dan selalu ditutup; memori dikunci lalu dibuka lagi
-    // sebelum CloseClipboard, dan panjang dibatasi GlobalSize.
+    // SAFETY: the clipboard is opened without an owner and always closed; the memory is locked and unlocked before
+    // CloseClipboard, and the length is limited by GlobalSize.
     unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
             return None;

@@ -1,11 +1,10 @@
-//! Tes dari `w12stophosts_test.cpp` (baris 1–103) untuk whitelist, indeks dan nama, parser `stopHosts=`, serta backoff. Status: ditulis; hasil uji ada di laporan.
-//! Hanya data in-memory: tidak menyentuh file hosts asli. Dijalankan dengan `cargo test --test stophosts`.
+//! Tests of the whitelist, its indices and names, the `stopHosts=` parser, and the back-off. In memory only.
 use aether_rs::stophosts::{
     w12_stop_allowed, w12_stop_decide, w12_stop_index, w12_stop_name, w12_stop_parse, w12_stop_reset,
     W12StopState, W12STOP_COUNT, W12STOP_DISABLE, W12STOP_SKIP, W12STOP_TERMINATE, W12STOP_WINDOW_MS,
 };
 
-/// Mengubah teks menjadi UTF-16 (padanan literal `L"..."` di C).
+/// Text to UTF-16.
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -26,7 +25,7 @@ fn whitelist() {
     assert!(!w12_stop_allowed(&wide("SearchHost.exe ")));
     assert!(!w12_stop_allowed(&wide("C:\\Windows\\SearchHost.exe")));
     assert!(!w12_stop_allowed(&wide("")));
-    // nullptr di C dipetakan ke slice kosong, karena `&[u16]` tidak bisa null.
+    // an empty slice stands for no name.
     assert!(!w12_stop_allowed(&[]));
 }
 
@@ -37,7 +36,7 @@ fn index_dan_nama() {
     assert_eq!(w12_stop_index(&wide("ShellHost.exe")), 2);
     assert_eq!(w12_stop_index(&wide("ShellExperienceHost.exe")), 3);
     assert_eq!(w12_stop_index(&wide("explorer.exe")), -1);
-    // nullptr di C dipetakan ke slice kosong.
+    // an empty slice stands for no name.
     assert_eq!(w12_stop_index(&[]), -1);
     assert_eq!(w12_stop_name(0), Some("SearchHost.exe"));
     assert_eq!(w12_stop_name(3), Some("ShellExperienceHost.exe"));
@@ -53,7 +52,7 @@ fn index_dan_nama() {
 fn parse() {
     let mut out = [0i32; W12STOP_COUNT];
     let mut rej = -1;
-    // nullptr di C dipetakan ke slice kosong.
+    // an empty slice stands for no name.
     assert_eq!(w12_stop_parse(&[], &mut out, Some(&mut rej)), 0);
     assert_eq!(rej, 0);
     assert_eq!(w12_stop_parse(&wide(""), &mut out, Some(&mut rej)), 0);
@@ -106,7 +105,6 @@ fn backoff() {
     assert_eq!(w12_stop_decide(&mut st, 1, 3000), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, -1, 3000), W12STOP_SKIP);
     assert_eq!(w12_stop_decide(&mut st, W12STOP_COUNT as i32, 3000), W12STOP_SKIP);
-    // Kasus `st == nullptr` di C tidak punya padanan: `&mut W12StopState` di Rust tidak bisa null.
 }
 
 #[test]
@@ -115,12 +113,12 @@ fn backoff_window() {
     w12_stop_reset(&mut st);
     assert_eq!(w12_stop_decide(&mut st, 0, 0), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, 0, 1000), W12STOP_TERMINATE);
-    // dua kemunculan pertama sudah di luar jendela 10 menit: tidak dihitung lagi
+    // the first two appearances are outside the 10 minutes: they no longer count
     assert_eq!(w12_stop_decide(&mut st, 0, W12STOP_WINDOW_MS + 5000), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, 0, W12STOP_WINDOW_MS + 6000), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, 0, W12STOP_WINDOW_MS + 7000), W12STOP_DISABLE);
     w12_stop_reset(&mut st);
-    // tepat 10 menit setelah kemunculan pertama: sudah di luar jendela
+    // exactly 10 minutes after the first appearance: outside the window
     assert_eq!(w12_stop_decide(&mut st, 0, 0), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, 0, 1), W12STOP_TERMINATE);
     assert_eq!(w12_stop_decide(&mut st, 0, W12STOP_WINDOW_MS), W12STOP_TERMINATE);

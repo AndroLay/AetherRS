@@ -1,6 +1,5 @@
-//! Port `w12lazy.h` (baris 1–44): DLL dimuat saat dipakai, bukan impor statis (Fase 4 Task 3). Status: lengkap.
-//! `W12_LAZY` dan `W12_LAZY_VOID` menjadi makro `w12_lazy!` dan `w12_lazy_void!`. Tipe fungsi ditulis eksplisit
-//! (Rust tidak punya `decltype`), dan nama pembungkus diberikan pemanggil (`macro_rules!` tidak menggabungkan identifier).
+//! DLLs loaded on first use instead of static imports. `w12_lazy!` and `w12_lazy_void!` take the function type and
+//! the wrapper's name from the caller.
 
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -60,8 +59,7 @@ macro_rules! w12_lazy {
     };
 }
 
-/// Pengganti `W12_LAZY_VOID`: sama seperti `w12_lazy!` untuk fungsi tanpa nilai kembali.
-/// Bila gagal, tidak ada yang dikembalikan dan argumen tidak diteruskan.
+/// Like `w12_lazy!`, for functions without a result. When loading fails nothing happens.
 #[macro_export]
 macro_rules! w12_lazy_void {
     ($slot:path, $dll:expr, $name:literal, $vis:vis fn $wrap:ident($($a:ident : $t:ty),*)) => {

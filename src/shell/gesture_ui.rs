@@ -1,6 +1,5 @@
-//! Sumber: w12gesture.inc (1–286). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H15.
-//! Thread gestur: jendela pesan tersembunyi (HWND_MESSAGE) + Raw Input usage page 0x0D, usage 0x05.
-//! Keputusan gesture_logic (w12_gest_feed, w12_gest_lift, w12_ptp_add) dikirim ke TK_MSG sebagai WM_W12_TASK.
+//! The gesture thread: a hidden message window (HWND_MESSAGE) with Raw Input for usage page 0x0D, usage 0x05.
+//! gesture_logic decides (w12_gest_feed, w12_gest_lift, w12_ptp_add), and the result goes to TK_MSG as WM_W12_TASK.
 use super::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Devices::HumanInterfaceDevice::{
@@ -18,12 +17,12 @@ use windows::Win32::UI::Input::{
     RegisterRawInputDevices,
 };
 
-const GEST_TMR_LIFT: usize = 1; // timer sekali jalan: angkat jari bila tak ada bingkai selama liftMs
+const GEST_TMR_LIFT: usize = 1; // one-time timer: lift the fingers when no frame arrives within liftMs
 const GEST_MAXDEV: usize = 4;
 const GEST_MAXLINK: usize = 10;
-const GEST_BUF_QWORDS: usize = 512; // 4096 byte; RAWINPUT dibaca lewat pointer, wajib rata 8
+const GEST_BUF_QWORDS: usize = 512; // 4096 bytes; RAWINPUT is read through a pointer and needs 8-byte alignment
 
-// Keadaan thread gestur (C: g_gdev, g_gest, g_gBuf). Hanya dipakai dari thread gestur, seperti di C.
+// The gesture thread's state. Only used on that thread.
 static GEST_DEVS: SyncCell<RefCell<Vec<GestDev>>> = SyncCell::new(RefCell::new(Vec::new()));
 static GEST_BUF: SyncCell<RefCell<Vec<u64>>> = SyncCell::new(RefCell::new(Vec::new()));
 static GEST_G: SyncCell<RefCell<W12Gest>> = SyncCell::new(RefCell::new(W12Gest {
@@ -33,12 +32,12 @@ static GEST_G: SyncCell<RefCell<W12Gest>> = SyncCell::new(RefCell::new(W12Gest {
     y0: 0.0,
     last_step_x: 0.0,
 }));
-// Handle jendela, thread, dan id thread (C: g_gestHwnd, g_gestThr, g_gestTid).
+// Window handle, thread and thread id.
 static GEST_HWND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static GEST_THR: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(std::ptr::null_mut())));
 static GEST_TID: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 
-/// C: `GestDev`. `dev` = HANDLE perangkat sebagai isize (0 = slot kosong); `pp` = data preparsed (kosong = ditolak).
+/// `dev` = the device HANDLE as isize (0 = free slot); `pp` = preparsed data (empty = refused).
 struct GestDev {
     dev: isize,
     pp: Vec<u64>,
@@ -77,7 +76,7 @@ fn pp_of(buf: &[u64]) -> PHIDP_PREPARSED_DATA {
     PHIDP_PREPARSED_DATA(buf.as_ptr() as isize)
 }
 
-/// C: `GestLinkSlot`. Slot untuk link collection jari; None bila penuh.
+/// The slot of a finger's link collection; None when full.
 fn gest_link_slot(d: &mut GestDev, link: u16) -> Option<usize> {
     for k in 0..d.n_link {
         if d.link[k] == link {
@@ -97,7 +96,7 @@ fn gest_link_slot(d: &mut GestDev, link: u16) -> Option<usize> {
     Some(k)
 }
 
-/// C: `GestBuild`. Membaca data preparsed dan caps. None bila bukan touch pad (usage 0x0D/0x05) atau tanpa Contact Count.
+/// Reads preparsed data and caps. None when it isn't a touchpad (usage 0x0D/0x05) or has no Contact Count.
 fn gest_build(hd: HANDLE) -> Option<GestDev> {
     let mut cb: u32 = 0;
     let need = unsafe { GetRawInputDeviceInfoW(Some(hd), RIDI_PREPARSEDDATA, None, &mut cb) };
@@ -139,7 +138,7 @@ fn gest_build(hd: HANDLE) -> Option<GestDev> {
                 b.has_cc = true;
                 b.cc_link = v.LinkCollection;
             } else if v.UsagePage == 0x01 && (u == 0x30 || u == 0x31) {
-                // X / Y milik link collection jari
+                // X / Y of a finger's link collection
                 let k = match gest_link_slot(&mut b, v.LinkCollection) {
                     Some(k) => k,
                     None => continue,
@@ -158,7 +157,7 @@ fn gest_build(hd: HANDLE) -> Option<GestDev> {
         return None;
     }
 
-    // Confidence (0x0D/0x47) ada atau tidak: tanpanya setiap kontak dianggap confident.
+    // Is there Confidence (0x0D/0x47)? Without it every contact counts as confident.
     let mut nb: u16 = caps.NumberInputButtonCaps;
     let mut bc: Vec<HIDP_BUTTON_CAPS> = (0..nb.max(1)).map(|_| HIDP_BUTTON_CAPS::default()).collect();
     let st = unsafe { HidP_GetButtonCaps(HidP_Input, bc.as_mut_ptr(), &mut nb, pp) };
@@ -183,7 +182,7 @@ fn gest_build(hd: HANDLE) -> Option<GestDev> {
     Some(b)
 }
 
-/// C: `GestDevFor`. Indeks entri untuk perangkat ini; None bila ditolak. Entri baru dibangun pada laporan pertamanya.
+/// The entry of this device; None when it was refused. A new entry is made on its first report.
 fn gest_dev_for(devs: &mut Vec<GestDev>, hd: HANDLE) -> Option<usize> {
     if devs.is_empty() {
         for _ in 0..GEST_MAXDEV {
@@ -201,13 +200,13 @@ fn gest_dev_for(devs: &mut Vec<GestDev>, hd: HANDLE) -> Option<usize> {
             Some(free)
         }
         None => {
-            devs[free].dev = key; // cache penolakan: laporan berikutnya tidak membangun ulang caps
+            devs[free].dev = key; // remember the refusal: later reports don't read the caps again
             None
         }
     }
 }
 
-/// C: `GestForget`. Perangkat dicabut (GIDC_REMOVAL): bebaskan entrinya.
+/// A device was removed (GIDC_REMOVAL): free its entry.
 fn gest_forget(hd: HANDLE) {
     let key = hd.0 as isize;
     let mut devs = GEST_DEVS.borrow_mut();
@@ -218,7 +217,7 @@ fn gest_forget(hd: HANDLE) {
     }
 }
 
-/// C: `GestCollect`. Kontak di laporan ini: slot yang X, Y, dan tombol (Tip Switch, Confidence)-nya terbaca.
+/// The contacts of this report: slots whose X, Y and buttons (Tip Switch, Confidence) can be read.
 fn gest_collect(d: &GestDev, rep: &mut [u8], out: &mut [W12PtpContact]) -> usize {
     let pp = pp_of(&d.pp);
     let mut n = 0usize;
@@ -264,7 +263,7 @@ fn gest_collect(d: &GestDev, rep: &mut [u8], out: &mut [W12PtpContact]) -> usize
     n
 }
 
-/// C: `GestRange`. Rentang koordinat seluruh pad dari semua link collection jari: (x0, x1, y0, y1).
+/// The range of coordinates over all finger collections: (x0, x1, y0, y1).
 fn gest_range(d: &GestDev) -> (f32, f32, f32, f32) {
     let mut ax = d.min_x[0];
     let mut bx = d.max_x[0];
@@ -279,8 +278,7 @@ fn gest_range(d: &GestDev) -> (f32, f32, f32, f32) {
     (ax as f32, bx as f32, ay as f32, by as f32)
 }
 
-/// C: `GestPost`. Menerjemahkan keputusan gestur ke pesan UI (TK_* di state.rs). Dipanggil dari thread gestur.
-/// Deviasi: `tk_post` di overlay.rs bersifat privat, sehingga helper posting ini ditulis ulang di sini.
+/// Turns a gesture into a UI message (TK_* in state.rs). Called on the gesture thread.
 fn gest_post(ev: i32) {
     let hw = TK_MSG.get();
     if hw.0.is_null() {
@@ -299,7 +297,7 @@ fn gest_post(ev: i32) {
     let _ = unsafe { PostMessageW(Some(hw), WM_W12_TASK, WPARAM(kind as usize), LPARAM(lp)) };
 }
 
-/// C: `GestFrame`. Bingkai lengkap: pusat jari dinormalisasi ke 0..1 lalu diumpankan ke keputusan gestur.
+/// A complete frame: the middle of the fingers, as 0..1, goes to the gesture logic.
 fn gest_frame(d: &mut GestDev) {
     let fingers = d.fr.fingers;
     let mut cx = 0.0f32;
@@ -322,7 +320,7 @@ fn gest_frame(d: &mut GestDev) {
     gest_post(ev);
 }
 
-/// C: `GestReport`. Satu laporan HID: hitung kontaknya lalu gabungkan ke bingkai.
+/// One HID report: works out its contacts and adds them to the frame.
 fn gest_report(d: &mut GestDev, mut rep: Vec<u8>) {
     let pp = pp_of(&d.pp);
     let mut cc: u32 = 0;
@@ -339,9 +337,9 @@ fn gest_report(d: &mut GestDev, mut rep: Vec<u8>) {
     }
 }
 
-/// C: `GestInput`. WM_INPUT: hanya laporan HID dari touch pad yang diproses.
+/// WM_INPUT: only HID reports of a touchpad are handled.
 fn gest_input(hr: HRAWINPUT) {
-    // header + dwSizeHid + dwCount; bRawData mulai di offset ini
+    // header + dwSizeHid + dwCount; bRawData starts at this offset
     let hdr = (std::mem::size_of::<RAWINPUTHEADER>() + 2 * std::mem::size_of::<u32>()) as u32;
     let mut buf = GEST_BUF.borrow_mut();
     if buf.len() != GEST_BUF_QWORDS {
@@ -383,14 +381,14 @@ fn gest_input(hr: HRAWINPUT) {
     };
     for r in 0..cnt {
         let off = hdr as usize + (r as usize) * (sz as usize);
-        // Laporan disalin agar &rep (HidP_GetUsageValue) dan &mut rep (HidP_GetUsages) tidak berbenturan.
+        // The report is copied, so that &rep (HidP_GetUsageValue) and &mut rep (HidP_GetUsages) don't clash.
         let rep: Vec<u8> = unsafe { std::slice::from_raw_parts(base.add(off), sz as usize) }.to_vec();
         gest_report(&mut devs[idx], rep);
     }
 }
 
-/// C: `GestProc`. Jendela pesan tersembunyi: WM_INPUT (laporan), timer angkat jari, dan perangkat yang dicabut.
-/// Seperti C, pesan yang tidak ditangani diteruskan ke DefWindowProcW (WM_INPUT wajib untuk pembersihan sistem).
+/// The hidden message window: WM_INPUT (reports), the lift timer, and removed devices. Everything else goes to
+/// DefWindowProcW (WM_INPUT needs that for the system's clean-up).
 unsafe extern "system" fn gest_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_INPUT => gest_input(HRAWINPUT(l.0 as *mut c_void)),
@@ -411,11 +409,11 @@ unsafe extern "system" fn gest_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
-/// C: `GestThread`. Membuat jendela pesan, mendaftarkan Raw Input (usage 0x0D/0x05), lalu memompa pesan sampai WM_QUIT.
-/// `param` = handle event `ready`; di-signal setelah percobaan membuat jendela (berhasil atau gagal), seperti C.
+/// Makes the message window, registers Raw Input (usage 0x0D/0x05) and pumps messages until WM_QUIT. `param` = the
+/// event `ready`, set after the attempt to make the window (also on failure).
 unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
     let ready = HANDLE(param);
-    // SAFETY: struct C POD; nol adalah nilai valid.
+    // SAFETY: a plain C struct; zero is valid.
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     let hinst = match unsafe { GetModuleHandleW(PCWSTR::null()) } {
         Ok(m) => HINSTANCE(m.0),
@@ -427,7 +425,7 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
     wc.lpfnWndProc = Some(gest_proc);
     wc.hInstance = hinst;
     wc.lpszClassName = pcw(&class_name);
-    // C: hasil RegisterClassExW diabaikan; keberhasilan ditentukan oleh CreateWindowExW dan RegisterRawInputDevices.
+    // The result of RegisterClassExW doesn't matter; CreateWindowExW and RegisterRawInputDevices decide.
     let _ = unsafe { RegisterClassExW(&wc) };
     let hw = unsafe {
         CreateWindowExW(
@@ -467,7 +465,7 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
         return 0;
     }
 
-    // SAFETY: struct C POD; nol adalah nilai valid.
+    // SAFETY: a plain C struct; zero is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         unsafe {
@@ -476,7 +474,7 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
         }
     }
 
-    // Pembersihan setelah WM_QUIT (C: GestThread).
+    // Clean-up after WM_QUIT.
     let rm = [RAWINPUTDEVICE {
         usUsagePage: 0x0D,
         usUsage: 0x05,
@@ -499,14 +497,14 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
     0
 }
 
-/// C: `GestHasPtp`. Ada perangkat HID dengan usage page 0x0D dan usage 0x05 (precision touch pad)?
+/// Is there a HID device with usage page 0x0D and usage 0x05 (a precision touchpad)?
 fn gest_has_ptp() -> bool {
     let sz = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
     let mut n: u32 = 0;
     if unsafe { GetRawInputDeviceList(None, &mut n, sz) } == u32::MAX || n == 0 {
         return false;
     }
-    // SAFETY: struct C POD; nol adalah nilai valid.
+    // SAFETY: a plain C struct; zero is valid.
     let mut list: Vec<RAWINPUTDEVICELIST> = (0..n).map(|_| unsafe { std::mem::zeroed() }).collect();
     let got = unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut n, sz) };
     if got == u32::MAX {
@@ -516,7 +514,7 @@ fn gest_has_ptp() -> bool {
         if dv.dwType.0 != RIM_TYPEHID.0 {
             continue;
         }
-        // SAFETY: struct C POD; nol adalah nilai valid.
+        // SAFETY: a plain C struct; zero is valid.
         let mut di: RID_DEVICE_INFO = unsafe { std::mem::zeroed() };
         di.cbSize = std::mem::size_of::<RID_DEVICE_INFO>() as u32;
         let mut cbi = di.cbSize;
@@ -539,7 +537,7 @@ fn gest_has_ptp() -> bool {
     false
 }
 
-/// C: `GestStart`. Menyalakan thread gestur bila `[gestures] enabled` tidak 0 dan ada touch pad PTP.
+/// Starts the gesture thread when `[gestures] enabled` isn't 0 and there is a precision touchpad.
 pub fn gest_start() {
     if !GEST_THR.get().0.is_null() {
         return;
@@ -570,13 +568,13 @@ pub fn gest_start() {
     };
     GEST_THR.set(thr);
     GEST_TID.set(tid);
-    // Tunggu thread membuat jendela (maks 1 detik). Bila tenggat lewat, handle ready dibiarkan terbuka (sama seperti C).
+    // Wait until the thread made its window (at most 1 second). After that the handle ready stays open.
     if unsafe { WaitForSingleObject(ready, 1000) } == WAIT_OBJECT_0 {
         let _ = unsafe { CloseHandle(ready) };
     }
 }
 
-/// C: `GestStop`. Mengirim WM_QUIT ke thread gestur lalu menunggu sampai thread selesai.
+/// Sends WM_QUIT to the gesture thread and waits until it ended.
 pub fn gest_stop() {
     let thr = GEST_THR.get();
     if thr.0.is_null() {

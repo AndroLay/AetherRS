@@ -1,4 +1,4 @@
-//! Watch each window's active folder and update the view when its contents change (2026-11-19).
+//! Watch each window's active folder and update the view when its contents change.
 //!
 //! In shell mode without explorer.exe, DefView receives no change notifications (SHChangeNotify), so deleted/new
 //! files only appeared after F5. Each window holds one FindFirstChangeNotificationW handle

@@ -1,4 +1,4 @@
-//! Dolphin-style split view (2026-11-26): F3 splits the window into two side-by-side panes.
+//! Dolphin-style split view: F3 splits the window into two side-by-side panes.
 //!
 //! Model: two paired tabs (`FmWin::split` = left and right tab ids). While the active tab is one of
 //! the pair, both are shown side by side; the active pane is marked by an accent line above it and drives

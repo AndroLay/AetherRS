@@ -1,7 +1,6 @@
-﻿// ---------------------------------------------------------------- volume (C 920–978)
+﻿// ---------------------------------------------------------------- volume
 
-/// Callback perubahan volume (C `VolCb`, 926–940). Refcount dikelola `#[implement]`;
-/// C memakai nilai palsu (AddRef 2, Release 1).
+/// Called when the volume changes. `#[implement]` keeps the reference count.
 #[implement(IAudioEndpointVolumeCallback)]
 struct VolCb;
 
@@ -10,7 +9,7 @@ impl IAudioEndpointVolumeCallback_Impl for VolCb_Impl {
         if pnotify.is_null() {
             return Ok(());
         }
-        // SAFETY: pointer dari audio service; sudah dicek null, dibaca sekali.
+        // SAFETY: a pointer from the audio service; checked for null and read once.
         let (muted, vol) = unsafe { ((*pnotify).bMuted.0 != 0, (*pnotify).fMasterVolume) };
         let msg = MSG.get();
         if !msg.0.is_null() {
@@ -28,23 +27,21 @@ impl IAudioEndpointVolumeCallback_Impl for VolCb_Impl {
     }
 }
 
-/// `g_devId` (C 944): id endpoint render default yang terpasang. Kosong = belum terpasang.
+/// The id of the default playback device in use. Empty = none yet.
 pub static DEV_ID: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 
-/// `g_volCb` (C 941): objek callback. Objek yang sama dipakai untuk Register dan Unregister.
+/// The callback object. The same one is used for Register and Unregister.
 pub static VOL_CB: SyncCell<RefCell<Option<IAudioEndpointVolumeCallback>>> =
     SyncCell::new(RefCell::new(None));
 
-/// Ambil callback volume; dibuat sekali pada pemanggilan pertama (pengganti `static VolCb g_volCb`).
+/// The volume callback; made on the first call.
 fn volume_callback() -> IAudioEndpointVolumeCallback {
     let mut slot = VOL_CB.borrow_mut();
     slot.get_or_insert_with(|| VolCb.into()).clone()
 }
 
-/// Salin string wide ber-NUL dari memori COM ke `String` (NUL tidak ikut). Pointer null → kosong.
-///
-/// # Safety
-/// `p` harus null atau menunjuk string wide ber-NUL yang valid.
+/// Copies a wide string with NUL from COM memory (without the NUL). A null pointer gives an empty string.
+/// # Safety `p` has to be null or point to a valid wide string with NUL.
 unsafe fn com_wide_string(p: *const u16) -> String {
     if p.is_null() {
         return String::new();
@@ -59,28 +56,27 @@ unsafe fn com_wide_string(p: *const u16) -> String {
 }
 
 
-/// `VolumeDetach` (C 948–952): lepas callback dari endpoint lama, lalu lepas endpoint dan kosongkan id.
-/// `VOL` dan `MUTE` tidak diubah, sama seperti C.
+/// takes the callback off the old device, releases it and clears the id. `VOL` and `MUTE` stay as they are.
 pub fn volume_detach() {
     let ep = EP_VOL.borrow_mut().take();
     if let Some(ep) = ep {
         let cb = VOL_CB.borrow().clone();
         if let Some(cb) = cb {
-            // SAFETY: `ep` dan `cb` objek COM yang hidup; pemanggilan sinkron.
+            // SAFETY: `ep` and `cb` are live COM objects; the call is synchronous.
             let _ = unsafe { ep.UnregisterControlChangeNotify(&cb) };
         }
-        // Saat `ep` keluar dari scope = SafeRelease (C 950).
+        // `ep` is released when it goes out of scope.
     }
     DEV_ID.borrow_mut().clear();
 }
 
-/// `VolumeAttach` (C 954–978): pasang endpoint render default, daftarkan callback, baca volume dan mute.
+/// connects to the default playback device, registers the callback, reads volume and mute.
 pub fn volume_attach() {
     let existing = DEV_ENUM.borrow().clone();
     let enumerator = match existing {
         Some(e) => e,
         None => {
-            // C 956–959: gagal membuat enumerator → keluar tanpa mengubah state lain.
+            // no enumerator: leave without changing anything.
             let created: windows::core::Result<IMMDeviceEnumerator> = unsafe {
                 CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
             };
@@ -94,7 +90,7 @@ pub fn volume_attach() {
         }
     };
 
-    // C 961: GetDefaultAudioEndpoint(eRender, eConsole) gagal → lepas dan VOL = -1.
+    // no default device: release the old one and set VOL to -1.
     let dev: IMMDevice = match unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) } {
         Ok(d) => d,
         Err(_) => {
@@ -104,11 +100,10 @@ pub fn volume_attach() {
         }
     };
 
-    // C 962–964: GetId; id sama dan endpoint masih terpasang → tidak ada yang diubah.
-    // Id null (GetId gagal) diperlakukan sebagai None, bukan string kosong.
+    // same id and still connected: nothing changes. A null id counts as None, not as an empty string.
     let id: Option<String> = match unsafe { dev.GetId() } {
         Ok(p) if !p.0.is_null() => {
-            // SAFETY: GetId mengembalikan string wide ber-NUL dari CoTaskMemAlloc.
+            // SAFETY: GetId gives a wide string with NUL from CoTaskMemAlloc.
             let s = unsafe { com_wide_string(p.0) };
             co_free(p.0);
             Some(s)
@@ -125,32 +120,32 @@ pub fn volume_attach() {
     volume_detach();
     *DEV_ID.borrow_mut() = copy_wide(id.as_deref().unwrap_or(""), 256);
 
-    // C 968–976: Activate; bila sukses, daftarkan callback lalu baca volume dan mute.
-    // SAFETY: `dev` adalah IMMDevice yang valid selama fungsi ini berjalan.
+    // Activate; on success register the callback, then read volume and mute. SAFETY: `dev` is an IMMDevice that is
+    // valid while this function runs.
     if let Ok(ep) = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_INPROC_SERVER, None) } {
         *EP_VOL.borrow_mut() = Some(ep.clone());
         let cb = volume_callback();
-        // C 969: hasil Register diabaikan, seperti C.
+        // the result of Register is not needed.
         let _ = unsafe { ep.RegisterControlChangeNotify(&cb) };
-        // C 970–975: nilai default 0 dan FALSE bila pembacaan gagal, seperti C.
+        // 0 and FALSE when reading fails.
         let f = unsafe { ep.GetMasterVolumeLevelScalar() }.unwrap_or(0.0);
         let m = unsafe { ep.GetMute() }.unwrap_or(BOOL(0));
         VOL.set((f * 100.0).round() as i32);
         MUTE.set(m.0 != 0);
     }
-    // C 977: dev->Release() terjadi saat `dev` keluar dari scope.
+    // `dev` is released when it goes out of scope.
 }
 
 // ---------------------------------------------------------------------------
-// Jaringan (C 979–1064): status LAN dan Wi-Fi lewat official windows 0.61 IpHelper API.
+// Network: the state of LAN and Wi-Fi through the IP Helper API.
 // ---------------------------------------------------------------------------
 
-/// Antrean Wi-Fi: 100 bila ada adaptor Wi-Fi, 0 bila tidak (C: g_wifiQ, 981). Dibaca C2.
+/// Wi-Fi quality: 100 with a Wi-Fi adapter, 0 without one.
 pub static WIFI_Q: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Adaptor Wi-Fi aktif dengan gateway (C: g_netWifi, 982). Tidak ada padanan di state.rs; dimiliki C1.
+/// There is an active Wi-Fi adapter with a gateway.
 pub static NET_WIFI_OK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Callback NotifyIpInterfaceChange: kirim WM_NETCHG ke jendela utama (C: NetChanged, 991–994).
+/// NotifyIpInterfaceChange callback: sends WM_NETCHG to the main window.
 unsafe extern "system" fn net_changed(
     _ctx: *const c_void,
     _row: *const MIB_IPINTERFACE_ROW,
@@ -162,7 +157,7 @@ unsafe extern "system" fn net_changed(
     }
 }
 
-/// Daftarkan notifikasi perubahan IP (C: NetInit, 996–999). Hasil tidak diperiksa, seperti C.
+/// Asks for a message when an IP address changes.
 pub fn net_init() {
     let mut h = HANDLE(std::ptr::null_mut());
     let _ = unsafe {
@@ -171,8 +166,8 @@ pub fn net_init() {
     NET_NOTIFY.set(h);
 }
 
-/// Baca adaptor jaringan dan perbarui status (C: NetUpdate, 1001–1064). Mengembalikan true bila ada perubahan.
-/// ethDesc tidak ikut dibandingkan, sama seperti C.
+/// Reads the network adapters and updates the state. True when something changed (the cable's description is not
+/// compared).
 pub fn net_update() -> bool {
     let mut has_eth = false;
     let mut has_wifi = false;
@@ -183,7 +178,7 @@ pub fn net_update() -> bool {
     let mut eth_speed: u32 = 0;
     let mut sz: u32 = 16384;
     for _ in 0..2 {
-        // Buffer adaptor: Vec<u64> menjamin alignment 8. Gagal alokasi = break, seperti `if (!buf) break;`.
+        // Buffer for the adapters: a Vec<u64> gives the 8-byte alignment. Stop when there is no memory.
         let words = (sz as usize).div_ceil(8);
         let mut buf: Vec<u64> = Vec::new();
         if buf.try_reserve_exact(words).is_err() {

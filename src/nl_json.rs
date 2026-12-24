@@ -1,6 +1,6 @@
-//! Sumber: `w12nl_json.cpp` (1-463) dan `w12nl_json.h` (1-26). Status: lengkap (parser JSON manual); parameter `truncated` ReadString tidak diport karena sumber selalu mengirim nullptr.
-//! Buffer `char` menjadi `[u8; N]` ber-NUL; pemotongan token, penulisan volatile, dan saturasi `strtol` (long 32-bit di Windows) dipertahankan.
-//! Kontrak: `NlJsonParse*` memakai `&mut` untuk out (C menolak out NULL); `NlJsonReadBool` memakai `Option<&mut bool>` (out NULL diizinkan).
+//! A small JSON parser for the Neon Link replies. Buffers are `[u8; N]` with a NUL; tokens are cut to fit, secrets
+//! are wiped with volatile writes, and numbers saturate at 32 bits. The `nl_json_parse_*` functions fill `out`;
+//! `nl_json_read_bool` accepts `None`.
 
 use std::ptr;
 
@@ -13,7 +13,7 @@ const ROOT_KEY_CAP: usize = 64;
 const BATTERY_KEY_CAP: usize = 32;
 const PLATFORM_CAP: usize = 24;
 
-/// `NlJsonDevice`. `name` (193) dan `link` (16) adalah buffer ber-NUL.
+/// `name` and `link` are buffers with a NUL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NlJsonDevice {
     pub name: [u8; 193],
@@ -37,7 +37,7 @@ impl Default for NlJsonDevice {
     }
 }
 
-/// `NlJsonDeviceList`: jumlah perangkat Android dan perangkat utama terpilih.
+/// number of Android devices and the main device chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NlJsonDeviceList {
     pub android_count: i32,
@@ -45,7 +45,7 @@ pub struct NlJsonDeviceList {
     pub primary: NlJsonDevice,
 }
 
-/// `NlJsonApiToken`: port dan token (64 hex dalam buffer 65 dengan NUL).
+/// port and token (64 hex digits in a 65-byte buffer with NUL).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NlJsonApiToken {
     pub port: u16,
@@ -61,33 +61,33 @@ impl Default for NlJsonApiToken {
     }
 }
 
-/// `strlen` untuk buffer ber-NUL: potong di NUL pertama.
+/// Cuts a buffer at its first NUL.
 fn c_str(buf: &[u8]) -> &[u8] {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     &buf[..end]
 }
 
-/// `strcmp(buf, want) == 0` untuk buffer ber-NUL.
+/// Compares a buffer with NUL to `want`.
 fn c_eq(buf: &[u8], want: &[u8]) -> bool {
     c_str(buf) == want
 }
 
-/// `SecureClear` di C: nolkan dengan penulisan volatile agar tidak dihapus kompilator.
+/// Zeroes with volatile writes, so that the compiler doesn't remove them.
 fn secure_clear(buf: &mut [u8]) {
     for b in buf.iter_mut() {
-        // SAFETY: `b` adalah referensi valid yang dapat ditulis.
+        // SAFETY: `b` is a valid, writable reference.
         unsafe { ptr::write_volatile(b as *mut u8, 0) };
     }
 }
 
-/// Kosongkan `out` setelah gagal, sama dengan `Fail(NlJsonApiToken *)` di C.
+/// Empties `out` after a failure.
 fn wipe_token(out: &mut NlJsonApiToken) {
     secure_clear(&mut out.token);
-    // SAFETY: `out.port` adalah field valid dalam referensi yang sama.
+    // SAFETY: `out.port` is a valid field of the same reference.
     unsafe { ptr::write_volatile(&mut out.port as *mut u16, 0) };
 }
 
-/// `Append` di C: tambahkan `bytes` bila masih muat beserta NUL di akhir; bila tidak, dilewati.
+/// Adds `bytes` when they fit together with the final NUL; otherwise they are skipped.
 fn append(out: &mut [u8], length: &mut usize, bytes: &[u8]) {
     let cap = out.len();
     if cap == 0 {
@@ -101,7 +101,7 @@ fn append(out: &mut [u8], length: &mut usize, bytes: &[u8]) {
     }
 }
 
-/// `EncodeUtf8` di C: tulis `cp` sebagai UTF-8 ke `bytes`, kembalikan jumlah byte.
+/// Writes `cp` as UTF-8 to `bytes` and gives the number of bytes.
 fn encode_utf8(cp: u32, bytes: &mut [u8; 4]) -> usize {
     if cp <= 0x7f {
         bytes[0] = cp as u8;
@@ -124,12 +124,12 @@ fn encode_utf8(cp: u32, bytes: &mut [u8; 4]) -> usize {
     }
 }
 
-/// `IsHexToken` di C: 64 karakter pertama harus hex.
+/// The first 64 characters have to be hex digits.
 fn is_hex_token(s: &[u8]) -> bool {
     s.len() >= 64 && s[..64].iter().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Parser JSON minimal, setara `NlJsonParser` di C. `pos` adalah indeks ke `text`.
+/// Minimal JSON parser. `pos` is an index into `text`.
 struct Parser<'a> {
     text: &'a [u8],
     pos: usize,
@@ -148,14 +148,14 @@ impl<'a> Parser<'a> {
         self.pos >= self.text.len()
     }
 
-    /// `White`: lewati spasi JSON (spasi, tab, CR, LF).
+    /// Skips JSON whitespace (space, tab, CR, LF).
     fn white(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
             self.pos += 1;
         }
     }
 
-    /// `Take`: cocokkan satu karakter, lalu lewati spasi di kedua sisi.
+    /// matches one character and skips the spaces around it.
     fn take(&mut self, c: u8) -> bool {
         self.white();
         if self.peek() != Some(c) {
@@ -166,7 +166,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `Literal`: cocokkan teks tepat (setelah spasi).
+    /// matches exact text (after spaces).
     fn literal(&mut self, s: &[u8]) -> bool {
         self.white();
         let end = self.pos + s.len();
@@ -181,7 +181,7 @@ impl<'a> Parser<'a> {
         self.literal(b"null")
     }
 
-    /// `ReadBool`: `true` atau `false` setelah spasi.
+    /// `true` or `false` after spaces.
     fn read_bool(&mut self) -> Option<bool> {
         self.white();
         if self.literal(b"true") {
@@ -193,7 +193,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `ReadHex4`: empat digit hex. Posisi tetap maju walau gagal, sama dengan C.
+    /// four hex digits. The position moves forward even on failure.
     fn read_hex4(&mut self) -> Option<u32> {
         if self.text.len().saturating_sub(self.pos) < 4 {
             return None;
@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
         Some(value)
     }
 
-    /// `ReadString`: baca string JSON ke `out` (dipotong bila penuh, NUL di akhir). `None` hanya memvalidasi.
+    /// reads a JSON string into `out` (cut when full, NUL at the end). `None` only validates.
     fn read_string(&mut self, mut out: Option<&mut [u8]>) -> bool {
         self.white();
         if self.pos >= self.text.len() {
@@ -291,7 +291,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    /// `ReadNumberToken`: validasi token angka JSON. Mengembalikan rentang (awal, akhir) di `text`.
+    /// validates a JSON number. Gives its range (start, end) in `text`.
     fn read_number_token(&mut self) -> Option<(usize, usize)> {
         self.white();
         let start = self.pos;
@@ -340,8 +340,7 @@ impl<'a> Parser<'a> {
         Some((start, self.pos))
     }
 
-    /// `ReadInt`: bilangan bulat JSON. Token dengan titik, eksponen, atau panjang >= 32 gagal.
-    /// Nilai di luar `int` dijenuhkan, seperti strtol dengan `long` 32-bit di Windows.
+    /// a JSON integer. Tokens with a point, an exponent or 32 or more characters fail. Values outside `int` saturate.
     fn read_int(&mut self) -> Option<i32> {
         let (start, finish) = self.read_number_token()?;
         let token = &self.text[start..finish];
@@ -370,7 +369,7 @@ impl<'a> Parser<'a> {
         Some(signed as i32)
     }
 
-    /// `ReadDevice`: satu objek perangkat. Mengembalikan (perangkat, apakah platform = "android").
+    /// one device object. Gives (device, is its platform "android").
     fn read_device(&mut self) -> Option<(NlJsonDevice, bool)> {
         let mut d = NlJsonDevice::default();
         let mut platform = [0u8; PLATFORM_CAP];
@@ -428,7 +427,7 @@ impl<'a> Parser<'a> {
         Some((d, android))
     }
 
-    /// `ReadBattery`: `null` berarti tanpa baterai; objek kosong tidak mengubah `has_battery`.
+    /// `null` means no battery; an empty object leaves `has_battery` as it is.
     fn read_battery(&mut self, device: &mut NlJsonDevice) -> bool {
         self.white();
         if self.read_null() {
@@ -484,7 +483,8 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `ReadDevices`: array perangkat. Perangkat Android dihitung; utama = online (prioritas 2) lalu offline (1), seri ambil yang pertama.
+    /// the array of devices. Android devices are counted; main = online (priority 2), then offline (1), the first one
+    /// on a tie.
     fn read_devices(&mut self, out: &mut NlJsonDeviceList) -> bool {
         if !self.take(b'[') {
             return false;
@@ -519,7 +519,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `SkipValue`: lewati satu nilai JSON tanpa menyimpan isinya (kedalaman maksimal 24).
+    /// skips one JSON value without storing it (at most 24 levels deep).
     fn skip_value(&mut self, depth: u32) -> bool {
         if depth > MAX_SKIP_DEPTH {
             return false;
@@ -577,7 +577,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `ReadRootBool`: cari kunci bool di objek akar; kunci lain dilewati. `out` hanya diisi bila berhasil.
+    /// finds a bool in the root object; other keys are skipped. `out` is only filled on success.
     fn read_root_bool(&mut self, wanted: &[u8], out: Option<&mut bool>) -> bool {
         let mut found = false;
         let mut value = false;
@@ -627,7 +627,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `ParseDevices`: objek akar wajib memuat `ok` (true) dan `devices`; tidak boleh ada data sisa.
+    /// the root object has to contain `ok` (true) and `devices`; nothing may follow it.
     fn parse_devices(&mut self, out: &mut NlJsonDeviceList) -> bool {
         let mut result = NlJsonDeviceList::default();
         let mut saw_ok = false;
@@ -682,9 +682,11 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// `ParseApiToken`: objek wajib memuat `port` (1024..=65535) dan `token` (64 hex). Token lebih panjang dipotong ke 64 karakter pertama.
+    /// the object has to contain `port` (1024..=65535) and `token` (64 hex digits). A longer token is cut to its
+    /// first 64 characters.
     fn parse_api_token(&mut self, out: &mut NlJsonApiToken) -> bool {
-        // Token ditulis langsung ke `out` (bukan salinan lokal) agar tidak ada sisa token di stack; gagal -> wipe.
+        // The token is written straight to `out` (no local copy), so that nothing of it stays on the stack; on
+        // failure it is wiped.
         wipe_token(out);
         let result = &mut *out;
         let mut saw_port = false;
@@ -746,19 +748,19 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// `Fail(NlJsonDeviceList *)` di C: kosongkan `out` lalu kembalikan `false`.
+/// Empties `out` and gives `false`.
 fn fail_devices(out: &mut NlJsonDeviceList) -> bool {
     *out = NlJsonDeviceList::default();
     false
 }
 
-/// `Fail(NlJsonApiToken *)` di C: kosongkan `out` secara volatile lalu kembalikan `false`.
+/// Wipes `out` with volatile writes and gives `false`.
 fn fail_token(out: &mut NlJsonApiToken) -> bool {
     wipe_token(out);
     false
 }
 
-/// `NlJsonParseDevices`: parse daftar perangkat. Gagal bila `json` kosong atau lebih dari 32768 byte; `out` dikosongkan.
+/// parses the device list. Fails when `json` is empty or longer than 32768 bytes; `out` is emptied.
 pub fn nl_json_parse_devices(json: &[u8], out: &mut NlJsonDeviceList) -> bool {
     if json.is_empty() || json.len() > MAX_DEVICES_JSON {
         return fail_devices(out);
@@ -766,7 +768,7 @@ pub fn nl_json_parse_devices(json: &[u8], out: &mut NlJsonDeviceList) -> bool {
     Parser::new(json).parse_devices(out)
 }
 
-/// `NlJsonParseApiToken`: parse port dan token. Gagal bila panjang di luar 1..=4096; `out` dikosongkan secara volatile.
+/// parses port and token. Fails when the length is outside 1..=4096; `out` is wiped.
 pub fn nl_json_parse_api_token(json: &[u8], out: &mut NlJsonApiToken) -> bool {
     if json.is_empty() || json.len() > MAX_TOKEN_JSON {
         return fail_token(out);
@@ -774,7 +776,7 @@ pub fn nl_json_parse_api_token(json: &[u8], out: &mut NlJsonApiToken) -> bool {
     Parser::new(json).parse_api_token(out)
 }
 
-/// `NlJsonReadBool`: baca bool dari kunci di objek akar. `out` tidak disentuh bila gagal.
+/// reads a bool from a key of the root object. `out` is not touched on failure.
 pub fn nl_json_read_bool(json: &[u8], key: &str, out: Option<&mut bool>) -> bool {
     if json.is_empty() || json.len() > MAX_BOOL_JSON {
         return false;

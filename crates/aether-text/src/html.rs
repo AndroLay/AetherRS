@@ -1,10 +1,10 @@
-//! Ekspor HTML dari blok hasil `md::parse`. Tanpa dependensi.
-//! `fragment` menghasilkan potongan HTML (untuk clipboard). `document` membungkusnya jadi berkas HTML lengkap.
+//! Writes HTML from the blocks of `md::parse`, without dependencies. `fragment` gives a piece of HTML (for the
+//! clipboard), `document` wraps it into a complete file.
 #![allow(dead_code)]
 
 use crate::md::{Block, Callout, Marker, Span, BOLD, CODE, ITALIC, LINK, STRIKE};
 
-/// Escape karakter khusus HTML.
+/// Escapes HTML's special characters.
 pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
@@ -52,10 +52,10 @@ fn cells(out: &mut String, tag: &str, row: &[Vec<Span>]) {
     out.push_str("</tr>\n");
 }
 
-/// Potongan HTML tanpa <html> dan <style>. Daftar berurutan digabung dalam satu <ul>/<ol>.
+/// HTML without <html> and <style>. Items in a row are joined into one <ul>/<ol>.
 pub fn fragment(blocks: &[Block]) -> String {
     let mut o = String::new();
-    // Jenis daftar yang sedang terbuka: Some(true) = ol, Some(false) = ul.
+    // The list that is open now: Some(true) = ol, Some(false) = ul.
     let mut open: Option<bool> = None;
     for b in blocks {
         let want = match b {
@@ -130,6 +130,13 @@ pub fn fragment(blocks: &[Block]) -> String {
                 }
                 o.push_str("</tbody>\n</table>\n");
             }
+            Block::Img { alt, src } => {
+                o.push_str("<p><img src=\"");
+                o.push_str(&esc(src.trim_matches(['<', '>'])));
+                o.push_str("\" alt=\"");
+                o.push_str(&esc(alt));
+                o.push_str("\"></p>\n");
+            }
             Block::Rule => o.push_str("<hr>\n"),
             Block::Gap => {}
         }
@@ -140,7 +147,7 @@ pub fn fragment(blocks: &[Block]) -> String {
     o
 }
 
-/// Berkas HTML lengkap dengan gaya ringkas dan judul.
+/// A complete HTML file with a short style sheet and a title.
 pub fn document(title: &str, blocks: &[Block]) -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n\

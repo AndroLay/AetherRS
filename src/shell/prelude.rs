@@ -1,6 +1,6 @@
-//! Prelude shell (integrator, Tahap B): `use super::prelude::*;` memberi akses ke semua item `pub` dari semua
-//! modul shell, meniru satu unit kompilasi aethershell.cpp + w12*.inc, ditambah tipe Windows yang umum.
-//! Nama sama di dua modul baru error ("ambiguous") saat dipakai; selesaikan dengan path penuh atau `use` eksplisit.
+//! `use super::prelude::*;` gives access to every `pub` item of the shell's modules and to the common Windows types.
+//! When two modules have the same name, using it is an error ("ambiguous"): write the full path or import it
+//! explicitly.
 
 pub use std::cell::{Cell, RefCell};
 
@@ -9,7 +9,7 @@ pub use crate::reg;
 pub use crate::sync::SyncCell;
 pub use crate::wide::*;
 
-// Modul logika murni (Tahap A). Nama C `W12Xxx` menjadi `w12_xxx` / tipe `W12Xxx`.
+// Plain logic without Win32.
 pub use crate::cal_logic::*;
 pub use crate::diag::*;
 pub use crate::dock_logic::*;
@@ -24,7 +24,7 @@ pub use crate::tasks_logic::*;
 pub use crate::ui_logic::*;
 pub use crate::vdfile::*;
 
-// Semua modul shell.
+// The shell's modules.
 pub use super::state::*;
 pub use super::core_c1::*;
 pub use super::core_c2::*;
@@ -52,7 +52,7 @@ pub use super::nl_ui::*;
 pub use super::diag_ui::*;
 pub use super::stophosts_ui::*;
 
-// Tipe Windows yang umum. Modul lain tetap boleh `use` item Windows secara eksplisit.
+// Common Windows types. Modules may still import others themselves.
 pub use windows_numerics::{Matrix3x2, Vector2};
 pub use windows::core::{h, w, IInspectable, IUnknown, Interface, BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
 pub use windows::Win32::Foundation::*;

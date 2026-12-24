@@ -1,14 +1,14 @@
-//! Daftar berkas terbaru di `recent.txt` (folder data). Satu path absolut per baris, terbaru di atas.
+//! Recent files in `recent.txt` (data folder). One absolute path per line, the newest first.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
 use crate::notepad::store;
 
-/// Jumlah maksimal entri yang disimpan.
+/// Most entries kept.
 pub const MAX: usize = 10;
 
-/// Kunci pembanding. Windows tidak peka huruf besar-kecil pada path.
+/// Key for comparing. Windows ignores case in paths.
 fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
@@ -17,7 +17,7 @@ fn file() -> PathBuf {
     store::data_dir().join("recent.txt")
 }
 
-/// Muat daftar dari disk. Hanya berkas yang masih ada yang dikembalikan; duplikat dibuang.
+/// Loads the list from disk. Only files that still exist are given; duplicates are dropped.
 pub fn load() -> Vec<PathBuf> {
     let text = store::read_text(&file()).unwrap_or_default();
     let mut out: Vec<PathBuf> = Vec::new();
@@ -34,7 +34,7 @@ pub fn load() -> Vec<PathBuf> {
     out
 }
 
-/// Catat `p` sebagai yang terbaru lalu simpan daftar. Duplikat (tanpa memandang huruf) digeser ke atas.
+/// Puts `p` first and saves the list. An entry that is there already (case ignored) moves up.
 pub fn remember(list: &mut Vec<PathBuf>, p: &Path) {
     let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let k = key(&abs);
@@ -44,7 +44,7 @@ pub fn remember(list: &mut Vec<PathBuf>, p: &Path) {
     save(list);
 }
 
-/// Tulis daftar ke `recent.txt`. Gagal tulis diabaikan karena daftar hanya kenyamanan.
+/// Writes the list to `recent.txt`. A failure is ignored, because the list is only a convenience.
 fn save(list: &[PathBuf]) {
     let mut text = String::new();
     for p in list {

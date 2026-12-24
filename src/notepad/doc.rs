@@ -1,4 +1,4 @@
-//! Dokumen satu tab: buffer, asal berkas, mode akhir baris, posisi gulir, dan status simpan.
+//! The document of one tab: buffer, file, line ends, scroll position and saved state.
 #![allow(dead_code)]
 
 use std::fs;
@@ -9,7 +9,7 @@ use aether_text::buffer::{Buffer, Pos};
 use crate::notepad::files::{self, Encoding, Eol};
 use crate::notepad::store::{self, Origin};
 
-/// Satu dokumen yang dibuka di sebuah tab.
+/// One document open in a tab.
 pub struct Doc {
     pub origin: Origin,
     pub buf: Buffer,
@@ -20,18 +20,41 @@ pub struct Doc {
     pub restyled: bool,
     /// Copy of unsaved changes in the data folder, and the buffer version it holds.
     pub keep: Option<(PathBuf, u64)>,
-    /// Nilai `buf.ver` saat terakhir ditulis ke berkas asli.
+    /// The value of `buf.ver` when the file was last written.
     pub saved_ver: u64,
-    /// Baris paling atas yang terlihat di editor.
+    /// The file as it was when it was last read or written here. Another program, or OneDrive with a change from
+    /// another PC, makes it differ.
+    pub mark: Option<Mark>,
+    /// The topmost line visible in the editor.
     pub top: usize,
-    /// Segmen visual pertama di baris `top` (hanya > 0 bila baris panjang dibungkus dan lebih tinggi dari layar).
+    /// First visual segment of line `top` (only > 0 when a wrapped line is taller than the screen).
     pub top_seg: usize,
-    /// Geser horizontal editor (px).
+    /// The editor's horizontal scroll position (px).
     pub xscroll: i32,
-    /// Geser vertikal preview (px).
+    /// The preview's vertical scroll position (px).
     pub pscroll: i32,
-    /// Sudah ada ketikan atau tempelan. Selama false, layar sambutan tampil.
+    /// Something was typed or pasted. The welcome screen is shown while this is false.
     pub typed: bool,
+}
+
+/// Size, time, and a sum of the text of a file.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Mark {
+    len: u64,
+    time: Option<std::time::SystemTime>,
+    sum: u64,
+}
+
+fn sum_of(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+fn mark_of(path: &Path, text: &str) -> Option<Mark> {
+    let m = fs::metadata(path).ok()?;
+    Some(Mark { len: m.len(), time: m.modified().ok(), sum: sum_of(text) })
 }
 
 impl Doc {
@@ -45,6 +68,7 @@ impl Doc {
             restyled: false,
             keep: None,
             saved_ver,
+            mark: None,
             top: 0,
             top_seg: 0,
             xscroll: 0,
@@ -53,22 +77,24 @@ impl Doc {
         }
     }
 
-    /// Untitled kosong dengan berkas cadangan `backup`.
+    /// An empty Untitled with `backup` as its backup file.
     pub fn untitled(backup: PathBuf) -> Doc {
         Doc::make(Origin::Untitled(backup), Buffer::new(""), Encoding::Utf8, Eol::Crlf, false)
     }
 
-    /// Pulihkan Untitled dari cadangan. Teks kosong berarti layar sambutan tetap tampil.
+    /// Restores an Untitled from its backup. Without text the welcome screen stays.
     pub fn restore(backup: PathBuf) -> Option<Doc> {
         let (text, enc, eol) = files::read(&backup).ok()?;
         let typed = !text.is_empty();
         Some(Doc::make(Origin::Untitled(backup), Buffer::new(&text), enc, eol, typed))
     }
 
-    /// Buka berkas. Akhir baris CRLF dinormalkan ke LF di dalam buffer.
+    /// Opens a file. CRLF line ends become LF in the buffer.
     pub fn open(path: &Path) -> io::Result<Doc> {
         let (text, enc, eol) = files::read(path)?;
-        Ok(Doc::make(Origin::File(path.to_path_buf()), Buffer::new(&text), enc, eol, true))
+        let mut d = Doc::make(Origin::File(path.to_path_buf()), Buffer::new(&text), enc, eol, true);
+        d.mark = mark_of(path, &text);
+        Ok(d)
     }
 
     /// Open a file and put its unsaved changes from the last session back.
@@ -85,6 +111,11 @@ impl Doc {
             d.restyled = true;
         }
         d.keep = Some((keep.to_path_buf(), d.buf.ver));
+        // Changed while Notepad was closed: what is kept here belongs to an older version of the file.
+        let time = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+        if matches!((time(path), time(keep)), (Some(file), Some(kept)) if file > kept) {
+            d.mark = Some(Mark { len: 0, time: None, sum: 0 });
+        }
         Some(d)
     }
 
@@ -98,7 +129,7 @@ impl Doc {
         }
     }
 
-    /// Berkas asal, bila dokumen sudah punya path di disk.
+    /// The document's file, when it has a path on disk.
     pub fn file(&self) -> Option<&Path> {
         match &self.origin {
             Origin::File(p) => Some(p.as_path()),
@@ -106,14 +137,14 @@ impl Doc {
         }
     }
 
-    /// Path tulis: berkas asal, atau berkas cadangan untuk Untitled.
+    /// Where to write: the file, or the backup file of an Untitled.
     pub fn path(&self) -> &Path {
         match &self.origin {
             Origin::File(p) | Origin::Untitled(p) => p.as_path(),
         }
     }
 
-    /// Kotor: File dibandingkan dengan versi tersimpan; Untitled kotor bila berisi teks.
+    /// Unsaved: a file is compared with its saved version; an Untitled is unsaved when it has text.
     pub fn dirty(&self) -> bool {
         match &self.origin {
             Origin::File(_) => self.restyled || self.buf.ver != self.saved_ver,
@@ -121,7 +152,7 @@ impl Doc {
         }
     }
 
-    /// Judul tab dan judul jendela: nama berkas, atau "Untitled.md".
+    /// Title of tab and window: the file name, or "Untitled.md".
     pub fn title(&self) -> String {
         match &self.origin {
             Origin::File(p) => p
@@ -138,13 +169,64 @@ impl Doc {
         Ok(())
     }
 
-    /// Save to the file, or an untitled note to its place in the data folder.
+    /// Somebody else has changed the file since it was read or written here. Only a new time is no change.
+    pub fn changed_on_disk(&mut self) -> bool {
+        let (Origin::File(p), Some(old)) = (&self.origin, self.mark) else { return false };
+        let Ok(m) = fs::metadata(p) else { return false }; // gone: saving brings it back
+        if m.len() == old.len && m.modified().ok() == old.time {
+            return false;
+        }
+        let Ok((text, ..)) = files::read(p) else { return true };
+        let now = mark_of(p, &text);
+        if now.is_some_and(|n| n.sum == old.sum) || text == self.buf.text() {
+            self.mark = now;
+            return false;
+        }
+        true
+    }
+
+    /// The version on disk has been looked at: saving may replace it now.
+    pub fn seen_on_disk(&mut self) {
+        if let Origin::File(p) = &self.origin {
+            self.mark = files::read(p).ok().and_then(|(text, ..)| mark_of(p, &text));
+        }
+    }
+
+    /// Take the version on disk. What was here before can be brought back with Undo.
+    pub fn load_again(&mut self) -> io::Result<()> {
+        let Origin::File(p) = self.origin.clone() else { return Ok(()) };
+        let (text, enc, eol) = files::read(&p)?;
+        if text != self.buf.text() {
+            let (end, buf) = (self.buf.lines.len().saturating_sub(1), &mut self.buf);
+            let at = buf.cur;
+            let last = Pos::new(end, buf.lines[end].len());
+            buf.replace_range(Pos::new(0, 0), last, &text);
+            // The cursor stays in its line.
+            let line = at.line.min(buf.lines.len() - 1);
+            let mut col = at.col.min(buf.lines[line].len());
+            while !buf.lines[line].is_char_boundary(col) {
+                col -= 1;
+            }
+            buf.set_sel(Pos::new(line, col), Pos::new(line, col));
+        }
+        (self.enc, self.eol, self.restyled) = (enc, eol, false);
+        self.saved_ver = self.buf.ver;
+        self.mark = mark_of(&p, &text);
+        self.drop_keep();
+        Ok(())
+    }
+
+    /// Save to the file, or an untitled note to its place in the data folder. Writes over whatever is there: ask
+    /// `changed_on_disk` first.
     pub fn persist(&mut self) -> io::Result<()> {
         let p = self.path().to_path_buf();
         self.write_to(&p)?;
         self.saved_ver = self.buf.ver;
         self.restyled = false;
         self.drop_keep();
+        if matches!(self.origin, Origin::File(_)) {
+            self.mark = mark_of(&p, &self.buf.text());
+        }
         Ok(())
     }
 
@@ -168,17 +250,18 @@ impl Doc {
         }
     }
 
-    /// Save As: tulis ke `path`, jadikan berkas asal, lalu hapus cadangan Untitled.
+    /// Save As: writes to `path`, makes it the document's file and deletes the backup.
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
         self.write_to(&path)?;
         self.drop_backup();
+        self.mark = mark_of(&path, &self.buf.text());
         self.origin = Origin::File(path);
         self.saved_ver = self.buf.ver;
         self.restyled = false;
         Ok(())
     }
 
-    /// Hapus berkas cadangan Untitled bila ada.
+    /// Deletes the backup of an Untitled, if any.
     pub fn drop_backup(&mut self) {
         self.drop_keep();
         if let Origin::Untitled(p) = &self.origin {
@@ -225,6 +308,36 @@ mod tests {
         fs::remove_file(&f).unwrap();
         let lost = Doc::open_kept(&f, &again.keep.clone().unwrap().0).unwrap();
         assert!(lost.dirty() && lost.buf.text().contains("a=1"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A change that came from another program or another PC is noticed, and never written over without asking.
+    #[test]
+    fn changes_from_elsewhere_are_noticed() {
+        let d = scratch("else");
+        let f = d.join("shared.md");
+        let later = |text: &str, sec: u64| {
+            fs::write(&f, text).unwrap();
+            let t = std::time::SystemTime::now() + std::time::Duration::from_secs(sec);
+            fs::File::options().write(true).open(&f).unwrap().set_modified(t).unwrap();
+        };
+        fs::write(&f, "one\ntwo\n").unwrap();
+        let mut doc = Doc::open(&f).unwrap();
+        assert!(!doc.changed_on_disk());
+        later("one\ntwo\n", 5);
+        assert!(!doc.changed_on_disk(), "only the time is new");
+        doc.buf.insert("mine ", true);
+        doc.persist().unwrap();
+        assert!(!doc.changed_on_disk(), "our own saving");
+        later("theirs\n", 20);
+        assert!(doc.changed_on_disk());
+        doc.buf.insert("more ", true);
+        doc.keep_changes(&d).unwrap();
+        doc.load_again().unwrap();
+        assert_eq!((doc.buf.text().as_str(), doc.dirty(), doc.changed_on_disk()), ("theirs\n", false, false));
+        assert!(doc.buf.undo() && doc.buf.text().starts_with("mine more"), "{}", doc.buf.text());
+        doc.seen_on_disk();
+        assert!(!doc.changed_on_disk());
         let _ = fs::remove_dir_all(&d);
     }
 

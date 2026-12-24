@@ -1,6 +1,5 @@
-//! Pengaturan Notepad dari `notepad.ini` di folder data (%LOCALAPPDATA%\Notepad).
-//! Format: baris `[section]` lalu `key = value`. Baris diawali `#` atau `;` adalah komentar.
-//! Nilai yang hilang atau tidak valid memakai default. Tanpa dependensi tambahan.
+//! Notepad's settings, from `notepad.ini` in the data folder (%LOCALAPPDATA%\Notepad). Lines are `[section]` and `key
+//! = value`; `#` or `;` starts a comment. Missing or invalid values use the default. No extra dependencies.
 use std::fs;
 use std::path::PathBuf;
 
@@ -44,7 +43,7 @@ delay_ms = 1500
 files = false
 "##;
 
-/// Mode tema: Dark Mica, Light Mica, atau Custom (warna editor dari file).
+/// Theme: Dark Mica, Light Mica, or Custom (editor colors from the file).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeKind {
     /// Light or dark with the accent color, as set for AetherRS.
@@ -54,7 +53,7 @@ pub enum ThemeKind {
     Custom,
 }
 
-/// Opsi yang bisa diatur pengguna. Ukuran font dalam pt; padding dan split dalam px/persen.
+/// What the user can set. Font sizes in pt; padding and split in px/percent.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub theme: ThemeKind,
@@ -66,11 +65,11 @@ pub struct Config {
     pub font: String,
     pub font_size: i32,
     pub pad: i32,
-    /// Tampilkan nomor baris di gutter kiri editor.
+    /// Show line numbers to the left of the text.
     pub line_numbers: bool,
-    /// true = patahkan baris panjang (soft wrap). false = geser horizontal sampai `scroll_limit`.
+    /// true = wrap long lines (soft wrap). false = scroll sideways up to `scroll_limit`.
     pub wrap: bool,
-    /// Batas lebar baris (kolom) untuk mode geser.
+    /// Longest line (columns) when scrolling sideways.
     pub scroll_limit: i32,
     pub ed_bg: u32,
     pub ed_fg: u32,
@@ -110,7 +109,7 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Batasi nilai numerik ke rentang yang aman.
+    /// Keeps numbers within a safe range.
     fn fix(mut self) -> Config {
         self.ui_size = self.ui_size.clamp(7, 24);
         self.scroll_limit = self.scroll_limit.clamp(40, 2000);
@@ -122,12 +121,12 @@ impl Config {
     }
 }
 
-/// Lokasi `notepad.ini`.
+/// Where `notepad.ini` is.
 pub fn path() -> PathBuf {
     store::data_dir().join("notepad.ini")
 }
 
-/// Nilai `theme` di file untuk setiap mode.
+/// The value of `theme` in the file for each mode.
 pub fn theme_key(t: ThemeKind) -> &'static str {
     match t {
         ThemeKind::Auto => "auto",
@@ -137,12 +136,12 @@ pub fn theme_key(t: ThemeKind) -> &'static str {
     }
 }
 
-/// Format warna `#RRGGBB`.
+/// A color as `#RRGGBB`.
 pub fn hex(c: u32) -> String {
     format!("#{:06X}", c & 0xFF_FFFF)
 }
 
-/// Muat pengaturan. Bila file belum ada, template ditulis dulu.
+/// Loads the settings. When there is no file yet, a template is written first.
 pub fn load() -> Config {
     let p = path();
     let text = match fs::read(&p) {
@@ -162,7 +161,7 @@ pub fn load() -> Config {
     parse(&text)
 }
 
-/// Uraikan teks ini menjadi `Config`.
+/// Parses this text into a `Config`.
 pub fn parse(text: &str) -> Config {
     let mut c = Config::default();
     let mut sec = String::new();
@@ -183,7 +182,7 @@ pub fn parse(text: &str) -> Config {
     c.fix()
 }
 
-/// Warna `#RRGGBB` (tanda `#` opsional).
+/// A color `#RRGGBB` (the `#` is optional).
 pub fn color(s: &str) -> Option<u32> {
     let h = s.trim().trim_start_matches('#');
     if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -314,7 +313,7 @@ fn apply(c: &mut Config, sec: &str, key: &str, v: &str) {
     }
 }
 
-/// Ubah satu kunci di file. Memakai baris yang ada; menambah kunci atau section bila belum ada.
+/// Changes one key in the file. Uses the line that is there; adds the key or section when it is missing.
 pub fn set(section: &str, key: &str, value: &str) {
     let p = path();
     let text = match fs::read(&p) {

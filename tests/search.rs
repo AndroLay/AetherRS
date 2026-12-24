@@ -1,5 +1,4 @@
-//! Sumber: `tests/w12search_test.cpp` (1-58). Status: lengkap; `W12SearchFreeFields` tidak diuji karena tidak diport.
-//! Tes murni: tanpa registry, file, atau proses. Jalankan dengan `cargo test --test search`.
+//! Tests of the search scores, without registry, files or processes.
 
 use aether_rs::search::{
     w12_search_backspace, w12_search_build_fields, w12_search_make_query, w12_search_score,

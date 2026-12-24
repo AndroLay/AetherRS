@@ -1,4 +1,4 @@
-//! Bin aethersettings: titik masuk AetherRS Settings (aether_rs::aether_settings::run).
+//! aethersettings: the entry point of AetherRS Settings.
 #![windows_subsystem = "windows"]
 
 fn main() {

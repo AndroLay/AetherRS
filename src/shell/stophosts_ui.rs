@@ -1,5 +1,4 @@
-//! Sumber: w12stophosts.inc (seluruh file). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H12.
-//! stopHosts= di [shell] settings.ini: hanya mode shell; dipanggil dari handler T_STATUS tiap 10 dtk.
+//! stopHosts= in [shell] of settings.ini: only in shell mode, called every 10 s from the T_STATUS timer.
 use super::prelude::*;
 
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -12,33 +11,33 @@ use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, TerminateProcess, PROCESS_TERMINATE,
 };
 
-/// Keadaan awal `W12StopState` (setara `W12StopReset`); konstanta agar bisa dipakai di static.
+/// The first `W12StopState`; a constant, so that it can be used in a static.
 const STOP_EMPTY: W12StopState = W12StopState {
     at: [[0; W12STOP_LIMIT]; W12STOP_COUNT],
     used: [0; W12STOP_COUNT],
     off: [false; W12STOP_COUNT],
 };
 
-// g_stopIdx, g_stopN, g_stopSt, dan `loaded` (static lokal di StopHostsTick).
+// The names accepted, their number, their state, and whether they were loaded.
 static STOP_IDX: SyncCell<Cell<[i32; W12STOP_COUNT]>> = SyncCell::new(Cell::new([0; W12STOP_COUNT]));
 static STOP_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static STOP_ST: SyncCell<Cell<W12StopState>> = SyncCell::new(Cell::new(STOP_EMPTY));
 static STOP_LOADED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Jumlah nama yang diterima dari stopHosts= (dibatasi W12STOP_COUNT).
+/// Number of names accepted from stopHosts= (at most W12STOP_COUNT).
 fn stop_count() -> usize {
     (STOP_N.get().max(0) as usize).min(W12STOP_COUNT)
 }
 
-/// `StopListed(idx)`: apakah indeks whitelist `idx` termasuk nama yang diterima.
+/// Is whitelist entry `idx` one of the accepted names?
 pub fn stop_listed(idx: i32) -> bool {
     let n = stop_count();
     let arr = STOP_IDX.get();
     arr[..n].contains(&idx)
 }
 
-/// Memindai proses di sesi sendiri; `None` bila sesi atau snapshot tidak bisa diperoleh (C: return dini).
-/// Aplikasi Office yang memakai SDXHelper; selama salah satunya berjalan, SDXHelper tidak dihentikan.
+/// Looks at the processes of this session; `None` when the session or the snapshot can't be read. While an Office
+/// program that uses SDXHelper runs, SDXHelper isn't ended.
 const OFFICE_APPS: [&str; 8] = [
     "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "msaccess.exe", "mspub.exe", "olk.exe",
 ];
@@ -82,7 +81,7 @@ fn stop_scan() -> Option<([[u32; 16]; W12STOP_COUNT], [usize; W12STOP_COUNT], bo
     }
 }
 
-/// `OpenProcess(PROCESS_TERMINATE)` lalu `TerminateProcess(h, 1)`; `false` bila handle tidak bisa dibuka atau gagal diakhiri.
+/// `false` when the process can't be opened or ended.
 fn stop_kill(pid: u32) -> bool {
     unsafe {
         match OpenProcess(PROCESS_TERMINATE, false, pid) {
@@ -96,7 +95,7 @@ fn stop_kill(pid: u32) -> bool {
     }
 }
 
-/// `StopHostsTick()`: dipanggil dari handler T_STATUS tiap 10 dtk; tanpa efek di luar mode shell.
+/// Called every 10 s from the T_STATUS timer; does nothing outside shell mode.
 pub fn stop_hosts_tick() {
     // The UWP host's hidden Explorer restarts these hosts; stopping them would only make it loop.
     if super::uwp_host::uwp_host_explorer_up() {
@@ -131,7 +130,7 @@ pub fn stop_hosts_tick() {
     let idxs = STOP_IDX.get();
     let mut st = STOP_ST.get();
     if !idxs[..n].iter().any(|&ix| !st.off[ix as usize]) {
-        return; // semua nama sudah nonaktif: tidak perlu memindai lagi
+        return; // every name is switched off: nothing to look for
     }
     let Some((pids, hit_n, office)) = stop_scan() else {
         return;
@@ -144,7 +143,7 @@ pub fn stop_hosts_tick() {
         }
         let name = w12_stop_name(idx).unwrap_or("");
         if office && name == "SDXHelper.exe" {
-            continue; // Office sedang dipakai: pembantunya dibiarkan
+            continue; // Office is in use: leave its helper alone
         }
         let act = w12_stop_decide(&mut st, idx, now);
         if act == W12STOP_TERMINATE {

@@ -1,4 +1,4 @@
-//! Keyboard dan mouse. Fungsi mengembalikan `Next` untuk aksi yang membuka dialog atau menu.
+//! Keyboard and mouse. The functions give a `Next` for actions that open a dialog or menu.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
@@ -57,16 +57,17 @@ impl App {
                 (0x5A, false) => 1008,     // Z
                 (0x5A, true) | (0x59, _) => 1018, // Shift+Z, Y
                 (0x58, false) => 1009,     // X
-                (0x58, true) => 1044,      // Shift+X: coret
+                (0x58, true) => 1044,      // Shift+X: strikethrough
                 (0x43, _) => 1010,         // C
                 (0x56, _) => 1011,         // V
                 (0x41, _) => 1012,         // A
                 (0x4D, true) => 1013,      // Shift+M
-                (0x46, true) => 1019,      // Shift+F: mode fokus
-                (0x45, true) => 1022,      // Shift+E: ekspor
-                (0x4B, _) => 1020,         // K: palet perintah
-                (0x50, _) => 1021,         // P: pengalih cepat
-                (0x44, _) => 1025,         // D: diff dengan berkas di disk
+                (0x46, true) => 1019,      // Shift+F: focus mode
+                (0x45, true) => 1022,      // Shift+E: export
+                (0x4B, _) => 1020,         // K: command palette
+                (0x50, false) => 1021,     // P: quick switcher
+                (0x50, true) => 1060,      // Shift+P: print
+                (0x44, _) => 1025,         // D: compare with the file on disk
                 (0x46, _) => 1016,         // F
                 (0x48, _) => 1017,         // H
                 (0x47, _) => 1046,         // G: go to line
@@ -83,12 +84,12 @@ impl App {
                     return Next::None;
                 }
                 (0x45, false) => {
-                    self.fmt(3); // E: kode
+                    self.fmt(3); // E: code
                     return Next::None;
                 }
-                (0x4C, false) => 1030,     // L: tautan
+                (0x4C, false) => 1030,     // L: link
                 (0x4C, true) => 1036,      // Shift+L: checklist
-                (0x54, false) => 1045,     // T: pilih tema
+                (0x54, false) => 1045,     // T: choose a theme
                 // Zoom: Ctrl+= / Ctrl++ / numpad +, Ctrl+- / numpad -, Ctrl+0 / numpad 0.
                 (0xBB | 0x6B, _) | (0xBD | 0x6D, _) | (0x30 | 0x60, _) if self.is_editor() => {
                     self.zoom_by(match vk {
@@ -104,7 +105,7 @@ impl App {
                 return Next::Cmd(id);
             }
         }
-        // Settings terbuka: tombol biasa (bukan Ctrl/Alt) diurus katalog, termasuk Esc.
+        // Settings is open: normal keys (without Ctrl/Alt) belong to it, Esc included.
         if self.settings_open {
             if let Some(n) = self.settings_key(vk, ctrl, alt) {
                 return n;
@@ -185,15 +186,15 @@ impl App {
         used
     }
 
-    /// Baris per halaman editor (PgUp/PgDn).
+    /// Lines per editor page (PgUp/PgDn).
     fn page_lines(&mut self) -> usize {
         let lh = self.with_editor(|cv_m| cv_m.1.lh).unwrap_or(20);
         ((self.geo.editor.h() / lh.max(1)) - 1).max(1) as usize
     }
 
-    /// WM_CHAR. Karakter kontrol dibuang (sudah ditangani di `key`).
+    /// WM_CHAR. Control characters are dropped (`key` has handled them).
     pub fn chr(&mut self, c: u16) -> Next {
-        // Settings terbuka: karakter masuk ke kotak pencarian, tidak ke editor.
+        // Settings is open: characters go to its search box, not to the editor.
         if self.settings_open {
             if !unsafe { key_down(0x11) } && !unsafe { key_down(0x12) } {
                 self.settings_type(c);
@@ -235,13 +236,13 @@ impl App {
         Next::None
     }
 
-    /// Jalankan `f` dengan kanvas dan metrik editor (untuk mengukur di luar paint).
+    /// Runs `f` with a canvas and the editor's metrics (to measure outside a paint).
     pub fn with_editor<T>(&mut self, f: impl FnOnce((&Canvas, &editor::Metrics, &crate::notepad::doc::Doc)) -> T) -> Option<T> {
         let dc = unsafe { GetDC(self.hwnd) };
         let dpi = self.dpi;
         let zd = self.zdpi();
         let out = {
-            // Font editor memakai DPI zoom, sama seperti saat paint.
+            // The editor font uses the zoomed DPI, the same as when painting.
             let mut cx = Ctx { cv: Canvas::new(dc), th: &self.th, dpi: zd, fonts: &mut self.fonts, hits: Vec::new() };
             let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
             match self.tabs.get(self.active) {
@@ -261,7 +262,7 @@ impl App {
         self.with_editor(|(cv, m, d)| editor::pos_at(cv, d, m, r, x, y))
     }
 
-    /// WM_LBUTTONDOWN dan WM_LBUTTONDBLCLK.
+    /// WM_LBUTTONDOWN and WM_LBUTTONDBLCLK.
     pub fn click_down(&mut self, x: i32, y: i32, dbl: bool) -> Next {
         if self.modal {
             return Next::None;
@@ -348,7 +349,7 @@ impl App {
         Next::None
     }
 
-    /// Seret aktif: seleksi, pemisah preview, atau slider padding.
+    /// What is being dragged: the selection, the preview's divider, or the padding slider.
     fn drag_to(&mut self, x: i32, y: i32) {
         match self.drag {
             Drag::Select => {
@@ -407,10 +408,10 @@ impl App {
         self.set_hover(None);
     }
 
-    /// WM_MOUSEWHEEL. `x`, `y` koordinat klien; `delta` kelipatan 120.
-    /// `ctrl` = MK_CONTROL dari pesan roda (keadaan Ctrl saat pesan dibuat).
+    /// WM_MOUSEWHEEL. `x`, `y` are client coordinates; `delta` is a multiple of 120. `ctrl` = MK_CONTROL of the wheel
+    /// message (the state when it was made).
     pub fn wheel(&mut self, x: i32, y: i32, delta: i32, ctrl: bool) {
-        // Settings terbuka: roda menggulir daftar, tidak memperbesar atau menggulir editor.
+        // Settings is open: the wheel scrolls its list, it doesn't zoom or scroll the editor.
         if self.settings_open {
             self.settings_wheel(delta);
             return;
@@ -419,7 +420,7 @@ impl App {
             self.diff_wheel(delta);
             return;
         }
-        // Ctrl+roda: zoom isi dokumen, satu langkah per notch.
+        // Ctrl+wheel: zooms the document, one step per notch.
         if ctrl && self.is_editor() {
             if delta != 0 {
                 self.zoom_by(delta.signum());
@@ -432,7 +433,7 @@ impl App {
         if g.preview.has(x, y) {
             d.pscroll = (d.pscroll - delta * px(dpi, 48) / 120).max(0);
         } else if g.editor.has(x, y) {
-            let n = (delta / 40) as isize; // 3 baris per notch
+            let n = (delta / 40) as isize; // 3 lines per notch
             let max = d.buf.lines.len().saturating_sub(1) as isize;
             d.top = (d.top as isize - n).clamp(0, max) as usize;
             d.top_seg = 0;

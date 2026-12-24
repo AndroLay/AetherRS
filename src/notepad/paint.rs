@@ -1,4 +1,4 @@
-//! Penggambaran seluruh jendela ke bitmap memori, lalu disalin sekali (tanpa kedip).
+//! Draws the whole window into a bitmap in memory and copies it at once (no flicker).
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::{
@@ -20,7 +20,7 @@ use crate::notepad::welcome;
 use crate::notepad::win;
 
 impl App {
-    /// WM_PAINT. `dc` dari BeginPaint.
+    /// WM_PAINT. `dc` comes from BeginPaint.
     pub fn paint(&mut self, dc: HDC) {
         let (w, h) = unsafe { win::client_size(self.hwnd) };
         if w <= 0 || h <= 0 {
@@ -32,7 +32,7 @@ impl App {
         let zoomed = unsafe { IsZoomed(self.hwnd) } != 0;
         let geo = self.geo;
         let dpi = self.dpi;
-        // DPI isi dokumen (zoom). Font dibuat pada ukuran ini, bukan bitmap yang diperbesar.
+        // The document's DPI (zoom). Fonts are made at this size; no bitmap is enlarged.
         let zd = self.zdpi();
         let zoom = self.zoom;
 
@@ -51,7 +51,7 @@ impl App {
             View::Split => 2,
         };
         let compact = self.cfg.compact_chrome;
-        // Mode compact: grup perintah ada di bilah judul. Mode klasik: bilah perintah sendiri di bawahnya.
+        // Compact mode: the commands are in the title bar. Classic mode: they have their own bar below it.
         let inline_cmd = if compact { Some(mode) } else { None };
         chrome::paint_title(&mut cx, geo.title, &face, &self.cfg.font, base, &labels, self.active, self.hover, zoomed, inline_cmd, self.cfg.line_numbers);
         if !compact {
@@ -77,7 +77,7 @@ impl App {
                     m.markdown = d.is_markdown();
                     editor::paint(&mut cx, d, &self.find, geo.editor, &m, self.caret_on, self.follow);
                     cx.hit(geo.editor, Hit::Editor);
-                    // Pill format di atas seleksi (tidak tampil saat pencarian aktif).
+                    // Format bar above the selection (not while searching).
                     if !self.find.open {
                         if let Some((a, b)) = d.buf.sel() {
                             if let Some((x, y)) = editor::caret_pos(&cx.cv, d, &m, geo.editor, a.line, a.col) {
@@ -95,12 +95,12 @@ impl App {
                 let pv = geo.preview;
                 if pv.w() > 0 {
                     cx.cv.fill(pv, th.pv_bg);
-                    // Mode Preview: kolom baca di tengah; mode Split: selebar pane.
+                    // Preview mode: a centered reading column; Split mode: as wide as the pane.
                     let lw = if self.view == View::Preview { pv.w().min(px(zd, 920)) } else { pv.w() };
                     let col_l = pv.l + (pv.w() - lw) / 2;
                     let key = (d.buf.ver, lw, self.gen);
                     let stale = self.pcache.as_ref().map(|c| c.key) != Some(key);
-                    // Dokumen besar: layout ulang paling sering tiap 120 ms; sisanya lewat timer.
+                    // Large documents: a new layout at most every 120 ms; the timer does the rest.
                     let big = d.buf.lines.len() > 3000;
                     let due = self.pcache.is_none() || !big || self.pv_last.elapsed().as_millis() >= 120;
                     if stale && !due {
@@ -109,6 +109,7 @@ impl App {
                     if stale && due {
                         self.pv_last = std::time::Instant::now();
                         let blocks = md::parse(&d.buf.text());
+                        let folder = d.file().and_then(|f| f.parent()).map(|p| p.to_path_buf());
                         let st = Style {
                             body: &face,
                             code: &self.cfg.font,
@@ -125,8 +126,10 @@ impl App {
                             accent: th.accent,
                             bg: th.pv_bg,
                             chip: px(zd, 4),
+                            dark: th.dark,
+                            dir: folder.as_deref(),
                         };
-                        // Layout dengan DPI zoom: font dan jarak antarblok ikut membesar secara proporsional.
+                        // Layout at the zoomed DPI: fonts and the space between blocks grow together.
                         cx.dpi = zd;
                         let layout = preview::layout(&mut cx, &blocks, lw, &st, &mut self.widths);
                         cx.dpi = dpi;
@@ -136,7 +139,7 @@ impl App {
                     if let Some(c) = &self.pcache {
                         let max = (c.layout.h - pv.h()).max(0);
                         if self.view == View::Split && self.follow {
-                            // Split: preview mengikuti posisi karet secara proporsional.
+                            // Split: the preview follows the caret proportionally.
                             let n = d.buf.lines.len().saturating_sub(1).max(1) as i64;
                             d.pscroll = (max as i64 * d.buf.cur.line as i64 / n) as i32;
                         }
@@ -160,12 +163,19 @@ impl App {
                                         cx.cv.fill(rr, *color);
                                     }
                                 }
+                                Op::Img { r, file } => {
+                                    let rr = R::new(r.l + ox, r.t + oy, r.r + ox, r.b + oy);
+                                    if rr.meets(&pv) {
+                                        self.pics.draw(cx.cv.dc, file, rr, th.pv_bg);
+                                    }
+                                }
                             }
                         }
                         cx.cv.unclip();
+                        self.pics.done();
                     }
                     cx.hit(pv, Hit::Preview);
-                    // Kotak checkbox didaftarkan setelah area preview agar menang saat diklik.
+                    // The checkboxes are registered after the preview area, so that they win on a click.
                     for (rr, n) in &task_hits {
                         if rr.meets(&pv) {
                             cx.hit(*rr, Hit::Task(*n));
@@ -184,11 +194,12 @@ impl App {
         if self.cfg.show_status {
             chrome::paint_status(&mut cx, geo.status, &face, base, &status);
         }
-        // Pop-up Settings: di atas konten dan bilah, di bawah diff dan overlay.
-        // Scrim menggelapkan seluruh klien lebih dulu agar kartu Settings menonjol.
+        // The Settings pop-up: above content and bars, below the comparison and the overlays. The whole client area
+        // is darkened first, so that the card stands out.
         if self.settings_open {
             cx.cv.scrim(R::new(0, 0, w, h), 110);
-            // Katalog dihitung dari cfg dan query. Gulir dan pilihan dijepit agar tetap valid saat daftar menyusut.
+            // The list is made from cfg and query. Scroll position and selection are clamped, because the list can
+            // get shorter.
             let items = settings::visible(settings::entries(&self.cfg), self.nav, &self.settings_q);
             let view = settings::geo(R::new(0, 0, w, h), dpi).list.h();
             self.settings_scroll = self.settings_scroll.clamp(0, settings::max_scroll(&items, view, dpi));
@@ -199,11 +210,11 @@ impl App {
         if self.find.open && editor_on {
             pill::paint(&mut cx, geo.editor, &self.find, &face, base, self.hover, self.pill_focus, self.caret_on);
         }
-        // Perbandingan dengan disk: menutupi area konten (editor dan preview), di bawah overlay.
+        // The comparison with the disk covers the content area (editor and preview), below the overlays.
         if let (Some(dv), Some(Tab::Doc(d))) = (&self.diff, self.tabs.get(self.active)) {
             App::diff_paint(dv, &d.buf.lines, &mut cx, geo.content, &face, base, self.hover);
         }
-        // Overlay: menu slash menempel di bawah caret; lainnya di tengah atas area konten.
+        // Overlays: the slash menu hangs below the caret; the others are at the top center of the content.
         if let Some(ov) = &self.overlay {
             let is_slash = ov.kind == crate::notepad::overlay::Kind::Slash;
             let mut anchor = None;

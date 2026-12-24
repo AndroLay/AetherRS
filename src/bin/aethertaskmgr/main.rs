@@ -1,4 +1,4 @@
-//! Bin aethertaskmgr: titik masuk Task Manager AetherRS (aether_rs::taskmgr::run).
+//! aethertaskmgr: the entry point of the Task Manager.
 #![windows_subsystem = "windows"]
 
 fn main() {

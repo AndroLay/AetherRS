@@ -1,7 +1,7 @@
-//! Port `w12gesture_logic.h` (baris 1–73): keputusan gestur precision touchpad (murni, tanpa Win32). Status: lengkap.
-//! Dipakai `w12gesture.inc` (thread Raw Input) di shell. Tes di `tests/gesture_logic.rs`.
+//! Decides on precision touchpad gestures (plain logic, no Win32). The shell's Raw Input thread uses it. Tests are in
+//! `tests/gesture_logic.rs`.
 
-/// Konfigurasi ambang gestur. Jarak dalam pecahan lebar/tinggi pad.
+/// Gesture thresholds. Distances are fractions of the pad's width/height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct W12GestCfg {
     pub start_dist: f32,
@@ -11,7 +11,7 @@ pub struct W12GestCfg {
     pub lift_ms: u32,
 }
 
-/// Port `kW12GestDefault`.
+/// The default thresholds.
 pub const W12_GEST_DEFAULT: W12GestCfg = W12GestCfg {
     start_dist: 0.06,
     step_dist: 0.14,
@@ -29,7 +29,7 @@ pub const W12G_DESK_PREV: i32 = 5;
 pub const W12G_UP: i32 = 6;
 pub const W12G_DOWN: i32 = 7;
 
-/// Status gestur. `mode`: 0 belum, 1 alih aplikasi, 2 desktop, 3 vertikal.
+/// Gesture state. `mode`: 0 none yet, 1 switch programs, 2 desktop, 3 vertical.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct W12Gest {
     pub fingers: i32,
@@ -47,7 +47,7 @@ pub fn w12_gest_abs(v: f32) -> f32 {
     }
 }
 
-/// Semua jari diangkat / timeout: mode alih aplikasi menghasilkan `W12G_SW_COMMIT`, lalu semua field di-reset.
+/// All fingers lifted / timeout: program switching gives `W12G_SW_COMMIT`, then every field is reset.
 pub fn w12_gest_lift(g: &mut W12Gest) -> i32 {
     let r = if g.mode == 1 { W12G_SW_COMMIT } else { W12G_NONE };
     g.fingers = 0;
@@ -58,7 +58,7 @@ pub fn w12_gest_lift(g: &mut W12Gest) -> i32 {
     r
 }
 
-/// `cx`, `cy` = rata-rata 0..1 (y ke bawah). Mengembalikan paling banyak satu event per panggilan.
+/// `cx`, `cy` = average 0..1 (y down). Gives at most one event per call.
 pub fn w12_gest_feed(g: &mut W12Gest, c: &W12GestCfg, fingers: i32, cx: f32, cy: f32) -> i32 {
     if fingers < 3 {
         return if g.fingers >= 3 { w12_gest_lift(g) } else { W12G_NONE };
@@ -101,10 +101,10 @@ pub fn w12_gest_feed(g: &mut W12Gest, c: &W12GestCfg, fingers: i32, cx: f32, cy:
             return W12G_SW_STEP_BACK;
         }
     }
-    W12G_NONE // mode 2/3: sekali per gestur
+    W12G_NONE // modes 2/3: once per gesture
 }
 
-/// Satu kontak laporan HID precision touchpad.
+/// One contact of a precision touchpad HID report.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12PtpContact {
     pub x: i32,
@@ -113,7 +113,7 @@ pub struct W12PtpContact {
     pub confident: bool,
 }
 
-/// Bingkai laporan yang sedang dikumpulkan (`sx`, `sy` = jumlah koordinat kontak tip dan confident).
+/// The report frame being collected (`sx`, `sy` = sums of the confident tip contacts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12PtpFrame {
     pub expected: i32,
@@ -123,10 +123,9 @@ pub struct W12PtpFrame {
     pub sy: i64,
 }
 
-/// Laporan HID: `contact_count_field` > 0 memulai bingkai baru; `n` kontak dari `c` ditambahkan
-/// (`n` dipotong ke panjang `c`; sumber C tidak memeriksa batas).
-/// Mengembalikan 1 = bingkai lengkap (`fingers`, `sx`, `sy` dari kontak tip && confident),
-/// 0 = tunggu laporan lanjutan.
+/// HID report: `contact_count_field` > 0 starts a new frame; `n` contacts of `c` are added (`n` is limited to the
+/// length of `c`). 1 = the frame is complete (`fingers`, `sx`, `sy` from contacts with tip && confident), 0 = wait
+/// for the next report.
 pub fn w12_ptp_add(f: &mut W12PtpFrame, contact_count_field: i32, c: &[W12PtpContact], n: i32) -> i32 {
     if contact_count_field > 0 {
         f.expected = contact_count_field;
@@ -135,7 +134,7 @@ pub fn w12_ptp_add(f: &mut W12PtpFrame, contact_count_field: i32, c: &[W12PtpCon
         f.sx = 0;
         f.sy = 0;
     } else if f.expected == 0 {
-        return 0; // laporan yatim: tidak ada bingkai yang sedang dikumpulkan
+        return 0; // orphan report: no frame is being collected
     }
     let n = n.clamp(0, c.len() as i32) as usize;
     for k in &c[..n] {

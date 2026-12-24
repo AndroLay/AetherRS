@@ -1,5 +1,4 @@
-//! Pembungkus GDI: geometri (R), skala DPI, cache font, kanvas gambar (Canvas),
-//! konteks paint (Ctx), dan enum Hit untuk hit-test.
+//! GDI wrappers: geometry (R), DPI scaling, font cache, canvas, paint context, and the Hit enum for hit testing.
 #![allow(dead_code)]
 
 use std::cell::RefCell;
@@ -21,11 +20,11 @@ use crate::notepad::theme::Theme;
 use crate::notepad::win::wide;
 
 thread_local! {
-    /// Buffer UTF-16 bersama: dipakai ulang oleh setiap pemanggilan teks agar tidak ada alokasi per gambar.
+    /// Shared UTF-16 buffer: reused by every text call, so drawing doesn't allocate.
     static SCRATCH: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Persegi panjang klien: kiri, atas, kanan (eksklusif), bawah (eksklusif).
+/// Client rectangle: left, top, right (exclusive), bottom (exclusive).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct R {
     pub l: i32,
@@ -61,7 +60,7 @@ impl R {
     }
 }
 
-/// Target klik dan hover. Koordinat disimpan di daftar `hits` saat paint.
+/// Click and hover targets. Their rectangles go into `hits` while painting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Min,
@@ -76,47 +75,47 @@ pub enum Hit {
     Split,
     Lines,
     Settings,
-    /// Tombol tutup dan latar pop-up Settings (klik di luar kartu menutup).
+    /// Close button and background of the Settings pop-up (a click outside the card closes it).
     SettingsClose,
-    /// Badan kartu Settings: klik di sini tidak menutup, hanya menahan fokus.
+    /// The Settings card itself: a click here doesn't close it, it only keeps the focus.
     SettingsBody,
     Editor,
     Divider,
     Preview,
-    /// Kotak checkbox di preview; isinya indeks tugas dalam dokumen (urutan kemunculan).
+    /// A checkbox in the preview; holds the task's index in the document.
     Task(usize),
     Welcome(u8),
     Recent(usize),
     Nav(u8),
     Ctl(u8),
     Find(u8),
-    /// Baris overlay ke-i (indeks tampilan). `usize::MAX` = latar panel.
+    /// Row i of the overlay (index on screen). `usize::MAX` = the panel's background.
     Ov(usize),
-    /// Tampilan perbandingan (Ctrl+D): 0 Kembalikan, 1 Simpan, 2 Tutup, 9 latar.
+    /// The comparison (Ctrl+D): 0 restore, 1 save, 2 close, 9 background.
     Diff(u8),
 }
 
-/// Hit terakhir yang cocok (yang digambar paling atas).
+/// The last matching hit (the one drawn on top).
 pub fn hit_at(hits: &[(R, Hit)], x: i32, y: i32) -> Option<Hit> {
     hits.iter().rev().find(|(r, _)| r.has(x, y)).map(|(_, h)| *h)
 }
 
-/// Piksel dari nilai 96-DPI.
+/// Pixels from a 96-DPI value.
 pub fn px(dpi: u32, v: i32) -> i32 {
     (v * dpi as i32 + 48) / 96
 }
 
-/// Piksel dari point (1/72 inci), dibulatkan.
+/// Pixels from points (1/72 inch), rounded.
 pub fn pt(dpi: u32, p: i32) -> i32 {
     (p * dpi as i32 + 36) / 72
 }
 
-/// 0xRRGGBB menjadi COLORREF (0x00BBGGRR).
+/// 0xRRGGBB to COLORREF (0x00BBGGRR).
 pub fn cr(c: u32) -> u32 {
     ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
 }
 
-/// Campur dua warna. `t` = bobot warna b (0..=255).
+/// Mixes two colors. `t` = weight of b (0..=255).
 pub fn mix(a: u32, b: u32, t: u32) -> u32 {
     let ch = |s: u32| {
         let x = (a >> s) & 0xFF;
@@ -126,13 +125,12 @@ pub fn mix(a: u32, b: u32, t: u32) -> u32 {
     (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
-/// Luminansi perkiraan 0..=255.
+/// Approximate luminance 0..=255.
 pub fn lum(c: u32) -> u32 {
     (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) / 1000
 }
 
-/// Mengubah `s` ke UTF-16 di buffer bersama lalu memanggil `f` dengan slice-nya.
-/// Tidak boleh dipanggil bersarang (RefCell).
+/// Turns `s` into UTF-16 in the shared buffer and calls `f` with it. Must not be nested (RefCell).
 fn with_units<T>(s: &str, f: impl FnOnce(&[u16]) -> T) -> T {
     SCRATCH.with(|b| {
         let mut buf = b.borrow_mut();
@@ -142,7 +140,7 @@ fn with_units<T>(s: &str, f: impl FnOnce(&[u16]) -> T) -> T {
     })
 }
 
-/// Cache font. Setiap kombinasi (face, tinggi, bobot, miring) dibuat sekali.
+/// Font cache. Every combination (face, height, weight, italic) is made once.
 pub struct Fonts {
     list: Vec<(String, i32, i32, bool, HFONT)>,
 }
@@ -152,7 +150,7 @@ impl Fonts {
         Fonts { list: Vec::new() }
     }
 
-    /// `h` dalam piksel; nilai negatif berarti tinggi karakter.
+    /// `h` in pixels; a negative value is the character height.
     pub fn get(&mut self, face: &str, h: i32, weight: i32, italic: bool) -> HFONT {
         for (f, fh, fw, fi, hf) in &self.list {
             if *fh == h && *fw == weight && *fi == italic && f == face {
@@ -197,7 +195,7 @@ impl Drop for Fonts {
     }
 }
 
-/// Apakah font `name` terpasang. GDI mengganti dengan font lain bila tidak ada.
+/// Is the font `name` installed? GDI silently uses another one when it isn't.
 pub fn has_face(name: &str) -> bool {
     unsafe {
         let dc = GetDC(null_mut());
@@ -214,8 +212,8 @@ pub fn has_face(name: &str) -> bool {
     }
 }
 
-/// Kanvas di atas HDC paint. Kuas dan pena dikembalikan ke DC_BRUSH dan NULL_PEN
-/// setelah setiap operasi, sehingga `fill` dan `round` selalu memakai DC brush.
+/// A canvas on the paint HDC. Brush and pen go back to DC_BRUSH and NULL_PEN after every operation, so `fill` and
+/// `round` always use the DC brush.
 pub struct Canvas {
     pub dc: HDC,
 }
@@ -240,7 +238,7 @@ impl Canvas {
         }
     }
 
-    /// Kotak membulat berisi.
+    /// Filled rounded box.
     pub fn round(&self, r: R, rad: i32, c: u32) {
         if r.w() <= 0 || r.h() <= 0 {
             return;
@@ -254,8 +252,8 @@ impl Canvas {
         }
     }
 
-    /// Lapisan hitam transparan `alpha` (0..=255) di atas `r`. Dipakai sebagai scrim modal:
-    /// sumber 1×1 hitam di-stretch lewat AlphaBlend dengan SourceConstantAlpha.
+    /// A transparent black layer of `alpha` (0..=255) over `r`, used behind a pop-up: a black 1×1 source stretched
+    /// with AlphaBlend and SourceConstantAlpha.
     pub fn scrim(&self, r: R, alpha: u8) {
         if r.w() <= 0 || r.h() <= 0 || alpha == 0 {
             return;
@@ -278,7 +276,7 @@ impl Canvas {
         }
     }
 
-    /// Garis tepi 1px kotak membulat.
+    /// 1px outline of a rounded box.
     pub fn round_frame(&self, r: R, rad: i32, c: u32) {
         unsafe {
             let pen = CreatePen(0, 1, cr(c));
@@ -291,7 +289,7 @@ impl Canvas {
         }
     }
 
-    /// Ikon aplikasi (resource ID 1, sama dengan ikon jendela dan Explorer) digambar persegi di `r`.
+    /// The app icon (resource 1, the same as the window's) drawn as a square in `r`.
     pub fn app_icon(&self, r: R) {
         let s = r.w().min(r.h());
         if s <= 0 {
@@ -299,7 +297,7 @@ impl Canvas {
         }
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
-            // LR_SHARED: Windows menyimpan cache handle per ukuran, jadi tidak perlu DestroyIcon.
+            // LR_SHARED: Windows keeps the handle per size, so no DestroyIcon is needed.
             let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, s, s, LR_SHARED);
             if !icon.is_null() {
                 DrawIconEx(self.dc, r.l, r.t, icon as _, s, s, 0, null_mut(), DI_NORMAL);
@@ -307,7 +305,7 @@ impl Canvas {
         }
     }
 
-    /// Tepi 1px dengan isian fill (empat persegi tipis).
+    /// 1px border drawn with fill (four thin rectangles).
     pub fn frame(&self, r: R, c: u32) {
         self.fill(R::new(r.l, r.t, r.r, r.t + 1), c);
         self.fill(R::new(r.l, r.b - 1, r.r, r.b), c);
@@ -322,7 +320,7 @@ impl Canvas {
         }
     }
 
-    /// Lingkaran berisi tanpa isian, dengan pena lebar `w`.
+    /// Circle without a fill, with a pen of width `w`.
     pub fn ring(&self, cx: i32, cy: i32, rad: i32, c: u32, w: i32) {
         unsafe {
             let pen = CreatePen(0, w, cr(c));
@@ -335,7 +333,7 @@ impl Canvas {
         }
     }
 
-    /// Garis terhubung dengan pena lebar `w`.
+    /// Connected lines with a pen of width `w`.
     pub fn poly(&self, pts: &[(i32, i32)], c: u32, w: i32) {
         if pts.len() < 2 {
             return;
@@ -361,7 +359,7 @@ impl Canvas {
         });
     }
 
-    /// Teks di dalam kotak dengan DrawTextW. `flags` berisi DT_* (mis. DT_CENTER | DT_VCENTER | DT_SINGLELINE).
+    /// Text in a box with DrawTextW. `flags` holds DT_* (e.g. DT_CENTER | DT_VCENTER | DT_SINGLELINE).
     pub fn text_box(&self, font: HFONT, r: R, s: &str, c: u32, flags: u32) {
         let mut rc = r.rc();
         with_units(&crate::lang::tr(s), |w| unsafe {
@@ -371,7 +369,7 @@ impl Canvas {
         });
     }
 
-    /// Lebar teks tanpa tab.
+    /// Width of text without tabs.
     pub fn width(&self, font: HFONT, s: &str) -> i32 {
         if s.is_empty() {
             return 0;
@@ -384,7 +382,7 @@ impl Canvas {
         sz.cx
     }
 
-    /// Tinggi font dalam piksel (tmHeight).
+    /// Height of the font in pixels (tmHeight).
     pub fn line_h(&self, font: HFONT) -> i32 {
         let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
         unsafe {
@@ -394,7 +392,7 @@ impl Canvas {
         tm.tmHeight
     }
 
-    /// Batasi gambar ke `r`. Panggil `unclip` setelah selesai.
+    /// Limits drawing to `r`. Call `unclip` when done.
     pub fn clip(&self, r: R) {
         unsafe {
             let rg = CreateRectRgn(r.l, r.t, r.r, r.b);
@@ -410,7 +408,7 @@ impl Canvas {
     }
 }
 
-/// Konteks paint: kanvas, tema, DPI, cache font, dan daftar hit hasil layout.
+/// Paint context: canvas, theme, DPI, font cache and the hits found by the layout.
 pub struct Ctx<'a> {
     pub cv: Canvas,
     pub th: &'a Theme,
@@ -424,7 +422,7 @@ impl<'a> Ctx<'a> {
         px(self.dpi, v)
     }
 
-    /// Font dengan ukuran dalam pt (dikonversi sesuai DPI).
+    /// A font with a size in pt (converted for the DPI).
     pub fn font(&mut self, face: &str, pt_size: i32, weight: i32, italic: bool) -> HFONT {
         let h = -pt(self.dpi, pt_size);
         self.fonts.get(face, h, weight, italic)

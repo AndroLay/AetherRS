@@ -1,11 +1,11 @@
-//! Diff baris dengan algoritma Myers (O(ND)). Tanpa dependensi.
-//! `edits` menghasilkan urutan Eq/Del/Add. `side_by_side` menyusunnya menjadi baris berdampingan.
+//! Line diff with Myers' algorithm (O(ND)), without dependencies. `edits` gives the Eq/Del/Add steps, `side_by_side`
+//! turns them into rows for two columns.
 #![allow(dead_code)]
 
-/// Batas jumlah perbedaan (D). Di atas batas ini diff dianggap terlalu besar dan dibatalkan.
+/// Most differences (D). Above this the texts are too different and the diff is given up.
 pub const MAX_D: usize = 1500;
 
-/// Satu langkah diff. Indeks Eq = (indeks a, indeks b); Del = indeks a; Add = indeks b.
+/// One step of the diff. Eq = (index in a, index in b); Del = index in a; Add = index in b.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Eq(usize, usize),
@@ -13,19 +13,19 @@ pub enum Edit {
     Add(usize),
 }
 
-/// Jenis baris pada tampilan berdampingan.
+/// The kind of a row in the side-by-side view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Same,
-    /// Hanya di kiri (a).
+    /// Only on the left (a).
     Del,
-    /// Hanya di kanan (b).
+    /// Only on the right (b).
     Add,
-    /// Diganti: ada di kiri dan kanan dengan isi berbeda.
+    /// Changed: on both sides, with different text.
     Mod,
 }
 
-/// Satu baris berdampingan. `l` dan `r` adalah indeks baris di a dan b (None bila kosong).
+/// One side-by-side row. `l` and `r` are line indices in a and b (None = empty).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub l: Option<usize>,
@@ -33,14 +33,14 @@ pub struct Row {
     pub kind: Kind,
 }
 
-/// Diff Myers. `None` bila jumlah perbedaan melebihi `MAX_D`.
+/// Myers' diff. `None` when there are more than `MAX_D` differences.
 pub fn edits<S: AsRef<str>>(a: &[S], b: &[S]) -> Option<Vec<Edit>> {
     let n = a.len() as i64;
     let m = b.len() as i64;
     let lim = ((n + m).max(0) as usize).min(MAX_D);
     let off = lim as i64 + 1;
     let mut v = vec![0i32; 2 * lim + 3];
-    // trace[d] = salinan v pada awal langkah d (berisi keadaan setelah langkah d-1), rentang -d..=d.
+    // trace[d] = copy of v at the start of step d (the state after step d-1), range -d..=d.
     let mut trace: Vec<Vec<i32>> = Vec::new();
     let mut found = false;
 
@@ -107,7 +107,7 @@ pub fn edits<S: AsRef<str>>(a: &[S], b: &[S]) -> Option<Vec<Edit>> {
     Some(out)
 }
 
-/// Susun diff menjadi baris berdampingan. Blok Del + Add yang berdekatan dipasangkan sebagai Mod.
+/// Turns the diff into side-by-side rows. Del and Add blocks next to each other are paired as Mod.
 pub fn side_by_side<S: AsRef<str>>(a: &[S], b: &[S]) -> Option<Vec<Row>> {
     let ed = edits(a, b)?;
     let mut out = Vec::new();

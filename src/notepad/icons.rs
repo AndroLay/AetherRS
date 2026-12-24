@@ -1,12 +1,11 @@
-//! Ikon garis (pena GDI) pada grid 16×16 unit yang diskala ke kotak `R`.
-//! Tanpa font ikon dan tanpa berkas aset tambahan.
+//! Line icons (GDI pen) on a grid of 16×16 units, scaled to the box `R`. No icon font and no asset files.
 #![allow(dead_code)]
 
 use std::f32::consts::FRAC_PI_4;
 
 use crate::notepad::gfx::{Canvas, R};
 
-/// Jenis ikon yang tersedia.
+/// The icons there are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Doc,
@@ -28,19 +27,19 @@ pub enum Kind {
     Folder,
 }
 
-/// Titik pada grid 16 unit, dipetakan ke piksel di dalam `r`.
+/// A point on the 16-unit grid, mapped to pixels in `r`.
 fn p(r: R, x: f32, y: f32) -> (i32, i32) {
     let fx = r.l as f32 + x * r.w() as f32 / 16.0;
     let fy = r.t as f32 + y * r.h() as f32 / 16.0;
     (fx.round() as i32, fy.round() as i32)
 }
 
-/// Lebar pena: 1px per 12px kotak, minimal 1.
+/// Pen width: 1px per 12px of the box, at least 1.
 fn pen(r: R) -> i32 {
     (r.w() / 12).max(1)
 }
 
-/// Gambar ikon `k` di dalam kotak `r` dengan warna `c` (0xRRGGBB).
+/// Draws icon `k` in box `r` with color `c` (0xRRGGBB).
 pub fn draw(cv: &Canvas, k: Kind, r: R, c: u32) {
     let w = pen(r);
     match k {
@@ -101,7 +100,7 @@ pub fn draw(cv: &Canvas, k: Kind, r: R, c: u32) {
             cv.circle(cx, cy, (r.w() * 2 / 16).max(2), c);
         }
         Kind::Lines => {
-            // Nomor baris: garis gutter vertikal dan tiga baris teks.
+            // Line numbers: the vertical line and three lines of text.
             cv.poly(&[p(r, 2.0, 2.0), p(r, 2.0, 14.0)], c, w);
             for y in [4.0f32, 8.0, 12.0] {
                 cv.poly(&[p(r, 5.0, y), p(r, 14.0, y)], c, w);

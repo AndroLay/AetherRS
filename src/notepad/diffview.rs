@@ -1,5 +1,5 @@
-//! Perbandingan dengan berkas di disk (Ctrl+D). Kiri = disk (saat dibuka), kanan = buffer.
-//! Hit: `Hit::Diff(0)` Kembalikan dari disk, `1` Simpan, `2` Tutup, `9` latar (menelan klik ke editor).
+//! Comparison with the file on disk (Ctrl+D). Left = disk (when opened), right = buffer. Hits: `Hit::Diff(0)` restore
+//! from disk, `1` save, `2` close, `9` background (swallows clicks meant for the editor).
 #![allow(dead_code)]
 
 use aether_text::diff::{self, Kind, Row};
@@ -13,12 +13,12 @@ pub const BTN_SAVE: u8 = 1;
 pub const BTN_CLOSE: u8 = 2;
 pub const BG: u8 = 9;
 
-// DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS; rata kiri / tengah / kanan.
+// DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS; left / center / right.
 const LEFT_VC: u32 = 4 | 32 | 2048 | 0x8000;
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
 
-/// Keadaan tampilan perbandingan. `disk` adalah salinan berkas saat dibuka.
+/// State of the comparison. `disk` is a copy of the file from when it was opened.
 pub struct Diff {
     pub rows: Vec<Row>,
     pub disk: Vec<String>,
@@ -31,7 +31,7 @@ fn lines_of(text: &str) -> Vec<String> {
     text.replace("\r\n", "\n").split('\n').map(str::to_string).collect()
 }
 
-/// Hitung baris berdampingan. Kedua kembalian: baris, dan pesan bila diff terlalu besar.
+/// Works out the side-by-side rows. Gives the rows, and a message when the texts are too different.
 fn rows_for(disk: &[String], buf: &[String]) -> (Vec<Row>, Option<String>) {
     match diff::side_by_side(disk, buf) {
         Some(rows) => (rows, None),
@@ -39,18 +39,22 @@ fn rows_for(disk: &[String], buf: &[String]) -> (Vec<Row>, Option<String>) {
     }
 }
 
-/// Tampilan yang hanya berisi pesan (tanpa baris).
+/// A view with only a message (no rows).
 fn failed(text: String) -> Diff {
     Diff { rows: Vec::new(), disk: Vec::new(), changed: 0, scroll: 0, note: Some(text) }
 }
 
 impl App {
-    /// Ctrl+D: buka atau tutup perbandingan dengan berkas di disk.
+    /// Ctrl+D: opens or closes the comparison with the file on disk.
     pub fn toggle_diff(&mut self) {
         if self.diff.is_some() {
             self.diff = None;
         } else if self.editing() {
             self.diff = Some(self.open_diff());
+            // Both versions are on the screen: Save may replace the one on disk now.
+            if let Some(Tab::Doc(d)) = self.tabs.get_mut(self.active) {
+                d.seen_on_disk();
+            }
         }
         self.inval();
     }
@@ -73,7 +77,7 @@ impl App {
         }
     }
 
-    /// Hitung ulang baris setelah buffer berubah. Salinan disk tetap dari saat dibuka.
+    /// Works out the rows again after the buffer changed. The copy from disk stays as it was opened.
     pub fn refresh_diff(&mut self) {
         let Some(Tab::Doc(d)) = self.tabs.get(self.active) else { return };
         let Some(dv) = self.diff.as_mut() else { return };
@@ -87,7 +91,7 @@ impl App {
         dv.scroll = dv.scroll.min(dv.rows.len().saturating_sub(1));
     }
 
-    /// Roda mouse: tiga baris per notch.
+    /// Mouse wheel: three lines per notch.
     pub fn diff_wheel(&mut self, delta: i32) {
         let step = if delta.abs() >= 120 { (delta / 120 * 3) as i64 } else { delta.signum() as i64 };
         if let Some(dv) = self.diff.as_mut() {
@@ -97,7 +101,7 @@ impl App {
         self.inval();
     }
 
-    /// Klik di tampilan perbandingan. Simpan menutup tampilan lalu memakai alur Simpan biasa.
+    /// A click in the comparison. Save closes the view and then saves as usual.
     pub fn diff_click(&mut self, k: u8) -> Next {
         match k {
             BTN_CLOSE => self.diff = None,
@@ -112,7 +116,7 @@ impl App {
         Next::None
     }
 
-    /// Ganti seluruh buffer dengan isi berkas di disk. Lewat `apply`, jadi bisa di-undo.
+    /// Replaces the whole buffer with the file on disk. Goes through `apply`, so it can be undone.
     fn diff_revert(&mut self) {
         let Some(Tab::Doc(d)) = self.tabs.get(self.active) else { return };
         let Some(path) = d.file() else { return };
@@ -133,8 +137,8 @@ impl App {
         }
     }
 
-    /// Gambar perbandingan menutupi area konten. `lines` = isi buffer aktif (kolom kanan).
-    /// Indeks selalu diambil lewat `get` karena buffer bisa berubah di luar `apply`.
+    /// Draws the comparison over the content area. `lines` = the active buffer (right column). Indices always go
+    /// through `get`, because the buffer can change outside `apply`.
     pub fn diff_paint(dv: &Diff, lines: &[String], cx: &mut Ctx, b: R, face: &str, base: i32, hover: Option<Hit>) {
         let dpi = cx.dpi;
         let th = cx.th;
@@ -153,7 +157,7 @@ impl App {
         let body = R::new(b.l, head.b, b.r, b.b);
 
         cx.cv.fill(b, th.editor_bg);
-        // Latar didaftarkan dulu agar tombol dan klik lain di atasnya tetap menang.
+        // The background is registered first, so that buttons on top of it win.
         cx.hit(b, Hit::Diff(BG));
         cx.cv.fill(head, th.bar);
         cx.cv.fill(R::new(b.l, head.b - 1, b.r, head.b), th.line);

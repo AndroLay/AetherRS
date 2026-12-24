@@ -1,4 +1,4 @@
-//! Port of aetherfiles.cpp (window helpers, layout, tabs, navigation). WinMain, WndProc, and the message loop (FmRunLoop, FmHandleKey, FmTranslateView) live in frame.rs and wndproc.rs.
+//! Window helpers, layout, tabs and navigation. The entry point and message loop are in frame.rs, the window procedures in wndproc.rs.
 //! Note: MulDiv and the lstrcpynW/lstrcatW string helpers are replaced by local functions to avoid extra crate features.
 
 use std::cell::RefCell;
@@ -65,7 +65,7 @@ use crate::files::search_ui::{
     fm_search_cancel, fm_search_start, fm_update_cue,
 };
 
-// ---- util (aetherfiles.cpp:121-154; pengganti MulDiv, lstrcpynW, lstrcatW) ----
+// ---- small helpers ----
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 fn mul_div(a: i32, b: i32, c: i32) -> i32 {
@@ -78,7 +78,7 @@ fn mul_div(a: i32, b: i32, c: i32) -> i32 {
     r as i32
 }
 
-/// Px(dip, dpi) from C: scale DIP to pixels.
+/// Scales DIP to pixels.
 pub(crate) fn px(dip: i32, dpi: i32) -> i32 {
     mul_div(dip, dpi, 96)
 }
@@ -89,7 +89,7 @@ pub(crate) fn dpi_of(h: HWND) -> i32 {
     if d == 0 { 96 } else { d }
 }
 
-/// RECT nol (pengganti ZeroMemory).
+/// An empty RECT.
 fn rect0() -> RECT {
     RECT { left: 0, top: 0, right: 0, bottom: 0 }
 }
@@ -153,7 +153,7 @@ pub(crate) fn free_pidl(p: *mut ITEMIDLIST) {
     }
 }
 
-// ---- window access (aetherfiles.cpp:121-154) ----
+// ---- window access  ----
 
 /// Find the `Rc<RefCell<FmWin>>` registered for `h` without borrowing the inner `RefCell`.
 pub(crate) fn fm_win_rc(h: HWND) -> Option<std::rc::Rc<std::cell::RefCell<FmWin>>> {
@@ -169,7 +169,7 @@ pub(crate) fn fm_with_win<R>(h: HWND, f: impl FnOnce(&mut FmWin) -> R) -> Option
     Some(f(&mut w))
 }
 
-/// Pengganti pola inline `t->eb->GetCurrentView(IID_PPV_ARGS(&sv))` (aetherfiles.cpp:291, 468, 496, 506).
+/// The shell view of a tab, when there is one.
 /// Not a separate C function; used to select an item after navigation (/select,).
 pub(crate) fn fm_current_view(t: &FmTab) -> Option<IShellView> {
     let eb = t.eb.as_ref()?;
@@ -191,7 +191,7 @@ fn tab_pos(w: &FmWin, id: i32) -> Option<usize> {
     (0..n.min(W12FM_MAXTABS)).find(|&i| w.tabs.id[i] == id)
 }
 
-/// FmPos (aetherfiles.cpp:124-129): index of the tab with a given id, -1 when missing.
+/// Index of the tab with a given id, -1 when missing.
 pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     match tab_pos(w, tab_id) {
         Some(i) => i as i32,
@@ -199,14 +199,14 @@ pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
     }
 }
 
-/// FmStatus (aetherfiles.cpp:127-134): status bar text and error flag.
+/// Status bar text and error flag.
 pub(crate) fn fm_status(w: &mut FmWin, text: &str, error: bool) {
     copy_wide(&mut w.status, &crate::wide::to_wide(text));
     w.status_error = error;
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// FmFocus (aetherfiles.cpp:136-140): restore when minimized, then bring to front.
+/// Restore when minimized, then bring to front.
 pub(crate) fn fm_focus(w: &FmWin) {
     unsafe {
         if IsIconic(w.h).0 != 0 {
@@ -216,7 +216,7 @@ pub(crate) fn fm_focus(w: &FmWin) {
     }
 }
 
-/// FmFocusView (aetherfiles.cpp:493-500): UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
+/// UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
         // SAFETY: the view is alive; This PC has its own page over it.
@@ -228,15 +228,15 @@ pub(crate) fn fm_focus_view(t: &mut FmTab) {
     }
 }
 
-// ---- tata letak (aetherfiles.cpp:157-194) ----
+// ---- layout ----
 
-/// FmBodyRect (aetherfiles.cpp:157-164): tab content area below the bar.
+/// Tab content area below the bar.
 /// Since 2026-11-18: between the top bar and the bottom status bar (chrome::body_rect).
 fn fm_body_rect(w: &FmWin) -> RECT {
     crate::files::chrome::body_rect(w)
 }
 
-/// FmLayout (aetherfiles.cpp:167-194): layout of the address box, search box, and tab area.
+/// Layout of the address box, search box, and tab area.
 /// Paint the frame and every child (file view, sidebar, details pane) now, before DWM composes the next
 /// frame. Called after each splitter-drag relayout (with no FmWin borrow held) so the strip a resize uncovers
 /// never shows as unpainted black or white.
@@ -346,7 +346,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     crate::files::viewstate::fill_soon(w.h);
 }
 
-// ---- title, address, and icon (aetherfiles.cpp:197-222) ----
+// ---- title, address, and icon  ----
 
 /// FmRefreshChrome: address (edit), small icon, and window title follow the active tab.
 pub(crate) fn fm_refresh_chrome(w: &mut FmWin) {
@@ -483,7 +483,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 // Check box selection mode (Ctrl+Shift+Space / AetherRS Settings).
                 crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
-            // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed (2026-11-19).
+            // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed.
             crate::files::ctxmenu::attach(sv, h);
             let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
         }
@@ -542,7 +542,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
     }
 }
 
-// ---- tab (aetherfiles.cpp: FmTabInit, FmTabDestroy, FmBrowse, FmNavigateTo) ----
+// ---- tab  ----
 
 /// Empty tab (no IExplorerBrowser yet). POD fields are zeroed, then special fields are set.
 pub(crate) fn fm_tab_empty() -> FmTab {
@@ -589,7 +589,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     crate::files::extras::panes_attach(&eb, w.tab[pos].filter.clone());
     let body = fm_body_rect(w);
     // FVM_AUTO: the folder picks its type's default view (This PC = drive tiles, Pictures = icons), like Explorer.
-    // FVM_DETAILS used to be forced for every folder (2026-11-19).
+    // FVM_DETAILS used to be forced for every folder.
     let fs = FOLDERSETTINGS {
         ViewMode: crate::files::viewstate::FVM_AUTO_U32,
         // Column headers only in the Details view, like Explorer (they used to show in icon views too).
@@ -701,7 +701,7 @@ pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) 
             unsafe { CoTaskMemFree(Some(name.0 as *const c_void)) };
         }
         // Small tab and breadcrumb icon: system image list index (the image list belongs to the system).
-        let mut sfi: SHFILEINFOW = unsafe { zeroed() }; // SAFETY: struct C POD; nol valid.
+        let mut sfi: SHFILEINFOW = unsafe { zeroed() }; // SAFETY: a plain C struct; zero is valid.
         let flags = SHGFI_FLAGS(SHGFI_PIDL.0 | SHGFI_SYSICONINDEX.0 | SHGFI_SMALLICON.0);
         let himl = unsafe {
             SHGetFileInfoW(
@@ -800,7 +800,7 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
     };
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
-    // C: ExpandEnvironmentStringsW(norm, expanded, 1024) before SHParseDisplayName (aetherfiles.cpp:328).
+    // %VARIABLES% are replaced before SHParseDisplayName.
     // An empty result (failure) makes the parse below fail, same as C.
     let mut expanded = [0u16; FM_SEARCH_PATH];
     let _ = unsafe {
@@ -929,7 +929,7 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
     };
     let file_w = crate::wide::to_wide_z(&file);
     let params_w = crate::wide::to_wide_z(&params);
-    let mut sei: SHELLEXECUTEINFOW = unsafe { zeroed() }; // SAFETY: struct C POD; nol valid.
+    let mut sei: SHELLEXECUTEINFOW = unsafe { zeroed() }; // SAFETY: a plain C struct; zero is valid.
     sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
     sei.hwnd = w.h;

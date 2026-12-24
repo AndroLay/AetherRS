@@ -1,6 +1,6 @@
-//! Layar sambutan untuk Untitled yang belum pernah diketik: logo dan judul sebaris, lalu dua kartu
-//! berdampingan (Quick Start dan Recent Files). Bila jendela sempit, kartu ditumpuk.
-//! Setiap baris mendaftarkan hit-nya sendiri (`Hit::Welcome` atau `Hit::Recent`).
+//! Welcome screen of an Untitled nobody typed in: logo and title on one line, then two cards side by side (Quick
+//! Start and Recent Files). In a narrow window the cards are stacked. Every row registers its own hit (`Hit::Welcome`
+//! or `Hit::Recent`).
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -8,17 +8,17 @@ use std::path::PathBuf;
 use crate::notepad::gfx::{px, Ctx, Hit, R};
 use crate::notepad::icons::{self, Kind};
 
-/// Jumlah maksimal berkas terbaru yang ditampilkan di layar sambutan.
+/// Most recent files shown on the welcome screen.
 pub const MAX_SHOWN: usize = 5;
 
-/// Flag DrawText: rata kiri, tengah vertikal, satu baris, tanpa awalan '&'.
+/// DrawText flags: left, vertically centered, one line, no '&' prefix.
 const LEFT_VC: u32 = 4 | 32 | 2048;
-/// Flag DrawText: rata tengah, tengah vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
-/// Tambahan flag DT_END_ELLIPSIS.
+/// Also DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
 
-/// Gambar layar sambutan di dalam `area`. `base` adalah ukuran font dasar dalam pt.
+/// Draws the welcome screen in `area`. `base` is the basic font size in pt.
 pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, hover: Option<Hit>) {
     let dpi = cx.dpi;
     let p = |v: i32| px(dpi, v);
@@ -33,7 +33,7 @@ pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, h
     let head_h = p(64) + p(18) + p(28) + p(48);
     let mut y = area.t + ((area.h() - head_h - cards_h) / 2).max(p(16));
 
-    // Logo dan judul sebaris.
+    // Logo and title on one line.
     let f_title = cx.font(face, base + 18, 600, false);
     let title_w = cx.cv.width(f_title, "Notepad");
     let logo = p(56);
@@ -57,7 +57,7 @@ pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, h
     let f_head = cx.font(face, base + 5, 600, false);
     let f_row = cx.font(face, base + 2, 400, false);
 
-    // Kartu Quick Start.
+    // Quick Start card.
     card_bg(cx, r1);
     cx.cv.text_box(f_head, R::at(r1.l + p(24), r1.t + p(14), card_w - p(48), p(40)), "Quick Start", th.text, LEFT_VC);
     let keys = [
@@ -73,7 +73,7 @@ pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, h
         ry += row_h;
     }
 
-    // Kartu Recent Files.
+    // Recent Files card.
     card_bg(cx, r2);
     cx.cv.text_box(f_head, R::at(r2.l + p(24), r2.t + p(14), card_w - p(48), p(40)), "Recent Files", th.text, LEFT_VC);
     let mut ry = r2.t + p(64);
@@ -90,7 +90,7 @@ pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, h
     }
 }
 
-/// Satu baris kartu: ikon, label, dan sorotan saat disorot kursor.
+/// One row of a card: icon, label, and a highlight under the pointer.
 fn row(cx: &mut Ctx, r: R, kind: Kind, label: &str, font: windows_sys::Win32::Graphics::Gdi::HFONT, hot: bool) {
     let p = |v: i32| px(cx.dpi, v);
     if hot {
@@ -101,7 +101,7 @@ fn row(cx: &mut Ctx, r: R, kind: Kind, label: &str, font: windows_sys::Win32::Gr
     cx.cv.text_box(font, R::new(ic.r + p(16), r.t, r.r - p(10), r.b), label, cx.th.text, LEFT_VC | ELLIPSIS);
 }
 
-/// Latar kartu: isi `card` dan garis tepi tipis.
+/// The card's background: filled with `card`, with a thin border.
 fn card_bg(cx: &Ctx, r: R) {
     let rad = px(cx.dpi, 10);
     cx.cv.round(r, rad, cx.th.card);

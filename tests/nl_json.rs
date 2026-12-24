@@ -1,12 +1,11 @@
-//! Sumber: `tests/w12nl_json_test.cpp` (1-70). Status: lengkap; empat tes dengan literal JSON identik dengan sumber.
-//! Tes murni: tanpa registry, file, atau proses. Jalankan dengan `cargo test --test nl_json`.
+//! Tests of the NectarLink JSON parser, without registry, files or processes.
 
 use aether_rs::nl_json::{
     nl_json_parse_api_token, nl_json_parse_devices, nl_json_read_bool, NlJsonApiToken,
     NlJsonDeviceList,
 };
 
-/// Potong buffer ber-NUL di NUL pertama (setara strcmp dan strlen pada string C).
+/// Cuts a buffer at its first NUL.
 fn c_text(buf: &[u8]) -> &[u8] {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     &buf[..end]

@@ -1,10 +1,5 @@
-﻿// ---------------------------------------------------------------- Mica: wallpaper buram sebagai kaca
-// Sumber: aethershell.cpp:2024-2164 (MicaBlur, MicaResolveWallpaperPath, MicaGetWallpaperStamp,
-// MicaRememberWallpaper, MicaLoad). Mica(b) diport: MicaCaptureFullscreen (C++ 2166-2235),
-// MicaRestoreWallpaper (2237-2243), MicaBegin/MicaMoved (2246-2261), MicaFill (2264-2292), Surface (2295-2332).
-// PORT: `RegGetValueW` -> `reg::get_string` (HKCU); `GetEnvironmentVariableW` -> `std::env::var_os`
-// (dipilih `std::env` agar tidak memanggil API; fitur `Win32_System_Environment` sudah aktif); `malloc` -> `Vec` dengan `try_reserve_exact`.
-// PORT: nilai `INT_PTR` pada `SetPropW`/`GetPropW` (MicaBegin/MicaMoved) diwakili `prop_value` (HANDLE dari isize).
+﻿// ---------------------------------------------------------------- Mica: the blurred wallpaper as glass
+// Finds the wallpaper, blurs a small copy of it and keeps that as the glass behind panels and pills.
 
 use std::ffi::c_void;
 
@@ -39,28 +34,28 @@ use super::state::{
     GLASS, GLASS_OK, MICA_FILE_SIZE, MICA_FILE_WRITE, MICA_FULLSCREEN_SNAPSHOT, MICA_PATH,
 };
 
-/// `MICA_K` (C++ 2025): faktor perkecil; 1920x1200 -> 120x75 px.
+/// How much smaller the glass is than the wallpaper: 1920x1200 -> 120x75 px.
 pub const MICA_K: i32 = 16;
-/// `MAX_PATH` (C++ 2032): kapasitas jalur wallpaper termasuk NUL.
+/// Capacity of the wallpaper's path, NUL included.
 const MICA_PATH_MAX: usize = 260;
-/// Kunci pengaturan wallpaper di HKCU (C++ 2101-2103).
+/// The wallpaper settings in HKCU.
 const DESKTOP_KEY: &str = "Control Panel\\Desktop";
 
-/// `g_micaSrc` (C++ 2026): wallpaper monitor utama, diperkecil dan diburamkan.
+/// The wallpaper of the main screen, made smaller and blurred.
 pub static MICA_SRC: SyncCell<RefCell<Option<IWICBitmap>>> = SyncCell::new(RefCell::new(None));
-/// `g_micaBmp` (C++ 2027): ID2D1Bitmap dari `MICA_SRC` (dibuat di `mica_fill` bila `MICA_GEN` tidak cocok).
+/// The bitmap of `MICA_SRC` (made in `mica_fill` when `MICA_GEN` doesn't match).
 pub static MICA_BMP: SyncCell<RefCell<Option<ID2D1Bitmap>>> = SyncCell::new(RefCell::new(None));
-/// `g_micaBr` (C++ 2028): kuas bitmap dari `MICA_BMP` (dibuat di `mica_fill`).
+/// The bitmap brush of `MICA_BMP` (made in `mica_fill`).
 pub static MICA_BR: SyncCell<RefCell<Option<ID2D1BitmapBrush>>> = SyncCell::new(RefCell::new(None));
-/// `g_micaGen` (C++ 2029): `RT_GEN` saat bitmap/kuas dibuat; -1 = belum.
+/// `RT_GEN` when bitmap and brush were made; -1 = not yet.
 pub static MICA_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-/// `g_micaMon` (C++ 2030): area layar (px) yang diwakili bitmap.
+/// The part of the screen (px) the bitmap stands for.
 pub static MICA_MON: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-/// `g_micaOrg` (C++ 2031): posisi layar titik (0,0) render target saat `mica_begin` (diisi di sana).
+/// The screen position of the render target's (0,0), set by `mica_begin`.
 pub static MICA_ORG: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
 
-/// `mica_alloc`: buffer `n` byte berisi nol; `None` bila alokasi gagal (padanan `malloc` NULL di C++).
+/// a buffer of `n` zero bytes; `None` without memory.
 fn mica_alloc(n: usize) -> Option<Vec<u8>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n).ok()?;
@@ -68,13 +63,13 @@ fn mica_alloc(n: usize) -> Option<Vec<u8>> {
     Some(v)
 }
 
-/// Pemotongan jalur seperti `wcsncpy(g_micaPath, path, MAX_PATH - 1)` (C++ 2083-2084).
+/// Keeps at most MAX_PATH - 1 characters.
 fn mica_clip(s: &str) -> String {
     let units: Vec<u16> = s.encode_utf16().take(MICA_PATH_MAX - 1).collect();
     String::from_utf16_lossy(&units)
 }
 
-/// `_wtoi` (CRT): lewati spasi awal, tanda opsional, lalu digit desimal; selain itu 0.
+/// Skips leading spaces, takes an optional sign and decimal digits; otherwise 0.
 fn wtoi(s: &str) -> i32 {
     let t = s.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
     let (neg, digits) = match t.as_bytes().first() {
@@ -92,7 +87,7 @@ fn wtoi(s: &str) -> i32 {
     (if neg { -v } else { v }).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
-/// `MicaBlur` (C++ 2035-2057): box blur terpisah, dua lintasan (horizontal lalu vertikal); indeks dijepit di tepi.
+/// separable box blur, two passes (horizontal, then vertical); indices are clamped at the edges.
 fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
     let (wu, hu) = (w as usize, h as usize);
     let Some(mut tmp) = mica_alloc(wu * hu * 4) else {
@@ -127,8 +122,7 @@ fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
     }
 }
 
-/// `MicaResolveWallpaperPath` (C++ 2059-2069): wallpaper aktif; bila berkas tidak ada, pakai salinan
-/// `TranscodedWallpaper` di `%APPDATA%` (Slideshow/Spotlight).
+/// the active wallpaper; when the file is gone, the copy `TranscodedWallpaper` in `%APPDATA%` (slideshow/Spotlight).
 pub(crate) fn mica_resolve_wallpaper_path() -> String {
     // AetherRS slideshow picture first, so the glass matches the desktop (slideshow.rs).
     if let Some(p) = super::slideshow::slideshow_current() {
@@ -137,7 +131,7 @@ pub(crate) fn mica_resolve_wallpaper_path() -> String {
         }
     }
     let mut buf = [0u16; MICA_PATH_MAX];
-    // SAFETY: buf berukuran MICA_PATH_MAX; uiparam = kapasitas dalam karakter (C++ 2063).
+    // SAFETY: buf has MICA_PATH_MAX characters, and uiparam says so.
     unsafe {
         let _ = SystemParametersInfoW(
             SPI_GETDESKWALLPAPER,
@@ -157,13 +151,13 @@ pub(crate) fn mica_resolve_wallpaper_path() -> String {
     }
     let missing = path.is_empty() || {
         let w = to_wide_z(&path);
-        // SAFETY: w berakhir NUL.
+        // SAFETY: w ends with a NUL.
         unsafe { GetFileAttributesW(pcw(&w)) == INVALID_FILE_ATTRIBUTES }
     };
     if missing {
         if let Some(ad) = std::env::var_os("APPDATA") {
             let ad = ad.to_string_lossy().into_owned();
-            // GetEnvironmentVariableW (C++ 2066) gagal bila nilai kosong atau tidak muat di MAX_PATH.
+            // An empty value or one longer than MAX_PATH doesn't count.
             if !ad.is_empty() && ad.encode_utf16().count() < MICA_PATH_MAX {
                 return mica_clip(&format!(
                     "{ad}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper"
@@ -174,14 +168,14 @@ pub(crate) fn mica_resolve_wallpaper_path() -> String {
     path
 }
 
-/// `MicaGetWallpaperStamp` (C++ 2071-2079): ukuran dan waktu tulis berkas; (0, 0) bila jalur kosong atau gagal.
+/// size and time of the file; (0, 0) without a path or on failure.
 pub(crate) fn mica_wallpaper_stamp(path: &str) -> (u64, u64) {
     if path.is_empty() {
         return (0, 0);
     }
     let w = to_wide_z(path);
     let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
-    // SAFETY: data bertipe WIN32_FILE_ATTRIBUTE_DATA, sesuai level GetFileExInfoStandard.
+    // SAFETY: data is a WIN32_FILE_ATTRIBUTE_DATA, as GetFileExInfoStandard wants.
     let ok = unsafe {
         GetFileAttributesExW(
             pcw(&w),
@@ -199,7 +193,7 @@ pub(crate) fn mica_wallpaper_stamp(path: &str) -> (u64, u64) {
     (size, write)
 }
 
-/// `MicaRememberWallpaper` (C++ 2081-2086): simpan jalur (dipotong) beserta stempel berkasnya.
+/// keeps the path (cut) with its file's stamp.
 fn mica_remember_wallpaper(path: &str) {
     let clipped = mica_clip(path);
     let (size, write) = mica_wallpaper_stamp(&clipped);
@@ -208,15 +202,14 @@ fn mica_remember_wallpaper(path: &str) {
     MICA_FILE_WRITE.set(write);
 }
 
-/// Nilai REG_SZ di `Control Panel\Desktop` (HKCU) seperti `RegGetValueW` ke buffer `st[8]` (C++ 2099-2103):
-/// nilai yang lebih dari 7 karakter tidak muat, sehingga nilai awal dipakai.
+/// A REG_SZ from `Control Panel\Desktop` (HKCU). A value longer than 7 characters is ignored and the default is used.
 fn reg_wallpaper_value(name: &str, default: &str) -> String {
     reg::get_string(DESKTOP_KEY, name)
         .filter(|v| v.encode_utf16().count() <= 7)
         .unwrap_or_else(|| default.to_string())
 }
 
-/// Bagian decode-skala-salin `MicaLoad` (C++ 2118-2144). Piksel wallpaper menimpa `px` tanpa blend.
+/// Decodes, scales and copies the wallpaper. Its pixels replace `px` without blending.
 fn mica_paint_wallpaper(
     wic: &IWICImagingFactory,
     path: &str,
@@ -231,7 +224,7 @@ fn mica_paint_wallpaper(
         return;
     }
     let wz = to_wide_z(path);
-    // SAFETY: wz berakhir NUL; antarmuka WIC dipakai di utas UI yang sama.
+    // SAFETY: wz ends with a NUL; the factory belongs to this thread.
     unsafe {
         let Ok(dec) = wic.CreateDecoderFromFilename(
             pcw(&wz),
@@ -255,11 +248,11 @@ fn mica_paint_wallpaper(
             sx = m;
             sy = m;
         } else if style == 0 {
-            // tengah
+            // center
             sx = 1.0;
             sy = 1.0;
         } else if style != 2 {
-            // isi, bentang (regang = sx/sy apa adanya)
+            // fill, span (stretch = sx/sy as they are)
             let m = sx.max(sy);
             sx = m;
             sy = m;
@@ -317,52 +310,121 @@ fn mica_paint_wallpaper(
     }
 }
 
-/// `MicaLoad` (C++ 2089-2164): muat wallpaper, perkecil 1/MICA_K, buramkan. `false` = kaca mati.
-/// Mengisi `MICA_SRC`, `MICA_MON`, dan `WALLPAPER_TINT` (C++ 2157).
+/// Everything the small picture of the wallpaper depends on.
+#[derive(Clone, PartialEq)]
+struct MicaWant {
+    path: String,
+    stamp: (u64, u64),
+    style: i32,
+    mw: i32,
+    mh: i32,
+    /// The color of the desktop: red, green, blue.
+    ground: [u8; 3],
+}
+
+impl MicaWant {
+    fn small(&self) -> (i32, i32) {
+        ((self.mw + MICA_K - 1) / MICA_K, (self.mh + MICA_K - 1) / MICA_K)
+    }
+}
+
+/// The small picture that was made last. Reading a large wallpaper takes up to a second; changing a setting must not
+/// wait for that again.
+static MICA_READY: std::sync::Mutex<Option<(MicaWant, Vec<u8>)>> = std::sync::Mutex::new(None);
+
+fn mica_want(path: &str) -> MicaWant {
+    let st = reg_wallpaper_value("WallpaperStyle", "10");
+    let tl = reg_wallpaper_value("TileWallpaper", "0");
+    let (size, write) = mica_wallpaper_stamp(path);
+    // SAFETY: only asks.
+    let (mw, mh, bg) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetSysColor(COLOR_DESKTOP)) };
+    MicaWant {
+        path: path.to_string(),
+        stamp: (size, write),
+        style: if wtoi(&tl) == 1 { 10 } else { wtoi(&st) }, // tiling is treated like fill
+        mw,
+        mh,
+        // COLORREF: low byte = R, then G, then B
+        ground: [bg as u8, (bg >> 8) as u8, (bg >> 16) as u8],
+    }
+}
+
+/// Reads the wallpaper and makes it small. On any thread.
+fn mica_make(w: &MicaWant) -> Option<Vec<u8>> {
+    // SAFETY: an own factory for this thread; COM is there on the UI thread and in `mica_ahead`.
+    let wic: IWICImagingFactory = unsafe {
+        windows::Win32::System::Com::CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)
+    }
+    .ok()?;
+    let (tw, th) = w.small();
+    if tw <= 0 || th <= 0 {
+        return None;
+    }
+    let mut px = mica_alloc(tw as usize * th as usize * 4)?;
+    let [r, g, b] = w.ground;
+    px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[b, g, r, 255]));
+    mica_paint_wallpaper(&wic, &w.path, w.style, w.mw, w.mh, tw, th, &mut px);
+    Some(px)
+}
+
+/// True: the picture of this wallpaper is ready, or has to be made right now because there is none yet. False: it is being
+/// made beside the window, and `done` is posted when it is there.
+pub fn mica_ahead(done: u32) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let want = mica_want(&mica_resolve_wallpaper_path());
+    if MICA_READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|k| k.0 == want) {
+        return true;
+    }
+    if !BUSY.swap(true, Ordering::AcqRel) {
+        let to = MSG.get().0 as isize;
+        let run = move || {
+            // SAFETY: COM for this thread only; the message goes to our own window or, when it is gone, nowhere.
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                if let Some(px) = mica_make(&want) {
+                    *MICA_READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((want, px));
+                }
+                windows::Win32::System::Com::CoUninitialize();
+                BUSY.store(false, Ordering::Release);
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(to as *mut _)), done, WPARAM(0), LPARAM(0));
+            }
+        };
+        if std::thread::Builder::new().name("wallpaper-glass".into()).spawn(run).is_err() {
+            BUSY.store(false, Ordering::Release);
+            return true;
+        }
+    }
+    false
+}
+
+/// loads the wallpaper, makes it 1/MICA_K as large and blurs it. `false` = no glass. Fills `MICA_SRC`, `MICA_MON` and
+/// `WALLPAPER_TINT`.
 pub fn mica_load() -> bool {
-    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc) (C++ 2091-2094)
+    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc)
     MICA_BR.replace(None);
     MICA_BMP.replace(None);
     MICA_SRC.replace(None);
     MICA_GEN.set(-1);
-    let Some(wic) = WIC.borrow().as_ref().cloned() else {
-        return false;
-    };
     let path = mica_resolve_wallpaper_path();
     mica_remember_wallpaper(&path);
-    let st = reg_wallpaper_value("WallpaperStyle", "10");
-    let tl = reg_wallpaper_value("TileWallpaper", "0");
-    let style = if wtoi(&tl) == 1 { 10 } else { wtoi(&st) }; // ubin didekati sebagai isi (C++ 2104)
-    let (mw, mh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let want = mica_want(&path);
     MICA_MON.set(RECT {
         left: 0,
         top: 0,
-        right: mw,
-        bottom: mh,
+        right: want.mw,
+        bottom: want.mh,
     });
-    let tw = (mw + MICA_K - 1) / MICA_K;
-    let th = (mh + MICA_K - 1) / MICA_K;
-    if tw <= 0 || th <= 0 {
-        return false;
-    }
-    let Some(mut px) = mica_alloc(tw as usize * th as usize * 4) else {
+    let (tw, th) = want.small();
+    let ([r, g, b], known) = (want.ground, MICA_READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|k| k.0 == want).map(|k| k.1.clone()));
+    let Some(mut px) = known.or_else(|| {
+        let px = mica_make(&want)?;
+        *MICA_READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((want.clone(), px.clone()));
+        Some(px)
+    }) else {
         return false;
     };
-    // COLORREF: byte rendah = R, lalu G, lalu B (C++ 2111-2112)
-    let bg = unsafe { GetSysColor(COLOR_DESKTOP) };
-    let (r, g, b) = (
-        (bg & 0xff) as u8,
-        ((bg >> 8) & 0xff) as u8,
-        ((bg >> 16) & 0xff) as u8,
-    );
-    for p in px.chunks_exact_mut(4) {
-        p[0] = b;
-        p[1] = g;
-        p[2] = r;
-        p[3] = 255;
-    }
-    mica_paint_wallpaper(&wic, &path, style, mw, mh, tw, th, &mut px);
-    // Tint: rata-rata warna wallpaper di atas latar desktop (C++ 2149-2157)
+    // Tint: the wallpaper's average color over the desktop background
     let (mut red, mut green, mut blue) = (0u64, 0u64, 0u64);
     for p in px.chunks_exact(4) {
         let inv = 255 - p[3] as u32;
@@ -377,12 +439,15 @@ pub fn mica_load() -> bool {
     crate::app_frame::publish_wallpaper_accent(dom);
     super::core_c1::load_accent_colors();
     if !super::core_c1::glass_wanted() {
-        return false; // C++ 2158; also off with Windows' Transparency effects
+        return false; // also off with Windows' Transparency effects
     }
     for p in px.chunks_exact_mut(4) {
-        p[3] = 255; // kaca selalu padat; transparansi diatur lapisan warna di atasnya (C++ 2159)
+        p[3] = 255; // the glass is always solid; the color layer above it sets the transparency
     }
     mica_blur(&mut px, tw, th, 2);
+    let Some(wic) = WIC.borrow().as_ref().cloned() else {
+        return false;
+    };
     let src = unsafe {
         wic.CreateBitmapFromMemory(
             tw as u32,

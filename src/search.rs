@@ -1,5 +1,5 @@
-//! Sumber: `w12search.cpp` (1-178) dan `w12search.h` (1-27). Status: lengkap, kecuali `W12SearchFreeFields` (tidak diport: memori dikelola `Vec`) dan `wordStorage` (diganti rentang kata di `lower`).
-//! Posisi dan batas dihitung dalam unit UTF-16 seperti C. Input `&str` diubah ke UTF-16 hanya sampai NUL pertama, seperti `wcslen`.
+//! Search with scores for the Start menu. Positions and limits count UTF-16 units. A `&str` is only used up to its
+//! first NUL.
 
 use windows::Win32::UI::WindowsAndMessaging::CharLowerBuffW;
 
@@ -8,12 +8,12 @@ pub const W12_SEARCH_MAX_WORDS: i32 = 32;
 
 const QUERY_UNITS: usize = W12_SEARCH_QUERY_MAX as usize + 1;
 const WORD_SLOTS: usize = W12_SEARCH_MAX_WORDS as usize;
-const NAME_MAX: usize = 159; // sama dengan batas nama lama StScore
+const NAME_MAX: usize = 159; // the same as the name limit of StScore
 const INITIALS_MAX: usize = 39;
 const NO_POS: i32 = -1;
 const SPACE: u16 = 0x20;
 
-/// Satu hasil pencarian. `reference` = field C `ref`; `match_pos`/`match_len` = `mpos`/`mlen`.
+/// One search result. `reference` says which item it is; `match_pos`/`match_len` say what matched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12SearchHit {
     pub kind: i32,
@@ -24,8 +24,8 @@ pub struct W12SearchHit {
     pub order: i32,
 }
 
-/// Query yang sudah diproses. Hanya `length` unit pertama di `lower` yang terisi.
-/// `words` berisi rentang (awal, panjang) setiap kata di `lower`, maks 32 kata.
+/// A prepared query. Only the first `length` units of `lower` are filled. `words` holds the range (start, length) of
+/// every word in `lower`, at most 32.
 #[derive(Clone, Copy, Debug)]
 pub struct W12SearchQuery {
     pub lower: [u16; QUERY_UNITS],
@@ -45,37 +45,37 @@ impl Default for W12SearchQuery {
     }
 }
 
-/// Pengganti pasangan `wchar_t*` dari `W12SearchBuildFields` (kepemilikan oleh `Vec`).
+/// What is kept of an item for searching.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct W12SearchFields {
-    /// Nama huruf kecil, maks 159 unit.
+    /// The name in lower case, at most 159 units.
     pub lower: Vec<u16>,
-    /// Inisial awal kata, maks 39 unit.
+    /// The first letters of its words, at most 39 units.
     pub initials: Vec<u16>,
 }
 
-/// Separator kata, sama dengan `W12SearchSep` di C.
+/// Characters that separate words.
 fn is_sep(c: u16) -> bool {
     c < 128 && matches!(c as u8, b' ' | b'-' | b'_' | b'.' | b'(' | b'/' | b'&')
 }
 
-/// Spasi seperti `iswspace` pada locale C (ASCII).
+/// ASCII whitespace.
 fn is_space(c: u16) -> bool {
     c < 128 && matches!(c as u8, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
 }
 
-/// Unit UTF-16 dari `s` sampai NUL pertama (seperti `wcslen`), dibatasi `max` unit.
+/// The UTF-16 units of `s` up to the first NUL, at most `max`.
 fn units_until_nul(s: &str, max: usize) -> Vec<u16> {
     s.encode_utf16().take_while(|&c| c != 0).take(max).collect()
 }
 
-/// Potong slice di NUL pertama (perilaku string C).
+/// Cuts a slice at its first NUL.
 fn until_nul(s: &[u16]) -> &[u16] {
     let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
     &s[..end]
 }
 
-/// Cari `needle` di `hay` seperti `wcsstr`. Needle kosong selalu cocok di 0.
+/// Finds `needle` in `hay`. An empty needle always matches at 0.
 fn find_sub(hay: &[u16], needle: &[u16]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
@@ -86,12 +86,12 @@ fn find_sub(hay: &[u16], needle: &[u16]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Lowercase di tempat dengan `CharLowerBuffW`, sama dengan sumber C.
+/// Lower case in place with `CharLowerBuffW`.
 fn lower_units(buf: &mut [u16]) {
     if buf.is_empty() {
         return;
     }
-    // SAFETY: CharLowerBuffW hanya membaca dan menulis di dalam batas `buf`.
+    // SAFETY: CharLowerBuffW only reads and writes inside `buf`.
     let _ = unsafe { CharLowerBuffW(buf) };
 }
 
@@ -129,7 +129,7 @@ fn fold_latin1_accent(c: u16) -> u16 {
     base as u16
 }
 
-/// `Better` di C: skor lebih tinggi menang; skor sama, `order` lebih kecil menang.
+/// The higher score wins; on a tie the smaller `order` wins.
 fn better(a: &W12SearchHit, b: &W12SearchHit) -> bool {
     if a.score != b.score {
         a.score > b.score
@@ -138,7 +138,7 @@ fn better(a: &W12SearchHit, b: &W12SearchHit) -> bool {
     }
 }
 
-/// `Worse` di C: kebalikan dari `better`.
+/// The opposite of `better`.
 fn worse(a: &W12SearchHit, b: &W12SearchHit) -> bool {
     if a.score != b.score {
         a.score < b.score
@@ -147,7 +147,7 @@ fn worse(a: &W12SearchHit, b: &W12SearchHit) -> bool {
     }
 }
 
-/// `W12SearchBuildFields`. `None` bila nama kosong (sama dengan `false` di C).
+/// `None` when the name is empty.
 pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
     let mut lower = units_until_nul(name, NAME_MAX);
     if lower.is_empty() {
@@ -164,7 +164,7 @@ pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
     Some(W12SearchFields { lower, initials })
 }
 
-/// `W12SearchMakeQuery`. `query` kosong setara NULL di C: hasilnya query kosong.
+/// An empty `query` gives an empty query.
 pub fn w12_search_make_query(query: &str, out: &mut W12SearchQuery) {
     *out = W12SearchQuery::default();
     let mut units = units_until_nul(query, W12_SEARCH_QUERY_MAX as usize);
@@ -173,7 +173,7 @@ pub fn w12_search_make_query(query: &str, out: &mut W12SearchQuery) {
     out.lower[..n].copy_from_slice(&units);
     out.length = n as i32;
 
-    // Kata dipisah oleh spasi; tidak ada kata kosong; maks 32 kata.
+    // Words are separated by spaces; no empty words; at most 32.
     let mut word_count = 0usize;
     let mut start: Option<usize> = None;
     for i in 0..=n {
@@ -189,7 +189,7 @@ pub fn w12_search_make_query(query: &str, out: &mut W12SearchQuery) {
     out.word_count = word_count as i32;
 }
 
-/// Logika inti `W12SearchScore`: mengembalikan (skor, posisi cocok; -1 bila tidak ada).
+/// The scoring itself: gives (score, match position; -1 when there is none).
 fn score_inner(name: &[u16], initials: &[u16], q: Option<&W12SearchQuery>) -> (i32, i32) {
     let Some(q) = q else {
         return (0, NO_POS);
@@ -231,8 +231,8 @@ fn score_inner(name: &[u16], initials: &[u16], q: Option<&W12SearchQuery>) -> (i
     }
 }
 
-/// `W12SearchScore`. `name` dan `initials` berupa hasil `w12_search_build_fields`; slice kosong setara NULL di C. `q` None setara NULL.
-/// `match_pos` diisi -1 bila tidak ada posisi; `match_len` diisi panjang query (0 bila `q` None).
+/// `name` and `initials` come from `w12_search_build_fields`. `match_pos` becomes -1 without a position; `match_len`
+/// becomes the query's length (0 when `q` is None).
 pub fn w12_search_score(
     name: &[u16],
     initials: &[u16],
@@ -250,8 +250,8 @@ pub fn w12_search_score(
     score
 }
 
-/// `W12SearchTopAdd`: heap min (hasil terburuk di akar) berkapasitas `heap.len()`.
-/// `count` berisi jumlah elemen terisi, dijepit ke [0, heap.len()] (C tidak menjepit); `None` pada `count` atau `candidate` berarti tidak ada yang dilakukan.
+/// A min-heap (worst result at the root) of capacity `heap.len()`. `count` is the number of filled elements, clamped
+/// to [0, heap.len()]; nothing happens when `count` or `candidate` is `None`.
 pub fn w12_search_top_add(
     heap: &mut [W12SearchHit],
     count: Option<&mut i32>,
@@ -303,8 +303,7 @@ pub fn w12_search_top_add(
     }
 }
 
-/// `W12SearchTopSort`: urutkan `hits` dengan hasil terbaik di depan (insertion sort, sama dengan C).
-/// Panjang slice adalah `count` di C.
+/// Sorts `hits` with the best result first (insertion sort).
 pub fn w12_search_top_sort(hits: &mut [W12SearchHit]) {
     for i in 1..hits.len() {
         let value = hits[i];
@@ -317,8 +316,8 @@ pub fn w12_search_top_sort(hits: &mut [W12SearchHit]) {
     }
 }
 
-/// `W12SearchBackspace`: hapus satu karakter, atau satu kata bila `control_down`.
-/// Mengembalikan panjang baru dan menulis NUL di posisi itu. `length` dibatasi panjang `text`.
+/// Deletes one character, or a word with `control_down`. Gives the new length and writes a NUL there. `length` is
+/// limited to the length of `text`.
 pub fn w12_search_backspace(text: &mut [u16], length: usize, control_down: bool) -> usize {
     let length = length.min(text.len());
     if length == 0 {
@@ -339,8 +338,8 @@ pub fn w12_search_backspace(text: &mut [u16], length: usize, control_down: bool)
     cut
 }
 
-/// `W12SearchLowerInto`: salin hingga `n` unit dari `src` ke `dst`, beri NUL, lalu lowercase.
-/// Panjang dibatasi `dst.len() - 1` agar ruang untuk NUL selalu ada.
+/// Copies up to `n` units from `src` to `dst`, adds a NUL and turns them into lower case. The length is limited to
+/// `dst.len() - 1`, so there is always room for the NUL.
 pub fn w12_search_lower_into(src: &str, dst: &mut [u16], n: i32) {
     if dst.is_empty() {
         return;

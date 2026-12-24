@@ -1,11 +1,10 @@
-﻿// ---------------------------------------------------------------- Baterai dan jam (C 1066–1110)
+﻿// ---------------------------------------------------------------- battery and clock
 
-/// Ambang peringatan baterai terakhir (`g_batArmed`, awal 100). Diisi `w12_battery_alert`.
+/// The last battery warning level that was used (100 at first). Set by `w12_battery_alert`.
 pub static BAT_ARMED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 
-// BatHistNote: sekarang di flyout.rs (diimpor di bawah); stub U3 dihapus.
 
-/// Membaca status daya (C `BatteryUpdate`). Mengembalikan true bila ada perubahan.
+/// Reads the power state. True when something changed.
 pub fn battery_update() -> bool {
     let mut ps = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&mut ps) }.is_err() {
@@ -17,7 +16,7 @@ pub fn battery_update() -> bool {
     if has && lvl >= 0 {
         bat_hist_note(lvl, (ps.BatteryFlag & 8) != 0);
     }
-    // Ambang hanya dianggap terpakai bila notch benar-benar tampil; bila tidak, kembalikan supaya tertunda.
+    // The level only counts as used when the notch really appears; otherwise it is put back for later.
     let armed_before = BAT_ARMED.get();
     let mut armed = armed_before;
     let fired = w12_battery_alert(if has { lvl } else { -1 }, ch, Some(&mut armed)) != 0;
@@ -26,7 +25,7 @@ pub fn battery_update() -> bool {
     }
     BAT_ARMED.set(armed);
     let changed = has != HAS_BAT.get() || lvl != BAT.get() || ch != CHARGING.get();
-    // adaptor dipasang/dicabut (bukan pembacaan pertama): pulau menampilkan pesan singkat
+    // the charger was plugged in or out (not on the first reading): the notch shows a short message
     let plug = has && HAS_BAT.get() && ch != CHARGING.get();
     HAS_BAT.set(has);
     BAT.set(lvl);
@@ -37,7 +36,7 @@ pub fn battery_update() -> bool {
     changed
 }
 
-/// Struktur DYNAMIC_TIME_ZONE_INFORMATION untuk membaca TimeZoneKeyName kanonis (English) di semua bahasa Windows.
+/// DYNAMIC_TIME_ZONE_INFORMATION, for the TimeZoneKeyName that is English in every Windows language.
 #[repr(C)]
 #[allow(dead_code)]
 struct DynTzInfo {
@@ -67,7 +66,7 @@ unsafe extern "system" {
 const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
 const TIME_ZONE_ID_INVALID: u32 = u32::MAX;
 
-/// Teks tanggal dari GetDateFormatEx untuk waktu `st`. None bila gagal (C `!GetDateFormatEx`).
+/// The date `st` as text (GetDateFormatEx). None on failure.
 fn date_text(locale: PCWSTR, flags: ENUM_DATE_FORMATS_FLAGS, st: &SYSTEMTIME, fmt: PCWSTR, cch: usize) -> Option<String> {
     let mut buf = vec![0u16; cch];
     let n = unsafe {
@@ -80,7 +79,7 @@ fn date_text(locale: PCWSTR, flags: ENUM_DATE_FORMATS_FLAGS, st: &SYSTEMTIME, fm
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-/// Baca locale aktif pengguna (mis. `"id-ID"`, `"en-US"`, `"ja-JP"`).
+/// The user's locale (e.g. `"id-ID"`, `"en-US"`, `"ja-JP"`).
 fn user_locale_name() -> String {
     let mut buf = [0u16; 85];
     let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
@@ -91,7 +90,7 @@ fn user_locale_name() -> String {
     }
 }
 
-/// Baca preferensi format jam singkat Windows (`LOCALE_STIMEFORMAT`, mis. `"HH.mm"` atau `"h:mm tt"`).
+/// The short time format chosen in Windows (`LOCALE_STIMEFORMAT`, e.g. `"HH.mm"` or `"h:mm tt"`).
 fn win_time_fmt() -> (bool, &'static str) {
     let mut buf = [0u16; 64];
     let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_STIMEFORMAT, Some(&mut buf[..])) };
@@ -103,8 +102,8 @@ fn win_time_fmt() -> (bool, &'static str) {
     }
 }
 
-/// Jam, zona waktu universal, dan tanggal sesuai locale Windows + kustomisasi AetherSettings.
-/// Hasil ditulis ke TIME, TZ, TIME_TZ, DATE, dan DATE_SHORT.
+/// Clock, time zone and date, from the Windows locale and AetherRS Settings. Written to TIME, TZ, TIME_TZ, DATE and
+/// DATE_SHORT.
 pub fn clock_update() {
     let st = unsafe { GetLocalTime() };
     let fmt_mode = super::state::CLOCK_FMT.get();
@@ -125,7 +124,7 @@ pub fn clock_update() {
     } else {
         0
     };
-    let off = -bias; // menit di depan UTC
+    let off = -bias; // minutes ahead of UTC
     let key_name = from_wide(&dtzi.time_zone_key_name);
     let locale = user_locale_name();
     let geo = reg::get_string(r"Control Panel\International\Geo", "Name").unwrap_or_default();
@@ -148,7 +147,7 @@ pub fn clock_update() {
         *DATE.borrow_mut() = d;
     }
 
-    // Short date (taskbar clock second line): System locale (e.g. "Sel, 1 Des" / "Tue, Dec 1"), Short numeric, or ISO.
+    // Short date (second line of the taskbar clock): system locale (e.g. "Tue, Dec 1"), short numeric, or ISO.
     let short_d = match date_mode {
         1 => date_text(PCWSTR::null(), DATE_SHORTDATE, &st, PCWSTR::null(), 48),
         2 => Some(format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)),
@@ -164,14 +163,14 @@ pub fn clock_update() {
     *TIME_TZ.borrow_mut() = time_tz;
 }
 
-// ---------------------------------------------------------------- Media (C 1218–1282)
+// ---------------------------------------------------------------- Media
 
-/// Jenis kejadian media (C `MEV_*`), dipakai sebagai bit di `MEDIA_EV_MASK`.
+/// Kinds of media events, used as bits in `MEDIA_EV_MASK`.
 pub const MEV_SESSION: i32 = 1;
 pub const MEV_PLAY: i32 = 2;
 pub const MEV_PROPS: i32 = 4;
 
-/// Status media yang terakhir dibaca dari GSMTC (C `struct MediaState`).
+/// The last media state read from GSMTC.
 pub struct MediaState {
     pub has: bool,
     pub status: i32,
@@ -179,9 +178,9 @@ pub struct MediaState {
     pub artist: [u16; 200],
     pub src: [u16; 256],
     pub art: Icon,
-    /// Nomor sampul dari pekerja GSMTC (media_worker.rs); 0 = tanpa sampul.
+    /// Number of the cover from the GSMTC worker (media_worker.rs); 0 = no cover.
     pub art_seq: u32,
-    /// Garis waktu GSMTC (100 ns). `tl_upd` = LastUpdatedTime (FILETIME UTC).
+    /// GSMTC timeline (100 ns). `tl_upd` = LastUpdatedTime (FILETIME in UTC).
     pub tl_start: i64,
     pub tl_end: i64,
     pub tl_pos: i64,
@@ -212,27 +211,26 @@ impl MediaState {
     }
 }
 
-/// Status media bersama (C `g_media`), dibaca dan diisi oleh C2.
+/// The shared media state.
 pub static MEDIA: SyncCell<RefCell<MediaState>> = SyncCell::new(RefCell::new(MediaState::new()));
 
-/// Memproses snapshot media di thread UI (C `MediaEvent`, dipanggil dari WM_W12_MEDIAEV).
-/// 2026-11-15: event GSMTC kini ditangani pekerja MTA (media_worker.rs); di sini hanya snapshot diterapkan.
+/// Takes over a media snapshot on the UI thread (from WM_W12_MEDIAEV). The GSMTC events themselves are handled by the
+/// worker (media_worker.rs).
 pub fn media_event() {
     super::core_c2::media_apply();
 }
 
-// ---------------------------------------------------------------- Async, HSTRING, thumbnail, dan gambar (C 1284–1328)
+// ---------------------------------------------------------------- async, HSTRING, thumbnails and pictures
 
-/// Mengambil pointer fungsi slot ke-`idx` dari vtable objek COM `this` (slot 0–5 = IUnknown + IInspectable).
+/// The function in slot `idx` of the vtable of COM object `this` (slots 0–5 = IUnknown + IInspectable).
 unsafe fn vtbl_slot(this: *mut c_void, idx: usize) -> *const c_void {
     let vtbl = *(this as *const *const *const c_void);
     *vtbl.add(idx)
 }
 
-/// Status operasi async (C `AsyncStatus`): 0 berjalan, 1 selesai, 2 batal, 3 gagal (default 3).
-/// Tipe `IAsyncInfo` tidak diekspor crate `windows` 0.61 (ada di windows-future), jadi memakai QueryInterface mentah
-/// (IID dari windows-future bindings.rs:1479) lalu slot 7 `get_Status` (urutan slot: IInspectable 0–5, Id 6, Status 7).
-/// Dipakai oleh `qs.rs` (`rad_wait`). Helper lama `async_results` dan `thumb_begin` sudah digantikan `media_worker.rs`.
+/// State of an async operation: 0 running, 1 done, 2 cancelled, 3 failed (default 3). `IAsyncInfo` isn't exported by
+/// `windows` 0.61, so this uses QueryInterface and slot 7, `get_Status` (IInspectable 0–5, Id 6, Status 7). Used by
+/// `rad_wait` in `qs.rs`.
 pub fn async_status<T: Interface>(op: &T) -> i32 {
     type QueryFn = unsafe extern "system" fn(*mut c_void, *const windows::core::GUID, *mut *mut c_void) -> HRESULT;
     type StatusFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
@@ -253,7 +251,7 @@ pub fn async_status<T: Interface>(op: &T) -> i32 {
     }
 }
 
-/// Menyalin `src` ke `out` dengan terminator NUL (C `HStr`: dipotong bila terlalu panjang).
+/// Copies `src` to `out` with a NUL (cut when too long).
 fn copy_u16_nul(src: &[u16], out: &mut [u16]) {
     if out.is_empty() {
         return;
@@ -263,29 +261,29 @@ fn copy_u16_nul(src: &[u16], out: &mut [u16]) {
     out[n] = 0;
 }
 
-/// Menyalin HSTRING ke buffer UTF-16 ber-NUL (C `HStr`).
+/// Copies an HSTRING to a UTF-16 buffer with a NUL.
 pub fn h_str(h: &HSTRING, out: &mut [u16]) {
     let src: Vec<u16> = h.to_string().encode_utf16().collect();
     copy_u16_nul(&src, out);
 }
 
-/// Membandingkan dua string UTF-16 sampai NUL pertama (C `wcscmp` == 0).
+/// Compares two UTF-16 strings up to the first NUL.
 pub fn wstr_eq(a: &[u16], b: &[u16]) -> bool {
     let la = a.iter().position(|&c| c == 0).unwrap_or(a.len());
     let lb = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     a[..la] == b[..lb]
 }
 
-/// Mendekode thumbnail dari aliran `ras` menjadi bitmap persegi `size` x `size` (C `DecodeArt`). None bila gagal atau sisi nol.
+/// Decodes a thumbnail from the stream `ras` into a bitmap of `size` x `size`. None on failure or when a side is 0.
 pub fn decode_art(ras: &IUnknown, size: i32) -> Option<IWICBitmapSource> {
-    // SAFETY: ras adalah IRandomAccessStream yang valid; hasilnya IStream milik kita.
+    // SAFETY: ras is a valid IRandomAccessStream; the IStream made from it is ours.
     let stream: IStream = unsafe { CreateStreamOverRandomAccessStream(ras).ok()? };
     decode_art_stream(&stream, size)
 }
 
-/// Mendekode sampul dari byte PNG/JPEG (dibaca pekerja GSMTC, media_worker.rs).
+/// Decodes a cover from PNG/JPEG bytes (read by the GSMTC worker, media_worker.rs).
 pub fn decode_art_bytes(bytes: &[u8], size: i32) -> Option<IWICBitmapSource> {
-    // SAFETY: SHCreateMemStream menyalin `bytes` ke aliran memori baru.
+    // SAFETY: SHCreateMemStream copies `bytes` into a new stream.
     let stream: IStream = unsafe { windows::Win32::UI::Shell::SHCreateMemStream(Some(bytes))? };
     decode_art_stream(&stream, size)
 }

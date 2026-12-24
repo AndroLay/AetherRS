@@ -86,7 +86,7 @@ const VIEW_GLYPH: [&str; 2] = ["\u{E8FD}", "\u{E80A}"];
 pub(crate) const VIEW_TIP: [&str; 2] = ["Details", "Large icons"];
 const ICON_FACE: &str = "Segoe Fluent Icons";
 
-// ---- palet ----
+// ---- palette ----
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pal {
@@ -383,7 +383,7 @@ fn vline(dc: HDC, x: i32, y1: i32, y2: i32, c: u32) {
     fill(dc, &RECT { left: x, top: y1, right: x + 1, bottom: y2 }, c);
 }
 
-// ---- geometri ----
+// ---- geometry ----
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Geo {
@@ -714,7 +714,7 @@ pub(crate) fn zoom_t_at(w: &FmWin, x: i32) -> f32 {
     ((x - r.left - pad) as f32 / (r.right - r.left - 2 * pad).max(1) as f32).clamp(0.0, 1.0)
 }
 
-// ---- uji titik ----
+// ---- hit testing ----
 
 pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
     let mut hit = FmHit { kind: FM_HIT_NONE, index: -1 };
@@ -891,7 +891,7 @@ pub(crate) fn caption_button_at(h: HWND, sx: i32, sy: i32) -> Option<u32> {
     Some([HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i])
 }
 
-// ---- custom-drawn window buttons (2026-11-24) ----
+// ---- custom-drawn window buttons ----
 // DWM buttons get no hover/press (DwmDefWindowProc does not recognize them), so the buttons are drawn here
 // in Windows 11 style: width from the DWM button bounds, as tall as the tab row, highlight fades in ~100 ms.
 
@@ -991,7 +991,7 @@ pub(crate) fn cap_tick(h: HWND) {
         let mut done = true;
         for i in 0..3 {
             let target = if ht_index(c.hot) == Some(i) { 1.0 } else { 0.0 };
-            // Muncul 83 ms, hilang 167 ms (kurva Fluent "fast"/"normal").
+            // Appears in 83 ms, disappears in 167 ms (Fluent's "fast" and "normal" curves).
             let step = dt / if target > c.a[i] { 0.083 } else { 0.167 };
             c.a[i] = if target > c.a[i] { (c.a[i] + step).min(1.0) } else { (c.a[i] - step).max(0.0) };
             if (c.a[i] - target).abs() > f32::EPSILON {

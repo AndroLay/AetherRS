@@ -1,5 +1,5 @@
-//! Alur yang membuka dialog atau menu. Dijalankan di luar pinjaman `App` karena dialog
-//! memompa pesan sendiri; `with` meminjam `App` sebentar untuk setiap langkah.
+//! Everything that opens a dialog or menu. It runs without borrowing `App`, because dialogs pump messages themselves;
+//! `with` borrows `App` briefly for each step.
 #![allow(dead_code)]
 
 use std::cell::Cell;
@@ -20,8 +20,8 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Pinjam `App` milik jendela. Panggilan bersarang (pesan yang dikirim saat `App` dipinjam)
-/// mengembalikan None, jadi tidak pernah ada dua pinjaman `&mut` sekaligus.
+/// Borrows the window's `App`. A nested call (a message sent while `App` is borrowed) gives None, so there are never
+/// two `&mut` borrows at once.
 pub fn with<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
     let p = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut App;
     if p.is_null() || BUSY.with(|b| b.replace(true)) {
@@ -32,7 +32,7 @@ pub fn with<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
     Some(out)
 }
 
-/// Jalankan aksi lanjutan sampai habis, lalu sinkronkan judul jendela.
+/// Runs the follow-up actions until none are left, then updates the window title.
 pub fn run(hwnd: HWND, first: Next) {
     let mut next = first;
     loop {
@@ -61,7 +61,7 @@ pub fn run(hwnd: HWND, first: Next) {
     sync(hwnd);
 }
 
-/// Pasang judul jendela bila berubah.
+/// Sets the window title when it changed.
 pub fn sync(hwnd: HWND) {
     let t = with(hwnd, |a| {
         let t = a.title_text();
@@ -86,7 +86,7 @@ fn set_modal(hwnd: HWND, on: bool) {
     });
 }
 
-/// Kotak pesan dengan input jendela utama ditahan.
+/// Message box that blocks input to the main window.
 fn ask(hwnd: HWND, text: &str, flags: u32) -> i32 {
     set_modal(hwnd, true);
     let r = message(hwnd, text, flags);
@@ -117,6 +117,9 @@ fn command(hwnd: HWND, id: u32) -> Next {
         1005 => return with(hwnd, |a| Next::CloseTab(a.active)).unwrap_or(Next::None),
         1007 => close_window(hwnd),
         1023 => export_html(hwnd),
+        1060 => print_note(hwnd, false),
+        1061 => print_note(hwnd, true),
+        1062 => contents(hwnd),
         1015 => {
             ask(
                 hwnd,
@@ -129,11 +132,14 @@ fn command(hwnd: HWND, id: u32) -> Next {
     Next::None
 }
 
-const FILE: [Item<'static>; 9] = [
+const FILE: [Item<'static>; 12] = [
     Item::Cmd(1001, "New tab\tCtrl+N"),
     Item::Cmd(1002, "Open…\tCtrl+O"),
     Item::Cmd(1003, "Save\tCtrl+S"),
     Item::Cmd(1004, "Save as…\tCtrl+Shift+S"),
+    Item::Sep,
+    Item::Cmd(1060, "Print…\tCtrl+Shift+P"),
+    Item::Cmd(1061, "Save as PDF…"),
     Item::Sep,
     Item::Cmd(1005, "Close tab\tCtrl+W"),
     Item::Cmd(1006, "Settings\tCtrl+,"),
@@ -156,8 +162,9 @@ const EDIT: [Item<'static>; 12] = [
     Item::Cmd(1047, "Time and date\tF5"),
 ];
 
-const VIEW: [Item<'static>; 9] = [
+const VIEW: [Item<'static>; 10] = [
     Item::Cmd(1013, "Toggle preview\tCtrl+Shift+M"),
+    Item::Cmd(1062, "Table of contents…"),
     Item::Cmd(1045, "Choose theme…\tCtrl+T"),
     Item::Cmd(1026, "Toggle line numbers"),
     Item::Cmd(1027, "Toggle word wrap"),
@@ -213,10 +220,42 @@ fn open_path(hwnd: HWND, p: &Path) {
     }
 }
 
-/// Simpan tab `i`. Untitled memakai dialog Save As. Mengembalikan true bila tersimpan.
+/// Before saving: has somebody else changed the file? True = write ours.
+fn may_replace(hwnd: HWND, i: usize) -> bool {
+    let Some(title) = with(hwnd, |a| a.doc_at_mut(i).and_then(|d| d.changed_on_disk().then(|| d.title()))).flatten() else { return true };
+    let text = format!(
+        "{title} was changed by another program or on another PC since you opened it.\n\nYes: save your version over it.\nNo: load the other version. Undo brings yours back.\nCancel: look at both first."
+    );
+    match ask(hwnd, &text, 0x33) {
+        6 => true,
+        7 => {
+            if let Some(Err(e)) = with(hwnd, |a| a.doc_at_mut(i).map(|d| d.load_again())).flatten() {
+                ask(hwnd, &format!("The file could not be read:\n{e}"), 0x30);
+            }
+            with(hwnd, |a| {
+                a.pcache = None;
+                a.relayout();
+                a.inval();
+            });
+            false
+        }
+        _ => {
+            with(hwnd, |a| {
+                a.activate(i);
+                if a.diff.is_none() {
+                    a.toggle_diff();
+                }
+            });
+            false
+        }
+    }
+}
+
+/// Saves tab `i`. An Untitled opens Save As. True when it was saved.
 fn save_tab(hwnd: HWND, i: usize) -> bool {
     let file = with(hwnd, |a| a.doc_at(i).map(|d| d.file().is_some())).flatten();
     match file {
+        Some(true) if !may_replace(hwnd, i) => false,
         Some(true) => match with(hwnd, |a| a.save_file(i)) {
             Some(Err(e)) => {
                 ask(hwnd, &e, 0x30);
@@ -244,7 +283,63 @@ fn save_as_dialog(hwnd: HWND, i: usize) -> bool {
     }
 }
 
-/// Ekspor HTML bersih dari dokumen aktif: dialog simpan, lalu tulis berkas.
+/// Prints the note, or saves it as a PDF.
+fn print_note(hwnd: HWND, pdf: bool) {
+    let got = with(hwnd, |a| {
+        let (face, code, pt) = (a.cfg.ui_font.clone(), a.cfg.font.clone(), a.cfg.font_size);
+        let th = a.th.clone();
+        a.doc().map(|d| (d.title(), d.buf.text(), d.is_markdown(), d.file().and_then(|f| f.parent()).map(|p| p.to_path_buf()), face, code, pt, th))
+    });
+    let Some((title, text, markdown, dir, face, code, pt, th)) = got.flatten() else { return };
+    let job = super::print::Job { title: title.clone(), text, markdown, dir: dir.as_deref(), face, code, pt };
+    set_modal(hwnd, true);
+    let r = if pdf {
+        let stem = Path::new(&title).file_stem().map_or(title.clone(), |s| s.to_string_lossy().into_owned());
+        // SAFETY: our own window.
+        unsafe { store::pick_pdf(hwnd, &format!("{stem}.pdf")) }.map(|p| super::print::save_pdf(&p, &job, &th))
+    } else {
+        super::print::ask_and_print(hwnd, &job, &th)
+    };
+    set_modal(hwnd, false);
+    if let Some(Err(e)) = r {
+        ask(hwnd, &e, 0x30);
+    }
+}
+
+/// The headings of the note as a menu; a click goes there.
+fn contents(hwnd: HWND) {
+    const FIRST: u32 = 5000;
+    const MOST: usize = 60;
+    let Some(all) = with(hwnd, |a| a.doc().filter(|d| d.is_markdown()).map(|d| aether_text::md::contents(&d.buf.text()))).flatten() else { return };
+    if all.is_empty() {
+        ask(hwnd, "This note has no headings yet. A line that begins with # is one.", 0x40);
+        return;
+    }
+    let low = all.iter().map(|h| h.1).min().unwrap_or(1);
+    let names: Vec<String> = all.iter().take(MOST).map(|(_, l, t)| format!("{}{}", "      ".repeat(usize::from(l - low)), t.chars().take(70).collect::<String>().replace('&', "&&"))).collect();
+    let items: Vec<Item> = names.iter().enumerate().map(|(i, n)| Item::Cmd(FIRST + i as u32, n)).collect();
+    set_modal(hwnd, true);
+    // SAFETY: our own window.
+    let id = {
+        let _own = crate::lang::raw(); // the user's own words
+        unsafe { win::popup(hwnd, 60, 60, &items) }
+    };
+    set_modal(hwnd, false);
+    let Some(n) = id.checked_sub(FIRST).map(|i| i as usize) else { return };
+    if let Some((line, ..)) = all.get(n) {
+        with(hwnd, |a| {
+            a.goto_line(line + 1);
+            // The preview alone doesn't follow the cursor.
+            if let Some(y) = a.pcache.as_ref().and_then(|c| c.layout.heads.get(n)).copied() {
+                if let Some(d) = a.doc_mut() {
+                    d.pscroll = y;
+                }
+            }
+        });
+    }
+}
+
+/// Exports the active document as clean HTML: save dialog, then the file.
 fn export_html(hwnd: HWND) {
     let Some((title, text)) = with(hwnd, |a| a.doc().map(|d| (d.title(), d.buf.text()))).flatten() else { return };
     set_modal(hwnd, true);
@@ -260,7 +355,7 @@ fn export_html(hwnd: HWND) {
     }
 }
 
-/// Tutup tab dengan prompt Simpan / Jangan / Batal bila ada perubahan.
+/// Closes a tab; asks Save / Don't save / Cancel when there are changes.
 fn close_tab(hwnd: HWND, i: usize) {
     let Some(peek) = with(hwnd, |a| a.peek(i)) else { return };
     match peek {
@@ -286,7 +381,7 @@ fn close_tab(hwnd: HWND, i: usize) {
     with(hwnd, |a| a.remove_tab(i));
 }
 
-/// Tutup jendela: semua catatan disimpan dulu, seperti Notepad.
+/// Closes the window: every note is stored first, like Notepad does.
 fn close_window(hwnd: HWND) {
     if let Some(Err(e)) = with(hwnd, |a| a.persist_all()) {
         let r = ask(hwnd, &format!("Some notes could not be saved:\n\n{e}\n\nClose anyway?"), 0x34);

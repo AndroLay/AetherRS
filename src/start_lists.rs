@@ -1,13 +1,11 @@
-//! Port dari `w12start_lists.h` baris 4–66 (`#pragma once` dan `#include` tidak diport).
-//! Status: lengkap, fungsi murni tanpa Win32. `capacity` pada insert diganti panjang slice; template `AppLike` menjadi trait.
+//! Plain functions for Start's lists and search box, without Win32.
 
-/// Port `W12StartQuerySelectAll`: kueri terpilih semua bila panjangnya > 0.
+/// the whole query is selected when it isn't empty.
 pub fn w12_start_query_select_all(length: i32) -> bool {
     length > 0
 }
 
-/// Port `W12StartQueryInsertChar`. Kapasitas buffer = panjang `query`.
-/// Selalu menyisakan satu elemen untuk NUL. Mengembalikan panjang baru.
+/// Capacity = the length of `query`. One element always stays free for the NUL. Gives the new length.
 pub fn w12_start_query_insert_char(query: &mut [u16], length: i32, selected_all: bool, ch: u16) -> i32 {
     let capacity = query.len().min(i32::MAX as usize) as i32;
     if capacity <= 0 {
@@ -28,8 +26,7 @@ pub fn w12_start_query_insert_char(query: &mut [u16], length: i32, selected_all:
     length
 }
 
-/// Port `W12StartQueryClearSelection`: bila semua terpilih, kosongkan kueri.
-/// Buffer kosong tidak bisa ditulis, jadi `length` dikembalikan apa adanya.
+/// when everything is selected, clear the query. An empty buffer can't be written, so `length` comes back unchanged.
 pub fn w12_start_query_clear_selection(query: &mut [u16], length: i32, selected_all: bool) -> i32 {
     if !selected_all {
         return length;
@@ -43,14 +40,14 @@ pub fn w12_start_query_clear_selection(query: &mut [u16], length: i32, selected_
     }
 }
 
-/// Rentang baris `[first, last)` yang menyentuh viewport (`W12StartVisibleRange`).
+/// The rows `[first, last)` that touch the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12StartVisibleRange {
     pub first: i32,
     pub last: i32,
 }
 
-/// Port `W12StartVisibleItems`.
+/// The part of a list that is visible.
 pub fn w12_start_visible_items(
     count: i32,
     scroll: i32,
@@ -80,17 +77,16 @@ pub fn w12_start_visible_items(
     W12StartVisibleRange { first, last }
 }
 
-/// Syarat aplikasi untuk `w12_start_build_pin_indices` (template `AppLike` di C++).
-/// Sumber field: `spin` dan `pin` pada struct app `aethershell.cpp` baris 583–584.
+/// What `w12_start_build_pin_indices` needs to know about a program.
 pub trait AppLike {
-    /// Urutan di Disematkan Start; 0 = tidak disematkan di Start.
+    /// Its place among Start's pinned programs; 0 = not pinned to Start.
     fn spin(&self) -> i32;
-    /// -1 tidak disematkan, 0 grup kiri, 1 grup kanan.
+    /// -1 not pinned, 0 left group, 1 right group.
     fn pin(&self) -> i32;
 }
 
-/// Port `W12StartBuildPinIndices`. Mengisi `out` dengan indeks `apps` dan mengembalikan jumlahnya.
-/// `count` dan `limit` dibatasi panjang `apps` dan `out`, karena C++ hanya menerima pointer.
+/// Fills `out` with indices into `apps` and gives their number. `count` and `limit` are limited by the lengths of
+/// `apps` and `out`.
 pub fn w12_start_build_pin_indices<A: AppLike>(
     apps: &[A],
     count: i32,

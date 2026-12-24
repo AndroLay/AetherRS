@@ -1,4 +1,4 @@
-//! Flat view (2026-11-26), the replacement for Dolphin's "expandable tree view": every item in the active folder and
+//! Flat view, the replacement for Dolphin's "expandable tree view": every item in the active folder and
 //! all of its subfolders in one list, with a Folder column (Ctrl+Shift+F; Esc or Back = the original folder).
 //!
 //! A collapsible tree inside the list is not supported by the built-in Windows item view (IExplorerBrowser).

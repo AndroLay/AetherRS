@@ -1,8 +1,7 @@
-//! Port `w12tasks_logic.h` (baris 1–196): logika murni tugas (Alt+Tab, tombol Win, desktop virtual, wallpaper, kartu
-//! Task View, snap Win+panah). Status: lengkap. Tes di `tests/tasks_logic.rs`. Deviasi: `w12_flow_layout` memotong `n`
-//! ke panjang slice dan berhenti pada NaN (C berputar tanpa henti).
+//! Plain logic of tasks: Alt+Tab, the Win key, virtual desktops, wallpaper, Task View cards, and snapping with
+//! Win+arrow. Tests are in `tests/tasks_logic.rs`.
 
-/// Persegi float (`W12RectF`): kiri, atas, kanan, bawah.
+/// A rectangle of floats: left, top, right, bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct W12RectF {
     pub l: f32,
@@ -17,13 +16,13 @@ pub const W12AT_STEP_FWD: i32 = 2;
 pub const W12AT_STEP_BACK: i32 = 3;
 pub const W12AT_COMMIT: i32 = 4;
 pub const W12AT_CANCEL: i32 = 5;
-/// Panah atas / bawah: pindah ke baris atas / bawah (navigasi spasial, `sw_vstep` di overlay).
+/// Up/down arrow: go to the row above or below (`sw_vstep` in the overlay).
 pub const W12AT_UP: i32 = 6;
 pub const W12AT_DOWN: i32 = 7;
 
-/// Status Alt+Tab (`W12AltTab`). `state`: 0 diam, 1 aktif, 2 dibatalkan (menunggu Alt dilepas),
-/// 3 mode tetap (Ctrl+Alt+Tab: panel tetap terbuka setelah Alt dilepas, sampai Enter/Spasi/Esc/klik).
-/// `alt_vk`: VK Alt yang ditekan (0xA4 atau 0xA5).
+/// The state of Alt+Tab. `state`: 0 idle, 1 active, 2 cancelled (waiting until Alt is released), 3 sticky
+/// (Ctrl+Alt+Tab: the panel stays after Alt is released, until Enter/Space/Esc/click). `alt_vk`: the Alt key that is
+/// held (0xA4 or 0xA5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12AltTab {
     pub state: i32,
@@ -39,12 +38,12 @@ pub const W12WK_DESK_CLOSE: i32 = 5;
 pub const W12WK_MOVE_PREV: i32 = 6;
 pub const W12WK_MOVE_NEXT: i32 = 7;
 
-/// VK Alt: Alt umum (0x12), Alt kiri (0xA4), Alt kanan (0xA5).
+/// The Alt keys: any (0x12), left (0xA4), right (0xA5).
 pub fn w12_is_alt_vk(vk: u32) -> bool {
     vk == 0x12 || vk == 0xA4 || vk == 0xA5
 }
 
-/// Mesin status Alt+Tab. Urutan aturan sama dengan `docs\plans\01-desktop-tasks.md` (Task 1), nomor di komentar.
+/// The state machine of Alt+Tab. The order of the rules matters.
 pub fn w12_alt_tab_key(
     s: &mut W12AltTab,
     vk: u32,
@@ -53,11 +52,11 @@ pub fn w12_alt_tab_key(
     shift_held: bool,
     ctrl_held: bool,
 ) -> i32 {
-    // 0: mode tetap (state 3) punya aturan sendiri.
+    // 0: sticky mode (state 3) has rules of its own.
     if s.state == 3 {
         return w12_alt_tab_sticky_key(s, vk, down, shift_held);
     }
-    // 1: Alt turun
+    // 1: Alt goes down
     if w12_is_alt_vk(vk) && down {
         if s.state != 0 {
             return W12AT_SWALLOW;
@@ -65,7 +64,7 @@ pub fn w12_alt_tab_key(
         s.alt_vk = if vk == 0x12 { 0xA4 } else { vk };
         return W12AT_PASS;
     }
-    // 2: Tab (juga dari state 2). Ctrl+Alt+Tab masuk mode tetap (state 3).
+    // 2: Tab (also from state 2). Ctrl+Alt+Tab starts sticky mode (state 3).
     if vk == 0x09 && down && alt_held {
         s.state = if ctrl_held { 3 } else { 1 };
         return if shift_held { W12AT_STEP_BACK } else { W12AT_STEP_FWD };
@@ -74,9 +73,9 @@ pub fn w12_alt_tab_key(
     if s.state == 0 {
         return W12AT_PASS;
     }
-    // 4: panah dan Esc
+    // 4: arrows and Esc
     if s.state == 1 && down {
-        // Kiri/kanan = mundur/maju satu kartu; atas/bawah = pindah baris (navigasi spasial, permintaan 2026-11-14).
+        // Left/right = one card back/forward; up/down = another row.
         if vk == 0x25 {
             return W12AT_STEP_BACK;
         }
@@ -94,12 +93,12 @@ pub fn w12_alt_tab_key(
             return W12AT_CANCEL;
         }
     }
-    // 5: Alt naik
+    // 5: Alt goes up
     if w12_is_alt_vk(vk) && !down {
         s.state = 0;
         return W12AT_COMMIT;
     }
-    // 6: tombol turun tanpa Alt
+    // 6: a key goes down without Alt
     if down && !alt_held {
         s.state = 0;
         return W12AT_COMMIT;
@@ -108,10 +107,10 @@ pub fn w12_alt_tab_key(
     W12AT_SWALLOW
 }
 
-/// Mode tetap (state 3, Ctrl+Alt+Tab): panel tetap terbuka walau Alt sudah dilepas.
-/// Tab / Shift+Tab / panah = langkah; Enter atau Spasi = pilih; Esc = batal. Klik mouse ditangani `sw_commit`.
+/// Sticky mode (state 3, Ctrl+Alt+Tab): the panel stays although Alt was released. Tab / Shift+Tab / arrows = step;
+/// Enter or Space = choose; Esc = cancel. `sw_commit` handles a mouse click.
 fn w12_alt_tab_sticky_key(s: &mut W12AltTab, vk: u32, down: bool, shift_held: bool) -> i32 {
-    // Alt di mode ini tidak memilih. Tekan ulang diabaikan; lepas hanya mengosongkan alt_vk.
+    // Alt doesn't choose in this mode. Pressing it again is ignored; releasing it only clears alt_vk.
     if w12_is_alt_vk(vk) {
         if down {
             return W12AT_SWALLOW;
@@ -119,7 +118,7 @@ fn w12_alt_tab_sticky_key(s: &mut W12AltTab, vk: u32, down: bool, shift_held: bo
         s.alt_vk = 0;
         return W12AT_PASS;
     }
-    // Tombol naik dan modifier diteruskan agar status keyboard Windows tetap benar.
+    // Keys going up and modifiers are passed on, so that Windows' keyboard state stays right.
     let modifier = matches!(vk, 0x10 | 0x11 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3);
     if !down || modifier {
         return W12AT_PASS;
@@ -148,7 +147,7 @@ fn w12_alt_tab_sticky_key(s: &mut W12AltTab, vk: u32, down: bool, shift_held: bo
     }
 }
 
-/// Tombol Win ditahan (`W12WinTaskKey`). `vk`: Tab 0x09, ← 0x25, → 0x27, F4 0x73, 'D' 0x44.
+/// The Win key is held. `vk`: Tab 0x09, ← 0x25, → 0x27, F4 0x73, 'D' 0x44.
 pub fn w12_win_task_key(vk: u32, ctrl: bool, shift: bool, alt: bool) -> i32 {
     if vk == 0x09 && !ctrl && !alt {
         return W12WK_TASKVIEW;
@@ -172,7 +171,7 @@ pub fn w12_win_task_key(vk: u32, ctrl: bool, shift: bool, alt: bool) -> i32 {
     }
 }
 
-/// Pindah desktop tanpa putar balik: dijepit ke [0, count-1].
+/// Moves between desktops without wrapping: clamped to [0, count-1].
 pub fn w12_vd_step(cur: i32, count: i32, dir: i32) -> i32 {
     if count <= 0 {
         return 0;
@@ -180,7 +179,7 @@ pub fn w12_vd_step(cur: i32, count: i32, dir: i32) -> i32 {
     cur.saturating_add(dir).clamp(0, count - 1)
 }
 
-/// Tujuan jendela desktop `n` saat desktop itu ditutup: `n > 0 ? n - 1 : 1`. Tidak bisa ditutup bila `count < 2` (-1).
+/// Where the windows of desktop `n` go when it closes: `n > 0 ? n - 1 : 1`. It can't close when `count < 2` (-1).
 pub fn w12_vd_close_dest(n: i32, count: i32) -> i32 {
     if count < 2 {
         return -1;
@@ -192,7 +191,7 @@ pub fn w12_vd_close_dest(n: i32, count: i32) -> i32 {
     }
 }
 
-/// Indeks desktop aktif setelah desktop `n` dihapus.
+/// The active desktop after desktop `n` was removed.
 pub fn w12_vd_index_after_close(idx: i32, n: i32) -> i32 {
     if idx > n {
         return idx - 1;
@@ -203,8 +202,8 @@ pub fn w12_vd_index_after_close(idx: i32, n: i32) -> i32 {
     idx
 }
 
-/// Ukuran dan posisi wallpaper di monitor. `style`: 0 tengah (ukuran asli), 2 rentang, 6 muat, 10 isi, lainnya isi.
-/// Penjaga: `img_w`/`img_h` < 1 dianggap 1 (mencegah pembagian nol). Keluaran: `dw`/`dh` ukuran, `dx`/`dy` posisi.
+/// Size and place of the wallpaper on a monitor. `style`: 0 center (original size), 2 stretch, 6 fit, 10 fill,
+/// anything else fill. `img_w`/`img_h` < 1 count as 1 (no division by zero). Output: `dw`/`dh` size, `dx`/`dy` place.
 pub fn w12_wall_rect(
     style: i32,
     img_w: i32,
@@ -233,7 +232,7 @@ pub fn w12_wall_rect(
         } else {
             sy
         };
-        // `as i32` menjenuhkan nilai di luar rentang (C: perilaku tidak terdefinisi).
+        // `as i32` saturates values out of range.
         w = (f64::from(img_w) * sc + 0.5) as i32;
         h = (f64::from(img_h) * sc + 0.5) as i32;
     }
@@ -245,7 +244,7 @@ pub fn w12_wall_rect(
     *dy = (mon_h - h) / 2;
 }
 
-/// Parameter tata letak kartu (`W12FlowParams`). Field `maxW`, `maxH`, `minTh` menjadi `max_w`, `max_h`, `min_th`.
+/// Parameters of the card layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct W12FlowParams {
     pub max_w: f32,
@@ -258,12 +257,12 @@ pub struct W12FlowParams {
     pub shrink: f32,
 }
 
-/// Jumlah kartu maksimal (`W12FLOW_MAX`). Tipe `usize` agar bisa dipakai sebagai panjang array.
+/// Most cards (`usize`, so that it can be an array length).
 pub const W12FLOW_MAX: usize = 64;
 
-/// Kartu mengalir per baris, rata tengah (`W12FlowLayout`). Tinggi thumbnail dikali `shrink` sampai tinggi total
-/// <= `max_h` atau tinggi thumbnail < `min_th`. Koordinat relatif (0,0). `n` dipotong ke `W12FLOW_MAX` dan panjang
-/// slice terpendek (C tidak memeriksa batas). `out_w`/`out_h` = 0 bila tidak ada kartu.
+/// Arranges cards in centered rows. The thumbnail height is multiplied by `shrink` until everything fits into `max_h`
+/// or it is below `min_th`. Coordinates from (0,0). `n` is limited to `W12FLOW_MAX` and the shortest slice.
+/// `out_w`/`out_h` = 0 without cards.
 pub fn w12_flow_layout(
     aspect: &[f32],
     n: i32,
@@ -302,8 +301,8 @@ pub fn w12_flow_layout(
         }
         let gaps = if nr > 0 { (nr - 1) as f32 } else { 0.0 };
         let h = nr as f32 * (p.header + th + 2.0 * p.pad) + gaps * p.gap;
-        // Penjaga hang (ruling): th <= 0 atau shrink >= 1 tidak pernah mengecil. Pembanding `!(x > 0)` dan
-        // `!(x < 1)` juga berhenti pada NaN, yang di C membuat loop berputar tanpa henti.
+        // Guard against an endless loop: with th <= 0 or shrink >= 1 it would never get smaller. `!(x > 0)` and `!(x
+        // < 1)` also stop at NaN.
         if h <= max_h || th < p.min_th || !(th > 0.0) || !(p.shrink < 1.0) {
             break nr;
         }
@@ -348,26 +347,27 @@ pub fn w12_flow_layout(
     };
 }
 
-// Fase 5 Task 3: Win+panah men-snap jendela. Logika murni; status per jendela dikelola di `w12snap.inc`.
+// Win+arrow snaps windows. Plain logic; snap.rs keeps the state per window.
 pub const W12SN_RESTORED: i32 = 0;
 pub const W12SN_LEFT: i32 = 1;
 pub const W12SN_RIGHT: i32 = 2;
 pub const W12SN_MAX: i32 = 3;
 pub const W12SN_MIN: i32 = 4;
-/// Kuadran (2026-11-19, seperti Windows 11): kiri atas, kiri bawah, kanan atas, kanan bawah.
+/// Quarters (like Windows 11): top left, bottom left, top right, bottom right.
 pub const W12SN_TL: i32 = 5;
 pub const W12SN_BL: i32 = 6;
 pub const W12SN_TR: i32 = 7;
 pub const W12SN_BR: i32 = 8;
-/// Setengah atas / bawah (lebar penuh), hanya dari Snap Layouts atau seret.
+/// Top / bottom half (full width), only from Snap Layouts or dragging.
 pub const W12SN_TOP: i32 = 9;
 pub const W12SN_BOTTOM: i32 = 10;
-/// Sepertiga kiri, tengah, kanan (tinggi penuh), hanya dari Snap Layouts atau seret.
+/// Left, middle, right third (full height), only from Snap Layouts or dragging.
 pub const W12SN_LEFT_THIRD: i32 = 11;
 pub const W12SN_MID_THIRD: i32 = 12;
 pub const W12SN_RIGHT_THIRD: i32 = 13;
 
-/// Fraksi area kerja (kiri, atas, kanan, bawah) untuk keadaan snap; None bila bukan keadaan ber-area (RESTORED/MAX/MIN).
+/// The part of the work area (left, top, right, bottom) of a snap state; None for states without an area
+/// (RESTORED/MAX/MIN).
 pub fn w12_snap_frac(state: i32) -> Option<[f32; 4]> {
     Some(match state {
         W12SN_LEFT => [0.0, 0.0, 0.5, 1.0],
@@ -385,8 +385,8 @@ pub fn w12_snap_frac(state: i32) -> Option<[f32; 4]> {
     })
 }
 
-/// Keadaan snap untuk zona fraksi `[kiri, atas, kanan, bawah]` (dipakai saat seret ke Snap Layouts).
-/// Zona yang bukan keadaan baku memakai RESTORED, sehingga Win+panah berangkat dari rect pulihnya.
+/// The snap state for the zone `[left, top, right, bottom]` (when dragging to Snap Layouts). A zone that isn't a
+/// standard one gives RESTORED, so that Win+arrow starts from its restore rectangle.
 pub fn w12_snap_state_for_frac(f: [f32; 4]) -> i32 {
     let near = |a: f32, b: f32| (a - b).abs() < 0.02;
     let (w, h) = (f[2] - f[0], f[3] - f[1]);
@@ -434,7 +434,7 @@ pub const W12SK_RIGHT: i32 = 1;
 pub const W12SK_UP: i32 = 2;
 pub const W12SK_DOWN: i32 = 3;
 
-/// Persegi integer (`W12RectI`): kiri, atas, kanan, bawah.
+/// A rectangle of integers: left, top, right, bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12RectI {
     pub l: i32,
@@ -443,11 +443,11 @@ pub struct W12RectI {
     pub b: i32,
 }
 
-/// Keadaan berikutnya (`W12SnapNext`). Baris: keadaan; kolom: tombol (←, →, ↑, ↓).
-/// MIN memakai baris RESTORED (tidak ada di tabel plan; ruling 5l). Nilai di luar rentang: RESTORED.
+/// The next state. Rows: states; columns: keys (←, →, ↑, ↓). MIN uses the row of RESTORED. Values out of range:
+/// RESTORED.
 pub fn w12_snap_next(state: i32, key: i32) -> i32 {
-    // 2026-11-19: dari setengah kiri/kanan, ↑/↓ menjadi kuadran (seperti Windows 11); dari kuadran ←/→ pindah sisi.
-    // Setengah atas/bawah dan sepertiga: ←/→ ke sisi terdekat, ↑ maksimalkan atau pulihkan, ↓ pulihkan atau minimalkan.
+    // From a left/right half, ↑/↓ give a quarter (like Windows 11); from a quarter ←/→ change the side. Top/bottom
+    // halves and thirds: ←/→ go to the nearest side, ↑ maximizes or restores, ↓ restores or minimizes.
     const NEXT: [[i32; 4]; 14] = [
         [W12SN_LEFT, W12SN_RIGHT, W12SN_MAX, W12SN_MIN],       // RESTORED
         [W12SN_LEFT, W12SN_RESTORED, W12SN_TL, W12SN_BL],      // LEFT
@@ -470,9 +470,9 @@ pub fn w12_snap_next(state: i32, key: i32) -> i32 {
     NEXT[state as usize][key as usize]
 }
 
-/// Rect target dalam koordinat `GetWindowRect` (`W12SnapRect`). Keadaan di luar tabel: area kerja penuh.
-/// Lebar/tinggi ganjil: sisa 1 px ke kanan/bawah. `frame_inset` = bingkai tak terlihat
-/// (`GetWindowRect` dikurangi `DWMWA_EXTENDED_FRAME_BOUNDS`).
+/// The target in `GetWindowRect` coordinates. States outside the table: the whole work area. With an odd width/height
+/// the spare pixel goes to the right/bottom. `frame_inset` = the invisible frame (`GetWindowRect` minus
+/// `DWMWA_EXTENDED_FRAME_BOUNDS`).
 pub fn w12_snap_rect(work: W12RectI, state: i32, frame_inset: W12RectI) -> W12RectI {
     let w = work.r - work.l;
     let h = work.b - work.t;

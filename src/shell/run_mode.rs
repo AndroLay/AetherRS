@@ -1,7 +1,6 @@
-//! Mode Jalankan di Start (awalan `>`): riwayat perintah dan pelengkapan jalur dengan Tab.
-//! Win+R membuka Start langsung di mode ini (pengganti dialog Run bawaan; dialog bawaan tetap jadi cadangan).
-//!
-//! Riwayat disimpan di HKCU\Software\AetherRS `RunHistory` (baris dipisah '\n', terbaru dulu, maks. 25).
+//! Start's Run mode (prefix `>`): command history, and Tab completes a path. Win+R opens Start in this mode (the
+//! Windows Run dialog stays as a fallback).
+//! The history is kept in HKCU\Software\AetherRS `RunHistory` (one per line, newest first, at most 25).
 
 use super::prelude::*;
 use crate::query::{w12_query_classify, W12Q_CMD};
@@ -12,9 +11,9 @@ use windows::Win32::Storage::FileSystem::{
 const HISTORY_VALUE: &str = "RunHistory";
 const HISTORY_MAX: usize = 25;
 
-/// Posisi riwayat yang sedang ditampilkan (-1 = belum menelusuri riwayat).
+/// The history entry on screen (-1 = not looking through the history).
 static HIST_POS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-/// Siklus Tab: (teks dasar sebelum Tab pertama, indeks kandidat berikutnya).
+/// Tab: (the text before the first Tab, index of the next candidate).
 static TAB_STATE: SyncCell<RefCell<Option<(String, usize)>>> = SyncCell::new(RefCell::new(None));
 
 fn history() -> Vec<String> {
@@ -27,7 +26,7 @@ fn history() -> Vec<String> {
         .collect()
 }
 
-/// Catat perintah yang dijalankan (duplikat dipindah ke paling atas).
+/// Adds a command that was run (one that is there already moves to the top).
 pub fn run_history_push(cmd: &str) {
     let cmd = cmd.trim();
     if cmd.is_empty() || cmd.contains('\n') {
@@ -41,14 +40,14 @@ pub fn run_history_push(cmd: &str) {
     HIST_POS.set(-1);
 }
 
-/// Teks kueri saat ini.
+/// The current query.
 fn query_text() -> String {
     let q = ST_QUERY.borrow();
     let n = (ST_Q_LEN.get().clamp(0, START_MAXQ) as usize).min(q.len());
     String::from_utf16_lossy(&q[..n])
 }
 
-/// Ganti seluruh kueri dengan `>` + `rest` (dipotong ke batas panjang kueri).
+/// Replaces the query with `>` + `rest` (cut to the longest query).
 fn set_cmd_query(rest: &str) {
     let text = format!(">{rest}");
     let units: Vec<u16> = text.encode_utf16().take(START_MAXQ as usize).collect();
@@ -61,14 +60,14 @@ fn set_cmd_query(rest: &str) {
     ST_SEL.set(0);
 }
 
-/// Sisa perintah bila kueri dalam mode Jalankan.
+/// The command after `>`, when the query is in Run mode.
 fn cmd_rest() -> Option<String> {
     let q = query_text();
     let mut rest: &str = "";
     (w12_query_classify(&q, Some(&mut rest)) == W12Q_CMD).then(|| rest.to_string())
 }
 
-/// Riwayat: `older` = true untuk perintah yang lebih lama (panah atas).
+/// History: `older` = true for an older command (up arrow).
 fn history_step(older: bool) -> bool {
     let h = history();
     if h.is_empty() {
@@ -85,9 +84,9 @@ fn history_step(older: bool) -> bool {
     true
 }
 
-/// Kandidat jalur untuk token terakhir `base` (folder didahulukan, lalu berkas). Mengembalikan teks lengkap.
+/// Paths that complete the last word of `base` (folders first, then files). Gives the whole text.
 fn path_candidates(base: &str) -> Vec<String> {
-    // Token terakhir: setelah tanda kutip pembuka terakhir, atau setelah spasi terakhir.
+    // The last word: after the last opening quote, or after the last space.
     let (head, token) = match base.rfind('"') {
         Some(i) if base[..i].matches('"').count() % 2 == 0 => (&base[..=i], &base[i + 1..]),
         _ => match base.rfind(' ') {
@@ -104,7 +103,7 @@ fn path_candidates(base: &str) -> Vec<String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut fd = WIN32_FIND_DATAW::default();
-    // SAFETY: pola NUL-terminated; handle pencarian ditutup FindClose.
+    // SAFETY: the pattern ends with a NUL; FindClose closes the search handle.
     unsafe {
         let Ok(hf) = FindFirstFileW(pcw(&pattern), &mut fd) else {
             return Vec::new();
@@ -132,7 +131,7 @@ fn path_candidates(base: &str) -> Vec<String> {
         .collect()
 }
 
-/// Perluas %VAR% di dalam token jalur.
+/// Replaces %VAR% in a path.
 fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -158,7 +157,7 @@ fn expand_env(s: &str) -> String {
     out
 }
 
-/// Tab: lengkapi jalur; Tab berulang berganti kandidat.
+/// Tab: completes a path; Tab again shows the next candidate.
 fn tab_complete(rest: &str) -> bool {
     let (base, idx) = match TAB_STATE.borrow().clone() {
         Some((b, i)) => (b, i),
@@ -175,7 +174,7 @@ fn tab_complete(rest: &str) -> bool {
     true
 }
 
-/// Tombol di Start saat kueri berawalan `>`. Mengembalikan true bila tombol dipakai di sini.
+/// A key in Start while the query starts with `>`. True when it was used here.
 pub fn run_mode_key(vk: i32) -> bool {
     let Some(rest) = cmd_rest() else {
         HIST_POS.set(-1);
@@ -196,13 +195,13 @@ pub fn run_mode_key(vk: i32) -> bool {
     false
 }
 
-/// Ketikan biasa mengakhiri siklus Tab dan penelusuran riwayat.
+/// Normal typing ends Tab's round and the look through the history.
 pub fn run_mode_typed() {
     *TAB_STATE.borrow_mut() = None;
     HIST_POS.set(-1);
 }
 
-/// Win+R: buka Start dalam mode Jalankan. Mengembalikan false bila Start tidak terbuka (pakai dialog bawaan).
+/// Win+R: opens Start in Run mode. False when Start doesn't open (use the Windows dialog).
 pub fn run_mode_open() -> bool {
     start_from_key(W12_STARTKEY_SEARCH);
     if PANEL_OPEN.get() != PN_START {

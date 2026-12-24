@@ -1,5 +1,5 @@
-//! The aetherfiles file manager app. Sources: aetherfiles.cpp, w12files.cpp/.h, w12fm_bar.inc, w12fm_search.inc.
-//! Submodules: state (globals), model (file logic), app (layout, tabs, navigation), bar (w12fm_bar.inc), search_ui (w12fm_search.inc), frame (window lifecycle and message pump), wndproc (FmWndProc, FmMsgProc).
+//! The file manager (aetherfiles).
+//! Submodules: state, model (file index), app (layout, tabs, navigation), bar, search_ui, frame (windows and message loop), wndproc.
 
 pub mod app;
 pub mod bar;
@@ -21,6 +21,7 @@ pub mod openwith;
 pub mod picker;
 pub(crate) mod control;
 pub mod takeover;
+pub(crate) mod archive;
 pub(crate) mod ctxmenu;
 pub(crate) mod details;
 pub(crate) mod sidebar;

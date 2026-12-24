@@ -1,5 +1,4 @@
-//! Tes dari `w12ui_logic_test.cpp` (baris 1–141) untuk helper UI murni: warna, pintasan Win/Start, pil, baterai, teks USB. Status: ditulis; hasil uji ada di laporan.
-//! Dijalankan dengan `cargo test --test ui_logic`.
+//! Tests of the plain UI helpers: colors, Win/Start shortcuts, pills, battery, USB texts.
 use aether_rs::ui_logic::{
     w12_average_rgb, w12_battery_alert, w12_can_capture_win_key, w12_can_trim_native_start_working_set,
     w12_decode_windows_accent, w12_should_show_pill, w12_start_context_from_hit, w12_start_shortcut_action,
@@ -7,7 +6,7 @@ use aether_rs::ui_logic::{
     W12_CTX_SEARCH_RESULT, W12_STARTKEY_NONE, W12_STARTKEY_SEARCH, W12_STARTKEY_TOGGLE,
 };
 
-/// Mengubah buffer UTF-16 ber-NUL menjadi `String` (sampai NUL pertama atau akhir buffer).
+/// A UTF-16 buffer to a `String` (up to its first NUL or its end).
 fn wide_to_string(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
@@ -15,7 +14,7 @@ fn wide_to_string(buf: &[u16]) -> String {
 
 #[test]
 fn windows_accent_urutan_byte() {
-    // DWORD 0xAABBGGRR: 0xFFD47800 menjadi r=0, g=120, b=212.
+    // The DWORD 0xAABBGGRR: 0xFFD47800 becomes r=0, g=120, b=212.
     assert_eq!(w12_decode_windows_accent(0xFFD4_7800), W12Rgb8 { r: 0, g: 120, b: 212 });
 }
 
@@ -116,12 +115,12 @@ fn peringatan_baterai_sekali_per_ambang() {
     assert_eq!(armed, 100);
     assert_eq!(w12_battery_alert(21, false, Some(&mut armed)), 0);
     assert_eq!(w12_battery_alert(20, false, Some(&mut armed)), 20);
-    // pulih sampai armed + 5 (tanpa mengisi daya) mengatur ulang dulu, lalu pembacaan yang sama dievaluasi
-    // ulang: 10 sudah di ambang dan belum diperingatkan setelah reset, jadi peringatan 10 tampil lagi
+    // going up to armed + 5 (without charging) resets first, then the same reading counts again: 10 is at the level
+    // and not warned about after the reset, so the 10 warning appears again
     armed = 5;
     assert_eq!(w12_battery_alert(10, false, Some(&mut armed)), 10);
     assert_eq!(armed, 10);
-    // pembacaan tidak valid (-1) tidak mengubah apa pun
+    // an invalid reading (-1) changes nothing
     armed = 100;
     assert_eq!(w12_battery_alert(-1, false, Some(&mut armed)), 0);
     assert_eq!(armed, 100);

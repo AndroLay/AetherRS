@@ -1,8 +1,7 @@
-//! Pill pencarian mengambang di pojok kanan atas pane editor (Ctrl+F, Ctrl+H).
-//! Baris 1: label "Find", kolom kueri, hitungan, panah atas/bawah, toggle ganti, tutup.
-//! Baris 2 (mode ganti): label "With", kolom ganti, tombol "Replace" dan "All".
-//! Hit: 0 atas, 1 bawah, 2 toggle ganti, 3 tutup, 4 ganti satu, 5 ganti semua,
-//! 6 kolom kueri (dan latar pill), 7 kolom ganti.
+//! Search bar in the top right corner of the editor (Ctrl+F, Ctrl+H). Row 1: the label "Find", the query, the count,
+//! up/down arrows, the replace toggle, close. Row 2 (replace): the label "With", the replacement, the "Replace" and
+//! "All" buttons. Hits: 0 up, 1 down, 2 toggle replace, 3 close, 4 replace one, 5 replace all, 6 the query (and the
+//! bar's background), 7 the replacement.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -11,18 +10,18 @@ use aether_text::find::Find;
 use crate::notepad::gfx::{px, Ctx, Hit, R};
 use crate::notepad::icons::{self, Kind};
 
-/// Flag DrawText: kiri, tengah vertikal, satu baris, tanpa awalan '&'.
+/// DrawText flags: left, vertically centered, one line, no '&' prefix.
 const LEFT_VC: u32 = 4 | 32 | 2048;
-/// Flag DrawText: kanan, tengah vertikal, satu baris.
+/// DrawText flags: right, vertically centered, one line.
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
-/// Flag DrawText: tengah, tengah vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
-/// Tambahan flag DT_END_ELLIPSIS.
+/// Also DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
-/// Lebar pill yang diinginkan (piksel logis, sebelum DPI).
+/// The width the bar would like (logical pixels, before DPI).
 const WIDTH: i32 = 520;
 
-/// Persegi luar pill di pojok kanan atas `editor`. `replace` menambah baris kedua.
+/// The bar's outer rectangle in the top right corner of `editor`. `replace` adds the second row.
 pub fn rect(editor: R, dpi: u32, replace: bool) -> R {
     let p = |v: i32| px(dpi, v);
     let w = (editor.w() - p(24)).min(p(WIDTH)).max(p(180));
@@ -34,14 +33,14 @@ pub fn rect(editor: R, dpi: u32, replace: bool) -> R {
     R::at(x, y, w, h)
 }
 
-/// Persegi berpusat di `r` dengan sisi `s`.
+/// A square with side `s`, centered in `r`.
 fn sq(r: R, s: i32) -> R {
     let cx = (r.l + r.r) / 2;
     let cy = (r.t + r.b) / 2;
     R::at(cx - s / 2, cy - s / 2, s, s)
 }
 
-/// Tombol ikon persegi dengan tepi kanan `right` di baris `y`. Mengembalikan persegi tombol.
+/// Square icon button with its right edge at `right`, in the row at `y`. Gives the button's rectangle.
 fn icon_btn(cx: &mut Ctx, right: i32, y: i32, size: i32, k: u8, kind: Kind, hover: Option<Hit>) -> R {
     let dpi = cx.dpi;
     let b = R::at(right - size, y, size, size);
@@ -54,7 +53,7 @@ fn icon_btn(cx: &mut Ctx, right: i32, y: i32, size: i32, k: u8, kind: Kind, hove
     b
 }
 
-/// Tombol teks (Replace, All) di `r` dengan sorotan saat kursor di atasnya.
+/// Text button (Replace, All) in `r`, highlighted under the pointer.
 fn text_btn(cx: &mut Ctx, f: HFONT, r: R, label: &str, k: u8, hover: Option<Hit>) {
     let h = Hit::Find(k);
     if hover == Some(h) {
@@ -64,7 +63,7 @@ fn text_btn(cx: &mut Ctx, f: HFONT, r: R, label: &str, k: u8, hover: Option<Hit>
     cx.hit(r, h);
 }
 
-/// Kolom isian: latar membulat, tepi aksen bila fokus, teks, dan karet bila `caret`.
+/// Input field: rounded background, accent border with focus, text, and the caret when `caret` is set.
 fn field(cx: &mut Ctx, f: HFONT, r: R, id: &'static str, text: &str, on: bool, caret: bool) {
     let dpi = cx.dpi;
     let th = cx.th;
@@ -86,8 +85,8 @@ fn field(cx: &mut Ctx, f: HFONT, r: R, id: &'static str, text: &str, on: bool, c
     }
 }
 
-/// Gambar pill. `focus` = pill sedang menerima ketikan; `caret` = karet kedip sedang tampil.
-/// Pemanggil menggambar pill paling akhir agar menimpa editor.
+/// Draws the bar. `focus` = it takes the typing; `caret` = the blinking caret is visible now. The caller draws it
+/// last, so that it covers the editor.
 pub fn paint(
     cx: &mut Ctx,
     editor: R,
@@ -104,7 +103,7 @@ pub fn paint(
     let r = rect(editor, dpi, find.replace);
     cx.cv.round(r, p(10), th.find_bg);
     cx.cv.round_frame(r, p(10), th.line);
-    // Latar pill mendaftar dulu; tombol dan kolom di bawah mendaftar belakangan (menang).
+    // The bar's background is registered first; buttons and fields come later (and win).
     cx.hit(r, Hit::Find(6));
 
     let f = cx.font(face, base, 400, false);
@@ -114,7 +113,7 @@ pub fn paint(
     let gap = p(2);
     let y1 = r.t + p(8);
 
-    // Baris 1, dari kanan: tutup, toggle ganti, bawah, atas.
+    // Row 1, from the right: close, toggle replace, down, up.
     let close = icon_btn(cx, r.r - p(8), y1, bs, 3, Kind::Close, hover);
     let tog_kind = if find.replace { Kind::Down } else { Kind::Right };
     let tog = icon_btn(cx, close.l - gap, y1, bs, 2, tog_kind, hover);

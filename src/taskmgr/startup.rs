@@ -71,7 +71,7 @@ fn approved(root: HKEY, sub: &str, name: &str) -> bool {
     let Some(k) = open(root, &format!(r"{APPROVED}\{sub}"), KEY_READ) else { return true };
     let mut data = [0u8; 16];
     let mut n = data.len() as u32;
-    // SAFETY: buffer lokal.
+    // SAFETY: a local buffer.
     let r = unsafe { RegQueryValueExW(k, &HSTRING::from(name), None, None, Some(data.as_mut_ptr()), Some(&mut n)) };
     // SAFETY: key opened above.
     unsafe {
@@ -83,7 +83,7 @@ fn approved(root: HKEY, sub: &str, name: &str) -> bool {
 pub fn expand(s: &str) -> String {
     let src = HSTRING::from(s);
     let mut buf = vec![0u16; 2048];
-    // SAFETY: buffer lokal.
+    // SAFETY: a local buffer.
     let n = unsafe { ExpandEnvironmentStringsW(&src, Some(&mut buf)) } as usize;
     if n == 0 || n > buf.len() {
         return s.to_string();

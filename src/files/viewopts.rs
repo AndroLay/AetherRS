@@ -1,4 +1,4 @@
-//! Dolphin-style view options (2026-11-26):
+//! Dolphin-style view options:
 //! - Zoom slider in the status bar: icon size 16–256 px (logarithmic scale), drag or click.
 //! - Selection mode with check boxes (Ctrl+Shift+Space), stored in settings.ini `[files] checkboxes`
 //!   so it can also be set from AetherRS Settings.

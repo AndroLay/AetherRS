@@ -25,14 +25,14 @@ const MAX_LYRICS_BYTES: usize = 256 * 1024;
 
 struct Lyr {
     key: String,
-    /// (waktu dalam ms, teks), terurut menurut waktu.
+    /// (time in ms, text), sorted by time.
     lines: Vec<(i64, String)>,
     done: bool,
 }
 
 static CUR: Mutex<Option<Lyr>> = Mutex::new(None);
 
-/// Kunci lagu: artis dan judul dipisah \u{1} agar tidak bertabrakan.
+/// A song's key: artist and title, separated by \u{1} so that they can't be mixed up.
 pub fn key(artist: &str, title: &str) -> String {
     format!("{}\u{1}{}", artist, title)
 }
@@ -124,8 +124,8 @@ fn clean_track_meta(raw_artist: &str, raw_title: &str) -> (String, String) {
     (artist, title)
 }
 
-/// Minta lirik untuk lagu ini bila belum ada. Non-blokir: pencarian berjalan di thread latar.
-/// Dipanggil saat judul berubah atau ketika pengguna mengaktifkan lirik.
+/// Asks for a song's lyrics when they aren't there yet. Doesn't block: a background thread searches. Called when the
+/// title changes or when the user turns lyrics on.
 pub fn want(artist: &str, title: &str, dur_s: i32) {
     let k = key(artist, title);
     if let Ok(mut c) = CUR.lock() {
@@ -152,13 +152,14 @@ pub fn want(artist: &str, title: &str, dur_s: i32) {
                 }
             }
         }
-        // SAFETY: jendela pesan utama; PostMessageW aman dari thread lain dan gagal tanpa efek bila jendela hilang.
+        // SAFETY: the main message window; PostMessageW is safe from other threads and does nothing when the window
+        // is gone.
         let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut c_void)), WM_W12_LYRIC, WPARAM(0), LPARAM(0)) };
     });
 }
 
-/// Baris lirik untuk lagu `k` pada posisi `pos_ms`. None bila lirik belum ada atau bukan untuk lagu ini.
-/// Mengembalikan Some("") bila posisi sebelum baris pertama atau baris saat ini kosong (jeda instrumental).
+/// The line of song `k` at `pos_ms`. None when there are no lyrics yet or they belong to another song. Some("")
+/// before the first line or during an instrumental part.
 pub fn line(k: &str, pos_ms: i64) -> Option<String> {
     let c = CUR.lock().ok()?;
     let l = c.as_ref()?;
@@ -371,7 +372,7 @@ fn fetch(raw_artist: &str, raw_title: &str, dur_s: i32) -> Vec<(i64, String)> {
 
 // ---------------------------------------------------------------- parser
 
-/// Nilai string pertama untuk `"key":"..."` (null dilewati). Mengembalikan teks yang sudah di-unescape.
+/// The first string value of `"key":"..."` (null is skipped), unescaped.
 fn json_str(body: &str, key: &str) -> Option<String> {
     let pat = format!("\"{}\"", key);
     let bytes = body.as_bytes();
@@ -389,7 +390,7 @@ fn json_str(body: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Mengurai string JSON sampai tanda kutip penutup. Surrogate pair ditangani lewat UTF-16.
+/// Parses a JSON string up to its closing quote. Surrogate pairs go through UTF-16.
 fn json_unescape(s: &str) -> String {
     let mut units: Vec<u16> = Vec::new();
     let mut it = s.chars();
@@ -423,7 +424,7 @@ fn json_unescape(s: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// Mengurai LRC: `[mm:ss.xx] teks`, baris bisa punya beberapa cap waktu. Tag metadata (`[ar:...]`) dilewati.
+/// Parses LRC: `[mm:ss.xx] text`; a line can have several times. Metadata tags (`[ar:...]`) are skipped.
 fn parse_lrc(s: &str) -> Vec<(i64, String)> {
     let mut out: Vec<(i64, String)> = Vec::new();
     for line in s.lines() {
@@ -448,7 +449,7 @@ fn parse_lrc(s: &str) -> Vec<(i64, String)> {
     out
 }
 
-/// "mm:ss.xx" atau "mm:ss" menjadi milidetik.
+/// "mm:ss.xx" or "mm:ss" to milliseconds.
 fn lrc_time(s: &str) -> Option<i64> {
     let (m, rest) = s.split_once(':')?;
     let (sec, frac) = rest.split_once('.').unwrap_or((rest, "0"));

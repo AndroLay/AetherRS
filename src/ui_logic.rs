@@ -1,7 +1,7 @@
-//! Port `w12ui_logic.h` (baris 1–101): helper logika UI murni (warna, kunci Win, pil, baterai, teks USB). Status: lengkap.
-//! Tes di `tests/ui_logic.rs`. Fungsi C `W12*` menjadi `w12_*`; buffer `wchar_t` keluaran menjadi `&mut [u16]`.
+//! Plain helpers for the UI (colors, Win key, pills, battery, USB texts). Tests are in `tests/ui_logic.rs`. Text
+//! outputs are `&mut [u16]`.
 
-/// Warna 8-bit per kanal.
+/// A color with 8 bits per channel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12Rgb8 {
     pub r: u8,
@@ -9,7 +9,7 @@ pub struct W12Rgb8 {
     pub b: u8,
 }
 
-/// Warna aksen Windows dari registry (DWORD dalam urutan bayte AABBGGRR).
+/// Windows' accent color from the registry (a DWORD in the order AABBGGRR).
 pub fn w12_decode_windows_accent(packed: u32) -> W12Rgb8 {
     W12Rgb8 {
         r: (packed & 0xFF) as u8,
@@ -18,7 +18,7 @@ pub fn w12_decode_windows_accent(packed: u32) -> W12Rgb8 {
     }
 }
 
-/// Campur `surface` dengan `wallpaper` sebesar `amount`/255 (pembulatan ke terdekat).
+/// Mixes `surface` with `wallpaper` by `amount`/255 (rounded to the nearest).
 pub fn w12_tint_surface(surface: W12Rgb8, wallpaper: W12Rgb8, amount: u8) -> W12Rgb8 {
     let amt = u32::from(amount);
     let remain = 255u32 - amt;
@@ -30,8 +30,7 @@ pub fn w12_tint_surface(surface: W12Rgb8, wallpaper: W12Rgb8, amount: u8) -> W12
     }
 }
 
-/// Rata-rata tiga kanal dari jumlah dan `count` sampel (dibulatkan), dijepit ke 255.
-/// `count` = 0 menghasilkan hitam.
+/// The average of three channels from sums and `count` samples (rounded), at most 255. `count` = 0 gives black.
 pub fn w12_average_rgb(red_sum: u64, green_sum: u64, blue_sum: u64, count: u32) -> W12Rgb8 {
     if count == 0 {
         return W12Rgb8 { r: 0, g: 0, b: 0 };
@@ -46,7 +45,7 @@ pub fn w12_average_rgb(red_sum: u64, green_sum: u64, blue_sum: u64, count: u32) 
     }
 }
 
-/// Tombol Win tunggal milik AetherRS baik di mode jendela maupun layar penuh (`fullscreen` tidak dipakai).
+/// The Win key alone belongs to AetherRS, with windows and in full screen (`fullscreen` isn't used).
 pub fn w12_can_capture_win_key(
     solo: bool,
     enabled: bool,
@@ -62,7 +61,7 @@ pub const W12_STARTKEY_NONE: i32 = 0;
 pub const W12_STARTKEY_TOGGLE: i32 = 1;
 pub const W12_STARTKEY_SEARCH: i32 = 2;
 
-/// Aksi pintasan Start: `W12_STARTKEY_TOGGLE`, `W12_STARTKEY_SEARCH`, atau `W12_STARTKEY_NONE`.
+/// What a Start shortcut does: `W12_STARTKEY_TOGGLE`, `W12_STARTKEY_SEARCH` or `W12_STARTKEY_NONE`.
 pub fn w12_start_shortcut_action(
     solo_win: bool,
     win_search: bool,
@@ -100,13 +99,12 @@ pub fn w12_should_show_pill(wants: bool, fullscreen: bool, fullscreen_peek: bool
     wants && (!fullscreen || (fullscreen_peek && taskbar_pill))
 }
 
-/// Ambang peringatan baterai lemah, menaik: yang paling mendesak lebih dulu.
+/// Low battery levels, ascending: the most urgent first.
 const BATTERY_LEVELS: [i32; 3] = [5, 10, 20];
 
-/// Peringatan baterai lemah (Fase 7 Task 3). Mengembalikan ambang 5/10/20 yang baru terlewati saat tidak mengisi daya
-/// dan belum diperingatkan, selain itu 0. `*armed` = ambang terendah yang sudah diperingatkan (awal 100). Mengisi daya
-/// atau naik sampai `*armed + 5` mengatur ulang ke 100 lebih dulu. `pct` < 0 (baterai tidak terbaca) atau `armed` = `None`
-/// tidak mengubah apa pun.
+/// Low battery warning. Gives the level 5/10/20 that was just passed while not charging and not warned about yet,
+/// otherwise 0. `*armed` = the lowest level warned about (100 at first). Charging, or reaching `*armed + 5`, sets it
+/// back to 100 first. `pct` < 0 (battery not readable) or `armed` = `None` changes nothing.
 pub fn w12_battery_alert(pct: i32, charging: bool, armed: Option<&mut i32>) -> i32 {
     let armed = match armed {
         Some(a) if pct >= 0 => a,
@@ -124,9 +122,9 @@ pub fn w12_battery_alert(pct: i32, charging: bool, armed: Option<&mut i32>) -> i
     0
 }
 
-/// Teks gagal mengeluarkan perangkat USB (Fase 7 Task 2). `vetoed` = CR_REMOVE_VETOED; `name` = pengambil veto
-/// (boleh `None` atau kosong). Menulis teks ber-NUL ke `out`; bila tidak muat, dipotong dan mengembalikan -1
-/// (seperti `swprintf` di C). Bila berhasil mengembalikan jumlah unit UTF-16 tanpa NUL.
+/// The text for a USB device that can't be ejected. `vetoed` = CR_REMOVE_VETOED; `name` = what holds it (may be
+/// `None` or empty). Writes text with a NUL to `out`; when it doesn't fit it is cut and the result is -1, otherwise
+/// the number of UTF-16 units without NUL.
 pub fn w12_usb_eject_fail_text(vetoed: bool, cr: u32, name: Option<&str>, out: &mut [u16]) -> i32 {
     let text = if vetoed {
         match name.filter(|n| !n.is_empty()) {
@@ -154,14 +152,14 @@ pub const W12_CTX_NONE: i32 = 0;
 pub const W12_CTX_APP: i32 = 1;
 pub const W12_CTX_SEARCH_RESULT: i32 = 2;
 
-/// Konteks hasil pencarian Start: `kind` = `W12_CTX_*`, `index` = indeks di daftar (-1 bila tidak ada).
+/// What a Start result refers to: `kind` = `W12_CTX_*`, `index` = its place in the list (-1 when there is none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct W12StartContextRef {
     pub kind: i32,
     pub index: i32,
 }
 
-/// Memetakan indeks baris yang di-klik ke daftar aplikasi (disematkan lalu terbaru) atau hasil pencarian.
+/// Finds the program (pinned, then recent) or the result behind a clicked row.
 pub fn w12_start_context_from_hit(
     hit: i32,
     pin_base: i32,

@@ -1,4 +1,4 @@
-//! Penyimpanan: baca/tulis berkas, cadangan autosave, sesi, dan dialog berkas.
+//! Storage: reading and writing files, autosave backups, the session, and file dialogs.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,10 +11,10 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 
 use crate::notepad::win::{self, wide};
 
-/// Bentuk GetOpenFileNameW / GetSaveFileNameW dari comdlg32.
+/// The shape of GetOpenFileNameW / GetSaveFileNameW in comdlg32.
 type OfnFn = unsafe extern "system" fn(*mut OPENFILENAMEW) -> i32;
 
-/// Panggil dialog comdlg32 `name` (dimuat saat dibutuhkan). False bila dibatalkan atau gagal dimuat.
+/// Calls the comdlg32 dialog `name` (loaded when needed). False when cancelled or not loaded.
 unsafe fn ofn_call(name: &str, ofn: &mut OPENFILENAMEW) -> bool {
     let a = win::proc_addr("comdlg32.dll", name);
     if a == 0 {
@@ -24,7 +24,7 @@ unsafe fn ofn_call(name: &str, ofn: &mut OPENFILENAMEW) -> bool {
     f(ofn) != 0
 }
 
-/// Asal sebuah tab: berkas di disk, atau Untitled yang disimpan di cadangan.
+/// Where a tab comes from: a file on disk, or an Untitled kept in a backup.
 #[derive(Clone)]
 pub enum Origin {
     File(PathBuf),
@@ -47,7 +47,7 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
-/// Path cadangan baru untuk tab Untitled (unik per proses).
+/// A new backup path for an Untitled tab (unique per process).
 pub fn new_backup_path(dir: &Path) -> PathBuf {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -66,7 +66,7 @@ pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     fs::write(path, text.as_bytes())
 }
 
-/// Dialog Buka berkas. None bila dibatalkan.
+/// Open dialog. None when cancelled.
 pub unsafe fn pick_open(owner: HWND) -> Option<PathBuf> {
     let filter = wide("Text files\0*.txt;*.md;*.markdown;*.log;*.ini;*.cfg;*.conf;*.json;*.toml;*.yaml;*.yml;*.xml;*.csv;*.html;*.css;*.js;*.ts;*.py;*.rs;*.c;*.cpp;*.h;*.java;*.bat;*.cmd;*.ps1;*.sh\0All files (*.*)\0*.*\0\0");
     let mut file = vec![0u16; 1024];
@@ -84,7 +84,7 @@ pub unsafe fn pick_open(owner: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
 }
 
-/// Dialog Simpan Sebagai. None bila dibatalkan.
+/// Save As dialog. None when cancelled.
 pub unsafe fn pick_save(owner: HWND, suggested: &str) -> Option<PathBuf> {
     save_dialog(
         owner,
@@ -94,9 +94,13 @@ pub unsafe fn pick_save(owner: HWND, suggested: &str) -> Option<PathBuf> {
     )
 }
 
-/// Dialog ekspor HTML bersih.
+/// Dialog for exporting clean HTML.
 pub unsafe fn pick_export_html(owner: HWND, suggested: &str) -> Option<PathBuf> {
     save_dialog(owner, suggested, "HTML (*.html)\0*.html\0All files (*.*)\0*.*\0\0", "html")
+}
+
+pub unsafe fn pick_pdf(owner: HWND, suggested: &str) -> Option<PathBuf> {
+    save_dialog(owner, suggested, "PDF (*.pdf)\0*.pdf\0\0", "pdf")
 }
 
 unsafe fn save_dialog(owner: HWND, suggested: &str, filter_spec: &str, ext: &str) -> Option<PathBuf> {

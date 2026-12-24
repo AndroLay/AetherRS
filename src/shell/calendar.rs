@@ -1,5 +1,5 @@
-//! Sumber: w12calendar.inc:1-112 (CalFirstDow, CalToday, CalStep, CalMeasure, CalDraw, CalActivate). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
-//! Logika kisi dari crate::cal_logic (Tahap A). Pemanggil lintas owner: panel.rs (PanelMeasure, PanelContent, PanelActivate).
+//! The Calendar flyout: measuring, drawing and clicks. The grid's logic is in crate::cal_logic; panel.rs calls the
+//! functions here.
 
 use std::cell::{Cell, RefCell};
 
@@ -29,6 +29,8 @@ const FLY_CAL_H_EXPANDED: i32 = 716;
 
 const PAN_ID_CAL_DAY: i32 = 510; // 510..551 (42 grid cells)
 const PAN_ID_CAL_SYNC: i32 = 560;
+const PAN_ID_CAL_NEW: i32 = 572;
+const PAN_ID_CAL_EDIT: i32 = 573; // 573..575: the same rows, to change them
 const PAN_ID_CAL_FEEDS: i32 = 561;
 const PAN_ID_CAL_EV: i32 = 562; // 562..564 (up to 3 agenda rows)
 const PAN_ID_CAL_CLEAR_NOTIF: i32 = 566;
@@ -174,7 +176,7 @@ pub fn cal_is_today(day: &W12Day, today: (i32, i32, i32)) -> bool {
     day.in_month && (day.y, day.m, day.d) == today
 }
 
-/// LOCALE_IFIRSTDAYOFWEEK: 0 = Senin ... 6 = Minggu (sama dengan w12_month_grid).
+/// LOCALE_IFIRSTDAYOFWEEK: 0 = Monday ... 6 = Sunday (the same as w12_month_grid).
 fn cal_first_dow() -> i32 {
     let mut b = [0u16; 4];
     let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut b[..])) };
@@ -208,7 +210,7 @@ fn cal_step(delta: i32) {
     CAL_M.set(m);
 }
 
-/// Format tanggal dengan locale pengguna (GetDateFormatEx), hasil dipotong di NUL pertama.
+/// A date in the user's locale (GetDateFormatEx), cut at the first NUL.
 fn date_text(st: &SYSTEMTIME, fmt: &str, cap: usize) -> String {
     let fmt_w = to_wide_z(fmt);
     let mut out = vec![0u16; cap];
@@ -226,8 +228,8 @@ fn date_text(st: &SYSTEMTIME, fmt: &str, cap: usize) -> String {
     from_wide(&out[..end])
 }
 
-/// Ukuran flyout Kalender (mode shell). Dipanggil dari panel.rs (PanelMeasure, w12panel.inc:126) untuk PN_CAL.
-/// Widens smoothly when a notification card is expanded so full content & actions fit comfortably.
+/// The size of the Calendar flyout (shell mode). Widens smoothly when a notification card is expanded, so that its
+/// text and buttons fit comfortably.
 pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
     let work = super::monitors::target_monitor().work;
     let max_w = (work.right - work.left - s(24.0)).max(s(340.0));
@@ -258,10 +260,10 @@ fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(34.0)).clamp(sf(104.0), sf(204.0))
 }
 
-/// Menggambar flyout Kalender dan notifikasi (PN_CAL). Dipanggil dari panel.rs (PanelContent, w12panel.inc:114).
+/// Draws the Calendar and notification flyout (PN_CAL).
 pub fn cal_draw(w: f32, h: f32) {
     let lt = unsafe { GetLocalTime() };
-    // Salin warna palet dulu agar borrow PALETTE tidak dipegang saat menggambar.
+    // Copy the palette's colors first, so that PALETTE isn't borrowed while drawing.
     let (c_text, c_sub, c_sub2, c_glyph, c_line, c_chip, c_accent) = {
         let p = PALETTE.borrow();
         (p.text, p.sub, p.sub2, p.glyph, p.line, p.chip, p.accent)
@@ -488,11 +490,11 @@ pub fn cal_draw(w: f32, h: f32) {
         }
     }
 
-    // judul: tanggal hari ini memakai format locale pengguna, mis. "Kamis, 12 November"
+    // title: today's date in the user's locale, e.g. "Thursday, 12 November"
     let title = date_text(&lt, "dddd, d MMMM", 64);
     text(&title, TF_B.borrow().as_ref(), lx, sf(104.0) + dy, rx, sf(126.0) + dy, c_text, 1.0);
 
-    // bulan dan tahun yang tampil, lalu tombol ‹ ›
+    // the month and year on screen, then the ‹ › buttons
     let ms = SYSTEMTIME {
         wYear: CAL_Y.get() as u16,
         wMonth: CAL_M.get() as u16,
@@ -508,9 +510,9 @@ pub fn cal_draw(w: f32, h: f32) {
     pan_hover(rx - sf(28.0), nt, rx, nb, sf(14.0), PAN_ID_CAL_NEXT);
     glyph(0xE76C, TF_GLYPH.borrow().as_ref(), rx - sf(14.0), (nt + nb) * 0.5, sf(10.0), c_glyph, 1.0);
 
-    // header hari: urutan kolom mengikuti hari pertama minggu. 1..7 Nov 2026 = Minggu..Sabtu.
+    // day names: the order follows the first day of the week. 1..7 Nov 2026 = Sunday..Saturday.
     let first_dow = cal_first_dow();
-    let start_sun = (first_dow + 1) % 7; // basis Minggu = 0
+    let start_sun = (first_dow + 1) % 7; // from Sunday = 0
     let cw7 = (rx - lx) / 7.0;
     for c in 0..7 {
         let dn = SYSTEMTIME {
@@ -641,8 +643,15 @@ pub fn cal_draw(w: f32, h: f32) {
     } else {
         format!("{feeds} connected")
     };
-    text(&ag_title, TF_SS.borrow().as_ref(), lx, sf(416.0) + dy, rx - sf(110.0), sf(434.0) + dy, c_text, 1.0);
-    text(&badge, TF_XS.borrow().as_ref(), rx - sf(110.0), sf(417.0) + dy, rx, sf(434.0) + dy, c_sub, 1.0);
+    let edits = super::cal_sync::can_edit();
+    let badge_r = if edits { rx - sf(28.0) } else { rx };
+    text(&ag_title, TF_SS.borrow().as_ref(), lx, sf(416.0) + dy, rx - sf(138.0), sf(434.0) + dy, c_text, 1.0);
+    text(&badge, TF_XS.borrow().as_ref(), badge_r - sf(110.0), sf(417.0) + dy, badge_r, sf(434.0) + dy, c_sub, 1.0);
+    if edits {
+        let y = sf(425.0) + dy;
+        pan_hover(rx - sf(22.0), y - sf(11.0), rx, y + sf(11.0), sf(8.0), PAN_ID_CAL_NEW);
+        glyph(0xE710, TF_GLYPH_SM.borrow().as_ref(), rx - sf(11.0), y, sf(7.0), c_accent, 1.0);
+    }
 
     {
         let mut urls = CAL_EV_URLS.borrow_mut();
@@ -687,9 +696,15 @@ pub fn cal_draw(w: f32, h: f32) {
             for (idx, ev) in events.iter().take(3).enumerate() {
                 let ry = card_t + sf(5.0) + idx as f32 * row_h;
                 let has_join = ev.meeting_url.is_some();
+                let own = edits && ev.uid.starts_with("gcal:");
+                if own {
+                    pan_hover(lx + sf(4.0), ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EDIT + idx as i32);
+                }
                 if let Some(u) = &ev.meeting_url {
                     urls[idx] = u.clone();
-                    pan_hover(lx + sf(4.0), ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EV + idx as i32);
+                    // Only the button joins when the rest of the row opens the event.
+                    let l = if own { rx - sf(48.0) } else { lx + sf(4.0) };
+                    pan_hover(l, ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EV + idx as i32);
                 }
                 // Accent vertical bar
                 fill_rr(lx + sf(10.0), ry + sf(6.0), lx + sf(13.0), ry + row_h - sf(8.0), sf(1.5), c_accent, 1.0);
@@ -816,6 +831,12 @@ pub fn cal_activate(id: i32) {
                 CAL_M.set(d.m);
             }
         }
+    } else if id == PAN_ID_CAL_NEW || (PAN_ID_CAL_EDIT..PAN_ID_CAL_EDIT + 3).contains(&id) {
+        let day = (CAL_SEL_Y.get(), CAL_SEL_M.get() as u8, CAL_SEL_D.get() as u8);
+        let event = (id != PAN_ID_CAL_NEW).then(|| super::cal_sync::events_for_day(day.0, day.1, day.2).into_iter().nth((id - PAN_ID_CAL_EDIT) as usize)).flatten();
+        super::panel::panel_close();
+        super::cal_sync::edit_event(day, event);
+        return;
     } else if (PAN_ID_CAL_EV..PAN_ID_CAL_EV + 3).contains(&id) {
         let url = CAL_EV_URLS.borrow()[(id - PAN_ID_CAL_EV) as usize].clone();
         if !url.is_empty() {

@@ -1,4 +1,4 @@
-//! Port of aetherfiles.cpp:518-618 (FmWndProc) and 642-653 (FmMsgProc).
+//! Window procedures of the file manager's windows and of its hidden message window.
 //! Pattern: each branch returns Option<LRESULT>; None means DefWindowProcW. The fn bodies are already unsafe (edition 2021).
 
 use std::cell::RefCell;
@@ -304,7 +304,7 @@ fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
     }
 }
 
-/// WM_CREATE (aetherfiles.cpp:541-566): two EDITs, the default font, then fill the bar.
+/// WM_CREATE: two EDITs, the default font, then fill the bar.
 fn on_create(h: HWND) -> LRESULT {
     if fm_win_rc(h).is_none() {
         return LRESULT(-1);
@@ -454,7 +454,7 @@ pub(crate) fn post_note(frame: isize, text: String, error: bool) {
     }
 }
 
-/// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet (C++ breaks to DefWindowProc).
+/// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet.
 fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
     fm_with_win(h, |w| {
         if w.edit_brush.0.is_null() {
@@ -649,7 +649,7 @@ fn on_command(h: HWND, wp: WPARAM) {
     });
 }
 
-/// Window proc frame file manager (FmWndProc, aetherfiles.cpp:518-618).
+/// Window procedure of a file manager window.
 pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Window buttons (min/max/close) are drawn and hit-tested by DWM in the extended frame area.
     // Window button clicks are handled here (DwmDefWindowProc does not always recognize them, see caption_button_at).
@@ -785,6 +785,10 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             Some(LRESULT(0))
         }
+        crate::files::state::MSG_ENTER_FOLDER => {
+            crate::files::ctxmenu::enter_folder(h);
+            Some(LRESULT(0))
+        }
         MSG_NAV_FAILED => {
             fm_with_win(h, |w| fm_tab_navigation_failed(w, wp.0 as i32));
             Some(LRESULT(0))
@@ -883,6 +887,10 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_TIMER => Some(on_timer(h, wp)),
         // Live wallpaper / Windows theme / AetherRS Settings accent changes: re-sync adaptive accent immediately.
         0x001A | 0x0320 => {
+            // Programs opened from here get the new variables.
+            if msg == 0x001A && crate::shell::core_c4b::lparam_wstr(lp) == "Environment" {
+                crate::envs::refresh();
+            }
             fm_with_win(h, |w| {
                 crate::files::bar::fm_refresh_theme(w);
                 let _ = InvalidateRect(Some(h), None, false);
@@ -920,7 +928,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
-/// WM_COPYDATA contents from a second instance (aetherfiles.cpp:642-653 and 621-627).
+/// WM_COPYDATA contents from a second instance.
 fn on_copy_data(lp: LPARAM) -> LRESULT {
     let cds = lp.0 as *const COPYDATASTRUCT;
     if cds.is_null() {
@@ -941,7 +949,7 @@ fn on_copy_data(lp: LPARAM) -> LRESULT {
     LRESULT(1)
 }
 
-/// Window proc of the hidden message window (FmMsgProc, aetherfiles.cpp:642-653).
+/// Window procedure of the hidden message window.
 pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
         // requests from AI agents and scripts (crate::agent), else a second instance

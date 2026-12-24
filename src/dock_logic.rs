@@ -1,15 +1,13 @@
-//! Port `w12dock_logic.h` (baris 1–14): pilihan aksi Win+1..9 untuk dok (Fase 5 Task 6). Status: lengkap.
-//! Logika murni tanpa Win32; tes di `tests/dock_logic.rs`.
+//! What Win+1..9 does on the taskbar. Plain logic without Win32; tests are in `tests/dock_logic.rs`.
 
-/// Hasil `w12_dock_pick`: tanpa jendela, buka aplikasi.
+/// `w12_dock_pick`: no window, start the program.
 pub const W12DK_LAUNCH: i32 = -1;
-/// Hasil `w12_dock_pick`: satu-satunya jendela sudah aktif, minimalkan.
+/// `w12_dock_pick`: the only window is active already, minimize it.
 pub const W12DK_MINIMIZE: i32 = -2;
 
-/// `nw`: jumlah jendela aplikasi (urutan dari array jendela app); `cur`: indeks jendela
-/// yang sedang aktif, -1 bila bukan salah satunya.
-/// Hasil: indeks jendela yang diaktifkan; `W12DK_LAUNCH` bila tanpa jendela;
-/// `W12DK_MINIMIZE` bila satu-satunya jendela sudah aktif.
+/// `nw`: number of the program's windows; `cur`: index of the active one, -1 when it is none of them. Gives the index
+/// of the window to activate; `W12DK_LAUNCH` without windows; `W12DK_MINIMIZE` when the only window is active
+/// already.
 pub fn w12_dock_pick(nw: i32, cur: i32) -> i32 {
     if nw <= 0 {
         return W12DK_LAUNCH;

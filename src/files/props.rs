@@ -1,4 +1,4 @@
-//! Dolphin-style file rating and tags (2026-11-26), using the Windows properties `System.Rating` and
+//! Dolphin-style file rating and tags, using the Windows properties `System.Rating` and
 //! `System.Keywords` (same as Explorer's details pane), so they are stored inside the file and readable by other apps.
 //! Only file types with a writable property handler (JPEG, DOCX, MP3, MP4, ...) can be rated/tagged;
 //! the rest are reported as "not supported". Folders are skipped.

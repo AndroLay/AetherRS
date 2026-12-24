@@ -1,11 +1,10 @@
-//! Tes dari `tests/w12start_lists_test.cpp` (baris 1–92) untuk `aether_rs::start_lists`. Status: ditulis, belum dijalankan.
-//! Hanya fungsi murni: tidak menyentuh registry, file, atau proses. Perintah: `cargo test --test start_lists`.
+//! Tests of `aether_rs::start_lists`: pure functions, without registry, files or processes.
 use aether_rs::start_lists::{
     w12_start_build_pin_indices, w12_start_query_clear_selection, w12_start_query_insert_char,
     w12_start_query_select_all, w12_start_visible_items, AppLike, W12StartVisibleRange,
 };
 
-// Padanan `struct TestApp { int spin, pin; };`.
+// A program with only the fields the lists need.
 #[derive(Clone, Copy)]
 struct TestApp {
     spin: i32,
@@ -22,7 +21,7 @@ impl AppLike for TestApp {
     }
 }
 
-// Padanan literal `L"..."` ke buffer tetap; sisa elemen bernilai nol.
+// Text in a fixed buffer; the rest is zero.
 fn wide<const N: usize>(s: &str) -> [u16; N] {
     let mut buf = [0u16; N];
     for (dst, src) in buf.iter_mut().zip(s.encode_utf16()) {
@@ -31,7 +30,7 @@ fn wide<const N: usize>(s: &str) -> [u16; N] {
     buf
 }
 
-// Isi buffer sampai NUL pertama, seperti `wcscmp` pada C++.
+// The buffer's content up to its first NUL.
 fn cstr(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
@@ -41,7 +40,6 @@ fn range(first: i32, last: i32) -> W12StartVisibleRange {
     W12StartVisibleRange { first, last }
 }
 
-// Padanan `TestExplicitOrderKeepsDuplicateRanksStable`.
 #[test]
 fn explicit_order_keeps_duplicate_ranks_stable() {
     let apps = [
@@ -60,7 +58,6 @@ fn explicit_order_keeps_duplicate_ranks_stable() {
     assert_eq!(out, [1, 2, 3]);
 }
 
-// Padanan `TestSparseOrdersAndLimit`.
 #[test]
 fn sparse_orders_and_limit() {
     let apps = [
@@ -76,7 +73,6 @@ fn sparse_orders_and_limit() {
     assert_eq!(out, [1, 2]);
 }
 
-// Padanan `TestDockFallbackKeepsLeftThenRight`.
 #[test]
 fn dock_fallback_keeps_left_then_right() {
     let apps = [
@@ -92,7 +88,6 @@ fn dock_fallback_keeps_left_then_right() {
     assert_eq!(out, [1, 3, 0]);
 }
 
-// Padanan `TestNoPinsReturnsEmpty`.
 #[test]
 fn no_pins_returns_empty() {
     let apps = [TestApp { spin: 0, pin: -1 }; 3];
@@ -100,7 +95,6 @@ fn no_pins_returns_empty() {
     assert_eq!(w12_start_build_pin_indices(&apps, 3, 3, &mut out), 0);
 }
 
-// Padanan `TestSelectAllQueryTypingReplacesSelection`.
 #[test]
 fn select_all_query_typing_replaces_selection() {
     let mut query = wide::<8>("alpha");
@@ -117,7 +111,6 @@ fn select_all_query_typing_replaces_selection() {
     assert_eq!(query[0], 0);
 }
 
-// Padanan `TestAllAppsVisibleRangeIsVirtualized`.
 #[test]
 fn all_apps_visible_range_is_virtualized() {
     assert_eq!(w12_start_visible_items(100, 0, 40, 100), range(0, 3));

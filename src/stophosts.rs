@@ -1,32 +1,31 @@
-//! Port `w12stophosts.h` (baris 1–126): whitelist host Windows yang boleh dihentikan, parser `stopHosts=`, dan backoff
-//! 10 menit. Status: lengkap. Tanpa API Windows (pemindaian proses dan TerminateProcess ada di `w12stophosts.inc`).
-//! Tes di `tests/stophosts.rs` memakai data in-memory. Nama kanonik dikembalikan sebagai `&str` (ASCII).
+//! Windows processes that may be ended, the parser of `stopHosts=`, and a 10-minute back-off. No Windows API here
+//! (that is in stophosts_ui.rs). Tests are in `tests/stophosts.rs`.
 
-/// Jumlah nama di whitelist (`W12STOP_COUNT`). Tipe `usize` karena dipakai sebagai ukuran array.
+/// Number of names in the whitelist (`usize`, because it is an array length).
 pub const W12STOP_COUNT: usize = 7;
-/// Jumlah kemunculan yang dicatat per nama (`W12STOP_LIMIT`). Tipe `usize` karena dipakai sebagai ukuran array.
+/// How many appearances are remembered per name (`usize`, because it is an array length).
 pub const W12STOP_LIMIT: usize = 3;
 
 pub const W12STOP_SKIP: i32 = 0;
 pub const W12STOP_TERMINATE: i32 = 1;
 pub const W12STOP_DISABLE: i32 = 2;
 
-/// Jendela backoff 10 menit dalam milidetik (`W12STOP_WINDOW_MS`).
+/// The back-off window: 10 minutes in milliseconds.
 pub const W12STOP_WINDOW_MS: u64 = 10 * 60 * 1000;
 
-/// Daftar yang diizinkan. Nama di luar daftar tidak pernah diterminasi, apa pun isi `settings.ini`.
+/// The names allowed. Anything else is never ended, whatever `settings.ini` says.
 pub const W12_STOP_NAME_TABLE: [&str; W12STOP_COUNT] = [
     "SearchHost.exe",
     "StartMenuExperienceHost.exe",
     "ShellHost.exe",
     "ShellExperienceHost.exe",
-    // 2026-11-18 (permintaan pengguna: tetap mati): proses latar yang menyala lagi sendiri.
+    // background processes that start again by themselves.
     "CrossDeviceResume.exe",
     "AppActions.exe",
     "SDXHelper.exe",
 ];
 
-/// Huruf ASCII A..Z menjadi a..z; unit lain tidak diubah (`W12StopLower`).
+/// ASCII A..Z become a..z; other units stay the same.
 pub fn w12_stop_lower(c: u16) -> u16 {
     if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) {
         c + u16::from(b'a' - b'A')
@@ -35,13 +34,13 @@ pub fn w12_stop_lower(c: u16) -> u16 {
     }
 }
 
-/// Memotong `s` di NUL pertama (atau akhir slice), meniru string ber-NUL di C.
+/// Cuts `s` at its first NUL (or the end of the slice).
 fn until_nul(s: &[u16]) -> &[u16] {
     let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
     &s[..end]
 }
 
-/// Menghapus spasi dan tab di kedua ujung (bagian dari `W12StopParse`).
+/// Removes spaces and tabs at both ends.
 fn trim_blank(s: &[u16]) -> &[u16] {
     let is_blank = |c: u16| c == u16::from(b' ') || c == u16::from(b'\t');
     let start = s.iter().position(|&c| !is_blank(c)).unwrap_or(s.len());
@@ -49,7 +48,7 @@ fn trim_blank(s: &[u16]) -> &[u16] {
     &s[start..end]
 }
 
-/// Perbandingan tanpa membedakan huruf (ASCII) antara `a` (UTF-16, dipotong di NUL) dan `b` (`W12StopEqualI`).
+/// Compares `a` (UTF-16, cut at NUL) with `b`, ASCII case ignored.
 pub fn w12_stop_equal_i(a: &[u16], b: &str) -> bool {
     until_nul(a)
         .iter()
@@ -58,7 +57,7 @@ pub fn w12_stop_equal_i(a: &[u16], b: &str) -> bool {
         .eq(b.encode_utf16().map(w12_stop_lower))
 }
 
-/// Indeks whitelist untuk nama exe (tanpa membedakan huruf). `-1` bila kosong atau tidak diizinkan (`W12StopIndex`).
+/// The whitelist index of an exe name (case ignored). `-1` when it is empty or not allowed.
 pub fn w12_stop_index(name: &[u16]) -> i32 {
     let name = until_nul(name);
     if name.is_empty() {
@@ -72,21 +71,21 @@ pub fn w12_stop_index(name: &[u16]) -> i32 {
     -1
 }
 
-/// Nama termasuk whitelist (`W12StopAllowed`).
+/// Is the name in the whitelist?
 pub fn w12_stop_allowed(name: &[u16]) -> bool {
     w12_stop_index(name) >= 0
 }
 
-/// Nama kanonik (ejaan whitelist) untuk indeks; `None` bila di luar rentang (`W12StopName`).
+/// The name as written in the whitelist; `None` out of range.
 pub fn w12_stop_name(idx: i32) -> Option<&'static str> {
     usize::try_from(idx)
         .ok()
         .and_then(|i| W12_STOP_NAME_TABLE.get(i).copied())
 }
 
-/// Mengurai nilai `stopHosts=` (dipisah koma atau titik koma; spasi dan tab di sekitar nama diabaikan).
-/// `out` berisi indeks whitelist tanpa duplikat, urutan kemunculan. Entri kosong diabaikan. Entri di luar whitelist
-/// (atau 64 unit ke atas) dihitung di `rejected`. Mengembalikan jumlah indeks yang diterima (`W12StopParse`).
+/// Parses `stopHosts=` (separated by commas or semicolons; spaces and tabs around names are ignored). `out` gets
+/// whitelist indices without duplicates, in order. Empty entries are ignored; entries not in the whitelist (or with
+/// 64 units or more) are counted in `rejected`. Gives the number of accepted names.
 pub fn w12_stop_parse(value: &[u16], out: &mut [i32; W12STOP_COUNT], rejected: Option<&mut i32>) -> i32 {
     let mut n = 0usize;
     let mut rej = 0i32;
@@ -95,7 +94,7 @@ pub fn w12_stop_parse(value: &[u16], out: &mut [i32; W12STOP_COUNT], rejected: O
         if tok.is_empty() {
             continue;
         }
-        // C: `tok[64]` memuat paling banyak 63 unit dan NUL. Token yang lebih panjang ditolak.
+        // A name has at most 63 units. Longer ones are refused.
         let idx = if tok.len() >= 64 { -1 } else { w12_stop_index(tok) };
         if idx < 0 {
             rej += 1;
@@ -112,8 +111,8 @@ pub fn w12_stop_parse(value: &[u16], out: &mut [i32; W12STOP_COUNT], rejected: O
     n as i32
 }
 
-/// Status backoff per nama. Setiap kemunculan dalam jendela 10 menit dicatat. Kemunculan ke-3 dalam jendela
-/// menonaktifkan nama (`DISABLE`, tidak diterminasi). Nama nonaktif selalu `SKIP` sampai `w12_stop_reset`.
+/// The back-off per name. Every appearance within 10 minutes is remembered. The third one switches the name off
+/// (`DISABLE`, not ended). It stays `SKIP` until `w12_stop_reset`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12StopState {
     pub at: [[u64; W12STOP_LIMIT]; W12STOP_COUNT],
@@ -121,12 +120,12 @@ pub struct W12StopState {
     pub off: [bool; W12STOP_COUNT],
 }
 
-/// Mengosongkan status backoff (`W12StopReset`).
+/// Clears the back-off.
 pub fn w12_stop_reset(s: &mut W12StopState) {
     *s = W12StopState::default();
 }
 
-/// Keputusan untuk satu kemunculan nama `idx` pada waktu `now_ms` (ms, monoton) (`W12StopDecide`).
+/// What to do about one appearance of `idx` at `now_ms` (monotonic ms).
 pub fn w12_stop_decide(s: &mut W12StopState, idx: i32, now_ms: u64) -> i32 {
     if idx < 0 || (idx as usize) >= W12STOP_COUNT {
         return W12STOP_SKIP;

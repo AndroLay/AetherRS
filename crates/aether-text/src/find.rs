@@ -1,31 +1,30 @@
-//! Status pencarian dan ganti (Ctrl+F / Ctrl+H): kueri, kolom ganti, daftar kecocokan, dan kecocokan aktif.
-//! Pencocokan tidak peka huruf besar-kecil, per baris, dan tidak tumpang-tindih.
-//! Posisi memakai `Pos` (kolom dalam offset byte).
+//! Find and replace (Ctrl+F / Ctrl+H): the query, the replacement, the matches and the current match. Matching
+//! ignores case, works per line, and matches don't overlap. Positions are `Pos` (byte columns).
 #![allow(dead_code)]
 
 use crate::buffer::Pos;
 
-/// Status satu pill pencarian. `refresh` menghitung ulang kecocokan bila kueri atau teks berubah.
+/// The state of the search bar. `refresh` finds the matches again when the query or the text changed.
 #[derive(Default)]
 pub struct Find {
-    /// Pill sedang tampil.
+    /// The search bar is open.
     pub open: bool,
-    /// Baris ganti ikut tampil.
+    /// The replace row is open too.
     pub replace: bool,
-    /// Fokus di kolom ganti, bukan kolom kueri.
+    /// Focus is in the replace field, not in the query.
     pub focus_repl: bool,
     /// Match case, and whole words only.
     pub case: bool,
     pub word: bool,
     pub query: String,
     pub repl: String,
-    /// Kecocokan terurut dari atas ke bawah sebagai (awal, akhir eksklusif).
+    /// Matches from top to bottom as (start, end exclusive).
     pub matches: Vec<(Pos, Pos)>,
-    /// Indeks kecocokan aktif di `matches`.
+    /// Index of the current match in `matches`.
     pub cur: usize,
-    /// Versi buffer saat `matches` terakhir dihitung.
+    /// The buffer's version when `matches` was last worked out.
     pub ver: u64,
-    /// Perlu dihitung ulang pada pemakaian berikutnya.
+    /// Has to be worked out again on the next use.
     pub stale: bool,
 }
 
@@ -34,20 +33,20 @@ impl Find {
         Find::default()
     }
 
-    /// Ctrl+F: buka pill dengan fokus di kolom kueri.
+    /// Ctrl+F: opens the bar with focus in the query.
     pub fn open_find(&mut self) {
         self.open = true;
         self.focus_repl = false;
         self.stale = true;
     }
 
-    /// Ctrl+H: buka pill beserta baris ganti.
+    /// Ctrl+H: opens the bar with the replace row.
     pub fn open_replace(&mut self) {
         self.open_find();
         self.replace = true;
     }
 
-    /// Tutup pill dan lepas hasil pencarian.
+    /// Closes the bar and drops the results.
     pub fn close(&mut self) {
         self.open = false;
         self.replace = false;
@@ -57,25 +56,25 @@ impl Find {
         self.stale = true;
     }
 
-    /// Tampilkan atau sembunyikan baris ganti.
+    /// Shows or hides the replace row.
     pub fn toggle_replace(&mut self) {
         self.replace = !self.replace;
         self.focus_repl = false;
     }
 
-    /// Tab: pindah fokus antara kolom kueri dan ganti. Hanya berlaku saat baris ganti tampil.
+    /// Tab: moves focus between query and replacement. Only when the replace row is open.
     pub fn switch_field(&mut self) {
         if self.replace {
             self.focus_repl = !self.focus_repl;
         }
     }
 
-    /// Tandai hasil lama. Dipanggil saat tab berganti.
+    /// Marks the results as old. Called when the tab changes.
     pub fn mark_stale(&mut self) {
         self.stale = true;
     }
 
-    /// Hitung ulang kecocokan bila ditandai stale atau versi buffer berubah.
+    /// Finds the matches again when they are stale or the buffer changed.
     pub fn refresh(&mut self, lines: &[String], ver: u64) {
         if !self.stale && self.ver == ver {
             return;
@@ -88,12 +87,12 @@ impl Find {
         self.stale = false;
     }
 
-    /// Pilih kecocokan pertama di atau setelah `caret`; bila tidak ada, kembali ke yang pertama.
+    /// Picks the first match at or after `caret`; the very first one when there is none.
     pub fn first_from(&mut self, caret: Pos) {
         self.cur = self.matches.iter().position(|&(s, _)| s >= caret).unwrap_or(0);
     }
 
-    /// Pindah ke kecocokan berikutnya (`fwd`) atau sebelumnya, berputar di ujung.
+    /// Goes to the next (`fwd`) or previous match, wrapping around at the ends.
     pub fn step(&mut self, fwd: bool) {
         let n = self.matches.len();
         if n > 0 {
@@ -105,13 +104,13 @@ impl Find {
         }
     }
 
-    /// Kecocokan aktif, bila ada.
+    /// The current match, if any.
     pub fn current(&self) -> Option<(Pos, Pos)> {
         self.matches.get(self.cur).copied()
     }
 
-    /// Sisipkan teks (ketikan atau tempelan) ke kolom yang fokus. Karakter kontrol dibuang.
-    /// Mengembalikan true bila kueri berubah.
+    /// Inserts typed or pasted text into the focused field. Control characters are dropped. True when the query
+    /// changed.
     pub fn insert(&mut self, s: &str) -> bool {
         let clean: String = s.chars().filter(|c| !c.is_control()).collect();
         if clean.is_empty() {
@@ -126,7 +125,7 @@ impl Find {
         }
     }
 
-    /// Backspace di kolom yang fokus. Mengembalikan true bila kueri berubah.
+    /// Backspace in the focused field. True when the query changed.
     pub fn backspace(&mut self) -> bool {
         if self.focus_repl {
             self.repl.pop();
@@ -139,7 +138,7 @@ impl Find {
         }
     }
 
-    /// Label hasil di pill: "2 of 5", "No results", atau kosong bila kueri kosong.
+    /// The result label: "2 of 5", "No results", or nothing for an empty query.
     pub fn count_label(&self) -> String {
         if self.query.is_empty() {
             String::new()
@@ -151,7 +150,7 @@ impl Find {
     }
 }
 
-/// Semua kecocokan `want` di `lines`. Tidak peka huruf besar-kecil, per baris, tidak tumpang-tindih.
+/// Every match of `want` in `lines`. Ignores case, per line, without overlaps.
 pub fn find_all(lines: &[String], want: &str, case: bool, word: bool) -> Vec<(Pos, Pos)> {
     let fold = |c: char| if case { c } else { lower(c) };
     let needle: Vec<char> = want.chars().map(fold).collect();
@@ -161,7 +160,7 @@ pub fn find_all(lines: &[String], want: &str, case: bool, word: bool) -> Vec<(Po
         return out;
     }
     for (li, line) in lines.iter().enumerate() {
-        // Offset byte dan huruf kecil untuk tiap karakter baris.
+        // Byte offset and lower-case form of every character of the line.
         let hay: Vec<(usize, char)> = line.char_indices().map(|(i, c)| (i, fold(c))).collect();
         let mut i = 0;
         while i + needle.len() <= hay.len() {
@@ -185,7 +184,7 @@ pub fn find_all(lines: &[String], want: &str, case: bool, word: bool) -> Vec<(Po
     out
 }
 
-/// Huruf kecil satu karakter. Ekspansi multi-karakter tidak dipakai.
+/// Lower case of one character. Expansions to several characters are not used.
 fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }

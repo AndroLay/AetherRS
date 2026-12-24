@@ -1,7 +1,6 @@
-//! Port `w12cal_logic.h` (baris 1–40): logika murni kalender flyout (Fase 7 Task 1). Status: lengkap.
-//! Tanpa WinAPI; tes di `tests/cal_logic.rs`. Nama struct `W12Day` dipertahankan, fungsi `W12*` menjadi `w12_*`.
+//! The calendar flyout's plain logic. No Windows API; tests are in `tests/cal_logic.rs`.
 
-/// Satu sel kisi kalender. `in_month` false bila sel berisi hari dari bulan sebelum/sesudahnya.
+/// One cell of the calendar grid. `in_month` is false for days of the month before or after.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12Day {
     pub y: i32,
@@ -11,15 +10,15 @@ pub struct W12Day {
 }
 
 const DAYS_IN_MONTH: [i32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-/// Offset bulan untuk algoritma Sakamoto (indeks 0 = Januari).
+/// Month offsets for Sakamoto's algorithm (index 0 = January).
 const SAKAMOTO: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
 
-/// Tahun kabisat Gregorian.
+/// Gregorian leap year.
 pub fn w12_is_leap(y: i32) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
 
-/// Jumlah hari dalam bulan (1..12). Bulan di luar rentang -> 0.
+/// Days in a month (1..12). A month outside that range gives 0.
 pub fn w12_days_in_month(year: i32, month: i32) -> i32 {
     if !(1..=12).contains(&month) {
         return 0;
@@ -31,8 +30,8 @@ pub fn w12_days_in_month(year: i32, month: i32) -> i32 {
     }
 }
 
-/// Hari dalam minggu untuk tanggal Gregorian (algoritma Sakamoto): 0 = Minggu … 6 = Sabtu.
-/// `m` di luar 1..12 tidak terdefinisi di C (akses di luar batas); port memakai offset 0 agar tidak panik.
+/// Weekday of a Gregorian date (Sakamoto's algorithm): 0 = Sunday … 6 = Saturday. An `m` outside 1..12 uses offset 0
+/// instead of panicking.
 pub fn w12_day_of_week(y: i32, m: i32, d: i32) -> i32 {
     let y = if m < 3 { y - 1 } else { y };
     let t = usize::try_from(m - 1)
@@ -43,12 +42,12 @@ pub fn w12_day_of_week(y: i32, m: i32, d: i32) -> i32 {
     (y + y / 4 - y / 100 + y / 400 + t + d) % 7
 }
 
-/// Isi kisi 6x7 (42 sel) untuk bulan (`year`, `month`). `first_dow` seperti LOCALE_IFIRSTDAYOFWEEK:
-/// 0 = Senin … 6 = Minggu. Sel di luar bulan diisi hari dari bulan sebelum/sesudahnya dengan `in_month` = false.
+/// Fills the 6x7 grid (42 cells) of a month (`year`, `month`). `first_dow` is like LOCALE_IFIRSTDAYOFWEEK: 0 = Monday
+/// … 6 = Sunday. Cells outside the month hold the days before or after it, with `in_month` = false.
 pub fn w12_month_grid(year: i32, month: i32, first_dow: i32, out: &mut [W12Day; 42]) {
-    let first = w12_day_of_week(year, month, 1); // 0 = Minggu
-    let start_sun = (first_dow + 1) % 7; // ubah ke basis Minggu = 0
-    let lead = (first - start_sun + 7) % 7; // jumlah sel sebelum tanggal 1
+    let first = w12_day_of_week(year, month, 1); // 0 = Sunday
+    let start_sun = (first_dow + 1) % 7; // change to Sunday = 0
+    let lead = (first - start_sun + 7) % 7; // cells before the 1st
     let dim = w12_days_in_month(year, month);
 
     let (mut py, mut pm) = (year, month - 1);

@@ -1,8 +1,9 @@
-//! Palet warna Dark Mica, Light Mica, dan Custom. Semua warna berformat 0xRRGGBB.
+//! The palettes of Dark Mica, Light Mica and Custom. Every color is 0xRRGGBB.
 use crate::notepad::config::{Config, ThemeKind};
 use crate::notepad::gfx::{lum, mix};
 
-/// Warna UI. Nilai turunan (current, hover, dst.) dihitung di `Theme::new`.
+/// UI colors. Derived values (current, hover, etc.) are worked out in `Theme::new`.
+#[derive(Clone)]
 pub struct Theme {
     pub dark: bool,
     pub editor_bg: u32,
@@ -32,7 +33,7 @@ pub struct Theme {
     pub sel: u32,
 }
 
-/// Palet dasar untuk satu mode gelap/terang.
+/// The base palette of dark or light mode.
 struct Pal {
     title: u32,
     tab_on: u32,
@@ -115,7 +116,7 @@ const LIGHT: Pal = Pal {
 };
 
 impl Theme {
-    /// Bangun palet dari konfigurasi. Mode Custom memakai warna editor dan preview dari file.
+    /// Builds the palette from the settings. Custom uses the editor and preview colors from the file.
     pub fn new(cfg: &Config) -> Theme {
         let dark = match cfg.theme {
             ThemeKind::Auto => crate::app_frame::want_dark(),

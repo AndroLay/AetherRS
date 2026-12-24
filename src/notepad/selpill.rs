@@ -1,14 +1,14 @@
-//! Pill format mengambang di atas seleksi di editor: B, I, H, </>.
-//! Muncul bila ada seleksi multi-karakter. Diletakkan di atas awal seleksi; bila tidak muat, di bawahnya.
-//! Hit: `Hit::Fmt(k)` dengan k sama seperti tombol bilah perintah (0 tebal, 1 miring, 2 judul, 3 kode).
+//! Format bar floating above a selection in the editor: B, I, H, </>. It appears for a selection of several
+//! characters, above its start, or below when there is no room. Hits: `Hit::Fmt(k)`, k as in the command bar (0 bold,
+//! 1 italic, 2 heading, 3 code).
 #![allow(dead_code)]
 
 use crate::notepad::gfx::{px, Ctx, Hit, R};
 
-/// Flag DrawText: tengah, tengah vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 
-/// Label tombol dan gaya hurufnya: (teks, tebal, miring).
+/// Label and style of each button: (text, bold, italic).
 const BTNS: [(&str, bool, bool); 7] = [
     ("B", true, false),
     ("I", false, true),
@@ -19,8 +19,8 @@ const BTNS: [(&str, bool, bool); 7] = [
     ("\u{2022}", false, false),
 ];
 
-/// Gambar pill. `anchor` = garis vertikal kecil di awal seleksi (x, atas baris, bawah baris).
-/// `bounds` = area editor; pill tidak keluar dari area ini.
+/// Draws the bar. `anchor` = a short vertical line at the start of the selection (x, top and bottom of the line).
+/// `bounds` = the editor's area; the bar stays inside it.
 pub fn paint(cx: &mut Ctx, bounds: R, anchor: R, face: &str, base: i32, hover: Option<Hit>) {
     let dpi = cx.dpi;
     let bw = px(dpi, 30);
@@ -29,7 +29,7 @@ pub fn paint(cx: &mut Ctx, bounds: R, anchor: R, face: &str, base: i32, hover: O
     let gap = px(dpi, 6);
     let w = bw * BTNS.len() as i32 + pad * 2;
 
-    // Di atas seleksi bila muat; jika tidak, di bawahnya.
+    // Above the selection when it fits, otherwise below it.
     let mut top = anchor.t - h - gap;
     if top < bounds.t + gap {
         top = anchor.b + gap;

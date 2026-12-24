@@ -365,7 +365,7 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
     }
 }
 
-// ---- panel Pratinjau / Detail ----
+// ---- Preview / Details pane ----
 
 static PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
 static PANE_DETAILS: AtomicBool = AtomicBool::new(false);
@@ -425,7 +425,15 @@ struct FmPickFilter;
 
 impl windows::Win32::UI::Shell::ICommDlgBrowser_Impl for FmPickFilter_Impl {
     fn OnDefaultCommand(&self, ppshv: windows::core::Ref<windows::Win32::UI::Shell::IShellView>) -> windows::core::Result<()> {
-        // Enter or double-click: files go to the waiting app; S_FALSE lets the view open a folder itself.
+        // Enter or double-click: a folder opens in this window, files go to the waiting app.
+        if let Ok(sv) = ppshv.ok() {
+            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
+            // SAFETY: the view's own window and the frame around it.
+            let frame = unsafe { sv.GetWindow().map(|v| GetAncestor(v, GA_ROOT)) };
+            if frame.is_ok_and(|f| crate::files::ctxmenu::ask_enter_folder(f, sv)) {
+                return Ok(());
+            }
+        }
         let files: Vec<String> = ppshv
             .ok()
             .and_then(|v| v.cast::<IFolderView2>())
@@ -824,7 +832,7 @@ fn sep(menu: HMENU) {
     let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-// ---- Explorer contextual commands (2026-11-24): Undo, Share, ZIP, Extract, background, rotate ----
+// ---- Explorer contextual commands: Undo, Share, ZIP, Extract, background, rotate ----
 
 /// File paths of the selected items (unquoted). Items without a path (virtual) are skipped.
 /// Read the folder again (the file type filter changed).
@@ -880,65 +888,19 @@ pub(crate) fn undo(w: &mut FmWin) {
     }
 }
 
-/// Compress to ZIP like Explorer: create an empty .zip in the active folder, then drop the selection onto the compressed folder
-/// (the built-in Windows ZIP handler copies with its own progress dialog).
+/// Pack what is selected into a ZIP file beside it.
 fn compress_zip(w: &mut FmWin) {
-    use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_COPY};
-    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, BHID_DataObject, BHID_SFUIObject};
-    let dir = cur_path(w);
-    let paths = selected_paths(w);
-    if dir.is_empty() || paths.is_empty() {
+    let paths: Vec<std::path::PathBuf> = selected_paths(w).into_iter().map(Into::into).collect();
+    if paths.is_empty() {
         fm_status(w, "Select files or folders in a normal folder first", true);
         return;
     }
-    let base = if paths.len() == 1 {
-        let p = std::path::Path::new(&paths[0]);
-        p.file_stem().or_else(|| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-    } else {
-        std::path::Path::new(&dir).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Archive".into())
-    };
-    let mut zip = std::path::Path::new(&dir).join(format!("{base}.zip"));
-    let mut k = 2;
-    while zip.exists() {
-        zip = std::path::Path::new(&dir).join(format!("{base} ({k}).zip"));
-        k += 1;
-    }
-    // Empty ZIP archive = only the end of central directory record.
-    let mut empty = vec![0x50u8, 0x4B, 0x05, 0x06];
-    empty.resize(22, 0);
-    if std::fs::write(&zip, &empty).is_err() {
-        fm_status(w, "A ZIP file cannot be created here", true);
-        return;
-    }
-    let zip_s = zip.to_string_lossy().into_owned();
-    let ok = (|| -> Option<()> {
-        let fv = folder_view(w)?;
-        let arr: IShellItemArray = unsafe { fv.GetSelection(false) }.ok()?;
-        let data: IDataObject = unsafe { arr.BindToHandler(None::<&IBindCtx>, &BHID_DataObject) }.ok()?;
-        let zw = to_wide_z(&zip_s);
-        let item: IShellItem = unsafe { SHCreateItemFromParsingName(pcw(&zw), None::<&IBindCtx>) }.ok()?;
-        let dt: IDropTarget = unsafe { item.BindToHandler(None::<&IBindCtx>, &BHID_SFUIObject) }.ok()?;
-        let pt = windows::Win32::Foundation::POINTL { x: 0, y: 0 };
-        let mut eff = DROPEFFECT_COPY;
-        unsafe {
-            dt.DragEnter(&data, MODIFIERKEYS_FLAGS(0), pt, &mut eff).ok()?;
-            eff = DROPEFFECT_COPY;
-            dt.Drop(&data, MODIFIERKEYS_FLAGS(0), pt, &mut eff).ok()?;
-        }
-        Some(())
-    })()
-    .is_some();
-    if ok {
-        fm_status(w, &format!("Compressing to {}", zip.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()), false);
-    } else {
-        let _ = std::fs::remove_file(&zip);
-        fm_status(w, "ZIP compression failed", true);
-    }
+    let frame = w.h.0 as isize;
+    crate::files::archive::compress(crate::files::archive::Kind::Zip, paths, move |t, bad| crate::files::wndproc::post_note(frame, t, bad));
 }
 
 // "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
-// ---- Recycle Bin (2026-12-13): Restore selected / Restore all / Empty, like Windows 11 Explorer ----
+// ---- Recycle Bin: Restore selected / Restore all / Empty, like Windows 11 Explorer ----
 
 const RECYCLE_BIN_PARSE: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
@@ -1114,7 +1076,12 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         20 => undo(w),
         21 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.ModernShare")),
         22 => compress_zip(w),
-        23 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("extract")),
+        23 => {
+            let frame = w.h.0 as isize;
+            if let Some(p) = selected_paths(w).into_iter().next() {
+                crate::files::archive::extract(p.into(), move |t, bad| crate::files::wndproc::post_note(frame, t, bad));
+            }
+        }
         24 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("setdesktopwallpaper")),
         25 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.rotateright")),
         26 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("Windows.rotateleft")),
@@ -1247,7 +1214,7 @@ pub(crate) fn term_follow(w: &mut FmWin) {
     }
 }
 
-/// The terminal panel shell changed folders (cd, z, Set-Location): File Explorer follows (2026-11-19).
+/// The terminal panel shell changed folders (cd, z, Set-Location): File Explorer follows.
 /// Focus stays in the terminal so the user can keep typing.
 pub(crate) fn term_cwd(w: &mut FmWin, path: &str) {
     if w.term.0.is_null() || !w.term_on {

@@ -1,4 +1,4 @@
-//! Custom service menu like Dolphin's "service menus" (2026-11-26).
+//! Custom service menu like Dolphin's "service menus".
 //!
 //! Defined in settings.ini (exe folder), one line per service:
 //! ```ini

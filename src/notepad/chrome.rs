@@ -1,5 +1,5 @@
-//! Bilah judul (ikon, tab, tombol jendela), bilah perintah berikon, dan bilah status.
-//! `layout` membagi jendela klien menjadi area. Setiap bagian mendaftarkan hit-nya sendiri.
+//! Title bar (icon, tabs, window buttons), command bar with icons, and status bar. `layout` divides the client area.
+//! Every part registers its own hits.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -7,38 +7,38 @@ use windows_sys::Win32::Graphics::Gdi::HFONT;
 use crate::notepad::gfx::{mix, px, Ctx, Hit, R};
 use crate::notepad::icons::{self, Kind};
 
-/// Flag DrawText: kiri, tengah vertikal, satu baris, tanpa awalan '&'.
+/// DrawText flags: left, vertically centered, one line, no '&' prefix.
 const LEFT_VC: u32 = 4 | 32 | 2048;
-/// Flag DrawText: tengah, tengah vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
-/// Flag DrawText: kanan, tengah vertikal, satu baris.
+/// DrawText flags: right, vertically centered, one line.
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
 /// Flag DT_END_ELLIPSIS.
 const ELLIPSIS: u32 = 32768;
-/// Warna tombol tutup jendela saat disorot.
+/// Color of the window's close button under the pointer.
 const CLOSE_HOT: u32 = 0xC42B1C;
 
-/// Area utama jendela. Dihitung ulang setiap paint dan setiap ukuran berubah.
+/// The window's main areas. Worked out again on every paint and resize.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Geo {
     pub title: R,
     pub cmd: R,
     pub content: R,
     pub status: R,
-    /// Pane editor. Bila preview mati, ini kolom teks yang dipusatkan.
+    /// Editor pane. Without a preview this is the centered text column.
     pub editor: R,
-    /// Pane preview. Kosong bila preview mati.
+    /// Preview pane. Empty when the preview is off.
     pub preview: R,
-    /// Pemisah 1 px antara editor dan preview. Kosong bila preview mati.
+    /// The 1 px line between editor and preview. Empty when the preview is off.
     pub divider: R,
 }
 
-/// Hitung area jendela untuk klien `w` x `h`. `bars` = bilah perintah tampil (tidak di Settings).
-/// `split` = persen lebar editor saat preview tampil (20..=80).
-/// `compact` = bilah judul 38 px yang memuat menu dan format; bilah perintah terpisah dihilangkan.
+/// Works out the areas for a client of `w` x `h`. `bars` = the command bar is shown (not in Settings). `split` = the
+/// editor's width in percent with a preview (20..=80). `compact` = a 38 px title bar that also holds the menus and
+/// format buttons; there is no separate command bar.
 pub fn layout(w: i32, h: i32, dpi: u32, bars: bool, status: bool, preview: bool, split: i32, compact: bool) -> Geo {
     let p = |v: i32| px(dpi, v);
-    // Mode klasik: bilah tab lebih tinggi agar tab terlihat jelas, bilah menu di bawahnya lebih pendek.
+    // Classic mode: a taller tab bar, so that tabs are easy to see, and a lower menu bar below it.
     let tb = if compact { p(38) } else { p(44) };
     let cb = if bars && !compact { p(30) } else { 0 };
     let sb = if bars && status { p(24) } else { 0 };
@@ -66,23 +66,23 @@ pub fn layout(w: i32, h: i32, dpi: u32, bars: bool, status: bool, preview: bool,
     }
 }
 
-/// Persegi bujursangkar berpusat di `r` dengan sisi `s`.
+/// A square with side `s`, centered in `r`.
 fn sq(r: R, s: i32) -> R {
     let cx = (r.l + r.r) / 2;
     let cy = (r.t + r.b) / 2;
     R::at(cx - s / 2, cy - s / 2, s, s)
 }
 
-/// Latar membulat untuk tombol yang sedang disorot.
+/// Rounded background of the button under the pointer.
 fn hover_fill(cx: &Ctx, r: R, on: bool, c: u32) {
     if on {
         cx.cv.round(r, px(cx.dpi, 6), c);
     }
 }
 
-/// Bilah judul: ikon, nama aplikasi, tab, tombol "+", dan tombol jendela.
-/// `tabs` berisi label setiap tab (sudah termasuk penanda belum tersimpan). `active` = indeks tab aktif.
-/// `cmd` = `Some(mode)` bila grup perintah (menu, format, mode) ditampilkan inline di bilah ini (mode compact).
+/// Title bar: icon, app name, tabs, the "+" button and the window buttons. `tabs` holds the label of each tab (with
+/// its unsaved mark). `active` = index of the active tab. `cmd` = `Some(mode)` when the commands (menus, format,
+/// mode) are shown inside this bar (compact mode).
 pub fn paint_title(
     cx: &mut Ctx,
     t: R,
@@ -130,7 +130,7 @@ pub fn paint_title(
         } else {
             th.tab_off
         };
-        // Sudut bawah dibuat tegak agar menyatu dengan bilah perintah di bawahnya.
+        // The lower corners are square, so that the tab joins the command bar below it.
         cx.cv.round(r, p(8), fill);
         cx.cv.fill(R::new(r.l, r.b - p(8), r.r, r.b), fill);
         cx.hit(r, Hit::Tab(i));
@@ -172,12 +172,11 @@ pub fn paint_title(
     cx.hit(cl, Hit::Close);
 }
 
-/// Grup perintah: menu berikon (File, Edit, View), tombol format, tombol mode, dan gear.
-/// Latar tidak digambar di sini; pemanggil yang mengisinya. `r` menentukan tinggi dan posisi vertikal.
-/// Mulai dari `x0`. `inline_gear` = gear diletakkan tepat setelah tombol mode (mode compact).
-/// Bila tidak inline, gear di tepi kanan `r`. Mengembalikan koordinat x kanan dari elemen terakhir.
-/// `mono` = font untuk tombol `</>`.
-/// `mode`: 0 editor, 1 preview, 2 split. Tombol mode menampilkan mode aktif; klik berpindah ke berikutnya.
+/// The commands: menus with icons (File, Edit, View), format buttons, mode button and gear. The caller draws the
+/// background. `r` gives height and vertical position. Starts at `x0`. `inline_gear` = the gear follows right after
+/// the mode button (compact mode); otherwise it is at the right edge of `r`. Gives the x after the last element.
+/// `mono` = font of the `</>` button. `mode`: 0 editor, 1 preview, 2 split. The mode button shows the current mode; a
+/// click goes to the next.
 pub fn paint_cmd(
     cx: &mut Ctx,
     r: R,
@@ -223,7 +222,7 @@ pub fn paint_cmd(
         x = b.r + p(2);
     }
 
-    // Tombol mode tampilan: ikon dan label mode aktif, tepat setelah tombol format.
+    // The view mode button: icon and name of the current mode, right after the format buttons.
     x += p(6);
     cx.cv.fill(R::at(x, r.t + p(9), 1, r.h() - p(18)), th.line);
     x += p(8);
@@ -243,7 +242,7 @@ pub fn paint_cmd(
     icons::draw(&cx.cv, kind, sq(R::at(split.l + p(8), by, p(18), bh), p(16)), fg);
     cx.cv.text_box(f, R::new(split.l + p(32), by, split.r, by + bh), label, fg, LEFT_VC);
     cx.hit(split, Hit::Split);
-    // Tombol nomor baris: ikon saja, berwarna aksen saat nomor baris aktif.
+    // The line number button: only an icon, in the accent color while line numbers are on.
     let lines = R::at(split.r + p(4), by, p(32), bh);
     hover_fill(cx, lines, hover == Some(Hit::Lines), th.hover);
     let lc = if numbers { th.accent } else { th.muted };
@@ -264,7 +263,7 @@ pub fn paint_cmd(
     }
 }
 
-/// Bilah status: teks rata kanan.
+/// Status bar: text aligned to the right.
 pub fn paint_status(cx: &mut Ctx, r: R, face: &str, base: i32, text: &str) {
     let th = cx.th;
     cx.cv.fill(r, th.status);
@@ -272,7 +271,7 @@ pub fn paint_status(cx: &mut Ctx, r: R, face: &str, base: i32, text: &str) {
     cx.cv.text_box(f, R::new(r.l, r.t, r.r - px(cx.dpi, 14), r.b), text, th.muted, RIGHT_VC);
 }
 
-/// Jumlah kata dalam seluruh dokumen: deretan karakter non-spasi dipisah spasi.
+/// Number of words in the document: runs of characters without spaces.
 pub fn word_count(lines: &[String]) -> usize {
     lines.iter().map(|l| l.split_whitespace().count()).sum()
 }

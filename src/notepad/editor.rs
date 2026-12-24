@@ -1,8 +1,7 @@
-//! Editor teks: pengukuran kolom (tab stop 4 spasi), penggambaran baris, nomor baris,
-//! hit-test, dan scroll agar karet terlihat. Baris panjang bisa dibungkus (soft wrap) atau
-//! digeser horizontal sampai batas `scroll_limit`; setelah batas itu dipatahkan seperti baris baru.
-//! Satu baris logis bisa tampil sebagai beberapa baris visual (`Seg`). Koordinat x sebuah
-//! segmen dihitung dari awal baris logis, jadi tab stop tetap absolut.
+//! Text editor: measuring columns (tab stops of 4 spaces), drawing lines and line numbers, hit testing, and scrolling
+//! the caret into view. Long lines are wrapped, or scroll sideways up to `scroll_limit` and are broken after that.
+//! One logical line can take several visual lines (`Seg`). A segment's x counts from the start of the logical line,
+//! so tab stops stay absolute.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -14,14 +13,14 @@ use aether_text::find::Find;
 use crate::notepad::gfx::{Canvas, Ctx, R};
 use crate::notepad::theme::Theme;
 
-/// Pengaturan tampilan editor yang dibaca dari notepad.ini ([editor]).
+/// The editor's display settings from notepad.ini ([editor]).
 #[derive(Clone, Copy, PartialEq)]
 pub struct Layout {
-    /// true = patahkan baris panjang (soft wrap). false = geser horizontal sampai `limit`.
+    /// true = wrap long lines (soft wrap). false = scroll sideways up to `limit`.
     pub wrap: bool,
-    /// Tampilkan gutter nomor baris.
+    /// Show line numbers.
     pub numbers: bool,
-    /// Batas lebar baris (kolom) untuk mode geser. Lewat dari ini, teks dipatahkan.
+    /// Longest line (columns) when scrolling sideways. Text beyond it is broken.
     pub limit: i32,
 }
 
@@ -31,31 +30,31 @@ impl Layout {
     }
 }
 
-/// Metrik font editor. Dihitung ulang setiap paint dari font (sudah memperhitungkan DPI dan zoom).
+/// Metrics of the editor font. Worked out on every paint (DPI and zoom included).
 #[derive(Clone, Copy)]
 pub struct Metrics {
     pub font: HFONT,
-    /// Tinggi satu baris.
+    /// Height of a line.
     pub lh: i32,
-    /// Lebar spasi. Dipakai untuk menggambar newline di seleksi.
+    /// Width of a space. Used to draw a line end inside a selection.
     pub sp: i32,
-    /// Lebar tab stop (4 spasi).
+    /// Width of a tab stop (4 spaces).
     pub tab: i32,
-    /// Padding teks (piksel, sudah dikali DPI).
+    /// Text padding (pixels, DPI included).
     pub pad: i32,
     pub lay: Layout,
     /// Color headings and `code`.
     pub markdown: bool,
 }
 
-/// Hitung metrik untuk `font`. `pad` sudah dalam piksel.
+/// Works out the metrics of `font`. `pad` is in pixels already.
 pub fn metrics(cv: &Canvas, font: HFONT, pad: i32, lay: Layout) -> Metrics {
     let lh = cv.line_h(font).max(1);
     let sp = cv.width(font, " ").max(1);
     Metrics { font, lh, sp, tab: sp * 4, pad, lay, markdown: true }
 }
 
-/// Potong `col` ke batas karakter UTF-8 terdekat di bawahnya, dan batasi ke panjang baris.
+/// Moves `col` down to the nearest UTF-8 boundary and limits it to the line's length.
 pub fn snap(line: &str, col: usize) -> usize {
     let mut c = col.min(line.len());
     while c > 0 && !line.is_char_boundary(c) {
@@ -64,7 +63,7 @@ pub fn snap(line: &str, col: usize) -> usize {
     c
 }
 
-/// Posisi x setelah karakter `c` yang dimulai di `x`. Tab maju ke tab stop berikutnya.
+/// The x after character `c` that starts at `x`. A tab goes to the next tab stop.
 fn adv(cv: &Canvas, m: &Metrics, x: i32, c: char) -> i32 {
     if c == '\t' {
         (x / m.tab + 1) * m.tab
@@ -74,7 +73,7 @@ fn adv(cv: &Canvas, m: &Metrics, x: i32, c: char) -> i32 {
     }
 }
 
-/// Posisi x mutlak (dari awal baris logis) untuk kolom byte `col`.
+/// The absolute x (from the start of the logical line) of byte column `col`.
 pub fn col_x(cv: &Canvas, m: &Metrics, line: &str, col: usize) -> i32 {
     let end = snap(line, col);
     let mut x = 0;
@@ -84,7 +83,7 @@ pub fn col_x(cv: &Canvas, m: &Metrics, line: &str, col: usize) -> i32 {
     x
 }
 
-/// Kolom byte terdekat untuk posisi x mutlak. Di kanan baris, hasilnya ujung baris.
+/// The byte column nearest to an absolute x. Right of the line it is the line's end.
 pub fn col_at(cv: &Canvas, m: &Metrics, line: &str, x: i32) -> usize {
     let mut cur = 0;
     for (i, c) in line.char_indices() {
@@ -97,7 +96,7 @@ pub fn col_at(cv: &Canvas, m: &Metrics, line: &str, x: i32) -> usize {
     line.len()
 }
 
-/// Satu baris visual: byte [s, e) dari baris logis, posisi x mutlak awal, dan status backtick di awal.
+/// One visual line: bytes [s, e) of the logical line, its absolute x, and whether it starts inside backticks.
 #[derive(Clone, Copy)]
 pub struct Seg {
     pub s: usize,
@@ -106,8 +105,8 @@ pub struct Seg {
     pub code: bool,
 }
 
-/// Pecah baris logis menjadi segmen selebar tak lebih dari `maxw` piksel (dipatahkan per karakter).
-/// Baris kosong menghasilkan satu segmen kosong.
+/// Breaks a logical line into segments at most `maxw` pixels wide (broken per character). An empty line gives one
+/// empty segment.
 fn segs(cv: &Canvas, m: &Metrics, line: &str, maxw: i32) -> Vec<Seg> {
     let mut out = Vec::new();
     let mut cur = Seg { s: 0, e: 0, x: 0, code: false };
@@ -130,12 +129,12 @@ fn segs(cv: &Canvas, m: &Metrics, line: &str, maxw: i32) -> Vec<Seg> {
     out
 }
 
-/// Indeks segmen yang memuat kolom `col`. Batas dua segmen dimiliki segmen berikutnya.
+/// Index of the segment that contains column `col`. A boundary belongs to the next segment.
 fn seg_of(v: &[Seg], col: usize) -> usize {
     v.iter().rposition(|s| s.s <= col).unwrap_or(0)
 }
 
-/// Lebar gutter nomor baris (piksel), sudah termasuk spasi ke teks. 0 bila nomor baris mati.
+/// Width of the line numbers (pixels), with the space before the text. 0 when they are off.
 pub fn gutter(m: &Metrics, nlines: usize) -> i32 {
     if !m.lay.numbers {
         return 0;
@@ -144,7 +143,7 @@ pub fn gutter(m: &Metrics, nlines: usize) -> i32 {
     (digits + 2) * m.sp
 }
 
-/// Geser horizontal efektif. Mode wrap tidak pernah digeser.
+/// The horizontal scroll that applies. Wrapped lines never scroll.
 fn xs(m: &Metrics, doc: &Doc) -> i32 {
     if m.lay.wrap {
         0
@@ -153,12 +152,12 @@ fn xs(m: &Metrics, doc: &Doc) -> i32 {
     }
 }
 
-/// x layar untuk posisi mutlak 0 pada segmen pertama. Segmen lain digeser dengan `Seg::x`.
+/// The screen x of absolute position 0 in the first segment. Other segments are shifted by `Seg::x`.
 fn text_x0(r: R, m: &Metrics, doc: &Doc) -> i32 {
     r.l + m.pad + gutter(m, doc.buf.lines.len()) - xs(m, doc)
 }
 
-/// Lebar maksimum satu segmen (piksel): lebar area teks untuk wrap, atau `limit` kolom untuk geser.
+/// Widest segment (pixels): the text area when wrapping, or `limit` columns when scrolling.
 fn max_w(r: R, m: &Metrics, nlines: usize) -> i32 {
     if m.lay.wrap {
         (r.w() - 2 * m.pad - gutter(m, nlines)).max(m.sp * 8)
@@ -167,13 +166,13 @@ fn max_w(r: R, m: &Metrics, nlines: usize) -> i32 {
     }
 }
 
-/// Jumlah baris visual yang muat di `r`.
+/// How many visual lines fit in `r`.
 fn view_rows(r: R, m: &Metrics) -> i64 {
     ((r.h() - 2 * m.pad) / m.lh).max(1) as i64
 }
 
-/// Kunjungi baris visual berurutan mulai dari `doc.top`/`doc.top_seg`, paling banyak `rows` baris.
-/// `f(row, li, si, segs)` mengembalikan false untuk berhenti.
+/// Visits the visual lines in order from `doc.top`/`doc.top_seg`, at most `rows` of them. `f(row, li, si, segs)`
+/// gives false to stop.
 fn visit(cv: &Canvas, doc: &Doc, m: &Metrics, maxw: i32, rows: i64, mut f: impl FnMut(i64, usize, usize, &[Seg]) -> bool) {
     let n = doc.buf.lines.len();
     let mut row = 0i64;
@@ -192,8 +191,8 @@ fn visit(cv: &Canvas, doc: &Doc, m: &Metrics, maxw: i32, rows: i64, mut f: impl 
     }
 }
 
-/// Gambar rentang [lo, hi) baris logis pada segmen `sg`. `nl` = rentang berlanjut ke newline
-/// (menambah lebar spasi di segmen terakhir baris).
+/// Draws the range [lo, hi) of a logical line within segment `sg`. `nl` = the range goes on past the line end (adds a
+/// space's width in the line's last segment).
 fn span(cv: &Canvas, m: &Metrics, line: &str, sg: &Seg, last: bool, ox: i32, y: i32, lo: usize, hi: usize, nl: bool, c: u32) {
     if hi < sg.s || lo > sg.e {
         return;
@@ -210,8 +209,8 @@ fn span(cv: &Canvas, m: &Metrics, line: &str, sg: &Seg, last: bool, ox: i32, y: 
     }
 }
 
-/// Gambar satu segmen `sg` dari baris logis `line` mulai di (ox + sg.x, y). Warna: judul memakai
-/// `heading`, kode di antara backtick memakai `code`, sisanya `editor_fg`. Tab lompat ke tab stop.
+/// Draws one segment `sg` of the logical line `line` at (ox + sg.x, y). Headings use `heading`, code between
+/// backticks uses `code`, everything else `editor_fg`. Tabs jump to the next tab stop.
 fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, sg: &Seg) {
     let heading = m.markdown && line.starts_with('#');
     let base = if heading { th.heading } else { th.editor_fg };
@@ -253,8 +252,8 @@ fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, 
     }
 }
 
-/// Gambar editor di `r`. `caret` = karet sedang tampil (kedipan). `follow` = geser scroll agar karet terlihat.
-/// Pemanggil harus sudah menjalankan `find.refresh` agar kecocokan sesuai isi buffer.
+/// Draws the editor in `r`. `caret` = the caret is visible (blinking). `follow` = scroll the caret into view. The
+/// caller must have run `find.refresh`, so that the matches belong to the buffer.
 pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret: bool, follow: bool) {
     let _raw = crate::lang::raw();
     let th = cx.th;
@@ -313,7 +312,7 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     });
     cv.unclip();
     if gw > 0 {
-        // Gutter digambar terakhir agar teks yang digeser ke kiri tidak tampil di bawah nomor.
+        // The line numbers are drawn last, so that text scrolled to the left doesn't show below them.
         let gr = r.l + m.pad + gw;
         cv.fill(R::new(r.l, r.t, gr, r.b), th.editor_bg);
         for (y, li) in nums {
@@ -324,7 +323,7 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     }
 }
 
-/// Geser `top`/`top_seg` dan `xscroll` agar karet berada di dalam area `r`.
+/// Moves `top`/`top_seg` and `xscroll` so that the caret is inside `r`.
 pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
     let nl = doc.buf.lines.len().max(1);
     let maxw = max_w(r, m, nl);
@@ -334,7 +333,7 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
         doc.top = nl - 1;
         doc.top_seg = 0;
     }
-    // Posisi karet: segmen `k` pada baris `cl`, x relatif ke segmen, dan apakah sudah terlihat.
+    // The caret's place: segment `k` of line `cl`, x within the segment, and whether it is visible already.
     let (k, cxp, found) = {
         let d = &*doc;
         let line = d.buf.lines.get(cl).map(String::as_str).unwrap_or("");
@@ -356,7 +355,7 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
         doc.top = cl;
         doc.top_seg = k;
     } else if !found {
-        // Karet di bawah area: mundur rows-1 baris visual dari karet agar karet berada di baris terakhir.
+        // The caret is below the area: go back rows-1 visual lines from it, so that it ends up on the last line.
         let (mut li, mut si) = (cl, k);
         let mut back = rows - 1;
         while back > 0 {
@@ -386,8 +385,8 @@ pub fn ensure_visible(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R) {
     }
 }
 
-/// Posisi layar (x, y) karet untuk (li, col). None bila baris itu tidak terlihat.
-/// Dipakai untuk karet, pill format, dan jangkar palet.
+/// Screen position (x, y) of the caret at (li, col). None when that line isn't visible. Used for the caret, the
+/// format bar and the anchor of the palette.
 pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usize) -> Option<(i32, i32)> {
     if li >= doc.buf.lines.len() {
         return None;
@@ -407,7 +406,7 @@ pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usiz
     out
 }
 
-/// Posisi buffer di bawah titik klien (x, y). Dipakai untuk klik dan seret.
+/// The buffer position under a client point (x, y). Used for clicks and drags.
 pub fn pos_at(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, x: i32, y: i32) -> Pos {
     let maxw = max_w(r, m, doc.buf.lines.len());
     let row = (y - (r.t + m.pad)).div_euclid(m.lh).max(0) as i64;

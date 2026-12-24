@@ -1,16 +1,14 @@
-//! Port `w12vdfile.h` (baris 1–44): parser berkas desktop virtual `vdesk-hidden.txt`. Status: lengkap.
-//! Tiap baris `<hwnd hex> <pid desimal>` dipisah CRLF. Buffer diperlakukan seperti string ber-NUL:
-//! indeks di luar panjang slice dibaca sebagai 0. Dipakai `aetherboot` (B) lewat `crate::vdfile`.
+//! Parser of the virtual desktop file `vdesk-hidden.txt`. Each line is `<hwnd hex> <pid decimal>`, separated by CRLF.
+//! Reading past the end gives 0. `aetherboot` uses it too.
 
-/// Bayte ke-`i`, atau 0 bila sudah habis (setara NUL terminator di sumber C).
+/// Byte `i`, or 0 at the end.
 fn at(s: &[u8], i: usize) -> u8 {
     s.get(i).copied().unwrap_or(0)
 }
 
-/// Membaca satu baris dari `*cur`. Sukses (`true`): isi `*hwnd` dan `*pid`, lalu geser `*cur` melewati CRLF.
-/// Gagal (`false`): `*cur` tidak diubah. Gagal bila: tanpa digit hex, lebih dari 16 digit hex, tanpa spasi,
-/// tanpa digit pid, pid lebih dari 0xFFFFFFFF, atau karakter lain setelah pid.
-/// Port `W12VdParseNext` (nilai kembali `int` 1/0 menjadi `bool`).
+/// Reads one line from `*cur`. Success (`true`): fills `*hwnd` and `*pid` and moves `*cur` past the CRLF. Failure
+/// (`false`): `*cur` stays. It fails without a hex digit, with more than 16 of them, without a space, without a pid
+/// digit, with a pid above 0xFFFFFFFF, or with anything else after the pid.
 pub fn w12_vd_parse_next(cur: &mut &[u8], hwnd: &mut u64, pid: &mut u32) -> bool {
     let s: &[u8] = *cur;
     let mut p = 0usize;

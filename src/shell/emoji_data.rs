@@ -1,22 +1,21 @@
-//! Data panel emoji: kategori, emoji, dan kata kunci pencarian (Indonesia dan Inggris).
-//! Kata kunci berupa teks huruf kecil dipisah spasi. Pencarian mencocokkan substring pada
-//! kata kunci dan pada karakter emoji itu sendiri.
+//! The emoji panel's data: categories, emoji and search words (Indonesian and English). The words are in lower case,
+//! separated by spaces. A search matches part of a word, or the emoji itself.
 
-/// Satu kategori pada baris tab panel.
+/// One category in the panel's row of tabs.
 pub struct EmoCat {
     pub name: &'static str,
-    /// Emoji yang dipakai sebagai ikon tab.
+    /// The emoji used as the tab's icon.
     pub icon: &'static str,
 }
 
-/// Satu emoji beserta indeks kategori (ke `EMO_CATS`) dan kata kuncinya.
+/// One emoji with its category (index into `EMO_CATS`) and search words.
 pub struct EmoItem {
     pub ch: &'static str,
     pub cat: usize,
     pub kw: &'static str,
 }
 
-/// Urutan kategori sama dengan urutan tab (kiri ke kanan).
+/// The categories are in the order of the tabs (left to right).
 pub const EMO_CATS: [EmoCat; 8] = [
     EmoCat { name: "Faces", icon: "😀" },
     EmoCat { name: "People", icon: "👋" },

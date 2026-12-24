@@ -81,7 +81,7 @@ pub struct RawProc {
     /// Private working set (shown by Task Manager as "Memory").
     pub ws_private: u64,
     pub ws: u64,
-    /// Commit privat.
+    /// Private commit.
     pub commit: u64,
     pub handles: u32,
     pub threads: u32,
@@ -172,7 +172,7 @@ pub fn system_times_full() -> (u64, u64, u64) {
     (iv, kv.saturating_sub(iv), kv + uv)
 }
 
-/// Per prosesor logis: (idle, total) kumulatif, 100 ns.
+/// Per logical processor: (idle, total) so far, in 100 ns.
 pub fn core_times(n: usize) -> Vec<(u64, u64)> {
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -199,7 +199,7 @@ pub fn core_times(n: usize) -> Vec<(u64, u64)> {
 
 pub fn logical_cpus() -> usize {
     let mut si = SYSTEM_INFO::default();
-    // SAFETY: keluaran lokal.
+    // SAFETY: local output.
     unsafe { GetSystemInfo(&mut si) };
     si.dwNumberOfProcessors.max(1) as usize
 }
@@ -631,7 +631,7 @@ pub fn memory() -> MemInfo {
     // SAFETY: local struct with dwLength set.
     let _ = unsafe { GlobalMemoryStatusEx(&mut ms) };
     let mut pi = PERFORMANCE_INFORMATION { cb: std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
-    // SAFETY: struktur lokal.
+    // SAFETY: a local struct.
     let _ = unsafe { GetPerformanceInfo(&mut pi, pi.cb) };
     let pg = pi.PageSize as u64;
     MemInfo {
@@ -737,7 +737,7 @@ impl Pdh {
     }
 
     pub fn collect(&self) {
-        // SAFETY: kueri valid.
+        // SAFETY: a valid query.
         unsafe {
             let _ = PdhCollectQueryData(self.q);
         }
@@ -789,7 +789,7 @@ impl Pdh {
         out
     }
 
-    /// Instans mesin GPU: "pid_1234_luid_0x..._phys_0_eng_0_engtype_3D" → (pid, luid, jenis, %).
+    /// A GPU engine instance: "pid_1234_luid_0x..._phys_0_eng_0_engtype_3D" → (pid, luid, kind, %).
     pub fn gpu_engines(&self) -> Vec<(u32, String, String, f64)> {
         Self::array(self.gpu_engine)
             .into_iter()
@@ -884,11 +884,48 @@ pub fn gpu_adapters() -> Vec<GpuAdapterInfo> {
     out
 }
 
-/// Full exe path of a process (may fail for protected processes).
+/// Full exe path of a process, also of one that belongs to Windows or to an administrator.
 pub fn image_path(pid: u32) -> Option<String> {
     if pid <= 4 {
         return None;
     }
+    opened_path(pid).or_else(|| drive_path(&device_path(pid)?))
+}
+
+/// `\Device\HarddiskVolume3\Windows\x.exe`. Windows tells this without opening the process, so it needs no rights.
+fn device_path(pid: u32) -> Option<String> {
+    #[repr(C)]
+    struct Ask {
+        pid: usize,
+        /// In bytes.
+        len: u16,
+        most: u16,
+        text: *mut u16,
+    }
+    const SYSTEM_PROCESS_ID_INFORMATION: u32 = 88;
+    let mut b = [0u16; 1024];
+    let mut a = Ask { pid: pid as usize, len: 0, most: 2046, text: b.as_mut_ptr() };
+    let mut n = 0;
+    // SAFETY: the struct has the layout Windows expects, and its text buffer is as long as it says.
+    let r = unsafe { NtQuerySystemInformation(SYSTEM_PROCESS_ID_INFORMATION, (&raw mut a).cast(), std::mem::size_of::<Ask>() as u32, &mut n) };
+    (r == 0 && a.len > 0).then(|| String::from_utf16_lossy(&b[..usize::from(a.len / 2).min(b.len())]))
+}
+
+/// The same path with its drive letter.
+fn drive_path(device: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+    ('A'..='Z').find_map(|d| {
+        let name = crate::wide::to_wide_z(&format!("{d}:"));
+        let mut b = [0u16; 512];
+        // SAFETY: name ends with NUL; the buffer lives for the call.
+        let n = unsafe { QueryDosDeviceW(windows::core::PCWSTR(name.as_ptr()), Some(&mut b)) };
+        let end = b[..n as usize].iter().position(|c| *c == 0)?;
+        let rest = device.strip_prefix(String::from_utf16_lossy(&b[..end]).as_str()).filter(|r| end > 0 && r.starts_with('\\'))?;
+        Some(format!("{d}:{rest}"))
+    })
+}
+
+fn opened_path(pid: u32) -> Option<String> {
     // SAFETY: the handle is closed before returning; local buffer.
     unsafe {
         let h: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

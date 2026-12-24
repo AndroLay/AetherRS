@@ -1,4 +1,4 @@
-//! Perintah edit: suntingan buffer, clipboard, format Markdown, dan cari/ganti.
+//! Edit commands: changes to the buffer, clipboard, Markdown formatting, and find/replace.
 #![allow(dead_code)]
 
 use windows_sys::Win32::UI::WindowsAndMessaging::SetTimer;
@@ -10,8 +10,8 @@ use aether_text::buffer::Mark;
 use crate::notepad::win;
 
 impl App {
-    /// Jalankan `f` pada buffer aktif. Bila isi berubah: tandai diketik dan jadwalkan autosave.
-    /// Mengembalikan true bila isi berubah.
+    /// Runs `f` on the active buffer. When the text changed it is marked as typed and autosave is planned. True when
+    /// the text changed.
     pub fn apply(&mut self, f: impl FnOnce(&mut Buffer)) -> bool {
         let Some(d) = self.doc_mut() else { return false };
         let v = d.buf.ver;
@@ -35,7 +35,7 @@ impl App {
         changed
     }
 
-    /// Perintah menu dan pintasan yang tidak membuka dialog.
+    /// Menu commands and shortcuts that don't open a dialog.
     pub fn cmd(&mut self, id: u32) -> Next {
         let pill = self.find.open && self.pill_focus;
         match id {
@@ -138,7 +138,7 @@ impl App {
         }
     }
 
-    /// Perintah sisip/format Markdown (menu Insert, palet): hanya saat editor aktif.
+    /// Markdown insert/format commands (Insert menu, palette): only while the editor is active.
     fn md_cmd(&mut self, f: impl FnOnce(&mut Buffer)) {
         if self.editing() {
             self.pill_focus = false;
@@ -146,8 +146,8 @@ impl App {
         }
     }
 
-    /// Tombol format di bilah perintah dan pill seleksi:
-    /// 0 tebal, 1 miring, 2 judul, 3 kode, 4 tautan, 5 coret, 6 daftar poin.
+    /// Format buttons of the command bar and the selection bar: 0 bold, 1 italic, 2 heading, 3 code, 4 link, 5
+    /// strikethrough, 6 bullets.
     pub fn fmt(&mut self, k: u8) {
         if !self.editing() {
             return;
@@ -165,7 +165,7 @@ impl App {
         };
     }
 
-    /// Klik kotak tugas di preview: centang atau batalkan item ke-`n` lewat `apply` (ikut undo).
+    /// A click on a task box in the preview: ticks or unticks item `n` through `apply` (can be undone).
     pub fn toggle_task(&mut self, n: usize) {
         if !self.editing() {
             return;
@@ -203,7 +203,7 @@ impl App {
         li + 1
     }
 
-    /// Hitung ulang kecocokan untuk buffer aktif.
+    /// Finds the matches in the active buffer again.
     pub fn refresh_find(&mut self) {
         if !self.find.open {
             return;
@@ -213,7 +213,7 @@ impl App {
         }
     }
 
-    /// Pilih kecocokan aktif di editor.
+    /// Selects the current match in the editor.
     fn select_match(&mut self) {
         if let Some((a, b)) = self.find.current() {
             if let Some(d) = self.doc_mut() {
@@ -224,7 +224,7 @@ impl App {
         self.inval();
     }
 
-    /// Kueri berubah: lompat ke kecocokan pertama dari karet.
+    /// The query changed: jump to the first match after the caret.
     pub fn find_live(&mut self) {
         self.refresh_find();
         let caret = match self.doc() {
@@ -235,7 +235,7 @@ impl App {
         self.select_match();
     }
 
-    /// Ctrl+F dan Ctrl+H. Kueri diisi dari seleksi satu baris.
+    /// Ctrl+F and Ctrl+H. The query is filled from a selection on one line.
     pub fn find_open(&mut self, replace: bool) {
         if !self.editing() {
             return;
@@ -302,7 +302,7 @@ impl App {
         self.inval();
     }
 
-    /// Klik di pill: 0 atas, 1 bawah, 2 toggle ganti, 3 tutup, 4 ganti, 5 ganti semua, 6/7 kolom.
+    /// A click on the bar: 0 up, 1 down, 2 toggle replace, 3 close, 4 replace, 5 replace all, 6/7 the fields.
     pub fn find_click(&mut self, k: u8) {
         match k {
             0 => self.find_step(false),

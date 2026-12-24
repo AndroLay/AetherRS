@@ -1,24 +1,23 @@
-//! Parser Markdown untuk preview Notepad, ditulis sendiri tanpa dependensi.
-//! Alur: teks -> blok (judul, paragraf, daftar, kutipan, kode pagar, garis, jeda)
-//!        -> span inline dengan bendera gaya (tebal, miring, kode, tautan).
-//! Modul ini hanya menghasilkan data. Tata letak dan warna ada di `preview.rs`.
+//! Markdown parser for Notepad's preview, without dependencies. Text -> blocks (heading, paragraph, list, quote,
+//! fenced code, rule, gap) -> inline spans with style flags (bold, italic, code, link). This module only produces
+//! data; layout and colors are in `preview.rs`.
 #![allow(dead_code)]
 
-/// Bendera gaya span inline (bit).
+/// Style flags of an inline span (bits).
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const CODE: u8 = 4;
 pub const LINK: u8 = 8;
 pub const STRIKE: u8 = 16;
 
-/// Potongan teks dengan gaya yang sama.
+/// A piece of text in one style.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
     pub text: String,
     pub flags: u8,
 }
 
-/// Penanda item daftar.
+/// Marker of a list item.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Marker {
     Bullet,
@@ -26,7 +25,7 @@ pub enum Marker {
     Task(bool),
 }
 
-/// Jenis callout `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`.
+/// The kind of a callout: `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Callout {
     Note,
@@ -34,27 +33,29 @@ pub enum Callout {
     Warning,
 }
 
-/// Satu sel tabel: daftar span.
+/// One table cell: a list of spans.
 pub type Cell = Vec<Span>;
 
-/// Satu blok tingkat atas.
+/// One top-level block.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     H { level: u8, spans: Vec<Span> },
     P(Vec<Span>),
     Li { depth: u8, marker: Marker, spans: Vec<Span> },
     Quote(Vec<Span>),
-    /// Kutipan berjudul `[!KIND]`. `spans` berisi isi setelah judul.
+    /// Quote with a title, `[!KIND]`. `spans` holds what follows the title.
     Callout { kind: Callout, spans: Vec<Span> },
-    /// Blok kode pagar. `lang` = kata pertama setelah pagar pembuka (kosong bila tidak ada).
+    /// Fenced code block. `lang` = first word after the opening fence (empty when there is none).
     Code { lang: String, lines: Vec<String> },
-    /// Tabel pipa. `head` = baris judul; `rows` = baris isi.
+    /// Pipe table. `head` = header row; `rows` = the other rows.
     Table { head: Vec<Cell>, rows: Vec<Vec<Cell>> },
+    /// A picture on a line of its own. In the middle of a text only its description is shown.
+    Img { alt: String, src: String },
     Rule,
     Gap,
 }
 
-/// Jenis baris sebelumnya. Menentukan apakah baris ini melanjutkan blok yang sama.
+/// The kind of the previous line. Decides whether this line continues the same block.
 #[derive(Clone, Copy, PartialEq)]
 enum Prev {
     None,
@@ -64,7 +65,7 @@ enum Prev {
     Other,
 }
 
-/// Ubah teks Markdown menjadi daftar blok. Gap berurutan digabung; Gap di awal dan akhir dibuang.
+/// Turns Markdown into a list of blocks. Gaps in a row are merged; gaps at the start and end are dropped.
 pub fn parse(src: &str) -> Vec<Block> {
     let lines: Vec<&str> = src.lines().collect();
     let mut out: Vec<Block> = Vec::new();
@@ -78,7 +79,7 @@ pub fn parse(src: &str) -> Vec<Block> {
             gap(&mut out);
             prev = Prev::None;
         } else if t.starts_with("```") || t.starts_with("~~~") {
-            // Blok kode pagar: isi diambil apa adanya sampai pagar penutup.
+            // Fenced code block: everything up to the closing fence is taken as it is.
             let fc = t.as_bytes()[0];
             let n = t.bytes().take_while(|&b| b == fc).count();
             let lang = t[n..].split_whitespace().next().unwrap_or("").to_string();
@@ -96,11 +97,14 @@ pub fn parse(src: &str) -> Vec<Block> {
         } else if let Some((level, body)) = heading(t) {
             out.push(Block::H { level, spans: inline(body) });
             prev = Prev::Other;
+        } else if let Some((alt, src)) = picture(t) {
+            out.push(Block::Img { alt, src });
+            prev = Prev::Other;
         } else if is_rule(t) {
             out.push(Block::Rule);
             prev = Prev::Other;
         } else if t.contains('|') && i < lines.len() && is_delim(lines[i]) {
-            // Tabel pipa: baris judul, baris pemisah `|---|`, lalu baris isi yang mengandung `|`.
+            // Pipe table: a header row, the separator `|---|`, then every row that contains `|`.
             let head = split_row(t);
             i += 1;
             let mut rows = Vec::new();
@@ -152,7 +156,7 @@ pub fn parse(src: &str) -> Vec<Block> {
     out
 }
 
-/// Lebar indentasi (spasi = 1, tab = 4).
+/// Width of the indentation (space = 1, tab = 4).
 fn indent(s: &str) -> usize {
     s.chars()
         .take_while(|c| c.is_whitespace())
@@ -160,7 +164,37 @@ fn indent(s: &str) -> usize {
         .sum()
 }
 
-/// Judul ATX (`#` sampai `######`). Penutup `#` yang dipisah spasi dibuang.
+/// ATX heading (`#` to `######`). A closing `#` after a space is dropped.
+/// `![description](file)` and nothing else on the line.
+fn picture(t: &str) -> Option<(String, String)> {
+    let cs: Vec<char> = t.chars().collect();
+    if cs.first() != Some(&'!') || cs.get(1) != Some(&'[') {
+        return None;
+    }
+    let (close, after) = bracket(&cs, 1)?;
+    (after == cs.len()).then(|| (cs[2..close].iter().collect(), cs[close + 2..after - 1].iter().collect()))
+}
+
+/// The headings of a text with the number of their line, for a table of contents. Code blocks have none.
+pub fn contents(src: &str) -> Vec<(usize, u8, String)> {
+    let mut out = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    for (n, l) in src.lines().enumerate() {
+        let t = l.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            let (c, k) = (t.as_bytes()[0], t.bytes().take_while(|b| *b == t.as_bytes()[0]).count());
+            match fence {
+                None => fence = Some((c, k)),
+                Some((fc, fk)) if fc == c && k >= fk && t.len() == k => fence = None,
+                _ => {}
+            }
+        } else if let Some((level, body)) = heading(t).filter(|h| fence.is_none() && !h.1.is_empty()) {
+            out.push((n, level, inline(body).into_iter().map(|s| s.text).collect()));
+        }
+    }
+    out
+}
+
 fn heading(t: &str) -> Option<(u8, &str)> {
     let level = t.bytes().take_while(|&b| b == b'#').count();
     if level == 0 || level > 6 {
@@ -180,13 +214,13 @@ fn heading(t: &str) -> Option<(u8, &str)> {
     Some((level as u8, body))
 }
 
-/// Garis horizontal: tiga atau lebih `-`, `*`, atau `_`, boleh diselingi spasi.
+/// Horizontal rule: three or more `-`, `*` or `_`, spaces allowed.
 fn is_rule(t: &str) -> bool {
     let s: Vec<char> = t.chars().filter(|c| !c.is_whitespace()).collect();
     s.len() >= 3 && ['-', '*', '_'].iter().any(|&m| s.iter().all(|&c| c == m))
 }
 
-/// Item daftar: `- `, `* `, `+ `, `1. `, atau `1) `. Kedalaman dari indentasi (2 spasi per tingkat).
+/// List item: `- `, `* `, `+ `, `1. ` or `1) `. The depth comes from the indentation (2 spaces per level).
 fn item<'a>(raw: &str, t: &'a str) -> Option<(u8, Marker, &'a str)> {
     let depth = (indent(raw) / 2).min(6) as u8;
     let b = t.as_bytes();
@@ -206,7 +240,7 @@ fn item<'a>(raw: &str, t: &'a str) -> Option<(u8, Marker, &'a str)> {
     None
 }
 
-/// Kotak tugas `[ ]` atau `[x]` di awal isi item.
+/// Task box `[ ]` or `[x]` at the start of an item.
 fn task(rest: &str) -> (Marker, &str) {
     let b = rest.as_bytes();
     if b.len() >= 3 && b[0] == b'[' && b[2] == b']' && matches!(b[1], b' ' | b'x' | b'X') {
@@ -215,7 +249,7 @@ fn task(rest: &str) -> (Marker, &str) {
     (Marker::Bullet, rest.trim_start())
 }
 
-/// Gabungkan isi `more` ke `dst` dengan satu spasi (baris paragraf yang digabung).
+/// Joins `more` to `dst` with one space (lines of one paragraph).
 fn join(dst: &mut Vec<Span>, more: Vec<Span>) {
     push_str(dst, " ", 0);
     for s in more {
@@ -223,13 +257,13 @@ fn join(dst: &mut Vec<Span>, more: Vec<Span>) {
     }
 }
 
-/// Baris pemisah tabel: hanya `|`, `-`, `:`, dan spasi, dengan minimal satu `-`.
+/// Table separator: only `|`, `-`, `:` and spaces, with at least one `-`.
 fn is_delim(line: &str) -> bool {
     let t = line.trim();
     t.contains('-') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
 }
 
-/// Pecah baris tabel menjadi sel. Pipa di ujung baris diabaikan.
+/// Splits a table row into cells. Pipes at the ends of the row are ignored.
 fn split_row(t: &str) -> Vec<Cell> {
     let s = t.trim();
     let s = s.strip_prefix('|').unwrap_or(s);
@@ -237,7 +271,8 @@ fn split_row(t: &str) -> Vec<Cell> {
     s.split('|').map(|c| inline(c.trim())).collect()
 }
 
-/// Judul callout di awal kutipan: `[!NOTE]`, `[!TIP]`, atau `[!WARNING]`. Mengembalikan jenis dan sisa teks.
+/// Callout title at the start of a quote: `[!NOTE]`, `[!TIP]` or `[!WARNING]`. Gives the kind and the rest of the
+/// text.
 fn callout(body: &str) -> Option<(Callout, &str)> {
     let rest = body.strip_prefix("[!")?;
     let end = rest.find(']')?;
@@ -250,8 +285,8 @@ fn callout(body: &str) -> Option<(Callout, &str)> {
     Some((kind, rest[end + 1..].trim()))
 }
 
-/// Cari kotak tugas ke-`n` (0-based, urutan dokumen, di luar blok kode dan kutipan).
-/// Mengembalikan (indeks baris, offset byte dari `[`). Karakter di offset+1 adalah ' ', 'x', atau 'X'.
+/// Finds the `n`th task box (from 0, in document order, outside code blocks and quotes). Gives (line index, byte
+/// offset of `[`). The character at offset+1 is ' ', 'x' or 'X'.
 pub fn find_task(lines: &[String], n: usize) -> Option<(usize, usize)> {
     let mut fence: Option<(u8, usize)> = None;
     let mut k = 0;
@@ -282,14 +317,14 @@ pub fn find_task(lines: &[String], n: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// Sisipkan Gap, kecuali sudah ada Gap tepat sebelumnya atau belum ada blok.
+/// Adds a Gap, unless the last block is one or there is no block yet.
 fn gap(out: &mut Vec<Block>) {
     if !out.is_empty() && !matches!(out.last(), Some(Block::Gap)) {
         out.push(Block::Gap);
     }
 }
 
-/// Uraikan teks inline menjadi span.
+/// Splits inline text into spans.
 fn inline(s: &str) -> Vec<Span> {
     let cs: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
@@ -297,12 +332,12 @@ fn inline(s: &str) -> Vec<Span> {
     out
 }
 
-/// Pemindai inline. `flags` adalah gaya dari pembungkus di luar (rekursif untuk isi tautan dan emfasis).
+/// Inline scanner. `flags` is the style of what is around it (recursive for the inside of links and emphasis).
 fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
     let mut i = 0;
     while i < cs.len() {
         let c = cs[i];
-        // Escape: `\` diikuti tanda baca ASCII menjadi karakter biasa.
+        // Escape: `\` before ASCII punctuation makes it a normal character.
         if c == '\\' && cs.get(i + 1).is_some_and(|x| x.is_ascii_punctuation()) {
             push_char(out, cs[i + 1], flags);
             i += 2;
@@ -326,7 +361,7 @@ fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
                 continue;
             }
             '!' if cs.get(i + 1) == Some(&'[') => {
-                // Gambar: tampilkan teks alt.
+                // Image: show the alt text.
                 if let Some((close, after)) = bracket(cs, i + 1) {
                     walk(&cs[i + 2..close], flags, out);
                     i = after;
@@ -334,7 +369,7 @@ fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
                 }
             }
             '[' => {
-                // Tautan: tampilkan teksnya dengan gaya tautan.
+                // Link: show its text in the link style.
                 if let Some((close, after)) = bracket(cs, i) {
                     walk(&cs[i + 1..close], flags | LINK, out);
                     i = after;
@@ -342,7 +377,7 @@ fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
                 }
             }
             '<' => {
-                // Tautan otomatis <https://...>.
+                // Automatic link <https://...>.
                 if let Some(end) = cs[i..].iter().position(|&x| x == '>').map(|k| i + k) {
                     let inner: String = cs[i + 1..end].iter().collect();
                     if inner.starts_with("http://") || inner.starts_with("https://") {
@@ -353,7 +388,7 @@ fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
                 }
             }
             '~' if cs.get(i + 1) == Some(&'~') => {
-                // Coret: `~~teks~~`. Penutup tidak didahului spasi.
+                // Strikethrough: `~~text~~`. No space before the closing marker.
                 if let Some(j) = strike_close(cs, i + 2) {
                     walk(&cs[i + 2..j], flags | STRIKE, out);
                     i = j + 2;
@@ -379,7 +414,7 @@ fn walk(cs: &[char], flags: u8, out: &mut Vec<Span>) {
     }
 }
 
-/// Penutup `~~` untuk coret, mulai dari `from`. Isi tidak boleh kosong dan penutup tidak didahului spasi.
+/// The closing `~~`, searched from `from`. The text can't be empty and there is no space before the closing marker.
 fn strike_close(cs: &[char], from: usize) -> Option<usize> {
     let mut j = from + 1;
     while j + 1 < cs.len() {
@@ -391,12 +426,12 @@ fn strike_close(cs: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// Jumlah karakter `c` berurutan mulai di `i`.
+/// How many `c` follow each other from `i`.
 fn run(cs: &[char], i: usize, c: char) -> usize {
     cs[i..].iter().take_while(|&&x| x == c).count()
 }
 
-/// Penutup kode: deretan backtick yang panjangnya persis `n`, mulai di atau setelah `from`.
+/// End of inline code: a run of exactly `n` backticks at or after `from`.
 fn code_close(cs: &[char], from: usize, n: usize) -> Option<usize> {
     let mut j = from;
     while j < cs.len() {
@@ -413,7 +448,7 @@ fn code_close(cs: &[char], from: usize, n: usize) -> Option<usize> {
     None
 }
 
-/// Isi kode inline. Satu spasi di kedua ujung dibuang bila keduanya ada (aturan CommonMark).
+/// The text of inline code. One space at each end is dropped when both are there (CommonMark).
 fn code_text(s: &[char]) -> String {
     let n = s.len();
     let t = if n >= 2 && s[0] == ' ' && s[n - 1] == ' ' && s.iter().any(|&c| c != ' ') {
@@ -424,7 +459,7 @@ fn code_text(s: &[char]) -> String {
     t.iter().collect()
 }
 
-/// Pasangan `[teks](tujuan)` yang dibuka di `open` (indeks '['). Mengembalikan (indeks ']', indeks setelah ')').
+/// The pair `[text](target)` opened at `open` (index of '['). Gives (index of ']', index after ')').
 fn bracket(cs: &[char], open: usize) -> Option<(usize, usize)> {
     let mut depth = 0i32;
     let mut close = None;
@@ -461,7 +496,8 @@ fn bracket(cs: &[char], open: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// Emfasis yang dibuka di `i`: (jumlah karakter pembuka, indeks penutup). Pembuka `_` harus di awal kata.
+/// Emphasis opened at `i`: (number of opening characters, index of the closing ones). An opening `_` has to be at the
+/// start of a word.
 fn emphasis(cs: &[char], i: usize) -> Option<(usize, usize)> {
     let c = cs[i];
     if c == '_' && i > 0 && cs[i - 1].is_alphanumeric() {
@@ -477,8 +513,8 @@ fn emphasis(cs: &[char], i: usize) -> Option<(usize, usize)> {
     })
 }
 
-/// Penutup `n` karakter `c` mulai dari `from`. Penutup tidak didahului spasi atau `c`,
-/// dan tidak diikuti `c` lagi. Untuk `_`, penutup juga harus diikuti non-huruf.
+/// The closing `n` characters `c`, searched from `from`. No space or `c` before them and no `c` after them. For `_`
+/// no letter may follow either.
 fn closer(cs: &[char], from: usize, c: char, n: usize) -> Option<usize> {
     let mut j = from;
     while j + n <= cs.len() {
@@ -495,7 +531,7 @@ fn closer(cs: &[char], from: usize, c: char, n: usize) -> Option<usize> {
     None
 }
 
-/// Tambahkan teks ke `out`, digabung ke span terakhir bila gayanya sama.
+/// Adds text to `out`, merged into the last span when the style is the same.
 fn push_str(out: &mut Vec<Span>, s: &str, flags: u8) {
     if s.is_empty() {
         return;
