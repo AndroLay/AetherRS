@@ -1,13 +1,11 @@
-//! Notifikasi Windows -> notch (2026-11-15).
-//!
-//! Thread MTA `w12-notif` membaca toast lewat `UserNotificationListener` (akses dicek: Allowed untuk proses tanpa
-//! paket). Event NotificationChanged dicoba dulu; bila tidak tersedia, polling tiap 2 dtk. Notifikasi baru dikirim ke
-//! thread UI lewat WM_W12_NOTIF lalu `notch_notify` menampilkannya sebagai kartu di pulau.
-//!
-//! "Notifikasi lewat notch saja" (`[shell] notchonly`, default 1): banner pop-up Windows dimatikan per aplikasi
-//! (`ShowBanner=0` di HKCU\...\Notifications\Settings\<AUMID>). Notifikasi tetap masuk Pusat Notifikasi. Nilai asli
-//! dicadangkan di `HKCU\Software\AetherRS\BannerBackup` (2 = sebelumnya tidak ada) dan dipulihkan saat
-//! `notchonly=0`. Alarm dan panggilan tidak disentuh agar tidak terlewat.
+//! Windows notifications -> notch.
+//! The MTA thread `w12-notif` reads toasts with `UserNotificationListener` (allowed for a process without a package).
+//! NotificationChanged is tried first; when it isn't available, it polls. New notifications go to the UI thread with
+//! WM_W12_NOTIF, and `notch_notify` shows them as cards.
+//! "Notifications only in the notch" (`[shell] notchonly`, default 1): Windows' pop-up banners are turned off per app
+//! (`ShowBanner=0` in HKCU\...\Notifications\Settings\<AUMID>). They still reach the Notification Center. The
+//! original values are kept in `HKCU\Software\AetherRS\BannerBackup` (2 = there was none) and restored with
+//! `notchonly=0`. Alarms and calls are left alone, so that none is missed.
 
 use std::collections::{HashSet, VecDeque};
 use std::ffi::c_void;
@@ -45,7 +43,7 @@ static HWND_MSG: AtomicIsize = AtomicIsize::new(0);
 static ONLY: AtomicBool = AtomicBool::new(true);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// Terapkan ulang setelan dari settings.ini (dipanggil Pengaturan notch).
+/// Uses the values of settings.ini again (called by the notch settings).
 pub fn apply_settings() {
     start(HWND(HWND_MSG.load(Ordering::SeqCst) as *mut c_void));
 }
@@ -392,6 +390,11 @@ pub fn open_notification_app(app: &str, aumid: &str) -> bool {
 /// Returns false when there is no running window and no launch target left,
 /// so the caller can tell the user the app is no longer installed.
 pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
+    // Windows Security shows its notifications under a name that can't be opened.
+    if aumid.eq_ignore_ascii_case(super::defender_watch::AUMID) {
+        super::hotkeys::shell_open("ms-settings:windowsdefender");
+        return true;
+    }
     if aumid == crate::updates::REMINDER {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
@@ -483,15 +486,15 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
 fn wake() {
     let h = WAKE.load(Ordering::SeqCst);
     if h != 0 {
-        // SAFETY: event dari CreateEventW, hidup selama proses.
+        // SAFETY: an event from CreateEventW that lives as long as the process.
         let _ = unsafe { SetEvent(HANDLE(h as *mut c_void)) };
     }
 }
 
-/// Mulai pekerja notifikasi. Membaca `[shell] notchnotif` (default 1) dan `notchonly` (default 1).
-/// Aman dipanggil ulang (Pengaturan notch, 2026-11-19): setelan dibaca lagi dan thread hanya dibuat sekali.
-/// Banner Windows dipulihkan bila notifikasi notch mati atau `notchonly=0`, agar notifikasi tidak hilang ke mana pun.
-/// History file next to settings.ini: keeps the notification list and dismissed keys over a restart.
+/// Starts the notification worker. Reads `[shell] notchnotif` (default 1) and `notchonly` (default 1). Safe to call
+/// again: the settings are read again and the thread is only made once. Windows' banners come back when notch
+/// notifications are off or `notchonly=0`, so that notifications don't disappear altogether. History file next to
+/// settings.ini: keeps the notification list and dismissed keys over a restart.
 const HISTORY_FILE: &str = "notif_history.txt";
 const HISTORY_MAGIC: &str = "AETHERNOTIF 1";
 const HISTORY_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
@@ -671,6 +674,7 @@ fn history_saver() {
 }
 
 pub fn start(msg: HWND) {
+    super::defender_watch::start();
     if msg.0.is_null() {
         return;
     }
@@ -692,12 +696,12 @@ pub fn start(msg: HWND) {
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
         if only {
-            suppress_existing(); // dinyalakan lagi dari Pengaturan saat pekerja sudah berjalan
+            suppress_existing(); // turned on again in Settings while the worker runs
         }
         return;
     }
     if WAKE.load(Ordering::SeqCst) == 0 {
-        // SAFETY: event auto-reset tanpa nama, disimpan selama proses hidup.
+        // SAFETY: an auto-reset event without a name, kept as long as the process.
         if let Ok(h) = unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
             WAKE.store(h.0 as isize, Ordering::SeqCst);
         }
@@ -708,7 +712,8 @@ pub fn start(msg: HWND) {
         .spawn(worker_main);
 }
 
-/// Thread UI (WM_W12_NOTIF): teruskan notifikasi yang antre ke notch dan simpan ke riwayat Notification Center.
+/// UI thread (WM_W12_NOTIF): passes queued notifications to the notch and adds them to the Notification Center's
+/// history.
 pub fn deliver() {
     let items: Vec<NtNotif> = match QUEUE.lock() {
         Ok(mut q) => q.drain(..).collect(),
@@ -752,14 +757,21 @@ pub fn deliver() {
         }
     }
     if !ENABLED.load(Ordering::SeqCst) {
-        return; // dimatikan dari Pengaturan; pekerja tetap hidup tetapi kartu tidak ditampilkan
+        return; // turned off in Settings; the worker stays but no card is shown
     }
     for n in to_notify {
         notch_notify(n);
     }
 }
 
-/// Queue a notification that did not come from Windows' list (tray icon messages).
+/// Whether a toast of this app has arrived within the last `within`.
+pub fn heard_from(aumid: &str, within: std::time::Duration) -> bool {
+    let since = tick().saturating_sub(within.as_millis() as u64);
+    let queued = QUEUE.lock().is_ok_and(|q| q.iter().any(|n| n.aumid.eq_ignore_ascii_case(aumid)));
+    queued || HISTORY.lock().is_ok_and(|h| h.iter().any(|n| n.tick_ms >= since && n.aumid.eq_ignore_ascii_case(aumid)))
+}
+
+/// Queue a notification that did not come from Windows' list (tray icon messages, warnings of Windows Security).
 pub fn push(n: NtNotif) {
     if let Ok(mut q) = QUEUE.lock() {
         if q.len() < 32 {
@@ -772,21 +784,21 @@ pub fn push(n: NtNotif) {
 fn post() {
     let h = HWND_MSG.load(Ordering::SeqCst);
     if h != 0 {
-        // SAFETY: jendela pesan milik thread UI; gagal tanpa efek bila sudah hilang.
+        // SAFETY: the UI thread's message window; does nothing when it is gone.
         let _ = unsafe { PostMessageW(Some(HWND(h as *mut c_void)), WM_W12_NOTIF, WPARAM(0), LPARAM(0)) };
     }
 }
 
 fn tick() -> u64 {
-    // SAFETY: hanya membaca penghitung waktu.
+    // SAFETY: only reads the tick count.
     unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
 
 fn worker_main() {
-    // SAFETY: COM per thread; dipasangkan CoUninitialize.
+    // SAFETY: COM per thread; CoUninitialize is its pair.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     run();
-    // SAFETY: pasangan CoInitializeEx.
+    // SAFETY: the pair of CoInitializeEx.
     unsafe { CoUninitialize() };
     RUNNING.store(false, Ordering::SeqCst);
 }
@@ -810,7 +822,7 @@ fn run() {
             .unwrap_or(UserNotificationListenerAccessStatus::Denied);
     }
     if access != UserNotificationListenerAccessStatus::Allowed {
-        log(&format!("notif: akses ditolak ({})", access.0));
+        log(&format!("notif: access denied ({})", access.0));
         return;
     }
     let tok = listener
@@ -943,28 +955,29 @@ fn run() {
         }
         let h = WAKE.load(Ordering::SeqCst);
         if let (Some(c), true) = (chg, h != 0) {
-            // Tanpa event: tunggu perubahan database notifikasi (toast baru langsung menulis -wal), jaring pengaman 5 dtk (juga menyinkronkan NectarLink).
+            // Without events: wait until the notification database changes (a new toast writes to -wal at once), with
+            // a safety net of 5 s (which also syncs NectarLink).
             let hs = [HANDLE(h as *mut c_void), c];
-            // SAFETY: kedua handle valid selama proses hidup (loop pekerja tidak pernah selesai).
+            // SAFETY: both handles are valid as long as the process lives (the worker's loop never ends).
             let r = unsafe { WaitForMultipleObjects(&hs, false, 5_000) };
             if r.0 == WAIT_OBJECT_0.0 + 1 {
-                // SAFETY: c dari FindFirstChangeNotificationW.
+                // SAFETY: c comes from FindFirstChangeNotificationW.
                 let _ = unsafe { FindNextChangeNotification(c) };
-                // Satu toast = beberapa tulisan beruntun. Aplikasi lain bisa menulis database puluhan kali per detik
-                // (toast progres; terukur 72/dtk pada 2026-11-19), jadi jeda minimum antar-pembacaan dibuat adaptif:
-                // 1 dtk, naik ke 3 dtk bila 5 kali berturut-turut tidak ada notifikasi baru.
-                // With ToastProbe a check is almost free, so a new toast shows without that long pause.
+                // One toast means several writes in a row, and other programs can write to the database dozens of
+                // times per second (progress toasts), so the pause between reads adapts: 1 s, or 3 s after 5 reads
+                // without a new notification. With ToastProbe a check is almost free, so a new toast shows without
+                // that long pause.
                 let gap: u64 = if last_stamp.is_some() { 300 } else if idle_wakes >= 5 { 3000 } else { 1000 };
                 let since = tick().saturating_sub(last_read);
                 let pause = if since < gap { gap - since } else { 250 };
                 std::thread::sleep(std::time::Duration::from_millis(pause.max(250)));
-                // SAFETY: sama seperti di atas; menyerap sinyal tulisan beruntun selama jeda.
+                // SAFETY: as above; takes the signals of the writes during the pause.
                 if unsafe { WaitForSingleObject(c, 0) } == WAIT_OBJECT_0 {
                     let _ = unsafe { FindNextChangeNotification(c) };
                 }
             }
         } else if h != 0 {
-            // SAFETY: event valid selama proses hidup.
+            // SAFETY: the event is valid as long as the process lives.
             let _ = unsafe { WaitForSingleObject(HANDLE(h as *mut c_void), poll_ms) };
         } else {
             std::thread::sleep(std::time::Duration::from_millis(poll_ms as u64));
@@ -972,12 +985,12 @@ fn run() {
     }
 }
 
-/// Handle perubahan folder database notifikasi Windows (%LOCALAPPDATA%\Microsoft\Windows\Notifications).
-/// Dipakai saat event NotificationChanged tidak tersedia (proses tanpa paket), menggantikan polling 2 dtk (2026-11-19).
+/// A change handle for the folder of Windows' notification database (%LOCALAPPDATA%\Microsoft\Windows\Notifications).
+/// Used when NotificationChanged isn't available (a process without a package), instead of polling every 2 s.
 fn notif_db_watch() -> Option<HANDLE> {
     let base = std::env::var("LOCALAPPDATA").ok()?;
     let dir = to_wide_z(&format!(r"{}\Microsoft\Windows\Notifications", base));
-    // SAFETY: dir string UTF-16 berakhiran nol yang hidup selama pemanggilan.
+    // SAFETY: dir is a UTF-16 string with NUL that lives during the call.
     let h = unsafe {
         FindFirstChangeNotificationW(pcw(&dir), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE)
     }
@@ -988,7 +1001,7 @@ fn notif_db_watch() -> Option<HANDLE> {
     Some(h)
 }
 
-/// Tambahkan teks dari satu binding toast (tanpa duplikat, tanpa baris baru).
+/// Adds the text of one toast binding (without duplicates or line breaks).
 fn push_texts(b: &NotificationBinding, texts: &mut Vec<String>) {
     let Ok(els) = b.GetTextElements() else { return };
     for i in 0..els.Size().unwrap_or(0) {
@@ -1011,7 +1024,7 @@ fn read(un: &UserNotification) -> Option<NtNotif> {
     };
     let mut texts: Vec<String> = Vec::new();
     if let Ok(vis) = un.Notification().and_then(|n| n.Visual()) {
-        // Semua binding, bukan hanya ToastGeneric: sebagian aplikasi (mis. WhatsApp) menaruh isi pesan di binding lain.
+        // Every binding, not only ToastGeneric: some apps (e.g. WhatsApp) put the message in another one.
         if let Ok(binds) = vis.Bindings() {
             for i in 0..binds.Size().unwrap_or(0) {
                 if let Ok(b) = binds.GetAt(i) {
@@ -1342,7 +1355,7 @@ fn poll_nectarlink_history(
     }
 }
 
-/// Alarm dan panggilan tetap memakai banner Windows (tidak boleh terlewat saat layar penuh).
+/// Alarms and calls keep the Windows banner (they must not be missed during full screen).
 fn keep_banner(aumid: &str) -> bool {
     let l = aumid.to_ascii_lowercase();
     l.contains("alarms") || l.contains("calling") || l.contains("windows.systemtoast.call")
@@ -1365,12 +1378,12 @@ fn suppress_banner(aumid: &str) {
     }
 }
 
-/// Nama subkunci di bawah HKCU\`path`.
+/// The names of the subkeys of HKCU\`path`.
 fn subkeys(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let w = to_wide_z(path);
     let mut k = HKEY::default();
-    // SAFETY: k ditutup di akhir; buffer nama lokal.
+    // SAFETY: k is closed at the end; the name buffer is local.
     unsafe {
         if RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&w), Some(0), KEY_READ, &mut k) != ERROR_SUCCESS {
             return out;
@@ -1391,12 +1404,12 @@ fn subkeys(path: &str) -> Vec<String> {
     out
 }
 
-/// Nama nilai di bawah HKCU\`path`.
+/// The names of the values in HKCU\`path`.
 fn values(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let w = to_wide_z(path);
     let mut k = HKEY::default();
-    // SAFETY: k ditutup di akhir; buffer nama lokal.
+    // SAFETY: k is closed at the end; the name buffer is local.
     unsafe {
         if RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&w), Some(0), KEY_READ, &mut k) != ERROR_SUCCESS {
             return out;
@@ -1417,7 +1430,7 @@ fn values(path: &str) -> Vec<String> {
     out
 }
 
-/// Matikan banner untuk aplikasi yang sudah terdaftar di Pengaturan Notifikasi.
+/// Turns off the banner of every app known to the notification settings.
 fn suppress_existing() {
     let keys = subkeys(NOTIF_KEY);
     let mut n = 0;
@@ -1431,7 +1444,7 @@ fn suppress_existing() {
     log(&format!("notif: {} apps moved to the notch", n));
 }
 
-/// Kembalikan nilai ShowBanner asli dari cadangan (dipanggil saat `notchonly=0`).
+/// Restores the original ShowBanner values (called with `notchonly=0`).
 pub fn restore_banners() {
     let names = values(BACKUP_KEY);
     if names.is_empty() {
