@@ -8,6 +8,8 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 
+use super::archive;
+
 use windows::core::{Interface, BOOL, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -84,6 +86,35 @@ pub(crate) fn attach(sv: &IShellView, frame_hwnd: HWND) {
     attach_item_children(view_hwnd, frame_hwnd);
 }
 
+/// The one folder that is selected. A ZIP file counts as a file.
+fn selected_folder(sv: &IShellView) -> Option<windows::Win32::UI::Shell::IShellItem> {
+    use windows::Win32::System::SystemServices::{SFGAO_FLAGS, SFGAO_FOLDER, SFGAO_STREAM};
+    // SAFETY: questions to the view and its items on their own thread.
+    unsafe {
+        let sel = sv.cast::<IFolderView2>().ok()?.GetSelection(false).ok()?;
+        let it = (sel.GetCount().ok()? == 1).then(|| sel.GetItemAt(0).ok()).flatten()?;
+        let a = it.GetAttributes(SFGAO_FLAGS(SFGAO_FOLDER.0 | SFGAO_STREAM.0)).ok()?;
+        (a.0 & (SFGAO_FOLDER.0 | SFGAO_STREAM.0) == SFGAO_FOLDER.0).then_some(it)
+    }
+}
+
+/// While a file is chosen for another app: a folder opens in this window. Windows would run the folder's own command,
+/// which opens it somewhere else. The view is left alone until its message is done. False = no folder is selected.
+pub(crate) fn ask_enter_folder(frame: HWND, sv: &IShellView) -> bool {
+    // SAFETY: a message to our own window.
+    crate::files::picker::active() && selected_folder(sv).is_some() && unsafe { PostMessageW(Some(frame), crate::files::state::MSG_ENTER_FOLDER, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+pub(crate) fn enter_folder(frame: HWND) {
+    let Some(sv) = fm_with_win(frame, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten() else { return };
+    let Some(it) = selected_folder(&sv) else { return };
+    // SAFETY: the list belongs to us and is freed below.
+    let Ok(pidl) = (unsafe { windows::Win32::UI::Shell::SHGetIDListFromObject(&it) }) else { return };
+    fm_with_win(frame, |w| fm_active(w).map(|t| crate::files::app::fm_browse(t, pidl)));
+    // SAFETY: made above; browsing keeps a copy of its own.
+    unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
+}
+
 /// If a single real filesystem file is currently selected in `frame_hwnd`, activate it through
 /// our unified `openwith::activate_file` pipeline. Returns `true` when handled (swallows default).
 fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
@@ -99,6 +130,9 @@ fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
     }
     let sv = fm_with_win(frame_hwnd, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten();
     let Some(sv) = sv else { return false };
+    if ask_enter_folder(frame_hwnd, &sv) {
+        return true;
+    }
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
     let item = unsafe { fv2.GetSelection(false) }
         .ok()
@@ -255,7 +289,10 @@ enum ModAction {
     OpenWith,
     QuickLook,
     TagFile,
-    ZipAction,
+    /// The ways to compress, in a small menu of their own.
+    Compress,
+    CompressAs(archive::Kind),
+    Extract,
     OpenNewTab,
     OpenTerminal,
     CopyPath,
@@ -429,7 +466,7 @@ impl ModMenuState {
         let acc = c_rgba(ar, ag, ab, 1.0);
         let (veil, hov, text, sub, sep_c, sheen, del_col) = if self.dark {
             (
-                c_rgba(34, 35, 42, 1.0),
+                aether_core::canvas::tint(true, 0.05),
                 c_rgba(255, 255, 255, 0.09),
                 c_rgba(246, 248, 252, 0.98),
                 c_rgba(166, 174, 192, 0.90),
@@ -439,7 +476,7 @@ impl ModMenuState {
             )
         } else {
             (
-                c_rgba(249, 250, 253, 1.0),
+                aether_core::canvas::tint(false, 0.09),
                 c_rgba(15, 23, 42, 0.065),
                 c_rgba(20, 24, 34, 0.97),
                 c_rgba(95, 104, 122, 0.92),
@@ -518,7 +555,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             MOD_MENU.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -528,7 +565,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) == WA_INACTIVE as usize {
                 MOD_MENU.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.done = true;
                     }
                 });
@@ -539,7 +576,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let vk = wp.0 as u16;
             if vk == VK_ESCAPE.0 {
                 MOD_MENU.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.done = true;
                     }
                 });
@@ -548,14 +585,14 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             {
                 let dir = if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN.0 { 1 } else { -1 };
                 MOD_MENU.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.move_hover(dir);
                     }
                 });
                 let _ = InvalidateRect(Some(h), None, false);
             } else if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 {
                 MOD_MENU.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if st.hov_r >= 0 {
                             st.chosen = st.rows[st.hov_r as usize].action;
                         }
@@ -570,7 +607,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
             let mut changed = false;
             MOD_MENU.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut t = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -596,7 +633,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_MOUSELEAVE => {
             MOD_MENU.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hov_q = -1;
                     st.hov_r = -1;
@@ -609,7 +646,7 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let x = (lp.0 & 0xFFFF) as i16 as f32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
             MOD_MENU.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (hq, hr) = st.hit_test(x / st.scale, y / st.scale);
                     if hq >= 0 {
                         st.chosen = st.quick[hq as usize].action;
@@ -713,7 +750,7 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
 
     let mut msg = MSG::default();
     loop {
-        let done = MOD_MENU.with(|c| c.borrow().as_ref().map(|s| s.done).unwrap_or(true));
+        let done = MOD_MENU.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.done).unwrap_or(true));
         if done {
             break;
         }
@@ -1078,17 +1115,12 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     }
     if single_file.is_some() || single_dir.is_some() {
         rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false });
-        let is_zip = single_file
-            .as_ref()
-            .and_then(|p| p.extension().and_then(|e| e.to_str()))
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-        rows.push(ModRow {
-            action: ModAction::ZipAction,
-            glyph: "\u{F012}",
-            label: if is_zip { "Extract here" } else { "Compress to ZIP" },
-            shortcut: "",
-            sep: false,
-        });
+        if single_file.as_ref().is_some_and(|p| archive::is_archive(p)) {
+            rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false });
+        }
+    }
+    if first_path.is_some() {
+        rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false });
     }
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true });
     rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false });
@@ -1097,9 +1129,36 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true });
     rows.push(ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false });
 
-    let act = run_modern_popup(frame_hwnd, pt, dark, quick, rows);
+    let mut act = run_modern_popup(frame_hwnd, pt, dark, quick, rows);
+    if act == ModAction::Compress {
+        let row = |k, label| ModRow { action: ModAction::CompressAs(k), glyph: "\u{F012}", label, shortcut: "", sep: false };
+        let mut ways = vec![
+            row(archive::Kind::Zip, "ZIP: opens everywhere"),
+            row(archive::Kind::Zst, "TAR.ZST: fastest, for Windows 11"),
+            row(archive::Kind::Xz, "TAR.XZ: smallest, takes longer"),
+        ];
+        if archive::rar().is_some() {
+            ways.push(row(archive::Kind::Rar, "RAR: with WinRAR"));
+        }
+        act = run_modern_popup(frame_hwnd, pt, dark, Vec::new(), ways);
+    }
+    let frame = frame_hwnd.0 as isize;
+    let say = move |text: String, failed: bool| crate::files::wndproc::post_note(frame, text, failed);
     match act {
-        ModAction::None => true,
+        ModAction::None | ModAction::Compress => true,
+        ModAction::CompressAs(kind) => {
+            // SAFETY: the selection lives as long as this menu.
+            let n = unsafe { psia.GetCount() }.unwrap_or(0);
+            let items: Vec<PathBuf> = (0..n).filter_map(|i| unsafe { psia.GetItemAt(i) }.ok().and_then(|it| fs_path(&it))).collect();
+            archive::compress(kind, items, say);
+            true
+        }
+        ModAction::Extract => {
+            if let Some(f) = single_file.clone() {
+                archive::extract(f, say);
+            }
+            true
+        }
         ModAction::ShowMore => {
             show_classic_selection_menu(view_hwnd, frame_hwnd, dark, &sv, &fv2, &psia, single_file.as_ref(), pt, true)
         }
@@ -1169,51 +1228,6 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                         });
                     }
                 }
-            }
-            true
-        }
-        ModAction::ZipAction => {
-            if let Some(target) = single_file.as_ref().or(single_dir.as_ref()) {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
-                let is_zip = target
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-                // Never into something that exists: a new folder for the files, a free name for the archive.
-                let whole = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let stem = if target.is_dir() {
-                    whole.clone()
-                } else {
-                    target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| whole.clone())
-                };
-                let ext = if is_zip { "" } else { ".zip" };
-                let out = crate::files::ops::free_name(parent, &stem, ext);
-                let args: Vec<std::ffi::OsString> = if is_zip {
-                    vec!["-xf".into(), target.clone().into(), "-C".into(), out.clone().into()]
-                } else {
-                    vec!["-a".into(), "-c".into(), "-f".into(), out.clone().into(), "-C".into(), parent.into(), whole.into()]
-                };
-                let frame = frame_hwnd.0 as isize;
-                let busy = if is_zip { "Extracting..." } else { "Compressing..." };
-                fm_with_win(frame_hwnd, |w| crate::files::app::fm_status(w, busy, false));
-                // On a thread: a big archive takes minutes.
-                std::thread::spawn(move || {
-                    let ok = (!is_zip || std::fs::create_dir(&out).is_ok())
-                        && std::process::Command::new("tar.exe")
-                            .args(&args)
-                            .creation_flags(CREATE_NO_WINDOW)
-                            .status()
-                            .is_ok_and(|s| s.success());
-                    let name = out.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    let text = match (ok, is_zip) {
-                        (true, true) => format!("Extracted to {name}"),
-                        (true, false) => format!("Compressed to {name}"),
-                        _ => "The archive could not be processed".to_string(),
-                    };
-                    crate::files::wndproc::post_note(frame, text, !ok);
-                });
             }
             true
         }

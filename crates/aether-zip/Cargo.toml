@@ -1,0 +1,10 @@
+[package]
+name = "aether-zip"
+description = "ZIP files with all cores of the processor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

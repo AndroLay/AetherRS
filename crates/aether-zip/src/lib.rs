@@ -1,0 +1,179 @@
+//! ZIP files with all cores of the processor.
+//!
+//! Large files are cut into pieces that are compressed at the same time. Each piece knows the last 32 KB before it, so the
+//! result is as small as from one piece, and any ZIP program can open it. Reading and writing keep only a few pieces in
+//! memory, however large the files are.
+
+mod read;
+mod write;
+
+pub use read::{extract, is_plain};
+pub use write::create;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// How far it is, for the one who waits, and the wish to stop.
+#[derive(Default)]
+pub struct Progress {
+    pub done: AtomicU64,
+    pub all: AtomicU64,
+    pub stop: AtomicBool,
+}
+
+impl Progress {
+    /// In thousandths.
+    pub fn part(&self) -> u32 {
+        let all = self.all.load(Ordering::Relaxed);
+        if all == 0 { 0 } else { (self.done.load(Ordering::Relaxed).min(all) as u128 * 1000 / u128::from(all)) as u32 }
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.stop.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+    }
+
+    fn add(&self, n: usize) {
+        self.done.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Stopped,
+    Io(std::io::Error),
+    /// Not a ZIP file, or a damaged one.
+    Damaged(&'static str),
+    /// A password or a rare method: another program has to do it.
+    Unknown(&'static str),
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Error::Stopped => f.write_str("Cancelled"),
+            Error::Io(e) => e.fmt(f),
+            Error::Damaged(s) | Error::Unknown(s) => f.write_str(s),
+        }
+    }
+}
+
+/// What was done.
+#[derive(Debug, Default)]
+pub struct Done {
+    pub files: usize,
+    pub bytes: u64,
+    /// Files that could not be read, or whose name must not be used here.
+    pub skipped: Vec<PathBuf>,
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 32)
+}
+
+const LOCAL: u32 = 0x0403_4B50;
+const CENTRAL: u32 = 0x0201_4B50;
+const END: u32 = 0x0605_4B50;
+const END64: u32 = 0x0606_4B50;
+const FIND64: u32 = 0x0706_4B50;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn place(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("aether-zip-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Bytes that look like text, and others that can't be made smaller.
+    fn bytes(n: usize, seed: u64, hard: bool) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..n)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                if hard { x as u8 } else { b"the quick brown fox jumps "[(i + (x % 3) as usize) % 26] }
+            })
+            .collect()
+    }
+
+    fn same(a: &Path, b: &Path) {
+        for e in fs::read_dir(a).unwrap().flatten() {
+            let to = b.join(e.file_name());
+            if e.path().is_dir() {
+                same(&e.path(), &to);
+            } else {
+                assert!(fs::read(e.path()).unwrap() == fs::read(&to).unwrap(), "{}", to.display());
+            }
+        }
+    }
+
+    #[test]
+    fn everything_comes_back_as_it_was() {
+        let d = place("round");
+        let from = d.join("from");
+        fs::create_dir_all(from.join("empty")).unwrap();
+        fs::create_dir_all(from.join("sub \u{e9}\u{4e2d}")).unwrap();
+        fs::write(from.join("nothing.txt"), b"").unwrap();
+        fs::write(from.join("small.txt"), b"hello").unwrap();
+        // Just at, below, and above the size of a piece, and several of them.
+        for (i, n) in [write::PIECE - 1, write::PIECE, write::PIECE + 1, write::PIECE * 5 + 77].into_iter().enumerate() {
+            fs::write(from.join(format!("sub \u{e9}\u{4e2d}/text{i}.log")), bytes(n, i as u64 + 1, false)).unwrap();
+            fs::write(from.join(format!("noise{i}.bin")), bytes(n, i as u64 + 9, true)).unwrap();
+        }
+        fs::write(from.join("photo.jpg"), bytes(300_000, 5, true)).unwrap();
+        let zip = d.join("a.zip");
+        let p = Progress::default();
+        let made = create(&zip, &d, &[from.clone()], 6, 480, &p).unwrap();
+        assert_eq!((made.files, made.skipped.len(), p.part()), (11, 0, 1000));
+        assert!(fs::metadata(&zip).unwrap().len() < made.bytes);
+        let to = d.join("to");
+        let back = extract(&zip, &to, &Progress::default()).unwrap();
+        assert_eq!((back.files, back.bytes, back.skipped.len()), (made.files, made.bytes, 0));
+        same(&from, &to.join("from"));
+        assert!(to.join("from/empty").is_dir());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn damage_is_noticed_and_nothing_half_stays() {
+        let d = place("damage");
+        fs::write(d.join("a.txt"), bytes(200_000, 3, false)).unwrap();
+        let zip = d.join("a.zip");
+        create(&zip, &d, &[d.join("a.txt")], 6, 0, &Progress::default()).unwrap();
+        let mut b = fs::read(&zip).unwrap();
+        b[300] ^= 0x55;
+        fs::write(&zip, &b).unwrap();
+        assert!(extract(&zip, &d.join("to"), &Progress::default()).is_err());
+        assert!(!d.join("to/a.txt").exists());
+        fs::write(&zip, &b[..b.len() / 2]).unwrap();
+        assert!(matches!(extract(&zip, &d.join("to2"), &Progress::default()), Err(Error::Damaged(_))));
+        // Stopped before it began: no file is left.
+        let p = Progress::default();
+        p.stop.store(true, Ordering::Relaxed);
+        assert!(matches!(create(&d.join("b.zip"), &d, &[d.join("a.txt")], 6, 0, &p), Err(Error::Stopped)));
+        assert!(!d.join("b.zip").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn names_never_lead_out_of_the_folder() {
+        for (n, ok) in [
+            ("a/b.txt", true), ("a\\b.txt", true), ("../b.txt", false), ("a/../../b", false), ("/etc/x", false), ("C:/x", false), ("a:stream", false), ("con", false),
+            ("aux.txt", false), ("a/b.", false), ("a\0b", false), ("", false), ("\\\\server\\share\\x", false), ("comma,ok.txt", true), ("a?b", false),
+        ] {
+            assert_eq!(read::safe(n).is_some(), ok, "{n:?}");
+        }
+    }
+}
