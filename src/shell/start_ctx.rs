@@ -1,9 +1,9 @@
-//! Menu konteks aplikasi Start (2026-11-15): perintah AetherRS di atas, lalu "Opsi lainnya" berisi menu shell asli.
-//!
-//! Perintah: Buka, Jalankan sebagai administrator, Sematkan/Lepas dari Start, Sematkan/Lepas dari taskbar,
-//! Buka lokasi file, Salin jalur, Pengaturan aplikasi, Copot pemasangan. Verba shell yang sama (runas,
-//! opencontainer, uninstall) dipakai bila tersedia. Verba pin milik Explorer dibuang dari submenu karena
-//! menyematkan ke taskbar/Start Explorer, bukan AetherRS.
+//! The right-click menu of Start's programs: AetherRS's commands at the top, then "More options" with the original
+//! shell menu.
+//! Commands: Open, Run as administrator, Pin to/Unpin from Start, Pin to/Unpin from taskbar, Open file location, Copy
+//! path, App settings, Uninstall. The shell's own verbs (runas, opencontainer, uninstall) are used when there are
+//! any. Explorer's pin verbs are removed from the submenu, because they pin to Explorer's taskbar and Start, not to
+//! AetherRS.
 
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
@@ -21,8 +21,11 @@ pub const ID_LOC: u32 = 0x9005;
 pub const ID_COPY: u32 = 0x9006;
 pub const ID_SETTINGS: u32 = 0x9007;
 pub const ID_UNINST: u32 = 0x9008;
+/// The app's own tasks and its recent files, as in Windows.
+const ID_TASK: u32 = 0x9100;
+const ID_RECENT: u32 = 0x9200;
 
-/// Id perintah shell (1-based, seperti dikembalikan TrackPopupMenuEx) untuk verba yang dipakai ulang. 0 = tidak ada.
+/// The shell command ids (from 1, as TrackPopupMenuEx gives them) of the verbs we use. 0 = none.
 #[derive(Default, Clone, Copy)]
 pub struct ShellVerbs {
     pub runas: u32,
@@ -30,15 +33,16 @@ pub struct ShellVerbs {
     pub uninstall: u32,
 }
 
-/// Info aplikasi untuk menu.
+/// What the menu needs to know about a program.
 pub struct CtxApp {
     pub ident: String,
     pub name: String,
-    /// Jalur exe/target (kosong untuk app Store).
+    /// Exe or target path (empty for Store apps).
     pub exe: String,
-    /// App Store/UWP (AUMID berisi '!').
+    /// A Store app (its AUMID contains '!').
     pub packaged: bool,
     pub is_file: bool,
+    tasks: Vec<super::jumptasks::Task>,
 }
 
 pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
@@ -61,12 +65,14 @@ pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
     if exe.is_empty() && (ident.contains('\\') || ident.contains('/')) {
         exe = ident.clone();
     }
-    CtxApp { ident, name, exe, packaged, is_file: file_hit }
+    let tasks = if file_hit { Vec::new() } else { super::jumptasks::of(&ident) };
+    jump_list_load(if file_hit { "" } else { &ident });
+    CtxApp { ident, name, exe, packaged, is_file: file_hit, tasks }
 }
 
 fn verb_of(cm: &IContextMenu, id: u32) -> String {
     let mut buf = [0u16; 128];
-    // SAFETY: GCS_VERBW menulis string UTF-16 ke buf (pszname bertipe PSTR untuk kedua varian).
+    // SAFETY: GCS_VERBW writes a UTF-16 string to buf (pszname is a PSTR for both variants).
     let ok = unsafe {
         cm.GetCommandString(
             (id - 1) as usize,
@@ -84,14 +90,14 @@ fn verb_of(cm: &IContextMenu, id: u32) -> String {
     String::from_utf16_lossy(&buf[..n]).to_ascii_lowercase()
 }
 
-/// Catat verba yang dipakai ulang lalu buang verba pin Explorer dari `sub`.
+/// Note the verbs we use, then remove Explorer's pin verbs from `sub`.
 pub fn scan_shell_menu(sub: HMENU, cm: &IContextMenu) -> ShellVerbs {
     let mut sv = ShellVerbs::default();
-    // SAFETY: sub adalah menu valid yang diisi QueryContextMenu.
+    // SAFETY: sub is a valid menu filled by QueryContextMenu.
     let n = unsafe { GetMenuItemCount(Some(sub)) };
     let mut i = n - 1;
     while i >= 0 {
-        // SAFETY: indeks dalam rentang.
+        // SAFETY: the index is in range.
         let id = unsafe { GetMenuItemID(sub, i) };
         if id != u32::MAX && id >= 1 && id <= 0x7FFF {
             let v = verb_of(cm, id);
@@ -101,7 +107,7 @@ pub fn scan_shell_menu(sub: HMENU, cm: &IContextMenu) -> ShellVerbs {
                 "uninstall" => sv.uninstall = id,
                 "pintohome" | "taskbarpin" | "taskbarunpin" | "pintostartscreen" | "unpinfromstartscreen" | "pintostart"
                 | "unpinfromstart" => {
-                    // SAFETY: hapus berdasarkan posisi.
+                    // SAFETY: deletes by position.
                     let _ = unsafe { DeleteMenu(sub, i as u32, MF_BYPOSITION) };
                 }
                 _ => {}
@@ -115,18 +121,32 @@ pub fn scan_shell_menu(sub: HMENU, cm: &IContextMenu) -> ShellVerbs {
 fn add(m: HMENU, id: u32, label: &str, enabled: bool) {
     let w = to_wide_z(label);
     let f = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
-    // SAFETY: w NUL-terminated selama pemanggilan.
+    // SAFETY: w ends with a NUL and lives during the call.
     let _ = unsafe { crate::lang::AppendMenuW(m, f, id as usize, pcw(&w)) };
 }
 
 fn sep(m: HMENU) {
-    // SAFETY: separator tanpa teks.
+    // SAFETY: a separator has no text.
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-/// Isi menu utama. `sub` (bila ada) dipasang sebagai "Opsi lainnya".
+/// The main menu. `sub` (when there is one) becomes "More options".
 pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
     add(m, ID_OPEN, "Open", true);
+    if !app.tasks.is_empty() || !JL_NAMES.borrow().is_empty() {
+        // Names of the app and of files: never translated, and "&" is no shortcut key.
+        let _own = crate::lang::raw();
+        for (i, t) in app.tasks.iter().enumerate() {
+            add(m, ID_TASK + i as u32, &t.name.replace('&', "&&"), true);
+        }
+        if !JL_NAMES.borrow().is_empty() {
+            sep(m);
+            for (i, n) in JL_NAMES.borrow().iter().enumerate() {
+                add(m, ID_RECENT + i as u32, &n.replace('&', "&&"), true);
+            }
+        }
+        sep(m);
+    }
     if app.is_file {
         add(m, ID_LOC, "Open file location", true);
         add(m, ID_COPY, "Copy path", true);
@@ -157,7 +177,7 @@ fn exec(verb: &str, file: &str, params: &str) -> bool {
     let wv = to_wide_z(verb);
     let wf = to_wide_z(file);
     let wp = to_wide_z(params);
-    // SAFETY: semua buffer hidup sampai ShellExecuteW kembali.
+    // SAFETY: every buffer lives until ShellExecuteW returns.
     let h = unsafe {
         ShellExecuteW(
             None,
@@ -171,10 +191,21 @@ fn exec(verb: &str, file: &str, params: &str) -> bool {
     h.0 as isize > 32
 }
 
-/// Jalankan perintah AetherRS. Mengembalikan false bila `cmd` bukan milik menu ini.
-/// `invoke_shell(id)` menjalankan perintah shell (id 1-based) lewat IContextMenu milik pemanggil.
+/// Runs an AetherRS command. False when `cmd` isn't one of this menu. `invoke_shell(id)` runs a shell command (ids
+/// from 1) through the caller's IContextMenu.
 pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) -> bool {
     match cmd {
+        c if (ID_TASK..ID_TASK + app.tasks.len() as u32).contains(&c) => {
+            panel_close();
+            super::jumptasks::run(&app.tasks[(c - ID_TASK) as usize]);
+        }
+        c if (ID_RECENT..ID_RECENT + 0x100).contains(&c) => {
+            let item = JL_ITEMS.borrow().get((c - ID_RECENT) as usize).cloned();
+            panel_close();
+            if let Some(i) = item {
+                jump_list_open(MSG.get(), &i);
+            }
+        }
         ID_OPEN => {
             panel_close();
             pan_uri(parsing);
@@ -232,7 +263,7 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
     }
     let found = if app.packaged || app.name.is_empty() { None } else { find_uninstall(&app.name, &app.exe) };
     let Some(cmdline) = found else {
-        // App Store atau tidak ada entri pencopot: halaman Aplikasi terpasang di Pengaturan.
+        // A Store app, or no uninstaller was found: the page Installed apps in Settings.
         pan_uri("ms-settings:appsfeatures");
         return;
     };
@@ -240,19 +271,19 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
         "Uninstall \"{}\"?\n\nThe app's own uninstaller will start.",
         app.name
     ));
-    // SAFETY: msg hidup selama pemanggilan.
+    // SAFETY: msg lives during the call.
     let r = unsafe { crate::lang::MessageBoxW(None, pcw(&msg), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) };
     if r != IDYES {
         return;
     }
     let (file, params) = split_cmdline(&cmdline);
-    log(&format!("start: copot pemasangan {}", app.name));
+    log(&format!("start: uninstall {}", app.name));
     if !exec("open", &file, &params) {
         pan_uri("ms-settings:appsfeatures");
     }
 }
 
-/// Pisahkan baris perintah UninstallString menjadi berkas dan argumen.
+/// Splits an UninstallString into program and arguments.
 fn split_cmdline(s: &str) -> (String, String) {
     let s = s.trim();
     if let Some(rest) = s.strip_prefix('"') {
@@ -276,7 +307,7 @@ fn reg_str(k: HKEY, sub: &str, name: &str) -> Option<String> {
     let wn = to_wide_z(name);
     let mut buf = vec![0u16; 1024];
     let mut cb = (buf.len() * 2) as u32;
-    // SAFETY: buffer lokal dengan ukuran byte yang dikirim.
+    // SAFETY: a local buffer whose size in bytes is passed.
     let rc = unsafe {
         RegGetValueW(k, pcw(&ws), pcw(&wn), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut cb))
     };
@@ -297,8 +328,8 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
-/// Cari UninstallString di kunci Uninstall (HKLM 64/32-bit dan HKCU): DisplayName sama dengan nama aplikasi,
-/// atau InstallLocation berisi folder exe.
+/// Looks for UninstallString in the Uninstall keys (HKLM 64/32-bit and HKCU): DisplayName is the program's name, or
+/// InstallLocation contains the exe's folder.
 fn find_uninstall(name: &str, exe: &str) -> Option<String> {
     let want = norm(name);
     let exe_dir = exe.rsplit_once('\\').map(|(d, _)| d.to_ascii_lowercase()).unwrap_or_default();
@@ -312,7 +343,7 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
     let mut prefix_hit: Option<String> = None;
     for (root, wow) in roots {
         let mut k = HKEY::default();
-        // SAFETY: k ditutup di akhir iterasi.
+        // SAFETY: k is closed at the end of each round.
         if unsafe { RegOpenKeyExW(root, pcw(&wb), Some(0), KEY_READ | wow, &mut k) } != ERROR_SUCCESS {
             continue;
         }
@@ -320,7 +351,7 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
         loop {
             let mut nb = [0u16; 260];
             let mut nl = nb.len() as u32;
-            // SAFETY: buffer nama lokal.
+            // SAFETY: a local name buffer.
             let rc = unsafe { RegEnumKeyExW(k, i, Some(PWSTR(nb.as_mut_ptr())), &mut nl, None, None, None, None) };
             if rc != ERROR_SUCCESS {
                 break;
@@ -331,7 +362,7 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
             let Some(un) = reg_str(k, &sub, "UninstallString") else { continue };
             let d = norm(&dn);
             if d == want {
-                // SAFETY: k dibuka di atas.
+                // SAFETY: k was opened above.
                 unsafe {
                     let _ = RegCloseKey(k);
                 }
@@ -349,7 +380,7 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
                 }
             }
         }
-        // SAFETY: k dibuka di atas.
+        // SAFETY: k was opened above.
         unsafe {
             let _ = RegCloseKey(k);
         }
@@ -357,13 +388,13 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
     prefix_hit
 }
 
-/// Salin teks ke papan klip (CF_UNICODETEXT).
+/// Copies text to the clipboard (CF_UNICODETEXT).
 fn copy_text_clip(text: &str) {
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows::Win32::System::Ole::CF_UNICODETEXT;
     let w = to_wide_z(text);
-    // SAFETY: memori global diisi lalu diserahkan ke papan klip; bila gagal, papan klip tetap ditutup.
+    // SAFETY: global memory is filled and handed to the clipboard; the clipboard is closed also on failure.
     unsafe {
         if OpenClipboard(None).is_err() {
             return;

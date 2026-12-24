@@ -1,5 +1,4 @@
-//! Sumber: w12start.inc:758-akhir (StartMeasure s.d. StartDraw).
-//! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H07.
+//! Measures and draws the Start menu, and handles its keys, clicks and scrolling.
 use super::prelude::*;
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
@@ -13,12 +12,12 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::WindowsProgramming::{GetUserNameW, MulDiv};
 
-/// `lastN` (static lokal di StartBuildLists, w12start.inc:799).
+/// The number of pinned programs last time.
 static START_LAST_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-// Konvensi: panjang Vec `ST_PIN` dan `ST_REC` adalah `g_stNPin` dan `g_stNRec`.
+// The lengths of `ST_PIN` and `ST_REC` are the numbers of pinned and recent programs.
 
-/// Sumber field `spin` dan `pin` untuk `w12_start_build_pin_indices` (start_lists.rs).
+/// Where `spin` and `pin` come from for `w12_start_build_pin_indices` (start_lists.rs).
 impl AppLike for App {
     fn spin(&self) -> i32 {
         self.spin
@@ -227,7 +226,7 @@ fn open_quick_links_editor() {
     }
 }
 
-/// Port `StartMeasure` (w12start.inc:758). Dipakai panel saat mengukur PN_START.
+/// The panel uses this to measure PN_START.
 pub fn start_measure(cw: &mut i32, ch: &mut i32) {
     *cw = s(START_W as f32);
     *ch = s(START_H as f32);
@@ -242,7 +241,7 @@ pub fn start_measure(cw: &mut i32, ch: &mut i32) {
     match start_side_card_mode() {
         StartSideCard::NectarLink => {
             start_nl_check();
-            nl_api_open(); // API dibaca di thread; pembukaan panel tidak menunggu jaringan.
+            nl_api_open(); // A thread reads the API; opening the panel doesn't wait for the network.
         }
         StartSideCard::Shortcuts => {
             load_quick_links();
@@ -252,7 +251,7 @@ pub fn start_measure(cw: &mut i32, ch: &mut i32) {
     st_idx_refresh();
 }
 
-/// Port `StartReset` (w12start.inc:773). Mengosongkan kueri, menu daya, seleksi, dan mode Semua aplikasi.
+/// Clears the query, power menu, selection and the All apps view.
 pub fn start_reset() {
     ST_QUERY.borrow_mut()[0] = 0;
     ST_Q_LEN.set(0);
@@ -262,22 +261,17 @@ pub fn start_reset() {
     ST_ALL_APPS_MODE.set(false);
     all_scroll_reset();
     ST_ALL_SELECTED.set(-1);
-    // Ikon hasil cari hanya dipakai selama mencari: lepas agar RAM tetap kecil.
-    for e in ST_IDX.borrow_mut().iter_mut() {
-        if e.icon_tried {
-            icon_free(&mut e.icon);
-            e.icon_tried = false;
-        }
-    }
+    // Result icons are only needed while searching: free them to keep memory small.
+    super::start::start_icons_slim();
     super::filesearch::fs_icon_free_all();
 }
 
-/// Port `StartChar` (w12start.inc:787). Enter, Backspace, dan Esc ditangani `start_key`.
+/// A typed character. `start_key` handles Enter, Backspace and Esc.
 pub fn start_char(ch: u16) {
     if ch < 32 || ch == 127 {
         return;
     }
-    // Menu Daya terbuka: mengetik menutupnya saja, tidak mengubah kueri.
+    // The power menu is open: typing only closes it and doesn't change the query.
     if ST_POWER.get() != 0 {
         ST_POWER.set(0);
         return;
@@ -309,15 +303,15 @@ fn st_query_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
     used
 }
 
-/// Fokus keyboard pada halaman Beranda: indeks 0..pins adalah Disematkan, lalu Terbaru. -1 = tanpa fokus.
+/// Keyboard focus on the home page: 0..pins is Pinned, then Recent. -1 = no focus.
 pub static ST_HOME_SEL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// Kolom kisi Disematkan dan kolom serta jumlah Terbaru, sama dengan yang digambar `start_home`.
+/// Columns of Pinned, and columns and number of Recent, as `start_home` draws them.
 pub const HOME_PIN_COLS: i32 = 6;
 pub const HOME_REC_COLS: i32 = 2;
 pub const HOME_REC_MAX: i32 = 4;
 
-/// Arah gerak fokus pada halaman Beranda.
+/// Directions for moving the focus on the home page.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum HomeDir {
     Left,
@@ -328,9 +322,9 @@ pub enum HomeDir {
     Last,
 }
 
-/// Gerak fokus Beranda (fungsi murni). `pins` = jumlah Disematkan, `recs` = jumlah Terbaru yang tampil.
-/// Baris terakhir kisi Disematkan yang tidak penuh: Bawah memilih item terakhir. Kolom Terbaru
-/// dijaga agar tidak keluar baris. `cur` di luar rentang dianggap tanpa fokus.
+/// Moves the focus on the home page (a pure function). `pins` = number of pinned programs, `recs` = recent ones on
+/// screen. Down from above a last row that isn't full goes to its last item. In Recent the column stays inside the
+/// row. A `cur` out of range counts as no focus.
 pub fn home_nav(cur: i32, pins: i32, recs: i32, dir: HomeDir) -> i32 {
     let total = pins + recs;
     if total <= 0 {
@@ -388,7 +382,7 @@ pub fn home_nav(cur: i32, pins: i32, recs: i32, dir: HomeDir) -> i32 {
     }
 }
 
-/// Indeks aplikasi (`APPS`) untuk fokus Beranda `sel`, atau None bila di luar daftar.
+/// The `APPS` index of the focus `sel`, or None outside the list.
 fn home_app_at(sel: i32) -> Option<i32> {
     let pins = ST_PIN.borrow();
     if sel < 0 {
@@ -402,7 +396,7 @@ fn home_app_at(sel: i32) -> Option<i32> {
     recs.iter().take(HOME_REC_MAX as usize).nth(k).copied()
 }
 
-/// Empat garis tipis di tepi kotak sebagai cincin fokus.
+/// Four thin lines around the box as a focus ring.
 fn home_focus_ring(x0: f32, y0: f32, x1: f32, y1: f32, c: D2D1_COLOR_F) {
     let w = sf(2.0);
     fill_rr(x0, y0, x1, y0 + w, 0.0, c, 1.0);
@@ -480,7 +474,7 @@ mod home_nav_tests {
     }
 }
 
-/// Port `StartBuildLists` (w12start.inc:797). Isi daftar Disematkan, Terbaru, dan hasil cari.
+/// Fills Pinned, Recent and the results.
 fn start_build_lists() {
     let napps = apps_count();
     if START_LAST_N.get() != napps {
@@ -512,7 +506,7 @@ fn start_build_lists() {
     st_search();
 }
 
-/// Port `StartPick` (w12start.inc:814). Menutup panel lalu meluncurkan aplikasi `ai`.
+/// Closes the panel, then starts program `ai`.
 pub fn start_pick(ai: i32) {
     if ai < 0 || ai >= apps_count() {
         return;
@@ -521,13 +515,13 @@ pub fn start_pick(ai: i32) {
     click_app(ai, false);
 }
 
-/// Port `StartPowerDo` (w12start.inc:822).
+/// Runs a command of the power menu.
 /// 1 = sleep, 2 = restart, 3 = shut down, 4 = sign out (EWX_LOGOFF; Win+X menu), 5 = update and restart,
 /// 6 = update and shut down.
 pub fn start_power_do(what: i32) {
     panel_close();
     if what == 1 {
-        // PORT: BOOLEAN tidak ada di windows 0.61; memakai u8 (UCHAR, ABI sama).
+        // windows 0.61 has no BOOLEAN; u8 is the same.
         type PfnSuspend = unsafe extern "system" fn(u8, u8, u8) -> u8;
         if let Ok(pp) = unsafe { LoadLibraryW(w!("powrprof.dll")) } {
             let proc = unsafe { GetProcAddress(pp, windows::core::PCSTR(b"SetSuspendState\0".as_ptr())) };
@@ -542,7 +536,7 @@ pub fn start_power_do(what: i32) {
         SHTDN_REASON_MAJOR_OTHER.0 | SHTDN_REASON_MINOR_OTHER.0 | SHTDN_REASON_FLAG_PLANNED.0,
     );
     if what == 4 {
-        // Keluar: EWX_LOGOFF tidak butuh hak istimewa; cabang eksplisit agar tidak jatuh ke Matikan.
+        // Sign out: EWX_LOGOFF needs no privilege; its own branch, so that it can't end up as Shut down.
         let _ = unsafe { ExitWindowsEx(EWX_LOGOFF, reason) };
         return;
     }
@@ -576,13 +570,12 @@ pub fn start_power_do(what: i32) {
     let _ = unsafe { ExitWindowsEx(flags, reason) };
 }
 
-/// Port `StartKey` (w12start.inc:850). Mengembalikan true bila tampilan perlu digambar ulang.
-/// Enter menjalankan hasil pertama lalu menutup panel.
+/// True when the view has to be drawn again. Enter runs the first result and closes the panel.
 pub fn start_key(vk: i32) -> bool {
     let is = |k: VIRTUAL_KEY| vk == k.0 as i32;
 
     if is(VK_ESCAPE) && ST_POWER.get() != 0 {
-        ST_POWER.set(0); // Esc menutup menu Daya dulu
+        ST_POWER.set(0); // Esc closes the power menu first
         return true;
     }
     if ST_POWER.get() == 0 {
@@ -597,7 +590,7 @@ pub fn start_key(vk: i32) -> bool {
     if is(VK_ESCAPE) {
         if ST_Q_LEN.get() == 0 {
             if !ST_ALL_APPS_MODE.get() {
-                return false; // halaman Beranda: Esc menutup panel
+                return false; // home page: Esc closes the panel
             }
             ST_ALL_APPS_MODE.set(false);
             all_scroll_reset();
@@ -660,11 +653,11 @@ pub fn start_key(vk: i32) -> bool {
             return true;
         }
     }
-    // Mode Jalankan (`>`): Tab melengkapi jalur, panah atas/bawah menelusuri riwayat.
+    // Run mode (`>`): Tab completes a path, up/down go through the history.
     if ST_POWER.get() == 0 && super::run_mode::run_mode_key(vk) {
         return true;
     }
-    // Halaman Beranda: panah, Home, End memindahkan fokus pada Disematkan dan Terbaru; Enter membuka.
+    // Home page: arrows, Home and End move the focus over Pinned and Recent; Enter opens.
     if ST_Q_LEN.get() == 0 && ST_POWER.get() == 0 && !ST_ALL_APPS_MODE.get() {
         let dir = if is(VK_LEFT) {
             Some(HomeDir::Left)
@@ -699,7 +692,7 @@ pub fn start_key(vk: i32) -> bool {
     }
     start_build_lists();
     if is(VK_DOWN) || is(VK_UP) {
-        // baris terakhir (indeks g_stNHits) = "Cari di web"
+        // the last row (index ST_N_HITS) = "Search the web"
         let n = ST_N_HITS.get() + 1;
         let delta = if is(VK_DOWN) { 1 } else { n - 1 };
         ST_SEL.set((ST_SEL.get() + delta) % n);
@@ -707,21 +700,21 @@ pub fn start_key(vk: i32) -> bool {
     }
     if is(VK_RETURN) {
         st_open_hit(ST_SEL.get());
-        // Panel tertutup bila hasil dibuka; bila tetap terbuka, minta gambar ulang.
+        // The panel closes when a result opens; when it stays open, draw it again.
         return PANEL_OPEN.get() == PN_START;
     }
     false
 }
 
-// ---------------------------------------------------------------- scroll halus "Semua aplikasi" (2026-11-15)
-// ST_ALL_SCROLL = posisi tampil (dipakai gambar dan hit-test); ST_ALL_TGT = tujuan. Timer T_ALLSCROLL (16 ms)
-// mendekatkan posisi ke tujuan dengan easing eksponensial, dan sekaligus menjalankan animasi masuk daftar.
+// ---------------------------------------------------------------- smooth scrolling of "All apps"
+// ST_ALL_SCROLL = the position on screen (for drawing and hits); ST_ALL_TGT = where it is going. The timer
+// T_ALLSCROLL moves the position towards the target with an exponential easing, and also runs the list's entrance.
 static ST_ALL_TGT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static ST_ALL_ENTER: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
-/// Lama total animasi masuk: 14 baris × 14 ms jeda + 180 ms per baris.
+/// The whole entrance: 14 rows × 14 ms delay + 180 ms per row.
 const ALL_ENTER_MS: f32 = 380.0;
 
-/// Kemajuan animasi masuk 0..1 (1 = selesai).
+/// Progress of the entrance, 0..1 (1 = done).
 fn all_enter_k() -> f32 {
     match ST_ALL_ENTER.get() {
         Some(t0) => (t0.elapsed().as_secs_f32() * 1000.0 / ALL_ENTER_MS).min(1.0),
@@ -729,7 +722,7 @@ fn all_enter_k() -> f32 {
     }
 }
 
-/// Gulir halus ke posisi `t` (dijepit ke rentang sah).
+/// Scrolls smoothly to `t` (clamped to the valid range).
 pub fn all_scroll_to(t: i32) {
     let t = t.clamp(0, st_all_apps_max_scroll());
     ST_ALL_TGT.set(t);
@@ -738,13 +731,13 @@ pub fn all_scroll_to(t: i32) {
     }
 }
 
-/// Kembali ke atas seketika (tanpa animasi); posisi dan tujuan disamakan.
+/// Back to the top at once (no animation); position and target become the same.
 pub fn all_scroll_reset() {
     ST_ALL_SCROLL.set(0);
     ST_ALL_TGT.set(0);
 }
 
-/// Mulai animasi masuk daftar (dipanggil saat beralih ke "Semua aplikasi").
+/// Starts the list's entrance (when switching to "All apps").
 fn all_enter_start() {
     all_scroll_reset();
     if aether_core::anim::is_enabled() {
@@ -779,8 +772,7 @@ pub fn all_apps_tick() {
     let _ = w12_invalidate(PAN.get(), None, false);
 }
 
-/// Port `StartWheel` (w12start.inc:922). Menggulir daftar Semua aplikasi.
-/// 2026-11-15: halus (beranimasi), 2 baris per takik roda; touchpad (delta kecil) tetap proporsional.
+/// Scrolls All apps: animated, 2 rows per wheel notch; a touchpad (small deltas) stays proportional.
 pub fn start_wheel(delta: i32) {
     if !ST_ALL_APPS_MODE.get() || ST_Q_LEN.get() != 0 {
         return;
@@ -789,16 +781,16 @@ pub fn start_wheel(delta: i32) {
     let row = ST_ALL_ROW_STEP.get();
     let step = if row > 0 { row } else { s(40.0) };
     let moved = unsafe { MulDiv(delta, step * 2, WHEEL_DELTA as i32) };
-    // dasar = tujuan yang sedang dituju, agar beberapa takik cepat terakumulasi
+    // from the current target, so that several quick notches add up
     let base = if ST_ALL_TGT.get() != ST_ALL_SCROLL.get() { ST_ALL_TGT.get() } else { ST_ALL_SCROLL.get() };
     ST_ALL_SELECTED.set(-1);
     all_scroll_to(base - moved);
 }
 
-/// Port `StartActivate` (w12start.inc:931). Dipanggil panel saat item PN_START diklik.
+/// The panel calls this when something in PN_START is clicked.
 pub fn start_activate(id: i32) {
     if ST_POWER.get() != 0 {
-        // menu Daya terbuka: hanya isinya yang bereaksi; klik di luar menu menutupnya
+        // the power menu is open: only its items react; a click elsewhere closes it
         if id == PAN_ID_START_SLEEP {
             start_power_do(1);
         } else if id == PAN_ID_START_RESTART {
@@ -812,7 +804,7 @@ pub fn start_activate(id: i32) {
         } else if id == PAN_ID_START_YES {
             start_power_do(ST_POWER.get());
         } else if id != PAN_ID_START_PMENU {
-            ST_POWER.set(0); // Batal, tombol Daya lagi, atau di luar menu
+            ST_POWER.set(0); // Cancel, the power button again, or outside the menu
         }
         return;
     }
@@ -893,19 +885,18 @@ pub fn start_activate(id: i32) {
     }
 }
 
-/// Titik 2D untuk `DrawTextLayout`.
+/// A 2D point for `DrawTextLayout`.
 fn pt2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-/// Byte C sampai NUL (buffer `char[]` dari C++).
+/// The bytes up to the first NUL.
 fn c_bytes(buf: &[u8]) -> &[u8] {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     &buf[..end]
 }
 
-/// Padanan `StTextWrap` / `StTextWrapC` (w12start.inc:975 dan :989).
-/// Teks dibungkus mulai dari atas kotak; `center` memilih rata tengah, `clip` memotong sisa baris.
+/// Wrapped text from the top of the box; `center` centers it, `clip` cuts what doesn't fit.
 fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, center: bool, clip: bool) {
     let Some(f) = f else { return };
     let Some(dw) = DW.borrow().as_ref().cloned() else { return };
@@ -925,17 +916,17 @@ fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32
     }
 }
 
-/// Port `StTextWrap` (w12start.inc:975): teks terbungkus, rata kiri, tanpa pemotongan.
+/// wrapped text, aligned left, not cut.
 fn st_text_wrap(text_s: &str, f: &RefCell<Option<IDWriteTextFormat>>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F) {
     st_layout(text_s, f.borrow().as_ref(), l, t, r, b, c, false, false);
 }
 
-/// Port `StTextWrapC` (w12start.inc:989): teks terbungkus, rata tengah, dipotong di kotak.
+/// wrapped text, centered, cut at the box.
 fn st_text_wrap_c(text_s: &str, f: &RefCell<Option<IDWriteTextFormat>>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F) {
     st_layout(text_s, f.borrow().as_ref(), l, t, r, b, c, true, true);
 }
 
-/// Port `StartPinCell` (w12start.inc:1003): sel Disematkan, ikon 32 dan label satu baris.
+/// a pinned program: a 32 px icon and one line of text.
 fn start_pin_cell(ai: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     let p = PALETTE.borrow();
     pan_hover(x0, y0, x1, y1, sf(12.0), PAN_ID_START_PIN + ai);
@@ -944,14 +935,14 @@ fn start_pin_cell(ai: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     let app = &mut apps[ai as usize];
     draw_icon_at(&mut app.icon, (x0 + x1) * 0.5 - sf(16.0), t, sf(32.0), 1.0);
     text(&app.name, TF_XSC.borrow().as_ref(), x0 + sf(2.0), t + sf(40.0), x1 - sf(2.0), t + sf(58.0), p.text, 1.0);
-    // titik "berjalan" ala dok macOS di bawah ikon
+    // a dot below the icon while the program runs
     if !app.wins.is_empty() {
         let cx = (x0 + x1) * 0.5;
         fill_rr(cx - sf(2.0), t + sf(34.0), cx + sf(2.0), t + sf(38.0), sf(2.0), p.accent, 1.0);
     }
 }
 
-/// Port `StartRow` (w12start.inc:1011): baris aplikasi dengan ikon, nama, dan keterangan.
+/// a program's row with icon, name and description.
 fn start_row(ai: i32, id: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     let p = PALETTE.borrow();
     pan_hover(x0, y0, x1, y1, sf(12.0), id);
@@ -972,11 +963,11 @@ fn start_row(ai: i32, id: i32, x0: f32, y0: f32, x1: f32, y1: f32) {
     text(&sub, TF_SUB.borrow().as_ref(), x0 + sf(50.0), y0 + sf(28.0), x1 - sf(10.0), y0 + sf(46.0), p.sub, 1.0);
 }
 
-/// Data ponsel utama dari NectarLink (`g_nlDevices.primary`), disalin agar tidak memegang borrow.
+/// The main phone's data from NectarLink, copied so that nothing stays borrowed.
 struct PhoneInfo {
     has_android: bool,
     online: bool,
-    /// `None` bila nama bukan UTF-8 valid (C++: MultiByteToWideChar gagal).
+    /// `None` when the name isn't valid UTF-8.
     name: Option<String>,
     link: String,
     has_battery: bool,
@@ -1074,7 +1065,7 @@ fn start_quick_card(l: f32, t: f32, r: f32, b: f32) {
     // "+ Add shortcut" primary button
     fill_rr(l + inn, b1t, r - inn, b1b, sf(18.0), p.accent, 0.92);
     pan_hover(l + inn, b1t, r - inn, b1b, sf(18.0), PAN_ID_START_QL_ADD);
-    text("+ Add shortcut", TF_SSC.borrow().as_ref(), l + inn, b1t, r - inn, b1b, p.accent_ink, 1.0);
+    text("+ Add shortcut", TF_SSC.borrow().as_ref(), l + inn, b1t, r - inn, b1b, super::widgets::on_accent(p.accent), 1.0);
 
     // "Edit start-links.ini" secondary button
     pan_hover(l + inn, b2t, r - inn, b2b, sf(16.0), PAN_ID_START_QL_EDIT);
@@ -1089,9 +1080,9 @@ fn start_side_card(l: f32, t: f32, r: f32, b: f32) {
     }
 }
 
-/// Port `StartPhoneCard` (w12start.inc:1024): kartu Ponsel dari API lokal NectarLink.
+/// The Phone card, from NectarLink's local API.
 fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
-    // 2026-11-15: kartu dirombak (pita aksen, ilustrasi ponsel, pil status, bilah baterai, ubin info).
+    // A band in the accent color, the picture of a phone, its state, battery and details.
     let p = PALETTE.borrow();
     let inn = sf(18.0);
     fill_rr(l, t, r, b, sf(18.0), p.chip, 1.0);
@@ -1099,7 +1090,7 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     let nl = ST_NL.get();
     let has_phone = NL_API_STATE.get() == NL_API_READY && nd.has_android;
     let phone_online = has_phone && nd.online;
-    // pita atas
+    // the band at the top
     fill_rr(l, t, r, t + sf(150.0), sf(18.0), p.accent_soft, 1.0);
     {
         let mut ic = ST_NL_ICON.borrow_mut();
@@ -1108,7 +1099,7 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
         }
     }
     text("NectarLink", TF_B.borrow().as_ref(), l + sf(42.0), t + sf(12.0), r - inn, t + sf(36.0), p.text, 1.0);
-    // ilustrasi ponsel di tengah pita
+    // a phone in the middle of the band
     let cx = (l + r) * 0.5;
     let (pt0, pb0) = (t + sf(40.0), t + sf(134.0));
     fill_rr(cx - sf(29.0), pt0 - sf(3.0), cx + sf(29.0), pb0 + sf(3.0), sf(14.0), p.accent, if phone_online { 0.9 } else { 0.35 });
@@ -1116,7 +1107,7 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     fill_rr(cx - sf(8.0), pt0 + sf(6.0), cx + sf(8.0), pt0 + sf(10.0), sf(2.0), p.sub2, 1.0);
     let face = if phone_online { 0xE8EA } else if nl == 0 { 0xE896 } else { 0xEA6A };
     glyph(face, TF_GLYPH_MD.borrow().as_ref(), cx, (pt0 + pb0) * 0.5 + sf(2.0), sf(12.0), if phone_online { p.accent } else { p.sub }, 1.0);
-    // pil status
+    // state
     let st_text = if phone_online {
         "Phone connected"
     } else if has_phone {
@@ -1147,7 +1138,7 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
         } else {
             "Connected"
         };
-        // baterai: label, persen, bilah
+        // battery: label, percentage, bar
         let by = t + sf(230.0);
         let (btxt, frac) = if nd.has_battery {
             (format!("{}%{}", nd.battery, if nd.charging { " \u{00B7} charging" } else { "" }), (nd.battery.clamp(0, 100) as f32) / 100.0)
@@ -1221,13 +1212,13 @@ fn start_phone_card(l: f32, t: f32, r: f32, b: f32) {
     text("Mobile device settings", TF_SC.borrow().as_ref(), l + inn, b2t, r - inn, b2b, p.sub, 1.0);
 }
 
-/// Port `StartFooter` (w12start.inc:1077): pengguna (avatar, nama) dan tombol Pengaturan serta Daya.
+/// the user (picture, name) and the buttons Settings and Power.
 fn start_footer(w: f32, m: f32, foot_t: f32) {
     let p = PALETTE.borrow();
     let fy = foot_t + sf(30.0);
     fill_rr(m, foot_t, w - m, foot_t + sf(1.0), 0.0, p.sep, 1.0);
     pan_hover(m - sf(6.0), fy - sf(22.0), m + sf(260.0), fy + sf(22.0), sf(10.0), PAN_ID_START_USER);
-    // avatar netral: aksen hanya untuk status hidup
+    // a neutral picture: the accent is only for live states
     fill_rr(m, fy - sf(16.0), m + sf(32.0), fy + sf(16.0), sf(16.0), p.chip_hover, 1.0);
     let user_ok = ST_USER_OK.get();
     let user_buf: [u16; 128] = *ST_USER.borrow();
@@ -1267,7 +1258,7 @@ pub fn power_entries(update: bool) -> Vec<(i32, u16, &'static str)> {
     v
 }
 
-/// Port `StartPowerMenu` (w12start.inc:1099): menu Daya di atas tombolnya, digambar paling akhir.
+/// the power menu above its button, drawn last.
 fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     pan_hit(0.0, 0.0, w, h, PAN_ID_START_DISMISS);
     let p = PALETTE.borrow();
@@ -1296,13 +1287,13 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
         }
         return;
     }
-    let judul = match (upd, rs) {
+    let title = match (upd, rs) {
         (true, true) => "Update and restart?",
         (true, false) => "Update and shut down?",
         (false, true) => "Restart now?",
         (false, false) => "Shut down now?",
     };
-    text(judul, TF_B.borrow().as_ref(), l + sf(16.0), t + sf(12.0), r - sf(16.0), t + sf(36.0), p.text, 1.0);
+    text(title, TF_B.borrow().as_ref(), l + sf(16.0), t + sf(12.0), r - sf(16.0), t + sf(36.0), p.text, 1.0);
     text("Save your work first.", TF_SUB.borrow().as_ref(), l + sf(16.0), t + sf(36.0), r - sf(16.0), t + sf(56.0), p.sub, 1.0);
     let by0 = b - sf(48.0);
     let by1 = b - sf(12.0);
@@ -1316,8 +1307,8 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     text(aksi, TF_SSC.borrow().as_ref(), mid + sf(4.0), by0, r - sf(12.0), by1, p.text, 1.0);
 }
 
-/// Port `StTextHL` (w12start.inc:1134): teks satu baris dengan rentang `mpos..mpos+mlen` dicetak tebal.
-/// `mpos` dan `mlen` dalam satuan UTF-16, sama seperti C++. `mpos < 0` berarti tanpa sorotan.
+/// one line of text with the range `mpos..mpos+mlen` in bold. `mpos` and `mlen` are in UTF-16 units. `mpos < 0` means
+/// no highlight.
 fn st_text_hl(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mpos: i32, mlen: i32) {
     let wide = to_wide(s);
     let n = wide.len() as i32;
@@ -1342,16 +1333,12 @@ fn st_text_hl(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b:
     }
 }
 
-/// Port `g_stIconBudget` dan `g_stIconMore` (w12start.inc:1149-1150): jatah muat ikon per gambar.
-static ST_ICON_BUDGET: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static ST_ICON_MORE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-
-/// Port `StHitIconDraw` (w12start.inc:1152): ikon satu hasil pencarian, atau glyph bila tidak ada ikon.
+/// the icon of one result, or a glyph when there is none.
 fn st_hit_icon_draw(hh: &StHit, x: f32, y: f32, sz: f32) {
     st_hit_icon_draw_a(hh, x, y, sz, 1.0);
 }
 
-/// Sama dengan `st_hit_icon_draw`, dengan opasitas `a` (animasi masuk Semua aplikasi).
+/// Like `st_hit_icon_draw`, with opacity `a` (the entrance of All apps).
 fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
     let p = PALETTE.borrow();
     if hh.kind == ST_HIT_CALC || hh.kind == ST_HIT_CMD {
@@ -1359,21 +1346,18 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
         glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sz * 0.5, y + sz * 0.5, sz * 0.56, p.glyph, a);
         return;
     }
-    let belum_dimuat = ST_IDX
+    let not_loaded = ST_IDX
         .borrow()
         .get(hh.reference as usize)
         .is_some_and(|ix| !ix.icon_tried);
-    if hh.kind == ST_HIT_APP_INDEX && belum_dimuat {
-        if ST_ICON_BUDGET.get() <= 0 {
-            // belum dimuat: kotak bayangan, gambar berikutnya menyusul
-            ST_ICON_MORE.set(true);
-            fill_rr(x, y, x + sz, y + sz, sz * 0.25, p.chip, a);
-            return;
-        }
-        ST_ICON_BUDGET.set(ST_ICON_BUDGET.get() - 1);
+    if hh.kind == ST_HIT_APP_INDEX && not_loaded {
+        // On its way (icon_worker.rs): a soft square until then.
+        super::start::start_icon_want(hh.reference, s(56.0));
+        fill_rr(x, y, x + sz, y + sz, sz * 0.25, p.chip, a);
+        return;
     }
-    // cukup tajam untuk pratinjau 56 dip
-    let ada = st_hit_icon_with(hh, s(56.0), |ic| {
+    // sharp enough for the 56 dip preview
+    let drawn = st_hit_icon_with(hh, s(56.0), |ic| {
         if ic.src.is_some() {
             draw_icon_at(ic, x, y, sz, a);
             true
@@ -1381,7 +1365,7 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
             false
         }
     });
-    if !ada {
+    if !drawn {
         let g = if hh.kind == ST_HIT_SETTING { 0xE713 } else { 0xE71D };
         let col = if hh.kind == ST_HIT_SETTING { p.glyph } else { p.sub };
         let scale = if hh.kind == ST_HIT_SETTING { 0.56 } else { 0.5 };
@@ -1389,8 +1373,8 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
     }
 }
 
-/// Port `StAppendParent` (w12start.inc:1173): menambah " · <nama folder induk>" dari jalur penuh berkas.
-/// Jalur tanpa '\' tidak menambah apa pun. Batas 259 unit UTF-16 untuk nama folder seperti C++.
+/// adds " · <parent folder>" from the file's full path. Nothing is added for a path without '\'. The folder name is
+/// limited to 259 UTF-16 units.
 fn st_append_parent(dst: &mut String, path: &str) {
     let Some(end) = path.rfind('\\') else { return };
     let start = path[..end].rfind('\\').map_or(0, |i| i + 1);
@@ -1402,7 +1386,7 @@ fn st_append_parent(dst: &mut String, path: &str) {
     dst.push_str(&String::from_utf16_lossy(&seg));
 }
 
-/// Port `StWebIndexing` (w12start.inc:1190): kueri mencari berkas dan indeks belum siap, tanpa hit berkas.
+/// the query looks for files, the index isn't ready and there are no file results.
 fn st_web_indexing() -> bool {
     let q = from_wide(&ST_QUERY.borrow()[..]);
     let mut rest: &str = "";
@@ -1421,7 +1405,7 @@ fn st_web_indexing() -> bool {
     true
 }
 
-/// Port `StHitKind` (w12start.inc:1202): keterangan kecil di bawah nama hasil pencarian.
+/// the small text below a result's name.
 fn st_hit_kind(hh: &StHit) -> String {
     if hh.kind == ST_HIT_SETTING {
         if st_setting_is_app(hh.reference.max(0) as usize) {
@@ -1469,27 +1453,27 @@ fn st_hit_kind(hh: &StHit) -> String {
     "App".to_string()
 }
 
-/// Port `StResRow` (w12start.inc:1223): satu baris hasil cari. `k == ST_N_HITS` adalah baris "Cari di web".
+/// one result. `k == ST_N_HITS` is the row "Search the web".
 fn st_res_row(k: i32, x0: f32, y0: f32, x1: f32, y1: f32, big: bool) {
     let p = PALETTE.borrow();
     let sel = k == ST_SEL.get();
     if sel {
         fill_rr(x0, y0, x1, y1, sf(10.0), p.chip_hover, 1.0);
         let cy = (y0 + y1) * 0.5;
-        let tinggi = sf(if big { 10.0 } else { 8.0 });
-        fill_rr(x0, cy - tinggi, x0 + sf(3.0), cy + tinggi, sf(1.5), p.accent, 1.0);
+        let half = sf(if big { 10.0 } else { 8.0 });
+        fill_rr(x0, cy - half, x0 + sf(3.0), cy + half, sf(1.5), p.accent, 1.0);
     }
     let n_hits = ST_N_HITS.get();
     let id = if k == n_hits { PAN_ID_START_FILES } else { PAN_ID_START_RES + k };
     pan_hover(x0, y0, x1, y1, sf(10.0), id);
     if k == n_hits {
-        // label memakai teks setelah prefiks; sub saat indeks belum siap
+        // the label uses the text after the prefix; the small text while the index isn't ready
         let q = from_wide(&ST_QUERY.borrow()[..]);
         let mut rest: &str = "";
         w12_query_classify(&q, Some(&mut rest));
-        let label_penuh = format!("Search the web: \u{201C}{}\u{201D}", rest);
-        // C++ memakai buffer START_MAXQ + 40 wchar termasuk NUL
-        let wide: Vec<u16> = label_penuh.encode_utf16().take(START_MAXQ as usize + 39).collect();
+        let full_label = format!("Search the web: \u{201C}{}\u{201D}", rest);
+        // at most START_MAXQ + 40 units with the NUL
+        let wide: Vec<u16> = full_label.encode_utf16().take(START_MAXQ as usize + 39).collect();
         let label = String::from_utf16_lossy(&wide);
         glyph(0xE774, TF_GLYPH_MD.borrow().as_ref(), x0 + sf(26.0), (y0 + y1) * 0.5, sf(10.0), p.glyph, 1.0);
         if st_web_indexing() {
@@ -1501,7 +1485,7 @@ fn st_res_row(k: i32, x0: f32, y0: f32, x1: f32, y1: f32, big: bool) {
         glyph(0xE76C, TF_GLYPH_SM.borrow().as_ref(), x1 - sf(18.0), (y0 + y1) * 0.5, sf(8.0), p.sub, 1.0);
         return;
     }
-    // salin hit agar borrow ST_HITS selesai sebelum menggambar
+    // copy the result, so that ST_HITS is no longer borrowed while drawing
     let hh: StHit = {
         let hits = ST_HITS.borrow();
         match hits.get(k as usize) {
@@ -1511,25 +1495,25 @@ fn st_res_row(k: i32, x0: f32, y0: f32, x1: f32, y1: f32, big: bool) {
     };
     if big {
         st_hit_icon_draw(&hh, x0 + sf(14.0), y0 + (y1 - y0 - sf(36.0)) * 0.5, sf(36.0));
-        let nama = st_hit_name(&hh);
-        st_text_hl(&nama, TF_B.borrow().as_ref(), x0 + sf(62.0), y0 + sf(12.0), x1 - sf(12.0), y0 + sf(34.0), p.text, hh.match_pos, hh.match_len);
+        let name = st_hit_name(&hh);
+        st_text_hl(&name, TF_B.borrow().as_ref(), x0 + sf(62.0), y0 + sf(12.0), x1 - sf(12.0), y0 + sf(34.0), p.text, hh.match_pos, hh.match_len);
         let ket = st_hit_kind(&hh);
         text(&ket, TF_SUB.borrow().as_ref(), x0 + sf(62.0), y0 + sf(34.0), x1 - sf(12.0), y0 + sf(52.0), p.sub, 1.0);
     } else {
         st_hit_icon_draw(&hh, x0 + sf(14.0), y0 + (y1 - y0 - sf(24.0)) * 0.5, sf(24.0));
-        let nama = st_hit_name(&hh);
-        st_text_hl(&nama, TF_S.borrow().as_ref(), x0 + sf(48.0), y0, x1 - sf(10.0), y1, p.text, hh.match_pos, hh.match_len);
+        let name = st_hit_name(&hh);
+        st_text_hl(&name, TF_S.borrow().as_ref(), x0 + sf(48.0), y0, x1 - sf(10.0), y1, p.text, hh.match_pos, hh.match_len);
     }
 }
 
-/// Susun teks "“<rest>”" dengan batas `START_MAXQ + 39` unit UTF-16 seperti buffer C++.
+/// Makes the text "“<rest>”" with at most `START_MAXQ + 39` UTF-16 units.
 fn st_query_quoted_label(rest: &str) -> String {
-    let penuh = format!("\u{201C}{}\u{201D}", rest);
-    let wide: Vec<u16> = penuh.encode_utf16().take(START_MAXQ as usize + 39).collect();
+    let quoted = format!("\u{201C}{}\u{201D}", rest);
+    let wide: Vec<u16> = quoted.encode_utf16().take(START_MAXQ as usize + 39).collect();
     String::from_utf16_lossy(&wide)
 }
 
-/// Port `StPreview` (w12start.inc:1263): pratinjau kolom kanan untuk baris hasil terpilih.
+/// the preview on the right for the selected result.
 fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     let p = PALETTE.borrow();
     fill_rr(l, t, r, b, sf(18.0), p.chip, 1.0);
@@ -1545,7 +1529,7 @@ fn st_preview(l: f32, t: f32, r: f32, b: f32) {
         st_hit_icon_draw(hh, cx - sf(28.0), y, sf(56.0));
     }
     y += sf(72.0);
-    let judul = if files {
+    let title = if files {
         let q = from_wide(&ST_QUERY.borrow()[..]);
         let mut rest: &str = "";
         w12_query_classify(&q, Some(&mut rest));
@@ -1553,7 +1537,7 @@ fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     } else {
         hit.as_ref().map(st_hit_name).unwrap_or_default()
     };
-    st_text_wrap_c(&judul, &TF_MEDC, l + inn, y, r - inn, y + sf(44.0), p.text);
+    st_text_wrap_c(&title, &TF_MEDC, l + inn, y, r - inn, y + sf(44.0), p.text);
     y += sf(46.0);
     let ket = if files {
         "Open in browser".to_string()
@@ -1567,14 +1551,14 @@ fn st_preview(l: f32, t: f32, r: f32, b: f32) {
     let bh = sf(40.0);
     fill_rr(l + inn, y, r - inn, y + bh, sf(20.0), p.chip_hover, 1.0);
     pan_hover(l + inn, y, r - inn, y + bh, sf(20.0), PAN_ID_START_OPEN);
-    let ikon: u16 = if files { 0xE721 } else { 0xE8A7 };
-    glyph(ikon, TF_GLYPH_SM.borrow().as_ref(), l + inn + sf(22.0), y + bh * 0.5, sf(8.0), p.glyph, 1.0);
+    let icon: u16 = if files { 0xE721 } else { 0xE8A7 };
+    glyph(icon, TF_GLYPH_SM.borrow().as_ref(), l + inn + sf(22.0), y + bh * 0.5, sf(8.0), p.glyph, 1.0);
     let aksi = if files { "Search" } else { "Open" };
     text(aksi, TF_SSC.borrow().as_ref(), l + inn, y, r - inn, y + bh, p.text, 1.0);
     text("\u{2191} \u{2193} select  \u{2022}  Enter open", TF_XSC.borrow().as_ref(), l + inn, b - sf(34.0), r - inn, b - sf(14.0), p.sub2, 1.0);
 }
 
-/// Port `StartQueryDraw` (w12start.inc:1295): kotak kueri dengan kursor, atau placeholder bila kosong.
+/// the search box with its caret, or a placeholder when it is empty.
 fn start_query_draw(m: f32, top: f32, lx1: f32) {
     let p = PALETTE.borrow();
     let q_len = ST_Q_LEN.get();
@@ -1606,8 +1590,7 @@ fn start_query_draw(m: f32, top: f32, lx1: f32) {
     }
 }
 
-/// Port `StartAllAppsDraw` (w12start.inc:1320): daftar "Semua aplikasi", huruf pintas di tepi kanan,
-/// lalu kartu Ponsel, footer, dan menu Daya.
+/// "All apps", the letters at the right edge, then the Phone card, the footer and the power menu.
 fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top: f32, sec_y: f32, body_bot: f32, foot_t: f32) {
     st_all_apps_ensure();
     let p = PALETTE.borrow();
@@ -1631,14 +1614,14 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
     let n_apps = st_all_len();
     if n_apps == 0 {
         let busy = ST_IDX_BUSY.load(std::sync::atomic::Ordering::SeqCst) && ST_IDX.borrow().is_empty();
-        let pesan = if busy { "Loading app list\u{2026}" } else { "No apps found yet" };
-        text(pesan, TF_S.borrow().as_ref(), m, list_top, list_right, list_top + sf(22.0), p.sub, 1.0);
+        let note = if busy { "Loading app list\u{2026}" } else { "No apps found yet" };
+        text(note, TF_S.borrow().as_ref(), m, list_top, list_right, list_top + sf(22.0), p.sub, 1.0);
     } else {
         let scroll = ST_ALL_SCROLL.get();
         let step = ST_ALL_ROW_STEP.get();
         let range = w12_start_visible_items(n_apps, scroll, step, ST_ALL_VIEW_HEIGHT.get());
         let selected = ST_ALL_SELECTED.get();
-        // 2026-11-15: pengelompokan per huruf; huruf grup tampil di kolom kiri pada baris pertama grup.
+        // grouped by letter; the letter is on the left of the group's first row.
         let group_of = |i: i32| -> char {
             let r = ST_ALL_APPS.borrow().get(i as usize).copied();
             let c = r.map(|r| st_first_lower(&st_all_app_name(r))).unwrap_or('\0');
@@ -1649,7 +1632,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
             }
         };
         let mut prev = if range.first > 0 { group_of(range.first - 1) } else { '\0' };
-        // 2026-11-15: gulir halus memberi baris terpotong di tepi; potong ke area daftar.
+        // smooth scrolling leaves cut rows at the edges; clip them to the list.
         let clip = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
             left: m - sf(2.0),
             top: list_top,
@@ -1663,7 +1646,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
         }
         let enter_ms = all_enter_k() * ALL_ENTER_MS;
         for i in range.first..range.last {
-            // animasi masuk: baris muncul berurutan, naik 18 dip sambil memudar masuk
+            // entrance: the rows appear one after the other, rising 18 dip while they fade in
             let j = (i - range.first).min(14) as f32;
             let kr = ((enter_ms - j * 14.0) / 180.0).clamp(0.0, 1.0);
             let e = 1.0 - (1.0 - kr).powi(3);
@@ -1689,7 +1672,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
                 fill_rr(x0, y, x1, y + row_h, sf(9.0), p.chip_hover, a);
                 fill_rr(x0, y + sf(9.0), x0 + sf(2.0), y + sf(27.0), sf(1.0), p.accent, a);
             }
-            // area klik dipotong ke daftar agar baris setengah tampil tidak menangkap klik di header/footer
+            // click boxes are clipped to the list, so that a cut row doesn't take clicks on the header or footer
             pan_hover(x0, y.max(list_top), x1, (y + row_h).min(list_bottom), sf(9.0), id);
             let rf: StAllAppRef = match ST_ALL_APPS.borrow().get(i as usize) {
                 Some(r) => *r,
@@ -1720,8 +1703,8 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
                     glyph(0xE71D, TF_GLYPH_MD.borrow().as_ref(), x0 + sf(20.0), y + sf(18.0), sf(11.0), p.sub, a);
                 }
             }
-            let nama = st_all_app_name(rf);
-            text(crate::lang::keep(&nama), TF_S.borrow().as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
+            let name = st_all_app_name(rf);
+            text(crate::lang::keep(&name), TF_S.borrow().as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
         }
         if let Some(rt) = RT.borrow().as_ref() {
             unsafe { rt.PopAxisAlignedClip() };
@@ -1733,24 +1716,19 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
     for i in 0..26 {
         let y = list_top + i as f32 * letter_h;
         pan_hover(letter_x, y, lx1, y + letter_h, sf(4.0), PAN_ID_START_ALPHA + i);
-        let huruf = ((b'A' + i as u8) as char).to_string();
-        text(&huruf, TF_XSC.borrow().as_ref(), letter_x, y, lx1, y + letter_h, p.sub, 1.0);
+        let letter = ((b'A' + i as u8) as char).to_string();
+        text(&letter, TF_XSC.borrow().as_ref(), letter_x, y, lx1, y + letter_h, p.sub, 1.0);
     }
     start_side_card(px0, top, px1, body_bot);
     start_footer(w, m, foot_t);
     if ST_POWER.get() != 0 {
         start_power_menu(w, h, m, foot_t);
     }
-    if ST_ICON_MORE.get() && !PAN.get().0.is_null() {
-        let _ = w12_invalidate(PAN.get(), None, false);
-    }
 }
 
-/// Port `StartDraw` (w12start.inc:1378): seluruh isi panel Start. Dipanggil dari panel.rs (`start_draw`).
+/// everything in the Start panel. Called from panel.rs (`start_draw`).
 pub fn start_draw(w: f32, h: f32) {
     start_build_lists();
-    ST_ICON_BUDGET.set(3);
-    ST_ICON_MORE.set(false);
     let m = sf(22.0);
     let cg = sf(8.0);
     let top = sf(20.0);
@@ -1758,8 +1736,8 @@ pub fn start_draw(w: f32, h: f32) {
     let side_mode = start_side_card_mode();
     let show_side = side_mode != StartSideCard::None || ST_Q_LEN.get() != 0;
     let phone_w = if show_side { sf(272.0) } else { 0.0 };
-    let lx1 = if show_side { w - m - phone_w - col_gap } else { w - m }; // sisi kanan kolom kiri
-    let px0 = w - m - phone_w; // kartu samping kanan
+    let lx1 = if show_side { w - m - phone_w - col_gap } else { w - m }; // right side of the left column
+    let px0 = w - m - phone_w; // cards on the right
     let px1 = w - m;
     let body_bot = h - sf(72.0);
     let foot_t = h - sf(60.0);
@@ -1767,13 +1745,13 @@ pub fn start_draw(w: f32, h: f32) {
     let list_y = sec_y + sf(22.0);
     let row_h = sf(52.0);
     let row_gap = sf(6.0);
-    // Terbaru 2x2, bawah = bodyBot
+    // Recent 2x2, its bottom = bodyBot
     let rec_lbl = body_bot - sf(24.0) - 2.0 * row_h - row_gap;
     let rec_y = rec_lbl + sf(24.0);
-    let rw = (lx1 - m - cg) / 2.0; // lebar satu kolom baris
+    let rw = (lx1 - m - cg) / 2.0; // width of one column
     let p = PALETTE.borrow();
 
-    // kotak cari
+    // search box
     fill_rr(m, top, lx1, top + sf(44.0), sf(22.0), p.chip, 1.0);
     pan_hover(m, top, lx1, top + sf(44.0), sf(22.0), PAN_ID_START_Q);
     glyph(0xE721, TF_GLYPH.borrow().as_ref(), m + sf(22.0), top + sf(22.0), sf(10.0), p.sub, 1.0);
@@ -1793,7 +1771,7 @@ pub fn start_draw(w: f32, h: f32) {
                 y += sf(24.0);
             }
             let rh = sf(40.0);
-            // jaga baris terpilih tetap tampak: geser jendela daftar bila pilihan di bawah batas
+            // keep the selected row visible: move the list when the selection is below it
             let fit = ((list_bot - sf(52.0) - y) / (rh + sf(2.0))) as i32;
             let sel = ST_SEL.get();
             let mut first = 1;
@@ -1806,8 +1784,8 @@ pub fn start_draw(w: f32, h: f32) {
             }
         } else {
             let busy = ST_IDX_BUSY.load(std::sync::atomic::Ordering::SeqCst) && ST_IDX.borrow().is_empty();
-            let pesan = if busy { "Loading app list\u{2026}" } else { "No matching apps" };
-            text(pesan, TF_S.borrow().as_ref(), m, y, lx1, y + sf(20.0), p.sub, 1.0);
+            let note = if busy { "Loading app list\u{2026}" } else { "No matching apps" };
+            text(note, TF_S.borrow().as_ref(), m, y, lx1, y + sf(20.0), p.sub, 1.0);
             y += sf(30.0);
         }
         y += sf(6.0);
@@ -1819,10 +1797,6 @@ pub fn start_draw(w: f32, h: f32) {
         if ST_POWER.get() != 0 {
             start_power_menu(w, h, m, foot_t);
         }
-        // sisa ikon dimuat di gambar berikutnya
-        if ST_ICON_MORE.get() && !PAN.get().0.is_null() {
-            let _ = w12_invalidate(PAN.get(), None, false);
-        }
         return;
     }
 
@@ -1833,7 +1807,7 @@ pub fn start_draw(w: f32, h: f32) {
 
     text("Pinned", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
     {
-        // jumlah sematan sebagai chip kecil di samping judul
+        // the number of pinned programs in a small chip beside the title
         let n = ST_PIN.borrow().len();
         if n > 0 {
             let cx0 = m + sf(82.0);

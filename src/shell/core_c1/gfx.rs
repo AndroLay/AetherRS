@@ -1,14 +1,14 @@
-﻿// ---------------------------------------------------------------- DIB cadangan, primitif gambar, ikon (C++ 400-599)
+﻿// ---------------------------------------------------------------- back buffer, drawing primitives, icons
 
-/// `g_membmp` (sekitar :400): DIB cadangan untuk `MEMDC`. Dikosongkan oleh `release_mem`.
+/// The back buffer DIB for `MEMDC`. Emptied by `release_mem`.
 pub static MEMBMP: SyncCell<Cell<HBITMAP>> = SyncCell::new(Cell::new(HBITMAP(std::ptr::null_mut())));
-/// `g_memold`: objek GDI asli yang dipilih ke `MEMDC` sebelum DIB dipasang.
+/// The GDI object that was in `MEMDC` before the DIB.
 pub static MEMOLD: SyncCell<Cell<HGDIOBJ>> = SyncCell::new(Cell::new(HGDIOBJ(std::ptr::null_mut())));
-/// `g_memw` / `g_memh`: ukuran DIB cadangan.
+/// Size of the back buffer.
 pub static MEMW: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static MEMH: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
-/// `ReleaseMem` (:403-410). Lepas DIB bersama; `EnsureMem` membuatnya lagi saat dibutuhkan.
+/// Frees the shared DIB; `ensure_mem` makes it again when it is needed.
 pub fn release_mem() {
     let memdc = MEMDC.get();
     let membmp = MEMBMP.get();
@@ -24,9 +24,9 @@ pub fn release_mem() {
     MEMH.set(0);
 }
 
-// ---- Ditambah integrator (Tahap B): MakeFormat, CreateFormats, CreateTarget, EnsureMem (C++ 313-400) ----
+// ---- text formats, render target and back buffer ----
 
-/// `MakeFormat` (:313-328): format teks satu baris, rata tengah vertikal, terpotong dengan elipsis.
+/// text format for one line, vertically centered, cut with an ellipsis.
 pub fn make_format(family: &str, size: f32, weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT, center: bool) -> Option<IDWriteTextFormat> {
     use windows::Win32::Graphics::DirectWrite::*;
     let dw = DW.borrow().as_ref().cloned()?;
@@ -47,7 +47,7 @@ pub fn make_format(family: &str, size: f32, weight: windows::Win32::Graphics::Di
     Some(f)
 }
 
-/// `CreateFormats` (:330-365): buat ulang semua format teks sesuai DPI saat ini.
+/// makes every text format again for the current DPI.
 pub fn create_formats() {
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL as N, DWRITE_FONT_WEIGHT_SEMI_BOLD as SB};
     use super::state::{
@@ -86,7 +86,7 @@ pub fn create_formats() {
     TF_MEDC.replace(make_format(T, sf(15.0), SB, true));
 }
 
-/// `CreateTarget` (:367-385): render target DC perangkat lunak + kuas warna dan gradien logo Start.
+/// software DC render target, color brush, and the gradients of the Start logo.
 pub fn create_target() -> bool {
     use windows::Win32::Graphics::Direct2D::Common::*;
     use windows::Win32::Graphics::Direct2D::*;
@@ -98,7 +98,7 @@ pub fn create_target() -> bool {
     RT.replace(None);
     let Some(d2d) = D2D.borrow().as_ref().cloned() else { return false };
     let p = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, // tanpa driver GPU: RAM kecil
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, // no GPU driver: little memory
         pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
         dpiX: 96.0,
         dpiY: 96.0,
@@ -127,7 +127,7 @@ pub fn create_target() -> bool {
     true
 }
 
-/// `EnsureMem` (:387-400): DIB 32-bit bersama minimal `w` x `h`, dipilih ke `MEMDC`.
+/// The shared 32-bit DIB of at least `w` x `h`, selected into `MEMDC`.
 pub fn ensure_mem(w: i32, h: i32) {
     use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection};
     let mut memdc = MEMDC.get();
@@ -165,12 +165,12 @@ pub fn ensure_mem(w: i32, h: i32) {
     }
 }
 
-/// `RF` (:412): kotak D2D dari sisi kiri, atas, kanan, bawah.
+/// A Direct2D rectangle from left, top, right, bottom.
 pub fn rf(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: l, top: t, right: r, bottom: b }
 }
 
-/// `SetColor` (:413): salin warna, kalikan alfa dengan `mul`, lalu pasang ke kuas `BR`.
+/// Sets the brush `BR` to a color with its alpha times `mul`.
 pub fn set_color(c: D2D1_COLOR_F, mul: f32) {
     let mut t = c;
     t.a *= mul;
@@ -179,7 +179,7 @@ pub fn set_color(c: D2D1_COLOR_F, mul: f32) {
     }
 }
 
-/// Memanggil `DrawText` ke `RT` dengan kuas `BR`. Tanpa target atau kuas, tidak melakukan apa-apa.
+/// Calls `DrawText` on `RT` with the brush `BR`. Does nothing without a target or brush.
 fn draw_text_units(units: &[u16], f: &IDWriteTextFormat, rc: &D2D_RECT_F, options: D2D1_DRAW_TEXT_OPTIONS) {
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
@@ -191,9 +191,17 @@ fn draw_text_units(units: &[u16], f: &IDWriteTextFormat, rc: &D2D_RECT_F, option
     }
 }
 
-/// `FillRR` (:414-419): persegi panjang membulat terisi dengan warna `c` (dikali `mul`).
+/// The rounded rectangle as round as `[shell] corners` wants it.
+pub fn shaped(mut r: D2D1_ROUNDED_RECT) -> D2D1_ROUNDED_RECT {
+    let (w, h) = (r.rect.right - r.rect.left, r.rect.bottom - r.rect.top);
+    let rad = aether_core::corners::round(w, h, r.radiusX, sf(1.0));
+    (r.radiusX, r.radiusY) = (rad, rad);
+    r
+}
+
+/// filled rounded rectangle in color `c` (times `mul`).
 pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f32) {
-    let rr = D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad };
+    let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
     set_color(c, mul);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
@@ -203,7 +211,7 @@ pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f
     }
 }
 
-/// `Text` (:420-426): teks dengan `DrawText` (CLIP, NATURAL). Lewati bila string atau format kosong.
+/// text with `DrawText` (CLIP, NATURAL). Skipped when the string or format is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {
     let Some(f) = f else { return };
@@ -297,7 +305,7 @@ pub fn measure_text_wrap_h(s: &str, f: Option<&IDWriteTextFormat>, max_w: f32) -
     }
 }
 
-/// `Glyph` (:427-433): satu glyph (mis. 0xE72C) di kotak berpusat (cx, cy) dengan setengah sisi `bx`.
+/// one glyph (e.g. 0xE72C) in a box around (cx, cy) with half side `bx`.
 #[allow(clippy::too_many_arguments)]
 pub fn glyph(g: u16, f: Option<&IDWriteTextFormat>, cx: f32, cy: f32, bx: f32, c: D2D1_COLOR_F, mul: f32) {
     let Some(f) = f else { return };
@@ -307,7 +315,7 @@ pub fn glyph(g: u16, f: Option<&IDWriteTextFormat>, cx: f32, cy: f32, bx: f32, c
     draw_text_units(&units, f, &rc, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 
-/// `MeasureText` (:434-445): lebar teks termasuk spasi akhir, dibulatkan ke atas. 0 bila gagal.
+/// width of the text with trailing spaces, rounded up. 0 on failure.
 pub fn measure_text(s: &str, f: Option<&IDWriteTextFormat>) -> f32 {
     let Some(f) = f else { return 0.0 };
     let s = &*crate::lang::tr(s);
@@ -346,8 +354,7 @@ pub fn measure_text(s: &str, f: Option<&IDWriteTextFormat>) -> f32 {
     w.ceil()
 }
 
-/// Kotak gambar ikon (`struct Icon`, :448). `src` = sumber WIC; `bmp` = bitmap D2D, dibuat ulang bila generasi `RT_GEN` berubah.
-/// Field `gen`, `tgen`, `tsz` diganti `bmp_gen`, `tile_gen`, `tile_sz` (lihat deviasi di laporan).
+/// The picture of an icon. `src` = WIC source; `bmp` = Direct2D bitmap, made again when `RT_GEN` changes.
 #[derive(Default)]
 pub struct Icon {
     pub src: Option<IWICBitmapSource>,
@@ -359,14 +366,20 @@ pub struct Icon {
 }
 
 impl Icon {
-    /// Ikon kosong. Bentuk `const` agar bisa dipakai di `static`.
+    /// An empty icon. `const`, so that it can be used in a `static`.
     pub const fn new() -> Self {
         Self { src: None, bmp: None, bmp_gen: 0, tile: None, tile_gen: 0, tile_sz: 0 }
     }
 }
 
-/// `WicFromHBITMAP` (:450-483): salin piksel HBITMAP ke WIC 32bpp PBGRA (premultiplied). None bila gagal.
+/// copies the pixels of an HBITMAP to WIC 32bpp PBGRA (premultiplied). None on failure.
 pub fn wic_from_hbitmap(hb: HBITMAP) -> Option<IWICBitmapSource> {
+    let (w, h, px) = pixels_from_hbitmap(hb)?;
+    wic_from_pixels(w, h, &px)
+}
+
+/// Width, height, and premultiplied pixels of a bitmap. Works on every thread.
+pub fn pixels_from_hbitmap(hb: HBITMAP) -> Option<(i32, i32, Vec<u8>)> {
     let mut bm = BITMAP::default();
     let got = unsafe {
         GetObjectW(
@@ -395,7 +408,7 @@ pub fn wic_from_hbitmap(hb: HBITMAP) -> Option<IWICBitmapSource> {
     if lines == 0 {
         return None;
     }
-    // Deteksi: ada alfa > 0? ada warna yang melebihi alfa (berarti belum premultiplied)?
+    // Is there any alpha > 0? Is a color larger than its alpha (then it isn't premultiplied yet)?
     let mut straight = false;
     let mut any_alpha = false;
     for p in px.chunks_exact(4) {
@@ -409,7 +422,7 @@ pub fn wic_from_hbitmap(hb: HBITMAP) -> Option<IWICBitmapSource> {
     }
     for p in px.chunks_exact_mut(4) {
         if !any_alpha {
-            p[3] = 255; // bitmap tanpa alpha: anggap opak
+            p[3] = 255; // a bitmap without alpha counts as opaque
             continue;
         }
         if straight {
@@ -419,6 +432,11 @@ pub fn wic_from_hbitmap(hb: HBITMAP) -> Option<IWICBitmapSource> {
             p[2] = (p[2] as u32 * a / 255) as u8;
         }
     }
+    Some((w, h, px))
+}
+
+/// A picture from premultiplied pixels. Only on the thread of the shell.
+pub fn wic_from_pixels(w: i32, h: i32, px: &[u8]) -> Option<IWICBitmapSource> {
     let wic_g = WIC.borrow();
     let wic = wic_g.as_ref()?;
     let wb = unsafe {
@@ -427,14 +445,14 @@ pub fn wic_from_hbitmap(hb: HBITMAP) -> Option<IWICBitmapSource> {
             h as u32,
             &GUID_WICPixelFormat32bppPBGRA,
             (w * 4) as u32,
-            &px,
+            px,
         )
     }
     .ok()?;
     wb.cast::<IWICBitmapSource>().ok()
 }
 
-/// `IconFromShellItem` (:485-496): ikon ukuran `size` px dari `IShellItem` (IShellItemImageFactory, ICONONLY).
+/// an icon of `size` px from an `IShellItem` (IShellItemImageFactory, ICONONLY).
 pub fn icon_from_shell_item(si: &IShellItem, size: i32) -> Option<IWICBitmapSource> {
     let f: IShellItemImageFactory = si.cast().ok()?;
     let hb = unsafe { f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY) }.ok()?;
@@ -454,6 +472,9 @@ pub fn icon_from_exe_file(path: &str, size: i32) -> Option<IWICBitmapSource> {
     if path.is_empty() || path.encode_utf16().count() >= 260 {
         return None;
     }
+    if let Some(own) = crate::shell::pack::icon(path, size) {
+        return Some(own);
+    }
     let mut buf = [0u16; 260];
     for (i, c) in path.encode_utf16().enumerate() {
         buf[i] = c;
@@ -470,8 +491,11 @@ pub fn icon_from_exe_file(path: &str, size: i32) -> Option<IWICBitmapSource> {
     out
 }
 
-/// `IconFromParsingName` (:498-504): icon from a shell parsing name (e.g. `shell:AppsFolder\...`) or .exe path.
+/// Icon from a shell parsing name (e.g. `shell:AppsFolder\...`) or.exe path.
 pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource> {
+    if let Some(own) = crate::shell::pack::icon(name, size) {
+        return Some(own);
+    }
     if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
         if let Some(src) = icon_from_exe_file(name, size) {
             return Some(src);
@@ -482,8 +506,7 @@ pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource>
     icon_from_shell_item(&si, size)
 }
 
-/// `IconFromHICON` (:506-517): HICON -> WIC. Bila lebar tidak sama dengan `size`, diskalakan (Fant).
-/// Deviasi kecil: bila `Initialize` skalar gagal, C++ tetap mengembalikan skalar kosong; di sini None.
+/// HICON -> WIC, scaled (Fant) when its width isn't `size`. None when the scaler can't start.
 pub fn icon_from_hicon(hi: HICON, size: i32) -> Option<IWICBitmapSource> {
     if hi.0.is_null() {
         return None;
@@ -504,14 +527,12 @@ pub fn icon_from_hicon(hi: HICON, size: i32) -> Option<IWICBitmapSource> {
     sc.cast::<IWICBitmapSource>().ok()
 }
 
-// ---------------------------------------------------------------- panggilan vtable D2D mentah (PORT)
-// `windows` 0.61 hanya menyediakan `ID2D1RenderTarget::CreateBitmap` dan `CreateBitmapFromWicBitmap` bila fitur
-// `Win32_Graphics_Dxgi_Common` kini aktif di Cargo.toml, tetapi kedua slot vtable tetap dipanggil langsung
-// (tidak diganti tipe crate). Urutan slot: ID2D1Resource = IUnknown (0-2) + GetFactory (3);
-// ID2D1RenderTarget: CreateBitmap (4), CreateBitmapFromWicBitmap (5). Struct di bawah mengikuti layout C (repr C)
-// dari D2D1_PIXEL_FORMAT, D2D1_BITMAP_PROPERTIES, dan D2D_SIZE_U.
+// ---------------------------------------------------------------- Direct2D calls through the vtable
+// `ID2D1RenderTarget::CreateBitmap` is called through its vtable slot. Slots: ID2D1Resource = IUnknown (0-2) +
+// GetFactory (3); ID2D1RenderTarget: CreateBitmap (4), CreateBitmapFromWicBitmap (5). The structs below have the C
+// layout of D2D1_PIXEL_FORMAT, D2D1_BITMAP_PROPERTIES and D2D_SIZE_U.
 
-/// `g_rt->CreateBitmap({w, h}, px, pitch, &bp, &out)` dengan `bp` = B8G8R8A8 PREMULTIPLIED, 96 dpi.
+/// Makes a bitmap from pixels: B8G8R8A8 PREMULTIPLIED, 96 dpi.
 pub fn d2d_bitmap_bgra(rt: &ID2D1DCRenderTarget, w: u32, h: u32, px: &[u8], pitch: u32) -> Option<ID2D1Bitmap> {
     let bp = D2D1_BITMAP_PROPERTIES {
         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -525,15 +546,13 @@ pub fn d2d_bitmap_bgra(rt: &ID2D1DCRenderTarget, w: u32, h: u32, px: &[u8], pitc
     unsafe { rt.CreateBitmap(size, Some(px.as_ptr() as *const c_void), pitch, &bp) }.ok()
 }
 
-/// `g_rt->CreateBitmapFromWicBitmap(cv, nullptr, &bmp)` memakai API resmi crate `windows`.
+/// Makes a bitmap from a WIC source.
 pub fn d2d_bitmap_from_wic(rt: &ID2D1DCRenderTarget, wic: &IWICBitmapSource) -> Option<ID2D1Bitmap> {
     unsafe { rt.CreateBitmapFromWicBitmap(wic, None) }.ok()
 }
 
-/// `IconBitmap` (aethershell.cpp:519-532): bitmap D2D dari sumber WIC (PBGRA, DitherNone, palette Custom),
-/// di-cache per generasi `RT_GEN`. Cache dipakai hanya bila `bmp` ada (C :522). Generasi tetap disimpan walau
-/// pembuatan gagal (C :530), sehingga pembuatan dicoba lagi pada panggilan berikutnya.
-/// Deviasi: C++ tidak memeriksa `g_rt`; di sini bila `RT` belum ada hasilnya None (tanpa crash).
+/// Direct2D bitmap from a WIC source (PBGRA, no dithering), kept per `RT_GEN`. The generation is stored even when
+/// making it failed; without a bitmap the next call tries again. None without `RT`.
 pub fn icon_bitmap(ic: &mut Icon) -> Option<ID2D1Bitmap> {
     let src = ic.src.as_ref()?;
     if ic.bmp.is_some() && ic.bmp_gen == RT_GEN.get() {
@@ -566,7 +585,7 @@ pub fn icon_bitmap(ic: &mut Icon) -> Option<ID2D1Bitmap> {
     ic.bmp.clone()
 }
 
-/// `IconFree` (:533): lepas bitmap, sumber, dan ubin; reset generasi ubin.
+/// releases bitmap, source and tile; resets the tile's generation.
 pub fn icon_free(ic: &mut Icon) {
     ic.bmp = None;
     ic.src = None;
@@ -574,7 +593,7 @@ pub fn icon_free(ic: &mut Icon) {
     ic.tile_gen = 0;
 }
 
-/// `DrawIconAt` (:535-541): gambar ikon di kotak (x, y)-(x+size, y+size) dengan opasitas `opacity`.
+/// draws an icon in (x, y)-(x+size, y+size) with `opacity`.
 pub fn draw_icon_at(ic: &mut Icon, x: f32, y: f32, size: f32, opacity: f32) {
     let Some(b) = icon_bitmap(ic) else { return };
     let rc = rf(x, y, x + size, y + size);

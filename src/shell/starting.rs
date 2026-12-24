@@ -21,7 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWin
 use super::island_host;
 use crate::wide::{pcw, to_wide_z};
 
-const GLYPH: u16 = 0xE896;
+/// A window that opens, for a program whose icon can't be read.
+const GLYPH: u16 = 0xE8A7;
 /// Faster starts show nothing: the window itself is the answer.
 const QUIET: Duration = Duration::from_millis(500);
 /// A program without a window is taken as started after this long.
@@ -71,8 +72,37 @@ fn busy<R>(f: impl FnOnce(&mut Vec<String>) -> R) -> R {
     f(&mut BUSY.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Is this one being opened right now?
+pub(super) fn opening(path: &str) -> bool {
+    let k = key(path);
+    busy(|b| b.contains(&k))
+}
+
 fn key(path: &str) -> String {
     path.trim().trim_matches('"').to_ascii_lowercase()
+}
+
+/// Messages about a program show its own icon: which program, by the text.
+static ABOUT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn about(path: &str, text: String) -> String {
+    let mut a = ABOUT.lock().unwrap_or_else(|e| e.into_inner());
+    if a.len() > 7 {
+        a.remove(0);
+    }
+    a.push((text.clone(), path.trim().trim_matches('"').to_string()));
+    text
+}
+
+/// The program a message of the notch is about.
+pub(super) fn program_of(text: &str) -> Option<String> {
+    ABOUT.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|a| a.0 == text).map(|a| a.1.clone())
+}
+
+/// "Roblox" instead of "RobloxPlayerLauncher.exe", when the file says so.
+fn title_of(path: &str) -> String {
+    let p = path.trim().trim_matches('"');
+    crate::taskmgr::model::version_field(p, "FileDescription").map(|d| d.trim().to_string()).filter(|d| (2..48).contains(&d.chars().count())).unwrap_or_else(|| name_of(path))
 }
 
 fn name_of(path: &str) -> String {
@@ -84,7 +114,7 @@ pub fn again(path: &str) -> bool {
     if !busy(|b| b.contains(&key(path))) {
         return false;
     }
-    island_host::publish(None, Some((format!("Still opening: {}", name_of(path)), GLYPH, false, 2500)));
+    island_host::publish(None, Some((about(path, format!("Still opening: {}", title_of(path))), GLYPH, false, 2500)));
     true
 }
 
@@ -93,7 +123,7 @@ fn id_of(path: &str) -> String {
 }
 
 fn card(path: &str, state: ActivityState, line: &str) -> Activity {
-    Activity::new(id_of(path), "Apps", name_of(path)).category(ActivityCategory::Custom).priority(ActivityPriority::High).state(state).subtitle(line)
+    Activity::new(id_of(path), "Apps", title_of(path)).category(ActivityCategory::Custom).priority(ActivityPriority::High).state(state).subtitle(line)
 }
 
 /// Start a program and stay with it. Runs on a worker thread with COM. False = Windows could not start it (it has
@@ -109,7 +139,7 @@ pub fn run(path: &str) -> bool {
     let _ = std::thread::Builder::new().name("starting".into()).stack_size(128 * 1024).spawn(move || {
         std::thread::sleep(QUIET);
         if busy(|b| b.contains(&k2)) {
-            island_host::publish(Some(card(&p, ActivityState::Thinking, "Opening\u{2026}").transient_ms(30_000)), Some((format!("Opening: {}", name_of(&p)), GLYPH, false, 4000)));
+            island_host::publish(Some(card(&p, ActivityState::Thinking, "Opening\u{2026}").transient_ms(30_000)), Some((about(&p, format!("Opening: {}", title_of(&p))), GLYPH, false, 4000)));
         }
     });
     let file = to_wide_z(path.trim().trim_matches('"'));
@@ -129,7 +159,7 @@ pub fn run(path: &str) -> bool {
         busy(|b| b.retain(|x| *x != k));
         if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
             let a = card(path, ActivityState::Completed, "Permission was not given").priority(ActivityPriority::Low).transient_ms(6000);
-            island_host::publish(Some(a), Some((format!("Not opened, permission was not given: {}", name_of(path)), GLYPH, false, 4000)));
+            island_host::publish(Some(a), Some((about(path, format!("Not opened, permission was not given: {}", title_of(path))), GLYPH, false, 4000)));
             return true;
         }
         island_host::retract(&id_of(path));
@@ -148,6 +178,15 @@ pub fn run(path: &str) -> bool {
     busy(|b| b.retain(|x| *x != k));
     if !setup {
         island_host::retract(&id_of(path));
+        // Gone before anything was to be seen, with an error: otherwise a click seems to do nothing.
+        let mut code = 0;
+        // SAFETY: valid process handle; `code` lives for the call.
+        if ended(proc, 0) && unsafe { GetExitCodeProcess(proc, &mut code) }.is_ok() {
+            if let Some(why) = crate::why::ended(code) {
+                crate::log::log(&format!("start failed: code {}", crate::why::number(code)));
+                explain("{} could not be opened", &name_of(path), why, code);
+            }
+        }
     } else {
         island_host::publish(Some(card(path, ActivityState::Running, "Setup is open")), None);
         // Some setups start a second program and leave; they are over when all of them are gone.
@@ -172,16 +211,32 @@ pub fn run(path: &str) -> bool {
             }
             End::Closed => (name_of(path), "Setup closed without an error".into(), ActivityState::Completed, format!("Setup closed: {}", name_of(path))),
             End::Cancelled => (name_of(path), "Setup was cancelled".into(), ActivityState::Completed, format!("Setup was cancelled: {}", name_of(path))),
-            End::Failed(c) => (name_of(path), format!("Setup failed, code {c}"), ActivityState::Failed, format!("Setup failed: {}", name_of(path))),
+            End::Failed(c) => (name_of(path), crate::why::setup(c).0.to_string(), ActivityState::Failed, format!("Setup failed: {}", name_of(path))),
         };
         let failed = state == ActivityState::Failed;
         let mut a = card(path, state, &line).priority(ActivityPriority::Low).transient_ms(if failed { 10 * 60_000 } else { 60_000 });
         a.title = title;
         island_host::publish(Some(a), Some((alert, if failed { 0xE783 } else { 0xE73E }, failed, 5000)));
+        if let End::Failed(c) = end {
+            explain("{} was not installed", &name_of(path), crate::why::setup(c), c);
+        }
     }
     // SAFETY: opened by ShellExecuteExW for us.
     let _ = unsafe { CloseHandle(proc) };
     true
+}
+
+/// A message with what happened, what helps, and the number for looking it up. On a thread of its own: nothing waits.
+fn explain(title: &'static str, name: &str, (what, help): crate::why::Why, code: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
+    let title = title.replace("{}", name);
+    let _ = std::thread::Builder::new().name("explain".into()).stack_size(256 * 1024).spawn(move || {
+        let t = crate::lang::tr;
+        let text = format!("{}\n\n{}\n\n{}", t(what), t(help), t(&format!("Error code: {}", crate::why::number(code))));
+        let (text, title) = (to_wide_z(&text), to_wide_z(&t(&title)));
+        // SAFETY: both texts end with a zero and live until the message is closed.
+        let _ = unsafe { crate::lang::MessageBoxW(None, pcw(&text), pcw(&title), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) };
+    });
 }
 
 fn ended(h: HANDLE, ms: u32) -> bool {
@@ -219,7 +274,7 @@ fn family(pid: u32) -> Vec<u32> {
     v
 }
 
-fn has_window(pids: &[u32]) -> bool {
+pub(super) fn has_window(pids: &[u32]) -> bool {
     struct Look<'a>(&'a [u32], bool);
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the Look below, alive for the whole enumeration.

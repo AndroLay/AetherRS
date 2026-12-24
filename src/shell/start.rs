@@ -1,5 +1,4 @@
-//! Sumber: w12start.inc:1-757 (global, indeks, semua aplikasi, pencarian, menu konteks, ikon hasil).
-//! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H06.
+//! The Start menu's data: the index of programs, all apps, searching, right-click menus and the results' icons.
 use std::ffi::c_void;
 use std::collections::HashSet;
 use std::ptr::null_mut;
@@ -37,9 +36,9 @@ use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 
 use super::prelude::*;
 
-// Ukuran panel dan batas daftar (w12start.inc:17-18).
+// Size of the panel and limits of its lists.
 pub const START_W: i32 = 780;
-/// 2026-11-15: 618 -> 680 agar Disematkan muat 4 baris (24 aplikasi).
+/// 680, so that Pinned has room for 4 rows (24 programs).
 pub const START_H: i32 = 680;
 pub const START_PINS: i32 = 24;
 pub const START_MAXQ: i32 = 63;
@@ -47,7 +46,7 @@ pub const START_HITS: i32 = 24;
 pub const ST_APP_INDEX_MAX: i32 = 4000;
 pub const ST_ALLAPP_MAX: i32 = ST_APP_INDEX_MAX + MAXAPPS;
 
-// Jenis baris hasil (w12start.inc:19). Disimpan di `StHit.kind`.
+// Kinds of results, kept in `StHit.kind`.
 pub const ST_HIT_APP_INDEX: i32 = 0;
 pub const ST_HIT_APP_LIST: i32 = 1;
 pub const ST_HIT_SETTING: i32 = 2;
@@ -55,22 +54,25 @@ pub const ST_HIT_FILE: i32 = 3;
 pub const ST_HIT_CALC: i32 = 4;
 pub const ST_HIT_CMD: i32 = 5;
 
-/// Baris hasil pencarian (w12start.inc:23).
+/// One search result.
 pub type StHit = W12SearchHit;
 
-/// Entri indeks shell:AppsFolder (`StIdx`, :21). `id` = shell:AppsFolder.
-/// Ikon dibuat di thread UI saat indeks dipasang (`st_idx_install`), bukan di thread latar.
+/// One entry of the shell:AppsFolder index. The UI thread makes the icon when the index is taken over
+/// (`st_idx_install`), not the background thread.
 pub struct StIdx {
     pub name: String,
     pub id: String,
     pub fields: W12SearchFields,
-    /// Jalur exe asli (PKEY target); kosong bila bukan berkas berhuruf drive. Ikon diambil dari sini bila ada.
+    /// The real exe path (the target's PKEY); empty when it isn't a file with a drive letter. The icon comes from
+    /// here when there is one.
     pub exe: String,
     pub icon: Icon,
     pub icon_tried: bool,
+    /// Asked for, not here yet.
+    pub icon_asked: bool,
 }
 
-/// Satu entri hasil thread latar (bagian dari `StIdxBuild`, :22). Hanya berisi data yang aman lintas thread.
+/// One entry from the background thread. Only holds data that may cross threads.
 pub struct StIdxEntry {
     pub name: String,
     pub id: String,
@@ -78,29 +80,28 @@ pub struct StIdxEntry {
     pub exe: String,
 }
 
-/// Paket hasil thread latar (`StIdxBuild`, :22). Dikirim ke UI lewat LPARAM sebagai `Box`.
+/// The background thread's result. Sent to the UI through LPARAM as a `Box`.
 pub struct StIdxBuild {
     pub v: Vec<StIdxEntry>,
-    /// Lama enumerasi di thread latar (ms), untuk catatan log.
+    /// How long listing took on the background thread (ms), for the log.
     pub ms: u32,
 }
 
-/// Katalog pengaturan (`StSetting`, :24). Nama dan keyword ditulis tetap; bidang pencarian dibangun saat dibutuhkan.
+/// The list of settings that can be found. Names and keywords are fixed; the search fields are made when needed.
 pub struct StSetting {
     pub name: &'static str,
     pub keywords: &'static str,
     pub uri: &'static str,
 }
 
-/// Referensi semua aplikasi (`StAllAppRef`, :25). `kind` 0 = indeks shell:AppsFolder, 1 = apps.txt khusus.
+/// A row of all apps. `kind` 0 = the shell:AppsFolder index, 1 = a special app of apps.txt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StAllAppRef {
     pub kind: i32,
     pub reference: i32,
 }
 
-/// Bidang pencarian aplikasi yang sudah dibangun (`StAppSearchFields`, :124).
-/// `snapshot` menyimpan nama saat bidang dibangun; bila berubah, bidang dibangun ulang.
+/// A program's search fields. `snapshot` keeps the name they were made from; when it changes, they are made again.
 #[derive(Default)]
 pub struct StAppSearchFields {
     pub used: bool,
@@ -108,8 +109,7 @@ pub struct StAppSearchFields {
     pub fields: Option<W12SearchFields>,
 }
 
-// Global Start dan pencarian (w12start.inc:26-64, :48-64, :72-116).
-// Nilai Copy memakai Cell; daftar dan string memakai RefCell (lihat CONVENTIONS.md).
+// The state of Start and its search. Copy values are in a Cell; lists and strings in a RefCell.
 pub static ST_ALL_APPS: SyncCell<RefCell<Vec<StAllAppRef>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_ALL_IDX_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static ST_ALL_N_APPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
@@ -121,16 +121,16 @@ pub static ST_IDX: SyncCell<RefCell<Vec<StIdx>>> = SyncCell::new(RefCell::new(Ve
 pub static ST_IDX_BUSY: AtomicBool = AtomicBool::new(false);
 pub static ST_IDX_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static ST_IDX_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Indeks perlu dipindai ulang: ada perubahan Start Menu/AppsFolder yang belum tercermin (2026-11-24).
+/// The index has to be scanned again: the Start Menu or AppsFolder changed since.
 pub static ST_IDX_DIRTY: AtomicBool = AtomicBool::new(false);
-/// Pemberitahuan shell untuk folder Start Menu sudah terdaftar (2026-11-24).
+/// The shell's messages about the Start Menu folders are registered.
 pub static ST_NOTIFY_ON: AtomicBool = AtomicBool::new(false);
-/// Debounce setelah pemberitahuan perubahan, dalam ms.
+/// How long to wait after a change (ms).
 pub const APPIDX_DEBOUNCE_MS: u32 = 1_500;
 /// Safety-net rescan of the app index, in ms. Installs send a notification, and opening Start rescans anyway;
 /// every scan makes Windows look up all packaged apps, so it must not run all day.
 pub const APPIDX_POLL_MS: u32 = 600_000;
-/// SHCNE_ALLEVENTS (nilai sama dengan desk_icons.rs).
+/// SHCNE_ALLEVENTS (the same value as in desk_icons.rs).
 const ST_SHCNE_ALL: i32 = 0x7FFF_FFFF;
 pub static ST_HITS: SyncCell<RefCell<Vec<StHit>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_N_HITS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -149,9 +149,9 @@ pub static ST_USER_OK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static ST_PIN: SyncCell<RefCell<Vec<i32>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_REC: SyncCell<RefCell<Vec<i32>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_LISTS_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Menu Daya: 0 tertutup, 1 daftar, 2 konfirmasi Mulai ulang, 3 konfirmasi Matikan (:60).
+/// Power menu: 0 closed, 1 list, 2 asks before Restart, 3 asks before Shut down.
 pub static ST_POWER: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// NectarLink: 0 belum terpasang, 1 terpasang tetapi tidak berjalan, 2 berjalan (:61).
+/// NectarLink: 0 not installed, 1 installed but not running, 2 running.
 pub static ST_NL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ST_NL_EXE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static ST_NL_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
@@ -159,7 +159,7 @@ pub static ST_SETTINGS_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(fal
 static ST_SETTING_FIELDS: SyncCell<RefCell<Vec<W12SearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
 static ST_SETTING_ICONS: SyncCell<RefCell<Vec<(bool, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_APP_SEARCH: SyncCell<RefCell<Vec<StAppSearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
-/// Penangan menu konteks yang sedang aktif (dipakai saat WM_MENUCHAR/WM_INITMENUPOPUP lewat HandleMenuMsg).
+/// The handler of the right-click menu that is open (for WM_MENUCHAR/WM_INITMENUPOPUP through HandleMenuMsg).
 pub static ST_CONTEXT_MENU2: SyncCell<RefCell<Option<IContextMenu2>>> = SyncCell::new(RefCell::new(None));
 pub static ST_CONTEXT_MENU3: SyncCell<RefCell<Option<IContextMenu3>>> = SyncCell::new(RefCell::new(None));
 
@@ -196,6 +196,7 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "Services", keywords: "services.msc service manager background daemon", uri: "services.msc" },
     StSetting { name: "Event Viewer", keywords: "event viewer eventvwr logs errors warnings", uri: "eventvwr.msc" },
     StSetting { name: "Registry Editor", keywords: "registry editor regedit hkcu hklm", uri: "regedit.exe" },
+    StSetting { name: "Environment variables", keywords: "environment variables path sdk compiler java_home developer variabel lingkungan", uri: "aetheradmin.exe --page=environment" },
     StSetting { name: "Device Manager", keywords: "device manager devmgmt hardware drivers", uri: "devmgmt.msc" },
     StSetting { name: "Disk Management", keywords: "disk management diskmgmt partitions volumes drives", uri: "diskmgmt.msc" },
     // Windows Settings pages
@@ -245,7 +246,7 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "Troubleshoot", keywords: "troubleshoot diagnosis pemecahan masalah", uri: "ms-settings:troubleshoot" },
 ];
 
-/// Membangun bidang pencarian katalog pengaturan sekali (`StSettingsEnsure`, :116).
+/// Makes the settings' search fields, once.
 fn st_settings_ensure() {
     if ST_SETTINGS_READY.get() {
         return;
@@ -263,8 +264,8 @@ fn st_settings_ensure() {
     ST_SETTINGS_READY.set(true);
 }
 
-/// Membangun ulang bidang pencarian aplikasi bila nama berubah (`StAppSearchEnsure`, :132).
-/// Nama diambil sebagai salinan agar borrow `APPS` tidak dipegang saat membangun bidang.
+/// Makes the programs' search fields again when a name changed. The names are copied, so that `APPS` isn't borrowed
+/// meanwhile.
 pub fn st_app_search_ensure() {
     let count = apps_count().clamp(0, MAXAPPS) as usize;
     let names: Vec<String> = APPS.borrow().iter().take(count).map(|a| a.name.clone()).collect();
@@ -291,18 +292,18 @@ pub fn st_app_search_ensure() {
 }
 
 // ---------------------------------------------------------------------------
-// Indeks shell:AppsFolder (w12start.inc:154-249)
+// The shell:AppsFolder index
 // ---------------------------------------------------------------------------
 
-/// Status "indeks pernah dipasang" (`g_stIdx != NULL`, :221-240). Privat.
+/// Has the index ever been taken over?
 static ST_IDX_LOADED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Membaca string dari PWSTR milik COM lalu membebaskannya (:176-181).
+/// Reads a PWSTR that belongs to COM, then frees it.
 fn st_take_pwstr(p: PWSTR) -> String {
     if p.0.is_null() {
         return String::new();
     }
-    // SAFETY: p berasal dari IShellItem::GetDisplayName (memori CoTaskMem) dan tidak dipakai setelah dibebaskan di sini.
+    // SAFETY: p comes from IShellItem::GetDisplayName (CoTaskMem) and isn't used after it is freed here.
     unsafe {
         let text = p.to_string().unwrap_or_default();
         CoTaskMemFree(Some(p.0 as *const c_void));
@@ -310,13 +311,13 @@ fn st_take_pwstr(p: PWSTR) -> String {
     }
 }
 
-/// Jalur exe asli item AppsFolder (PKEY target, seperti `app_from_shell_item`). Kosong bila tidak berupa path
-/// berhuruf drive (mis. aplikasi Store/UWP).
+/// The real exe path of an AppsFolder item (the target's PKEY, as in `app_from_shell_item`). Empty when it isn't a
+/// path with a drive letter (e.g. Store apps).
 fn st_idx_exe(item: &IShellItem) -> String {
     let Ok(si2) = item.cast::<IShellItem2>() else {
         return String::new();
     };
-    // SAFETY: GetString dengan kunci properti tetap; PWSTR hasilnya dibebaskan oleh st_take_pwstr.
+    // SAFETY: GetString with a fixed property key; st_take_pwstr frees its PWSTR.
     let Ok(p) = (unsafe { si2.GetString(&PK_TARGET) }) else {
         return String::new();
     };
@@ -329,8 +330,8 @@ fn st_idx_exe(item: &IShellItem) -> String {
     }
 }
 
-/// Ikon langsung dari berkas exe di disk (`PrivateExtractIconsW`), melewati cache ikon shell yang bisa basi
-/// setelah exe diperbarui. Tidak ada alokasi tetap: satu HICON dibuat lalu langsung dilepas. None bila gagal.
+/// The icon straight from the exe on disk (`PrivateExtractIconsW`), past the shell's icon cache, which can be old
+/// after an update. Nothing is kept: one HICON is made and destroyed. None on failure.
 fn st_exe_icon(path: &str, px: i32) -> Option<IWICBitmapSource> {
     if path.is_empty() || path.encode_utf16().count() >= 260 {
         return None;
@@ -340,13 +341,13 @@ fn st_exe_icon(path: &str, px: i32) -> Option<IWICBitmapSource> {
         buf[i] = c;
     }
     let mut hi = [HICON(null_mut())];
-    // SAFETY: buf berakhir NUL (sisa nol) dan hidup selama pemanggilan; hi punya satu slot untuk ikon pertama.
+    // SAFETY: buf ends with a NUL (the rest is zero) and lives during the call; hi has one slot for the first icon.
     let _ = unsafe { PrivateExtractIconsW(&buf, 0, px, px, Some(&mut hi), None, 0) };
     if hi[0].0.is_null() {
         return None;
     }
     let out = icon_from_hicon(hi[0], px);
-    // SAFETY: HICON ini dibuat PrivateExtractIconsW di atas dan belum pernah dilepas.
+    // SAFETY: PrivateExtractIconsW made this HICON above, and it hasn't been destroyed.
     let _ = unsafe { DestroyIcon(hi[0]) };
     out
 }
@@ -362,11 +363,12 @@ pub fn is_hidden_start_entry(name: &str) -> bool {
         || (n.len() == 9 && n.starts_with("win") && n.ends_with(" off"))
 }
 
-/// Mengenumerasi shell:AppsFolder (`StIdxThread` :154-205). Entri dengan nama/ID kosong, atau yang gagal
-/// dibangun bidang pencariannya, dilewati tanpa membatalkan enumerasi. Semua objek COM dilepas di sini.
+/// Lists shell:AppsFolder. Entries without a name or id, or whose search fields can't be made, are skipped without
+/// stopping. Every COM object is released here.
 fn st_idx_enumerate() -> Vec<StIdxEntry> {
     let mut out: Vec<StIdxEntry> = Vec::new();
-    // SAFETY: dipanggil di thread latar yang sudah CoInitializeEx; pointer COM dikelola wrapper windows-rs (Drop melepas referensi).
+    // SAFETY: called on a background thread after CoInitializeEx; the wrappers of windows-rs release the COM
+    // pointers.
     unsafe {
         let Ok(apps) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) else {
             return out;
@@ -394,7 +396,8 @@ fn st_idx_enumerate() -> Vec<StIdxEntry> {
             if name.is_empty() || id.is_empty() || is_hidden_start_entry(&name) {
                 continue;
             }
-            // "File Explorer" dibuka sebagai File Explorer yang diubah (shell_open_with) bila [files] own=1; kata lama (AetherRS Explorer, AetherRS Files) tetap bisa dicari.
+            // "File Explorer" opens the replaced File Explorer (shell_open_with) when [files] own=1; the old names
+            // (AetherRS Explorer, AetherRS Files) can still be found.
             let explorer = id.eq_ignore_ascii_case("Microsoft.Windows.Explorer");
             let name = if explorer { "File Explorer".to_string() } else { name };
             let search = if explorer { format!("{name} AetherRS Explorer AetherRS Files") } else { name.clone() };
@@ -487,20 +490,21 @@ fn st_idx_add_start_menu(out: &mut Vec<StIdxEntry>) {
     }
 }
 
-/// Thread latar indeks (`StIdxThread` :154-205): enumerasi, lalu kirim `StIdxBuild` ke jendela utama lewat WM_W12_APPIDX.
+/// The index's background thread: lists the programs, then sends a `StIdxBuild` to the main window with
+/// WM_W12_APPIDX.
 fn st_idx_thread(host: isize) {
-    // SAFETY: CoInitializeEx dipasangkan dengan CoUninitialize hanya bila pemanggilannya berhasil (S_OK atau S_FALSE).
+    // SAFETY: CoUninitialize only follows a CoInitializeEx that succeeded (S_OK or S_FALSE).
     let co = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let uninit = co.is_ok();
     let t0 = std::time::Instant::now();
     let v = st_idx_enumerate();
     let ms = t0.elapsed().as_millis() as u32;
     if uninit {
-        // SAFETY: pasangan dari CoInitializeEx yang berhasil di atas.
+        // SAFETY: the pair of the CoInitializeEx above.
         unsafe { CoUninitialize() };
     }
     let build = Box::into_raw(Box::new(StIdxBuild { v, ms }));
-    // SAFETY: host adalah HWND jendela utama; LPARAM membawa pointer StIdxBuild yang kepemilikannya pindah ke penerima.
+    // SAFETY: host is the main window; LPARAM holds a StIdxBuild pointer that the receiver owns from then on.
     let posted = unsafe {
         PostMessageW(
             Some(HWND(host as *mut c_void)),
@@ -510,19 +514,18 @@ fn st_idx_thread(host: isize) {
         )
     };
     if posted.is_err() {
-        // SAFETY: pointer dari Box::into_raw di atas belum diterima siapa pun; dikembalikan ke Box agar dibebaskan.
+        // SAFETY: nobody received the pointer from Box::into_raw above; back into a Box, which frees it.
         drop(unsafe { Box::from_raw(build) });
         ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
         ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
     }
 }
 
-/// Memulai pembaruan indeks di thread latar bila belum pernah dipasang atau sudah lebih dari 3 detik sejak
-/// pembaruan terakhir (`StIdxRefresh` :242-249). 2026-11-16: sebelumnya 10 menit, sehingga aplikasi yang baru
-/// dipasang tidak muncul di Start sampai cache habis. Enumerasi dilakukan di thread latar dan ikon hanya
-/// dimuat ulang bila daftarnya berubah (lihat `st_idx_install`).
+/// Updates the index in the background when it was never taken over or the last update is more than 3 seconds ago, so
+/// that a newly installed program soon appears in Start. Icons are only loaded again when the list changed (see
+/// `st_idx_install`).
 pub fn st_idx_refresh() {
-    // SAFETY: GetTickCount tidak punya prasyarat.
+    // SAFETY: GetTickCount has no conditions.
     let now = unsafe { GetTickCount64() };
     if ST_IDX_LOADED.get() && now.saturating_sub(ST_IDX_TICK.get()) < 3_000 {
         return;
@@ -530,7 +533,7 @@ pub fn st_idx_refresh() {
     st_idx_spawn();
 }
 
-/// Menjalankan enumerasi di thread latar bila tidak sedang berjalan. Mengembalikan false bila tidak dimulai.
+/// Lists the programs on a background thread when that isn't running already. False when it didn't start.
 fn st_idx_spawn() -> bool {
     if ST_IDX_BUSY
         .compare_exchange(false, true, AtomicOrdering::SeqCst, AtomicOrdering::SeqCst)
@@ -538,7 +541,7 @@ fn st_idx_spawn() -> bool {
     {
         return false;
     }
-    // Enumerasi dimulai sekarang: perubahan yang terjadi sesudah ini menandai indeks kotor lagi.
+    // The listing starts now: a change after this marks the index as old again.
     ST_IDX_DIRTY.store(false, AtomicOrdering::SeqCst);
     let host = MSG.get().0 as isize;
     let spawned = std::thread::Builder::new()
@@ -552,8 +555,8 @@ fn st_idx_spawn() -> bool {
     true
 }
 
-/// Pemindaian ulang tanpa throttle: dipakai debounce pemberitahuan, pemindaian berkala, dan saat startup.
-/// Bila enumerasi masih berjalan, indeks ditandai kotor; `st_idx_install` lalu menjadwalkan pemindaian lagi.
+/// Scans again without the time limit: for change messages, the regular scan and the start. When a listing is still
+/// running, the index is marked as old and `st_idx_install` plans another scan.
 pub fn st_idx_refresh_now() {
     if ST_IDX_BUSY.load(AtomicOrdering::SeqCst) {
         ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
@@ -562,15 +565,15 @@ pub fn st_idx_refresh_now() {
     st_idx_spawn();
 }
 
-/// Pemberitahuan perubahan Start Menu (WM_W12_STARTNOTIFY): tandai kotor dan mulai debounce. Pemberitahuan yang
-/// datang beruntun hanya memicu satu pemindaian, setelah jeda `APPIDX_DEBOUNCE_MS` tanpa perubahan baru.
+/// The Start Menu changed (WM_W12_STARTNOTIFY): mark the index as old and wait. Several messages in a row cause only
+/// one scan, after `APPIDX_DEBOUNCE_MS` without a new one.
 pub fn st_idx_notify_changed() {
     ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
     set_timer(T_APPIDX_DEBOUNCE, APPIDX_DEBOUNCE_MS);
 }
 
-/// Mendaftarkan pemberitahuan shell untuk folder Start Menu (semua pengguna dan pengguna aktif, rekursif) serta
-/// AppsFolder. Dipanggil sekali saat startup. Bila gagal, perubahan tetap tertangkap pemindaian berkala.
+/// Registers for the shell's messages about the Start Menu folders (all users and this user, with subfolders) and
+/// AppsFolder. Called once at the start. If it fails, the regular scan still finds changes.
 pub fn st_idx_register_notify() {
     if ST_NOTIFY_ON.load(AtomicOrdering::SeqCst) {
         return;
@@ -580,7 +583,8 @@ pub fn st_idx_register_notify() {
         return;
     }
     let mut entries: Vec<SHChangeNotifyEntry> = Vec::new();
-    // SAFETY: pidl dari SHGetKnownFolderIDList dibiarkan hidup selama proses (SHChangeNotifyRegister merujuknya).
+    // SAFETY: the pidls from SHGetKnownFolderIDList stay alive as long as the process (SHChangeNotifyRegister refers
+    // to them).
     unsafe {
         for (fid, rekursif) in [
             (&FOLDERID_CommonPrograms, true),
@@ -595,7 +599,7 @@ pub fn st_idx_register_notify() {
             crate::log::log("appidx: Start Menu folder not found; periodic scans only");
             return;
         }
-        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel (pola desk_icons.rs ensure_notify).
+        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel (as in desk_icons.rs, ensure_notify).
         let id = SHChangeNotifyRegister(
             h,
             SHCNRF_SOURCE(0x1 | 0x2),
@@ -612,22 +616,22 @@ pub fn st_idx_register_notify() {
     ST_NOTIFY_ON.store(true, AtomicOrdering::SeqCst);
 }
 
-/// Memasang hasil indeks dari thread latar (`StIdxInstall` :221-240). Dipanggil dari WM_W12_APPIDX (core_c4b).
+/// Takes over the index from the background thread. Called on WM_W12_APPIDX (core_c4b).
 pub fn st_idx_install(lp: LPARAM) {
     ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
-    // Perubahan yang datang selama enumerasi belum tercermin: jadwalkan pemindaian ulang.
+    // Changes that came during the listing aren't in it yet: plan another scan.
     if ST_IDX_DIRTY.load(AtomicOrdering::SeqCst) {
         set_timer(T_APPIDX_DEBOUNCE, APPIDX_DEBOUNCE_MS);
     }
     if lp.0 == 0 {
         return;
     }
-    // SAFETY: lp berisi pointer dari Box::into_raw di st_idx_thread; pesan ini hanya diterima sekali.
+    // SAFETY: lp holds the pointer from Box::into_raw in st_idx_thread; this message arrives only once.
     let StIdxBuild { v, ms } = *unsafe { Box::from_raw(lp.0 as *mut StIdxBuild) };
     if v.is_empty() && ST_IDX_LOADED.get() {
         return;
     }
-    // 2026-11-16: daftar sama dengan yang sudah ada → pertahankan ikon yang sudah dimuat (tanpa kedip).
+    // the list is the same as before → keep the icons that are loaded (no flicker).
     if ST_IDX_LOADED.get() {
         let same = {
             let idx = ST_IDX.borrow();
@@ -635,7 +639,7 @@ pub fn st_idx_install(lp: LPARAM) {
                 && idx.iter().zip(v.iter()).all(|(a, b)| a.name == b.name && a.id == b.id && a.exe == b.exe)
         };
         if same {
-            // SAFETY: GetTickCount tidak punya prasyarat.
+            // SAFETY: GetTickCount has no conditions.
             ST_IDX_TICK.set(unsafe { GetTickCount64() });
             return;
         }
@@ -650,6 +654,7 @@ pub fn st_idx_install(lp: LPARAM) {
             exe: e.exe,
             icon: Icon::new(),
             icon_tried: false,
+            icon_asked: false,
         })
         .collect();
     let mut old = std::mem::replace(&mut *ST_IDX.borrow_mut(), fresh);
@@ -658,16 +663,16 @@ pub fn st_idx_install(lp: LPARAM) {
     }
     ST_IDX_LOADED.set(true);
     ST_IDX_GEN.set(ST_IDX_GEN.get() + 1);
-    // SAFETY: GetTickCount tidak punya prasyarat.
+    // SAFETY: GetTickCount has no conditions.
     ST_IDX_TICK.set(unsafe { GetTickCount64() });
     ST_N_HITS.set(0);
     crate::log::log(&format!("appidx: list changed, {n} apps (read in {ms} ms)"));
     st_search();
-    // Start terbuka: gambar ulang agar aplikasi baru langsung terlihat, tidak hanya saat mengetik atau di Semua aplikasi.
+    // Start is open: draw it again, so that new programs appear at once, not only while typing or in All apps.
     if PANEL_OPEN.get() == PN_START {
         let pan = PAN.get();
         if !pan.0.is_null() {
-            // pan adalah HWND panel yang non-null; w12_invalidate memposting WM_W12_RENDER untuk panel berlapis.
+            // pan is the panel's window; w12_invalidate posts WM_W12_RENDER for layered panels.
             let _ = w12_invalidate(pan, None, false);
         }
     } else {
@@ -676,12 +681,11 @@ pub fn st_idx_install(lp: LPARAM) {
 }
 
 // ---------------------------------------------------------------------------
-// Daftar semua aplikasi (w12start.inc:251-352)
+// The list of all apps
 // ---------------------------------------------------------------------------
 
-/// Membatalkan cache daftar semua aplikasi (`StAllAppsInvalidate` :251-255).
-/// Jumlah baris "Semua aplikasi". 2026-11-15: sebelumnya kode memakai `ST_ALL_N_APPS`, padahal itu kunci cache
-/// (jumlah APPS taskbar, ±10), sehingga hanya ±10 baris pertama (semua berawalan A) yang tampil dan bisa dipilih.
+/// Forgets the list of all apps. `ST_ALL_N_APPS` is only a cache key (the number of APPS on the taskbar), never the
+/// number of rows.
 pub fn st_all_len() -> i32 {
     ST_ALL_APPS.borrow().len() as i32
 }
@@ -691,7 +695,7 @@ pub fn st_all_apps_invalidate() {
     ST_ALL_N_APPS.set(-1);
 }
 
-/// Nama baris daftar semua aplikasi (`StAllAppName` :257-261). Di luar rentang → kosong.
+/// The name of a row of all apps. Out of range → empty.
 pub fn st_all_app_name(r: StAllAppRef) -> String {
     if r.kind == 0 {
         ST_IDX
@@ -707,7 +711,7 @@ pub fn st_all_app_name(r: StAllAppRef) -> String {
     }
 }
 
-/// Huruf pertama nama dalam huruf kecil, untuk urutan dan lompat huruf. Nama kosong → '\0'.
+/// The first letter of the name in lower case, for sorting and jumping. Empty name → '\0'.
 pub fn st_first_lower(name: &str) -> char {
     name.chars()
         .next()
@@ -715,14 +719,14 @@ pub fn st_first_lower(name: &str) -> char {
         .unwrap_or('\0')
 }
 
-/// Menyusun daftar semua aplikasi: indeks shell:AppsFolder, lalu apps.txt tanpa duplikat (tanpa membedakan
-/// huruf besar-kecil), diurutkan menurut nama (`StAllAppsEnsure` :273-291). Dilewati bila cache masih berlaku.
+/// Builds the list of all apps: the shell:AppsFolder index, then apps.txt without duplicates (case ignored), sorted
+/// by name. Skipped while the cached list is still right.
 pub fn st_all_apps_ensure() {
     let napps = apps_count();
     if ST_ALL_IDX_GEN.get() == ST_IDX_GEN.get() && ST_ALL_N_APPS.get() == napps {
         return;
     }
-    // (nama huruf kecil, referensi). `seen` hanya dipakai untuk memeriksa duplikat apps.txt.
+    // (name in lower case, reference). `seen` is only used to find duplicates from apps.txt.
     let mut list: Vec<(String, StAllAppRef)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     {
@@ -769,7 +773,7 @@ pub fn st_all_apps_ensure() {
     }
 }
 
-/// Teks parsing untuk baris daftar semua aplikasi (`StAllAppParsingName` :293-309). None bila indeks di luar rentang.
+/// The parsing name of a row of all apps. None out of range.
 pub fn st_all_app_parsing_name(index: i32) -> Option<String> {
     let r = ST_ALL_APPS.borrow().get(index as usize).copied()?;
     if r.kind == 0 {
@@ -789,7 +793,7 @@ pub fn st_all_app_parsing_name(index: i32) -> Option<String> {
     })
 }
 
-/// Membuka baris daftar semua aplikasi (`StAllAppOpen` :311-318). Aplikasi khusus dibuka lewat `start_pick` (T07).
+/// Opens a row of all apps. Special apps open through `start_pick`.
 pub fn st_all_app_open(index: i32) {
     let Some(r) = ST_ALL_APPS.borrow().get(index as usize).copied() else {
         return;
@@ -805,7 +809,7 @@ pub fn st_all_app_open(index: i32) {
     pan_uri(&uri);
 }
 
-/// Langkah tinggi baris daftar semua aplikasi (`StAllAppsMaxScroll` :320-326). Bila belum diukur, pakai S(40).
+/// Height of a row of all apps. S(40) until it was measured.
 fn st_all_row_step() -> i32 {
     let v = ST_ALL_ROW_STEP.get();
     if v > 0 {
@@ -815,7 +819,7 @@ fn st_all_row_step() -> i32 {
     }
 }
 
-/// Tinggi tampilan daftar semua aplikasi. Bila belum diukur, pakai S(400).
+/// Visible height of the list of all apps. S until it was measured.
 fn st_all_view_height() -> i32 {
     let v = ST_ALL_VIEW_HEIGHT.get();
     if v > 0 {
@@ -825,20 +829,20 @@ fn st_all_view_height() -> i32 {
     }
 }
 
-/// Scroll maksimum daftar semua aplikasi (`StAllAppsMaxScroll` :320-326).
+/// The furthest scroll position of all apps.
 pub fn st_all_apps_max_scroll() -> i32 {
     let content = ST_ALL_APPS.borrow().len() as i32 * st_all_row_step();
     (content - st_all_view_height()).max(0)
 }
 
-/// Menjepit scroll daftar semua aplikasi ke [0, maks] (`StAllAppsClampScroll` :328-333).
+/// Clamps the scroll position of all apps to [0, max].
 pub fn st_all_apps_clamp_scroll() {
     let max = st_all_apps_max_scroll();
     ST_ALL_SCROLL.set(ST_ALL_SCROLL.get().clamp(0, max));
 }
 
-/// Melompat ke baris pertama dengan huruf awal `letter` (0 = a ... 25 = z) pada daftar semua aplikasi
-/// (`StartAllAppsJumpToLetter` :335-352). Pencarian biner memakai urutan yang sudah disusun `st_all_apps_ensure`.
+/// Goes to the first row that starts with `letter` (0 = a ... 25 = z). The binary search relies on the order made by
+/// `st_all_apps_ensure`.
 pub fn start_all_apps_jump_to_letter(letter: i32) {
     st_all_apps_ensure();
     if !(0..=25).contains(&letter) {
@@ -856,32 +860,32 @@ pub fn start_all_apps_jump_to_letter(letter: i32) {
     let target = char::from(b'a' + letter as u8);
     let lo = names.partition_point(|&c| c < target).min(n - 1);
     ST_ALL_SELECTED.set(lo as i32);
-    // 2026-11-15: gulir halus ke huruf, bukan lompat
+    // scroll smoothly to the letter instead of jumping
     super::start_draw::all_scroll_to(lo as i32 * st_all_row_step());
 }
 
 // ---------------------------------------------------------------------------
-// Hasil pencarian: penambahan, nama, dan papan klip (w12start.inc:355-392)
+// Search results: adding, names, and the clipboard
 // ---------------------------------------------------------------------------
 
-/// Hasil pencarian file terakhir (`g_fsRes`), atau None bila belum ada.
+/// The last file results, or None when there are none yet.
 pub(crate) fn st_fs_result() -> Option<&'static FsResult> {
     let p = FS_RES.get();
     if p.is_null() {
         None
     } else {
-        // SAFETY: pointer dikelola filesearch; hanya dibaca singkat di thread UI dan hasilnya disalin ke String.
+        // SAFETY: filesearch owns the pointer; it is only read briefly on the UI thread and the result is copied.
         Some(unsafe { &*p })
     }
 }
 
-/// Menyalin string UTF-16 yang berakhir NUL (atau seluruh buffer) menjadi String.
+/// Copies a UTF-16 string up to its NUL (or all of the buffer) into a String.
 fn st_wide_to_string(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])
 }
 
-/// Menambahkan hasil ke daftar teratas berkapasitas START_HITS (`StAddHit` :355-359).
+/// Adds a result to the best START_HITS.
 fn st_add_hit(hit: StHit) {
     let mut hits = ST_HITS.borrow_mut();
     if hits.len() != START_HITS as usize {
@@ -892,7 +896,7 @@ fn st_add_hit(hit: StHit) {
     ST_N_HITS.set(n);
 }
 
-/// Nama tampilan sebuah hasil (`StHitName` :361-369). Di luar rentang → kosong.
+/// The name shown for a result. Out of range → empty.
 pub(crate) fn st_hit_name(h: &StHit) -> String {
     match h.kind {
         ST_HIT_APP_INDEX => ST_IDX
@@ -918,10 +922,11 @@ pub(crate) fn st_hit_name(h: &StHit) -> String {
     }
 }
 
-/// Menyalin teks ke papan klip sebagai CF_UNICODETEXT (`StCopyClip` :380-392).
+/// Copies text to the clipboard as CF_UNICODETEXT.
 fn st_copy_clip(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: pemanggilan clipboard dan memori global; memori dibebaskan bila SetClipboardData gagal, dan clipboard selalu ditutup.
+    // SAFETY: clipboard and global memory; the memory is freed when SetClipboardData fails, and the clipboard is
+    // always closed.
     unsafe {
         if OpenClipboard(Some(MSG.get())).is_err() {
             return;
@@ -944,10 +949,10 @@ fn st_copy_clip(text: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// Pencarian (w12start.inc:394-466)
+// Searching
 // ---------------------------------------------------------------------------
 
-/// Membentuk satu hasil dengan urutan bidang seperti `StAddHit` (:355-359).
+/// Makes one result.
 fn st_make_hit(kind: i32, reference: i32, score: i32, match_pos: i32, match_len: i32, order: i32) -> StHit {
     StHit {
         kind,
@@ -959,20 +964,20 @@ fn st_make_hit(kind: i32, reference: i32, score: i32, match_pos: i32, match_len:
     }
 }
 
-/// Teks kueri saat ini (`g_stQuery`) dari buffer UTF-16 dan panjang kueri.
+/// The current query, from its UTF-16 buffer and length.
 fn st_query_string() -> String {
     let q = ST_QUERY.borrow();
     let n = (ST_Q_LEN.get().clamp(0, START_MAXQ) as usize).min(q.len());
     String::from_utf16_lossy(&q[..n])
 }
 
-/// Mengambil paling banyak `max_units` unit UTF-16 dari teks, sesuai batas buffer C++.
+/// Takes at most `max_units` UTF-16 units of a text.
 fn st_clip_units(text: &str, max_units: usize) -> String {
     let units: Vec<u16> = text.encode_utf16().take(max_units).collect();
     String::from_utf16_lossy(&units)
 }
 
-/// True bila hasil teratas (k < nHits) sudah memakai nama ini tanpa membedakan huruf besar-kecil (`StSearch` :423).
+/// True when one of the best results (k < nHits) has this name already, case ignored.
 fn st_has_hit_named(name: &str) -> bool {
     let n = ST_N_HITS.get().clamp(0, START_HITS) as usize;
     let want = name.to_lowercase();
@@ -1034,11 +1039,39 @@ fn used_note(name: &str) {
     ST_HITS_Q.borrow_mut().clear(); // the order may change for the same words
 }
 
-/// Menghitung ulang hasil untuk kueri saat ini (`StSearch` :394-466). Dipanggil saat kueri, indeks, atau berkas berubah.
+/// A file or folder on a disk of this PC, typed as a whole.
+fn place(text: &str) -> Option<std::path::PathBuf> {
+    let t = text.trim().trim_matches('"');
+    let b = t.as_bytes();
+    if b.len() < 4 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return None;
+    }
+    let root = to_wide_z(&t[..3]);
+    // A disk of another PC can take seconds to answer, and this runs while somebody types.
+    // SAFETY: the text ends with a zero and lives for the call.
+    let near = unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(pcw(&root)) } != 4;
+    Some(std::path::PathBuf::from(t)).filter(|p| near && p.exists())
+}
+
+/// "cmd", "ipconfig /all", or `C:\Tools\some app.exe`: something Windows can start, though no app has this name.
+fn runs(text: &str) -> bool {
+    let t = text.trim();
+    let (name, more) = t.split_once(' ').map_or((t, ""), |(a, b)| (a, b.trim()));
+    // "find a recipe" is a question for the web, not for find.exe.
+    let words = !more.is_empty() && !more.starts_with(['/', '-']) && !more.contains('\\');
+    if words || name.len() < 2 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        return place(t).is_some();
+    }
+    let ends: Vec<String> = if name.contains('.') { vec![String::new()] } else { [".exe", ".cmd", ".bat", ".msc"].map(String::from).to_vec() };
+    let folders: Vec<std::path::PathBuf> = crate::envs::split(&std::env::var("PATH").unwrap_or_default()).into_iter().filter(|f| !f.starts_with("\\\\")).map(Into::into).collect();
+    !crate::envs::places_of(name, &folders, &ends).is_empty()
+}
+
+/// Works out the results of the current query. Called when the query, the index or the files change.
 pub fn st_search() {
     let query = st_query_string();
     if query.is_empty() {
-        // Kueri kosong: hasil dan kunci kirim berkas ikut dikosongkan (dc).
+        // An empty query: clear the results and the key of the last file query.
         ST_N_HITS.set(0);
         ST_HITS_Q.borrow_mut().clear();
         ST_FS_SENT_Q.borrow_mut().clear();
@@ -1046,7 +1079,7 @@ pub fn st_search() {
         ST_FS_SENT_GEN.set(-1);
         return;
     }
-    // Tidak berubah sejak pencarian terakhir: lewati (cm).
+    // Nothing changed since the last search: skip it.
     if ST_HITS_GEN.get() == ST_IDX_GEN.get()
         && ST_HITS_FS_GEN.get() == FS_GEN.get()
         && *ST_HITS_Q.borrow() == query
@@ -1064,7 +1097,8 @@ pub fn st_search() {
     let napps = apps_count();
     let n_idx = ST_IDX.borrow().len() as i32;
 
-    // Aplikasi dan pengaturan hanya di mode NORMAL (dg).
+    // Programs and settings only in NORMAL mode.
+    let mut named = false;
     if normal {
         let mut wq = W12SearchQuery::default();
         w12_search_make_query(&query, &mut wq);
@@ -1088,7 +1122,7 @@ pub fn st_search() {
                 }
             }
         }
-        // Aplikasi dok yang tidak ada di indeks (dup dicek terhadap hasil teratas saat ini).
+        // Dock programs that aren't in the index (duplicates are checked against the best results so far).
         st_app_search_ensure();
         for i in 0..napps.clamp(0, MAXAPPS) as usize {
             let (sc, mp, ml) = {
@@ -1114,6 +1148,7 @@ pub fn st_search() {
             }
             st_add_hit(st_make_hit(ST_HIT_APP_LIST, i as i32, sc, mp, ml, n_idx + i as i32));
         }
+        named = app_hits > 0;
         // Nothing fits as typed: forgive a slip.
         if app_hits == 0 {
             for (i, e) in ST_IDX.borrow().iter().enumerate() {
@@ -1123,7 +1158,7 @@ pub fn st_search() {
                 }
             }
         }
-        // Pengaturan: skor tanpa posisi kecocokan (mpos = -1, mlen = panjang kueri).
+        // Settings: a score without a match position (mpos = -1, mlen = length of the query).
         {
             let sfs = ST_SETTING_FIELDS.borrow();
             for (i, f) in sfs.iter().enumerate() {
@@ -1161,7 +1196,7 @@ pub fn st_search() {
         }
     }
 
-    // Kalkulator: hanya bila hasilnya valid (cn).
+    // Calculator: only with a valid result.
     if mode == W12Q_CALC || (normal && w12_calc_looks_like(rest)) {
         let mut v = 0.0f64;
         if w12_calc_eval(rest, &mut v) {
@@ -1173,13 +1208,13 @@ pub fn st_search() {
         }
     }
 
-    // Perintah: hanya bila ada isinya (co).
-    if mode == W12Q_CMD && !rest.is_empty() {
+    // Command: only when there is one. Without the sign for it too, when nothing has that name but a program or a place.
+    if (mode == W12Q_CMD && !rest.is_empty()) || (normal && !named && runs(rest)) {
         *ST_CMD_TEXT.borrow_mut() = st_clip_units(&format!("Run: {rest}"), 95);
         st_add_hit(st_make_hit(ST_HIT_CMD, 0, 1100, -1, 0, -1));
     }
 
-    // Berkas: FsQuery hanya bila kunci kirim berubah (cl, dc).
+    // Files: only ask again when the query's key changed.
     if mode == W12Q_NORMAL || mode == W12Q_FILES {
         let cap: i32 = if mode == W12Q_FILES { 20 } else { 8 };
         if rest.is_empty() {
@@ -1198,7 +1233,7 @@ pub fn st_search() {
                 ST_FS_SENT_GEN.set(FS_GEN.get());
             }
         }
-        // Hasil berkas hanya bila sesuai generasi kueri (dk).
+        // File results only count when they belong to this query's generation.
         if !rest.is_empty() {
             if let Some(fs) = st_fs_result() {
                 if fs.r#gen == FS_GEN.get() {
@@ -1232,10 +1267,10 @@ pub fn st_search() {
 }
 
 // ---------------------------------------------------------------------------
-// Membuka hasil (w12start.inc:469-538)
+// Opening results
 // ---------------------------------------------------------------------------
 
-/// Menjalankan perintah dari kueri `Jalankan:` (`StRunCommand` :469-487). Ctrl+Shift menjalankan sebagai admin.
+/// Runs the command of a `Run:` query. Ctrl+Shift runs it as administrator.
 fn st_run_command(rest: &str) {
     let units: Vec<u16> = rest.encode_utf16().collect();
     let max = START_MAXQ as usize;
@@ -1269,17 +1304,18 @@ fn st_run_command(rest: &str) {
     if !args.is_empty() {
         args.push(0);
     }
-    // SAFETY: GetKeyState hanya membaca status tombol modifier.
+    // SAFETY: GetKeyState only reads the state of a modifier key.
     let admin = unsafe {
         (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
             && (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0
     };
     super::run_mode::run_history_push(rest);
-    // Seluruh string sudah disalin ke Vec sebelum panel ditutup (cw).
+    // Every string is copied before the panel closes.
     panel_close();
     if !admin && SHELL_MODE.get() {
-        // PORT: mode shell memakai jalur native (ActivateForProtocol/ActivateApplication) agar tidak butuh Explorer.
-        // Bila jalur itu tidak berlaku, shell_open_with jatuh ke ShellExecute biasa. Admin (runas) tetap ShellExecute.
+        // Shell mode uses the native way (ActivateForProtocol/ActivateApplication), which needs no Explorer. When it
+        // doesn't apply, shell_open_with falls back to a normal ShellExecute. As administrator (runas) it is always
+        // ShellExecute.
         let target = String::from_utf16_lossy(&file[..file.len() - 1]);
         let arg_s = (!args.is_empty()).then(|| String::from_utf16_lossy(&args[..args.len() - 1]));
         super::hotkeys::shell_open_with(&target, arg_s.as_deref());
@@ -1287,7 +1323,7 @@ fn st_run_command(rest: &str) {
     }
     let verb = to_wide_z(if admin { "runas" } else { "open" });
     let args_pw = if args.is_empty() { PCWSTR::null() } else { pcw(&args) };
-    // SAFETY: ShellExecuteW menerima string NUL-terminated yang hidup selama pemanggilan.
+    // SAFETY: ShellExecuteW gets strings with NUL that live during the call.
     unsafe {
         let _ = ShellExecuteW(
             Some(MSG.get()),
@@ -1300,7 +1336,7 @@ fn st_run_command(rest: &str) {
     }
 }
 
-/// Membuka berkas atau folder hasil (`StOpenHit` :509-521). Folder di mode shell dibuka di jendela Explorer.
+/// Opens a file or folder from the results.
 fn st_open_file_hit(idx: i32) {
     let Some(fs) = st_fs_result() else {
         return;
@@ -1308,10 +1344,10 @@ fn st_open_file_hit(idx: i32) {
     if idx < 0 || idx >= fs.n {
         return;
     }
-    // Disalin dulu: pan_uri menutup panel (cw).
+    // Copy first: pan_uri closes the panel.
     let path = st_wide_to_string(&fs.path[idx as usize]);
     let wide = to_wide_z(&path);
-    // SAFETY: GetFileAttributesW hanya membaca atribut dari string NUL-terminated.
+    // SAFETY: GetFileAttributesW only reads the attributes for a string with NUL.
     let attr = unsafe { GetFileAttributesW(pcw(&wide)) };
     if SHELL_MODE.get() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
         panel_close();
@@ -1321,14 +1357,14 @@ fn st_open_file_hit(idx: i32) {
     pan_uri(&path);
 }
 
-/// Membuka hasil ke-`k` (`StOpenHit` :489-538). `k == n` adalah baris pencarian web.
+/// Opens result `k`. `k == n` is the web search row.
 pub fn st_open_hit(k: i32) {
     let n = ST_N_HITS.get();
     if k < 0 || k > n {
         return;
     }
     if k == n {
-        // Baris web: kueri tanpa prefiks dikodekan menjadi URL pencarian (cp, cu, cv).
+        // The web row: the query without its prefix becomes a search URL.
         let query = st_query_string();
         let mut rest: &str = &query;
         let _ = w12_query_classify(&query, Some(&mut rest));
@@ -1362,7 +1398,7 @@ pub fn st_open_hit(k: i32) {
         }
         ST_HIT_FILE => st_open_file_hit(h.reference),
         ST_HIT_CALC => {
-            // Hasil tanpa "= " disalin ke papan klip, lalu Start ditutup (cw).
+            // The result without "= " is copied to the clipboard, then Start closes.
             let calc = ST_CALC.borrow().clone();
             let value = st_clip_units(calc.strip_prefix("= ").unwrap_or(calc.as_str()), 63);
             st_copy_clip(&value);
@@ -1372,6 +1408,9 @@ pub fn st_open_hit(k: i32) {
             let query = st_query_string();
             let mut rest: &str = &query;
             let _ = w12_query_classify(&query, Some(&mut rest));
+            if place(rest).is_some() {
+                return st_run_command(&format!("\"{}\"", rest.trim().trim_matches('"')));
+            }
             st_run_command(rest);
         }
         _ => {
@@ -1389,10 +1428,12 @@ pub fn st_open_hit(k: i32) {
 }
 
 fn start_clear_cached_icons() {
+    ICON_ROUND.set(ICON_ROUND.get().wrapping_add(1));
     let mut list = ST_IDX.borrow_mut();
     for e in list.iter_mut() {
         icon_free(&mut e.icon);
         e.icon_tried = false;
+        e.icon_asked = false;
     }
     let mut settings = ST_SETTING_ICONS.borrow_mut();
     for (tried, ic) in settings.iter_mut() {
@@ -1401,12 +1442,61 @@ fn start_clear_cached_icons() {
     }
 }
 
-/// Membebaskan seluruh cache ikon `ST_IDX` saat panel Start tertutup (hemat RAM bitmap tanpa menghapus indeks teks).
+/// Frees the icons of `ST_IDX` when Start closes (saves memory; the text index stays).
 pub fn start_trim_icons() {
     if PANEL_OPEN.get() == PN_START {
         return;
     }
-    start_clear_cached_icons();
+    start_icons_slim();
+}
+
+/// Start was closed: the pictures for the graphics card go, and so do the icons far down the list. The first ones stay
+/// (about 1 MB), so Start opens complete the next time.
+pub fn start_icons_slim() {
+    const KEEP: usize = 64;
+    let mut kept = 0;
+    for e in ST_IDX.borrow_mut().iter_mut().filter(|e| e.icon_tried) {
+        kept += 1;
+        if kept > KEEP {
+            icon_free(&mut e.icon);
+            e.icon_tried = false;
+        } else {
+            e.icon.bmp = None;
+            e.icon.tile = None;
+            e.icon.tile_gen = 0;
+        }
+    }
+}
+
+/// Goes up when all icons have to be read again; an answer from an earlier round is too late.
+static ICON_ROUND: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+
+/// Have the icon of entry `idx` read in the background, once.
+pub fn start_icon_want(idx: i32, px: i32) {
+    use super::icon_worker::{ask, Place, Whose};
+    let mut list = ST_IDX.borrow_mut();
+    let Some(e) = usize::try_from(idx).ok().and_then(|i| list.get_mut(i)) else { return };
+    if e.icon_tried || std::mem::replace(&mut e.icon_asked, true) {
+        return;
+    }
+    let target = st_idx_target(&e.id);
+    let from = vec![Place::Ours(target.clone(), e.exe.clone(), e.name.clone()), Place::Exe(e.exe.clone()), Place::Name(target)];
+    ask(Whose::Start(e.id.clone(), ICON_ROUND.get()), from, px);
+}
+
+/// The icon is here (`None` = this entry has none).
+pub fn start_icon_arrived(id: &str, round: u32, src: Option<IWICBitmapSource>) {
+    if round != ICON_ROUND.get() {
+        return;
+    }
+    if let Some(e) = ST_IDX.borrow_mut().iter_mut().find(|e| e.id == id) {
+        icon_free(&mut e.icon);
+        e.icon.src = src;
+        (e.icon_tried, e.icon_asked) = (true, false);
+    }
+    if PANEL_OPEN.get() == PN_START && !PAN.get().0.is_null() {
+        let _ = w12_invalidate(PAN.get(), None, false);
+    }
 }
 
 /// Invalidates cached Start Search icons and search results immediately (e.g. when app replace vs side-by-side mode changes).
@@ -1423,8 +1513,7 @@ pub fn st_setting_is_app(index: usize) -> bool {
         .is_some_and(|st| !st.uri.starts_with("ms-settings:"))
 }
 
-/// Pesan menu konteks (IContextMenu3, lalu IContextMenu2) yang diteruskan dari WndProc panel Start
-/// (C++ `StartContextMenuMessage`, :544-562). Mengembalikan true bila pesan sudah ditangani.
+/// Menu messages (IContextMenu3, then IContextMenu2) passed on by Start's window procedure. True when handled.
 pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM, result: &mut LRESULT) -> bool {
     if !matches!(m, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
         return false;
@@ -1445,7 +1534,7 @@ pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM, resu
     false
 }
 
-/// Ref konteks untuk id panel (C++ `W12StartContextFromHit` dengan basis PAN_ID_START_*).
+/// What a panel id refers to.
 fn start_context_ref(hit: i32) -> W12StartContextRef {
     w12_start_context_from_hit(
         hit,
@@ -1457,7 +1546,7 @@ fn start_context_ref(hit: i32) -> W12StartContextRef {
     )
 }
 
-/// Baris FILE di daftar Start (C++ `StartContextIsFile`, :564-570).
+/// A FILE row in Start's list.
 fn start_context_is_file(hit: i32) -> bool {
     let r = start_context_ref(hit);
     if r.kind != W12_CTX_SEARCH_RESULT || r.index < 0 || r.index >= ST_N_HITS.get() {
@@ -1467,7 +1556,7 @@ fn start_context_is_file(hit: i32) -> bool {
     hits.get(r.index as usize).is_some_and(|h| h.kind == ST_HIT_FILE)
 }
 
-/// Nama parsing aplikasi: AUMID lalu jalur launch/exe (C++ `StartContextParsingName`, :581-606).
+/// A program's parsing name: the AUMID, or the launch/exe path.
 fn start_app_parsing_name(index: usize) -> Option<String> {
     let apps = APPS.borrow();
     let app = apps.get(index)?;
@@ -1482,7 +1571,7 @@ fn start_app_parsing_name(index: usize) -> Option<String> {
     }
 }
 
-/// Nama parsing untuk id panel (C++ `StartContextParsingName`, :572-607).
+/// The parsing name behind a panel id.
 fn start_context_parsing_name(hit: i32) -> Option<String> {
     if hit >= PAN_ID_START_ALL_APP && hit - PAN_ID_START_ALL_APP < st_all_len() {
         return st_all_app_parsing_name(hit - PAN_ID_START_ALL_APP);
@@ -1500,7 +1589,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
     let sh: StHit = *ST_HITS.borrow().get(r.index as usize)?;
     match sh.kind {
         ST_HIT_FILE => {
-            // Jalur penuh berkas dari pencarian berkas (cr).
+            // The full path of a file from the file search.
             let fs = st_fs_result()?;
             if sh.reference < 0 || sh.reference >= fs.n {
                 return None;
@@ -1537,7 +1626,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
     }
 }
 
-/// Titik tengah baris panel dalam koordinat layar (C++ `StartContextHitCenter`, :609-623).
+/// The middle of a row in screen coordinates.
 fn start_context_hit_center(hit: i32) -> Option<POINT> {
     let pan = PAN.get();
     if pan.0.is_null() {
@@ -1555,23 +1644,16 @@ fn start_context_hit_center(hit: i32) -> Option<POINT> {
             continue;
         }
         let r = rec.r;
-        let rise = (1.0 - start_pan_ease()) * sf(PAN_RISE as f32);
         let pm = s(PAN_MARGIN as f32);
         return Some(POINT {
             x: wr.left + pm + ((r.left + r.right) * 0.5) as i32,
-            y: wr.top + pm + ((r.top + r.bottom) * 0.5 + rise) as i32,
+            y: wr.top + pm + ((r.top + r.bottom) * 0.5) as i32,
         });
     }
     None
 }
 
-/// Salinan lokal `pan_ease` (panel.rs, privat): kurva easing panel saat muncul.
-fn start_pan_ease() -> f32 {
-    let u = 1.0 - PAN_T.get();
-    1.0 - u * u * u * u
-}
-
-/// Id baris yang dipilih lewat keyboard (C++ `StartKeyboardContextHit`, :625-634).
+/// The id of the row selected with the keyboard.
 fn start_keyboard_context_hit() -> Option<i32> {
     let sel = ST_ALL_SELECTED.get();
     if ST_ALL_APPS_MODE.get() && ST_Q_LEN.get() == 0 && sel >= 0 && sel < st_all_len() {
@@ -1581,7 +1663,7 @@ fn start_keyboard_context_hit() -> Option<i32> {
     if ST_Q_LEN.get() != 0 && sel >= 0 && sel < ST_N_HITS.get() {
         return Some(PAN_ID_START_RES + sel);
     }
-    // Fokus Beranda: Disematkan atau Terbaru, sesuai urutan di start_draw::home_app_at.
+    // Focus on the home page: Pinned or Recent, in the order of start_draw::home_app_at.
     let home = ST_HOME_SEL.get();
     if ST_Q_LEN.get() == 0 && home >= 0 {
         let pins = ST_PIN.borrow().len() as i32;
@@ -1597,8 +1679,7 @@ fn start_keyboard_context_hit() -> Option<i32> {
     None
 }
 
-/// Menampilkan menu konteks shell untuk `parsing` lalu menjalankan perintah pilihan
-/// (C++ `StartContextMenu` bagian pelacakan, :653-711).
+/// Shows the shell's right-click menu for `parsing`, then runs the chosen command.
 fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
     let wide = to_wide_z(parsing);
     let mut pidl: *mut ITEMIDLIST = null_mut();
@@ -1620,7 +1701,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         }
     }
 
-    // 2026-11-15: menu AetherRS (Buka, admin, sematkan Start/taskbar, lokasi, copot) + "Opsi lainnya" = menu shell.
+    // AetherRS's menu (Open, as administrator, pin to Start/taskbar, location, uninstall) + "More options" = the shell's menu.
     let app = super::start_ctx::ctx_app(parsing, file_hit);
     let mut menu: Option<HMENU> = None;
     if let Ok(m) = unsafe { CreatePopupMenu() } {
@@ -1639,7 +1720,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         }
         super::start_ctx::build_menu(m, &app, &sv, sub);
         if let Some(sm) = sub {
-            // Submenu kosong tidak dipasang ke m, jadi dihancurkan sendiri.
+            // An empty submenu isn't added to m, so it is destroyed here.
             if unsafe { GetMenuItemCount(Some(sm)) } <= 0 {
                 let _ = unsafe { DestroyMenu(sm) };
             }
@@ -1657,7 +1738,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
             if let Some(cm) = context_menu.as_ref() {
                 let invoke = CMINVOKECOMMANDINFOEX {
                     cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                    // CMIC_MASK_UNICODE (0x4000) tidak ada di crate windows 0.61; nilainya dipakai langsung.
+                    // CMIC_MASK_UNICODE (0x4000) is missing in windows 0.61.
                     fMask: CMIC_MASK_PTINVOKE | 0x0000_4000,
                     hwnd: owner,
                     lpVerb: PCSTR((id - 1) as usize as *const u8),
@@ -1690,14 +1771,13 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
     }
     if file_hit {
-        // Menu berkas memuat pustaka shell; dilepas setelah menu tertutup (cr).
+        // A file's menu loads shell libraries; they are released when the menu closes.
         unsafe { CoFreeUnusedLibraries() };
         trim_soon();
     }
 }
 
-/// Membuka menu konteks untuk baris Start di layar `(x, y)`; `(-1, -1)` berarti dari keyboard
-/// (C++ `StartContextMenu`, :636-714).
+/// Opens the right-click menu of a Start row at screen point `(x, y)`; `(-1, -1)` means from the keyboard.
 pub fn start_context_menu(owner: HWND, x: i32, y: i32) -> bool {
     if PANEL_OPEN.get() != PN_START || START_CONTEXT_MENU_OPEN.get() {
         return false;
@@ -1720,7 +1800,7 @@ pub fn start_context_menu(owner: HWND, x: i32, y: i32) -> bool {
     let Some(parsing) = start_context_parsing_name(hit) else {
         return false;
     };
-    // Dihitung sebelum menu tampil (cr).
+    // Worked out before the menu opens.
     let file_hit = start_context_is_file(hit);
 
     let co = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -1735,14 +1815,12 @@ pub fn start_context_menu(owner: HWND, x: i32, y: i32) -> bool {
     true
 }
 
-/// Menjalankan `f` dengan ikon baris hasil `h` pada ukuran `px` (C++ `StHitIcon`, :716-733).
-/// Ikon berkas dibuat sementara (tidak di-cache) karena `fs_icon` mengembalikan sumber WIC langsung.
-/// Catatan: untuk baris aplikasi/indeks, `APPS`/`ST_IDX` dipegang selama `f` berjalan;
-/// `f` tidak boleh menyentuh tabel tersebut.
+/// Runs `f` with the icon of result `h` at size `px`. File icons are made for the moment (not kept), because
+/// `fs_icon` gives a WIC source. For programs, `APPS`/`ST_IDX` are in use while `f` runs; `f` must not touch them.
 pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -> R {
     match h.kind {
-        // Ikon dilepas dari tabel sebelum f berjalan lalu dikembalikan: f bisa memompa pesan,
-        // jadi RefCell tidak boleh dipinjam selama itu.
+        // The icon is taken out of the table while f runs and put back afterwards: f can pump messages, so no RefCell
+        // may be borrowed.
         ST_HIT_APP_LIST => {
             if h.reference >= 0 {
                 let idx = h.reference as usize;
@@ -1757,7 +1835,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
             }
         }
         ST_HIT_FILE => {
-            // Hasil berkas dibaca sebentar lalu dilepas; &'static dari st_fs_result tidak dipegang saat f.
+            // File results are read briefly and let go; the &'static of st_fs_result isn't held during f.
             let src = match st_fs_result() {
                 Some(fs) if h.reference >= 0 && h.reference < fs.n => {
                     let i = h.reference as usize;
@@ -1783,7 +1861,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                     if let Some((tried, ic)) = cache.get_mut(idx) {
                         if !*tried {
                             *tried = true;
-                            ic.src = crate::apps::icon_exe_for_entry(st.uri, "", Some(st.name))
+                            ic.src = crate::apps::icon_exe_for_entry(st.uri.split(" --").next().unwrap_or(st.uri), "", Some(st.name))
                                 .and_then(|p| st_exe_icon(&p.to_string_lossy(), px));
                             if ic.src.is_none() && !st.uri.starts_with("ms-settings:") && !st.uri.ends_with(':') {
                                 let sys_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -1796,7 +1874,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                                     .or_else(|| icon_from_parsing_name(&sys_path, px));
                             }
                         }
-                        // Lepas pinjaman cache sebelum f (f bisa memompa pesan), lalu kembalikan ikonnya.
+                        // Let go of the cache before f (which can pump messages), then put the icon back.
                         let mut taken = std::mem::take(ic);
                         drop(cache);
                         let r = f(&mut taken);
@@ -1813,18 +1891,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
                 let idx = h.reference as usize;
                 let taken = {
                     let mut list = ST_IDX.borrow_mut();
-                    list.get_mut(idx).map(|e| {
-                        if !e.icon_tried {
-                            e.icon_tried = true;
-                            let target = st_idx_target(&e.id);
-                            // Use replacement AetherRS app icon in `AetherRS only` mode; preserve Windows icon in `Side-by-side` / `Off` mode.
-                            e.icon.src = crate::apps::icon_exe_for_entry(&target, &e.exe, Some(&e.name))
-                                .and_then(|p| st_exe_icon(&p.to_string_lossy(), px))
-                                .or_else(|| st_exe_icon(&e.exe, px))
-                                .or_else(|| icon_from_parsing_name(&target, px));
-                        }
-                        std::mem::take(&mut e.icon)
-                    })
+                    list.get_mut(idx).map(|e| std::mem::take(&mut e.icon))
                 };
                 if let Some(mut ic) = taken {
                     let r = f(&mut ic);
@@ -1841,8 +1908,7 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
     f(&mut *none)
 }
 
-/// Deteksi NectarLink saat Start dibuka: ST_NL 0 = tidak terpasang, 1 = terpasang, 2 = berjalan
-/// (C++ `StartNlCheck`, :736-749).
+/// Looks for NectarLink when Start opens: ST_NL 0 = not installed, 1 = installed, 2 = running.
 pub fn start_nl_check() {
     if ST_NL_EXE.borrow().is_empty() {
         let src = to_wide_z("%ProgramFiles%\\Nectarlink\\nectarlink-desktop.exe");
@@ -1873,7 +1939,7 @@ pub fn start_nl_check() {
     let _ = unsafe { CloseHandle(snap) };
 }
 
-/// Memuat ikon NectarLink sekali bila terpasang (C++ `StartNlIconLoad`, :751-756).
+/// Loads NectarLink's icon once when it is installed.
 pub fn start_nl_icon_load() {
     if ST_NL_ICON_TRIED.get() || ST_NL.get() == 0 {
         return;
@@ -1883,8 +1949,21 @@ pub fn start_nl_icon_load() {
     ST_NL_ICON.borrow_mut().src = icon_from_parsing_name(&exe, s(28.0));
 }
 
-/// Menandai daftar Start perlu dibangun ulang. Pemanggil: core_c2.rs (relayout), start_draw.rs (43, 86).
+/// Marks Start's list to be built again. Called from core_c2 (relayout) and start_draw.rs.
 pub fn start_lists_invalidate() {
     ST_LISTS_READY.set(false);
     ST_HITS_GEN.set(-1);
+}
+
+#[cfg(test)]
+mod typed_commands {
+    #[test]
+    fn programs_and_places_are_offered_but_questions_are_not() {
+        for yes in ["cmd", "ipconfig /all", "regedit", r"C:\Windows", r"C:\Windows\System32\cmd.exe"] {
+            assert!(super::runs(yes), "{yes}");
+        }
+        for no in ["find a recipe", "c", "", r"\\server\share", r"C:\there is no such folder", "surely-no-program"] {
+            assert!(!super::runs(no), "{no}");
+        }
+    }
 }
