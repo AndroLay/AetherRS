@@ -212,6 +212,8 @@ struct IslandState {
     mgr: ActivityManager,
     /// Maps activity id -> producer PID for automatic lease cleanup when a client exits.
     leases: HashMap<String, u32>,
+    /// Maps activity id -> the program that sent it, for switching it off.
+    owners: HashMap<String, String>,
     /// Queued UI alerts from background pipe/privacy threads (text, glyph, red, ms).
     pending_alerts: Vec<(String, u16, bool, u32)>,
 }
@@ -223,6 +225,7 @@ fn with_state<R>(f: impl FnOnce(&mut IslandState) -> R) -> Option<R> {
     let st = g.get_or_insert_with(|| IslandState {
         mgr: ActivityManager::new(16),
         leases: HashMap::new(),
+        owners: HashMap::new(),
         pending_alerts: Vec::new(),
     });
     Some(f(st))
@@ -274,6 +277,11 @@ pub fn dismiss_activity(activity_id: &str) {
     post_ui_update();
 }
 
+/// Something the notch shows has changed.
+pub fn redraw() {
+    post_ui_update();
+}
+
 /// An activity of AetherRS itself, with a short notice.
 pub fn publish(act: Option<Activity>, alert: Option<(String, u16, bool, u32)>) {
     // SAFETY: no arguments.
@@ -294,6 +302,22 @@ pub fn publish(act: Option<Activity>, alert: Option<(String, u16, bool, u32)>) {
 }
 
 /// Take back an activity of AetherRS itself; nothing happens when it is not there.
+/// The switches for add-ons have changed: what may no longer be shown goes.
+pub fn drop_switched_off() {
+    let gone = with_state(|st| {
+        let gone: Vec<String> = st.owners.iter().filter(|(_, p)| !crate::addons::stays(p, crate::addons::Place::Notch)).map(|(id, _)| id.clone()).collect();
+        for id in &gone {
+            st.owners.remove(id);
+            st.leases.remove(id);
+            st.mgr.dismiss(id);
+        }
+        !gone.is_empty()
+    });
+    if gone == Some(true) {
+        post_ui_update();
+    }
+}
+
 pub fn retract(id: &str) {
     if with_state(|st| st.mgr.dismiss(id)) == Some(true) {
         post_ui_update();
@@ -311,6 +335,10 @@ pub fn change(id: &str, f: impl FnOnce(&mut Activity)) {
 
 /// Trigger an IPC v2 action callback (or validated deep_link) for an external Island activity.
 pub fn trigger_action(activity_id: &str, action_id: &str) -> bool {
+    if activity_id == super::notch::FOCUS_ID {
+        super::notch::focus_act(action_id);
+        return true;
+    }
     if super::downloads::ours(activity_id) {
         super::downloads::act(activity_id, action_id);
         return true;
@@ -525,8 +553,13 @@ fn pipe_loop() {
             let mut client_pid = 0u32;
             let _ = unsafe { GetNamedPipeClientProcessId(h, &mut client_pid) };
             let acc = crate::shell_ipc::read_client(h, MAX_ISLAND_LINE_BYTES * 2, crate::shell_ipc::CLIENT_MS);
-            if let Ok(text) = std::str::from_utf8(&acc) {
+            // Who sends: known by its file, and may be switched off (addons.rs).
+            let who = crate::addons::admit(client_pid, crate::addons::Place::Notch);
+            if let (Some(_), Ok(text)) = (&who, std::str::from_utf8(&acc)) {
                 for line in text.lines() {
+                    if let (Some(id), Some(p)) = (json_get_str(line, "id"), &who) {
+                        with_state(|st| st.owners.insert(id, p.path.clone()));
+                    }
                     ingest_line(line, client_pid);
                 }
             }
