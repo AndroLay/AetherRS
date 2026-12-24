@@ -159,8 +159,39 @@ impl Doc {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Untitled.md".to_string()),
-            Origin::Untitled(_) => "Untitled.md".to_string(),
+            Origin::Untitled(_) => self.first_words().unwrap_or_else(|| "Untitled".to_string()),
         }
+    }
+
+    /// The first words of the text, to tell notes without a file apart.
+    fn first_words(&self) -> Option<String> {
+        const MOST: usize = 28;
+        let line = self.buf.lines.iter().take(50).map(|l| l.trim_start_matches(|c: char| c.is_whitespace() || "#>*-+`=_".contains(c)).trim_end()).find(|l| !l.is_empty())?;
+        let mut out = String::new();
+        for w in line.split_whitespace() {
+            let n = out.chars().count();
+            if n + w.chars().count() + 1 > MOST {
+                if out.is_empty() {
+                    out = w.chars().take(MOST).collect();
+                }
+                return Some(out + "…");
+            }
+            if n > 0 {
+                out.push(' ');
+            }
+            out.push_str(w);
+        }
+        Some(out)
+    }
+
+    /// The name that Save As offers.
+    pub fn file_name(&self) -> String {
+        if self.file().is_some() {
+            return self.title();
+        }
+        let name: String = self.title().chars().filter(|c| !c.is_control() && !"\\/:*?\"<>|…".contains(*c)).collect();
+        let name = name.trim().trim_end_matches('.');
+        format!("{}.md", if name.is_empty() { "Untitled" } else { name })
     }
 
     /// Write the text to `path` in the document's encoding and line endings.

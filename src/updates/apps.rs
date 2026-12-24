@@ -169,6 +169,14 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
     if hr == 0x8007_04C7 || matches!(code, 1602 | 1223) {
         return "Cancelled".into();
     }
+    // Windows wants an administrator for this package.
+    if hr == 0x8007_3D28 || code == 0x8007_3D28 {
+        return "It needs administrator rights. Update it from the app itself.".into();
+    }
+    // The files of the app are in use.
+    if hr == 0x8007_3D02 || code == 0x8007_3D02 {
+        return "The app is open. Close it and try again.".into();
+    }
     match status {
         S::DownloadError => "The download failed. Check your internet connection.".into(),
         S::BlockedByPolicy => "Blocked by a rule on this PC".into(),

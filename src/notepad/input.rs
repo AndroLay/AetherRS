@@ -143,11 +143,11 @@ impl App {
                 self.apply(|b| b.move_h(vk == 0x27, ctrl, shift));
             }
             0x26 | 0x28 => {
-                self.apply(|b| b.move_lines(if vk == 0x26 { -1 } else { 1 }, shift));
+                self.step_lines(vk == 0x26, 1, shift);
             }
             0x21 | 0x22 => {
-                let n = self.page_lines() as isize;
-                self.apply(|b| b.move_lines(if vk == 0x21 { -n } else { n }, shift));
+                let n = self.page_lines() as usize;
+                self.step_lines(vk == 0x21, n, shift);
             }
             0x24 | 0x23 => {
                 let end = vk == 0x23;
@@ -257,6 +257,16 @@ impl App {
         out
     }
 
+    /// The caret goes `n` lines up or down as they are on the screen, also through one line that is wrapped.
+    fn step_lines(&mut self, up: bool, n: usize, shift: bool) {
+        let r = self.geo.editor;
+        let goal = self.goal_x.filter(|(p, _)| self.doc().is_some_and(|d| d.buf.cur == *p)).map(|(_, x)| x);
+        if let Some((p, x)) = self.with_editor(|(cv, m, d)| editor::step(cv, d, m, r, up, n, goal)) {
+            self.apply(|b| b.move_to(p, shift));
+            self.goal_x = Some((p, x));
+        }
+    }
+
     fn pos_at(&mut self, x: i32, y: i32) -> Option<Pos> {
         let r = self.geo.editor;
         self.with_editor(|(cv, m, d)| editor::pos_at(cv, d, m, r, x, y))
@@ -286,7 +296,11 @@ impl App {
                 return Next::Sys(if z { SC_RESTORE } else { SC_MAXIMIZE });
             }
             Some(Hit::Close) => return Next::Sys(SC_CLOSE),
-            Some(Hit::Tab(i)) => self.activate(i),
+            Some(Hit::Tab(i)) => {
+                self.activate(i);
+                self.drag = Drag::Tab;
+                unsafe { SetCapture(self.hwnd) };
+            }
             Some(Hit::TabClose(i)) => return Next::CloseTab(i),
             Some(Hit::NewTab) => return Next::Cmd(1001),
             Some(Hit::Menu(k)) => return Next::Menu(k),
@@ -373,6 +387,24 @@ impl App {
                         self.cfg.pad = v;
                         self.inval();
                     }
+                }
+            }
+            Drag::Tab => {
+                // The tab changes places with a neighbor when the pointer is past the middle of it.
+                let from = self.active;
+                let to = self.hits.iter().find_map(|(r, h)| match h {
+                    Hit::Tab(i) if *i != from && x >= r.l && x < r.r => {
+                        let mid = (r.l + r.r) / 2;
+                        ((*i > from) == (x >= mid)).then_some(*i)
+                    }
+                    _ => None,
+                });
+                if let Some(to) = to.filter(|t| *t < self.tabs.len()) {
+                    let t = self.tabs.remove(from);
+                    self.tabs.insert(to, t);
+                    self.active = to;
+                    self.relayout();
+                    self.inval();
                 }
             }
             Drag::None => {}

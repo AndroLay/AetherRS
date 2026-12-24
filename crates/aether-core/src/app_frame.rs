@@ -264,6 +264,9 @@ pub fn leave_full(h: HWND, s: Saved) {
     }
 }
 
+/// In the `lParam` of `settings_msg`: only the color of the wallpaper changed. The shell need not read everything again.
+pub const ACCENT_ONLY: isize = 0x4143;
+
 /// Registered message that AetherRS Settings broadcasts after saving settings.ini.
 pub fn settings_msg() -> u32 {
     // SAFETY: NUL-terminated literal.
@@ -331,7 +334,7 @@ pub fn publish_wallpaper_accent(dom: Option<(u8, u8, u8)>) {
         if msg != 0 {
             // SAFETY: non-blocking broadcast to top-level windows so all open AetherRS apps repaint live.
             unsafe {
-                let _ = PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(ACCENT_ONLY));
             }
         }
     }

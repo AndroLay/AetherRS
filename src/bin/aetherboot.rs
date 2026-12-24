@@ -1168,7 +1168,9 @@ fn main() {
     if sw && OLD_EXPLORER_PID.load(std::sync::atomic::Ordering::Relaxed) != 0 {
         let _ = std::thread::Builder::new().name("w12-expclean".into()).spawn(explorer_cleanup);
     }
-    if explorer_is_shell() {
+    // --no-startup: AetherRS is the whole desktop and only its starter is new (an update). An Explorer that is there now
+    // is the hidden one that helps a Windows app; the loop below closes it when the new shell starts.
+    if explorer_is_shell() && !(cmd.contains("--no-startup") && find_window(SHELL_CLASS).is_some()) {
         log("Explorer is the shell already; aetherboot stops");
         return;
     }

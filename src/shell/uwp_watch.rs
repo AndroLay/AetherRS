@@ -220,7 +220,9 @@ fn run() {
                 let n = unseen.entry(app).or_default();
                 *n = if super::uwp_host::uwp_host_last_had_window() { 0 } else { *n + 1 };
             }
-            let before = unseen.get(&exe).copied().unwrap_or(0);
+            // Windows starts its Settings in the background every hour or two, to renew their notifications: never the
+            // benefit of the doubt for them.
+            let before = unseen.get(&exe).copied().unwrap_or(0).max(usize::from(exe.eq_ignore_ascii_case("systemsettings.exe")));
             if !asked_for(pressed.map(|t| t.elapsed()), before, super::state::GAME_FS.load(Ordering::Relaxed)) {
                 log(&format!("app watch: {exe} was started by Windows, not by somebody; left alone"));
                 continue;

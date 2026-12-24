@@ -4,6 +4,18 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25 (beta)
+
+### Fixed
+- **The desktop comes back at once after an update**, also when a hidden Explorer was helping a Windows app at that moment. The new starter took it for the real desktop and stopped.
+- **Windows' Settings, which wake up in the background every hour or two, are left alone** in nearly every case. No hidden Explorer is started for them.
+- **No pause of up to two seconds when a hidden Explorer starts**: a new wallpaper color no longer makes the desktop read all of its settings and icons again.
+- **App updates** say so when an app needs an administrator or is still open.
+
+### Improved
+- **Notepad**: tabs can be dragged into another order. Notes without a file are named after their first words, in the tab and in *Save As*. Lines break between words. Up, Down, Page Up, and Page Down move by the lines on the screen, also with Shift.
+- **File Explorer**: Shift and the wheel scroll to the side. The details pane has no close button of its own any more; the *Details* button closes it.
+
 ## [0.6.0] - 2026-12-25 (beta)
 
 ### Files, media, and tools

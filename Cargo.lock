@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aether-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aether-theme",
  "windows",
@@ -13,22 +13,22 @@ dependencies = [
 
 [[package]]
 name = "aether-ical"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-island-ctl"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aether-island-sdk",
 ]
 
 [[package]]
 name = "aether-island-sdk"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-rs"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aether-core",
  "aether-ical",
@@ -48,23 +48,23 @@ dependencies = [
 
 [[package]]
 name = "aether-text"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-theme"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-tz"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-widget-sdk"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "aether-zip"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "flate2",
 ]

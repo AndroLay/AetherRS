@@ -69,6 +69,8 @@ pub enum Drag {
     Select,
     Divider,
     Pad,
+    /// The active tab, to another place.
+    Tab,
 }
 
 /// Cached preview layout. Key: buffer version, pane width, style generation.
@@ -101,6 +103,8 @@ pub struct App {
     pub hits: Vec<(R, Hit)>,
     pub hover: Option<Hit>,
     pub drag: Drag,
+    /// After Up or Down: where the caret is, and the x it keeps to.
+    pub goal_x: Option<(aether_text::buffer::Pos, i32)>,
     /// The chosen section of Settings.
     pub nav: u8,
     /// The Settings pop-up is open (it is not a tab).
@@ -172,6 +176,7 @@ impl App {
             hits: Vec::new(),
             hover: None,
             drag: Drag::None,
+            goal_x: None,
             nav: 0,
             settings_open: false,
             settings_q: String::new(),

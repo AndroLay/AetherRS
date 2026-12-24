@@ -105,20 +105,29 @@ pub struct Seg {
     pub code: bool,
 }
 
-/// Breaks a logical line into segments at most `maxw` pixels wide (broken per character). An empty line gives one
-/// empty segment.
+/// Breaks a logical line into segments at most `maxw` pixels wide: before a word, and inside one only when it is wider
+/// than a whole line. An empty line gives one empty segment.
 fn segs(cv: &Canvas, m: &Metrics, line: &str, maxw: i32) -> Vec<Seg> {
     let mut out = Vec::new();
     let mut cur = Seg { s: 0, e: 0, x: 0, code: false };
     let mut x = 0;
     let mut code = false;
+    // Where the word being read starts, and whether the character before was a space.
+    let mut word = cur;
+    let mut space = false;
     for (i, c) in line.char_indices() {
         let nx = adv(cv, m, x, c);
-        if i > cur.s && nx - cur.x > maxw {
-            cur.e = i;
-            out.push(cur);
-            cur = Seg { s: i, e: i, x, code };
+        if space && c != ' ' {
+            word = Seg { s: i, e: i, x, code };
         }
+        // One space after the last word may stand past the edge.
+        while i > cur.s && nx - cur.x > maxw && (c != ' ' || space) {
+            let next = if word.s > cur.s { word } else { Seg { s: i, e: i, x, code } };
+            cur.e = next.s;
+            out.push(cur);
+            cur = next;
+        }
+        space = c == ' ';
         if c == '`' {
             code = !code;
         }
@@ -404,6 +413,47 @@ pub fn caret_pos(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, li: usize, col: usiz
         true
     });
     out
+}
+
+/// Where the caret goes `n` visual lines up or down, and the x (within the visual line) it keeps to on the way through
+/// shorter lines. At the first or last line it stays where it is.
+pub fn step(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, up: bool, n: usize, goal: Option<i32>) -> (Pos, i32) {
+    let lines = &doc.buf.lines;
+    let maxw = max_w(r, m, lines.len());
+    let from = doc.buf.cur;
+    let mut li = from.line;
+    let mut v = segs(cv, m, &lines[li], maxw);
+    let mut si = seg_of(&v, from.col);
+    let x = goal.unwrap_or_else(|| col_x(cv, m, &lines[li], from.col) - v[si].x);
+    let mut moved = false;
+    for _ in 0..n {
+        if up && si > 0 {
+            si -= 1;
+        } else if up && li > 0 {
+            li -= 1;
+            v = segs(cv, m, &lines[li], maxw);
+            si = v.len() - 1;
+        } else if !up && si + 1 < v.len() {
+            si += 1;
+        } else if !up && li + 1 < lines.len() {
+            li += 1;
+            v = segs(cv, m, &lines[li], maxw);
+            si = 0;
+        } else {
+            break;
+        }
+        moved = true;
+    }
+    if !moved {
+        return (from, x);
+    }
+    let (line, sg) = (lines[li].as_str(), v[si]);
+    let mut col = col_at(cv, m, line, x + sg.x).clamp(sg.s, sg.e);
+    // The end of a wrapped line is the start of the next one.
+    if si + 1 < v.len() && col == sg.e && col > sg.s {
+        col = snap(line, col - 1);
+    }
+    (Pos::new(li, col), x)
 }
 
 /// The buffer position under a client point (x, y). Used for clicks and drags.

@@ -176,13 +176,12 @@ struct DetState {
     folder_items: i32,
     dark: bool,
     accent: COLORREF,
-    hover_btn: i32, // 0 none, 10..=11 mode pills, 20 load heavy preview, 30 close pane
+    hover_btn: i32, // 0 none, 10..=11 mode pills, 20 load heavy preview
     hover_split: bool,
     drag_split: bool,
     text_scroll: usize,
     tracking: bool,
     mode_rects: [RECT; 2],
-    close_rect: RECT,
     load_btn_rect: RECT,
     /// Name and icon of the open place when it has no folder on disk (This PC, Home, ...).
     place: (String, String),
@@ -954,14 +953,8 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     st.load_btn_rect = RECT::default();
 
     let (l, r) = (d(12), cw - d(12));
-    // Header: view switch and close button.
-    let close = RECT { left: r - d(30), top: d(2), right: r, bottom: d(32) };
-    st.close_rect = close;
-    if st.hover_btn == 30 {
-        chrome::round_fill(mem, &close, d(6), p.press);
-    }
-    chrome::text(mem, &close, "\u{E711}", if st.hover_btn == 30 { p.text } else { p.sub }, f.icon, mid);
-    let seg = RECT { left: l, top: d(2), right: close.left - d(8), bottom: d(32) };
+    // Header: view switch. The Details button of the toolbar closes the pane.
+    let seg = RECT { left: l, top: d(2), right: r, bottom: d(32) };
     chrome::round_fill(mem, &seg, d(8), p.hover);
     let half = (seg.right - seg.left) / 2;
     for (i, (label, mode)) in [("Details", PaneMode::Details), ("Icon", PaneMode::Icon)].into_iter().enumerate() {
@@ -1204,10 +1197,6 @@ fn draw_bitmap(mem: HDC, (bmp, bw, bh, alpha): (HBITMAP, i32, i32, bool), r: &RE
 }
 
 fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
-    let cr = st.close_rect;
-    if cr.right > cr.left && x >= cr.left && x <= cr.right && y >= cr.top && y <= cr.bottom {
-        return 30;
-    }
     for (i, r) in st.mode_rects.iter().enumerate() {
         if r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
             return 10 + i as i32;
@@ -1445,14 +1434,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
             let mut mode_switched = None;
             let mut load_heavy_req = None;
-            let mut close_frame = None;
             {
                 let mut states = STATES.borrow_mut();
                 if let Some(st) = states.get_mut(&(h.0 as isize)) {
                     let hit = hit_any(st, x, y);
-                    if hit == 30 {
-                        close_frame = Some(st.frame);
-                    } else if hit == 20 {
+                    if hit == 20 {
                         if let Some(info) = &st.info {
                             load_heavy_req = Some((info.path.clone(), st.sel_count, st.folder_items));
                         }
@@ -1466,10 +1452,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 }
-            }
-            if let Some(frame) = close_frame {
-                crate::files::app::fm_with_win(frame, |w| crate::files::extras::pane_set(w, false));
-                return LRESULT(0);
             }
             if let Some((p, sel, items)) = load_heavy_req {
                 update_inner(h, Some(&p), sel, items, true, true);
@@ -1574,7 +1556,6 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 text_scroll: 0,
                 tracking: false,
                 mode_rects: [RECT::default(); 2],
-                close_rect: RECT::default(),
                 load_btn_rect: RECT::default(),
                 place: Default::default(),
                 place_icon: None,

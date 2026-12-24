@@ -1047,6 +1047,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 
     let set_msg = WM_AETHER_SETTINGS.get();
     if set_msg != 0 && m == set_msg {
+        if lp.0 == crate::app_frame::ACCENT_ONLY {
+            // The colors are loaded already. Everything again took up to two seconds, whenever a hidden Explorer started.
+            GLOW_DIRTY.set(true);
+            apply_wallpaper_surface_tint();
+            invalidate_pills(true, true);
+            super::notch::notch_invalidate();
+            return LRESULT(1);
+        }
         if wp.0 == 0x5747 {
             super::widgets::wg_toggle_edit_mode();
             return LRESULT(1);

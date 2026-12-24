@@ -269,7 +269,7 @@ fn save_tab(hwnd: HWND, i: usize) -> bool {
 }
 
 fn save_as_dialog(hwnd: HWND, i: usize) -> bool {
-    let Some(title) = with(hwnd, |a| a.doc_at(i).map(|d| d.title())).flatten() else { return false };
+    let Some(title) = with(hwnd, |a| a.doc_at(i).map(|d| d.file_name())).flatten() else { return false };
     set_modal(hwnd, true);
     let p = unsafe { store::pick_save(hwnd, &title) };
     set_modal(hwnd, false);

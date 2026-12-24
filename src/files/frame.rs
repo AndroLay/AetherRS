@@ -683,6 +683,7 @@ fn fm_run_loop() {
             if msg.message == WM_QUIT {
                 return;
             }
+            sideways(&mut msg);
             crate::files::split::route_mouse(&msg);
             if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_MOUSEWHEEL {
                 // Route mouse wheel directly to the F4 terminal pane whenever cursor hovers over it,
@@ -1050,4 +1051,18 @@ pub fn fm_main() -> i32 {
         }
     }
     0
+}
+
+/// Shift and the wheel scroll to the side: the list gets what a wheel that tilts would send.
+fn sideways(msg: &mut windows::Win32::UI::WindowsAndMessaging::MSG) {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_MOUSEHWHEEL, WM_MOUSEWHEEL};
+    const SHIFT: usize = 4;
+    const CONTROL: usize = 8;
+    if msg.message != WM_MOUSEWHEEL || msg.wParam.0 & (SHIFT | CONTROL) != SHIFT {
+        return;
+    }
+    let delta = (msg.wParam.0 >> 16) as u16 as i16;
+    msg.message = WM_MOUSEHWHEEL;
+    // Wheel down goes right, which is a positive tilt.
+    msg.wParam.0 = ((delta.saturating_neg() as u16 as usize) << 16) | (msg.wParam.0 & 0xFFFF & !SHIFT);
 }
