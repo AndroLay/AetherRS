@@ -1,6 +1,6 @@
-//! Keadaan aplikasi: tab, konfigurasi, pencarian, geometri, dan cache. Logika per area ada di
-//! modul lain: tabs (tab dan berkas), ops (perintah edit), input (keyboard dan mouse),
-//! paint (penggambaran), flow (dialog dan alur), wnd (window procedure).
+//! The app's state: tabs, settings, search, geometry and caches. The logic of each area is in its own module: tabs
+//! (tabs and files), ops (edit commands), input (keyboard and mouse), paint (drawing), flow (dialogs), wnd (window
+//! procedure).
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -21,27 +21,27 @@ use crate::notepad::store::Origin;
 use crate::notepad::theme::Theme;
 use crate::notepad::win::{self, wide};
 
-/// Timer autosave: debounce setelah ketikan.
+/// Autosave timer: waits until typing pauses.
 pub const TIMER_AUTOSAVE: usize = 1;
-/// Timer kedip karet.
+/// Timer of the blinking caret.
 pub const TIMER_CARET: usize = 2;
-/// Interval kedip karet (ms).
+/// Blink interval (ms).
 pub const CARET_MS: u32 = 530;
 
-/// Aksi yang ditunda sampai `App` tidak sedang dipinjam. Dialog dan menu memompa pesan sendiri.
+/// Actions put off until `App` is no longer borrowed. Dialogs and menus pump messages themselves.
 pub enum Next {
     None,
-    /// Perintah menu atau tombol (ID 1001..1018).
+    /// Menu or button command (IDs 1001..1018).
     Cmd(u32),
-    /// Menu popup di bawah tombol menu `k`.
+    /// Popup menu below menu button `k`.
     Menu(u8),
-    /// Tutup tab (dengan prompt bila perlu).
+    /// Close a tab (asks when needed).
     CloseTab(usize),
-    /// Buka berkas (daftar terbaru).
+    /// Open a file (recent list).
     Open(PathBuf),
-    /// Buka notepad.ini di aplikasi default.
+    /// Open notepad.ini in its default program.
     OpenConfig,
-    /// Perintah sistem lewat WM_SYSCOMMAND (minimize, maximize, restore, close).
+    /// A system command through WM_SYSCOMMAND (minimize, maximize, restore, close).
     Sys(u32),
 }
 
@@ -49,18 +49,18 @@ pub enum Tab {
     Doc(Doc),
 }
 
-/// Mode tampilan dokumen. Tombol mode di bilah perintah berputar: Edit → Preview → Split → Edit.
+/// How the document is shown. The mode button goes round: Edit → Preview → Split → Edit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    /// Hanya editor.
+    /// Only the editor.
     Edit,
-    /// Hanya hasil render (baca).
+    /// Only the rendered text (reading).
     Preview,
-    /// Editor dan preview berdampingan, preview diperbarui langsung saat mengetik.
+    /// Editor and preview side by side; the preview follows while typing.
     Split,
 }
 
-/// Timer preview tertunda untuk dokumen besar.
+/// Timer of the delayed preview for large documents.
 pub const TIMER_PREVIEW: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub enum Drag {
     Pad,
 }
 
-/// Cache layout preview. Kunci: versi buffer, lebar pane, generasi gaya.
+/// Cached preview layout. Key: buffer version, pane width, style generation.
 pub struct PCache {
     pub key: (u64, i32, u64),
     pub layout: Layout,
@@ -79,61 +79,63 @@ pub struct PCache {
 
 pub struct App {
     pub hwnd: HWND,
-    /// Folder data (sesi, cadangan Untitled, notepad.ini).
+    /// Data folder (session, backups of Untitled, notepad.ini).
     pub dir: PathBuf,
     pub cfg: Config,
     pub th: Theme,
     pub fonts: Fonts,
     pub widths: Widths,
     pub pcache: Option<PCache>,
-    /// Naik setiap font atau gaya berubah; masuk kunci `pcache`.
+    /// Pictures of the preview that are on the screen.
+    pub pics: super::pics::Pics,
+    /// Goes up when a font or style changes; part of the `pcache` key.
     pub gen: u64,
     pub tabs: Vec<Tab>,
     pub active: usize,
     pub find: Find,
-    /// Keyboard sedang di pill pencarian.
+    /// The keyboard is in the search bar.
     pub pill_focus: bool,
     pub recent: Vec<PathBuf>,
     pub geo: Geo,
-    /// Hit dari paint terakhir.
+    /// Hits from the last paint.
     pub hits: Vec<(R, Hit)>,
     pub hover: Option<Hit>,
     pub drag: Drag,
-    /// Bagian Settings yang dipilih.
+    /// The chosen section of Settings.
     pub nav: u8,
-    /// Pop-up Settings sedang tampil (bukan tab).
+    /// The Settings pop-up is open (it is not a tab).
     pub settings_open: bool,
-    /// Kotak pencarian Settings. Kosong = tampilkan kategori aktif.
+    /// The search box of Settings. Empty = show the active category.
     pub settings_q: String,
-    /// Gulir daftar Settings dalam px fisik.
+    /// Scroll position of the Settings list in physical px.
     pub settings_scroll: i32,
-    /// Indeks baris terpilih (untuk keyboard) dalam daftar yang tampil.
+    /// Index of the selected row (for the keyboard) in the list on screen.
     pub settings_sel: usize,
     pub dpi: u32,
     pub caret_on: bool,
-    /// Paint berikutnya menggeser scroll agar karet terlihat.
+    /// The next paint scrolls so that the caret is visible.
     pub follow: bool,
     pub tracking: bool,
-    /// Dialog atau popup sedang terbuka: input ditolak.
+    /// A dialog or popup is open: input is refused.
     pub modal: bool,
-    /// Surrogate tinggi UTF-16 yang menunggu pasangannya (WM_CHAR).
+    /// A UTF-16 high surrogate waiting for its partner (WM_CHAR).
     pub pending: u16,
-    /// Judul jendela terakhir yang dipasang.
+    /// The last window title that was set.
     pub last_title: String,
     pub view: View,
-    /// Mode fokus: kolom editor dipusatkan dan dibatasi lebarnya (hanya mode Edit).
+    /// Focus mode: the editor column is centered and limited in width (Edit mode only).
     pub focus: bool,
-    /// Overlay mengambang (slash, palet, pengalih, ekspor). Paling banyak satu.
+    /// Floating overlay (slash, palette, switcher, export). At most one.
     pub overlay: Option<crate::notepad::overlay::Overlay>,
-    /// Perbandingan dengan berkas di disk (Ctrl+D). None = tertutup.
+    /// Comparison with the file on disk (Ctrl+D). None = closed.
     pub diff: Option<crate::notepad::diffview::Diff>,
-    /// Waktu layout preview terakhir (untuk membatasi frekuensi pada dokumen besar).
+    /// Time of the last preview layout (limits how often it runs for large documents).
     pub pv_last: std::time::Instant,
-    /// Zoom isi editor dan preview dalam persen (100 = normal). Hanya untuk sesi ini.
+    /// Zoom of editor and preview in percent (100 = normal). Only for this session.
     pub zoom: u32,
 }
 
-/// Batas dan langkah zoom (persen).
+/// Zoom limits and step (percent).
 pub const ZOOM_MIN: u32 = 30;
 pub const ZOOM_MAX: u32 = 500;
 pub const ZOOM_STEP: u32 = 10;
@@ -156,6 +158,7 @@ impl App {
             fonts: Fonts::new(),
             widths: Widths::new(),
             pcache: None,
+            pics: Default::default(),
             gen: 0,
             tabs: Vec::new(),
             active: 0,
@@ -184,7 +187,7 @@ impl App {
         }
     }
 
-    /// Ganti DPI. Font dan cache dibuat ulang.
+    /// The DPI changed: fonts and caches are made again.
     pub fn set_dpi(&mut self, dpi: u32) {
         if dpi != self.dpi && dpi > 0 {
             self.dpi = dpi;
@@ -194,18 +197,18 @@ impl App {
         }
     }
 
-    /// DPI efektif untuk isi dokumen (editor dan preview): DPI layar dikali zoom.
-    /// Font dibuat ulang pada ukuran piksel ini, jadi teks tetap tajam di semua level zoom.
+    /// The DPI used for the document (editor and preview): screen DPI times zoom. Fonts are made at this size, so
+    /// text is sharp at every zoom level.
     pub fn zdpi(&self) -> u32 {
         (self.dpi * self.zoom / 100).max(1)
     }
 
-    /// Ctrl+Plus/Minus/0 dan Ctrl+roda mouse. `step` = +1, -1, atau 0 (reset ke 100%).
+    /// Ctrl+Plus/Minus/0 and Ctrl+mouse wheel. `step` = +1, -1, or 0 (back to 100%).
     pub fn zoom_by(&mut self, step: i32) {
         let z = if step == 0 {
             100
         } else {
-            // Bulatkan ke kelipatan langkah agar 100% selalu bisa dicapai lagi.
+            // Round to a multiple of the step, so that 100% can always be reached again.
             let base = (self.zoom / ZOOM_STEP) as i32 + step;
             (base.max(0) as u32 * ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX)
         };
@@ -217,15 +220,16 @@ impl App {
         }
     }
 
-    /// Hapus cache yang bergantung pada font, DPI, atau gaya.
+    /// Drops the caches that depend on font, DPI or style.
     fn clear_caches(&mut self) {
         self.fonts.clear();
         self.widths.clear();
+        self.pics.clear();
         self.pcache = None;
         self.gen += 1;
     }
 
-    /// Pakai konfigurasi baru. Tidak melakukan apa-apa bila sama.
+    /// Uses new settings. Does nothing when they are the same.
     pub fn apply_cfg(&mut self, cfg: Config) {
         if cfg == self.cfg {
             return;
@@ -240,13 +244,13 @@ impl App {
         self.inval();
     }
 
-    /// Tulis satu nilai ke notepad.ini lalu muat ulang (dipakai halaman Settings).
+    /// Writes one value to notepad.ini and loads it again (used by Settings).
     pub fn set_cfg(&mut self, section: &str, key: &str, value: &str) {
         config::set(section, key, value);
         self.reload();
     }
 
-    /// Baca ulang notepad.ini. Preview dan lebar pane mengikuti keadaan sesi.
+    /// Reads notepad.ini again. Preview and pane width follow the session.
     pub fn reload(&mut self) {
         let mut cfg = config::load();
         cfg.preview_on = self.cfg.preview_on;
@@ -260,12 +264,13 @@ impl App {
             self.th = Theme::new(&self.cfg);
             self.gen += 1;
             self.pcache = None;
+            self.pics.clear();
             unsafe { win::frame_style(self.hwnd, self.th.dark) };
             self.inval();
         }
     }
 
-    /// Hitung ulang geometri dari ukuran klien dan keadaan tampilan.
+    /// Works out the geometry from the client size and what is shown.
     pub fn relayout(&mut self) {
         if self.hwnd.is_null() {
             return;
@@ -278,7 +283,7 @@ impl App {
             self.geo.preview = self.geo.content;
             self.geo.editor = R::default();
         }
-        // Mode fokus: kolom editor dibatasi lebarnya dan dipusatkan.
+        // Focus mode: the editor column is limited in width and centered.
         if doc && self.focus && self.view == View::Edit {
             let ed = self.geo.editor;
             let fw = px(self.dpi, 680).min(ed.w());
@@ -289,14 +294,14 @@ impl App {
         }
     }
 
-    /// Ctrl+Shift+F: mode fokus on/off.
+    /// Ctrl+Shift+F: focus mode on/off.
     pub fn toggle_focus(&mut self) {
         self.focus = !self.focus;
         self.relayout();
         self.inval();
     }
 
-    /// Tombol mode dan Ctrl+Shift+M: Edit → Preview → Split → Edit.
+    /// The mode button and Ctrl+Shift+M: Edit → Preview → Split → Edit.
     pub fn toggle_preview(&mut self) {
         self.set_view(match self.view {
             View::Edit => View::Preview,
@@ -305,17 +310,17 @@ impl App {
         });
     }
 
-    /// Tombol nomor baris dan menu View: nyalakan atau matikan gutter nomor baris.
+    /// The line number button and the View menu: line numbers on or off.
     pub fn toggle_numbers(&mut self) {
         let v = if self.cfg.line_numbers { "false" } else { "true" };
         self.set_cfg("editor", "line_numbers", v);
     }
 
-    /// Menu View: ganti antara bungkus baris (wrap) dan geser horizontal sampai batas.
+    /// View menu: wrap lines, or scroll sideways up to the limit.
     pub fn toggle_wrap(&mut self) {
         let v = if self.cfg.wrap { "false" } else { "true" };
         self.set_cfg("editor", "wrap", v);
-        // Baris visual berubah total, jadi segmen awal dikembalikan ke baris pertama.
+        // All visual lines change, so the first segment goes back to the start of its line.
         if let Some(d) = self.doc_mut() {
             d.top_seg = 0;
         }
@@ -333,7 +338,7 @@ impl App {
         self.inval();
     }
 
-    /// Editor tampil dan menerima ketikan (bukan sambutan, bukan mode Preview).
+    /// The editor is visible and takes typing (not the welcome screen, not Preview mode).
     pub fn editing(&self) -> bool {
         self.is_editor() && self.view != View::Preview
     }
@@ -342,12 +347,12 @@ impl App {
         matches!(self.tabs.get(self.active), Some(Tab::Doc(_)))
     }
 
-    /// Tab aktif adalah Untitled kosong yang belum diketik: tampil layar sambutan.
+    /// The active tab is an empty Untitled nobody typed in: the welcome screen is shown.
     pub fn is_welcome(&self) -> bool {
         matches!(self.tabs.get(self.active), Some(Tab::Doc(d)) if pristine(d))
     }
 
-    /// Tab aktif adalah dokumen yang editornya tampil.
+    /// The active tab is a document whose editor is visible.
     pub fn is_editor(&self) -> bool {
         self.is_doc() && !self.is_welcome()
     }
@@ -357,6 +362,13 @@ impl App {
             Some(Tab::Doc(d)) => Some(d),
             _ => None,
         }
+    }
+
+    pub fn doc_at_mut(&mut self, i: usize) -> Option<&mut Doc> {
+        self.tabs.get_mut(i).map(|t| {
+            let Tab::Doc(d) = t;
+            d
+        })
     }
 
     pub fn doc_at(&self, i: usize) -> Option<&Doc> {
@@ -373,7 +385,7 @@ impl App {
         }
     }
 
-    /// Indeks tab yang membuka berkas `path` (tanpa membedakan huruf besar/kecil).
+    /// Index of the tab that has the file `path` open (case is ignored).
     pub fn tab_index(&self, path: &Path) -> Option<usize> {
         let want = fold(path);
         self.tabs.iter().position(|t| match t {
@@ -381,7 +393,7 @@ impl App {
         })
     }
 
-    /// Label tab. Berkas yang belum tersimpan diberi penanda " •".
+    /// The tab's label. An unsaved file gets a " •".
     pub fn labels(&self) -> Vec<String> {
         self.tabs
             .iter()
@@ -392,7 +404,7 @@ impl App {
             .collect()
     }
 
-    /// Judul jendela untuk tab aktif.
+    /// The window title for the active tab.
     pub fn title_text(&self) -> String {
         match self.tabs.get(self.active) {
             Some(Tab::Doc(d)) => format!("{} - Notepad", d.title()),
@@ -400,7 +412,8 @@ impl App {
         }
     }
 
-    /// Simpan hit di bawah kursor. Area konten tidak disorot agar gerak mouse tidak memicu gambar ulang.
+    /// Keeps the hit under the pointer. The content area is not highlighted, so that moving the mouse there doesn't
+    /// repaint.
     pub fn set_hover(&mut self, h: Option<Hit>) {
         let h = match h {
             Some(Hit::Caption | Hit::Editor | Hit::Preview | Hit::Divider) => None,
@@ -413,14 +426,14 @@ impl App {
         }
     }
 
-    /// Gambar ulang seluruh jendela.
+    /// Redraws the whole window.
     pub fn inval(&self) {
         if !self.hwnd.is_null() {
             unsafe { InvalidateRect(self.hwnd, null(), 0) };
         }
     }
 
-    /// Gambar ulang satu persegi klien.
+    /// Redraws one client rectangle.
     pub fn inval_rect(&self, r: R) {
         if !self.hwnd.is_null() {
             let rc = r.rc();
@@ -428,7 +441,7 @@ impl App {
         }
     }
 
-    /// Titik klien di bawah tombol menu `k`, untuk popup.
+    /// The client point below menu button `k`, for a popup.
     pub fn menu_anchor(&self, k: u8) -> (i32, i32) {
         let r = self
             .hits
@@ -440,17 +453,17 @@ impl App {
     }
 }
 
-/// Kotak pesan berjudul "Notepad". Mengembalikan kode tombol (IDYES = 6, IDNO = 7).
+/// Message box titled "Notepad". Gives the button (IDYES = 6, IDNO = 7).
 pub fn message(owner: HWND, text: &str, flags: u32) -> i32 {
-    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide("Notepad").as_ptr(), flags) }
+    unsafe { MessageBoxW(owner, wide(&crate::lang::tr(text)).as_ptr(), wide("Notepad").as_ptr(), flags) }
 }
 
-/// Untitled kosong yang belum diketik: tampil sebagai layar sambutan dan tidak disimpan.
+/// An empty Untitled nobody typed in: shown as the welcome screen and not saved.
 pub fn pristine(d: &Doc) -> bool {
     matches!(d.origin, Origin::Untitled(_)) && d.buf.is_empty() && !d.typed
 }
 
-/// Doc yang masuk sesi: berkas, atau Untitled yang berisi teks.
+/// A document that belongs in the session: a file, or an Untitled with text.
 pub fn kept(d: &Doc) -> bool {
     match d.origin {
         Origin::File(_) => true,
@@ -458,12 +471,12 @@ pub fn kept(d: &Doc) -> bool {
     }
 }
 
-/// Kunci perbandingan path. Windows tidak membedakan huruf besar dan kecil.
+/// Key for comparing paths. Windows ignores case.
 pub fn fold(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
-/// Path absolut, untuk sesi dan daftar terbaru.
+/// Absolute path, for the session and the recent list.
 pub fn norm(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }

@@ -8,6 +8,7 @@
 mod agent;
 mod app;
 mod chrome;
+mod codecolor;
 mod config;
 mod diffview;
 mod doc;
@@ -20,8 +21,10 @@ mod input;
 mod ops;
 mod overlay;
 mod paint;
+mod pics;
 mod pill;
 mod preview;
+mod print;
 mod recent;
 mod selpill;
 mod settings;
@@ -29,7 +32,7 @@ mod store;
 mod tabs;
 mod theme;
 mod welcome;
-mod win;
+pub(crate) mod win;
 mod wnd;
 
 use std::ffi::c_void;
@@ -141,6 +144,7 @@ pub fn run() -> i32 {
         } else {
             SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         }
+        crate::app_frame::keep_on_screen(h);
         let errs = flow::with(hwnd, |a| {
             win::frame_style(hwnd, a.th.dark);
             a.startup(args)

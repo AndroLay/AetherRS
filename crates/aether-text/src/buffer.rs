@@ -1,8 +1,8 @@
-//! Buffer teks: baris, kursor, seleksi, dan undo/redo berbasis operasi replace.
-//! Kolom berupa offset byte UTF-8; `goal` menyimpan kolom karakter untuk gerak Up/Down.
+//! Text buffer: lines, caret, selection, and undo/redo built on replace operations. Columns are UTF-8 byte offsets;
+//! `goal` keeps the character column for moving up and down.
 #![allow(dead_code)]
 
-/// Posisi: indeks baris dan offset byte di dalam baris.
+/// A position: line index and byte offset within the line.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Pos {
     pub line: usize,
@@ -15,7 +15,7 @@ impl Pos {
     }
 }
 
-/// Satu operasi replace: teks `old` di posisi `at` digantikan `new`.
+/// One replace operation: the text `old` at `at` became `new`.
 #[derive(Clone, Debug)]
 struct Entry {
     at: Pos,
@@ -23,10 +23,10 @@ struct Entry {
     new: String,
 }
 
-/// Batas jumlah undo; saat terlampaui, entri terlama dibuang.
+/// Most undo steps kept; beyond this the oldest is dropped.
 const UNDO_MAX: usize = 1000;
 
-/// Kelas karakter untuk gerak kata: 0 spasi, 1 huruf/angka/garis bawah, 2 lainnya.
+/// Character class for moving by word: 0 space, 1 letter/digit/underscore, 2 anything else.
 fn cls(c: char) -> u8 {
     if c.is_whitespace() {
         0
@@ -37,7 +37,7 @@ fn cls(c: char) -> u8 {
     }
 }
 
-/// Posisi setelah `s` disisipkan mulai dari `at`.
+/// The position after `s` has been inserted at `at`.
 pub fn end_of(at: Pos, s: &str) -> Pos {
     match s.rfind('\n') {
         None => Pos::new(at.line, at.col + s.len()),
@@ -45,7 +45,7 @@ pub fn end_of(at: Pos, s: &str) -> Pos {
     }
 }
 
-/// Batas karakter sebelum `col`.
+/// The character boundary before `col`.
 fn prev_b(s: &str, col: usize) -> usize {
     let n = col.min(s.len());
     if n == 0 {
@@ -58,7 +58,7 @@ fn prev_b(s: &str, col: usize) -> usize {
     c
 }
 
-/// Batas karakter setelah `col`.
+/// The character boundary after `col`.
 fn next_b(s: &str, col: usize) -> usize {
     let mut c = col + 1;
     while c < s.len() && !s.is_char_boundary(c) {
@@ -67,7 +67,7 @@ fn next_b(s: &str, col: usize) -> usize {
     c.min(s.len())
 }
 
-/// Jumlah byte indentasi yang bisa dihapus: satu tab atau hingga empat spasi.
+/// How many bytes of indentation can be removed: one tab or up to four spaces.
 fn outdent_len(s: &str) -> usize {
     if s.starts_with('\t') {
         1
@@ -76,23 +76,23 @@ fn outdent_len(s: &str) -> usize {
     }
 }
 
-/// Buffer dokumen. Semua perubahan lewat `edit`, sehingga undo dan `ver` tetap konsisten.
+/// The document's buffer. Every change goes through `edit`, so undo and `ver` stay consistent.
 pub struct Buffer {
     pub lines: Vec<String>,
     pub cur: Pos,
     pub anchor: Pos,
-    /// Naik setiap perubahan isi; dipakai sebagai kunci cache.
+    /// Goes up with every change; used as a cache key.
     pub ver: u64,
-    /// Kolom karakter yang diingat untuk gerak Up/Down.
+    /// The character column remembered for moving up and down.
     pub goal: usize,
-    /// True bila perubahan terakhir berupa ketikan biasa (boleh digabung di undo).
+    /// True when the last change was plain typing (it may be merged in undo).
     pub typing: bool,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
 }
 
 impl Buffer {
-    /// Buat buffer dari teks ber-LF.
+    /// Makes a buffer from text with LF line ends.
     pub fn new(text: &str) -> Buffer {
         Buffer {
             lines: text.split('\n').map(str::to_string).collect(),
@@ -106,17 +106,17 @@ impl Buffer {
         }
     }
 
-    /// Teks lengkap dengan '\n' sebagai pemisah baris.
+    /// The whole text, with '\n' between lines.
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }
 
-    /// Satu baris kosong dan tanpa isi.
+    /// A single empty line.
     pub fn is_empty(&self) -> bool {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
-    /// Rentang seleksi terurut; None bila tidak ada seleksi.
+    /// The selection in order; None without a selection.
     pub fn sel(&self) -> Option<(Pos, Pos)> {
         if self.anchor == self.cur {
             None
@@ -125,7 +125,7 @@ impl Buffer {
         }
     }
 
-    /// Teks yang diseleksi (kosong bila tidak ada).
+    /// The selected text (empty without a selection).
     pub fn sel_text(&self) -> String {
         match self.sel() {
             Some((a, b)) => self.range_text(a, b),
@@ -133,12 +133,12 @@ impl Buffer {
         }
     }
 
-    /// Jumlah karakter sebelum `p` pada barisnya.
+    /// How many characters come before `p` on its line.
     pub fn char_col(&self, p: Pos) -> usize {
         self.lines[p.line][..p.col].chars().count()
     }
 
-    /// Pastikan posisi valid: baris ada dan kolom berada di batas karakter.
+    /// Makes a position valid: the line exists and the column is on a character boundary.
     pub fn clamp(&self, p: Pos) -> Pos {
         let line = p.line.min(self.lines.len() - 1);
         let s = &self.lines[line];
@@ -149,7 +149,7 @@ impl Buffer {
         Pos::new(line, col)
     }
 
-    /// Teks antara dua posisi (a <= b).
+    /// The text between two positions (a <= b).
     fn range_text(&self, a: Pos, b: Pos) -> String {
         if a.line == b.line {
             return self.lines[a.line][a.col..b.col].to_string();
@@ -164,7 +164,7 @@ impl Buffer {
         s
     }
 
-    /// Ganti rentang [a, b) dengan `ins` tanpa mencatat undo.
+    /// Replaces [a, b) with `ins` without recording an undo step.
     fn splice(&mut self, a: Pos, b: Pos, ins: &str) {
         let mut joined = String::with_capacity(self.lines[a.line].len() + ins.len());
         joined.push_str(&self.lines[a.line][..a.col]);
@@ -174,14 +174,14 @@ impl Buffer {
         let _ = self.lines.splice(a.line..=b.line, parts);
     }
 
-    /// Setelah perubahan: perbarui kolom goal, versi, dan status ketikan.
+    /// After a change: update the goal column, the version and the typing state.
     fn after(&mut self, typed: bool) {
         self.goal = self.char_col(self.cur);
         self.ver += 1;
         self.typing = typed;
     }
 
-    /// Operasi inti: ganti [a, b) dengan `ins`. `typed` menandai ketikan biasa.
+    /// The core operation: replace [a, b) with `ins`. `typed` marks plain typing.
     fn edit(&mut self, a: Pos, b: Pos, ins: &str, typed: bool) {
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
         let old = self.range_text(a, b);
@@ -213,7 +213,7 @@ impl Buffer {
         self.after(typed);
     }
 
-    /// Batalkan satu operasi terakhir.
+    /// Undoes the last operation.
     pub fn undo(&mut self) -> bool {
         let Some(e) = self.undo.pop() else {
             return false;
@@ -226,7 +226,7 @@ impl Buffer {
         true
     }
 
-    /// Ulangi operasi yang dibatalkan.
+    /// Repeats an undone operation.
     pub fn redo(&mut self) -> bool {
         let Some(e) = self.redo.pop() else {
             return false;
@@ -239,7 +239,7 @@ impl Buffer {
         true
     }
 
-    /// Pindahkan kursor; `extend` mempertahankan jangkar seleksi (Shift).
+    /// Moves the caret; `extend` keeps the selection's anchor (Shift).
     pub fn move_to(&mut self, p: Pos, extend: bool) {
         let p = self.clamp(p);
         self.cur = p;
@@ -250,7 +250,7 @@ impl Buffer {
         self.typing = false;
     }
 
-    /// Atur jangkar dan kursor sekaligus (klik, seret, hasil pencarian).
+    /// Sets anchor and caret together (click, drag, search result).
     pub fn set_sel(&mut self, anchor: Pos, cur: Pos) {
         self.anchor = self.clamp(anchor);
         self.cur = self.clamp(cur);
@@ -258,7 +258,7 @@ impl Buffer {
         self.typing = false;
     }
 
-    /// Posisi satu karakter ke kanan (pindah baris di akhir baris).
+    /// One character to the right (to the next line at the end of a line).
     fn next_pos(&self, p: Pos) -> Pos {
         let s = &self.lines[p.line];
         if p.col < s.len() {
@@ -270,7 +270,7 @@ impl Buffer {
         }
     }
 
-    /// Posisi satu karakter ke kiri (pindah baris di awal baris).
+    /// One character to the left (to the previous line at the start of a line).
     fn prev_pos(&self, p: Pos) -> Pos {
         if p.col > 0 {
             Pos::new(p.line, prev_b(&self.lines[p.line], p.col))
@@ -281,7 +281,7 @@ impl Buffer {
         }
     }
 
-    /// Awal kata ke kiri dari `p`.
+    /// The start of the word to the left of `p`.
     fn word_left(&self, p: Pos) -> Pos {
         if p.col == 0 {
             return self.prev_pos(p);
@@ -301,7 +301,7 @@ impl Buffer {
         Pos::new(p.line, s.char_indices().nth(i).map_or(s.len(), |(b, _)| b))
     }
 
-    /// Akhir kata ke kanan dari `p`.
+    /// The end of the word to the right of `p`.
     fn word_right(&self, p: Pos) -> Pos {
         let s = &self.lines[p.line];
         if p.col >= s.len() {
@@ -323,7 +323,7 @@ impl Buffer {
         Pos::new(p.line, p.col + off)
     }
 
-    /// Gerak kiri/kanan, satu karakter atau satu kata. Tanpa Shift, seleksi runtuh ke tepinya.
+    /// Moves left or right by a character or a word. Without Shift a selection collapses to its edge.
     pub fn move_h(&mut self, fwd: bool, word: bool, extend: bool) {
         if !extend && !word {
             if let Some((a, b)) = self.sel() {
@@ -340,7 +340,7 @@ impl Buffer {
         self.move_to(p, extend);
     }
 
-    /// Gerak `n` baris (negatif = ke atas) dengan mempertahankan kolom `goal`.
+    /// Moves `n` lines (negative = up) and keeps the `goal` column.
     pub fn move_lines(&mut self, n: isize, extend: bool) {
         let last = (self.lines.len() - 1) as isize;
         let line = (self.cur.line as isize + n).clamp(0, last) as usize;
@@ -350,19 +350,19 @@ impl Buffer {
         self.goal = goal;
     }
 
-    /// Offset byte dari kolom karakter ke-`n`.
+    /// The byte offset of the `n`th character column.
     fn byte_of(s: &str, n: usize) -> usize {
         s.char_indices().nth(n).map_or(s.len(), |(b, _)| b)
     }
 
-    /// Awal atau akhir baris kursor.
+    /// Start or end of the caret's line.
     pub fn line_edge(&mut self, end: bool, extend: bool) {
         let l = self.cur.line;
         let col = if end { self.lines[l].len() } else { 0 };
         self.move_to(Pos::new(l, col), extend);
     }
 
-    /// Awal atau akhir dokumen.
+    /// Start or end of the document.
     pub fn doc_edge(&mut self, end: bool, extend: bool) {
         let p = if end {
             let l = self.lines.len() - 1;
@@ -373,7 +373,7 @@ impl Buffer {
         self.move_to(p, extend);
     }
 
-    /// Seleksi seluruh dokumen.
+    /// Selects the whole document.
     pub fn select_all(&mut self) {
         self.doc_edge(false, false);
         let mut end = self.lines.len() - 1;
@@ -385,7 +385,7 @@ impl Buffer {
         let _ = end;
     }
 
-    /// Seleksi kata di posisi `p` (klik ganda).
+    /// Selects the word at `p` (double click).
     pub fn select_word(&mut self, p: Pos) {
         let p = self.clamp(p);
         let s = &self.lines[p.line];
@@ -409,18 +409,18 @@ impl Buffer {
         self.set_sel(Pos::new(p.line, start), Pos::new(p.line, end));
     }
 
-    /// Sisipkan teks; mengganti seleksi bila ada.
+    /// Inserts text; replaces the selection when there is one.
     pub fn insert(&mut self, s: &str, typed: bool) {
         let (a, b) = self.sel().unwrap_or((self.cur, self.cur));
         self.edit(a, b, s, typed);
     }
 
-    /// Enter: sisipkan baris baru (tanpa indentasi otomatis).
+    /// Enter: a new line (no automatic indentation).
     pub fn newline(&mut self) {
         self.insert("\n", false);
     }
 
-    /// Backspace: hapus seleksi, atau satu karakter sebelum kursor.
+    /// Backspace: deletes the selection, or the character before the caret.
     pub fn backspace(&mut self) {
         if self.sel().is_some() {
             self.insert("", false);
@@ -433,7 +433,7 @@ impl Buffer {
         }
     }
 
-    /// Delete: hapus seleksi, atau satu karakter sesudah kursor.
+    /// Delete: deletes the selection, or the character after the caret.
     pub fn delete(&mut self) {
         if self.sel().is_some() {
             self.insert("", false);
@@ -446,7 +446,7 @@ impl Buffer {
         }
     }
 
-    /// Hapus satu kata ke kiri (Ctrl+Backspace) atau ke kanan (Ctrl+Delete).
+    /// Deletes a word to the left (Ctrl+Backspace) or right (Ctrl+Delete).
     pub fn delete_word(&mut self, back: bool) {
         if self.sel().is_some() {
             self.insert("", false);
@@ -463,13 +463,13 @@ impl Buffer {
         }
     }
 
-    /// Ganti rentang langsung (dipakai pencarian).
+    /// Replaces a range directly (used by find and replace).
     pub fn replace_range(&mut self, a: Pos, b: Pos, s: &str) {
         self.edit(a, b, s, false);
     }
 
-    /// Tab: sisipkan tab, atau geser baris seleksi ke kanan. Shift+Tab menggeser ke kiri.
-    /// Blok seleksi berubah dalam satu operasi undo.
+    /// Tab: inserts a tab, or indents the selected lines. Shift+Tab moves them back. A selected block changes in one
+    /// undo step.
     pub fn indent(&mut self, back: bool) {
         let Some((a, b)) = self.sel() else {
             let l = self.cur.line;
@@ -508,7 +508,7 @@ impl Buffer {
         self.set_sel(Pos::new(a.line, 0), Pos::new(l1, last_len));
     }
 
-    /// Bungkus seleksi dengan penanda (B, I, `code`). Tanpa seleksi, sisipkan pasangan penanda.
+    /// Wraps the selection in a marker (B, I, `code`). Without a selection a pair of markers is inserted.
     pub fn wrap(&mut self, open: &str, close: &str) {
         match self.sel() {
             None => {
@@ -529,7 +529,7 @@ impl Buffer {
         }
     }
 
-    /// Tambah atau hapus prefiks "# " pada baris kursor (satu operasi undo).
+    /// Adds or removes "# " on the caret's line (one undo step).
     pub fn toggle_heading(&mut self) {
         let l = self.cur.line;
         let s = self.lines[l].clone();
@@ -541,8 +541,8 @@ impl Buffer {
         self.move_to(Pos::new(l, col), false);
     }
 
-    /// Ganti setiap baris di rentang seleksi (atau baris kursor) lewat `f(urutan, baris)`.
-    /// Satu operasi undo. Seleksi tetap menutupi blok; tanpa seleksi kursor ikut bergeser.
+    /// Replaces every selected line (or the caret's line) through `f(index, line)`, in one undo step. The selection
+    /// keeps covering the block; without one the caret moves along.
     pub fn map_lines(&mut self, f: impl Fn(usize, &str) -> String) {
         let sel = self.sel();
         let (l0, l1) = match sel {
@@ -568,8 +568,8 @@ impl Buffer {
         }
     }
 
-    /// Daftar, checklist, atau kutipan. Bila baris pertama sudah memakai awalan ini, awalan dilepas;
-    /// selain itu penanda daftar lain diganti dan awalan ini ditambahkan ke setiap baris.
+    /// List, checklist or quote. When the first line already has this prefix it is removed; otherwise other list
+    /// markers are replaced and this one is added to every line.
     pub fn list(&mut self, m: Mark) {
         let first = self.sel().map_or(self.cur.line, |(a, _)| a.line);
         if m.strip(&self.lines[first]).is_some() {
@@ -579,7 +579,7 @@ impl Buffer {
         }
     }
 
-    /// Judul level `level` (1–3). Level yang sama pada baris pertama dilepas.
+    /// Heading of `level` (1–3). The same level on the first line is removed.
     pub fn heading(&mut self, level: usize) {
         let first = self.sel().map_or(self.cur.line, |(a, _)| a.line);
         let same = split_heading(&self.lines[first]).0 == level;
@@ -593,8 +593,8 @@ impl Buffer {
         });
     }
 
-    /// Tautan `[teks](https://)` atau gambar `![alt](https://)`. Dengan seleksi satu baris, seleksi
-    /// menjadi teks dan URL dipilih agar langsung bisa diketik. Tanpa seleksi, label dipilih.
+    /// Link `[text](https://)` or image `![alt](https://)`. A selection on one line becomes the text and the URL is
+    /// selected, ready to type. Without a selection the label is selected.
     pub fn link(&mut self, image: bool) {
         let bang = if image { "!" } else { "" };
         let (a, b, text, url_next) = match self.sel() {
@@ -616,7 +616,8 @@ impl Buffer {
         }
     }
 
-    /// Sisipkan blok di baris sendiri (seleksi diganti). `caret` = (baris, kolom) relatif ke awal blok.
+    /// Inserts a block on its own lines (replaces the selection). `caret` = (line, column) from the start of the
+    /// block.
     fn block(&mut self, s: &str, caret: (usize, usize)) {
         if let Some((a, b)) = self.sel() {
             self.edit(a, b, "", false);
@@ -629,17 +630,17 @@ impl Buffer {
         self.move_to(Pos::new(start + caret.0, caret.1), false);
     }
 
-    /// Tabel 3 kolom dengan baris header dan satu baris isi.
+    /// A table with 3 columns, a header and one row.
     pub fn table(&mut self) {
-        self.block("| Kolom 1 | Kolom 2 | Kolom 3 |\n| --- | --- | --- |\n|  |  |  |", (0, 2));
+        self.block("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |", (0, 2));
     }
 
-    /// Garis pemisah horizontal.
+    /// Horizontal rule.
     pub fn rule(&mut self) {
         self.block("---", (0, 3));
     }
 
-    /// Blok kode pagar. Dengan seleksi, isinya dibungkus.
+    /// Fenced code block. A selection is put inside it.
     pub fn code_block(&mut self) {
         if self.sel().is_some() {
             let text = self.sel_text().to_string();
@@ -649,13 +650,13 @@ impl Buffer {
         }
     }
 
-    /// Callout gaya GitHub, mis. `> [!NOTE]`.
+    /// GitHub callout, e.g. `> [!NOTE]`.
     pub fn callout(&mut self, kind: &str) {
         self.block(&format!("> [!{kind}]\n> "), (1, 2));
     }
 }
 
-/// Jenis awalan baris untuk daftar dan kutipan.
+/// Kinds of line prefix for lists and quotes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
     Bullet,
@@ -665,7 +666,7 @@ pub enum Mark {
 }
 
 impl Mark {
-    /// Awalan untuk baris ke-`n` (mulai 0).
+    /// The prefix of line `n` (from 0).
     fn prefix(self, n: usize) -> String {
         match self {
             Mark::Bullet => "- ".to_string(),
@@ -675,7 +676,7 @@ impl Mark {
         }
     }
 
-    /// Sisa baris bila diawali awalan jenis ini.
+    /// The rest of the line when it starts with this kind of prefix.
     fn strip(self, s: &str) -> Option<&str> {
         match self {
             Mark::Bullet => s
@@ -698,7 +699,7 @@ impl Mark {
     }
 }
 
-/// Lepas awalan penanda daftar apa pun (checklist, poin, bernomor, kutipan).
+/// Removes any list marker (checklist, bullet, number, quote).
 fn strip_any(s: &str) -> &str {
     [Mark::Task, Mark::Bullet, Mark::Number, Mark::Quote]
         .into_iter()
@@ -706,7 +707,8 @@ fn strip_any(s: &str) -> &str {
         .unwrap_or(s)
 }
 
-/// Jumlah `#` di awal baris (1–6) yang diikuti spasi, beserta sisa teksnya. Tanpa judul: (0, baris).
+/// The number of `#` at the start of the line (1–6) followed by a space, and the text after them. Without a heading:
+/// (0, line).
 fn split_heading(s: &str) -> (usize, &str) {
     let n = s.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&n) {

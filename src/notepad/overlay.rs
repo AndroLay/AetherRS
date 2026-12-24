@@ -1,7 +1,6 @@
-//! Overlay mengambang di atas editor: menu slash (/table, /note, /code, /todo), palet perintah (Ctrl+K),
-//! pengalih cepat (Ctrl+P), dan popover ekspor (Ctrl+Shift+E). Hanya satu yang terbuka.
-//! Ditutup oleh Esc, klik di luar, atau jendela kehilangan fokus.
-//! Hit: `Hit::Ov(i)` untuk baris ke-i (indeks `shown`); `usize::MAX` untuk latar panel.
+//! Floating overlays above the editor: slash menu (/table, /note, /code, /todo), command palette (Ctrl+K), quick
+//! switcher (Ctrl+P) and export (Ctrl+Shift+E). Only one is open at a time. Esc, a click outside, or losing the focus
+//! closes it. Hits: `Hit::Ov(i)` for row i (index in `shown`); `usize::MAX` for the panel's background.
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -15,16 +14,16 @@ use crate::notepad::gfx::{mix, px, Ctx, Hit, R};
 use crate::notepad::settings;
 use crate::notepad::win;
 
-/// Flag DrawText: kiri, tengah vertikal, satu baris.
+/// DrawText flags: left, vertically centered, one line.
 const LEFT_VC: u32 = 4 | 32 | 2048;
-/// Flag DrawText: kanan, tengah vertikal, satu baris.
+/// DrawText flags: right, vertically centered, one line.
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
-/// Flag DrawText: tengah horizontal dan vertikal, satu baris.
+/// DrawText flags: centered both ways, one line.
 const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
-/// Jumlah baris yang tampil sekaligus. Baris di luar jendela ini digulir mengikuti pilihan.
+/// Rows shown at once. The others scroll along with the selection.
 const MAX_ROWS: usize = 10;
 
-/// Indeks baris pertama yang digambar agar baris `sel` tetap terlihat.
+/// Index of the first row to draw, so that row `sel` stays visible.
 fn scroll_start(sel: usize) -> usize {
     if sel < MAX_ROWS {
         0
@@ -32,35 +31,35 @@ fn scroll_start(sel: usize) -> usize {
         sel + 1 - MAX_ROWS
     }
 }
-/// Batas jumlah berkas dari folder yang masuk pengalih cepat.
+/// Most files of a folder offered by the quick switcher.
 const MAX_FILES: usize = 300;
 
-/// Jenis overlay.
+/// The kind of overlay.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Slash,
     Palette,
     Switch,
     Export,
-    /// Pemilih tema dengan pratinjau langsung.
+    /// Theme picker with a live preview.
     Theme,
     /// Ctrl+G: a line number.
     Line,
 }
 
-/// Aksi satu baris.
+/// What one row does.
 #[derive(Clone, Debug)]
 pub enum Act {
-    /// Perintah lewat jalur `Next::Cmd` (sama seperti menu).
+    /// A command through `Next::Cmd` (the same as the menus).
     Cmd(u32),
-    /// Sisipkan potongan Markdown menggantikan teks slash di baris aktif.
+    /// Puts a piece of Markdown in place of the slash text on the active line.
     Snippet(&'static str),
-    /// Buka berkas.
+    /// Opens a file.
     Open(PathBuf),
-    /// Aksi ekspor: 0 salin HTML, 1 ekspor HTML bersih (dialog), 2 salin Markdown mentah.
+    /// Export: 0 copy HTML, 1 export clean HTML (dialog), 2 copy the raw Markdown.
     Export(u8),
     Line(usize),
-    /// Pilih tema ke-i (lihat `settings::choice_label`).
+    /// Chooses theme i (see `settings::choice_label`).
     Theme(usize),
 }
 
@@ -73,20 +72,20 @@ pub struct Item {
 
 pub struct Overlay {
     pub kind: Kind,
-    /// Kueri (Palette, Switch) atau teks setelah '/' (Slash).
+    /// The query (Palette, Switch) or the text after '/' (Slash).
     pub query: String,
-    /// Baris terpilih (indeks ke `shown`).
+    /// Selected row (index into `shown`).
     pub sel: usize,
     pub all: Vec<Item>,
-    /// Indeks ke `all` yang cocok dengan kueri.
+    /// Indices into `all` that match the query.
     pub shown: Vec<usize>,
-    /// Baris buffer tempat menu slash dibuka.
+    /// The buffer line where the slash menu was opened.
     pub line: usize,
-    /// Konfigurasi sebelum pratinjau tema. Dipulihkan bila overlay ditutup tanpa memilih.
+    /// The settings before the theme preview. Restored when the overlay closes without a choice.
     pub orig: Option<Config>,
 }
 
-/// Slash: (nama, keterangan, potongan Markdown).
+/// Slash: (name, description, piece of Markdown).
 const SLASH: [(&str, &str, &str); 15] = [
     ("/table", "Table", "| Column | Column |\n| --- | --- |\n|  |  |"),
     ("/note", "Callout: Note", "> [!NOTE]\n> "),
@@ -105,8 +104,8 @@ const SLASH: [(&str, &str, &str); 15] = [
     ("/strike", "Strikethrough", "~~text~~"),
 ];
 
-/// Palet: (label, pintasan, id perintah).
-const PALETTE: [(&str, &str, u32); 47] = [
+/// Palette: (label, shortcut, command id).
+const PALETTE: [(&str, &str, u32); 50] = [
     ("New tab", "Ctrl+N", 1001),
     ("Open…", "Ctrl+O", 1002),
     ("Save", "Ctrl+S", 1003),
@@ -137,6 +136,9 @@ const PALETTE: [(&str, &str, u32); 47] = [
     ("Quick switcher", "Ctrl+P", 1021),
     ("Export…", "Ctrl+Shift+E", 1022),
     ("Diff against disk", "Ctrl+D", 1025),
+    ("Print…", "Ctrl+Shift+P", 1060),
+    ("Save as PDF…", "", 1061),
+    ("Table of contents…", "", 1062),
     ("Insert link", "Ctrl+L", 1030),
     ("Strikethrough", "Ctrl+Shift+X", 1044),
     ("Insert image", "", 1031),
@@ -156,7 +158,7 @@ const PALETTE: [(&str, &str, u32); 47] = [
     ("Exit", "", 1007),
 ];
 
-/// Pencocokan subsekuens tidak peka huruf besar: setiap karakter kueri harus muncul berurutan.
+/// Subsequence match without case: every character of the query has to appear in order.
 fn fuzzy(q: &str, s: &str) -> bool {
     let mut it = s.chars().flat_map(|c| c.to_lowercase());
     q.chars().flat_map(|c| c.to_lowercase()).all(|qc| it.any(|sc| sc == qc))
@@ -187,7 +189,7 @@ fn placeholder(kind: Kind) -> &'static str {
 }
 
 impl App {
-    /// Buka overlay. Slash dibuka dari `apply` lewat `slash_sync`, bukan langsung.
+    /// Opens an overlay. The slash menu is opened from `apply` through `slash_sync`, not directly.
     pub fn open_overlay(&mut self, kind: Kind) {
         let all: Vec<Item> = match kind {
             Kind::Slash => SLASH
@@ -217,7 +219,7 @@ impl App {
         let mut ov = Overlay { kind, query: String::new(), sel: 0, all, shown: Vec::new(), line, orig };
         refilter(&mut ov);
         if kind == Kind::Theme {
-            // Mulai dari tema yang sedang aktif.
+            // Start at the current theme.
             ov.sel = settings::current_choice(&self.cfg);
         }
         self.overlay = Some(ov);
@@ -227,14 +229,14 @@ impl App {
 
     pub fn close_overlay(&mut self) {
         let Some(ov) = self.overlay.take() else { return };
-        // Pratinjau tema dibatalkan bila overlay ditutup tanpa memilih.
+        // The theme preview is undone when the overlay closes without a choice.
         if let Some(orig) = ov.orig {
             self.apply_cfg(orig);
         }
         self.inval();
     }
 
-    /// Terapkan pratinjau untuk baris terpilih di pemilih tema. Tidak menulis berkas.
+    /// Shows the selected theme as a preview. Doesn't write a file.
     fn theme_preview(&mut self) {
         let target = self.overlay.as_ref().and_then(|ov| {
             let base = ov.orig.as_ref()?;
@@ -249,7 +251,7 @@ impl App {
         }
     }
 
-    /// Berkas terbaru dan berkas .md/.txt di folder dokumen aktif.
+    /// Recent files, and the .md/.txt files in the active document's folder.
     fn switch_items(&self) -> Vec<Item> {
         let mut out: Vec<Item> = Vec::new();
         for p in &self.recent {
@@ -272,7 +274,7 @@ impl App {
         out
     }
 
-    /// Dipanggil setelah buffer berubah: menyalakan, memperbarui, atau menutup menu slash.
+    /// Called after the buffer changed: opens, updates or closes the slash menu.
     pub fn slash_sync(&mut self) {
         let Some(d) = self.doc() else { return };
         let cur = d.buf.cur.line;
@@ -297,7 +299,7 @@ impl App {
         }
     }
 
-    /// Tombol di overlay. Mengembalikan `Some` bila tombol ditangani.
+    /// A key in an overlay. `Some` when it was handled.
     pub fn overlay_key(&mut self, vk: u32) -> Option<Next> {
         let kind = self.overlay.as_ref()?.kind;
         // Text keys for the query, such as Backspace, Ctrl+A and Ctrl+V.
@@ -333,14 +335,14 @@ impl App {
                 let i = self.overlay.as_ref()?.sel;
                 Some(self.overlay_pick(i))
             }
-            // Menu slash ikut mengetik di editor; tombol lain diteruskan.
+            // The slash menu types into the editor too; other keys are passed on.
             _ if kind == Kind::Slash => None,
-            // Overlay lain menahan tombol agar tidak mengetik di belakangnya.
+            // Other overlays keep the key, so that nothing is typed behind them.
             _ => Some(Next::None),
         }
     }
 
-    /// Karakter diketik saat overlay terbuka. Mengembalikan true bila dipakai untuk kueri.
+    /// A character typed while an overlay is open. True when it went into the query.
     pub fn overlay_chr(&mut self, s: &str) -> bool {
         match self.overlay.as_mut() {
             Some(ov) if ov.kind != Kind::Slash => {
@@ -354,7 +356,7 @@ impl App {
         }
     }
 
-    /// Klik atau Enter pada baris `i` (indeks ke `shown`). Overlay ditutup dulu.
+    /// A click or Enter on row `i` (index into `shown`). The overlay closes first.
     pub fn overlay_pick(&mut self, i: usize) -> Next {
         let Some(ov) = self.overlay.take() else { return Next::None };
         self.inval();
@@ -373,14 +375,15 @@ impl App {
                 Next::None
             }
             Act::Theme(i) => {
-                // Overlay sudah diambil, jadi pratinjau tidak dipulihkan; pilihan ditulis ke berkas.
+                // The overlay has been taken already, so the preview is not undone; the choice is written to the
+                // file.
                 settings::commit_choice(self, i);
                 Next::None
             }
         }
     }
 
-    /// Ganti teks slash (dari kolom 0 sampai akhir baris `line`) dengan potongan Markdown.
+    /// Replaces the slash text (from column 0 to the end of line `line`) with a piece of Markdown.
     fn insert_snippet(&mut self, s: &str, line: usize) {
         self.apply(|b| {
             let li = line.min(b.lines.len().saturating_sub(1));
@@ -406,7 +409,7 @@ impl App {
         }
     }
 
-    /// Gambar overlay. `anchor` = kotak garis caret (dipakai menu slash). `bounds` = area editor.
+    /// Draws the overlay. `anchor` = the caret's line box (used by the slash menu). `bounds` = the editor's area.
     pub fn overlay_paint(ov: &Overlay, cx: &mut Ctx, bounds: R, anchor: Option<R>, face: &str, base: i32, hover: Option<Hit>) {
         let dpi = cx.dpi;
         let th = cx.th;
@@ -427,7 +430,7 @@ impl App {
         } else {
             px(dpi, 480)
         };
-        // Pemilih tema: daftar di kiri (`list_w`), pratinjau di kanan.
+        // Theme picker: the list on the left (`list_w`), the preview on the right.
         let list_w = px(dpi, 230);
         let w = w_want.min(bounds.w() - gap * 2).max(px(dpi, 160));
         let (x, y) = match (slash, anchor) {
@@ -457,7 +460,7 @@ impl App {
             let r = R::new(panel.l + pad, top, panel.r - pad, top + row_h);
             cx.cv.text_box(f, r, "No matches", th.muted, LEFT_VC);
         }
-        // `i` = indeks di `shown` (dipakai Hit dan sel); `row` = posisi baris di panel.
+        // `i` = index in `shown` (used by Hit and sel); `row` = place in the panel.
         let start = scroll_start(ov.sel);
         for (row, (i, &idx)) in ov.shown.iter().enumerate().skip(start).take(MAX_ROWS).enumerate() {
             let item = &ov.all[idx];
@@ -472,7 +475,7 @@ impl App {
             let mut lab_l = r.l + px(dpi, 8);
             let mut hint_w = px(dpi, 108);
             if let Act::Theme(c) = &item.act {
-                // Daftar tema: titik aksen saja; contoh lengkap ada di panel pratinjau.
+                // The list only has a dot in the accent color; the full example is in the preview.
                 let (_, _, ac) = settings::choice_swatch(*c);
                 let dot = px(dpi, 8);
                 cx.cv.round(R::at(lab_l, r.t + (r.h() - dot) / 2, dot, dot), dot / 2, ac);
@@ -501,8 +504,8 @@ impl App {
     }
 }
 
-/// Pratinjau tema di panel kanan: judul, paragraf, blok kode, tautan, dan kutipan.
-/// Warnanya dari `choice_swatch` (latar, teks, aksen), jadi tampak seperti hasil di editor.
+/// Theme preview on the right: heading, paragraph, code block, link and quote. Colors come from `choice_swatch`
+/// (background, text, accent), so it looks like the editor will.
 fn theme_preview(cx: &mut Ctx, pane: R, c: usize, face: &str, base: i32) {
     let dpi = cx.dpi;
     let line = cx.th.line;
@@ -526,8 +529,8 @@ fn theme_preview(cx: &mut Ctx, pane: R, c: usize, face: &str, base: i32) {
     cx.cv.round(code, px(dpi, 6), mix(bg, fg, 28));
     let cl = code.inset(px(dpi, 10), px(dpi, 6));
     let half = cl.h() / 2;
-    cx.cv.text_box(mono, R::new(cl.l, cl.t, cl.r, cl.t + half), "let nilai = 42;", fg, LEFT_VC);
-    cx.cv.text_box(mono, R::new(cl.l, cl.t + half, cl.r, cl.b), "print(nilai);", mix(fg, ac, 120), LEFT_VC);
+    cx.cv.text_box(mono, R::new(cl.l, cl.t, cl.r, cl.t + half), "let answer = 42;", fg, LEFT_VC);
+    cx.cv.text_box(mono, R::new(cl.l, cl.t + half, cl.r, cl.b), "print(answer);", mix(fg, ac, 120), LEFT_VC);
     y = code.b + px(dpi, 10);
 
     cx.cv.text_box(body, R::new(inner.l, y, inner.r, y + lh), "A sample link", ac, LEFT_VC);

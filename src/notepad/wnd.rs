@@ -1,4 +1,4 @@
-//! Window procedure: bingkai kustom (tanpa bilah judul sistem), hit-test, dan penerusan pesan ke `App`.
+//! Window procedure: our own frame (no system title bar), hit testing, and passing messages to `App`.
 #![allow(dead_code)]
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -50,7 +50,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_NCCALCSIZE if wp != 0 => {
-            // Seluruh jendela menjadi area klien. Saat maximize, bingkai di luar layar dipotong.
+            // The whole window is client area. When maximized, the frame outside the screen is cut off.
             if IsZoomed(hwnd) != 0 {
                 let p = lp as *mut NCCALCSIZE_PARAMS;
                 let dpi = GetDpiForWindow(hwnd);
@@ -141,7 +141,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     a.close_overlay();
                 });
             } else {
-                with(hwnd, |a| a.reload());
+                with(hwnd, |a| {
+                    a.reload();
+                    a.look_at_files();
+                });
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
@@ -219,7 +222,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     flow::sync(hwnd);
                 }
                 TIMER_PREVIEW => {
-                    // Layout preview yang ditunda (dokumen besar) kini dijalankan.
+                    // The preview layout that was put off (large document) runs now.
                     KillTimer(hwnd, TIMER_PREVIEW);
                     with(hwnd, |a| a.inval());
                 }
@@ -261,7 +264,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             1
         }
         WM_DROPFILES => {
-            // Berkas diseret ke jendela: buka masing-masing di tab.
+            // Files dropped on the window: each one opens in a tab.
             for p in win::drop_paths(wp) {
                 flow::run(hwnd, Next::Open(p));
             }
@@ -294,6 +297,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         _ => {
             if msg == super::settings_message() {
+                crate::lang::start();
                 with(hwnd, |a| a.restyle_auto());
             }
             DefWindowProcW(hwnd, msg, wp, lp)

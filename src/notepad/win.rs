@@ -1,5 +1,5 @@
-//! Pembantu Win32 di atas windows-sys: string wide, clipboard, menu popup,
-//! atribut DWM (Mica, sudut membulat, tema gelap), dan pembacaan koordinat.
+//! Win32 helpers on top of windows-sys: wide strings, clipboard, popup menus, DWM attributes (Mica, rounded corners,
+//! dark theme) and reading coordinates.
 #![allow(dead_code)]
 
 use std::ffi::{c_void, CString};
@@ -29,20 +29,19 @@ const TPM_RETURNCMD: u32 = 0x0100;
 const TPM_LEFTALIGN: u32 = 0x0000;
 const TPM_TOPALIGN: u32 = 0x0000;
 
-/// Item menu popup: perintah (id, teks; "\t" memisahkan label pintasan) atau pemisah.
+/// One item of a popup menu: a command (id, text; "\t" separates the shortcut) or a separator.
 pub enum Item<'a> {
     Cmd(u32, &'a str),
     Sep,
 }
 
-/// String UTF-16 berakhir NUL untuk API Win32.
+/// A UTF-16 string with a final NUL for Win32 calls.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Alamat fungsi `name` dari `dll`, dimuat saat dibutuhkan saja. 0 bila gagal.
-/// Impor statis dari shell32 atau comdlg32 membuat DLL itu ikut dimuat saat start, dan
-/// inisialisasinya memakan memori privat walau jarang dipakai.
+/// The address of `name` in `dll`, loaded only when needed; 0 on failure. A static import from shell32 or comdlg32
+/// would load that DLL at the start, and its set-up takes private memory even when it is hardly used.
 pub unsafe fn proc_addr(dll: &str, name: &str) -> usize {
     let m = LoadLibraryExW(wide(dll).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
     if m.is_null() {
@@ -52,7 +51,7 @@ pub unsafe fn proc_addr(dll: &str, name: &str) -> usize {
     GetProcAddress(m, n.as_ptr() as *const u8).map_or(0, |f| f as usize)
 }
 
-/// ShellExecuteW dengan verb "open" (shell32 dimuat saat dipanggil).
+/// ShellExecuteW with the verb "open" (shell32 is loaded on the call).
 pub unsafe fn shell_open(hwnd: HWND, file: &str) {
     type F = unsafe extern "system" fn(HWND, *const u16, *const u16, *const u16, *const u16, i32) -> isize;
     let a = proc_addr("shell32.dll", "ShellExecuteW");
@@ -65,8 +64,8 @@ pub unsafe fn shell_open(hwnd: HWND, file: &str) {
     f(hwnd, verb.as_ptr(), path.as_ptr(), null(), null(), 1);
 }
 
-/// Path berkas dari HDROP pada WM_DROPFILES. Dibaca langsung dari struct DROPFILES, jadi
-/// tidak perlu DragQueryFileW (shell32). Handle dilepas di sini, sama seperti DragFinish.
+/// The paths of an HDROP from WM_DROPFILES. Read straight from the DROPFILES struct, so DragQueryFileW (shell32)
+/// isn't needed. The handle is freed here, like DragFinish does.
 pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
     let h = h as *mut c_void;
     let mut out = Vec::new();
@@ -111,29 +110,29 @@ pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
     out
 }
 
-/// Kirim pesan sinkron ke jendela.
+/// Sends a message to a window and waits for the answer.
 pub unsafe fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
     SendMessageW(hwnd, msg, w as WPARAM, l as LPARAM)
 }
 
-/// Koordinat klien dari lParam (bertanda 16-bit).
+/// Client coordinates from lParam (signed 16 bits).
 pub fn xy(l: isize) -> (i32, i32) {
     ((l & 0xFFFF) as i16 as i32, ((l >> 16) & 0xFFFF) as i16 as i32)
 }
 
-/// Ukuran area klien jendela.
+/// Size of the window's client area.
 pub unsafe fn client_size(hwnd: HWND) -> (i32, i32) {
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
     (rc.right - rc.left, rc.bottom - rc.top)
 }
 
-/// Apakah tombol virtual sedang ditekan.
+/// Is this virtual key down?
 pub unsafe fn key_down(vk: i32) -> bool {
     (GetKeyState(vk) as u16 & 0x8000) != 0
 }
 
-/// Tampilkan menu popup di (x, y) koordinat klien. Mengembalikan id yang dipilih (0 bila batal).
+/// Shows a popup menu at (x, y) in client coordinates. Gives the chosen id (0 when cancelled).
 pub unsafe fn popup(owner: HWND, x: i32, y: i32, items: &[Item]) -> u32 {
     let menu = CreatePopupMenu();
     if menu.is_null() {
@@ -143,7 +142,10 @@ pub unsafe fn popup(owner: HWND, x: i32, y: i32, items: &[Item]) -> u32 {
     for it in items {
         match it {
             Item::Cmd(id, text) => {
-                texts.push(wide(text));
+                // The shortcut after the tab stays as it is.
+                let (name, keys) = text.split_once('\t').map_or((&**text, ""), |(a, b)| (a, b));
+                let name = crate::lang::tr(name);
+                texts.push(wide(&if keys.is_empty() { name.into_owned() } else { format!("{name}\t{keys}") }));
                 let p = texts.last().map_or(null(), |t| t.as_ptr());
                 AppendMenuW(menu, MF_STRING, *id as usize, p);
             }
@@ -161,8 +163,8 @@ pub unsafe fn popup(owner: HWND, x: i32, y: i32, items: &[Item]) -> u32 {
     id as u32
 }
 
-/// Atribut jendela DWM: tema gelap, sudut membulat, dan backdrop Mica.
-/// Klien digambar penuh, jadi Mica hanya terlihat sebagai dasar; atribut tetap diset.
+/// DWM attributes of the window: dark theme, rounded corners and Mica. The client area is drawn completely, so Mica
+/// is only the ground below it; the attribute is set anyway.
 pub unsafe fn frame_style(hwnd: HWND, dark: bool) {
     let set = |attr: u32, v: i32| {
         DwmSetWindowAttribute(hwnd, attr, &v as *const i32 as *const c_void, 4);
@@ -170,13 +172,13 @@ pub unsafe fn frame_style(hwnd: HWND, dark: bool) {
     set(20, dark as i32); // DWMWA_USE_IMMERSIVE_DARK_MODE
     set(33, 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
     set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica)
-    // Hanya 1 px di bawah: bayangan dan sudut tetap ada, tetapi DWM tidak menggambar
-    // tombol caption sistem di atas tombol kustom, dan piksel hitam tidak menjadi transparan.
+    // Only 1 px at the bottom: shadow and corners stay, but DWM doesn't draw the system's caption buttons over ours,
+    // and black pixels don't become transparent.
     let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 };
     DwmExtendFrameIntoClientArea(hwnd, &m);
 }
 
-/// Salin teks ke clipboard sebagai CF_UNICODETEXT.
+/// Copies text to the clipboard as CF_UNICODETEXT.
 pub unsafe fn clip_set(owner: HWND, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     if OpenClipboard(owner) == 0 {
@@ -196,7 +198,7 @@ pub unsafe fn clip_set(owner: HWND, text: &str) -> bool {
     true
 }
 
-/// Ambil teks CF_UNICODETEXT dari clipboard.
+/// Takes CF_UNICODETEXT from the clipboard.
 pub unsafe fn clip_get(owner: HWND) -> Option<String> {
     if OpenClipboard(owner) == 0 {
         return None;
