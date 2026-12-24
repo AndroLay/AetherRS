@@ -4,5 +4,6 @@ include!("state_ipc.rs");
 include!("render.rs");
 include!("layout.rs");
 include!("shelf.rs");
+include!("downloads_tab.rs");
 include!("preview.rs");
 

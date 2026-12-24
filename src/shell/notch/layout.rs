@@ -11,6 +11,18 @@ pub fn home_columns(w: f32, pad: f32, gap: f32) -> [(f32, f32); 3] {
     [(pad, r0), (l1, r1), (r1 + gap, w - pad)]
 }
 
+/// The same with the greeting in front, when there is room for it.
+pub fn home_columns4(w: f32, pad: f32, gap: f32) -> [(f32, f32); 4] {
+    let parts = [1.05f32, 1.42, 0.95, 0.95];
+    let one = (w - 2.0 * pad - 3.0 * gap) / parts.iter().sum::<f32>();
+    let mut x = pad;
+    parts.map(|p| {
+        let c = (x, x + p * one);
+        x = c.1 + gap;
+        c
+    })
+}
+
 /// Max width for the network label on the System card header, right of the "System" title.
 pub fn sys_net_label_max(l: f32, r: f32, pad: f32, title_w: f32, gap: f32) -> f32 {
     (r - l - 2.0 * pad - title_w - gap).max(0.0)
@@ -100,7 +112,7 @@ impl DropHold {
 }
 
 fn nt_msg_string() -> String {
-    // PORT: the canonical NT_MSG is a String (state.rs), also used by hotkeys.rs and usb.rs.
+    // NT_MSG is a String (state.rs), also used by hotkeys.rs and usb.rs.
     NT_MSG.borrow().clone()
 }
 
@@ -112,6 +124,11 @@ fn nt_target(st: i32) -> NtGeo {
             g.w = sf(160.0);
             g.h = sf(10.0);
             g.rad = sf(5.0);
+            if super::state::NOTCH_SHAPE.get() != 0 && MODE.get() == super::state::MODE_SPLIT {
+                // In the upper bar it is as high as the bar.
+                g.h = super::core_c2::slim_h() as f32 - sf(4.0);
+                g.rad = sf(9.0);
+            }
             g.a = if nt_always() { 1.0 } else { 0.0 };
         }
         NT_PEEK => {
@@ -164,7 +181,7 @@ fn nt_target(st: i32) -> NtGeo {
             let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
             let sw = cx as f32 - sf(32.0);
             let notif_exp = !NT_SET.get() && NT_TAB.get() == NTT_NOTIF && NT_NOTIF_EXPANDED.get() != 0;
-            let want_w = if notif_exp { sf(740.0) } else { sf(660.0) };
+            let want_w = sf(NT_OPEN_W);
             let want_h = if notif_exp { sf(392.0) } else { sf(320.0) };
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
@@ -263,7 +280,7 @@ fn nt_go(st: i32) {
         let _ = QueryPerformanceCounter(&mut t0);
         NT_T0.set(t0);
         nt_boost_set(true);
-        SetTimer(Some(wnd), 1, aether_core::anim::frame_ms(), None);
+        aether_core::anim::beat(wnd, 1);
     }
     notch_render();
     // SAFETY: wnd is not null. Leaving hidden: the first frame is already in place (alpha ~0).
@@ -319,7 +336,7 @@ fn nt_tick() {
     // SAFETY: KillTimer and ShowWindow only use the notch window handle.
     unsafe {
         if done {
-            let _ = KillTimer(Some(wnd), 1);
+            aether_core::anim::beat_end(wnd, 1);
             nt_boost_set(false);
         }
         if done && NT_STATE.get() == NT_IDLE && !nt_always() {
@@ -360,7 +377,7 @@ pub fn notch_invalidate() {
     let _ = w12_invalidate(wnd, None, false);
 }
 
-// Temporary peek/HUD; never overrides the open state (w12notch.inc:350-359).
+// Temporary peek/HUD; never overrides the open state.
 pub fn nt_show_temp(st: i32, ms: u32) {
     let wnd = NT_WND.get();
     if wnd.0.is_null() || !NT_SHOWN.get() || NT_STATE.get() == NT_OPEN {
@@ -395,7 +412,7 @@ fn nt_open_for_drop() {
     }
 }
 
-// Open the panel (NTT_* tab), activate the window so typing goes in, then start per-second updates (w12notch.inc:361-385).
+// Open the panel (NTT_* tab), activate the window so typing goes in, then start per-second updates.
 fn nt_open(tab: i32) {
     let wnd = NT_WND.get();
     if wnd.0.is_null() || !NT_SHOWN.get() {
@@ -436,7 +453,7 @@ fn nt_open(tab: i32) {
     unsafe { SetTimer(Some(wnd), 3, 1000, None) };
 }
 
-// Close the open panel; return focus to the previous window when requested (w12notch.inc:387-401).
+// Close the open panel; return focus to the previous window when requested.
 fn nt_close(restore_focus: bool) {
     let wnd = NT_WND.get();
     if wnd.0.is_null() {

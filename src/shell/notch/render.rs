@@ -1,5 +1,5 @@
 ﻿// ---------------------------------------------------------------- drawing: helpers
-// Record a new hit area (w12notch.inc:404-410).
+// Record a new hit area.
 fn nt_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     let n = NT_N_HIT.get();
     if NT_NO_HIT.get() || n >= NT_MAXHIT {
@@ -12,7 +12,7 @@ fn nt_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     NT_N_HIT.set(n + 1);
 }
 
-// Record a hit area and draw the background when hovered or pressed (w12notch.inc:412-418).
+// Record a hit area and draw the background when hovered or pressed.
 fn nt_hover(l: f32, t: f32, r: f32, b: f32, rad: f32, id: i32) {
     nt_hit(l, t, r, b, id);
     if NT_NO_HIT.get() {
@@ -26,7 +26,7 @@ fn nt_hover(l: f32, t: f32, r: f32, b: f32, rad: f32, id: i32) {
     }
 }
 
-// Round button: the hit box is always the size of r; when pressed the shape shrinks by 12% (w12notch.inc:420-429).
+// Round button: the hit box is always the size of r; when pressed the shape shrinks by 12%.
 fn nt_round_btn(cx: f32, cy: f32, r: f32, id: i32, fill: Option<D2D1_COLOR_F>) {
     nt_hit(cx - r, cy - r, cx + r, cy + r, id);
     let down = !NT_NO_HIT.get() && NT_DOWN.get() == id;
@@ -43,7 +43,7 @@ fn nt_round_btn(cx: f32, cy: f32, r: f32, id: i32, fill: Option<D2D1_COLOR_F>) {
     }
 }
 
-// Id of the last (topmost) hit area under point (x, y) in window coordinates; -1 when none (w12notch.inc:431-439).
+// Id of the last (topmost) hit area under point (x, y) in window coordinates; -1 when none.
 fn nt_hit_at(x: i32, y: i32) -> i32 {
     let lx = x as f32 - NT_OX.get();
     let ly = y as f32 - NT_OY.get();
@@ -57,13 +57,13 @@ fn nt_hit_at(x: i32, y: i32) -> i32 {
     -1
 }
 
-// Notch background card (w12notch.inc:441).
+// Notch background card.
 fn nt_card(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     bt_card(l, t, r, b, sf(16.0), &p.chip, &p.line, 1.0);
 }
 
-// Small text chip; `on` uses the accent color (w12notch.inc:443-450).
+// Small text chip; `on` uses the accent color.
 fn nt_chip(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, on: bool) {
     let rad = (b - t) * 0.5;
     let p = *PALETTE.borrow();
@@ -79,7 +79,7 @@ fn nt_chip(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, on: bool) {
     wf_text_c(&label, TF_XS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
 }
 
-// Labeled pill button (w12notch.inc:452-459).
+// Labeled pill button.
 fn nt_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent: bool) {
     let rad = (b - t) * 0.5;
     let p = *PALETTE.borrow();
@@ -94,7 +94,7 @@ fn nt_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent: bool) {
     wf_text_c(&label, TF_SS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
 }
 
-// Flat progress bar; frac < 0 means empty (w12notch.inc:461-467).
+// Flat progress bar; frac < 0 means empty.
 fn nt_bar(l: f32, cy: f32, r: f32, th: f32, frac: f32, c: D2D1_COLOR_F) {
     let p = *PALETTE.borrow();
     fill_rr(l, cy - th * 0.5, r, cy + th * 0.5, th * 0.5, p.track, 1.0);
@@ -117,7 +117,7 @@ fn nt_draw_ellipse(e: &D2D1_ELLIPSE, sw: f32) {
     }
 }
 
-// Progress ring: full track then an arc of frac starting at 12 o'clock (w12notch.inc:469-498).
+// Progress ring: full track then an arc of frac starting at 12 o'clock.
 fn nt_ring(cx: f32, cy: f32, r: f32, sw: f32, frac: f32, c: D2D1_COLOR_F) {
     let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r };
     let track = PALETTE.borrow().track;
@@ -266,7 +266,7 @@ fn nt_tint(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, a0: f32, a
             endPoint: Vector2 { X: r, Y: b },
         };
         let Ok(br) = rt.CreateLinearGradientBrush(&lp, None, &sc) else { return };
-        let rr = D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad };
+        let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
         rt.FillRoundedRectangle(&rr, &br);
     }
 }
@@ -422,7 +422,7 @@ fn nt_fit(s: &str, f: Option<&IDWriteTextFormat>, maxw: f32) -> String {
     out
 }
 
-// Network glyph; NET_BOTH is shown as wired (w12notch.inc:510-511).
+// Network glyph; NET_BOTH is shown as wired.
 fn nt_net_glyph() -> u16 {
     if NET.get() == NET_WIFI {
         0xE701
@@ -453,7 +453,7 @@ fn nt_draw_privacy_dots(mut rx: f32, cy: f32) -> f32 {
     rx - sf(4.0)
 }
 
-// Network and battery status right-aligned at rx; returns the cluster's left x (w12notch.inc:513-530).
+// Network and battery status right-aligned at rx; returns the cluster's left x.
 fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2D1_COLOR_F, hit: bool) -> f32 {
     let p = *PALETTE.borrow();
     let mut rx = rx;
@@ -478,7 +478,7 @@ fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2D1_COLOR_F,
     nt_draw_privacy_dots(rx - sf(28.0), cy)
 }
 
-// Volume from the island, same as Quick Settings; raising from 0 unmutes (w12notch.inc:532-541).
+// Volume from the island, same as Quick Settings; raising from 0 unmutes.
 fn nt_vol_set(v: i32) {
     // A COM copy is held so the EP_VOL borrow does not span the call that triggers the callback.
     let ep = EP_VOL.borrow().clone();
@@ -494,7 +494,7 @@ fn nt_vol_set(v: i32) {
     }
 }
 
-// Volume slider drag; x = client coordinate of the island window (w12notch.inc:543-549).
+// Volume slider drag; x = client coordinate of the island window.
 fn nt_vol_drag(x: i32) {
     let (l, r) = (NT_VOL_L.get(), NT_VOL_R.get());
     if r <= l {
@@ -505,7 +505,7 @@ fn nt_vol_drag(x: i32) {
     nt_vol_set((f * 100.0).round() as i32);
 }
 
-// Volume row: mute button, slider (thumb grows when hovered or dragged), percentage (w12notch.inc:551-575).
+// Volume row: mute button, slider (thumb grows when hovered or dragged), percentage.
 fn nt_vol_row(l: f32, r: f32, cy: f32) {
     let p = *PALETTE.borrow();
     let br = sf(13.0);
@@ -533,7 +533,7 @@ fn nt_vol_row(l: f32, r: f32, cy: f32) {
     nt_text_r(&pct, TF_XS.borrow().as_ref(), r, cy - sf(9.0), cy + sf(9.0), if down { p.text } else { p.sub });
 }
 
-// ---------------------------------------------------------------- drawing: small states and HUD (w12notch.inc:577-627)
+// ---------------------------------------------------------------- drawing: small states and HUD
 // Compact island while media plays: small cover on the left, four visualizer bars on the right.
 // The animation is fake (not an audio spectrum). Content is picked from the currently shown width for smooth transitions.
 fn nt_draw_live(w: f32, h: f32) {
@@ -698,7 +698,10 @@ fn nt_draw_hud(w: f32, h: f32) {
         let gl = NT_MSG_GLYPH.get();
         let g = if gl != 0 { gl } else { 0xE916 };
         let gc = if NT_ALERT_RED.get() { rgba(232, 72, 85, 1.0) } else { p.accent_ink };
-        glyph(g, TF_GLYPH.borrow().as_ref(), sf(26.0), cy, sf(10.0), gc, 1.0);
+        match NT_MSG_APP.borrow_mut().as_mut() {
+            Some(i) => draw_icon_at(i, sf(15.0), cy - sf(11.0), sf(22.0), 1.0),
+            None => glyph(g, TF_GLYPH.borrow().as_ref(), sf(26.0), cy, sf(10.0), gc, 1.0),
+        }
         text(&msg, TF_S.borrow().as_ref(), sf(46.0), 0.0, w - sf(16.0), h, p.text, 1.0);
         return;
     }
@@ -713,7 +716,7 @@ fn nt_draw_hud(w: f32, h: f32) {
     nt_bar(sf(48.0), cy, w - sf(66.0), sf(8.0), v as f32 / 100.0, if off { p.sub } else { p.accent });
 }
 
-// ---------------------------------------------------------------- drawing: open cards (w12notch.inc:629-715)
+// ---------------------------------------------------------------- drawing: open cards
 
 // Media card: cover, title, timeline and buttons in the cover's colour. Without media: a clock with the date.
 fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
@@ -728,10 +731,9 @@ fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     nt_vol_row(l + pad - sf(5.0), r - pad, b - sf(24.0)); // volume is always there, also without media
     let b = b - sf(40.0); // rest of the card for the content
     if !media {
-        if nt_home_activity(l, t, r, b) {
-            return;
+        if !nt_home_activity(l, t, r, b) {
+            nt_home_silent(l, t, r, b);
         }
-        nt_home_clock(l, t, r, b);
         return;
     }
     let art = sf(64.0);
@@ -793,10 +795,11 @@ pub fn greeting(hour: u16) -> &'static str {
     }
 }
 
-// Nothing is playing: the time, the date and the next calendar event.
+// The greeting: the time, the date and the next calendar event. It is always there and has nothing to do with music.
 fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
-    nt_tint(l, t, r, b + sf(40.0), sf(16.0), p.accent, if LIGHT.get() { 0.16 } else { 0.26 }, 0.02);
+    nt_card(l, t, r, b);
+    nt_tint(l, t, r, b, sf(16.0), p.accent, if LIGHT.get() { 0.16 } else { 0.26 }, 0.02);
     let pad = sf(16.0);
     let x = l + pad;
     let maxw = r - pad - x;
@@ -805,10 +808,10 @@ fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     text(&time, TF_HUGE.borrow().as_ref(), x, t + sf(34.0), r - pad + sf(6.0), t + sf(84.0), p.text, 1.0);
     let date = nt_fit(&DATE.borrow(), TF_S.borrow().as_ref(), maxw);
     text(&date, TF_S.borrow().as_ref(), x, t + sf(84.0), r - pad, t + sf(104.0), p.sub, 1.0);
-    let y = b - sf(30.0);
+    let y = b - sf(36.0);
     let (icon, line) = match super::cal_sync::next_imminent() {
         Some((ev, delta)) => (0xE787, format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title)),
-        None => (0xE8D6, "Nothing playing".to_string()),
+        None => (0xE787, crate::lang::tr("No events soon").into_owned()),
     };
     glyph(icon, TF_GLYPH_SM.borrow().as_ref(), x + sf(7.0), y + sf(10.0), sf(8.0), p.sub, 1.0);
     let line = nt_fit(&line, TF_S.borrow().as_ref(), maxw - sf(22.0));
@@ -884,35 +887,47 @@ fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     nt_card(l, t, r, b);
     let pad = sf(12.0);
     let cx = (l + r) * 0.5;
-    let pm = PM_STATE.get();
-    text("Focus", TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
-    let mode = match pm {
-        1 => "Running",
-        2 => "Paused",
-        _ => "",
-    };
-    nt_text_r(mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(10.0), t + sf(30.0), p.accent_ink);
+    let f = pm();
+    let st = pm_state(&f);
+    text(f.phase.label(), TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
+    let mode = if st == 2 { crate::lang::tr("Paused").into_owned() } else { format!("{}/{}", f.round, f.rounds) };
+    nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(10.0), t + sf(30.0), p.accent_ink);
     let c1 = b - pad;
     let c0 = c1 - sf(28.0);
     let rad = sf(50.0).min((c0 - t - sf(48.0)) * 0.5);
     let cy = (t + sf(32.0) + c0) * 0.5;
-    let left = pm_left();
-    let frac = if pm != 0 { left as f32 / PM_TOTAL.get().max(1) as f32 } else { 0.0 };
-    nt_ring(cx, cy, rad, sf(7.0), frac, if pm == 2 { p.sub } else { p.accent });
+    nt_focus_ring(&f, cx, cy, rad, sf(7.0));
+    wf_text_c(&nt_mmss(pm_left_of(&f)), TF_BIG.borrow().as_ref(), cx, cy - sf(14.0), cy + sf(14.0), &p.text);
+    let go = ["Start", "Pause", "Resume"][st as usize];
+    // skip | stop | start: the last one is the main action and takes the width that is left
+    let (cw, gap) = (sf(34.0), sf(6.0));
+    let mut x = l + pad;
+    nt_sign(x, c0, x + cw, c1, 0xE893, NI_FSKIP);
+    x += cw + gap;
+    if st != 0 {
+        nt_sign(x, c0, x + cw, c1, 0xE71A, NI_PMSTOP);
+        x += cw + gap;
+    }
+    nt_button(x, c0, r - pad, c1, go, NI_PMTOG, true);
+}
+
+/// The time left of a part as a ring; rests are green. A click starts or pauses.
+fn nt_focus_ring(f: &crate::focus::Focus, cx: f32, cy: f32, rad: f32, sw: f32) {
+    let p = *PALETTE.borrow();
+    let st = pm_state(f);
+    let frac = if st == 0 { 0.0 } else { pm_left_of(f) as f32 * 1000.0 / f.total_ms().max(1) as f32 };
+    let tone = if f.phase == crate::focus::Phase::Work { p.accent } else { rgba(46, 196, 128, 1.0) };
+    nt_ring(cx, cy, rad, sw, frac, if st == 2 { p.sub } else { tone });
     nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
-    wf_text_c(&nt_mmss(left), TF_BIG.borrow().as_ref(), cx, cy - sf(14.0), cy + sf(14.0), &p.text);
-    let go = match pm {
-        1 => "Pause",
-        2 => "Resume",
-        _ => "Start",
-    };
-    // 25 | 5 | Start: the last one is the main action and takes the remaining width
-    let cw = sf(34.0);
-    let gap = sf(6.0);
-    let x = l + pad;
-    nt_chip(x, c0, x + cw, c1, "25", NI_PM25, pm != 0 && PM_TOTAL.get() == 25 * 60);
-    nt_chip(x + cw + gap, c0, x + 2.0 * cw + gap, c1, "5", NI_PM5, pm != 0 && PM_TOTAL.get() == 5 * 60);
-    nt_button(x + 2.0 * (cw + gap), c0, r - pad, c1, go, NI_PMTOG, true);
+}
+
+/// A small button with a sign instead of words.
+fn nt_sign(l: f32, t: f32, r: f32, b: f32, g: u16, id: i32) {
+    let p = *PALETTE.borrow();
+    let rad = (b - t) * 0.5;
+    fill_rr(l, t, r, b, rad, p.chip_hover, 1.0);
+    nt_hover(l, t, r, b, rad, id);
+    glyph(g, TF_GLYPH_SM.borrow().as_ref(), (l + r) * 0.5, (t + b) * 0.5, sf(8.0), p.text, 1.0);
 }
 
 // System card: processor, memory, graphics, and the battery when there is one. A click opens Task Manager.
@@ -943,7 +958,9 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let step = (b - sf(8.0) - y0) / rows.len() as f32;
     for (i, (name, v)) in rows.iter().enumerate() {
         let y = y0 + i as f32 * step + (step - sf(26.0)) * 0.5;
-        text(name, TF_XS.borrow().as_ref(), l + pad, y, r - pad - sf(36.0), y + sf(16.0), p.sub, 1.0);
+        let warm = crate::shell::widgets::TEMP.get();
+        let name = if i == 0 && warm >= 0.0 { format!("{}  {:.0} \u{b0}C", crate::lang::tr(name), warm) } else { (*name).to_string() };
+        text(&name, TF_XS.borrow().as_ref(), l + pad, y, r - pad - sf(36.0), y + sf(16.0), p.sub, 1.0);
         let val = if *v >= 0.0 { format!("{}%", (v + 0.5) as i32) } else { "\u{2014}".to_string() };
         nt_text_r(&val, TF_SS.borrow().as_ref(), r - pad, y, y + sf(16.0), p.text);
         let c = if i < 3 {
@@ -961,75 +978,62 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
 
 // Timer tab: large ring on the left; length, start and stop on the right.
 fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
+    use crate::focus::show_length;
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(18.0);
     let rad = sf(84.0).min((b - t) * 0.5 - sf(24.0));
     let cx = l + sf(126.0);
     let cy = (t + b) * 0.5;
-    let pm = PM_STATE.get();
-    let left = pm_left();
-    let frac = if pm != 0 { left as f32 / PM_TOTAL.get().max(1) as f32 } else { 0.0 };
-    nt_ring(cx, cy, rad, sf(9.0), frac, if pm == 2 { p.sub } else { p.accent });
-    nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
+    let f = pm();
+    let (st, left) = (pm_state(&f), pm_left_of(&f));
+    nt_focus_ring(&f, cx, cy, rad, sf(9.0));
     wf_text_c(&nt_mmss(left), TF_HUGE.borrow().as_ref(), cx, cy - sf(32.0), cy + sf(16.0), &p.text);
-    let mode = if pm == 2 {
-        "Paused"
-    } else if pm == 0 {
-        "Ready"
-    } else if PM_TOTAL.get() <= 5 * 60 {
-        "Break"
-    } else {
-        "Focus"
-    };
-    wf_text_c(mode, TF_S.borrow().as_ref(), cx, cy + sf(18.0), cy + sf(36.0), &p.sub);
+    wf_text_c(if st == 2 { "Paused" } else { f.phase.label() }, TF_S.borrow().as_ref(), cx, cy + sf(18.0), cy + sf(36.0), &p.sub);
     let x0 = l + sf(252.0);
     let x1 = r - pad;
-    let top = (t + b) * 0.5 - sf(110.0);
-    text("Focus timer", TF_MED.borrow().as_ref(), x0, top, x1, top + sf(24.0), p.text, 1.0);
-    let info = if pm == 1 {
-        let st = nt_local_time();
-        let end_min = (st.wHour as i32 * 60 + st.wMinute as i32 + (left + st.wSecond as i32 + 59) / 60) % (24 * 60);
-        format!("Ends at {:02}:{:02}", end_min / 60, end_min % 60)
-    } else if pm == 2 {
-        "Paused. Press Resume to continue".to_string()
+    let top = (t + b) * 0.5 - sf(114.0);
+    text("Focus session", TF_MED.borrow().as_ref(), x0, top, x1, top + sf(24.0), p.text, 1.0);
+    let info = if st == 1 {
+        let now = nt_local_time();
+        let end = (now.wHour as i32 * 60 + now.wMinute as i32 + (left + now.wSecond as i32) / 60) % (24 * 60);
+        format!("Round {} of {} until {:02}:{:02}", f.round, f.rounds, end / 60, end % 60)
     } else {
-        "Pick a length to start right away".to_string()
+        format!("Round {} of {}", f.round, f.rounds)
     };
-    text(&info, TF_S.borrow().as_ref(), x0, top + sf(24.0), x1, top + sf(44.0), p.sub, 1.0);
-    let gap = sf(8.0);
-    let cw = (x1 - x0 - 2.0 * gap) / 3.0;
-    let ch = sf(34.0);
-    let gy = top + sf(56.0);
-    for (i, m) in NT_PRESETS.iter().enumerate() {
-        let cl = x0 + (i % 3) as f32 * (cw + gap);
-        let ct = gy + (i / 3) as f32 * (ch + gap);
-        nt_chip(cl, ct, cl + cw, ct + ch, &format!("{m} min"), NI_PRESET + i as i32, pm != 0 && PM_TOTAL.get() == m * 60);
+    text(&info, TF_S.borrow().as_ref(), x0, top + sf(24.0), x1, top + sf(42.0), p.sub, 1.0);
+    // The lengths: less, the value (click to type it), more.
+    let (h, gap) = (sf(28.0), sf(6.0));
+    let mut y = top + sf(50.0);
+    let rows = [("Focus", show_length(f.work)), ("Rest", show_length(f.rest)), ("Long rest", show_length(f.long)), ("Rounds", f.rounds.to_string())];
+    for (i, (label, value)) in rows.iter().enumerate() {
+        let i = i as i32;
+        let typed = i < 3 && NT_F_EDIT.get() == i;
+        let (m0, m1) = (x1 - sf(34.0) - gap - sf(76.0), x1 - sf(34.0) - gap);
+        text(label, TF_S.borrow().as_ref(), x0, y, m0 - sf(34.0) - gap - sf(4.0), y + h, p.text, 1.0);
+        nt_chip(m0 - gap - sf(34.0), y, m0 - gap, y + h, "\u{2212}", NI_FDOWN + i, false);
+        if typed {
+            nt_chip(m0, y, m1, y + h, &format!("{}|", NT_F_BUF.borrow()), NI_FVAL + i, true);
+        } else if i < 3 {
+            nt_chip(m0, y, m1, y + h, value, NI_FVAL + i, false);
+        } else {
+            wf_text_c(value, TF_XS.borrow().as_ref(), (m0 + m1) * 0.5, y, y + h, &p.text);
+        }
+        nt_chip(x1 - sf(34.0), y, x1, y + h, "+", NI_FUP + i, false);
+        y += h + gap;
     }
-    // own length: minus, minutes, plus; the middle one starts the timer
-    let cm = NT_PM_CUSTOM.get();
-    let y = gy + 2.0 * (ch + gap);
-    text("Own length", TF_S.borrow().as_ref(), x0, y, x0 + cw, y + ch, p.sub, 1.0);
-    let (ml, mr) = (x0 + cw + gap + sf(40.0), x1 - sf(40.0));
-    nt_chip(ml - sf(40.0), y, ml - sf(6.0), y + ch, "\u{2212}", NI_PMADJ_DN, false);
-    nt_chip(ml, y, mr, y + ch, &format!("{cm} min"), NI_PMCUSTOM, pm != 0 && PM_TOTAL.get() == cm * 60 && !NT_PRESETS.contains(&cm));
-    nt_chip(mr + sf(6.0), y, x1, y + ch, "+", NI_PMADJ_UP, false);
-    let go = if pm == 1 {
-        "Pause"
-    } else if pm == 2 {
-        "Resume"
-    } else {
-        "Start"
-    };
-    let y = y + ch + sf(14.0);
-    let half = if pm != 0 { x0 + (x1 - x0 - gap) * 0.5 } else { x1 };
-    nt_button(x0, y, half, y + sf(36.0), go, NI_PMGO, true);
-    if pm != 0 {
-        nt_button(half + gap, y, x1, y + sf(36.0), "Stop", NI_PMSTOP, false);
+    let y = y + sf(6.0);
+    let go = ["Start", "Pause", "Resume"][st as usize];
+    let w = sf(44.0);
+    let end = if st == 0 { x1 - w - gap } else { x1 - 2.0 * (w + gap) };
+    nt_button(x0, y, end, y + sf(34.0), go, NI_PMGO, true);
+    nt_sign(end + gap, y, end + gap + w, y + sf(34.0), 0xE893, NI_FSKIP);
+    if st != 0 {
+        nt_sign(x1 - w, y, x1, y + sf(34.0), 0xE71A, NI_PMSTOP);
     }
 }
 
-// Notes tab: up to five recent notes and a button that opens notes.txt (NtNotesTab, w12notch.inc:751-771).
+// Notes tab: up to five recent notes and a button that opens notes.txt.
 fn nt_notes_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
@@ -1060,7 +1064,7 @@ fn nt_notes_tab(l: f32, t: f32, r: f32, b: f32) {
     }
 }
 
-// Quick note row: the text being typed, caret, and Enter hint (NtNoteRow, w12notch.inc:773-796).
+// Quick note row: the text being typed, caret, and Enter hint.
 fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     bt_card(l, t, r, b, sf(12.0), &p.chip, &p.line, 1.0);
@@ -1112,8 +1116,8 @@ fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
     wf_text_c("Enter", TF_XS.borrow().as_ref(), r - sf(36.0), cy - sf(10.0), cy + sf(10.0), &p.sub);
 }
 
-// Open card: tab bar, clock/date, status cluster, tab content, then the note row (w12notch.inc:798-828)
-// ---------------------------------------------------------------- notch Settings (2026-11-19)
+// Open card: tab bar, clock/date, status cluster, tab content, then the note row
+// ---------------------------------------------------------------- notch Settings
 // Windows 11 Settings style: section navigation on the left, rows (title + description) with a toggle or segmented control
 // on the right. The old ids (NI_SYS_*) are kept so System card click handling does not change.
 const NI_ST_SEC: i32 = 100; // 100..103: section navigation
@@ -1360,8 +1364,9 @@ fn nt_draw_open(w: f32, h: f32) {
     let t1 = pad + sf(32.0);
     let cy = (t0 + t1) * 0.5;
     // the open tab shows its name; the others are icons
-    const TABS: [(i32, u16, &str); 6] = [
+    const TABS: [(i32, u16, &str); 7] = [
         (NTT_HOME, 0xE80F, "Home"),
+        (NTT_DOWN, 0xE896, "Downloads"),
         (NTT_SHELF, 0xE8B7, "Shelf"),
         (NTT_TIMER, 0xE916, "Timer"),
         (NTT_NOTES, 0xE70B, "Notes"),
@@ -1416,8 +1421,9 @@ fn nt_draw_open(w: f32, h: f32) {
     nt_hover(gl, t0, gl + gs, t1, rad, NI_SET);
     glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), gl + gs * 0.5, cy, sf(9.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
     let mut rx = gl - sf(10.0);
-    // the clock card on Home already shows the time and date
-    if on_set || tab != NTT_HOME || nt_has_media() || super::island_host::primary_activity().is_some() {
+    // the greeting on Home already shows the time and date
+    let greets = w >= sf(NT_GREETS);
+    if on_set || tab != NTT_HOME || !greets {
         let ds = DATE_SHORT.borrow().clone();
         let tm = TIME.borrow().clone();
         let dw = measure_text(&ds, TF_S.borrow().as_ref());
@@ -1438,10 +1444,16 @@ fn nt_draw_open(w: f32, h: f32) {
     if on_set {
         nt_settings_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_HOME {
-        let cols = home_columns(w, pad, sf(10.0));
+        let cols = if greets {
+            let c = home_columns4(w, pad, sf(10.0));
+            nt_home_clock(c[0].0, b0, c[0].1, b1);
+            [c[1], c[2], c[3]]
+        } else {
+            home_columns(w, pad, sf(10.0))
+        };
         nt_home_media(cols[0].0, b0, cols[0].1, b1);
         // While music has the first card, a download or another activity takes the place of the idle timer.
-        let act = nt_has_media() && PM_STATE.get() == 0 && super::island_host::primary_activity().is_some();
+        let act = nt_has_media() && pm_state(&pm()) == 0 && super::island_host::primary_activity().is_some();
         if act {
             nt_card(cols[1].0, b0, cols[1].1, b1);
         }
@@ -1449,6 +1461,8 @@ fn nt_draw_open(w: f32, h: f32) {
             nt_home_timer(cols[1].0, b0, cols[1].1, b1);
         }
         nt_home_sys(cols[2].0, b0, cols[2].1, b1);
+    } else if tab == NTT_DOWN {
+        nt_down_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_SHELF {
         nt_shelf_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_TIMER {
@@ -1465,7 +1479,7 @@ fn nt_draw_open(w: f32, h: f32) {
     }
 }
 
-// Card content per state; NT_IDLE is not drawn (hidden). (w12notch.inc:830-838)
+// Card content per state; NT_IDLE is not drawn (hidden).
 fn nt_content(st: i32, w: f32, h: f32) {
     match st {
         NT_PEEK => nt_draw_peek(w, h),
@@ -1475,7 +1489,78 @@ fn nt_content(st: i32, w: f32, h: f32) {
     }
 }
 
-// Draw the whole island: shadow, surface, then content (or a crossfade while animating). (w12notch.inc:841-916)
+/// The shape of a notch that is part of the upper edge of the screen.
+fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear: f32, fill: D2D1_COLOR_F, line: D2D1_COLOR_F) {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
+    use windows::Win32::Graphics::Direct2D::{D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE};
+    let rad = aether_core::corners::round(w, h, rad, sf(1.0));
+    let v = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    let arc = |x: f32, y: f32, r: f32, cw: bool| D2D1_ARC_SEGMENT {
+        point: v(x, y),
+        size: D2D_SIZE_F { width: r, height: r },
+        rotationAngle: 0.0,
+        sweepDirection: if cw { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+        arcSize: D2D1_ARC_SIZE_SMALL,
+    };
+    // SAFETY: objects of the target that is being drawn to; each lives until the end of the function.
+    unsafe {
+        let Ok(f) = rt.GetFactory() else { return };
+        let Ok(path) = f.CreatePathGeometry() else { return };
+        let Ok(sink) = path.Open() else { return };
+        sink.BeginFigure(v(-ear, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+        if ear > 0.0 {
+            sink.AddArc(&arc(0.0, ear, ear, true));
+        }
+        sink.AddLine(v(0.0, h - rad));
+        if rad > 0.0 {
+            sink.AddArc(&arc(rad, h, rad, false));
+        }
+        sink.AddLine(v(w - rad, h));
+        if rad > 0.0 {
+            sink.AddArc(&arc(w, h - rad, rad, false));
+        }
+        sink.AddLine(v(w, ear));
+        if ear > 0.0 {
+            sink.AddArc(&arc(w + ear, 0.0, ear, true));
+        }
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        if sink.Close().is_err() {
+            return;
+        }
+        if let Some(br) = BR.borrow().as_ref() {
+            set_color(fill, 1.0);
+            rt.FillGeometry(&path, br, None);
+            set_color(line, 1.0);
+            rt.DrawGeometry(&path, br, 1.0, None::<&ID2D1StrokeStyle>);
+        }
+    }
+}
+
+/// While the notch is drawn, the palette has the notch's own accent color, if one was chosen.
+struct NotchAccent(Option<Palette>);
+
+impl NotchAccent {
+    fn begin() -> NotchAccent {
+        let c = super::state::NOTCH_ACCENT.get();
+        if c == u32::MAX {
+            return NotchAccent(None);
+        }
+        let mut p = PALETTE.borrow_mut();
+        let was = *p;
+        accents_into(&mut p, rgba((c >> 16 & 0xFF) as i32, (c >> 8 & 0xFF) as i32, (c & 0xFF) as i32, 1.0), LIGHT.get());
+        NotchAccent(Some(was))
+    }
+}
+
+impl Drop for NotchAccent {
+    fn drop(&mut self) {
+        if let Some(was) = self.0 {
+            *PALETTE.borrow_mut() = was;
+        }
+    }
+}
+
+// Draw the whole island: shadow, surface, then content (or a crossfade while animating).
 fn notch_render() {
     let h = NT_WND.get();
     if h.0.is_null() {
@@ -1492,13 +1577,23 @@ fn notch_render() {
     let Some(rt) = RT.borrow().as_ref().cloned() else {
         return;
     };
+    let _own = NotchAccent::begin();
     let p = *PALETTE.borrow();
     let g = nt_cur();
-    let m = sf(NT_SHADOW) * g.e; // shadow room, only while open
+    // A notch that hangs from the edge of the screen: round only at the bottom, with a small curve where it begins.
+    let hangs = super::state::NOTCH_SHAPE.get() != 0;
+    let ear = if super::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+    let m = (sf(NT_SHADOW) * g.e).max(ear); // shadow room, only while open
     let mon = super::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
     let shape_x = mon.left as f32 + (sw as f32 - g.w) * 0.5;
-    let shape_y = (mon.top + super::core_c2::reserved().0) as f32 + s(NT_TOP as f32) as f32; // below a taskbar at the top
+    let split = MODE.get() == super::state::MODE_SPLIT;
+    // Below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
+    let shape_y = match (hangs, split) {
+        (true, true) => mon.top as f32,
+        (true, false) => (mon.top + super::core_c2::reserved().0) as f32,
+        _ => (mon.top + super::core_c2::reserved().0) as f32 + s(NT_TOP as f32) as f32,
+    };
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
     let sx = shape_x - x0 as f32;
@@ -1564,7 +1659,9 @@ fn notch_render() {
             c
         }
     };
-    if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_active() {
+    if hangs {
+        nt_hanging(&rt, g.w, g.h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, bg_col, p.line);
+    } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_active() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
@@ -1658,7 +1755,7 @@ fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     (pt.x - (mon.left + (mon.right - mon.left) / 2), pt.y - mon.top - super::core_c2::reserved().0)
 }
 
-// Cursor polling schedule (timer id 5), only when the period changes (w12notch.inc:925-931).
+// Cursor polling schedule (timer id 5), only when the period changes.
 fn nt_poll_arm(ms: u32) {
     let h = NT_WND.get();
     if ms == NT_POLL_MS.get() || h.0.is_null() {
@@ -1748,9 +1845,13 @@ fn nt_inval() {
     let _ = w12_invalidate(h, None, false);
 }
 
-// Click on a notch element: open, media, tab, timer, notes, network/battery, and more (w12notch.inc:951-993).
+// Click on a notch element: open, media, tab, timer, notes, network/battery, and more.
 fn nt_act(id: i32) {
+    if nt_down_act(id) {
+        return;
+    }
     let st = NT_STATE.get();
+    focus_typed_done(); // a click elsewhere takes over what was typed
     if id == NI_ACT_OPEN {
         if let Some(act) = super::island_host::primary_activity() {
             if let Some(dl) = act.deep_link {
@@ -2051,10 +2152,13 @@ fn nt_act(id: i32) {
     }
     if id == NI_MUTE {
         qs_toggle_mute(); // the new value also arrives via WM_VOLCHG
-    } else if (NI_TAB..NI_TAB + 6).contains(&id) {
+    } else if (NI_TAB..NI_TAB + 7).contains(&id) {
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_TAB.set(id - NI_TAB);
         NT_SET.set(false);
+        if NT_TAB.get() == NTT_DOWN {
+            super::downloads::look_finished();
+        }
         if NT_TAB.get() != NTT_NOTIF && was_exp {
             NT_NOTIF_EXPANDED.set(0);
             if NT_STATE.get() == NT_OPEN {
@@ -2092,20 +2196,17 @@ fn nt_act(id: i32) {
         }
     } else if id == NI_RING || id == NI_PMTOG || id == NI_PMGO {
         pm_toggle();
-    } else if id == NI_PM25 {
-        pm_start(25);
-    } else if id == NI_PM5 {
-        pm_start(5);
-    } else if (NI_PRESET..NI_PRESET + 6).contains(&id) {
-        pm_start(NT_PRESETS[(id - NI_PRESET) as usize]);
     } else if id == NI_PMSTOP {
-        pm_stop();
-    } else if id == NI_PMADJ_DN || id == NI_PMADJ_UP {
-        // custom duration: 5-minute steps, range 5..180 minutes
-        let d = if id == NI_PMADJ_UP { 5 } else { -5 };
-        NT_PM_CUSTOM.set((NT_PM_CUSTOM.get() + d).clamp(5, 180));
-    } else if id == NI_PMCUSTOM {
-        pm_start(NT_PM_CUSTOM.get());
+        focus_act("stop");
+    } else if id == NI_FSKIP {
+        focus_act("skip");
+    } else if (NI_FDOWN..NI_FDOWN + 4).contains(&id) {
+        focus_step(id - NI_FDOWN, -1);
+    } else if (NI_FUP..NI_FUP + 4).contains(&id) {
+        focus_step(id - NI_FUP, 1);
+    } else if (NI_FVAL..NI_FVAL + 3).contains(&id) {
+        NT_F_BUF.borrow_mut().clear();
+        NT_F_EDIT.set(id - NI_FVAL);
     } else if id == NI_NOTEFILE {
         let path = nt_note_path();
         if !path.exists() {
@@ -2131,9 +2232,17 @@ fn nt_act(id: i32) {
     nt_inval();
 }
 
-// Keys while the notch is open: Esc, arrows (volume), Enter (save), Backspace, Tab (tabs) (w12notch.inc:995-1010).
+// Keys while the notch is open: Esc, arrows (volume), Enter (save), Backspace, Tab (tabs).
 fn nt_key(vk: VIRTUAL_KEY) {
     if NT_STATE.get() != NT_OPEN {
+        return;
+    }
+    if NT_F_EDIT.get() >= 0 && matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB) {
+        if vk == VK_ESCAPE {
+            NT_F_EDIT.set(-1);
+        }
+        focus_typed_done();
+        nt_inval();
         return;
     }
     if vk == VK_ESCAPE {
@@ -2152,7 +2261,7 @@ fn nt_key(vk: VIRTUAL_KEY) {
     } else if vk != VK_TAB && nt_note_edit(|n| crate::text_edit::key("note", n, vk.0, NOTE_MAX)) {
         // the text, the cursor or the selection changed
     } else if vk == VK_TAB {
-        const ORDER: [i32; 6] = [NTT_HOME, NTT_SHELF, NTT_TIMER, NTT_NOTES, NTT_NOTIF, NTT_CAL];
+        const ORDER: [i32; 7] = [NTT_HOME, NTT_DOWN, NTT_SHELF, NTT_TIMER, NTT_NOTES, NTT_NOTIF, NTT_CAL];
         let raw = unsafe { GetKeyState(VK_SHIFT.0 as i32) };
         let shift = ((raw as u16) & 0x8000) != 0;
         let cur = ORDER.iter().position(|&t| t == NT_TAB.get()).unwrap_or(0);
@@ -2161,6 +2270,9 @@ fn nt_key(vk: VIRTUAL_KEY) {
         NT_SET.set(false);
         if NT_TAB.get() == NTT_NOTES {
             nt_notes_load();
+        }
+        if NT_TAB.get() == NTT_DOWN {
+            super::downloads::look_finished();
         }
     } else {
         return;
@@ -2196,22 +2308,21 @@ fn nt_note_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
 
 // Note text characters; the shortcuts, such as Ctrl+V, arrive in nt_key.
 fn nt_char(c: u16) {
+    if NT_STATE.get() == NT_OPEN && focus_char(c) {
+        nt_inval();
+        return;
+    }
     if NT_STATE.get() == NT_OPEN && nt_note_edit(|n| crate::text_edit::typed("note", n, c, NOTE_MAX)) {
         nt_inval();
     }
 }
 
-// Pomodoro finished: system sound then a 5-second HUD message (w12notch.inc:1021-1032).
-fn nt_pm_done() {
-    let brk = PM_TOTAL.get() <= 5 * 60;
-    PM_STATE.set(0);
-    // SAFETY: MessageBeep only plays the system notification sound.
-    let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
-    let text = if brk {
-        "Break over \u{00B7} ready to focus again"
-    } else {
-        "Focus session done \u{00B7} time for a break"
-    };
+/// A part of the focus session is over: a message for 5 seconds.
+fn nt_pm_done(f: &crate::focus::Focus) {
+    if NT_WND.get().0.is_null() {
+        return;
+    }
+    let text = &crate::focus::news(f);
     nt_set_msg(text);
     NT_HUD_KIND.set(HUD_MSG);
     NT_MSG_WARN.set(false);
@@ -2226,7 +2337,7 @@ fn nt_pm_done() {
 // State change marker for the timer 3 redraw trigger (equivalent of s_sig in NtTimer).
 static NT_SIG_S: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-// Dispatch timer notch (w12notch.inc:1034-1080).
+// Dispatch timer notch.
 // 1 = animation, 2 = peek/HUD ended, 3 = seconds while open, 4 = pomodoro, 5 = cursor polling.
 fn nt_timer(id: usize) {
     let h = NT_WND.get();
@@ -2295,7 +2406,7 @@ fn nt_timer(id: usize) {
                 | (if HAS_BAT.get() { 0x200 } else { 0 })
                 | (NET.get() << 10);
             let now = nt_tick64();
-            let mut need = sig != NT_SIG_S.get() || (PM_STATE.get() == 1 && NT_TAB.get() != NTT_NOTES);
+            let mut need = sig != NT_SIG_S.get() || (NT_TAB.get() != NTT_NOTES && pm_running());
             if NT_TAB.get() == NTT_HOME {
                 need = need || (NT_SEC.get() & 1) == 0 || MEDIA.borrow().status == 4;
             } else if NT_TAB.get() == NTT_NOTES {
@@ -2311,11 +2422,8 @@ fn nt_timer(id: usize) {
         4 => {
             // SAFETY: timer 4 is set on this notch window (h).
             let _ = unsafe { KillTimer(Some(h), 4) };
-            if PM_STATE.get() == 1 && pm_left() <= 0 {
-                nt_pm_done();
-            } else {
-                pm_arm();
-            }
+            focus_end_if_due();
+            pm_sync();
             if NT_STATE.get() == NT_IDLE {
                 notch_invalidate(); // timer dot gone: the island width changes
             }
@@ -2333,10 +2441,15 @@ fn nt_lp_y(lp: LPARAM) -> i32 {
     ((lp.0 >> 16) & 0xFFFF) as i16 as i32
 }
 
-// Notch window procedure (w12notch.inc:1082-1149).
+// Notch window procedure.
 pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_WINDOWPOSCHANGED {
         mica_moved(h, lp);
+    }
+    super::widgets::stage_watch(m, lp);
+    if m >= 0xC000 && m == crate::focus::changed_msg() {
+        pm_news();
+        return LRESULT(0);
     }
     match m {
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
@@ -2572,7 +2685,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
     DefWindowProcW(h, m, wp, lp)
 }
 
-// GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS (kNtBri in w12notch.inc:32).
+// GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS.
 const NT_BRI_GUID: windows::core::GUID = windows::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 
 // Compare two UTF-16 titles up to the first NUL (equivalent of wcscmp).
@@ -2582,7 +2695,7 @@ fn nt_title_eq(a: &[u16], b: &[u16]) -> bool {
     a[..la] == b[..lb]
 }
 
-// Create the notch window once, when the feature is on (w12notch.inc:1177-1196).
+// Create the notch window once, when the feature is on.
 pub fn notch_create() {
     if !NOTCH_ON.get() || !NT_WND.get().0.is_null() {
         return;
@@ -2642,9 +2755,11 @@ pub fn notch_create() {
     super::island_host::start();
     super::downloads::start();
     notch_sync();
+    pm_sync();
+    crate::clock::wake_for_alarms();
 }
 
-// Release the notch window and its system registrations (w12notch.inc:1198-1207).
+// Release the notch window and its system registrations.
 pub fn notch_destroy() {
     let h = NT_WND.get();
     if h.0.is_null() {
@@ -2682,7 +2797,7 @@ fn nt_fs_quiet() -> bool {
     NT_FS_MODE.get() == 1
 }
 
-// Shown unless exiting or full screen with the "hide" setting (w12notch.inc:1152-1175).
+// Shown unless exiting or full screen with the "hide" setting.
 // Called from ApplyPills when the focus/full-screen state changes.
 pub fn notch_sync() {
     let h = NT_WND.get();
@@ -2721,7 +2836,7 @@ pub fn notch_sync() {
             unsafe { SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize) };
         }
         // SAFETY: removing timers and mouse capture on this notch window.
-        let _ = unsafe { KillTimer(Some(h), 1) };
+        aether_core::anim::beat_end(h, 1);
         nt_boost_set(false);
         let _ = unsafe { KillTimer(Some(h), 2) };
         let _ = unsafe { KillTimer(Some(h), 6) };
@@ -2758,7 +2873,7 @@ pub fn notch_sync() {
     }
 }
 
-// Notch shortcut: open or close the island (w12notch.inc:1209-1214).
+// Notch shortcut: open or close the island.
 /// Open the notch on its notification list.
 pub fn notch_open_notifications() {
     if !NT_WND.get().0.is_null() && NT_SHOWN.get() {
@@ -2777,7 +2892,7 @@ pub fn notch_hotkey() {
     }
 }
 
-// Media changed (MediaChanged): a new song that is playing triggers a 3-second peek (w12notch.inc:1216-1228).
+// Media changed (MediaChanged): a new song that is playing triggers a 3-second peek.
 pub fn notch_media() {
     if NT_WND.get().0.is_null() {
         return;
@@ -2849,9 +2964,9 @@ fn nt_viz_sync() {
         let _ = unsafe { KillTimer(Some(h), 6) };
     }
     if !playing && nt_live_on() {
-        let sisa = NT_PAUSE_MS.saturating_sub(nt_tick64().wrapping_sub(NT_PAUSE_T0.get()));
+        let left_ms = NT_PAUSE_MS.saturating_sub(nt_tick64().wrapping_sub(NT_PAUSE_T0.get()));
         // SAFETY: h is the notch window already created; timer 7 is only used here.
-        unsafe { SetTimer(Some(h), 7, sisa.max(1) as u32, None) };
+        unsafe { SetTimer(Some(h), 7, left_ms.max(1) as u32, None) };
     } else {
         // SAFETY: KillTimer only uses the notch window handle and timer id.
         let _ = unsafe { KillTimer(Some(h), 7) };
@@ -2891,7 +3006,7 @@ pub fn notch_plug(charging: bool, pct: i32) {
     }
 }
 
-// Volume changed (WM_VOLCHG). Not shown while Quick Settings is open (w12notch.inc:1230-1238).
+// Volume changed (WM_VOLCHG). Not shown while Quick Settings is open.
 pub fn notch_volume(prev_vol: i32, prev_mute: bool) {
     let st = NT_STATE.get();
     if NT_SHOWN.get() && (st == NT_OPEN || (st == NT_HUD && NT_HUD_KIND.get() == HUD_VOL)) {
@@ -2911,7 +3026,7 @@ pub fn notch_volume(prev_vol: i32, prev_mute: bool) {
 }
 
 // Brightness changed (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE). The first notification = initial value,
-// not shown (w12notch.inc:1240-1252). lp is a POWERBROADCAST_SETTING.
+// not shown. lp is a POWERBROADCAST_SETTING.
 pub fn notch_power(lp: LPARAM) {
     if NT_WND.get().0.is_null() || lp.0 == 0 {
         return;
@@ -2951,7 +3066,7 @@ pub fn notch_power(lp: LPARAM) {
 }
 
 // Low battery warning: called by BatteryUpdate. false = cannot show yet; the caller defers the
-// warning (w12notch.inc:1254-1267).
+// warning.
 pub fn notch_battery_alert(pct: i32) -> bool {
     if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return false;
@@ -2972,6 +3087,7 @@ pub fn notch_battery_alert(pct: i32) -> bool {
 fn nt_set_msg(text: &str) {
     *NT_MSG.borrow_mut() = text.chars().take(95).collect();
     NT_ALERT_RED.set(false);
+    *NT_MSG_APP.borrow_mut() = None;
 }
 
 

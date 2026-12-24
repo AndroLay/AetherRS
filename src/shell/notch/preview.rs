@@ -119,7 +119,8 @@ pub fn notch_preview(dir: &str, light: bool) {
         notch_render();
         // same frame size as notch_render: the shape plus room for the shadow
         let g = nt_target(st);
-        let m = sf(NT_SHADOW) * g.e;
+        let ear = if super::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+        let m = (sf(NT_SHADOW) * g.e).max(ear);
         let (w, hh) = ((g.w + 2.0 * m).ceil() as i32 + 1, (g.h + 2.0 * m).ceil() as i32 + 1);
         preview_save(&dir.join(format!("{tag}-{name}.bmp")), w, hh);
     };
@@ -146,6 +147,7 @@ pub fn notch_preview(dir: &str, light: bool) {
     NT_HUD_KIND.set(HUD_NOTIF);
     shoot("hud-notification", NT_HUD);
     NT_HOV.set(NI_TAB + NTT_TIMER);
+    *PM_SHOWN.borrow_mut() = Some(crate::focus::Focus::default());
     for (name, tab) in [("home", NTT_HOME), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notif", NTT_NOTIF), ("calendar", NTT_CAL)] {
         NT_TAB.set(tab);
         shoot(&format!("open-{name}"), NT_OPEN);
@@ -154,6 +156,16 @@ pub fn notch_preview(dir: &str, light: bool) {
     NT_TAB.set(NTT_HOME);
     set_media(false);
     shoot("open-home-quiet", NT_OPEN);
+    super::downloads::sample();
+    NT_TAB.set(NTT_DOWN);
+    shoot("open-downloads", NT_OPEN);
+    NT_TAB.set(NTT_HOME);
+    for shape in [1, 2] {
+        super::state::NOTCH_SHAPE.set(shape);
+        shoot(&format!("shape{shape}-home"), NT_OPEN);
+        shoot(&format!("shape{shape}-peek"), NT_PEEK);
+    }
+    super::state::NOTCH_SHAPE.set(0);
     use aether_island_sdk::{Activity, ActivityState};
     let n = crate::downloads::Now { count: 1, size: 412 << 20, speed: 11.4e6, ..Default::default() };
     let act = Activity::new("aether.downloads", "Downloads", "Annual report with all pictures 2026.pdf").subtitle(crate::downloads::line(&n, Some(0.43)));
@@ -180,12 +192,24 @@ pub fn notch_preview(dir: &str, light: bool) {
     NT_SET.set(false);
     HAS_BAT.set(true);
     BAT.set(84);
-    PM_TOTAL.set(25 * 60);
-    PM_STATE.set(2);
-    PM_PAUSED.set(17 * 60 + 42);
+    let part = crate::focus::Focus { run: crate::focus::Run::Paused((17 * 60 + 42) * 1000), round: 2, ..Default::default() };
+    *PM_SHOWN.borrow_mut() = Some(part.clone());
     set_media(true);
     shoot("open-home-battery", NT_OPEN);
     NT_TAB.set(NTT_TIMER);
     shoot("open-timer-paused", NT_OPEN);
+    let rest = crate::focus::Focus { phase: crate::focus::Phase::Rest, run: crate::focus::Run::Until(crate::focus::now_ms() + 192_000), ..part };
+    *PM_SHOWN.borrow_mut() = Some(rest.clone());
+    NT_F_EDIT.set(1);
+    *NT_F_BUF.borrow_mut() = "7:30".into();
+    shoot("open-timer-rest", NT_OPEN);
+    NT_F_EDIT.set(-1);
+    set_media(false);
+    pm_sync();
+    shoot("focus-peek", NT_PEEK);
+    nt_set_msg(&crate::focus::news(&rest));
+    NT_MSG_GLYPH.set(0);
+    NT_HUD_KIND.set(HUD_MSG);
+    shoot("focus-hud", NT_HUD);
     let _ = unsafe { DestroyWindow(h) };
 }

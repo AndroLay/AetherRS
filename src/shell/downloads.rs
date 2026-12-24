@@ -154,6 +154,10 @@ fn watch_steam() {
                 News::Stopped => island_host::retract(ID_STEAM),
             }
         }
+        put(&STEAM, state.clone().filter(|_| ON.load(Ordering::Relaxed)).map(|(g, n, part)| (g.name, n, part)));
+        if let (Some((_, n, _)), Ok(None)) = (&state, NOW.lock().map(|g| g.clone())) {
+            note_speed(n.speed);
+        }
         if let Some((g, n, part)) = state {
             GAME.store(g.id, Ordering::Relaxed);
             act = Some(
@@ -206,6 +210,9 @@ fn watch() {
             continue;
         }
         put(&NOW, state.clone());
+        if let Some(s) = &state {
+            note_speed(s.speed + STEAM.lock().map_or(0.0, |g| g.as_ref().map_or(0.0, |s| s.1.speed)));
+        }
         let mut alert = None;
         let mut done = None;
         for n in news {
@@ -216,6 +223,7 @@ fn watch() {
                 News::Finished(name) => {
                     alert = Some(format!("Downloaded: {name}"));
                     done = Some(name);
+                    look_finished();
                 }
                 News::Stopped => {
                     if state.is_none() {
@@ -309,6 +317,176 @@ pub fn progress_changed() {
             None,
         ),
         None => island_host::retract(ID_OTHER),
+    }
+}
+
+// ---------------------------------------------------------------- the page in the notch
+
+/// Something that is being downloaded.
+pub struct Run {
+    pub name: String,
+    /// Size, speed, and time left.
+    pub line: String,
+    /// 0..1 when the program says it.
+    pub part: Option<f32>,
+    pub speed: f64,
+    pub paused: bool,
+    /// The program that downloads it.
+    pub source: String,
+    /// Where it lands; empty for a program that doesn't say.
+    file: String,
+}
+
+/// A finished file of the Downloads folder.
+#[derive(Clone)]
+pub struct Done {
+    pub name: String,
+    pub size: u64,
+    pub when: String,
+    /// The website it came from, as the browser has written it to the file.
+    pub source: String,
+}
+
+type SteamNow = Option<(String, Now, f32)>;
+static STEAM: Mutex<SteamNow> = Mutex::new(None);
+static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+/// Bytes per second, the newest last; at most a minute.
+static SPEEDS: Mutex<std::collections::VecDeque<f32>> = Mutex::new(std::collections::VecDeque::new());
+const MOST_DONE: usize = 8;
+
+fn note_speed(v: f64) {
+    let mut s = SPEEDS.lock().unwrap_or_else(|e| e.into_inner());
+    s.push_back(v as f32);
+    while s.len() > 60 {
+        s.pop_front();
+    }
+}
+
+/// What runs now, and the speed of the last minute. UI thread.
+pub fn running() -> (Vec<Run>, Vec<f32>) {
+    let mut out = Vec::new();
+    let all = super::compat::all_progress();
+    if let Some(n) = NOW.lock().ok().and_then(|g| g.clone()) {
+        let by = all.iter().find(|(h, ..)| LOADERS.contains(&owner(*h).0.as_str())).map(|(h, _, v)| (owner(*h).1, *v));
+        let part = by.as_ref().map(|b| b.1);
+        let name = match (n.count, n.name.is_empty()) {
+            (1, true) => crate::lang::tr("Download").into_owned(),
+            (1, false) => n.name.clone(),
+            (c, _) => crate::lang::tr(&format!("{c} downloads")).into_owned(),
+        };
+        let line = if n.paused { crate::lang::tr("Paused").into_owned() } else { line(&n, part) };
+        out.push(Run { name, line, part, speed: n.speed, paused: n.paused, source: by.map(|b| b.0).unwrap_or_default(), file: n.file });
+    }
+    if let Some((name, n, part)) = STEAM.lock().ok().and_then(|g| g.clone()) {
+        let line = if n.paused { crate::lang::tr("Paused").into_owned() } else { line(&n, Some(part)) };
+        out.push(Run { name, line, part: Some(part), speed: n.speed, paused: n.paused, source: "Steam".into(), file: String::new() });
+    }
+    for (h, st, v) in all.into_iter().filter(|(_, _, v)| *v < 1.0) {
+        let (exe, name) = owner(h);
+        if exe.is_empty() || exe.starts_with("aether") || exe.starts_with("steam") || LOADERS.contains(&exe.as_str()) {
+            continue;
+        }
+        let paused = st == super::compat::TBPF_PAUSED;
+        let line = crate::lang::tr(if paused { "Paused" } else { "In progress" }).into_owned();
+        out.push(Run { name, line, part: Some(v), speed: 0.0, paused, source: String::new(), file: String::new() });
+    }
+    let speeds = if out.is_empty() { Vec::new() } else { SPEEDS.lock().map(|s| s.iter().copied().collect()).unwrap_or_default() };
+    (out, speeds)
+}
+
+pub fn finished() -> Vec<Done> {
+    DONE.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+/// The website in the mark that browsers put on a file (`[ZoneTransfer]`): only its name, never the whole address.
+pub fn source_of(mark: &str) -> String {
+    let of = |key: &str| mark.lines().find_map(|l| l.trim().strip_prefix(key));
+    let Some(url) = of("ReferrerUrl=").or_else(|| of("HostUrl=")) else { return String::new() };
+    let host = url.split_once("://").map_or("", |(_, r)| r).split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host).split(':').next().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+fn age(t: std::time::SystemTime) -> String {
+    let min = t.elapsed().map_or(0, |d| d.as_secs() / 60);
+    let s = match min {
+        0 => "just now".to_string(),
+        1..=59 => format!("{min}m ago"),
+        60..=1439 => format!("{}h ago", min / 60),
+        1440..=2879 => "Yesterday".to_string(),
+        _ => format!("{} days ago", min / 1440),
+    };
+    crate::lang::tr(&s).into_owned()
+}
+
+/// Read the newest finished files in the background; the notch is drawn again when they are known.
+pub fn look_finished() {
+    let _ = std::thread::Builder::new().name("downloads-done".into()).spawn(|| {
+        let Some(dir) = folder() else { return };
+        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        let mut all: Vec<(std::time::SystemTime, String, u64)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok().filter(|m| m.is_file())?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let hidden = m.file_attributes() & 2 != 0 || crate::downloads::unfinished(&name);
+                (!hidden).then_some((m.modified().ok()?, name, m.len()))
+            })
+            .collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0));
+        let out = all
+            .into_iter()
+            .take(MOST_DONE)
+            .map(|(t, name, size)| {
+                let mark = std::fs::read(format!("{}:Zone.Identifier", dir.join(&name).display())).unwrap_or_default();
+                Done { source: source_of(&String::from_utf8_lossy(&mark)), when: age(t), name, size }
+            })
+            .collect();
+        put(&DONE, out);
+        super::island_host::redraw();
+    });
+}
+
+fn show_file(p: &std::path::Path) {
+    let files = crate::ini::install_dir().join("aetherfiles.exe");
+    let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
+    super::hotkeys::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);
+}
+
+pub fn open_finished(i: usize, show: bool) {
+    let (Some(dir), Some(d)) = (folder(), finished().into_iter().nth(i)) else { return };
+    let p = dir.join(&d.name);
+    if show {
+        show_file(&p);
+    } else {
+        super::hotkeys::start_aside(&p.to_string_lossy(), None, Some(dir.to_string_lossy().into_owned()));
+    }
+}
+
+pub fn show_running(i: usize) {
+    let Some(r) = running().0.into_iter().nth(i) else { return };
+    match folder().filter(|_| !r.file.is_empty()) {
+        Some(d) => show_file(&d.join(&r.file)),
+        None if r.source == "Steam" => super::hotkeys::start_aside("steam://open/downloads", None, None),
+        None => {}
+    }
+}
+
+/// Made-up downloads for the preview pictures.
+#[cfg(debug_assertions)]
+pub fn sample() {
+    put(&NOW, Some(Now { count: 1, name: "Annual report with all pictures 2026.pdf".into(), file: "x.part".into(), size: 412 << 20, speed: 11.4e6, paused: false }));
+    put(&STEAM, Some(("Stardew Valley".into(), Now { count: 1, size: 310 << 20, speed: 6.2e6, ..Default::default() }, 0.62)));
+    for i in 0..60 {
+        note_speed(9.0e6 + 6.0e6 * (i as f64 / 7.0).sin() + 2.0e6 * (i as f64 / 2.3).cos());
+    }
+    let d = |name: &str, size: u64, when: &str, source: &str| Done { name: name.into(), size, when: when.into(), source: source.into() };
+    put(&DONE, vec![d("holiday-photos.zip", 96 << 20, "12m ago", "drive.example.com"), d("Invoice 2026-12.pdf", 214 << 10, "3h ago", "mail.example.org"), d("setup-tool-x64.exe", 41 << 20, "Yesterday", "example.net"), d("notes.docx", 88 << 10, "4 days ago", "")]);
+}
+
+pub fn open_folder() {
+    if let Some(d) = folder() {
+        super::core_c3b::open_folder_window(&d.to_string_lossy());
     }
 }
 
