@@ -2,6 +2,7 @@
 //! can be deleted from here.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -12,6 +13,75 @@ pub struct Node {
     pub folder: bool,
     /// Largest first. What is too small to see is counted in the folder but not listed.
     pub kids: Vec<Node>,
+}
+
+/// Files with the same ending.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kind {
+    pub ext: String,
+    pub bytes: u64,
+    pub files: u64,
+}
+
+/// Everything one reading brings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub root: Node,
+    /// The largest files, wherever they are.
+    pub big: Vec<(u64, String)>,
+    pub kinds: Vec<Kind>,
+    /// Files of the same size, which may be the same file twice (twins.rs).
+    pub same: Vec<(u64, Vec<String>)>,
+}
+
+/// What is noted on the way: only the largest files, and sums.
+#[derive(Default)]
+struct Bag {
+    big: std::collections::BinaryHeap<std::cmp::Reverse<(u64, String)>>,
+    kinds: std::collections::HashMap<String, (u64, u64)>,
+    same: std::collections::HashMap<u64, Vec<String>>,
+}
+
+/// So many of the largest files are kept.
+pub const BIGGEST: usize = 3000;
+
+impl Bag {
+    fn add(&mut self, dir: &Path, files: &[Node]) {
+        for f in files {
+            let ext = f.name.rsplit_once('.').map_or("", |e| e.1);
+            // Endings that are really numbers or random names would fill the list.
+            let ext = if ext.len() <= 12 && !ext.contains(' ') { ext.to_lowercase() } else { String::new() };
+            let k = self.kinds.entry(ext).or_default();
+            (k.0, k.1) = (k.0 + f.bytes, k.1 + 1);
+            if f.bytes >= super::twins::SMALLEST {
+                let p = dir.join(&f.name).to_string_lossy().into_owned();
+                if !super::twins::theirs(&p) {
+                    self.same.entry(f.bytes).or_default().push(p);
+                }
+            }
+            if self.big.len() < BIGGEST || self.big.peek().is_some_and(|s| s.0 .0 < f.bytes) {
+                self.big.push(std::cmp::Reverse((f.bytes, dir.join(&f.name).to_string_lossy().into_owned())));
+                if self.big.len() > BIGGEST {
+                    self.big.pop();
+                }
+            }
+        }
+    }
+    fn join(&mut self, other: Self) {
+        for s in other.big {
+            self.big.push(s);
+            if self.big.len() > BIGGEST {
+                self.big.pop();
+            }
+        }
+        for (e, v) in other.kinds {
+            let k = self.kinds.entry(e).or_default();
+            (k.0, k.1) = (k.0 + v.0, k.1 + v.1);
+        }
+        for (b, p) in other.same {
+            self.same.entry(b).or_default().extend(p);
+        }
+    }
 }
 
 /// Seen so far, for the text while reading.
@@ -26,67 +96,72 @@ const DEEPEST: usize = 60;
 /// Read everything below `dir`. `goes_on` says no when another drive was chosen meanwhile. Links to other places are
 /// skipped, otherwise a folder would be counted twice or without end.
 pub fn read(dir: &Path, goes_on: &(dyn Fn() -> bool + Sync)) -> Node {
+    read_all(dir, goes_on).root
+}
+
+/// The same with the largest files and the kinds of files.
+pub fn read_all(dir: &Path, goes_on: &(dyn Fn() -> bool + Sync)) -> Found {
     BYTES.store(0, Ordering::Relaxed);
-    let (mut top, dirs) = list(dir);
-    // The folders of the first level are shared between a few threads: the disk is quick, waiting for it is not.
-    let next = AtomicUsize::new(0);
-    let done = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..3 {
-            s.spawn(|| {
-                // Reading a whole disk must not slow down what the user is doing.
-                // SAFETY: only changes this thread.
-                unsafe {
-                    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-                }
-                while let Some(d) = dirs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let n = below(&dir.join(d), d.clone(), 1, goes_on);
-                    done.lock().unwrap_or_else(|e| e.into_inner()).push(n);
-                }
-            });
+    // A folder whose entries are known, while the ones below it are still being read.
+    struct Open {
+        up: Option<Arc<Open>>,
+        node: Mutex<Node>,
+        left: AtomicUsize,
+    }
+    let ready = Mutex::new(Node::default());
+    // The last one below a folder closes it, and perhaps the ones above it as well.
+    let close = |mut o: Arc<Open>| loop {
+        let mut n = std::mem::take(&mut *o.node.lock().unwrap_or_else(|e| e.into_inner()));
+        finish(&mut n);
+        let Some(up) = o.up.clone() else {
+            *ready.lock().unwrap_or_else(|e| e.into_inner()) = n;
+            return;
+        };
+        up.node.lock().unwrap_or_else(|e| e.into_inner()).kids.push(n);
+        if up.left.fetch_sub(1, Ordering::AcqRel) > 1 {
+            return;
         }
+        o = up;
+    };
+    let start = vec![(dir.to_path_buf(), String::new(), 0usize, None::<Arc<Open>>)];
+    let bags = super::walk::pool(start, &Bag::default, &|(dir, name, depth, up): (PathBuf, String, usize, Option<Arc<Open>>), bag: &mut Bag, more| {
+        let (mut n, dirs) = if goes_on() && depth < DEEPEST { list(&dir) } else { Default::default() };
+        bag.add(&dir, &n.kids);
+        BYTES.fetch_add(n.kids.iter().map(|k| k.bytes).sum(), Ordering::Relaxed);
+        (n.name, n.folder) = (name, true);
+        let o = Arc::new(Open { up, node: Mutex::new(n), left: AtomicUsize::new(dirs.len()) });
+        if dirs.is_empty() {
+            return close(o);
+        }
+        more.extend(dirs.into_iter().map(|d| (dir.join(&d), d, depth + 1, Some(Arc::clone(&o)))));
     });
-    top.kids.extend(done.into_inner().unwrap_or_default());
-    finish(&mut top);
+    let mut top = ready.into_inner().unwrap_or_default();
     top.name = dir.to_string_lossy().into_owned();
-    top
+    let mut bag = Bag::default();
+    bags.into_iter().for_each(|b| bag.join(b));
+    let mut big: Vec<(u64, String)> = bag.big.into_iter().map(|r| r.0).collect();
+    big.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut kinds: Vec<Kind> = bag.kinds.into_iter().map(|(ext, (bytes, files))| Kind { ext, bytes, files }).collect();
+    kinds.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.ext.cmp(&b.ext)));
+    let mut same: Vec<(u64, Vec<String>)> = bag.same.into_iter().filter(|s| s.1.len() > 1).collect();
+    same.sort_by_key(|s| std::cmp::Reverse(s.0 * (s.1.len() as u64 - 1)));
+    Found { root: top, big, kinds, same }
 }
 
 /// The files directly in `dir`, and the names of its folders.
 fn list(dir: &Path) -> (Node, Vec<String>) {
-    use std::os::windows::fs::MetadataExt;
-    const LINK: u32 = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT
-    const ONLINE: u32 = 0x40_0000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: in the cloud, takes no room here
     let mut n = Node { folder: true, ..Default::default() };
     let mut dirs = Vec::new();
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        // On Windows this comes with the listing and opens no file.
-        let Ok(m) = e.metadata() else { continue };
-        let name = e.file_name().to_string_lossy().into_owned();
-        let a = m.file_attributes();
-        if m.is_dir() {
-            if a & LINK == 0 || a & ONLINE != 0 {
-                dirs.push(name);
+    super::walk::list(dir, &mut |e| {
+        if e.folder {
+            if !e.link {
+                dirs.push(e.name);
             }
-        } else if a & ONLINE == 0 {
-            n.kids.push(Node { name, bytes: m.len(), files: 1, ..Default::default() });
+        } else if !e.online {
+            n.kids.push(Node { name: e.name, bytes: e.bytes, files: 1, ..Default::default() });
         }
-    }
+    });
     (n, dirs)
-}
-
-fn below(dir: &Path, name: String, depth: usize, goes_on: &(dyn Fn() -> bool + Sync)) -> Node {
-    let (mut n, dirs) = if goes_on() && depth < DEEPEST { list(dir) } else { Default::default() };
-    BYTES.fetch_add(n.kids.iter().map(|k| k.bytes).sum(), Ordering::Relaxed);
-    for d in dirs {
-        let k = below(&dir.join(&d), d, depth + 1, goes_on);
-        n.kids.push(k);
-    }
-    n.name = name;
-    n.folder = true;
-    finish(&mut n);
-    n
 }
 
 /// Add up, sort, and forget what is too small.
@@ -168,6 +243,15 @@ pub fn boxes(sizes: &[u64], r: Area) -> Vec<Area> {
         i += n;
     }
     out
+}
+
+/// The color of an entry: a folder has the one of what is largest inside, so videos look like videos from outside, too.
+pub fn tone(n: &Node) -> (u8, u8, u8) {
+    let mut at = n;
+    while let Some(k) = at.kids.first().filter(|_| at.folder) {
+        at = k;
+    }
+    hue(&at.name, at.folder)
 }
 
 /// Kinds of files, so that the map says something at a glance: a hue for each.

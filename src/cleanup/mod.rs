@@ -2,8 +2,12 @@
 //! Replaces Windows `cleanmgr.exe` and Storage usage with a Win11 Mica UI, live background scan,
 //! mandatory confirmation modal before any deletion, and drive storage breakdown.
 
+pub mod disk;
+pub mod growth;
 pub mod map;
 pub mod scan;
+pub mod twins;
+mod walk;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -29,11 +33,17 @@ use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, w
 use crate::wide::{pcw, to_wide_z};
 use scan::{CleanCategory, CleanReport, DriveInfo, StorageBucket};
 
+/// A finished reading: its number, what was found, and what changed since the earlier one.
+type MapRead = (u64, map::Found, (Option<u64>, Vec<growth::Change>));
+
+const SCANNING: &str = "Scanning drive...";
 const CLASS: &str = "AetherRSCleanup";
 const WM_SCAN_CATS: u32 = WM_APP + 1;
 const WM_SCAN_STORAGE: u32 = WM_APP + 2;
 const WM_CLEAN_DONE: u32 = WM_APP + 3;
 const WM_MAP: u32 = WM_APP + 4;
+/// Equal files were found, or moved.
+const WM_TWINS: u32 = WM_APP + 5;
 /// While the disk is read, the number in the text goes on.
 const T_MAP: usize = 7;
 /// Reading of the map with this number may go on.
@@ -48,14 +58,14 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tab {
     Cleanup,
     Storage,
     Map,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     None,
     Drive(usize),
@@ -66,6 +76,17 @@ enum Hit {
     MapBox(usize),
     MapUp,
     MapShow,
+    /// The other ways to look at the disk: which one, a row, forget the search, choose a folder.
+    DiskView(disk::View),
+    DiskRow(usize),
+    DiskClear,
+    DiskPick,
+    DiskSave,
+    /// Equal files: the tick of a row, choose all extra copies or none, move the chosen ones.
+    TwinMark(usize),
+    TwinsExtra,
+    TwinsNone,
+    TwinsGo,
     SelectAll,
     SelectNone,
     Rescan,
@@ -99,6 +120,8 @@ struct AppState {
     scanning: bool,
     cleaning: bool,
     confirm_open: bool,
+    /// The categories this window was opened with, when it goes on as administrator.
+    select: Option<Vec<String>>,
     status: String,
     scroll: f32,
     hover: Hit,
@@ -113,7 +136,19 @@ struct AppState {
     map: Option<map::Node>,
     map_drive: Option<usize>,
     map_way: Vec<usize>,
-    map_out: Arc<Mutex<Option<(u64, map::Node)>>>,
+    big: Vec<(u64, String)>,
+    kinds: Vec<map::Kind>,
+    /// When the earlier reading was, and what changed since then.
+    grown: (Option<u64>, Vec<growth::Change>),
+    disk: disk::DiskView,
+    /// Files of the same size, then the equal ones among them. None = not compared yet.
+    same: Vec<(u64, Vec<String>)>,
+    twins: Option<Vec<twins::Group>>,
+    twins_busy: bool,
+    recycling: bool,
+    twins_out: Arc<Mutex<Option<(u64, Vec<twins::Group>)>>>,
+    gone_out: Arc<Mutex<Option<(u64, u64)>>>,
+    map_out: Arc<Mutex<Option<MapRead>>>,
     tracking: bool,
     msg_settings: u32,
 }
@@ -144,7 +179,7 @@ impl AppState {
         self.scan_gen += 1;
         let gen = self.scan_gen;
         self.scanning = true;
-        self.status = "Scanning drive...".into();
+        self.status = SCANNING.into();
         let drive = self.drives[self.drive_idx].clone();
         let sandbox = self.sandbox.clone();
         let cats_out = Arc::clone(&self.cats_out);
@@ -210,14 +245,21 @@ impl AppState {
         self.map_drive = Some(self.drive_idx);
         self.map = None;
         self.map_way.clear();
+        (self.big, self.kinds, self.grown) = Default::default();
+        (self.same, self.twins, self.twins_busy) = Default::default();
+        self.disk.said.clear();
+        self.disk.open.clear();
+        self.disk.rows = None;
+        self.disk.top = 0.0;
         let gen = MAP_GEN.fetch_add(1, SeqCst) + 1;
-        let root = self.sandbox.clone().unwrap_or_else(|| PathBuf::from(&d.root));
+        let root = self.sandbox.clone().or_else(|| self.disk.folder.clone()).unwrap_or_else(|| PathBuf::from(&d.root));
         let (out, raw) = (Arc::clone(&self.map_out), self.hwnd.0 as usize);
         std::thread::spawn(move || {
-            let n = map::read(&root, &|| MAP_GEN.load(SeqCst) == gen);
+            let n = map::read_all(&root, &|| MAP_GEN.load(SeqCst) == gen);
             if MAP_GEN.load(SeqCst) == gen {
+                let grown = growth::follow(&root, &n.root);
                 if let Ok(mut g) = out.lock() {
-                    *g = Some((gen, n));
+                    *g = Some((gen, n, grown));
                 }
                 // SAFETY: a window that is gone makes the call fail.
                 let _ = unsafe { PostMessageW(Some(HWND(raw as *mut _)), WM_MAP, WPARAM(0), LPARAM(0)) };
@@ -275,7 +317,7 @@ impl AppState {
             if w < 2.0 || h < 2.0 {
                 continue;
             }
-            let (cr, cg, cb) = map::hue(&k.name, k.folder);
+            let (cr, cg, cb) = map::tone(k);
             c.fill(q, 5.0_f32.min(w * 0.25).min(h * 0.25), rgba(cr, cg, cb, if self.hover == Hit::MapBox(i) { 1.0 } else { 0.82 }));
             let white = rgba(255, 255, 255, 1.0);
             if w > 62.0 && h > 24.0 {
@@ -326,19 +368,19 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit(hdc);
+            c.blit_with(hdc, &self.hits);
         });
     }
 
     fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
-        c.clear_transparent();
+        c.backdrop(self.dark);
         self.hits.clear();
 
         let dark = self.dark;
         let text = if dark { rgba(244, 244, 246, 1.0) } else { rgba(24, 24, 28, 1.0) };
         let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(40, 40, 46, 0.72) } else { rgba(255, 255, 255, 0.82) };
+        let card = if dark { rgba(255, 255, 255, 0.055) } else { rgba(255, 255, 255, 0.82) };
         let row_hov = if dark { rgba(255, 255, 255, 0.06) } else { rgba(0, 0, 0, 0.04) };
         let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
@@ -412,9 +454,12 @@ impl AppState {
 
         // Tabs: Disk Cleanup | Storage
         let tab_y = 122.0f32;
-        for (idx, (t, label)) in [(Tab::Cleanup, "Disk Cleanup"), (Tab::Storage, "Storage Usage"), (Tab::Map, "Disk map")].into_iter().enumerate() {
-            let left = pad + idx as f32 * 136.0;
-            let r = Rect { left, top: tab_y, right: left + 128.0, bottom: tab_y + 32.0 };
+        // As wide as their words, which are longer in some languages.
+        let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 24.0).max(least);
+        let mut left = pad;
+        for (t, label) in [(Tab::Cleanup, "Disk Cleanup"), (Tab::Storage, "Storage Usage"), (Tab::Map, "Disk map")] {
+            let r = Rect { left, top: tab_y, right: left + wide(label, 104.0), bottom: tab_y + 32.0 };
+            left = r.right + 6.0;
             let active = self.tab == t;
             if active || self.hover == Hit::Tab(t) {
                 c.fill(r, 6.0, if active { btn_hov } else { row_hov });
@@ -427,20 +472,21 @@ impl AppState {
         }
 
         // Right-aligned toolbar actions on tab row.
-        let rescan_r = Rect { left: self.w - pad - 96.0, top: tab_y, right: self.w - pad, bottom: tab_y + 30.0 };
+        let rescan = if self.scanning { "Scanning..." } else { "Re-scan" };
+        let rescan_r = Rect { left: self.w - pad - wide(rescan, 84.0), top: tab_y, right: self.w - pad, bottom: tab_y + 30.0 };
         c.fill(rescan_r, 6.0, if self.hover == Hit::Rescan { btn_hov } else { btn_bg });
         c.stroke(rescan_r, 6.0, border, 1.0);
-        c.text(if self.scanning { "Scanning..." } else { "Re-scan" }, &f_btn, rescan_r, text);
+        c.text(rescan, &f_btn, rescan_r, text);
         self.hits.push((rescan_r, Hit::Rescan));
 
         if self.tab == Tab::Cleanup {
-            let none_r = Rect { left: rescan_r.left - 82.0, top: tab_y, right: rescan_r.left - 8.0, bottom: tab_y + 30.0 };
+            let none_r = Rect { left: rescan_r.left - 8.0 - wide("Select none", 70.0), top: tab_y, right: rescan_r.left - 8.0, bottom: tab_y + 30.0 };
             c.fill(none_r, 6.0, if self.hover == Hit::SelectNone { btn_hov } else { btn_bg });
             c.stroke(none_r, 6.0, border, 1.0);
-            c.text("Clear", &f_btn, none_r, text);
+            c.text("Select none", &f_btn, none_r, text);
             self.hits.push((none_r, Hit::SelectNone));
 
-            let all_r = Rect { left: none_r.left - 96.0, top: tab_y, right: none_r.left - 8.0, bottom: tab_y + 30.0 };
+            let all_r = Rect { left: none_r.left - 8.0 - wide("Select all", 84.0), top: tab_y, right: none_r.left - 8.0, bottom: tab_y + 30.0 };
             c.fill(all_r, 6.0, if self.hover == Hit::SelectAll { btn_hov } else { btn_bg });
             c.stroke(all_r, 6.0, border, 1.0);
             c.text("Select all", &f_btn, all_r, text);
@@ -454,9 +500,9 @@ impl AppState {
         c.set_clip(Some(list_r));
 
         match self.tab {
-            Tab::Map => self.paint_map(c, list_r, text, sub, (btn_bg, btn_hov)),
+            Tab::Map => self.paint_disk(c, list_r, text, sub, (btn_bg, btn_hov)),
             Tab::Cleanup => {
-                let mut y = list_r.top + 8.0 - self.scroll;
+                let mut y = list_r.top + 8.0 - c.glide(1, self.scroll);
                 for (i, cat) in self.cats.iter().enumerate() {
                     let rr = Rect { left: list_r.left + 8.0, top: y, right: list_r.right - 14.0, bottom: y + 54.0 };
                     if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
@@ -491,7 +537,7 @@ impl AppState {
                 }
             }
             Tab::Storage => {
-                let mut y = list_r.top + 14.0 - self.scroll;
+                let mut y = list_r.top + 14.0 - c.glide(1, self.scroll);
                 // Segmented color bar for storage categories
                 let seg_r = Rect { left: list_r.left + 16.0, top: y, right: list_r.right - 16.0, bottom: y + 18.0 };
                 c.fill(seg_r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) });
@@ -537,6 +583,9 @@ impl AppState {
         }
         c.set_clip(None);
 
+        if self.tab == Tab::Map {
+            return; // nothing can be deleted there
+        }
         // Footer bar: status + Clean up selected button
         let (sel_bytes, sel_files, sel_count) = self.selected_totals();
         let footer_msg = if !self.status.is_empty() {
@@ -576,7 +625,7 @@ impl AppState {
             let mx = (self.w - mw) * 0.5;
             let my = (self.h - mh) * 0.5;
             let mr = Rect { left: mx, top: my, right: mx + mw, bottom: my + mh };
-            c.fill(mr, 10.0, if dark { rgba(38, 38, 44, 0.98) } else { rgba(250, 250, 252, 0.98) });
+            c.fill(mr, 10.0, if dark { crate::aether_settings::canvas::tint(true, 0.09) } else { rgba(250, 250, 252, 0.98) });
             c.stroke(mr, 10.0, border, 1.2);
 
             c.text(
@@ -631,10 +680,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
         STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
@@ -654,7 +703,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.w = (pw / st.scale).max(1.0);
                     st.h = (ph / st.scale).max(1.0);
                     st.scroll = st.scroll.clamp(0.0, st.max_scroll());
@@ -667,7 +716,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.scale = (dpi.max(96) as f32) / 96.0;
                 }
             });
@@ -676,17 +725,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_GETMINMAXINFO => {
-            let mmi = &mut *(lp.0 as *mut MINMAXINFO);
-            let s = STATE.with(|c| c.borrow().as_ref().map_or(1.0, |st| st.scale));
-            mmi.ptMinTrackSize.x = (660.0 * s).round() as i32;
-            mmi.ptMinTrackSize.y = (480.0 * s).round() as i32;
+            crate::app_frame::keep_min_size(h, lp, 780.0, 480.0);
             return LRESULT(0);
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.paint(hdc);
                 }
             });
@@ -695,13 +741,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_SCAN_CATS => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let payload = st.cats_out.lock().ok().and_then(|mut g| g.take());
                     if let Some(p) = payload {
                         if p.gen == st.scan_gen {
-                            st.cats = p.cats;
+                            // What was chosen stays chosen; at first it is what the window was opened with.
+                            let before = std::mem::replace(&mut st.cats, p.cats);
+                            for c in &mut st.cats {
+                                if let Some(b) = before.iter().find(|b| b.id == c.id) {
+                                    c.checked = b.checked;
+                                } else if let Some(all) = &st.select {
+                                    c.checked = all.iter().any(|s| s == c.id);
+                                }
+                            }
                             st.scanning = false;
-                            st.status.clear();
+                            if st.status == SCANNING {
+                                st.status.clear();
+                            }
                             st.scroll = 0.0;
                             let _ = InvalidateRect(Some(h), None, false);
                         }
@@ -712,7 +768,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_SCAN_STORAGE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let payload = st.storage_out.lock().ok().and_then(|mut g| g.take());
                     if let Some(p) = payload {
                         if p.gen == st.scan_gen {
@@ -727,10 +783,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MAP => {
             let _ = KillTimer(Some(h), T_MAP);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let got = st.map_out.lock().ok().and_then(|mut g| g.take());
-                    if let Some((_, n)) = got.filter(|g| g.0 == MAP_GEN.load(std::sync::atomic::Ordering::SeqCst)) {
-                        st.map = Some(n);
+                    if let Some((_, n, grown)) = got.filter(|g| g.0 == MAP_GEN.load(std::sync::atomic::Ordering::SeqCst)) {
+                        (st.map, st.big, st.kinds, st.grown, st.same) = (Some(n.root), n.big, n.kinds, grown, n.same);
+                        st.start_twins();
+                    }
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_TWINS => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.twins_news();
+                    if !st.twins_busy && st.map.is_some() {
+                        let _ = KillTimer(Some(h), T_MAP);
                     }
                 }
             });
@@ -743,20 +812,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_CLEAN_DONE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.cleaning = false;
                     let rep = st.clean_out.lock().ok().and_then(|mut g| g.take());
                     if let Some(r) = rep {
                         let prefix = if r.dry_run { "Dry run complete: would free" } else { "Freed" };
                         let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", r.skipped_files) } else { String::new() };
                         st.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), r.deleted_files);
+                        if let Some((_, now)) = r.free {
+                            st.status += &format!(" \u{b7} {} free now", scan::fmt_bytes(now));
+                        }
                     }
                     st.drives = scan::list_drives();
                     if st.drive_idx >= st.drives.len() {
                         st.drive_idx = 0;
                     }
                     if !st.dry_run {
+                        // The report stays while the list is measured again.
+                        let said = std::mem::take(&mut st.status);
                         st.start_scan();
+                        st.status = said;
                     }
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -766,7 +841,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEMOVE => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if !st.tracking {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -788,7 +863,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSELEAVE => {
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     if st.hover != Hit::None {
                         st.hover = Hit::None;
@@ -801,8 +876,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    if !st.confirm_open {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if st.tab == Tab::Map {
+                        st.disk.top = (st.disk.top - delta * 68.0).max(0.0); // the end is known when drawing
+                        let _ = InvalidateRect(Some(h), None, false);
+                    } else if !st.confirm_open {
                         st.scroll = (st.scroll - delta * 48.0).clamp(0.0, st.max_scroll());
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -813,15 +891,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             let mut open_path: Option<PathBuf> = None;
+            let mut reveal: Option<PathBuf> = None;
+            let mut pick = false;
+            let mut save = None;
+            let mut rights: Option<String> = None;
+            let mut ask = None;
             STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     match st.hit_at(px / st.scale, py / st.scale) {
                         Hit::Drive(i) => {
-                            if i != st.drive_idx && i < st.drives.len() {
+                            if (i != st.drive_idx || st.disk.folder.is_some()) && i < st.drives.len() {
                                 st.drive_idx = i;
+                                st.disk.folder = None;
                                 st.start_scan();
                                 if st.tab == Tab::Map {
-                                    st.start_map(false);
+                                    st.start_map(true);
                                 }
                             }
                         }
@@ -855,7 +939,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                         Hit::Rescan if st.tab == Tab::Map => st.start_map(true),
                         h @ (Hit::MapBox(_) | Hit::MapUp | Hit::MapShow) => st.map_click(h),
+                        Hit::DiskPick => pick = true,
+                        Hit::DiskSave => save = st.disk_table(),
+                        Hit::TwinsGo => ask = st.twins_question(),
+                        h @ (Hit::DiskView(_) | Hit::DiskRow(_) | Hit::DiskClear | Hit::TwinMark(_) | Hit::TwinsExtra | Hit::TwinsNone) => reveal = st.disk_click(h),
                         Hit::Rescan => st.start_scan(),
+                        // Some places belong to Windows: this window goes on as administrator.
+                        Hit::CleanBtn if st.sandbox.is_none() && st.cats.iter().any(|c| c.checked && c.needs_admin && c.files > 0) && !crate::taskmgr::actions::is_admin() => {
+                            let ids: Vec<&str> = st.cats.iter().filter(|c| c.checked).map(|c| c.id).collect();
+                            let drive = st.drives.get(st.drive_idx).map_or("C", |d| &d.root[..1]);
+                            rights = Some(format!("--drive={drive} --select={}", ids.join(",")));
+                        }
                         Hit::CleanBtn => {
                             st.confirm_open = true;
                             st.hover = Hit::None;
@@ -870,6 +964,54 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
+            if let (Some(args), Ok(exe)) = (rights, std::env::current_exe()) {
+                let (f, a) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(&args));
+                // Windows asks for permission itself. The new window takes the place of this one.
+                if ShellExecuteW(Some(h), windows::core::w!("runas"), pcw(&f), pcw(&a), PCWSTR::null(), SW_SHOWNORMAL).0 as usize > 32 {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                } else {
+                    STATE.with(|c| {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                            st.cats.iter_mut().filter(|c| c.needs_admin).for_each(|c| c.checked = false);
+                            st.status = "Permission was not given. What needs it is left out now.".into();
+                        }
+                    });
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            }
+            if let Some(p) = reveal {
+                let _ = crate::agent::actions::reveal(&[p.to_string_lossy().into_owned()]);
+            }
+            if let Some(q) = ask {
+                let (a, b) = (to_wide_z(&crate::lang::tr(&q)), to_wide_z(&crate::lang::tr("Disk Cleanup")));
+                if crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    STATE.with(|c| {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                            st.recycle_twins();
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    });
+                }
+            }
+            if let Some((name, table)) = save {
+                if let Some(p) = crate::admin::save_dialog(h, &name) {
+                    if std::fs::write(&p, table).is_err() {
+                        let (a, b) = (to_wide_z(&crate::lang::tr("The file could not be written")), to_wide_z(&crate::lang::tr("Disk Cleanup")));
+                        let _ = crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OK);
+                    }
+                }
+            }
+            if pick {
+                if let Some(p) = crate::aether_settings::model::proc_ctrl::pick_folder(&crate::lang::tr("Choose a folder"), "") {
+                    STATE.with(|c| {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                            st.disk.folder = Some(p.into());
+                            st.start_map(true);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    });
+                }
+            }
             if let Some(p) = open_path {
                 let files_exe = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
                 if files_exe.is_file() {
@@ -881,11 +1023,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
+        WM_CHAR => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if char::from_u32(wp.0 as u32).is_some_and(|k| st.disk_type(k)) {
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             if vk == VK_ESCAPE.0 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if st.confirm_open {
                             st.confirm_open = false;
                             let _ = InvalidateRect(Some(h), None, false);
@@ -895,7 +1047,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             } else if vk == VK_F5.0 {
                 STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if !st.confirm_open {
                             st.start_scan();
                             let _ = InvalidateRect(Some(h), None, false);
@@ -928,6 +1080,7 @@ pub fn run() -> i32 {
     let mut want_drive: Option<String> = None;
     let mut dry_run = false;
     let mut sandbox: Option<PathBuf> = None;
+    let mut select: Option<Vec<String>> = None;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut ai = 0;
     while ai < args.len() {
@@ -938,6 +1091,8 @@ pub fn run() -> i32 {
             dry_run = true;
         } else if let Some(sb) = a.strip_prefix("--sandbox=") {
             sandbox = Some(PathBuf::from(sb));
+        } else if let Some(s) = a.strip_prefix("--select=") {
+            select = Some(s.split(',').map(str::to_string).collect());
         } else if let Some(dr) = a.strip_prefix("--drive=") {
             want_drive = Some(dr.to_ascii_uppercase());
         } else if (a.eq_ignore_ascii_case("/d") || a.eq_ignore_ascii_case("-d")) && ai + 1 < args.len() {
@@ -951,7 +1106,7 @@ pub fn run() -> i32 {
     let cls_w = to_wide_z(CLASS);
 
     // Single instance (skip when --sandbox is passed for isolated tests).
-    if sandbox.is_none() {
+    if sandbox.is_none() && select.is_none() {
         if let Ok(prev) = unsafe { FindWindowW(pcw(&cls_w), PCWSTR::null()) } {
             if !prev.0.is_null() {
                 unsafe {
@@ -1036,6 +1191,7 @@ pub fn run() -> i32 {
         scanning: false,
         cleaning: false,
         confirm_open: false,
+        select,
         status: String::new(),
         scroll: 0.0,
         hover: Hit::None,
@@ -1049,6 +1205,16 @@ pub fn run() -> i32 {
         map: None,
         map_drive: None,
         map_way: Vec::new(),
+        big: Vec::new(),
+        kinds: Vec::new(),
+        grown: Default::default(),
+        disk: disk::DiskView::default(),
+        same: Vec::new(),
+        twins: None,
+        twins_busy: false,
+        recycling: false,
+        twins_out: Arc::new(Mutex::new(None)),
+        gone_out: Arc::new(Mutex::new(None)),
         map_out: Arc::new(Mutex::new(None)),
         tracking: false,
         msg_settings: settings_msg(),
@@ -1056,6 +1222,7 @@ pub fn run() -> i32 {
     st.start_scan();
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
+    crate::app_frame::follow_title(hwnd, "Disk Cleanup");
     if !restore_window(hwnd, "CleanupWindow") {
         crate::app_frame::show_first(hwnd);
     }

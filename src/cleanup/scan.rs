@@ -11,6 +11,7 @@ use windows::Win32::UI::Shell::{
     SHERB_NOSOUND, SHQUERYRBINFO,
 };
 
+use super::walk::{self, Entry};
 use crate::wide::{pcw, to_wide_z};
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -63,6 +64,8 @@ pub struct CleanReport {
     pub deleted_files: u64,
     pub skipped_files: u64,
     pub dry_run: bool,
+    /// Free room on the drive before and after, asked from Windows.
+    pub free: Option<(u64, u64)>,
 }
 
 /// Format a byte count cleanly ("0 B", "12.4 KB", "348.2 MB", "14.8 GB").
@@ -123,54 +126,47 @@ fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty())
 }
 
-fn dir_size_limited(root: &Path, max_entries: usize) -> (u64, u64) {
-    if !root.is_dir() {
-        return (0, 0);
+/// Young temporary files may still be needed by a program that is running or being installed.
+const YOUNG: u64 = 24 * 3600 * 10_000_000;
+
+/// Which files a category is about.
+fn belongs(c: &CleanCategory, e: &Entry, now: u64) -> bool {
+    match &c.kind {
+        CleanKind::DirPrefix { prefixes, .. } => prefixes.iter().any(|p| e.name.to_ascii_lowercase().starts_with(p)),
+        _ => c.id != "temp" || now.saturating_sub(e.written) > YOUNG,
     }
-    let mut stack = vec![root.to_path_buf()];
-    let mut bytes = 0u64;
-    let mut files = 0u64;
-    let mut visited = 0usize;
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for ent in rd.flatten() {
-            visited += 1;
-            if visited > max_entries {
-                return (bytes, files);
-            }
-            let Ok(ft) = ent.file_type() else { continue };
-            if ft.is_symlink() {
-                continue;
-            }
-            if ft.is_dir() {
-                stack.push(ent.path());
-            } else if ft.is_file() {
-                if let Ok(m) = ent.metadata() {
-                    bytes = bytes.saturating_add(m.len());
-                    files += 1;
-                }
-            }
-        }
-    }
-    (bytes, files)
 }
 
-fn dir_prefix_size(dir: &Path, prefixes: &[&str]) -> (u64, u64) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
-    let mut bytes = 0u64;
-    let mut files = 0u64;
-    for ent in rd.flatten() {
-        let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-        if prefixes.iter().any(|p| name.starts_with(p)) {
-            if let Ok(m) = ent.metadata() {
-                if m.is_file() {
-                    bytes = bytes.saturating_add(m.len());
-                    files += 1;
-                }
-            }
+/// Now, as Windows counts.
+fn now() -> u64 {
+    // SAFETY: only asks.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
+}
+
+/// Measures all categories in one go: every folder is read once, several at the same time.
+fn measure(cats: &mut [CleanCategory]) {
+    let mut places = Vec::new();
+    for (i, c) in cats.iter().enumerate() {
+        match &c.kind {
+            CleanKind::Dirs(d) => places.extend(d.iter().map(|d| (i, d.clone()))),
+            CleanKind::DirPrefix { dir, .. } => places.push((i, dir.clone())),
+            CleanKind::RecycleBin(_) => {}
         }
     }
-    (bytes, files)
+    let now = now();
+    let (owner, dirs): (Vec<usize>, Vec<PathBuf>) = places.into_iter().unzip();
+    let all = &*cats;
+    let sums = walk::sizes(&dirs, &|i, e| belongs(&all[owner[i]], e, now));
+    for (i, (b, f)) in owner.into_iter().zip(sums) {
+        cats[i].bytes += b;
+        cats[i].files += f;
+    }
+    for c in cats {
+        if let CleanKind::RecycleBin(r) = &c.kind {
+            (c.bytes, c.files) = query_recycle_bin(r);
+        }
+    }
 }
 
 fn query_recycle_bin(root: &str) -> (u64, u64) {
@@ -185,6 +181,28 @@ fn query_recycle_bin(root: &str) -> (u64, u64) {
     } else {
         (0, 0)
     }
+}
+
+/// Where the browsers keep copies of websites, in every profile. Passwords, history and settings lie elsewhere.
+fn browser_caches(local: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for b in [r"Microsoft\Edge\User Data", r"Google\Chrome\User Data", r"BraveSoftware\Brave-Browser\User Data"] {
+        let b = local.join(b);
+        walk::list(&b, &mut |e| {
+            let p = b.join(&e.name).join(r"Cache\Cache_Data");
+            if e.folder && !e.link && p.is_dir() {
+                out.push(p);
+            }
+        });
+    }
+    let f = local.join(r"Mozilla\Firefox\Profiles");
+    walk::list(&f, &mut |e| {
+        let p = f.join(&e.name).join(r"cache2\entries");
+        if e.folder && !e.link && p.is_dir() {
+            out.push(p);
+        }
+    });
+    out
 }
 
 /// Build and scan cleanup categories for `drive_root` (or inside `sandbox` when testing).
@@ -225,16 +243,7 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
                 needs_admin: false,
             },
         ];
-        for c in &mut cats {
-            if let CleanKind::Dirs(ds) = &c.kind {
-                let (b, f) = ds.iter().fold((0, 0), |(ab, af), d| {
-                    let (db, df) = dir_size_limited(d, 50_000);
-                    (ab + db, af + df)
-                });
-                c.bytes = b;
-                c.files = f;
-            }
-        }
+        measure(&mut cats);
         return cats;
     }
 
@@ -265,7 +274,7 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
         cats.push(CleanCategory {
             id: "temp",
             name: "Temporary files",
-            desc: "App temporary folders (%TEMP%) that are no longer needed.",
+            desc: "Left behind by programs. Files from the last 24 hours stay.",
             kind: CleanKind::Dirs(vec![temp.clone()]),
             checked: true,
             bytes: 0,
@@ -311,10 +320,20 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
             needs_admin: false,
         });
         cats.push(CleanCategory {
+            id: "dumps",
+            name: "Crash dumps",
+            desc: "Memory pictures of programs that crashed. Only their makers can use them.",
+            kind: CleanKind::Dirs(vec![local.join("CrashDumps")]),
+            checked: true,
+            bytes: 0,
+            files: 0,
+            needs_admin: false,
+        });
+        cats.push(CleanCategory {
             id: "edge_cache",
-            name: "Temporary Internet & Edge Cache",
-            desc: "Cached web assets from Microsoft Edge.",
-            kind: CleanKind::Dirs(vec![local.join(r"Microsoft\Edge\User Data\Default\Cache\Cache_Data")]),
+            name: "Browser caches",
+            desc: "Copies of websites from Edge, Chrome, Brave and Firefox. Close the browser first.",
+            kind: CleanKind::Dirs(browser_caches(&local)),
             checked: false,
             bytes: 0,
             files: 0,
@@ -352,18 +371,7 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
         });
     }
 
-    for c in &mut cats {
-        let (b, f) = match &c.kind {
-            CleanKind::RecycleBin(r) => query_recycle_bin(r),
-            CleanKind::Dirs(ds) => ds.iter().fold((0, 0), |(ab, af), d| {
-                let (db, df) = dir_size_limited(d, 40_000);
-                (ab + db, af + df)
-            }),
-            CleanKind::DirPrefix { dir, prefixes } => dir_prefix_size(dir, prefixes),
-        };
-        c.bytes = b;
-        c.files = f;
-    }
+    measure(&mut cats);
     cats
 }
 
@@ -388,8 +396,10 @@ pub fn scan_storage(drive: &DriveInfo, temp_bytes: u64) -> Vec<StorageBucket> {
             ("Desktop", home.join("Desktop"), (78, 198, 212)),
             ("AppData", home.join("AppData"), (140, 148, 168)),
         ];
-        for (name, path, rgb) in folders {
-            let (b, _) = dir_size_limited(&path, 45_000);
+        let sums = walk::sizes(&folders.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), &|_, _| true);
+        for ((name, path, rgb), (b, _)) in folders.into_iter().zip(sums) {
+            // The temporary files have a line of their own.
+            let b = if name == "AppData" { b.saturating_sub(temp_bytes) } else { b };
             accounted = accounted.saturating_add(b);
             out.push(StorageBucket { name: name.into(), path: Some(path), bytes: b, rgb });
         }
@@ -409,19 +419,14 @@ pub fn scan_storage(drive: &DriveInfo, temp_bytes: u64) -> Vec<StorageBucket> {
             (230, 96, 132),
             (78, 198, 212),
         ];
-        let mut dirs: Vec<(String, PathBuf, u64)> = Vec::new();
-        for ent in rd.flatten().take(24) {
-            if let Ok(ft) = ent.file_type() {
-                if ft.is_dir() && !ft.is_symlink() {
-                    let name = ent.file_name().to_string_lossy().into_owned();
-                    if name.starts_with('$') || name.eq_ignore_ascii_case("System Volume Information") {
-                        continue;
-                    }
-                    let (b, _) = dir_size_limited(&ent.path(), 25_000);
-                    dirs.push((name, ent.path(), b));
-                }
-            }
-        }
+        let places: Vec<(String, PathBuf)> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .filter(|(n, _)| !n.starts_with('$') && !n.eq_ignore_ascii_case("System Volume Information"))
+            .collect();
+        let sums = walk::sizes(&places.iter().map(|p| p.1.clone()).collect::<Vec<_>>(), &|_, _| true);
+        let mut dirs: Vec<(String, PathBuf, u64)> = places.into_iter().zip(sums).map(|((n, p), s)| (n, p, s.0)).collect();
         dirs.sort_by(|a, b| b.2.cmp(&a.2));
         for (idx, (name, path, b)) in dirs.into_iter().take(6).enumerate() {
             accounted = accounted.saturating_add(b);
@@ -461,83 +466,104 @@ fn is_protected_root(d: &Path) -> bool {
         .any(|f| dn == format!("{home}\\{f}") || dn.starts_with(&format!("{home}\\{f}\\")))
 }
 
-fn remove_dir_contents(dir: &Path, dry_run: bool, rep: &mut CleanReport) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for ent in rd.flatten() {
-        let p = ent.path();
-        let Ok(ft) = ent.file_type() else { continue };
-        if ft.is_symlink() {
-            continue;
-        }
-        if ft.is_dir() {
-            remove_dir_contents(&p, dry_run, rep);
-            if !dry_run {
-                let _ = std::fs::remove_dir(&p);
-            }
-        } else if ft.is_file() {
-            let sz = ent.metadata().map(|m| m.len()).unwrap_or(0);
-            if dry_run {
-                rep.freed_bytes = rep.freed_bytes.saturating_add(sz);
-                rep.deleted_files += 1;
-            } else if std::fs::remove_file(&p).is_ok() {
-                rep.freed_bytes = rep.freed_bytes.saturating_add(sz);
-                rep.deleted_files += 1;
-            } else {
-                rep.skipped_files += 1;
-            }
-        }
-    }
+/// Free room on a drive.
+fn free_on(root: &str) -> Option<u64> {
+    let r = to_wide_z(root);
+    let mut free = 0u64;
+    // SAFETY: the text and the number live for the call.
+    unsafe { GetDiskFreeSpaceExW(pcw(&r), None, None, Some(&mut free)) }.ok()?;
+    Some(free)
 }
 
-/// Permanently clean all checked categories (or simulate when `dry_run` is true).
+/// Permanently clean all checked categories (or simulate when `dry_run` is true). Only what was really deleted counts;
+/// a file that is in use or protected stays and is counted as skipped.
 pub fn clean_selected(cats: &[CleanCategory], dry_run: bool) -> CleanReport {
     let mut rep = CleanReport { dry_run, ..Default::default() };
-    for c in cats.iter().filter(|c| c.checked) {
+    let drive = cats.iter().find_map(|c| match &c.kind {
+        CleanKind::RecycleBin(r) => Some(r.clone()),
+        CleanKind::Dirs(d) => d.first().and_then(|d| d.to_str()).map(|d| d.chars().take(3).collect()),
+        CleanKind::DirPrefix { .. } => None,
+    });
+    let before = drive.as_deref().and_then(free_on);
+    let mut places: Vec<(usize, PathBuf)> = Vec::new();
+    for (i, c) in cats.iter().enumerate().filter(|c| c.1.checked) {
         match &c.kind {
+            CleanKind::RecycleBin(root) if dry_run => {
+                let (b, f) = query_recycle_bin(root);
+                rep.freed_bytes += b;
+                rep.deleted_files += f;
+            }
             CleanKind::RecycleBin(root) => {
-                if dry_run {
-                    rep.freed_bytes = rep.freed_bytes.saturating_add(c.bytes);
-                    rep.deleted_files = rep.deleted_files.saturating_add(c.files);
-                } else {
-                    let rw = to_wide_z(root);
-                    let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
-                    if unsafe { SHEmptyRecycleBinW(None, pcw(&rw), flags) }.is_ok() {
-                        rep.freed_bytes = rep.freed_bytes.saturating_add(c.bytes);
-                        rep.deleted_files = rep.deleted_files.saturating_add(c.files);
-                    }
-                }
+                let (b, f) = query_recycle_bin(root);
+                let rw = to_wide_z(root);
+                let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+                // SAFETY: the text lives for the call.
+                let _ = unsafe { SHEmptyRecycleBinW(None, pcw(&rw), flags) };
+                // What is still there was not deleted, whatever the call says.
+                let (b2, f2) = query_recycle_bin(root);
+                rep.freed_bytes += b.saturating_sub(b2);
+                rep.deleted_files += f.saturating_sub(f2);
+                rep.skipped_files += f2;
             }
             CleanKind::Dirs(ds) => {
                 for d in ds {
                     if is_protected_root(d) {
                         rep.skipped_files += 1;
-                        continue;
+                    } else if d.is_dir() {
+                        places.push((i, d.clone()));
                     }
-                    remove_dir_contents(d, dry_run, &mut rep);
                 }
             }
-            CleanKind::DirPrefix { dir, prefixes } => {
-                if let Ok(rd) = std::fs::read_dir(dir) {
-                    for ent in rd.flatten() {
-                        let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-                        if !prefixes.iter().any(|p| name.starts_with(p)) {
-                            continue;
-                        }
-                        let p = ent.path();
-                        let sz = ent.metadata().map(|m| m.len()).unwrap_or(0);
-                        if dry_run {
-                            rep.freed_bytes = rep.freed_bytes.saturating_add(sz);
-                            rep.deleted_files += 1;
-                        } else if std::fs::remove_file(&p).is_ok() {
-                            rep.freed_bytes = rep.freed_bytes.saturating_add(sz);
-                            rep.deleted_files += 1;
-                        } else {
-                            rep.skipped_files += 1;
-                        }
-                    }
+            CleanKind::DirPrefix { dir, .. } => places.push((i, dir.clone())),
+        }
+    }
+    let now = now();
+    let roots: Vec<PathBuf> = places.iter().map(|p| p.1.clone()).collect();
+    // Each folder is emptied while it is read; the folders themselves go afterwards, the deepest first.
+    let parts = walk::pool(places, &|| (CleanReport::default(), Vec::<PathBuf>::new()), &|(i, dir): (usize, PathBuf), (rep, dirs): &mut (CleanReport, Vec<PathBuf>), more| {
+        let c = &cats[i];
+        let deep = matches!(c.kind, CleanKind::Dirs(_));
+        let mut files = Vec::new();
+        walk::list(&dir, &mut |e| {
+            if e.link || e.online {
+                return;
+            }
+            if e.folder {
+                if deep {
+                    let p = dir.join(&e.name);
+                    dirs.push(p.clone());
+                    more.push((i, p));
                 }
+            } else if belongs(c, &e, now) {
+                files.push((e.name, e.bytes));
+            }
+        });
+        for (name, bytes) in files {
+            if dry_run || std::fs::remove_file(dir.join(name)).is_ok() {
+                rep.freed_bytes += bytes;
+                rep.deleted_files += 1;
+            } else {
+                rep.skipped_files += 1;
             }
         }
+    });
+    let mut dirs = Vec::new();
+    for (r, d) in parts {
+        rep.freed_bytes += r.freed_bytes;
+        rep.deleted_files += r.deleted_files;
+        rep.skipped_files += r.skipped_files;
+        dirs.extend(d);
+    }
+    if !dry_run {
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.as_os_str().len()));
+        // Only an empty folder goes. One that was made just now belongs to a program that is running.
+        for d in dirs.iter().filter(|d| !roots.contains(d)) {
+            let old = std::fs::metadata(d).and_then(|m| m.created()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 24 * 3600));
+            if old || !d.starts_with(std::env::temp_dir()) {
+                let _ = std::fs::remove_dir(d);
+            }
+        }
+        rep.free = before.zip(drive.as_deref().and_then(free_on));
     }
     rep
 }
