@@ -3,6 +3,7 @@
 //! (or custom `--dir=<path>`), registers Settings > Apps > Installed apps (`HKCU\...\Uninstall\AetherRS`),
 //! records every installed file in `install-manifest.txt`, and supports full clean `--uninstall` rollback.
 
+mod plan;
 mod view;
 mod window;
 
@@ -145,6 +146,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethersearch.exe",
     "aethercam.exe",
     "aetherrecorder.exe",
+    "aetherwall.exe",
     "aethersetup.exe",
     "data\\cities.txt",
     "lang\\de.txt",
@@ -171,6 +173,14 @@ fn default_install_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local\AetherRS"))
 }
 
+/// Where AetherRS is installed already, else the usual folder.
+fn installed_dir() -> PathBuf {
+    crate::reg::get_string(UNINSTALL_KEY, "InstallLocation")
+        .map(|d| PathBuf::from(d.trim()))
+        .filter(|d| d.is_absolute() && d.join("aethershell.exe").is_file())
+        .unwrap_or_else(default_install_dir)
+}
+
 fn find_source_dir() -> PathBuf {
     let own = crate::log::exe_dir();
     if own.join("aethershell.exe").is_file() {
@@ -183,45 +193,64 @@ fn find_source_dir() -> PathBuf {
     own
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which parts of `plan::PROGRAMS` are installed. Everything else belongs to the core and always is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InstallModules {
-    pub island: bool,
-    pub widgets: bool,
-    pub explorer: bool,
-    pub apps: bool,
-}
-
-impl Default for InstallModules {
-    fn default() -> Self {
-        Self { island: true, widgets: true, explorer: true, apps: true }
-    }
+    /// One bit per part that is left out.
+    out: u32,
+    /// Parts switched on by hand.
+    woken: u32,
 }
 
 impl InstallModules {
-    /// Returns whether `exe_name` belongs to the selected module set.
-    /// Core shell binaries (`aethershell`, `aetherboot`, `aetherguard`, `aethergov`, `aethersettings`, `aethersetup`)
-    /// are always included.
-    pub fn includes(&self, exe_name: &str) -> bool {
-        let low = exe_name.to_ascii_lowercase();
-        match low.as_str() {
-            "aetherisland.exe" | "aether-island-ctl.exe" => self.island,
-            "aetherwidgets.exe" => self.widgets,
-            "aetherfiles.exe" | "aethercopy.exe" | "aethersearch.exe" => self.explorer,
-            "aethertaskmgr.exe"
-            | "aetherphotos.exe"
-            | "aethermedia.exe"
-            | "aethercleanup.exe"
-            | "aethernotepad.exe"
-            | "aethercalc.exe"
-            | "aetherclock.exe"
-            | "aethersnip.exe"
-            | "aethervolmixer.exe"
-            | "aetheradmin.exe"
-            | "aethercam.exe"
-            | "aetherrecorder.exe" => self.apps,
-            _ => true,
+    pub fn has(&self, part: usize) -> bool {
+        self.out & (1 << part) == 0
+    }
+
+    fn woken(&self, part: usize) -> bool {
+        self.woken & (1 << part) != 0
+    }
+
+    pub fn set(&mut self, part: usize, on: bool) {
+        let bit = 1 << part;
+        if on {
+            self.woken |= self.out & bit;
+            self.out &= !bit;
+        } else {
+            self.out |= bit;
+            self.woken &= !bit;
         }
     }
+
+    /// Whether anything of a group is installed.
+    pub fn group(&self, group: u8) -> bool {
+        plan::PROGRAMS.iter().enumerate().any(|(i, p)| p.group == group && self.has(i))
+    }
+
+    pub fn set_group(&mut self, group: u8, on: bool) {
+        for (i, _) in plan::PROGRAMS.iter().enumerate().filter(|(_, p)| p.group == group) {
+            self.set(i, on);
+        }
+    }
+
+    /// Returns whether `exe_name` belongs to what was chosen.
+    pub fn includes(&self, exe_name: &str) -> bool {
+        plan::PROGRAMS.iter().position(|p| p.exes.iter().any(|e| e.eq_ignore_ascii_case(exe_name))).is_none_or(|i| self.has(i))
+    }
+}
+
+/// Does Windows keep restore points on this PC? (System protection is on for the drive of Windows.)
+pub fn keeps_restore_points() -> bool {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore";
+    let off = |k: &str| crate::reg::get_dword_lm(k, "DisableSR").is_some_and(|v| v != 0);
+    crate::reg::get_dword_lm(KEY, "RPSessionInterval").is_some_and(|v| v != 0) && !off(KEY) && !off(r"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore")
+}
+
+/// A restore point was wanted and could not be made; the last page says so.
+static NO_POINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn point_missing() -> bool {
+    NO_POINT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Best-effort native Windows System Restore Point via `srclient.dll!SRSetRestorePointW`
@@ -274,18 +303,8 @@ fn try_create_restore_point(desc: &str) -> bool {
     ok
 }
 
-pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool) -> Result<String, String> {
-    perform_install_with(src_dir, dst_dir, dry_run, InstallModules::default(), false)
-}
-
-pub fn perform_install_with(
-    src_dir: &Path,
-    dst_dir: &Path,
-    dry_run: bool,
-    mods: InstallModules,
-    restore_point: bool,
-) -> Result<String, String> {
-    perform_install_progress(src_dir, dst_dir, dry_run, mods, restore_point, |_, _| {})
+pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool, mods: InstallModules) -> Result<String, String> {
+    perform_install_progress(src_dir, dst_dir, dry_run, mods, |_, _| {})
 }
 
 pub fn perform_install_progress(
@@ -293,21 +312,11 @@ pub fn perform_install_progress(
     dst_dir: &Path,
     dry_run: bool,
     mods: InstallModules,
-    restore_point: bool,
     mut on_progress: impl FnMut(f32, &str),
 ) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut rp_note = "";
     on_progress(0.03, "Preparing installation...");
     if !dry_run {
-        if restore_point {
-            on_progress(0.06, "Creating Windows System Restore Point...");
-            rp_note = if try_create_restore_point("AetherRS Install / Upgrade") {
-                " · Restore point created"
-            } else {
-                " · Restore point skipped (requires admin/System Protection)"
-            };
-        }
         std::fs::create_dir_all(dst_dir).map_err(|e| format!("Failed to create {}: {e}", dst_dir.display()))?;
     }
     let mut copied = Vec::new();
@@ -409,7 +418,7 @@ pub fn perform_install_progress(
     on_progress(1.0, "Installation complete!");
     let tag = if dry_run { "Dry-run verified" } else { "Installed" };
     Ok(format!(
-        "{tag} {} components ({:.1} MB) to {}{rp_note}",
+        "{tag} {} components ({:.1} MB) to {}",
         copied.len(),
         total_kb as f64 / 1024.0,
         dst_dir.display()
@@ -595,6 +604,9 @@ pub fn perform_uninstall_progress(
         let _ = crate::aether_settings::model::stop_all_aether_processes(dst_dir, false);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
+        crate::logon_task::remove();
+        crate::handlers::give_back();
+        crate::apps::forget_all();
         remove_start_menu_shortcuts();
         let total = files.len().max(1) as f32;
         for (idx, f) in files.iter().enumerate() {
@@ -625,6 +637,14 @@ pub fn perform_uninstall_progress(
                 let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(progid).as_ptr()));
             }
         }
+        forget_what_was_noted(dst_dir);
+        // The search index is always here, also when AetherRS was installed in another folder.
+        if let Some(f) = crate::pcindex::file() {
+            let _ = std::fs::remove_file(&f);
+            let _ = f.parent().map(std::fs::remove_dir); // only when nothing else is in it
+        }
+        // Task Manager's note that AetherRS was switched on or off.
+        crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AetherRS");
         // Clean up any leftover Try-Out sandbox directory.
         on_progress(0.96, "Removing temporary sandbox files...");
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join("AetherRS-TryOut"));
@@ -645,7 +665,7 @@ pub fn run() -> i32 {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    let mut dst_dir = default_install_dir();
+    let mut dst_dir = installed_dir();
     let mut silent = false;
     let mut uninstall = false;
     let mut tryout = false;
@@ -653,7 +673,11 @@ pub fn run() -> i32 {
     let mut enable_startup = false;
     let mut preview = None;
     let mut pack_out: Option<PathBuf> = None;
+    // The copy with administrator rights, see `ask_admin`.
+    let (mut task_dir, mut task_user, mut only_admin) = (None::<PathBuf>, String::new(), false);
     let mut pack_src: Option<PathBuf> = None;
+    // For setting up many PCs the same way: everything the advanced page offers.
+    let (mut without, mut set, mut alongside, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false);
     for a in std::env::args().skip(1) {
         if a.eq_ignore_ascii_case("--silent") {
             silent = true;
@@ -665,12 +689,28 @@ pub fn run() -> i32 {
             dry_run = true;
         } else if a.eq_ignore_ascii_case("--startup") {
             enable_startup = true;
+        } else if a.eq_ignore_ascii_case("--alongside") {
+            alongside = true;
+        } else if a.eq_ignore_ascii_case("--no-shortcut") {
+            no_shortcut = true;
+        } else if a.eq_ignore_ascii_case("--restore-point") {
+            restore_point = true;
+        } else if let Some(p) = a.strip_prefix("--without=") {
+            without.push(p.to_string());
+        } else if let Some(p) = a.strip_prefix("--set=") {
+            set.push(p.to_string());
         } else if let Some(p) = a.strip_prefix("--preview=") {
             // Look at one page; nothing is installed or removed.
             dry_run = true;
             preview = Page::named(p);
         } else if let Some(d) = a.strip_prefix("--dir=") {
             dst_dir = PathBuf::from(d.trim_matches('"'));
+        } else if let Some(d) = a.strip_prefix("--sign-in-task=") {
+            task_dir = Some(PathBuf::from(d.trim_matches('"')));
+        } else if a.eq_ignore_ascii_case("--admin-steps") {
+            only_admin = true;
+        } else if let Some(u) = a.strip_prefix("--for=") {
+            task_user = u.trim_matches('"').to_string();
         } else if let Some(p) = a.strip_prefix("--pack-out=") {
             pack_out = Some(PathBuf::from(p.trim_matches('"')));
         } else if let Some(p) = a.strip_prefix("--pack-src=") {
@@ -678,6 +718,18 @@ pub fn run() -> i32 {
         }
     }
 
+    if only_admin || task_dir.is_some() {
+        // The copy with administrator rights: 1 = no task, 2 = no restore point.
+        if restore_point {
+            let_restore_service_in();
+        }
+        let no_point = restore_point && !try_create_restore_point("Before AetherRS");
+        let no_task = task_dir.is_some_and(|dir| {
+            let user = if task_user.is_empty() { crate::logon_task::user() } else { task_user };
+            crate::logon_task::create_for(&user, &dir).is_err()
+        });
+        return i32::from(no_task) | i32::from(no_point) << 1;
+    }
     let src_dir = pack_src.unwrap_or_else(find_source_dir);
     if let Some(out) = pack_out {
         let Ok(self_exe) = std::env::current_exe() else { return 1 };
@@ -686,6 +738,19 @@ pub fn run() -> i32 {
             Err(_) => 1,
         };
     }
+    let again = dst_dir.join("aethershell.exe").is_file();
+    let mut plan = if again { plan::Plan::of(&dst_dir) } else { plan::Plan::default() };
+    plan.with_windows |= enable_startup;
+    plan.shortcut &= !no_shortcut;
+    // Windows asks for an administrator once in any case when AetherRS starts with it; the way back comes along.
+    plan.restore_point = restore_point || !again && !silent && !uninstall && plan.with_windows && keeps_restore_points();
+    if alongside {
+        plan.pick(plan::MODE, 1);
+    }
+    // A mistyped wish must not be ignored: nothing is installed then.
+    if !without.iter().all(|n| plan.leave_out(n)) || !set.iter().all(|s| plan.set_text(s)) {
+        return 2;
+    }
     if tryout && silent {
         return if perform_tryout(&src_dir, dry_run).is_ok() { 0 } else { 1 };
     }
@@ -693,16 +758,19 @@ pub fn run() -> i32 {
         let res = if uninstall {
             perform_uninstall(&dst_dir, dry_run)
         } else {
-            let r = perform_install(&src_dir, &dst_dir, dry_run);
-            if r.is_ok() && !dry_run && enable_startup {
-                start_with_windows(&dst_dir);
+            let task = !dry_run && first_steps(&dst_dir, plan.with_windows, plan.restore_point, false, 0);
+            let r = perform_install(&src_dir, &dst_dir, dry_run, plan.mods);
+            if r.is_ok() && !dry_run {
+                plan.apply(&dst_dir);
+                switch_to_new_version(&dst_dir);
+            } else if task && !again {
+                crate::logon_task::remove();
             }
             r
         };
         return if res.is_ok() { 0 } else { 1 };
     }
 
-    let again = dst_dir.join("aethershell.exe").is_file();
     let languages = languages(&src_dir);
     let set = crate::ini::IniStore::from_path(dst_dir.join("settings.ini")).get("shell", "language");
     // An installation without a choice speaks English; a new one starts in the language of Windows.
@@ -722,7 +790,7 @@ pub fn run() -> i32 {
         dry_run,
         page,
         again,
-        with_windows: enable_startup,
+        plan,
         languages,
         language,
     })
@@ -733,6 +801,14 @@ pub struct Language {
     pub code: String,
     pub name: String,
     text: Option<String>,
+}
+
+/// (file, bytes) of everything that can be installed.
+fn sizes(src_dir: &Path) -> Vec<(String, u64)> {
+    if let Some(b) = std::env::current_exe().ok().as_deref().and_then(read_embedded_bundle) {
+        return b.entries.iter().map(|e| (e.name.clone(), e.size)).collect();
+    }
+    PAYLOAD_EXES.iter().filter_map(|n| Some((n.to_string(), src_dir.join(n).metadata().ok()?.len()))).collect()
 }
 
 /// The languages in the installer itself, or next to it when it holds nothing. English is first.
@@ -792,8 +868,182 @@ fn windows_language() -> String {
     String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
 }
 
-fn start_with_windows(dst_dir: &Path) {
-    let cmd = crate::aether_settings::model::startup_command_for(dst_dir, true);
+/// What AetherRS wrote down by itself while it ran: names of files, notifications, what happened when. It goes with the
+/// programs. Settings and what somebody made (tags, notes, calendars, rules) stay for a later installation.
+fn forget_what_was_noted(dir: &Path) {
+    const FILES: [&str; 13] = [
+        "live-info.txt",
+        "names.idx", "search.idx", "notif_history.txt", "battery-history.dat", "boot.log", "files-session.txt", "calendar-login.ini",
+        "copy-undo.txt", "recent.txt", "vdesk-hidden.txt", "updating.flag", "cal_accounts.dat",
+    ];
+    for f in FILES {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
+    for d in ["logs", "tag-index"] {
+        let _ = std::fs::remove_dir_all(dir.join(d));
+    }
+}
+
+/// What comes before the first file: a restore point, and the task that shows the desktop right after signing in.
+/// Windows asks for an administrator at most once for both. Without the task, AetherRS starts with the other startup
+/// programs. True = the task is there.
+/// `owner` = the window the question belongs to (0 = none).
+fn first_steps(dst_dir: &Path, with_windows: bool, point: bool, may_ask: bool, owner: isize) -> bool {
+    use windows::Win32::Foundation::E_ACCESSDENIED;
+    // SAFETY: no parameters.
+    let admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool();
+    let mut point_missing = point;
+    if point && admin {
+        point_missing = !try_create_restore_point("Before AetherRS");
+    }
+    let mut task = false;
+    let mut denied = false;
+    if with_windows {
+        match crate::logon_task::create(dst_dir) {
+            Ok(()) => task = true,
+            Err(e) => {
+                denied = e.code() == E_ACCESSDENIED;
+                crate::log::log(&format!("installer: no sign-in task yet: {e}"));
+            }
+        }
+    }
+    if may_ask && (denied || point_missing && !admin) {
+        let (no_task, no_point) = ask_admin(denied.then_some(dst_dir), point_missing && !admin, owner);
+        task |= denied && !no_task;
+        point_missing = point && if admin { point_missing } else { no_point };
+    }
+    NO_POINT.store(point_missing, std::sync::atomic::Ordering::Relaxed);
+    task
+}
+
+/// A folder as an argument. A backslash before the closing quotation mark would take the mark into the text.
+fn quoted_folder(d: &Path) -> String {
+    let text = d.display().to_string();
+    let bare = text.trim_end_matches('\\');
+    // `C:` alone would be the current folder of that drive: its root keeps the backslash, doubled.
+    if bare.ends_with(':') { format!("\"{bare}\\\\\"") } else { format!("\"{bare}\"") }
+}
+
+/// Windows' restore service calls back into the program that asks: this says who may.
+fn let_restore_service_in() {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: PCWSTR, revision: u32, sd: *mut PSECURITY_DESCRIPTOR, size: *mut u32) -> i32;
+    }
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    use windows::Win32::System::Com::{CoInitializeEx, CoInitializeSecurity, COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IDENTIFY};
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: once, at the start of a short process of our own; the descriptor stays until it ends.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // Local service, network service, this account, the system, and administrators.
+        let who = windows::core::w!("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)");
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(who, 1, &mut sd, std::ptr::null_mut()) != 0 {
+            if let Err(e) = CoInitializeSecurity(Some(sd), -1, None, None, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IDENTIFY, None, EOAC_NONE, None) {
+                crate::log::log(&format!("installer: restore point without COM security: {e}"));
+            }
+        }
+    }
+}
+
+/// The same through a second copy with administrator rights, for the account that is installing.
+/// Returns what is missing afterwards: (the task, the restore point).
+fn ask_admin(task_for: Option<&Path>, point: bool, owner: isize) -> (bool, bool) {
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let Ok(exe) = std::env::current_exe() else { return (true, true) };
+    let exe = HSTRING::from(exe.as_os_str());
+    let mut args = String::from("--admin-steps");
+    if point {
+        args += " --restore-point";
+    }
+    if let Some(d) = task_for {
+        args += &format!(" --sign-in-task={} --for=\"{}\"", quoted_folder(d), crate::logon_task::user());
+    }
+    let args = HSTRING::from(args);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        // With a window of its own the question can't come up behind others.
+        hwnd: windows::Win32::Foundation::HWND(owner as *mut _),
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        ..Default::default()
+    };
+    let mut code = 3u32;
+    // SAFETY: the texts live until the function returns; the handle is closed once.
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return (true, true); // refused
+        }
+        // A restore point takes up to a minute or two.
+        WaitForSingleObject(info.hProcess, if point { 240_000 } else { 60_000 });
+        let _ = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+    }
+    // Anything else means that it was ended or never finished.
+    if code > 3 {
+        return (true, true);
+    }
+    (code & 1 != 0, code & 2 != 0)
+}
+
+static SWITCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The desktop changed to the new version during the update, so nobody has to sign out.
+pub fn switched() -> bool {
+    SWITCHED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set for `aetherboot` while the running version is replaced.
+pub const NEW_VERSION: &str = "NewVersion";
+
+/// After an update: the desktop that is running is still the old one. Ends it and starts the new one; other programs
+/// stay open. Does nothing when AetherRS isn't running.
+fn switch_to_new_version(dir: &Path) {
+    use crate::aether_settings::model::{is_process_running, shell_running, terminate_by_name};
+    use std::time::Duration;
+    let start = |exe: &str, arg: Option<&str>| std::process::Command::new(dir.join(exe)).args(arg).current_dir(dir).spawn();
+    let wait = |ms: u64, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while !done() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        done()
+    };
+    if !shell_running() {
+        return;
+    }
+    // With a starter that looks after it, AetherRS is the whole desktop; otherwise it runs beside Explorer.
+    let full = is_process_running("aetherboot.exe");
+    if full {
+        // The new starter takes over the desktop that is running.
+        terminate_by_name("aetherboot.exe");
+        wait(3000, &|| !is_process_running("aetherboot.exe"));
+        if start("aetherboot.exe", Some("--no-startup")).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    let gone = {
+        // The starter must put the new one in its place at once: Windows starts Explorer when no desktop is there.
+        let _ = crate::reg::set_our_dword(NEW_VERSION, u32::from(full));
+        if let Ok(mut c) = start("aethershell.exe", Some("--exit")) {
+            let _ = c.wait();
+        }
+        wait(10_000, &|| !shell_running())
+    };
+    if gone && !full {
+        let _ = start("aethershell.exe", None);
+    }
+    let there = gone && wait(20_000, &shell_running);
+    crate::log::log(&format!("installer: change to the new version: old one gone={gone}, new one there={there}"));
+    SWITCHED.store(there, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn start_with_windows(dst_dir: &Path, full_shell: bool) {
+    let cmd = crate::aether_settings::model::startup_command_for(dst_dir, full_shell);
     let _ = crate::reg::set_string(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS", &cmd);
 }
 
@@ -813,6 +1063,20 @@ mod tests {
         assert_eq!(pick("zh-TW"), "en");
         assert_eq!(pick("fr-FR"), "en");
         assert_eq!(pick(""), "en");
+    }
+
+    #[test]
+    fn removal_forgets_notes_but_keeps_settings() {
+        let d = std::env::temp_dir().join(format!("aether-forget-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("logs")).unwrap();
+        for f in ["names.idx", "notif_history.txt", "boot.log", "logs/crash.log", "settings.ini", "widgets.ini", "file-tags.ini", "mine.txt"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        forget_what_was_noted(&d);
+        let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(left, ["file-tags.ini", "mine.txt", "settings.ini", "widgets.ini"]);
     }
 
     #[test]
@@ -848,16 +1112,16 @@ mod tests {
         assert!(bundle.entries.iter().any(|e| e.name == "aether-island-ctl.exe"));
         assert!(bundle.entries.iter().any(|e| e.name == "aethergov.exe"));
 
-        let dry = perform_install(&src, &dst, true).unwrap();
+        let dry = perform_install(&src, &dst, true, InstallModules::default()).unwrap();
         assert!(dry.contains("Dry-run verified 4 components"));
         assert!(!dst.exists(), "dry-run must not create destination directory");
 
         // Selective module filtering: excluding Island omits aether-island-ctl.exe.
         let mut mods = InstallModules::default();
-        mods.island = false;
+        mods.set_group(0, false);
         assert!(!mods.includes("aether-island-ctl.exe"));
         assert!(mods.includes("aethershell.exe"));
-        let dry_sel = perform_install_with(&src, &dst, true, mods, false).unwrap();
+        let dry_sel = perform_install(&src, &dst, true, mods).unwrap();
         assert!(dry_sel.contains("Dry-run verified 3 components"));
 
         let _ = std::fs::remove_dir_all(&base);

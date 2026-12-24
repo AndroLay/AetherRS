@@ -1,5 +1,7 @@
 //! The pages of the installer: few words, one button. Draws what is on screen and says where it can be clicked.
 
+mod advanced;
+
 use std::cell::RefCell;
 
 use windows::core::{w, Result, PCWSTR};
@@ -7,7 +9,8 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 
-use super::InstallModules;
+use super::plan::{Plan, PROGRAMS, SETTINGS};
+pub use advanced::{RESTORE, SHORTCUT, START};
 use crate::lang::tr;
 use crate::sky::{at, linear, rgb, Moment, Scene, Sky, Words};
 
@@ -27,6 +30,8 @@ pub enum Page {
     /// Installed before: bring it up to date.
     Update,
     Options,
+    /// Everything there is to choose; the number is the tab.
+    Advanced(u8),
     Installing,
     Done,
     /// Running from a temporary folder, nothing installed.
@@ -44,6 +49,10 @@ impl Page {
             "start" => Self::Start,
             "update" => Self::Update,
             "options" => Self::Options,
+            "advanced" => Self::Advanced(0),
+            "programs" => Self::Advanced(1),
+            "look" => Self::Advanced(2),
+            "behavior" => Self::Advanced(3),
             "installing" => Self::Installing,
             "done" => Self::Done,
             "trying" => Self::Trying,
@@ -70,16 +79,34 @@ pub enum Hit {
     Details,
     /// A switch on the options page.
     Switch(u8),
+    Advanced,
+    Tab(u8),
+    /// One part of AetherRS.
+    Program(u8),
+    /// All parts, or none.
+    Programs(bool),
+    /// A setting that is on or off.
+    Setting(u8),
+    /// (setting, option)
+    Option(u8, u8),
+    /// A switch of the first tab.
+    Extra(u8),
+    Folder,
+    Defaults,
     Language,
     Pick(u8),
 }
 
 pub const SWITCHES: u8 = 6;
+/// Every switch there is: the simple page, the parts, the settings, and three of the first tab.
+pub const KNOBS: usize = SWITCHES as usize + PROGRAMS.len() + SETTINGS.len() + 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
     Percent,
     Title,
+    /// The headline of the advanced page.
+    Head,
     Body,
     Button,
     Row,
@@ -99,9 +126,13 @@ pub struct State {
     pub again: bool,
     /// The page that failed was the removal.
     pub removing: bool,
-    pub mods: InstallModules,
-    pub with_windows: bool,
-    pub restore_point: bool,
+    pub plan: Plan,
+    /// Where it goes, and why the folder picked last can't be used.
+    pub folder: String,
+    pub folder_note: Option<&'static str>,
+    /// (file, bytes) of everything in the installer.
+    pub sizes: Vec<(String, u64)>,
+    pub free: Option<u64>,
     /// 0..1 as shown.
     pub progress: f32,
     pub error: String,
@@ -117,34 +148,49 @@ pub struct State {
     /// 0..1: the page slides in.
     pub entered: f32,
     /// 0..1 per switch: where its knob is.
-    pub knobs: [f32; SWITCHES as usize],
+    pub knobs: [f32; KNOBS],
     /// 0..1: how much the big button is lit.
     pub lit: f32,
     pub moment: Moment,
 }
 
 impl State {
+    /// Where the switches of the advanced page begin in `knobs`.
+    pub const PARTS: usize = SWITCHES as usize;
+    pub const SETTINGS: usize = Self::PARTS + PROGRAMS.len();
+    pub const EXTRAS: usize = Self::SETTINGS + SETTINGS.len();
+
     pub fn on(&self, i: u8) -> bool {
         match i {
-            0 => self.mods.island,
-            1 => self.mods.widgets,
-            2 => self.mods.explorer,
-            3 => self.mods.apps,
-            4 => self.with_windows,
-            _ => self.restore_point,
+            0..=3 => self.plan.mods.group(i),
+            4 => self.plan.with_windows,
+            _ => self.plan.restore_point,
         }
     }
 
     pub fn flip(&mut self, i: u8) {
         let on = !self.on(i);
-        *match i {
-            0 => &mut self.mods.island,
-            1 => &mut self.mods.widgets,
-            2 => &mut self.mods.explorer,
-            3 => &mut self.mods.apps,
-            4 => &mut self.with_windows,
-            _ => &mut self.restore_point,
-        } = on;
+        match i {
+            0..=3 => self.plan.mods.set_group(i, on),
+            4 => self.plan.with_windows = on,
+            _ => self.plan.restore_point = on,
+        }
+    }
+
+    /// Where every knob belongs.
+    pub fn aims(&self) -> [f32; KNOBS] {
+        std::array::from_fn(|i| {
+            f32::from(match i {
+                i if i < Self::PARTS => self.on(i as u8),
+                i if i < Self::SETTINGS => self.plan.mods.has(i - Self::PARTS),
+                i if i < Self::EXTRAS => self.plan.picks[i - Self::SETTINGS] == 1,
+                i => match (i - Self::EXTRAS) as u8 {
+                    START => self.plan.with_windows,
+                    SHORTCUT => self.plan.shortcut,
+                    _ => self.plan.restore_point,
+                },
+            })
+        })
     }
 
     pub fn busy(&self) -> bool {
@@ -157,6 +203,7 @@ impl State {
             Page::Start => "Welcome to AetherRS",
             Page::Update => "Update AetherRS",
             Page::Options => "Customize",
+            Page::Advanced(_) => "Advanced",
             Page::Installing if self.again => "Updating",
             Page::Installing => "Installing",
             Page::Done => "You're all set",
@@ -172,8 +219,10 @@ impl State {
         match self.page {
             Page::Start => "A lighter, calmer desktop for Windows. Ready in a moment.",
             Page::Update => "Your settings and files stay exactly as they are.",
+            Page::Done if crate::installer::switched() => "The new version is running. Close and open the AetherRS apps that are still open.",
             Page::Done if self.again => "Sign out and back in once to see everything that is new.",
-            Page::Done => "AetherRS is ready to fly.",
+            Page::Done if crate::installer::point_missing() => "AetherRS is ready to fly. Windows could not make a restore point, but AetherRS can still be removed at any time.",
+            Page::Done => "AetherRS is ready to fly. If the desktop is ever stuck, Ctrl+Alt+Shift+Backspace brings the one of Windows back.",
             Page::Trying => "AetherRS is running, and nothing was installed. If you like it, install it here.",
             Page::Confirm => "Your normal Windows desktop comes back. Your own files stay where they are.",
             Page::Removed => "Your normal Windows desktop is back. Thank you for flying with us.",
@@ -184,7 +233,7 @@ impl State {
                 p if p < 0.86 => "Clearing everything away",
                 _ => "Almost there",
             },
-            Page::Options => "",
+            Page::Options | Page::Advanced(_) => "",
         }
     }
 }
@@ -213,6 +262,8 @@ pub struct View {
     danger: ID2D1LinearGradientBrush,
     bar: ID2D1LinearGradientBrush,
     hits: RefCell<Vec<(D2D_RECT_F, Hit)>>,
+    /// For screen readers: what each text on the picture says, and its size.
+    said: RefCell<Vec<(isize, String, f32, f32)>>,
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
@@ -233,6 +284,7 @@ impl View {
         let all = vec![
             make(Style::Percent, 76.0, DWRITE_FONT_WEIGHT_LIGHT, big)?,
             make(Style::Title, 31.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, big)?,
+            make(Style::Head, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, big)?,
             make(Style::Body, 15.0, DWRITE_FONT_WEIGHT_NORMAL, text)?,
             make(Style::Button, 15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, text)?,
             make(Style::Row, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, text)?,
@@ -247,6 +299,7 @@ impl View {
             danger: across(0xC93A55, 0xB02C5E)?,
             bar: linear(rt, at(X, 0.0), at(X + COL, 0.0), &[(0.0, 0x8B63FF, 1.0), (0.6, 0x4C9BFF, 1.0), (1.0, 0x6DEBFB, 1.0)])?,
             hits: RefCell::default(),
+            said: RefCell::default(),
             rt: rt.clone(),
         })
     }
@@ -275,6 +328,9 @@ impl View {
                 let _ = l.SetFontSize((format.GetFontSize() * wide / m.width * 0.99).max(9.0), whole);
                 l.GetMetrics(&mut m).ok()?;
             }
+            if aether_core::uia::asked() {
+                self.said.borrow_mut().push((windows::core::Interface::as_raw(&l) as isize, s.to_string(), m.width, m.height));
+            }
             Some((l, m.width, m.height))
         }
     }
@@ -285,6 +341,12 @@ impl View {
     }
 
     fn put(&self, l: &IDWriteTextLayout, x: f32, y: f32, c: u32, a: f32) {
+        if aether_core::uia::asked() {
+            let me = windows::core::Interface::as_raw(l) as isize;
+            if let Some((_, s, w, h)) = self.said.borrow().iter().rev().find(|t| t.0 == me) {
+                aether_core::uia::wrote(s, [x, y, x + w, y + h]);
+            }
+        }
         unsafe { self.rt.DrawTextLayout(at(x, y), l, self.color(c, a), D2D1_DRAW_TEXT_OPTIONS_NONE) };
     }
 
@@ -312,7 +374,14 @@ impl View {
 
     pub fn draw(&self, st: &State) {
         self.hits.borrow_mut().clear();
+        self.said.borrow_mut().clear();
+        aether_core::uia::begin();
         self.sky.draw(&st.moment, H);
+        if let Page::Advanced(tab) = st.page {
+            self.advanced(st, tab, st.entered.clamp(0.0, 1.0));
+            self.frame(st);
+            return;
+        }
         // Two passes: first how high the page is, then drawn in the middle of the window.
         let high = self.page(st, 0.0, 0.0, false);
         let e = st.entered.clamp(0.0, 1.0);
@@ -392,31 +461,38 @@ impl View {
         };
         let mut x = X;
         for &(s, h) in links {
-            if let Some((l, w, high)) = self.layout(&tr(s), Style::Body, COL, true) {
-                if show {
-                    let on = st.hover == Some(h);
-                    self.offer(st, rect(x - 6.0, y - 4.0, w + 12.0, high + 8.0), h, 5.0);
-                    self.put(&l, x, y, if on { WHITE } else { SOFT }, a);
-                    if on {
-                        self.lines(&[(x, y + high - 0.5), (x + w, y + high - 0.5)], 1.0, WHITE, 0.6 * a);
-                    }
-                }
-                x += w + 26.0;
+            if show {
+                x += self.link(st, x, y, s, h, a) + 26.0;
             }
         }
         y + if links.is_empty() { -16.0 } else { 22.0 } - top
     }
 
-    fn button(&self, st: &State, y: f32, label: &str, look: Look, a: f32, show: bool) {
-        if !show {
-            return;
+    /// Words that can be clicked; returns how wide they are.
+    fn link(&self, st: &State, x: f32, y: f32, label: &str, h: Hit, a: f32) -> f32 {
+        let Some((l, w, high)) = self.layout(&tr(label), Style::Body, COL, true) else { return 0.0 };
+        let on = st.hover == Some(h);
+        self.offer(st, rect(x - 6.0, y - 4.0, w + 12.0, high + 8.0), h, 5.0);
+        self.put(&l, x, y, if on { WHITE } else { SOFT }, a);
+        if on {
+            self.lines(&[(x, y + high - 0.5), (x + w, y + high - 0.5)], 1.0, WHITE, 0.6 * a);
         }
-        let r = rect(X, y, COL, 48.0);
+        w
+    }
+
+    fn button(&self, st: &State, y: f32, label: &str, look: Look, a: f32, show: bool) {
+        if show {
+            self.big(st, rect(X, y, COL, 48.0), label, look, a);
+        }
+    }
+
+    fn big(&self, st: &State, r: D2D_RECT_F, label: &str, look: Look, a: f32) {
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
         let down = st.pressed == Some(Hit::Main) && st.hover == Some(Hit::Main);
         let brush = if look == Look::Danger { &self.danger } else { &self.fill };
         unsafe {
             if look == Look::Fill {
-                self.sky.halo(X + COL * 0.5, y + 34.0, COL * 0.62, 46.0, (0.30 + 0.35 * st.lit) * a);
+                self.sky.halo(r.left + w * 0.5, r.top + h * 0.7, w * 0.62, h * 0.96, (0.30 + 0.35 * st.lit) * a);
             }
             brush.SetOpacity(a);
             self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 10.0, radiusY: 10.0 }, brush);
@@ -428,8 +504,8 @@ impl View {
         }
         self.edge(D2D_RECT_F { left: r.left + 0.5, top: r.top + 0.5, right: r.right - 0.5, bottom: r.bottom - 0.5 }, 9.5, WHITE, 0.20 * a, 1.0);
         self.offer(st, r, Hit::Main, 10.0);
-        if let Some((l, w, h)) = self.layout(&tr(label), Style::Button, COL - 32.0, true) {
-            self.put(&l, X + (COL - w) * 0.5, y + (48.0 - h) * 0.5 - 0.5, WHITE, a);
+        if let Some((l, tw, th)) = self.layout(&tr(label), Style::Button, w - 32.0, true) {
+            self.put(&l, r.left + (w - tw) * 0.5, r.top + (h - th) * 0.5 - 0.5, WHITE, a);
         }
     }
 
@@ -441,7 +517,7 @@ impl View {
             ("File Explorer", "Tabs, tags and a fast search"),
             ("Apps", "Photos, Notepad, Calculator and more"),
             ("Start with Windows", "AetherRS is there as soon as you sign in"),
-            ("Restore point", "Needs administrator rights"),
+            ("Restore point", "A way back for the whole PC. Windows asks first"),
         ];
         let mut y = top;
         if let Some((l, _, h)) = self.layout(&tr(st.title()), Style::Title, COL - 40.0, true) {
@@ -483,7 +559,11 @@ impl View {
         }
         y += 16.0;
         self.button(st, y, if st.again { "Update" } else { "Install" }, Look::Fill, a, show);
-        y + 48.0 - top
+        y += 48.0 + 12.0;
+        if show {
+            self.link(st, X, y, "Advanced", Hit::Advanced, a);
+        }
+        y + 22.0 - top
     }
 
     fn switch(&self, x: f32, y: f32, k: f32, a: f32) {
@@ -576,14 +656,14 @@ mod tests {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::*;
 
-    const PAGES: [&str; 10] = ["start", "update", "options", "installing", "done", "trying", "confirm", "removing", "removed", "failed"];
+    const PAGES: [&str; 14] = ["start", "update", "options", "advanced", "programs", "look", "behavior", "installing", "done", "trying", "confirm", "removing", "removed", "failed"];
 
     fn state(page: Page, again: bool) -> State {
         let languages = vec![("en".to_string(), "English".to_string()), ("id".to_string(), "Bahasa Indonesia".to_string())];
         State {
-            page, again, removing: false, mods: InstallModules::default(), with_windows: false, restore_point: false, progress: 0.5,
+            page, again, removing: false, plan: Plan::default(), folder: r"C:\AetherRS".into(), folder_note: None, sizes: vec![], free: Some(1 << 33), progress: 0.5,
             error: "Failed (os error 112)".into(), details: true, languages, language: 0, list_open: false, hover: None, pressed: None,
-            focus: None, entered: 1.0, knobs: [1.0; SWITCHES as usize], lit: 0.0,
+            focus: None, entered: 1.0, knobs: [1.0; KNOBS], lit: 0.0,
             moment: Moment { time: 1.0, wind: 2.0, height: 0.5, dim: 0.0, glow: 0.0 },
         }
     }
@@ -617,6 +697,51 @@ mod tests {
         }
     }
 
+    /// Pictures of the pages in AETHER_SHOTS, twice the size: `<language>-<page>.bmp`.
+    #[test]
+    fn pictures() {
+        let Some(to) = std::env::var_os("AETHER_SHOTS").map(std::path::PathBuf::from) else { return };
+        const K: i32 = 2;
+        let (w, h) = (W as i32 * K, H as i32 * K);
+        let f = sky::factory().unwrap();
+        for (code, text) in [("en", None), ("de", Some(include_str!("../../lang/de.txt"))), ("ru", Some(include_str!("../../lang/ru.txt"))), ("id", Some(include_str!("../../lang/id.txt")))] {
+            crate::lang::set(text);
+            let (dc_rt, rt) = sky::on_dc(&f, true).unwrap();
+            unsafe {
+                let dc = CreateCompatibleDC(None);
+                let head = BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+                let mut bits = std::ptr::null_mut();
+                let bmp = CreateDIBSection(None, &BITMAPINFO { bmiHeader: head, ..Default::default() }, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+                let old = SelectObject(dc, bmp.into());
+                rt.SetDpi(96.0 * K as f32, 96.0 * K as f32);
+                dc_rt.BindDC(dc, &RECT { left: 0, top: 0, right: w, bottom: h }).unwrap();
+                let view = View::new(&rt, &f).unwrap();
+                for name in PAGES {
+                    let mut st = state(Page::named(name).unwrap(), false);
+                    st.plan.mods.set(9, false);
+                    st.knobs = st.aims();
+                    st.sizes = vec![("aethershell.exe".into(), 21 << 20), ("aethercalc.exe".into(), 2 << 20)];
+                    rt.BeginDraw();
+                    view.draw(&st);
+                    rt.EndDraw(None, None).unwrap();
+                    let _ = GdiFlush();
+                    let n = (w * h * 4) as usize;
+                    let mut out = b"BM".to_vec();
+                    out.extend(((54 + n) as u32).to_le_bytes());
+                    out.extend([0; 4]);
+                    out.extend(54u32.to_le_bytes());
+                    out.extend(std::slice::from_raw_parts(&head as *const _ as *const u8, 40));
+                    out.extend(std::slice::from_raw_parts(bits as *const u8, n));
+                    std::fs::write(to.join(format!("{code}-{name}.bmp")), out).unwrap();
+                }
+                SelectObject(dc, old);
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(dc);
+            }
+        }
+        crate::lang::set(None);
+    }
+
     /// Every text of the installer is in every language file.
     #[test]
     fn every_text_is_translated() {
@@ -642,6 +767,12 @@ mod tests {
                 }
             }
         }
+        all.extend(advanced::TEXTS.map(String::from));
+        all.extend(advanced::TABS.iter().flat_map(|t| [t.0, t.1]).map(String::from));
+        all.extend(["Needed: {}", "Free: {}"].map(String::from));
+        all.extend(PROGRAMS.iter().flat_map(|p| [p.name, p.about]).filter(|t| *t != "Aether Island").map(String::from));
+        all.extend(SETTINGS.iter().flat_map(|s| [s.name, s.about].into_iter().chain(s.opts.iter().map(|o| o.1))).map(String::from));
+        all.extend([r"C:\Windows\x", r"\\server\x"].map(|d| super::super::plan::folder(std::path::Path::new(d)).unwrap_err().to_string()));
         assert!(all.len() > 60, "{}", all.len());
         for (code, text) in [
             ("de", include_str!("../../lang/de.txt")), ("es", include_str!("../../lang/es.txt")), ("id", include_str!("../../lang/id.txt")),

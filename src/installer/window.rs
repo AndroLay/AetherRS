@@ -1,7 +1,7 @@
 //! The window of the installer: time, mouse, keyboard, and the work in the background.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -17,14 +17,17 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::view::{Hit, Page, State, View, H, SWITCHES, W};
-use super::{InstallModules, Language};
+use super::plan::{self, Plan};
+use super::view::{Hit, Page, State, View, H, KNOBS, RESTORE, SHORTCUT, START, W};
+use super::Language;
 use crate::sky::{self, Moment};
 use crate::wide::{pcw, to_wide_z};
 use aether_core::anim::exp_smooth;
 
 const CLASS: &str = "AetherRSSetup";
 const T_FRAME: usize = 11;
+/// Ask for a folder, once nothing uses the state any more.
+const PICK_FOLDER: u32 = WM_APP + 7;
 
 /// How the program was started.
 pub struct Start {
@@ -33,7 +36,7 @@ pub struct Start {
     pub dry_run: bool,
     pub page: Page,
     pub again: bool,
-    pub with_windows: bool,
+    pub plan: Plan,
     pub languages: Vec<Language>,
     pub language: usize,
 }
@@ -91,9 +94,11 @@ impl App {
             page: start.page,
             again: start.again,
             removing: false,
-            mods: InstallModules::default(),
-            with_windows: start.with_windows,
-            restore_point: false,
+            plan: start.plan,
+            folder: start.dst.to_string_lossy().into(),
+            folder_note: None,
+            sizes: super::sizes(&start.src),
+            free: plan::free_space(&start.dst),
             progress: 0.0,
             error: String::new(),
             details: false,
@@ -104,13 +109,11 @@ impl App {
             pressed: None,
             focus: None,
             entered: 0.0,
-            knobs: [0.0; SWITCHES as usize],
+            knobs: [0.0; KNOBS],
             lit: 0.0,
             moment: Moment { time: 3.0, wind: 9.0, height: 0.0, dim: 0.0, glow: 0.0 },
         };
-        for i in 0..SWITCHES {
-            st.knobs[i as usize] = f32::from(st.on(i));
-        }
+        st.knobs = st.aims();
         let home = if start.again { Page::Update } else { Page::Start };
         Self {
             hwnd, start, st, home, picked: false, factory, target: None, scale, last: Instant::now(), running: true, speed: 1.0,
@@ -129,6 +132,7 @@ impl App {
             view.draw(&self.st);
             rt.EndDraw(None, None)
         };
+        aether_core::uia::present(self.hwnd, false, 0.0, self.scale, || spoken(&self.st, &view.hits()));
         if cfg!(debug_assertions) {
             // For tests: how many pictures there were.
             unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) + 1) };
@@ -200,7 +204,7 @@ impl App {
             _ => (0.0, 0.0, 0.0, 1.0),
         };
         let lit = f32::from(matches!(self.st.hover, Some(Hit::Main)));
-        let knobs: [f32; SWITCHES as usize] = std::array::from_fn(|i| f32::from(self.st.on(i as u8)));
+        let knobs = self.st.aims();
         let near = |from: f32, to: f32, rate: f32| if self.still || (from - to).abs() < 0.002 { to } else { exp_smooth(from, to, rate, dt) };
         let m = &mut self.st.moment;
         let before = (m.height, m.dim, m.glow, self.st.entered, self.st.lit, self.st.knobs);
@@ -265,9 +269,10 @@ impl App {
         self.st.removing = work == Work::Remove;
         self.part = 0.0;
         let (src, dst, dry) = (self.start.src.clone(), self.start.dst.clone(), self.start.dry_run);
-        let (mods, restore, with_windows) = (self.st.mods, self.st.restore_point, self.st.with_windows);
+        let plan = self.st.plan;
         let code = self.start.languages.get(self.st.language).map(|l| l.code.clone());
         let picked = self.picked;
+        let owner = self.hwnd.0 as isize;
         let say = news.clone();
         let part = move |p: f32, _: &str| {
             if let Ok(mut n) = say.lock() {
@@ -278,14 +283,19 @@ impl App {
             let end = match work {
                 Work::Install => {
                     let fresh = !dst.join("settings.ini").is_file();
-                    super::perform_install_progress(&src, &dst, dry, mods, restore, part).map(|_| {
+                    let again = dst.join("aethershell.exe").is_file();
+                    let task = !dry && super::first_steps(&dst, plan.with_windows, plan.restore_point, true, owner);
+                    let done = super::perform_install_progress(&src, &dst, dry, plan.mods, part);
+                    if done.is_err() && task && !again {
+                        crate::logon_task::remove();
+                    }
+                    done.map(|_| {
                         if !dry {
-                            if with_windows {
-                                super::start_with_windows(&dst);
-                            }
+                            plan.apply(&dst);
                             if let Some(code) = code.filter(|_| fresh || picked) {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
+                            super::switch_to_new_version(&dst);
                         }
                     })
                 }
@@ -322,7 +332,34 @@ impl App {
             },
             Hit::Customize => self.go(Page::Options),
             Hit::Remove => self.go(Page::Confirm),
+            Hit::Back if matches!(self.st.page, Page::Advanced(_)) => self.go(Page::Options),
             Hit::Back => self.go(self.home),
+            Hit::Advanced => self.go(Page::Advanced(0)),
+            Hit::Tab(i) => {
+                // Only the right side changes: nothing slides.
+                self.st.page = Page::Advanced(i);
+            }
+            Hit::Program(i) => {
+                let on = !self.st.plan.mods.has(i as usize);
+                self.st.plan.mods.set(i as usize, on);
+            }
+            Hit::Programs(on) => (0..plan::PROGRAMS.len()).for_each(|i| self.st.plan.mods.set(i, on)),
+            Hit::Setting(i) => self.st.plan.flip(i as usize),
+            Hit::Option(i, k) => self.st.plan.pick(i as usize, k),
+            Hit::Extra(i) => {
+                let p = &mut self.st.plan;
+                let which = match i {
+                    START => &mut p.with_windows,
+                    SHORTCUT => &mut p.shortcut,
+                    RESTORE => &mut p.restore_point,
+                    _ => return false,
+                };
+                *which = !*which;
+            }
+            Hit::Folder => {
+                let _ = unsafe { PostMessageW(Some(self.hwnd), PICK_FOLDER, WPARAM(0), LPARAM(0)) };
+            }
+            Hit::Defaults => self.defaults(),
             Hit::TryIt => self.begin(Work::Try),
             Hit::Details => self.st.details = !self.st.details,
             Hit::Switch(i) => self.st.flip(i),
@@ -345,6 +382,33 @@ impl App {
         }
         self.wake();
         false
+    }
+
+    /// The values of a new installation. The folder and the start with Windows go back to how they were.
+    fn defaults(&mut self) {
+        let p = &mut self.st.plan;
+        let start = self.start.plan;
+        for i in 0..plan::PROGRAMS.len() {
+            p.mods.set(i, true);
+        }
+        for (i, s) in plan::SETTINGS.iter().enumerate() {
+            if p.picks[i] != s.def {
+                p.pick(i, s.def);
+            }
+        }
+        (p.with_windows, p.shortcut, p.restore_point) = (start.with_windows, true, start.restore_point);
+        if !self.start.again {
+            self.start.dst = super::default_install_dir();
+            self.place(None);
+        }
+    }
+
+    /// The folder changed, or was refused.
+    fn place(&mut self, note: Option<&'static str>) {
+        self.st.folder_note = note;
+        self.st.folder = self.start.dst.to_string_lossy().into();
+        self.st.free = plan::free_space(&self.start.dst);
+        self.wake();
     }
 
     fn open_hub(&self) {
@@ -382,7 +446,7 @@ impl App {
                 }
             }
             VK_ESCAPE if self.st.list_open => self.act_quiet(Hit::Language),
-            VK_ESCAPE if matches!(self.st.page, Page::Options | Page::Confirm) => return self.act(Hit::Back),
+            VK_ESCAPE if matches!(self.st.page, Page::Options | Page::Advanced(_) | Page::Confirm) => return self.act(Hit::Back),
             VK_ESCAPE => return self.act(Hit::Close),
             _ => return false,
         }
@@ -394,6 +458,33 @@ impl App {
         self.st.list_open = false;
         self.st.focus = self.st.focus.map(|_| h);
     }
+}
+
+/// What a screen reader is told: every place that can be used, with its state. Using one is a click on it.
+fn spoken(st: &State, hits: &[(windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F, Hit)]) -> Vec<aether_core::uia::Item> {
+    use aether_core::uia::{id_of, Item, Role};
+    let knob = |i: usize| Role::Switch(st.knobs.get(i).is_some_and(|k| *k > 0.5));
+    let one = |(r, h): &(windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F, Hit)| {
+        let role = match *h {
+            Hit::Switch(i) => knob(i as usize),
+            Hit::Program(i) => knob(State::PARTS + i as usize),
+            Hit::Setting(i) => knob(State::SETTINGS + i as usize),
+            Hit::Extra(i) => knob(State::EXTRAS + i as usize),
+            Hit::Option(i, k) => Role::Choice(st.plan.picks.get(i as usize) == Some(&k)),
+            Hit::Tab(i) => Role::Tab(matches!(st.page, Page::Advanced(t) if t as u32 == i as u32)),
+            Hit::Pick(i) => Role::Choice(st.language == i as usize),
+            _ => Role::Button,
+        };
+        let name = match h {
+            Hit::Close => "Close",
+            Hit::Minimize => "Minimize",
+            Hit::Back => "Back",
+            Hit::Language => "Language",
+            _ => "",
+        };
+        Item { focused: st.focus == Some(*h), ..Item::new(id_of(h), role, [r.left, r.top, r.right, r.bottom]).named(name) }
+    };
+    hits.iter().map(one).collect()
 }
 
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -427,7 +518,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == T_FRAME => {
-            with(App::tick);
+            if aether_core::anim::beat_taken(h, T_FRAME) {
+                with(App::tick);
+            }
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
@@ -504,6 +597,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             return LRESULT(0);
         }
+        PICK_FOLDER => {
+            let Some(from) = with(|a| a.start.dst.clone()) else { return LRESULT(0) };
+            // The picker has its own messages: nothing may hold the state meanwhile.
+            if let Some(chosen) = pick_folder(h, &from) {
+                let found = plan::folder(&chosen);
+                with(|a| {
+                    let note = found.map(|d| a.start.dst = d).err();
+                    a.place(note);
+                });
+            }
+            return LRESULT(0);
+        }
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
             let (scale, w, hi) = measure((wp.0 & 0xffff) as f32 / 96.0);
@@ -516,10 +621,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         // While the window is moved, Windows takes the messages: a timer keeps the kite flying.
         WM_ENTERSIZEMOVE => {
-            SetTimer(Some(h), T_FRAME, aether_core::anim::frame_ms(), None);
+            aether_core::anim::beat(h, T_FRAME);
         }
         WM_EXITSIZEMOVE => {
-            let _ = KillTimer(Some(h), T_FRAME);
+            aether_core::anim::beat_end(h, T_FRAME);
         }
         WM_SIZE => {
             with(|a| {
@@ -543,6 +648,35 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+fn pick_folder(owner: HWND, from: &Path) -> Option<PathBuf> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    // SAFETY: COM on this thread only; the name is freed after it was copied.
+    unsafe {
+        let own = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let ask = || -> windows::core::Result<PathBuf> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            if let Some(there) = from.ancestors().find(|p| p.is_dir()) {
+                if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(there.as_os_str()), None) {
+                    let _ = d.SetFolder(&i);
+                }
+            }
+            d.Show(Some(owner))?;
+            let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = PathBuf::from(name.to_string().unwrap_or_default());
+            CoTaskMemFree(Some(name.0 as _));
+            Ok(path)
+        };
+        let r = ask().ok().filter(|p| p.is_absolute());
+        if own {
+            CoUninitialize();
+        }
+        r
+    }
 }
 
 /// Pixels per unit, and the size of the window. Smaller where the screen has no room for all of it.
