@@ -1,7 +1,5 @@
-//! Sumber: w12flyout.inc (seluruh file). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H08.
-//! Flyout Wi-Fi (thread WLAN, daftar jaringan, sakelar radio) dan Baterai (riwayat, mode daya, ikon, grafik).
-//! Pemanggil lintas owner: panel.rs (PanelContent/PanelMeasure/PanelActivate) dan handler pesan utama
-//! (WM_W12_WLAN -> wifi_wlan_notify, perubahan radio -> wifi_radio_changed).
+//! The Wi-Fi flyout (WLAN thread, list of networks, radio switch) and the Battery flyout (history, power modes,
+//! icons, chart).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_void, CStr};
@@ -38,7 +36,7 @@ use super::prelude::*;
 use crate::sync::SyncCell;
 use crate::wide::{from_wide, pcw, to_wide_z};
 
-// ---------------------------------------------------------------- konstanta (sumber baris 8, 14, 33-111)
+// ---------------------------------------------------------------- constants
 const FLY_WIFI_W: i32 = 380;
 const FLY_WIFI_H: i32 = 460;
 const FLY_BATT_W: i32 = 400;
@@ -50,13 +48,13 @@ const WL_CONNECT: i32 = 2;
 const WL_DISC: i32 = 3;
 const WL_ROW: i32 = 48;
 
-// Konstanta WinHTTP (DLL dimuat saat dipakai; tanpa fitur crate WinHttp).
+// WinHTTP constants (the DLL is loaded on first use).
 const WH_ACCESS_DEFAULT_PROXY: u32 = 0;
 const WH_OPT_REDIRECT_POLICY: u32 = 88;
 const WH_REDIRECT_POLICY_NEVER: u32 = 0;
 const WH_QUERY_STATUS_CODE_NUMBER: u32 = 19 | 0x2000_0000; // WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
 
-// ---------------------------------------------------------------- pemuat DLL saat dipakai (lazy.rs, sumber baris 113-126)
+// ---------------------------------------------------------------- DLLs loaded on first use (lazy.rs)
 static G_WLAN: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
 pub(crate) static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
 static G_POWRPROF: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
@@ -84,17 +82,17 @@ crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryHeaders", pub(crate) fn 
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReadData", pub(crate) fn winhttp_read_data(h: *mut c_void, buf: *mut c_void, n: u32, read: *mut u32) -> i32, 0);
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpCloseHandle", pub(crate) fn winhttp_close(h: *mut c_void) -> i32, 0);
 
-// ---------------------------------------------------------------- status Wi-Fi (sumber baris 26-31)
-static WL_RES: SyncCell<RefCell<Option<WlRes>>> = SyncCell::new(RefCell::new(None)); // g_wl: hasil terakhir (UI)
-static WL_PEND: SyncCell<RefCell<Option<WlReq>>> = SyncCell::new(RefCell::new(None)); // g_wlPend: antre selagi pekerja sibuk
-static WL_BUSY: AtomicI32 = AtomicI32::new(0); // g_wlBusy: 1 selagi pekerja berjalan
-static WL_RUN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // g_wlRun: perintah yang sedang berjalan
+// ---------------------------------------------------------------- Wi-Fi state
+static WL_RES: SyncCell<RefCell<Option<WlRes>>> = SyncCell::new(RefCell::new(None)); // the last result (UI)
+static WL_PEND: SyncCell<RefCell<Option<WlReq>>> = SyncCell::new(RefCell::new(None)); // waiting while the worker is busy
+static WL_BUSY: AtomicI32 = AtomicI32::new(0); // 1 while the worker runs
+static WL_RUN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // the command that is running
 static WL_JOIN: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new())); // g_wlJoin
 static WL_FAIL: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new())); // g_wlFail
 static WL_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // g_wlScroll (px)
 static WL_SCROLL_MAX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // g_wlScrollMax (px)
 
-/// Satu jaringan di daftar (sumber baris 15). `ssid`/`prof` memakai String, bukan buffer wchar tetap.
+/// One network in the list.
 struct WlNet {
     ssid: String,
     prof: String,
@@ -104,19 +102,19 @@ struct WlNet {
     saved: bool,
 }
 
-/// Hasil pindai (sumber baris 16-23). `net` menggantikan array tetap net[WL_MAXNET] + n.
+/// The result of a scan.
 struct WlRes {
-    err: WIN32_ERROR, // ERROR_SUCCESS; ERROR_ACCESS_DENIED: izin lokasi ditolak; ERROR_NOT_FOUND: tanpa adaptor
-    fin: bool,        // false: hasil cache, pindai baru masih berjalan
+    err: WIN32_ERROR, // ERROR_SUCCESS; ERROR_ACCESS_DENIED: location permission refused; ERROR_NOT_FOUND: no adapter
+    fin: bool,        // false: from the cache, a new scan is still running
     con: bool,
     con_sec: bool,
     need_login: bool,
     con_sig: i32,
     con_mbps: i32,
-    con_band: i32, // pita: 24 = 2,4 GHz, 5, 6; 0 tidak diketahui
+    con_band: i32, // band: 24 = 2.4 GHz, 5, 6; 0 unknown
     con_ssid: String,
     ip: String,
-    net: Vec<WlNet>, // tanpa jaringan yang sedang terhubung; urut sinyal menurun
+    net: Vec<WlNet>, // without the connected network; strongest first
 }
 
 impl WlRes {
@@ -137,21 +135,21 @@ impl WlRes {
     }
 }
 
-/// Perintah ke pekerja (sumber baris 24). `prof` kosong bila bukan CONNECT.
+/// A command for the worker. `prof` is empty unless it is CONNECT.
 struct WlReq {
     cmd: i32,
     bss: i32,
     prof: String,
 }
 
-/// Konteks yang dibagi ke callback notifikasi (sumber baris 25). Dibaca lintas thread.
+/// Shared with the notification callback; read across threads.
 struct WlCtx {
     ev: HANDLE,
     want1: AtomicU32,
     want2: AtomicU32,
 }
 
-/// Callback WLAN (sumber baris 33-38): kode ACM yang ditunggu -> bangunkan pekerja.
+/// WLAN callback: the ACM code we wait for wakes the worker.
 unsafe extern "system" fn wl_notify(d: *mut L2_NOTIFICATION_DATA, ctx: *mut c_void) {
     if ctx.is_null() || d.is_null() {
         return;
@@ -165,7 +163,7 @@ unsafe extern "system" fn wl_notify(d: *mut L2_NOTIFICATION_DATA, ctx: *mut c_vo
     }
 }
 
-/// MultiByteToWideChar dua tahap (ukur, lalu isi). None bila gagal.
+/// MultiByteToWideChar in two steps (measure, then fill). None on failure.
 fn mb_to_wide(cp: u32, flags: u32, bytes: &[u8]) -> Option<Vec<u16>> {
     let fl = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(flags);
     let need = unsafe { MultiByteToWideChar(cp, fl, bytes, None) };
@@ -181,7 +179,7 @@ fn mb_to_wide(cp: u32, flags: u32, bytes: &[u8]) -> Option<Vec<u16>> {
     Some(out)
 }
 
-/// SSID (sumber baris 40-46): UTF-8 ketat (MB_ERR_INVALID_CHARS) dulu, lalu ANSI. Kosong bila keduanya gagal.
+/// SSID: strict UTF-8 first (MB_ERR_INVALID_CHARS), then ANSI. Empty when both fail.
 fn wl_ssid(s: &DOT11_SSID) -> String {
     let n = (s.uSSIDLength as usize).min(32);
     if n == 0 {
@@ -194,7 +192,7 @@ fn wl_ssid(s: &DOT11_SSID) -> String {
     }
 }
 
-/// String C ASCII (PSTR) sama dengan `name` tanpa membedakan huruf (pengganti lstrcmpiA).
+/// Is this ASCII C string the same as `name`, case ignored?
 unsafe fn pstr_eq_ci(p: *const u8, name: &str) -> bool {
     if p.is_null() {
         return false;
@@ -203,18 +201,18 @@ unsafe fn pstr_eq_ci(p: *const u8, name: &str) -> bool {
     c.to_bytes().eq_ignore_ascii_case(name.as_bytes())
 }
 
-/// IPv4 dari adaptor (sumber baris 48-74). AdapterName = GUID antarmuka "{...}". Kosong bila tidak ada.
+/// The adapter's IPv4 address. AdapterName = the interface GUID "{...}". Empty when there is none.
 fn wl_ip(g: &GUID) -> String {
     let mut gw = [0u16; 40];
     let glen = unsafe { StringFromGUID2(g, &mut gw[..]) };
     if glen <= 0 {
         return String::new();
     }
-    // StringFromGUID2 menghitung NUL penutup; nama adaptor berupa ASCII.
+    // StringFromGUID2 counts the final NUL; adapter names are ASCII.
     let guid_name = from_wide(&gw[..(glen as usize).saturating_sub(1)]);
     let mut len: u32 = 16384;
     for _ in 0..3 {
-        // Vec<u64> agar alignment memadai untuk IP_ADAPTER_ADDRESSES_LH.
+        // A Vec<u64> gives the alignment IP_ADAPTER_ADDRESSES_LH needs.
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         let aa = buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
         let flags = GET_ADAPTERS_ADDRESSES_FLAGS(
@@ -252,18 +250,18 @@ fn wl_ip(g: &GUID) -> String {
     String::new()
 }
 
-/// Mencari `needle` di dalam `hay` (pengganti strstr untuk buffer byte).
+/// Finds `needle` in `hay`.
 fn bytes_has(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Teks dari buffer UTF-16 yang dipotong di NUL pertama (pengganti lstrcpynW).
+/// Text from a UTF-16 buffer, up to its first NUL.
 fn wide_z(w: &[u16]) -> String {
     let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
     from_wide(&w[..end])
 }
 
-/// Salinan nilai DOT11_SSID (tidak diasumsikan Copy).
+/// A copy of a DOT11_SSID.
 fn ssid_copy(s: &DOT11_SSID) -> DOT11_SSID {
     DOT11_SSID {
         uSSIDLength: s.uSSIDLength,
@@ -271,7 +269,7 @@ fn ssid_copy(s: &DOT11_SSID) -> DOT11_SSID {
     }
 }
 
-/// Memeriksa portal tawanan lewat WinHTTP (sumber WlCheckCaptivePortal, baris 76-111).
+/// Checks for a captive portal with WinHTTP.
 fn wl_captive_portal() -> bool {
     let agent = to_wide_z("AetherRS/0.1");
     let host = to_wide_z("www.msftconnecttest.com");
@@ -319,7 +317,7 @@ fn wl_captive_portal() -> bool {
                             let mut rd: u32 = 0;
                             if winhttp_read_data(req, buf.as_mut_ptr().cast(), 63, &mut rd) != 0 && rd > 0 {
                                 let n = (rd as usize).min(63);
-                                // strstr: berhenti di NUL pertama
+                                // stops at the first NUL
                                 let end = buf[..n].iter().position(|&b| b == 0).unwrap_or(n);
                                 if !bytes_has(&buf[..end], b"Microsoft Connect Test") {
                                     need = true;
@@ -337,17 +335,17 @@ fn wl_captive_portal() -> bool {
     need
 }
 
-/// SSID Wi-Fi yang sedang tersambung (peringatan notch, net_watch.rs). None bila tidak tersambung atau WLAN tidak ada.
+/// The SSID of the connected Wi-Fi (for the notch, net_watch.rs). None when not connected or without WLAN.
 pub(crate) fn wifi_current_ssid() -> Option<String> {
     let mut neg = 0u32;
     let mut h = HANDLE(std::ptr::null_mut());
-    // SAFETY: semua penunjuk menunjuk variabel lokal; handle ditutup di akhir fungsi.
+    // SAFETY: all pointers point to local variables; the handle is closed at the end.
     if unsafe { wlan_open_handle(2, std::ptr::null(), &mut neg, &mut h) } != 0 || h.0.is_null() {
         return None;
     }
     let mut out = None;
     let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-    // SAFETY: list diisi WlanEnumInterfaces dan dibebaskan dengan WlanFreeMemory.
+    // SAFETY: WlanEnumInterfaces fills list, and WlanFreeMemory frees it.
     unsafe {
         if wlan_enum_interfaces(h, std::ptr::null(), &mut list) == 0 && !list.is_null() {
             let n = (*list).dwNumberOfItems as usize;
@@ -385,7 +383,7 @@ pub(crate) fn wifi_current_ssid() -> Option<String> {
     out.filter(|s: &String| !s.is_empty())
 }
 
-/// Membaca koneksi aktif dan daftar jaringan ke `r` (sumber WlRead, baris 128-194).
+/// Reads the active connection and the networks into `r`.
 fn wl_read(h: HANDLE, g: &GUID, r: &mut WlRes) {
     let mut cs = DOT11_SSID {
         uSSIDLength: 0,
@@ -418,7 +416,7 @@ fn wl_read(h: HANDLE, g: &GUID, r: &mut WlRes) {
                 r.con_sec = (*ca).wlanSecurityAttributes.bSecurityEnabled.0 != 0;
                 r.need_login = !r.con_sec || wl_captive_portal();
 
-                // pita dari frekuensi titik akses yang tersambung
+                // the band, from the connected access point's frequency
                 let mut bl: *mut WLAN_BSS_LIST = std::ptr::null_mut();
                 let e = wlan_get_bss_list(
                     h,
@@ -467,10 +465,10 @@ fn wl_read(h: HANDLE, g: &GUID, r: &mut WlRes) {
         );
         for a in items {
             if a.dot11Ssid.uSSIDLength == 0 {
-                continue; // jaringan tersembunyi
+                continue; // a hidden network
             }
             if (a.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0 {
-                continue; // sudah tampil di kartu koneksi
+                continue; // shown in the connection card already
             }
             let len = (cs.uSSIDLength as usize).min(32);
             if r.con
@@ -480,7 +478,7 @@ fn wl_read(h: HANDLE, g: &GUID, r: &mut WlRes) {
                 continue;
             }
             let s = wl_ssid(&a.dot11Ssid);
-            // entri per profil dan per SSID digabung jadi satu baris
+            // entries per profile and per SSID become one row
             let pos = r.net.iter().position(|x| x.ssid == s);
             let j = match pos {
                 Some(j) => j,
@@ -515,19 +513,19 @@ fn wl_read(h: HANDLE, g: &GUID, r: &mut WlRes) {
         }
         wlan_free_memory(al as *const c_void);
     }
-    // urut sinyal menurun (sort stabil)
+    // strongest first (a stable sort)
     r.net.sort_by(|a, b| b.sig.cmp(&a.sig));
 }
 
-/// Mengosongkan sinyal ACM pada event (pengganti ResetEvent yang dijaga null).
+/// Clears the ACM signal on the event.
 fn reset_ev(ev: HANDLE) {
     if !ev.0.is_null() {
         let _ = unsafe { ResetEvent(ev) };
     }
 }
 
-/// Mengirim hasil pekerja ke UI lewat WM_W12_WLAN (sumber WlPost, baris 196-207).
-/// Bila PostMessageW berhasil, kepemilikan `WlRes` pindah ke UI dan kunci busy dilepas di sana.
+/// Sends the worker's result to the UI with WM_W12_WLAN. When PostMessageW succeeds, the UI owns the `WlRes` and
+/// releases the busy mark.
 fn wl_post(h: HANDLE, g: Option<&GUID>, err: WIN32_ERROR, fin: bool) {
     let mut r = Box::new(WlRes::new(err, fin));
     if err == ERROR_SUCCESS {
@@ -542,11 +540,11 @@ fn wl_post(h: HANDLE, g: Option<&GUID>, err: WIN32_ERROR, fin: bool) {
     }
     drop(unsafe { Box::from_raw(p) });
     if fin {
-        WL_BUSY.store(0, Ordering::SeqCst); // UI tidak akan menerima hasil akhir: lepas kunci di sini
+        WL_BUSY.store(0, Ordering::SeqCst); // the UI won't get the final result: release the mark here
     }
 }
 
-/// Badan pekerja WLAN (sumber WlThread, baris 209-255). Dijalankan lewat std::thread::spawn.
+/// The WLAN worker's body.
 fn wl_thread(q: WlReq) {
     let ev = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.unwrap_or(HANDLE(std::ptr::null_mut()));
     let cx = WlCtx {
@@ -569,7 +567,7 @@ fn wl_thread(q: WlReq) {
                     std::ptr::addr_of!((*il).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>(),
                     n,
                 );
-                // utamakan adaptor yang sedang terhubung
+                // prefer the connected adapter
                 for it in items {
                     if !have || it.isState.0 == wlan_interface_state_connected.0 {
                         g = it.InterfaceGuid;
@@ -599,7 +597,7 @@ fn wl_thread(q: WlReq) {
 
     let cmd = q.cmd;
     if have && cmd == WL_CONNECT {
-        // profil tersimpan: Windows memakai sandi yang sudah ada
+        // a saved profile: Windows uses the password it has
         let prof = to_wide_z(&q.prof);
         let cp = WLAN_CONNECTION_PARAMETERS {
             wlanConnectionMode: wlan_connection_mode_profile,
@@ -628,7 +626,7 @@ fn wl_thread(q: WlReq) {
             let _ = unsafe { WaitForSingleObject(cx.ev, 4000) };
         }
     } else if have {
-        // pindai: tampilkan cache dulu, lalu hasil pindai baru (maks +-5 detik)
+        // scan: show the cache first, then the new scan (at most about 5 seconds)
         wl_post(h, Some(&g), ERROR_SUCCESS, false);
         cx.want1
             .store(wlan_notification_acm_scan_complete.0 as u32, Ordering::SeqCst);
@@ -641,7 +639,7 @@ fn wl_thread(q: WlReq) {
         }
     }
 
-    // menunggu callback yang sedang berjalan; sesudah WlanCloseHandle event aman ditutup
+    // waits for a running callback; after WlanCloseHandle the event can be closed
     wl_post(
         h,
         if have { Some(&g) } else { None },
@@ -656,8 +654,7 @@ fn wl_thread(q: WlReq) {
     }
 }
 
-/// Menjalankan pekerja untuk `q` (sumber WlRun, baris 257-265). Kunci busy sudah dipegang pemanggil.
-/// Deviasi: std::thread::spawn sebagai pengganti CreateThread.
+/// Starts the worker for `q`. The caller holds the busy mark.
 fn wl_run(q: WlReq) {
     WL_RUN.set(q.cmd);
     let spawned = std::thread::Builder::new()
@@ -670,10 +667,10 @@ fn wl_run(q: WlReq) {
     WL_BUSY.store(0, Ordering::SeqCst);
 }
 
-/// Memulai perintah WLAN (sumber WlStart, baris 267-276). `n` = jaringan yang dipilih (bila ada).
+/// Starts a WLAN command. `n` = the chosen network, if any.
 fn wl_start(cmd: i32, n: Option<&WlNet>) {
     if WL_BUSY.load(Ordering::SeqCst) != 0 && cmd == WL_SCAN {
-        return; // pekerja yang berjalan akan mengirim daftar terbaru juga
+        return; // the running worker will send the latest list too
     }
     let mut q = WlReq {
         cmd,
@@ -688,14 +685,14 @@ fn wl_start(cmd: i32, n: Option<&WlNet>) {
         .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        *WL_PEND.borrow_mut() = Some(q); // antre; menggantikan antrean sebelumnya
+        *WL_PEND.borrow_mut() = Some(q); // queue it; replaces what was queued before
         return;
     }
     wl_run(q);
 }
 
-/// Menerima hasil pekerja dari WM_W12_WLAN (sumber WifiWlanNotify, baris 278-298).
-/// `lp` = pointer `WlRes` dari Box::into_raw di wl_post; kepemilikannya diambil di sini.
+/// Takes the worker's result from WM_W12_WLAN. `lp` = a `WlRes` pointer from Box::into_raw in wl_post; it is owned
+/// here.
 pub fn wifi_wlan_notify(lp: isize) {
     if lp == 0 {
         return;
@@ -734,8 +731,7 @@ pub fn wifi_wlan_notify(lp: isize) {
     }
 }
 
-/// Status radio Wi-Fi: 1 nyala, 0 mati, -1 belum terbaca. Perintah yang berjalan ditampilkan optimistis
-/// (sumber WifiRadio, baris 300-303).
+/// The Wi-Fi radio: 1 on, 0 off, -1 not read yet. A running command shows its expected result.
 pub fn wifi_radio() -> i32 {
     if RAD_PEND_KIND.get() == 1 {
         RAD_PEND_ON.get()
@@ -744,13 +740,12 @@ pub fn wifi_radio() -> i32 {
     }
 }
 
-/// Dipanggil saat status radio berubah dari QsRadioNotify (sumber WifiRadioChanged, baris 305-309).
-/// `was` = status sebelumnya.
+/// Called when the radio changed. `was` = the state before.
 pub fn wifi_radio_changed(was: i32) {
     if RAD_WIFI.get() == 0 {
         if let Some(r) = WL_RES.borrow_mut().as_mut() {
             r.con = false;
-            r.net.clear(); // radio mati: daftar lama tidak berlaku
+            r.net.clear(); // radio off: the old list no longer counts
         }
     }
     if RAD_WIFI.get() == 1 && was == 0 && PANEL_OPEN.get() == PN_WIFI {
@@ -758,9 +753,8 @@ pub fn wifi_radio_changed(was: i32) {
     }
 }
 
-// ---------------------------------------------------------------- baterai: data (sumber C 529-639)
-// Riwayat 24 jam: satu slot per jam UTC (indeks = jam sejak 1601 mod 24), 144 byte little-endian.
-// Deviasi: file lewat std::fs (share mode default), bukan CreateFileW dengan share 0.
+// ---------------------------------------------------------------- battery: data
+// 24-hour history: one slot per UTC hour (index = hours since 1601 mod 24), 144 bytes, little-endian.
 
 #[derive(Clone, Copy)]
 struct BatHist {
@@ -801,14 +795,14 @@ fn bat_hist_encode(h: &BatHist) -> [u8; 144] {
     out
 }
 
-/// Jam UTC sejak 1601: berurutan dan tidak terpengaruh perubahan zona waktu (sumber BatHourKey).
+/// UTC hours since 1601: they follow each other and don't change with the time zone.
 fn bat_hour_key() -> u32 {
     let ft = unsafe { GetSystemTimeAsFileTime() };
     let t =((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
     (t / 36_000_000_000u64) as u32
 }
 
-/// Mencatat status baterai ke riwayat per jam; file ditulis sekali per jam (sumber BatHistNote, baris 549-575).
+/// Adds the battery's state to the hourly history; the file is written once per hour.
 pub fn bat_hist_note(pct: i32, charging: bool) {
     let path = bat_hist_path();
     if !BAT_HIST_LOADED.get() {
@@ -843,7 +837,7 @@ pub fn bat_hist_note(pct: i32, charging: bool) {
     }
 }
 
-// Fungsi powrprof dimuat dinamis (tanpa pustaka tambahan), seperti C.
+// The powrprof functions are loaded at run time.
 type FnGetActive = unsafe extern "system" fn(*mut c_void, *mut *mut GUID) -> u32;
 type FnReadDc = unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *const GUID, *mut u32) -> u32;
 type FnNtInfo = unsafe extern "system" fn(i32, *mut c_void, u32, *mut c_void, u32) -> i32;
@@ -907,11 +901,11 @@ const PWR_ES_THRESH: GUID = GUID {
     data4: [0xaa, 0x73, 0xcb, 0x83, 0x3f, 0xa9, 0x0a, 0xd4],
 };
 
-/// Mode daya aktif: 0 Efisiensi, 1 Seimbang, 2 Performa, -1 tidak diketahui (sumber g_bmMode).
+/// The active power mode: 0 Efficiency, 1 Balanced, 2 Performance, -1 unknown.
 static BM_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-/// Paket daya bukan Seimbang bawaan: tombol mode hanya tampilan (sumber g_bmCustom).
+/// The power plan isn't the built-in Balanced one: the mode buttons only show the state.
 static BM_CUSTOM: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Ambang penghemat otomatis dalam persen, -1 tidak diketahui (sumber g_bsThresh).
+/// When battery saver turns on (percent), -1 unknown.
 static BS_THRESH: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
 fn batt_pow_load() {
@@ -940,8 +934,8 @@ fn batt_pow_load() {
     BATT_POW.set(bp);
 }
 
-/// Membaca paket daya aktif, mode overlay, dan ambang penghemat (sumber BattReadModes, baris 610-626).
-/// Dipanggil saat flyout baterai dibuka dan setelah mode diganti.
+/// Reads the active plan, the mode and the saver's level. Called when the battery flyout opens and after a change of
+/// mode.
 fn batt_read_modes() {
     batt_pow_load();
     let bp = BATT_POW.get();
@@ -961,7 +955,6 @@ fn batt_read_modes() {
                     BS_THRESH.set(v as i32);
                 }
             }
-            // Verifikasi saat cargo check: signature LocalFree (HLOCAL) pada windows 0.61.
             let _ = unsafe { LocalFree(Some(HLOCAL(sch.cast()))) };
         }
     }
@@ -980,7 +973,44 @@ fn batt_read_modes() {
     }
 }
 
-/// SYSTEM_BATTERY_STATE (layout C: 4 BOOLEAN + tag, lalu 6 DWORD).
+/// SYSTEM_BATTERY_STATE (4 BOOLEAN + tag, then 6 DWORD).
+/// Power mode for Quick Settings: 0 = efficient, 1 = balanced, 2 = fast; -1 = can't be read. `true` = a plan of its own is
+/// active, in which Windows has no such modes.
+pub(crate) fn power_mode() -> (i32, bool) {
+    batt_read_modes();
+    (BM_MODE.get(), BM_CUSTOM.get())
+}
+
+pub(crate) fn power_mode_set(mode: i32) -> bool {
+    batt_pow_load();
+    let g = match mode {
+        0 => PWR_OV_EFF,
+        2 => PWR_OV_PERF,
+        _ => PWR_OV_BAL,
+    };
+    BATT_POW.get().ov_set.is_some_and(|set| WIN32_ERROR(unsafe { set(g) }) == ERROR_SUCCESS)
+}
+
+/// From which charge on Windows saves energy by itself on battery (percent); 100 = always.
+pub(crate) fn saver_from() -> i32 {
+    batt_read_modes();
+    BS_THRESH.get()
+}
+
+pub(crate) fn saver_set_from(percent: u32) -> bool {
+    use windows::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveScheme, PowerWriteDCValueIndex};
+    let mut sch: *mut GUID = std::ptr::null_mut();
+    // SAFETY: the plan's id is given back after use; the ids are constants.
+    unsafe {
+        if PowerGetActiveScheme(None, &mut sch) != ERROR_SUCCESS || sch.is_null() {
+            return false;
+        }
+        let ok = PowerWriteDCValueIndex(None, sch, Some(&PWR_SUB_ES), Some(&PWR_ES_THRESH), percent.min(100)) == ERROR_SUCCESS.0 && PowerSetActiveScheme(None, Some(sch)) == ERROR_SUCCESS;
+        let _ = LocalFree(Some(HLOCAL(sch.cast())));
+        ok
+    }
+}
+
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Default)]
@@ -999,8 +1029,7 @@ struct SysBatState {
     a2: u32,
 }
 
-/// Perkiraan dalam menit: waktu sampai penuh (to_full) atau sisa pemakaian. 0 = tidak diketahui
-/// (sumber BattEstimate, baris 629-638).
+/// An estimate in minutes: until full (to_full), or how long the battery will last. 0 = unknown.
 fn batt_estimate(to_full: &mut bool) -> i32 {
     *to_full = false;
     let Some(nt) = BATT_POW.get().nt_info else {
@@ -1030,10 +1059,10 @@ fn batt_estimate(to_full: &mut bool) -> i32 {
     0
 }
 
-// ---------------------------------------------------------------- baterai: ikon vektor (sumber C 640-713)
-// Garis 1,5 dip. Titik dihitung dari pusat (cx, cy) dengan skala s (setengah ukuran kotak ikon).
+// ---------------------------------------------------------------- battery: vector icons
+// A 1.5 dip line. Points count from the center (cx, cy) with scale s (half the icon's box).
 
-/// Titik ikon: pusat + (x, y) * s (sumber BtP).
+/// A point of the icon: center + (x, y) * s.
 fn bt_p(cx: f32, cy: f32, s: f32, x: f32, y: f32) -> Vector2 {
     Vector2 {
         X: cx + x * s,
@@ -1058,7 +1087,7 @@ fn bt_line(k: &ID2D1GeometrySink, cx: f32, cy: f32, s: f32, x0: f32, y0: f32, x1
     }
 }
 
-/// Geometri jalur baru beserta sinknya (sumber BtPath, baris 641-648).
+/// A new path geometry with its sink.
 fn bt_path() -> Option<(ID2D1PathGeometry, ID2D1GeometrySink)> {
     let d = D2D.borrow();
     let f = d.as_ref()?;
@@ -1067,24 +1096,24 @@ fn bt_path() -> Option<(ID2D1PathGeometry, ID2D1GeometrySink)> {
     Some((g, sk))
 }
 
-/// Ikon vektor baterai (sumber BtIcon, baris 666-713): 0 daun, 1 timbangan, 2 roket.
+/// Battery vector icons: 0 leaf, 1 scales, 2 rocket.
 fn bt_icon(kind: i32, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F) {
     let Some((g, k)) = bt_path() else {
         return;
     };
     if kind == 0 {
-        bt_line(&k, cx, cy, s, -0.62, 0.62, -0.30, 0.30); // tangkai
-        unsafe { k.BeginFigure(bt_p(cx, cy, s, -0.30, 0.30), D2D1_FIGURE_BEGIN_HOLLOW) }; // helai daun
+        bt_line(&k, cx, cy, s, -0.62, 0.62, -0.30, 0.30); // stem
+        unsafe { k.BeginFigure(bt_p(cx, cy, s, -0.30, 0.30), D2D1_FIGURE_BEGIN_HOLLOW) }; // the leaf
         bt_bez(&k, cx, cy, s, -0.48, -0.20, -0.02, -0.62, 0.62, -0.62);
         bt_bez(&k, cx, cy, s, 0.62, 0.02, 0.20, 0.48, -0.30, 0.30);
         unsafe { k.EndFigure(D2D1_FIGURE_END_CLOSED) };
-        bt_line(&k, cx, cy, s, -0.30, 0.30, 0.26, -0.26); // tulang daun
+        bt_line(&k, cx, cy, s, -0.30, 0.30, 0.26, -0.26); // its vein
     } else if kind == 1 {
-        bt_line(&k, cx, cy, s, 0.0, -0.62, 0.0, 0.60); // tiang
+        bt_line(&k, cx, cy, s, 0.0, -0.62, 0.0, 0.60); // pole
         bt_line(&k, cx, cy, s, -0.28, 0.60, 0.28, 0.60); // alas
-        bt_line(&k, cx, cy, s, -0.48, -0.40, 0.48, -0.40); // lengan
+        bt_line(&k, cx, cy, s, -0.48, -0.40, 0.48, -0.40); // arms
         for i in 0..2 {
-            // piringan: dua tali dan mangkuk
+            // a pan of the scales: two cords and a bowl
             let x: f32 = if i == 1 { 0.48 } else { -0.48 };
             unsafe {
                 k.BeginFigure(bt_p(cx, cy, s, x - 0.20, 0.06), D2D1_FIGURE_BEGIN_HOLLOW);
@@ -1095,25 +1124,25 @@ fn bt_icon(kind: i32, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F) {
             unsafe { k.EndFigure(D2D1_FIGURE_END_CLOSED) };
         }
     } else {
-        // badan roket miring
+        // the rocket's body, tilted
         unsafe { k.BeginFigure(bt_p(cx, cy, s, 0.62, -0.62), D2D1_FIGURE_BEGIN_HOLLOW) };
         bt_bez(&k, cx, cy, s, 0.20, -0.58, -0.16, -0.24, -0.26, 0.08);
         unsafe { k.AddLine(bt_p(cx, cy, s, -0.08, 0.26)) };
         bt_bez(&k, cx, cy, s, 0.24, 0.16, 0.58, -0.20, 0.62, -0.62);
         unsafe { k.EndFigure(D2D1_FIGURE_END_CLOSED) };
         unsafe {
-            // sirip kiri
+            // left fin
             k.BeginFigure(bt_p(cx, cy, s, -0.18, -0.06), D2D1_FIGURE_BEGIN_HOLLOW);
             k.AddLine(bt_p(cx, cy, s, -0.46, -0.04));
             k.AddLine(bt_p(cx, cy, s, -0.26, 0.08));
             k.EndFigure(D2D1_FIGURE_END_OPEN);
-            // sirip kanan
+            // right fin
             k.BeginFigure(bt_p(cx, cy, s, 0.06, 0.18), D2D1_FIGURE_BEGIN_HOLLOW);
             k.AddLine(bt_p(cx, cy, s, 0.04, 0.46));
             k.AddLine(bt_p(cx, cy, s, -0.08, 0.26));
             k.EndFigure(D2D1_FIGURE_END_OPEN);
         }
-        bt_line(&k, cx, cy, s, -0.30, 0.30, -0.56, 0.56); // nyala
+        bt_line(&k, cx, cy, s, -0.30, 0.30, -0.56, 0.56); // flame
     }
     unsafe {
         let _ = k.Close();
@@ -1127,7 +1156,7 @@ fn bt_icon(kind: i32, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F) {
         unsafe {
             rt.DrawGeometry(geo, brush, sf(1.5), None::<&ID2D1StrokeStyle>);
             if kind == 2 {
-                // jendela roket
+                // the rocket's window
                 let e = D2D1_ELLIPSE {
                     point: bt_p(cx, cy, s, 0.22, -0.22),
                     radiusX: s * 0.11,
@@ -1139,9 +1168,9 @@ fn bt_icon(kind: i32, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F) {
     }
 }
 
-// ---------------------------------------------------------------- baterai: ikon dan flyout (sumber C 717-904)
+// ---------------------------------------------------------------- battery: icon and flyout
 
-/// Petir isi (status mengisi); h = tinggi total (sumber BtBolt).
+/// A filled bolt (charging); h = its height.
 fn bt_bolt(cx: f32, cy: f32, h: f32, c: D2D1_COLOR_F) {
     let Some((g, k)) = bt_path() else {
         return;
@@ -1167,7 +1196,7 @@ fn bt_bolt(cx: f32, cy: f32, h: f32, c: D2D1_COLOR_F) {
     }
 }
 
-/// Garis tepi rounded rectangle dengan warna c (sumber SetColor + DrawRoundedRectangle).
+/// Outline of a rounded rectangle in color c.
 fn bt_outline(rr: &D2D1_ROUNDED_RECT, c: D2D1_COLOR_F, lw: f32) {
     set_color(c, 1.0);
     let rt_g = RT.borrow();
@@ -1178,7 +1207,8 @@ fn bt_outline(rr: &D2D1_ROUNDED_RECT, c: D2D1_COLOR_F, lw: f32) {
     }
 }
 
-/// Ikon baterai besar: badan bertepi, isi aksen sebanding persen (merah <=15% tanpa adaptor), petir saat mengisi (sumber BtBig).
+/// The large battery: an outlined body filled in the accent color up to the percentage (red <=15% without a charger),
+/// with a bolt while charging.
 fn bt_big(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
     let pal = *PALETTE.borrow();
     let t = cy - h * 0.5;
@@ -1190,13 +1220,13 @@ fn bt_big(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
     } else {
         rgba(232, 235, 250, 0.78)
     };
-    let body = D2D1_ROUNDED_RECT {
+    let body = super::core_c1::shaped(D2D1_ROUNDED_RECT {
         rect: rf(l + 1.0, t + 1.0, r - 1.0, b - 1.0),
         radiusX: rad,
         radiusY: rad,
-    };
+    });
     bt_outline(&body, rim, sf(2.0));
-    fill_rr(r + sf(1.5), cy - h * 0.18, r + sf(5.5), cy + h * 0.18, sf(2.0), rim, 1.0); // kutub
+    fill_rr(r + sf(1.5), cy - h * 0.18, r + sf(5.5), cy + h * 0.18, sf(2.0), rim, 1.0); // terminal
     let inset = sf(4.5);
     let fl = l + inset;
     let fr = r - inset;
@@ -1218,7 +1248,7 @@ fn bt_big(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
     }
 }
 
-/// Tiga titik menu (sumber BtDots).
+/// The menu's three dots.
 fn bt_dots(cx: f32, cy: f32, c: D2D1_COLOR_F) {
     for i in -1..=1i32 {
         let fi = i as f32;
@@ -1234,31 +1264,31 @@ fn bt_dots(cx: f32, cy: f32, c: D2D1_COLOR_F) {
     }
 }
 
-/// Teks rata kanan di tepi r (sumber BtTextR).
+/// Text aligned to the right at r.
 fn bt_text_r(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: D2D1_COLOR_F) {
     let w = measure_text(s, f) + sf(2.0);
     text(s, f, r - w, t, r, b, c, 1.0);
 }
 
-/// Kartu membulat: isi lalu garis tepi (sumber BtCard). Dipakai juga oleh calendar.rs.
+/// Rounded card: fill, then border. calendar.rs uses it too.
 pub fn bt_card(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: &D2D1_COLOR_F, line: &D2D1_COLOR_F, lw: f32) {
     fill_rr(l, t, r, b, rad, *fill, 1.0);
-    let rr = D2D1_ROUNDED_RECT {
+    let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
         rect: rf(l + 0.5, t + 0.5, r - 0.5, b - 0.5),
         radiusX: rad,
         radiusY: rad,
-    };
+    });
     bt_outline(&rr, *line, lw);
 }
 
-/// Ukuran flyout Baterai (sumber BattMeasure). Dipanggil dari panel.rs (panel_measure).
+/// Size of the Battery flyout.
 pub fn batt_measure(cw: &mut i32, ch: &mut i32) {
     *cw = s(FLY_BATT_W as f32);
     *ch = s(FLY_BATT_H as f32);
     batt_read_modes();
 }
 
-/// Menggambar flyout Baterai (sumber BattDraw). Dipanggil dari panel.rs (panel_content).
+/// Draws the Battery flyout.
 pub fn batt_draw(w: f32, h: f32) {
     let _ = h;
     let mut sps = SYSTEM_POWER_STATUS::default();
@@ -1273,7 +1303,7 @@ pub fn batt_draw(w: f32, h: f32) {
     let lx = sf(18.0);
     let rx = w - sf(18.0);
 
-    // kepala: ikon besar, persen, status, menu lainnya
+    // top: large icon, percentage, state, more menu
     bt_big(lx, sf(44.0), sf(62.0), sf(34.0), chg);
     let pct = if has_bat && bat >= 0 {
         format!("{}%", bat)
@@ -1305,7 +1335,7 @@ pub fn batt_draw(w: f32, h: f32) {
     pan_hover(rx - sf(30.0), sf(20.0), rx + sf(2.0), sf(52.0), sf(10.0), PAN_ID_BATT_MORE);
     bt_dots(rx - sf(14.0), sf(36.0), pal.glyph);
 
-    // perkiraan waktu sisa atau penuh
+    // estimated time left or until full
     let mut to_full = false;
     let est = batt_estimate(&mut to_full);
     let ket = if to_full || chg {
@@ -1325,7 +1355,7 @@ pub fn batt_draw(w: f32, h: f32) {
     };
     bt_text_r(&ev, TF_BS.borrow().as_ref(), rx, sf(86.0), sf(108.0), pal.text);
 
-    // kartu penghemat baterai: status saja; klik membuka pengaturan (tanpa API publik untuk menyalakannya)
+    // battery saver card: a click turns it on or off
     let c0 = sf(121.0);
     let c1 = sf(180.0);
     let cy = (c0 + c1) * 0.5;
@@ -1374,7 +1404,7 @@ pub fn batt_draw(w: f32, h: f32) {
     };
     fill_rr(kx - sf(7.0), cy - sf(7.0), kx + sf(7.0), cy + sf(7.0), sf(7.0), knob, 1.0);
 
-    // mode daya: tiga tombol paket bawaan
+    // power mode: three buttons for the built-in plan
     text("Power mode", TF_BS.borrow().as_ref(), lx, sf(194.0), rx - sf(150.0), sf(216.0), pal.text, 1.0);
     let custom = BM_CUSTOM.get();
     if custom {
@@ -1401,9 +1431,9 @@ pub fn batt_draw(w: f32, h: f32) {
         text(ml[i], tf.as_ref(), x0, b0 + sf(35.0), x1, b0 + sf(55.0), pal.text, mul);
     }
 
-    // riwayat 24 jam: satu batang per jam; terang = sempat mengisi
+    // 24-hour history: one bar per hour; bright = it was charging
     text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(120.0), sf(321.0), pal.text, 1.0);
-    bt_text_r("24 jam terakhir", TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), pal.sub);
+    bt_text_r("Last 24 hours", TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), pal.sub);
     let gl = lx + sf(36.0);
     let gb = sf(395.0);
     let gh = sf(64.0);
@@ -1439,7 +1469,7 @@ pub fn batt_draw(w: f32, h: f32) {
             };
             fill_rr(x0, top, x1, gb, sf(2.0), c, 1.0);
         } else {
-            fill_rr(x0, gb - sf(2.0), x1, gb, sf(1.0), pal.track, 1.0); // jam tanpa catatan
+            fill_rr(x0, gb - sf(2.0), x1, gb, sf(1.0), pal.track, 1.0); // an hour without an entry
         }
     }
     let lt = unsafe { GetLocalTime() };
@@ -1456,7 +1486,7 @@ pub fn batt_draw(w: f32, h: f32) {
     }
 }
 
-/// Menu tombol "lainnya" baterai (sumber BattMenu).
+/// The battery's "more" menu.
 fn batt_menu() {
     let Ok(mn) = (unsafe { CreatePopupMenu() }) else {
         return;
@@ -1481,22 +1511,33 @@ fn batt_menu() {
     }
 }
 
-/// Menangani klik panel Baterai (sumber BattActivate). Dipanggil dari panel.rs (panel_activate).
+/// A page of AetherRS Settings; the panel closes.
+fn own_settings(page: &str) {
+    panel_close();
+    super::core_c3b::open_aether_settings(Some(page));
+}
+
+/// Quick Settings at one of its pages, where this panel is.
+fn qs_page(sub: i32) {
+    super::panel::panel_open(PN_QS, PAN_ANCHOR.get(), PAN_BAR.get());
+    super::qs_sub::open(sub);
+}
+
+/// Handles clicks on the Battery flyout.
 pub fn batt_activate(id: i32) {
     if id == PAN_ID_BATT_SAVER {
-        pan_uri("ms-settings:batterysaver");
+        saver_set_from(if saver_from() >= 100 { 20 } else { 100 });
+        batt_read_modes();
+        w12_invalidate(PAN.get(), None, false);
     } else if id == PAN_ID_BATT_SET {
-        pan_uri("ms-settings:powersleep");
+        qs_page(super::qs_sub::SUB_POWER);
     } else if id == PAN_ID_BATT_MORE {
         batt_menu();
     } else if id >= PAN_ID_BATT_MODE && id < PAN_ID_BATT_MODE + 3 {
-        // paket kustom: tidak diubah dari sini
+        // a custom plan: not changed from here
         let set = match (BM_CUSTOM.get(), BATT_POW.get().ov_set) {
             (false, Some(f)) => f,
-            _ => {
-                pan_uri("ms-settings:powersleep");
-                return;
-            }
+            _ => return qs_page(super::qs_sub::SUB_POWER), // it says why there is nothing to choose
         };
         let g = if id == PAN_ID_BATT_MODE {
             PWR_OV_EFF
@@ -1515,9 +1556,10 @@ pub fn batt_activate(id: i32) {
     }
 }
 
-// ---------------------------------------------------------------- Wi-Fi: helper gambar, kotak klik, ukuran, gulir (sumber C 318-362)
+// ---------------------------------------------------------------- Wi-Fi: drawing helpers, click boxes, sizes,
+// scrolling
 
-/// Kotak klik panel (salinan pan_hit privat di panel.rs; sumber PanHit).
+/// Adds a click box of the panel.
 fn wf_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     let n = PAN_N_HIT.get();
     if n >= PAN_MAXHIT {
@@ -1527,13 +1569,13 @@ fn wf_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     PAN_N_HIT.set(n + 1);
 }
 
-/// Teks rata tengah horizontal di cx (sumber WfTextC). Dipakai juga oleh calendar.rs.
+/// Text centered horizontally at cx. calendar.rs uses it too.
 pub fn wf_text_c(s: &str, f: Option<&IDWriteTextFormat>, cx: f32, t: f32, b: f32, c: &D2D1_COLOR_F) {
     let hw = (measure_text(s, f) + sf(2.0)) * 0.5;
     text(s, f, cx - hw, t, cx + hw, b, *c, 1.0);
 }
 
-/// Ikon sinyal Wi-Fi: busur penuh redup dan busur sesuai kekuatan (sumber WfBars).
+/// Wi-Fi signal icon: dim full arcs, and arcs for the strength.
 fn wf_bars(cx: f32, cy: f32, sig: i32, c: D2D1_COLOR_F) {
     let lv: [u16; 4] = [0xE872, 0xE873, 0xE874, 0xE701];
     let k: usize = if sig >= 75 {
@@ -1552,7 +1594,7 @@ fn wf_bars(cx: f32, cy: f32, sig: i32, c: D2D1_COLOR_F) {
     glyph(lv[k], gf.as_ref(), cx, cy, sf(10.0), c, 1.0);
 }
 
-/// Sakelar 40x22 rata kanan di rx (sumber WfToggle).
+/// A 40x22 switch that ends at rx.
 fn wf_toggle(rx: f32, cy: f32, on: bool, id: i32) {
     let pal = *PALETTE.borrow();
     let tx = rx - sf(40.0);
@@ -1575,7 +1617,7 @@ fn wf_toggle(rx: f32, cy: f32, on: bool, id: i32) {
     fill_rr(kx - sf(7.0), cy - sf(7.0), kx + sf(7.0), cy + sf(7.0), sf(7.0), knob, 1.0);
 }
 
-/// Tombol kapsul: aksen atau kartu biasa; teks selalu TF_S (sumber WfButton).
+/// Capsule button: accent or plain card; the text is always TF_S.
 fn wf_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent: bool) {
     let pal = *PALETTE.borrow();
     let rad = (b - t) * 0.5;
@@ -1589,7 +1631,7 @@ fn wf_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent: bool) {
     wf_text_c(s, TF_S.borrow().as_ref(), (l + r) * 0.5, t, b, &ink);
 }
 
-/// Ukuran flyout Wi-Fi; memulai pindai cache lalu pindai baru (sumber WifiMeasure). Dipanggil dari panel.rs (panel_measure).
+/// Size of the Wi-Fi flyout; starts a scan from the cache, then a new one.
 pub fn wifi_measure(cw: &mut i32, ch: &mut i32) {
     *cw = s(FLY_WIFI_W as f32);
     let tall = if NET_ETH_OK.get() {
@@ -1605,11 +1647,11 @@ pub fn wifi_measure(cw: &mut i32, ch: &mut i32) {
     *ch = s(tall);
     WL_SCROLL.set(0);
     WL_FAIL.borrow_mut().clear();
-    rad_start(0, false); // baca status radio untuk sakelar (cannot-find: rad_start dari w12qs.inc)
+    rad_start(0, false); // read the radio's state for the switch
     wl_start(WL_SCAN, None);
 }
 
-/// Gulir daftar Wi-Fi oleh roda mouse (sumber WifiWheel). Dipanggil dari panel.rs.
+/// Scrolls the Wi-Fi list with the mouse wheel.
 pub fn wifi_wheel(delta: i32) {
     let mut v = WL_SCROLL.get() - delta * s(WL_ROW as f32) / 120;
     if v > WL_SCROLL_MAX.get() {
@@ -1621,10 +1663,9 @@ pub fn wifi_wheel(delta: i32) {
     WL_SCROLL.set(v);
 }
 
-// ---------------------------------------------------------------- Wi-Fi: menggambar flyout (sumber C 364-504)
+// ---------------------------------------------------------------- Wi-Fi: drawing the flyout
 
-/// Menggambar flyout Wi-Fi (sumber WifiDraw). Dipanggil dari panel.rs (panel_content).
-/// WL_RES dipegang (borrow) selama menggambar; fungsi gambar tidak mengirim pesan.
+/// Draws the Wi-Fi flyout. WL_RES stays borrowed while drawing; the drawing functions send no messages.
 pub fn wifi_draw(w: f32, h: f32) {
     let pal = *PALETTE.borrow();
     let lx = sf(16.0);
@@ -1887,30 +1928,27 @@ pub fn wifi_draw(w: f32, h: f32) {
             unsafe { rt.PopAxisAlignedClip() };
         }
         if smax > 0 {
-            // bilah gulir tipis
+            // thin scroll bar
             let th = view * view / total;
             let ty = vt + (view - th) * scroll as f32 / smax as f32;
             fill_rr(w - sf(8.0), ty, w - sf(5.0), ty + th, sf(1.5), pal.sub, 0.5);
         }
     }
 
-    // kaki: pengaturan jaringan
+    // bottom: network settings
     fill_rr(lx, fy0, rx, fy1, sf(12.0), pal.chip, 1.0);
     pan_hover(lx, fy0, rx, fy1, sf(12.0), PAN_ID_WIFI_SET);
     glyph(0xE713, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (fy0 + fy1) * 0.5, sf(10.0), pal.glyph, 1.0);
     text("Network & internet settings", TF_S.borrow().as_ref(), lx + sf(44.0), fy0, rx - sf(12.0), fy1, pal.text, 1.0);
 }
 
-/// Menangani klik di flyout Wi-Fi (sumber WifiActivate, baris 506-527). Dipanggil dari panel.rs (PanelActivate).
+/// Handles clicks on the Wi-Fi flyout.
 pub fn wifi_activate(id: i32) {
-    if id == PAN_ID_WIFI_SET {
-        pan_uri("ms-settings:network");
-    } else if id == PAN_ID_ETH_ROW {
-        pan_uri("ms-settings:network-ethernet");
-    } else if id == PAN_ID_WIFI_ROW {
-        pan_uri("ms-settings:network-wifi");
+    if matches!(id, PAN_ID_WIFI_SET | PAN_ID_ETH_ROW | PAN_ID_WIFI_ROW) {
+        own_settings("--page=network");
     } else if id == PAN_ID_WIFI_PERM {
-        pan_uri("ms-settings:privacy-location");
+        // Windows only names the networks when apps may ask for the location.
+        qs_page(super::qs_sub::SUB_PRIVACY);
     } else if id == PAN_ID_WIFI_MORE {
         pan_uri("ms-availablenetworks:");
     } else if id == PAN_ID_WIFI_LOGIN {
@@ -1921,15 +1959,15 @@ pub fn wifi_activate(id: i32) {
     } else if id == PAN_ID_WIFI_DISC {
         wl_start(WL_DISC, None);
     } else if id == PAN_ID_WIFI_TOG {
-        // radio belum terbaca dan tidak ada perintah radio berjalan: buka pengaturan Wi-Fi
         if RAD_WIFI.get() < 0 && RAD_BUSY.load(Ordering::Relaxed) == 0 {
-            pan_uri("ms-settings:network-wifi");
+            super::hotkeys::hk_toast("This PC has no Wi-Fi that can be switched", 0xE701);
             return;
         }
         let rs = wifi_radio();
         rad_start(1, !(rs == 1 || (rs < 0 && NET.get() == NET_WIFI)));
     } else {
-        // baris jaringan (PAN_ID_WIFI_NET + indeks). Salinan dibuat agar borrow WL_RES lepas sebelum wl_start.
+        // a network's row (PAN_ID_WIFI_NET + index). A copy is made, so that WL_RES is no longer borrowed at
+        // wl_start.
         let k = id - PAN_ID_WIFI_NET;
         let pick: Option<WlNet> = {
             let g = WL_RES.borrow();

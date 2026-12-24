@@ -162,12 +162,63 @@ fn apply_mag_fallback(r: f32, g: f32, b: f32, active: bool) {
     }
 }
 
+/// The tint that is on the screens now, and the change that is allowed to go on.
+static SHOWN: std::sync::Mutex<(f32, f32, f32)> = std::sync::Mutex::new((1.0, 1.0, 1.0));
+static CHANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn wanted(enabled: bool, strength: i32) -> (f32, f32, f32) {
+    if enabled { kelvin_rgb(strength_to_kelvin(strength)) } else { (1.0, 1.0, 1.0) }
+}
+
+/// At once: while a slider is dragged, and after something else has reset the screens.
 fn apply_hardware(enabled: bool, strength: i32) {
-    let (r, g, b) = if enabled {
-        kelvin_rgb(strength_to_kelvin(strength))
-    } else {
-        (1.0, 1.0, 1.0)
-    };
+    let turn = CHANGE.fetch_add(1, Ordering::SeqCst) + 1;
+    put_tint(wanted(enabled, strength), turn);
+}
+
+/// Over half a second, so the eyes can follow. A newer change ends an older one where it is.
+fn fade_hardware(enabled: bool, strength: i32) {
+    let to = wanted(enabled, strength);
+    let turn = CHANGE.fetch_add(1, Ordering::SeqCst) + 1;
+    let ms = aether_core::anim::scale_ms(500.0);
+    if ms <= 0.0 {
+        return put_tint(to, turn);
+    }
+    let started = std::thread::Builder::new().name("nightlight".into()).stack_size(128 * 1024).spawn(move || {
+        let from = *SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let t0 = std::time::Instant::now();
+        loop {
+            let p = (t0.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
+            let e = p * p * (3.0 - 2.0 * p);
+            let mix = |a: f32, b: f32| a + (b - a) * e;
+            put_tint((mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2)), turn);
+            if p >= 1.0 || CHANGE.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    });
+    if started.is_err() {
+        put_tint(to, turn);
+    }
+}
+
+/// After the screens have changed or the PC woke up: drivers forget the tint.
+pub fn reapply() {
+    let c = *CFG.borrow();
+    if c.enabled {
+        apply_hardware(true, c.strength);
+    }
+}
+
+fn put_tint((r, g, b): (f32, f32, f32), turn: u32) {
+    // One at a time; what is out of date by now is left out.
+    let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if CHANGE.load(Ordering::SeqCst) != turn {
+        return;
+    }
+    *shown = (r, g, b);
+    let enabled = (r, g, b) != (1.0, 1.0, 1.0);
     let mut ramp = [[0u16; 256]; 3];
     for i in 0..256 {
         let base = (i as f32) * 256.0;
@@ -221,6 +272,89 @@ fn in_schedule_window(start_h: i32, end_h: i32) -> bool {
     }
 }
 
+// ---------------------------------------------------------------- Windows' own night light
+// Windows keeps whether its night light is on in a small record. Two of them would tint the screen twice and each would say
+// something else, so there is one state: when it is switched on in Windows' Settings, this one takes it over.
+
+const WIN_STATE: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+const REC_HEAD: [u8; 10] = [0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06];
+const REC_MARK: [u8; 4] = [0x43, 0x42, 0x01, 0x00];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WinNight {
+    On,
+    Off,
+    /// The length in the record does not fit what is in it. An early AetherRS version wrote such records.
+    Broken,
+}
+
+/// Reads the record; `None` = it has a form that is not known here and is left alone.
+pub fn win_night(d: &[u8]) -> Option<WinNight> {
+    if d.len() < 24 || d[..10] != REC_HEAD || d[15..18] != [0x2A, 0x2B, 0x0E] || d[19..23] != REC_MARK {
+        return None;
+    }
+    let on = d.get(23..25) == Some(&[0x10, 0x00]);
+    if d.len() != 19 + d[18] as usize + 3 {
+        return Some(WinNight::Broken);
+    }
+    Some(if on { WinNight::On } else { WinNight::Off })
+}
+
+/// The same record switched off, with the time of the change (seconds since 1970).
+pub fn win_night_off(d: &[u8], now: u32) -> Option<Vec<u8>> {
+    let was = win_night(d)?;
+    if was == WinNight::Off {
+        return None;
+    }
+    let on = d.get(23..25) == Some(&[0x10, 0x00]);
+    let end = d.len() - 3;
+    let mut inner = REC_MARK.to_vec();
+    inner.extend_from_slice(&d[if on { 25 } else { 23 }..end]);
+    let mut out = REC_HEAD.to_vec();
+    let mut t = now;
+    for i in 0..5 {
+        out.push((t & 0x7F) as u8 | if i < 4 { 0x80 } else { 0 });
+        t >>= 7;
+    }
+    out.extend_from_slice(&[0x2A, 0x2B, 0x0E, u8::try_from(inner.len()).ok()?]);
+    out.extend_from_slice(&inner);
+    out.extend_from_slice(&[0, 0, 0]);
+    Some(out)
+}
+
+/// Take over Windows' night light if it was switched on there.
+pub fn follow_windows() {
+    let Some(d) = crate::reg::get_binary(WIN_STATE, "Data") else { return };
+    let was = win_night(&d);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as u32);
+    let Some(off) = win_night_off(&d, now) else { return };
+    if !crate::reg::set_binary(WIN_STATE, "Data", &off) {
+        return;
+    }
+    crate::log::log(&format!("night light: Windows' own was {was:?}; AetherRS looks after it now"));
+    if was == Some(WinNight::On) && !is_on() {
+        set_enabled(true);
+    }
+}
+
+/// On a schedule, from, to (hours).
+pub fn schedule() -> (bool, i32, i32) {
+    let c = CFG.borrow();
+    (c.schedule, c.start_hour, c.end_hour)
+}
+
+/// Switch the schedule or move its hours. What it says for now is applied at once.
+pub fn set_schedule(on: bool, start: i32, end: i32) {
+    {
+        let mut c = CFG.borrow_mut();
+        (c.schedule, c.start_hour, c.end_hour) = (on, start.rem_euclid(24), end.rem_euclid(24));
+        c.last_in_window = None;
+        save_cfg(*c);
+    }
+    tick_schedule();
+    refresh_settings_window();
+}
+
 /// Initialize Night Light on shell startup and apply saved/scheduled state.
 pub fn init() {
     let mut c = load_cfg();
@@ -235,10 +369,12 @@ pub fn init() {
     if c.enabled {
         apply_hardware(true, c.strength);
     }
+    follow_windows();
 }
 
 /// Periodic schedule check (called from the shell's clock/minute timer).
 pub fn tick_schedule() {
+    follow_windows();
     let mut apply = None;
     {
         let mut c = CFG.borrow_mut();
@@ -257,13 +393,18 @@ pub fn tick_schedule() {
         }
     }
     if let Some((en, strn)) = apply {
-        apply_hardware(en, strn);
+        fade_hardware(en, strn);
         refresh_settings_window();
     }
 }
 
 pub fn is_on() -> bool {
     CFG.borrow().enabled
+}
+
+/// The chosen warmth, also while it is off.
+pub fn chosen_kelvin() -> i32 {
+    strength_to_kelvin(CFG.borrow().strength)
 }
 
 pub fn current_kelvin() -> i32 {
@@ -285,7 +426,7 @@ pub fn toggle() -> bool {
         save_cfg(*g);
         *g
     };
-    apply_hardware(c.enabled, c.strength);
+    fade_hardware(c.enabled, c.strength);
     refresh_settings_window();
     c.enabled
 }
@@ -297,7 +438,7 @@ fn set_enabled(on: bool) {
         save_cfg(*g);
         *g
     };
-    apply_hardware(c.enabled, c.strength);
+    fade_hardware(c.enabled, c.strength);
 }
 
 fn set_strength(s: i32, persist: bool) {
@@ -387,7 +528,7 @@ impl DlgState {
         c.clear_transparent();
 
         let dark = self.dark;
-        let bg = if dark { c_rgba(30, 31, 37, 0.95) } else { c_rgba(248, 249, 252, 0.96) };
+        let bg = Color { a: 0.96, ..aether_core::canvas::tint(dark, 0.05) };
         let card = if dark { c_rgba(255, 255, 255, 0.05) } else { c_rgba(255, 255, 255, 0.88) };
         let btn_bg = if dark { c_rgba(255, 255, 255, 0.08) } else { c_rgba(15, 23, 42, 0.06) };
         let btn_hot = if dark { c_rgba(255, 255, 255, 0.14) } else { c_rgba(15, 23, 42, 0.11) };

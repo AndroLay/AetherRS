@@ -7,8 +7,8 @@ use aether_rs::shell::qs::{qs_footer_rects, qs_vlayout, QsVLayout};
 const DPIS: [i32; 4] = [96, 120, 144, 192];
 // Work-area heights in px: 1280x720 and 1366x768 (minus a 40 px taskbar), and 1080p minus the taskbar.
 const WORK_H: [i32; 3] = [680, 728, 1040];
-const TILE_H: i32 = 72;
-const VP_FULL: i32 = 472;
+const TILE_H: i32 = 58;
+const VP_FULL: i32 = 256;
 
 fn px(v: i32, dpi: i32) -> i32 {
     (v as f32 * dpi as f32 / 96.0).round() as i32
@@ -62,10 +62,10 @@ fn scrolling_reaches_the_last_tile_row() {
 }
 
 #[test]
-fn grid_height_matches_six_rows_at_every_scale() {
+fn grid_height_matches_four_rows_at_every_scale() {
     for &dpi in &DPIS {
         let l = qs_vlayout(dpi, 1040, false);
-        let expect = 6 * px(TILE_H, dpi) + 5 * px(8, dpi);
+        let expect = 4 * px(TILE_H, dpi) + 3 * px(8, dpi);
         assert!((l.content_h - expect).abs() <= 6, "dpi {dpi}: grid {} expected about {expect}", l.content_h);
     }
 }
@@ -107,7 +107,7 @@ fn footer_rects_are_ordered_and_match_the_panel_tail() {
                 assert!(!has_bri);
             }
             assert!(ft.audio.0 >= prev && ft.audio.0 < ft.audio.1);
-            assert_eq!(ft.audio.1 - ft.audio.0, sc(52), "audio row height");
+            assert_eq!(ft.audio.1 - ft.audio.0, sc(44), "audio row height");
         }
         // Without brightness the footer is exactly one row shorter than with it.
         let no = qs_footer_rects(sc, 300, false);

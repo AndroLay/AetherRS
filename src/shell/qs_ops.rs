@@ -48,7 +48,20 @@ use super::prelude::*;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn invalidate_panel() {
+/// A window of another AetherRS program that shows the same devices. It gets `WM_WIFI` when something changed.
+static BT_WATCH: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// `HWND::default()` = nobody any more.
+pub fn bt_tell(h: HWND) {
+    BT_WATCH.store(h.0 as isize, Ordering::SeqCst);
+}
+
+pub fn invalidate_panel() {
+    let w = BT_WATCH.load(Ordering::SeqCst);
+    if w != 0 {
+        // SAFETY: a window that is gone makes the call fail.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(w as *mut _)), crate::wifi::WM_WIFI, WPARAM(0), LPARAM(0)) };
+    }
     let h = PAN.get();
     if !h.0.is_null() {
         w12_invalidate(h, None, false);
@@ -177,6 +190,8 @@ pub struct BtDevice {
     pub connected: bool,
     pub remembered: bool,
     pub glyph: u16,
+    /// Windows' name for a Low Energy device (qs_link.rs); empty for the others.
+    pub le: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,8 +237,44 @@ fn bt_status_lock() -> &'static Mutex<String> {
     BT_STATUS.get_or_init(|| Mutex::new(String::new()))
 }
 
+/// All devices: the connected ones first, then those paired before, then what was only found nearby.
 pub fn bt_devices() -> Vec<BtDevice> {
-    bt_list_lock().lock().map(|g| g.clone()).unwrap_or_default()
+    let mut out = bt_list_lock().lock().map(|g| g.clone()).unwrap_or_default();
+    for d in super::qs_link::le_devices() {
+        // Many devices speak both ways and would be listed twice; what is known about them counts together.
+        match out.iter_mut().find(|o| o.name.eq_ignore_ascii_case(&d.name)) {
+            Some(o) if d.remembered && !o.remembered => *o = d,
+            Some(o) => o.connected |= d.connected,
+            None => out.push(d),
+        }
+    }
+    out.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| b.remembered.cmp(&a.remembered))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+/// Ask in the panel and wait for the answer; `None` = refused, or a minute went by.
+pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<String> {
+    let (lk, cv) = bt_auth_sync();
+    let mut g = lk.lock().ok()?;
+    g.reply = None;
+    g.prompt = Some(BtAuthPrompt { device_name: device.into(), kind, code });
+    invalidate_panel();
+    let (mut g, _) = cv.wait_timeout_while(g, Duration::from_secs(60), |s| s.reply.is_none()).ok()?;
+    g.prompt = None;
+    g.reply.take().and_then(|r| r.ok())
+}
+
+/// Show the code that has to be typed on the device.
+pub fn bt_show_code(device: &str, code: Option<String>) {
+    if let Ok(mut g) = bt_auth_sync().0.lock() {
+        g.prompt = Some(BtAuthPrompt { device_name: device.into(), kind: BtAuthKind::PasskeyDisplay, code });
+    }
+    invalidate_panel();
 }
 
 pub fn bt_is_scanning() -> bool {
@@ -338,6 +389,7 @@ fn enum_bt_devices(issue_inquiry: bool) -> Vec<BtDevice> {
                     connected,
                     remembered,
                     glyph,
+                    le: String::new(),
                 });
             }
             if unsafe { BluetoothFindNextDevice(h, &mut info) } == 0 {
@@ -362,26 +414,31 @@ pub fn bt_refresh_fast() {
     if let Ok(mut g) = bt_list_lock().lock() {
         *g = list;
     }
+    super::qs_link::le_refresh();
 }
 
 pub fn bt_start_scan() {
     if BT_SCANNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    set_bt_status("Scanning for nearby devices...");
-    let _ = std::thread::Builder::new().name("qs-bt-scan".into()).spawn(|| {
+    set_bt_status("");
+    let started = std::thread::Builder::new().name("qs-bt-scan".into()).spawn(|| {
+        // Both kinds at the same time; Low Energy devices appear in the list as soon as they are heard.
+        let le = std::thread::Builder::new().name("qs-le-scan".into()).spawn(|| super::qs_link::le_search(Duration::from_secs(12)));
         let list = enum_bt_devices(true);
-        let n = list.len();
         if let Ok(mut g) = bt_list_lock().lock() {
             *g = list;
         }
+        invalidate_panel();
+        if let Ok(t) = le {
+            let _ = t.join();
+        }
         BT_SCANNING.store(false, Ordering::SeqCst);
-        set_bt_status(if n == 0 {
-            "No Bluetooth devices found".to_string()
-        } else {
-            format!("Found {n} device{}", if n == 1 { "" } else { "s" })
-        });
+        invalidate_panel();
     });
+    if started.is_err() {
+        BT_SCANNING.store(false, Ordering::SeqCst);
+    }
 }
 
 fn make_bt_info(dev: &BtDevice) -> BtDeviceInfo {
@@ -528,10 +585,27 @@ unsafe extern "system" fn bt_auth_callback(_param: *mut c_void, p: *mut BtAuthCa
 }
 
 pub fn bt_toggle_or_pair(dev: BtDevice) {
+    if !dev.le.is_empty() && dev.remembered {
+        // Windows connects these by itself; there is no way to ask for it.
+        return set_bt_status(if dev.connected { "It disconnects when it is switched off" } else { "It connects by itself when it is switched on" });
+    }
     if BT_BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
     let name = dev.name.clone();
+    if !dev.le.is_empty() {
+        set_bt_status(format!("Pairing with {name}..."));
+        let _ = std::thread::Builder::new().name("qs-le-pair".into()).spawn(move || {
+            let r = super::qs_link::le_pair(&dev.le, &name);
+            if let Ok(mut g) = bt_auth_sync().0.lock() {
+                g.prompt = None;
+            }
+            BT_BUSY.store(false, Ordering::SeqCst);
+            bt_refresh_fast();
+            set_bt_status(r.map_or_else(|e| e, |()| format!("Paired with {name}")));
+        });
+        return;
+    }
     if !dev.remembered {
         set_bt_status(format!("Pairing with {name}..."));
     } else if dev.connected {
@@ -619,7 +693,7 @@ pub fn bt_unpair(dev: BtDevice) {
     let name = dev.name.clone();
     set_bt_status(format!("Removing {name}..."));
     let _ = std::thread::Builder::new().name("qs-bt-rm".into()).spawn(move || {
-        let rc = unsafe { BluetoothRemoveDevice(&dev.address) };
+        let rc = if dev.le.is_empty() { unsafe { BluetoothRemoveDevice(&dev.address) } } else { u32::from(!super::qs_link::le_unpair(&dev.le)) };
         std::thread::sleep(Duration::from_millis(250));
         bt_refresh_fast();
         BT_BUSY.store(false, Ordering::SeqCst);
@@ -672,12 +746,40 @@ extern "system" {
         cb: *mut u32,
         conns_count: *mut u32,
     ) -> u32;
+    fn RasSetCredentialsW(phonebook: *const u16, entry: *const u16, cred: *const RasCredentialsW, clear: i32) -> u32;
+    fn RasDeleteEntryW(phonebook: *const u16, entry: *const u16) -> u32;
+}
+
+#[repr(C)]
+struct RasCredentialsW {
+    dw_size: u32,
+    dw_mask: u32,
+    user: [u16; 257],
+    password: [u16; 257],
+    domain: [u16; 16],
+}
+
+/// Windows keeps the name and password with the connection, as when they are typed in its own Settings. They are not
+/// given to `rasdial` on its command line, where every other program could read them.
+fn vpn_credentials(book: &str, entry: &str, user: &str, password: &str) -> bool {
+    let mut c = RasCredentialsW { dw_size: std::mem::size_of::<RasCredentialsW>() as u32, dw_mask: 1 | 2, user: [0; 257], password: [0; 257], domain: [0; 16] };
+    c.user.iter_mut().take(256).zip(user.encode_utf16()).for_each(|(a, b)| *a = b);
+    c.password.iter_mut().take(256).zip(password.encode_utf16()).for_each(|(a, b)| *a = b);
+    let (b, e) = (to_wide_z(book), to_wide_z(entry));
+    // SAFETY: the texts and the structure live for the call.
+    let rc = unsafe { RasSetCredentialsW(if book.is_empty() { std::ptr::null() } else { b.as_ptr() }, e.as_ptr(), &c, 0) };
+    // Nothing of the password stays behind in this process.
+    c.password.fill(0);
+    std::hint::black_box(&c);
+    rc == 0
 }
 
 #[derive(Clone)]
 pub struct VpnEntry {
     pub name: String,
     pub connected: bool,
+    /// The file Windows keeps it in.
+    book: String,
 }
 
 static VPN_LIST: OnceLock<Mutex<Vec<VpnEntry>>> = OnceLock::new();
@@ -694,6 +796,81 @@ fn vpn_status_lock() -> &'static Mutex<String> {
 
 pub fn vpn_entries() -> Vec<VpnEntry> {
     vpn_list_lock().lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub fn vpn_say(s: impl Into<String>) {
+    if let Ok(mut g) = vpn_status_lock().lock() {
+        *g = s.into();
+    }
+    invalidate_panel();
+}
+
+pub fn vpn_busy() -> bool {
+    VPN_BUSY.load(Ordering::Relaxed)
+}
+
+/// What a new connection needs. `kind` as Windows names them; `key` only for L2TP.
+#[derive(Default)]
+pub struct VpnNew {
+    pub name: String,
+    pub server: String,
+    pub kind: &'static str,
+    pub user: String,
+    pub password: String,
+    pub key: String,
+}
+
+/// Make a connection for this user. Windows' own command does it, so its Settings know the connection as well.
+pub fn vpn_add(new: VpnNew) {
+    if VPN_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    vpn_say(format!("Adding {}...", new.name));
+    let started = std::thread::Builder::new().name("qs-vpn-add".into()).spawn(move || {
+        // The texts go along as variables, so nothing in them can be taken for a command.
+        const DO: &str = "$ErrorActionPreference='Stop'; $a=@{Name=$env:AE_NAME;ServerAddress=$env:AE_SERVER;TunnelType=$env:AE_KIND;RememberCredential=$true;Force=$true}; if($env:AE_KEY){$a.L2tpPsk=$env:AE_KEY}; try{Add-VpnConnection @a -WarningAction SilentlyContinue}catch{[Console]::Out.Write($_.Exception.Message);exit 1}";
+        let out = Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-Command", DO])
+            .env("AE_NAME", &new.name)
+            .env("AE_SERVER", &new.server)
+            .env("AE_KIND", new.kind)
+            .env("AE_KEY", if new.kind == "L2tp" { new.key.as_str() } else { "" })
+            .output();
+        vpn_refresh();
+        let said = match out {
+            Ok(o) if o.status.success() => {
+                let book = vpn_entries().into_iter().find(|v| v.name.eq_ignore_ascii_case(&new.name)).map(|v| v.book).unwrap_or_default();
+                if new.user.is_empty() || vpn_credentials(&book, &new.name, &new.user, &new.password) {
+                    format!("Added {}", new.name)
+                } else {
+                    "Added, but the user name and password could not be saved".into()
+                }
+            }
+            Ok(o) => {
+                let why = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().chars().take(90).collect::<String>();
+                if why.is_empty() { "The connection could not be added".into() } else { why }
+            }
+            Err(_) => "The connection could not be added".into(),
+        };
+        VPN_BUSY.store(false, Ordering::SeqCst);
+        vpn_say(said);
+    });
+    if started.is_err() {
+        VPN_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn vpn_remove(v: &VpnEntry) {
+    let (b, e) = (to_wide_z(&v.book), to_wide_z(&v.name));
+    // SAFETY: both texts live for the call.
+    let rc = unsafe { RasDeleteEntryW(if v.book.is_empty() { std::ptr::null() } else { b.as_ptr() }, e.as_ptr()) };
+    vpn_refresh();
+    vpn_say(match rc {
+        0 => format!("Removed {}", v.name),
+        5 => "This connection belongs to all users; only an administrator can remove it".into(),
+        _ => format!("{} could not be removed", v.name),
+    });
 }
 
 pub fn vpn_status_text() -> String {
@@ -738,7 +915,8 @@ pub fn vpn_refresh() {
                 let name = String::from_utf16_lossy(&e.sz_entry_name[..n]).trim().to_string();
                 if !name.is_empty() {
                     let connected = connected_names.iter().any(|c| c.eq_ignore_ascii_case(&name));
-                    entries.push(VpnEntry { name, connected });
+                    let n = e.sz_phonebook_path.iter().position(|&ch| ch == 0).unwrap_or(0);
+                    entries.push(VpnEntry { name, connected, book: String::from_utf16_lossy(&e.sz_phonebook_path[..n]) });
                 }
             }
         }
@@ -762,18 +940,24 @@ pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Op
     }
     invalidate_panel();
     let _ = std::thread::Builder::new().name("qs-vpn".into()).spawn(move || {
+        let book = vpn_entries().into_iter().find(|v| v.name == name).map(|v| v.book).unwrap_or_default();
+        if let (false, Some(u), Some(p)) = (disconnect, &user, &pass) {
+            if !u.is_empty() {
+                vpn_credentials(&book, &name, u, p);
+            }
+        }
         let mut cmd = Command::new("rasdial.exe");
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.arg(&name);
         if disconnect {
             cmd.arg("/DISCONNECT");
-        } else if let (Some(u), Some(p)) = (user, pass) {
-            if !u.is_empty() {
-                cmd.arg(u);
-                cmd.arg(p);
-            }
+        } else if !book.is_empty() {
+            cmd.arg(format!("/PHONEBOOK:{book}"));
         }
-        let ok = cmd.output().map(|o| o.status.success()).unwrap_or(false);
+        let out = cmd.output();
+        let ok = out.as_ref().is_ok_and(|o| o.status.success());
+        // Windows' numbers for "wrong name or password" and "needs one".
+        let code = out.ok().and_then(|o| o.status.code()).unwrap_or(0);
         vpn_refresh();
         VPN_BUSY.store(false, Ordering::SeqCst);
         if let Ok(mut g) = vpn_status_lock().lock() {
@@ -782,7 +966,11 @@ pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Op
             } else if ok {
                 format!("Connected to {name}")
             } else {
-                format!("Failed to connect — credentials may be required")
+                match code {
+                    691 | 703 => "Sign-in needed: use the key symbol beside the connection".to_string(),
+                    800 | 809 | 868 => "The server can't be reached. Check its address".to_string(),
+                    c => format!("Could not connect (error {c})"),
+                }
             };
         }
         invalidate_panel();
@@ -1236,61 +1424,13 @@ pub fn set_mic_endpoint_mute(muted: bool) {
     }
 }
 
-/// Apply real Windows power scheme (Power Saver vs Balanced) asynchronously.
-pub fn apply_battery_saver(on: bool) {
-    let guid = if on {
-        "a1841308-3541-4fab-bc81-f71556f20b4a" // Power Saver
-    } else {
-        "381b4222-f694-41f0-9685-ff5bb260df2e" // Balanced
-    };
-    let _ = std::thread::Builder::new().name("qs-pwr".into()).spawn(move || {
-        let _ = Command::new("powercfg.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["/setactive", guid])
-            .output();
-    });
+/// Energy saver as in Windows: always while the PC runs on battery, or again only when the battery is low.
+pub fn apply_battery_saver(on: bool) -> bool {
+    super::flyout::saver_set_from(if on { 100 } else { 20 })
 }
 
-static HOTSPOT_ON: AtomicBool = AtomicBool::new(false);
-
-pub fn hotspot_is_on() -> bool {
-    HOTSPOT_ON.load(Ordering::Relaxed)
-}
-
-pub fn hotspot_refresh_async() {
-    let _ = std::thread::Builder::new().name("qs-hs-q".into()).spawn(|| {
-        let script = r#"$p=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]::GetInternetConnectionProfile();if($p){$m=[Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]::CreateFromConnectionProfile($p);$m.TetheringOperationalState.ToString()}"#;
-        if let Ok(out) = Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout);
-            HOTSPOT_ON.store(s.trim().eq_ignore_ascii_case("On"), Ordering::Relaxed);
-            invalidate_panel();
-        }
-    });
-}
-
-pub fn hotspot_toggle_async(turn_on: bool) {
-    HOTSPOT_ON.store(turn_on, Ordering::Relaxed);
-    let _ = std::thread::Builder::new().name("qs-hs-t".into()).spawn(move || {
-        let op = if turn_on { "StartTetheringAsync()" } else { "StopTetheringAsync()" };
-        let script = format!(
-            r#"Add-Type -AssemblyName System.Runtime.WindowsRuntime;$p=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]::GetInternetConnectionProfile();if($p){{$m=[Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]::CreateFromConnectionProfile($p);$t=$m.{op};while($t.Status -eq 0){{Start-Sleep -Milliseconds 100}};$m.TetheringOperationalState.ToString()}}"#
-        );
-        if let Ok(out) = Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout);
-            if !s.trim().is_empty() {
-                HOTSPOT_ON.store(s.trim().eq_ignore_ascii_case("On"), Ordering::Relaxed);
-                invalidate_panel();
-            }
-        }
-    });
+pub fn battery_saver_on() -> bool {
+    super::flyout::saver_from() >= 100
 }
 
 pub fn dnd_is_on() -> bool {
@@ -1311,4 +1451,16 @@ pub fn nearby_set_level(level: u32) {
         "NearShareChannelUserAuthzPolicy",
         level.min(2),
     );
+}
+
+/// Made-up devices for the pictures (qs_preview.rs).
+#[cfg(debug_assertions)]
+pub fn sample() {
+    let d = |name: &str, connected, remembered, le: &str| BtDevice { address: 0, cod: 0, name: name.into(), connected, remembered, glyph: bt_glyph_for_class(0, name), le: le.into() };
+    if let Ok(mut g) = bt_list_lock().lock() {
+        *g = vec![d("Galaxy Buds2", true, true, ""), d("Office speaker", false, true, ""), d("MX Master 3S mouse", false, true, "x"), d("Pixel 9", false, false, ""), d("Heart rate watch", false, false, "y")];
+    }
+    if let Ok(mut g) = vpn_list_lock().lock() {
+        *g = vec![VpnEntry { name: "Campus".into(), connected: true, book: String::new() }, VpnEntry { name: "Work".into(), connected: false, book: String::new() }];
+    }
 }
