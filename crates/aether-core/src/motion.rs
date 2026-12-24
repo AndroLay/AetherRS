@@ -1,5 +1,5 @@
 //! Short window animations shared by the shell and the apps. They follow the animation preset (Off = no
-//! animation at all), run on the window's own thread with one timer, and stop by themselves.
+//! animation at all), run on the window's own thread in step with the screen, and stop by themselves.
 //!
 //! - `popup_show`: our own popup fades in while rising a few pixels.
 //! - `glide_to`: another app's window is snapped or tiled. It gets its final size at once and only its
@@ -13,7 +13,6 @@ use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const POPUP_TIMER: usize = 0xAE01;
 const POPUP_MS: f32 = 140.0;
 const GLIDE_MS: f32 = 170.0;
 
@@ -35,7 +34,7 @@ struct Glide {
 thread_local! {
     static POPUPS: RefCell<Vec<Popup>> = const { RefCell::new(Vec::new()) };
     static GLIDES: RefCell<Vec<Glide>> = const { RefCell::new(Vec::new()) };
-    static GLIDE_TIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static GLIDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn hw(h: isize) -> HWND {
@@ -80,28 +79,30 @@ pub fn popup_show(h: HWND, activate: bool, rise_dip: i32) {
             p.retain(|x| x.h != h.0 as isize);
             p.push(Popup { h: h.0 as isize, x: rc.left, y: rc.top, dy, t0: Instant::now() });
         });
-        SetTimer(Some(h), POPUP_TIMER, anim::frame_ms(), Some(popup_tick));
+    }
+    if !anim::on_frames(popup_tick) {
+        POPUPS.with(|p| p.borrow_mut().iter_mut().for_each(|x| x.t0 = Instant::now() - std::time::Duration::from_secs(5)));
+        popup_tick();
     }
 }
 
-unsafe extern "system" fn popup_tick(h: HWND, _m: u32, id: usize, _t: u32) {
-    // SAFETY: timer callback on the thread that owns the timer; window calls on live or dead handles only fail.
-    unsafe {
-        let Some((x, y, dy, k)) = POPUPS.with(|p| p.borrow().iter().find(|x| x.h == h.0 as isize).map(|x| (x.x, x.y, x.dy, progress(x.t0, POPUP_MS)))) else {
-            let _ = KillTimer(Some(h), id);
-            return;
-        };
+/// One frame for every popup that is still coming in. False = all of them are there.
+fn popup_tick() -> bool {
+    let now: Vec<(isize, i32, i32, i32, f32)> = POPUPS.with(|p| p.borrow().iter().map(|x| (x.h, x.x, x.y, x.dy, progress(x.t0, POPUP_MS))).collect());
+    for (h, x, y, dy, k) in now {
         let e = anim::ease_out_cubic(k);
-        let _ = SetLayeredWindowAttributes(h, COLORREF(0), (255.0 * e).round() as u8, LWA_ALPHA);
-        if dy != 0 {
-            let _ = SetWindowPos(h, None, x, y + lerp(dy, 0, e), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // SAFETY: windows of this thread; on one that is gone the calls only fail.
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hw(h), COLORREF(0), (255.0 * e).round() as u8, LWA_ALPHA);
+            if dy != 0 {
+                let _ = SetWindowPos(hw(h), None, x, y + lerp(dy, 0, e), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
         if k >= 1.0 {
-            let _ = KillTimer(Some(h), id);
-            // Also drop entries of popups that were closed while still fading in.
-            POPUPS.with(|p| p.borrow_mut().retain(|x| x.h != h.0 as isize && IsWindow(Some(hw(x.h))).as_bool()));
+            POPUPS.with(|p| p.borrow_mut().retain(|x| x.h != h));
         }
     }
+    POPUPS.with(|p| !p.borrow().is_empty())
 }
 
 /// Move `w` to the rectangle (x, y, cx, cy) with a short glide. `after`/`flags` as in `SetWindowPos`.
@@ -120,15 +121,19 @@ pub fn glide_to(w: HWND, after: Option<HWND>, x: i32, y: i32, cx: i32, cy: i32, 
         }
         let _ = SetWindowPos(w, after, from.0, from.1, cx, cy, flags);
         GLIDES.with(|g| g.borrow_mut().push(Glide { h: w.0 as isize, from, to: (x, y), t0: Instant::now() }));
-        if GLIDE_TIMER.with(|t| t.get()) == 0 {
+        if !GLIDING.with(|t| t.replace(true)) {
             anim::boost_begin();
-            GLIDE_TIMER.with(|t| t.set(SetTimer(None, 0, anim::frame_ms(), Some(glide_tick))));
+        }
+        if !anim::on_frames(glide_tick) {
+            finish_glide(w);
+            glide_tick();
         }
     }
 }
 
-unsafe extern "system" fn glide_tick(_h: HWND, _m: u32, id: usize, _t: u32) {
-    // SAFETY: timer callback on the thread that owns the timer; window calls on live or dead handles only fail.
+/// One frame for every window on its way. False = all have arrived.
+fn glide_tick() -> bool {
+    // SAFETY: window calls on live or dead handles only fail.
     unsafe {
         let done = GLIDES.with(|g| {
             let mut g = g.borrow_mut();
@@ -142,10 +147,11 @@ unsafe extern "system" fn glide_tick(_h: HWND, _m: u32, id: usize, _t: u32) {
             g.is_empty()
         });
         if done {
-            let _ = KillTimer(None, id);
-            GLIDE_TIMER.with(|t| t.set(0));
-            anim::boost_end();
+            if GLIDING.with(|t| t.replace(false)) {
+                anim::boost_end();
+            }
         }
+        !done
     }
 }
 

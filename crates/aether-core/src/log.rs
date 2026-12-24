@@ -1,8 +1,5 @@
-//! Catatan ke `boot.log` di folder exe.
-//!
-//! Pengganti `Log()` di aetherboot.c (baris 34) dan `DiagLog()` di w12diag.inc (baris 26).
-//! Format sama dengan C++: "YYYY-MM-DD HH:MM:SS pesan\r\n" dalam UTF-8, mode append.
-//! Kegagalan tulis diabaikan (sama seperti versi C++).
+//! Writes to `boot.log` in the program folder.
+//! One line per message: "YYYY-MM-DD HH:MM:SS message\r\n" in UTF-8, appended. A failed write is ignored.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -10,7 +7,7 @@ use std::path::PathBuf;
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-/// Folder exe yang sedang berjalan (setara `g_dir` di C++).
+/// The folder of the running program.
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -18,12 +15,12 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Path lengkap `boot.log` di folder exe.
+/// The full path of `boot.log` in the program folder.
 pub fn boot_log_path() -> PathBuf {
     exe_dir().join("boot.log")
 }
 
-/// Stempel waktu lokal "YYYY-MM-DD HH:MM:SS".
+/// Local time as "YYYY-MM-DD HH:MM:SS".
 pub fn timestamp() -> String {
     let st = unsafe { GetLocalTime() };
     format!(
@@ -50,9 +47,8 @@ pub fn cleanup_prev_binaries() -> usize {
     removed
 }
 
-/// Tambahkan satu baris ke boot.log.
-///
-/// Pesan dipotong kasar pada 1000 karakter (C++ memakai buffer 1200 wchar).
+/// Adds one line to boot.log.
+/// Messages are cut at 1000 characters.
 pub fn log(msg: &str) {
     let text: String = msg.chars().take(1000).collect();
     let line = format!("{} {}\r\n", timestamp(), text);
@@ -65,9 +61,26 @@ pub fn log(msg: &str) {
     }
 }
 
+thread_local! {
+    /// Steps of the message that is being handled which took long themselves.
+    static SLOW: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Does one step of a message. When it takes long, the line about the stall names it.
+pub fn timed<R>(what: &str, step: impl FnOnce() -> R) -> R {
+    let t = std::time::Instant::now();
+    let r = step();
+    let ms = t.elapsed().as_millis();
+    if ms >= 40 {
+        SLOW.with(|s| *s.borrow_mut() += &format!(", {what} {ms}"));
+    }
+    r
+}
+
 /// A window message took long enough to be felt. Written at most once every five seconds, so a slow disk
 /// cannot fill the log.
-pub fn note_stall(took: std::time::Duration, msg: u32, wparam: usize) {
+pub fn note_stall(took: std::time::Duration, hwnd: windows::Win32::Foundation::HWND, msg: u32, wparam: usize) {
+    let slow = SLOW.with(|s| std::mem::take(&mut *s.borrow_mut()));
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST: AtomicU64 = AtomicU64::new(0);
     // Right clicks, title bars and presses run menus and drags inside the message: that is the user, not a stall.
@@ -76,7 +89,27 @@ pub fn note_stall(took: std::time::Duration, msg: u32, wparam: usize) {
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if now.saturating_sub(LAST.swap(now, Ordering::Relaxed)) >= 5 {
-        log(&format!("stall: message 0x{msg:X} (wParam 0x{wparam:X}) took {} ms", took.as_millis()));
+        let mut name = [0u16; 64];
+        // SAFETY: a buffer of our own; a window that is gone gives 0.
+        let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut name) }.max(0) as usize;
+        let class = if n == 0 { "?".to_string() } else { String::from_utf16_lossy(&name[..n]) };
+        log(&format!("stall: message 0x{msg:X} (wParam 0x{wparam:X}) to {class} took {} ms{slow}", took.as_millis()));
+    }
+}
+
+/// All heaps of this process: (bytes in use, bytes taken from Windows). The difference is what lies idle between
+/// used pieces; it tells a leak from memory that is only spread out.
+pub fn heap_use() -> (usize, usize) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Memory::{GetProcessHeaps, HeapSummary, HEAP_SUMMARY};
+    let mut heaps = [HANDLE::default(); 64];
+    // SAFETY: Windows fills as many places as there are; every heap is one of this process.
+    unsafe {
+        let n = (GetProcessHeaps(&mut heaps) as usize).min(heaps.len());
+        heaps[..n].iter().fold((0, 0), |sum, h| {
+            let mut s = HEAP_SUMMARY { cb: std::mem::size_of::<HEAP_SUMMARY>() as u32, ..Default::default() };
+            if HeapSummary(*h, 0, &mut s).as_bool() { (sum.0 + s.cbAllocated, sum.1 + s.cbCommitted) } else { sum }
+        })
     }
 }
 

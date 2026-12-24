@@ -1,103 +1,29 @@
 //! Lightweight canvas for AetherRS Settings: one 32-bit DIB + a custom anti-aliased rasterizer for
-//! rounded rectangles/circles, text via GDI ClearType. Deliberately without Direct2D/WARP so process
+//! rounded rectangles/circles, text from glyphs.rs. Deliberately without Direct2D/WARP so process
 //! RAM stays small (software D2D creates worker threads + per-core buffers).
 //! All input coordinates are in DIP; multiplied by `scale` here.
 
-use crate::wide::to_wide_z;
 use std::cell::{Cell, RefCell};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Gdi::*;
 
 pub type Color = D2D1_COLOR_F;
 pub type Rect = D2D_RECT_F;
 
-struct HFontOwner(HFONT);
-
-impl Drop for HFontOwner {
-    fn drop(&mut self) {
-        // SAFETY: the font belongs to this owner and is not selected into any DC after use.
-        unsafe {
-            let _ = DeleteObject(self.0.into());
-        }
-    }
-}
-
 thread_local! {
-    /// Per-UI-thread cache of recently created GDI fonts (ClearType + grayscale AA pair; avoids CreateFontW every WM_PAINT).
-    static FONT_CACHE: RefCell<Vec<(String, i32, i32, std::rc::Rc<HFontOwner>, std::rc::Rc<HFontOwner>)>> = const { RefCell::new(Vec::new()) };
     /// Per-UI-thread cached DIB backbuffer for single-window apps.
     static CANVAS_CACHE: RefCell<Option<Canvas>> = const { RefCell::new(None) };
 }
 
-/// GDI font; `center` = horizontally centered. Holds both ClearType (opaque) and grayscale AA (translucent/Mica) handles.
+/// A typeface in one size; `center` = in the middle of its place.
 pub struct Font {
-    h: std::rc::Rc<HFontOwner>,
-    h_aa: std::rc::Rc<HFontOwner>,
+    face: crate::glyphs::Face,
     center: bool,
 }
 
 impl Font {
     pub fn new(face: &str, size: f32, weight: i32, center: bool, scale: f32) -> Font {
-        let height = -((size * scale).round() as i32);
-        let cached = FONT_CACHE.with(|c| {
-            let cache = c.borrow();
-            cache
-                .iter()
-                .find(|(f, h, w, _, _)| *h == height && *w == weight && f == face)
-                .map(|(_, _, _, rc, rc_aa)| (rc.clone(), rc_aa.clone()))
-        });
-        if let Some((h, h_aa)) = cached {
-            return Font { h, h_aa, center };
-        }
-        let f = to_wide_z(face);
-        // SAFETY: NUL-terminated font name lives for the duration of the call.
-        let (raw, raw_aa) = unsafe {
-            let ct = CreateFontW(
-                height,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_TT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY,
-                0,
-                PCWSTR(f.as_ptr()),
-            );
-            let aa = CreateFontW(
-                height,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_TT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                PCWSTR(f.as_ptr()),
-            );
-            (ct, aa)
-        };
-        let rc = std::rc::Rc::new(HFontOwner(raw));
-        let rc_aa = std::rc::Rc::new(HFontOwner(raw_aa));
-        FONT_CACHE.with(|c| {
-            let mut cache = c.borrow_mut();
-            if cache.len() >= 64 {
-                cache.remove(0);
-            }
-            cache.push((face.to_string(), height, weight, rc.clone(), rc_aa.clone()));
-        });
-        Font { h: rc, h_aa: rc_aa, center }
+        Font { face: crate::glyphs::Face { name: face.into(), size: (size * scale * 100.0).round().max(100.0) as u32, weight }, center }
     }
 }
 
@@ -118,12 +44,123 @@ pub struct Canvas {
     clip: Cell<(i32, i32, i32, i32)>,
     /// Premultiplied-alpha mode for DWM Mica backdrop (`DwmExtendFrameIntoClientArea`).
     mica: Cell<bool>,
-    /// Reusable scratch buffer for anti-aliased text over transparent Mica regions.
-    scratch: RefCell<Vec<u32>>,
+}
+
+/// Colors of the window that is being drawn, once it has a `backdrop`.
+#[derive(Clone, Copy)]
+struct Look {
+    accent: Color,
+    partner: Color,
+    /// As Windows wants it for the title bar.
+    caption: u32,
+}
+
+thread_local! {
+    static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
+    /// The window whose title bar has which color.
+    static CAPTION: Cell<(isize, u32)> = const { Cell::new((0, 0)) };
+}
+
+fn near(a: Color, b: Color) -> bool {
+    (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() < 0.02
+}
+
+fn lerp(a: Color, b: Color, t: f32) -> Color {
+    let f = |x: f32, y: f32| x + (y - x) * t;
+    Color { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }
+}
+
+/// What moves in the window of this thread.
+#[derive(Default)]
+struct Motion {
+    gliding: bool,
+    painted: Option<std::time::Instant>,
+    /// Seconds since the last picture.
+    step: f32,
+    places: std::collections::HashMap<usize, f32>,
+}
+
+thread_local! {
+    static MOTION: RefCell<Motion> = RefCell::default();
+}
+
+pub fn accent(dark: bool) -> Color {
+    thread_local! {
+        static KEPT: Cell<Option<(bool, std::time::Instant, (u8, u8, u8))>> = const { Cell::new(None) };
+    }
+    // Asked for many times while one picture is drawn, and it takes several looks into the registry.
+    let now = std::time::Instant::now();
+    let (r, g, b) = match KEPT.with(Cell::get) {
+        Some((d, t, c)) if d == dark && now.duration_since(t).as_millis() < 120 => c,
+        _ => {
+            let c = crate::app_frame::adaptive_accent(dark);
+            KEPT.with(|k| k.set(Some((dark, now, c))));
+            c
+        }
+    };
+    Color { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: 1.0 }
+}
+
+/// A calm surface that belongs to the accent color. `lift` 0 = the ground of a window; more = closer to the eye: cards
+/// about 0.05, menus and dialogs 0.09.
+pub fn tint(dark: bool, lift: f32) -> Color {
+    let a = accent(dark);
+    let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    if dark {
+        // Never black: a dark gray with some of the accent.
+        lerp(lerp(Color { r: 0.125, g: 0.129, b: 0.149, a: 1.0 }, a, 0.07), white, lift)
+    } else {
+        lerp(lerp(Color { r: 0.957, g: 0.961, b: 0.973, a: 1.0 }, a, 0.045), white, (lift * 9.0).min(1.0))
+    }
+}
+
+fn ground_top(dark: bool) -> Color {
+    lerp(tint(dark, 0.0), accent(dark), if dark { 0.13 } else { 0.10 })
+}
+
+/// The second tone of an accent color: its neighbor on the color wheel, equally bright, so text on it stays readable.
+fn partner(c: Color) -> Color {
+    // Turning the wheel by 28 degrees, with the brightness kept.
+    let (s, k) = ((-28f32).to_radians().sin(), 28f32.to_radians().cos());
+    let y = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    let (i, q) = (0.596 * c.r - 0.274 * c.g - 0.322 * c.b, 0.211 * c.r - 0.523 * c.g + 0.312 * c.b);
+    let (i, q) = (i * k - q * s, i * s + q * k);
+    let f = |v: f32| v.clamp(0.0, 1.0);
+    Color { r: f(y + 0.956 * i + 0.621 * q), g: f(y - 0.272 * i - 0.647 * q), b: f(y - 1.106 * i + 1.703 * q), a: 1.0 }
 }
 
 fn c8(v: f32) -> u32 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32
+}
+
+/// The picture of a window is as large as the window: 8 MB for one that fills the screen. It is only needed while
+/// drawing, so it goes when nothing was drawn for this long. The next drawing makes it anew in about a millisecond.
+const REST_MS: u32 = 1500;
+
+/// Note that something was drawn. One timer for each thread looks now and then whether it has become quiet.
+fn rest_soon() {
+    DRAWN.set(Some(std::time::Instant::now()));
+    if REST.get() == 0 {
+        // SAFETY: a timer of this thread without a window; it runs in the thread's own message loop.
+        REST.set(unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, REST_MS, Some(rest)) });
+    }
+}
+
+unsafe extern "system" fn rest(_: windows::Win32::Foundation::HWND, _: u32, id: usize, _: u32) {
+    if DRAWN.get().is_some_and(|t| t.elapsed().as_millis() < u128::from(REST_MS)) {
+        return;
+    }
+    let free = CANVAS_CACHE.with(|slot| slot.try_borrow_mut().map(|mut c| *c = None).is_ok());
+    if free {
+        // SAFETY: the timer that called us.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(None, id) };
+        REST.set(0);
+    }
+}
+
+thread_local! {
+    static DRAWN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    static REST: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Canvas {
@@ -164,7 +201,6 @@ impl Canvas {
                 scale,
                 clip: Cell::new((0, 0, w, h)),
                 mica: Cell::new(false),
-                scratch: RefCell::new(Vec::new()),
             })
         }
     }
@@ -183,8 +219,28 @@ impl Canvas {
             }
             let cv = guard.as_ref()?;
             cv.set_clip(None);
-            Some(f(cv))
+            let r = f(cv);
+            rest_soon();
+            Some(r)
         })
+    }
+
+    /// The same picture for a program that draws with it over several functions. Give it back with `keep`.
+    pub fn lend(w: i32, h: i32, scale: f32) -> Option<Canvas> {
+        let kept = CANVAS_CACHE.with(|slot| slot.try_borrow_mut().ok().and_then(|mut c| c.take()));
+        let c = kept.filter(|c| c.w == w && c.h == h && (c.scale - scale).abs() <= 0.001).or_else(|| Canvas::new(w, h, scale))?;
+        c.set_clip(None);
+        Some(c)
+    }
+
+    /// Drawing is done: keep the picture for the next time, until it is quiet for a while.
+    pub fn keep(self) {
+        CANVAS_CACHE.with(|slot| {
+            if let Ok(mut c) = slot.try_borrow_mut() {
+                *c = Some(self);
+            }
+        });
+        rest_soon();
     }
 
     /// Release the thread-local cached DIB backbuffer and compact freed heap segments
@@ -193,6 +249,7 @@ impl Canvas {
         CANVAS_CACHE.with(|slot| {
             *slot.borrow_mut() = None;
         });
+        crate::glyphs::release();
         unsafe {
             if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
                 let _ = windows::Win32::System::Memory::HeapCompact(
@@ -206,6 +263,71 @@ impl Canvas {
     /// Enable premultiplied-alpha rendering so `clear_transparent()` reveals DWM Mica behind the client area.
     pub fn set_mica(&self, on: bool) {
         self.mica.set(on);
+    }
+
+    /// The ground of an AetherRS window: soft, made from the accent color, a little stronger at the top. The title bar
+    /// gets the same color (see `blit`), so window and content are one piece.
+    pub fn backdrop(&self, dark: bool) {
+        crate::uia::begin();
+        self.step();
+        let (accent, ground, top) = (accent(dark), tint(dark, 0.0), ground_top(dark));
+        let deep = (self.px(360.0) as i32).max(1);
+        // SAFETY: bits points to the DIB's w*h pixels.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
+        for (y, row) in px.chunks_exact_mut(self.w as usize).enumerate() {
+            let t = 1.0 - (y as f32 / deep as f32).min(1.0);
+            let c = lerp(ground, top, t * t * (3.0 - 2.0 * t));
+            row.fill(0xFF00_0000 | c8(c.r) << 16 | c8(c.g) << 8 | c8(c.b));
+        }
+        LOOK.with(|l| l.set(Some(Look { accent, partner: partner(accent), caption: c8(top.r) | c8(top.g) << 8 | c8(top.b) << 16 })));
+    }
+
+    /// Where something that scrolls is right now: it glides to `to` and keeps the window drawing until it is there.
+    pub fn glide(&self, id: usize, to: f32) -> f32 {
+        if !crate::anim::is_enabled() {
+            return to;
+        }
+        MOTION.with(|m| {
+            let mut m = m.borrow_mut();
+            let dt = m.step;
+            let v = m.places.entry(id).or_insert(to);
+            // Another page or a very long way: be there at once.
+            if (*v - to).abs() < 0.4 || (*v - to).abs() > 4000.0 {
+                *v = to;
+                return to;
+            }
+            *v = crate::anim::exp_smooth(*v, to, 20.0, dt);
+            let at = *v;
+            m.gliding = true;
+            at
+        })
+    }
+
+    /// A new picture begins: how long the last one was shown decides how far something that scrolls goes on.
+    fn step(&self) {
+        MOTION.with(|m| {
+            let mut m = m.borrow_mut();
+            let now = std::time::Instant::now();
+            let pause = m.painted.map_or(1.0, |t| now.duration_since(t).as_secs_f32());
+            // After a rest the first step is a small one.
+            m.step = if pause > 0.06 { 0.008 } else { pause.max(0.002) };
+            m.painted = Some(now);
+            m.gliding = false;
+        });
+    }
+
+    /// A shape whose color changes from left to right.
+    pub fn fill_across(&self, r: Rect, rad: f32, a: Color, b: Color) {
+        let clip = self.clip.get();
+        let (l, w) = (self.px(r.left).floor() as i32, (self.px(r.right - r.left)).max(1.0));
+        let step = 3;
+        let mut x = l.max(clip.0);
+        while x < clip.2 && (x as f32) < self.px(r.right) + 1.0 {
+            self.clip.set((x, clip.1, (x + step).min(clip.2), clip.3));
+            self.rrect(r, rad, lerp(a, b, ((x - l) as f32 / w).clamp(0.0, 1.0)), None);
+            x += step;
+        }
+        self.clip.set(clip);
     }
 
     /// Clear the entire canvas to fully transparent (`0x00000000`) so DWM Mica shows through.
@@ -343,7 +465,7 @@ impl Canvas {
         if rr <= l || b <= t {
             return;
         }
-        let rad = self.px(rad).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
+        let rad = crate::corners::round(rr - l, b - t, self.px(rad), self.scale).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
         let sw = stroke.map(|w| self.px(w).max(1.0));
         let (cx, cy) = ((l + rr) / 2.0, (t + b) / 2.0);
         let (hx, hy) = ((rr - l) / 2.0 - rad, (b - t) / 2.0 - rad);
@@ -469,7 +591,11 @@ impl Canvas {
         }
     }
 
+    /// Buttons and marks in the accent color get its two tones, as in Settings, once a window has a `backdrop`.
     pub fn fill(&self, r: Rect, rad: f32, c: Color) {
+        if let Some(l) = LOOK.with(|l| l.get()).filter(|l| rad >= 4.0 && r.right - r.left >= 24.0 && r.bottom - r.top >= 18.0 && c.a > 0.98 && near(c, l.accent)) {
+            return self.fill_across(r, rad, l.partner, l.accent);
+        }
         self.rrect(r, rad, c, None);
     }
 
@@ -479,6 +605,35 @@ impl Canvas {
 
     pub fn circle(&self, cx: f32, cy: f32, rad: f32, c: Color) {
         self.rrect(Rect { left: cx - rad, top: cy - rad, right: cx + rad, bottom: cy + rad }, rad, c, None);
+    }
+
+    /// A ring that is `part` full (0 to 1), clockwise from the top. `w` is its thickness.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ring(&self, cx: f32, cy: f32, rad: f32, w: f32, part: f32, track: Color, fill: Color) {
+        let (x0, y0, r, half) = (self.px(cx), self.px(cy), self.px(rad), self.px(w) / 2.0);
+        let (cl, ct, cr, cb) = self.clip.get();
+        let out = r + half + 1.0;
+        let end = part.clamp(0.0, 1.0) * std::f32::consts::TAU;
+        for y in ((y0 - out).floor() as i32).max(ct)..((y0 + out).ceil() as i32).min(cb) {
+            for x in ((x0 - out).floor() as i32).max(cl)..((x0 + out).ceil() as i32).min(cr) {
+                let (dx, dy) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                let d = (dx * dx + dy * dy).sqrt();
+                let cov = (half + 0.5 - (d - r).abs()).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                // How far this pixel is before the end of the filled part, in pixels along the ring.
+                let at = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
+                let lit = if part >= 1.0 { 1.0 } else { ((end - at) * d + 0.5).clamp(0.0, 1.0) };
+                let i = (y * self.w + x) as usize;
+                if lit < 1.0 {
+                    self.blend(i, track, cov);
+                }
+                if lit > 0.0 {
+                    self.blend(i, fill, cov * lit);
+                }
+            }
+        }
     }
 
     /// Straight line. Horizontal and vertical lines are crisp rectangles; slanted ones are anti-aliased
@@ -513,157 +668,33 @@ impl Canvas {
         }
     }
 
-    /// Single-line text, vertically centered, truncated with "…" when it does not fit.
-    /// In Mica mode, preserves alpha on opaque surfaces and renders anti-aliased premultiplied text over transparent Mica.
+    /// Single-line text, vertically centered, cut with "…" when it does not fit.
     pub fn text(&self, s: &str, f: &Font, r: Rect, c: Color) {
-        let mut u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
-        if u.is_empty() {
+        let s = crate::lang::tr(s);
+        let (left, right) = (self.px(r.left).round(), self.px(r.right).round());
+        if s.is_empty() || right <= left || c.a <= 0.0 {
             return;
         }
-        let mut rc = RECT {
-            left: self.px(r.left).round() as i32,
-            top: self.px(r.top).round() as i32,
-            right: self.px(r.right).round() as i32,
-            bottom: self.px(r.bottom).round() as i32,
-        };
-        let mut fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-        if f.center {
-            fmt |= DT_CENTER;
-        }
-        if !self.mica.get() {
-            // SAFETY: valid DC and font; local text buffer.
-            unsafe {
-                let old = SelectObject(self.dc, f.h.0.into());
-                SetTextColor(self.dc, COLORREF(c8(c.r) | (c8(c.g) << 8) | (c8(c.b) << 16)));
-                DrawTextW(self.dc, &mut u, &mut rc, fmt);
-                SelectObject(self.dc, old);
-            }
-            return;
-        }
+        let Some(m) = crate::glyphs::line(&f.face, &s, right - left) else { return };
+        let x = if f.center { left + ((right - left - m.wide) / 2.0).max(0.0) } else { left };
+        let y = (self.px(r.top) + self.px(r.bottom) - m.high) / 2.0;
+        crate::uia::wrote(&s, [x / self.scale, r.top, (x + m.wide) / self.scale, r.bottom]);
+        let (x, y) = (x.round() as i32 + m.x, y.round() as i32 + m.y);
+        // Dark letters on a light ground look thinner than they are; light ones on a dark ground don't.
+        let light = c.r * 0.30 + c.g * 0.59 + c.b * 0.11;
+        let more = 0.5 * (3.0 - 4.0 * light).clamp(0.0, 1.0);
+        let strong: [f32; 256] = std::array::from_fn(|i| {
+            let a = i as f32 / 255.0;
+            a * (more + 1.0) / (a * more + 1.0)
+        });
         let (cl, ct, cr, cb) = self.clip.get();
-        let x0 = rc.left.max(cl).max(0);
-        let y0 = rc.top.max(ct).max(0);
-        let x1 = rc.right.min(cr).min(self.w);
-        let y1 = rc.bottom.min(cb).min(self.h);
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        // Check whether the destination rect is fully opaque (cards/tables) or translucent/transparent (Mica rail/title bar).
-        let opaque = {
-            let mut ok = true;
-            let mid_x = (x0 + x1) / 2;
-            let mid_y = (y0 + y1) / 2;
-            for (sx, sy) in [(x0, y0), (x1 - 1, y0), (x0, y1 - 1), (x1 - 1, y1 - 1), (mid_x, mid_y)] {
-                // SAFETY: sample coordinates lie inside [0..w, 0..h).
-                let px = unsafe { *self.bits.add((sy * self.w + sx) as usize) };
-                if (px >> 24) < 0xFA {
-                    ok = false;
-                    break;
-                }
-            }
-            ok
-        };
-        if opaque {
-            // SAFETY: valid DC and font; restore opaque alpha after GDI ClearType DrawTextW.
-            unsafe {
-                let old = SelectObject(self.dc, f.h.0.into());
-                SetTextColor(self.dc, COLORREF(c8(c.r) | (c8(c.g) << 8) | (c8(c.b) << 16)));
-                DrawTextW(self.dc, &mut u, &mut rc, fmt);
-                SelectObject(self.dc, old);
-                for y in y0..y1 {
-                    let row = (y * self.w) as usize;
-                    for x in x0..x1 {
-                        *self.bits.add(row + x as usize) |= 0xFF00_0000;
-                    }
-                }
-            }
-            return;
-        }
-        // Translucent/Mica backdrop: tighten horizontal bounds to actual text extent so we don't
-        // save/zero/restore 650px of empty space for an 80px label, then blend with pure integer math.
-        let (tx0, tx1) = unsafe {
-            let old = SelectObject(self.dc, f.h_aa.0.into());
-            let mut sz = SIZE::default();
-            let ok = GetTextExtentPoint32W(self.dc, &u, &mut sz).as_bool();
-            SelectObject(self.dc, old);
-            if ok && sz.cx > 0 {
-                let tw = sz.cx + 6;
-                if f.center {
-                    let mid = (rc.left + rc.right) / 2;
-                    ((mid - tw / 2 - 2).max(x0), (mid + tw / 2 + 4).min(x1))
-                } else {
-                    (x0, (rc.left + tw).min(x1))
-                }
-            } else {
-                (x0, x1)
-            }
-        };
-        if tx1 <= tx0 {
-            return;
-        }
-        let rw = (tx1 - tx0) as usize;
-        let rh = (y1 - y0) as usize;
-        let mut saved = self.scratch.borrow_mut();
-        saved.clear();
-        saved.reserve(rw * rh);
-        let sr = c8(c.r);
-        let sg = c8(c.g);
-        let sb = c8(c.b);
-        let base_a = c8(c.a);
-        if base_a == 0 {
-            return;
-        }
-        // SAFETY: tx0..tx1, y0..y1 lie inside [0..w, 0..h).
-        unsafe {
-            for y in y0..y1 {
-                let row = (y * self.w) as usize;
-                let sl = std::slice::from_raw_parts_mut(self.bits.add(row + tx0 as usize), rw);
-                saved.extend_from_slice(sl);
-                sl.fill(0);
-            }
-            // Use pure grayscale ANTIALIASED_QUALITY for alpha-mask compositing so ClearType LCD
-            // subpixel fringes never blur into fuzzy gray halos when converted to coverage.
-            let old = SelectObject(self.dc, f.h_aa.0.into());
-            SetTextColor(self.dc, COLORREF(0x00FF_FFFF));
-            DrawTextW(self.dc, &mut u, &mut rc, fmt);
-            SelectObject(self.dc, old);
-            static GAMMA_U8: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-            let lut = GAMMA_U8.get_or_init(|| {
-                let mut t = [0u32; 256];
-                for (i, slot) in t.iter_mut().enumerate() {
-                    *slot = ((i as f32 / 255.0).powf(0.94) * 255.0 + 0.5) as u32;
-                }
-                t
-            });
-            for (dy, y) in (y0..y1).enumerate() {
-                let row = (y * self.w) as usize;
-                let srow = dy * rw;
-                for dx in 0..rw {
-                    let idx = row + tx0 as usize + dx;
-                    let mask = *self.bits.add(idx);
-                    let d = saved[srow + dx];
-                    if (mask & 0x00FF_FFFF) == 0 {
-                        *self.bits.add(idx) = d;
-                    } else {
-                        let cov = lut[((mask >> 8) & 0xFF) as usize];
-                        let a = (cov * base_a + 128) >> 8;
-                        if a == 0 {
-                            *self.bits.add(idx) = d;
-                        } else if a >= 255 {
-                            *self.bits.add(idx) = (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb;
-                        } else {
-                            let inv = 255 - a;
-                            let da = (d >> 24) & 0xFF;
-                            let dr = (d >> 16) & 0xFF;
-                            let dg = (d >> 8) & 0xFF;
-                            let db = d & 0xFF;
-                            let oa = (a + ((da * inv + 128) >> 8)).min(255);
-                            let or = ((sr * a + dr * inv + 128) >> 8).min(255);
-                            let og = ((sg * a + dg * inv + 128) >> 8).min(255);
-                            let ob = ((sb * a + db * inv + 128) >> 8).min(255);
-                            *self.bits.add(idx) = (oa << 24) | (or << 16) | (og << 8) | ob;
-                        }
-                    }
+        let (x0, x1) = (x.max(cl).max(left as i32 - 2), (x + m.w).min(cr).min(right as i32 + 2));
+        for row in y.max(ct)..(y + m.h).min(cb) {
+            let from = ((row - y) * m.w) as usize;
+            for col in x0..x1 {
+                let a = m.px[from + (col - x) as usize];
+                if a != 0 {
+                    self.blend((row * self.w + col) as usize, c, strong[a as usize]);
                 }
             }
         }
@@ -671,15 +702,7 @@ impl Canvas {
 
     /// Text width in DIP.
     pub fn text_w(&self, s: &str, f: &Font) -> f32 {
-        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
-        let mut sz = SIZE::default();
-        // SAFETY: valid DC and font.
-        unsafe {
-            let old = SelectObject(self.dc, f.h.0.into());
-            let _ = GetTextExtentPoint32W(self.dc, &u, &mut sz);
-            SelectObject(self.dc, old);
-        }
-        sz.cx as f32 / self.scale
+        crate::glyphs::width(&f.face, &crate::lang::tr(s)).unwrap_or(0.0) / self.scale
     }
 
     /// Draw a crisp 32-bit HICON at `(x, y)` sized to `size` DIP using direct DIB extraction,
@@ -946,7 +969,7 @@ impl Canvas {
         if rr <= l || b <= t {
             return;
         }
-        let rad = self.px(rad).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
+        let rad = crate::corners::round(rr - l, b - t, self.px(rad), self.scale).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
         let (cl, ct, cr, cb) = self.clip.get();
         let x0 = (l.floor() as i32).max(cl);
         let x1 = (rr.ceil() as i32).min(cr);
@@ -1010,7 +1033,7 @@ impl Canvas {
         if rr <= l || b <= t {
             return;
         }
-        let rad = self.px(rad).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
+        let rad = crate::corners::round(rr - l, b - t, self.px(rad), self.scale).min((rr - l) / 2.0).min((b - t) / 2.0).max(0.0);
         let (cl, ct, cr, cb) = self.clip.get();
         let x0 = (l.floor() as i32).max(cl);
         let x1 = (rr.ceil() as i32).min(cr);
@@ -1140,11 +1163,48 @@ impl Canvas {
         }
     }
 
+    /// The same as `blit`, for a window with places that can be used: screen readers hear about them.
+    pub fn blit_with<T: std::fmt::Debug>(&self, to: HDC, hits: &[(Rect, T)]) {
+        // SAFETY: a plain question about the DC of our own window.
+        crate::uia::places(unsafe { WindowFromDC(to) }, self.scale, hits);
+        self.blit(to);
+    }
+
+    /// The picture as a file, for looking at pages without a window.
+    pub fn save_bmp(&self, to: &std::path::Path) -> std::io::Result<()> {
+        // SAFETY: bits points to the DIB's w*h pixels.
+        let px = unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize) };
+        let mut b = Vec::with_capacity(54 + px.len() * 4);
+        b.extend(b"BM");
+        for n in [54 + px.len() as i32 * 4, 0, 54, 40, self.w, -self.h, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+            b.extend(n.to_le_bytes());
+        }
+        b.extend(px.iter().flat_map(|p| (p | 0xFF00_0000).to_le_bytes()));
+        std::fs::write(to, b)
+    }
+
     /// Copy the canvas to the window DC.
     pub fn blit(&self, to: HDC) {
+        if let Some(l) = LOOK.with(|l| l.get()) {
+            // SAFETY: a plain question about our own window, and a color for its title bar.
+            unsafe {
+                let h = WindowFromDC(to);
+                if !h.0.is_null() && CAPTION.with(|c| c.replace((h.0 as isize, l.caption))) != (h.0 as isize, l.caption) {
+                    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR};
+                    let _ = DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, std::ptr::from_ref(&l.caption).cast(), 4);
+                }
+            }
+        }
+        let more = LOOK.with(|l| l.get()).is_some() && MOTION.with(|m| m.borrow().gliding);
         // SAFETY: both DCs are valid during WM_PAINT.
         unsafe {
             let _ = BitBlt(to, 0, 0, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
+            if more {
+                // The next picture comes with the next one of the screen, however many it shows in a second.
+                let h = WindowFromDC(to);
+                let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                let _ = InvalidateRect(Some(h), None, false);
+            }
         }
     }
 }
@@ -1191,5 +1251,22 @@ mod tests {
             let (a, b) = (shoot(false), shoot(true));
             assert_eq!(a.iter().zip(&b).filter(|(a, b)| a != b).count(), 0, "shape {i}: {l} {t} {w} {h} radius {rad} line {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn colors_fit_every_accent() {
+        let light = |c: Color| 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+        for c in [(0.29, 0.45, 0.92), (0.10, 0.65, 0.35), (0.95, 0.55, 0.15), (0.85, 0.20, 0.35), (0.5, 0.5, 0.5)] {
+            let a = Color { r: c.0, g: c.1, b: c.2, a: 1.0 };
+            let p = partner(a);
+            assert!((light(p) - light(a)).abs() < 0.12, "{c:?}: as bright as before");
+        }
+        assert!(light(tint(true, 0.0)) > 0.10, "not black");
+        assert!(light(tint(true, 0.09)) > light(tint(true, 0.0)) && light(tint(false, 0.09)) > light(tint(false, 0.0)));
     }
 }

@@ -1,8 +1,5 @@
-//! Helper registry HKCU untuk kunci milik AetherRS (`HKCU\Software\AetherRS`).
-//!
-//! Setara dengan `OurDword()` dan `DelValue()` di aetherboot.c, serta penulisan kunci
-//! di w12hotkeys.inc. Semua fungsi memakai HKEY_CURRENT_USER; jangan pernah menulis
-//! `Winlogon\Shell` dari modul ini (lihat aturan di PORT-MAP.md).
+//! Registry helpers for AetherRS's own key (`HKCU\Software\AetherRS`).
+//! Everything here works on HKEY_CURRENT_USER. Never write `Winlogon\Shell` from this module.
 
 use std::ffi::c_void;
 
@@ -15,10 +12,10 @@ use windows::Win32::System::Registry::{
 
 use crate::wide::{pcw, to_wide_z};
 
-/// Kunci milik AetherRS di HKCU (setara `kOurKey` di aetherboot.c).
+/// AetherRS's own key in HKCU.
 pub const OUR_KEY: &str = r"Software\AetherRS";
 
-/// Baca DWORD dari HKCU. `None` bila nilai tidak ada atau bukan DWORD.
+/// Reads a DWORD from HKCU. `None` when the value is missing or has another type.
 pub fn get_dword(subkey: &str, name: &str) -> Option<u32> {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
@@ -42,7 +39,7 @@ pub fn get_dword(subkey: &str, name: &str) -> Option<u32> {
     }
 }
 
-/// Tulis DWORD (REG_DWORD) ke HKCU; kunci dibuat bila belum ada.
+/// Writes a DWORD to HKCU; the key is created when it is missing.
 pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
@@ -59,11 +56,11 @@ pub fn set_dword(subkey: &str, name: &str, value: u32) -> bool {
     rc == ERROR_SUCCESS
 }
 
-/// Baca string (REG_SZ) dari HKCU. `None` bila nilai tidak ada atau bukan string.
+/// Reads a string (REG_SZ) from HKCU. `None` when the value is missing or has another type.
 pub fn get_string(subkey: &str, name: &str) -> Option<String> {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
-    // Buffer 1024 karakter; cukup untuk nilai konfigurasi AetherRS.
+    // 1024 characters are enough for AetherRS's own settings.
     let mut buf = vec![0u16; 1024];
     let mut cb: u32 = (buf.len() * 2) as u32;
     let rc = unsafe {
@@ -112,7 +109,7 @@ pub fn get_dword_lm(subkey: &str, name: &str) -> Option<u32> {
 pub fn get_string_lm(subkey: &str, name: &str) -> Option<String> {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
-    // Buffer 1024 karakter; cukup untuk nilai konfigurasi AetherRS.
+    // 1024 characters are enough for AetherRS's own settings.
     let mut buf = vec![0u16; 1024];
     let mut cb: u32 = (buf.len() * 2) as u32;
     let rc = unsafe {
@@ -133,7 +130,7 @@ pub fn get_string_lm(subkey: &str, name: &str) -> Option<String> {
     Some(crate::wide::from_wide(&buf[..chars]))
 }
 
-/// Tulis string (REG_SZ) ke HKCU; kunci dibuat bila belum ada.
+/// Writes a string (REG_SZ) to HKCU; the key is created when it is missing.
 pub fn set_string(subkey: &str, name: &str, value: &str) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
@@ -192,8 +189,7 @@ pub fn set_binary(subkey: &str, name: &str, data: &[u8]) -> bool {
     rc == ERROR_SUCCESS
 }
 
-/// Hapus satu nilai dari HKCU. Mengembalikan `true` bila nilai terhapus
-/// atau memang tidak ada (sama dengan DelValue di aetherboot.c).
+/// Deletes one value from HKCU. `true` when it was deleted or was not there.
 pub fn delete_value(subkey: &str, name: &str) -> bool {
     let sub = to_wide_z(subkey);
     let nm = to_wide_z(name);
@@ -209,12 +205,35 @@ pub fn delete_value(subkey: &str, name: &str) -> bool {
     rc2 == ERROR_SUCCESS || rc2.0 == 2 // 2 = ERROR_FILE_NOT_FOUND
 }
 
-/// DWORD dari `HKCU\Software\AetherRS`; 0 bila tidak ada (setara `OurDword`).
+/// Names of the keys directly below a key of the current user. Empty if there are none.
+pub fn subkeys(subkey: &str) -> Vec<String> {
+    use windows::Win32::System::Registry::{RegEnumKeyExW, RegOpenKeyExW, KEY_READ};
+    let path = to_wide_z(subkey);
+    let mut key = HKEY::default();
+    // SAFETY: the path ends with a zero; the handle is closed below.
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&path), None, KEY_READ, &mut key) }.is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // A name has 255 characters at most.
+    let mut name = [0u16; 256];
+    let mut len = name.len() as u32;
+    // SAFETY: the buffer and its length belong together and live for the call.
+    while unsafe { RegEnumKeyExW(key, out.len() as u32, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) }.is_ok() {
+        out.push(String::from_utf16_lossy(&name[..len as usize]));
+        len = name.len() as u32;
+    }
+    // SAFETY: opened above, used by nobody else.
+    let _ = unsafe { RegCloseKey(key) };
+    out
+}
+
+/// A DWORD from `HKCU\Software\AetherRS`; 0 when it is missing.
 pub fn our_dword(name: &str) -> u32 {
     get_dword(OUR_KEY, name).unwrap_or(0)
 }
 
-/// Tulis DWORD ke `HKCU\Software\AetherRS`.
+/// Writes a DWORD to `HKCU\Software\AetherRS`.
 pub fn set_our_dword(name: &str, value: u32) -> bool {
     set_dword(OUR_KEY, name, value)
 }

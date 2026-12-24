@@ -10,6 +10,8 @@
 pub mod anim;
 pub mod app_frame;
 pub mod canvas;
+pub mod corners;
+pub mod glyphs;
 pub mod fmt;
 pub mod ini;
 pub mod lang;
@@ -17,6 +19,7 @@ pub mod log;
 pub mod motion;
 pub mod reg;
 pub mod text_edit;
+pub mod uia;
 
 pub mod sync {
     use std::ffi::c_void;

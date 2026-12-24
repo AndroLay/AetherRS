@@ -18,6 +18,7 @@ pub fn want_dark() -> bool {
     let st = crate::ini::IniStore::new();
     crate::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
     crate::lang::follow(&st.get("shell", "language").unwrap_or_default());
+    crate::corners::set_str(&st.get("shell", "corners").unwrap_or_default());
     match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
@@ -25,14 +26,41 @@ pub fn want_dark() -> bool {
     }
 }
 
+/// The name of the app in its title bar, in the language of the settings, also when that changes while it is open.
+pub fn follow_title(h: HWND, name: &'static str) {
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> windows::Win32::Foundation::LRESULT {
+        // The app reads the settings first.
+        // SAFETY: passes on the message Windows gave us.
+        let r = unsafe { DefSubclassProc(h, m, wp, lp) };
+        if m == settings_msg() {
+            if let Some(n) = NAME.get() {
+                let t = crate::wide::to_wide_z(&crate::lang::tr(n));
+                // SAFETY: the window the message is for; the text lives for the call.
+                let _ = unsafe { SetWindowTextW(h, crate::wide::pcw(&t)) };
+            }
+        }
+        r
+    }
+    let _ = NAME.set(name);
+    // SAFETY: our own window, on its own thread; the procedure lives as long as the program.
+    unsafe {
+        let _ = SetWindowSubclass(h, Some(proc), 0xA8, 0);
+    }
+}
+
 /// Dark or light title bar; `mica` asks DWM for the Mica backdrop behind a transparent client area.
 pub fn apply_frame(h: HWND, dark: bool, mica: bool) {
     let d = BOOL(dark as i32);
     let backdrop: i32 = if mica { 2 } else { 1 };
+    // 0 leaves it to Windows.
+    let corner: u32 = if crate::corners::part() == 0 { 1 } else { 0 };
     // SAFETY: DWM attributes with pointers to local values.
     unsafe {
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const i32 as _, 4);
+        let _ = DwmSetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const u32 as _, 4);
     }
 }
 
@@ -109,6 +137,7 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
 /// The first frame is painted while the window is cloaked and not yet active, then the window is shown for
 /// real: Windows plays its opening animation over a finished window, never over a blank one.
 pub fn show_first(h: HWND) {
+    keep_on_screen(h);
     // SAFETY: h is a window owned by the calling thread.
     unsafe {
         if crate::anim::is_enabled() {
@@ -119,6 +148,36 @@ pub fn show_first(h: HWND) {
             reveal(h, || {
                 let _ = ShowWindow(h, SW_SHOW);
             });
+        }
+    }
+}
+
+/// The part of its screen that windows may use.
+fn work_area(h: HWND) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: plain questions about a window's screen; local buffer.
+    let ok = unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() };
+    (ok && mi.rcWork.right > mi.rcWork.left && mi.rcWork.bottom > mi.rcWork.top).then_some(mi.rcWork)
+}
+
+/// Where a window has to go to be on the screen with all its edges. None = it is already.
+pub fn inside(r: RECT, wa: RECT) -> Option<RECT> {
+    let (w, tall) = ((r.right - r.left).min(wa.right - wa.left), (r.bottom - r.top).min(wa.bottom - wa.top));
+    let (left, top) = (r.left.clamp(wa.left, wa.right - w), r.top.clamp(wa.top, wa.bottom - tall));
+    let to = RECT { left, top, right: left + w, bottom: top + tall };
+    (to != r).then_some(to)
+}
+
+/// On a small screen or with large text a window can be larger than its screen: its buttons would be out of reach.
+pub fn keep_on_screen(h: HWND) {
+    let mut r = RECT::default();
+    // SAFETY: h is a window owned by the calling thread; local buffer.
+    unsafe {
+        if IsZoomed(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        if let Some(to) = work_area(h).and_then(|wa| inside(r, wa)) {
+            let _ = SetWindowPos(h, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 }
@@ -588,7 +647,7 @@ pub fn busy_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> windows::Win32
     }
 }
 
-/// Answer to WM_GETMINMAXINFO: the window can't get smaller than its content needs (in DIP).
+/// Answer to WM_GETMINMAXINFO: the window can't get smaller than its content needs (in DIP), but always fits its screen.
 pub fn keep_min_size(h: HWND, lp: LPARAM, w: f32, tall: f32) {
     if lp.0 == 0 {
         return;
@@ -597,8 +656,9 @@ pub fn keep_min_size(h: HWND, lp: LPARAM, w: f32, tall: f32) {
     unsafe {
         let k = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as f32 / 96.0;
         let mi = &mut *(lp.0 as *mut MINMAXINFO);
-        mi.ptMinTrackSize.x = (w * k).round() as i32;
-        mi.ptMinTrackSize.y = (tall * k).round() as i32;
+        let (most_w, most_h) = work_area(h).map_or((i32::MAX, i32::MAX), |a| (a.right - a.left, a.bottom - a.top));
+        mi.ptMinTrackSize.x = ((w * k).round() as i32).min(most_w);
+        mi.ptMinTrackSize.y = ((tall * k).round() as i32).min(most_h);
     }
 }
 
@@ -660,5 +720,20 @@ pub fn draw_cue(edit: HWND, dc: HDC) {
         SetTextColor(dc, COLORREF(if dark { 0x00AE_A6A2 } else { 0x006E_6662 }));
         DrawTextW(dc, &mut cue[..n], &mut rc, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_stay_inside_their_screen() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let wa = r(1920, 0, 2944, 700);
+        assert_eq!(inside(r(2000, 50, 2500, 600), wa), None);
+        assert_eq!(inside(r(1930, 10, 3330, 960), wa), Some(wa));
+        assert_eq!(inside(r(2800, 600, 3000, 800), wa), Some(r(2744, 500, 2944, 700)));
+        assert_eq!(inside(r(1800, -40, 2000, 100), wa), Some(r(1920, 0, 2120, 140)));
     }
 }

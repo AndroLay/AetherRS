@@ -29,6 +29,8 @@ struct Pattern {
     /// Fixed parts; the changing parts are between them.
     parts: Vec<String>,
     to: String,
+    /// The line may begin with any text, such as a name.
+    any_start: bool,
 }
 
 static TABLE: RwLock<Option<Arc<Table>>> = RwLock::new(None);
@@ -89,7 +91,8 @@ fn parse(text: &str) -> Table {
         let (en, to) = (unescape(en), unescape(to));
         if en.contains("{}") {
             let parts: Vec<String> = en.split("{}").map(str::to_string).collect();
-            t.open.entry(parts[0].chars().take(2).collect()).or_default().push(Pattern { parts, to });
+            let any_start = parts.iter().map(String::len).sum::<usize>() >= 15 || NAME_FIRST.contains(&en.as_str());
+            t.open.entry(parts[0].chars().take(2).collect()).or_default().push(Pattern { parts, to, any_start });
         } else {
             t.exact.insert(en, to);
         }
@@ -100,6 +103,9 @@ fn parse(text: &str) -> Table {
     }
     t
 }
+
+/// Short lines that begin with a name ("Word is using it"). Longer ones are recognized by their length.
+const NAME_FIRST: [&str; 5] = ["{} is using it", "{} connected", "{} not found in {}", "{} \u{2014} Quick Look", "{}, {} and {} more"];
 
 impl Pattern {
     fn read<'a>(&self, s: &'a str) -> Option<Vec<&'a str>> {
@@ -139,8 +145,8 @@ impl Pattern {
 }
 
 impl Table {
-    /// A line that starts with a changing part would match many sentences ("{} items": "Collect items from..."), so
-    /// that part has to be a number, a known word, or a short name in capitals (PNG).
+    /// A short line that starts with a changing part would match many sentences ("{} items": "Collect items from..."),
+    /// so there that part has to be a number, a known word, or a short name in capitals (PNG).
     fn is_value(&self, s: &str) -> bool {
         s.bytes().any(|b| b.is_ascii_digit()) || self.exact.contains_key(s) || s.len() <= 6 && !s.is_empty() && s.bytes().all(|b| b.is_ascii_uppercase())
     }
@@ -153,7 +159,7 @@ impl Table {
         let one: String = s.chars().take(1).collect();
         for k in [key.as_str(), one.as_str(), ""] {
             for p in self.open.get(k).into_iter().flatten() {
-                if let Some(got) = p.read(s).filter(|g| !p.parts[0].is_empty() || self.is_value(g[0])) {
+                if let Some(got) = p.read(s).filter(|g| !p.parts[0].is_empty() || p.any_start || self.is_value(g[0])) {
                     let got: Vec<Cow<str>> = got.into_iter().map(|g| if deep { self.find(g, false).map_or(Cow::Borrowed(g), Cow::Owned) } else { Cow::Borrowed(g) }).collect();
                     return Some(p.write(&got));
                 }
@@ -282,21 +288,22 @@ pub fn title(h: HWND, english: &str) {
     let _ = unsafe { menus::SetWindowTextW(h, PCWSTR(w.as_ptr())) };
 }
 
-/// Take the language from the settings (`[shell] language`). Cheap when it is the same as before.
-pub fn follow(setting: &str) {
+/// Take the language from the settings (`[shell] language`). Cheap when it is the same as before. True = it is another one.
+pub fn follow(setting: &str) -> bool {
     let code = if setting.trim() == "en" { "" } else { setting.trim() };
     if NOW.read().is_ok_and(|n| *n == code) {
-        return;
+        return false;
     }
     if let Ok(mut n) = NOW.write() {
         *n = code.to_string();
     }
     load(code);
+    true
 }
 
 /// The same, reading the settings.
-pub fn start() {
-    follow(&crate::ini::IniStore::new().get("shell", "language").unwrap_or_default());
+pub fn start() -> bool {
+    follow(&crate::ini::IniStore::new().get("shell", "language").unwrap_or_default())
 }
 
 fn dir() -> PathBuf {
@@ -388,6 +395,10 @@ mod tests {
         assert_eq!(f("Drag items selected"), "Drag items selected");
         assert_eq!(f("Save (Ctrl+S)"), "Simpan (Ctrl+S)");
         assert_eq!(f("Save (copy)"), "Save (copy)");
+        let t = parse("{} is using it = Dipakai {}\n{} could not be opened = {} tidak bisa dibuka\n{} items = {} item\n");
+        assert_eq!(t.find("Word is using it", true).as_deref(), Some("Dipakai Word"));
+        assert_eq!(t.find("a b.txt could not be opened", true).as_deref(), Some("a b.txt tidak bisa dibuka"));
+        assert_eq!(t.find("Collect items", true), None);
         assert_eq!(f("Save (12)"), "Simpan (12)");
         assert_eq!(f("1  Save"), "1  Simpan");
         assert_eq!(f(""), "");
