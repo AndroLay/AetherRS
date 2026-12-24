@@ -344,11 +344,8 @@ pub fn widgets_place(sw: i32, sh: i32) {
             let tx = ox + sw - s(22.0) - w;
             let ty = if media.want { media.y + media.ht + s(12.0) } else { oy + s(22.0) };
             WidgetBoard::clamp_to_work_area(tx, ty, w, h, primary_wa)
-        } else if id == "calendar" {
-            let tx = ox + s(22.0);
-            let ty = oy + (sh as f32 * 0.40) as i32;
-            WidgetBoard::clamp_to_work_area(tx, ty, w, h, primary_wa)
         } else {
+            // The right side first: the icons of the desktop begin on the left.
             board_snap.auto_place(w, h, primary_wa, &occupied, s(22.0), s(14.0))
         };
         occupied.push(SdkRect::new(nx, ny, nx + w, ny + h));

@@ -117,6 +117,8 @@ const CMD_DESK_PRESET_MIN: i32 = WG_DESK_CMD_BASE + 6;
 const CMD_DESK_PRESET_PROD: i32 = WG_DESK_CMD_BASE + 7;
 const CMD_DESK_PRESET_POWER: i32 = WG_DESK_CMD_BASE + 8;
 const CMD_DESK_ADD: i32 = WG_DESK_CMD_BASE + 9;
+/// Arrange the taskbar.
+pub const CMD_DESK_BAR: i32 = WG_DESK_CMD_BASE + 10;
 const CMD_DESK_WIDGET_FIRST: i32 = WG_DESK_CMD_BASE + 20; // index into `all_widget_entries`
 
 /// Preset accent swatch palette for quick right-click customization.
@@ -137,6 +139,11 @@ pub static CPU_IDLE: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static CPU_TOTAL: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static PDH_Q: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
 pub static PDH_GPU: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
+static PDH_TEMP: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
+/// How warm the PC is, in degrees Celsius; below 0 = not known.
+pub static TEMP: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
+/// Some PCs report one number that never changes; it is only shown once it has moved.
+static TEMP_FIRST: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 pub static PDH_FAILED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static S_GPU_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 
@@ -195,9 +202,12 @@ static NOTES_CACHE: SyncCell<RefCell<(u64, u64, Vec<String>)>> = SyncCell::new(R
 
 // ---- IPC thread queue ----
 static IPC_STARTED: AtomicBool = AtomicBool::new(false);
-static IPC_QUEUE: OnceLock<Mutex<Vec<WidgetEnvelope>>> = OnceLock::new();
+/// What arrived, each with the program that sent it.
+static IPC_QUEUE: OnceLock<Mutex<Vec<(String, WidgetEnvelope)>>> = OnceLock::new();
+/// Widget -> the program that sent it.
+static OWNERS: SyncCell<RefCell<Vec<(String, String)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-fn ipc_queue() -> &'static Mutex<Vec<WidgetEnvelope>> {
+fn ipc_queue() -> &'static Mutex<Vec<(String, WidgetEnvelope)>> {
     IPC_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
@@ -341,6 +351,11 @@ pub(crate) fn sys_sample() {
         }
         PDH_Q.set(q.0);
         PDH_GPU.set(c.0);
+        // Not every PC tells how warm it is; then there is simply no number.
+        let mut t = PDH_HCOUNTER(std::ptr::null_mut());
+        let zones = to_wide_z(r"\Thermal Zone Information(*)\Temperature");
+        // SAFETY: the query is open; the text ends with a zero.
+        PDH_TEMP.set(if unsafe { PdhAddEnglishCounterW(q, pcw(&zones), 0, &mut t) } == 0 { t.0 } else { std::ptr::null_mut() });
         let _ = unsafe { PdhCollectQueryData(q) };
         return;
     }
@@ -353,13 +368,33 @@ pub(crate) fn sys_sample() {
     let q = PDH_HQUERY(PDH_Q.get());
     let c = PDH_HCOUNTER(PDH_GPU.get());
     let _ = unsafe { PdhCollectQueryData(q) };
+    if !PDH_TEMP.get().is_null() {
+        // In Kelvin; the warmest place counts.
+        let warm = pdh_values(PDH_HCOUNTER(PDH_TEMP.get())).into_iter().fold(0.0, f64::max) - 273.15;
+        if (5.0..=125.0).contains(&warm) {
+            let warm = warm as f32;
+            if TEMP_FIRST.get() < 0.0 {
+                TEMP_FIRST.set(warm);
+            }
+            if TEMP.get() >= 0.0 || (warm - TEMP_FIRST.get()).abs() > 0.5 {
+                TEMP.set(warm);
+            }
+        }
+    }
+    if let Some(sum) = Some(pdh_values(c)).filter(|v| !v.is_empty()).map(|v| v.iter().sum::<f64>()) {
+        GPU.set(sum.min(100.0) as f32);
+    }
+}
+
+/// Every value of a counter with several places, those that are valid.
+fn pdh_values(c: PDH_HCOUNTER) -> Vec<f64> {
     let mut buf_size: u32 = 0;
     let mut item_count: u32 = 0;
     let st = unsafe {
         PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut buf_size, &mut item_count, None)
     };
     if st != PDH_MORE_DATA || buf_size == 0 {
-        return;
+        return Vec::new();
     }
     let mut buf: Vec<u64> = vec![0u64; (buf_size as usize).div_ceil(8)];
     let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
@@ -373,16 +408,12 @@ pub(crate) fn sys_sample() {
         )
     };
     if st != 0 {
-        return;
+        return Vec::new();
     }
-    let mut sum = 0.0f64;
+    // SAFETY: Windows filled that many entries at the beginning of the buffer.
     let list = unsafe { std::slice::from_raw_parts(items, item_count as usize) };
-    for it in list {
-        if it.FmtValue.CStatus == 0 {
-            sum += unsafe { it.FmtValue.Anonymous.doubleValue };
-        }
-    }
-    GPU.set(sum.min(100.0) as f32);
+    // SAFETY: the format asked for was a floating-point number.
+    list.iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| unsafe { i.FmtValue.Anonymous.doubleValue }).collect()
 }
 
 pub(crate) fn sys_release() {
@@ -391,6 +422,7 @@ pub(crate) fn sys_release() {
         let _ = unsafe { PdhCloseQuery(PDH_HQUERY(q)) };
     }
     PDH_Q.set(std::ptr::null_mut());
+    PDH_TEMP.set(std::ptr::null_mut());
     CPU_TOTAL.set(0);
 }
 
@@ -403,9 +435,9 @@ fn widget_covered(p: &Pill) -> bool {
 }
 
 /// Tick once a second only while something on screen moves every second.
-fn second_timer() {
+pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-    let want = wg_visible("analog") || (super::notch::focus_view().0 == 1 && wg_visible("timer"));
+    let want = wg_visible("analog") || (super::notch::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
     if want != ON.replace(want) {
         if want {
             set_timer(T_WGSEC, 1000);
@@ -422,7 +454,7 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let on = SAMPLED.iter().any(|id| wg_visible(id)) || super::state::BAR_STAT.get() && !FULLSCREEN.get();
+    let on = SAMPLED.iter().any(|id| wg_visible(id)) || (super::state::BAR_STAT.get() || bar_live(Part::Speed)) && !FULLSCREEN.get();
     second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);
@@ -505,6 +537,7 @@ pub fn widgets_on_clock_tick() {
     for id in ["clock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc"] {
         invalidate_widget_by_id(id);
     }
+    bar_event_tick();
 }
 
 /// Repaint battery and notes widgets on slow 10s status ticks when visible and uncovered.
@@ -513,7 +546,7 @@ pub fn widgets_on_status_tick() {
         invalidate_widget_by_id(id);
     }
     for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Photo, Feed::Weather] {
-        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && super::state::BAR_WEATHER.get() {
+        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && super::state::BAR_WEATHER.get() || f == Feed::Bin && bar_live(Part::Bin) {
             feed_want(f);
         }
     }
@@ -530,6 +563,7 @@ pub fn widgets_on_calsync() {
     for id in ["calendar", "agenda", "today", "week", "nextup"] {
         invalidate_widget_by_id(id);
     }
+    bar_event_tick();
 }
 
 // ============================================================================
@@ -585,7 +619,11 @@ fn widget_pipe_loop() {
         };
         if connected && !QUITTING.get() {
             let data = crate::shell_ipc::read_client(h, 32 * 1024, crate::shell_ipc::CLIENT_MS);
-            let text = String::from_utf8_lossy(&data);
+            let mut pid = 0u32;
+            // SAFETY: the pipe is open; `pid` lives for the call.
+            let _ = unsafe { windows::Win32::System::Pipes::GetNamedPipeClientProcessId(h, &mut pid) };
+            let who = crate::addons::admit(pid, crate::addons::Place::Desktop);
+            let text = if who.is_some() { String::from_utf8_lossy(&data) } else { "".into() };
             let mut pushed = false;
             for line in text.lines() {
                 let trimmed = line.trim();
@@ -595,7 +633,7 @@ fn widget_pipe_loop() {
                 if let Ok(env) = WidgetEnvelope::parse_json_line(trimmed) {
                     if let Ok(mut q) = ipc_queue().lock() {
                         if q.len() < 64 {
-                            q.push(env);
+                            q.push((who.as_ref().map(|p| p.path.clone()).unwrap_or_default(), env));
                             pushed = true;
                         }
                     }
@@ -614,9 +652,19 @@ fn widget_pipe_loop() {
 }
 
 /// Process queued external SDK widget envelopes on the UI thread (`WM_W12_WIDGET_IPC`).
+pub fn widgets_drop_switched_off() {
+    let gone: Vec<String> = OWNERS.borrow().iter().filter(|o| !crate::addons::stays(&o.1, crate::addons::Place::Desktop)).map(|o| o.0.clone()).collect();
+    if !gone.is_empty() {
+        OWNERS.borrow_mut().retain(|o| !gone.contains(&o.0));
+        EXTERNAL_SPECS.borrow_mut().retain(|e| !gone.contains(&e.id));
+        relayout();
+    }
+}
+
+/// Process queued external SDK widget envelopes on the UI thread (`WM_W12_WIDGET_IPC`).
 pub fn widgets_handle_ipc() {
     feeds_deliver();
-    let batch: Vec<WidgetEnvelope> = match ipc_queue().lock() {
+    let batch: Vec<(String, WidgetEnvelope)> = match ipc_queue().lock() {
         Ok(mut q) => q.drain(..).collect(),
         Err(_) => return,
     };
@@ -625,10 +673,20 @@ pub fn widgets_handle_ipc() {
     }
     let mut need_relayout = false;
     let mut updated_ids: Vec<String> = Vec::new();
-    for env in batch {
+    for (from, env) in batch {
         match env {
             WidgetEnvelope::Upsert(spec) => {
                 let id = spec.id.clone();
+                {
+                    // A program has its own widgets, and only a few of them.
+                    let mut owners = OWNERS.borrow_mut();
+                    match owners.iter().find(|o| o.0 == id) {
+                        Some(o) if o.1 != from => continue,
+                        Some(_) => {}
+                        None if owners.iter().filter(|o| o.1 == from).count() >= crate::addons::WIDGETS => continue,
+                        None => owners.push((id.clone(), from)),
+                    }
+                }
                 {
                     let mut b = BOARD.borrow_mut();
                     let pl = b.ensure(&id, true);
@@ -651,11 +709,18 @@ pub fn widgets_handle_ipc() {
                 updated_ids.push(id);
             }
             WidgetEnvelope::Remove { id } => {
+                if !OWNERS.borrow().iter().any(|o| o.0 == id && o.1 == from) {
+                    continue;
+                }
+                OWNERS.borrow_mut().retain(|o| o.0 != id);
                 EXTERNAL_SPECS.borrow_mut().retain(|e| e.id != id);
                 need_relayout = true;
             }
             WidgetEnvelope::ClearExternal => {
-                EXTERNAL_SPECS.borrow_mut().clear();
+                // Only what this program sent itself.
+                let mine: Vec<String> = OWNERS.borrow().iter().filter(|o| o.1 == from).map(|o| o.0.clone()).collect();
+                OWNERS.borrow_mut().retain(|o| o.1 != from);
+                EXTERNAL_SPECS.borrow_mut().retain(|e| !mine.contains(&e.id));
                 need_relayout = true;
             }
         }

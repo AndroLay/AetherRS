@@ -5,7 +5,7 @@
 // Hit ids: 0.. = widget, 100.. = section, 200.. = tool, 300 = search box.
 // ============================================================================
 
-use aether_widget_sdk::edit::{align, free_id, kind_of, Guide, History};
+use aether_widget_sdk::edit::{align, free_id, kind_of, Guide, History, Step};
 
 const WG_SHELF_CLS: PCWSTR = w!("AetherRSWidgetShelf");
 const WG_GUIDE_CLS: PCWSTR = w!("AetherRSWidgetGuide");
@@ -24,20 +24,39 @@ const PULL: f32 = 7.0;
 static GAL_CAT: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
 /// Scroll position now and where it is heading (px).
 static GAL_POS: SyncCell<Cell<(f32, f32)>> = SyncCell::new(Cell::new((0.0, 0.0)));
+static SH_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
 /// What the last step did, shown next to the tools.
 static GAL_NOTE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 /// Typed in the search box.
 static GAL_FIND: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-static HISTORY: SyncCell<RefCell<History>> = SyncCell::new(RefCell::new(History::new()));
+static HISTORY: SyncCell<RefCell<History<Desk>>> = SyncCell::new(RefCell::new(History::new()));
 /// Card under the pressed mouse button and where it was pressed; the pill once it is being dragged.
 static SH_DOWN: SyncCell<Cell<(i32, POINT)>> = SyncCell::new(Cell::new((-1, POINT { x: 0, y: 0 })));
 static SH_DRAG: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 /// The two guide lines: vertical, horizontal.
 static GUIDES: SyncCell<Cell<[HWND; 2]>> = SyncCell::new(Cell::new([HWND(std::ptr::null_mut()); 2]));
 
-const GAL_SECTIONS: [(&str, u16, Option<Cat>); 8] = [
-    ("All", 0xF246, None),
+/// Everything edit mode can change: the widgets and the taskbar.
+#[derive(Clone)]
+struct Desk {
+    board: WidgetBoard,
+    bar: Setup,
+}
+
+impl Step for Desk {
+    fn same(&self, o: &Self) -> bool {
+        self.board.same(&o.board) && self.bar == o.bar
+    }
+}
+
+fn desk_now() -> Desk {
+    Desk { board: BOARD.borrow().clone(), bar: bar_setup() }
+}
+
+const GAL_SECTIONS: [(&str, u16, Option<Cat>); 9] = [
+    ("All widgets", 0xF246, None),
     ("On your desktop", 0xE73E, None),
+    ("Taskbar", 0xE7C4, None),
     ("Clocks", 0xE823, Some(Cat::Clock)),
     ("Calendar", 0xE787, Some(Cat::Calendar)),
     ("System", 0xE9D9, Some(Cat::System)),
@@ -55,6 +74,10 @@ const T_FOLD: i32 = 203;
 const T_CANCEL: i32 = 204;
 const T_DONE: i32 = 205;
 const H_SEARCH: i32 = 300;
+/// What is edited: the two large buttons at the left.
+const T_WIDGETS: i32 = 190;
+const T_TASKBAR: i32 = 191;
+const SH_KINDS: [(u16, &str); 2] = [(0xF246, "Widgets"), (0xE7C4, "Taskbar")];
 
 /// `clock-2` is one more clock.
 fn wg_kind(id: &str) -> &str {
@@ -65,13 +88,19 @@ fn wg_kind(id: &str) -> &str {
 /// Caller must NOT hold a borrow on `BOARD`.
 fn wg_remember() {
     if wg_is_edit_mode() {
-        HISTORY.borrow_mut().remember(&BOARD.borrow());
+        HISTORY.borrow_mut().remember(&desk_now());
     }
 }
 
-/// Put another board on the desktop (undo, redo, cancel).
-fn wg_use_board(b: WidgetBoard) {
-    *BOARD.borrow_mut() = b;
+/// Put another arrangement on the desktop and the taskbar (undo, redo, cancel).
+fn wg_use_board(b: Desk) {
+    if bar_here() {
+        bar_use(&b.bar);
+    }
+    if b.board.same(&BOARD.borrow()) {
+        return gallery_repaint(); // only the taskbar was different
+    }
+    *BOARD.borrow_mut() = b.board;
     widgets_save();
     relayout();
     widgets_visibility();
@@ -81,7 +110,7 @@ fn wg_use_board(b: WidgetBoard) {
 
 fn wg_undo(redo: bool) {
     let b = {
-        let now = BOARD.borrow();
+        let now = desk_now();
         let mut h = HISTORY.borrow_mut();
         if redo { h.redo(&now) } else { h.undo(&now) }
     };
@@ -200,12 +229,27 @@ fn shelf_tool_rects(fw: f32) -> [D2D_RECT_F; 6] {
     out
 }
 
+/// Widgets or taskbar, at the left of the tools.
+fn shelf_kind_rects() -> [D2D_RECT_F; 2] {
+    let mut x = sf(SH_PAD);
+    std::array::from_fn(|i| {
+        let w = if i == 1 && !bar_here() { 0.0 } else { shelf_text_w(SH_KINDS[i].1, 13.0, SEMI) + sf(46.0) };
+        let r = rf(x, sf(9.0), x + w, sf(43.0));
+        x += w + sf(4.0);
+        r
+    })
+}
+
 /// Section buttons. Those that don't fit next to the search box are left out of the row, last ones first.
 fn shelf_chip_rects(fw: f32) -> Vec<D2D_RECT_F> {
     let end = shelf_search_rect(fw).left - sf(12.0);
     let mut x = sf(SH_PAD);
     let mut out = Vec::new();
-    for (name, ..) in GAL_SECTIONS {
+    for (i, (name, ..)) in GAL_SECTIONS.into_iter().enumerate() {
+        if i == SEC_BAR || GAL_CAT.get() == SEC_BAR {
+            out.push(rf(x, 0.0, x, 0.0)); // the taskbar has its own large button, and no sections
+            continue;
+        }
         let w = shelf_text_w(name, 12.0, SEMI) + sf(24.0);
         if x + w > end {
             break;
@@ -227,6 +271,11 @@ fn gallery_layout(fw: f32) -> (Vec<GalCard>, Vec<D2D_RECT_F>, f32) {
     (cards, rects, (all - (v.right - v.left)).max(0.0))
 }
 
+/// How far the row can be scrolled.
+fn shelf_max(fw: f32) -> f32 {
+    if GAL_CAT.get() == SEC_BAR { bar_shelf_layout(fw).2 } else { gallery_layout(fw).2 }
+}
+
 fn shelf_folded() -> bool {
     !WG_GALLERY_OPEN.get()
 }
@@ -237,6 +286,9 @@ fn gallery_hit(h: HWND, x: i32, y: i32) -> i32 {
     let fw = rc.right as f32;
     if let Some(i) = shelf_tool_rects(fw).iter().position(|r| in_rf(r, x, y)) {
         return 200 + i as i32;
+    }
+    if let Some(i) = shelf_kind_rects().iter().position(|r| in_rf(r, x, y)) {
+        return T_WIDGETS + i as i32;
     }
     if shelf_folded() {
         return -1;
@@ -249,6 +301,9 @@ fn gallery_hit(h: HWND, x: i32, y: i32) -> i32 {
     }
     if !in_rf(&gallery_view(fw), x, y) {
         return -1;
+    }
+    if GAL_CAT.get() == SEC_BAR {
+        return bar_shelf_hit(fw, x, y);
     }
     let below = sf(40.0); // the name belongs to the card
     gallery_layout(fw).1.iter().position(|r| in_rf(&rf(r.left, r.top, r.right, r.bottom + below), x, y)).map_or(-1, |i| i as i32)
@@ -270,17 +325,35 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
     let tools = shelf_tool_rects(fw);
     let (can_undo, can_redo) = {
         let h = HISTORY.borrow();
-        (h.can_undo(&BOARD.borrow()), h.can_redo())
+        (h.can_undo(&desk_now()), h.can_redo())
     };
     let cy = sf(26.0);
-    disc(sf(SH_PAD) + sf(13.0), cy, sf(13.0), pal.accent_soft);
-    glyph(0xE70F, TF_GLYPH_SM.borrow().as_ref(), sf(SH_PAD) + sf(13.0), cy, sf(9.0), pal.accent_ink, 1.0);
+    let kinds = shelf_kind_rects();
+    fill_rr(kinds[0].left - sf(3.0), kinds[0].top - sf(3.0), kinds[1].right + sf(3.0), kinds[1].bottom + sf(3.0), sf(11.0), pal.chip, 1.0);
+    for (i, r) in kinds.iter().enumerate().filter(|(_, r)| r.right > r.left) {
+        let on = (i == 1) == (GAL_CAT.get() == SEC_BAR);
+        if on || hov == T_WIDGETS + i as i32 {
+            fill_rr(r.left, r.top, r.right, r.bottom, sf(8.0), if on { pal.accent } else { pal.chip_hover }, 1.0);
+        }
+        let ink = if on { on_accent(pal.accent) } else { pal.text };
+        glyph(SH_KINDS[i].0, TF_GLYPH_SM.borrow().as_ref(), r.left + sf(18.0), cy, sf(9.0), ink, 1.0);
+        t(SH_KINDS[i].1, 13.0, SEMI, Al::L, rf(r.left + sf(32.0), r.top, r.right, r.bottom), ink);
+    }
     let dragging = SH_DRAG.get() >= 0;
     let note = GAL_NOTE.borrow().clone();
-    let msg = if dragging { "Drop it here to put it back" } else if note.is_empty() { "Drag widgets onto your desktop" } else { &note };
-    let (l, r) = (sf(SH_PAD) + sf(36.0), tools[0].left - sf(12.0));
-    t("Edit desktop", 13.5, SEMI, Al::L, rf(l, sf(8.0), r, sf(27.0)), pal.text);
-    t(msg, 11.0, REG, Al::L, rf(l, sf(26.0), r, sf(43.0)), pal.sub);
+    let msg = if let Some(m) = bar_drag_note() {
+        m
+    } else if dragging {
+        "Drop it here to put it back"
+    } else if !note.is_empty() {
+        &note
+    } else if GAL_CAT.get() == SEC_BAR {
+        "Drag things onto the taskbar, along it, or off it"
+    } else {
+        "Drag widgets onto your desktop"
+    };
+    let (l, r) = (kinds[1].right + sf(18.0), tools[0].left - sf(12.0));
+    t(msg, 12.0, REG, Al::L, rf(l, sf(8.0), r, sf(44.0)), pal.sub);
     for (i, r) in tools.iter().enumerate() {
         let (g, name) = SH_TOOLSET[i];
         let g = if i == 3 && shelf_folded() { 0xE70E } else { g };
@@ -307,7 +380,10 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
 
     // Sections and search
     let sec = GAL_CAT.get();
-    for (i, r) in shelf_chip_rects(fw).iter().enumerate() {
+    if sec == SEC_BAR {
+        t("Parts for the taskbar", 13.0, SEMI, Al::L, rf(sf(SH_PAD), sf(SH_TOOLS + 3.0), fw / 2.0, sf(SH_TOOLS + 31.0)), pal.text);
+    }
+    for (i, r) in shelf_chip_rects(fw).iter().enumerate().filter(|(_, r)| r.right > r.left) {
         let on = i == sec;
         if on || hov == 100 + i as i32 {
             fill_rr(r.left, r.top, r.right, r.bottom, sf(14.0), if on { pal.accent_soft } else { pal.chip_hover }, 1.0);
@@ -328,11 +404,15 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
         t(crate::lang::keep(&find), 12.0, REG, Al::L, sr, pal.text);
     }
 
-    // Widgets
-    let (cards, rects, max) = gallery_layout(fw);
+    // Widgets, or the parts of the taskbar
+    let bar = sec == SEC_BAR;
+    let (cards, rects, _) = if bar { Default::default() } else { gallery_layout(fw) };
+    let max = shelf_max(fw);
     let v = gallery_view(fw);
     unsafe { rt.PushAxisAlignedClip(&rf(v.left - sf(6.0), v.top, v.right + sf(6.0), v.bottom), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED) };
-    if cards.is_empty() {
+    if bar {
+        bar_shelf_draw(rt, fw, hov, &pal);
+    } else if cards.is_empty() {
         let none = if find.is_empty() { "No widgets on your desktop yet." } else { "No widget found" };
         t(none, 13.0, REG, Al::C, rf(v.left, v.top, v.right, v.bottom - sf(20.0)), pal.sub);
     }
@@ -353,7 +433,7 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
 }
 
 /// Black or white, whichever reads better on the accent.
-fn on_accent(a: D2D1_COLOR_F) -> D2D1_COLOR_F {
+pub fn on_accent(a: D2D1_COLOR_F) -> D2D1_COLOR_F {
     if 0.299 * a.r + 0.587 * a.g + 0.114 * a.b > 0.62 { rgba(16, 18, 24, 1.0) } else { rgba(255, 255, 255, 1.0) }
 }
 
@@ -425,12 +505,12 @@ fn gallery_repaint() {
 fn gallery_scroll(h: HWND, by: f32) {
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
-    let max = gallery_layout(rc.right as f32).2;
+    let max = shelf_max(rc.right as f32);
     let (now, target) = GAL_POS.get();
     let to = (target + by).clamp(0.0, max);
     if aether_core::anim::is_enabled() {
         GAL_POS.set((now, to));
-        unsafe { SetTimer(Some(h), 1, aether_core::anim::frame_ms(), None) };
+        aether_core::anim::beat(h, 1);
     } else {
         GAL_POS.set((to, to));
         gallery_repaint();
@@ -532,7 +612,9 @@ fn wg_copy(id: &str) {
 
 /// Buttons on a widget in edit mode, in window pixels: options, copy, remove.
 pub fn wg_tool_rects(fw: f32) -> [D2D_RECT_F; 3] {
-    let (b, gap, edge) = (sf(22.0), sf(4.0), sf(6.0));
+    // On the small picture of the desktop they still have to be large enough to hit.
+    let b = sf(22.0) / stage_size().max(0.62);
+    let (gap, edge) = (sf(4.0), sf(6.0));
     std::array::from_fn(|i| {
         let r = fw - edge - (2 - i) as f32 * (b + gap);
         rf(r - b, edge, r, edge + b)
@@ -567,6 +649,7 @@ unsafe extern "system" fn wg_guide_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         let _ = DeleteObject(br.into());
         return LRESULT(1);
     }
+    stage_watch(msg, lp);
     DefWindowProcW(h, msg, wp, lp)
 }
 
@@ -639,14 +722,20 @@ fn over_shelf() -> bool {
 
 /// The shelf steps back while something is carried over the desktop.
 fn shelf_alpha(a: u8) {
+    let a = if stage_on() { 255 } else { a }; // nothing lies under it there
     let _ = unsafe { SetLayeredWindowAttributes(WG_GALLERY_HWND.get(), windows::Win32::Foundation::COLORREF(0), a, LWA_ALPHA) };
 }
 
 /// The pressed card has moved far enough: the widget appears under the mouse and follows it.
 fn shelf_drag_begin(card: i32) {
+    if GAL_CAT.get() == SEC_BAR {
+        if let Some(&p) = bar_cards().get(card as usize) {
+            bar_drag_begin(p, None);
+        }
+        return;
+    }
     let Some(c) = gallery_section(gallery_cards(), GAL_CAT.get(), &GAL_FIND.borrow()).into_iter().nth(card as usize) else { return };
-    let mut at = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut at) };
+    let at = edit_cursor();
     wg_remember();
     let id = match wg_add(&c.id, Some(at)) {
         Ok(id) => id,
@@ -682,7 +771,7 @@ fn shelf_drag_end(dropped: bool) {
     wg_up();
     shelf_alpha(255);
     if back {
-        let b = HISTORY.borrow_mut().undo(&BOARD.borrow());
+        let b = HISTORY.borrow_mut().undo(&desk_now());
         if let Some(b) = b {
             wg_use_board(b);
         }
@@ -702,6 +791,10 @@ fn shelf_layouts_menu(h: HWND) {
     let mut rc = RECT::default();
     let snap = BOARD.borrow().config.snap_to_grid;
     let cmd = unsafe {
+        if GAL_CAT.get() == SEC_BAR {
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, 9001, w!("Put the taskbar back as it was at first"));
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        }
         for (name, cmd) in [("Minimal", CMD_DESK_PRESET_MIN), ("Productivity", CMD_DESK_PRESET_PROD), ("Power user", CMD_DESK_PRESET_POWER)] {
             let w = to_wide_z(name);
             let _ = crate::lang::AppendMenuW(m, MF_STRING, cmd as usize, pcw(&w));
@@ -717,11 +810,26 @@ fn shelf_layouts_menu(h: HWND) {
         let _ = DestroyMenu(m);
         c
     };
+    if cmd == 9001 {
+        return bar_reset();
+    }
     if cmd != 0 {
         wg_remember();
         let _ = wg_handle_desktop_cmd(cmd);
         *GAL_NOTE.borrow_mut() = if cmd == CMD_DESK_SNAP { String::new() } else { "Layout changed. Undo brings yours back".into() };
     }
+}
+
+/// Another section, with what it changes about the picture above.
+fn shelf_section(sec: usize) {
+    GAL_CAT.set(sec);
+    GAL_POS.set((0.0, 0.0));
+    GAL_NOTE.borrow_mut().clear();
+    if shelf_folded() {
+        wg_gallery_show(true);
+    }
+    gallery_repaint();
+    stage_retitle();
 }
 
 fn gallery_click(h: HWND, hit: i32) {
@@ -738,9 +846,18 @@ fn gallery_click(h: HWND, hit: i32) {
             return wg_set_edit_mode(false);
         }
         T_DONE => return wg_set_edit_mode(false),
+        T_WIDGETS if GAL_CAT.get() != SEC_BAR => {}
+        T_WIDGETS => return shelf_section(0),
+        T_TASKBAR => return shelf_section(SEC_BAR),
         100..=199 => {
-            GAL_CAT.set(((hit - 100) as usize).min(GAL_SECTIONS.len() - 1));
-            GAL_POS.set((0.0, 0.0));
+            return shelf_section(((hit - 100) as usize).min(GAL_SECTIONS.len() - 1));
+        }
+        T_BAR_STEP..T_BAR_END => return bar_step(hit),
+        0..=99 if GAL_CAT.get() == SEC_BAR => {
+            if let Some(&p) = bar_cards().get(hit as usize) {
+                bar_card_click(p);
+            }
+            return;
         }
         0..=99 => {
             let card = gallery_section(gallery_cards(), GAL_CAT.get(), &GAL_FIND.borrow()).into_iter().nth(hit as usize);
@@ -775,6 +892,9 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_PAINT => wg_gallery_paint(h),
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEMOVE => {
+            if bar_edit_move() {
+                return LRESULT(0);
+            }
             if SH_DRAG.get() >= 0 {
                 wg_drag(SH_DRAG.get());
                 return LRESULT(0);
@@ -812,6 +932,9 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
         }
         WM_LBUTTONUP => {
+            if bar_edit_up(true) {
+                return LRESULT(0);
+            }
             if SH_DRAG.get() >= 0 {
                 shelf_drag_end(true);
                 return LRESULT(0);
@@ -823,6 +946,7 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             gallery_click(h, gallery_hit(h, p.x, p.y));
         }
         WM_CAPTURECHANGED => {
+            bar_edit_up(false);
             // `shelf_drag_end` takes the number first, so its own ReleaseCapture ends up here with nothing to do.
             if SH_DRAG.get() >= 0 {
                 shelf_drag_end(false);
@@ -833,11 +957,12 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_MOUSEHWHEEL => gallery_scroll(h, ((wp.0 >> 16) as u16 as i16 as f32) / 120.0 * sf(160.0)),
         WM_TIMER => {
             let (now, to) = GAL_POS.get();
-            let next = now + (to - now) * 0.32;
+            let next = now + (to - now) * aether_core::anim::part_in(0.5, SH_CLOCK.step());
             let done = (to - next).abs() < 0.7;
             GAL_POS.set((if done { to } else { next }, to));
             if done {
-                let _ = unsafe { KillTimer(Some(h), 1) };
+                aether_core::anim::beat_end(h, 1);
+                SH_CLOCK.start();
             }
             gallery_repaint();
         }
@@ -846,7 +971,7 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             _ => {}
         },
         WM_KEYDOWN => match wp.0 as u16 {
-            0x1B if SH_DRAG.get() >= 0 => {
+            0x1B if SH_DRAG.get() >= 0 || BAR_DRAG.borrow().is_some() => {
                 let _ = unsafe { ReleaseCapture() };
             }
             0x1B if !GAL_FIND.borrow().is_empty() => shelf_find(String::clear),
@@ -875,12 +1000,24 @@ fn shelf_rect(work: &RECT, open: bool) -> (i32, i32, i32, i32) {
 }
 
 /// The shelf with its widgets (`open`), or only the row of tools.
+/// The keyboard goes to the shelf: Esc, undo, and typing to search.
+fn shelf_keys() {
+    let h = WG_GALLERY_HWND.get();
+    if !h.0.is_null() {
+        // SAFETY: our own window. Windows may refuse; then a click does it.
+        let _ = unsafe { SetForegroundWindow(h) };
+    }
+}
+
 fn wg_gallery_show(open: bool) {
     WG_GALLERY_OPEN.set(open);
     if !wg_is_edit_mode() {
         return;
     }
-    let (x, y, w, h) = shelf_rect(&super::monitors::target_monitor().work, open);
+    let m = super::monitors::target_monitor();
+    // The taskbar is part of the picture then, and the shelf has the whole lower edge.
+    let (x, y, w, h) = shelf_rect(if stage_on() { &m.monitor } else { &m.work }, open);
+    stage_make_room(h);
     let mut hwnd = WG_GALLERY_HWND.get();
     if hwnd.0.is_null() {
         reg_class(WG_SHELF_CLS, Some(wg_gallery_proc), WNDCLASS_STYLES(0), true);
@@ -893,7 +1030,7 @@ fn wg_gallery_show(open: bool) {
         }
         WG_GALLERY_HWND.set(hwnd);
         shelf_alpha(255);
-        let corner: u32 = 2; // DWMWCP_ROUND
+        let corner = aether_core::corners::dwm();
         let _ = unsafe {
             windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
                 hwnd,
@@ -904,20 +1041,25 @@ fn wg_gallery_show(open: bool) {
         };
     }
     let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW) };
+    shelf_keys();
     gallery_repaint();
 }
 
 /// Edit mode begins or ends.
 fn wg_shelf_show(show: bool) {
     if show {
-        *HISTORY.borrow_mut() = History::begin(&BOARD.borrow());
+        *HISTORY.borrow_mut() = History::begin(&desk_now());
+        GAL_CAT.set(0);
         GAL_POS.set((0.0, 0.0));
         GAL_NOTE.borrow_mut().clear();
         GAL_FIND.borrow_mut().clear();
+        stage_show(true);
         wg_gallery_show(true);
         return;
     }
+    stage_show(false);
     SH_DRAG.set(-1);
+    bar_edit_up(false);
     wg_guides_free();
     WG_GALLERY_OPEN.set(false);
     WG_GALLERY_HOVER.set(-1);

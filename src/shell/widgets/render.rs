@@ -8,7 +8,7 @@ fn in_rf(r: &D2D_RECT_F, x: i32, y: i32) -> bool {
 }
 
 fn wg_rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad }
+    super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
 fn rgb_to_d2d(rgb: u32, a: f32) -> D2D1_COLOR_F {
@@ -206,13 +206,18 @@ pub fn wg_set_edit_mode(on: bool) {
             relayout();
         }
         WG_EDIT_MODE.set(true);
+        bar_room();
         wg_shelf_show(true);
     } else {
         WG_EDIT_MODE.set(false);
         wg_shelf_show(false);
         widgets_save();
     }
-    invalidate_pills(false, true);
+    if bar_here() {
+        bar_room();
+        relayout(); // parts with nothing to show are only there while arranging
+    }
+    invalidate_pills(true, true);
 }
 
 /// Toggle Desktop Widget Edit Mode on/off.
@@ -786,7 +791,8 @@ pub fn wg_in_grip(h: HWND, x: i32, y: i32) -> bool {
     }
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
-    x >= rc.right - s(22.0) && y >= rc.bottom - s(22.0)
+    let g = (sf(22.0) / stage_size()).round() as i32;
+    x >= rc.right - g && y >= rc.bottom - g
 }
 
 fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
@@ -843,30 +849,25 @@ pub fn wg_down(h: HWND, pi: i32, x: i32, y: i32) {
     if wg_is_locked() {
         // Locked mode: allow clicks on release, block drag/resize.
         WG_MODE.set(1);
-        let mut down = WG_DOWN.get();
-        let _ = unsafe { GetCursorPos(&mut down) };
-        WG_DOWN.set(down);
-        let _ = unsafe { SetCapture(h) };
+        WG_DOWN.set(edit_cursor());
+        edit_capture(h);
         return;
     }
     wg_remember();
     WG_MODE.set(if wg_in_grip(h, x, y) { 3 } else { 1 });
-    let mut down = WG_DOWN.get();
-    let _ = unsafe { GetCursorPos(&mut down) };
-    WG_DOWN.set(down);
+    WG_DOWN.set(edit_cursor());
     let mut rc = WG_START_RC.get();
     let _ = unsafe { GetWindowRect(h, &mut rc) };
     WG_START_RC.set(rc);
     WG_START_SCALE.set(wg_scale(pi));
-    let _ = unsafe { SetCapture(h) };
+    edit_capture(h);
 }
 
 pub fn wg_drag(pi: i32) {
     if wg_is_locked() || WG_PILL.get() != pi || WG_MODE.get() == 0 {
         return;
     }
-    let mut c = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut c) };
+    let c = edit_cursor();
     let down = WG_DOWN.get();
     let dx = c.x - down.x;
     let dy = c.y - down.y;
@@ -887,8 +888,8 @@ pub fn wg_drag(pi: i32) {
     let h0 = (start.bottom - start.top).max(1) as f32;
     let fx = (w0 + dx as f32) / w0;
     let fy = (h0 + dy as f32) / h0;
-    let besar = fx.max(fy);
-    wg_apply(pi, start.left, start.top, WG_START_SCALE.get() * besar, true);
+    let grow = fx.max(fy);
+    wg_apply(pi, start.left, start.top, WG_START_SCALE.get() * grow, true);
 }
 
 pub fn wg_up() -> bool {
@@ -997,6 +998,7 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
         CMD_DESK_LOCK => {
             wg_toggle_edit_mode();
         }
+        CMD_DESK_BAR => wg_edit_taskbar(),
         CMD_DESK_AUTOARRANGE => {
             {
                 let mut b = BOARD.borrow_mut();

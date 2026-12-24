@@ -223,6 +223,9 @@ fn feeds_deliver() {
             if f == Feed::Weather && super::state::BAR_WEATHER.get() {
                 bar_widget_repaint(super::state::IT_WEATHER);
             }
+            if f == Feed::Bin && bar_live(Part::Bin) {
+                bar_widget_repaint(IT_BIN);
+            }
         }
     }
     if dirty != 0 {
@@ -618,7 +621,7 @@ pub fn widgets_on_sample() {
     hist_push(0, CPU.get().max(0.0));
     hist_push(1, RAM.get().max(0.0));
     hist_push(2, GPU.get().max(0.0));
-    if wg_visible("network") {
+    if wg_visible("network") || bar_live(Part::Speed) {
         net_sample();
     }
     for id in SAMPLED {
@@ -627,12 +630,19 @@ pub fn widgets_on_sample() {
     if super::state::BAR_STAT.get() {
         bar_widget_repaint(super::state::IT_STAT);
     }
+    if bar_live(Part::Speed) {
+        bar_widget_repaint(IT_SPEED);
+    }
 }
 
 /// `T_WGSEC`: widgets with a moving second hand or countdown.
 pub fn widgets_on_second() {
+    super::notch::focus_end_if_due(); // only matters where there is no notch
     invalidate_widget_by_id("analog");
     invalidate_widget_by_id("timer");
+    if bar_live(Part::Timer) {
+        bar_widget_repaint(IT_TIMER);
+    }
 }
 
 /// The volume changed.

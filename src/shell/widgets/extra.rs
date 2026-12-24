@@ -499,12 +499,13 @@ fn x_world(c: &mut Cx) {
 fn x_timer(c: &mut Cx) {
     let (st, left, total) = super::notch::focus_view();
     let (cx, cy) = (c.w / 2.0, sf(64.0));
-    let tint = col(if total <= 5 * 60 { TEAL } else { ORANGE });
+    let phase = super::notch::focus_phase();
+    let tint = col(if phase == crate::focus::Phase::Work { ORANGE } else { TEAL });
     let part = if st == 0 { 1.0 } else { left as f32 / total as f32 };
     gauge(cx, cy, sf(43.0), part, sf(6.5), if st == 2 { fade(tint, 0.6) } else { tint });
     let mid = c.wd() / 2.0;
     c.t(&format!("{}:{:02}", left / 60, left % 60), 22.0, SEMI, Al::C, [mid - 40.0, 47.0, mid + 40.0, 75.0], c.pal.text);
-    let state = ["Focus", "Running", "Paused"][st.clamp(0, 2) as usize];
+    let state = if st == 2 { "Paused" } else { phase.label() };
     c.t(state, 10.0, REG, Al::C, [mid - 36.0, 73.0, mid + 36.0, 87.0], c.pal.sub);
     for (i, (g, act)) in [(if st == 1 { 0xE769u16 } else { 0xE768 }, "wx:pm"), (if st == 0 { 0xE916 } else { 0xE71A }, "wx:pmreset")].into_iter().enumerate() {
         let x = cx + if i == 0 { -sf(24.0) } else { sf(24.0) };

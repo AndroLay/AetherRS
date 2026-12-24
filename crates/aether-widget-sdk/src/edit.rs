@@ -56,34 +56,42 @@ pub fn align(r: Rect, others: &[Rect], area: Rect, reach: i32) -> (i32, i32, Vec
     (at.left, at.top, lines)
 }
 
-/// Undo and redo while arranging. Only whole boards are kept: they are small, and nothing can be forgotten.
-#[derive(Default)]
-pub struct History {
-    past: Vec<WidgetBoard>,
-    future: Vec<WidgetBoard>,
-    start: Option<WidgetBoard>,
+/// Something undo can go back to.
+pub trait Step: Clone {
+    fn same(&self, other: &Self) -> bool;
+}
+
+impl Step for WidgetBoard {
+    fn same(&self, b: &Self) -> bool {
+        self.config == b.config && self.items == b.items
+    }
+}
+
+/// Undo and redo while arranging. Only whole arrangements are kept: they are small, and nothing can be forgotten.
+pub struct History<T = WidgetBoard> {
+    past: Vec<T>,
+    future: Vec<T>,
+    start: Option<T>,
 }
 
 const MOST_STEPS: usize = 50;
 
-fn same(a: &WidgetBoard, b: &WidgetBoard) -> bool {
-    a.config == b.config && a.items == b.items
-}
-
-impl History {
+impl<T> History<T> {
     pub const fn new() -> Self {
         Self { past: Vec::new(), future: Vec::new(), start: None }
     }
+}
 
+impl<T: Step> History<T> {
     /// Arranging begins; `now` is what Cancel brings back.
-    pub fn begin(now: &WidgetBoard) -> Self {
-        Self { start: Some(now.clone()), ..Default::default() }
+    pub fn begin(now: &T) -> Self {
+        Self { start: Some(now.clone()), ..Self::new() }
     }
 
     /// Call before a change. The same board twice counts once.
-    pub fn remember(&mut self, now: &WidgetBoard) {
+    pub fn remember(&mut self, now: &T) {
         self.future.clear(); // a new change ends the way forward
-        if self.past.last().is_some_and(|p| same(p, now)) {
+        if self.past.last().is_some_and(|p| p.same(now)) {
             return;
         }
         if self.past.len() == MOST_STEPS {
@@ -92,10 +100,15 @@ impl History {
         self.past.push(now.clone());
     }
 
-    pub fn undo(&mut self, now: &WidgetBoard) -> Option<WidgetBoard> {
+    /// The change that was announced last did not happen after all.
+    pub fn forget(&mut self) {
+        self.past.pop();
+    }
+
+    pub fn undo(&mut self, now: &T) -> Option<T> {
         // A step that changed nothing (a click without a drag) is passed over.
         while let Some(p) = self.past.pop() {
-            if !same(&p, now) {
+            if !p.same(now) {
                 self.future.push(now.clone());
                 return Some(p);
             }
@@ -103,14 +116,14 @@ impl History {
         None
     }
 
-    pub fn redo(&mut self, now: &WidgetBoard) -> Option<WidgetBoard> {
+    pub fn redo(&mut self, now: &T) -> Option<T> {
         let f = self.future.pop()?;
         self.past.push(now.clone());
         Some(f)
     }
 
-    pub fn can_undo(&self, now: &WidgetBoard) -> bool {
-        self.past.iter().any(|p| !same(p, now))
+    pub fn can_undo(&self, now: &T) -> bool {
+        self.past.iter().any(|p| !p.same(now))
     }
 
     pub fn can_redo(&self) -> bool {
@@ -118,7 +131,7 @@ impl History {
     }
 
     /// The board from before arranging began.
-    pub fn cancel(&self) -> Option<WidgetBoard> {
+    pub fn cancel(&self) -> Option<T> {
         self.start.clone()
     }
 }
