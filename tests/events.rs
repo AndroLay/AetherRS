@@ -46,7 +46,8 @@ fn the_real_logs_can_be_read() {
     assert_eq!(l.first().map(String::as_str), Some("System"));
     assert!(l.len() > 50);
     let e = read("System", &Wish::default(), 20, &|| true).expect("readable without administrator rights");
-    assert!(!e.is_empty() && e.windows(2).all(|w| w[0].time >= w[1].time), "newest first");
+    // By their numbers: the clock may have been set back in between, as on a build server that just started.
+    assert!(!e.is_empty() && e.windows(2).all(|w| w[0].number > w[1].number), "newest first");
     assert!(e.iter().filter(|x| !x.message.is_empty()).count() * 2 > e.len(), "most have a message");
     assert!(read("There-Is-No/Such-Log", &Wish::default(), 5, &|| true).is_err());
 }
