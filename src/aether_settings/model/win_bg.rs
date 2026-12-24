@@ -73,6 +73,7 @@ pub fn active_power_plan_name() -> String {
 /// Read the active option index for a live Windows Personalization HKCU Registry choice.
 pub fn live_choice_state(id: LiveChoiceId) -> usize {
     match id {
+        LiveChoiceId::Pc(c) => super::quick::pc_choice(c),
         LiveChoiceId::Power(v) => super::power::power_index(v.opts(), super::power::power_value(v)),
         LiveChoiceId::BackgroundType => {
             let t = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
@@ -114,6 +115,7 @@ pub fn live_choice_state(id: LiveChoiceId) -> usize {
 /// Write a live Windows Personalization HKCU Registry choice and notify both Windows and AetherRS.
 pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
     match id {
+        LiveChoiceId::Pc(c) => super::quick::set_pc_choice(c, idx),
         LiveChoiceId::Power(v) => super::power::set_power_value(v, idx),
         LiveChoiceId::PowerPlan => super::sys_actions::set_power_plan(match idx {
             0 => "saver",
@@ -151,7 +153,7 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
                 }
             }
             let _ = notify_shell();
-            format!("Background set to {label} (synced with Windows Personalization)")
+            format!("Background: {label}")
         }
         LiveChoiceId::WallpaperFit => {
             let Some((val, label)) = BG_FIT_OPTS.get(idx) else { return "Invalid fit".into() };
@@ -165,7 +167,7 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
                 apply_windows_wallpaper(&cur);
             }
             let _ = notify_shell();
-            format!("Wallpaper fit set to {label} (synced with Windows Personalization)")
+            format!("Fit: {label}")
         }
         LiveChoiceId::SolidBgColor => {
             let Some((rgb, label)) = BG_SOLID_OPTS.get(idx) else { return "Invalid color".into() };
@@ -179,14 +181,14 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
             apply_solid_color_rgb(rgb);
             apply_windows_wallpaper("");
             let _ = notify_shell();
-            format!("Solid background set to {label} (synced with Windows Personalization)")
+            format!("Color: {label}")
         }
         LiveChoiceId::SlideshowInterval => {
             let Some((val, label)) = BG_INTERVAL_OPTS.get(idx) else { return "Invalid interval".into() };
             let ms = val.parse::<u32>().unwrap_or(1_800_000);
             crate::reg::set_dword(WIN_SLIDESHOW_KEY, "Interval", ms);
             let _ = notify_shell();
-            format!("Slideshow interval set to {label} (synced with Windows Personalization)")
+            format!("Next picture: {label}")
         }
     }
 }
@@ -198,7 +200,7 @@ pub(super) fn pick_and_set_wallpaper() -> String {
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
 
     let Ok(dlg) = (unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }) else {
-        return "Could not open picture picker".into();
+        return "The window for choosing a picture did not open".into();
     };
     let filt = [COMDLG_FILTERSPEC {
         pszName: w!("Images"),
@@ -207,7 +209,7 @@ pub(super) fn pick_and_set_wallpaper() -> String {
     let mut picked: Option<String> = None;
     unsafe {
         let _ = dlg.SetFileTypes(&filt);
-        let _ = dlg.SetTitle(w!("Choose desktop background picture"));
+        let _ = dlg.SetTitle(w!("Choose a background picture"));
         if dlg.Show(None).is_ok() {
             if let Ok(si) = dlg.GetResult() {
                 if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
@@ -228,7 +230,7 @@ pub(super) fn pick_and_set_wallpaper() -> String {
     };
     use_picture(&path);
     let name = path.rsplit('\\').next().unwrap_or(&path);
-    format!("Wallpaper set to {name} (synced with Windows)")
+    format!("Background: {name}")
 }
 
 /// Make `path` the desktop picture, in Windows and in AetherRS.
@@ -253,7 +255,7 @@ pub(super) fn theme_dialog(save: bool, dir: &std::path::Path) -> Option<std::pat
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
-    let filt = [COMDLG_FILTERSPEC { pszName: w!("AetherRS theme"), pszSpec: w!("*.aethertheme") }];
+    let filt = [COMDLG_FILTERSPEC { pszName: w!("AetherRS theme"), pszSpec: if save { w!("*.aethertheme") } else { w!("*.aethertheme;*.aetherpack") } }];
     // SAFETY: plain COM calls on the UI thread; the returned text is copied and freed once.
     unsafe {
         let dlg: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -359,14 +361,14 @@ pub(super) fn pick_and_set_slideshow_folder() -> String {
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 
     let Ok(dlg) = (unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }) else {
-        return "Could not open folder picker".into();
+        return "The window for choosing a folder did not open".into();
     };
     let mut picked: Option<String> = None;
     unsafe {
         if let Ok(opts) = dlg.GetOptions() {
             let _ = dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
         }
-        let _ = dlg.SetTitle(w!("Choose slideshow picture folder"));
+        let _ = dlg.SetTitle(w!("Choose a folder with pictures"));
         if dlg.Show(None).is_ok() {
             if let Ok(si) = dlg.GetResult() {
                 if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
@@ -383,17 +385,17 @@ pub(super) fn pick_and_set_slideshow_folder() -> String {
         }
     }
     let Some(folder) = picked else {
-        return "No slideshow folder selected".into();
+        return "No folder selected".into();
     };
     let Some(enc) = encode_windows_slideshow_folder(&folder) else {
-        return "Could not encode slideshow folder for Windows".into();
+        return "Windows could not use this folder".into();
     };
     crate::reg::set_string(WIN_WALLPAPERS_KEY, "SlideshowDirectoryPath1", &enc);
     crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 2);
     crate::reg::set_our_dword("SlideshowAt", 0);
     let _ = notify_shell();
     let name = folder.rsplit('\\').next().unwrap_or(&folder);
-    format!("Slideshow folder set to {name} (synced with Windows Personalization)")
+    format!("Slideshow folder: {name}")
 }
 
 pub(super) fn advance_background_now() -> String {
@@ -403,8 +405,8 @@ pub(super) fn advance_background_now() -> String {
     }
     crate::reg::set_our_dword("SlideshowAt", 0);
     if notify_shell() {
-        "Advancing to next desktop background...".into()
+        "Next background".into()
     } else {
-        "Start AetherRS shell to advance background".into()
+        "Turn on the AetherRS desktop first".into()
     }
 }

@@ -1,6 +1,7 @@
 //! AetherRS Settings window: navigation + search on the left, grouped settings cards on the right,
 //! drawn by the graphics card (`gpu.rs`), with the sky and the small desktop from `scene.rs`. Changes are saved to settings.ini immediately and the shell is asked to reload.
 
+use aether_core::uia;
 use super::gpu::{Canvas, Font};
 use super::model::{self, Item, Kind, Look, ModuleId, Page, Store};
 use super::scene::{self, Backdrop, Hero, Wallpaper, GROUND};
@@ -17,6 +18,9 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "nearby.rs"]
+mod nearby;
+
 const CLASS: PCWSTR = w!("AetherRSSettings");
 const NAV_W: f32 = 240.0;
 /// Height of the window buttons; the window is moved by the free space beside them.
@@ -30,6 +34,8 @@ const MODES_H: f32 = 152.0;
 const TILE_H: f32 = 84.0;
 const DROP_ROW: f32 = 36.0;
 const SECTION_GAP: f32 = 10.0;
+/// The least room for one page in the list on the left.
+const NAV_STEP_MIN: f32 = 29.0;
 /// Where the rows of a page begin; on Home they begin under the sky and move over it.
 const CONTENT_TOP: f32 = 116.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -77,6 +83,8 @@ enum Hit {
     Link(usize),
     /// "Check for updates" on Home.
     Update,
+    /// Something in a list of networks or devices: row of the page, and line * 8 + part.
+    Near(usize, usize),
     Reset,
     Min,
     Max,
@@ -166,6 +174,9 @@ struct App {
     total_h: f32,
     scroll: f32,
     scroll_to: f32,
+    /// How far the list of pages is scrolled, and the page it was last moved for.
+    nav_scroll: std::cell::Cell<f32>,
+    nav_for: std::cell::Cell<usize>,
     anim_t: Option<std::time::Instant>,
     page_t0: Option<std::time::Instant>,
     /// Something moves: pictures follow one another as fast as the screen shows them.
@@ -209,6 +220,10 @@ struct App {
     wallpaper: Wallpaper,
     /// Settings > Background: the pictures, and which one is on the desktop.
     gallery: Vec<std::path::PathBuf>,
+    /// The networks and Bluetooth devices around, while their page is open.
+    near: nearby::Near,
+    /// What Bluetooth said last.
+    near_said: String,
     /// Row whose shortcut is being pressed now.
     recording: Option<usize>,
     in_use: Option<usize>,
@@ -364,6 +379,8 @@ fn apply_frame(h: HWND, dark: bool, p: &Pal) {
         let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &cap as *const u32 as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR, &txt as *const u32 as _, 4);
+        let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const u32 as _, 4);
     }
 }
 
@@ -382,8 +399,11 @@ impl App {
     fn rebuild(&mut self) {
         let mut out = Vec::new();
         let mut last = String::new();
+        if self.searching() || self.pages[self.page].id == model::winlist::PAGE {
+            model::winlist::start(self.h);
+        }
         if self.searching() {
-            for (p, pg) in self.pages.iter().enumerate() {
+            for (p, pg) in self.pages.iter().enumerate().filter(|(_, pg)| !model::HUBS.iter().any(|h| h.id == pg.id)) {
                 for (i, it) in pg.items.iter().enumerate() {
                     if model::matches(pg, it, &self.search) {
                         if last != pg.title {
@@ -412,12 +432,27 @@ impl App {
                 out.push(Entry::Reset);
             }
         }
+        self.entries = out;
+        self.near_measure();
+        self.measure();
+        self.drop = None;
+        self.recording = None;
+        self.arm = None;
+        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
+        self.focus = None;
+        self.reset_armed = false;
+        self.scroll = 0.0;
+        self.scroll_to = 0.0;
+    }
+
+    /// Where every row stands, and how high it is.
+    fn measure(&mut self) {
         // A page whose first rows have no heading needs some room under the small desktop.
-        let pg_starts_plain = matches!(out.get(1), Some(Entry::Row(..)));
+        let pg_starts_plain = matches!(self.entries.get(1), Some(Entry::Row(..)));
         let mut y = 0.0;
-        let mut tops = Vec::with_capacity(out.len());
-        let mut heights = Vec::with_capacity(out.len());
-        for (n, e) in out.iter().enumerate() {
+        let mut tops = Vec::with_capacity(self.entries.len());
+        let mut heights = Vec::with_capacity(self.entries.len());
+        for (n, e) in self.entries.iter().enumerate() {
             let (h, after) = match e {
                 Entry::Hero => (HERO_H - 14.0, 0.0),
                 Entry::Stage => (STAGE_H, if pg_starts_plain { 14.0 } else { 0.0 }),
@@ -429,6 +464,7 @@ impl App {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         (Kind::Gallery, _) => (ROW_H + self.gallery.len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
+                        (k, _) if nearby::in_list(k) && self.near_page() => (self.near.height(k), 0.0),
                         _ => (ROW_H, 0.0),
                     }
                 }
@@ -438,21 +474,26 @@ impl App {
             heights.push(h);
             y += h + after;
         }
-        self.entries = out;
         self.tops = tops;
         self.heights = heights;
-        self.drop = None;
-        self.recording = None;
-        self.arm = None;
-        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
         self.total_h = y;
-        self.focus = None;
-        self.reset_armed = false;
-        self.scroll = 0.0;
-        self.scroll_to = 0.0;
     }
 
     /// Something changed in Settings > Updates: new rows, same place on the page.
+    /// The list of all settings of Windows is there (model::winlist).
+    fn windows_list_changed(&mut self) {
+        let Some(p) = self.pages.iter().position(|p| p.id == model::winlist::PAGE) else { return };
+        self.pages[p].items = model::winlist::items();
+        if self.page != p && !self.searching() {
+            return;
+        }
+        let (scroll, focus) = (self.scroll, self.focus);
+        self.rebuild();
+        self.scroll = scroll.min(self.max_scroll());
+        self.scroll_to = self.scroll;
+        self.focus = focus.filter(|&f| f < self.entries.len());
+    }
+
     fn updates_changed(&mut self) {
         let Some(p) = self.pages.iter().position(|p| p.id == "updates") else { return };
         let items = model::update_items();
@@ -535,6 +576,29 @@ impl App {
                     }
                 }
             }
+            model::Act::Uninstall(name) => {
+                use crate::updates::installed;
+                let Some(app) = installed::list().and_then(|l| l.into_iter().find(|a| a.name == name)) else { return };
+                let ask = crate::wide::to_wide_z(&crate::lang::tr("Remove {}?\n\nIts own uninstaller does the work. Save your work in the app first.").replace("{}", name));
+                // SAFETY: our own window; the text lives for the call.
+                let yes = unsafe { MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } == IDYES;
+                if yes {
+                    self.set_status(format!("Removing: {name}"), true);
+                    installed::remove(app, |said| crate::log::log(&format!("installed apps: {said}")));
+                }
+            }
+            model::Act::NotchAccent | model::Act::NotchColor => {
+                let ground = a == model::Act::NotchColor;
+                let key = if ground { "notchcolor" } else { "notchaccent" };
+                let now = self.store.get("shell", key).unwrap_or_default();
+                if let Some(c) = model::pick_color(self.h, &now) {
+                    // A background of one's own also needs the style that uses it.
+                    let ok = self.store.set("shell", key, Some(&c)) && (!ground || self.store.set("shell", "notchstyle", Some("4")));
+                    if ok {
+                        self.changed(&format!("Notch: {c}"));
+                    }
+                }
+            }
             _ => {
                 let now = self.store.get("shell", "accent").unwrap_or_default();
                 if let Some(c) = model::pick_color(self.h, &now) {
@@ -572,8 +636,25 @@ impl App {
         }
     }
 
+    /// The list of apps came, or is sorted in another way.
+    fn installed_changed(&mut self) {
+        let Some(p) = self.pages.iter().position(|p| p.id == "installed") else { return };
+        let items = model::installed_items();
+        let same = items.len() == self.pages[p].items.len() && items.iter().zip(&self.pages[p].items).all(|(a, b)| a.title == b.title && a.desc == b.desc);
+        self.pages[p].items = items;
+        if !same && (self.page == p || self.searching()) {
+            let at = self.scroll;
+            self.rebuild();
+            self.scroll = at.min(self.max_scroll());
+            self.scroll_to = self.scroll;
+        }
+    }
+
     /// The Updates page was opened: look once, without a click.
     fn updates_opened(&self) {
+        if matches!(self.pages[self.page].id, "installed" | "updates") && crate::updates::installed::list().is_none() {
+            crate::updates::installed::look();
+        }
         if self.pages[self.page].id == "updates" {
             use crate::updates::{check_apps, check_windows, with, Phase};
             let (apps, win) = with(|s| (s.apps == Phase::Idle, s.win == Phase::Idle && s.win_result.is_none()));
@@ -712,6 +793,7 @@ impl App {
             Hit::Toast => (0, 14),
             Hit::Row(e) => (e, 15),
             Hit::DropClose => (0, 16),
+            Hit::Near(e, id) => (e, 1000 + id),
         };
         let on = match (h, self.hot) {
             (Hit::Slider(e, ..), Some(Hit::Slider(j, ..))) => e == j,
@@ -790,6 +872,7 @@ impl App {
             self.kick_anim();
             self.sky_clock();
             self.updates_opened();
+            self.near_opened();
         }
     }
 
@@ -815,7 +898,11 @@ impl App {
         if let Some(ap) = self.store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
         }
+        aether_core::corners::set_str(&self.store.get("shell", "corners").unwrap_or_default());
         crate::app_frame::publish_accent_choice(&self.store.get("shell", "accent").unwrap_or_default());
+        if self.pages[self.page].id == "installed" {
+            self.installed_changed();
+        }
         self.shell_ok = model::notify_shell();
         let msg = if self.shell_ok { format!("{what}") } else { format!("{what}. Takes effect when AetherRS is running") };
         self.set_status(msg, true);
@@ -834,6 +921,10 @@ impl App {
         match dep {
             Some(d) => match &d.kind {
                 Kind::Choice { opts, .. } => {
+                    if let Some(not) = r.want.strip_prefix('!') {
+                        let label = opts.iter().find(|(v, _)| *v == not).map_or(not, |(_, l)| *l);
+                        return format!("Not used while {} is {}", d.title, label);
+                    }
                     let label = opts.iter().find(|(v, _)| *v == r.want).map_or(r.want, |(_, l)| *l);
                     format!("Set {} to {} to use this", d.title, label)
                 }
@@ -925,7 +1016,9 @@ impl App {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
-                    Kind::Place { .. } | Kind::WifiList => return self.open_picker(e),
+                    Kind::Place { .. } | Kind::Zone => return self.open_picker(e),
+                    // Found by the search: the list itself is on its page.
+                    Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList => return self.set_page(p),
                     Kind::Gallery => {
                         let Some(file) = opt.and_then(|o| self.gallery.get(o)).cloned() else { return };
                         let said = model::use_gallery_picture(&file);
@@ -950,14 +1043,21 @@ impl App {
                             Err((format!("Could not write {}", self.store.ini.display()), false))
                         }
                     }
+                    Kind::Action(model::Act::OpenPage(id)) => {
+                        let id = *id;
+                        if let Some(p) = self.pages.iter().position(|p| p.id == id) {
+                            self.set_page(p);
+                        }
+                        return;
+                    }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_))) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
                         return;
                     }
-                    Kind::Action(a) => Err((model::run_action(*a), true)),
+                    Kind::Action(a) => Err((model::run_action(if opt == Some(CANCEL) { cancel_of(*a).unwrap_or(*a) } else { *a }), true)),
                 }
             }
         };
@@ -1021,9 +1121,9 @@ impl App {
     /// Open the search list of a place row; a second click closes it.
     fn open_picker(&mut self, e: usize) {
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
-        let (def, off, wifi) = match self.item(p, i).kind {
+        let (def, off, zones) = match self.item(p, i).kind {
             Kind::Place { def, off } => (def, off, false),
-            Kind::WifiList => ("", false, true),
+            Kind::Zone => ("", false, true),
             _ => return,
         };
         if self.drop.is_some_and(|d| d.0 == e) {
@@ -1031,14 +1131,10 @@ impl App {
             self.picker = None;
             return;
         }
-        if wifi {
-            crate::wifi::look(self.h);
-        }
         let it = self.item(p, i);
         let now = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
-        let mode = if wifi { Pick::Networks } else { Pick::Place };
-        let all = if wifi { None } else { crate::places::Places::load() };
-        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), all, mode, nets: Vec::new() };
+        let now = if zones { model::clock::zone_key() } else { now };
+        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), zones, all: if zones { None } else { crate::places::Places::load() } };
         pk.fill();
         self.picker = Some(pk);
         self.drop = Some((e, 0));
@@ -1046,65 +1142,8 @@ impl App {
         self.kick_anim();
     }
 
-    /// A network was clicked, or a row below the password box.
-    fn pick_wifi(&mut self, o: usize) {
-        let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) else { return };
-        let (net, password) = match &mut pk.mode {
-            Pick::Password { show, .. } if o == 1 => {
-                *show = !*show;
-                pk.fill();
-                self.drop = Some((e, 1));
-                return;
-            }
-            Pick::Password { net, .. } => {
-                if !crate::wifi::password_fits(&pk.q) {
-                    return self.set_status("A Wi-Fi password has at least 8 characters".into(), false);
-                }
-                (net.clone(), std::mem::take(&mut pk.q))
-            }
-            _ => {
-                let Some(net) = pk.nets.get(o).cloned() else { return };
-                if net.connected {
-                    self.drop = None;
-                    self.picker = None;
-                    return;
-                }
-                match (net.profile.is_empty(), net.lock) {
-                    (true, crate::wifi::Lock::Password { .. }) => {
-                        pk.q.clear();
-                        pk.mode = Pick::Password { net, show: false };
-                        pk.fill();
-                        self.drop = Some((e, 0));
-                        self.drop_t = Some(std::time::Instant::now());
-                        self.kick_anim();
-                        return;
-                    }
-                    (true, crate::wifi::Lock::Other) => {
-                        // A user name or a certificate: Windows' own dialog.
-                        self.drop = None;
-                        self.picker = None;
-                        let said = model::run_action(model::Act::LaunchTarget("ms-availablenetworks:"));
-                        return self.set_status(said, true);
-                    }
-                    _ => (net, String::new()),
-                }
-            }
-        };
-        self.drop = None;
-        self.picker = None;
-        self.set_status(format!("Connecting: {}", net.name), true);
-        crate::wifi::join(self.h, net, password);
-    }
-
     /// `WM_WIFI`: other networks, or an attempt to join has ended.
     fn wifi_changed(&mut self) {
-        if let Some(pk) = self.picker.as_mut().filter(|p| matches!(p.mode, Pick::Networks)) {
-            pk.fill();
-            let n = pk.rows.len();
-            if let Some((e, o)) = self.drop {
-                self.drop = Some((e, o.min(n.saturating_sub(1))));
-            }
-        }
         use crate::wifi::Outcome::*;
         match crate::wifi::take_outcome() {
             Some(Connected(n)) => self.set_status(format!("Connected: {n}"), true),
@@ -1112,22 +1151,17 @@ impl App {
             Some(Failed(n)) => self.set_status(format!("Could not connect: {n}"), false),
             None => {}
         }
-    }
-
-    /// `--page=wifi`: the network page with the list already open.
-    fn open_wifi_list(&mut self) {
-        let at = self.entries.iter().position(|e| matches!(e, Entry::Row(p, i) if matches!(self.item(*p, *i).kind, Kind::WifiList)));
-        if let Some(e) = at.filter(|_| self.drop.is_none()) {
-            self.open_picker(e);
-        }
+        self.near_changed();
     }
 
     fn pick_place(&mut self, o: usize) {
-        if self.picker.as_ref().is_some_and(|p| !matches!(p.mode, Pick::Place)) {
-            return self.pick_wifi(o);
-        }
+        let zones = self.picker.as_ref().is_some_and(|p| p.zones);
         let Some((e, _)) = self.drop.take() else { return };
         let Some(value) = self.picker.take().and_then(|p| p.rows.into_iter().nth(o)).map(|r| r.value) else { return };
+        if zones {
+            let said = model::clock::set_zone(&value);
+            return self.set_status(said, true);
+        }
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
         let it = self.item(p, i);
         let title = it.title;
@@ -1159,7 +1193,6 @@ impl App {
                 self.drop = None;
                 self.picker = None;
             }
-            _ if matches!(pk.mode, Pick::Password { .. }) => return crate::text_edit::key_secret(WIFI_BOX, &mut pk.q, vk, 64),
             _ => {
                 let old = pk.q.clone();
                 let used = crate::text_edit::key(PLACE_BOX, &mut pk.q, vk, 60);
@@ -1174,7 +1207,7 @@ impl App {
     }
 
     fn open_drop(&mut self, e: usize) {
-        if matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Place { .. } | Kind::WifiList)) {
+        if matches!(self.entries.get(e), Some(Entry::Row(p, i)) if matches!(self.item(*p, *i).kind, Kind::Place { .. } | Kind::Zone)) {
             return self.open_picker(e);
         }
         self.picker = None;
@@ -1323,13 +1356,14 @@ impl App {
 
     fn type_char(&mut self, unit: u16) {
         if let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) {
-            if matches!(pk.mode, Pick::Password { .. }) {
-                crate::text_edit::typed_secret(WIFI_BOX, &mut pk.q, unit, 64);
-            } else if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
+            if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
                 pk.fill();
                 self.drop = Some((e, 0));
             }
             return;
+        }
+        if self.near_types() {
+            return self.near_char(unit);
         }
         self.set_caret(true);
         if !(unit == b' ' as u16 && self.search.is_empty()) && crate::text_edit::typed("settings", &mut self.search, unit, SEARCH_MAX) {
@@ -1337,19 +1371,40 @@ impl App {
         }
     }
 
+    /// The pages in the sidebar, and the one of them that is open or holds the open page.
+    fn nav(&self) -> (Vec<usize>, usize) {
+        let all: Vec<usize> = (0..self.pages.len()).filter(|i| model::hub_of(self.pages[*i].id).is_none()).collect();
+        let here = model::hub_of(self.pages[self.page].id).unwrap_or(self.pages[self.page].id);
+        let at = all.iter().position(|i| self.pages[*i].id == here).unwrap_or(0);
+        (all, at)
+    }
+
+    /// The page this one was opened from.
+    fn up(&self) -> Option<usize> {
+        let hub = model::hub_of(self.pages[self.page].id).filter(|_| !self.searching())?;
+        self.pages.iter().position(|p| p.id == hub)
+    }
+
     /// Space goes to the search box only while typing a query.
     fn space_types(&self) -> bool {
-        (self.caret_on && self.searching()) || (self.drop.is_some() && self.picker.is_some())
+        (self.caret_on && self.searching()) || self.near_types() || (self.drop.is_some() && self.picker.is_some())
     }
 
     fn key(&mut self, vk: u16) -> bool {
         // SAFETY: GetKeyState has no side effects.
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-        let np = self.pages.len();
         self.kb_focus = true;
         if self.drop.is_some() && self.picker.is_some() {
             return self.picker_key(vk);
+        }
+        if self.near_types() && self.near_key(vk) {
+            return true;
+        }
+        if let Some(e) = self.focus.filter(|_| self.drop.is_none() && !self.caret_on) {
+            if self.near_walk(e, vk) {
+                return true;
+            }
         }
         if let Some((e, o)) = self.drop {
             let n = self.drop_items(e).map_or(1, |(l, _)| l.len());
@@ -1376,11 +1431,18 @@ impl App {
         }
         match VIRTUAL_KEY(vk) {
             VK_TAB if ctrl => {
-                let p = if shift { (self.page + np - 1) % np } else { (self.page + 1) % np };
-                self.set_page(p);
+                let (all, at) = self.nav();
+                let n = all.len();
+                self.set_page(all[if shift { at + n - 1 } else { at + 1 } % n]);
             }
-            VK_PRIOR if ctrl => self.set_page(self.page.saturating_sub(1)),
-            VK_NEXT if ctrl => self.set_page((self.page + 1).min(np - 1)),
+            VK_PRIOR if ctrl => {
+                let (all, at) = self.nav();
+                self.set_page(all[at.saturating_sub(1)]);
+            }
+            VK_NEXT if ctrl => {
+                let (all, at) = self.nav();
+                self.set_page(all[(at + 1).min(all.len() - 1)]);
+            }
             VK_PRIOR => self.scroll_by(-self.view_h() * 0.85),
             VK_NEXT => self.scroll_by(self.view_h() * 0.85),
             VK_DOWN => self.move_focus(true),
@@ -1414,6 +1476,8 @@ impl App {
                     self.rebuild();
                 } else if self.caret_on {
                     self.set_caret(false);
+                } else if let Some(up) = self.up() {
+                    self.set_page(up);
                 } else {
                     // SAFETY: window owned by this thread.
                     unsafe {
@@ -1449,6 +1513,7 @@ impl App {
                 self.open_drop(e);
             }
             Some(Hit::DropItem(o)) => self.pick_drop(o),
+            Some(Hit::Near(e, id)) => self.near_click(e, id),
             Some(Hit::DropClose) => self.drop = None,
             Some(Hit::Search) if self.picker.is_some() && self.drop.is_some() => {}
             Some(Hit::Search) => {
@@ -1585,6 +1650,7 @@ impl App {
         self.ensure_canvas();
         let (w, h) = self.size();
         self.hits.borrow_mut().clear();
+        uia::begin();
         self.moving.set(false);
         let dt = self.painted.elapsed().as_secs_f32();
         self.painted = std::time::Instant::now();
@@ -1605,6 +1671,7 @@ impl App {
         self.draw_drop(h);
         self.draw_picker(h);
         self.draw_status(w, h);
+        uia::present(self.h, true, NAV_W, self.scale, || self.spoken());
         if cfg!(debug_assertions) {
             // For tests: how many pictures there were.
             // SAFETY: own window, a number nobody else uses.
@@ -1615,6 +1682,109 @@ impl App {
             self.cv = None;
             redraw_soon(self.h);
         }
+    }
+
+    /// What a screen reader is told: every place that can be used, with its state.
+    fn spoken(&self) -> Vec<uia::Item> {
+        use uia::{id_of, Item as Said, Role};
+        let mut out: Vec<Said> = Vec::new();
+        for (h, r) in self.hits.borrow().iter() {
+            let row = |e: usize| match self.entries.get(e) {
+                Some(Entry::Row(p, i)) => Some((*p, *i, self.item(*p, *i))),
+                _ => None,
+            };
+            let here = |e: usize| self.kb_focus && self.focus == Some(e);
+            let mut one = Said::new(id_of(h), Role::Button, [r.left, r.top, r.right, r.bottom]);
+            match *h {
+                Hit::Nav(i) => one.role = Role::Tab(self.nav().0.get(self.nav().1) == Some(&i)),
+                Hit::Search => (one.role, one.focused) = (Role::Edit, self.caret_on),
+                Hit::Row(e) => {
+                    let Some((p, i, it)) = row(e) else { continue };
+                    if matches!(it.kind, Kind::Slider { .. }) {
+                        continue;
+                    }
+                    if let Some(on) = self.switch_on(p, i) {
+                        one.role = Role::Switch(on);
+                    }
+                    if let Kind::Action(a) = it.kind {
+                        if let Some(word @ ("Pause" | "Resume")) = action_label(a) {
+                            one = one.named(&format!("{}: {}", crate::lang::tr(word), it.title));
+                        }
+                    }
+                    (one.focused, one.enabled) = (here(e), self.store.req_ok(it));
+                }
+                Hit::Opt(_, 100 | 101) => continue, // the row is the switch
+                Hit::Opt(e, CANCEL) => {
+                    let Some((_, _, it)) = row(e) else { continue };
+                    one = one.named(&format!("{}: {}", crate::lang::tr("Cancel"), it.title));
+                }
+                Hit::Opt(e, o) => {
+                    let Some((_, _, it)) = row(e) else { continue };
+                    let now = match &it.kind {
+                        Kind::Choice { .. } => Some(self.store.choice(it)),
+                        Kind::LiveChoice { id, .. } => Some(model::live_choice_state(*id)),
+                        Kind::SmartPreset => Some(model::smart_preset_state(&self.store)),
+                        Kind::Gallery => self.in_use,
+                        _ => None,
+                    };
+                    one.role = Role::Choice(now == Some(o));
+                }
+                Hit::Slider(e, ..) => {
+                    let Some((_, _, it)) = row(e) else { continue };
+                    let Kind::Slider { min, max, .. } = it.kind else { continue };
+                    one = Said { id: id_of(&("slider", e)), ..one }.named(it.title);
+                    one.role = Role::Slider(f64::from(self.store.slider(it)), f64::from(min), f64::from(max));
+                    (one.focused, one.enabled) = (here(e), self.store.req_ok(it));
+                }
+                Hit::Near(e, id) => {
+                    let Some((role, name)) = self.near_said_of(e, id) else { continue };
+                    one.role = role;
+                    one.name = name; // names of networks are not translated
+                    one.focused = here(e);
+                }
+                Hit::Min => one = one.named("Minimize"),
+                Hit::Max => one = one.named("Maximize"),
+                Hit::Close => one = one.named("Close"),
+                Hit::Bar | Hit::DropClose | Hit::Toast => continue,
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::Reset | Hit::Status => {}
+            }
+            out.push(one);
+        }
+        out
+    }
+
+    /// A screen reader used something (`uia::WM_USE`).
+    fn used(&mut self, id: i32, what: isize) {
+        let found = self.hits.borrow().iter().copied().find(|(h, _)| match h {
+            Hit::Slider(e, ..) => uia::id_of(&("slider", *e)) == id,
+            h => uia::id_of(h) == id,
+        });
+        let Some((h, r)) = found else { return };
+        match (h, what) {
+            (Hit::Row(e) | Hit::Slider(e, ..), 1) => (self.focus, self.kb_focus) = (Some(e), true),
+            (Hit::Search, 1) => self.set_caret(true),
+            (_, 1) => {}
+            (Hit::Slider(e, ..), n) if n >= 2 => {
+                if let Some(&Entry::Row(p, i)) = self.entries.get(e) {
+                    if let Kind::Slider { min, max, .. } = self.item(p, i).kind {
+                        let v = f64::from(min) + (n - 2) as f64 / 1000.0 * f64::from(max - min);
+                        self.activate(e, Some((v.round() as i32).clamp(min, max) as usize));
+                    }
+                }
+            }
+            (Hit::Slider(..), _) => {}
+            // A choice goes to the next one; everything else is a click.
+            (Hit::Row(e), _) => {
+                self.focus = Some(e);
+                self.activate(e, None);
+            }
+            // SAFETY: our own window, as with its buttons.
+            (Hit::Min, _) => unsafe { let _ = ShowWindow(self.h, SW_MINIMIZE); },
+            (Hit::Max, _) => unsafe { let _ = ShowWindow(self.h, if IsZoomed(self.h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); },
+            (Hit::Close, _) => unsafe { let _ = PostMessageW(Some(self.h), WM_CLOSE, WPARAM(0), LPARAM(0)); },
+            _ => self.click((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0),
+        }
+        self.kick_anim();
     }
 
     fn draw_sky(&mut self) {
@@ -1732,37 +1902,64 @@ impl App {
         }
         self.push_hit(Hit::Search, sr);
 
-        // Pages; spacing tightens on short windows so every page stays visible.
-        let gaps = self.pages.windows(2).filter(|w| w[0].section != w[1].section).count() as f32 * SECTION_GAP;
+        // Pages; on a short window they move closer together, then the list scrolls.
+        let (nav, chosen) = self.nav();
+        let apart = |n: usize| n > 0 && self.pages[nav[n - 1]].section != self.pages[nav[n]].section;
+        let gaps = (0..nav.len()).filter(|n| apart(*n)).count() as f32 * SECTION_GAP;
         let top = 108.0;
-        let step = ((h - top - 76.0 - gaps) / self.pages.len().max(1) as f32).clamp(23.5, 38.0);
+        let step = ((h - top - 76.0 - gaps) / nav.len().max(1) as f32).clamp(NAV_STEP_MIN, 38.0);
         let row_h = step - 2.0;
         // The light under the chosen page glides to the next one.
         let mut at = top;
-        for i in 1..=self.page {
-            at += step + if self.pages[i - 1].section != self.pages[i].section { SECTION_GAP } else { 0.0 };
+        for n in 1..=chosen {
+            at += step + if apart(n) { SECTION_GAP } else { 0.0 };
         }
         let shown = self.ease((NAV, 0, 0), f32::from(!self.searching()), 16.0);
-        let at = self.ease((NAV, 1, h.to_bits() as usize), at, 19.0);
+        // Without room for all pages: keep the chosen one in sight, the wheel moves the rest.
+        let end = h - 72.0;
+        let over = (top + step * nav.len() as f32 + gaps - 2.0 - end).max(0.0);
+        let mut want = self.nav_scroll.get();
+        if self.nav_for.replace(self.page) != self.page {
+            want = want.clamp(at + row_h + step - end, (at - step - top).max(0.0).max(at + row_h + step - end));
+        }
+        let want = want.clamp(0.0, over);
+        self.nav_scroll.set(want);
+        let by = self.ease((NAV, 2, 0), want, 19.0);
+        let view = rf(0.0, top - 4.0, NAV_W - 1.0, if over > 0.0 { end } else { h });
+        if let Some(cv) = &self.cv {
+            cv.set_clip(Some(view));
+        }
+        let at = self.ease((NAV, 1, h.to_bits() as usize), at, 19.0) - by;
         let lamp = rf(12.0, at, NAV_W - 12.0, at + row_h);
         for g in [6.0f32, 4.0, 2.0] {
             self.glow(rf(lamp.left - g * 0.5, lamp.top + 3.0, lamp.right + g * 0.5, lamp.bottom + g), 9.0 + g, 0.09 * shown);
         }
         self.glow(lamp, 9.0, shown);
-        let mut y = top;
-        for (i, pg) in self.pages.iter().enumerate() {
-            if i > 0 && self.pages[i - 1].section != pg.section {
+        let mut y = top - by;
+        for (n, i) in nav.iter().copied().enumerate() {
+            let pg = &self.pages[i];
+            if apart(n) {
                 y += SECTION_GAP;
             }
             let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
-            let sel = i == self.page && !self.searching();
+            let sel = n == chosen && !self.searching();
             // As much as the light covers the row, its words are white.
             let k = (1.0 - (at - y).abs() / row_h).clamp(0.0, 1.0) * shown;
             self.fill(r, 9.0, alpha(p.nav_sel, self.heat(Hit::Nav(i)) * (1.0 - k)));
             self.text(&pg.icon.to_string(), &self.fonts.icon, rf(22.0, y, 46.0, y + row_h), mix(p.sub, p.on_accent, k));
             self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(57.0, y, NAV_W - 16.0, y + row_h), mix(p.text, p.on_accent, k));
-            self.push_hit(Hit::Nav(i), r);
+            if r.bottom > view.top + 4.0 && r.top < view.bottom - 4.0 {
+                self.push_hit(Hit::Nav(i), rf(r.left, r.top.max(view.top), r.right, r.bottom.min(view.bottom)));
+            }
             y += step;
+        }
+        if over > 0.0 {
+            let (room, len) = (end - top, (end - top) * (end - top) / (end - top + over));
+            let t = top + (room - len) * by / over;
+            self.fill(rf(NAV_W - 7.0, t, NAV_W - 4.0, t + len), 1.5, alpha(p.sub, 0.45));
+        }
+        if let Some(cv) = &self.cv {
+            cv.set_clip(None);
         }
 
         self.draw_state(rf(12.0, h - 66.0, NAV_W - 12.0, h - 12.0));
@@ -1817,7 +2014,19 @@ impl App {
             (pg.title, pg.subtitle.to_string())
         };
         if !self.at_home() {
-            self.text(title, &self.fonts.title, rf(x0 + 2.0, 34.0, x1, 76.0), p.text);
+            // Inside another page: the way back stands before the title.
+            let x = match self.up() {
+                Some(up) => {
+                    let r = rf(x0, 38.0, x0 + 34.0, 72.0);
+                    let k = self.heat(Hit::Link(up));
+                    self.fill(r, 17.0, mix(p.btn, p.btn_hot, k));
+                    self.text("\u{E76B}", &self.fonts.icon_s, rf(r.left + 9.0 - 1.5 * k, r.top, r.right, r.bottom), p.text);
+                    self.push_hit(Hit::Link(up), r);
+                    r.right + 12.0
+                }
+                None => x0 + 2.0,
+            };
+            self.text(title, &self.fonts.title, rf(x, 34.0, x1, 76.0), p.text);
             self.text(&sub, &self.fonts.body, rf(x0 + 3.0, 77.0, x1, 101.0), p.sub);
         }
         let top0 = self.top0();
@@ -1983,7 +2192,8 @@ impl App {
         // A taskbar at the top moves the notch and the widgets down.
         let push = if self.val("mode", "1") == "3" || on("barpos", "0") { if self.val("mode", "1") == "1" || self.val("mode", "1") == "0" { 56.0 } else { 40.0 } } else { 0.0 };
         if on("widgets", "1") {
-            let c = rf(r.left + 18.0, r.top + 18.0 + push, r.left + 138.0, r.top + 82.0 + push);
+            let aside = if self.val("barpos", "0") == "2" && self.val("mode", "1") != "3" { 52.0 } else { 0.0 };
+            let c = rf(r.left + 18.0 + aside, r.top + 18.0 + push, r.left + 138.0 + aside, r.top + 82.0 + push);
             self.fill(c, 12.0, alpha(ui, 0.74));
             self.text(&time, &self.fonts.title, rf(c.left + 14.0, c.top + 4.0, c.right, c.top + 42.0), ink);
             self.fill(rf(c.left + 15.0, c.bottom - 17.0, c.left + 74.0, c.bottom - 12.0), 2.5, alpha(ink, 0.45));
@@ -2047,7 +2257,13 @@ impl App {
         let bar = alpha(base, a);
         // What stands on the bar has to stand out from it.
         let on_bar = if base.r * 0.3 + base.g * 0.6 + base.b * 0.1 > 0.55 && a > 0.35 { dark_ui } else if a > 0.35 { light_ui } else { ink };
-        let icon = if on("small", "0") { 18.0 } else { 23.0 };
+        let icon = if on("small", "0") { 18.0 } else { 23.0 } * (self.val("barsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.8, 1.4);
+        // Left edge of a taskbar that is `w` wide.
+        let side = |w: f32| match self.val("baralign", "0").as_str() {
+            "1" => r.left + 16.0,
+            "2" => r.right - 16.0 - w,
+            _ => cx - w * 0.5,
+        };
         let (step, high) = (icon + 11.0, icon + 17.0);
         let search = on("search", "1");
         let apps = ["aetherfiles.exe", "aetherphotos.exe", "aethermedia.exe", "aethernotepad.exe", "aethercalc.exe"];
@@ -2064,6 +2280,55 @@ impl App {
             (_, "2") => r.bottom,
             _ => r.bottom - 12.0,
         };
+        let stands = match self.val("barpos", "0").as_str() {
+            "2" => 1,
+            "3" => 2,
+            _ => 0,
+        };
+        if stands != 0 && !split {
+            // At the side: everything in one column.
+            let n = 1 + search as usize + apps.len() + clock as usize;
+            let step = step.min((r.bottom - r.top - 24.0) / n as f32);
+            let icon = icon.min(step - 6.0);
+            let len = step * n as f32 + 10.0;
+            let full = mode == "2";
+            let edge = if full { 0.0 } else { 10.0 };
+            let l = if stands == 1 { r.left + edge } else { r.right - edge - high };
+            let t = match self.val("baralign", "0").as_str() {
+                _ if full && !on("iconsleft", "0") => (r.top + r.bottom - len) * 0.5,
+                "1" if !full => r.top + 10.0,
+                "2" if !full => r.bottom - 10.0 - len,
+                _ if full => r.top + 6.0,
+                _ => (r.top + r.bottom - len) * 0.5,
+            };
+            if full {
+                self.fill(rf(l, r.top, l + high, r.bottom), 0.0, bar);
+            } else {
+                self.fill(rf(l, t, l + high, t + len), 12.0, bar);
+                self.stroke(rf(l + 0.5, t + 0.5, l + high - 0.5, t + len - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
+            }
+            let mid = l + high * 0.5;
+            let row = |i: usize| t + 5.0 + step * (i as f32 + 0.5);
+            let half = icon * 0.43;
+            for (i, c) in [rgb(76, 206, 255), rgb(36, 178, 255), rgb(18, 150, 245), rgb(0, 120, 212)].into_iter().enumerate() {
+                let (x, y) = (mid - half + (i % 2) as f32 * (half + 0.8), row(0) - half + (i / 2) as f32 * (half + 0.8));
+                self.fill(rf(x, y, x + half - 0.8, y + half - 0.8), 1.5, c);
+            }
+            if search {
+                self.text("\u{E721}", &self.fonts.icon_s, rf(l, row(1) - 14.0, l + high, row(1) + 14.0), on_bar);
+            }
+            for (i, exe) in apps.into_iter().enumerate() {
+                let h = self.app_icon(exe, icon);
+                if !h.0.is_null() {
+                    cv.icon(h, mid - icon * 0.5, row(1 + search as usize + i) - icon * 0.5, icon, 1.0);
+                }
+            }
+            if clock {
+                self.text(&time, &self.fonts.pill, rf(l, row(n - 1) - 12.0, l + high, row(n - 1) + 12.0), on_bar);
+            }
+            self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
+            return;
+        }
         let (top, cy) = (bottom - high, bottom - high * 0.5);
         let pill = |l: f32, w: f32| {
             let q = rf(l - 7.0, top, l + w + 7.0, bottom);
@@ -2074,7 +2339,7 @@ impl App {
         let (x_start, x_apps, x_clock) = match mode.as_str() {
             "0" => {
                 let all = first + mid + last + if clock { 48.0 } else { 24.0 };
-                let l = cx - all * 0.5;
+                let l = side(all);
                 pill(l, first);
                 pill(l + first + 24.0, mid);
                 if clock {
@@ -2089,14 +2354,14 @@ impl App {
             }
             "3" => {
                 self.fill(rf(r.left, top - 16.0, r.right, bottom), 0.0, bar);
-                let l = cx - mid * 0.5;
+                let l = side(mid);
                 let (t, b) = (r.bottom - 12.0 - high, r.bottom - 12.0);
                 self.fill(rf(l - 7.0, t, l + mid + 7.0, b), 12.0, bar);
                 self.stroke(rf(l - 6.5, t + 0.5, l + mid + 6.5, b - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
                 (r.left + 12.0, l, r.right - last - 16.0)
             }
             _ => {
-                let l = cx - (first + mid + last) * 0.5;
+                let l = side(first + mid + last);
                 pill(l, first + mid + last);
                 (l, l + first, l + first + mid)
             }
@@ -2157,6 +2422,13 @@ impl App {
                 return;
             }
         }
+        // The app's own icon, once it was read.
+        if let (Kind::Action(model::Act::UpdApp(_) | model::Act::Uninstall(_)), Some(cv)) = (&it.kind, &self.cv) {
+            if let Some(h) = crate::updates::installed::icon(it.title) {
+                cv.icon(h, x - 1.0, cy - 14.0, 28.0, if enabled { 1.0 } else { 0.45 });
+                return;
+            }
+        }
         let glyph = match (it.icon, &it.kind) {
             ('\0', Kind::SmartModule(_)) => '\u{E71D}',
             ('\0', Kind::ListMember { .. }) => '\u{E7E8}',
@@ -2172,6 +2444,9 @@ impl App {
         let it = self.item(pi, ii);
         if matches!(it.kind, Kind::SmartPreset) {
             return self.draw_mode_cards(e, x0, x1, y);
+        }
+        if nearby::in_list(&it.kind) && self.near_page() {
+            return self.draw_near(e, &it.kind, x0, x1, y);
         }
         let rh = self.heights[e];
         let enabled = self.store.req_ok(it);
@@ -2197,9 +2472,9 @@ impl App {
         let desc = if enabled { self.row_desc(it) } else { self.req_reason(it) };
         let (d1, d2) = self.wrap2(&desc, &self.fonts.small, tw);
         let bar = if d2.is_none() { update_part(it) } else { None };
-        let ty = cy - if d2.is_some() { 28.0 } else if bar.is_some() { 25.0 } else { 20.0 };
+        let ty = cy - if d2.is_some() { 28.0 } else if bar.is_some() { 25.0 } else if d1.is_empty() { 11.0 } else { 20.0 };
         // Names of apps and Windows updates stay as they are.
-        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo)).then(crate::lang::raw);
+        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo | model::Act::Uninstall(_))).then(crate::lang::raw);
         self.text(it.title, &self.fonts.group, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
         drop(name);
         if enabled && self.store.is_custom(it) {
@@ -2299,6 +2574,11 @@ impl App {
                     self.draw_segments(e, &labels, cur, right, cy, enabled)
                 }
             }
+            Kind::Zone => {
+                let name = model::clock::zone_name();
+                let _own = crate::lang::raw(); // Windows has it in its own language
+                self.draw_combo(e, &name, &[], right, cy, enabled)
+            }
             Kind::Place { def, .. } => {
                 let v = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
                 self.draw_combo(e, &place_label(&v), &[], right, cy, enabled)
@@ -2318,10 +2598,7 @@ impl App {
                 self.text(label, &self.fonts.center, r, if v.is_some() || live { p.text } else { p.sub });
                 r.left
             }
-            Kind::WifiList => {
-                let label = if crate::wifi::joining().is_some() { "Connecting\u{2026}" } else { "Choose" };
-                self.draw_combo(e, label, &[], right, cy, enabled)
-            }
+            Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList => right,
             Kind::Slider { min, max, unit, .. } => {
                 let val = self.store.slider(it);
                 let frac = ((val - *min) as f32 / (*max - *min).max(1) as f32).clamp(0.0, 1.0);
@@ -2355,13 +2632,30 @@ impl App {
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
                     let r = rf(right - 24.0, cy - 12.0, right, cy + 12.0);
-                    self.text("\u{E8A7}", &self.fonts.icon_s, r, mix(p.sub, p.text, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
+                    let sign = if matches!(a, model::Act::OpenPage(_)) { "\u{E76C}" } else { "\u{E8A7}" };
+                    self.text(sign, &self.fonts.icon_s, r, mix(p.sub, p.text, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
                     return r.left;
                 };
-                let w = (self.text_w(label, &self.fonts.center) + 32.0).max(84.0);
+                let (mut right, mut hot) = (right, hot);
+                if cancel_of(*a).is_some() {
+                    let r = rf(right - 32.0, cy - 16.0, right, cy + 16.0);
+                    self.fill(r, 8.0, mix(p.btn, p.btn_hot, self.heat(Hit::Opt(e, CANCEL))));
+                    self.text("\u{E711}", &self.fonts.icon_s, r, if enabled { p.text } else { p.faint });
+                    self.push_hit(Hit::Opt(e, CANCEL), r);
+                    right = r.left - 8.0;
+                    hot &= self.hot != Some(Hit::Opt(e, CANCEL));
+                }
+                // As on every player: two bars and a triangle say it in any language.
+                let sign = match label {
+                    "Pause" => Some("\u{E769}"),
+                    "Resume" => Some("\u{E768}"),
+                    _ => None,
+                };
+                let w = if sign.is_some() { 32.0 } else { (self.text_w(label, &self.fonts.center) + 32.0).max(84.0) };
                 let br = rf(right - w, cy - 16.0, right, cy + 16.0);
                 self.fill(br, 8.0, mix(p.btn, p.btn_hot, self.ease((ROW, e, 1), f32::from(hot), 18.0)));
-                self.text(label, &self.fonts.center, br, if enabled { p.text } else { p.faint });
+                let font = if sign.is_some() { &self.fonts.icon_s } else { &self.fonts.center };
+                self.text(sign.unwrap_or(label), font, br, if enabled { p.text } else { p.faint });
                 br.left
             }
             Kind::SmartPreset => right,
@@ -2397,7 +2691,9 @@ impl App {
         // It stretches a little while it moves, and grows under the pointer.
         let (big, long) = (6.3 + 0.7 * k + 0.9 * self.ease((KNOB, e, 0), f32::from(hot), 20.0), 2.6 * (1.0 - (2.0 * k - 1.0).abs()));
         self.fill(rf(kx - big - long, cy - big, kx + big + long, cy + big), big, kc);
-        let l = r.left - 34.0;
+        // As wide as the longer of the two words, whatever the language.
+        let word = self.text_w("On", &self.fonts.center).max(self.text_w("Off", &self.fonts.center));
+        let l = r.left - 10.0 - (word + 2.0).max(24.0);
         self.text(if on { "On" } else { "Off" }, &self.fonts.center, rf(l, cy - 12.0, r.left - 6.0, cy + 12.0), if enabled { p.sub } else { p.faint });
         if enabled {
             self.push_hit(Hit::Opt(e, if on { 101 } else { 100 }), rf(l, cy - 16.0, r.right, cy + 16.0));
@@ -2569,9 +2865,10 @@ impl App {
                     boxed(cx + (i as f32 - 2.0) * w * 0.155, cy, 5.5, 5.5, 3.0, if i == 1 { on } else { card });
                 }
             }
-            "2" => {
-                let x = r.left + 8.0 + w * 0.15;
-                self.fill(rf(r.left + 6.0, r.top + 5.0, r.left + 10.0 + w * 0.30, r.bottom - 5.0), 5.0, panel);
+            "2" | "5" => {
+                // The reel, at the left or the right edge.
+                let (x, l) = if v == "2" { (r.left + 8.0 + w * 0.15, r.left + 6.0) } else { (r.right - 8.0 - w * 0.15, r.right - 10.0 - w * 0.30) };
+                self.fill(rf(l, r.top + 5.0, l + 4.0 + w * 0.30, r.bottom - 5.0), 5.0, panel);
                 for (dy, k) in [(-25.0f32, 0.78f32), (0.0, 1.0), (25.0, 0.78)] {
                     boxed(x, cy + dy, w * 0.125 * k, 11.0 * k, 2.5, if dy == 0.0 { on } else { card });
                 }
@@ -2676,25 +2973,18 @@ impl App {
         self.fill(r, 12.0, p.menu);
         self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 11.5, p.line, 1.0);
         // Search box
-        let (glyph, hint, id) = match &pk.mode {
-            Pick::Place => ("\u{E721}", "Search for a city", PLACE_BOX),
-            Pick::Networks => ("\u{E721}", "Search for a network", PLACE_BOX),
-            Pick::Password { .. } => ("\u{E72E}", "Password", WIFI_BOX),
-        };
+        let (glyph, hint, id) = ("\u{E721}", if pk.zones { "Search for a time zone" } else { "Search for a city" }, PLACE_BOX);
         self.text(glyph, &self.fonts.icon_s, rf(r.left + 10.0, r.top, r.left + 36.0, r.top + BOX), p.sub);
         let tx = rf(r.left + 40.0, r.top + 2.0, r.right - 12.0, r.top + BOX);
         let (caret, sel) = crate::text_edit::view(id, &pk.q);
-        // A password shows as dots, one for each character.
-        let hidden = matches!(pk.mode, Pick::Password { show: false, .. });
-        let seen = |s: &str| if hidden { "\u{2022}".repeat(s.chars().count()) } else { s.to_string() };
-        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(crate::lang::keep(&seen(&pk.q[..at])), &self.fonts.body) };
+        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(crate::lang::keep(&pk.q[..at]), &self.fonts.body) };
         if !sel.is_empty() {
             self.fill(rf(x_of(sel.start), tx.top + 9.0, x_of(sel.end).min(tx.right), tx.bottom - 9.0), 3.0, alpha(p.accent, 0.4));
         }
         if pk.q.is_empty() {
             self.text(hint, &self.fonts.body, tx, p.faint);
         } else {
-            self.text(crate::lang::keep(&seen(&pk.q)), &self.fonts.body, tx, p.text);
+            self.text(crate::lang::keep(&pk.q), &self.fonts.body, tx, p.text);
         }
         if sel.is_empty() {
             let cx = x_of(caret).min(tx.right) + 1.0;
@@ -2702,11 +2992,7 @@ impl App {
         }
         self.line(r.left + 1.0, r.top + BOX, r.right - 1.0, r.top + BOX, p.line, 1.0);
         if pk.rows.is_empty() {
-            let t = match pk.mode {
-                Pick::Place if pk.all.is_some() => "No city found",
-                Pick::Place => "The list of places is missing. Install AetherRS again",
-                _ => crate::wifi::trouble().unwrap_or(if pk.q.is_empty() { "Looking for networks\u{2026}" } else { "No network found" }),
-            };
+            let t = if pk.zones { "No time zone found" } else if pk.all.is_some() { "No city found" } else { "The list of places is missing. Install AetherRS again" };
             self.text(t, &self.fonts.body, rf(r.left + 14.0, r.top + BOX + 4.0, r.right - 12.0, r.top + BOX + 4.0 + ROW), p.sub);
         }
         for (o, row) in pk.rows.iter().enumerate() {
@@ -2715,16 +3001,16 @@ impl App {
             if self.hot == Some(Hit::DropItem(o)) || o == focus {
                 self.fill(ir, 5.0, p.hover);
             }
-            if row.value == pk.now && matches!(pk.mode, Pick::Place) || row.value == CONNECTED {
+            if row.value == pk.now {
                 self.fill(rf(ir.left, y + 11.0, ir.left + 3.0, y + ROW - 11.0), 1.5, p.accent);
             }
-            // Names of places and networks are never translated.
-            let place = row.value.starts_with('@');
+            // Names of places are never translated.
+            let place = pk.zones || row.value.starts_with('@');
             let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
-            let nw = self.text_w(name, &self.fonts.body).min(240.0);
+            let nw = self.text_w(name, &self.fonts.body).min(if pk.zones { 380.0 } else { 240.0 });
             let name: &str = if place { crate::lang::keep(&row.name) } else { &row.name };
             self.text(name, &self.fonts.body, rf(ir.left + 10.0, y, ir.left + 12.0 + nw, y + ROW), p.text);
-            let sub: &str = if place && matches!(pk.mode, Pick::Place) || matches!(pk.mode, Pick::Password { .. }) { crate::lang::keep(&row.sub) } else { &row.sub };
+            let sub: &str = if place { crate::lang::keep(&row.sub) } else { &row.sub };
             self.text(sub, &self.fonts.small, rf(ir.left + 22.0 + nw, y + 1.0, ir.right - 8.0, y + ROW), p.sub);
             self.push_hit(Hit::DropItem(o), ir);
         }
@@ -2825,7 +3111,8 @@ impl App {
             Some((a, b)) if a.chars().count() < 60 => (a.to_string(), Some(b.to_string())),
             _ => (all, None),
         };
-        let max = (w - NAV_W - 150.0).min(520.0);
+        // A window that is being minimized is far narrower than the side bar.
+        let max = (w - NAV_W - 150.0).clamp(110.0, 520.0);
         let (l1, l2) = match tail {
             Some(t) => (head, Some(t)),
             None => self.wrap2(&head, &self.fonts.group, max),
@@ -2905,14 +3192,15 @@ fn action_label(a: model::Act) -> Option<&'static str> {
             });
         }
         ApplyTheme(_) => "Use",
-        KeyApp(_) | AccentPick => "Choose",
+        KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
         RuleRemove(_) => "Remove",
         SaveTheme => "Save",
         OpenTheme => "Open",
         ExportBackup => "Back up",
         ImportBackup => "Restore",
         ClearRunHistory => "Clear",
-        ShowSystemMode => "Show",
+        InstalledCheck => "Show",
+        Uninstall(_) => "Uninstall",
         SetPowerPlan(_) | ApplyWidgetPreset(_) => "Apply",
         GovApplyNow => "Run now",
         GovRestore => "Undo",
@@ -2920,13 +3208,25 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         CalSignOut => "Sign out",
         OpenCalendarFeeds => "Add",
         SyncCalendars => "Sync",
-        EditDesktopWidgets => "Arrange",
-        ChooseWallpaper | ChooseSlideshowFolder | ChoosePhotoFolder => "Browse",
+        EditDesktopWidgets | ArrangeTaskbar => "Arrange",
+        ChooseWallpaper | ChooseSlideshowFolder | ChooseLiveVideo | ChoosePhotoFolder => "Browse",
         ChooseScreenshotFolder => "Change",
         NextBackground => "Next",
         ResetScreenshotFolder => "Reset",
         DefaultApps(_) => "Set default",
         _ => return None,
+    })
+}
+
+/// The X beside the button of an app that downloads or is paused.
+const CANCEL: usize = 90;
+
+/// What that X does, while there is something to cancel.
+fn cancel_of(a: model::Act) -> Option<model::Act> {
+    crate::updates::with(|s| match a {
+        model::Act::UpdApp(i) => s.app_list.get(i).is_some_and(|a| s.can_cancel(&a.id)).then_some(model::Act::UpdCancel(i)),
+        model::Act::UpdAppsCheck => (s.busy() && !s.pausable().is_empty()).then_some(model::Act::UpdCancelAll),
+        _ => None,
     })
 }
 
@@ -2986,23 +3286,13 @@ fn row_clickable(it: &Item) -> bool {
     if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
-    matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys)
+    matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)
 }
 
 /// Box id of the place search for `text_edit`.
 const PLACE_BOX: &str = "settings-place";
 /// The same for a Wi-Fi password: nothing is copied out of it.
 const WIFI_BOX: &str = "settings-wifi";
-/// `PlaceRow::value` of the network in use.
-const CONNECTED: &str = "@connected";
-
-/// What the search popup is for.
-enum Pick {
-    Place,
-    Networks,
-    Password { net: crate::wifi::Net, show: bool },
-}
-
 struct PlaceRow {
     name: String,
     sub: String,
@@ -3016,9 +3306,8 @@ struct Picker {
     now: String,
     rows: Vec<PlaceRow>,
     all: Option<crate::places::Places>,
-    mode: Pick,
-    /// The network of each row.
-    nets: Vec<crate::wifi::Net>,
+    /// Time zones instead of places.
+    zones: bool,
 }
 
 impl Picker {
@@ -3027,28 +3316,15 @@ impl Picker {
         use crate::places::{country, last, AUTO};
         const MOST: usize = 8;
         self.rows.clear();
-        match &self.mode {
-            Pick::Place => {}
-            Pick::Networks => {
-                let q = self.q.trim().to_lowercase();
-                self.nets = crate::wifi::networks().into_iter().filter(|n| n.name.to_lowercase().contains(&q)).take(MOST).collect();
-                for n in &self.nets {
-                    let sub = match (n.connected, n.profile.is_empty(), n.lock) {
-                        (true, ..) => "Connected",
-                        (_, false, _) => "Saved",
-                        (_, _, crate::wifi::Lock::Open) => "Open, anyone nearby could read along",
-                        (_, _, crate::wifi::Lock::OpenEncrypted) => "Open, encrypted",
-                        _ => "Needs a password",
-                    };
-                    self.rows.push(PlaceRow { name: n.name.clone(), sub: sub.into(), value: if n.connected { CONNECTED } else { "@net" }.into() });
-                }
-                return;
-            }
-            Pick::Password { net, show } => {
-                self.rows.push(PlaceRow { name: "Connect".into(), sub: crate::lang::keep(&net.name).to_string(), value: String::new() });
-                self.rows.push(PlaceRow { name: if *show { "Hide password" } else { "Show password" }.into(), sub: String::new(), value: String::new() });
-                return;
-            }
+        if self.zones {
+            let q = self.q.trim().to_lowercase();
+            let all = model::clock::zones();
+            let at = all.iter().position(|z| z.key == self.now).unwrap_or(0);
+            // Without a word: the one in use and its neighbours.
+            let from = if q.is_empty() { at.saturating_sub(3) } else { 0 };
+            let hits = all.iter().skip(from).filter(|z| q.is_empty() || z.name.to_lowercase().contains(&q) || z.key.to_lowercase().contains(&q));
+            self.rows = hits.take(MOST).map(|z| PlaceRow { name: z.name.clone(), sub: String::new(), value: z.key.clone() }).collect();
+            return;
         }
         let q = self.q.trim().to_string();
         if q.is_empty() {
@@ -3136,7 +3412,7 @@ fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
 /// Save the window position and the last page.
 fn save_window(h: HWND, page: &str) {
     let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    // SAFETY: struktur lokal.
+    // SAFETY: a local struct.
     if unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() {
         let r = wp.rcNormalPosition;
         let max = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
@@ -3202,6 +3478,11 @@ fn trim_self() {
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
+        uia::WM_USE => {
+            with_app(|a| a.used(wp.0 as u32 as i32, lp.0));
+            redraw_soon(h);
+            LRESULT(0)
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(h, &mut ps);
@@ -3377,7 +3658,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
-            with_app(|a| a.scroll_by(-delta / 120.0 * 104.0));
+            let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at);
+            let on_nav = (at.x as f32) < NAV_W * GetDpiForWindow(h).max(96) as f32 / 96.0 && lp.0 != 0;
+            with_app(|a| {
+                if on_nav {
+                    a.nav_scroll.set((a.nav_scroll.get() - delta / 120.0 * 58.0).max(0.0)); // the end is known when drawing
+                    a.kick_anim();
+                } else {
+                    a.scroll_by(-delta / 120.0 * 104.0);
+                }
+            });
+            redraw(h);
             LRESULT(0)
         }
         WM_SYSKEYDOWN if with_app(|a| a.recording.is_some()).unwrap_or(false) => {
@@ -3439,6 +3731,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     trim_self();
                     return LRESULT(0);
                 }
+                nearby::T_NEAR => {
+                    with_app(|a| a.near_tick());
+                }
                 T_LIVE => {
                     let changed = with_app(|a| {
                         let pid = a.pages[a.page].id;
@@ -3478,9 +3773,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 with_app(|a| {
                     if let Some(i) = a.pages.iter().position(|p| p.id.eq_ignore_ascii_case(page_id(&id))) {
                         a.set_page(i);
-                        if id == "wifi" {
-                            a.open_wifi_list();
-                        }
                     }
                 });
                 redraw(h);
@@ -3494,12 +3786,20 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(1)
         }
         crate::wifi::WM_WIFI => {
-            with_app(|a| if wp.0 == 1 { a.open_wifi_list() } else { a.wifi_changed() });
+            with_app(|a| a.wifi_changed());
+            redraw(h);
+            LRESULT(0)
+        }
+        model::winlist::WM_WINLIST => {
+            with_app(|a| a.windows_list_changed());
             redraw(h);
             LRESULT(0)
         }
         crate::updates::WM_UPDATES => {
-            with_app(|a| a.updates_changed());
+            with_app(|a| {
+                a.updates_changed();
+                a.installed_changed();
+            });
             show_on_taskbar(h);
             redraw(h);
             LRESULT(0)
@@ -3540,10 +3840,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             DefWindowProcW(h, m, wp, lp)
         }
         WM_GETMINMAXINFO => {
-            let mi = &mut *(lp.0 as *mut MINMAXINFO);
-            let s = GetDpiForWindow(h).max(96) as i32;
-            mi.ptMinTrackSize.x = 880 * s / 96;
-            mi.ptMinTrackSize.y = 560 * s / 96;
+            crate::app_frame::keep_min_size(h, lp, 880.0, 560.0);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -3555,6 +3852,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // Also sent by this app itself: a language chosen here is used here at once.
+        _ if m == crate::app_frame::settings_msg() => {
+            if crate::lang::start() {
+                with_app(|a| a.rebuild());
+                redraw(h);
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(h, m, wp, lp),
@@ -3644,10 +3949,15 @@ pub fn run() -> i32 {
         crate::updates::demo();
     }
     let _ = crate::log::cleanup_prev_binaries();
+    crate::profile::settle();
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
     let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL);
     if args.next().is_some() {
         return crate::updates::run_install(args.next().and_then(|a| a.parse().ok()).unwrap_or(0));
+    }
+    let mut args = std::env::args().skip_while(|a| a != model::clock::ARG_ADMIN);
+    if args.next().is_some() {
+        return model::clock::run_admin(&args.collect::<Vec<_>>());
     }
     let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
@@ -3705,6 +4015,7 @@ pub fn run() -> i32 {
         if let Some(ap) = store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
         }
+        aether_core::corners::set_str(&store.get("shell", "corners").unwrap_or_default());
         let dark = want_dark(&store);
         let pages = model::pages();
         let wifi = want.as_deref() == Some("wifi");
@@ -3726,6 +4037,8 @@ pub fn run() -> i32 {
                 total_h: 0.0,
                 scroll: 0.0,
                 scroll_to: 0.0,
+                nav_scroll: std::cell::Cell::new(0.0),
+                nav_for: std::cell::Cell::new(0),
                 anim_t: None,
                 page_t0: None,
                 running: false,
@@ -3747,6 +4060,8 @@ pub fn run() -> i32 {
                 arm: None,
                 drop: None,
                 picker: None,
+                near: Default::default(),
+                near_said: String::new(),
                 drop_t: None,
                 drop_at: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
                 mem: scene::own_memory(),
@@ -3778,6 +4093,7 @@ pub fn run() -> i32 {
             app.sky_clock();
             crate::updates::set_window(h);
             app.updates_opened();
+            app.near_opened();
             *a.borrow_mut() = Some(app);
         });
         // T_CARET is started on demand by App::set_caret(true) so idle CPU stays ~0%.

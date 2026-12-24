@@ -18,6 +18,9 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "animpreset"),
     ("shell", "mode"),
     ("shell", "barpos"),
+    ("shell", "barsize"),
+    ("shell", "barlen"),
+    ("shell", "baralign"),
     ("shell", "applabels"),
     ("shell", "iconsleft"),
     ("shell", "tbcolormode"),
@@ -47,6 +50,8 @@ pub struct Theme {
     pub name: String,
     pub about: String,
     pub values: Vec<(&'static str, &'static str, String)>,
+    /// Its folder with icons and pointers (crate::themepack).
+    pub pack: Option<String>,
     /// File ending and content.
     pub picture: Option<(&'static str, Vec<u8>)>,
 }
@@ -58,6 +63,7 @@ fn built_in() -> Vec<Theme> {
         about: about.into(),
         values: v.iter().map(|(s, k, v)| (*s, *k, v.to_string())).collect(),
         picture: None,
+        pack: None,
     };
     vec![
         th("Aether", "The look AetherRS comes with", &[]),
@@ -111,6 +117,9 @@ pub fn write(t: &Theme) -> String {
     for (s, k, v) in &t.values {
         o.push_str(&format!("{s}.{k} = {v}\n"));
     }
+    if let Some(p) = &t.pack {
+        o.push_str(&format!("pack = {p}\n"));
+    }
     if let Some((_, b)) = &t.picture {
         o.push_str(&format!("picture = {}\n", super::win_bg::base64_encode(b)));
     }
@@ -130,6 +139,8 @@ pub fn read(text: &str) -> Option<Theme> {
         let (k, v) = (k.trim(), v.trim());
         match k {
             "name" => t.name = clean(v),
+            // Only a pack that is here already.
+            "pack" => t.pack = crate::themepack::folder_of(&folder(), v).map(|_| v.to_string()),
             "picture" if v.len() <= MOST_PICTURE / 3 * 4 + 4 => {
                 t.picture = crate::shell::slideshow::base64_decode(v.as_bytes()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
             }
@@ -151,7 +162,8 @@ fn current(store: &Store, name: &str, picture: bool) -> Theme {
     let all = pages();
     let values = LOOK.iter().filter_map(|(s, k)| store.get(s, k).filter(|v| fits(&all, s, k, v)).map(|v| (*s, *k, v))).collect();
     let picture = picture.then(super::win_bg::current_picture).flatten().and_then(|p| std::fs::read(p).ok()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
-    Theme { name: name.into(), about: String::new(), values, picture }
+    let pack = store.get("shell", "pack").filter(|p| !p.is_empty());
+    Theme { name: name.into(), about: String::new(), values, picture, pack }
 }
 
 /// A file name Windows accepts, made from any text.
@@ -177,11 +189,12 @@ pub fn refresh() {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION)))
+        // A plain theme, or the folder of a pack.
+        .filter_map(|p| if p.is_dir() { Some(p.join(crate::themepack::LOOK_FILE)).filter(|f| f.is_file()) } else { Some(p).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))) })
         .take(MOST_THEMES)
         .filter_map(|p| {
             let mut t = load(&p)?;
-            t.about = if t.name == PREVIOUS { "Before you chose the last theme" } else if t.picture.is_some() { "With its own wallpaper" } else { "Your theme" }.into();
+            t.about = if t.name == PREVIOUS { "Before you chose the last theme" } else if t.pack.is_some() { "With its own icons or pointers" } else if t.picture.is_some() { "With its own wallpaper" } else { "Your theme" }.into();
             t.picture = None;
             Some((t, Some(p)))
         })
@@ -197,8 +210,13 @@ fn load(p: &Path) -> Option<Theme> {
         return None;
     }
     let mut t = read(&std::fs::read_to_string(p).ok()?)?;
+    let pack = p.file_name().is_some_and(|n| n == crate::themepack::LOOK_FILE).then(|| p.parent()?.file_name()).flatten();
+    if let Some(dir) = pack {
+        t.pack = Some(dir.to_string_lossy().into_owned());
+        t.picture = ["jpg", "png"].iter().find_map(|e| std::fs::read(p.with_file_name(format!("wallpaper.{e}"))).ok()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
+    }
     if t.name.is_empty() {
-        t.name = clean(&p.file_stem()?.to_string_lossy());
+        t.name = clean(&pack.or(p.file_stem())?.to_string_lossy());
     }
     Some(t)
 }
@@ -234,13 +252,39 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
             return Err(format!("Could not write {}", store.ini.display()));
         }
     }
+    store.set("shell", "pack", th.pack.as_deref());
+    if path.is_some() {
+        // Somebody else's look, or an old one: the shell asks whether to keep it, and goes back by itself.
+        crate::reg::set_our_dword(TRIAL, 1);
+    }
+    use_picture_of(&th);
+    Ok(format!("Theme: {}", th.name))
+}
+
+/// Set while a look is being tried. When the shell finds it at its start, the trial never ended: it goes back.
+pub const TRIAL: &str = "LookTrial";
+
+/// The look before the last theme, exactly as it was.
+pub fn go_back(store: &Store) -> bool {
+    let Some(th) = load(&folder().join(format!("{PREVIOUS}.{EXTENSION}"))) else { return false };
+    for (s, k) in LOOK {
+        let v = th.values.iter().find(|x| x.0 == *s && x.1 == *k).map(|x| x.2.as_str());
+        if store.get(s, k).as_deref() != v {
+            store.set(s, k, v);
+        }
+    }
+    store.set("shell", "pack", th.pack.as_deref());
+    use_picture_of(&th);
+    true
+}
+
+fn use_picture_of(th: &Theme) {
     if let Some((ext, b)) = &th.picture {
         let p = folder().join(format!("{}.{ext}", file_name(&th.name)));
         if std::fs::write(&p, b).is_ok() {
             super::win_bg::use_picture(&p.to_string_lossy());
         }
     }
-    Ok(format!("Theme: {}", th.name))
 }
 
 pub fn save_theme(store: &Store) -> Result<String, String> {
@@ -253,9 +297,28 @@ pub fn save_theme(store: &Store) -> Result<String, String> {
 }
 
 /// Copies the file to the themes folder and uses it.
+/// Check a pack, put it beside the other themes, and use it.
+fn open_pack(store: &Store, p: &Path) -> Result<String, String> {
+    if std::fs::metadata(p).map_or(true, |m| m.len() > 90 << 20) {
+        return Err("This theme is too large".into());
+    }
+    let pack = crate::themepack::read(&std::fs::read(p).map_err(|_| "The file could not be read")?)?;
+    let look = read(&pack.look).ok_or("This file is not an AetherRS theme")?;
+    let name = file_name(if look.name.is_empty() { p.file_stem().and_then(|s| s.to_str()).unwrap_or("Theme") } else { &look.name });
+    let to = folder().join(&name);
+    crate::themepack::install(&pack, &to).map_err(|_| "The theme could not be saved there".to_string())?;
+    refresh();
+    let at = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|(_, x)| x.as_deref() == Some(&to.join(crate::themepack::LOOK_FILE)));
+    let said = apply_theme(store, at.ok_or("This theme no longer exists")?)?;
+    Ok(if pack.left_out == 0 { said } else { format!("{said}. Files that were left out: {}", pack.left_out) })
+}
+
 pub fn open_theme(store: &Store) -> Result<String, String> {
     let _ = std::fs::create_dir_all(folder());
     let Some(p) = super::win_bg::theme_dialog(false, &folder()) else { return Ok(String::new()) };
+    if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(crate::themepack::EXTENSION)) {
+        return open_pack(store, &p);
+    }
     let th = load(&p).ok_or("This file is not an AetherRS theme")?;
     let to = folder().join(format!("{}.{EXTENSION}", file_name(&th.name)));
     if to != p {

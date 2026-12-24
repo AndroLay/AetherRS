@@ -1,5 +1,7 @@
 ﻿//! Pure AetherRS Settings UI schema (pages, items, actions, search matching).
 
+use super::quick::{PcChoice, PcSwitch};
+
 /// Live single On/Off switch backed by real Windows/process state (never split into separate Enable/Disable buttons).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LiveSwitch {
@@ -23,6 +25,8 @@ pub enum LiveSwitch {
     Location,
     LocationDesktop,
     AdvertisingId,
+    /// Shared with Quick Settings (`quick.rs`).
+    Pc(super::quick::PcSwitch),
 }
 
 /// Live segmented choice backed directly by Windows HKCU Personalization Registry (2-way synced, 0 extra RAM).
@@ -40,6 +44,8 @@ pub enum LiveChoiceId {
     PowerPlan,
     /// One value of the active plan: screen and sleep times, lid, power button (`power.rs`).
     Power(super::power::PowerValue),
+    /// The screen, projecting, and sharing (`quick.rs`).
+    Pc(super::quick::PcChoice),
 }
 
 /// How an enabled AetherRS module coexists with its built-in Windows counterpart.
@@ -214,7 +220,7 @@ pub enum ModuleId {
 
 /// Control type of one settings row.
 pub enum Kind {
-    /// Sakelar 0/1.
+    /// A 0/1 switch.
     Toggle { def: bool },
     /// Choose one of several values (the value is stored, the label is shown).
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
@@ -232,6 +238,14 @@ pub enum Kind {
     Place { def: &'static str, off: bool },
     /// The Wi-Fi networks around, to join one (`crate::wifi`).
     WifiList,
+    /// The Bluetooth devices around, to connect or pair them (`shell::qs_ops`).
+    BtList,
+    /// The VPN connections of this PC.
+    VpnList,
+    /// Speakers and headphones, to choose where sound comes out.
+    OutList,
+    /// The time zone of the PC, with a search box.
+    Zone,
     /// Small pictures of the backgrounds to choose from (`gallery.rs`).
     Gallery,
     /// A shortcut of the user's own: click, then press the keys (`shell/personal.rs`).
@@ -252,10 +266,11 @@ pub enum Act {
     DefaultApps(&'static str),
     /// Launch a Windows CPL / ms-settings URI / AetherRS utility tool.
     LaunchTarget(&'static str),
+    /// Another page of Settings; the window goes there itself.
+    OpenPage(&'static str),
     /// Switch active Windows power plan ("balanced", "high", or "saver").
     SetPowerPlan(&'static str),
     /// Show live RAM usage, Explorer status, Task Manager routing, and Resource Governor state.
-    ShowSystemMode,
     /// Run one Resource Governor optimization pass now (`aethergov.exe apply`).
     GovApplyNow,
     /// Restore normal EcoQoS / RAM / GPU priority on all user processes (`aethergov.exe restore`).
@@ -274,6 +289,14 @@ pub enum Act {
     SyncCalendars,
     /// Toggle Desktop Widget Edit Mode on the running shell/widgets host (widgets stay locked outside Edit Mode).
     EditDesktopWidgets,
+    NotchAccent,
+    NotchColor,
+    ArrangeTaskbar,
+    /// The night light window of the desktop.
+    NightLight,
+    /// Settings > Date & time: set the clock of the PC, now or by hand.
+    ClockSync,
+    ClockSet,
     /// Open or create `widgets.ini` in Notepad for advanced layout & style customization.
     OpenWidgetsIni,
     /// Apply a built-in desktop widget layout preset ("minimal", "productivity", "power", or "reset").
@@ -287,6 +310,12 @@ pub enum Act {
     UpdAppsCheck,
     UpdAppsAll,
     UpdApp(usize),
+    /// Remove the app with this name.
+    Uninstall(&'static str),
+    InstalledCheck,
+    /// The X beside the button of an app, and of all apps.
+    UpdCancel(usize),
+    UpdCancelAll,
     /// Check GitHub Releases natively via WinHttp for a newer AetherRS version.
     CheckUpdates,
     /// Export all AetherRS settings, widgets, tags, and session into a single backup file.
@@ -297,6 +326,8 @@ pub enum Act {
     ChooseWallpaper,
     /// Pick a slideshow folder via Windows Folder picker (writes Windows `SlideshowDirectoryPath1` & switches to Slideshow).
     ChooseSlideshowFolder,
+    /// Pick the video of the live wallpaper (livewall/), and switch it on.
+    ChooseLiveVideo,
     /// Pick the folder of the Photos widget (`[widgets] photos`).
     ChoosePhotoFolder,
     /// Advance to the next Slideshow or Spotlight background immediately.
@@ -460,8 +491,21 @@ pub(super) fn act(a: Act, title: &'static str, desc: &'static str) -> Item {
     item("", "", title, desc, Kind::Action(a))
 }
 
+/// A setting of Windows itself (windows.rs).
+fn win(key: &'static str, title: &'static str, desc: &'static str, kind: Kind) -> Item {
+    item(super::windows::SECTION, key, title, desc, kind)
+}
+
+fn win_t(key: &'static str, title: &'static str, desc: &'static str, def: bool) -> Item {
+    win(key, title, desc, Kind::Toggle { def })
+}
+
 fn live(sw: LiveSwitch, title: &'static str, desc: &'static str) -> Item {
     item("", "", title, desc, Kind::LiveToggle(sw))
+}
+
+fn pc(sw: PcSwitch, title: &'static str, desc: &'static str) -> Item {
+    live(LiveSwitch::Pc(sw), title, desc)
 }
 
 fn live_choice(
@@ -544,6 +588,60 @@ pub(super) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
 /// All pages. The order defines the left navigation. Each setting lives on exactly one page, except the
 /// essentials repeated on Home.
 pub fn pages() -> Vec<Page> {
+    let mut all = all_pages();
+    let mut out = Vec::with_capacity(all.len() + HUBS.len());
+    let mut take = |id: &str| all.iter().position(|p| p.id == id).map(|i| all.remove(i));
+    for (id, section) in SIDEBAR {
+        let Some(h) = HUBS.iter().find(|h| h.id == id) else {
+            out.extend(take(id).map(|p| Page { section, ..p }));
+            continue;
+        };
+        let inside: Vec<Page> = h.pages.iter().filter_map(|p| take(p)).map(|p| Page { section, ..p }).collect();
+        out.push(Page {
+            id: h.id,
+            icon: h.icon,
+            tint: h.tint,
+            section,
+            title: h.title,
+            subtitle: h.subtitle,
+            items: inside.iter().map(|p| act(Act::OpenPage(p.id), p.title, p.subtitle).i(p.icon)).collect(),
+        });
+        out.extend(inside);
+    }
+    debug_assert!(all.is_empty(), "a page without a place in the sidebar: {:?}", all.iter().map(|p| p.id).collect::<Vec<_>>());
+    out.append(&mut all); // still reachable
+    out
+}
+
+/// Pages that belong together share one entry in the sidebar; opening it shows them as a list.
+pub struct Hub {
+    pub id: &'static str,
+    icon: char,
+    tint: (u8, u8, u8),
+    title: &'static str,
+    subtitle: &'static str,
+    pub pages: &'static [&'static str],
+}
+
+pub const HUBS: [Hub; 6] = [
+    Hub { id: "personal", icon: '\u{E771}', tint: (168, 85, 247), title: "Personalization", subtitle: "Colors, background, and themes", pages: &["appearance", "background", "themes"] },
+    Hub { id: "bars", icon: '\u{E90E}', tint: (59, 130, 246), title: "Taskbar & notch", subtitle: "What is at the edges of your screen", pages: &["dock", "notch"] },
+    Hub { id: "desk", icon: '\u{F0E2}', tint: (20, 160, 150), title: "Desktop & widgets", subtitle: "Widgets, calendar, and what other programs show", pages: &["widgets", "calendar", "addons"] },
+    Hub { id: "work", icon: '\u{E737}', tint: (96, 112, 230), title: "Start & windows", subtitle: "Search, keys, and how windows are arranged", pages: &["search", "windows"] },
+    Hub { id: "programs", icon: '\u{E71D}', tint: (236, 140, 60), title: "Apps & files", subtitle: "Installed apps, File Explorer, and the apps of AetherRS", pages: &["installed", "files", "apps"] },
+    Hub { id: "pc", icon: '\u{E770}', tint: (100, 116, 139), title: "System", subtitle: "Power, display, sound, date and time, and privacy", pages: &["system", "display", "input", "time", "privacy", "access", "performance", "winall"] },
+];
+
+/// The sidebar from top to bottom, with the group each entry stands in.
+const SIDEBAR: [(&str, u8); 9] =
+    [("home", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
+
+/// The entry a page is found in; nothing = it stands in the sidebar itself.
+pub fn hub_of(page: &str) -> Option<&'static str> {
+    HUBS.iter().find(|h| h.pages.contains(&page)).map(|h| h.id)
+}
+
+fn all_pages() -> Vec<Page> {
     let notch = |i: Item| i.req("shell", "notch", "1", "1");
     let widget = |i: Item| i.req("shell", "widgets", "1", "1");
     let governor = |t: &'static str| (LiveSwitch::Governor, t, "Slows down idle background apps so the app you're using stays fast");
@@ -576,7 +674,12 @@ pub fn pages() -> Vec<Page> {
                 act(Act::ImportBackup, "Restore from backup", "Bring back everything from AetherRS-Backup.aether on the desktop")
                     .i('\u{E777}')
                     .g("Updates & backup"),
-                act(Act::ShowSystemMode, "Status report", "Memory use, startup, and which apps are active").i('\u{E9D9}').g("Updates & backup"),
+                t("shell", "emergencykey", "Emergency shortcut", "Ctrl+Alt+Shift+Backspace brings the Windows desktop back until you sign in again, even when AetherRS is stuck", true)
+                    .i('\u{E7BA}')
+                    .g("If something goes wrong"),
+                act(Act::LaunchTarget("SystemPropertiesProtection.exe"), "Restore points", "Windows can go back to an earlier day. Turn it on and make one here")
+                    .i('\u{E81C}')
+                    .g("If something goes wrong"),
             ],
         },
         Page {
@@ -594,15 +697,7 @@ pub fn pages() -> Vec<Page> {
                 .i('\u{E793}'),
                 item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
                     def: "en",
-                    opts: &[
-                        ("en", "English"),
-                        ("id", "Bahasa Indonesia"),
-                        ("de", "Deutsch"),
-                        ("es", "Espa\u{F1}ol"),
-                        ("pt-BR", "Portugu\u{EA}s (Brasil)"),
-                        ("ru", "\u{420}\u{443}\u{441}\u{441}\u{43A}\u{438}\u{439}"),
-                        ("zh-CN", "\u{7B80}\u{4F53}\u{4E2D}\u{6587}"),
-                    ],
+                    opts: language_opts(),
                 })
                 .i('\u{F2B7}'),
                 item("shell", "accent", "Accent color", "For buttons, selections, and lights in all of AetherRS", Kind::Choice {
@@ -612,6 +707,9 @@ pub fn pages() -> Vec<Page> {
                 .i('\u{E790}')
                 .g("Accent color"),
                 act(Act::AccentPick, "Your own color", "Any color you like").i('\u{EF3C}').g("Accent color"),
+                item("shell", "corners", "Rounded corners", "For panels, menus, widgets, and AetherRS apps. 0 is square", Kind::Slider { def: 100, min: 0, max: 100, unit: "%" })
+                    .i('\u{E8D7}')
+                    .g("Effects"),
                 t("shell", "glass", "Glass effect", "See-through background on the taskbar and panels", true).i('\u{EB42}').g("Effects"),
                 item("shell", "animpreset", "Animations", "Quality is the smoothest, Fast is the lightest", Kind::Choice {
                     def: "performance",
@@ -641,6 +739,25 @@ pub fn pages() -> Vec<Page> {
                 live_choice(LiveChoiceId::SlideshowInterval, BG_INTERVAL_OPTS, "Change picture every", "How long each picture stays").i('\u{E916}').g("Slideshow"),
                 live(LiveSwitch::SlideshowShuffle, "Shuffle", "Show pictures in random order").i('\u{E8B1}').g("Slideshow"),
                 act(Act::NextBackground, "Next picture", "Skip to the next slideshow or Spotlight picture").i('\u{E893}').g("Slideshow"),
+                t("livewall", "on", "Live wallpaper", "Something moves behind the icons. It stands still for games, under large windows, and when the screen is locked", false)
+                    .i('\u{E768}')
+                    .g("Live"),
+                item("livewall", "what", "What it shows", "A calm scene, or a video of yours without its sound", Kind::Choice {
+                    def: "aurora",
+                    opts: &[("aurora", "Northern lights"), ("sky", "Sky by the clock"), ("waves", "Slow waves"), ("video", "Your video")],
+                })
+                .i('\u{E7F4}')
+                .g("Live"),
+                act(Act::ChooseLiveVideo, "Choose a video", "It repeats without an end").i('\u{E714}').g("Live"),
+                item("livewall", "fps", "Pictures per second", "Fewer use less power", Kind::Choice {
+                    def: "30",
+                    opts: &[("24", "24"), ("30", "30"), ("60", "60")],
+                })
+                .i('\u{EC4A}')
+                .g("Live"),
+                t("livewall", "battery", "Also on battery", "Otherwise it stands still until the PC is plugged in", false)
+                    .i('\u{E83F}')
+                    .g("Live"),
                 t("shell", "wallsync", "Match the Windows wallpaper", "Also set each picture as the Windows wallpaper", true)
                     .i('\u{E895}')
                     .g("More"),
@@ -648,6 +765,15 @@ pub fn pages() -> Vec<Page> {
                     .i('\u{E768}')
                     .g("More"),
             ],
+        },
+        Page {
+            id: "addons",
+            icon: '\u{EA86}',
+            tint: (86, 156, 214),
+            section: 1,
+            title: "Add-ons",
+            subtitle: "What other programs may show in the notch and on your desktop",
+            items: addon_items(),
         },
         Page {
             id: "themes",
@@ -667,6 +793,7 @@ pub fn pages() -> Vec<Page> {
             title: "Taskbar",
             subtitle: "Shape, color, and what the taskbar shows",
             items: vec![
+                act(Act::ArrangeTaskbar, "Arrange the taskbar", "Drag things onto it, along it, or off it, right on the taskbar").i('\u{E70F}'),
                 item("shell", "mode", "Style", "The shape of the taskbar", Kind::Choice {
                     def: "1",
                     opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic"), ("3", "Top bar and dock")],
@@ -674,9 +801,35 @@ pub fn pages() -> Vec<Page> {
                 .i('\u{E90E}'),
                 item("shell", "barpos", "Position", "Which edge of the screen the taskbar is on", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Bottom"), ("1", "Top")],
+                    opts: &[("0", "Bottom"), ("1", "Top"), ("2", "Left"), ("3", "Right")],
                 })
                 .i('\u{E74A}'),
+                item("shell", "barhide", "Hide the taskbar", "It comes back when the mouse touches the edge of the screen", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Never"), ("1", "Always"), ("2", "When a window is in the way")],
+                })
+                .i('\u{E73F}'),
+                item("shell", "barsize", "Thickness", "Also makes the app icons larger or smaller", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" }).i('\u{E740}'),
+                item("shell", "topsize", "Height of the top bar", "Apart from the dock, which follows Thickness", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" })
+                    .i('\u{E740}')
+                    .req("shell", "mode", "3", "1"),
+                item("shell", "barlen", "Length", "How much of the screen it fills. 0 is as long as needed", Kind::Slider { def: 0, min: 0, max: 100, unit: "%" })
+                    .i('\u{E8AB}')
+                    .req("shell", "mode", "!2", "1"),
+                item("shell", "barcorners", "Corners of the taskbar", "0 is square, 100 is fully round", Kind::Slider { def: 70, min: 0, max: 100, unit: "%" })
+                    .i('\u{E8D7}')
+                    .req("shell", "mode", "!2", "1"),
+                item("shell", "baralign", "Side", "Where a taskbar that doesn't fill the screen stands", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Middle"), ("1", "Left"), ("2", "Right")],
+                })
+                .i('\u{E8E4}')
+                .req("shell", "mode", "!2", "1"),
+                item("shell", "bar2", "Second taskbar", "Appears as soon as something is on it. Choose Arrange to drag things there", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Off"), ("1", "Top"), ("2", "Left"), ("3", "Right"), ("4", "Bottom")],
+                })
+                .i('\u{E90D}'),
                 t("shell", "applabels", "App names", "Show the name of running apps next to their icon", false).i('\u{E8D2}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
@@ -703,7 +856,7 @@ pub fn pages() -> Vec<Page> {
                 .g("Color & transparency"),
                 item("shell", "alttab", "Alt+Tab style", "How open windows look while you switch", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Previews"), ("1", "App icons"), ("2", "Left reel"), ("3", "Carousel"), ("4", "List")],
+                    opts: &[("0", "Previews"), ("1", "App icons"), ("2", "Left reel"), ("5", "Right reel"), ("3", "Carousel"), ("4", "List")],
                 })
                 .look(Look::SwitchTiles)
                 .i('\u{E7C4}')
@@ -749,7 +902,7 @@ pub fn pages() -> Vec<Page> {
                 })
                 .i('\u{E909}')
                 .g("Clock & date"),
-                act(Act::LaunchTarget("ms-settings:dateandtime"), "Date & time in Windows", "Change the clock, time zone, or region").i('\u{E713}').g("Clock & date"),
+                act(Act::OpenPage("time"), "Date & time", "Time zone, 12 or 24 hours, and setting the clock").i('\u{E823}').g("Clock & date"),
             ],
         },
         Page {
@@ -769,13 +922,26 @@ pub fn pages() -> Vec<Page> {
                 .i('\u{E8A7}')
                 .g("General"),
                 notch(t("shell", "notchalways", "Always visible", "Keep the notch line on screen instead of hiding it", false)).i('\u{E7B3}').g("General"),
-                notch(item("shell", "notchstyle", "Style", "How the notch background looks", Kind::Choice {
+                notch(item("shell", "notchshape", "Shape", "An island floats below the edge, a notch hangs from it", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Island"), ("1", "Notch"), ("2", "Rectangle")],
+                }))
+                .i('\u{E744}')
+                .g("Look"),
+                item("shell", "notchcorners", "Corners of the rectangle", "0 is square", Kind::Slider { def: 8, min: 0, max: 24, unit: "" }).i('\u{E8D7}').g("Look").req("shell", "notchshape", "2", "0"),
+                notch(item("shell", "notchaccent", "Accent color of the notch", "For progress, buttons, and signs. Empty follows AetherRS", Kind::Choice { def: "", opts: ACCENTS }))
+                    .look(Look::Swatches)
+                    .i('\u{E790}')
+                    .g("Look"),
+                act(Act::NotchAccent, "Own accent color for the notch", "Any color you like").i('\u{E790}').g("Look"),
+                act(Act::NotchColor, "Own background color for the notch", "Any color you like").i('\u{E790}').g("Look"),
+                notch(item("shell", "notchstyle", "Background", "How the notch background looks", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent color"), ("4", "Custom color")],
                 }))
                 .i('\u{E790}')
                 .g("Look"),
-                item("shell", "notchcolor", "Custom color", "Used when Style is set to Custom color", Kind::Choice {
+                item("shell", "notchcolor", "Custom color", "Used when the background is set to Custom color", Kind::Choice {
                     def: "141828",
                     opts: &[("141828", "Midnight"), ("080A10", "Pitch black"), ("1E293B", "Slate"), ("1E1B4B", "Indigo"), ("F4F6FC", "Frost")],
                 })
@@ -983,6 +1149,10 @@ pub fn pages() -> Vec<Page> {
                 ])
                 .i('\u{E9E9}')
                 .g("Background apps"),
+                win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
+                win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
+                win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
+                win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
                 act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
                 act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
                 act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
@@ -1001,6 +1171,15 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page {
+            id: "installed",
+            icon: '\u{E74C}',
+            title: "Installed apps",
+            section: 3,
+            tint: (22, 150, 110),
+            subtitle: "Everything on this PC, and removing it",
+            items: installed_items(),
+        },
+        Page {
             id: "updates",
             icon: '\u{E895}',
             tint: (22, 150, 110),
@@ -1014,7 +1193,7 @@ pub fn pages() -> Vec<Page> {
             icon: '\u{E770}',
             tint: (100, 116, 139),
             section: 3,
-            title: "System",
+            title: "Power & Windows",
             subtitle: "Power, Windows apps, and troubleshooting",
             items: vec![
                 live_choice(LiveChoiceId::PowerPlan, POWER_PLAN_OPTS, "Power mode", "Save battery or get the most speed").i('\u{E945}').g("Power"),
@@ -1022,7 +1201,9 @@ pub fn pages() -> Vec<Page> {
             .into_iter()
             .chain(power_rows())
             .chain([
+                pc(PcSwitch::EnergySaver, "Energy saver", "Always save while running on battery").i('\u{E863}').g("Power"),
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
+                t("shell", "ownsettings", "Settings open in AetherRS", "Off: buttons and shortcuts open the settings of Windows", true).i('\u{E713}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
                 stop("SearchHost.exe", "Stop Windows Search", "Replaced by AetherRS search").g("Save memory"),
@@ -1052,6 +1233,12 @@ pub fn pages() -> Vec<Page> {
                 live(LiveSwitch::Location, "Location", "Apps may see where this PC is. Windows also needs it to list Wi-Fi networks.").i('\u{E81D}').g("Location"),
                 live(LiveSwitch::LocationDesktop, "Location in desktop programs", "Browsers and other programs that aren't from the Store").i('\u{E81D}').g("Location"),
                 live(LiveSwitch::AdvertisingId, "Advertising ID", "Lets apps show ads that match what you do").i('\u{E7C1}').g("Ads"),
+                win_t("tailored", "Offers made from diagnostic data", "Windows uses what it knows about this PC for tips and ads", true).i('\u{E719}').g("Suggestions and ads"),
+                win_t("suggestions", "Suggestions in the settings of Windows", "", true).i('\u{E719}').g("Suggestions and ads"),
+                win_t("tips", "Tips about Windows", "", true).i('\u{E82F}').g("Suggestions and ads"),
+                win_t("finishsetup", "Ask to finish setting up this PC", "The full-screen page after updates", true).i('\u{E777}').g("Suggestions and ads"),
+                win_t("weblanguage", "Websites may see my languages", "", true).i('\u{E774}').g("Traces"),
+                win_t("applaunch", "Windows remembers which apps I start", "", true).i('\u{E81C}').g("Traces"),
                 act(Act::LaunchTarget("ms-settings:privacy"), "Choose app by app", "All privacy settings of Windows").i('\u{E713}').g("More"),
             ],
         },
@@ -1063,12 +1250,100 @@ pub fn pages() -> Vec<Page> {
             title: "Display & sound",
             subtitle: "Screens, night light, and volume",
             items: vec![
-                act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, refresh rate, and HDR").i('\u{E7F4}').g("Display"),
-                act(Act::LaunchTarget("ms-settings:nightlight"), "Night light", "Warmer colors in the evening").i('\u{E708}').g("Display"),
+                live_choice(LiveChoiceId::Pc(PcChoice::RefreshRate), super::quick::rate_opts(), "Refresh rate", "Higher is smoother, lower saves battery").i('\u{E895}').g("Display"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Orientation), super::quick::TURN_OPTS, "Orientation", "For a screen that stands or hangs").i('\u{E7AD}').g("Display"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Project), super::quick::PROJECT_OPTS, "Second screen", "What a projector or another monitor shows").i('\u{E7F8}').g("Display"),
+                act(Act::NightLight, "Night light", "Warmer colors in the evening").i('\u{E708}').g("Display"),
+                act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, text size, and HDR").i('\u{E7F4}').g("Display"),
+                item("", "", "Sound comes out of", "Speakers and headphones", Kind::OutList).i('\u{E7F5}').g("Sound output"),
                 live(LiveSwitch::Sound, "Sound", "Off mutes everything").i('\u{E767}').g("Sound"),
                 act(Act::LaunchTarget("aethervolmixer.exe"), "Volume Mixer", "Set the volume of each app").i('\u{E9E9}').g("Sound"),
                 act(Act::LaunchTarget("mmsys.cpl"), "Speakers and microphones", "Choose and set up sound devices").i('\u{E7F5}').g("Sound"),
             ],
+        },
+        Page {
+            id: "time",
+            icon: '\u{E823}',
+            tint: (240, 130, 70),
+            section: 3,
+            title: "Date & time",
+            subtitle: "The clock of this PC, its time zone, and how time is shown",
+            items: vec![
+                pc(PcSwitch::AutoClock, "Set the time automatically", "From the internet. Changing this needs an administrator").i('\u{E895}').g("Clock"),
+                item("", "", "Time zone", "Where this PC is", Kind::Zone).i('\u{E909}').g("Clock"),
+                act(Act::ClockSync, "Set it now", "Ask the internet for the right time").i('\u{E72C}').g("Clock"),
+                act(Act::ClockSet, "Set date and time yourself", "For a PC without internet").i('\u{E70F}').g("Clock"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Hours), super::clock::HOURS_OPTS, "Time format", "Everywhere in Windows and AetherRS").i('\u{E121}').g("How time is shown"),
+                live_choice(LiveChoiceId::Pc(PcChoice::FirstDay), super::clock::WEEK_OPTS, "First day of the week", "In every calendar").i('\u{E787}').g("How time is shown"),
+                act(Act::OpenPage("dock"), "The clock on the taskbar", "Seconds, date, and the name of the time zone").i('\u{E90E}').g("How time is shown"),
+                act(Act::LaunchTarget("aetherclock.exe"), "Alarms, timers, and world clocks", "Opens the Clock app").i('\u{E916}').g("More"),
+                act(Act::LaunchTarget("ms-settings:regionlanguage"), "Language and region", "Date formats of other countries").i('\u{E774}').g("More"),
+            ],
+        },
+        Page {
+            id: "input",
+            icon: '\u{E962}',
+            tint: (120, 110, 210),
+            section: 3,
+            title: "Mouse & keyboard",
+            subtitle: "Pointer, wheel, keys, and clipboard",
+            items: vec![
+                win("mousespeed", "Pointer speed", "", Kind::Slider { def: 10, min: 1, max: 20, unit: "" }).i('\u{E962}').g("Mouse"),
+                win_t("precision", "Pointer precision", "Fast movements go farther than slow ones", true).i('\u{E962}').g("Mouse"),
+                win_t("swapbuttons", "Swap the mouse buttons", "For the left hand", false).i('\u{E962}').g("Mouse"),
+                win("doubleclick", "Time for a double click", "Longer is easier", Kind::Slider { def: 500, min: 200, max: 900, unit: " ms" }).i('\u{E8B0}').g("Mouse"),
+                win("wheellines", "Lines per step of the wheel", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
+                win("wheelchars", "Characters when scrolling sideways", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
+                win_t("wheelhover", "Scroll the window under the pointer", "Without clicking it first", true).i('\u{EC8F}').g("Wheel"),
+                win_t("focusmouse", "The window under the pointer becomes active", "Without clicking, as in many Linux desktops", false).i('\u{E737}').g("Pointer and windows"),
+                win_t("focusraise", "And comes to the front", "", false).i('\u{E737}').g("Pointer and windows").req("win", "focusmouse", "1", "0"),
+                win("focusdelay", "After", "", Kind::Slider { def: 0, min: 0, max: 1000, unit: " ms" }).i('\u{E916}').g("Pointer and windows").req("win", "focusmouse", "1", "0"),
+                win_t("snapdefault", "Jump to the button that Enter would press", "When a question appears", false).i('\u{E8B0}').g("Pointer and windows"),
+                win_t("trails", "Pointer trail", "", false).i('\u{E8B0}').g("Finding the pointer"),
+                win_t("sonar", "Show the pointer when I press Ctrl", "", false).i('\u{E8B0}').g("Finding the pointer"),
+                win_t("hidetyping", "Hide the pointer while typing", "", true).i('\u{E8B0}').g("Finding the pointer"),
+                win("keydelay", "Wait before a key repeats", "0 is short, 3 is long", Kind::Slider { def: 1, min: 0, max: 3, unit: "" }).i('\u{E765}').g("Keyboard"),
+                win("keyspeed", "How fast it repeats", "", Kind::Slider { def: 31, min: 0, max: 31, unit: "" }).i('\u{E765}').g("Keyboard"),
+                win_t("keycues", "Always underline the keys of menus", "", false).i('\u{E765}').g("Keyboard"),
+                win("caretwidth", "Width of the text cursor", "", Kind::Slider { def: 1, min: 1, max: 20, unit: " px" }).i('\u{E8AC}').g("Text cursor"),
+                win("caretblink", "How fast it blinks", "At 0 it does not blink", Kind::Slider { def: 530, min: 0, max: 1200, unit: " ms" }).i('\u{E8AC}').g("Text cursor"),
+                win_t("clipboard", "Clipboard history of Windows", "Win+V shows what you copied before", false).i('\u{E77F}').g("Clipboard"),
+                act(Act::LaunchTarget("ms-settings:devices-touchpad"), "Touchpad in Windows", "Taps, gestures, and the direction of scrolling").i('\u{EFA5}').g("More"),
+                act(Act::LaunchTarget("ms-settings:typing"), "Typing in Windows", "Corrections, suggestions, and languages of the keyboard").i('\u{E765}').g("More"),
+            ],
+        },
+        Page {
+            id: "access",
+            icon: '\u{E776}',
+            tint: (70, 130, 210),
+            section: 3,
+            title: "Accessibility",
+            subtitle: "Seeing, hearing, and typing",
+            items: vec![
+                pc(PcSwitch::Magnifier, "Magnifier", "Makes part of the screen larger").i('\u{E71E}').g("Seeing"),
+                pc(PcSwitch::ColorFilter, "Color filters", "Colors that are easier to tell apart").i('\u{E790}').g("Seeing"),
+                pc(PcSwitch::Contrast, "High contrast", "Few, strong colors").i('\u{E793}').g("Seeing"),
+                pc(PcSwitch::Narrator, "Narrator", "Reads aloud what is on the screen").i('\u{E720}').g("Seeing"),
+                pc(PcSwitch::Captions, "Live captions", "Writes down what is being said").i('\u{E7F0}').g("Hearing"),
+                pc(PcSwitch::MonoAudio, "Mono audio", "The same sound on both sides").i('\u{E767}').g("Hearing"),
+                pc(PcSwitch::StickyKeys, "Sticky keys", "Press the keys of a shortcut one after another").i('\u{E765}').g("Typing"),
+                win_t("stickyhotkey", "Shift five times asks about sticky keys", "Turn off if it disturbs your games", true).i('\u{E765}').g("Typing"),
+                win_t("filterkeys", "Ignore short and repeated key presses", "", false).i('\u{E765}').g("Typing"),
+                win_t("togglekeys", "Sound for Caps Lock and Num Lock", "", false).i('\u{E767}').g("Typing"),
+                win_t("animations", "Animations in Windows and its apps", "Off is calmer and quicker", true).i('\u{E8B1}').g("Calmer and clearer"),
+                win_t("scrollbars", "Always show scroll bars", "", false).i('\u{EC8F}').g("Calmer and clearer"),
+                win("notetime", "Notifications stay for", "", Kind::Slider { def: 5, min: 5, max: 60, unit: " s" }).i('\u{EA8F}').g("Calmer and clearer"),
+                act(Act::LaunchTarget("ms-settings:easeofaccess"), "More from Windows", "Text size, mouse pointer, and speech").i('\u{E713}').g("More"),
+            ],
+        },
+        Page {
+            id: super::winlist::PAGE,
+            icon: '\u{E713}',
+            tint: (100, 116, 139),
+            section: 3,
+            title: "All settings of Windows",
+            subtitle: "Everything Windows has, also what AetherRS has no page for",
+            items: super::winlist::items(),
         },
         Page {
             id: "network",
@@ -1078,12 +1353,15 @@ pub fn pages() -> Vec<Page> {
             title: "Network & Bluetooth",
             subtitle: "Wi-Fi, adapters, and paired devices",
             items: vec![
-                live(LiveSwitch::Wifi, "Wi-Fi", "Wireless internet").i('\u{E701}').g("Network"),
-                item("", "", "Wi-Fi networks", "Choose a network to join it", Kind::WifiList).i('\u{E774}').g("Network"),
-                act(Act::LaunchTarget("ms-settings:network-wifi"), "More Wi-Fi options", "Saved networks and hidden networks").i('\u{E713}').g("Network"),
-                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "IP address, DNS, and Ethernet").i('\u{E839}').g("Network"),
+                live(LiveSwitch::Wifi, "Wi-Fi", "Wireless internet").i('\u{E701}').g("Wi-Fi"),
+                item("", "", "Wi-Fi networks", "Choose a network to join it", Kind::WifiList).i('\u{E774}').g("Wi-Fi"),
                 live(LiveSwitch::Bluetooth, "Bluetooth", "Headphones, mice, phones, and controllers").i('\u{E702}').g("Bluetooth"),
-                act(Act::LaunchTarget("ms-settings:bluetooth"), "Bluetooth devices", "Pair headphones, phones, and controllers").i('\u{E772}').g("Bluetooth"),
+                item("", "", "Bluetooth devices", "Pair headphones, phones, and controllers", Kind::BtList).i('\u{E772}').g("Bluetooth"),
+                item("", "", "VPN", "Connect to a private network", Kind::VpnList).i('\u{E705}').g("VPN"),
+                pc(PcSwitch::Hotspot, "Mobile hotspot", "Share this PC's internet connection over Wi-Fi").i('\u{E704}').g("Sharing"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Who may send files to this PC").i('\u{E72D}').g("Sharing"),
+                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "IP address, DNS, and Ethernet").i('\u{E839}').g("More"),
+                act(Act::LaunchTarget("ms-settings:network-wifi"), "More Wi-Fi options", "Saved networks and hidden networks").i('\u{E713}').g("More"),
             ],
         },
     ]
@@ -1117,17 +1395,72 @@ const CORNER_OPTS: &[(&str, &str)] = &[
     ("nextback", "Next background"),
 ];
 
+/// English and every file in the folder `lang`, so a new translation can be chosen as soon as its file is there.
+/// Read once: the list does not change while Settings is open.
+fn language_opts() -> &'static [(&'static str, &'static str)] {
+    static OPTS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    OPTS.get_or_init(|| {
+        let mut v = vec![("en", "English")];
+        v.extend(crate::lang::list().iter().filter(|(code, _)| code != "en").map(|(code, name)| (keep(code), keep(name))));
+        v
+    })
+}
+
+/// Rows of Add-ons: one switch for everything, and one for each program that has sent something.
+pub fn addon_items() -> Vec<Item> {
+    let mut v = vec![t("addons", "on", "Live info from other programs", "Turn off to hide everything other programs show", true).i('\u{EA86}').g("Everything")];
+    let all = crate::addons::programs(&crate::addons::file());
+    if all.is_empty() {
+        v.push(act(Act::UpdInfo, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
+    }
+    for p in all {
+        v.push(
+            item("addons", keep(&p.key()), keep(&p.name), keep(&p.path), Kind::Choice { def: "1", opts: crate::addons::CHOICES })
+                .i('\u{E71D}')
+                .g("Programs")
+                .req("addons", "on", "1", "1"),
+        );
+    }
+    v.push(
+        act(Act::UpdInfo, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
+            .i('\u{E72E}')
+            .g("Programs"),
+    );
+    v
+}
+
 /// Rows of Windows & shortcuts. The rules for windows come from a file.
 pub fn window_items() -> Vec<Item> {
     use crate::shell::personal::{rules_load, Place, ACTIONS, APP_SLOTS};
     let mut v = vec![
         t("windows", "autotile", "Arrange windows automatically", "Every new window gets its place next to the others, without overlapping", false).i('\u{F0E2}').g("Windows"),
+        item("windows", "tilelayout", "How they are arranged", "Drag a window onto another to swap the two", Kind::Choice {
+            def: "grid",
+            opts: &[("grid", "All the same size"), ("main", "One large window"), ("columns", "Side by side")],
+        })
+        .i('\u{F0E2}')
+        .g("Windows")
+        .req("windows", "autotile", "1", "0"),
+        item("windows", "tilegap", "Space between windows", "", Kind::Choice {
+            def: "3",
+            opts: &[("0", "None"), ("3", "Small"), ("8", "Medium"), ("16", "Large")],
+        })
+        .i('\u{E80A}')
+        .g("Windows")
+        .req("windows", "autotile", "1", "0"),
         item("windows", "dim", "Dim windows in the background", "The window you use stands out", Kind::Choice {
             def: "0",
             opts: &[("0", "Off"), ("20", "A little"), ("40", "Medium"), ("60", "Strong")],
         })
         .i('\u{E706}')
         .g("Windows"),
+        win_t("snapping", "Snap windows at the edges", "Dragging a window to an edge arranges it", true).i('\u{F0E2}').g("Windows"),
+        win_t("shake", "Shake a window to minimize the others", "", false).i('\u{E921}').g("Windows"),
+        win_t("dragfull", "Show what is in a window while moving it", "Off shows only a frame", true).i('\u{E7C2}').g("Windows"),
+        win_t("minanim", "Animation when minimizing", "", true).i('\u{E8B1}').g("Windows"),
+        win_t("titlecolor", "Title bars in the accent color", "In windows of other programs", false).i('\u{E790}').g("Windows"),
+        win_t("transparency", "Transparency in Windows and its apps", "", true).i('\u{E81E}').g("Windows"),
+        win_t("restartapps", "Open my apps again after signing in", "Those that support it", false).i('\u{E72C}').g("Windows"),
     ];
     let rules = rules_load();
     if rules.is_empty() {
@@ -1229,6 +1562,27 @@ pub fn update_items() -> Vec<Item> {
     })
 }
 
+/// The page "Installed apps".
+pub fn installed_items() -> Vec<Item> {
+    use crate::updates::installed::{list, looking, sorted, Order};
+    let mut v = vec![
+        choice("installed", "sort", "Sort by", "Type a name in the search box to find an app", "name", &[("name", "Name"), ("size", "Size"), ("new", "Newest")]).i('\u{E8CB}').g("Apps"),
+        act(Act::LaunchTarget("ms-settings:appsfeatures"), "Open in Windows", "Windows' own list, to repair or move an app").i('\u{E8A7}').g("Apps"),
+    ];
+    match list() {
+        None => v.push(act(Act::InstalledCheck, if looking() { "Looking for apps\u{2026}" } else { "Show the apps" }, "").i('\u{E71D}').g("On this PC")),
+        Some(l) => {
+            let by = match crate::aether_settings::model::Store::new().get("installed", "sort").as_deref() {
+                Some("size") => Order::Size,
+                Some("new") => Order::Newest,
+                _ => Order::Name,
+            };
+            v.extend(sorted(l, by).iter().map(|a| act(Act::Uninstall(keep(&a.name)), keep(&a.name), keep(&a.about())).i('\u{ECAA}').g("On this PC")));
+        }
+    }
+    v
+}
+
 /// Normalize text for search: lowercase, no punctuation.
 fn norm(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c.to_lowercase().next().unwrap_or(c) } else { ' ' }).collect()
@@ -1250,6 +1604,10 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("wallpaper", "background picture image desktop"),
     ("background", "wallpaper picture desktop"),
     ("picture", "wallpaper background image"),
+    ("time", "clock date hour zone 24 timezone"),
+    ("clock", "date time zone hour"),
+    ("date", "time clock calendar zone"),
+    ("timezone", "zone time"),
     ("wifi", "wi network wireless"),
     ("wireless", "wi network"),
     ("bluetooth", "devices headphones"),

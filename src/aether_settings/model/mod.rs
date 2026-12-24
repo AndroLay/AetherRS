@@ -4,18 +4,23 @@
 //! - proc_ctrl: Store, process control, Smart RAM Presets, startup & action dispatch
 //! - sys_actions: power plans, display metrics, audio mute & radio toggles
 
+pub mod clock;
 pub mod gallery;
 pub mod power;
 pub mod privacy;
+pub mod quick;
 pub mod proc_ctrl;
 pub mod schema;
 pub mod sys_actions;
 pub mod themes;
 pub mod win_bg;
+pub mod windows;
+pub mod winlist;
 
 pub use gallery::{gallery, in_use, use_gallery_picture};
 pub use power::*;
 pub use privacy::*;
+pub use quick::{PcChoice, PcSwitch};
 pub use proc_ctrl::*;
 pub use schema::*;
 pub use sys_actions::*;

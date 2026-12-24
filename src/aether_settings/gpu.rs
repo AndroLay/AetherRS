@@ -79,6 +79,17 @@ pub struct Canvas {
 }
 
 fn target() -> D2D1_RENDER_TARGET_PROPERTIES {
+    // Development builds can draw without the graphics card, so that a window beside the screen can be photographed.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AETHER_SOFT").is_some() {
+        use windows::Win32::Graphics::Direct2D::{D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE};
+        return D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            usage: D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
+            ..Default::default()
+        };
+    }
     D2D1_RENDER_TARGET_PROPERTIES {
         pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
         ..Default::default()
@@ -95,6 +106,17 @@ impl Canvas {
             // the desktop itself, which puts all windows together without tearing.
             presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
         };
+        #[cfg(debug_assertions)]
+        if std::env::var_os("AETHER_SOFT").is_some() {
+            // SAFETY: the window belongs to this thread and keeps its DC until the development run ends.
+            let rt = D2D.with(|f| unsafe {
+                let rt = f.as_ref()?.CreateDCRenderTarget(&target()).ok()?;
+                let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: wide, bottom: high };
+                rt.BindDC(windows::Win32::Graphics::Gdi::GetDC(Some(h)), &area).ok()?;
+                Some(rt)
+            })?;
+            return Self::on(rt.cast().ok()?, None, wide, high, scale);
+        }
         // SAFETY: the window belongs to this thread.
         let rt = D2D.with(|f| unsafe { f.as_ref()?.CreateHwndRenderTarget(&target(), &own).ok() })?;
         Self::on(rt.cast().ok()?, Some(rt), wide, high, scale)
@@ -329,6 +351,7 @@ impl Canvas {
             return;
         }
         self.with_words(s, f, r.right - r.left, r.bottom - r.top, |w| {
+            aether_core::uia::wrote(&aether_core::lang::tr(s), [r.left, r.top, r.left + w.width.min(r.right - r.left), r.bottom]);
             // SAFETY: own target and brush.
             unsafe { self.rt.DrawTextLayout(Vector2 { X: r.left, Y: r.top }, &w.layout, self.paint(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
         });
@@ -405,6 +428,7 @@ impl Canvas {
 }
 
 fn round(r: Rect, rad: f32) -> D2D1_ROUNDED_RECT {
+    let rad = aether_core::corners::round(r.right - r.left, r.bottom - r.top, rad, 1.0);
     let rad = rad.min((r.right - r.left) * 0.5).min((r.bottom - r.top) * 0.5).max(0.0);
     D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }
 }
