@@ -1,9 +1,15 @@
 # Getting back to Windows
 
 AetherRS never replaces Windows files, and it does not change which program Windows starts as its desktop.
-That is still `explorer.exe`. AetherRS is one entry under your account's startup programs: about 20 seconds
-after you sign in, `aetherboot.exe` closes Explorer and starts `aethershell.exe`. Remove that entry and the
-next sign-in is plain Windows.
+That is still `explorer.exe`. AetherRS is one entry under your account's startup programs. A scheduled task, "AetherRS at sign-in", only starts
+it sooner and does nothing without that entry. AetherRS appears beside Explorer, and `aetherboot.exe` closes
+Explorer once it has opened your other startup programs. Remove the entry and the next sign-in is plain Windows.
+
+**The quickest way: hold Shift while you sign in** until the desktop is there. Windows then starts without AetherRS
+and without your other startup programs, for this one time.
+
+**While you are signed in: press Ctrl+Alt+Shift+Backspace.** The Windows desktop comes back until you sign in again.
+It also works when AetherRS is stuck, and it can be turned off under Settings › Home.
 
 Try the steps from the top. Each one works without the ones before it.
 
@@ -26,7 +32,8 @@ If the taskbar is gone but shortcuts work, press **Win+R** and run:
 
 The Windows desktop and taskbar are back for this session.
 
-If you do nothing, AetherRS also helps itself: when the taskbar stops with an error, it is started again. After
+If you do nothing, AetherRS also helps itself: when the taskbar stops with an error, or does not answer for about
+ten seconds, it is started again. After
 more than three crashes within two minutes, `aetherboot.exe` starts Explorer instead.
 
 ## 3. Keep Windows after the next sign-in
@@ -42,7 +49,7 @@ Task Manager › **Startup apps** › **AetherRS** › **Disable** does the same
 ## 4. You cannot sign in properly
 
 Start Windows in **Safe Mode**: on the sign-in screen, hold **Shift** while you choose **Power › Restart**, then
-**Troubleshoot › Advanced options › Startup Settings › Restart**, and press **4**. Startup programs do not run in
+**Troubleshoot › Advanced options › Startup Settings › Restart**, and press **4**. AetherRS does not start in
 Safe Mode, so you get the Windows desktop. Then do step 3 and restart.
 
 ## 5. Remove AetherRS

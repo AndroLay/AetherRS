@@ -1,6 +1,6 @@
-//! Port `aetherboot.c` (baris 1–415): peluncur login untuk mode shell penuh (rencana-shell-penuh.md).
-//! Status: lengkap. Penulisan `HKCU\...\Winlogon\Shell` hanya di `start_explorer` dan uji sekali di `main`,
-//! ditandai `// PORT: menulis Winlogon\Shell, JANGAN dijalankan`; fungsi itu tidak boleh dipanggil dari tes. Semua penulisan itu dimatikan oleh `WINLOGON_WRITE_ENABLED = false`.
+//! Starts AetherRS at sign-in when it replaces the Windows desktop completely, watches the shell, and brings back
+//! Explorer when needed. `HKCU\...\Winlogon\Shell` is only written in `start_explorer` and in the one-time trial in
+//! `main`; those writes are off (`WINLOGON_WRITE_ENABLED = false`) and must never be reached from a test.
 
 #![windows_subsystem = "windows"]
 
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE,
-    HWND, LPARAM, WAIT_OBJECT_0, WPARAM,
+    HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, SYNCHRONIZE,
@@ -24,49 +24,61 @@ use windows::Win32::System::Registry::{
     KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, RRF_RT_REG_BINARY,
 };
 use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
     CreateMutexW, CreateProcessW, GetExitCodeProcess, OpenProcess,
     QueryFullProcessImageNameW, Sleep, WaitForSingleObject,
     INFINITE, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW, TerminateProcess,
+    PROCESS_NAME_FORMAT, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOW, TerminateProcess,
 };
 use windows::Win32::UI::Shell::{
     SHGetFolderPathW, ShellExecuteW, CSIDL_COMMON_STARTUP, CSIDL_STARTUP, SHGFP_TYPE_CURRENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetShellWindow, GetSystemMetrics, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, PostMessageW, ShowWindowAsync, SM_SHUTTINGDOWN, SW_SHOWNA, SW_SHOWNORMAL,
+    FindWindowExW, FindWindowW, GetMessageW, GetShellWindow, MSG, WM_HOTKEY, GetSystemMetrics, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, PostMessageW, SendMessageTimeoutW, ShowWindowAsync, SMTO_ABORTIFHUNG, SM_CLEANBOOT, SM_SHUTTINGDOWN, SW_SHOWNA, SW_SHOWNORMAL,
     WM_CLOSE, WM_USER,
+};
+
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_SHIFT,
 };
 
 use aether_rs::log::{boot_log_path, exe_dir, log};
 use aether_rs::reg::{self, OUR_KEY};
+use aether_rs::shell::state::WM_W12_TAKEOVER;
 use aether_rs::vdfile::w12_vd_parse_next;
+use aether_rs::watch::{answers, startup, startup_log, Seen, Startup, Watch, STARTUP_LOG_MS};
 use aether_rs::wide::{from_wide, pcw, to_wide_z};
 
-/// Setara `kWinlogon` (baris 31). Hanya dipakai untuk membaca dan menulis `Winlogon\Shell` di HKCU.
+/// Only used to read and write `Winlogon\Shell` in HKCU.
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
-/// PORT: penulisan `Winlogon\Shell` dimatikan (false). Jangan diubah ke true tanpa persetujuan pengguna.
+/// Writing `Winlogon\Shell` is switched off. Don't turn it on without the project owner's consent.
 const WINLOGON_WRITE_ENABLED: bool = false;
-/// Setara `kCv` (baris 32).
 const CV: &str = r"Software\Microsoft\Windows\CurrentVersion";
-/// Nama mutex tunggal (baris 348 dan seterusnya).
+/// Name of the mutex that allows only one instance.
 const MUTEX_NAME: &str = "AetherRSBootSingleInstance";
-/// Kelas jendela shell AetherRS (literal sama dengan sumber).
+/// Window class of the AetherRS shell.
 const SHELL_CLASS: &str = "AetherRSShellMsg";
-/// Kelas jendela taskbar Explorer (literal sama dengan sumber).
+/// Window class of Explorer's taskbar.
 const TRAY_CLASS: &str = "Shell_TrayWnd";
-/// Pesan `WM_USER + 436` untuk beralih ke AetherRS penuh (literal sama dengan sumber).
+/// Set by the emergency shortcut: no other shell is started, Windows takes over.
+static GO_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn go_back_asked() -> bool {
+    GO_BACK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `WM_USER + 436`: switch to AetherRS completely.
 const MSG_SWITCH: u32 = WM_USER + 436;
 
-/// Setara `DelValue` (baris 61–67). Semua pemanggil di sumber memakai HKCU.
 fn del_value(sub: &str, name: &str) {
     let _ = reg::delete_value(sub, name);
 }
 
-/// Setara `Approved` (baris 69–81): `StartupApproved\<sub>`, byte pertama ganjil berarti nonaktif.
-/// Diperiksa di HKCU lalu HKLM; salah satu menonaktifkan berarti `false`.
+/// `StartupApproved\<sub>`: an odd first byte means disabled. HKCU is checked, then HKLM; `false` when either one
+/// disables the entry.
 fn approved(sub: &str, name: &str) -> bool {
     let path = to_wide_z(&format!(r"{}\Explorer\StartupApproved\{}", CV, sub));
     let nm = to_wide_z(name);
@@ -91,14 +103,14 @@ fn approved(sub: &str, name: &str) -> bool {
     true
 }
 
-/// Setara `IsOurs` (baris 83–89): substring tanpa membedakan huruf besar-kecil.
+/// Substring search that ignores case.
 fn is_ours(s: &str) -> bool {
     let low = s.to_lowercase();
     low.contains("aethershell.exe") || low.contains("aetherboot.exe") || low.contains("aetherguard.exe")
 }
 
-/// Pengganti sederhana `ExpandEnvironmentStringsW` yang ditulis sendiri (tanpa memanggil API; fitur `Win32_System_Environment` sudah aktif di Cargo.toml, tetapi helper ini dipertahankan).
-/// Mengganti `%NAMA%` dengan nilai variabel lingkungan; nama yang tidak dikenal dibiarkan apa adanya.
+/// A small replacement for `ExpandEnvironmentStringsW`: replaces `%NAME%` with the environment variable. Unknown
+/// names are left as they are.
 fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -122,9 +134,8 @@ fn expand_env(s: &str) -> String {
     out
 }
 
-/// Pembungkus `CreateProcessW` (flag 0). Mengembalikan `hProcess` bila berhasil; `hThread` langsung ditutup.
-/// Bila gagal, `Err` berisi kode error Win32 (`GetLastError`) untuk dicatat ke log.
-/// `app` = lpApplicationName (`None` = NULL), `cwd` = lpCurrentDirectory (`None` = mewarisi direktori aktif).
+/// Wraps `CreateProcessW` (flags 0). Gives `hProcess`; `hThread` is closed right away. On failure `Err` holds the
+/// Win32 error for the log. `app` = lpApplicationName (`None` = NULL), `cwd` = lpCurrentDirectory (`None` = inherit).
 fn create_process(app: Option<&str>, cmd: &str, cwd: Option<&Path>) -> Result<HANDLE, u32> {
     let app_w = app.map(to_wide_z);
     let cwd_w = cwd.map(|p| to_wide_z(&p.to_string_lossy()));
@@ -159,7 +170,7 @@ fn create_process(app: Option<&str>, cmd: &str, cwd: Option<&Path>) -> Result<HA
     }
 }
 
-/// Setara `Launch` (baris 91–105): jalankan satu entri Run/RunOnce, lalu jeda 150 ms.
+/// Starts one Run/RunOnce entry, then waits 150 ms.
 fn launch(what: &str, cmdline: &str) {
     let ex = expand_env(cmdline);
     match create_process(None, &ex, None) {
@@ -174,9 +185,9 @@ fn launch(what: &str, cmdline: &str) {
     unsafe { Sleep(150) };
 }
 
-/// Setara `RunKey` (baris 107–134): entri `Run` atau `RunOnce` pada satu hive.
-/// `RunOnce` dihapus dulu, kecuali nama berawalan `!` (dihapus sesudah dijalankan); nama `*` dilewati.
-/// `Run` hanya dijalankan bila disetujui di `StartupApproved`.
+/// The `Run` or `RunOnce` entries of one hive. A `RunOnce` entry is deleted before it runs, except names that start
+/// with `!` (deleted afterwards); names with `*` are skipped. `Run` entries only run when `StartupApproved` allows
+/// them.
 fn run_key(root: HKEY, wow: REG_SAM_FLAGS, approved_sub: &str, once: bool) {
     let path = to_wide_z(&format!(r"{}\{}", CV, if once { "RunOnce" } else { "Run" }));
     let access = REG_SAM_FLAGS(KEY_READ.0 | wow.0 | if once { KEY_SET_VALUE.0 } else { 0 });
@@ -184,7 +195,6 @@ fn run_key(root: HKEY, wow: REG_SAM_FLAGS, approved_sub: &str, once: bool) {
     if unsafe { RegOpenKeyExW(root, pcw(&path), Some(0), access, &mut k) } != ERROR_SUCCESS {
         return;
     }
-    // Setara buffer statis names[MAXV][260] dan data[MAXV][1024] di sumber C.
     const MAXV: usize = 64;
     let mut entries: Vec<(Vec<u16>, Vec<u16>)> = Vec::new();
     let mut i: u32 = 0;
@@ -225,7 +235,7 @@ fn run_key(root: HKEY, wow: REG_SAM_FLAGS, approved_sub: &str, once: bool) {
         }
         if once {
             if name.starts_with('*') {
-                continue; // khusus Safe Mode
+                continue; // Safe Mode only
             }
             let deferred = name.starts_with('!');
             if !deferred {
@@ -244,8 +254,8 @@ fn run_key(root: HKEY, wow: REG_SAM_FLAGS, approved_sub: &str, once: bool) {
     }
 }
 
-/// Setara `RunFolder` (baris 136–155): berkas di folder Startup yang disetujui (`StartupFolder`).
-/// Direktori, berkas tersembunyi, dan berkas sistem dilewati; `desktop.ini` dan `AetherRS.lnk` juga.
+/// Files in the Startup folder that are allowed (`StartupFolder`). Folders, hidden files and system files are
+/// skipped, and so are `desktop.ini` and `AetherRS.lnk`.
 fn run_folder(csidl: u32) {
     let mut buf = [0u16; 260];
     let hr = unsafe { SHGetFolderPathW(None, csidl as i32, None, SHGFP_TYPE_CURRENT.0 as u32, &mut buf) };
@@ -295,7 +305,6 @@ fn run_folder(csidl: u32) {
     }
 }
 
-/// Setara `RunStartupItems` (baris 157–165): urutan pemanggilan sama dengan sumber C.
 fn run_startup_items() {
     run_key(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "Run", false);
     run_key(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "Run32", false);
@@ -305,7 +314,7 @@ fn run_startup_items() {
     run_folder(CSIDL_STARTUP);
 }
 
-/// Pembungkus `FindWindowW(kelas, NULL)`: `Some` bila jendela dengan kelas itu ditemukan.
+/// `FindWindowW(class, NULL)`: `Some` when a window of that class exists.
 fn find_window(class: &str) -> Option<HWND> {
     let cls = to_wide_z(class);
     match unsafe { FindWindowW(pcw(&cls), PCWSTR::null()) } {
@@ -314,7 +323,7 @@ fn find_window(class: &str) -> Option<HWND> {
     }
 }
 
-/// Setara `ExplorerIsShell` (baris 167–184): apakah jendela desktop (shell) dimiliki `explorer.exe`.
+/// Does the desktop (shell) window belong to `explorer.exe`?
 fn explorer_is_shell() -> bool {
     let sw = unsafe { GetShellWindow() };
     if sw.0.is_null() {
@@ -341,8 +350,8 @@ fn explorer_is_shell() -> bool {
     r
 }
 
-/// Setara `StartShell` (baris 186–200): menjalankan `"<aethershell.exe>" --shell` dengan folder program sebagai cwd.
-/// Mengembalikan handle proses bila berhasil; gagal dicatat ke log.
+/// Runs `"<aethershell.exe>" --shell` with the program folder as its working folder. Gives the process handle; a
+/// failure is logged.
 fn start_shell() -> Option<HANDLE> {
     let dir = exe_dir();
     let exe = dir.join("aethershell.exe");
@@ -357,8 +366,8 @@ fn start_shell() -> Option<HANDLE> {
     }
 }
 
-/// Setara `AdoptRunningShell` (baris 204–212): shell yang sudah berjalan diawasi, tidak dijalankan ulang.
-/// Tanpa ini instans kedua langsung keluar lewat mutex dengan kode 0 dan terbaca sebagai "ditutup pengguna".
+/// A shell that is already running is watched, not started again. Without this the second instance would leave
+/// through the mutex with code 0, which reads as "closed by the user".
 fn adopt_running_shell() -> Option<HANDLE> {
     let w = find_window(SHELL_CLASS)?;
     let mut pid: u32 = 0;
@@ -366,7 +375,7 @@ fn adopt_running_shell() -> Option<HANDLE> {
     if tid == 0 || pid == 0 {
         return None;
     }
-    let access = PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0 | PROCESS_QUERY_LIMITED_INFORMATION.0);
+    let access = PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0 | PROCESS_QUERY_INFORMATION.0 | PROCESS_VM_READ.0 | PROCESS_TERMINATE.0);
     match unsafe { OpenProcess(access, false, pid) } {
         Ok(p) => {
             log(&format!("watching the shell that is already running (pid {})", pid));
@@ -376,8 +385,8 @@ fn adopt_running_shell() -> Option<HANDLE> {
     }
 }
 
-/// Pulihkan jendela tersembunyi dari `vdesk-hidden.txt` (`RestoreHiddenWindows`, aetherboot.c 217–244).
-/// Baris rusak dilewati (sama dengan VdRecover); berkas dihapus setelah dibaca.
+/// Brings back the windows hidden by virtual desktops, from `vdesk-hidden.txt`. Broken lines are skipped; the file is
+/// deleted after reading.
 fn restore_hidden_windows() {
     use std::io::Read;
     let path = exe_dir().join("vdesk-hidden.txt");
@@ -386,7 +395,7 @@ fn restore_hidden_windows() {
         Err(_) => return,
     };
     let mut data: Vec<u8> = Vec::new();
-    // Batas 16 KB seperti ReadFile di sumber C; bila baca gagal, anggap 0 byte.
+    // At most 16 KB; a failed read counts as 0 bytes.
     if file.take(16 * 1024).read_to_end(&mut data).is_err() {
         data.clear();
     }
@@ -408,7 +417,7 @@ fn restore_hidden_windows() {
                 }
             }
         } else {
-            // Baris rusak: lewati sampai setelah '\n' berikutnya; berhenti bila tidak ada lagi.
+            // Broken line: skip past the next '\n'; stop when there is none.
             match cur.iter().position(|&b| b == b'\n') {
                 Some(k) => cur = &cur[k + 1..],
                 None => break,
@@ -418,7 +427,7 @@ fn restore_hidden_windows() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// Direktori Windows (`GetWindowsDirectoryW`); kosong bila gagal.
+/// The Windows folder; empty on failure.
 fn windows_dir() -> String {
     let mut buf = [0u16; 260];
     let n = unsafe { GetWindowsDirectoryW(Some(&mut buf[..])) } as usize;
@@ -428,7 +437,7 @@ fn windows_dir() -> String {
     from_wide(&buf[..n.min(buf.len())])
 }
 
-/// Handle SYNCHRONIZE untuk proses `pid` (setara `OpenProcess(SYNCHRONIZE, FALSE, pid)`); `None` bila pid 0 atau gagal.
+/// A SYNCHRONIZE handle for process `pid`; `None` when pid is 0 or on failure.
 fn open_sync(pid: u32) -> Option<HANDLE> {
     if pid == 0 {
         return None;
@@ -438,26 +447,28 @@ fn open_sync(pid: u32) -> Option<HANDLE> {
     r.ok()
 }
 
-/// Jalankan Explorer sebagai shell cadangan (`StartExplorer`, aetherboot.c 246–286).
-/// Menulis `HKCU\...\Winlogon\Shell` (dihapus lalu dipulihkan): JANGAN dijalankan.
+/// Starts Explorer as the fallback shell. This writes `HKCU\...\Winlogon\Shell` (deleted, then restored): NEVER run
+/// it from a test.
 fn start_explorer(why: &str) {
     let shutting_down = unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) };
     if shutting_down != 0 {
         return;
     }
     restore_hidden_windows();
+    aether_rs::handlers::give_back(); // also after a crash, when the shell could not do it itself
     // The AetherRS UWP host can leave its hidden Explorer as the shell (switch to regular Windows). A second
     // explorer.exe would only open a File Explorer window.
     if explorer_is_shell() {
         log(&format!("Explorer is already the shell; not started again ({why})"));
         return;
     }
-    // Diagnosis (2026-11-15, Explorer hidup tanpa taskbar): catat keadaan jendela shell sebelum Explorer dijalankan.
+    // For the log (Explorer has been seen alive without a taskbar): the state of the shell windows before Explorer
+    // starts.
     let shell_w = unsafe { GetShellWindow() };
     let sw = if shell_w.0.is_null() {
-        "kosong"
+        "none"
     } else if explorer_is_shell() {
-        "milik explorer"
+        "belongs to explorer"
     } else {
         "belongs to another process"
     };
@@ -467,14 +478,15 @@ fn start_explorer(why: &str) {
         sw
     ));
     let ex = format!("{}\\explorer.exe", windows_dir());
-    // Simpan nilai Shell asli ke ShellPending sebelum dihapus, agar bisa dipulihkan (lihat aether-startup.ps1).
+    // Keeps the original Shell value in ShellPending before deleting it, so that it can be restored (see
+    // aether-startup.ps1).
     let saved = reg::get_string(WINLOGON, "Shell");
     let mut had = false;
-    // PORT: tanpa WINLOGON_WRITE_ENABLED, blok ini dilewati: Winlogon\Shell dan ShellPending tidak disentuh.
+    // Without WINLOGON_WRITE_ENABLED this block is skipped: Winlogon\Shell and ShellPending stay untouched.
     if let Some(value) = saved.as_deref().filter(|_| WINLOGON_WRITE_ENABLED) {
         had = reg::set_string(OUR_KEY, "ShellPending", value);
         if had {
-            // PORT: menulis Winlogon\Shell, JANGAN dijalankan
+            // Writes Winlogon\Shell: NEVER run this from a test.
             del_value(WINLOGON, "Shell");
         }
     }
@@ -511,7 +523,7 @@ fn start_explorer(why: &str) {
     }
     del_value(OUR_KEY, "ShellPending");
     let value = saved.unwrap_or_default();
-    // PORT: menulis Winlogon\Shell, JANGAN dijalankan
+    // Writes Winlogon\Shell: NEVER run this from a test.
     if WINLOGON_WRITE_ENABLED && reg::set_string(WINLOGON, "Shell", &value) {
         let tray = if find_window(TRAY_CLASS).is_some() {
             "present"
@@ -526,9 +538,9 @@ fn start_explorer(why: &str) {
     }
 }
 
-/// Deploy sedang berjalan: `HKCU\Software\AetherRS\Updating` != 0, atau berkas `updating.flag` di folder exe
-/// yang umurnya < 5 menit. 2026-11-19: nilai registri yang ditulis deploy dari sesi agen tidak terlihat oleh
-/// aetherboot (selalu terbaca 0, lihat boot.log "shell berakhir ... Updating=0"), jadi berkas dipakai juga.
+/// An update is being installed: `HKCU\Software\AetherRS\Updating` is not 0, or `updating.flag` in the program folder
+/// is less than 5 minutes old. The file is needed because a registry value written by a deploy from another session
+/// is not always visible here (it kept reading 0).
 fn updating() -> bool {
     if reg::our_dword("Updating") != 0 {
         return true;
@@ -540,7 +552,7 @@ fn updating() -> bool {
     }
 }
 
-/// Tunggu selagi deploy berjalan (`WaitWhileUpdating`, aetherboot.c 288–291).
+/// Waits while an update is being installed.
 fn wait_while_updating() {
     let mut i: u32 = 0;
     while i < 400 && updating() {
@@ -549,17 +561,17 @@ fn wait_while_updating() {
     }
 }
 
-/// Buka target `OpenAfterSwitch` setelah beralih ke Explorer (`OpenAfterSwitch`, aetherboot.c 295–307).
+/// Opens the `OpenAfterSwitch` target after switching to Explorer.
 fn open_after_switch() {
     let Some(target) = reg::get_string(OUR_KEY, "OpenAfterSwitch") else {
         return;
     };
     del_value(OUR_KEY, "OpenAfterSwitch");
-    // Hanya awalan ms-settings: dan shell:AppsFolder\ yang diterima (tanpa membedakan huruf besar-kecil).
+    // Only targets that start with ms-settings: or shell:AppsFolder\ are accepted (case is ignored).
     let starts_with_ci =
         |p: &str| target.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
     if !starts_with_ci("ms-settings:") && !starts_with_ci("shell:AppsFolder\\") {
-        log(&format!("OpenAfterSwitch diabaikan: {}", target));
+        log(&format!("OpenAfterSwitch ignored: {}", target));
         return;
     }
     let mut i: u32 = 0;
@@ -587,12 +599,18 @@ fn open_after_switch() {
     ));
 }
 
-/// Pindah dari Explorer ke AetherRS penuh (`SwitchFromExplorer`, aetherboot.c 311–346).
-/// Mengembalikan `true` bila Explorer keluar; bila gagal, shell AetherRS sebelumnya dijalankan lagi.
-fn switch_from_explorer() -> bool {
+/// Switches from Explorer to AetherRS completely. `true` when Explorer has left; otherwise the earlier AetherRS shell
+/// is started again.
+///
+/// `keep`: the shell runs beside Explorer and stays open; it becomes the desktop once Explorer has gone.
+fn switch_from_explorer(keep: bool) -> bool {
     let msg = find_window(SHELL_CLASS);
     let had_aether = msg.is_some();
-    if let Some(m) = msg {
+    let keep = msg.filter(|_| keep);
+    if let Some(m) = keep {
+        // SAFETY: our own window; the shell gives Explorer its taskbar settings back, which must be done before it ends.
+        unsafe { SendMessageTimeoutW(m, WM_W12_TAKEOVER, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 5000, None) };
+    } else if let Some(m) = msg {
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(m, Some(&mut pid as *mut u32)) };
         let p = open_sync(pid);
@@ -616,7 +634,8 @@ fn switch_from_explorer() -> bool {
     // Dismiss cloaked/prelaunched UWP splash frames (e.g. SystemSettings) before Explorer tears
     // down its immersive shell and drops DWM_CLOAKED_SHELL.
     aether_rs::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
-    if let Some(tray) = find_window(TRAY_CLASS) {
+    // AetherRS has a window of this class as well: only the one of Explorer is meant.
+    if let Some(tray) = window_of(TRAY_CLASS, epid) {
         unsafe {
             let _ = PostMessageW(Some(tray), MSG_SWITCH, WPARAM(0), LPARAM(0));
         }
@@ -643,10 +662,18 @@ fn switch_from_explorer() -> bool {
     }
     if gone {
         log("switched to AetherRS only: Explorer has exited");
+        explorer_left();
+        if let Some(m) = keep {
+            // SAFETY: our own window. Posted: becoming the desktop needs calls that a sent message does not allow.
+            let _ = unsafe { PostMessageW(Some(m), WM_W12_TAKEOVER, WPARAM(2), LPARAM(0)) };
+        }
         return true;
     }
     log("switching to AetherRS only FAILED: Explorer did not exit within 25 s");
-    if had_aether {
+    if let Some(m) = keep {
+        // SAFETY: as above.
+        let _ = unsafe { PostMessageW(Some(m), WM_W12_TAKEOVER, WPARAM(3), LPARAM(0)) };
+    } else if had_aether {
         let dir = exe_dir();
         let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
         let cmd = format!("\"{}\"", shell_s);
@@ -659,10 +686,85 @@ fn switch_from_explorer() -> bool {
     false
 }
 
-/// PID Explorer yang memegang desktop sebelum peralihan (diisi `switch_from_explorer`).
+/// The top window of a class that belongs to a process.
+fn window_of(class: &str, pid: u32) -> Option<HWND> {
+    let cls = to_wide_z(class);
+    let mut after = None;
+    // Few windows share such a class; the limit only guards against a list that changes meanwhile.
+    for _ in 0..32 {
+        // SAFETY: the text lives for the call; `after` is a window or nothing.
+        let h = unsafe { FindWindowExW(None, after, pcw(&cls), PCWSTR::null()) }.ok().filter(|h| !h.0.is_null())?;
+        let mut p = 0u32;
+        // SAFETY: `p` lives for the call.
+        unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+        if p == pid {
+            return Some(h);
+        }
+        after = Some(h);
+    }
+    None
+}
+
+/// Started by the sign-in task, before Explorer opens the startup programs: AetherRS appears beside Explorer, Explorer
+/// opens the programs behind it, then it goes. `false` = nothing to do here, the `Run` entry decides.
+fn sign_in_early() -> bool {
+    // The ways back to Windows' own desktop: Safe Mode, and holding Shift while signing in, which also makes Windows
+    // leave out the startup programs.
+    // SAFETY: plain questions to Windows.
+    let plain = || unsafe { GetSystemMetrics(SM_CLEANBOOT) != 0 || GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 };
+    // "Start with Windows" and Windows' own list of startup apps switch the `Run` entry; the task obeys it.
+    let Some(run) = reg::get_string(RUN, "AetherRS").filter(|r| !r.trim().is_empty() && approved("Run", "AetherRS")) else {
+        log("sign-in task: Start with Windows is off");
+        return false;
+    };
+    // SAFETY: a plain question to Windows.
+    let tick = || unsafe { GetTickCount64() };
+    let from = tick();
+    // Explorer needs a moment for its desktop and taskbar.
+    loop {
+        // Asked again and again: people press the key a moment after they have signed in.
+        if plain() {
+            log("sign-in task: Safe Mode or Shift; Windows' own desktop stays");
+            return false;
+        }
+        if explorer_is_shell() && find_window(TRAY_CLASS).is_some() {
+            break;
+        }
+        if tick() - from > 120_000 {
+            log("sign-in task: Explorer did not appear within 2 minutes");
+            return false;
+        }
+        // SAFETY: waits only.
+        unsafe { Sleep(50) };
+    }
+    if !start_shell_beside() {
+        return false;
+    }
+    log(&format!("sign-in task: AetherRS starts beside Explorer, {} ms after Explorer was awaited", tick() - from));
+    // Set to run beside Windows: that was all.
+    run.to_ascii_lowercase().contains("aetherboot.exe")
+}
+
+fn start_shell_beside() -> bool {
+    let dir = exe_dir();
+    let exe = dir.join("aethershell.exe").to_string_lossy().into_owned();
+    match create_process(Some(&exe), &format!("\"{exe}\""), Some(&dir)) {
+        // SAFETY: our own handle, closed once.
+        Ok(h) => drop(unsafe { CloseHandle(h) }),
+        Err(e) => {
+            log(&format!("aethershell.exe could not be started beside Explorer ({e})"));
+            return false;
+        }
+    }
+    true
+}
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// The Explorer process that held the desktop before the switch (set by `switch_from_explorer`).
 static OLD_EXPLORER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Tutup semua jendela File Explorer (`CabinetWClass`) dengan WM_CLOSE. Mengembalikan jumlahnya.
+/// Closes every File Explorer window (`CabinetWClass`) with WM_CLOSE and gives their number.
 fn close_cabinet_windows() -> u32 {
     let cls = to_wide_z("CabinetWClass");
     let mut n = 0u32;
@@ -684,10 +786,16 @@ fn close_cabinet_windows() -> u32 {
     n
 }
 
-/// Pembersihan setelah peralihan (2026-11-18). Explorer kadang melepas desktop tetapi prosesnya tetap hidup
-/// (ratusan MB). Setelah 20 dtk proses itu dihentikan bila bukan lagi shell. Winlogon (AutoRestartShell) lalu
-/// menyalakan Explorer baru yang tidak bisa menjadi shell (desktop dipegang AetherRS) dan hanya membuka jendela
-/// File Explorer; jendela itu ditutup selama 40 dtk, sehingga proses penggantinya keluar sendiri.
+/// For the folder windows Windows opens by itself after this, see `files::takeover`.
+fn explorer_left() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    reg::set_string(OUR_KEY, aether_rs::files::takeover::EXPLORER_LEFT, &now.to_string());
+}
+
+/// Clean-up after the switch. Explorer sometimes gives up the desktop but its process stays (hundreds of MB). After
+/// 20 s it is ended if it is no longer the shell. Winlogon (AutoRestartShell) then starts a new Explorer that can't
+/// become the shell, because AetherRS holds the desktop, and only opens a File Explorer window; such windows are
+/// closed for 40 s, so that this process leaves by itself.
 fn explorer_cleanup() {
     let pid = OLD_EXPLORER_PID.load(std::sync::atomic::Ordering::Relaxed);
     if pid == 0 {
@@ -695,7 +803,7 @@ fn explorer_cleanup() {
     }
     let access = PROCESS_ACCESS_RIGHTS(SYNCHRONIZE.0 | PROCESS_TERMINATE.0);
     let Ok(h) = (unsafe { OpenProcess(access, false, pid) }) else {
-        return; // sudah keluar
+        return; // has left already
     };
     let exited = unsafe { WaitForSingleObject(h, 20_000) } == WAIT_OBJECT_0;
     if exited {
@@ -716,6 +824,7 @@ fn explorer_cleanup() {
     unsafe {
         let _ = CloseHandle(h);
     }
+    explorer_left();
     log(&format!("cleanup: the old Explorer (pid {pid}) did not exit within 20 s, stopped: {ok}"));
     let mut closed = 0u32;
     for _ in 0..40 {
@@ -729,8 +838,8 @@ fn explorer_cleanup() {
     log(&format!("cleanup done: {closed} replaced File Explorer windows closed"));
 }
 
-/// Ada jendela app UWP (bingkai `ApplicationFrameWindow` milik ApplicationFrameHost) yang terlihat dan tidak
-/// di-cloak DWM. App yang diminimalkan tetap dihitung; app yang ditutup/ditangguhkan tidak.
+/// A UWP app window (an `ApplicationFrameWindow` of ApplicationFrameHost) that is visible and not cloaked by DWM.
+/// Minimized apps count; closed or suspended ones don't.
 fn uwp_windows_open() -> bool {
     let cls = to_wide_z("ApplicationFrameWindow");
     let mut after: Option<HWND> = None;
@@ -760,16 +869,16 @@ fn uwp_windows_open() -> bool {
     false
 }
 
-/// Explorer sementara untuk app UWP (2026-11-18, permintaan pengguna). Explorer dijalankan sebagai shell,
-/// target dibuka, AetherRS berjalan dalam mode biasa di atasnya. Setelah tidak ada jendela app UWP selama 20 dtk
-/// (atau app tidak pernah muncul dalam 60 dtk), Explorer diganti lagi oleh AetherRS penuh.
-/// true = sudah kembali ke mode shell penuh (pemanggil menjalankan aethershell --shell).
+/// Explorer for a while, for UWP apps. Explorer starts as the shell, the target opens, and AetherRS runs on top in
+/// normal mode. When no UWP window has been open for 20 s (or the app never appeared within 60 s), AetherRS takes
+/// over completely again. true = back in full shell mode (the caller starts aethershell --shell).
 fn temp_explorer_session() -> bool {
     start_explorer("temporary, for Store apps");
     open_after_switch();
     let dir = exe_dir();
     let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
-    // AetherRS biasa di atas Explorer, setelah taskbar Explorer siap (start_explorer sudah menunggunya).
+    // AetherRS in normal mode on top of Explorer, once Explorer's taskbar is ready (start_explorer has waited for
+    // it).
     unsafe { Sleep(1500) };
     if find_window(SHELL_CLASS).is_none() {
         let cmd = format!("\"{}\"", shell_s);
@@ -811,14 +920,198 @@ fn temp_explorer_session() -> bool {
         "temporary Explorer: {} -> back to AetherRS only",
         if seen { "all Store apps are closed" } else { "no Store app appeared within 60 s" }
     ));
-    if !switch_from_explorer() {
+    if !switch_from_explorer(false) {
         return false;
     }
     let _ = std::thread::Builder::new().name("w12-expclean".into()).spawn(explorer_cleanup);
     true
 }
 
-/// Titik masuk (`wWinMain`, aetherboot.c 348–415): peluncur login untuk mode shell penuh.
+/// Waits until the shell has ended. A shell that no longer answers is ended here, so the loop in `main` starts it
+/// again the way it does after a crash.
+fn look_after(p: HANDLE, started: u64) {
+    let mut w = Watch::default();
+    // Time with and without sleep: the difference is how long the PC slept.
+    let now = || {
+        let mut awake = 0u64;
+        // SAFETY: `awake` lives for the call.
+        unsafe {
+            let _ = QueryUnbiasedInterruptTime(&mut awake);
+            (GetTickCount64(), awake / 10_000)
+        }
+    };
+    let mut last = now();
+    loop {
+        // SAFETY: `p` stays open until `main` closes it.
+        if unsafe { WaitForSingleObject(p, w.wait_ms()) } != WAIT_TIMEOUT {
+            return;
+        }
+        if go_back_asked() {
+            // Pressed before the shell had its window.
+            // SAFETY: our own shell, opened with the right to end it.
+            let _ = unsafe { TerminateProcess(p, FROZEN) };
+            return;
+        }
+        let seen = match find_window(SHELL_CLASS) {
+            None => Seen::Missing,
+            Some(h) if answers(h) => Seen::Answers,
+            Some(_) => Seen::Silent,
+        };
+        let t = now();
+        let (gap, awake) = (t.0.saturating_sub(last.0), t.1.saturating_sub(last.1));
+        last = t;
+        if !w.look(seen, gap, gap.saturating_sub(awake), t.0.saturating_sub(started)) {
+            continue;
+        }
+        // SAFETY: a plain question to Windows.
+        if updating() || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+            continue;
+        }
+        log(&if seen == Seen::Missing {
+            "the shell never got ready; starting it again".to_string()
+        } else {
+            format!("the shell has not answered for {} s; starting it again", w.silent_ms() / 1000)
+        });
+        keep_picture(p);
+        // SAFETY: our own shell, opened with the right to end it.
+        if let Err(e) = unsafe { TerminateProcess(p, FROZEN) } {
+            log(&format!("the frozen shell could not be ended: {e}"));
+        }
+        // SAFETY: as above. If it could not be ended, this waits as it always did.
+        let _ = unsafe { WaitForSingleObject(p, INFINITE) };
+        return;
+    }
+}
+
+/// Ctrl+Alt+Shift+Backspace brings Windows back, whatever state the desktop is in. It lives here and not in the shell,
+/// so it also works when the shell is frozen. Only for this session: the next sign-in is AetherRS again.
+fn listen_for_emergency() {
+    let listen = || {
+        const ID: i32 = 1;
+        // SAFETY: a shortcut and a message loop of this thread; `m` lives for each call.
+        unsafe {
+            if let Err(e) = RegisterHotKey(None, ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_BACK.0)) {
+                log(&format!("the emergency shortcut is not available: {e}"));
+                return;
+            }
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                let on = aether_core::ini::IniStore::new().get("shell", "emergencykey").unwrap_or_default();
+                if m.message != WM_HOTKEY || on.trim() == "0" || updating() {
+                    continue;
+                }
+                log("the emergency shortcut was pressed: Windows takes over");
+                GO_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
+                end_shell();
+            }
+        }
+    };
+    let _ = std::thread::Builder::new().name("w12-emergency".into()).stack_size(256 * 1024).spawn(listen);
+}
+
+/// What every thread of the frozen shell was doing, as a small file that stays on this PC (`logs\\frozen.dmp`). Without
+/// it the reason for a frozen or grey screen can't be found afterwards. Only the last one is kept.
+fn keep_picture(p: HANDLE) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::System::Diagnostics::Debug::{MiniDumpWithThreadInfo, MiniDumpWriteDump};
+    use windows::Win32::System::Threading::GetProcessId;
+    let dir = exe_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(f) = std::fs::File::create(dir.join("frozen.dmp")) else { return };
+    // SAFETY: our own shell and our own file, both open until the call returns.
+    let r = unsafe { MiniDumpWriteDump(p, GetProcessId(p), HANDLE(f.as_raw_handle()), MiniDumpWithThreadInfo, None, None, None) };
+    log(&match r {
+        Ok(()) => "what the shell was doing is kept in logs\\frozen.dmp".to_string(),
+        Err(e) => format!("what the shell was doing could not be kept: {e}"),
+    });
+}
+
+/// Ends the shell at once; `look_after` notices it.
+fn end_shell() {
+    let Some(h) = find_window(SHELL_CLASS) else { return };
+    let mut pid = 0;
+    // SAFETY: the process that owns our own shell window, opened with the right to end it and closed again.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(p, FROZEN);
+            let _ = CloseHandle(p);
+        }
+    }
+}
+
+/// How a shell ends that was frozen.
+const FROZEN: u32 = 0xAE00_0001;
+
+/// Windows starts the programs of the sign-in itself and is only then replaced. It writes down when it is done; if that
+/// can't be read, 20 seconds have to do.
+///
+/// `early`: AetherRS is on the screen already and nobody waits, but Windows has not even begun yet.
+///
+/// `false`: they are still being started after a very long time, so Explorer has to stay.
+fn wait_for_startup_programs(early: bool) -> bool {
+    // Nothing is open, but it is not certain that this was all; or Windows' notes can't be read.
+    let unclear_ms: u64 = if early { 240_000 } else { 20_000 };
+    // Something is open.
+    let open_ms: u64 = if early { 900_000 } else { 120_000 };
+    // SAFETY: a plain question to Windows.
+    let tick = || unsafe { GetTickCount64() };
+    let from = tick();
+    if store_programs_at_startup() {
+        let ms = if early { 45_000 } else { 20_000 };
+        log(&format!("sign-in: apps from the Store start with Windows; waiting at least {} s", ms / 1000));
+        unsafe { Sleep(ms) };
+    }
+    // What lies in the Startup folders comes last and is not written down.
+    let quiet = if startup_folder_used() { 6_000 } else { 3_000 };
+    loop {
+        unsafe { Sleep(500) };
+        let gone = tick() - from;
+        let now = startup_log(quiet, STARTUP_LOG_MS).map(|l| startup(&l, quiet));
+        match now {
+            Some(Startup::Done) => {
+                log(&format!("sign-in: Windows has started its programs; switching after {gone} ms"));
+                return true;
+            }
+            Some(Startup::Open) if gone >= open_ms => {
+                log(&format!("sign-in: Windows is still starting programs after {} s; Explorer stays, so none is lost", gone / 1000));
+                return false;
+            }
+            Some(Startup::Unclear) | None if gone >= unclear_ms => {
+                log(&format!("sign-in: nothing more to wait for after {} s ({now:?})", gone / 1000));
+                return true;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn startup_folder_used() -> bool {
+    [CSIDL_STARTUP, CSIDL_COMMON_STARTUP].iter().any(|id| {
+        let mut buf = [0u16; 260];
+        // SAFETY: the buffer has the size the function expects.
+        if unsafe { SHGetFolderPathW(None, *id as i32, None, SHGFP_TYPE_CURRENT.0 as u32, &mut buf) }.is_err() {
+            return false;
+        }
+        std::fs::read_dir(PathBuf::from(from_wide(&buf))).is_ok_and(|d| {
+            d.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                !n.eq_ignore_ascii_case("desktop.ini") && approved("StartupFolder", &n)
+            })
+        })
+    })
+}
+
+/// Whether an app from the Store is switched on under Startup apps (2 = by the user, 4 = by a policy).
+fn store_programs_at_startup() -> bool {
+    const APPS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+    reg::subkeys(APPS).iter().any(|app| {
+        reg::subkeys(&format!("{APPS}\\{app}"))
+            .iter()
+            .any(|task| matches!(reg::get_dword(&format!("{APPS}\\{app}\\{task}"), "State"), Some(2 | 4)))
+    })
+}
+
 fn main() {
     aether_rs::crash::install_crash_hook("aetherboot");
     let name = to_wide_z(MUTEX_NAME);
@@ -827,7 +1120,7 @@ fn main() {
     if last == ERROR_ALREADY_EXISTS {
         return;
     }
-    // boot.log dibatasi 256 KB; berkas yang lebih besar dihapus sebelum dipakai (sama dengan sumber C).
+    // boot.log is limited to 256 KB; a larger file is deleted before use.
     let boot_log = boot_log_path();
     if let Ok(md) = std::fs::metadata(&boot_log) {
         if md.len() > 256 * 1024 {
@@ -840,7 +1133,7 @@ fn main() {
         let _ = std::env::set_current_dir(profile);
     }
     if WINLOGON_WRITE_ENABLED && reg::our_dword("ShellTestOnce") != 0 {
-        // PORT: menulis Winlogon\Shell, JANGAN dijalankan
+        // Writes Winlogon\Shell: NEVER run this from a test.
         del_value(WINLOGON, "Shell");
         del_value(OUR_KEY, "ShellTestOnce");
         log("one-time test: per-user Shell value removed; the next sign-in uses Explorer");
@@ -851,12 +1144,25 @@ fn main() {
         .collect();
     let cmd = args.join(" ");
     let sw = cmd.contains("--switch");
-    // --login (Run HKCU saat sign-in): beri Explorer waktu menjalankan aplikasi Startup sebelum diganti AetherRS.
-    if sw && cmd.contains("--login") && explorer_is_shell() {
-        log("sign-in: waiting 20 s before switching to AetherRS only");
-        unsafe { Sleep(20_000) };
+    del_value(OUR_KEY, aether_rs::addons::PAUSED);
+    let mut early = false;
+    // --login (Run in HKCU at sign-in): give Explorer time to start the Startup programs before AetherRS replaces it.
+    if cmd.contains("--task") {
+        early = sign_in_early();
+        if !early {
+            return;
+        }
+        if !wait_for_startup_programs(true) {
+            return; // AetherRS stays beside Explorer for this session
+        }
+    } else if sw && cmd.contains("--login") && explorer_is_shell() {
+        if !wait_for_startup_programs(false) {
+            log("sign-in: starting AetherRS beside Explorer");
+            start_shell_beside();
+            return;
+        }
     }
-    if sw && explorer_is_shell() && !switch_from_explorer() {
+    if sw && explorer_is_shell() && !switch_from_explorer(early) {
         return;
     }
     if sw && OLD_EXPLORER_PID.load(std::sync::atomic::Ordering::Relaxed) != 0 {
@@ -866,27 +1172,33 @@ fn main() {
         log("Explorer is the shell already; aetherboot stops");
         return;
     }
-    let mut startup_done = sw || cmd.contains("--no-startup");
+    let mut started_programs = sw || cmd.contains("--no-startup");
     log(&format!(
         "starting shell mode{}",
-        if startup_done {
+        if started_programs {
             " (without Startup apps: switched during a session)"
         } else {
             ""
         }
     ));
+    listen_for_emergency();
     let mut restarts: u32 = 0;
+    let mut replaced = false;
     let mut window_start: u64 = unsafe { GetTickCount64() };
     loop {
         wait_while_updating();
+        if go_back_asked() {
+            start_explorer("the emergency shortcut was pressed");
+            break;
+        }
         let mut shell_proc = adopt_running_shell();
         if shell_proc.is_none() {
-            // PORT: deviasi dari C (2026-11-14). AetherRS masuk mode shell hanya bila Progman tidak ada
-            // (core_c4b.rs, `progman_absent`). Restart setelah deploy bisa jatuh ke Explorer yang masih hidup;
-            // tanpa langkah ini shell berjalan tanpa mode shell dan stopHosts tidak pernah jalan.
+            // AetherRS only enters shell mode when there is no Progman (core_c4b.rs, `progman_absent`). A restart
+            // after an update can meet an Explorer that is still alive; without this step the shell would run without
+            // shell mode and stopHosts would never run.
             if explorer_is_shell() {
                 log("Explorer still owns the desktop while the shell restarts; closing Explorer first");
-                if !switch_from_explorer() {
+                if !switch_from_explorer(false) {
                     log("Explorer has not exited; the shell starts, probably without shell mode");
                 }
             }
@@ -897,8 +1209,8 @@ fn main() {
             break;
         };
         let shell_started: u64 = unsafe { GetTickCount64() };
-        if !startup_done {
-            startup_done = true;
+        if !started_programs {
+            started_programs = true;
             let mut i: u32 = 0;
             while i < 75 && find_window(SHELL_CLASS).is_none() {
                 unsafe { Sleep(200) };
@@ -913,20 +1225,43 @@ fn main() {
                 i += 1;
             }
         }
+        // Windows can be quicker than the new shell and start its own desktop in the moment between the two. Then
+        // both would be there. Explorer goes, and AetherRS becomes the only desktop without starting again.
+        if std::mem::take(&mut replaced) {
+            let mut i: u32 = 0;
+            while i < 30 && !explorer_is_shell() {
+                unsafe { Sleep(200) };
+                i += 1;
+            }
+            if explorer_is_shell() {
+                log("Explorer came back while the shell started again; closing it");
+                if switch_from_explorer(true) {
+                    let _ = std::thread::Builder::new().name("w12-expclean".into()).spawn(explorer_cleanup);
+                }
+            }
+        }
         // Compact freed heap segments before blocking on WaitForSingleObject without spiking Memory Compression.
         unsafe {
             if let Ok(heap) = GetProcessHeap() {
                 let _ = HeapCompact(heap, HEAP_FLAGS(0));
             }
         }
-        let _ = unsafe { WaitForSingleObject(p, INFINITE) };
-        // Dibaca SEGERA: deploy memasang file dalam < 1 dtk lalu menghapus penanda; dulu dibaca setelah Sleep(500)
-        // dan sering sudah 0, sehingga deploy terbaca "ditutup pengguna" dan Explorer dijalankan (2026-11-19).
+        look_after(p, shell_started);
+        // Read RIGHT AWAY: a deploy installs its files in under 1 s and then removes the marker. Read after a pause,
+        // it was often gone, the update looked like "closed by the user", and Explorer was started.
         let upd_at_exit = updating();
         let mut code: u32 = 0;
         let _ = unsafe { GetExitCodeProcess(p, &mut code) };
         let _ = unsafe { CloseHandle(p) };
-        unsafe { Sleep(500) };
+        // Windows starts Explorer when the desktop is gone. After a freeze or a crash the shell should be back first.
+        // The installer has put a new version in place and asked the old one to end: no reason to wait either.
+        let new_version = reg::our_dword(aether_rs::installer::NEW_VERSION) != 0;
+        if new_version {
+            del_value(OUR_KEY, aether_rs::installer::NEW_VERSION);
+            log("the new version takes over");
+        } else if code == 0 {
+            unsafe { Sleep(500) };
+        }
         let shutting_down = unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) };
         if shutting_down != 0 {
             break;
@@ -939,6 +1274,10 @@ fn main() {
             reg::our_dword("Updating"),
             upd_at_exit || updating()
         ));
+        if new_version && code == 0 {
+            replaced = true;
+            continue;
+        }
         if code == 0 {
             if reg::our_dword("StopRequested") != 0 {
                 del_value(OUR_KEY, "StopRequested");
@@ -958,13 +1297,12 @@ fn main() {
                 if temp_explorer_session() {
                     restarts = 0;
                     window_start = unsafe { GetTickCount64() };
-                    continue; // kembali ke mode shell penuh: loop menjalankan aethershell --shell
+                    continue; // back in full shell mode: the loop starts aethershell --shell
                 }
-                break; // tetap di Explorer (peralihan balik gagal atau sesi berakhir)
+                break; // stays in Explorer (switching back failed or the session ended)
             }
-            // 2026-11-18: deploy di mode shell pernah berakhir dengan Explorer cadangan karena shell baru keluar
-            // dengan kode 0 beberapa detik setelah dijalankan. Keluar secepat itu bukan penutupan oleh pengguna:
-            // diperlakukan seperti crash (dijalankan ulang, maks 3 kali per 2 menit).
+            // A shell that ends within seconds of its start was not closed by the user, even with code 0: it is
+            // treated like a crash (started again, at most 3 times in 2 minutes).
             if alive_ms >= 20_000 {
                 start_explorer("AetherRS was closed by the user");
                 open_after_switch();
@@ -973,17 +1311,27 @@ fn main() {
             log(&format!("shell exited with code 0 after {alive_ms} ms (too soon); treated as a failed start"));
         }
         log(&format!("shell exited, code=0x{:08X} after {} ms", code, alive_ms));
+        if go_back_asked() {
+            continue; // the loop begins with it
+        }
         let now = unsafe { GetTickCount64() };
         if now.saturating_sub(window_start) > 120_000 {
             restarts = 0;
             window_start = unsafe { GetTickCount64() };
         }
         restarts += 1;
+        replaced = true;
+        if restarts == 2 {
+            // Twice in a row: whatever other programs show rests, in case one of them is the reason.
+            log("add-ons rest until the next sign-in");
+            reg::set_our_dword(aether_rs::addons::PAUSED, 1);
+        }
         if restarts > 3 {
             start_explorer("the shell crashed more than 3 times in 2 minutes");
             break;
         }
-        unsafe { Sleep(1500) };
+        // Again and again: give the PC a moment.
+        unsafe { Sleep(if restarts == 1 { 50 } else { 1500 }) };
     }
     if let Ok(h) = mtx {
         unsafe {
