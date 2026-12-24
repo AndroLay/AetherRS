@@ -1,3 +1,6 @@
+# Notes, design work, patches and test PCs of this computer: never published
+/local/
+
 # Cargo build output & packaged releases
 /target/
 /dist/

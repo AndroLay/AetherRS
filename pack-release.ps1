@@ -1,5 +1,5 @@
 # pack-release.ps1 - package AetherRS binary-only release into dist\ (.exe, scripts, LICENSE, SHA256).
-# Source files (.rs) and internal docs (docs/port/) are never included.
+# Source files (.rs) are never included.
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ".\pack-release.ps1" -Version 0.1.0
@@ -29,7 +29,10 @@ if ($Build) {
     }
 }
 
-$bins = @('aethershell.exe', 'aetherfiles.exe', 'aetherboot.exe', 'aethergov.exe', 'aetherguard.exe')
+# The same programs as the installer: its list is the only one to keep up to date.
+$list = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $proj 'src\installer\mod.rs')), '(?s)const PAYLOAD_EXES: &\[&str\] = &\[(.*?)\];').Groups[1].Value
+$bins = @([regex]::Matches($list, '"([\w-]+\.exe)"') | ForEach-Object { $_.Groups[1].Value })
+if ($bins.Count -lt 10) { throw 'The list of programs was not found in src\installer\mod.rs.' }
 $relDir = Join-Path $proj 'target\release'
 foreach ($b in $bins) {
     $p = Join-Path $relDir $b
@@ -45,6 +48,9 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 # Copy only release binaries and user scripts (no source code).
 foreach ($b in $bins) {
     Copy-Item -LiteralPath (Join-Path $relDir $b) -Destination (Join-Path $stageDir $b) -Force
+}
+foreach ($d in @('lang', 'data')) {
+    Copy-Item -LiteralPath (Join-Path $proj $d) -Destination (Join-Path $stageDir $d) -Recurse -Force
 }
 foreach ($f in @('LICENSE', 'CHANGELOG.md', 'aether-files-assoc.ps1', 'uninstall-aetherrs.ps1')) {
     $src = Join-Path $proj $f
@@ -63,7 +69,8 @@ foreach ($b in $bins) {
     $h = (Get-FileHash -LiteralPath (Join-Path $stageDir $b) -Algorithm SHA256).Hash.ToLowerInvariant()
     $lines.Add("$h  $b")
 }
-$lines | Set-Content -LiteralPath $sumPath -Encoding ASCII
+# Unix line ends, so `sha256sum -c` accepts the file.
+(($lines -join "`n") + "`n") | Set-Content -NoNewline -LiteralPath $sumPath -Encoding ASCII
 
 # Clean up staging folder so dist\ only contains the archive and checksums.
 Remove-Item -LiteralPath $stageDir -Recurse -Force

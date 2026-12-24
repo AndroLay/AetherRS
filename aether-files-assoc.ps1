@@ -1,12 +1,11 @@
-# File Explorer: asosiasi folder ke aetherfiles.exe (build Rust, install\aetherfiles.exe). Hanya HKCU; tidak menyentuh cabang mesin.
-# Salinan untuk repo Rust (2026-11-18) dari Pictures\AetherRS\aether-files-assoc.ps1; satu-satunya beda: lokasi exe.
-# Tujuan: folder yang dibuka aplikasi lain lewat ShellExecute (mis. tautan folder, 'Buka folder') masuk ke aetherfiles,
-# bukan explorer.exe, sehingga di mode shell Explorer tidak ikut menyala. Panggilan langsung ke explorer.exe tidak tertangkap.
-#   -Action Enable  : cadangkan nilai HKCU yang sudah ada (sekali saja), lalu set command Folder, Directory, dan Drive
-#                     ke "<folder skrip>\aetherfiles.exe" "%1". Tanpa nilai DelegateExecute.
-#   -Action Disable : pulihkan cadangan; tanpa cadangan hanya hapus command yang sama dengan nilai AetherRS.
-#   -Action Status  : cetak nilai HKCU dan nilai gabungan HKCR (hanya baca).
-# Agen tidak menjalankan Enable; hanya pengguna yang memutuskan. uninstall-aetherrs.ps1 memanggil Disable.
+# Opens folders in AetherRS File Explorer. Only HKCU is changed, never the settings for all users.
+# Folders that other programs open through ShellExecute (a folder link, "Open folder") then go to aetherfiles instead
+# of explorer.exe, so that Explorer doesn't start in shell mode. Direct calls of explorer.exe are not caught.
+#   -Action Enable  : keeps the current HKCU values (once), then sets the command of Folder, Directory and Drive to
+#                     "<script folder>\aetherfiles.exe" "%1", without a DelegateExecute value.
+#   -Action Disable : restores those values; without them it only removes commands that are AetherRS's own.
+#   -Action Status  : prints the HKCU values and the merged HKCR values (only reads).
+# uninstall-aetherrs.ps1 calls Disable.
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Enable', 'Disable', 'Status')]
@@ -31,7 +30,7 @@ function Remove-IfEmpty([string]$path) {
 
 function Enable-FilesAssoc {
     if (-not (Test-Path -LiteralPath $exe)) {
-        throw "aetherfiles.exe tidak ada di $dir. Pasang dulu lewat deploy-aetherrs.ps1."
+        throw "aetherfiles.exe is not in $dir. Install it first with deploy-aetherrs.ps1."
     }
     if (-not (Test-Path -LiteralPath $backupKey)) {
         New-Item -Path $backupKey -Force | Out-Null
@@ -49,7 +48,7 @@ function Enable-FilesAssoc {
         New-Item -Path $key -Force | Out-Null
         Set-Item -LiteralPath $key -Value $command
     }
-    Write-Output "Asosiasi folder diaktifkan: $command"
+    Write-Output "Folders now open in AetherRS: $command"
 }
 
 function Disable-FilesAssoc {
@@ -74,21 +73,21 @@ function Disable-FilesAssoc {
     }
     if ($hasBackup) { Remove-Item -LiteralPath $backupKey -Recurse -Force }
     Remove-IfEmpty 'HKCU:\Software\AetherRS'
-    Write-Output 'Asosiasi folder dinonaktifkan (cadangan dipulihkan).'
+    Write-Output 'Folders open as before (the earlier values were restored).'
 }
 
 function Show-FilesAssoc {
-    $state = if (Test-Path -LiteralPath $exe) { 'ada' } else { 'tidak ada' }
+    $state = if (Test-Path -LiteralPath $exe) { 'yes' } else { 'no' }
     Write-Output "aetherfiles.exe: $state ($dir)"
-    $bk = if (Test-Path -LiteralPath $backupKey) { 'ada' } else { 'tidak ada' }
-    Write-Output "Cadangan: $bk"
+    $bk = if (Test-Path -LiteralPath $backupKey) { 'yes' } else { 'no' }
+    Write-Output "Backup: $bk"
     foreach ($cls in $classes) {
         $key = Get-CommandKey $cls
-        $user = if (Test-Path -LiteralPath $key) { [string](Get-Item -LiteralPath $key).GetValue('') } else { '(tidak ada)' }
+        $user = if (Test-Path -LiteralPath $key) { [string](Get-Item -LiteralPath $key).GetValue('') } else { '(none)' }
         $merged = $null
         $hkcr = "Registry::HKEY_CLASSES_ROOT\$cls\shell\open\command"
         if (Test-Path -LiteralPath $hkcr) { $merged = [string](Get-Item -LiteralPath $hkcr).GetValue('') }
-        if ($null -eq $merged) { $merged = '(tidak ada)' }
+        if ($null -eq $merged) { $merged = '(none)' }
         Write-Output "$cls HKCU: $user"
         Write-Output "$cls HKCR: $merged"
     }

@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Mute media during smoke test and restore afterwards (per docs/HANDOFF.md).
+# Mute media during smoke test and restore afterwards.
 $regKey = 'HKCU:\Software\AetherRS'
 $hadMute = $null -ne (Get-ItemProperty -LiteralPath $regKey -Name MediaMuted -ErrorAction SilentlyContinue)
 if (-not (Test-Path $regKey)) { New-Item $regKey -Force | Out-Null }

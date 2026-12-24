@@ -30,12 +30,12 @@ $newFiles  = Join-Path $src 'aetherfiles.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
 # AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
-$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aetherrecorder.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe', 'aether.exe')
+$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aetherrecorder.exe', 'aetherwall.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe', 'aether.exe')
 $ourKey    = 'HKCU:\Software\AetherRS'
 $stage     = 'init'
 # Full shell mode: aetherboot.exe is the login shell and launches "aethershell.exe --shell".
-$pasangPrefix = [System.IO.Path]::GetFullPath($dir).TrimEnd('\') + '\'
-$shellMode = @(Get-CimInstance Win32_Process -Filter "Name='aetherboot.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+$installPrefix = [System.IO.Path]::GetFullPath($dir).TrimEnd('\') + '\'
+$shellMode = @(Get-CimInstance Win32_Process -Filter "Name='aetherboot.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 
 # Deploy marker: registry + install\updating.flag (aetherboot checks both as fallback).
 $updFlag = Join-Path $dir 'updating.flag'
@@ -52,13 +52,13 @@ function Clear-Updating {
 Add-Type -Name Native -Namespace W12 -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);'
 
 function Get-AetherRS {
-    # Only processes from this Rust install directory ($pasangPrefix).
-    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) })
+    # Only processes from this Rust install directory ($installPrefix).
+    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) })
 }
 
 function Get-AetherRSForeign {
     # AetherRS processes (shell, guard, boot) NOT from this install directory.
-    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe' OR Name='aetherboot.exe'" | Where-Object { -not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase)) })
+    @(Get-CimInstance Win32_Process -Filter "Name='aethershell.exe' OR Name='aetherguard.exe' OR Name='aetherboot.exe'" | Where-Object { -not ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)) })
 }
 
 function Wait-Until([scriptblock]$cond, [int]$maxMs) {
@@ -138,11 +138,11 @@ try {
     # 3. Stop the running shell gracefully via --exit (never force-killed).
     $stage = 'stop-shell'
     $legacyBoot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
         $_.Name -like '*boot.exe' -and $_.Name -ne 'aetherboot.exe'
     })
     $legacyShell = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
         $_.Name -like '*shell.exe' -and $_.Name -ne 'aethershell.exe'
     })
     $wasLegacyFullShell = ($legacyBoot.Count -gt 0)
@@ -153,7 +153,7 @@ try {
         if (-not $p.WaitForExit(15000)) { throw 'Previous shell --exit did not finish within 15 seconds.' }
         if (-not (Wait-Until {
             @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($pasangPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
                 (($_.Name -like '*shell.exe' -and $_.Name -ne 'aethershell.exe') -or ($_.Name -like '*boot.exe' -and $_.Name -ne 'aetherboot.exe'))
             }).Count -eq 0
         } 20000)) {
