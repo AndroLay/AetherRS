@@ -8,6 +8,7 @@ members = [
     "crates/aether-tz",
     "crates/aether-ical",
     "crates/aether-widget-sdk",
+    "crates/aether-zip",
     "apps/aether-island-ctl",
 ]
 default-members = [
@@ -19,12 +20,13 @@ default-members = [
     "crates/aether-tz",
     "crates/aether-ical",
     "crates/aether-widget-sdk",
+    "crates/aether-zip",
     "apps/aether-island-ctl",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -42,13 +44,20 @@ aether-island-sdk = { path = "crates/aether-island-sdk" }
 aether-theme = { path = "crates/aether-theme" }
 aether-text = { path = "crates/aether-text" }
 aether-tz = { path = "crates/aether-tz" }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_System_Memory", "Win32_UI_Shell"] } # Notepad
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_System_Memory", "Win32_UI_Shell", "Win32_Storage_Xps"] } # Notepad
 aether-ical = { path = "crates/aether-ical" }
 aether-widget-sdk = { path = "crates/aether-widget-sdk" }
+aether-zip = { path = "crates/aether-zip" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
+    "ApplicationModel_Core",
+    "Management_Deployment",
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
     "Devices_Geolocation",
     "Devices_Radios",
+    "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "UI",
     "UI_Notifications",
     "UI_Notifications_Management",
@@ -70,6 +79,7 @@ windows = { version = "0.61", features = [
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",
     "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -91,6 +101,7 @@ windows = { version = "0.61", features = [
     "Win32_System_StationsAndDesktops",
     "Win32_System_TaskScheduler",
     "Win32_System_Time",
+    "Win32_System_EventLog",
     "Win32_System_WindowsProgramming",
     "Win32_System_Wmi",
     "Win32_UI_Accessibility",
@@ -110,6 +121,7 @@ windows = { version = "0.61", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinHttp",
+    "Win32_Security_Cryptography",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
@@ -144,7 +156,7 @@ windows-core = "0.61"
 # Asynchronous operations and lists used by the winget interface (src/updates); same versions as inside windows 0.61.3.
 windows-future = "0.2"
 windows-collections = "0.2"
-# Tipe Vector2/Matrix3x2 untuk API D2D (versi sama dengan dependensi crate windows 0.61.3).
+# Vector2/Matrix3x2 for the Direct2D API (the same version that windows 0.61.3 depends on).
 windows-numerics = "0.2"
 
 # Test builds: file and line in a backtrace, nothing more. Every test is a program of its own that holds all of

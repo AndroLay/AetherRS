@@ -4,6 +4,156 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25 (beta)
+
+### Files, media, and tools
+- **Compress and extract right in File Explorer**, also several files at once: ZIP, TAR.ZST (the fastest), TAR.XZ (the smallest), and RAR when WinRAR is installed. A folder of 1.1 GB became a ZIP in about 3 seconds; WinRAR took 18 seconds and Windows 71 on the same PC. Esc stops it.
+- **The Registry Editor looks and works like the one of Windows**: tree, address bar, menus, the same keys, and *Find Next* through the whole registry. New: *Find All*, and Ctrl+Z takes every change back.
+- **Media Player** keeps playing smoothly while a menu is open or the window moves, scales the picture more sharply, and has the keys of mpv.
+- **Installed apps** in Settings lists everything on this PC with its size and removes it with its own uninstaller.
+- **Disk Cleanup measures folders about five times faster** and counts everything instead of stopping at a limit. Temporary files of the last 24 hours stay, and the report says what was really deleted and how much room is free now.
+- **Google Calendar**: make, change, and delete events in the calendar of the taskbar, also ones that repeat. Long events are shown on each of their days, and times stay right when summer time begins or ends.
+
+### Start and taskbar
+- **Tasks and recent files of an app** are in its right-click menu in Start and on the taskbar, for example a new private window.
+- **Edit the taskbar** is in every right-click menu of the taskbar and the dock. The top bar has a height of its own.
+- **The window with the hidden icons stays open** while the menu of an icon is open.
+- **Start opens more smoothly.**
+
+### Your settings
+- **They belong to one Windows account on one PC.** When the folder of AetherRS is copied to another account or shared by several, each account gets its own settings, and nothing is mixed.
+- **Restoring a backup is safe**: a damaged one changes nothing, and the settings you had before are kept.
+
+### Arranging, Settings, and the notch
+- **Edit mode shows the whole desktop.** It becomes a little smaller and moves up, and all tools are below it, with two clear buttons: *Widgets* and *Taskbar*.
+- **Top bar and dock**: Start, search, and task view stay in the dock below. The bar at the top names the active app at its left and has its menu.
+- **Corners as you like them**, from square to very round, for the taskbar on its own as well.
+- **Choose Wi-Fi, Bluetooth devices, VPN, and the sound output right in Settings**, in the page itself: signal, password, forget, pair, remove.
+- **Every tile of Quick Settings has its page in AetherRS Settings** and opens it there: display, sound, hotspot, accessibility, battery, and more. Links of other programs to Windows' pages lead there too; this can be switched off.
+- **Date and time** has a page: time zone, 12 or 24 hours, first day of the week, automatic or set by hand.
+- **The notch has three shapes**: island, notch, and drawer. A new page shows downloads with speed, progress, and where they come from, and the greeting has its own place beside the music.
+- **Another language is there at once**, also in Settings while it is open.
+
+### Notepad
+- **Never writes over somebody else's changes.** When a file was changed by another program or on another PC, Notepad loads it again, or asks if you typed something as well.
+- **Preview** shows pictures of this PC and colors in code; pictures on the internet are not loaded. *Table of contents* jumps to a heading.
+- **Print** and **Save as PDF**.
+
+### Security and updates
+- **Warnings of Microsoft Defender always arrive**, also when Windows itself shows none.
+- **An update is only started when it matches the checksum** that was published with it.
+- **A running AetherRS is replaced at once** by a new version, without signing out.
+
+### Live wallpaper and Quick Settings
+- **A live wallpaper of our own**: northern lights, a sky that follows the clock, slow waves, or a video of yours without its sound. Off at first; switch: Settings > Background. It stands still for games and full screen, under large windows, when the screen is locked or off, and on battery. It is a program of its own (`aetherwall.exe`) and steps aside for Wallpaper Engine, Lively, and others.
+- **Quick Settings is a third lower and does everything itself.** Hold or right-click a tile for its page: dark mode, night light with a schedule, airplane mode, hotspot, battery and power, microphone and location. Only connecting a wireless display still opens a window of Windows.
+- **Bluetooth** lists what is connected, what was paired before, and new devices nearby, now also Low Energy ones such as mice and watches. **VPN** connections can be added, signed in to, and removed there.
+- **Changing between light and dark fades** instead of flickering. Night light fades as well, comes back after sleep, and takes over when it is switched on in Windows.
+
+### Taskbar
+- **The taskbar can hide itself**: always, or only while the active window is in its way. Touch the edge of the screen to bring it back; it also comes out when a program wants attention. Nothing runs while it waits. Switch: Settings > Taskbar > Hide the taskbar.
+
+### Updates of your apps
+- **Much faster downloads.** AetherRS downloads the installers itself instead of through Windows' delivery service. One app of 187 MB came with 1.3 MB/s before; the same file comes with 8.5 MB/s on the same line. The row shows the speed.
+- **A paused download goes on where it stopped**, also after a broken connection, or when Settings or the PC was closed. Apps from the Microsoft Store are still downloaded by Windows.
+- **An X cancels** a download or a paused update and removes what was downloaded. An installer that is running already is never stopped halfway.
+- **The next app downloads while one is being installed.**
+- Every file is checked against the catalog twice before it is started, as before.
+
+### Task Manager
+- **Far more programs have their icon**: services and helpers that run for Windows or an administrator, apps of the Store, and helpers without an icon of their own, which show that of their program. They have their full name now, too. What really has none gets a small sign instead of an empty window.
+
+### Games
+- **Win+G starts Game Bar** when it is installed; before, AetherRS always said that it isn't. In a virtual PC without a graphics card its panel did not appear, so please tell us if it does on yours.
+
+### For developers
+- **A new compiler or tool is found at once.** When `PATH` or another environment variable changes, programs and terminals opened from AetherRS get it right away. Before, they kept the old ones until you signed in again.
+- **System Tools > Environment** shows your variables and those of the whole PC. The folders of `PATH` are listed one by one: add, move, change, and remove them, and see which are missing or there twice. Every change is saved first and can be undone.
+- **Developer tools** shows which Python, Node.js, compiler, and so on Windows takes when there are several, and its version, without starting any of them.
+- **27 more of Windows' own tools** in System Tools, such as Resource Monitor, Certificates, Remote Desktop, Group Policy, and Windows features. What your Windows doesn't have isn't shown.
+
+### Windows, disk, and registry
+- **Arranging windows automatically keeps its order.** Windows no longer change places when another one comes to the front. Choose between all the same size, one large window, and side by side, and how much space is between them. Drag a window onto another to swap them, or drag the edge of the large one. Dialogs, minimized windows, and programs with a place of their own are left out. Two new shortcuts: make a window the large one, and leave a window out.
+- **Disk map > Duplicates** finds files of 1 MB or more that are there more than once, compared byte by byte. Folders of Windows and of programs are left out. Copies go to the Recycle Bin, and one of each always stays.
+- **Registry > Before and after** shows what a program changed: remember, install, compare. It works across a restart and changes nothing.
+- **Windows starts its Settings by itself every 75 minutes.** AetherRS no longer starts Explorer for that; only when somebody clicked or pressed Enter shortly before. If Settings shows no window, it is opened again.
+
+### Settings and themes
+- **About 45 settings of Windows without a detour**: a new page *Mouse & keyboard*, and more under Accessibility, Privacy, Performance, and Windows & shortcuts. Among them some that Windows itself hides, such as making the window under the pointer active.
+- **All settings of Windows**: searching in AetherRS Settings now finds everything Windows has, by its name in your language, and opens the right page.
+- **Theme packs** (`.aetherpack`) bring their own icons and mouse pointers. They are only data: nothing in them is ever started, and nothing is written into Windows. [How to make one](docs/THEMES.md)
+- **Alt+Tab: Right reel**, the reel on the other side.
+- **Rainmeter**: a skin as large as the screen no longer hides the taskbar.
+
+### Clock, new from the ground up
+- **One way to set every time**: hours, minutes, and seconds as cells. Click one and type, or use the arrows or the mouse wheel. Focus, rest, timers, and alarms all work like this.
+- **Focus sessions** have a rest, a long rest, and rounds, each with a length of your own down to the second, and go on by themselves if you like. The notch, the taskbar, the widget, and Clock now show and control the same session; it goes on when Clock is closed.
+- **Timers** ring until you answer, with *Stop* and *5 more minutes*, in Clock and in the notch. Used timers stay in the list; click a name to change it.
+- **Alarms** can ring on chosen days. They ring with Clock closed as well, also after a restart.
+- **World clock**: search 34,000 cities, with summer time from Windows, the difference to here, and day or night.
+- **Five ringtones**, a sound of your own (WAV), and a volume.
+- **Stopwatch**: the quickest and the slowest lap stand out; Space starts and pauses, L takes a lap.
+
+### Lighter apps
+- **Calculator, Clock, Sound Recorder, Camera, Disk Cleanup, System Tools, File Search, and the copy window** keep the picture of their window only while they draw. When nothing moves for a moment, it is given back: up to 8 MB for a window that fills the screen.
+
+### Languages
+- **More of AetherRS speaks your language**: almost 950 more texts in Task Manager, Notepad, Media Player, Photos, File Explorer messages, the notch, widgets, Start, and the taskbar's tooltips, in all six translations.
+- **Task Manager, File Explorer, and Notepad change their language at once** when you choose another one in Settings, also while they are open. Task Manager follows a new theme and accent color the same way.
+- Messages that begin with a name, such as "Word is using it", are translated too.
+
+### Take part
+- **All comments and names in the code are in English**, so that everybody can read them.
+- **Guides for everybody who wants to help**: [translating](docs/TRANSLATING.md), [themes](docs/THEMES.md), [add-ons](docs/ADDONS.md), and a new [guide for contributors](CONTRIBUTING.md).
+- A new translation can be chosen in Settings as soon as its file is in the folder `lang`.
+
+### Safer and faster
+- **A frozen desktop comes back by itself.** If the taskbar and desktop stop answering for 10 seconds, AetherRS starts them again. Not after the PC woke up, and not while the whole PC is busy.
+- **The desktop appears sooner after signing in.** AetherRS waits until Windows has started your programs, instead of always 20 seconds.
+- **When something fails, AetherRS says why and what helps.** A program that ends with an error before its window appears, and a setup that fails, show a message in plain words with the error code.
+- **Folders and unknown files that other programs open** go straight to File Explorer and Open with, without Windows' Explorer in between. Switch: Settings > File Explorer > Open folders from other apps. Another file manager you chose stays in charge.
+- **AetherRS is on the screen right after signing in.** The installer sets up a task for it. Explorer opens your startup programs behind it and then leaves; the taskbar stays open meanwhile.
+- **Files and shortcuts on the desktop are visible** when AetherRS runs without Explorer. They were there and could be clicked, but were never drawn.
+- Programs that send widgets or news to the notch: one that stays silent no longer holds up the others, and without a list of who may send, nobody may.
+- The taskbar no longer reads its settings and looks for screens each time it is arranged.
+
+- **An emergency shortcut: Ctrl+Alt+Shift+Backspace** brings the Windows desktop back until you sign in again, even when AetherRS is stuck. Switch: Settings > Home.
+
+- **A program that stops with an error is named in the notch**, with what may help. Before, it just disappeared.
+- **Add-ons: choose where each program may appear**: everywhere, only in the notch, only on the desktop, or nowhere.
+- **The installer makes a restore point** when Windows keeps them, together with the one question for an administrator it asks anyway, and says so when it could not. Its last page names the emergency shortcut.
+- When the desktop froze and was started again, what it was doing is kept in a file on this PC, so the reason can be found.
+- App updates try again when the Windows Package Manager is not ready yet.
+- **Alt+Tab shows windows arranged side by side as one card in every style**, not only in Previews: with live previews in the reel and the carousel, and as a small picture of the layout among the icons and in the list. A short Alt+Tab now really goes to the other window when the one in front belongs to a group.
+- **Movements follow the screen**: the taskbar, panels, notch, menus, Alt+Tab, and the shelf draw one picture for every frame, on 60 as on 240 Hz. Before, a Windows timer allowed 100 at most and missed some. The same goes for windows that are snapped, for pop-ups, and for the side bar of File Explorer.
+- **Alt+Tab opens faster**: its blurred background is stretched while drawing instead of being computed for every pixel first, it is no longer made again for every frame, and large icons are read beside.
+- **Start opens without holding up the taskbar.** Icons are read in the background, and the first ones are kept for the next time.
+- Changing something on the taskbar no longer reads every icon, the wallpaper, and the calendar again.
+- Registry Editor: importing a file that deletes a key and makes it again keeps all of its values; a change that fails half way is taken back; keys Windows needs can't be deleted as a whole.
+- Services: how a service starts can't be changed for those Windows can't do without.
+- Settings no longer closes when it is minimized while a message is showing, and Task Manager and Open with no longer close in a very low window.
+
+### For everyone
+- **Screen readers can read and use AetherRS**: Settings, the installer, Task Manager, Calculator, Clock, Disk Cleanup, System Tools, and the other apps say what is on them and can be operated. It costs nothing while no screen reader runs.
+- **Wallpaper programs work without Explorer**: AetherRS answers the questions that Windows' Explorer answers otherwise.
+- The System card in the notch shows how warm the PC is, when the PC tells.
+- Messages in Settings are in plain words, and about 340 texts were translated into six languages.
+
+### A sharper look
+- **Text is sharp in every AetherRS app**, drawn the same way as in Settings, and the colors of windows, cards, and buttons follow your theme and accent color.
+- **Scrolling keeps up with the screen**, also at 120 Hz and more, in all apps including Task Manager.
+- **Settings has nine entries instead of nineteen.** Related pages are together, one click further in, with a button to go back.
+- The calendar widget starts on the right side, so it no longer lies on top of desktop icons.
+
+### System Tools
+- **Event Viewer shows when things happened**: a line of bars above the list; a click goes to the most serious event of that time.
+- **Registry Editor reads and writes .reg files.** Before a file is read in, you see what it would change, and Undo takes all of it back at once.
+- **Disk Cleanup shows what grew** since an earlier look at the same drive, and every list can be saved as a table.
+- **Services, Event Viewer, and Registry Editor are new**: search, plain descriptions, and changes that can be undone. What Windows can't do without is protected.
+- **Control Panel has a page of its own** with everything in one place.
+- Device Manager and Disk Management are Windows' own again; ours could only show lists.
+- Settings: on a small window the list of pages can be scrolled and no longer covers the box below it.
+
 ### Make it your own
 - **Settings > Windows & shortcuts**: your own keys for 14 actions and 5 programs, actions for the corners of the screen, automatic arranging of windows, and dimming windows in the background.
 - **Apps can have their own place.** Arrange a window as you like, right-click its app on the taskbar, and choose Always open like this.
@@ -12,6 +162,15 @@ All notable changes to **AetherRS** are documented in this file.
 - **The taskbar on every screen.** Panels open on the screen that was clicked.
 - **Disk Cleanup has a map of the disk** that shows what takes up the room. It only reads.
 - What is switched off has no window, timer, or hook.
+
+### Arrange the taskbar itself
+- **Edit desktop now includes the taskbar.** Drag its parts along it, off it, or from the shelf onto it; everything moves aside while you drag. Also from the menu of the taskbar and from Settings > Taskbar.
+- **More things for the taskbar**: music, the next event, focus timer, network speed, Recycle Bin, show desktop, spaces, and lines. Volume, network, battery, and the others can be taken off as well.
+- **Thickness, length, and side** of the taskbar, on the shelf and in Settings. Themes include them.
+- **The taskbar can stand at the left or right side of the screen**, in every style except Top bar and dock. Panels, tips, and menus open next to it, and other programs are told where it is.
+- **A second taskbar** at any free edge, for whatever you drag onto it. Empty it isn't shown.
+- Many open apps move closer together instead of reaching over the end of the taskbar.
+- Undo, redo, and cancel cover the taskbar and the widgets together.
 
 ### Taskbar models
 - **The taskbar can be at the top of the screen**, in every style. Start, panels, tips, the notch, and widgets follow it, and other programs are told where it is.

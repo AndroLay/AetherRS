@@ -4,30 +4,31 @@ version = 4
 
 [[package]]
 name = "aether-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aether-theme",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
 name = "aether-ical"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "aether-island-ctl"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aether-island-sdk",
 ]
 
 [[package]]
 name = "aether-island-sdk"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "aether-rs"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aether-core",
  "aether-ical",
@@ -36,6 +37,7 @@ dependencies = [
  "aether-theme",
  "aether-tz",
  "aether-widget-sdk",
+ "aether-zip",
  "windows",
  "windows-collections",
  "windows-core",
@@ -46,19 +48,35 @@ dependencies = [
 
 [[package]]
 name = "aether-text"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "aether-theme"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "aether-tz"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "aether-widget-sdk"
-version = "0.5.0"
+version = "0.6.0"
+
+[[package]]
+name = "aether-zip"
+version = "0.6.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "zlib-rs",
+]
 
 [[package]]
 name = "proc-macro2"
@@ -220,3 +238,9 @@ checksum = "b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6"
 dependencies = [
  "windows-link 0.1.3",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"

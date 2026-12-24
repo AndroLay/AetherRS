@@ -1,16 +1,13 @@
-# Getting Support
+# Getting help
 
-Need help with **AetherRS**? Here is the fastest way to get answers:
+| You want to | Go here |
+| :--- | :--- |
+| Get your Windows desktop back | [docs/RECOVERY.md](docs/RECOVERY.md), or hold **Shift** while you sign in |
+| Ask how something works | [Discussions](https://github.com/AndroLay/AetherRS/discussions) |
+| Report something that is broken | [Open an issue](https://github.com/AndroLay/AetherRS/issues/new/choose) |
+| Know if a program works with AetherRS | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) |
+| Report a security problem | [SECURITY.md](SECURITY.md), please not in public |
+| Change or extend AetherRS | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-- **Documentation & Guides**
-  - [README.md](README.md) — Overview, installation, shortcuts, and quick start
-  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modular monorepo & Cargo Workspace guide
-  - [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md) — Aether Island architecture & Named Pipe SDK (`\\.\pipe\aether-island`)
-  - [CONTRIBUTING.md](CONTRIBUTING.md) — Build a single module or write an Aether Island plugin
-- **Bug Reports & Feature Ideas**
-  - Open an issue using our structured forms in [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE).
-- **Security Issues**
-  - Report privately via [SECURITY.md](SECURITY.md) — do not post exploits publicly.
-- **Instant Rollback to Stock Windows**
-  - From **AetherRS Settings > Home**, switch AetherRS **Off** (restores Windows Explorer first).
-  - Or run `.\uninstall-aetherrs.ps1` / `aethersetup.exe --uninstall` for a complete per-user cleanup.
+Everything written down is in [docs/](docs/README.md). A good report says which version you use (*Settings*, bottom left),
+what you did, and what happened instead.
