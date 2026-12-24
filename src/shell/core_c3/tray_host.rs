@@ -1,9 +1,7 @@
-﻿// ---------------------------------------------------------------- ikon tray (notification area) milik AetherRS
-// Sumber: aethershell.cpp:2946-3095 (NID32, TrayRemove, TrayChanged, TrayApply, TrayHostProc, TrayHostCreate,
-// TrayClick, FlyoutLayout). Aplikasi mendaftar ikon lewat Shell_NotifyIcon -> WM_COPYDATA ke "Shell_TrayWnd" milik kita.
+﻿// ---------------------------------------------------------------- AetherRS's own tray icons (notification area)
+// Programs register their icons with Shell_NotifyIcon, which arrives as WM_COPYDATA at our own "Shell_TrayWnd".
 
-/// Sumber: `NID32` (aethershell.cpp:2951). Format tetap di dalam WM_COPYDATA, juga untuk aplikasi 64-bit.
-/// Offset sama dengan C++: tip 24, state 280, info 288, guid 936.
+/// The fixed layout inside WM_COPYDATA, also for 64-bit programs. Offsets: tip 24, state 280, info 288, guid 936.
 #[repr(C)]
 pub struct Nid32 {
     pub cb_size: u32,
@@ -23,7 +21,7 @@ pub struct Nid32 {
     pub balloon_icon: u32,
 }
 
-/// Sumber: `TrayIcon` (aethershell.cpp:2965). C++ memakai array tetap; di sini `Vec` dengan batas `MAX_TRAY`.
+/// At most `MAX_TRAY` entries.
 pub struct TrayIcon {
     pub hwnd: HWND,
     pub uid: u32,
@@ -35,11 +33,11 @@ pub struct TrayIcon {
     pub hicon: HICON,
     pub icon: Icon,
     pub tip: String,
-    /// PID proses pemilik ikon (dari hwnd pengirim), dipakai untuk mencegah ikon ganda.
+    /// The process that owns the icon (from the sender's hwnd), used to avoid duplicate icons.
     pub pid: u32,
 }
 
-/// Sumber: `MAXTRAY` (aethershell.cpp:2966).
+/// Most tray icons kept.
 pub const MAX_TRAY: usize = 64;
 
 pub static TRAY_ICONS: SyncCell<RefCell<Vec<TrayIcon>>> = SyncCell::new(RefCell::new(Vec::new()));
@@ -55,7 +53,7 @@ pub static FLY_BOTTOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static FLY_MAP: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static FLY_TRACKING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Sumber: `TrayRemove` (aethershell.cpp:2973).
+/// Removes one icon.
 pub(crate) fn tray_remove(v: &mut Vec<TrayIcon>, i: usize) {
     let hic = v[i].hicon;
     if !hic.0.is_null() {
@@ -65,7 +63,7 @@ pub(crate) fn tray_remove(v: &mut Vec<TrayIcon>, i: usize) {
     v.remove(i);
 }
 
-/// Sumber: `TrayChanged` (aethershell.cpp:2982).
+/// The icons changed: update flyout and dock.
 fn tray_changed() {
     if FLY_OPEN.get() {
         fly_layout();
@@ -73,13 +71,13 @@ fn tray_changed() {
     }
 }
 
-/// Sumber: `TrayApply` (aethershell.cpp:2987). Memperbarui daftar ikon dari satu pesan Shell_NotifyIcon.
+/// Updates the icons from one Shell_NotifyIcon message.
 fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
     let use_guid = (n.flags & NIF_GUID.0) != 0
         && cb >= std::mem::offset_of!(Nid32, guid) + std::mem::size_of::<GUID>();
     let hw = HWND(n.hwnd as usize as *mut c_void);
     let mut owner_pid: u32 = 0;
-    // SAFETY: hw hanya dipakai untuk membaca PID pemiliknya; hwnd tidak valid menghasilkan 0.
+    // SAFETY: hw is only used to read its owner's PID; an invalid hwnd gives 0.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hw, Some(&mut owner_pid as *mut u32)) };
     let new_tip: String = if n.flags & NIF_TIP.0 != 0 {
         let cap: usize = if cb >= std::mem::offset_of!(Nid32, state) { 128 } else { 64 };
@@ -96,8 +94,8 @@ fn tray_apply(msg: u32, n: &Nid32, cb: usize) {
                 t.hwnd.0 == hw.0 && t.uid == n.uid
             }
         });
-        // Ikon dari proses yang sama dengan tooltip yang sama dianggap pendaftaran ulang (NIM_ADD berulang
-        // dengan hwnd/uid/GUID baru), bukan ikon baru. Tanpa ini ikon menumpuk selama proses itu berjalan.
+        // An icon of the same process with the same tooltip is a new registration (NIM_ADD again with a new
+        // hwnd/uid/GUID), not a new icon. Without this, icons pile up while that process runs.
         if idx.is_none() && msg == NIM_ADD.0 && !new_tip.is_empty() {
             if let Some(k) = v.iter().position(|t| t.pid == owner_pid && t.tip == new_tip) {
                 let t = &mut v[k];
@@ -214,7 +212,7 @@ fn tray_balloon(msg: u32, n: &Nid32, cb: usize) {
     }
 }
 
-/// Sumber: `TrayHostProc` (aethershell.cpp:3020). Menangkap WM_COPYDATA Shell_NotifyIcon dan meneruskannya ke Explorer.
+/// Takes the WM_COPYDATA of Shell_NotifyIcon and passes it on to Explorer.
 pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == super::compat::MSG_NOTIFY_STATE {
         return LRESULT(super::compat::notify_state());
@@ -241,9 +239,9 @@ pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LP
                 return LRESULT(1);
             }
         }
-        // K1/K2 (2026-11-18): tanpa Explorer (mode shell), AetherRS sendiri yang menjawab pesan AppBar (dwData 0,
-        // SHAppBarMessage) dan posisi ikon tray (dwData 3, Shell_NotifyIconGetRect). Dengan Explorer hidup, jawabannya
-        // tetap dari Explorer (diteruskan di atas).
+        // Without Explorer (shell mode), AetherRS answers AppBar messages (dwData 0, SHAppBarMessage) and tray icon
+        // positions (dwData 3, Shell_NotifyIconGetRect) itself. While Explorer runs, the answer comes from Explorer
+        // (passed on above).
         if !fwd {
             if cds.dwData == 0 {
                 return LRESULT(compat_appbar(cds));
@@ -257,9 +255,10 @@ pub unsafe extern "system" fn tray_host_proc(h: HWND, m: u32, wp: WPARAM, lp: LP
     DefWindowProcW(h, m, wp, lp)
 }
 
-// ---------------------------------------------------------------- K1/K2: layanan Shell_TrayWnd tanpa Explorer
+// ---------------------------------------------------------------- what Shell_TrayWnd does without Explorer
 
-/// APPBARDATA versi tetap 32/64-bit yang dikirim shell32 di dalam WM_COPYDATA (handle 32-bit, lParam 32-bit + pad).
+/// The APPBARDATA that shell32 sends inside WM_COPYDATA, the same for 32 and 64 bits (32-bit handle, 32-bit lParam +
+/// padding).
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarData3264 {
@@ -272,7 +271,7 @@ struct AppBarData3264 {
     pad: u32,
 }
 
-/// Bungkus pesan AppBar: data, kode ABM_*, handle memori bersama (diisi balik untuk ABM_GETTASKBARPOS), PID pengirim.
+/// An AppBar message: data, ABM_* code, shared memory handle (filled in for ABM_GETTASKBARPOS), sender's PID.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsg3264 {
@@ -284,7 +283,7 @@ struct AppBarMsg3264 {
     pad3: u32,
 }
 
-/// Bit per jenis pesan yang sudah dicatat sekali ke log (diagnosis tanpa membanjiri boot.log).
+/// One bit per kind of message that has been logged once (so boot.log isn't flooded).
 static COMPAT_LOGGED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
 fn compat_log_once(bit: u32, msg: &str) {
@@ -295,13 +294,13 @@ fn compat_log_once(bit: u32, msg: &str) {
     }
 }
 
-/// Daerah "taskbar" AetherRS: pita di bawah area kerja layar utama. Bila area kerja tidak dikurangi bilah, pita
-/// setinggi 48 px (diskalakan) di tepi bawah.
+/// AetherRS's "taskbar" area: the strip below the main screen's work area. When the bar takes nothing from the work
+/// area, a strip of 48 px (scaled) at the bottom.
 fn compat_taskbar_rect() -> RECT {
     let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     let mut wa = RECT::default();
-    // SAFETY: wa adalah RECT yang ditulis SystemParametersInfoW.
+    // SAFETY: wa is a RECT written by SystemParametersInfoW.
     let ok = unsafe {
         windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
             windows::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
@@ -311,25 +310,32 @@ fn compat_taskbar_rect() -> RECT {
         )
     }
     .is_ok();
+    let [_, over, left, right] = super::core_c2::main_reserved();
+    if left > 0 {
+        return RECT { left: 0, top: 0, right: left, bottom: sh };
+    }
+    if right > 0 {
+        return RECT { left: sw - right, top: 0, right: sw, bottom: sh };
+    }
     if super::core_c2::bar_on_top() {
-        return RECT { left: 0, top: 0, right: sw, bottom: super::core_c2::reserved().0 };
+        return RECT { left: 0, top: 0, right: sw, bottom: over };
     }
     let top = if ok && wa.bottom > 0 && wa.bottom < sh { wa.bottom } else { sh - s(48.0) };
     RECT { left: 0, top, right: sw, bottom: sh }
 }
 
-/// Jawaban SHAppBarMessage. Nilai kembali = hasil SHAppBarMessage di aplikasi pengirim.
+/// The answer to SHAppBarMessage; it becomes that function's result in the calling program.
 unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
     if cds.lpData.is_null() || (cds.cbData as usize) < std::mem::size_of::<AppBarMsg3264>() {
-        compat_log_once(63, &format!("appbar: ukuran data tak dikenal ({} B), diabaikan", cds.cbData));
+        compat_log_once(63, &format!("appbar: unknown data size ({} B), ignored", cds.cbData));
         return 0;
     }
     let am: AppBarMsg3264 = std::ptr::read_unaligned(cds.lpData as *const AppBarMsg3264);
     compat_log_once(am.msg.min(40), &format!("appbar: ABM message {} from pid {} answered by AetherRS", am.msg, am.src_pid));
     match am.msg {
-        // ABM_GETSTATE: selalu di atas, tidak sembunyi otomatis (bilah AetherRS memakan area kerja).
+        // ABM_GETSTATE: always on top, no auto-hide (AetherRS's bar takes work area).
         4 => 2,
-        // ABM_GETTASKBARPOS: tulis rect dan tepi ke memori bersama milik pengirim.
+        // ABM_GETTASKBARPOS: writes rectangle and edge to the caller's shared memory.
         5 => {
             if am.shared == 0 {
                 return 0;
@@ -341,23 +347,30 @@ unsafe fn compat_appbar(cds: &COPYDATASTRUCT) -> isize {
             }
             let mut abd: AppBarData3264 = std::ptr::read_unaligned(pv as *const AppBarData3264);
             abd.rc = compat_taskbar_rect();
-            abd.edge = if super::core_c2::bar_on_top() { 1 } else { 3 }; // ABE_TOP, ABE_BOTTOM
+            // ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM
+            abd.edge = match super::core_c2::bar_side() {
+                1 => 0,
+                2 => 2,
+                _ if super::core_c2::bar_on_top() => 1,
+                _ => 3,
+            };
             std::ptr::write_unaligned(pv as *mut AppBarData3264, abd);
             let _ = windows::Win32::UI::Shell::SHUnlockShared(pv);
             1
         }
-        // ABM_GETAUTOHIDEBAR / ABM_GETAUTOHIDEBAREX: tidak ada bilah sembunyi otomatis.
+        // ABM_GETAUTOHIDEBAR / ABM_GETAUTOHIDEBAREX: there is no auto-hide bar.
         7 | 11 => 0,
-        // ABM_SETAUTOHIDEBAR / EX: ditolak (AetherRS tidak mengelola bilah sembunyi otomatis pihak ketiga).
+        // ABM_SETAUTOHIDEBAR / EX: refused (AetherRS doesn't manage auto-hide bars of other programs).
         8 | 12 => 0,
-        // ABM_NEW, REMOVE, QUERYPOS, SETPOS, ACTIVATE, WINDOWPOSCHANGED, SETSTATE: diterima. Posisi yang diminta
-        // dibiarkan apa adanya (area kerja tidak dikurangi untuk bilah pihak ketiga).
+        // ABM_NEW, REMOVE, QUERYPOS, SETPOS, ACTIVATE, WINDOWPOSCHANGED, SETSTATE: accepted. The position stays as
+        // asked for (the work area isn't made smaller for bars of other programs).
         0 | 1 | 2 | 3 | 6 | 9 | 10 => 1,
         _ => 0,
     }
 }
 
-/// Rect layar ikon tray: sel di flyout bila flyout terbuka, selain itu tombol chevron (^) di bilah.
+/// Where a tray icon is on the screen: its cell in the flyout when that is open, otherwise the chevron (^) on the
+/// bar.
 fn compat_tray_icon_screen_rect(idx: usize) -> Option<RECT> {
     if FLY_OPEN.get() {
         let map = FLY_MAP.borrow();
@@ -378,11 +391,11 @@ fn compat_tray_icon_screen_rect(idx: usize) -> Option<RECT> {
     if !p.shown {
         return None;
     }
-    let l = p.x + it.x as i32;
-    Some(RECT { left: l, top: p.y, right: l + it.w as i32, bottom: p.y + p.ht })
+    Some(super::core_c2::item_rect(it, p))
 }
 
-/// Jawaban Shell_NotifyIconGetRect. Pesan 1 = MAKELONG(kiri, atas), pesan 2 = MAKELONG(kanan, bawah); 0 = gagal.
+/// The answer to Shell_NotifyIconGetRect. Message 1 = MAKELONG(left, top), message 2 = MAKELONG(right, bottom); 0 =
+/// failed.
 unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
     let n = cds.cbData as usize;
     if cds.lpData.is_null() || n < 40 {
@@ -393,7 +406,7 @@ unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
         return 0;
     }
     let which = std::ptr::read_unaligned(p.add(4) as *const u32);
-    // Tata letak: magic, pesan, cbSize, pad, lalu hWnd. hWnd 32-bit (40 B) atau 64-bit (48 B).
+    // Layout: magic, message, cbSize, padding, then hWnd. hWnd has 32 bits (40 B) or 64 bits (48 B).
     let (hwnd, uid, guid) = if n >= 48 {
         (
             std::ptr::read_unaligned(p.add(16) as *const u64) as usize,
@@ -429,7 +442,7 @@ unsafe fn compat_icon_rect(cds: &COPYDATASTRUCT) -> isize {
     }
 }
 
-/// Sumber: `TrayHostCreate` (aethershell.cpp:3043). Jendela penerima Shell_NotifyIcon milik AetherRS.
+/// AetherRS's window that receives Shell_NotifyIcon.
 pub fn tray_host_create() {
     let ex = tray_wnd();
     let mut r = RECT { left: 0, top: 0, right: 1, bottom: 1 };
@@ -462,11 +475,11 @@ pub fn tray_host_create() {
     let _ = unsafe {
         SetWindowPos(host, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
     };
-    // lalu minta semua aplikasi mendaftarkan ulang ikon tray-nya
+    // then ask every program to register its tray icons again
     set_timer(T_TRAYSYNC, 400);
 }
 
-/// Sumber: `TrayClick` (aethershell.cpp:3057). Kirim klik ke aplikasi pemilik ikon sesuai versi NOTIFYICON-nya.
+/// Sends a click to the icon's program, in the form of its NOTIFYICON version.
 fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
     let (hwnd, cb_msg, uid, version) = {
         let v = TRAY_ICONS.borrow();
@@ -480,7 +493,7 @@ fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
     }
-    // agar jendela/menu aplikasi boleh tampil di depan
+    // so that the program's window or menu may come to the front
     let _ = unsafe { AllowSetForegroundWindow(pid) };
     let down: u32 = if mouse_msg == WM_RBUTTONUP {
         WM_RBUTTONDOWN
@@ -519,11 +532,10 @@ fn tray_click(i: usize, mouse_msg: u32, pt: POINT) {
     }
 }
 
-/// Sumber: `FlyoutLayout` (aethershell.cpp:3081). Menyusun ikon yang tampil di flyout beserta ukuran dan posisinya.
+/// Arranges the icons in the flyout and works out its size and position.
 pub fn fly_layout() {
-    // Bar tidak menggambar ikon tray (tidak ada IT_TRAY), jadi flyout ini satu-satunya tempat ikon tray tampil.
-    // Ikon NIS_HIDDEN tetap ditampilkan, tetapi setelah ikon biasa (urutan overflow Windows). Deviasi dari C++
-    // yang hanya menampilkan ikon tidak tersembunyi: tanpa ini ikon tersembunyi tidak tampil di mana pun.
+    // The bar draws no tray icons, so this flyout is the only place for them. NIS_HIDDEN icons are shown too, but
+    // after the normal ones; otherwise they would be nowhere.
     let map: Vec<usize> = {
         let v = TRAY_ICONS.borrow();
         let mut idx: Vec<usize> = v
@@ -532,7 +544,7 @@ pub fn fly_layout() {
             .filter(|(_, t)| t.icon.src.is_some() && unsafe { IsWindow(Some(t.hwnd)) }.as_bool())
             .map(|(i, _)| i)
             .collect();
-        // sort_by_key stabil: ikon biasa (false) lebih dulu, urutan asal dipertahankan di dalam tiap kelompok.
+        // sort_by_key is stable: normal icons (false) first, each group in its own order.
         idx.sort_by_key(|&i| v[i].hidden);
         idx
     };
@@ -557,7 +569,17 @@ pub fn fly_layout() {
     if x < s(6.0) {
         x = s(6.0);
     }
-    let bottom = FLY_BOTTOM.get();
+    let edge = FLY_EDGE.get();
+    let (side, mut bottom) = ((edge - 1).max(0), FLY_BOTTOM.get());
+    let mon = super::monitors::target_monitor().monitor;
+    if side != 0 {
+        // Next to a taskbar that stands, level with the button.
+        let a = FLY_ANCHOR_X.get();
+        x = if side == 1 { a + s(8.0) } else { a - s(8.0) - w };
+        bottom = (bottom + s(8.0) + h / 2).clamp(mon.top + s(6.0) + h, (mon.bottom - s(6.0)).max(mon.top + s(6.0) + h));
+    } else if edge == 1 {
+        bottom = mon.top + super::core_c2::reserved().0 + s(6.0) + h; // below it
+    }
     let top = bottom - h;
     FLY_RECT.set(RECT { left: x, top, right: x + w, bottom });
     FLY_N.set(n);
@@ -576,8 +598,8 @@ pub fn fly_layout() {
     };
 }
 
-/// Geser flyout saat muncul (dipanggil dari anim_step). Sumber: `FlySlideStep` (aethershell.cpp:3098).
-fn fly_slide_step() -> bool {
+/// Slides the flyout in (called from anim_step).
+fn fly_slide_step(dt: f32) -> bool {
     if FLY_SLIDE.get() <= 0.0 {
         return false;
     }
@@ -585,7 +607,7 @@ fn fly_slide_step() -> bool {
         FLY_SLIDE.set(0.0);
         return false;
     }
-    let mut slide = FLY_SLIDE.get() * 0.6;
+    let mut slide = FLY_SLIDE.get() * (1.0 - aether_core::anim::part_in(0.4, dt));
     if slide < 0.5 {
         slide = 0.0;
     }
@@ -605,19 +627,98 @@ fn fly_slide_step() -> bool {
     slide > 0.0
 }
 
-/// Sumber: `FlyoutClose` (aethershell.cpp:3108).
+/// Closes the tray flyout.
 pub fn flyout_close() {
     if !FLY_OPEN.get() {
         return;
     }
     FLY_OPEN.set(false);
+    fly_unhold();
     FLY_HOT.set(-1);
     let _ = unsafe { ShowWindow(FLY.get(), SW_HIDE) };
     tip_hide();
     invalidate_pills(true, false);
 }
 
-/// Sumber: `ToggleTrayFlyout` (aethershell.cpp:3118).
+/// The process whose icon was right-clicked. While it is set, the flyout stays open under the program's menu.
+static FLY_HOLD: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+/// The window that was in front when the menu was asked for.
+static FLY_HOLD_FG: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
+const T_FLY_HOLD: usize = 7;
+
+/// A program shows its icon's menu: the flyout loses the focus but stays, until a click somewhere else.
+fn fly_hold(i: usize) {
+    let hwnd = TRAY_ICONS.borrow().get(i).map(|t| t.hwnd);
+    let Some(hwnd) = hwnd else { return };
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        FLY_HOLD_FG.set(GetForegroundWindow().0 as isize);
+        // Forget the presses up to now.
+        for k in [VK_LBUTTON, VK_RBUTTON, VK_ESCAPE] {
+            GetAsyncKeyState(k.0 as i32);
+        }
+        SetTimer(Some(FLY.get()), T_FLY_HOLD, 30, None);
+    }
+    FLY_HOLD.set(pid);
+}
+
+fn fly_unhold() {
+    if FLY_HOLD.replace(0) != 0 {
+        let _ = unsafe { KillTimer(Some(FLY.get()), T_FLY_HOLD) };
+    }
+}
+
+fn class_is_menu(h: HWND) -> bool {
+    let mut b = [0u16; 16];
+    let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+    String::from_utf16_lossy(&b[..n]) == "#32768"
+}
+
+/// While a program's menu is open: did the user go somewhere else?
+fn fly_hold_step() {
+    let pid = FLY_HOLD.get();
+    if pid == 0 {
+        return;
+    }
+    let pid_of = |h: HWND| {
+        let mut p = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+        p
+    };
+    let ours = std::process::id();
+    let pressed = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } != 0;
+    // Both are always asked, so that no press is left over for the next time.
+    let (left, right, esc) = (pressed(VK_LBUTTON), pressed(VK_RBUTTON), pressed(VK_ESCAPE));
+    if left || right {
+        let mut pt = POINT::default();
+        let at = unsafe {
+            let _ = GetCursorPos(&mut pt);
+            GetAncestor(WindowFromPoint(pt), GA_ROOT)
+        };
+        // The taskbar takes no focus and decides on its own (the arrow closes the flyout).
+        let bar = pid_of(at) == ours && unsafe { GetWindowLongPtrW(at, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0 != 0;
+        if at != FLY.get() && !bar && !class_is_menu(at) && pid_of(at) != pid {
+            flyout_close();
+            return;
+        }
+    }
+    if esc && !unsafe { FindWindowW(w!("#32768"), PCWSTR::null()) }.is_ok_and(|m| unsafe { IsWindowVisible(m) }.as_bool()) {
+        flyout_close();
+        return;
+    }
+    // A choice in the menu opened a real window: make room for it.
+    let fg = unsafe { GetForegroundWindow() };
+    let changed = !fg.is_invalid() && fg != FLY.get() && fg.0 as isize != FLY_HOLD_FG.get();
+    if changed && unsafe { IsWindowVisible(fg) }.as_bool() && unsafe { GetWindowLongPtrW(fg, GWL_STYLE) } as u32 & WS_CAPTION.0 == WS_CAPTION.0 {
+        flyout_close();
+    }
+}
+
+/// The edge of the taskbar it was opened from.
+static FLY_EDGE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+
+/// Opens or closes the tray flyout.
 pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
     let fly = FLY.get();
     if fly.0.is_null() {
@@ -634,14 +735,15 @@ pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
         };
     }
     FLY_ANCHOR_X.set(ax);
+    FLY_EDGE.set(super::core_c2::OPEN_FROM.take().unwrap_or_else(super::core_c2::main_edge));
     FLY_BOTTOM.set(bar_top - s(8.0));
     FLY_HOT.set(-1);
     FLY_OPEN.set(true);
     FLY_SLIDE.set(s(10.0) as f32);
     fly_layout();
     let _ = unsafe { ShowWindow(fly, SW_SHOW) };
-    // Fokus flyout: tanpa fokus, klik di luar tidak menutupnya (WM_ACTIVATE). Bila SetForegroundWindow
-    // gagal, pakai SwitchToThisWindow seperti ActivateWindow (baris ~431). C++ 3130 tidak mengecek hasilnya.
+    // The flyout needs the focus: without it a click outside doesn't close it (WM_ACTIVATE). When SetForegroundWindow
+    // fails, SwitchToThisWindow is used.
     unsafe {
         if !SetForegroundWindow(fly).as_bool() || GetForegroundWindow() != fly {
             SwitchToThisWindow(fly, true);
@@ -653,7 +755,7 @@ pub fn toggle_tray_flyout(ax: i32, bar_top: i32) {
     start_anim();
 }
 
-/// Sumber: `FlyHit` (aethershell.cpp:3137). Mengembalikan indeks sel (-1 bila di luar).
+/// Gives the cell's index (-1 outside).
 fn fly_hit(x: i32, y: i32) -> i32 {
     let cell = s(40.0);
     let pad = s(8.0);
@@ -674,7 +776,7 @@ fn fly_hit(x: i32, y: i32) -> i32 {
     }
 }
 
-/// Sumber: `TipText` (aethershell.cpp:3147). Tooltip flyout di atas sel.
+/// The flyout's tooltip above a cell.
 fn tip_text(msg: &str, cx: i32, top: i32) {
     let tip = TIP.get();
     if tip.0.is_null() || msg.is_empty() {
@@ -703,7 +805,7 @@ fn tip_text(msg: &str, cx: i32, top: i32) {
     }
 }
 
-/// Sumber: `RenderFlyout` (aethershell.cpp:3160). Dipanggil lewat WM_W12_RENDER.
+/// Called through WM_W12_RENDER.
 fn render_flyout(h: HWND) {
     let _ = unsafe { RemovePropW(h, w!("w12p")) };
     let mut wr = RECT::default();
@@ -780,7 +882,7 @@ fn fly_lp_y(lp: LPARAM) -> i32 {
     ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32
 }
 
-/// Indeks `TRAY_ICONS` untuk sel flyout `k` (lewat `FLY_MAP`).
+/// The `TRAY_ICONS` index of flyout cell `k` (through `FLY_MAP`).
 fn fly_tray_index(k: i32) -> Option<usize> {
     FLY_MAP.borrow().get(k as usize).copied()
 }
@@ -794,7 +896,7 @@ fn fly_tip_of(k: i32) -> String {
     tip
 }
 
-/// Sumber: `FlyoutProc` (aethershell.cpp:3187).
+/// Window procedure of the tray flyout.
 pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_WINDOWPOSCHANGED {
         mica_moved(h, lp);
@@ -824,10 +926,16 @@ pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             return LRESULT(0);
         }
         WM_ACTIVATE => {
-            // klik di luar = tutup (light dismiss)
-            if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
+            // a click outside closes it
+            if (wp.0 & 0xFFFF) as u32 != WA_INACTIVE {
+                fly_unhold();
+            } else if FLY_HOLD.get() == 0 {
                 flyout_close();
             }
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == T_FLY_HOLD => {
+            fly_hold_step();
             return LRESULT(0);
         }
         WM_KEYDOWN => {
@@ -888,6 +996,11 @@ pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 y: wr.top + pad + (hit / cols) * cell + cell / 2,
             };
             if let Some(idx) = fly_tray_index(hit) {
+                if m == WM_RBUTTONUP {
+                    fly_hold(idx);
+                } else {
+                    fly_unhold();
+                }
                 tray_click(idx, m, pt);
             }
             return LRESULT(0);
@@ -897,7 +1010,7 @@ pub unsafe extern "system" fn flyout_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Sumber: `CreateFlyout` (aethershell.cpp:3255). Kelas "AetherRSShellFlyout" didaftarkan di core_c4 (T15).
+/// Makes the flyout's window. Its class "AetherRSShellFlyout" is registered in core_c4b.
 pub fn create_flyout() -> HWND {
     let hi = HI.get();
     let created = unsafe {
@@ -932,8 +1045,8 @@ fn hide_tray_bar(hw: HWND) {
     }
 }
 
-/// Sumber: `TrayCheck` (aethershell.cpp:3265). Tiap 500 ms: taskbar bawaan tetap tersembunyi, jendela tray kita
-/// tetap di atas milik Explorer, ikon mati dibuang.
+/// Every 500 ms: the Windows taskbar stays hidden, our tray window stays above Explorer's, and dead icons are
+/// dropped.
 pub fn tray_check() {
     let tray = tray_wnd();
     if !tray.0.is_null() {

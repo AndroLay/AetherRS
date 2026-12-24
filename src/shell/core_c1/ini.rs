@@ -1,5 +1,5 @@
-﻿// Inti shell AetherRS (C1): INI, tema, palet, aksen, DPI, timer, pembaruan jendela berlapis, helper gambar D2D/DWrite, ikon, dan model aplikasi.
-// Sumber: aethershell.cpp 1–1329. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+﻿// The core of the shell: ini, theme, palette, accent, DPI, timers, layered windows, Direct2D/DirectWrite helpers,
+// icons and the list of programs.
 
 use super::prelude::*;
 
@@ -87,7 +87,7 @@ use windows::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, SOCKADDR_IN};
 use crate::sync::SyncCell;
 use crate::ui_logic::{w12_decode_windows_accent, w12_tint_surface, W12Rgb8};
 use crate::wide::{from_pcwstr, from_wide, pcw, to_wide, to_wide_z};
-// Baterai, jam, dan media (C 1066–1329).
+// Battery, clock and media.
 use crate::ui_logic::w12_battery_alert;
 use std::sync::atomic::{AtomicI32, Ordering};
 use windows::core::{w, HSTRING};
@@ -115,10 +115,9 @@ use super::state::{
     T_MEDIA_FAST, WM_W12_MEDIAEV,
 };
 
-// ---------------------------------------------------------------- FFI INI (deviasi, lihat files/bar.rs)
+// ---------------------------------------------------------------- ini functions of kernel32
 
-// Fitur `Win32_System_WindowsProgramming` sudah aktif di Cargo.toml; fungsi INI tetap dideklarasikan langsung (FFI).
-// Signature sama dengan windows 0.61.3 (kernel32).
+// The ini functions are declared here, with the same signatures as in windows 0.61.3.
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetPrivateProfileIntW(lp_app_name: *const u16, lp_key_name: *const u16, n_default: i32, lp_file_name: *const u16) -> u32;
@@ -126,7 +125,7 @@ unsafe extern "system" {
     fn WritePrivateProfileStringW(lp_app_name: *const u16, lp_key_name: *const u16, lp_string: *const u16, lp_file_name: *const u16) -> i32;
 }
 
-/// `GetPrivateProfileIntW(section, key, def, g_ini)` (`aethershell.cpp:141`).
+/// A number from settings.ini.
 pub fn ini_int(section: &str, key: &str, default: i32) -> i32 {
     let file = to_wide_z(&INI.borrow());
     let sec = to_wide_z(section);
@@ -134,7 +133,7 @@ pub fn ini_int(section: &str, key: &str, default: i32) -> i32 {
     unsafe { GetPrivateProfileIntW(sec.as_ptr(), k.as_ptr(), default, file.as_ptr()) as i32 }
 }
 
-/// `GetPrivateProfileStringW(section, key, def, buf, cap, g_ini)`; hasil dipotong sepanjang nilai yang dikembalikan API.
+/// The result is as long as the length given by the API.
 pub fn ini_string(section: &str, key: &str, default: &str, cap: usize) -> String {
     let file = to_wide_z(&INI.borrow());
     let sec = to_wide_z(section);
@@ -163,7 +162,7 @@ pub fn ini_write(section: &str, key: &str, value: &str) -> bool {
     unsafe { WritePrivateProfileStringW(sec.as_ptr(), k.as_ptr(), v.as_ptr(), file.as_ptr()) != 0 }
 }
 
-/// `WritePrivateProfileStringW(section, key, NULL, g_ini)`: menghapus kunci (`RestoreNativeTaskbar`, aethershell.cpp:2943).
+/// Deletes a key.
 pub fn ini_delete(section: &str, key: &str) -> bool {
     let file = to_wide_z(&INI.borrow());
     let sec = to_wide_z(section);
@@ -171,23 +170,22 @@ pub fn ini_delete(section: &str, key: &str) -> bool {
     unsafe { WritePrivateProfileStringW(sec.as_ptr(), k.as_ptr(), std::ptr::null(), file.as_ptr()) != 0 }
 }
 
-// ---------------------------------------------------------------- global milik C1 (tidak ada di state.rs)
+// ---------------------------------------------------------------- state of this module
 
-/// `g_search` (`aethershell.cpp:119`).
+/// `[shell] search`: the search button is on the bar.
 pub static SEARCH: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-/// `g_trayClock` (`aethershell.cpp:119`).
+/// `[shell] trayclock`: the clock is on the bar.
 pub static TRAY_CLOCK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-/// `g_wallpaperTint` (`aethershell.cpp:180`).
+/// Surfaces take a little of the wallpaper's color.
 pub static WALLPAPER_TINT: SyncCell<Cell<W12Rgb8>> =
     SyncCell::new(Cell::new(W12Rgb8 { r: 0, g: 120, b: 212 }));
-/// `g_themeVeilBase` dan `g_themePanelBase` (`aethershell.cpp:181`).
+/// The theme's base colors for veil and panel.
 pub static THEME_VEIL_BASE: SyncCell<Cell<D2D1_COLOR_F>> = SyncCell::new(Cell::new(ZERO_COLOR));
 pub static THEME_PANEL_BASE: SyncCell<Cell<D2D1_COLOR_F>> = SyncCell::new(Cell::new(ZERO_COLOR));
 
 const ZERO_COLOR: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
-/// Palet desain (`struct Palette`, `aethershell.cpp:175`; global `C` di baris 179): 22 warna.
-/// Jangan memegang borrow `PALETTE` melewati pemanggilan Win32 atau fungsi lain yang juga menyentuhnya.
+/// The palette: 22 colors. Don't keep `PALETTE` borrowed while calling Win32 or anything else that touches it.
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub text: D2D1_COLOR_F,
@@ -241,17 +239,17 @@ impl Palette {
     };
 }
 
-/// Global `C` (`aethershell.cpp:179`).
+/// The palette in use.
 pub static PALETTE: SyncCell<RefCell<Palette>> = SyncCell::new(RefCell::new(Palette::ZERO));
 
-// ---------------------------------------------------------------- ukuran DPI dan timer
+// ---------------------------------------------------------------- DPI and timers
 
-/// `S(v)` (`aethershell.cpp:113`): ukuran 96 DPI diskalakan ke DPI layar lalu dibulatkan.
+/// A size at 96 DPI, scaled to the screen's DPI and rounded.
 pub fn s(v: f32) -> i32 {
     (v * DPI.get() as f32 / 96.0).round() as i32
 }
 
-/// `SF(v)` (`aethershell.cpp:114`): versi float tanpa pembulatan.
+/// The same as a float, not rounded.
 pub fn sf(v: f32) -> f32 {
     v * DPI.get() as f32 / 96.0
 }
@@ -266,14 +264,14 @@ pub fn kill_timer(id: i32) {
     let _ = unsafe { KillTimer(Some(MSG.get()), id as usize) };
 }
 
-/// `TrimSoon()` (`aethershell.cpp:110`): pangkas working set sekali, 3 detik setelah panel/notch ditutup.
+/// Gives back unused memory once, 3 seconds after a panel or the notch closed.
 pub fn trim_soon() {
     set_timer(T_TRIM, 3000);
 }
 
-// ---------------------------------------------------------------- jendela berlapis (C1: 64–84)
+// ---------------------------------------------------------------- layered windows
 
-/// `IsLayeredOurs(h)` (`aethershell.cpp:69`): jendela berlapis milik kita (prop "w12l").
+/// One of our own layered windows (prop "w12l").
 pub fn is_layered_ours(h: HWND) -> bool {
     if h.0.is_null() {
         return false;
@@ -282,7 +280,7 @@ pub fn is_layered_ours(h: HWND) -> bool {
     !v.0.is_null()
 }
 
-/// `W12Invalidate(h, r, erase)` (`aethershell.cpp:70`). Dipakai sebagai pengganti `InvalidateRect` di seluruh shell.
+/// Used instead of `InvalidateRect` in the whole shell.
 pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     if is_layered_ours(h) {
         let v = unsafe { GetPropW(h, w!("w12p")) };
@@ -295,7 +293,7 @@ pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     unsafe { InvalidateRect(Some(h), rect.map(|r| r as *const RECT), erase) }.as_bool()
 }
 
-/// `W12Update(h)` (`aethershell.cpp:78`). Dipakai sebagai pengganti `UpdateWindow` di seluruh shell.
+/// Used instead of `UpdateWindow` in the whole shell.
 pub fn w12_update(h: HWND) -> bool {
     if is_layered_ours(h) {
         let v = unsafe { GetPropW(h, w!("w12p")) };
@@ -307,17 +305,21 @@ pub fn w12_update(h: HWND) -> bool {
     unsafe { UpdateWindow(h) }.as_bool()
 }
 
-// ---------------------------------------------------------------- konfigurasi (C1: 116–170)
+// ---------------------------------------------------------------- settings
 
-/// `LoadSettings()` (`aethershell.cpp:139`).
+/// Reads settings.ini.
 pub fn load_settings() {
     let mode = ini_int("shell", "mode", MODE_DOCK);
     MODE.set(if (0..=super::state::MODE_SPLIT).contains(&mode) { mode } else { MODE_SEGMENTED });
     crate::app_frame::publish_accent_choice(&ini_string("shell", "accent", "", 16));
-    super::state::BAR_TOP.set(ini_int("shell", "barpos", 0) == 1);
+    let edge = ini_int("shell", "barpos", 0);
+    super::state::BAR_TOP.set(edge == 1);
+    super::state::BAR_SIDE.set(if (2..=3).contains(&edge) { edge - 1 } else { 0 });
+    super::barhide::BAR_HIDE.set(ini_int("shell", "barhide", 0).clamp(0, 2));
     super::state::BAR_STAT.set(ini_int("shell", "barstat", 0) == 1);
     super::state::BAR_WEATHER.set(ini_int("shell", "barweather", 0) == 1);
     super::state::BAR_TASKVIEW.set(ini_int("shell", "taskview", 1) != 0);
+    bar_load();
     super::state::ALL_SCREENS.set(ini_int("shell", "allscreens", 0) == 1);
     super::state::ICONS_LEFT.set(ini_int("shell", "iconsleft", 0) == 1);
     super::state::APP_LABELS.set(ini_int("shell", "applabels", 0) == 1);
@@ -330,9 +332,9 @@ pub fn load_settings() {
     super::state::CLOCK_DATE.set(ini_int("shell", "clockdate", 0).clamp(0, 2) as u8);
     WIDGETS.set(ini_int("shell", "widgets", 1) != 0);
     WIN_KEY.set(ini_int("shell", "winkey", 1) != 0);
-    GAME_HOOK.set(ini_int("shell", "gamehook", 1) != 0); // hanya dibaca, tidak ditulis save_settings
+    GAME_HOOK.set(ini_int("shell", "gamehook", 1) != 0); // only read, not written by save_settings
     FILES_OWN.set(ini_int("files", "own", 1) != 0);
-    // Hanya dibaca (tidak ditulis SaveSettings): tanpa kunci di settings.ini keduanya aktif.
+    // Only read (save_settings doesn't write them): both are on without a key in settings.ini.
     GLASS.set(ini_int("shell", "glass", 1) != 0);
     // Background: slideshow/Spotlight pictures also become the Windows wallpaper; live wallpaper apps.
     let relaxed = std::sync::atomic::Ordering::Relaxed;
@@ -340,23 +342,26 @@ pub fn load_settings() {
     super::wallapps::WALLPAPER_APPS.store(ini_int("shell", "wallpaperapps", 1) != 0, relaxed);
     DESK_LAYER.set(ini_int("shell", "desklayer", 1) != 0);
     NOTCH_ON.set(ini_int("shell", "notch", 1) != 0);
-    // Default 1: HUD notch (media, volume, baterai, pesan) juga tampil saat Explorer masih berjalan.
-    // Dulu 0 dan hanya aktif lewat `--shell` (core_c4b.rs:1391), sehingga tidak muncul di mode ini. notchhud=0 untuk mematikan.
+    // Default 1: the notch's messages (media, volume, battery) also appear while Explorer runs. notchhud=0 turns them
+    // off.
     NOTCH_HUD.set(ini_int("shell", "notchhud", 1) != 0);
-    // 2026-11-15: default 0 = notch auto-hide (permintaan pengguna). Media hanya mengintip 3 dtk saat lagu berganti
-    // atau putar/jeda, lalu hilang; muncul lagi saat kursor ke tepi atas tengah. notchlive=1: pulau media menetap.
-    super::state::ALT_STYLE.set(ini_int("shell", "alttab", 0).clamp(0, 4));
+    // Default 0: the notch hides by itself. Media only peeks for 3 s when the song changes or on play/pause, then
+    // disappears; it comes back when the pointer goes to the top center edge. notchlive=1: media stays.
+    super::state::ALT_STYLE.set(ini_int("shell", "alttab", 0).clamp(0, crate::switcher_logic::STYLE_LAST));
     super::state::ALT_ANIM.set(ini_int("shell", "alttabanim", 0).clamp(0, 4));
     super::state::NOTCH_HOLD.set(ini_int("shell", "notchhold", 500).clamp(0, 3000) as u32);
     NOTCH_LIVE.set(ini_int("shell", "notchlive", 0) != 0);
-    // notchalways=1: garis notch tetap terlihat di tepi atas tengah (tidak auto-hide).
+    // notchalways=1: the notch's line stays visible at the top center edge (it doesn't hide).
     NOTCH_ALWAYS.set(ini_int("shell", "notchalways", 0) != 0);
-    // notchlyrics=1 (default): lirik tersinkron dari LRCLIB; notchmedtemp=1: pulau media hanya sementara.
+    // notchlyrics=1 (default): synchronized lyrics from LRCLIB; notchmedtemp=1: media only appears for a while.
     NOTCH_LYRICS.set(ini_int("shell", "notchlyrics", 1) != 0);
     crate::shell::downloads::ON.store(ini_int("shell", "notchdownloads", 1) != 0, std::sync::atomic::Ordering::Relaxed);
     NOTCH_MEDIA_TEMP.set(ini_int("shell", "notchmedtemp", 0) != 0);
-    // Default 0: pulau media menampilkan judul dan kontrol. notchcompact=1 untuk kembali ke pulau ringkas tanpa judul.
+    // Default 0: media shows title and controls. notchcompact=1 brings back the small version without a title.
     NOTCH_COMPACT.set(ini_int("shell", "notchcompact", 0) != 0);
+    super::state::NOTCH_SHAPE.set(ini_int("shell", "notchshape", 0).clamp(0, 2));
+    super::state::NOTCH_CORNERS.set(ini_int("shell", "notchcorners", 8).clamp(0, 24));
+    super::state::NOTCH_ACCENT.set(u32::from_str_radix(ini_string("shell", "notchaccent", "", 16).trim(), 16).map_or(u32::MAX, |v| v & 0x00FF_FFFF));
     super::state::NOTCH_STYLE.set(ini_int("shell", "notchstyle", 0).clamp(0, 4));
     super::state::NOTCH_OPACITY.set(ini_int("shell", "notchopacity", 84).clamp(20, 100));
     let nc_hex = ini_string("shell", "notchcolor", "141828", 16);
@@ -372,6 +377,7 @@ pub fn load_settings() {
     }
     let ap = ini_string("shell", "animpreset", "performance", 16);
     aether_core::anim::set_preset_str(&ap);
+    aether_core::corners::set_str(&ini_string("shell", "corners", "", 8));
     crate::lang::follow(&ini_string("shell", "language", "en", 16));
     super::state::NOTCH_FS_VIDEO.set(ini_int("shell", "notchfsvideo", 1).clamp(0, 2) as u8);
     super::state::NOTCH_FS_GAME.set(ini_int("shell", "notchfsgame", 1).clamp(0, 2) as u8);
@@ -386,11 +392,25 @@ pub fn load_settings() {
     ORIG_AUTO_HIDE.set(ini_int("state", "OrigAutoHide", -1));
 }
 
+/// What is on the taskbar, in which order, and how large it is.
+fn bar_load() {
+    use crate::bar_plan::{read_order, PARTS, SIZES};
+    *super::state::BAR_ORDER.borrow_mut() = read_order(&ini_string("shell", "barorder", "", 600));
+    let on = PARTS.iter().filter(|p| p.key.is_empty() || ini_int("shell", p.key, p.on as i32) != 0).fold(0, |a, p| a | p.part.bit());
+    super::state::BAR_ON.set(on);
+    super::state::BAR2.set(ini_int("shell", "bar2", 0).clamp(0, 4));
+    super::state::BAR_SIZE.set(ini_int("shell", "barsize", 100).clamp(SIZES.0, SIZES.1));
+    super::state::TOP_SIZE.set(ini_int("shell", "topsize", 100).clamp(SIZES.0, SIZES.1));
+    super::state::BAR_ROUND.set(ini_int("shell", "barcorners", crate::bar_plan::ROUND).clamp(0, 100));
+    super::state::BAR_LEN.set(ini_int("shell", "barlen", 0).clamp(0, 100));
+    super::state::BAR_ALIGN.set(ini_int("shell", "baralign", 0).clamp(0, 2));
+}
+
 fn bit_str(on: bool) -> &'static str {
     if on { "1" } else { "0" }
 }
 
-/// `SaveSettings()` (`aethershell.cpp:159`).
+/// Writes what the shell itself changes to settings.ini.
 pub fn save_settings() {
     ini_write("shell", "mode", &MODE.get().to_string());
     ini_write("shell", "small", bit_str(SMALL.get()));
@@ -408,10 +428,9 @@ pub fn save_settings() {
 
 // ---------------------------------------------------------------- LoadTheme (C1: 269–294)
 
-/// `LoadTheme()` (`aethershell.cpp:269`): kaca Mica (bila belum tampilan layar penuh), palet, lalu aksen.
+/// Mica glass (unless a full-screen picture is used), palette, then accent.
 pub fn load_theme() {
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
-        // aethershell.cpp:271 `g_glassOk = MicaLoad();`
         GLASS_OK.set(super::core_c2::mica_load());
     }
     let light = THEME_PREF.get() == 2 || (THEME_PREF.get() == 0 && windows_uses_light());
@@ -462,9 +481,9 @@ pub fn load_theme() {
     load_accent_colors();
 }
 
-// ---------------------------------------------------------------- warna dan tema (C1: aethershell.cpp 184–294)
+// ---------------------------------------------------------------- colors and theme
 
-/// `RGBA(r, g, b, a)` (`aethershell.cpp:184`): komponen 0–255 dibagi 255.
+/// Components 0–255 divided by 255.
 pub fn rgba(r: i32, g: i32, b: i32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: r as f32 / 255.0,
@@ -474,7 +493,7 @@ pub fn rgba(r: i32, g: i32, b: i32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
-/// `WindowsUsesLight()` (`aethershell.cpp:186`). Default 1 bila registri tidak terbaca.
+/// 1 when the registry can't be read.
 pub fn windows_uses_light() -> bool {
     reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -499,7 +518,7 @@ pub fn glass_wanted() -> bool {
     GLASS.get() && windows_transparency()
 }
 
-/// `WindowsAccentColor()` (`aethershell.cpp:194`): AccentColorMenu, lalu DWM\AccentColor, lalu 0xFFD47800.
+/// AccentColorMenu, then DWM\AccentColor, then 0xFFD47800.
 pub fn windows_accent_color() -> D2D1_COLOR_F {
     let packed = reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
@@ -511,7 +530,7 @@ pub fn windows_accent_color() -> D2D1_COLOR_F {
     rgba(c.r as i32, c.g as i32, c.b as i32, 1.0)
 }
 
-/// `AccentTint(base, target, amount)` (`aethershell.cpp:208`): interpolasi linear, alfa 1.0.
+/// Linear interpolation, alpha 1.0.
 pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: base.r + (target.r - base.r) * amount,
@@ -521,11 +540,16 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
     }
 }
 
-/// `LoadAccentColors()` (`aethershell.cpp:216`).
+/// The accent color and the shades made from it.
 pub fn load_accent_colors() {
     let light = LIGHT.get();
     let (ar, ag, ab) = crate::app_frame::adaptive_accent(!light);
     let accent = rgba(ar as i32, ag as i32, ab as i32, 1.0);
+    accents_into(&mut PALETTE.borrow_mut(), accent, light);
+}
+
+/// One accent color and the shades made from it.
+pub fn accents_into(p: &mut Palette, accent: D2D1_COLOR_F, light: bool) {
     let luminance = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
     let shade = if light {
         if luminance > 0.52 { 0.38 } else { 0.12 }
@@ -540,7 +564,6 @@ pub fn load_accent_colors() {
         rgba(255, 255, 255, 1.0)
     };
     let accent_ink = accent_tint(accent, target, shade);
-    let mut p = PALETTE.borrow_mut();
     p.accent = accent;
     p.accent_ink = accent_ink;
     p.accent_soft = D2D1_COLOR_F { a: if light { 0.10 } else { 0.20 }, ..accent };
@@ -550,12 +573,12 @@ pub fn load_accent_colors() {
     p.dot = accent_ink;
 }
 
-/// `ColorChannel8(float)` (`aethershell.cpp:230`): dibulatkan lalu dijepit ke 0–255.
+/// rounded and clamped to 0–255.
 pub fn color_channel8(value: f32) -> u8 {
     (value * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// `WallpaperTintedSurface(base, amount)` (`aethershell.cpp:238`): alfa `base` dipertahankan.
+/// Keeps the alpha of `base`.
 pub fn wallpaper_tinted_surface(base: D2D1_COLOR_F, amount: u8) -> D2D1_COLOR_F {
     let surface = W12Rgb8 {
         r: color_channel8(base.r),
@@ -571,7 +594,7 @@ pub fn wallpaper_tinted_surface(base: D2D1_COLOR_F, amount: u8) -> D2D1_COLOR_F 
     }
 }
 
-/// `ApplyWallpaperSurfaceTint()` (`aethershell.cpp:246`).
+/// Tints the surfaces with the wallpaper's color.
 pub fn apply_wallpaper_surface_tint() {
     let light = LIGHT.get();
     let veil = wallpaper_tinted_surface(THEME_VEIL_BASE.get(), if light { 28 } else { 72 });

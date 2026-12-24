@@ -1,4 +1,4 @@
-﻿// Sumber: aethershell.cpp:2636-3337 (AnimStep s.d. AppBarRemove). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the reserved screen edge.
 use super::prelude::*;
 use crate::wide::to_wide_z;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
@@ -8,7 +8,6 @@ use windows::Win32::UI::Controls::{
     TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
     WM_MOUSELEAVE,
 };
-// EVENT_OBJECT_SHOW dan WINEVENT_OUTOFCONTEXT ada di UI::WindowsAndMessaging (sudah lewat prelude)
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
@@ -21,12 +20,11 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-// W12_KBSIG (penanda input sintetis) hanya didefinisikan di state.rs; dipakai lewat prelude.
 
-/// Item tooltip yang sedang ditunjuk (`g_tipItem`).
+/// The item whose tooltip is shown.
 pub static TIP_ITEM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// Mendekati `target` sebesar `step` tanpa melewatinya (animasi hover dan aktif).
+/// Goes towards `target` by `step` without passing it (hover and active animations).
 fn approach(v: f32, target: f32, step: f32) -> f32 {
     if v < target {
         if v + step > target { target } else { v + step }
@@ -37,7 +35,7 @@ fn approach(v: f32, target: f32, step: f32) -> f32 {
     }
 }
 
-/// Tandai pil `pill` perlu digambar ulang. Indeks negatif atau di luar batas diabaikan.
+/// Marks pill `pill` to be drawn again. An index out of range is ignored.
 fn mark(dirty: &mut [bool], pill: i32) {
     if pill >= 0 {
         if let Some(d) = dirty.get_mut(pill as usize) {
@@ -46,7 +44,7 @@ fn mark(dirty: &mut [bool], pill: i32) {
     }
 }
 
-/// `MAKELPARAM(x, y)` untuk pesan yang menerima koordinat bertanda.
+/// `MAKELPARAM(x, y)` for messages with signed coordinates.
 fn make_lparam(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
@@ -207,32 +205,37 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
     }
 }
 
-/// Menampilkan menu popup dan mengembalikan id perintah yang dipilih (0 bila dibatalkan).
-/// Sumber: `TrackMenu` (aethershell.cpp:3466). `from_top` memilih penjajaran atas (true) atau bawah (false).
+/// Shows a popup menu and gives the chosen command (0 when cancelled). `from_top` aligns it with the top (true) or
+/// bottom (false).
 pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
     let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
     let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
     track_menu_ex(m, owner, pt, fl)
 }
 
-/// Teks string wide sampai NUL pertama (`MediaState.title/artist`).
+/// A wide string up to its first NUL.
 fn nul_str(w: &[u16]) -> String {
     let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
     String::from_utf16_lossy(&w[..n])
 }
 
-/// Judul jendela (`GetWindowTextW`).
+/// The window's title.
 fn window_text(h: HWND) -> String {
     let mut buf = [0u16; 400];
     let n = unsafe { GetWindowTextW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
-/// Sumber: `AnimStep` (:2636). Dipanggil timer `T_ANIM`; mematikan timer bila animasi sudah selesai.
+/// Called by the timer `T_ANIM`, which stops when everything is done. Time between two steps, so everything moves at
+/// the same speed on 60 and on 240 Hz.
+pub static ANIM_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
+
 pub fn anim_step() {
     // Animations off: every value jumps straight to its target.
     let anim = aether_core::anim::is_enabled();
-    let step: f32 = if anim { 15.0 / 110.0 } else { 1.0 };
+    let dt = ANIM_CLOCK.step();
+    let step: f32 = if anim { dt / 110.0 } else { 1.0 };
+    let glide = aether_core::anim::part_in(0.35, dt);
     let mut busy = false;
     let mut dirty = [false; MAXPILLS as usize];
     let n = NITEMS.get().max(0) as usize;
@@ -241,7 +244,7 @@ pub fn anim_step() {
     let drag_item = DRAG_ITEM.get();
     let drag_pill = DRAG_PILL.get();
 
-    // Target geser dihitung dulu: `drag_target_x` membaca ITEMS, jadi tidak boleh berada di dalam borrow_mut.
+    // Work out the drag target first: `drag_target_x` reads ITEMS, so it can't be inside a borrow_mut.
     let targets: Vec<f32> = {
         let items = ITEMS.borrow();
         (0..n)
@@ -258,7 +261,7 @@ pub fn anim_step() {
         let apps = APPS.borrow();
         let n = n.min(items.len());
 
-        // hover: ikon yang ditunjuk membesar
+        // hover: the icon under the pointer grows
         for (i, it) in items.iter_mut().enumerate().take(n) {
             let target = if i as i32 == hot { 1.0 } else { 0.0 };
             if it.hov != target {
@@ -270,7 +273,7 @@ pub fn anim_step() {
             }
         }
 
-        // indikator aktif: melebar dan berubah warna saat aplikasi difokuskan
+        // active mark: widens and changes color when the program gets the focus
         for it in items.iter_mut().take(n) {
             let focused = it.ty == IT_APP && apps.get(it.app as usize).map_or(false, |a| a.fg);
             let target = if focused { 1.0 } else { 0.0 };
@@ -283,7 +286,7 @@ pub fn anim_step() {
             }
         }
 
-        // geser: item bergeser halus ke slot barunya
+        // drag: items slide to their new slot
         for (i, it) in items.iter_mut().enumerate().take(n) {
             let target = targets[i];
             if drag_on && i as i32 == drag_item {
@@ -294,7 +297,7 @@ pub fn anim_step() {
                 continue;
             }
             if anim && (it.dx - target).abs() > 0.3 {
-                it.dx += (target - it.dx) * 0.35;
+                it.dx += (target - it.dx) * glide;
                 busy = true;
                 mark(&mut dirty, it.pill);
             } else if it.dx != target {
@@ -304,10 +307,10 @@ pub fn anim_step() {
         }
     }
 
-    // ikon yang baru dilepas: skala kembali normal dengan meluruh cepat, lalu berhenti
+    // an icon that was just dropped: its scale quickly goes back to normal and stops
     let mut k = SETTLE_K.get();
     if k > 0.0 {
-        k *= if anim { 0.7 } else { 0.0 };
+        k *= if anim { 1.0 - aether_core::anim::part_in(0.3, dt) } else { 0.0 };
         if k < 0.01 {
             k = 0.0;
         } else {
@@ -317,7 +320,7 @@ pub fn anim_step() {
         mark(&mut dirty, drag_pill);
     }
 
-    // pantulan ikon saat aplikasi dibuka
+    // the icon bounces when its program opens
     if !BOUNCE_KEY.borrow().is_empty() {
         let elapsed = unsafe { GetTickCount64() }.saturating_sub(BOUNCE_START.get());
         if anim && elapsed < 1500 {
@@ -330,7 +333,7 @@ pub fn anim_step() {
         }
     }
 
-    // salinan dulu: w12_update mengirim WM_PAINT secara sinkron dan handler-nya bisa membaca PILLS
+    // copy first: w12_update sends WM_PAINT right away and its handler may read PILLS
     let pills: Vec<Pill> = PILLS.borrow().to_vec();
     for (p, pl) in pills.iter().enumerate().take(MAXPILLS as usize) {
         if dirty[p] && !pl.h.0.is_null() && pl.shown {
@@ -339,17 +342,16 @@ pub fn anim_step() {
         }
     }
 
-    // geser masuk flyout (FlySlideStep, C++ 3098; didefinisikan di core_c3 ini, T08)
-    if fly_slide_step() {
+    // the flyout slides in
+    if fly_slide_step(dt) {
         busy = true;
     }
     if !busy {
-        kill_timer(T_ANIM);
+        aether_core::anim::beat_end(MSG.get(), T_ANIM as usize);
         ANIM_ON.set(false);
     }
 }
 
-/// Sumber: `TipHide` (:2679).
 pub fn tip_hide() {
     kill_timer(T_TIP);
     let tip = TIP.get();
@@ -372,7 +374,7 @@ pub fn tip_hide() {
     }
 }
 
-/// Sumber: `TipHover` (:2687). `item < 0` hanya menyembunyikan tooltip.
+/// `item < 0` only hides the tooltip.
 pub fn tip_hover(item: i32) {
     tip_hide();
     TIP_ITEM.set(item);
@@ -409,12 +411,12 @@ fn tip_theme(tip: HWND) {
     let _ = unsafe { windows::Win32::UI::Controls::SetWindowTheme(tip, name, PCWSTR::null()) };
 }
 
-/// Tanggal panjang sesuai locale pengguna (`GetDateFormatEx`, `DATE_LONGDATE`).
+/// The long date in the user's locale (`DATE_LONGDATE`).
 fn long_date_text() -> String {
     unsafe {
         let st = GetLocalTime();
         let mut buf = [0u16; 256];
-        // LOCALE_NAME_USER_DEFAULT di winnls.h didefinisikan sebagai NULL.
+        // winnls.h defines LOCALE_NAME_USER_DEFAULT as NULL.
         let n = GetDateFormatEx(
             crate::lang::locale(),
             DATE_LONGDATE,
@@ -427,8 +429,11 @@ fn long_date_text() -> String {
     }
 }
 
-/// Sumber: `ItemTooltip` (:2694). Teks tooltip untuk satu item dok; kosong bila tidak ada.
+/// The tooltip of one item; empty when there is none.
 fn item_tooltip(it: &Item) -> String {
+    if let Some(t) = super::widgets::bar_edit_tip(it) {
+        return t;
+    }
     match it.ty {
         IT_APP => {
             let apps = APPS.borrow();
@@ -459,15 +464,15 @@ fn item_tooltip(it: &Item) -> String {
             };
             if net == NET_BOTH {
                 format!(
-                    "Ethernet: Terhubung ({}), utama\nWi-Fi: Terhubung ({}), cadangan",
+                    "Ethernet: connected ({}), in use\nWi-Fi: connected ({}), standby",
                     or_default(&eth, "LAN"),
                     or_default(&ssid, "Wi-Fi")
                 )
             } else if net == NET_ETH {
-                let desc = if eth_desc.is_empty() { or_default(&eth, "Kabel LAN") } else { eth_desc };
-                format!("Ethernet: Terhubung\n{}", desc)
+                let desc = if eth_desc.is_empty() { or_default(&eth, "LAN cable") } else { eth_desc };
+                format!("Ethernet: connected\n{}", desc)
             } else if net == NET_WIFI {
-                format!("Wi-Fi: Terhubung\n{}", or_default(&ssid, "Wi-Fi"))
+                format!("Wi-Fi: connected\n{}", or_default(&ssid, "Wi-Fi"))
             } else {
                 "No internet connection".to_string()
             }
@@ -492,7 +497,7 @@ fn item_tooltip(it: &Item) -> String {
         }
         IT_CHEV => "Show hidden icons".to_string(),
         IT_BELL => "Notifications".to_string(),
-        super::state::IT_STAT | super::state::IT_WEATHER => super::widgets::bar_widget_tip(it.ty),
+        super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
@@ -508,7 +513,7 @@ fn item_tooltip(it: &Item) -> String {
     }
 }
 
-/// Sumber: `TipShow` (:2745). Menampilkan tooltip di atas item (atau di bawah bila pil jam).
+/// Shows the tooltip above an item (or below it for the clock pill).
 pub fn tip_show() {
     kill_timer(T_TIP);
     let tip = TIP.get();
@@ -536,7 +541,7 @@ pub fn tip_show() {
     ti.lpszText = PWSTR(wtext.as_mut_ptr());
     let ti_lp = LPARAM(&ti as *const TTTOOLINFOW as isize);
 
-    // ukuran gelembung tooltip dari kontrol tooltip
+    // the size of the tooltip, asked from its control
     let (tw, th) = unsafe {
         SendMessageW(tip, TTM_UPDATETIPTEXTW, Some(WPARAM(0)), Some(ti_lp));
         let sz = SendMessageW(tip, TTM_GETBUBBLESIZE, Some(WPARAM(0)), Some(ti_lp)).0 as usize;
@@ -549,7 +554,13 @@ pub fn tip_show() {
     let mut x = p.x + (it.x + it.w / 2.0) as i32 - tw / 2;
     // Above the bar, or below it when it is at the top of the screen.
     let below = it.pill >= P_CLOCK || p.y - th - s(8.0) < super::monitors::target_monitor().monitor.top;
-    let y = if below { p.y + p.ht + s(8.0) } else { p.y - th - s(8.0) };
+    let mut y = if below { p.y + p.ht + s(8.0) } else { p.y - th - s(8.0) };
+    let side = super::core_c2::side_of(it.pill);
+    if side != 0 {
+        let r = super::core_c2::item_rect(&it, &p);
+        x = if side == 1 { r.right + s(8.0) } else { r.left - s(8.0) - tw };
+        y = (r.top + r.bottom - th) / 2;
+    }
     if x < s(4.0) {
         x = s(4.0);
     }
@@ -559,9 +570,8 @@ pub fn tip_show() {
     }
 }
 
-/// Sumber: `SendKeys` (:2771). `k1` ditahan lalu `k2` ditekan; dengan `k3`: k1+k2 ditahan dan `k3` ditekan
-/// (mis. Win+Ctrl+L). Input sintetis diberi penanda `W12_KBSIG` agar kait tombol Windows mengabaikannya.
-/// Nilai 0 berarti "tidak dipakai".
+/// Holds `k1` and presses `k2`; with `k3`: holds k1+k2 and presses `k3` (e.g. Win+Ctrl+L). The input is marked with
+/// `W12_KBSIG`, so that the Windows key hook ignores it. 0 means "not used".
 pub fn send_keys(k1: u16, k2: u16, k3: u16) {
     let mut inputs: Vec<INPUT> = Vec::with_capacity(6);
     let mut key = |vk: u16, up: bool| {
@@ -602,11 +612,11 @@ pub fn send_keys(k1: u16, k2: u16, k3: u16) {
     }
 }
 
-/// Jendela app yang diminimalkan dari dok dalam keadaan maksimal. Dipulihkan dengan `SW_MAXIMIZE` agar tidak
-/// kembali ke ukuran normal. Entri dihapus saat `activate_window` memulihkannya atau saat `EVENT_SYSTEM_MINIMIZEEND`.
+/// Windows that were maximized when they were minimized from the dock. They come back with `SW_MAXIMIZE` instead of
+/// their normal size. An entry goes away when `activate_window` restores the window or on `EVENT_SYSTEM_MINIMIZEEND`.
 static DOCK_MIN_ZOOMED: SyncCell<RefCell<Vec<HWND>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Minimalkan jendela dari dok. Bila sedang maksimal, catat dulu agar pemulihan kembali maksimal.
+/// Minimizes a window from the dock. A maximized one is remembered first, so that it comes back maximized.
 pub fn minimize_dock_window(h: HWND) {
     unsafe {
         if IsZoomed(h).as_bool() {
@@ -621,7 +631,7 @@ pub fn minimize_dock_window(h: HWND) {
     }
 }
 
-/// Hapus catatan maksimal untuk `h`; mengembalikan true bila catatan itu ada.
+/// Drops the note that `h` was maximized; true when there was one.
 pub fn take_dock_zoomed(h: HWND) -> bool {
     let mut v = DOCK_MIN_ZOOMED.borrow_mut();
     let before = v.len();
@@ -629,7 +639,7 @@ pub fn take_dock_zoomed(h: HWND) -> bool {
     v.len() != before
 }
 
-/// Sumber: `ActivateWindow` (:2791). Memulihkan jendela yang diminimalkan, lalu memaksa fokus.
+/// Restores a minimized window and gives it the focus.
 pub fn activate_window(h: HWND) {
     unsafe {
         let mut wp = WINDOWPLACEMENT {
@@ -640,7 +650,8 @@ pub fn activate_window(h: HWND) {
         let restore_max = take_dock_zoomed(h)
             || (has_wp && (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0);
         if IsIconic(h).as_bool() {
-            // Hormati state Maximized sebelumnya (baik diminimize dari dok, titlebar, maupun Win+D).
+            // Keep it maximized when it was, no matter if it was minimized from the dock, its title bar or with
+            // Win+D.
             let cmd = if restore_max { SW_SHOWMAXIMIZED } else { SW_RESTORE };
             let _ = ShowWindowAsync(h, cmd);
             let _ = SetForegroundWindow(h);
@@ -661,8 +672,8 @@ pub fn activate_window(h: HWND) {
     }
 }
 
-/// Sumber: `LaunchApp` (:2800). Di mode shell, pintasan yang menunjuk folder dibuka lewat
-/// `open_folder_window` (T09, core_c3b); selain itu lewat `shell_open` (T10, hotkeys.rs).
+/// In shell mode a shortcut to a folder opens through `open_folder_window`; everything else through `shell_open`
+/// (hotkeys.rs).
 pub fn launch_app(launch: &str) {
     if launch.is_empty() {
         return;
@@ -675,17 +686,17 @@ pub fn launch_app(launch: &str) {
     shell_open(launch);
 }
 
-/// Sumber: `QuietStart` (:2810). Masa tenang sesudah aksi dok: pil yang sedang tersembunyi tidak ditampilkan.
+/// A quiet time after a dock action: hidden pills are not shown.
 pub fn quiet_start(ms: u32) {
     QUIET.set(true);
     set_timer(T_QUIET, ms);
 }
 
-/// Sumber: `ClickApp` (:2816). Klik ikon aplikasi: luncurkan bila `new_instance` atau tanpa jendela;
-/// dengan satu jendela: minimalkan bila sudah aktif, selain itu fokuskan; dengan banyak jendela: klik berulang berganti jendela.
+/// A click on a program's icon: start it with `new_instance` or without windows; with one window: minimize it when it
+/// is active, otherwise focus it; with more: repeated clicks go through them.
 pub fn click_app(ai: i32, new_instance: bool) {
     quiet_start(1000);
-    // Salin data dulu: borrow APPS tidak boleh aktif saat memanggil Win32 yang bisa memicu pesan.
+    // Copy the data first: APPS must not be borrowed while calling Win32, which can cause messages.
     let (launch, wins) = {
         let apps = APPS.borrow();
         let Some(a) = apps.get(ai as usize) else {
@@ -694,7 +705,7 @@ pub fn click_app(ai: i32, new_instance: bool) {
         (a.launch.clone(), a.wins.clone())
     };
     if new_instance || wins.is_empty() {
-        launch_app(&launch);
+        crate::log::timed("start app", || launch_app(&launch));
         let key: Vec<u16> = launch.encode_utf16().take(599).collect();
         *BOUNCE_KEY.borrow_mut() = String::from_utf16_lossy(&key);
         BOUNCE_START.set(unsafe { GetTickCount64() });
@@ -707,16 +718,15 @@ pub fn click_app(ai: i32, new_instance: bool) {
         if cur == Some(0) {
             minimize_dock_window(fg);
         } else {
-            activate_window(wins[0]);
+            crate::log::timed("to front", || activate_window(wins[0]));
         }
     } else {
-        // klik berulang = berganti jendela
-        activate_window(if cur.is_some() { wins[wins.len() - 1] } else { wins[0] });
+        // repeated clicks = next window
+        crate::log::timed("to front", || activate_window(if cur.is_some() { wins[wins.len() - 1] } else { wins[0] }));
     }
 }
 
-/// Sumber: `FocusMediaSource` (:2832). Fokuskan aplikasi sumber media (cocok AUMID atau nama exe);
-/// bila tidak ada, kirim perintah media "dok".
+/// Focuses the program that plays the media (by AUMID or exe name); without one it sends a media command.
 pub fn focus_media_source() {
     let src = nul_str(&MEDIA.borrow().src);
     let target = {
@@ -728,7 +738,7 @@ pub fn focus_media_source() {
                 }
                 let mut m = !a.aumid.is_empty() && a.aumid.eq_ignore_ascii_case(&src);
                 if !m && !a.exe.is_empty() {
-                    // setara PathFindFileNameW: bagian setelah pemisah terakhir (`\`, `/`, `:`)
+                    // the part after the last separator (`\`, `/`, `:`)
                     let file = a.exe.rsplit(|c: char| c == '\\' || c == '/' || c == ':').next().unwrap_or("");
                     m = file.eq_ignore_ascii_case(&src);
                 }
@@ -738,14 +748,14 @@ pub fn focus_media_source() {
     };
     match target {
         Some(h) => activate_window(h),
-        // 2026-11-15: jendela sumber tidak dikenal dok (mis. Spotify Store di tray): buka lewat AUMID-nya.
-        // Sebelumnya fallback ini menekan putar/jeda, sehingga klik sampul justru menjeda lagu.
+        // The program's window isn't known to the dock (e.g. Spotify from the Store, in the tray): open it by its
+        // AUMID. Sending play/pause here would pause the song on a click on its cover.
         None if !src.is_empty() => shell_open(&format!("shell:AppsFolder\\{}", src)),
-        None => media_cmd(1, "dok"),
+        None => media_cmd(1, "dock"),
     }
 }
 
-/// Sumber: `ActivateItem` (:2845). Aksi pada item dok; `middle` = klik tengah (aplikasi baru).
+/// What a dock item does; `middle` = middle click (another instance).
 pub fn activate_item(idx: i32, middle: bool) {
     if idx < 0 || idx >= NITEMS.get() {
         return;
@@ -758,17 +768,18 @@ pub fn activate_item(idx: i32, middle: bool) {
         Some(p) => *p,
         None => return,
     };
-    // jangkar pil: g_pills[pill].x + (item.x + item.w/2), y pil
+    // anchor: the middle of the item, at the pill's y
     let (ox, oy) = super::mirror::anchor_offset(); // clicked on the taskbar of another screen
-    let ax = p.x + (it.x + it.w / 2.0) as i32 + ox;
-    let ay = p.y + oy;
+    let (ax, ay) = super::core_c2::item_anchor(&it, &p);
+    let (ax, ay) = (ax + ox, ay + oy);
+    super::core_c2::OPEN_FROM.set(Some(super::core_c2::edge_of(it.pill)).filter(|e| *e >= 0));
     match it.ty {
         IT_APP => click_app(it.app, middle),
         IT_NOTE => {
             quiet_start(1000);
-            shell_open(NOTE_APP); // Notepad Store: tanpa Explorer lewat DesktopAppxActivator
+            shell_open(NOTE_APP); // Notepad from the Store: DesktopAppxActivator works without Explorer
         }
-        IT_SEARCH | IT_START => panel_toggle(PN_START, ax, ay),
+        IT_SEARCH | IT_START => crate::log::timed("Start", || panel_toggle(PN_START, ax, ay)),
         IT_TASKVIEW => {
             if SHELL_MODE.get() {
                 tv_toggle();
@@ -789,26 +800,26 @@ pub fn activate_item(idx: i32, middle: bool) {
             }
         }
         IT_CHEV => toggle_tray_flyout(ax, ay),
-        super::state::IT_STAT => crate::apps::launch_taskmgr(None),
-        super::state::IT_WEATHER => super::widgets::bar_weather_click(),
+        super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_click(it.ty, ax, ay),
         IT_USB => usb_menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
-        IT_MEDIA_PREV => media_cmd(0, "dok"),
-        IT_MEDIA_PLAY => media_cmd(1, "dok"),
-        IT_MEDIA_NEXT => media_cmd(2, "dok"),
+        IT_MEDIA_PREV => media_cmd(0, "dock"),
+        IT_MEDIA_PLAY => media_cmd(1, "dock"),
+        IT_MEDIA_NEXT => media_cmd(2, "dock"),
         _ => {}
     }
+    super::core_c2::OPEN_FROM.set(None); // only for what this click has opened
 }
 
-// ---------------------------------------------------------------- taskbar asli & appbar (aethershell.cpp:2871-2944)
-// Taskbar bawaan: auto-hide (tidak memesan ruang) + jendelanya disembunyikan total di semua mode.
-// Dipulihkan saat AetherRS keluar normal; bila crash, CrashFilter dan aetherguard menampilkannya lagi.
+// ---------------------------------------------------------------- the Windows taskbar & app bar
+// The Windows taskbar: auto-hide (it reserves no space), and its window is hidden in every mode. It comes back when
+// AetherRS ends normally; after a crash the crash filter and aetherguard show it again.
 
-/// Hook WinEvent `g_hkShow`: memantau kemunculan taskbar bawaan (EVENT_OBJECT_SHOW).
+/// WinEvent hook that notices the Windows taskbar appearing (EVENT_OBJECT_SHOW).
 pub static TRAY_HK_SHOW: SyncCell<Cell<HWINEVENTHOOK>> =
     SyncCell::new(Cell::new(HWINEVENTHOOK(std::ptr::null_mut())));
 
-/// Semua jendela top-level berkelas `class`, berurutan seperti `FindWindowExW(NULL, w, class, NULL)` berulang.
+/// Every top-level window of `class`, in the order in which `FindWindowExW(NULL, w, class, NULL)` finds them.
 fn find_top_windows(class: &str) -> Vec<HWND> {
     let cls = to_wide_z(class);
     let mut out = Vec::new();
@@ -823,7 +834,7 @@ fn find_top_windows(class: &str) -> Vec<HWND> {
     out
 }
 
-/// Sumber: `TrayWnd` (:2879). Taskbar milik Explorer (bukan jendela milik kita), di-cache di `TRAY_WND`.
+/// Explorer's taskbar (not ours), kept in `TRAY_WND`.
 pub fn tray_wnd() -> HWND {
     let cur = TRAY_WND.get();
     let alive = !cur.0.is_null() && unsafe { IsWindow(Some(cur)) }.as_bool();
@@ -844,7 +855,7 @@ fn new_appbar(tray: HWND) -> APPBARDATA {
     }
 }
 
-/// Sumber: `ShowTrayWindows` (:2889).
+/// Shows or hides the Windows taskbar.
 fn show_tray_windows(show: bool) {
     let tray = tray_wnd();
     let cmd = if show { SW_SHOWNA } else { SW_HIDE };
@@ -856,7 +867,7 @@ fn show_tray_windows(show: bool) {
     }
 }
 
-/// Sumber: `SaveOrigAutoHide` (:2897).
+/// Remembers whether the Windows taskbar was on auto-hide.
 fn save_orig_auto_hide(v: bool) {
     ORIG_AUTO_HIDE.set(if v { 1 } else { 0 });
     ini_write("state", "OrigAutoHide", if v { "1" } else { "0" });
@@ -928,7 +939,7 @@ pub fn hide_native_taskbar() {
     }
 }
 
-/// Sumber: `RestoreNativeTaskbar` (:2926). Mengembalikan taskbar bawaan saat AetherRS keluar normal.
+/// Gives the Windows taskbar back when AetherRS ends normally.
 pub fn restore_native_taskbar() {
     let hook = TRAY_HK_SHOW.get();
     if !hook.0.is_null() {
@@ -944,12 +955,17 @@ pub fn restore_native_taskbar() {
         let _ = unsafe { EnableWindow(s, true) };
     }
     show_tray_windows(true);
+    give_auto_hide_back(tray);
+}
+
+/// Explorer's own setting for hiding its taskbar, as it was before AetherRS changed it.
+pub fn give_auto_hide_back(tray: HWND) {
     let orig = ORIG_AUTO_HIDE.get();
     if orig < 0 {
         return;
     }
-    // Nilai asli hanya dihapus setelah diterapkan ke taskbar. Bila taskbar belum ada (Explorer belum jalan),
-    // nilai tetap disimpan agar tidak hilang dan dipakai restore berikutnya (dimuat ulang dari ini di core_c1.rs:342).
+    // The original value is only deleted once the taskbar has it. Without a taskbar (Explorer isn't running yet) it
+    // stays, for the next restore.
     if tray.0.is_null() {
         return;
     }
@@ -964,17 +980,17 @@ pub fn restore_native_taskbar() {
 }
 
 pub fn reserve_h() -> i32 {
-    super::core_c2::reserved().1
+    super::barhide::space(super::core_c2::main_reserved())[0]
 }
 
-/// Jendela maksimal di monitor utama beserta rect layarnya, dicatat sebelum area kerja berubah.
+/// A maximized window on the main screen with its rectangle from before the work area changed.
 struct ZoomRefit {
     h: HWND,
     rc: RECT,
 }
 
-/// Callback `EnumWindows`: kumpulkan jendela maksimal di monitor utama.
-/// Jendela milik shell sendiri dilewati: rumus bingkai hanya berlaku untuk jendela aplikasi.
+/// `EnumWindows` callback: collects the maximized windows on the main screen. The shell's own windows are skipped:
+/// the frame formula only holds for program windows.
 unsafe extern "system" fn zoom_refit_enum(h: HWND, lp: LPARAM) -> BOOL {
     let list = &mut *(lp.0 as *mut Vec<ZoomRefit>);
     if !is_our_window(h) && zoomed_on_primary(h) {
@@ -986,10 +1002,9 @@ unsafe extern "system" fn zoom_refit_enum(h: HWND, lp: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-/// Menata ulang jendela maksimal setelah area kerja berubah dari `old` ke `new`.
-/// Windows tidak selalu menyesuaikan jendela maksimal saat area berubah, jadi tepi dihitung ulang:
-/// rect target = area baru + selisih bingkai (rect jendela - area lama). Dipasang sekali, tanpa animasi.
-/// Jendela yang sudah tidak maksimal di monitor utama (diminimize/dipulihkan pengguna) dilewati.
+/// Fits maximized windows again after the work area changed from `old` to `new`. Windows doesn't always do that, so
+/// the edges are worked out here: target = new area + frame difference (window - old area). Set once, without
+/// animation. Windows that are no longer maximized on the main screen are skipped.
 fn zoom_refit_apply(old: RECT, new: RECT, list: &[ZoomRefit]) {
     for z in list {
         if !zoomed_on_primary(z.h) {
@@ -1150,22 +1165,24 @@ fn flow_fit_apply(old: RECT, new: RECT, list: &[FlowFit]) {
     }
 }
 
-/// Rect AppBar terakhir yang dikirim (SETPOS ulang dengan rect sama dilewati agar ABN_POSCHANGED tidak berantai).
+/// The last AppBar rectangle that was sent (SETPOS with the same one is skipped, so that ABN_POSCHANGED doesn't go on
+/// forever).
 static AB_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-/// (awal jendela waktu, jumlah perubahan, jeda sampai) untuk pengaman loop area kerja.
+/// (start of the time window, number of changes, pause until): guards against a loop over the work area.
 static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
 
-/// Mode shell: tidak ada pengelola appbar Explorer, jadi area kerja layar utama diatur langsung.
-/// Tidak menyiarkan bila tidak berubah: WM_SETTINGCHANGE memicu Relayout.
-/// Sumber: `ShellWorkArea` (aethershell.cpp:3290).
+/// Shell mode: there is no Explorer to manage app bars, so the work area of the main screen is set directly. No
+/// broadcast without a change: WM_SETTINGCHANGE causes a new layout.
 pub(crate) fn shell_work_area(reserve: bool) {
     super::mirror::work_areas(reserve);
     let mon = super::monitors::target_monitor().monitor;
     let mut r = mon;
     if reserve {
-        let (top, bottom) = super::core_c2::reserved();
+        let [bottom, top, left, right] = super::barhide::space(super::core_c2::all_reserved());
         r.top += top;
         r.bottom -= bottom;
+        r.left += left;
+        r.right -= right;
     }
     let mut cur = RECT::default();
     let got = unsafe {
@@ -1180,8 +1197,8 @@ pub(crate) fn shell_work_area(reserve: bool) {
     if got && unsafe { EqualRect(&cur, &r) }.as_bool() {
         return;
     }
-    // Pengaman loop: bila pihak lain terus mengubah area kerja, berhenti memaksa selama 10 dtk (cegah jendela
-    // maksimal berubah ukuran berulang-ulang).
+    // Loop guard: when something else keeps changing the work area, stop insisting for 10 s (otherwise maximized
+    // windows keep changing size).
     {
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
         let (t0, n, until) = WA_GUARD.get();
@@ -1196,8 +1213,8 @@ pub(crate) fn shell_work_area(reserve: bool) {
         }
         WA_GUARD.set((t0, n + 1, 0));
     }
-    // Catat jendela maksimal SEBELUM area berubah: Windows kadang sudah menggesernya saat area mengecil,
-    // jadi rect lama harus diambil dari sini, bukan dari GetWindowRect sesudahnya.
+    // Note the maximized windows BEFORE the area changes: Windows sometimes moves them while the area shrinks, so the
+    // old rectangle has to come from here, not from GetWindowRect afterwards.
     let mut zoomed: Vec<ZoomRefit> = Vec::new();
     let mut flow: Vec<FlowFit> = Vec::new();
     if got {
@@ -1223,26 +1240,42 @@ pub(crate) fn shell_work_area(reserve: bool) {
     }
 }
 
-/// Sumber: `AppBarSetPos` (aethershell.cpp:3298).
+/// Sets the app bar's position.
 pub(crate) fn app_bar_set_pos() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
         return;
     }
     if !AB_REG.get() {
-        // PORT: tanpa AppBar terdaftar dok tetap tampil; area kerja dicadangkan lewat SPI agar maksimal tidak menutupinya.
+        // Without a registered AppBar the dock is still shown; the work area is reserved through SPI, so that
+        // maximized windows don't cover it.
         shell_work_area(true);
         return;
     }
-    // 2026-11-15: area kerja diatur HANYA lewat AppBar selama Explorer berjalan (Explorer menimpa SPI_SETWORKAREA).
-    // Terukur sebelumnya: QUERYPOS menggeser rect 36 px ke atas (bottom 1164), AppBar memberi area 1092 sementara SPI
-    // memaksa 1128, sehingga keduanya bolak-balik dan jendela maksimal terus berubah ukuran. Sekarang geseran itu
-    // dikompensasi: rect diperpendek sebesar geseran agar puncaknya tetap di sh - reserve.
+    // While Explorer runs, the work area is ONLY set through the AppBar (Explorer overwrites SPI_SETWORKAREA).
+    // QUERYPOS can move the rectangle up; without compensation AppBar and SPI ask for different areas and maximized
+    // windows keep changing size. So the rectangle is made shorter by that shift and its top stays at sh - reserve.
     let mon = super::monitors::target_monitor().monitor;
+    let [_, over, left, right] = super::barhide::space(super::core_c2::main_reserved()); // one edge can be registered
+    if left + right > 0 {
+        let rc = RECT { left: if left > 0 { mon.left } else { mon.right - right }, top: mon.top, right: if left > 0 { mon.left + left } else { mon.right }, bottom: mon.bottom };
+        if rc != AB_LAST_RC.get() {
+            let mut ab = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hWnd: MSG.get(),
+                uEdge: if left > 0 { windows::Win32::UI::Shell::ABE_LEFT } else { windows::Win32::UI::Shell::ABE_RIGHT },
+                rc,
+                ..Default::default()
+            };
+            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            AB_LAST_RC.set(rc);
+        }
+        return;
+    }
     if super::core_c2::bar_on_top() {
         // At the top nothing of Explorer is in the way: its hidden taskbar sits at the bottom. "Top bar and dock"
         // can only register one edge; the dock then stays above maximized windows until Explorer leaves again.
-        let rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + super::core_c2::reserved().0 };
+        let rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over };
         if unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
             return;
         }
@@ -1299,7 +1332,21 @@ pub fn app_bar_register_new_explorer() {
     app_bar_register();
 }
 
-/// Sumber: `AppBarRegister` (aethershell.cpp:3314).
+/// Explorer has gone for good: what was arranged with its taskbar is void.
+pub fn forget_explorer_taskbar() {
+    let hook = TRAY_HK_SHOW.get();
+    if !hook.0.is_null() {
+        // SAFETY: our own hook, removed once.
+        let _ = unsafe { UnhookWinEvent(hook) };
+        TRAY_HK_SHOW.set(HWINEVENTHOOK(std::ptr::null_mut()));
+    }
+    TRAY_PID.set(0);
+    TRAY_WND.set(HWND(std::ptr::null_mut()));
+    AB_REG.set(false);
+    AB_LAST_RC.set(RECT::default());
+}
+
+/// Registers the app bar.
 pub fn app_bar_register() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(true);
@@ -1320,7 +1367,7 @@ pub fn app_bar_register() {
     app_bar_set_pos();
 }
 
-/// Sumber: `AppBarRemove` (aethershell.cpp:3327).
+/// Removes the app bar.
 pub fn app_bar_remove() {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
         shell_work_area(false);
@@ -1336,7 +1383,7 @@ pub fn app_bar_remove() {
         AB_REG.set(false);
         AB_LAST_RC.set(RECT::default());
     }
-    // PORT: area kerja mungkin dicadangkan lewat SPI_SETWORKAREA (app_bar_set_pos); kembalikan saat keluar.
+    // The work area may have been reserved through SPI_SETWORKAREA (app_bar_set_pos); give it back at the end.
     shell_work_area(false);
 }
 

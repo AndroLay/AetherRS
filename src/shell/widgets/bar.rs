@@ -1,7 +1,12 @@
 // ============================================================================
-// Widgets on the taskbar: processor and memory use, and the weather. They use the same data as the widgets on the
-// desktop, so both together cost no more than one.
+// Widgets on the taskbar. They use the same data as the widgets on the desktop, so both together cost no more than
+// one, and a part that is switched off reads nothing.
 // ============================================================================
+
+use crate::bar_plan::{self, Part, Setup};
+
+/// Longest title of a song or an event on the taskbar.
+const BAR_TITLE: f32 = 128.0;
 
 /// Repaint the part of the taskbar that holds this item.
 fn bar_widget_repaint(ty: i32) {
@@ -17,48 +22,301 @@ fn bar_weather() -> Option<Weather> {
     extra().weather.clone().filter(|w| w.city == city.name)
 }
 
-pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
-    let pal = *PALETTE.borrow();
-    let _own = crate::lang::raw(); // numbers and short names
-    if ty == IT_STAT {
-        let (l, r, c) = (x + sf(8.0), x + w - sf(8.0), (h / 2.0).round());
-        for (name, v, top) in [("CPU", CPU.get(), c - sf(14.0)), ("RAM", RAM.get(), c)] {
-            let hot = v >= 90.0;
-            text(name, TF_XS.borrow().as_ref(), l, top, r, top + sf(14.0), pal.sub, 1.0);
-            let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
-            let tw = measure_text(&t, TF_XS.borrow().as_ref());
-            text(&t, TF_XS.borrow().as_ref(), r - tw - 1.0, top, r + sf(2.0), top + sf(14.0), if hot { col(ORANGE) } else { pal.text }, 1.0);
+/// Title and artist of what is playing; empty when nothing is.
+fn bar_song() -> (String, String) {
+    let m = MEDIA.borrow();
+    let s = |b: &[u16]| from_wide(&b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())]);
+    if m.has { (s(&m.title), s(&m.artist)) } else { Default::default() }
+}
+
+/// Title and "in 20 min" of the event that comes next, within three hours.
+fn bar_event() -> Option<(String, String)> {
+    super::cal_sync::next_imminent().map(|(e, min)| (e.title.clone(), crate::lang::tr(&wl::until_text(min)).into_owned()))
+}
+
+fn bar_title_w(t: &str) -> f32 {
+    measure_text(t, TF_XS.borrow().as_ref()).min(sf(BAR_TITLE)).ceil()
+}
+
+/// Item and width of the parts that change by themselves. While the desktop is being arranged they are always there,
+/// so they can be moved.
+pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
+    let editing = wg_is_edit_mode();
+    let event = (p == Part::Event).then(bar_event).flatten(); // in the chosen language
+    let _own = crate::lang::raw(); // titles are not translated
+    match p {
+        Part::Speed => Some((IT_SPEED, tray_w() * 0.7 + measure_text("888.8 MB/s", TF_XS.borrow().as_ref()) + sf(8.0))),
+        Part::Timer => Some((IT_TIMER, tray_w() + measure_text("88:88", TF_TRAY.borrow().as_ref()) + sf(8.0))),
+        Part::Music => {
+            let (title, _) = bar_song();
+            (editing || !title.is_empty()).then(|| (IT_MUSIC, tray_w() + if title.is_empty() { sf(56.0) } else { bar_title_w(&title) } + sf(8.0)))
         }
+        Part::Event => {
+            if event.is_none() && !editing {
+                return None;
+            }
+            let w = event.map_or(sf(56.0), |(t, when)| bar_title_w(&t).max(bar_title_w(&when)));
+            Some((IT_EVENT, tray_w() + w + sf(8.0)))
+        }
+        _ => None,
+    }
+}
+
+/// Name of the app in front; on the empty desktop that is the desktop itself.
+fn bar_app() -> String {
+    static LAST: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+    let now = APPS.borrow().iter().find(|a| a.fg && !a.name.is_empty()).map(|a| a.name.clone());
+    if let Some(n) = now {
+        *LAST.borrow_mut() = n.clone();
+        return n;
+    }
+    // Start, a panel, or the shelf is in front for a moment: the app is still the one that is meant.
+    // SAFETY: a question without data.
+    let fg = unsafe { GetForegroundWindow() };
+    if !fg.0.is_null() && fg != DESK.get() && super::core_c1::is_our_window(fg) && !LAST.borrow().is_empty() {
+        return LAST.borrow().clone();
+    }
+    crate::lang::tr("Desktop").into_owned()
+}
+
+pub fn bar_app_w() -> f32 {
+    let name = bar_app();
+    let _own = crate::lang::raw();
+    measure_text(&name, TF_SS.borrow().as_ref()).min(sf(260.0)).ceil() + sf(22.0)
+}
+
+/// Another app is in front.
+pub fn bar_app_tick() {
+    static SHOWN: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+    if !bar_here() || !bar_on(Part::Title) {
         return;
     }
-    let ic = tray_w();
-    match bar_weather() {
-        Some(d) => {
-            sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::sky(d.code), d.day);
-            text(&format!("{:.0}\u{B0}", d.temp), TF_TRAY.borrow().as_ref(), x + ic + sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+    let now = bar_app();
+    if *SHOWN.borrow() != now {
+        *SHOWN.borrow_mut() = now;
+        relayout();
+        bar_widget_repaint(super::state::IT_TITLE);
+    }
+}
+
+fn bar_live(p: Part) -> bool {
+    BAR_ON.get() & p.bit() != 0 && bar_here()
+}
+
+/// The standalone widget host has no taskbar.
+fn bar_here() -> bool {
+    !FLY.get().0.is_null()
+}
+
+/// Once a minute: the next event comes closer, begins, or a new one takes its place.
+fn bar_event_tick() {
+    static SHOWN: SyncCell<RefCell<Option<(String, String)>>> = SyncCell::new(RefCell::new(None));
+    if !bar_live(Part::Event) {
+        return;
+    }
+    let now = bar_event();
+    let same = *SHOWN.borrow() == now;
+    if !same {
+        *SHOWN.borrow_mut() = now;
+        relayout();
+    }
+}
+
+pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
+    let pal = *PALETTE.borrow();
+    let (music, clear) = (crate::lang::tr("Music"), crate::lang::tr("All clear"));
+    let event = (ty == IT_EVENT).then(bar_event).flatten();
+    let _own = crate::lang::raw(); // numbers, names, and titles
+    let (ic, cy) = (tray_w(), (h / 2.0).round());
+    let small = || TF_XS.borrow();
+    let mark = |g: u16| glyph(g, TF_GLYPH.borrow().as_ref(), (x + ic / 2.0).round(), cy, sf(16.0), pal.glyph, 1.0);
+    match ty {
+        IT_STAT => {
+            let (l, r) = (x + sf(8.0), x + w - sf(8.0));
+            for (name, v, top) in [("CPU", CPU.get(), cy - sf(14.0)), ("RAM", RAM.get(), cy)] {
+                let hot = v >= 90.0;
+                text(name, small().as_ref(), l, top, r, top + sf(14.0), pal.sub, 1.0);
+                let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
+                let tw = measure_text(&t, small().as_ref());
+                text(&t, small().as_ref(), r - tw - 1.0, top, r + sf(2.0), top + sf(14.0), if hot { col(ORANGE) } else { pal.text }, 1.0);
+            }
         }
-        None => {
-            feed_want(Feed::Weather);
-            sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::Sky::PartlyCloudy, true);
+        IT_SPEED => {
+            let gx = x + ic * 0.35 + sf(2.0);
+            for (n, g, tint, top) in [(3usize, 0xE74Bu16, TEAL, cy - sf(14.0)), (4, 0xE74A, VIOLET, cy)] {
+                let t = hist(n).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b));
+                glyph(g, TF_GLYPH_SM.borrow().as_ref(), gx, top + sf(7.0), sf(6.0), col(tint), 1.0);
+                text(&t, small().as_ref(), x + ic * 0.7 + sf(3.0), top, x + w, top + sf(14.0), pal.text, 1.0);
+            }
         }
+        IT_TIMER => {
+            let (st, left, _) = super::notch::focus_view();
+            mark(if st == 1 { 0xE769 } else { 0xE916 });
+            text(&format!("{}:{:02}", left / 60, left % 60), TF_TRAY.borrow().as_ref(), x + ic, 0.0, x + w, h, if st == 1 { pal.accent_ink } else { pal.text }, 1.0);
+        }
+        IT_MUSIC => {
+            let (title, artist) = bar_song();
+            mark(if title.is_empty() { 0xE8D6 } else if MEDIA.borrow().status == 4 { 0xE769 } else { 0xE768 });
+            let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
+            if title.is_empty() {
+                text(&music, small().as_ref(), l, 0.0, r, h, pal.sub, 1.0);
+            } else if artist.is_empty() {
+                text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
+            } else {
+                text(&title, small().as_ref(), l, cy - sf(14.0), r, cy, pal.text, 1.0);
+                text(&artist, small().as_ref(), l, cy, r, cy + sf(14.0), pal.sub, 1.0);
+            }
+        }
+        IT_EVENT => {
+            mark(0xE787);
+            let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
+            match event {
+                Some((title, when)) => {
+                    text(&title, small().as_ref(), l, cy - sf(14.0), r, cy, pal.text, 1.0);
+                    text(&when, small().as_ref(), l, cy, r, cy + sf(14.0), pal.accent_ink, 1.0);
+                }
+                None => text(&clear, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.sub, 1.0),
+            }
+        }
+        IT_BIN => {
+            feed_want(Feed::Bin);
+            mark(0xE74D);
+            if extra().bin.is_some_and(|(n, _)| n > 0) {
+                disc((x + ic / 2.0).round() + sf(7.0), cy + sf(6.0), sf(2.5), pal.accent);
+            }
+        }
+        IT_DESKTOP => mark(0xE7F4),
+        super::state::IT_TITLE => {
+            let name = bar_app();
+            text(&name, TF_SS.borrow().as_ref(), x + sf(11.0), 0.0, x + w - sf(4.0), h, pal.text, 1.0);
+        }
+        IT_WEATHER => match bar_weather() {
+            Some(d) => {
+                sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::sky(d.code), d.day);
+                text(&format!("{:.0}\u{B0}", d.temp), TF_TRAY.borrow().as_ref(), x + ic + sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+            }
+            None => {
+                feed_want(Feed::Weather);
+                sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::Sky::PartlyCloudy, true);
+            }
+        },
+        _ => {}
+    }
+}
+
+/// The same in a taskbar that stands at the side: `w` is narrow, so there is a picture with one short line below it.
+pub fn bar_widget_draw_standing(ty: i32, x: f32, w: f32, h: f32) {
+    let pal = *PALETTE.borrow();
+    let _own = crate::lang::raw(); // numbers and short names
+    let (cx, cy) = ((x + w / 2.0).round(), (h / 2.0).round());
+    let line = |t: &str, top: f32, c: D2D1_COLOR_F| {
+        let f = TF_XS.borrow();
+        text(t, f.as_ref(), (cx - measure_text(t, f.as_ref()) / 2.0).max(x), top, x + w, top + sf(14.0), c, 1.0);
+    };
+    let mark = |g: u16, y: f32| glyph(g, TF_GLYPH.borrow().as_ref(), cx, y, sf(16.0), pal.glyph, 1.0);
+    match ty {
+        IT_STAT => {
+            for (name, v, top) in [("CPU", CPU.get(), cy - sf(28.0)), ("RAM", RAM.get(), cy)] {
+                line(name, top, pal.sub);
+                let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
+                line(&t, top + sf(13.0), if v >= 90.0 { col(ORANGE) } else { pal.text });
+            }
+        }
+        IT_SPEED => {
+            for (n, tint, top) in [(3usize, TEAL, cy - sf(14.0)), (4, VIOLET, cy)] {
+                // "1.2M": the unit without its end, the color says which way.
+                let t = hist(n).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b).replace(" MB/s", "M").replace(" KB/s", "K").replace(" B/s", ""));
+                line(&t, top, mix_c(col(tint), pal.text, 0.35));
+            }
+        }
+        IT_TIMER => {
+            let (st, left, _) = super::notch::focus_view();
+            mark(if st == 1 { 0xE769 } else { 0xE916 }, cy - sf(7.0));
+            line(&format!("{}:{:02}", left / 60, left % 60), cy + sf(3.0), if st == 1 { pal.accent_ink } else { pal.text });
+        }
+        IT_WEATHER => {
+            let d = bar_weather();
+            if d.is_none() {
+                feed_want(Feed::Weather);
+            }
+            sky_icon(cx, cy - sf(6.0), sf(9.0), d.as_ref().map_or(wl::Sky::PartlyCloudy, |d| wl::sky(d.code)), d.as_ref().is_none_or(|d| d.day));
+            if let Some(d) = d {
+                line(&format!("{:.0}\u{B0}", d.temp), cy + sf(4.0), pal.text);
+            }
+        }
+        IT_MUSIC => {
+            let none = bar_song().0.is_empty();
+            mark(if none { 0xE8D6 } else if MEDIA.borrow().status == 4 { 0xE769 } else { 0xE768 }, cy);
+        }
+        IT_EVENT => mark(0xE787, cy),
+        IT_DESKTOP => mark(0xE7F4, cy),
+        IT_BIN => {
+            feed_want(Feed::Bin);
+            mark(0xE74D, cy);
+            if extra().bin.is_some_and(|(n, _)| n > 0) {
+                disc(cx + sf(7.0), cy + sf(6.0), sf(2.5), pal.accent);
+            }
+        }
+        _ => {}
     }
 }
 
 pub fn bar_widget_tip(ty: i32) -> String {
-    if ty == IT_STAT {
-        return format!("Processor {:.0}%, memory {:.0}%. Click for Task Manager", CPU.get().max(0.0), RAM.get().max(0.0));
-    }
-    match bar_weather() {
-        Some(w) => format!("{}: {:.0}\u{B0}, {}", w.city, w.temp, crate::lang::tr(wl::sky_text(w.code))),
-        None if weather_city().is_none() && !weather_auto() => "Choose your city".into(),
-        None => "Getting the forecast\u{2026}".into(),
+    match ty {
+        IT_STAT => format!("Processor {:.0}%, memory {:.0}%. Click for Task Manager", CPU.get().max(0.0), RAM.get().max(0.0)),
+        IT_SPEED => "Download and upload right now. Click for network settings".into(),
+        IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][super::notch::focus_view().0.clamp(0, 2) as usize].into(),
+        IT_MUSIC => {
+            let (title, artist) = bar_song();
+            if artist.is_empty() { title } else { format!("{title}\n{artist}") }
+        }
+        IT_EVENT => bar_event().map_or(String::new(), |(t, when)| format!("{t}\n{when}")),
+        IT_BIN => match extra().bin {
+            Some((0, _)) => "The Recycle Bin is empty".into(),
+            Some((1, b)) => format!("Recycle Bin: 1 item, {}", wl::size_text(b)),
+            Some((n, b)) => format!("Recycle Bin: {n} items, {}", wl::size_text(b)),
+            None => "Recycle Bin".into(),
+        },
+        IT_DESKTOP => "Show the desktop".into(),
+        super::state::IT_TITLE => "Windows and commands of this app".into(),
+        IT_WEATHER => match bar_weather() {
+            Some(w) => format!("{}: {:.0}\u{B0}, {}", w.city, w.temp, crate::lang::tr(wl::sky_text(w.code))),
+            None if weather_city().is_none() && !weather_auto() => "Choose your city".into(),
+            None => "Getting the forecast\u{2026}".into(),
+        },
+        _ => String::new(),
     }
 }
 
-pub fn bar_weather_click() {
-    if weather_city().is_none() && !weather_auto() {
-        open_aether_settings(Some("--page=widgets"));
-    } else {
-        feed_refresh(Feed::Weather);
+/// A widget on the taskbar was clicked; `ax`, `ay` = where a panel opens.
+pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
+    match ty {
+        IT_STAT => crate::apps::launch_taskmgr(None),
+        IT_SPEED => shell_open("ms-settings:network"),
+        IT_TIMER => {
+            super::notch::focus_toggle();
+            second_timer();
+            bar_widget_repaint(IT_TIMER);
+        }
+        IT_MUSIC => media_cmd(1, "taskbar"),
+        IT_EVENT => super::panel::panel_toggle(PN_CAL, ax, ay),
+        IT_BIN => super::core_c3b::open_folder_window("shell:RecycleBinFolder"),
+        IT_DESKTOP => super::hotkeys::action_run("desktop"),
+        super::state::IT_TITLE => {
+            let app = APPS.borrow().iter().position(|a| a.fg);
+            let h = PILLS.borrow().get(2).map(|p| p.h).unwrap_or_default();
+            match app {
+                Some(i) if !h.0.is_null() => super::core_c3b::app_menu(h, POINT { x: ax, y: ay }, i as i32),
+                _ => super::winx::winx_menu(None),
+            }
+        }
+        IT_WEATHER => {
+            if weather_city().is_none() && !weather_auto() {
+                open_aether_settings(Some("--page=widgets"));
+            } else {
+                feed_refresh(Feed::Weather);
+            }
+        }
+        _ => {}
     }
 }

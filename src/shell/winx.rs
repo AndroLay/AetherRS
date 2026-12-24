@@ -1,9 +1,8 @@
-//! Sumber: w12winx.inc (seluruh file, 115 baris). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: T10.
-//! Deviasi: `WinXMenu(owner)` menjadi `winx_menu(Option<HWND>)` (None = Win+X, pakai `winx_start_owner`). `WinXOpen` mengembalikan `isize` (INT_PTR).
+//! The Win+X menu. `winx_menu(None)` is the keyboard shortcut and uses `winx_start_owner`.
 use super::prelude::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 
-// Sumber: enum di w12winx.inc baris 6–10 (nilai sama dengan C).
+// Ids of the commands.
 pub const WX_APPS: i32 = 1;
 pub const WX_POWER_OPTS: i32 = 2;
 pub const WX_EVENTS: i32 = 3;
@@ -21,11 +20,11 @@ pub const WX_SEARCH: i32 = 14;
 pub const WX_RUN: i32 = 15;
 pub const WX_DESKTOP: i32 = 16;
 pub const WX_SWITCH: i32 = 17;
-/// WX_PWR_BASE + kode StartPowerDo: 1 Tidur, 2 Mulai ulang, 3 Matikan, 4 Keluar.
+/// WX_PWR_BASE + a power code: 1 Sleep, 2 Restart, 3 Shut down, 4 Sign out.
 pub const WX_PWR_BASE: i32 = 100;
 
-/// `WinXOpen` (w12winx.inc 14–18). ShellExecuteW dengan hasil isize (di atas 32 berarti berhasil).
-/// `ms-settings:` tanpa verb lewat `shell_open` (tanpa Explorer), hasilnya 33.
+/// ShellExecuteW with an isize result (above 32 = success). `ms-settings:` without a verb goes through `shell_open`
+/// (no Explorer) and gives 33.
 fn winx_open(file: &str, verb: Option<&str>) -> isize {
     if verb.is_none() && crate::apps::open_builtin(file, None) {
         return 33;
@@ -40,17 +39,16 @@ fn winx_open(file: &str, verb: Option<&str>) -> isize {
         Some(w) => pcw(w),
         None => PCWSTR::null(),
     };
-    // SAFETY: f dan v hidup sampai pemanggilan selesai; string berakhir NUL.
+    // SAFETY: f and v live during the call; the strings end with a NUL.
     unsafe { ShellExecuteW(None, vp, pcw(&f), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize }
 }
 
-/// `WinXTerminal` (w12winx.inc 22–26). Hanya wt.exe. PORT: fallback powershell.exe (C++) dihapus, shell tidak
-/// menjalankan PowerShell. Bila wt.exe tidak ada, item ini tidak membuka apa pun.
+/// Only wt.exe. Without it this item opens nothing; the shell doesn't start PowerShell.
 fn winx_terminal(verb: Option<&str>) {
     let _ = winx_open("wt.exe", verb);
 }
 
-/// `WinXRun` (w12winx.inc 28–50).
+/// `WinXRun`.
 fn winx_run(cmd: i32) {
     if cmd > WX_PWR_BASE && cmd <= WX_PWR_BASE + 6 {
         start_power_do(cmd - WX_PWR_BASE);
@@ -90,11 +88,12 @@ fn winx_run(cmd: i32) {
             winx_open("ms-settings:", None);
         }
         WX_EXPLORER => {
-            // Sama dengan Win+E: aetherfiles bila ada. explorer.exe langsung dapat menyalakan shell Explorer di mode shell.
+            // Like Win+E: aetherfiles when it is there. Starting explorer.exe directly could bring up Explorer's
+            // shell in shell mode.
             super::core_c3b::open_folder_window("");
         }
         WX_SEARCH => {
-            // Sama dengan Win+S. SAFETY: PostMessageW ke jendela shell dengan WPARAM bilangan bulat biasa.
+            // Like Win+S. SAFETY: PostMessageW to the shell's window with a plain integer in WPARAM.
             let _ = unsafe {
                 PostMessageW(
                     Some(MSG.get()),
@@ -111,8 +110,7 @@ fn winx_run(cmd: i32) {
     }
 }
 
-/// `WinXAnchor` (w12winx.inc 53–66). Tepi kiri dan tepi atas pil tombol Start yang tampil;
-/// tanpa tombol Start: sudut kiri bawah area kerja.
+/// The left and top edges of the visible Start button's pill, or the bottom left corner of the work area without one.
 fn winx_anchor() -> POINT {
     {
         let n = NITEMS.get().max(0) as usize;
@@ -122,9 +120,14 @@ fn winx_anchor() -> POINT {
             if it.ty == IT_START && it.pill >= 0 && it.pill < NBOTTOM {
                 if let Some(pl) = pills.get(it.pill as usize) {
                     if pl.shown {
+                        let side = super::core_c2::side_of(it.pill);
+                        if side != 0 {
+                            let r = super::core_c2::item_rect(it, pl);
+                            return POINT { x: if side == 1 { r.right } else { r.left }, y: r.bottom };
+                        }
                         return POINT {
                             x: pl.x + it.x as i32,
-                            y: if super::core_c2::bar_on_top() { pl.y + pl.ht } else { pl.y },
+                            y: if super::core_c2::edge_of(it.pill) == 1 { pl.y + pl.ht } else { pl.y },
                         };
                     }
                 }
@@ -132,7 +135,7 @@ fn winx_anchor() -> POINT {
         }
     }
     let mut work = RECT::default();
-    // SAFETY: work adalah RECT yang hidup selama pemanggilan (SPI_GETWORKAREA mengisi RECT).
+    // SAFETY: work is a RECT that lives during the call (SPI_GETWORKAREA fills it).
     unsafe {
         let _ = SystemParametersInfoW(
             SPI_GETWORKAREA,
@@ -144,9 +147,8 @@ fn winx_anchor() -> POINT {
     POINT { x: work.left, y: if super::core_c2::bar_on_top() { work.top } else { work.bottom } }
 }
 
-/// `WinXStartOwner` (w12winx.inc 70–78). Pemilik menu Win+X: HWND pil tombol Start bila tampil;
-/// jika tidak, `MSG`. `MSG` tidak pernah ditampilkan, jadi SetForegroundWindow padanya gagal.
-/// Dipakai juga oleh snap.rs (WAJIB persis nama dan signature ini).
+/// The owner of the Win+X menu: the pill of the Start button when it is visible, otherwise `MSG`. `MSG` is never
+/// shown, so SetForegroundWindow on it fails. snap.rs uses this too.
 pub fn winx_start_owner() -> HWND {
     {
         let n = NITEMS.get().max(0) as usize;
@@ -165,25 +167,24 @@ pub fn winx_start_owner() -> HWND {
     MSG.get()
 }
 
-/// Tambah satu item teks ke menu (AppendMenuW, teks UTF-16 berakhir NUL).
+/// Adds a text item to a menu.
 fn winx_item(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
     let w = to_wide_z(text);
-    // SAFETY: menu adalah handle menu yang valid; w hidup sampai pemanggilan selesai.
+    // SAFETY: menu is a valid menu; w lives during the call.
     let _ = unsafe { crate::lang::AppendMenuW(menu, flags, id, pcw(&w)) };
 }
 
-/// Tambah pemisah ke menu.
+/// Adds a separator to a menu.
 fn winx_sep(menu: HMENU) {
-    // SAFETY: menu adalah handle menu yang valid dari CreatePopupMenu.
+    // SAFETY: menu is a valid menu from CreatePopupMenu.
     let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-/// `WinXMenu` (w12winx.inc 82–115). `owner`: jendela yang diklik (klik kanan tombol Start), atau None
-/// untuk Win+X (dipakai `winx_start_owner`). Urutan dan perintah sama dengan C.
+/// `owner`: the clicked window (right click on Start), or None for Win+X (uses `winx_start_owner`).
 pub fn winx_menu(owner: Option<HWND>) {
     super::desk_menu_ui::desk_menu_close();
     let owner = owner.unwrap_or_else(winx_start_owner);
-    // SAFETY: m dan pw dibuat di sini; m dihancurkan di bawah (ikut menghancurkan submenu pw).
+    // SAFETY: m and pw are made here; m is destroyed below (and pw with it).
     let m = match unsafe { CreatePopupMenu() } {
         Ok(h) => h,
         Err(_) => return,
@@ -191,7 +192,7 @@ pub fn winx_menu(owner: Option<HWND>) {
     let pw = match unsafe { CreatePopupMenu() } {
         Ok(h) => h,
         Err(_) => {
-            // SAFETY: m adalah handle menu yang baru dibuat dan belum dipakai.
+            // SAFETY: m is a new menu that isn't used yet.
             let _ = unsafe { DestroyMenu(m) };
             return;
         }
@@ -222,11 +223,11 @@ pub fn winx_menu(owner: Option<HWND>) {
     winx_item(m, MF_STRING, WX_SEARCH as usize, "Search");
     winx_item(m, MF_STRING, WX_RUN as usize, "Run");
     winx_sep(m);
-    // MF_POPUP: id berisi handle submenu daya.
+    // MF_POPUP: the id holds the handle of the power submenu.
     winx_item(m, MF_POPUP, pw.0 as usize, "Shut down or sign out");
     winx_item(m, MF_STRING, WX_DESKTOP as usize, "Desktop");
     let cmd = track_menu(m, owner, winx_anchor(), false);
-    // SAFETY: m masih handle menu yang valid; dihancurkan sekali di sini.
+    // SAFETY: m is still a valid menu; destroyed once, here.
     let _ = unsafe { DestroyMenu(m) };
     winx_run(cmd);
 }

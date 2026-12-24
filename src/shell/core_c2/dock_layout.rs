@@ -1,5 +1,4 @@
-﻿// Sumber: aethershell.cpp:1330–2635 (owner C2: media, item dan pil, mica, gambar pil).
-// Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Stub lintas-owner sudah diganti fungsi pub (widgets.rs, notch.rs).
+﻿// The taskbar's model and layout: media, items and pills.
 
 use super::prelude::*;
 
@@ -9,6 +8,7 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
+use crate::bar_plan::Part;
 use crate::log::log;
 use crate::sync::SyncCell;
 
@@ -48,7 +48,6 @@ use super::state::{
 };
 use crate::ui_logic::w12_should_show_pill;
 
-// impor batch gambar (C++ 1854-2003)
 use super::core_c1::{
     d2d_bitmap_bgra, draw_icon_at, fill_rr, glyph, icon_bitmap, rf, rgba, set_color, src_px,
     tile_margin, Icon, PALETTE, WIFI_Q,
@@ -61,10 +60,8 @@ use windows::Win32::Graphics::Imaging::{
     GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, IWICPalette,
     WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
 };
-// PORT: `windows::Foundation::Numerics` butuh fitur Cargo `Foundation_Numerics` (kini aktif di Cargo.toml).
-// `Vec2` dan `Mat32` di bawah ber-`#[repr(C)]` dengan field dan urutan sama dengan
-// `windows_numerics::Vector2` dan `Matrix3x2` (windows-numerics 0.2.0, bindings.rs). Vektor dikonversi ke tipe
-// API D2D lewat `nv2!` (transmute; ukuran diperiksa kompiler), matriks lewat pointer cast.
+// `Vec2` and `Mat32` have the same fields and order as `windows_numerics::Vector2` and `Matrix3x2`. Vectors are
+// converted for the Direct2D API with `nv2!` (transmute; the compiler checks the size), matrices with a pointer cast.
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_RECT_F,
 };
@@ -91,8 +88,8 @@ pub struct Mat32 {
     pub M32: f32,
 }
 
-/// Ubah `Vec2` lokal ke tipe `windows_numerics::Vector2` yang diminta API D2D (layout sama, 8 byte).
-/// Harus dipanggil di dalam blok `unsafe` (pemanggil sudah `unsafe`, jadi macro tidak membungkus lagi).
+/// Turns a local `Vec2` into the `windows_numerics::Vector2` that Direct2D wants (same layout, 8 bytes). Has to be
+/// called inside an `unsafe` block.
 macro_rules! nv2 {
     ($v:expr) => {{
         let v: Vec2 = $v;
@@ -100,9 +97,9 @@ macro_rules! nv2 {
     }};
 }
 
-// ---- tipe item dan pil (aethershell.cpp:1483–1484) ----
+// ---- items and pills ----
 
-/// Sumber: `struct Item` (:1483). Field `type` (kata kunci Rust) menjadi `ty`.
+/// `ty`, because `type` is a Rust keyword.
 #[derive(Clone, Copy, Default)]
 pub struct Item {
     pub ty: i32,
@@ -116,7 +113,6 @@ pub struct Item {
     pub act: f32,
 }
 
-/// Sumber: `struct Pill` (:1484).
 #[derive(Clone, Copy, Default)]
 pub struct Pill {
     pub h: HWND,
@@ -130,15 +126,13 @@ pub struct Pill {
     pub applied: RECT,
 }
 
-/// Sumber: `g_items[MAXITEMS]` (:1485). Panjang Vec menjadi MAXITEMS setelah `items_ensure()`;
-/// jumlah entri aktif ada di `NITEMS` (sama seperti `g_nitems`).
+/// Has MAXITEMS entries after `items_ensure()`; `NITEMS` says how many are in use.
 pub static ITEMS: SyncCell<RefCell<Vec<Item>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Sumber: `g_pills[MAXPILLS]` (:1487). Panjang Vec menjadi MAXPILLS setelah `pills_ensure()`.
+/// Has MAXPILLS entries after `pills_ensure()`.
 pub static PILLS: SyncCell<RefCell<Vec<Pill>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Pastikan `ITEMS` berisi MAXITEMS entri, setara array tetap `g_items`. Idempoten.
-/// Pemakai harus memanggilnya sebelum mengindeks `ITEMS`.
+/// Makes sure that `ITEMS` has MAXITEMS entries. Call it before indexing `ITEMS`; calling it again does nothing.
 pub fn items_ensure() {
     let mut v = ITEMS.borrow_mut();
     if v.len() < MAXITEMS as usize {
@@ -146,7 +140,7 @@ pub fn items_ensure() {
     }
 }
 
-/// Pastikan `PILLS` berisi MAXPILLS entri. Idempoten. Pemakai harus memanggilnya sebelum mengindeks `PILLS`.
+/// Makes sure that `PILLS` has MAXPILLS entries. Call it before indexing `PILLS`; calling it again does nothing.
 pub fn pills_ensure() {
     let mut v = PILLS.borrow_mut();
     if v.len() < MAXPILLS as usize {
@@ -154,12 +148,12 @@ pub fn pills_ensure() {
     }
 }
 
-// ---- media (aethershell.cpp:1330–1475) ----
+// ---- media  ----
 
-/// Sumber: `static int s_lines` di MediaLog (:1456).
+/// Lines written to the media log so far.
 static S_LINES: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
-/// Sumber: MediaClear (:1330). Dipanggil saat shell keluar: pekerja GSMTC dihentikan dan status dikosongkan.
+/// When the shell ends: the GSMTC worker stops and the state is emptied.
 pub fn media_clear() {
     media_worker::stop();
     let had = MEDIA.borrow().has;
@@ -178,9 +172,8 @@ pub fn media_clear() {
     }
 }
 
-/// Sumber: MediaTick (:1343). 2026-11-15: GSMTC tidak lagi dipoll di thread UI. Fungsi ini hanya memastikan
-/// pekerja GSMTC (media_worker.rs) berjalan, lalu menerapkan snapshot yang sudah ada.
-/// T_MEDIA berhenti setelah pekerja berjalan; bila pembuatan thread gagal, T_MEDIA (3 dtk) mencoba lagi.
+/// Makes sure that the GSMTC worker (media_worker.rs) runs and takes over the snapshot that is there. T_MEDIA stops
+/// once the worker runs; when its thread couldn't start, T_MEDIA (3 s) tries again.
 pub fn media_tick() {
     if media_worker::start(MSG.get()) {
         kill_timer(T_MEDIA);
@@ -203,8 +196,8 @@ fn wide_into(s: &str, out: &mut [u16]) {
     out[n] = 0;
 }
 
-/// Menerapkan snapshot pekerja GSMTC ke `MEDIA` (dipanggil dari WM_W12_MEDIAEV lewat `media_event`).
-/// Perubahan judul, artis, status, atau sampul: relayout + notch. Perubahan garis waktu saja: notch digambar ulang.
+/// Takes over the GSMTC worker's snapshot into `MEDIA` (from WM_W12_MEDIAEV through `media_event`). A change of
+/// title, artist, state or cover: new layout + notch. Only the timeline: the notch is drawn again.
 pub fn media_apply() {
     let Some(sn) = media_worker::take() else {
         return;
@@ -276,19 +269,19 @@ pub fn media_apply() {
     }
 }
 
-/// Sumber: MediaChanged (aethershell.cpp:1791) = Relayout(); NotchMedia(). `notch_media` ada di notch.rs.
+/// The media changed: a new layout, and the notch.
 pub fn media_changed() {
     relayout();
     notch_media();
 }
 
-/// Sumber: MediaLog (:1454). Catatan dibatasi 60 baris per sesi; cmd 1 tidak dicatat.
+/// At most 60 lines per session; command 1 is not logged.
 pub(crate) fn media_log(cmd: i32, src: &str) {
     if cmd == 1 || S_LINES.get() >= 60 {
         return;
     }
     S_LINES.set(S_LINES.get() + 1);
-    // Win32 GetLocalTime bersifat unsafe; hanya membaca jam sistem.
+    // GetLocalTime is unsafe in Rust; it only reads the clock.
     let t = unsafe { GetLocalTime() };
     let line = format!(
         "{:02}:{:02}:{:02}.{:03} media {} from {}{}",
@@ -296,10 +289,10 @@ pub(crate) fn media_log(cmd: i32, src: &str) {
         t.wMinute,
         t.wSecond,
         t.wMilliseconds,
-        if cmd == 0 { "sebelumnya" } else { "berikutnya" },
+        if cmd == 0 { "previous" } else { "next" },
         src,
         if S_LINES.get() == 60 {
-            " (batas catatan tercapai)"
+            " (no more lines are logged)"
         } else {
             ""
         }
@@ -307,9 +300,8 @@ pub(crate) fn media_log(cmd: i32, src: &str) {
     log(&line);
 }
 
-/// Sumber: MediaCmd (:1467). cmd: 0 sebelumnya, 1 putar/jeda, 2 berikutnya.
-/// 2026-11-15: perintah diantre ke pekerja GSMTC (media_worker.rs). Putar/jeda langsung dibalik di UI
-/// agar tombol terasa responsif; status asli menyusul lewat event PlaybackInfoChanged.
+/// cmd: 0 previous, 1 play/pause, 2 next. Commands are queued for the GSMTC worker (media_worker.rs). Play/pause
+/// flips on screen right away, so that the button feels quick; the real state follows with PlaybackInfoChanged.
 pub fn media_cmd(cmd: i32, src: &str) {
     media_log(cmd, src);
     if !MEDIA.borrow().has {
@@ -342,7 +334,7 @@ pub fn media_cmd(cmd: i32, src: &str) {
     }
 }
 
-/// Seek ke posisi `frac` (0..1) pada garis waktu sesi aktif (dijalankan pekerja GSMTC).
+/// Seeks to `frac` (0..1) of the active session's timeline (done by the GSMTC worker).
 pub fn media_seek(frac: f32) {
     if !MEDIA.borrow().has {
         return;
@@ -350,7 +342,7 @@ pub fn media_seek(frac: f32) {
     media_worker::send(media_worker::Cmd::Seek(frac));
 }
 
-// ---- widget dan ukuran dok (aethershell.cpp:1507–1526) ----
+// ---- widgets and dock size ----
 
 /// Widget slot index (`0..MAX_WIDGET_SLOTS`) for pill `pi`, or `-1` if not a desktop widget.
 pub fn wg_idx(pi: i32) -> i32 {
@@ -367,7 +359,7 @@ pub fn wg_scale(pi: i32) -> f32 {
     }
 }
 
-/// Sumber: BarH (:1524).
+/// Height of the bar.
 /// The dock look: one floating capsule with the apps (Dock, and the lower part of "Top bar and dock").
 pub fn dock_look() -> bool {
     matches!(MODE.get(), MODE_DOCK | super::state::MODE_SPLIT)
@@ -375,25 +367,117 @@ pub fn dock_look() -> bool {
 
 /// Are Start and the tray at the top of the screen? Panels then open downward.
 pub fn bar_on_top() -> bool {
-    super::state::BAR_TOP.get() && MODE.get() != super::state::MODE_SPLIT || MODE.get() == super::state::MODE_SPLIT
+    super::state::BAR_TOP.get() && bar_side() == 0 && MODE.get() != super::state::MODE_SPLIT || MODE.get() == super::state::MODE_SPLIT
+}
+
+/// Does the taskbar stand at the left (1) or right (2) side of the screen? 0 = it lies at the top or bottom.
+/// "Top bar and dock" always lies.
+pub fn bar_side() -> i32 {
+    if MODE.get() == super::state::MODE_SPLIT { 0 } else { super::state::BAR_SIDE.get() }
+}
+
+/// The edge of the screen this part of the taskbar is at: 0 bottom, 1 top, 2 left, 3 right. -1 = it is no taskbar.
+pub fn edge_of(pi: i32) -> i32 {
+    match pi {
+        super::state::P_SECOND => second_edge().unwrap_or(1),
+        2 if MODE.get() == super::state::MODE_SPLIT => 1,
+        0..NBOTTOM if bar_side() != 0 => bar_side() + 1,
+        0..NBOTTOM => (bar_on_top() && MODE.get() != super::state::MODE_SPLIT) as i32,
+        _ => -1,
+    }
+}
+
+/// Set while a button of the taskbar is clicked: the edge its panel opens from.
+pub static OPEN_FROM: SyncCell<Cell<Option<i32>>> = SyncCell::new(Cell::new(None));
+
+/// Does this part stand at the left (1) or right (2) side?
+pub fn side_of(pi: i32) -> i32 {
+    (edge_of(pi) - 1).max(0)
+}
+
+/// The edge from which panels open that no button asked for.
+pub fn main_edge() -> i32 {
+    if bar_side() != 0 { bar_side() + 1 } else { bar_on_top() as i32 }
+}
+
+/// The edge of the second taskbar, when there is one. It is there while something is on it, and while it is arranged.
+pub fn second_edge() -> Option<i32> {
+    let split = [0, 1];
+    let main = [main_edge()];
+    let edge = crate::bar_plan::second_edge(super::state::BAR2.get(), if MODE.get() == super::state::MODE_SPLIT { &split } else { &main })?;
+    let used = super::widgets::wg_is_edit_mode() || {
+        let order = super::state::BAR_ORDER.borrow();
+        order.iter().skip_while(|p| **p != Part::Second).any(|p| *p != Part::Second && !p.spacer() && bar_on(*p))
+    };
+    used.then_some(edge)
+}
+
+fn second_h() -> i32 {
+    s((40.0 * bar_scale()).max(36.0))
+}
+
+/// Items are placed along the taskbar: that is x when it lies and y when it stands. This picks the right one for part
+/// `pi`; widgets on the desktop always use x.
+pub fn along(pi: i32, x: i32, y: i32) -> i32 {
+    if side_of(pi) != 0 { y } else { x }
+}
+
+/// An item of the taskbar on the screen.
+pub fn item_rect(it: &Item, p: &Pill) -> RECT {
+    let (a, b) = (it.x as i32, (it.x + it.w) as i32);
+    if side_of(it.pill) != 0 {
+        RECT { left: p.x, top: p.y + a, right: p.x + p.w, bottom: p.y + b }
+    } else {
+        RECT { left: p.x + a, top: p.y, right: p.x + b, bottom: p.y + p.ht }
+    }
+}
+
+/// Where a panel or menu of this item opens: the middle of its edge that faces the desktop. For a taskbar at the top it
+/// is the upper edge; the panels know that.
+pub fn item_anchor(it: &Item, p: &Pill) -> (i32, i32) {
+    let r = item_rect(it, p);
+    match side_of(it.pill) {
+        1 => (r.right, (r.top + r.bottom) / 2),
+        2 => (r.left, (r.top + r.bottom) / 2),
+        _ => ((r.left + r.right) / 2, r.top),
+    }
+}
+
+/// Screen space the first taskbar takes at each edge: bottom, top, left, right.
+pub fn main_reserved() -> [i32; 4] {
+    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
+    if MODE.get() == super::state::MODE_SPLIT {
+        return [floating, slim_h(), 0, 0];
+    }
+    let mut out = [0; 4];
+    out[main_edge() as usize] = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
+    out
+}
+
+/// The same for all of the taskbar together.
+pub fn all_reserved() -> [i32; 4] {
+    let mut out = main_reserved();
+    if let Some(e) = second_edge() {
+        out[e as usize] += second_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
+    }
+    out
+}
+
+/// Screen space kept free at the sides: (at the left, at the right).
+pub fn reserved_sides() -> (i32, i32) {
+    let r = all_reserved();
+    (r[2], r[3])
 }
 
 /// Height of the slim upper bar of "Top bar and dock".
 pub fn slim_h() -> i32 {
-    s(if SMALL.get() { 32.0 } else { 38.0 })
+    s(if SMALL.get() { 32.0 } else { 38.0 } * (super::state::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
 }
 
 /// Screen space kept free for the taskbar: (at the top, at the bottom).
 pub fn reserved() -> (i32, i32) {
-    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
-    let one = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
-    if MODE.get() == super::state::MODE_SPLIT {
-        (slim_h(), floating)
-    } else if bar_on_top() {
-        (one, 0)
-    } else {
-        (0, one)
-    }
+    let r = all_reserved();
+    (r[1], r[0])
 }
 
 pub fn bar_h() -> i32 {
@@ -406,10 +490,14 @@ pub fn bar_h() -> i32 {
     } else {
         BAR_H
     };
-    s(v as f32)
+    s((v as f32 * bar_scale()).max(36.0))
 }
 
-/// Sumber: SlotW (:1525).
+/// Chosen thickness of the taskbar; 1 = as usual.
+pub fn bar_scale() -> f32 {
+    super::state::BAR_SIZE.get() as f32 / 100.0
+}
+
 pub fn slot_w() -> f32 {
     let v: i32 = if SMALL.get() {
         SLOT_SMALL
@@ -418,10 +506,9 @@ pub fn slot_w() -> f32 {
     } else {
         SLOT
     };
-    sf(v as f32)
+    sf(v as f32 * bar_scale())
 }
 
-/// Sumber: TrayW (:1526).
 pub fn tray_w() -> f32 {
     let v: i32 = if SMALL.get() {
         TRAY_SLOT_SMALL
@@ -432,19 +519,20 @@ pub fn tray_w() -> f32 {
     } else {
         TRAY_SLOT
     };
-    sf(v as f32)
+    // The small pictures keep their size; they only get a little more or less room.
+    sf(v as f32 * (1.0 + (bar_scale() - 1.0) * 0.4))
 }
 
-// ---- tata letak dok dan pil (aethershell.cpp:1527–1722) ----
+// ---- layout of dock and pills ----
 
-/// Sumber: `g_nsep` (:1488). Jumlah garis pemisah dok yang dipasang `place_bottom`.
+/// Number of separators placed by `place_bottom`.
 pub static NSEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
-/// Sumber: `g_sepX[G_COUNT]` (:1489). Posisi X garis pemisah dok, relatif ke pil dok.
+/// X of the dock's separators, within the dock pill.
 pub static SEP_X: SyncCell<Cell<[f32; G_COUNT as usize]>> =
     SyncCell::new(Cell::new([0.0; G_COUNT as usize]));
 
-/// Sumber: `MixC` (:1528). Campuran linear dua warna dengan faktor `t`.
+/// Mixes two colors linearly by `t`.
 pub fn mix_c(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: a.r + (b.r - a.r) * t,
@@ -454,14 +542,14 @@ pub fn mix_c(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     }
 }
 
-/// Status fokus satu app (`g_apps[i].fg`). Indeks di luar daftar dianggap tidak fokus.
+/// Does this program have the focus? An index outside the list doesn't.
 fn app_fg(i: i32) -> bool {
     let apps = APPS.borrow();
     usize::try_from(i).ok().and_then(|k| apps.get(k)).map_or(false, |a| a.fg)
 }
 
-/// Pin (`-1` bebas, `0` kiri, `1` kanan) dan jumlah jendela (`nw`) satu app. Borrow `APPS` dilepas sebelum kembali.
-/// Indeks di luar daftar menghasilkan `(-1, 0)`, sehingga app itu tidak ditampilkan.
+/// Pin (`-1` none, `0` left, `1` right) and number of windows of one program. `APPS` is no longer borrowed when this
+/// returns. An index outside the list gives `(-1, 0)`, so it isn't shown.
 fn app_pin_nw(i: i32) -> (i32, i32) {
     let apps = APPS.borrow();
     match usize::try_from(i).ok().and_then(|k| apps.get(k)) {
@@ -470,22 +558,39 @@ fn app_pin_nw(i: i32) -> (i32, i32) {
     }
 }
 
-/// Sumber: `AddItem` (:1534). Menambah satu item ke `ITEMS`; diabaikan bila sudah penuh (`MAXITEMS`).
+/// Adds an item to `ITEMS`; ignored when it is full (`MAXITEMS`).
 pub fn add_item(ty: i32, app: i32, group: i32, w: f32) {
     items_ensure();
     let n = NITEMS.get();
     if n >= MAXITEMS {
         return;
     }
-    // indikator langsung sesuai status fokus; tata letak ulang tidak memicu animasi dari nol
+    // the mark matches the focus at once; a new layout doesn't start its animation from zero
     let act = if ty == IT_APP && app >= 0 && app < apps_count() && app_fg(app) { 1.0 } else { 0.0 };
     ITEMS.borrow_mut()[n as usize] = Item { ty, app, group, pill: -1, x: 0.0, w, hov: 0.0, dx: 0.0, act };
     NITEMS.set(n + 1);
 }
 
-/// Sumber: `NetSlotW` (:1543). Satu ikon jaringan saja, juga saat kabel + Wi-Fi (lihat DrawNet).
+/// Only one network icon, also with cable + Wi-Fi (see DrawNet).
 pub fn net_slot_w() -> f32 {
     tray_w()
+}
+
+/// More apps than the screen has room for: they move closer together, down to half their width.
+fn squeeze_apps(room: f32) {
+    let n = NITEMS.get().max(0) as usize;
+    let mut items = ITEMS.borrow_mut();
+    let (mut apps, mut rest) = (0.0f32, 0.0f32);
+    for it in items.iter().take(n).filter(|i| (0..G_COUNT).contains(&i.group)) {
+        *(if it.ty == IT_APP { &mut apps } else { &mut rest }) += it.w;
+    }
+    if apps + rest <= room || apps <= 0.0 {
+        return;
+    }
+    let k = ((room - rest) / apps).clamp(0.5, 1.0);
+    for it in items.iter_mut().take(n).filter(|i| i.ty == IT_APP) {
+        it.w = (it.w * k).floor();
+    }
 }
 
 /// Longest name shown next to an icon.
@@ -493,7 +598,7 @@ const LABEL_MAX: f32 = 132.0;
 
 /// Name to show next to the icon of app `i`: only when names are on and the app is running.
 pub fn app_label(i: i32) -> Option<String> {
-    if !super::state::APP_LABELS.get() {
+    if !super::state::APP_LABELS.get() || bar_side() != 0 {
         return None;
     }
     APPS.borrow().get(i as usize).filter(|a| !a.wins.is_empty() && !a.name.is_empty()).map(|a| a.name.clone())
@@ -507,87 +612,139 @@ fn app_w(i: i32, slot: f32) -> f32 {
     })
 }
 
-/// Sumber: `BuildBottom` (:1548). Mengisi item dok bawah sesuai mode dan daftar app.
-pub fn build_bottom() {
-    let seg = MODE.get() == MODE_SEGMENTED;
-    // Start, Search, Task View: di kiri bawah pada Segmented (pulau kiri) dan kiri pada Dock/Classic.
-    let gs = G_NOTE;
-    let slot = slot_w();
-    add_item(IT_START, -1, gs, slot);
-    if SEARCH.get() {
-        add_item(IT_SEARCH, -1, gs, slot);
-    }
-    if super::state::BAR_TASKVIEW.get() {
-        add_item(IT_TASKVIEW, -1, gs, slot);
-    }
+/// The apps: pinned ones, then those that only run (a group of their own when that is chosen).
+fn build_apps(slot: f32) {
+    let split = match MODE.get() {
+        MODE_SEGMENTED => super::core_c1::ini_int("shell", "segrun", 1) != 0,
+        _ => dock_look() && super::core_c1::ini_int("shell", "dockrun", 1) != 0,
+    };
     let napps = apps_count();
-    if seg {
-        // 3-Island Floating Segmented Taskbar:
-        // - Pulau kiri (G_NOTE): Start · Search · Task View
-        // - Pulau tengah (G_LEFT | G_RUN): Pinned Apps + separator halus + Running Apps
-        // - Pulau kanan (G_TRAY): Tray · Quick Settings · Bell · Clock
-        let seg_split = super::core_c1::ini_int("shell", "segrun", 1) != 0;
+    for i in 0..napps {
+        let (pin, nw) = app_pin_nw(i);
+        if pin >= 0 || (nw > 0 && !split) {
+            add_item(IT_APP, i, G_LEFT, app_w(i, slot));
+        }
+    }
+    if split {
         for i in 0..napps {
             let (pin, nw) = app_pin_nw(i);
-            if pin >= 0 || (nw > 0 && !seg_split) {
-                add_item(IT_APP, i, G_LEFT, app_w(i, slot));
+            if pin < 0 && nw > 0 {
+                add_item(IT_APP, i, super::state::G_RUN, app_w(i, slot));
             }
         }
-        if seg_split {
-            for i in 0..napps {
-                let (pin, nw) = app_pin_nw(i);
-                if pin < 0 && nw > 0 {
-                    add_item(IT_APP, i, super::state::G_RUN, app_w(i, slot));
-                }
-            }
-        }
-    } else {
-        // satu deret aplikasi mengikuti urutan (bisa digeser).
-        // 2026-11-15 Dock: aplikasi berjalan yang tidak disematkan dipisah garis (G_RUN), seperti dok macOS.
-        let dock_split = dock_look() && super::core_c1::ini_int("shell", "dockrun", 1) != 0;
-        for i in 0..napps {
-            let (pin, nw) = app_pin_nw(i);
-            if pin >= 0 || (nw > 0 && !dock_split) {
-                add_item(IT_APP, i, G_LEFT, app_w(i, slot));
-            }
-        }
-        if dock_split {
-            for i in 0..napps {
-                let (pin, nw) = app_pin_nw(i);
-                if pin < 0 && nw > 0 {
-                    add_item(IT_APP, i, super::state::G_RUN, app_w(i, slot));
-                }
-            }
-        }
-    }
-    // Widgets on the taskbar. Fixed widths, so nothing moves when a number changes.
-    if super::state::BAR_STAT.get() {
-        let w = measure_text("100%", TF_XS.borrow().as_ref()) + measure_text("RAM", TF_XS.borrow().as_ref());
-        add_item(super::state::IT_STAT, -1, G_TRAY, w + sf(24.0));
-    }
-    if super::state::BAR_WEATHER.get() {
-        add_item(super::state::IT_WEATHER, -1, G_TRAY, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0));
-    }
-    add_item(IT_CHEV, -1, G_TRAY, sf(if SMALL.get() { 24.0 } else { 28.0 }));
-    add_item(IT_NET, -1, G_TRAY, net_slot_w());
-    add_item(IT_VOL, -1, G_TRAY, tray_w());
-    if HAS_BAT.get() {
-        let w = tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0);
-        add_item(IT_BAT, -1, G_TRAY, w);
-    }
-    if USB_COUNT.get() > 0 {
-        add_item(IT_USB, -1, G_TRAY, tray_w());
-    }
-    add_item(IT_BELL, -1, G_TRAY, tray_w() + sf(2.0));
-    if TRAY_CLOCK.get() {
-        // urutan desain: lonceng lalu jam dua baris "21.41 WIB" / "Kam, 5 Nov"
-        let tw = measure_text(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
-        let dw = measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref());
-        add_item(IT_TCLOCK, -1, G_TRAY, tw.max(dw) + sf(20.0));
     }
 }
 
-/// Sumber: `BuildTop` (:1574). Item pil atas: jam, lalu kontrol media bila ada judul atau artis.
+/// Is this part of the taskbar switched on?
+pub fn bar_on(p: Part) -> bool {
+    match p {
+        Part::Search => SEARCH.get(),
+        Part::Clock => TRAY_CLOCK.get(),
+        Part::Tasks => super::state::BAR_TASKVIEW.get(),
+        Part::Stat => super::state::BAR_STAT.get(),
+        Part::Weather => super::state::BAR_WEATHER.get(),
+        Part::Title => MODE.get() == super::state::MODE_SPLIT && super::state::BAR_ON.get() & p.bit() != 0,
+        _ => p.stays() || p.spacer() || super::state::BAR_ON.get() & p.bit() != 0,
+    }
+}
+
+/// Item type and width of one part. `None` = nothing to show right now (no battery, nothing playing).
+/// Widths do not depend on changing numbers, so nothing moves when one changes.
+pub fn bar_part(p: Part, stands: bool) -> Option<(i32, f32)> {
+    let (ty, w) = bar_part_lying(p)?;
+    if !stands {
+        return Some((ty, w));
+    }
+    // Standing, `w` is how tall it is: a picture with one line below it, or a few short lines.
+    let one = tray_w().max(sf(26.0));
+    Some((ty, match p {
+        Part::Clock | Part::Battery | Part::Weather | Part::Timer | Part::Speed => sf(40.0),
+        Part::Stat => sf(58.0),
+        Part::Music | Part::Event => one,
+        Part::Hidden => sf(26.0),
+        _ => w,
+    }))
+}
+
+fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
+    let slot = slot_w();
+    let small = |t: &str| measure_text(t, TF_XS.borrow().as_ref());
+    Some(match p {
+        Part::Apps | Part::Second => return None,
+        Part::Start => (IT_START, slot),
+        Part::Search => (IT_SEARCH, slot),
+        Part::Tasks => (IT_TASKVIEW, slot),
+        Part::Gap => (super::state::IT_GAP, sf(18.0)),
+        Part::Line => (super::state::IT_LINE, sf(13.0)),
+        Part::Stat => (super::state::IT_STAT, small("100%") + small("RAM") + sf(24.0)),
+        Part::Weather => (super::state::IT_WEATHER, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
+        Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
+        Part::Net => (IT_NET, net_slot_w()),
+        Part::Sound => (IT_VOL, tray_w()),
+        Part::Battery => {
+            if !HAS_BAT.get() {
+                return None;
+            }
+            (IT_BAT, tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0))
+        }
+        Part::Usb => {
+            if USB_COUNT.get() <= 0 {
+                return None;
+            }
+            (IT_USB, tray_w())
+        }
+        Part::Bell => (IT_BELL, tray_w() + sf(2.0)),
+        Part::Clock => {
+            // Two lines: "21.41 WIB" / "Thu, 5 Nov"
+            let tw = measure_text(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
+            let dw = measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref());
+            (IT_TCLOCK, tw.max(dw) + sf(20.0))
+        }
+        Part::Bin => (super::state::IT_BIN, tray_w() + sf(2.0)),
+        Part::Desktop => (super::state::IT_DESKTOP, tray_w()),
+        Part::Title => (super::state::IT_TITLE, super::widgets::bar_app_w()),
+        Part::Music | Part::Event | Part::Timer | Part::Speed => return super::widgets::bar_live_part(p),
+    })
+}
+
+/// Day and time on one line, as the upper bar of "Top bar and dock" shows them.
+pub fn slim_clock() -> String {
+    format!("{}   {}", DATE_SHORT.borrow(), TIME_TZ.borrow())
+}
+fn slim_clock_w() -> f32 {
+    let _own = crate::lang::raw();
+    measure_text(&slim_clock(), TF_SS.borrow().as_ref()) + sf(20.0)
+}
+
+/// The items of the taskbar, in the chosen order: parts before the apps form the left group, the others stand next to
+/// the tray.
+pub fn build_bottom() {
+    let order = super::state::BAR_ORDER.borrow().clone();
+    let order = if order.is_empty() { crate::bar_plan::default_order() } else { order };
+    let mut group = G_NOTE;
+    for (n, p) in order.into_iter().enumerate() {
+        if p == Part::Apps {
+            build_apps(slot_w());
+            group = G_TRAY;
+        } else if p == Part::Second {
+            // Switched off, its things stand next to the tray instead of getting lost.
+            if second_edge().is_some() {
+                group = super::state::G_SECOND;
+            }
+        } else if bar_on(p) {
+            let stands = if group == super::state::G_SECOND { side_of(super::state::P_SECOND) } else { bar_side() } != 0;
+            if let Some((ty, mut w)) = bar_part(p, stands) {
+                if group == G_TRAY && p == Part::Clock && MODE.get() == super::state::MODE_SPLIT {
+                    w = slim_clock_w();
+                }
+                let group = if p == Part::Title { super::state::G_TITLE } else { group };
+                add_item(ty, if p.spacer() { n as i32 } else { -1 }, group, w);
+            }
+        }
+    }
+}
+
+/// The top pills: the clock, then the media controls when there is a title or artist.
 pub fn build_top() {
     add_item(IT_CLOCK, -1, -1, 0.0);
     let show = {
@@ -602,12 +759,28 @@ pub fn build_top() {
     }
 }
 
-/// Garis pemisah dok dipasang sebelum grup Left dan Tray (`sepBefore` di C, :1636).
+/// Chosen length of a floating taskbar in pixels (0 = as long as what is on it).
+fn wanted_len(sw: i32) -> i32 {
+    (sw * super::state::BAR_LEN.get() / 100).min(sw - 2 * s(MARGIN_B as f32))
+}
+
+/// Left edge of a floating taskbar of width `w`: in the middle, or at the chosen side.
+fn side_x(mx: i32, sw: i32, w: i32) -> i32 {
+    let m = s(MARGIN_B as f32);
+    let x = match super::state::BAR_ALIGN.get() {
+        1 => mx + m,
+        2 => mx + sw - m - w,
+        _ => mx + (sw - w) / 2,
+    };
+    x.max(mx + m)
+}
+
+/// The dock's separator comes before the Left and Tray groups.
 fn dock_sep_before(g: i32) -> bool {
     g == G_TRAY || g == G_LEFT || g == super::state::G_RUN
 }
 
-/// Menaruh item grup `g` berurutan mulai `start` di pil `pill` (loop `g_items` di C). Mengembalikan X akhir.
+/// Places the items of group `g` in pill `pill`, one after the other from `start`. Gives the final X.
 fn place_group(g: i32, pill: i32, start: f32) -> f32 {
     let n = NITEMS.get().max(0) as usize;
     let mut items = ITEMS.borrow_mut();
@@ -622,9 +795,64 @@ fn place_group(g: i32, pill: i32, start: f32) -> f32 {
     ix
 }
 
-/// Sumber: `PlaceBottom` (:1585). Menghitung pil dan posisi item dok bawah: Classic (satu bar penuh),
-/// Segmented (satu pil per grup), atau Dock (satu kapsul dengan garis pemisah). Mengisi `NSEP` dan `SEP_X`.
+/// Works out the pills and item positions of the taskbar: Classic (one full bar), Segmented (one pill per group), or
+/// Dock (one capsule with separators). Fills `NSEP` and `SEP_X`.
 pub fn place_bottom() {
+    let mon = super::monitors::target_monitor().monitor;
+    let side = bar_side();
+    if side == 0 {
+        place_bar(mon, bar_on_top());
+        place_second(mon);
+        return;
+    }
+    // Standing is lying on a screen that is turned: the left side is its top.
+    place_bar(RECT { left: mon.top, top: mon.left, right: mon.bottom, bottom: mon.right }, side == 1);
+    for p in PILLS.borrow_mut().iter_mut().take(NBOTTOM as usize).filter(|p| p.want) {
+        (p.x, p.y, p.w, p.ht) = (p.y, p.x, p.ht, p.w);
+    }
+    place_second(mon);
+}
+
+/// The second taskbar: a capsule in the middle of its edge, as long as what is on it.
+fn place_second(mon: RECT) {
+    let Some(edge) = second_edge() else { return };
+    let pad = sf(8.0);
+    let end = place_group(super::state::G_SECOND, super::state::P_SECOND, pad);
+    let (h, m) = (second_h(), s(MARGIN_B as f32));
+    let room = if edge >= 2 { mon.bottom - mon.top } else { mon.right - mon.left } - 2 * m;
+    let mut end = end;
+    if end + pad > room as f32 {
+        // A smaller screen or a long title: what is at the end stays away until there is room again.
+        end = pad;
+        let n = NITEMS.get().max(0) as usize;
+        for it in ITEMS.borrow_mut().iter_mut().take(n).filter(|i| i.group == super::state::G_SECOND) {
+            if it.x + it.w + pad > room as f32 {
+                it.pill = -1;
+            } else {
+                end = it.x + it.w;
+            }
+        }
+    }
+    // Empty it is only seen while it is arranged, and then there has to be something to drop things on.
+    let len = if end > pad { (end + pad).ceil() as i32 } else { s(170.0) }.min(room);
+    let mut pills = PILLS.borrow_mut();
+    let p = &mut pills[super::state::P_SECOND as usize];
+    (p.w, p.ht) = if edge >= 2 { (h, len) } else { (len, h) };
+    p.x = match edge {
+        2 => mon.left + m,
+        3 => mon.right - m - h,
+        _ => mon.left + (mon.right - mon.left - len) / 2,
+    };
+    p.y = match edge {
+        0 => mon.bottom - m - h,
+        1 => mon.top + m,
+        _ => mon.top + (mon.bottom - mon.top - len) / 2,
+    };
+    p.want = true;
+}
+
+/// Places a taskbar that lies at the bottom or, with `up`, at the top of `mon`.
+fn place_bar(mon: RECT, up: bool) {
     items_ensure();
     pills_ensure();
     {
@@ -634,18 +862,21 @@ pub fn place_bottom() {
         }
     }
     NSEP.set(0);
-    let mon = super::monitors::target_monitor().monitor;
     let mx = mon.left;
-    let sw = (mon.right - mon.left).max(640);
+    let sw = (mon.right - mon.left).max(320);
     let my_bot = mon.bottom;
     let mode = MODE.get();
     let h = bar_h();
     let split = mode == super::state::MODE_SPLIT;
     let margin = s(if dock_look() { 12.0 } else { MARGIN_B as f32 });
-    let y = if bar_on_top() && !split { mon.top + margin } else { my_bot - margin - h };
+    let y = if up && !split { mon.top + margin } else { my_bot - margin - h };
     let pad = sf(if dock_look() { 10.0 } else { PILL_PAD as f32 });
     let gap = sf(GAP as f32);
     let gc = G_COUNT as usize;
+    // Lines, edges, and gaps between the groups take a little more.
+    // In "Top bar and dock" what stands after the apps is on the upper bar and takes nothing from them.
+    let above: f32 = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| split && i.group == G_TRAY).map(|i| i.w).sum();
+    squeeze_apps(sw as f32 - 2.0 * margin as f32 - sf(86.0) + above);
     let mut gw = [0.0f32; G_COUNT as usize];
     let mut has = [false; G_COUNT as usize];
     {
@@ -663,12 +894,12 @@ pub fn place_bottom() {
         return;
     }
     if mode == MODE_CLASSIC {
-        // bar penuh menempel di bawah: grup di tengah, tray di kanan
+        // full bar at the edge: groups in the middle, tray on the right
         {
             let mut pills = PILLS.borrow_mut();
             let p0 = &mut pills[0];
             p0.x = mx;
-            p0.y = if bar_on_top() { mon.top } else { my_bot - h };
+            p0.y = if up { mon.top } else { my_bot - h };
             p0.w = sw;
             p0.ht = h;
             p0.want = true;
@@ -685,7 +916,9 @@ pub fn place_bottom() {
         if nb > 1 {
             block += gapc * (nb - 1) as f32;
         }
-        let mut ix = if super::state::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor() };
+        // In the middle, unless the tray needs that place.
+        let free = sw as f32 - pad - gw[G_TRAY as usize] - gapc - block;
+        let mut ix = if super::state::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor().min(free).max(pad) };
         let mut k = 0usize;
         for g in 0..G_TRAY as usize {
             if !has[g] {
@@ -727,8 +960,15 @@ pub fn place_bottom() {
         let center_w = if center_inner > 0.0 { (center_inner + 2.0 * seg_pad).ceil() as i32 } else { 0 };
 
         let count = (left_w > 0) as i32 + (center_w > 0) as i32 + (tray_w > 0) as i32;
-        let total_w = left_w + center_w + tray_w + seg_gap * (count - 1).max(0);
-        let mut cur_x = mx + ((sw - total_w) / 2).max(sf(8.0).round() as i32);
+        let mut total_w = left_w + center_w + tray_w + seg_gap * (count - 1).max(0);
+        // A longer taskbar puts the islands further apart.
+        let mut seg_gap = seg_gap;
+        if count > 1 {
+            let more = (wanted_len(sw) - total_w).max(0) / (count - 1);
+            seg_gap += more;
+            total_w += more * (count - 1);
+        }
+        let mut cur_x = side_x(mx, sw, total_w);
 
         if left_w > 0 {
             {
@@ -788,23 +1028,21 @@ pub fn place_bottom() {
         return;
     }
     if split {
-        // The slim bar: Start, search, and task view on the left, the tray and the clock on the right.
+        // The slim bar: the app in front on the left, the tray and the clock on the right. Start, search, and task view
+        // stay with the apps in the dock.
         {
             let mut pills = PILLS.borrow_mut();
             let p = &mut pills[2];
             (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, slim_h(), true);
         }
-        place_group(G_NOTE, 2, sf(8.0));
+        place_group(super::state::G_TITLE, 2, sf(8.0));
         place_group(G_TRAY, 2, sw as f32 - sf(8.0) - gw[G_TRAY as usize]);
-        // They are placed; the dock below only has the apps.
-        for g in [G_NOTE, G_TRAY] {
-            has[g as usize] = false;
-        }
+        has[G_TRAY as usize] = false; // it is placed
         if !has.contains(&true) {
             return;
         }
     }
-    // Dock: satu kapsul; garis pemisah setelah tombol sistem dan sebelum tray (desain)
+    // Dock: one capsule; separators after the system buttons and before the tray
     let sepw = sf(17.0);
     let gapg = sf(2.0);
     let mut total = 2.0 * pad;
@@ -818,34 +1056,49 @@ pub fn place_bottom() {
             kk += 1;
         }
     }
-    let pw = total.ceil() as i32;
+    // A longer taskbar: the outer groups go to its ends and the apps stay between them.
+    let long = (total.ceil() as i32).max(wanted_len(sw));
+    let spare = ((long as f32 - total.ceil()) / 2.0).floor().max(0.0);
+    let pw = long;
     {
         let mut pills = PILLS.borrow_mut();
         let p0 = &mut pills[0];
         p0.w = pw;
         p0.ht = h;
-        p0.x = mx + (sw - pw) / 2;
+        p0.x = side_x(mx, sw, pw);
         p0.y = y;
         p0.want = true;
     }
     let mut ix = pad;
     let mut k = 0usize;
+    let mut spread = false;
     let mut sep_x = SEP_X.get();
     let mut nsep = 0usize;
     for g in 0..gc {
         if !has[g] {
             continue;
         }
+        let tray = g == G_TRAY as usize;
+        // The apps begin with half of the free room, and the tray stands at the end.
+        let apps_start = g != G_NOTE as usize && !tray && !spread;
         if k > 0 {
             if dock_sep_before(g as i32) {
+                // The line stays with the group at the end it belongs to.
+                let at = if tray { pw as f32 - pad - gw[g] - sepw } else { ix };
                 if nsep < gc {
-                    sep_x[nsep] = ix + sepw / 2.0;
+                    sep_x[nsep] = at + sepw / 2.0;
                     nsep += 1;
                 }
-                ix += sepw;
+                ix = at + sepw;
             } else {
                 ix += gapg;
             }
+        } else if tray {
+            ix = pw as f32 - pad - gw[g];
+        }
+        if apps_start {
+            ix += spare;
+            spread = true;
         }
         k += 1;
         ix = place_group(g as i32, 0, ix);
@@ -854,8 +1107,8 @@ pub fn place_bottom() {
     NSEP.set(nsep as i32);
 }
 
-/// Sumber: `PlaceTop` (:1653). Jam kiri atas dan kontrol media kanan atas, lalu `widgets_place`.
-/// Catatan: loop juga menyentuh `IT_USB` (16 > `IT_MEDIA_MAIN`) seperti di C; lihat laporan.
+/// The clock at the top left and media at the top right, then `widgets_place`. The loop also touches `IT_USB` (16 >
+/// `IT_MEDIA_MAIN`).
 pub fn place_top() {
     items_ensure();
     pills_ensure();
@@ -919,7 +1172,7 @@ pub fn place_top() {
     widgets_place(sw, sh);
 }
 
-/// Sumber: `TopBlocked` (:1680). Pil atas hanya tampil saat desktop aktif. `PEEK` (uji --peek) selalu menampilkan.
+/// The top pills only appear while the desktop is active. `PEEK` (--peek) always shows them.
 pub fn top_blocked() -> bool {
     if PEEK.get() {
         return false;
@@ -927,12 +1180,12 @@ pub fn top_blocked() -> bool {
     FG_VALID.get() || POP_OPEN.get() || FLY_OPEN.get() || QUIET.get() || PANEL_OPEN.get() >= 0
 }
 
-/// Sumber: `DeskLayer` (:1690). Pil atas (indeks >= `P_TOP`) ikut lapisan desktop bila `DESK_LAYER` aktif.
+/// The top pills (index >= `P_TOP`) follow the desktop layer when `DESK_LAYER` is on.
 pub fn desk_layer(i: i32) -> bool {
     DESK_LAYER.get() && i >= P_TOP
 }
 
-/// Sumber: `IsTopPillWnd` (:1693). True bila `h` adalah jendela pil atas (`P_TOP..MAXPILLS`).
+/// Is `h` the window of a top pill (`P_TOP..MAXPILLS`)?
 pub fn is_top_pill_wnd(h: HWND) -> bool {
     if h.0.is_null() {
         return false;
@@ -966,13 +1219,13 @@ pub fn lowest_visible_widget_pill() -> Option<HWND> {
     last.or_else(|| handles.last().copied())
 }
 
-/// Sumber: `PillsToDesk` (:1699). Menyisipkan pil atas tepat di bawah jendela aplikasi nyata terbawah
-/// (atau paling atas di band normal bila sedang di desktop), dan selalu di ATAS desktop + live wallpaper.
+/// Puts the top pills right below the lowest real program window (or on top of the normal band while on the desktop),
+/// and always ABOVE the desktop and the live wallpaper.
 pub fn pills_to_desk(desk: Option<HWND>) {
     if !DESK_LAYER.get() {
         return;
     }
-    // Salin handle lalu lepas borrow PILLS: SetWindowPos bisa mengirim pesan sinkron ke wndproc yang juga memakai PILLS.
+    // Copy the handles and release PILLS: SetWindowPos can send messages to our wndproc, which uses PILLS too.
     let handles: Vec<HWND> = {
         let pills = PILLS.borrow();
         (P_TOP..MAXPILLS)
@@ -981,7 +1234,7 @@ pub fn pills_to_desk(desk: Option<HWND>) {
             .collect()
     };
     if handles.is_empty() {
-        return; // pil belum dibuat: tanda tetap terpasang untuk pemanggilan berikutnya
+        return; // not made yet: the mark stays for the next call
     }
     DESK_Z_DIRTY.set(false);
     let desk_h: HWND = match desk {
@@ -1080,38 +1333,38 @@ pub fn pills_to_desk(desk: Option<HWND>) {
     }
 }
 
-/// Sumber: `g_pressed` (aethershell.cpp:1490). Indeks item yang sedang ditekan; `-1` bila tidak ada.
+/// Index of the pressed item; `-1` when there is none.
 pub static PRESSED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// Sumber: `static bool g_layoutDirty` (aethershell.cpp:1794). Diset bila susunan app/item berubah dan perlu `relayout`.
+/// Set when the programs or items changed and `relayout` is needed.
 pub static LAYOUT_DIRTY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Pengganti `g_napps`. Sumber kebenaran tunggal adalah `APPS.len()`; `NAPPS` (state.rs) tidak pernah diisi.
+/// The number of programs, always from `APPS.len()`.
 pub fn apps_count() -> i32 {
     APPS.borrow().len() as i32
 }
 
-/// Pengganti `EqualRect`.
+/// Are two rectangles the same?
 pub fn rect_eq(a: &RECT, b: &RECT) -> bool {
     a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
 }
 
-// GlowUpdate (aethershell.cpp:2579) sekarang diport di bagian akhir file ini (`glow_update`).
 
-/// Sumber: `ApplyPills` (aethershell.cpp:1724). Menampilkan/menyembunyikan pil dan memasang posisinya.
+/// Shows or hides a pill and sets its position.
 pub fn apply_pills(repaint: bool) {
     if QUITTING.get() {
         return;
     }
     pills_ensure();
     if DESK_Z_DIRTY.get() {
-        pills_to_desk(None); // sebelum pil pertama kali tampil
+        pills_to_desk(None); // before the first pill appears
     }
     super::personal::on_fullscreen(FULLSCREEN.get());
+    super::barhide::think();
     let mut repaint = repaint;
     for i in 0..MAXPILLS {
         let iu = i as usize;
-        // Salinan (Pill: Copy) agar tidak ada borrow `PILLS` yang aktif saat memanggil API Win32.
+        // A copy, so that `PILLS` isn't borrowed while Win32 is called.
         let p = PILLS.borrow()[iu];
         if p.h.0.is_null() {
             continue;
@@ -1122,20 +1375,22 @@ pub fn apply_pills(repaint: bool) {
             FULLSCREEN_START_PEEK.get(),
             i < NBOTTOM,
         );
+        vis = vis && !super::barhide::gone(i);
         if vis && i >= P_TOP && !DESK_LAYER.get() {
             vis = !top_blocked();
         }
         if vis {
-            let r = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht };
+            let (dx, dy) = super::barhide::shift(i, &p);
+            let r = RECT { left: p.x + dx, top: p.y + dy, right: p.x + dx + p.w, bottom: p.y + dy + p.ht };
             if !p.shown || !rect_eq(&r, &p.applied) {
-                // Naik ke puncak band topmost hanya saat pertama kali tampil. Tampil ulang/ubah ukuran berikutnya
-                // memakai SWP_NOZORDER agar pil tidak melompati Quick Settings atau flyout yang sudah terbuka.
-                // Pil lapisan desktop tidak pernah diubah urutan Z-nya di sini (PillsToDesk yang mengatur).
+                // Only goes to the top of the topmost band when it first appears. Later changes use SWP_NOZORDER, so
+                // that the pill doesn't jump over an open Quick Settings or flyout. The order of desktop layer pills
+                // is never changed here (`pills_to_desk` does that).
                 let mut fl = SWP_NOACTIVATE | SWP_SHOWWINDOW;
                 if p.topped || desk_layer(i) {
                     fl = fl | SWP_NOZORDER;
                 }
-                let _ = unsafe { SetWindowPos(p.h, Some(HWND_TOPMOST), p.x, p.y, p.w, p.ht, fl) };
+                let _ = unsafe { SetWindowPos(p.h, Some(HWND_TOPMOST), r.left, r.top, p.w, p.ht, fl) };
                 {
                     let mut pills = PILLS.borrow_mut();
                     pills[iu].topped = true;
@@ -1157,7 +1412,7 @@ pub fn apply_pills(repaint: bool) {
     super::mirror::arrange();
 }
 
-/// Sumber: `InvalidatePills` (aethershell.cpp:1757). Menggambar ulang pil yang sedang tampil.
+/// Draws the visible pills again.
 pub fn invalidate_pills(bottom: bool, top: bool) {
     pills_ensure();
     for i in 0..MAXPILLS {
@@ -1169,13 +1424,13 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
     }
 }
 
-/// Sumber: `Relayout` (aethershell.cpp:1765). Menyusun ulang item dan pil, lalu memasangnya.
+/// Arranges items and pills again and puts them in place.
 pub fn relayout() {
     if QUITTING.get() {
         return;
     }
     items_ensure();
-    // Simpan hover dan tipe/app item HOT lebih dulu (pengganti `saved[]`, `hotType`, `hotApp`), karena NITEMS direset.
+    // Remember the hover states and the HOT item's type and program first, because NITEMS is reset.
     let hot = HOT.get();
     let n_old = NITEMS.get();
     let mut hot_type = -1;
@@ -1227,8 +1482,7 @@ pub fn relayout() {
     apply_pills(true);
 }
 
-/// Sumber: `EnumWin` (aethershell.cpp:1795). Callback `EnumWindows`: mengaitkan jendela tugas ke app.
-/// `lp` berisi HWND jendela latar depan (pengganti parameter `fgp`).
+/// `EnumWindows` callback: links task windows to programs. `lp` holds the foreground window.
 unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     if !is_task_window(h) {
         return BOOL(1);
@@ -1236,7 +1490,7 @@ unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     let Some(w) = window_identity(h) else {
         return BOOL(1);
     };
-    // Tidak ada borrow APPS yang ditahan saat memanggil match/add: keduanya membaca dan menulis APPS sendiri.
+    // APPS isn't borrowed while match/add run: both use it themselves.
     let i = match match_app(&w) {
         Some(i) => i,
         None => match add_running_app(&w, h) {
@@ -1259,7 +1513,7 @@ unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-/// Sumber: `AppsSignature` (aethershell.cpp:1812). Sidik jari keadaan app untuk mendeteksi perubahan.
+/// A fingerprint of the programs, to notice changes.
 pub fn apps_signature() -> u32 {
     let apps = APPS.borrow();
     let mut h: u32 = 2166136261u32 ^ (apps.len() as u32);
@@ -1270,7 +1524,7 @@ pub fn apps_signature() -> u32 {
     h
 }
 
-/// Sumber: `RefreshWindows` (aethershell.cpp:1820). Memindai jendela tugas, menyusun ulang app, lalu memperbarui tampilan.
+/// Looks for task windows, rebuilds the programs and updates the screen.
 pub fn refresh_windows() {
     let sig0 = apps_signature();
     {
@@ -1279,7 +1533,7 @@ pub fn refresh_windows() {
             e.seen = false;
         }
     }
-    // Catat status "berjalan" lalu kosongkan daftar jendela; `enum_win` mengisinya lagi.
+    // Remember which ones were running and empty their window lists; `enum_win` fills them again.
     let was_running: Vec<bool> = {
         let mut apps = APPS.borrow_mut();
         let v: Vec<bool> = apps.iter().map(|a| !a.wins.is_empty()).collect();
@@ -1300,7 +1554,8 @@ pub fn refresh_windows() {
             }
         }
     }
-    // Buang app yang tidak berjalan, kecuali pin Start (pin >= 0 atau spin != 0). Indeks tidak dinaikkan saat hapus.
+    // Drop programs that aren't running, except pinned ones (pin >= 0 or spin != 0). The index stays when one is
+    // removed.
     let mut i = 0usize;
     loop {
         if i >= APPS.borrow().len() {
@@ -1329,11 +1584,12 @@ pub fn refresh_windows() {
         LAYOUT_DIRTY.set(false);
         relayout();
     } else if sig_changed {
-        invalidate_pills(true, false); // gambar ulang hanya bila ada perubahan
+        invalidate_pills(true, false); // only draw when something changed
     }
     if sig_changed {
         start_lists_invalidate();
-        set_timer(T_ANIM, 15); // indikator aktif ikut dianimasikan
+        start_anim(); // the active mark is animated too
+        super::widgets::bar_app_tick();
     }
 }
 

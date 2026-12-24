@@ -1,6 +1,4 @@
-//! Sumber: w12panel.inc. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
-//! Satu jendela berlapis (PAN) untuk Start, Pengaturan Cepat, Wi-Fi, Baterai, dan Kalender.
-//! Deviasi: PAN_T0 memakai Instant sebagai pengganti QueryPerformanceCounter. Progres tetap berbasis waktu.
+//! One layered window (PAN) for Start, Quick Settings, Wi-Fi, Battery and Calendar.
 use super::prelude::*;
 use std::time::Instant;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -25,6 +23,8 @@ pub static PAN_T: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
 pub static PAN_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
 pub static PAN_ANCHOR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static PAN_BAR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// The edge of the taskbar it was opened from: 0 bottom, 1 top, 2 left, 3 right.
+static PAN_EDGE_FROM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static PAN_ANIM_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static PAN_SUB_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 const PAN_ANIM_MS: f32 = 180.0;
@@ -49,17 +49,13 @@ pub fn panel_sub_anim_kick() {
         PAN_SUB_BOOST.set(true);
         aether_core::anim::boost_begin();
     }
-    unsafe {
-        let _ = SetTimer(Some(pan), 3, aether_core::anim::frame_ms(), None);
-    }
+    aether_core::anim::beat(pan, 3);
 }
 
 fn pan_sub_anim_stop() {
     let pan = PAN.get();
     if !pan.0.is_null() {
-        unsafe {
-            let _ = KillTimer(Some(pan), 3);
-        }
+        aether_core::anim::beat_end(pan, 3);
     }
     if PAN_SUB_BOOST.get() {
         PAN_SUB_BOOST.set(false);
@@ -71,12 +67,12 @@ fn pan_m() -> i32 {
     s(PAN_MARGIN as f32)
 }
 
-// ease-out kuartik (deselerasi)
+// quartic ease-out
 fn pan_ease() -> f32 {
     aether_core::anim::ease_panel(PAN_T.get())
 }
 
-// Kotak klik dalam koordinat lokal isi.
+// A click box in the content's own coordinates.
 pub fn pan_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     let n = PAN_N_HIT.get();
     if n >= PAN_MAXHIT {
@@ -86,8 +82,7 @@ pub fn pan_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     PAN_N_HIT.set(n + 1);
 }
 
-// Daftarkan kotak klik sekaligus menggambar lapisan hover/tekan.
-// Dipakai juga oleh calendar.rs.
+// Registers a click box and draws its hover/pressed layer. calendar.rs uses it too.
 pub fn pan_hover(l: f32, t: f32, r: f32, b: f32, rad: f32, id: i32) {
     pan_hit(l, t, r, b, id);
     let pal = *PALETTE.borrow();
@@ -113,7 +108,7 @@ pub fn pan_hit_at(x: i32, y: i32) -> i32 {
     -1
 }
 
-// Bayangan lembut tanpa blur GPU: lapisan berlapis yang makin tipis ke luar.
+// A soft shadow without a GPU blur: layers that get fainter towards the outside.
 fn pan_shadow(w: f32, h: f32, rad: f32) {
     let pal = *PALETTE.borrow();
     for i in 0..8 {
@@ -157,12 +152,13 @@ pub fn panel_activate(id: i32) {
     }
 }
 
-// Start terpusat di area kerja; panel lain di atas ikon pemicu.
-// Tepi bawah isi = puncak dok - PAN_GAP. Mengembalikan (x, y, lebar, tinggi) jendela.
+// Start is centered in the work area; other panels are above the icon that opened them. The content's bottom = the
+// dock's top - PAN_GAP. Gives the window's (x, y, width, height).
 fn panel_place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let anchor = PAN_ANCHOR.get();
     let bar = PAN_BAR.get();
-    let down = super::core_c2::bar_on_top();
+    let from = PAN_EDGE_FROM.get();
+    let down = from == 1;
     let pt = POINT { x: anchor, y: if down { bar + 1 } else { bar - 1 } };
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -177,6 +173,13 @@ fn panel_place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let edge = s(PAN_EDGE as f32);
     let gap = s(PAN_GAP as f32);
     let centered = PANEL_OPEN.get() == PN_START;
+    let side = (from - 1).max(0);
+    if side != 0 {
+        // Next to a taskbar that stands: level with what was clicked, and always as a whole on the screen.
+        let x = if side == 1 { wa.left + gap.min(edge) } else { wa.right - gap.min(edge) - cw };
+        let y = (bar - ch / 2).min(wa.bottom - edge - ch).max(wa.top + edge);
+        return (x - m, y - m, cw + 2 * m, ch + 2 * m);
+    }
     if down {
         // The bar is at the top: the panel hangs below it. The work area begins where the bar ends.
         let r = place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, wa.bottom, (cw, ch), centered, edge, gap, m);
@@ -215,7 +218,35 @@ pub fn place_panel_rect(
     (x - m, y - m, cw + 2 * m, ch + 2 * m)
 }
 
+/// How far the window is below its place, in pixels, while it rises.
+static PAN_UP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+
+fn pan_rise() -> i32 {
+    ((1.0 - pan_ease()) * sf(PAN_RISE as f32)).round() as i32
+}
+
+/// One step of the opening: the finished picture is moved and faded by Windows. Drawing everything again for each step
+/// took longer than a step lasts.
+fn panel_slide(h: HWND) {
+    let mut wr = RECT::default();
+    let up = pan_rise();
+    let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (255.0 * pan_ease()) as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
+    // SAFETY: our own layered window, which has its picture already.
+    unsafe {
+        if GetWindowRect(h, &mut wr).is_err() {
+            return;
+        }
+        let to = POINT { x: wr.left, y: wr.top - PAN_UP.get() + up };
+        if UpdateLayeredWindow(h, None, Some(&to), None, None, None, COLORREF(0), Some(&bf), ULW_ALPHA).is_ok() {
+            PAN_UP.set(up);
+            return;
+        }
+    }
+    panel_render(h);
+}
+
 pub fn panel_render(h: HWND) {
+    let begun = Instant::now();
     unsafe {
         let _ = RemovePropW(h, w!("w12p"));
     }
@@ -227,6 +258,8 @@ pub fn panel_render(h: HWND) {
     unsafe {
         let _ = GetWindowRect(h, &mut wr);
     }
+    wr.top -= PAN_UP.get();
+    wr.bottom -= PAN_UP.get();
     let ww = wr.right - wr.left;
     let wh = wr.bottom - wr.top;
     let m = pan_m();
@@ -240,10 +273,8 @@ pub fn panel_render(h: HWND) {
     if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
         return;
     }
-    let ease = pan_ease();
-    let rise = (1.0 - ease) * sf(PAN_RISE as f32);
     let fm = m as f32;
-    let origin = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: fm, M32: fm + rise };
+    let origin = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: fm, M32: fm };
     let ident = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
     PAN_N_HIT.set(0);
     let rad = sf(PAN_RADIUS as f32);
@@ -252,7 +283,7 @@ pub fn panel_render(h: HWND) {
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
         rt.SetTransform(&origin);
     }
-    // Kaca Mica: potongan wallpaper tetap di posisi layarnya sementara panel naik.
+    // Mica glass: the piece of wallpaper stays where it is on the screen while the panel rises.
     mica_begin(h, &wr);
     pan_shadow(cw, ch, rad);
     let pal = *PALETTE.borrow();
@@ -269,7 +300,14 @@ pub fn panel_render(h: HWND) {
             return;
         }
     }
-    layer_present(h, &wr, (255.0 * ease) as u8);
+    let up = pan_rise();
+    let at = RECT { top: wr.top + up, bottom: wr.bottom + up, ..wr };
+    PAN_UP.set(up);
+    layer_present(h, &at, (255.0 * pan_ease()) as u8);
+    let ms = begun.elapsed().as_millis();
+    if ms > 40 {
+        log(&format!("panel {}: one picture took {ms} ms ({ww} x {wh})", PANEL_OPEN.get()));
+    }
 }
 
 fn panel_tick() {
@@ -279,13 +317,11 @@ fn panel_tick() {
     let mut t = if dur <= 0.0 { 1.0 } else { now.duration_since(t0).as_secs_f32() * 1000.0 / dur };
     if t >= 1.0 {
         t = 1.0;
-        unsafe {
-            let _ = KillTimer(Some(PAN.get()), 1);
-        }
+        aether_core::anim::beat_end(PAN.get(), 1);
         pan_boost_set(false);
     }
     PAN_T.set(t);
-    panel_render(PAN.get());
+    panel_slide(PAN.get());
 }
 
 pub fn panel_close() {
@@ -295,7 +331,7 @@ pub fn panel_close() {
     }
     let close_fullscreen_peek = was == PN_START && FULLSCREEN_START_PEEK.get();
     let restore_fullscreen_mica = close_fullscreen_peek && MICA_FULLSCREEN_SNAPSHOT.get();
-    // dulu: ShowWindow(SW_HIDE) memicu WM_ACTIVATE yang memanggil panel_close lagi
+    // first: ShowWindow(SW_HIDE) causes WM_ACTIVATE, which would call panel_close again
     PANEL_OPEN.set(-1);
     PAN_HOV.set(-1);
     PAN_DOWN.set(-1);
@@ -306,7 +342,7 @@ pub fn panel_close() {
             if GetCapture() == pan {
                 let _ = ReleaseCapture();
             }
-            let _ = KillTimer(Some(pan), 1);
+            aether_core::anim::beat_end(pan, 1);
             let _ = ShowWindow(pan, SW_HIDE);
         }
     }
@@ -319,7 +355,7 @@ pub fn panel_close() {
         nl_api_close();
         start_reset();
     }
-    // lepas koneksi WMI kecerahan: tidak ada sisa pekerjaan saat panel tertutup
+    // release the WMI brightness connection: nothing keeps working while the panel is closed
     if was == PN_QS {
         super::qs_sub::close();
         qs_release();
@@ -330,13 +366,13 @@ pub fn panel_close() {
     if restore_fullscreen_mica {
         mica_restore_wallpaper();
     }
-    // DIB bersama sempat membesar seukuran panel; dibuat lagi seukuran dok saat render berikutnya
+    // the shared DIB had grown to the panel's size; the next drawing makes one for the dock again
     release_mem();
-    // halaman milik panel dibuang dari RAM 3 detik kemudian
+    // the panel's memory pages are given back 3 seconds later
     trim_soon();
     if close_fullscreen_peek {
     }
-    // pil atas kembali bila tidak ada lagi yang menutupinya
+    // the top pills come back when nothing covers them any more
     apply_pills(false);
 }
 
@@ -363,19 +399,21 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         let Ok(hwnd) = created else { return };
         pan = hwnd;
         PAN.set(pan);
-        // berlapis milik kita (prop "w12l"): w12_invalidate mengirim WM_W12_RENDER, bukan InvalidateRect mentah.
+        // one of our layered windows (prop "w12l"): w12_invalidate sends WM_W12_RENDER, not a plain InvalidateRect.
         unsafe {
             let _ = SetPropW(pan, w!("w12l"), Some(HANDLE(1 as *mut std::ffi::c_void)));
         }
     }
-    // harus sebelum apply_pills: TopBlocked membaca PANEL_OPEN
+    // has to come before apply_pills: TopBlocked reads PANEL_OPEN
     PANEL_OPEN.set(id);
     PAN_ANCHOR.set(anchor_x);
     PAN_BAR.set(bar_top);
+    PAN_EDGE_FROM.set(super::core_c2::OPEN_FROM.take().unwrap_or_else(super::core_c2::main_edge));
     PAN_HOV.set(-1);
     PAN_DOWN.set(-1);
     PAN_DRAG.set(false);
     PAN_TRACK.set(false);
+    PAN_UP.set(0);
     QS_SCROLL.set(0);
     if aether_core::anim::is_enabled() {
         PAN_T.set(0.0);
@@ -398,16 +436,15 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     panel_render(pan);
     unsafe {
         let _ = ShowWindow(pan, SW_SHOWNOACTIVATE);
-        // aktif: klik di luar panel menutupnya (WM_ACTIVATE); Esc juga
+        // active: a click outside closes the panel (WM_ACTIVATE), and so does Esc
         let _ = SetForegroundWindow(pan);
     }
-    // dibuka dari tombol Windows: fokus masih dipegang aplikasi lain
+    // opened with the Windows key: another program still has the focus
     unsafe {
         if GetForegroundWindow() != pan {
             let fg = GetForegroundWindow();
             let ft = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
             let me = GetCurrentThreadId();
-            // PORT: AttachThreadInput menerima fattach: bool di binding windows 0.61.
             if ft != 0 && ft != me && AttachThreadInput(me, ft, true).as_bool() {
                 let _ = SetForegroundWindow(pan);
                 let _ = AttachThreadInput(me, ft, false);
@@ -415,10 +452,10 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         }
     if aether_core::anim::is_enabled() {
         pan_boost_set(true);
-        SetTimer(Some(pan), 1, aether_core::anim::frame_ms(), None);
+        aether_core::anim::beat(pan, 1);
     }
     }
-    // panel terbuka: pil atas disembunyikan (TopBlocked)
+    // a panel is open: the top pills are hidden (TopBlocked)
     apply_pills(false);
 }
 
@@ -433,6 +470,7 @@ pub fn panel_resize_current() {
     let mut ch = 0;
     panel_measure(id, &mut cw, &mut ch);
     let (wx, wy, ww, wh) = panel_place(cw, ch);
+    PAN_UP.set(0);
     unsafe {
         let _ = SetWindowPos(pan, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
     }
@@ -445,20 +483,19 @@ pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
         panel_close();
         return;
     }
-    // flyout tray lama tidak tampil bersama panel
+    // the old tray flyout doesn't show together with a panel
     if FLY_OPEN.get() {
         flyout_close();
     }
-    // panel lain yang terbuka ditutup dulu: pil tidak mengaktifkan jendelanya,
-    // jadi WM_ACTIVATE tidak terpicu
+    // close another open panel first: a pill doesn't activate its window, so there is no WM_ACTIVATE
     panel_close();
     panel_open(id, anchor_x, bar_top);
 }
 
-// Aksi yang menutup panel dulu, lalu membuka sesuatu di luar (Pengaturan, aplikasi, pintasan).
+// Actions that close the panel and then open something else (Settings, a program, a shortcut).
 pub fn pan_uri(uri: &str) {
     panel_close();
-    // mode shell: app Store dan Pengaturan tanpa Explorer bila bisa
+    // shell mode: Store apps and Settings without Explorer when possible
     shell_open(uri);
 }
 
@@ -473,7 +510,7 @@ pub fn panel_drag(x: i32) {
     }
 }
 
-// Parameter lParam/wParam dibongkar manual (LOWORD/HIWORD bertanda), sama dengan GET_X/Y_LPARAM.
+// lParam/wParam are taken apart by hand (signed LOWORD/HIWORD).
 fn lp_x(lp: LPARAM) -> i32 {
     (lp.0 & 0xFFFF) as u16 as i16 as i32
 }
@@ -488,7 +525,7 @@ fn wheel_delta(wp: WPARAM) -> i32 {
 
 pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_WINDOWPOSCHANGED {
-        // dipindah: potongan wallpaper kaca ikut posisi baru
+        // it moved: the glass shows another part of the wallpaper
         mica_moved(h, lp);
     }
     if START_CONTEXT_MENU_OPEN.get() {
@@ -514,13 +551,14 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
         WM_TIMER => {
             match wp.0 {
                 1 => panel_tick(),
-                // ubin Pengaturan Cepat ditahan 0,5 detik: buka pengaturannya, lepas tombol tidak mengaktifkan
+                // a Quick Settings tile held for 0.5 seconds: open its settings; releasing the button doesn't switch
+                // it
                 2 => {
                     let _ = KillTimer(Some(h), 2);
                     if PANEL_OPEN.get() == PN_QS && qs_is_tile(PAN_DOWN.get()) {
                         let id = PAN_DOWN.get();
                         PAN_DOWN.set(-1);
-                        qs_tile_hold(id); // menutup panel
+                        qs_tile_hold(id); // closes the panel
                     }
                 }
                 3 => {
@@ -541,7 +579,7 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(0);
         }
         WM_ACTIVATE => {
-            // klik di luar = tutup (light dismiss)
+            // a click outside closes it
             if (wp.0 & 0xFFFF) == WA_INACTIVE as usize && !START_CONTEXT_MENU_OPEN.get() {
                 panel_close();
             }
@@ -631,7 +669,7 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONUP => {
             let x = lp_x(lp);
             let y = lp_y(lp);
-            // dilepas sebelum 0,5 detik: ketuk biasa
+            // released within 0.5 seconds: a normal tap
             let _ = KillTimer(Some(h), 2);
             if PAN_DRAG.get() {
                 PAN_DRAG.set(false);
@@ -644,7 +682,7 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let down = PAN_DOWN.get();
             PAN_DOWN.set(-1);
             if hit >= 0 && hit == down {
-                panel_activate(hit); // bisa menutup panel
+                panel_activate(hit); // may close the panel
             }
             if PANEL_OPEN.get() >= 0 {
                 w12_invalidate(h, None, false);
@@ -658,16 +696,16 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                     if super::qs_sub::on_wheel(delta) {
                         w12_invalidate(h, None, false);
                     } else {
-                        // koordinat layar diubah ke klien
+                        // screen coordinates become client coordinates
                         let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
                         let _ = ScreenToClient(h, &mut pt);
-                        // di atas slider: ubah nilai; selain itu: gulir ubin
+                        // above a slider: change its value; otherwise scroll the tiles
                         qs_wheel(delta, pt.y - pan_m());
                         w12_invalidate(h, None, false);
                     }
                 }
                 PN_WIFI => {
-                    // gulir daftar jaringan
+                    // scroll the list of networks
                     wifi_wheel(delta);
                     w12_invalidate(h, None, false);
                 }

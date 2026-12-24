@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------------------- gambar (C++ 1854-2002)
+﻿// ---------------------------------------------------------------- drawing
 
 /// Crisp authentic Windows 11 4-pane Start button logo (pixel-aligned 2x2 grid with signature
 /// luminous sky-to-azure blue gradient across the four panes).
@@ -25,7 +25,7 @@ pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
     fill_rr(x1, y1, x1 + pane, y1 + pane, rad, c_br, 1.0);
 }
 
-/// `DrawTaskView` (:1875-1887): tiga jendela sejajar (gaya Mission Control). Warna mengikuti `PALETTE.glyph`.
+/// three windows side by side, in the color `PALETTE.glyph`.
 pub fn draw_task_view(cx: f32, cy: f32, s: f32) {
     let sz = s.round();
     let x0 = (cx - s / 2.0).round();
@@ -42,7 +42,7 @@ pub fn draw_task_view(cx: f32, cy: f32, s: f32) {
     fill_rr(x0 + mx, y0 + my, x0 + sz - mx, y0 + sz - my, rad, c, 1.0);
 }
 
-/// `DrawNet` (:1889-1902): ikon jaringan. LAN/keduanya = glyph kabel; Wi-Fi = batang sesuai `WIFI_Q`.
+/// network icon. LAN or both = the cable glyph; Wi-Fi = bars for `WIFI_Q`.
 pub fn draw_net(cx: f32, cy: f32) {
     let net = NET.get();
     let tf = TF_GLYPH.borrow();
@@ -70,7 +70,7 @@ pub fn draw_net(cx: f32, cy: f32) {
     }
 }
 
-/// `VolGlyph` (:1904-1909): glyph volume sesuai status diam dan persentase.
+/// volume glyph for muted and percentage.
 pub fn vol_glyph() -> u16 {
     let v = VOL.get();
     if v < 0 || MUTE.get() {
@@ -88,9 +88,8 @@ pub fn vol_glyph() -> u16 {
     }
 }
 
-/// `DrawBattery` (:1914-1949): ikon baterai digambar sendiri (glyph font tampil blok di Windows ini).
-/// `bw` = lebar badan, (cx, cy) = pusat ikon. Merah bila <= 15% dan tidak mengisi daya; saat mengisi,
-/// petir dengan celah latar.
+/// the battery is drawn by hand (the font's glyph shows as a block in this Windows). `bw` = body width, (cx, cy) =
+/// center. Red at <= 15% when not charging; while charging, a bolt with a gap around it.
 pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR_F) {
     let bw = bw.round();
     let bh = (bw * 0.52).round();
@@ -130,7 +129,7 @@ pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR
     if !charging {
         return;
     }
-    // petir: celah selebar 2 px warna latar, lalu isi warna tinta (C++ :1931-1948)
+    // bolt: a 2 px gap in the background color, then filled in the ink color
     let s = bh * 1.15;
     let ox = cx - s * 0.36;
     let oy = cy - s * 0.5;
@@ -182,7 +181,7 @@ pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR
     }
 }
 
-/// `DrawArt` (:1951-1969): sampul media dalam kotak membulat. Tanpa bitmap: kotak redup + glyph musik.
+/// media cover in a rounded box. Without a bitmap: a dim box with the music glyph.
 pub fn draw_art(x: f32, y: f32, s: f32) {
     let bmp = {
         let mut m = MEDIA.borrow_mut();
@@ -214,7 +213,7 @@ pub fn draw_art(x: f32, y: f32, s: f32) {
     unsafe { rt.FillRoundedRectangle(&rr, brush) };
 }
 
-/// `DrawBitmapAt` (:1971-1975): gambar bitmap ke kotak (x, y)-(x+size, y+size), opasitas penuh.
+/// draws a bitmap in (x, y)-(x+size, y+size), fully opaque.
 pub fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
     let rc = rf(x, y, x + size, y + size);
     let rt_g = RT.borrow();
@@ -231,8 +230,8 @@ pub fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
     }
 }
 
-/// Isi `buf` (= `px[start..]`) dengan skala Fant ke `b` px lalu konversi ke PBGRA (C :1993-1997).
-/// Mengembalikan false bila salah satu langkah WIC gagal; hasil gagal itu lalu di-cache oleh `icon_tile`.
+/// Fills `buf` (= `px[start..]`) scaled with Fant to `b` px and converted to PBGRA. False when a WIC step fails;
+/// `icon_tile` remembers that too.
 unsafe fn icon_tile_fill(
     wic: &IWICImagingFactory,
     src: &IWICBitmapSource,
@@ -263,8 +262,8 @@ unsafe fn icon_tile_fill(
     cv.CopyPixels(std::ptr::null(), (n * 4) as u32, buf).is_ok()
 }
 
-/// `IconTile` (aethershell.cpp:1980-2010): ubin PBGRA `b` px yang berbingkai `TileMargin()` di sekelilingnya.
-/// Hasil di-cache per `Icon` lewat (`tile_sz`, `tile_gen`), termasuk hasil gagal (None), seperti C (:1983, :2008).
+/// a PBGRA tile of `b` px with a frame of `TileMargin()` around it. Kept per `Icon` (`tile_sz`, `tile_gen`), failures
+/// (None) included.
 pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     let src = ic.src.as_ref()?;
     let wic_g = WIC.borrow();
@@ -295,8 +294,8 @@ pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     out
 }
 
-/// `DrawIconTile` (aethershell.cpp:2013-2022): ikon asli Windows, badan `B` px berpusat di (cx, cy).
-/// Bila ubin tersedia digambar 1:1 dengan bingkai `TileMargin`; bila tidak, cadangan `draw_icon_at`.
+/// the original Windows icon, a body of `B` px centered at (cx, cy). Drawn 1:1 with its `TileMargin` when there is a
+/// tile, otherwise through `draw_icon_at`.
 pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
     let mut b = bb;
     if b < 8 {
@@ -315,22 +314,21 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
 }
 
 // ---------------------------------------------------------------------------
-// Mica(b): tangkapan layar penuh dan posisi jendela (C++ 2166–2261)
+// Glass: full-screen picture and window position
 // ---------------------------------------------------------------------------
 
-/// `(HANDLE)(INT_PTR)(v)` untuk `SetPropW` (C++ 2250–2251). Hanya penanda bilangan bulat.
+/// An integer for `SetPropW`; only a mark.
 fn prop_value(v: i32) -> HANDLE {
     HANDLE((v as isize) as *mut std::ffi::c_void)
 }
 
-/// Salin piksel DIB 32-bit hasil `StretchBlt` dari layar (C++ 2173–2196). `None` bila gagal.
-/// Deviasi: C++ mengolah piksel DIB di tempat; port menyalinnya ke `Vec`, lalu DIB dibebaskan.
+/// Copies the pixels of a 32-bit DIB made by `StretchBlt` from the screen. `None` on failure.
 fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
     unsafe {
-        let mut bi: BITMAPINFO = std::mem::zeroed(); // C++ `= {}`
+        let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth = tw;
-        bi.bmiHeader.biHeight = -th; // top-down: koordinat bitmap sama dengan layar
+        bi.bmiHeader.biHeight = -th; // top-down: bitmap coordinates are the same as on the screen
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB.0;
@@ -394,11 +392,11 @@ fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
     }
 }
 
-/// `MicaCaptureFullscreen` (C++ 2166–2235): ambil wallpaper dari layar penuh sebagai kaca.
-/// `true` bila kaca diganti. Dipanggil saat mode layar penuh aktif.
+/// takes the picture of a full-screen program as glass. `true` when the glass changed. Called while something is full
+/// screen.
 pub fn mica_capture_fullscreen() -> bool {
     if !super::core_c1::glass_wanted() {
-        return false; // C++ 2168
+        return false;
     }
     let Some(wic) = WIC.borrow().as_ref().cloned() else {
         return false;
@@ -413,7 +411,7 @@ pub fn mica_capture_fullscreen() -> bool {
         return false;
     };
     let (mut red, mut green, mut blue) = (0u64, 0u64, 0u64);
-    // Mode layar penuh eksklusif kadang memberi frame hitam melalui GDI (C++ 2202).
+    // Exclusive full screen sometimes gives a black frame through GDI.
     let mut has_signal = false;
     for p in px.chunks_exact_mut(4) {
         p[3] = 255;
@@ -441,7 +439,7 @@ pub fn mica_capture_fullscreen() -> bool {
     let Ok(captured) = src else {
         return false;
     };
-    // SafeRelease(g_micaBr, g_micaBmp, g_micaSrc) lalu ganti sumber (C++ 2216–2224).
+    // release the brush and bitmap, then replace the source.
     MICA_BR.replace(None);
     MICA_BMP.replace(None);
     MICA_SRC.replace(Some(captured));
@@ -457,7 +455,7 @@ pub fn mica_capture_fullscreen() -> bool {
     true
 }
 
-/// `MicaRestoreWallpaper` (C++ 2237–2243): kembalikan kaca dari wallpaper setelah layar penuh selesai.
+/// goes back to glass from the wallpaper after full screen.
 pub fn mica_restore_wallpaper() {
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
         return;
@@ -467,7 +465,7 @@ pub fn mica_restore_wallpaper() {
     apply_wallpaper_surface_tint();
 }
 
-/// `MicaBegin` (C++ 2246–2252): catat posisi layar jendela yang sedang dirender.
+/// remembers where on the screen the window being drawn is.
 pub fn mica_begin(h: HWND, wr: &RECT) {
     MICA_ORG.set(POINT {
         x: wr.left,
@@ -479,12 +477,12 @@ pub fn mica_begin(h: HWND, wr: &RECT) {
     }
 }
 
-/// `MicaMoved` (C++ 2255–2261): jendela pindah dari posisi render terakhir, jadi gambar ulang.
+/// the window moved since it was drawn: draw it again.
 pub fn mica_moved(h: HWND, lp: LPARAM) {
     if !GLASS_OK.get() || lp.0 == 0 {
         return;
     }
-    // SAFETY: lp dari WM_WINDOWPOSCHANGED menunjuk ke WINDOWPOS yang valid selama pesan diproses.
+    // SAFETY: lp of WM_WINDOWPOSCHANGED points to a WINDOWPOS that is valid while the message is handled.
     let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
     if (p.flags.0 & SWP_NOMOVE.0) != 0 {
         return;
@@ -502,22 +500,18 @@ pub fn mica_moved(h: HWND, lp: LPARAM) {
 }
 
 // ---------------------------------------------------------------------------
-// Sisa C2 (C++ 2264–2634): MicaFill, Surface, TextPair, MediaSourceName, DrawItem, DockRim,
-// LayerPresent, RenderPill, GlowUpdate, StartAnim, DragTargetX. Ditulis integrator (Tahap B).
 // ---------------------------------------------------------------------------
 
-/// `g_wgPill` (:1509): widget yang sedang ditekan/digeser; -1 = tidak ada.
+/// The widget being pressed or dragged; -1 = none.
 pub static WG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-/// `g_dragPill`, `g_dragFrom`, `g_dragTo`, `g_dragDownX`, `g_dragX` (:1517).
 pub static DRAG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_FROM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_TO: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_DOWN_X: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static DRAG_X: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// `g_nslots`, `g_slots[MAXITEMS]` (:1517): urutan indeks item aplikasi yang bisa digeser.
+/// The order of the app items that can be dragged.
 pub static NSLOTS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static SLOTS: SyncCell<Cell<[i32; MAXITEMS as usize]>> = SyncCell::new(Cell::new([0; MAXITEMS as usize]));
-/// `g_glowApplied` (:2577).
 static GLOW_APPLIED: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 
 fn v2(x: f32, y: f32) -> Vector2 {
@@ -529,10 +523,10 @@ fn gstop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
 }
 
 fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad }
+    super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
-/// `PathFindFileNameW`: bagian setelah pemisah terakhir (`\`, `/`, `:`).
+/// the part after the last separator (`\`, `/`, `:`).
 pub fn path_file_part(p: &str) -> &str {
     match p.rfind(['\\', '/', ':']) {
         Some(i) => &p[i + 1..],
@@ -540,8 +534,9 @@ pub fn path_file_part(p: &str) -> &str {
     }
 }
 
-/// `MicaFill` (C++ 2264–2292): isi bentuk dengan wallpaper buram sesuai posisi layarnya.
+/// fills a shape with the blurred wallpaper that lies behind it on the screen.
 pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
+    let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
     if !GLASS_OK.get() {
         return false;
     }
@@ -567,7 +562,7 @@ pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
     if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
         return false;
     }
-    // ruang kuas -> dunia (B) -> perangkat (M) harus = piksel bitmap * K + monitor - asal jendela
+    // brush space -> world (B) -> device (M) has to be = bitmap pixel * K + monitor - window origin
     let k = MICA_K as f32;
     let mon = MICA_MON.get();
     let org = MICA_ORG.get();
@@ -710,7 +705,7 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     }
 }
 
-/// `Surface` (C++ 2295–2332): kaca Mica (bila aktif), lapisan warna, dan garis tepi 1 px.
+/// Mica glass (when on), the color layer and a 1 px border.
 pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
     mica_fill(l, t, r, b, rad);
     fill_rr(l, t, r, b, rad, fill, 1.0);
@@ -759,7 +754,7 @@ pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
     }
 }
 
-/// `TextPair` (C++ 2335–2354): dua teks berbeda ukuran pada satu garis dasar ("21.41" besar + "WIB" kecil).
+/// two texts of different sizes on one baseline ("21.41" large + "WIB" small).
 #[allow(clippy::too_many_arguments)]
 pub fn text_pair(
     a: &str,
@@ -794,7 +789,7 @@ pub fn text_pair(
     }
 }
 
-/// `MediaSourceName` (C++ 2357–2371): nama aplikasi sumber media ("Spotify"). Hasil dipotong ke `cch - 1` karakter.
+/// name of the program that plays the media ("Spotify"), cut to `cch - 1` characters.
 pub fn media_source_name(cch: usize) -> String {
     let s = from_wide(&MEDIA.borrow().src);
     if s.is_empty() {
@@ -808,7 +803,7 @@ pub fn media_source_name(cch: usize) -> String {
             return copy_wide(&a.name, cch);
         }
     }
-    // Sumber video/musik umum yang AUMID-nya tidak terbaca manusia (browser memakai AUMID pendek atau hash).
+    // Common video and music sources whose AUMID can't be read by people (browsers use a short AUMID or a hash).
     let known: &[(&str, &str)] = &[
         ("msedge", "Microsoft Edge"),
         ("chrome", "Google Chrome"),
@@ -845,8 +840,31 @@ pub fn media_source_name(cch: usize) -> String {
     out
 }
 
-/// `DrawItem` (C++ 2373–2469): gambar satu item bilah (aplikasi, Start, jam, media, ikon tray).
+/// One item in a window that is `w` wide and `h` high. In a taskbar that stands, the item gets its own small area and
+/// draws there as if it began at 0.
+fn draw_item_in(idx: i32, w: f32, h: f32) {
+    let Some(it) = ITEMS.borrow().get(idx as usize).copied() else { return };
+    if super::core_c2::side_of(it.pill) == 0 {
+        return draw_item(idx, h);
+    }
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let mut old = Matrix3x2::default();
+    // SAFETY: the render target of this drawing; the transform is put back.
+    unsafe {
+        rt.GetTransform(&mut old);
+        rt.SetTransform(&Matrix3x2 { M32: old.M32 + it.dx.round(), ..old });
+    }
+    draw_item_at(idx, 0.0, w, it.w);
+    unsafe { rt.SetTransform(&old) };
+}
+
+/// draws one item of the taskbar (program, Start, clock, media, tray icon).
 pub fn draw_item(idx: i32, h: f32) {
+    let Some((x, w)) = ITEMS.borrow().get(idx as usize).map(|i| (i.dx, i.w)) else { return };
+    draw_item_at(idx, x, w, h);
+}
+
+fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
     let (it, prev, next) = {
         let v = ITEMS.borrow();
         let Some(it) = v.get(idx as usize).copied() else { return };
@@ -855,24 +873,32 @@ pub fn draw_item(idx: i32, h: f32) {
         (it, prev, next)
     };
     let pal = *PALETTE.borrow();
-    let x = it.dx;
-    let w = it.w;
+    let stands = super::core_c2::side_of(it.pill) != 0;
     let cx = (x + w / 2.0).round();
     let cy = (h / 2.0).round();
-    let ic = icon_size() as f32;
+    let ic = if it.ty == IT_APP && super::core_c2::app_label(it.app).is_none() {
+        (icon_size() as f32).min(it.w - sf(4.0)) // closer together when there are many
+    } else {
+        icon_size() as f32
+    };
     let top = it.pill >= P_TOP;
     let pressed = PRESSED.get() == idx;
     // In the slim bar of "Top bar and dock" things look like in the classic bar.
     let slim = MODE.get() == super::state::MODE_SPLIT && it.pill == 2;
-    let dock = super::core_c2::dock_look() && !top && !slim;
+    let dock = super::core_c2::dock_look() && !top && !slim && it.pill != super::state::P_SECOND;
     let ins = if top { sf(3.0) } else { sf(1.0) };
-    let vins = if dock { ((h - sf(42.0)) / 2.0).round() } else { sf(4.0) };
-    let bg = rf(x + ins, vins, x + w - ins, h - vins);
+    let vins = if dock { ((h - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
+    let bg = if stands {
+        let v = if dock { ((w - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
+        rf(x + v, ins, x + w - v, h - ins)
+    } else {
+        rf(x + ins, vins, x + w - ins, h - vins)
+    };
     let rad = if dock { sf(12.0) } else { sf(5.0) };
     if it.ty == IT_APP && APPS.borrow().get(it.app as usize).is_some_and(|a| a.flash) {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, pal.flash, 1.0);
     }
-    let hover_bg = !top && (it.ty != IT_APP || dock);
+    let hover_bg = !top && (it.ty != IT_APP || dock) && !matches!(it.ty, super::state::IT_GAP | super::state::IT_LINE);
     if it.hov > 0.01 && hover_bg {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, if pressed { pal.press } else { pal.hover }, it.hov);
     }
@@ -882,10 +908,11 @@ pub fn draw_item(idx: i32, h: f32) {
             let Some((launch, nw)) = APPS.borrow().get(it.app as usize).map(|a| (a.launch.clone(), a.wins.len())) else {
                 return;
             };
-            // efek dok: ikon membesar sedikit saat disorot (tetangga ikut sedikit), memantul saat aplikasi dibuka
+            // the icon grows a little under the pointer (its neighbours slightly too) and bounces when its program
+            // opens
             let mut mag = 0.0f32;
             if !small && it.pill < NBOTTOM {
-                // Dock: magnifikasi lebih terasa (ala macOS); mode lain tetap halus.
+                // Dock: stronger magnification; the other looks stay subtle.
                 let (k0, k1) = if dock { (0.24, 0.09) } else { (0.16, 0.05) };
                 mag = it.hov * k0;
                 if let Some(p) = prev {
@@ -936,9 +963,16 @@ pub fn draw_item(idx: i32, h: f32) {
             let by = h - sf(if dock { 6.0 } else { 4.0 });
             let bar = nw > 0 && super::compat::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
             if nw > 0 && !bar {
-                // titik aplikasi berjalan; melebar menjadi garis aksen saat jendelanya fokus
+                // the dot of a running program; it widens into an accent line when its window has the focus
                 let iw = sf(5.0) + (sf(14.0) - sf(5.0)) * it.act;
                 let ih = sf(5.0) - sf(1.5) * it.act;
+                if stands {
+                    // At the edge of the screen, along the taskbar
+                    let e = sf(if dock { 5.0 } else { 3.0 });
+                    let l = if super::core_c2::bar_side() == 1 { x + e } else { x + w - e - ih };
+                    fill_rr(l, cy - iw / 2.0, l + ih, cy + iw / 2.0, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
+                    return;
+                }
                 fill_rr(cx - iw / 2.0, by - ih, cx + iw / 2.0, by, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
             }
         }
@@ -950,23 +984,46 @@ pub fn draw_item(idx: i32, h: f32) {
             text(NOTE_T2, TF_SUB.borrow().as_ref(), tx, cy - sf(1.0), x + w - sf(2.0), cy + sf(15.0), pal.sub, 1.0);
         }
         IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
-        IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) }),
-        IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) }),
+        // These two grow with the app icons.
+        IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) } * super::core_c2::bar_scale()),
+        IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) } * super::core_c2::bar_scale()),
         IT_NET => draw_net(cx, cy),
         IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        IT_BAT if stands => {
+            let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
+            draw_battery(cx, cy - sf(7.0), sf(19.0), pal.glyph, bg_c);
+            under(&format!("{}%", if BAT.get() < 0 { 100 } else { BAT.get() }), x, w, cy, pal.text);
+        }
         IT_BAT => {
             let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
             draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
             let pct = format!("{}%", if BAT.get() < 0 { 100 } else { BAT.get() });
             text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), 0.0, x + w, h, pal.text, 1.0);
         }
+        IT_TCLOCK if stands => {
+            // "21.41" / "5 Nov": without the time zone and the day of the week there is room for both.
+            let date = DATE_SHORT.borrow().clone();
+            middle(&TIME.borrow(), TF_SS.borrow().as_ref(), x, w, cy - sf(17.0), cy + sf(1.0), pal.text);
+            let day = date.split_once(", ").map_or(date.as_str(), |d| d.1);
+            under(day, x, w, cy, pal.sub);
+        }
         IT_TCLOCK => {
-            // jam dua baris: "21.41 WIB" / "Kam, 5 Nov"
+            if slim {
+                let _own = crate::lang::raw();
+                let t = super::core_c2::slim_clock();
+                text(&t, TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(10.0), x + w, cy + sf(10.0), pal.text, 1.0);
+                return;
+            }
+            // clock on two lines: "21.41 WIB" / "Thu, 5 Nov"
             text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text, 1.0);
             text(&DATE_SHORT.borrow(), TF_XS.borrow().as_ref(), x + sf(10.0), cy, x + w, cy + sf(17.0), pal.sub, 1.0);
         }
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
-        super::state::IT_STAT | super::state::IT_WEATHER => super::widgets::bar_widget_draw(it.ty, x, w, h),
+        super::state::IT_LINE if stands => fill_rr((x + w * 0.26).round(), cy, (x + w * 0.74).round(), cy + 1.0, 0.0, pal.sep, 1.0),
+        super::state::IT_LINE => fill_rr(cx, (h * 0.26).round(), cx + 1.0, (h * 0.74).round(), 0.0, pal.sep, 1.0),
+        super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => {
+            if stands { super::widgets::bar_widget_draw_standing(it.ty, x, w, h) } else { super::widgets::bar_widget_draw(it.ty, x, w, h) }
+        }
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         IT_CHEV => glyph(
             if FLY_OPEN.get() { 0xE70D } else { 0xE70E },
@@ -978,7 +1035,7 @@ pub fn draw_item(idx: i32, h: f32) {
             1.0,
         ),
         IT_CLOCK => {
-            // pil jam: "21.41" besar + "WIB", tanggal lengkap di bawahnya
+            // clock pill: "21.41" large + "WIB", the full date below
             let (time, tz) = (TIME.borrow().clone(), TZ.borrow().clone());
             text_pair(
                 &time,
@@ -1031,7 +1088,19 @@ pub fn draw_item(idx: i32, h: f32) {
     }
 }
 
-/// `DockRim` (C++ 2472–2507): kilau bibir dok mengikuti kursor, ditambah pendar lembut di dalam.
+/// A line of text in the middle of a standing taskbar.
+fn middle(t: &str, f: Option<&IDWriteTextFormat>, x: f32, w: f32, top: f32, bottom: f32, c: D2D1_COLOR_F) {
+    let tw = measure_text(t, f);
+    let l = (x + (w - tw) / 2.0).max(x);
+    text(t, f, l, top, x + w, bottom, c, 1.0);
+}
+
+/// The small line below a picture there. `cy` = the middle of the item.
+pub fn under(t: &str, x: f32, w: f32, cy: f32, c: D2D1_COLOR_F) {
+    middle(t, TF_XS.borrow().as_ref(), x, w, cy + sf(2.0), cy + sf(17.0), c);
+}
+
+/// a shine on the dock's rim that follows the pointer, and a soft glow inside.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RimBrushKey {
     gen: i32,
@@ -1117,7 +1186,7 @@ pub fn dock_rim(w: f32, h: f32, rad: f32) {
     }
 }
 
-/// `LayerPresent` (C++ 2510–2516): pasang isi DIB bersama (`MEMDC`) ke jendela berlapis. C++ default `alpha` = 255.
+/// puts the shared DIB (`MEMDC`) on a layered window.
 pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     let src = POINT { x: 0, y: 0 };
     let dst = POINT { x: wr.left, y: wr.top };
@@ -1133,7 +1202,7 @@ pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     }
 }
 
-/// `RenderPill` (C++ 2518–2574): gambar satu pil (bilah, dok, pil atas, atau widget) ke jendela berlapisnya.
+/// draws one pill (bar, dock, top pill or widget) on its layered window.
 pub fn render_pill(h: HWND, pi: i32) {
     unsafe {
         let _ = RemovePropW(h, w!("w12p"));
@@ -1160,7 +1229,8 @@ pub fn render_pill(h: HWND, pi: i32) {
     let fw = w as f32;
     let fh = ht as f32;
     let widget = wg_idx(pi) >= 0;
-    // Lengkungan dok dan pil Segmented ~1/3 tinggi; Classic tetap bilah lurus tanpa sudut.
+    // Dock and Segmented pills are rounded by about 1/3 of their height; Classic stays a straight bar without
+    // corners.
     let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == super::state::MODE_SPLIT && pi == 2;
     let ws = if widget { wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { super::widgets::wg_style(pi) } else { Default::default() };
@@ -1170,10 +1240,8 @@ pub fn render_pill(h: HWND, pi: i32) {
         sf(18.0)
     } else if classic {
         0.0
-    } else if MODE.get() == MODE_SEGMENTED {
-        (fh * 0.34).round()
     } else {
-        (fh * 0.36).round()
+        (fh.min(fw) * 0.5 * super::state::BAR_ROUND.get() as f32 / 100.0).round()
     };
     mica_begin(h, &wr);
     let pal = *PALETTE.borrow();
@@ -1187,7 +1255,11 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
         let line = if !LIGHT.get() { rgba(255, 255, 255, 0.14) } else { pal.line };
         let ly = if super::core_c2::bar_on_top() { fh - 1.0 } else { 0.0 }; // the line faces the desktop
-        fill_rr(0.0, ly, fw, ly + 1.0, 0.0, line, 1.0);
+        match super::core_c2::bar_side() {
+            0 => fill_rr(0.0, ly, fw, ly + 1.0, 0.0, line, 1.0),
+            1 => fill_rr(fw - 1.0, 0.0, fw, fh, 0.0, line, 1.0),
+            _ => fill_rr(0.0, 0.0, 1.0, fh, 0.0, line, 1.0),
+        }
     } else if widget {
         super::widgets::widget_draw_backdrop(pi, fw, fh, rad, WG_HOVER.get() == pi || WG_PILL.get() == pi);
     } else if pi < NBOTTOM {
@@ -1196,7 +1268,7 @@ pub fn render_pill(h: HWND, pi: i32) {
         surface(0.0, 0.0, fw, fh, rad, pal.veil);
     }
     if widget {
-        // Isi digambar pada ukuran dasar lalu diskalakan transformasi D2D: teks DirectWrite tetap tajam.
+        // The content is drawn at its basic size and scaled by a Direct2D transform: DirectWrite text stays sharp.
         let sc = Matrix3x2 { M11: ws, M12: 0.0, M21: 0.0, M22: ws, M31: 0.0, M32: 0.0 };
         let id = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
         unsafe { rt.SetTransform(&sc) };
@@ -1228,22 +1300,30 @@ pub fn render_pill(h: HWND, pi: i32) {
         };
         for i in 0..n {
             if pills[i as usize] == pi && !(DRAG_ON.get() && i == DRAG_ITEM.get()) {
-                draw_item(i, fh);
+                draw_item_in(i, fw, fh);
             }
         }
         if DRAG_ON.get() && DRAG_PILL.get() == pi && DRAG_ITEM.get() >= 0 {
-            draw_item(DRAG_ITEM.get(), fh); // ikon yang digeser di atas
+            draw_item_in(DRAG_ITEM.get(), fw, fh); // the dragged icon goes on top
+        }
+        if pi < NBOTTOM && super::widgets::wg_is_edit_mode() {
+            super::widgets::bar_edit_overlay(pi, fw, fh);
         }
         if (pi == 0 && super::core_c2::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
             let sep = SEP_X.get();
             for s in 0..NSEP.get() {
                 let sx = sep[s as usize].round();
+                if super::core_c2::bar_side() != 0 {
+                    fill_rr((fw * 0.24).round(), sx, (fw * 0.76).round(), sx + 1.0, 0.0, pal.sep, 1.0);
+                    continue;
+                }
                 fill_rr(sx, (fh * 0.24).round(), sx + 1.0, (fh * 0.76).round(), 0.0, pal.sep, 1.0);
             }
         }
         if ((pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
             && super::state::DOCK_HPILL.get() == pi
             && DOCK_HX.get() >= 0.0
+            && super::core_c2::side_of(pi) == 0
         {
             dock_rim(fw, fh, rad);
         }
@@ -1261,7 +1341,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     }
 }
 
-/// `GlowUpdate` (C++ 2579–2615): cahaya lembut di belakang dok (jendela berlapis tembus klik di bawah dok).
+/// soft light behind the dock (a layered window that clicks pass through).
 pub fn glow_update() {
     let glow = GLOW.get();
     if glow.0.is_null() {
@@ -1269,7 +1349,7 @@ pub fn glow_update() {
     }
     pills_ensure();
     let d = PILLS.borrow()[0];
-    let vis = super::core_c2::dock_look() && !d.h.0.is_null() && d.shown && !FULLSCREEN.get();
+    let vis = super::core_c2::dock_look() && !d.h.0.is_null() && d.shown && !FULLSCREEN.get() && !super::barhide::moving();
     if !vis {
         if unsafe { IsWindowVisible(glow) }.as_bool() {
             unsafe {
@@ -1278,8 +1358,8 @@ pub fn glow_update() {
         }
         return;
     }
-    // Cahaya hanya di area dok: jendela glow TOPMOST, jadi tidak boleh melewati tepi dok
-    // (tidak tembus ke aplikasi di sekitarnya; permintaan 2026-11-14, revisi kedua).
+    // The light only covers the dock: its window is TOPMOST, so it must not reach past the dock's edges onto the
+    // programs around it.
     let r = RECT { left: d.x, top: d.y, right: d.x + d.w, bottom: d.y + d.ht };
     if unsafe { IsWindowVisible(glow) }.as_bool() && rect_eq(&r, &GLOW_APPLIED.get()) && !GLOW_DIRTY.get() {
         return;
@@ -1300,7 +1380,7 @@ pub fn glow_update() {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
         if let Ok(sc) = rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) {
-            // Pusat di tengah dok; radius = setengah dok, sehingga alpha sudah 0 di tepi jendela.
+            // Centered on the dock; radius = half the dock, so alpha is 0 at the window's edge.
             let cxg = w as f32 / 2.0;
             let cyg = ht as f32 / 2.0;
             let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
@@ -1310,7 +1390,7 @@ pub fn glow_update() {
                 radiusY: ht as f32 / 2.0,
             };
             if let Ok(rb) = rt.CreateRadialGradientBrush(&p, None, &sc) {
-                let rad = (ht as f32 * 0.34).round();
+                let rad = (ht.min(w) as f32 * 0.34).round();
                 rt.FillRoundedRectangle(&rrect(0.0, 0.0, w as f32, ht as f32, rad), &rb);
             }
         }
@@ -1324,15 +1404,16 @@ pub fn glow_update() {
     GLOW_DIRTY.set(false);
 }
 
-/// `StartAnim` (C++ 2618): jalankan timer animasi hover bila belum berjalan.
+/// starts the hover animation's timer when it isn't running.
 pub fn start_anim() {
     if !ANIM_ON.get() {
         ANIM_ON.set(true);
-        set_timer(T_ANIM, 15);
+        super::core_c3::ANIM_CLOCK.start();
+        aether_core::anim::beat(MSG.get(), T_ANIM as usize);
     }
 }
 
-/// `DragTargetX` (C++ 2621–2634): posisi tujuan item saat aplikasi digeser.
+/// where an item belongs while a program is dragged.
 pub fn drag_target_x(i: i32) -> f32 {
     let items = ITEMS.borrow();
     let xi = |k: i32| items.get(k as usize).map_or(0.0, |it| it.x);

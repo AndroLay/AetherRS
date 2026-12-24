@@ -58,8 +58,9 @@ unsafe extern "system" fn copy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
-            let hit = hit_item(c.pi, x);
-            if hit >= 0 {
+            let y = (lp.0 >> 16) as i16 as i32;
+            let hit = hit_item(c.pi, super::core_c2::along(c.pi, x, y));
+            if hit >= 0 && !super::widgets::wg_is_edit_mode() {
                 OFFSET.set((c.dx, c.dy));
                 activate_item(hit, m == WM_MBUTTONUP);
                 OFFSET.set((0, 0));
@@ -91,7 +92,14 @@ pub fn arrange() {
                 if p.h.0.is_null() || !p.want || !p.shown {
                     continue;
                 }
-                let (x, y) = place_on([p.x, p.y, p.x + p.w, p.y + p.ht], side(&main), side(&m.monitor));
+                let (x, y) = if super::core_c2::side_of(pi) == 0 {
+                    place_on([p.x, p.y, p.x + p.w, p.y + p.ht], side(&main), side(&m.monitor))
+                } else {
+                    // Standing: the same on a turned screen.
+                    let turned = |r: &RECT| [r.top, r.left, r.bottom, r.right];
+                    let (y, x) = place_on([p.y, p.x, p.y + p.ht, p.x + p.w], turned(&main), turned(&m.monitor));
+                    (x, y)
+                };
                 let (dx, dy) = (x - p.x, y - p.y);
                 // Take a window that is there already, best the one that was in this place.
                 let at = old.iter().position(|c| c.pi == pi && c.dx == dx && c.dy == dy).or_else(|| old.iter().position(|c| c.pi == pi));
@@ -143,11 +151,13 @@ pub fn work_areas(reserve: bool) {
     }
     KEPT_FREE.set(wanted());
     let main = super::monitors::target_monitor().monitor;
-    let (top, bottom) = if reserve && wanted() { super::core_c2::reserved() } else { (0, 0) };
+    let [bottom, top, left, right] = if reserve && wanted() { super::barhide::space(super::core_c2::all_reserved()) } else { [0; 4] };
     for m in super::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
         let mut r = m.monitor;
         r.top += top;
         r.bottom -= bottom;
+        r.left += left;
+        r.right -= right;
         if r != m.work {
             // SAFETY: r lives for the call; Windows applies it to the screen it lies on.
             let _ = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) };
