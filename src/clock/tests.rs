@@ -96,3 +96,37 @@ fn alarm_at_midnight_rings_on_the_next_day() {
     assert!(alarm_due(0, Some(1439), 0, DAY, NEXT_DAY));
     assert!(!alarm_due(0, Some(1439), 0, NEXT_DAY, NEXT_DAY));
 }
+
+#[test]
+fn a_timer_can_get_more_time() {
+    let mut t = running_timer(2, 0);
+    assert!(t.tick(5_000));
+    t.more(300);
+    assert!(t.running && !t.finished && t.rem_ms == 300_000);
+    t.more(60);
+    assert_eq!((t.rem_ms, t.total_ms), (360_000, 360_000));
+    t.reset();
+    assert!(!t.running && t.rem_ms == t.total_ms);
+}
+
+#[test]
+fn everything_survives_being_saved() {
+    let timers = [TimerItem::new("Tea | green", 90)];
+    let mut a = AlarmItem::new(6 * 60 + 45, 0b1_1111, "Work".into());
+    a.enabled = false;
+    let cities = first_cities();
+    let (t, al, c) = read_state(&state_text(&timers, &[a], &cities)).unwrap();
+    assert_eq!((t[0].name.as_str(), t[0].total_ms), ("Tea   green", 90_000));
+    assert_eq!((al[0].hour, al[0].minute, al[0].days, al[0].enabled, al[0].label.as_str()), (6, 45, 0b1_1111, false, "Work"));
+    assert_eq!(c, cities);
+    // Everything deleted stays deleted.
+    let (t, al, c) = read_state(&state_text(&[], &[], &[])).unwrap();
+    assert!(t.is_empty() && al.is_empty() && c.is_empty());
+}
+
+#[test]
+fn files_of_earlier_versions_are_read() {
+    let (t, a, c) = read_state("F|25\nT|Pasta|600\nA|7|0|1|Good morning\n").unwrap();
+    assert_eq!((t[0].total_ms, a[0].days, a[0].enabled, c.len()), (600_000, EVERY_DAY, true, 4));
+    assert!(read_state("").is_none() && read_state("nonsense").is_none());
+}

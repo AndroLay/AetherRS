@@ -1,7 +1,10 @@
-//! AetherRS Clock (`aetherclock.exe`).
-//! Win11 Mica Clock app with Focus Sessions, Timers, Alarms, Stopwatch (with Laps), and World Clock.
+//! AetherRS Clock (`aetherclock.exe`): focus sessions, timers, alarms, a stopwatch, and the time in other cities.
+//!
+//! Every time is set the same way (edit.rs). The focus session belongs to the whole desktop (crate::focus), so the notch
+//! shows and controls the same one. While a timer or an alarm is on, closing the window only hides it.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
@@ -10,21 +13,33 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
+use crate::focus::{self, Phase};
+use crate::places::{Place, Places};
+use crate::tones;
 use crate::wide::{pcw, to_wide_z};
+
+pub mod edit;
+mod notch;
+mod view;
+pub mod zones;
 
 const CLASS: &str = "AetherRSClock";
 const TIMER_TICK: usize = 1;
+/// It rings for so long; the message stays until somebody answers it.
+const RING_MS: u64 = 60_000;
+/// "5 more minutes".
+const MORE_SECS: u32 = 300;
+const CITY_BOX: &str = "city";
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -35,36 +50,41 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Focus,
     Timer,
     Alarm,
     Stopwatch,
     World,
+    Sound,
 }
 
 impl Page {
-    fn all() -> [Page; 5] {
-        [Page::Focus, Page::Timer, Page::Alarm, Page::Stopwatch, Page::World]
-    }
+    const ALL: [Page; 6] = [Page::Focus, Page::Timer, Page::Alarm, Page::Stopwatch, Page::World, Page::Sound];
+
     fn label(self) -> &'static str {
         match self {
-            Page::Focus => "Focus sessions",
+            Page::Focus => "Focus",
             Page::Timer => "Timer",
             Page::Alarm => "Alarm",
             Page::Stopwatch => "Stopwatch",
             Page::World => "World clock",
+            Page::Sound => "Sound",
         }
     }
     fn icon(self) -> &'static str {
         match self {
-            Page::Focus => "\u{E706}",
+            Page::Focus => "\u{E81D}",
             Page::Timer => "\u{E916}",
-            Page::Alarm => "\u{E823}",
-            Page::Stopwatch => "\u{E916}",
+            Page::Alarm => "\u{EA8F}",
+            Page::Stopwatch => "\u{E823}",
             Page::World => "\u{E909}",
+            Page::Sound => "\u{E767}",
         }
+    }
+    fn named(s: &str) -> Option<Page> {
+        ["focus", "timer", "alarm", "stopwatch", "world", "sound"].iter().position(|n| s.eq_ignore_ascii_case(n)).map(|i| Page::ALL[i])
     }
 }
 
@@ -84,10 +104,13 @@ fn alarm_due(alarm_min: u32, prev_min: Option<u32>, now_min: u32, last_fired: u3
 /// Milliseconds since boot. Unlike Instant, this keeps counting through sleep, so a timer that
 /// spans a sleep finishes on wake.
 fn now_ms() -> u64 {
+    // SAFETY: no parameters.
     unsafe { GetTickCount64() }
 }
 
 struct TimerItem {
+    /// Stays the same while the list changes; buttons in the notch name it.
+    id: u32,
     name: String,
     total_ms: u64,
     rem_ms: u64,
@@ -98,7 +121,9 @@ struct TimerItem {
 
 impl TimerItem {
     fn new(name: &str, secs: u64) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             name: name.into(),
             total_ms: secs * 1000,
             rem_ms: secs * 1000,
@@ -122,6 +147,31 @@ impl TimerItem {
         self.rem_ms -= dt;
         false
     }
+    fn start(&mut self) {
+        if self.rem_ms == 0 {
+            self.rem_ms = self.total_ms;
+        }
+        (self.running, self.finished, self.last_tick) = (true, false, Some(now_ms()));
+    }
+    fn toggle(&mut self) {
+        if self.running {
+            self.tick(now_ms());
+            self.running = false;
+        } else {
+            self.start();
+        }
+    }
+    fn reset(&mut self) {
+        (self.running, self.finished, self.rem_ms) = (false, false, self.total_ms);
+    }
+    /// So much longer; a timer that was over begins again with it.
+    fn more(&mut self, secs: u32) {
+        self.rem_ms += u64::from(secs) * 1000;
+        self.total_ms = self.total_ms.max(self.rem_ms);
+        if self.finished {
+            (self.running, self.finished, self.last_tick) = (true, false, Some(now_ms()));
+        }
+    }
 }
 
 struct AlarmItem {
@@ -129,79 +179,141 @@ struct AlarmItem {
     minute: u16,
     label: String,
     enabled: bool,
+    /// Bit 0 = Monday.
+    days: u8,
     /// Year, month and day (YYYYMMDD) of the last firing, so the same day is not repeated.
     last_fired: u32,
 }
 
-struct WorldCity {
-    city: &'static str,
-    region: &'static str,
-    utc_offset_min: i32,
+const EVERY_DAY: u8 = 127;
+
+impl AlarmItem {
+    fn new(minute: u32, days: u8, label: String) -> Self {
+        Self { hour: (minute / 60 % 24) as u16, minute: (minute % 60) as u16, label, enabled: true, days, last_fired: 0 }
+    }
+    /// A changed alarm may ring today again.
+    fn set(&mut self, secs: u32) {
+        (self.hour, self.minute, self.last_fired) = ((secs / 3600) as u16, (secs / 60 % 60) as u16, 0);
+    }
+    fn secs(&self) -> u32 {
+        u32::from(self.hour) * 3600 + u32::from(self.minute) * 60
+    }
 }
 
-const CITIES: &[WorldCity] = &[
-    WorldCity { city: "Jakarta", region: "Indonesia (WIB)", utc_offset_min: 7 * 60 },
-    WorldCity { city: "Singapore", region: "Singapore (SGT)", utc_offset_min: 8 * 60 },
-    WorldCity { city: "Tokyo", region: "Japan (JST)", utc_offset_min: 9 * 60 },
-    WorldCity { city: "Sydney", region: "Australia (AEDT)", utc_offset_min: 11 * 60 },
-    WorldCity { city: "London", region: "United Kingdom (UTC)", utc_offset_min: 0 },
-    WorldCity { city: "New York", region: "United States (EST)", utc_offset_min: -5 * 60 },
-    WorldCity { city: "San Francisco", region: "United States (PST)", utc_offset_min: -8 * 60 },
-];
+/// Which time a field of cells sets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Slot {
+    NewTimer,
+    Timer(usize),
+    Part(Phase),
+    NewAlarm,
+    Alarm(usize),
+}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl Slot {
+    fn kind(self) -> edit::Kind {
+        match self {
+            Slot::NewAlarm | Slot::Alarm(_) => edit::Kind::Clock,
+            _ => edit::Kind::Length,
+        }
+    }
+}
+
+/// The cell being typed into. The time is only taken over while it makes sense, so that "05" can begin with a 0.
+#[derive(Clone, Copy)]
+struct Edit {
+    slot: Slot,
+    cell: usize,
+    first: bool,
+    secs: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     Nav(Page),
-    FocusMinus,
-    FocusPlus,
-    FocusEdit,
-    RestMinus,
-    RestPlus,
-    RestEdit,
-    FocusPhaseSwitch,
-    FocusPreset(u64, u64),
+    /// A cell of a field, and its arrows.
+    Cell(Slot, usize),
+    Step(Slot, i32),
     FocusToggle,
-    FocusReset,
+    FocusSkip,
+    FocusStop,
+    FocusRounds(i32),
+    FocusGoesOn,
+    TimerNew,
     TimerToggle(usize),
     TimerReset(usize),
+    TimerMore(usize),
     TimerDelete(usize),
-    TimerAdd(u64),
+    TimerName(usize),
+    AlarmNew,
+    NewDay(u8),
     AlarmToggle(usize),
     AlarmDelete(usize),
-    AlarmAddHour(i32),
-    AlarmAddMin(i32),
-    AlarmCreate,
+    AlarmName(usize),
+    AlarmDay(usize, u8),
     SwToggle,
     SwLap,
     SwReset,
-    DismissBanner,
+    CityAdd(usize),
+    CityDelete(usize),
+    CityClear,
+    Tone(usize),
+    ToneFile,
+    Volume(i32),
+    RingStop,
+    RingMore,
+}
+
+/// What has to be asked in a window of its own, after the state is free again.
+enum Ask {
+    TimerName(usize, String),
+    AlarmName(usize, String),
+    ToneFile,
+}
+
+/// What rings.
+#[derive(Clone, Copy, PartialEq)]
+enum Ringing {
+    /// Its number, not its place in the list.
+    Timer(u32),
+    Alarm,
+    Focus,
 }
 
 struct ClockFonts {
     scale: f32,
     h1: Font,
     big: Font,
+    /// Large cells of a field.
+    cell: Font,
+    /// Small cells of a field.
+    small_cell: Font,
     med: Font,
     body: Font,
     sub: Font,
-    /// Centered label inside the focus ring.
+    /// Small and in the middle.
     ring: Font,
     btn: Font,
     ico: Font,
+    chevron: Font,
 }
 
 impl ClockFonts {
     fn new(scale: f32) -> Self {
+        let (show, text, icons) = ("Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons");
         Self {
             scale,
-            h1: Font::new("Segoe UI Variable Display", 22.0, 600, false, scale),
-            big: Font::new("Segoe UI Variable Display", 44.0, 600, true, scale),
-            med: Font::new("Segoe UI Variable Display", 24.0, 600, false, scale),
-            body: Font::new("Segoe UI Variable Text", 13.0, 500, false, scale),
-            sub: Font::new("Segoe UI Variable Text", 11.5, 400, false, scale),
-            ring: Font::new("Segoe UI Variable Text", 11.5, 400, true, scale),
-            btn: Font::new("Segoe UI Variable Text", 12.5, 600, true, scale),
-            ico: Font::new("Segoe Fluent Icons", 14.0, 400, true, scale),
+            h1: Font::new(show, 22.0, 600, false, scale),
+            big: Font::new(show, 42.0, 600, true, scale),
+            cell: Font::new(show, 34.0, 600, true, scale),
+            small_cell: Font::new(text, 14.0, 600, true, scale),
+            med: Font::new(show, 24.0, 600, false, scale),
+            body: Font::new(text, 13.0, 500, false, scale),
+            sub: Font::new(text, 11.5, 400, false, scale),
+            ring: Font::new(text, 11.5, 400, true, scale),
+            btn: Font::new(text, 12.5, 600, true, scale),
+            ico: Font::new(icons, 14.0, 400, true, scale),
+            chevron: Font::new(icons, 8.5, 400, true, scale),
         }
     }
 }
@@ -214,55 +326,53 @@ struct AppState {
     w: f32,
     h: f32,
     page: Page,
-    // Cached DIB canvas & fonts (resized/rebuilt only on WM_SIZE / WM_DPICHANGED)
-    cv: Option<Canvas>,
     fonts: ClockFonts,
-    // Adaptive timer tracking
     timer_ms: u32,
     last_min: (u16, u16),
-    island_active: bool,
-    island_last_sec: u64,
-    // Focus session (Pomodoro: flexible focus + rest minutes)
-    focus_mins: u64,
-    rest_mins: u64,
-    focus_is_rest: bool,
-    focus_rem_ms: u64,
-    focus_running: bool,
-    focus_last: Option<u64>,
+    /// Closed, but something is still counting.
+    hidden: bool,
+    notch: notch::Link,
+    edit: Option<Edit>,
     // Minute of the previous alarm check, to see whether an alarm time was jumped over.
     alarm_prev_min: Option<u32>,
-    focus_done_today: u32,
-    // Timers
     timers: Vec<TimerItem>,
-    // Alarms
+    new_timer: u32,
     alarms: Vec<AlarmItem>,
-    new_alarm_h: u16,
-    new_alarm_m: u16,
-    // Stopwatch
+    new_alarm: u32,
+    new_days: u8,
     sw_elapsed: Duration,
     sw_running: bool,
     sw_started: Option<u64>,
-    sw_laps: Vec<(Duration, Duration)>, // (split, total)
-    // Banner when timer/alarm completes
+    sw_laps: Vec<(Duration, Duration)>, // (split, total), the latest first
+    cities: Vec<Place>,
+    find: String,
+    found: Vec<Place>,
+    /// All places, only while somebody searches.
+    places: Option<Places>,
     banner: Option<String>,
-    /// First row shown in the timer, alarm and lap lists (mouse wheel).
+    ringing: Option<(Ringing, u64)>,
+    /// First row shown in the lists (mouse wheel).
     top_row: usize,
-    hover: Option<usize>,
+    hover: Option<Hit>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     persist_state: bool,
     msg_settings: u32,
+    msg_focus: u32,
 }
 
 thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
 }
 
+/// Work with the state, when nobody else does.
+fn with<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
+    STATE.with(|c| c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()).map(|s| f(s)))
+}
+
 fn fmt_hms(ms: u64) -> String {
-    let total_s = (ms + 999) / 1000;
-    let h = total_s / 3600;
-    let m = (total_s % 3600) / 60;
-    let s = total_s % 60;
+    let total_s = ms.div_ceil(1000);
+    let (h, m, s) = (total_s / 3600, total_s / 60 % 60, total_s % 60);
     if h > 0 {
         format!("{h:02}:{m:02}:{s:02}")
     } else {
@@ -272,37 +382,28 @@ fn fmt_hms(ms: u64) -> String {
 
 fn fmt_sw(d: Duration) -> String {
     let ms = d.as_millis() as u64;
-    let cs = (ms / 10) % 100;
-    let s = (ms / 1000) % 60;
-    let m = (ms / 60_000) % 60;
-    let h = ms / 3_600_000;
-    format!("{h:02}:{m:02}:{s:02}.{cs:02}")
+    format!("{:02}:{:02}:{:02}.{:02}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms / 10 % 100)
 }
 
-fn ring_alert() {
-    if crate::reg::get_dword(crate::reg::OUR_KEY, "MediaMuted") == Some(1) {
-        return;
-    }
-    let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION) };
+/// Names for timers that got none: "Timer 25 min". Names are kept in the language in which they were made, because
+/// those of the user are never translated.
+fn timer_name(secs: u32) -> String {
+    crate::lang::tr(&format!("Timer {}", focus::show_length(secs))).into_owned()
 }
 
-fn draw_ring(c: &Canvas, cx: f32, cy: f32, r: f32, frac: f32, track: Color, fill: Color) {
-    let steps = 180usize;
-    let active = ((frac.clamp(0.0, 1.0) * steps as f32).round() as usize).min(steps);
-    for i in 0..steps {
-        let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / steps as f32) * std::f32::consts::TAU;
-        let col = if i < active { fill } else { track };
-        c.circle(cx + r * a.cos(), cy + r * a.sin(), 3.6, col);
-    }
+fn alarm_name(n: usize) -> String {
+    crate::lang::tr(&format!("Alarm {n}")).into_owned()
 }
 
 impl AppState {
     fn sw_current(&self) -> Duration {
-        if self.sw_running {
-            self.sw_elapsed + self.sw_started.map(|s| Duration::from_millis(now_ms().saturating_sub(s))).unwrap_or_default()
-        } else {
-            self.sw_elapsed
-        }
+        let run = self.sw_started.filter(|_| self.sw_running).map_or(0, |s| now_ms().saturating_sub(s));
+        self.sw_elapsed + Duration::from_millis(run)
+    }
+
+    fn redraw(&self) {
+        // SAFETY: our own window.
+        let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
     }
 
     /// What agents can ask: `list`, `timer` (starts at once) or `alarm`.
@@ -313,23 +414,22 @@ impl AppState {
             "list" => {}
             "timer" => {
                 let min = q.get("minutes").int().filter(|m| (1..=1440).contains(m)).ok_or("A timer takes 1 to 1440 minutes")? as u64;
-                let mut t = TimerItem::new(&name.unwrap_or_else(|| format!("{min} min timer")), min * 60);
-                t.running = true;
-                t.last_tick = Some(now_ms());
+                let mut t = TimerItem::new(&name.unwrap_or_else(|| timer_name(min as u32 * 60)), min * 60);
+                t.start();
                 self.timers.push(t);
                 self.page = Page::Timer;
             }
             "alarm" => {
                 let (hour, minute) = q.get("time").str().and_then(parse_time).ok_or("Give the time as 07:30 or 19:05")?;
-                let label = name.unwrap_or_else(|| format!("Alarm {}", self.alarms.len() + 1));
-                self.alarms.push(AlarmItem { hour, minute, label, enabled: true, last_fired: 0 });
+                let label = name.unwrap_or_else(|| alarm_name(self.alarms.len() + 1));
+                self.alarms.push(AlarmItem::new(u32::from(hour) * 60 + u32::from(minute), EVERY_DAY, label));
                 self.page = Page::Alarm;
             }
             other => return Err(format!("Unknown request '{other}'")),
         }
-        save_clock_state(&self.timers, &self.alarms, self.focus_mins);
-        self.sync_timer();
-        let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+        self.save();
+        self.sync();
+        self.redraw();
         let timers = self.timers.iter().map(|t| {
             Json::obj([("name", t.name.as_str().into()), ("seconds_left", ((t.rem_ms / 1000) as i64).into()), ("running", t.running.into())])
         });
@@ -343,478 +443,453 @@ impl AppState {
         ]))
     }
 
-    /// Adjust TIMER_TICK cadence to match active work (~0% idle CPU when paused).
-    fn sync_timer(&mut self) {
-        let want_ms: u32 = if self.sw_running {
+    /// After every change: the notch, and how often to look.
+    fn sync(&mut self) {
+        self.notch.show(self.hwnd, &self.timers, self.ringing.map(|r| r.0), self.banner.as_deref());
+        // SAFETY: no parameters.
+        let secs = unsafe { GetLocalTime() }.wSecond;
+        let want_ms: u32 = if self.sw_running && self.page == Page::Stopwatch && !self.hidden {
             50
-        } else if self.focus_running || self.timers.iter().any(|t| t.running) {
+        } else if self.timers.iter().any(|t| t.running) || self.ringing.is_some() || focus::current().running() {
             1000
         } else {
-            let lt = unsafe { GetLocalTime() };
-            let secs_left = (60u32).saturating_sub(lt.wSecond as u32).max(1);
-            secs_left * 1000
+            60u32.saturating_sub(u32::from(secs)).max(1) * 1000
         };
-        // For minute-aligned idle one-shot waits, always reprogram; for 50/1000 ms, only change on transition.
+        // The wait for the next minute is set anew each time; the short ones only when they change.
         if want_ms > 1000 || self.timer_ms != want_ms {
             self.timer_ms = want_ms;
-            unsafe {
-                let _ = SetTimer(Some(self.hwnd), TIMER_TICK, want_ms, None);
+            // SAFETY: timer of our own window.
+            unsafe { SetTimer(Some(self.hwnd), TIMER_TICK, want_ms, None) };
+        }
+    }
+
+    fn ring(&mut self, what: Ringing, text: String) {
+        self.banner = Some(text);
+        self.ringing = Some((what, now_ms()));
+        tones::ring(true);
+        // SAFETY: our own window.
+        unsafe {
+            let f = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: self.hwnd, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 0, dwTimeout: 0 };
+            let _ = FlashWindowEx(&f);
+            // Without the notch nobody would see why it rings.
+            if self.hidden && !focus::notch_is_there() {
+                self.hidden = false;
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
         }
     }
 
-    /// Publish active Focus/Timer countdown to Aether Island (best-effort, non-blocking).
-    fn sync_island(&mut self, force_end: bool) {
-        let active_info: Option<(&str, u64, u64)> = if force_end {
-            None
-        } else if self.focus_running {
-            let mins = if self.focus_is_rest { self.rest_mins } else { self.focus_mins };
-            let title = if self.focus_is_rest { "Rest Break" } else { "Focus Session" };
-            Some((title, self.focus_rem_ms, (mins * 60_000).max(1)))
-        } else if let Some(t) = self.timers.iter().find(|t| t.running) {
-            Some((t.name.as_str(), t.rem_ms, t.total_ms.max(1)))
-        } else {
-            None
-        };
-
-        if let Some((title, rem_ms, total_ms)) = active_info {
-            let rem_sec = (rem_ms + 999) / 1000;
-            if !self.island_active || rem_sec != self.island_last_sec {
-                self.island_active = true;
-                self.island_last_sec = rem_sec;
-                let frac = (1.0 - (rem_ms as f32 / total_ms as f32)).clamp(0.0, 1.0);
-                let act = aether_island_sdk::Activity::new("aetherclock:timer", "Aether Clock", title)
-                    .category(aether_island_sdk::ActivityCategory::Timer)
-                    .priority(aether_island_sdk::ActivityPriority::High)
-                    .subtitle(format!("{} remaining", fmt_hms(rem_ms)))
-                    .badge(fmt_hms(rem_ms))
-                    .progress(frac)
-                    .transient_ms(4000)
-                    .deep_link("app:clock");
-                let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
+    /// Stop ringing; `more` = five more minutes.
+    fn answer(&mut self, more: bool) {
+        tones::stop();
+        self.banner = None;
+        match self.ringing.take() {
+            Some((Ringing::Timer(id), _)) => {
+                if let Some(t) = self.timers.iter_mut().find(|t| t.id == id) {
+                    if more {
+                        t.more(MORE_SECS);
+                    } else {
+                        t.reset();
+                    }
+                }
             }
-        } else if self.island_active {
-            self.island_active = false;
-            self.island_last_sec = u64::MAX;
-            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Dismiss {
-                id: "aetherclock:timer".into(),
-            });
+            Some((Ringing::Alarm, _)) if more => {
+                let mut t = TimerItem::new("Alarm", u64::from(MORE_SECS));
+                t.start();
+                self.timers.push(t);
+            }
+            _ => {}
         }
     }
 
     fn tick(&mut self) -> bool {
         let now = now_ms();
         let mut dirty = false;
-        if self.focus_running {
-            let dt = self.focus_last.map(|t| now.saturating_sub(t)).unwrap_or(0);
-            self.focus_last = Some(now);
-            if dt >= self.focus_rem_ms {
-                self.focus_running = false;
-                if self.focus_is_rest {
-                    self.focus_is_rest = false;
-                    self.focus_rem_ms = self.focus_mins * 60_000;
-                    self.banner = Some("Rest break finished! Ready for next focus session.".into());
-                } else {
-                    self.focus_done_today += 1;
-                    self.focus_is_rest = true;
-                    self.focus_rem_ms = self.rest_mins * 60_000;
-                    self.banner = Some(format!("Focus complete! Starting {} min rest break.", self.rest_mins));
-                    self.focus_running = true;
-                    self.focus_last = Some(now);
+        let f = focus::current();
+        if f.running() {
+            dirty = self.page == Page::Focus;
+            // The notch ends the parts. When it is not there, or does nothing, it is our turn.
+            let over = matches!(f.run, focus::Run::Until(end) if focus::now_ms() > end + 3000);
+            if f.due(focus::now_ms()) && (over || !focus::notch_is_there()) {
+                if let Some(f) = focus::finish_if_due() {
+                    self.ring(Ringing::Focus, focus::news(&f));
                 }
-                ring_alert();
-            } else {
-                self.focus_rem_ms -= dt;
             }
-            dirty = true;
         }
+        let mut over = None;
         for t in &mut self.timers {
             if t.running {
                 if t.tick(now) {
-                    self.banner = Some(format!("Timer finished: {}", t.name));
-                    ring_alert();
+                    over = Some((t.id, t.name.clone()));
                 }
-                dirty = true;
+                dirty |= self.page == Page::Timer;
             }
         }
-        if self.sw_running {
+        if let Some((id, name)) = over {
+            self.ring(Ringing::Timer(id), format!("Time is up: {name}"));
             dirty = true;
         }
+        dirty |= self.sw_running && self.page == Page::Stopwatch;
+        // SAFETY: no parameters.
         let lt = unsafe { GetLocalTime() };
         let today_key = lt.wYear as u32 * 10000 + lt.wMonth as u32 * 100 + lt.wDay as u32;
         let now_min = lt.wHour as u32 * 60 + lt.wMinute as u32;
         let prev_min = self.alarm_prev_min.replace(now_min);
+        let weekday = (lt.wDayOfWeek + 6) % 7; // Monday = 0
+        let mut woke = None;
         for a in &mut self.alarms {
-            let alarm_min = a.hour as u32 * 60 + a.minute as u32;
-            if a.enabled && alarm_due(alarm_min, prev_min, now_min, a.last_fired, today_key) {
+            if a.enabled && a.days >> weekday & 1 == 1 && alarm_due(a.secs() / 60, prev_min, now_min, a.last_fired, today_key) {
                 a.last_fired = today_key;
-                self.banner = Some(format!("Alarm {:02}:{:02} — {}", a.hour, a.minute, a.label));
-                ring_alert();
-                dirty = true;
+                woke = Some(format!("{:02}:{:02} \u{00B7} {}", a.hour, a.minute, a.label));
             }
+        }
+        if let Some(s) = woke {
+            self.ring(Ringing::Alarm, s);
+            dirty = true;
+        }
+        if self.ringing.is_some_and(|r| now.saturating_sub(r.1) > RING_MS) {
+            tones::stop();
         }
         let cur_min = (lt.wHour, lt.wMinute);
         if cur_min != self.last_min {
             self.last_min = cur_min;
-            if self.page == Page::World || self.page == Page::Alarm {
-                dirty = true;
-            }
+            dirty |= self.page == Page::World;
         }
-        self.sync_island(false);
-        self.sync_timer();
+        self.sync();
         dirty
     }
 
-    fn paint(&mut self, hdc: HDC) {
-        let pw = (self.w * self.scale).round().max(1.0) as i32;
-        let ph = (self.h * self.scale).round().max(1.0) as i32;
-        if self.cv.as_ref().map_or(true, |cv| cv.w != pw || cv.h != ph || (cv.scale - self.scale).abs() > 0.001) {
-            self.cv = Canvas::new(pw, ph, self.scale);
+    /// Something still counts, so the program has to stay.
+    fn busy(&self) -> bool {
+        self.ringing.is_some() || self.timers.iter().any(|t| t.running) || self.alarms.iter().any(|a| a.enabled) || self.sw_running || (focus::current().running() && !focus::notch_is_there())
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|h| h.1)
+    }
+
+    // ---- times
+
+    fn time_of(&self, s: Slot) -> u32 {
+        if let Some(e) = self.edit.filter(|e| e.slot == s) {
+            return e.secs;
         }
-        if (self.fonts.scale - self.scale).abs() > 0.001 {
-            self.fonts = ClockFonts::new(self.scale);
-        }
-        let sw_cur = self.sw_current();
-        let Some(c) = self.cv.as_ref() else { return };
-        c.set_mica(true);
-        c.clear_transparent();
-        let mut hits: Vec<(Rect, Hit)> = Vec::new();
-
-        let dark = self.dark;
-        let text = if dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
-        let sub = if dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
-        let card = if dark { rgba(40, 40, 46, 0.74) } else { rgba(255, 255, 255, 0.84) };
-        let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
-        let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
-        let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(240, 240, 245, 0.98) };
-        let track = if dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
-
-        let f_h1 = &self.fonts.h1;
-        let f_big = &self.fonts.big;
-        let f_med = &self.fonts.med;
-        let f_body = &self.fonts.body;
-        let f_sub = &self.fonts.sub;
-        let f_ring = &self.fonts.ring;
-        let f_btn = &self.fonts.btn;
-        let f_ico = &self.fonts.ico;
-
-        // Left navigation rail (180 DIP)
-        let nav_w = 180.0f32;
-        for (i, p) in Page::all().into_iter().enumerate() {
-            let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
-            let idx = hits.len();
-            let active = self.page == p;
-            if active || self.hover == Some(idx) {
-                c.fill(r, 6.0, if active { btn_hov } else { btn_bg });
-            }
-            if active {
-                c.fill(Rect { left: r.left + 2.0, top: r.top + 8.0, right: r.left + 5.0, bottom: r.bottom - 8.0 }, 1.5, self.accent);
-            }
-            c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
-            c.text(p.label(), &f_body, Rect { left: r.left + 38.0, top: r.top + 8.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
-            hits.push((r, Hit::Nav(p)));
-        }
-
-        // Content area
-        let cx0 = nav_w + 14.0;
-        let cw = (self.w - cx0 - 20.0).max(200.0);
-        let mut cy = 16.0f32;
-
-        if let Some(msg) = &self.banner {
-            let br = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 36.0 };
-            c.fill(br, 6.0, self.accent);
-            c.text(msg, &f_body, Rect { left: br.left + 12.0, top: br.top + 9.0, right: br.right - 80.0, bottom: br.bottom - 6.0 }, rgba(255, 255, 255, 1.0));
-            let dr = Rect { left: br.right - 72.0, top: br.top + 5.0, right: br.right - 8.0, bottom: br.bottom - 5.0 };
-            c.fill(dr, 4.0, rgba(0, 0, 0, 0.24));
-            c.text("Dismiss", &f_btn, dr, rgba(255, 255, 255, 1.0));
-            hits.push((dr, Hit::DismissBanner));
-            cy += 46.0;
-        }
-
-        c.text(self.page.label(), &f_h1, Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 34.0 }, text);
-        cy += 44.0;
-
-        let hover = self.hover;
-        let accent = self.accent;
-        let draw_btn = |hits: &mut Vec<(Rect, Hit)>, r: Rect, lbl: &str, primary: bool, hit: Hit| {
-            let idx = hits.len();
-            let hov = hover == Some(idx);
-            let bg = if primary { accent } else if hov { btn_hov } else { btn_bg };
-            c.fill(r, 6.0, bg);
-            if !primary {
-                c.stroke(r, 6.0, border, 1.0);
-            }
-            c.text(lbl, &f_btn, r, if primary { rgba(255, 255, 255, 1.0) } else { text });
-            hits.push((r, hit));
-        };
-
-        // Lists move by whole rows. Returns the first row to draw; a thin bar on the right shows the place.
-        let mut top_row = self.top_row;
-        let mut list_from = |rows: usize, y: f32, row_h: f32, bottom: f32| -> usize {
-            let fit = (((bottom - y) / row_h).floor().max(1.0)) as usize;
-            top_row = top_row.min(rows.saturating_sub(fit));
-            if rows > fit {
-                let (track_h, x) = (bottom - y, cx0 + cw + 8.0);
-                let len = (track_h * fit as f32 / rows as f32).max(24.0);
-                let at = y + (track_h - len) * top_row as f32 / (rows - fit) as f32;
-                c.fill(Rect { left: x, top: at, right: x + 4.0, bottom: at + len }, 2.0, sub);
-            }
-            top_row
-        };
-
-        match self.page {
-            Page::Focus => {
-                let card_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: self.h - 20.0 };
-                c.fill(card_r, 10.0, card);
-                c.stroke(card_r, 10.0, border, 1.0);
-
-                let mid_x = (card_r.left + card_r.right) * 0.5;
-                // The ring takes the height that is left; the buttons take the width that is there.
-                let ring = ((card_r.bottom - card_r.top - 206.0) * 0.5).clamp(56.0, 104.0);
-                let k = ((card_r.right - card_r.left - 28.0) / 420.0).min(1.0);
-                let at = |off: f32| mid_x + off * k;
-                let ring_y = card_r.top + ring + 18.0;
-                let phase_mins = if self.focus_is_rest { self.rest_mins } else { self.focus_mins };
-                let total = (phase_mins * 60 * 1000).max(1) as f32;
-                let frac = self.focus_rem_ms as f32 / total;
-                let ring_col = if self.focus_is_rest { rgba(46, 196, 128, 1.0) } else { self.accent };
-                draw_ring(&c, mid_x, ring_y, ring, frac, track, ring_col);
-                c.text(
-                    if self.focus_is_rest { "REST" } else { "FOCUS" },
-                    f_ring,
-                    Rect { left: mid_x - 60.0, top: ring_y - 46.0, right: mid_x + 60.0, bottom: ring_y - 26.0 },
-                    ring_col,
-                );
-                c.text(
-                    &fmt_hms(self.focus_rem_ms),
-                    &f_big,
-                    Rect { left: mid_x - 100.0, top: ring_y - 26.0, right: mid_x + 100.0, bottom: ring_y + 30.0 },
-                    text,
-                );
-
-                // Focus & Rest flexible controls (click value to type any duration 1..999m)
-                let dur_y = ring_y + ring + 16.0;
-                draw_btn(&mut hits, Rect { left: at(-210.0), top: dur_y, right: at(-166.0), bottom: dur_y + 30.0 }, "-5m", false, Hit::FocusMinus);
-                draw_btn(&mut hits, Rect { left: at(-162.0), top: dur_y, right: at(-56.0), bottom: dur_y + 30.0 }, &format!("Focus {}m", self.focus_mins), false, Hit::FocusEdit);
-                draw_btn(&mut hits, Rect { left: at(-52.0), top: dur_y, right: at(-8.0), bottom: dur_y + 30.0 }, "+5m", false, Hit::FocusPlus);
-
-                draw_btn(&mut hits, Rect { left: at(8.0), top: dur_y, right: at(52.0), bottom: dur_y + 30.0 }, "-1m", false, Hit::RestMinus);
-                draw_btn(&mut hits, Rect { left: at(56.0), top: dur_y, right: at(162.0), bottom: dur_y + 30.0 }, &format!("Rest {}m", self.rest_mins), false, Hit::RestEdit);
-                draw_btn(&mut hits, Rect { left: at(166.0), top: dur_y, right: at(210.0), bottom: dur_y + 30.0 }, "+1m", false, Hit::RestPlus);
-
-                // Quick presets + phase toggle
-                let pre_y = dur_y + 38.0;
-                draw_btn(&mut hits, Rect { left: at(-180.0), top: pre_y, right: at(-98.0), bottom: pre_y + 26.0 }, "25 / 5", false, Hit::FocusPreset(25, 5));
-                draw_btn(&mut hits, Rect { left: at(-90.0), top: pre_y, right: at(-8.0), bottom: pre_y + 26.0 }, "50 / 10", false, Hit::FocusPreset(50, 10));
-                draw_btn(&mut hits, Rect { left: at(0.0), top: pre_y, right: at(82.0), bottom: pre_y + 26.0 }, "90 / 20", false, Hit::FocusPreset(90, 20));
-                draw_btn(
-                    &mut hits,
-                    Rect { left: at(90.0), top: pre_y, right: at(180.0), bottom: pre_y + 26.0 },
-                    if self.focus_is_rest { "To Focus" } else { "To Rest" },
-                    false,
-                    Hit::FocusPhaseSwitch,
-                );
-
-                let act_y = pre_y + 36.0;
-                draw_btn(
-                    &mut hits,
-                    Rect { left: at(-135.0), top: act_y, right: at(15.0), bottom: act_y + 36.0 },
-                    if self.focus_running { "Pause" } else if self.focus_is_rest { "Start rest" } else { "Start focus" },
-                    true,
-                    Hit::FocusToggle,
-                );
-                draw_btn(&mut hits, Rect { left: at(25.0), top: act_y, right: at(135.0), bottom: act_y + 36.0 }, "Reset", false, Hit::FocusReset);
-
-                let daily = format!("Completed today: {} focus session{}", self.focus_done_today, if self.focus_done_today == 1 { "" } else { "s" });
-                c.text(&daily, &f_sub, Rect { left: card_r.left + 16.0, top: act_y + 42.0, right: card_r.right - 16.0, bottom: act_y + 60.0 }, sub);
-            }
-            Page::Timer => {
-                // Quick-add timer buttons
-                for (i, (lbl, secs)) in [("+ 1 min", 60u64), ("+ 5 min", 300), ("+ 10 min", 600), ("+ 25 min", 1500)].into_iter().enumerate() {
-                    let r = Rect { left: cx0 + i as f32 * 96.0, top: cy, right: cx0 + i as f32 * 96.0 + 88.0, bottom: cy + 30.0 };
-                    draw_btn(&mut hits, r, lbl, false, Hit::TimerAdd(secs));
-                }
-                cy += 42.0;
-
-                let cols = if cw >= 520.0 { 2 } else { 1 };
-                let card_w = (cw - (cols as f32 - 1.0) * 12.0) / cols as f32;
-                let card_h = 166.0;
-                let first = list_from(self.timers.len().div_ceil(cols), cy, card_h + 12.0, self.h + 2.0);
-                for (i, t) in self.timers.iter().enumerate().skip(first * cols) {
-                    let col = i % cols;
-                    let row = i / cols - first;
-                    let x = cx0 + col as f32 * (card_w + 12.0);
-                    let y = cy + row as f32 * (card_h + 12.0);
-                    if y + card_h > self.h - 10.0 {
-                        break;
-                    }
-                    let r = Rect { left: x, top: y, right: x + card_w, bottom: y + card_h };
-                    c.fill(r, 10.0, card);
-                    c.stroke(r, 10.0, border, 1.0);
-                    c.text(crate::lang::keep(&t.name), &f_body, Rect { left: r.left + 14.0, top: r.top + 10.0, right: r.right - 40.0, bottom: r.top + 30.0 }, text);
-                    draw_btn(&mut hits, Rect { left: r.right - 34.0, top: r.top + 8.0, right: r.right - 8.0, bottom: r.top + 32.0 }, "\u{2715}", false, Hit::TimerDelete(i));
-
-                    let frac = t.rem_ms as f32 / t.total_ms.max(1) as f32;
-                    c.text(&fmt_hms(t.rem_ms), &f_med, Rect { left: r.left + 14.0, top: r.top + 42.0, right: r.right - 14.0, bottom: r.top + 78.0 }, text);
-                    let bar = Rect { left: r.left + 14.0, top: r.top + 88.0, right: r.right - 14.0, bottom: r.top + 96.0 };
-                    c.fill(bar, 4.0, track);
-                    let fw = (bar.right - bar.left) * frac.clamp(0.0, 1.0);
-                    if fw > 2.0 {
-                        c.fill(Rect { left: bar.left, top: bar.top, right: bar.left + fw, bottom: bar.bottom }, 4.0, self.accent);
-                    }
-                    draw_btn(
-                        &mut hits,
-                        Rect { left: r.left + 14.0, top: r.bottom - 46.0, right: r.left + card_w * 0.54, bottom: r.bottom - 14.0 },
-                        if t.running { "Pause" } else { "Start" },
-                        true,
-                        Hit::TimerToggle(i),
-                    );
-                    draw_btn(
-                        &mut hits,
-                        Rect { left: r.left + card_w * 0.58, top: r.bottom - 46.0, right: r.right - 14.0, bottom: r.bottom - 14.0 },
-                        "Reset",
-                        false,
-                        Hit::TimerReset(i),
-                    );
-                }
-            }
-            Page::Alarm => {
-                // Quick add alarm bar
-                let add_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: cy + 52.0 };
-                c.fill(add_r, 8.0, card);
-                c.stroke(add_r, 8.0, border, 1.0);
-                c.text(
-                    &format!("{:02}:{:02}", self.new_alarm_h, self.new_alarm_m),
-                    &f_med,
-                    Rect { left: add_r.left + 16.0, top: add_r.top + 10.0, right: add_r.left + 110.0, bottom: add_r.bottom - 8.0 },
-                    text,
-                );
-                // Narrow window: a shorter label, and the step buttons move closer together.
-                let wide = cw >= 446.0;
-                let add_w = if wide { 106.0 } else { 58.0 };
-                let k = ((cw - 110.0 - add_w - 20.0) / 200.0).clamp(0.6, 1.0);
-                for (lbl, from, to, hit) in [
-                    ("-1h", 6.0, 48.0, Hit::AlarmAddHour(-1)),
-                    ("+1h", 54.0, 96.0, Hit::AlarmAddHour(1)),
-                    ("-5m", 106.0, 150.0, Hit::AlarmAddMin(-5)),
-                    ("+5m", 156.0, 200.0, Hit::AlarmAddMin(5)),
-                ] {
-                    let left = add_r.left + 110.0;
-                    draw_btn(&mut hits, Rect { left: left + from * k, top: add_r.top + 11.0, right: left + to * k, bottom: add_r.bottom - 11.0 }, lbl, false, hit);
-                }
-                draw_btn(&mut hits, Rect { left: add_r.right - 12.0 - add_w, top: add_r.top + 11.0, right: add_r.right - 12.0, bottom: add_r.bottom - 11.0 }, if wide { "+ Add alarm" } else { "Add" }, true, Hit::AlarmCreate);
-                cy += 64.0;
-
-                let first = list_from(self.alarms.len(), cy, 68.0, self.h - 6.0);
-                for (i, a) in self.alarms.iter().enumerate().skip(first) {
-                    let y = cy + (i - first) as f32 * 68.0;
-                    let r = Rect { left: cx0, top: y, right: cx0 + cw, bottom: y + 60.0 };
-                    if r.bottom > self.h - 14.0 {
-                        break;
-                    }
-                    c.fill(r, 8.0, card);
-                    c.stroke(r, 8.0, border, 1.0);
-                    c.text(&format!("{:02}:{:02}", a.hour, a.minute), &f_med, Rect { left: r.left + 16.0, top: r.top + 8.0, right: r.left + 130.0, bottom: r.top + 42.0 }, if a.enabled { text } else { sub });
-                    c.text(&a.label, &f_sub, Rect { left: r.left + 134.0, top: r.top + 20.0, right: r.right - 120.0, bottom: r.top + 42.0 }, sub);
-
-                    // Toggle pill
-                    let tr = Rect { left: r.right - 104.0, top: r.top + 18.0, right: r.right - 56.0, bottom: r.top + 42.0 };
-                    c.fill(tr, 12.0, if a.enabled { self.accent } else { track });
-                    let kx = if a.enabled { tr.right - 12.0 } else { tr.left + 12.0 };
-                    c.circle(kx, (tr.top + tr.bottom) * 0.5, 8.0, rgba(255, 255, 255, 1.0));
-                    hits.push((tr, Hit::AlarmToggle(i)));
-
-                    draw_btn(&mut hits, Rect { left: r.right - 44.0, top: r.top + 16.0, right: r.right - 14.0, bottom: r.top + 44.0 }, "\u{2715}", false, Hit::AlarmDelete(i));
-                }
-            }
-            Page::Stopwatch => {
-                let card_r = Rect { left: cx0, top: cy, right: cx0 + cw, bottom: self.h - 20.0 };
-                c.fill(card_r, 10.0, card);
-                c.stroke(card_r, 10.0, border, 1.0);
-                c.text(&fmt_sw(sw_cur), &f_big, Rect { left: card_r.left + 16.0, top: card_r.top + 24.0, right: card_r.right - 16.0, bottom: card_r.top + 92.0 }, text);
-
-                let mid = (card_r.left + card_r.right) * 0.5;
-                let by = card_r.top + 108.0;
-                draw_btn(&mut hits, Rect { left: mid - 154.0, top: by, right: mid - 46.0, bottom: by + 36.0 }, if self.sw_running { "Pause" } else { "Start" }, true, Hit::SwToggle);
-                draw_btn(&mut hits, Rect { left: mid - 36.0, top: by, right: mid + 54.0, bottom: by + 36.0 }, "Lap", false, Hit::SwLap);
-                draw_btn(&mut hits, Rect { left: mid + 64.0, top: by, right: mid + 154.0, bottom: by + 36.0 }, "Reset", false, Hit::SwReset);
-
-                let mut ly = by + 54.0;
-                if !self.sw_laps.is_empty() {
-                    c.text("Lap", &f_sub, Rect { left: card_r.left + 20.0, top: ly, right: card_r.left + 90.0, bottom: ly + 20.0 }, sub);
-                    c.text("Split", &f_sub, Rect { left: card_r.left + 120.0, top: ly, right: card_r.left + 260.0, bottom: ly + 20.0 }, sub);
-                    c.text("Total", &f_sub, Rect { left: card_r.left + 270.0, top: ly, right: card_r.right - 20.0, bottom: ly + 20.0 }, sub);
-                    ly += 24.0;
-                    let first = list_from(self.sw_laps.len(), ly, 26.0, card_r.bottom - 10.0);
-                    for (idx, (split, total)) in self.sw_laps.iter().enumerate().skip(first) {
-                        if ly + 26.0 > card_r.bottom - 10.0 {
-                            break;
-                        }
-                        let num = self.sw_laps.len() - idx;
-                        c.text(&format!("#{num}"), &f_body, Rect { left: card_r.left + 20.0, top: ly, right: card_r.left + 90.0, bottom: ly + 22.0 }, text);
-                        c.text(&fmt_sw(*split), &f_body, Rect { left: card_r.left + 120.0, top: ly, right: card_r.left + 260.0, bottom: ly + 22.0 }, text);
-                        c.text(&fmt_sw(*total), &f_sub, Rect { left: card_r.left + 270.0, top: ly + 1.0, right: card_r.right - 20.0, bottom: ly + 22.0 }, sub);
-                        ly += 26.0;
-                    }
-                }
-            }
-            Page::World => {
-                let utc = unsafe { GetSystemTime() };
-                let utc_min = utc.wHour as i32 * 60 + utc.wMinute as i32;
-                let loc = unsafe { GetLocalTime() };
-                let loc_min = loc.wHour as i32 * 60 + loc.wMinute as i32;
-                let mut local_off = loc_min - utc_min;
-                if local_off > 720 { local_off -= 1440; }
-                if local_off < -720 { local_off += 1440; }
-
-                for (i, city) in CITIES.iter().enumerate() {
-                    let r = Rect { left: cx0, top: cy + i as f32 * 58.0, right: cx0 + cw, bottom: cy + i as f32 * 58.0 + 50.0 };
-                    if r.bottom > self.h - 12.0 {
-                        break;
-                    }
-                    c.fill(r, 8.0, card);
-                    c.stroke(r, 8.0, border, 1.0);
-                    let mut m = utc_min + city.utc_offset_min;
-                    let day_tag = if m < 0 { m += 1440; "Yesterday" } else if m >= 1440 { m -= 1440; "Tomorrow" } else { "Today" };
-                    let hh = (m / 60) as u32;
-                    let mm = (m % 60) as u32;
-                    let diff_h = (city.utc_offset_min - local_off) as f32 / 60.0;
-                    let diff_s = if diff_h.abs() < 0.01 {
-                        "Local time".into()
-                    } else if diff_h > 0.0 {
-                        format!("{day_tag}, +{diff_h:.0} hrs")
-                    } else {
-                        format!("{day_tag}, {diff_h:.0} hrs")
-                    };
-                    c.text(city.city, &f_body, Rect { left: r.left + 16.0, top: r.top + 7.0, right: r.left + 260.0, bottom: r.top + 26.0 }, text);
-                    c.text(&format!("{}  \u{2022}  {diff_s}", city.region), &f_sub, Rect { left: r.left + 16.0, top: r.top + 26.0, right: r.right - 120.0, bottom: r.top + 44.0 }, sub);
-                    let ts = format!("{hh:02}:{mm:02}");
-                    let tw = c.text_w(&ts, &f_med) + 6.0;
-                    c.text(&ts, &f_med, Rect { left: r.right - 16.0 - tw, top: r.top + 9.0, right: r.right - 16.0, bottom: r.bottom - 6.0 }, text);
-                }
-            }
-        }
-
-        self.top_row = top_row;
-        self.hits = hits;
-        if let Some(c) = self.cv.as_ref() {
-            c.blit(hdc);
+        match s {
+            Slot::NewTimer => self.new_timer,
+            Slot::Timer(i) => self.timers.get(i).map_or(0, |t| t.rem_ms.div_ceil(1000) as u32),
+            Slot::Part(p) => focus::current().length(p),
+            Slot::NewAlarm => self.new_alarm,
+            Slot::Alarm(i) => self.alarms.get(i).map_or(0, AlarmItem::secs),
         }
     }
 
-    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
-        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
-            if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
-                return Some(i);
+    fn set_time(&mut self, s: Slot, secs: u32) {
+        if s.kind() == edit::Kind::Length && secs == 0 {
+            return;
+        }
+        match s {
+            Slot::NewTimer => self.new_timer = secs,
+            Slot::Timer(i) => {
+                if let Some(t) = self.timers.get_mut(i).filter(|t| !t.running) {
+                    // A name that only says the length follows it.
+                    if t.name == timer_name((t.total_ms / 1000) as u32) {
+                        t.name = timer_name(secs);
+                    }
+                    t.total_ms = u64::from(secs) * 1000;
+                    t.reset();
+                }
+            }
+            Slot::Part(p) => drop(focus::change(|f| f.set_length(p, secs))),
+            Slot::NewAlarm => self.new_alarm = secs,
+            Slot::Alarm(i) => {
+                if let Some(a) = self.alarms.get_mut(i) {
+                    a.set(secs);
+                }
             }
         }
+    }
+
+    fn choose_cell(&mut self, slot: Slot, cell: usize) {
+        self.edit = None;
+        self.edit = Some(Edit { slot, cell, first: true, secs: self.time_of(slot) });
+    }
+
+    /// Count in the chosen cell of this field, or in the minutes.
+    fn step(&mut self, slot: Slot, cell: Option<usize>, by: i32) {
+        let cell = cell.or(self.edit.filter(|e| e.slot == slot).map(|e| e.cell)).unwrap_or(1);
+        let secs = edit::stepped(slot.kind(), self.time_of(slot), cell, by);
+        self.edit = Some(Edit { slot, cell, first: true, secs });
+        self.set_time(slot, secs);
+    }
+
+    fn digit(&mut self, d: u32) -> bool {
+        if self.edit.is_none() && self.page == Page::Timer {
+            self.choose_cell(Slot::NewTimer, 1);
+        }
+        let Some(mut e) = self.edit else { return false };
+        let (secs, full) = edit::typed(e.slot.kind(), e.secs, e.cell, d, e.first);
+        (e.secs, e.first) = (secs, false);
+        if full {
+            e.first = true;
+            e.cell = (e.cell + 1).min(e.slot.kind().cells() - 1);
+        }
+        self.edit = Some(e);
+        self.set_time(e.slot, secs);
+        true
+    }
+
+    // ---- cities
+
+    fn search_cities(&mut self) {
+        self.found.clear();
+        self.top_row = 0;
+        if self.find.trim().is_empty() {
+            self.places = None;
+            return;
+        }
+        if self.places.is_none() {
+            self.places = Places::load();
+        }
+        if let Some(p) = &self.places {
+            self.found = p.search(&self.find, &crate::places::country(), 40);
+        }
+    }
+
+    fn add_city(&mut self, i: usize) {
+        if let Some(p) = self.found.get(i).cloned() {
+            if !self.cities.iter().any(|c| c.name == p.name && c.region == p.region) {
+                self.cities.push(p);
+            }
+            self.find.clear();
+            self.search_cities();
+        }
+    }
+
+    // ---- clicks and keys
+
+    fn start_new_timer(&mut self) {
+        let mut t = TimerItem::new(&timer_name(self.new_timer), u64::from(self.new_timer));
+        t.start();
+        self.timers.insert(0, t);
+        (self.edit, self.top_row) = (None, 0);
+    }
+
+    fn add_alarm(&mut self) {
+        let n = self.alarms.len() + 1;
+        self.alarms.push(AlarmItem::new(self.new_alarm / 60, if self.new_days == 0 { EVERY_DAY } else { self.new_days }, alarm_name(n)));
+        self.edit = None;
+    }
+
+    fn sw_toggle(&mut self) {
+        if self.sw_running {
+            self.sw_elapsed = self.sw_current();
+            (self.sw_running, self.sw_started) = (false, None);
+        } else {
+            (self.sw_running, self.sw_started) = (true, Some(now_ms()));
+        }
+    }
+
+    fn sw_lap(&mut self) {
+        if self.sw_running {
+            let total = self.sw_current();
+            let prev = self.sw_laps.first().map(|x| x.1).unwrap_or_default();
+            self.sw_laps.insert(0, (total.saturating_sub(prev), total));
+        }
+    }
+
+    fn click(&mut self, hit: Option<Hit>) -> Option<Ask> {
+        if !matches!(hit, Some(Hit::Cell(..) | Hit::Step(..) | Hit::TimerNew | Hit::AlarmNew)) {
+            self.edit = None;
+        }
+        match hit? {
+            Hit::Nav(p) => (self.page, self.top_row) = (p, 0),
+            Hit::Cell(s, c) => self.choose_cell(s, c),
+            Hit::Step(s, by) => self.step(s, None, by),
+            Hit::FocusToggle => drop(focus::change(|f| f.toggle(focus::now_ms()))),
+            Hit::FocusSkip => drop(focus::change(|f| f.skip(focus::now_ms()))),
+            Hit::FocusStop => drop(focus::change(|f| f.stop())),
+            Hit::FocusRounds(by) => drop(focus::change(|f| {
+                f.rounds = f.rounds.saturating_add_signed(by).clamp(1, 12);
+                f.round = f.round.min(f.rounds);
+            })),
+            Hit::FocusGoesOn => drop(focus::change(|f| f.goes_on = !f.goes_on)),
+            Hit::TimerNew => self.start_new_timer(),
+            Hit::TimerToggle(i) => self.timers.get_mut(i)?.toggle(),
+            Hit::TimerReset(i) => self.timers.get_mut(i)?.reset(),
+            Hit::TimerMore(i) => self.timers.get_mut(i)?.more(60),
+            Hit::TimerDelete(i) if i < self.timers.len() => {
+                let id = self.timers[i].id;
+                if self.ringing.is_some_and(|r| r.0 == Ringing::Timer(id)) {
+                    self.answer(false);
+                }
+                self.timers.remove(i);
+            }
+            Hit::TimerDelete(_) => {}
+            Hit::TimerName(i) => return Some(Ask::TimerName(i, self.timers.get(i)?.name.clone())),
+            Hit::AlarmNew => self.add_alarm(),
+            Hit::NewDay(d) => self.new_days ^= 1 << d,
+            Hit::AlarmToggle(i) => {
+                let a = self.alarms.get_mut(i)?;
+                a.enabled = !a.enabled;
+            }
+            Hit::AlarmDelete(i) if i < self.alarms.len() => drop(self.alarms.remove(i)),
+            Hit::AlarmDelete(_) => {}
+            Hit::AlarmName(i) => return Some(Ask::AlarmName(i, self.alarms.get(i)?.label.clone())),
+            Hit::AlarmDay(i, d) => {
+                let a = self.alarms.get_mut(i)?;
+                a.days ^= 1 << d;
+                // An alarm without a day is one that is off.
+                if a.days == 0 {
+                    (a.days, a.enabled) = (1 << d, false);
+                }
+            }
+            Hit::SwToggle => self.sw_toggle(),
+            Hit::SwLap => self.sw_lap(),
+            Hit::SwReset => {
+                (self.sw_running, self.sw_elapsed, self.sw_started) = (false, Duration::ZERO, None);
+                self.sw_laps.clear();
+            }
+            Hit::CityAdd(i) => self.add_city(i),
+            Hit::CityDelete(i) if i < self.cities.len() => drop(self.cities.remove(i)),
+            Hit::CityDelete(_) => {}
+            Hit::CityClear => {
+                self.find.clear();
+                self.search_cities();
+            }
+            Hit::Tone(i) => {
+                tones::choose(tones::TONES.get(i)?.0);
+                tones::ring(false);
+            }
+            Hit::ToneFile => return Some(Ask::ToneFile),
+            Hit::Volume(by) => {
+                tones::set_volume(tones::volume().saturating_add_signed(by * 10));
+                tones::ring(false);
+            }
+            Hit::RingStop => self.answer(false),
+            Hit::RingMore => self.answer(true),
+        }
         None
+    }
+
+    /// True = the key was for us.
+    fn key(&mut self, vk: VIRTUAL_KEY) -> bool {
+        if let Some(mut e) = self.edit {
+            let last = e.slot.kind().cells() - 1;
+            let go = |s: &mut Self, cell: usize| s.edit = Some(Edit { cell, first: true, ..e });
+            match vk {
+                VK_LEFT => go(self, e.cell.saturating_sub(1)),
+                VK_RIGHT => go(self, (e.cell + 1).min(last)),
+                // SAFETY: reads this thread's keyboard state.
+                VK_TAB if unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0 => go(self, if e.cell == 0 { last } else { e.cell - 1 }),
+                VK_TAB => go(self, if e.cell == last { 0 } else { e.cell + 1 }),
+                VK_UP => self.step(e.slot, None, 1),
+                VK_DOWN => self.step(e.slot, None, -1),
+                VK_BACK => {
+                    (e.secs, e.first) = (edit::erased(e.secs, e.cell), false);
+                    self.edit = Some(e);
+                    self.set_time(e.slot, e.secs);
+                }
+                VK_RETURN if e.slot == Slot::NewTimer => self.start_new_timer(),
+                VK_RETURN if e.slot == Slot::NewAlarm => self.add_alarm(),
+                VK_RETURN | VK_ESCAPE => self.edit = None,
+                _ => return false,
+            }
+            return true;
+        }
+        match (self.page, vk) {
+            (_, VK_ESCAPE | VK_RETURN) if self.ringing.is_some() => self.answer(false),
+            (Page::World, VK_RETURN) => self.add_city(0),
+            (Page::World, VK_ESCAPE) => {
+                self.find.clear();
+                self.search_cities();
+            }
+            (Page::World, _) => {
+                let old = self.find.clone();
+                if !crate::text_edit::key(CITY_BOX, &mut self.find, vk.0, 60) {
+                    return false;
+                }
+                if self.find != old {
+                    self.search_cities();
+                }
+            }
+            (Page::Focus, VK_SPACE) => drop(focus::change(|f| f.toggle(focus::now_ms()))),
+            (Page::Stopwatch, VK_SPACE) => self.sw_toggle(),
+            (Page::Stopwatch, VK_L) => self.sw_lap(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn typed(&mut self, unit: u16) -> bool {
+        if self.page == Page::World {
+            let new = crate::text_edit::typed(CITY_BOX, &mut self.find, unit, 60);
+            if new {
+                self.search_cities();
+            }
+            return new;
+        }
+        match char::from_u32(u32::from(unit)).and_then(|c| c.to_digit(10)) {
+            Some(d) => self.digit(d),
+            None => false,
+        }
+    }
+
+    fn save(&self) {
+        if self.persist_state {
+            save_clock_state(&self.timers, &self.alarms, &self.cities);
+        }
+    }
+}
+
+/// Everything that has to be asked in a window of its own.
+fn ask(h: HWND, a: Ask) {
+    use crate::app_frame::prompt_text;
+    let clean = |s: String| Some(s.trim().chars().take(60).collect::<String>()).filter(|s| !s.is_empty());
+    match a {
+        Ask::TimerName(i, now) => {
+            if let Some(n) = prompt_text(h, "Timer", "Name:", &now).and_then(clean) {
+                with(|s| s.timers.get_mut(i).map(|t| t.name = n));
+            }
+        }
+        Ask::AlarmName(i, now) => {
+            if let Some(n) = prompt_text(h, "Alarm", "Name:", &now).and_then(clean) {
+                with(|s| s.alarms.get_mut(i).map(|a| a.label = n));
+            }
+        }
+        Ask::ToneFile => {
+            if let Some(f) = pick_wav(h) {
+                tones::choose(&f);
+                tones::ring(false);
+            }
+        }
+    }
+    with(|s| {
+        s.save();
+        s.redraw();
+    });
+}
+
+fn pick_wav(h: HWND) -> Option<String> {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    // SAFETY: COM on this thread; the text Windows gives is freed.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("WAV"), pszSpec: w!("*.wav") }]).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(Some(h)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s
     }
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
-        crate::app_frame::keep_min_size(h, lp, 560.0, 440.0);
+        crate::app_frame::keep_min_size(h, lp, 676.0, 500.0);
         return LRESULT(0);
     }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
@@ -826,324 +901,195 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         return LRESULT(1);
     }
     if msg == MSG_AGENT {
-        crate::agent::link::run(lp, |q| STATE.with(|c| c.borrow_mut().as_mut().ok_or("Clock is starting".to_string())?.agent(q)));
+        crate::agent::link::run(lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
         return LRESULT(0);
     }
-    let settings_m = STATE.with(|c| c.borrow().as_ref().map_or(0, |s| s.msg_settings));
+    let (settings_m, focus_m) = with(|s| (s.msg_settings, s.msg_focus)).unwrap_or_default();
     if settings_m != 0 && msg == settings_m {
-        STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
-                st.dark = want_dark();
-                st.accent = accent_color();
-                apply_frame(h, st.dark, true);
-                let _ = InvalidateRect(Some(h), None, false);
-            }
+        with(|st| {
+            st.dark = want_dark();
+            st.accent = accent_color();
+            apply_frame(h, st.dark, true);
+            st.redraw();
         });
         return LRESULT(0);
     }
+    if focus_m != 0 && msg == focus_m {
+        focus::forget();
+        with(|st| {
+            st.sync();
+            st.redraw();
+        });
+        return LRESULT(0);
+    }
+    let at = || (((lp.0 & 0xFFFF) as i16) as f32, (((lp.0 >> 16) & 0xFFFF) as i16) as f32);
 
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
-            if wp.0 == 1 {
-                // SIZE_MINIMIZED: release backbuffer and compact freed heap blocks.
-                STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
-                        st.cv = None;
-                    }
-                });
+            if wp.0 as u32 == SIZE_MINIMIZED {
+                Canvas::release_cached_and_trim();
                 crate::log::trim_heaps();
                 return LRESULT(0);
             }
-            let pw = (lp.0 & 0xFFFF) as u16 as f32;
-            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.w = (pw / st.scale).max(1.0);
-                    st.h = (ph / st.scale).max(1.0);
-                }
+            let (w, ht) = ((lp.0 & 0xFFFF) as u16 as f32, ((lp.0 >> 16) & 0xFFFF) as u16 as f32);
+            with(|st| {
+                (st.w, st.h) = ((w / st.scale).max(1.0), (ht / st.scale).max(1.0));
+                st.redraw();
             });
-            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
+        }
+        WM_SHOWWINDOW if wp.0 != 0 => {
+            with(|st| st.hidden = false);
         }
         WM_DPICHANGED => {
             let dpi = (wp.0 & 0xFFFF) as u32;
             let rc = *(lp.0 as *const RECT);
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.scale = (dpi.max(96) as f32) / 96.0;
-                }
-            });
+            with(|st| st.scale = (dpi.max(96) as f32) / 96.0);
             let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
             return LRESULT(0);
         }
         WM_TIMER => {
             if wp.0 == TIMER_TICK {
-                STATE.with(|c| {
-                    if let Some(st) = c.borrow_mut().as_mut() {
-                        if st.tick() {
-                            let _ = InvalidateRect(Some(h), None, false);
+                let done = with(|st| {
+                    if st.tick() {
+                        st.redraw();
+                    }
+                    st.hidden && !st.busy()
+                });
+                // Closed long ago, and now nothing counts any more.
+                if done == Some(true) {
+                    let _ = DestroyWindow(h);
+                }
+            }
+            return LRESULT(0);
+        }
+        notch::MSG => {
+            with(|st| {
+                let (id, what) = (lp.0 as u32, wp.0);
+                match what {
+                    notch::STOP if st.ringing.is_some() => st.answer(false),
+                    notch::MORE if st.ringing.is_some() => st.answer(true),
+                    _ => {
+                        if let Some(t) = st.timers.iter_mut().find(|t| t.id == id) {
+                            match what {
+                                notch::TOGGLE => t.toggle(),
+                                notch::MORE => t.more(60),
+                                _ => t.reset(),
+                            }
                         }
                     }
-                });
-            }
+                }
+                st.sync();
+                st.redraw();
+            });
             return LRESULT(0);
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(h, &mut ps);
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.paint(hdc);
-                }
-            });
+            with(|st| st.paint(hdc));
             let _ = EndPaint(h, &ps);
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
-            let up = (wp.0 >> 16) as u16 as i16 > 0;
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.top_row = if up { st.top_row.saturating_sub(1) } else { st.top_row + 1 };
+            let by = if (wp.0 >> 16) as u16 as i16 > 0 { 1 } else { -1 };
+            with(|st| {
+                match st.hover {
+                    Some(Hit::Cell(s, c)) => st.step(s, Some(c), by),
+                    Some(Hit::Step(s, _)) => st.step(s, None, by),
+                    _ => st.top_row = st.top_row.saturating_add_signed(-(by as isize)),
                 }
+                st.redraw();
             });
-            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    if !st.tracking {
-                        let mut tme = TRACKMOUSEEVENT {
-                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                            dwFlags: TME_LEAVE,
-                            hwndTrack: h,
-                            dwHoverTime: 0,
-                        };
-                        let _ = TrackMouseEvent(&mut tme);
-                        st.tracking = true;
-                    }
-                    let hit = st.hit_at(px / st.scale, py / st.scale);
-                    if hit != st.hover {
-                        st.hover = hit;
-                        let _ = InvalidateRect(Some(h), None, false);
-                    }
+            let (px, py) = at();
+            with(|st| {
+                if !st.tracking {
+                    let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut tme);
+                    st.tracking = true;
+                }
+                let hit = st.hit_at(px / st.scale, py / st.scale);
+                if hit != st.hover {
+                    st.hover = hit;
+                    st.redraw();
                 }
             });
             return LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.tracking = false;
-                    if st.hover.is_some() {
-                        st.hover = None;
-                        let _ = InvalidateRect(Some(h), None, false);
-                    }
+            with(|st| {
+                st.tracking = false;
+                if st.hover.take().is_some() {
+                    st.redraw();
                 }
             });
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
-            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
-                        match st.hits[idx].1 {
-                            Hit::Nav(p) => {
-                                st.page = p;
-                                st.top_row = 0;
-                            }
-                            Hit::DismissBanner => st.banner = None,
-                            Hit::FocusMinus => {
-                                if !st.focus_running {
-                                    st.focus_mins = st.focus_mins.saturating_sub(5).max(1);
-                                    if !st.focus_is_rest {
-                                        st.focus_rem_ms = st.focus_mins * 60_000;
-                                    }
-                                }
-                            }
-                            Hit::FocusPlus => {
-                                if !st.focus_running {
-                                    st.focus_mins = (st.focus_mins + 5).min(999);
-                                    if !st.focus_is_rest {
-                                        st.focus_rem_ms = st.focus_mins * 60_000;
-                                    }
-                                }
-                            }
-                            Hit::FocusEdit => {
-                                if !st.focus_running {
-                                    let cur = st.focus_mins.to_string();
-                                    if let Some(val) = crate::app_frame::prompt_text(st.hwnd, "Focus Duration", "Enter focus minutes (1-999):", &cur) {
-                                        if let Ok(m) = val.trim().parse::<u64>() {
-                                            st.focus_mins = m.clamp(1, 999);
-                                            if !st.focus_is_rest {
-                                                st.focus_rem_ms = st.focus_mins * 60_000;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Hit::RestMinus => {
-                                if !st.focus_running {
-                                    st.rest_mins = st.rest_mins.saturating_sub(1).max(1);
-                                    if st.focus_is_rest {
-                                        st.focus_rem_ms = st.rest_mins * 60_000;
-                                    }
-                                }
-                            }
-                            Hit::RestPlus => {
-                                if !st.focus_running {
-                                    st.rest_mins = (st.rest_mins + 1).min(999);
-                                    if st.focus_is_rest {
-                                        st.focus_rem_ms = st.rest_mins * 60_000;
-                                    }
-                                }
-                            }
-                            Hit::RestEdit => {
-                                if !st.focus_running {
-                                    let cur = st.rest_mins.to_string();
-                                    if let Some(val) = crate::app_frame::prompt_text(st.hwnd, "Rest Duration", "Enter rest minutes (1-999):", &cur) {
-                                        if let Ok(m) = val.trim().parse::<u64>() {
-                                            st.rest_mins = m.clamp(1, 999);
-                                            if st.focus_is_rest {
-                                                st.focus_rem_ms = st.rest_mins * 60_000;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Hit::FocusPhaseSwitch => {
-                                st.focus_running = false;
-                                st.focus_is_rest = !st.focus_is_rest;
-                                st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
-                            }
-                            Hit::FocusPreset(f, r) => {
-                                st.focus_running = false;
-                                st.focus_is_rest = false;
-                                st.focus_mins = f;
-                                st.rest_mins = r;
-                                st.focus_rem_ms = f * 60_000;
-                            }
-                            Hit::FocusToggle => {
-                                if st.focus_running {
-                                    st.focus_running = false;
-                                } else {
-                                    if st.focus_rem_ms == 0 {
-                                        st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
-                                    }
-                                    st.focus_running = true;
-                                    st.focus_last = Some(now_ms());
-                                }
-                            }
-                            Hit::FocusReset => {
-                                st.focus_running = false;
-                                st.focus_rem_ms = if st.focus_is_rest { st.rest_mins } else { st.focus_mins } * 60_000;
-                            }
-                            Hit::TimerAdd(secs) => {
-                                let lbl = format!("{} min timer", secs / 60);
-                                st.timers.push(TimerItem::new(&lbl, secs));
-                            }
-                            Hit::TimerToggle(i) => {
-                                if let Some(t) = st.timers.get_mut(i) {
-                                    if t.running {
-                                        t.running = false;
-                                    } else {
-                                        if t.rem_ms == 0 {
-                                            t.rem_ms = t.total_ms;
-                                            t.finished = false;
-                                        }
-                                        t.running = true;
-                                        t.last_tick = Some(now_ms());
-                                    }
-                                }
-                            }
-                            Hit::TimerReset(i) => {
-                                if let Some(t) = st.timers.get_mut(i) {
-                                    t.running = false;
-                                    t.rem_ms = t.total_ms;
-                                    t.finished = false;
-                                }
-                            }
-                            Hit::TimerDelete(i) => {
-                                if i < st.timers.len() {
-                                    st.timers.remove(i);
-                                }
-                            }
-                            Hit::AlarmAddHour(d) => {
-                                st.new_alarm_h = ((st.new_alarm_h as i32 + d).rem_euclid(24)) as u16;
-                            }
-                            Hit::AlarmAddMin(d) => {
-                                st.new_alarm_m = ((st.new_alarm_m as i32 + d).rem_euclid(60)) as u16;
-                            }
-                            Hit::AlarmCreate => {
-                                let n = st.alarms.len() + 1;
-                                st.alarms.push(AlarmItem {
-                                    hour: st.new_alarm_h,
-                                    minute: st.new_alarm_m,
-                                    label: format!("Alarm {n}"),
-                                    enabled: true,
-                                    last_fired: 0,
-                                });
-                            }
-                            Hit::AlarmToggle(i) => {
-                                if let Some(a) = st.alarms.get_mut(i) {
-                                    a.enabled = !a.enabled;
-                                }
-                            }
-                            Hit::AlarmDelete(i) => {
-                                if i < st.alarms.len() {
-                                    st.alarms.remove(i);
-                                }
-                            }
-                            Hit::SwToggle => {
-                                if st.sw_running {
-                                    st.sw_elapsed = st.sw_current();
-                                    st.sw_running = false;
-                                    st.sw_started = None;
-                                } else {
-                                    st.sw_running = true;
-                                    st.sw_started = Some(now_ms());
-                                }
-                            }
-                            Hit::SwLap => {
-                                if st.sw_running {
-                                    let total = st.sw_current();
-                                    let prev = st.sw_laps.first().map(|x| x.1).unwrap_or_default();
-                                    st.sw_laps.insert(0, (total.saturating_sub(prev), total));
-                                }
-                            }
-                            Hit::SwReset => {
-                                st.sw_running = false;
-                                st.sw_elapsed = Duration::ZERO;
-                                st.sw_started = None;
-                                st.sw_laps.clear();
-                            }
-                        }
-                        st.sync_island(false);
-                        st.sync_timer();
-                        let _ = InvalidateRect(Some(h), None, false);
-                    }
+            let (px, py) = at();
+            let q = with(|st| {
+                let hit = st.hit_at(px / st.scale, py / st.scale);
+                let q = st.click(hit);
+                st.save();
+                st.sync();
+                st.redraw();
+                q
+            });
+            if let Some(q) = q.flatten() {
+                ask(h, q);
+            }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            let used = with(|st| {
+                let used = st.key(VIRTUAL_KEY(wp.0 as u16));
+                if used {
+                    st.save();
+                    st.sync();
+                    st.redraw();
+                }
+                used
+            });
+            if used == Some(true) {
+                return LRESULT(0);
+            }
+        }
+        WM_CHAR => {
+            with(|st| {
+                if st.typed(wp.0 as u16) {
+                    st.redraw();
                 }
             });
             return LRESULT(0);
         }
         WM_CLOSE => {
-            STATE.with(|c| {
-                if let Some(st) = c.borrow_mut().as_mut() {
-                    st.sync_island(true);
-                    if st.persist_state {
-                        save_clock_state(&st.timers, &st.alarms, st.focus_mins);
-                    }
-                }
-            });
-            let _ = KillTimer(Some(h), TIMER_TICK);
             save_window(h, "ClockWindow", None);
-            let _ = DestroyWindow(h);
+            let stay = with(|st| {
+                st.save();
+                st.edit = None;
+                st.hidden = st.busy();
+                st.hidden
+            });
+            if stay == Some(true) {
+                let _ = ShowWindow(h, SW_HIDE);
+                Canvas::release_cached_and_trim();
+            } else {
+                let _ = DestroyWindow(h);
+            }
+            return LRESULT(0);
+        }
+        WM_ENDSESSION if wp.0 != 0 => {
+            with(|st| st.save());
             return LRESULT(0);
         }
         WM_DESTROY => {
+            tones::stop();
+            let _ = KillTimer(Some(h), TIMER_TICK);
+            with(|st| st.notch.clear());
             PostQuitMessage(0);
             return LRESULT(0);
         }
@@ -1164,6 +1110,20 @@ pub fn saved() -> (Vec<(String, u64)>, Vec<(String, String, bool)>) {
     )
 }
 
+/// Alarms need this program. When one is on, start it out of sight a while after signing in. Called by the desktop.
+pub fn wake_for_alarms() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("alarms".into()).spawn(|| {
+            std::thread::sleep(Duration::from_secs(20));
+            let exe = crate::log::exe_dir().join("aetherclock.exe");
+            if saved().1.iter().any(|a| a.2) && exe.is_file() {
+                let _ = std::process::Command::new(exe).arg("--hidden").spawn();
+            }
+        });
+    });
+}
+
 /// "7:30" or "19:05" as hour and minute.
 pub fn parse_time(s: &str) -> Option<(u16, u16)> {
     let (h, m) = s.trim().split_once(':')?;
@@ -1175,19 +1135,83 @@ fn state_file() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("AetherRS").join("Clock").join("state.ini"))
 }
 
-fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], focus_mins: u64) {
-    let Some(p) = state_file() else { return };
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let mut out = format!("F|{focus_mins}\n");
+type Saved = (Vec<TimerItem>, Vec<AlarmItem>, Vec<Place>);
+
+fn state_text(timers: &[TimerItem], alarms: &[AlarmItem], cities: &[Place]) -> String {
+    let clean = |s: &str| s.replace(['|', '\r', '\n'], " ");
+    let mut out = String::from("V|2\n");
     for t in timers {
-        let clean = t.name.replace(['|', '\r', '\n'], " ");
-        out.push_str(&format!("T|{}|{}\n", clean, (t.total_ms / 1000).max(1)));
+        out.push_str(&format!("T|{}|{}\n", clean(&t.name), (t.total_ms / 1000).max(1)));
     }
     for a in alarms {
-        let clean = a.label.replace(['|', '\r', '\n'], " ");
-        out.push_str(&format!("A|{}|{}|{}|{}\n", a.hour, a.minute, a.enabled as u8, clean));
+        out.push_str(&format!("A|{}|{}|{}|{}|{}\n", a.hour, a.minute, a.enabled as u8, clean(&a.label), a.days));
+    }
+    for c in cities {
+        out.push_str(&format!("W|{}\n", c.to_setting().replace(['\r', '\n'], " ")));
+    }
+    out
+}
+
+/// None = nothing readable. Files of earlier versions have no cities and no days.
+fn read_state(raw: &str) -> Option<Saved> {
+    let (mut timers, mut alarms, mut cities) = (Vec::new(), Vec::new(), Vec::new());
+    let mut known = false;
+    for line in raw.lines() {
+        known |= line == "V|2";
+        if let Some(c) = line.strip_prefix("W|") {
+            cities.extend(Place::from_setting(c));
+            continue;
+        }
+        let parts: Vec<&str> = line.split('|').collect();
+        match parts.as_slice() {
+            ["T", name, secs] => {
+                if let Ok(s) = secs.parse::<u64>() {
+                    timers.push(TimerItem::new(name, s.clamp(1, 99 * 3600 + 3599)));
+                }
+            }
+            ["A", h, m, en, label, rest @ ..] => {
+                if let (Ok(h), Ok(m)) = (h.parse::<u32>(), m.parse::<u32>()) {
+                    let days = rest.first().and_then(|d| d.parse::<u8>().ok()).map_or(EVERY_DAY, |d| d & EVERY_DAY);
+                    let mut a = AlarmItem::new(h % 24 * 60 + m % 60, if days == 0 { EVERY_DAY } else { days }, (*label).to_string());
+                    a.enabled = *en == "1";
+                    alarms.push(a);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !known {
+        cities = first_cities();
+    }
+    (known || !timers.is_empty() || !alarms.is_empty()).then_some((timers, alarms, cities))
+}
+
+fn first_cities() -> Vec<Place> {
+    [
+        ("London", "England, United Kingdom", "GMT Standard Time", 51.51, -0.13),
+        ("New York", "New York, United States", "Eastern Standard Time", 40.71, -74.01),
+        ("Tokyo", "Tokyo, Japan", "Tokyo Standard Time", 35.69, 139.69),
+        ("Sydney", "New South Wales, Australia", "AUS Eastern Standard Time", -33.87, 151.21),
+    ]
+    .map(|(name, region, zone, lat, lon)| Place { name: name.into(), region: region.into(), zone: zone.into(), lat, lon })
+    .to_vec()
+}
+
+fn first_state() -> Saved {
+    let timers = [300, 900].map(|s| TimerItem::new(&timer_name(s), u64::from(s)));
+    let mut a = AlarmItem::new(7 * 60, EVERY_DAY, crate::lang::tr("Good morning").into_owned());
+    a.enabled = false;
+    (timers.into(), vec![a], first_cities())
+}
+
+fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], cities: &[Place]) {
+    let Some(p) = state_file() else { return };
+    let out = state_text(timers, alarms, cities);
+    if std::fs::read_to_string(&p).is_ok_and(|old| old == out) {
+        return;
+    }
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
     }
     // A crash halfway must not cost the alarms: write next to the file, then swap.
     let tmp = p.with_extension("tmp");
@@ -1196,61 +1220,81 @@ fn save_clock_state(timers: &[TimerItem], alarms: &[AlarmItem], focus_mins: u64)
     }
 }
 
-fn load_clock_state() -> Option<(Vec<TimerItem>, Vec<AlarmItem>, u64)> {
-    let p = state_file()?;
-    let raw = std::fs::read_to_string(p).ok()?;
-    let mut timers = Vec::new();
-    let mut alarms = Vec::new();
-    let mut focus_mins = 25u64;
-    for line in raw.lines() {
-        let parts: Vec<&str> = line.split('|').collect();
-        match parts.as_slice() {
-            ["F", m] => {
-                if let Ok(v) = m.parse::<u64>() {
-                    focus_mins = v.clamp(5, 180);
-                }
-            }
-            ["T", name, secs] => {
-                if let Ok(s) = secs.parse::<u64>() {
-                    timers.push(TimerItem::new(name, s.max(1)));
-                }
-            }
-            ["A", h, m, en, label] => {
-                if let (Ok(hh), Ok(mm)) = (h.parse::<u16>(), m.parse::<u16>()) {
-                    alarms.push(AlarmItem {
-                        hour: hh % 24,
-                        minute: mm % 60,
-                        label: (*label).to_string(),
-                        enabled: *en == "1",
-                        last_fired: 0,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    if timers.is_empty() && alarms.is_empty() {
-        None
-    } else {
-        Some((timers, alarms, focus_mins))
-    }
+fn load_clock_state() -> Option<Saved> {
+    read_state(&std::fs::read_to_string(state_file()?).ok()?)
+}
+
+fn new_state(hwnd: HWND, saved: Saved, scale: f32, size: (f32, f32)) -> Box<AppState> {
+    // SAFETY: no parameters.
+    let lt = unsafe { GetLocalTime() };
+    let (timers, alarms, cities) = saved;
+    Box::new(AppState {
+        hwnd,
+        dark: want_dark(),
+        accent: accent_color(),
+        scale,
+        w: size.0,
+        h: size.1,
+        page: Page::Focus,
+        fonts: ClockFonts::new(scale),
+        timer_ms: 0,
+        last_min: (lt.wHour, lt.wMinute),
+        hidden: false,
+        notch: notch::Link::default(),
+        edit: None,
+        alarm_prev_min: None,
+        timers,
+        new_timer: 10 * 60,
+        alarms,
+        new_alarm: 7 * 3600,
+        new_days: EVERY_DAY,
+        sw_elapsed: Duration::ZERO,
+        sw_running: false,
+        sw_started: None,
+        sw_laps: Vec::new(),
+        cities,
+        find: String::new(),
+        found: Vec::new(),
+        places: None,
+        banner: None,
+        ringing: None,
+        top_row: 0,
+        hover: None,
+        hits: Vec::new(),
+        tracking: false,
+        persist_state: false,
+        msg_settings: settings_msg(),
+        msg_focus: focus::changed_msg(),
+    })
 }
 
 pub fn run() -> i32 {
+    // SAFETY: a process-wide setting before any window.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    #[cfg(debug_assertions)]
+    if let Some(d) = std::env::args().skip_while(|a| a != "--preview").nth(1) {
+        view::preview(&d);
+        return 0;
     }
     let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
     let cls_w = to_wide_z(CLASS);
 
+    let quiet = std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--hidden"));
     let no_session = std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--no-session"));
     if !no_session {
         if let Ok(prev) = unsafe { FindWindowW(pcw(&cls_w), PCWSTR::null()) } {
             if !prev.0.is_null() {
+                if quiet {
+                    return 0;
+                }
+                // SAFETY: a window of our own class. It may be hidden while a timer runs.
                 unsafe {
-                    if IsIconic(prev).as_bool() {
-                        let _ = ShowWindow(prev, SW_RESTORE);
+                    if !IsWindowVisible(prev).as_bool() {
+                        let _ = restore_window(prev, "ClockWindow");
                     }
+                    let _ = ShowWindow(prev, if IsIconic(prev).as_bool() { SW_RESTORE } else { SW_SHOW });
                     let _ = SetForegroundWindow(prev);
                 }
                 return 0;
@@ -1261,7 +1305,7 @@ pub fn run() -> i32 {
     let (big, small) = crate::app_frame::load_app_icons();
 
     let wc = WNDCLASSEXW {
-        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wnd_proc),
         hInstance: inst.into(),
@@ -1284,8 +1328,8 @@ pub fn run() -> i32 {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            (800.0 * scale).round() as i32,
-            (540.0 * scale).round() as i32,
+            (820.0 * scale).round() as i32,
+            (560.0 * scale).round() as i32,
             None,
             None,
             Some(inst.into()),
@@ -1295,8 +1339,7 @@ pub fn run() -> i32 {
         return 1;
     };
 
-    let dark = want_dark();
-    apply_frame(hwnd, dark, true);
+    apply_frame(hwnd, want_dark(), true);
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -1305,78 +1348,27 @@ pub fn run() -> i32 {
     let mut cr = RECT::default();
     unsafe { let _ = GetClientRect(hwnd, &mut cr); }
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
-
-    let mut start_page = Page::Focus;
-    for a in std::env::args().skip(1) {
-        if a.eq_ignore_ascii_case("--page=timer") { start_page = Page::Timer; }
-        else if a.eq_ignore_ascii_case("--page=alarm") { start_page = Page::Alarm; }
-        else if a.eq_ignore_ascii_case("--page=stopwatch") { start_page = Page::Stopwatch; }
-        else if a.eq_ignore_ascii_case("--page=world") { start_page = Page::World; }
+    let saved = if no_session { None } else { load_clock_state() }.unwrap_or_else(first_state);
+    let mut st = new_state(hwnd, saved, wdpi, ((cr.right as f32 / wdpi).max(1.0), (cr.bottom as f32 / wdpi).max(1.0)));
+    st.persist_state = !no_session;
+    if let Some(p) = std::env::args().skip(1).find_map(|a| Page::named(a.strip_prefix("--page=")?)) {
+        st.page = p;
     }
+    st.sync();
+    st.hidden = quiet;
+    let nothing = quiet && !st.busy();
+    STATE.with(|c| *c.borrow_mut() = Some(st));
 
-    let (saved_timers, saved_alarms, saved_focus) = if no_session {
-        None
-    } else {
-        load_clock_state()
-    }.unwrap_or_else(|| {
-        (
-            vec![TimerItem::new("5 min timer", 300), TimerItem::new("15 min timer", 900)],
-            vec![
-                AlarmItem { hour: 7, minute: 0, label: "Good morning".into(), enabled: false, last_fired: 0 },
-                AlarmItem { hour: 9, minute: 0, label: "Standup".into(), enabled: false, last_fired: 0 },
-            ],
-            25u64,
-        )
-    });
-
-    let lt0 = unsafe { GetLocalTime() };
-    STATE.with(|c| {
-        let mut st = Box::new(AppState {
-            hwnd,
-            dark,
-            accent: accent_color(),
-            scale: wdpi,
-            w: (cr.right as f32 / wdpi).max(1.0),
-            h: (cr.bottom as f32 / wdpi).max(1.0),
-            page: start_page,
-            cv: None,
-            fonts: ClockFonts::new(wdpi),
-            timer_ms: 0,
-            last_min: (lt0.wHour, lt0.wMinute),
-            island_active: false,
-            island_last_sec: u64::MAX,
-            focus_mins: saved_focus,
-            rest_mins: 5,
-            focus_is_rest: false,
-            focus_rem_ms: saved_focus * 60_000,
-            focus_running: false,
-            focus_last: None,
-            alarm_prev_min: None,
-            focus_done_today: 0,
-            timers: saved_timers,
-            alarms: saved_alarms,
-            new_alarm_h: 8,
-            new_alarm_m: 0,
-            sw_elapsed: Duration::ZERO,
-            sw_running: false,
-            sw_started: None,
-            sw_laps: Vec::new(),
-            banner: None,
-            top_row: 0,
-            hover: None,
-            hits: Vec::new(),
-            tracking: false,
-            persist_state: !no_session,
-            msg_settings: settings_msg(),
-        });
-        st.sync_timer();
-        *c.borrow_mut() = Some(st);
-    });
-
-    if !restore_window(hwnd, "ClockWindow") {
-        crate::app_frame::show_first(hwnd);
+    if nothing {
+        // SAFETY: our own window; the loop below ends at once.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    } else if !quiet {
+        crate::app_frame::follow_title(hwnd, "Clock");
+        if !restore_window(hwnd, "ClockWindow") {
+            crate::app_frame::show_first(hwnd);
+        }
+        let _ = unsafe { SetForegroundWindow(hwnd) };
     }
-    let _ = unsafe { SetForegroundWindow(hwnd) };
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
