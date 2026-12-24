@@ -58,3 +58,14 @@ fn types_are_understood_without_their_endings() {
         assert!(type_exts(t).is_empty(), "{t:?}");
     }
 }
+
+#[test]
+fn a_suggested_name_keeps_its_hidden_ending() {
+    use aether_rs::files::picker::folder_for_suggestion;
+    assert_eq!(folder_for_suggestion(r"C:\Docs\new", "new"), Some(r"C:\Docs"));
+    assert_eq!(folder_for_suggestion(r"C:\new", "new"), Some(r"C:\"));
+    // Typed by the person, or lent by another file: it goes in as it is.
+    assert_eq!(folder_for_suggestion(r"C:\Docs\other", "new"), None);
+    assert_eq!(folder_for_suggestion(r"C:\Docs\new.txt", "new"), None);
+    assert_eq!(folder_for_suggestion(r"C:\Docs\new", ""), None);
+}

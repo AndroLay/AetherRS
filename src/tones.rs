@@ -1,0 +1,199 @@
+//! What rings when a time is over: a few tones that are calculated, so there are no sound files, or a WAV file of the user.
+
+use std::sync::Mutex;
+use windows::core::PCWSTR;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FLAGS, SND_LOOP, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+
+/// Name in the registry and text in Clock.
+pub const TONES: [(&str, &str); 6] = [("chime", "Chime"), ("bell", "Bell"), ("marimba", "Marimba"), ("digital", "Digital"), ("calm", "Calm"), ("none", "No sound")];
+const RATE: u32 = 22_050;
+/// A file longer than this is not a ringtone.
+const LARGEST: u64 = 20 << 20;
+
+/// The chosen tone: one of `TONES`, or the path of a WAV file.
+pub fn chosen() -> String {
+    crate::reg::get_string(crate::reg::OUR_KEY, "ClockTone").filter(|s| !s.is_empty()).unwrap_or_else(|| "chime".into())
+}
+
+pub fn choose(tone: &str) {
+    let _ = crate::reg::set_string(crate::reg::OUR_KEY, "ClockTone", tone);
+}
+
+/// 0 to 100.
+pub fn volume() -> u32 {
+    crate::reg::get_dword(crate::reg::OUR_KEY, "ClockVolume").unwrap_or(70).min(100)
+}
+
+pub fn set_volume(v: u32) {
+    let _ = crate::reg::set_dword(crate::reg::OUR_KEY, "ClockVolume", v.min(100));
+}
+
+/// One struck note: when (seconds), how high (Hz), how long it takes to fade, how softly it begins, and its overtones.
+type Note = (f32, f32, f32, f32, &'static [(f32, f32)]);
+
+fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
+    const PURE: &[(f32, f32)] = &[(1.0, 1.0), (2.0, 0.22), (3.0, 0.08)];
+    const BELL: &[(f32, f32)] = &[(1.0, 1.0), (2.76, 0.45), (5.4, 0.22), (0.5, 0.3)];
+    const WOOD: &[(f32, f32)] = &[(1.0, 1.0), (3.93, 0.3), (9.2, 0.07)];
+    const BEEP: &[(f32, f32)] = &[(1.0, 1.0), (3.0, 0.33), (5.0, 0.2)];
+    let row = |at: &[f32], hz: &[f32], fade: f32, soft: f32, o: &'static [(f32, f32)]| at.iter().zip(hz).map(|(a, h)| (*a, *h, fade, soft, o)).collect::<Vec<Note>>();
+    Some(match tone {
+        "chime" => (2.4, row(&[0.0, 0.2, 0.4], &[880.0, 1108.7, 1318.5], 0.55, 0.004, PURE)),
+        "bell" => (2.6, row(&[0.0, 0.95], &[659.3, 659.3], 0.7, 0.002, BELL)),
+        "marimba" => (2.2, row(&[0.0, 0.13, 0.26, 0.39, 0.9, 1.03, 1.16, 1.29], &[523.3, 659.3, 784.0, 1046.5, 587.3, 740.0, 880.0, 1174.7], 0.16, 0.002, WOOD)),
+        "digital" => (1.5, row(&[0.0, 0.14, 0.28, 0.42], &[1760.0; 4], 0.03, 0.002, BEEP)),
+        "calm" => (4.2, row(&[0.0, 0.5, 1.0, 2.0], &[392.0, 493.9, 587.3, 784.0], 0.8, 0.22, PURE)),
+        _ => return None,
+    })
+}
+
+/// The tone as a WAV file in memory. None = silence.
+pub fn wave(tone: &str, volume: u32) -> Option<Vec<u8>> {
+    let (length, notes) = notes(tone)?;
+    let n = (length * RATE as f32) as usize;
+    let mut s = vec![0f32; n];
+    for (at, hz, fade, soft, over) in notes {
+        let from = (at * RATE as f32) as usize;
+        let until = n.min(from + ((fade * 7.0 + soft) * RATE as f32) as usize);
+        for (i, x) in s[from..until].iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            let loud = (t / soft).min(1.0) * (-(t - soft).max(0.0) / fade).exp();
+            *x += loud * over.iter().map(|(m, a)| a * (std::f32::consts::TAU * hz * m * t).sin()).sum::<f32>();
+        }
+    }
+    // The end fades out, so that repeating it makes no click.
+    let tail = (RATE as usize / 50).min(n);
+    for (i, x) in s[n - tail..].iter_mut().enumerate() {
+        *x *= 1.0 - i as f32 / tail as f32;
+    }
+    let most = s.iter().fold(0.001f32, |m, x| m.max(x.abs()));
+    let gain = gain(volume) * 0.9 * 32767.0 / most;
+    let mut out = Vec::with_capacity(44 + n * 2);
+    out.extend(b"RIFF");
+    out.extend((36 + n as u32 * 2).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]); // PCM, one channel
+    out.extend(RATE.to_le_bytes());
+    out.extend((RATE * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend((n as u32 * 2).to_le_bytes());
+    out.extend(s.iter().flat_map(|x| ((x * gain) as i16).to_le_bytes()));
+    Some(out)
+}
+
+/// Ears hear in steps of ratio: half on the slider sounds about half as loud.
+fn gain(volume: u32) -> f32 {
+    (volume.min(100) as f32 / 100.0).powi(2)
+}
+
+/// Make a WAV file quieter. Kinds other than 16 bit stay as they are.
+pub fn quieter(mut b: Vec<u8>, volume: u32) -> Option<Vec<u8>> {
+    if b.len() < 44 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut at, mut plain) = (12usize, false);
+    while at + 8 <= b.len() {
+        let len = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        let from = at + 8;
+        let to = from.saturating_add(len).min(b.len());
+        if &b[at..at + 4] == b"fmt " && to - from >= 16 {
+            plain = b[from] == 1 && b[from + 1] == 0 && b[from + 14] == 16;
+        } else if &b[at..at + 4] == b"data" {
+            if plain {
+                let g = gain(volume);
+                for s in b[from..to].chunks_exact_mut(2) {
+                    let x = (f32::from(i16::from_le_bytes([s[0], s[1]])) * g) as i16;
+                    s.copy_from_slice(&x.to_le_bytes());
+                }
+            }
+            return Some(b);
+        }
+        at = to + (len & 1);
+    }
+    None
+}
+
+fn sound(tone: &str, volume: u32) -> Option<Vec<u8>> {
+    if volume == 0 {
+        return None;
+    }
+    if !tone.contains('\\') {
+        return wave(tone, volume);
+    }
+    let small = std::fs::metadata(tone).is_ok_and(|m| m.len() <= LARGEST);
+    // A file that is gone or no WAV must not mean that nothing rings.
+    small.then(|| std::fs::read(tone).ok()).flatten().and_then(|b| quieter(b, volume)).or_else(|| wave("chime", volume))
+}
+
+fn play(b: &[u8], how: SND_FLAGS) {
+    // SAFETY: with SND_MEMORY the pointer is a whole WAV file; the callers keep it as long as it plays.
+    let _ = unsafe { PlaySoundW(PCWSTR(b.as_ptr().cast()), None, SND_MEMORY | SND_NODEFAULT | how) };
+}
+
+/// The chosen tone once, without waiting for it.
+pub fn once() {
+    let (tone, v) = (chosen(), volume());
+    let _ = std::thread::Builder::new().name("tone".into()).spawn(move || {
+        if let Some(b) = sound(&tone, v) {
+            play(&b, SND_SYNC);
+        }
+    });
+}
+
+/// What is ringing. Windows reads it from here until `stop`.
+static RINGING: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+/// Ring until `stop`, or play once to try it.
+pub fn ring(again_and_again: bool) {
+    stop();
+    let mut r = RINGING.lock().unwrap_or_else(|e| e.into_inner());
+    *r = sound(&chosen(), volume());
+    if let Some(b) = &*r {
+        play(b, if again_and_again { SND_ASYNC | SND_LOOP } else { SND_ASYNC });
+    }
+}
+
+pub fn stop() {
+    let mut r = RINGING.lock().unwrap_or_else(|e| e.into_inner());
+    if r.is_some() {
+        // SAFETY: no sound = stop; after that nobody reads the memory any more.
+        let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0)) };
+        *r = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loudest(b: &[u8]) -> i32 {
+        b[44..].chunks_exact(2).map(|s| i32::from(i16::from_le_bytes([s[0], s[1]])).abs()).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn tones_are_whole_files_and_follow_the_volume() {
+        for (t, _) in TONES {
+            let Some(b) = wave(t, 100) else {
+                assert_eq!(t, "none");
+                continue;
+            };
+            assert_eq!(b.len(), 8 + u32::from_le_bytes([b[4], b[5], b[6], b[7]]) as usize, "{t}");
+            assert!(loudest(&b) > 28_000, "{t}: {}", loudest(&b));
+            assert!((loudest(&wave(t, 50).unwrap()) - loudest(&b) / 4).abs() < 20);
+            // Quiet at both ends: no click when it repeats.
+            assert!(loudest(&b[..48]) < 900 && loudest(&[&b[..44], &b[b.len() - 4..]].concat()) < 400, "{t}");
+        }
+    }
+
+    #[test]
+    fn own_files_are_made_quieter_and_others_refused() {
+        let b = wave("bell", 100).unwrap();
+        assert!(loudest(&quieter(b.clone(), 50).unwrap()) < loudest(&b) / 3);
+        assert!(quieter(b"ID3 this is an mp3 and long enough to have a header of its own".to_vec(), 50).is_none());
+        let mut cut = b;
+        cut.truncate(50);
+        assert!(quieter(cut, 50).is_some());
+    }
+}

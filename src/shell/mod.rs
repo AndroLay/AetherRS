@@ -1,5 +1,5 @@
-//! Shell UI (Win32/D2D). Pembagian: docs/port/shell-split.md; rencana sisa dan pemilik file: docs/port/rencana-sisa.md.
-//! `prelude` me-re-ekspor semua modul di bawah (meniru satu unit kompilasi C++).
+//! The desktop itself: taskbar, Start, panels, notch, widgets, Alt+Tab. One thread draws all of it (the message loop is in `core_c4b`).
+//! `prelude` gives every module the public names of all the others. See docs/ARCHITECTURE.md.
 pub mod state;
 pub mod prelude;
 pub mod core_c1;
@@ -9,11 +9,14 @@ pub mod core_c3b;
 pub mod core_c4;
 pub mod core_c4b;
 pub mod desk_icons;
+pub mod desk_layer;
 pub mod desk_menu_ui;
 pub mod notch;
 pub mod island_host;
+mod jumptasks;
 pub mod downloads;
 pub mod starting;
+pub mod look_trial;
 pub mod lyrics;
 pub mod media_worker;
 pub mod net_watch;
@@ -22,9 +25,15 @@ pub mod start;
 pub mod start_draw;
 pub mod start_ctx;
 pub mod flyout;
+pub mod livewall_host;
 pub mod qs;
 pub mod qs_ops;
+pub mod qs_link;
+pub mod qs_more;
+#[cfg(debug_assertions)]
+pub mod qs_preview;
 pub mod qs_sub;
+pub mod theme_fade;
 pub mod nightlight;
 pub mod hotkeys;
 pub mod shot_area;
@@ -35,6 +44,7 @@ pub mod cliphist_ui;
 pub mod emoji_data;
 pub mod emoji_ui;
 pub mod snap;
+pub mod tiling;
 pub mod run_mode;
 pub mod winx;
 pub mod overlay;
@@ -53,7 +63,13 @@ pub mod stophosts_ui;
 pub mod compat;
 pub mod compat_desktop;
 pub mod compat_immersive;
+pub mod compat_wallpaper;
+pub mod crash_watch;
+pub mod defender_watch;
+pub mod icon_worker;
 pub mod personal;
+pub mod pack;
+pub mod barhide;
 pub mod mirror;
 pub mod uwp_host;
 pub mod uwp_watch;

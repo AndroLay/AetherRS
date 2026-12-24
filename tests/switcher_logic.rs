@@ -3,7 +3,7 @@ use aether_rs::switcher_logic::*;
 
 const MW: f32 = 1920.0;
 const MH: f32 = 1200.0;
-const STYLES: [i32; 4] = [STYLE_ICONS, STYLE_SIDE, STYLE_CAROUSEL, STYLE_LIST];
+const STYLES: [i32; 5] = [STYLE_ICONS, STYLE_SIDE, STYLE_CAROUSEL, STYLE_LIST, STYLE_SIDE_RIGHT];
 
 #[test]
 fn panels_fit_every_screen() {
@@ -74,6 +74,8 @@ fn list_stops_at_its_ends() {
 fn transitions() {
     assert_eq!(anim_for(STYLE_ICONS, ANIM_AUTO), ANIM_ZOOM);
     assert_eq!(anim_for(STYLE_SIDE, ANIM_AUTO), ANIM_SLIDE);
+    assert_eq!(anim_for(STYLE_SIDE_RIGHT, ANIM_AUTO), ANIM_SLIDE);
+    assert_eq!(place(STYLE_SIDE_RIGHT, 5, 2.0, MW, 300.0, 700.0, 1.0), place(STYLE_SIDE, 5, 2.0, MW, 300.0, 700.0, 1.0));
     assert_eq!(anim_for(STYLE_PREVIEWS, ANIM_AUTO), ANIM_FADE);
     assert_eq!(anim_for(STYLE_ICONS, ANIM_NONE), ANIM_NONE);
     assert_eq!(roll(2.0, 5.0, 0.0), 2.0);

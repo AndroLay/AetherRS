@@ -1,14 +1,12 @@
-//! Sumber: w12diag.inc (1–167). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
-//! Perintah diagnosis `--diag-cycle <komponen> <N>`: membuka lalu menutup satu komponen N kali lewat timer T_DIAG
-//! (300 ms per langkah), lalu mencatat handle, GDI, USER, dan memori privat sebelum dan sesudah.
-//! Deviasi: `DiagLog` = `crate::log::log`, sehingga baris diberi timestamp dan dipotong 1000 karakter (C menulis mentah).
+//! The `--diag-cycle <component> <N>` command: opens and closes one component N times with the timer T_DIAG (300 ms
+//! per step) and logs handles, GDI, USER and private memory before and after.
 use super::prelude::*;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS,
 };
 
-// Status siklus (C: g_diagRun, g_diagComp, g_diagN, g_diagStep, g_diagMiss, g_diagA).
+// The state of a run.
 static DIAG_RUN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static DIAG_COMP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static DIAG_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -21,7 +19,7 @@ static DIAG_A: SyncCell<Cell<W12DiagSample>> = SyncCell::new(Cell::new(W12DiagSa
     priv_: 0,
 }));
 
-/// C: `DiagMeasure`. Mengukur handle, GDI, USER, dan memori privat proses ini (nilai dikembalikan, bukan out-param).
+/// Measures the handles, GDI objects, USER objects and private memory of this process.
 fn diag_measure() -> W12DiagSample {
     let hp = unsafe { GetCurrentProcess() };
     let mut h: u32 = 0;
@@ -74,14 +72,23 @@ pub(crate) fn usage_tick() {
     if last != 0 {
         let m = diag_measure();
         let part = 100.0 * cpu.saturating_sub(LAST_CPU.load(Relaxed)) as f64 / (now - last) as f64;
-        let line = format!("usage: memory {:.1} MB, CPU {part:.2} % of one core, handles {}, GDI {}, USER {}", m.priv_ as f64 / 1_048_576.0, m.handles, m.gdi, m.user);
-        log(&line);
+        let mb = |b: usize| b as f64 / 1_048_576.0;
+        let (used, taken) = aether_core::log::heap_use();
+        log(&format!(
+            "usage: memory {:.1} MB, CPU {part:.2} % of one core, handles {}, GDI {}, USER {}, heap {:.1} of {:.1} MB",
+            m.priv_ as f64 / 1_048_576.0, m.handles, m.gdi, m.user, mb(used), mb(taken)
+        ));
+        // Much lies idle between used pieces: give it back.
+        if taken > used * 3 / 2 && taken - used > 4 << 20 {
+            aether_core::log::trim_heaps();
+            log(&format!("usage: heap given back, now {:.1} MB", mb(aether_core::log::heap_use().1)));
+        }
     }
     LAST_MS.store(now, Relaxed);
     LAST_CPU.store(cpu, Relaxed);
 }
 
-/// C: `DiagNote`. Menulis baris "diag <komponen> <teks>" lewat `log` (C: `DiagLog`).
+/// Writes a line "diag <component> <text>".
 fn diag_note(comp: i32, text: &str) {
     let mut row = [0u16; 160];
     let n = w12_diag_format_note(&mut row, comp, Some(text));
@@ -90,7 +97,7 @@ fn diag_note(comp: i32, text: &str) {
     }
 }
 
-/// C: `DiagIndexOf`. Indeks pertama item dengan tipe `ty`, atau -1.
+/// The first item of type `ty`, or -1.
 fn diag_index_of(ty: i32) -> i32 {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
@@ -102,7 +109,7 @@ fn diag_index_of(ty: i32) -> i32 {
     -1
 }
 
-/// C: `DiagItemShown`. Item ada, pilnya valid, dan pil itu sedang tampil.
+/// Is there such an item, with a valid pill that is visible?
 fn diag_item_shown(ty: i32) -> bool {
     let i = diag_index_of(ty);
     if i < 0 {
@@ -122,12 +129,12 @@ fn diag_item_shown(ty: i32) -> bool {
     pills.get(p as usize).is_some_and(|pill| pill.shown)
 }
 
-/// C: `DiagAvailable`.
+/// Can this component be opened now?
 fn diag_available(comp: i32) -> bool {
     match comp {
         W12DIAG_START => true,
         W12DIAG_PANEL => diag_item_shown(IT_NET),
-        // shell_open_qs tetap membuka bila IT_VOL tidak tampil (sudut kanan bawah).
+        // shell_open_qs opens also when IT_VOL isn't visible (bottom right corner).
         W12DIAG_QS => true,
         W12DIAG_FLYOUT => !FLY.get().0.is_null() && diag_item_shown(IT_CHEV),
         W12DIAG_TASKVIEW => SHELL_MODE.get() && !TK_MSG.get().0.is_null(),
@@ -135,7 +142,7 @@ fn diag_available(comp: i32) -> bool {
     }
 }
 
-/// C: `DiagIsOpen`.
+/// Is this component open?
 fn diag_is_open(comp: i32) -> bool {
     match comp {
         W12DIAG_START => PANEL_OPEN.get() == PN_START,
@@ -147,8 +154,8 @@ fn diag_is_open(comp: i32) -> bool {
     }
 }
 
-/// C: `DiagAct`. Buka atau tutup lewat jalur yang sama dengan pengguna.
-/// Flyout dan Task View bersifat toggle; pemanggil hanya memanggil bila status aktual berbeda.
+/// Opens or closes the way a user does. Flyouts and Task View are toggles; the caller only calls this when the state
+/// differs.
 fn diag_act(comp: i32, open: bool) {
     match comp {
         W12DIAG_START => {
@@ -174,7 +181,7 @@ fn diag_act(comp: i32, open: bool) {
             }
         }
         W12DIAG_FLYOUT => {
-            // ToggleTrayFlyout: buka atau tutup.
+            // opens or closes.
             let idx = diag_index_of(IT_CHEV);
             if idx >= 0 {
                 activate_item(idx, false);
@@ -185,13 +192,13 @@ fn diag_act(comp: i32, open: bool) {
     }
 }
 
-/// C: `DiagStart` (dipanggil dari WM_W12_DIAG: wp = komponen, lp = N). Hanya menyiapkan; langkah dijalankan `diag_tick`.
+/// From WM_W12_DIAG (wp = component, lp = N). Only prepares; `diag_tick` does the steps.
 pub fn diag_start(comp: i32, n: i32) {
     if comp < 0 || (comp as usize) >= W12DIAG_COUNT || !(1..=100).contains(&n) {
         return;
     }
     if DIAG_RUN.get() {
-        diag_note(comp, "dilewati: diag sedang berjalan");
+        diag_note(comp, "skipped: diag is running already");
         return;
     }
     if !diag_available(comp) {
@@ -203,7 +210,7 @@ pub fn diag_start(comp: i32, n: i32) {
         return;
     }
     if comp != W12DIAG_FLYOUT && comp != W12DIAG_TASKVIEW && PANEL_OPEN.get() >= 0 {
-        diag_note(comp, "dilewati: panel lain terbuka");
+        diag_note(comp, "skipped: another panel is open");
         return;
     }
     DIAG_COMP.set(comp);
@@ -215,10 +222,8 @@ pub fn diag_start(comp: i32, n: i32) {
     unsafe { SetTimer(Some(MSG.get()), T_DIAG as usize, 300, None) };
 }
 
-/// C: `DiagTick` (dipanggil dari WM_TIMER dengan T_DIAG).
-/// Langkah s = 0..2N: genap = buka, ganjil = tutup, langkah 2N = tutup terakhir. Setiap langkah juga memeriksa
-/// apakah langkah sebelumnya berpengaruh; status yang tidak sesuai dihitung di DIAG_MISS.
-/// Langkah 2N+1 mengukur dan mencatat.
+/// From WM_TIMER with T_DIAG. Step s = 0..2N: even = open, odd = close, step 2N = the last close. Every step also
+/// checks that the one before worked; states that don't match are counted in DIAG_MISS. Step 2N+1 measures and logs.
 pub fn diag_tick() {
     if !DIAG_RUN.get() {
         unsafe {

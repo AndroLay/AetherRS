@@ -1,10 +1,9 @@
-//! Peringatan jaringan lewat notch (2026-11-15): Wi-Fi/Ethernet tersambung atau terputus, jaringan hilang,
-//! dan "tersambung tetapi tidak ada internet" / "internet kembali".
-//!
-//! Sumber status:
-//! - jenis koneksi: `net_update` (core_c1, NotifyIpInterfaceChange -> WM_NETCHG);
-//! - internet: INetworkListManager::GetConnectivity (NCSI, sama dengan ikon jaringan Windows), dicek 5 dtk
-//!   setelah perubahan jaringan lalu tiap 60 dtk (15 dtk selama tidak ada internet).
+//! Network messages in the notch: Wi-Fi/Ethernet connected or disconnected, network lost, "connected, but no
+//! internet" and "internet is back".
+//! Where the state comes from:
+//! - kind of connection: `net_update` (core_c1, NotifyIpInterfaceChange -> WM_NETCHG);
+//! - internet: INetworkListManager::GetConnectivity (NCSI, the same as Windows' network icon), checked 5 s after a
+//!   network change and then every 60 s (15 s while there is no internet).
 
 use std::cell::Cell;
 
@@ -25,7 +24,7 @@ const G_ETH: u16 = 0xE839;
 const G_GLOBE: u16 = 0xE774;
 const G_WARN: u16 = 0xE7BA;
 
-/// -1 belum diketahui, 0 tanpa internet, 1 ada internet.
+/// -1 not known yet, 0 no internet, 1 internet.
 static INET: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
 fn has_eth(k: i32) -> bool {
@@ -36,12 +35,12 @@ fn has_wifi(k: i32) -> bool {
     k == NET_WIFI || k == NET_BOTH
 }
 
-/// Mulai pengecekan internet berkala (dipanggil sekali saat start; pengecekan pertama tidak diumumkan).
+/// Starts the regular internet check (once, at the start; the first check isn't announced).
 pub fn start() {
     set_timer(T_NETCHK, 4000);
 }
 
-/// Dipanggil WM_NETCHG setelah `net_update()` mengembalikan perubahan. `was` = NET sebelum pembaruan.
+/// Called on WM_NETCHG after `net_update()` reported a change. `was` = NET before the update.
 pub fn on_change(was: i32) {
     let now = NET.get();
     if now == was {
@@ -50,7 +49,7 @@ pub fn on_change(was: i32) {
     let (we, ww, ne, nw) = (has_eth(was), has_wifi(was), has_eth(now), has_wifi(now));
     if now == NET_NONE {
         notch_alert("Network disconnected", G_WARN, true, 3500);
-        // -1: saat tersambung lagi, pesan "Wi-Fi tersambung" sudah cukup; hanya "tidak ada internet" yang diumumkan.
+        // -1: after connecting again "Wi-Fi connected" is enough; only "no internet" is announced.
         INET.set(-1);
     } else if nw && !ww {
         let name = wifi_current_ssid().unwrap_or_else(|| "Wi-Fi".to_string());
@@ -62,19 +61,19 @@ pub fn on_change(was: i32) {
     } else if !ne && we {
         notch_alert("Ethernet unplugged \u{00B7} using Wi-Fi", G_ETH, false, 3000);
     }
-    log(&format!("jaringan: {} -> {}", was, now));
-    // NCSI butuh beberapa detik setelah antarmuka berubah.
+    log(&format!("network: {} -> {}", was, now));
+    // NCSI needs a few seconds after an interface changed.
     set_timer(T_NETCHK, 5000);
 }
 
 fn connectivity() -> Option<bool> {
-    // SAFETY: COM sudah diinisialisasi di thread UI; objek dilepas saat keluar cakupan.
+    // SAFETY: COM runs on the UI thread; the object is released at the end of the scope.
     let nlm: INetworkListManager = unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok()? };
     let c = unsafe { nlm.GetConnectivity().ok()? };
     Some((c.0 & (NLM_CONNECTIVITY_IPV4_INTERNET.0 | NLM_CONNECTIVITY_IPV6_INTERNET.0)) != 0)
 }
 
-/// Timer T_NETCHK: baca status internet, umumkan perubahan, lalu jadwalkan pengecekan berikutnya.
+/// Timer T_NETCHK: read the internet state, announce a change, plan the next check.
 pub fn on_timer() {
     let prev = INET.get();
     let ok = connectivity();
@@ -82,7 +81,7 @@ pub fn on_timer() {
         Some(true) => {
             if prev == 0 && NET.get() != NET_NONE {
                 notch_alert("Internet connected", G_GLOBE, false, 2500);
-                log("jaringan: internet kembali");
+                log("network: internet is back");
             }
             INET.set(1);
             60_000
@@ -92,7 +91,7 @@ pub fn on_timer() {
                 notch_alert("Connected, no internet access", G_WARN, true, 4500);
                 log("network: connected without internet");
             } else if prev == -1 && NET.get() != NET_NONE {
-                // saat start: hanya beri tahu bila jaringan ada tetapi internet tidak
+                // at the start: only tell when there is a network without internet
                 notch_alert("No internet access", G_WARN, true, 4000);
             }
             INET.set(0);

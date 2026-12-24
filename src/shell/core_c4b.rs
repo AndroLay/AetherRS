@@ -1,4 +1,4 @@
-//! Sumber: aethershell.cpp:4531-5284 (OnTimer s.d. wWinMain). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H04.
+//! The shell's timers, the Windows key, messages, start and end.
 use super::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
@@ -17,9 +17,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64, GetWindowsDirectoryW};
-// PORT: RegisterShellHookWindow/DeregisterShellHookWindow ada di UI::WindowsAndMessaging (prelude).
 use windows::Win32::UI::Shell::{ShellExecuteW, ABN_POSCHANGED};
-// Impor tambahan untuk crash_filter dan w_win_main (port wWinMain, C++ 5108-5284).
 use windows::Win32::System::Diagnostics::Debug::{
     SetUnhandledExceptionFilter, EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS,
 };
@@ -36,7 +34,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::core::PCSTR;
 
-// ---------------------------------------------------------------- OnTimer (C++ 4531-4579)
+// ---------------------------------------------------------------- OnTimer
 
 /// Refresh clock text, timer cadence, pills, desktop widget, notch, and open calendar immediately.
 /// Triggered on `WM_TIMECHANGE`, `WM_SETTINGCHANGE` (`intl` / `TimeZoneInformation`), or wake from sleep.
@@ -52,7 +50,7 @@ pub fn clock_refresh_now() {
     notch_invalidate();
 }
 
-/// Dispatch WM_TIMER (C++ OnTimer). `id` = nilai T_* (i32).
+/// Handles WM_TIMER. `id` = a T_* value (i32).
 pub fn on_timer(id: i32) {
     match id {
         T_CLOCK => {
@@ -102,7 +100,7 @@ pub fn on_timer(id: i32) {
             if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() && (ch || PANEL_OPEN.get() == PN_BATT) {
                 let _ = w12_invalidate(PAN.get(), None, false);
             }
-            // Fase 4 Task 7: stopHosts= hanya mode shell; ikut tick 10 dtk ini (tanpa timer baru).
+            // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
             super::widgets::widgets_on_status_tick();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
@@ -173,7 +171,7 @@ pub fn on_timer(id: i32) {
         T_MINANIM => min_anim_step(),
         T_QUIET => {
             kill_timer(T_QUIET);
-            QUIET.set(false); // akhir masa tenang: baca ulang fokus nyata
+            QUIET.set(false); // end of the quiet time: read the real focus again
             update_foreground(true);
         }
         T_TRAYSYNC => {
@@ -184,7 +182,7 @@ pub fn on_timer(id: i32) {
             };
         }
         T_MEDIA => {
-            // Mode event: sekali jalan (baca ulang judul 1,5 detik setelah event); mode polling: tiap 3 detik.
+            // With events: runs once (reads the title again 1.5 s after the event); when polling: every 3 s.
             if MEDIA_EV.get() {
                 kill_timer(T_MEDIA);
                 MEDIA_WANT.set(true);
@@ -207,7 +205,7 @@ pub fn on_timer(id: i32) {
         T_APPIDX_POLL => st_idx_refresh_now(),
         T_REFRESH => {
             kill_timer(T_REFRESH);
-            refresh_windows();
+            crate::log::timed("window list", refresh_windows);
         }
         T_ANIM => anim_step(),
         T_TIP => tip_show(),
@@ -223,7 +221,7 @@ pub fn on_timer(id: i32) {
         T_NL_ICON => {
             kill_timer(T_NL_ICON);
             if PANEL_OPEN.get() == PN_START && !ST_NL_ICON_TRIED.get() {
-                start_nl_icon_load(); // C++ StartNlIconLoad; port di start.rs
+                start_nl_icon_load();
                 if !PAN.get().0.is_null() {
                     let _ = w12_invalidate(PAN.get(), None, false);
                 }
@@ -233,29 +231,29 @@ pub fn on_timer(id: i32) {
     }
 }
 
-// ---------------------------------------------------------------- tombol Windows (C++ 4581-4703)
-// Keputusan pengguna 2026-11-06. Kait keyboard tingkat rendah di thread sendiri, agar input tidak tertahan
-// saat thread UI sibuk. Win tunggal dan Ctrl+Esc membuka/menutup Start AetherRS; Win+S membuka Start untuk pencarian.
-// Kombinasi Win lainnya dan Ctrl/Shift/Alt+Win tetap ke Windows. Start bawaan ditahan pada pintasan yang dialihkan.
+// ---------------------------------------------------------------- Windows key
+// A low-level keyboard hook on its own thread, so that input isn't held up while the UI thread is busy. Win alone and
+// Ctrl+Esc open or close AetherRS's Start; Win+S opens it for searching. Other Win combinations and
+// Ctrl/Shift/Alt+Win go to Windows. The Windows Start menu is held back for the shortcuts that are taken over.
 
 static KB_HOOK: crate::sync::AtomicHandle<HHOOK> = crate::sync::AtomicHandle::null();
 static KB_THREAD: crate::sync::AtomicHandle<HANDLE> = crate::sync::AtomicHandle::null();
 static KB_TID: crate::sync::AtomicU32Cell = crate::sync::AtomicU32Cell::new(0);
-// Status Win; hanya dipakai thread kait (C++ g_winDown, g_winCombo, g_winSearch, g_winSSwallowed, g_ctrlEscPending).
+// The state of the Win key; only used by the hook's thread.
 static KB_WIN_DOWN: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 static KB_WIN_COMBO: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 static KB_WIN_SEARCH: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 static KB_WIN_SS_SWALLOWED: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 static KB_CTRL_ESC_PENDING: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 
-/// Pembungkus GetAsyncKeyState (C++ memakai `GetAsyncKeyState(vk) < 0` langsung).
+/// Is the key down now?
 #[inline]
 fn ak(vk: u32) -> i16 {
     unsafe { GetAsyncKeyState(vk as i32) }
 }
 
-/// C++ KbMaskStartKey (4594-4602). Start OS terbuka saat Win dilepas bila tidak ada tombol lain tercatat;
-/// VK 0xE8 (tak terpakai) dikirim sebagai pengganti. Input sintetis ini dilewatkan kait (dwExtraInfo = W12_KBSIG).
+/// Windows opens its Start when Win is released and no other key was seen; the unused VK 0xE8 is sent to prevent
+/// that. The hook lets this input pass (dwExtraInfo = W12_KBSIG).
 fn kb_mask_start_key() {
     let mut inp: [INPUT; 2] = unsafe { std::mem::zeroed() };
     for i in inp.iter_mut() {
@@ -268,33 +266,33 @@ fn kb_mask_start_key() {
     unsafe { SendInput(&inp, std::mem::size_of::<INPUT>() as i32) };
 }
 
-/// C++ KbHookProc (4604-4694). Berjalan di thread kait (kb_thread).
+/// Runs on the hook's thread (kb_thread).
 unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k: &KBDLLHOOKSTRUCT = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         if k.dwExtraInfo != W12_KBSIG {
-            // input sintetis milik shell sendiri dilewatkan (blok di atas)
+            // the shell's own input passes (see above)
             let vk = k.vkCode;
             let win = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
             let msg = wp.0 as u32;
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
 
-            // Pulihkan status Win bila pelepasan Win tidak sampai ke kait (mis. Win+L: pelepasan terjadi di
-            // desktop kunci). Tanpa ini, angka/panah/huruf pintasan tertelan sampai Win ditekan lagi.
+            // Correct the Win state when its release never reached the hook (e.g. Win+L: it happens on the lock
+            // screen). Without this, digits, arrows and shortcut letters are swallowed until Win is pressed again.
             if KB_WIN_DOWN.get() && !win && ak(VK_LWIN.0 as u32) >= 0 && ak(VK_RWIN.0 as u32) >= 0 {
                 KB_WIN_DOWN.set(false);
                 KB_WIN_COMBO.set(false);
                 KB_WIN_SEARCH.set(false);
             }
 
-            // Mode game (jendela depan fullscreen, Explorer masih shell): hanya tombol Win dan kombinasinya yang diproses.
-            // Tombol lain, termasuk volume dan Ctrl+Esc, langsung diteruskan ke game/Windows tanpa logika shell.
+            // Game mode (a full-screen window while Explorer is the shell): only the Win key and its combinations are
+            // handled. Every other key, also volume and Ctrl+Esc, goes straight to the game or Windows.
             if GAME_FS.load(std::sync::atomic::Ordering::Relaxed) && !SHELL_MODE.get() && !win && !KB_WIN_DOWN.get() {
                 return CallNextHookEx(Some(KB_HOOK.get()), code, wp, lp);
             }
 
-            // Tombol volume: ditelan di sini agar OSD volume bawaan Windows tidak muncul. Perubahan volume
-            // dilakukan shell (shell_app_command) dan ditampilkan di notch lewat WM_VOLCHG.
+            // Volume keys: swallowed here, so that Windows' own volume display doesn't appear. The shell changes the
+            // volume (shell_app_command) and shows it in the notch through WM_VOLCHG.
             if matches!(vk, 0xAD | 0xAE | 0xAF) && !MSG.get().0.is_null() {
                 if down {
                     let cmd = match vk {
@@ -341,7 +339,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 if KB_WIN_DOWN.get() || ak('S' as u32) < 0 {
                     return LRESULT(1);
                 }
-                KB_WIN_SS_SWALLOWED.set(false); // pulihkan bila Windows tidak mengirim pelepasan S sebelumnya
+                KB_WIN_SS_SWALLOWED.set(false); // correct it when Windows never sent the earlier release of S
             }
 
             if !win && vk == VK_ESCAPE.0 as u32 {
@@ -390,7 +388,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             }
 
             if win && down {
-                // tekanan baru (bukan ulangan): status direset, termasuk bila pelepasan sebelumnya hilang (mis. Win+L)
+                // a new press (not a repeat): reset the state, also when the last release got lost (e.g. Win+L)
                 if !KB_WIN_DOWN.get() || ak(vk) >= 0 {
                     KB_WIN_DOWN.set(true);
                     KB_WIN_COMBO.set(
@@ -414,7 +412,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 KB_WIN_COMBO.set(false);
                 KB_WIN_SEARCH.set(false);
                 if action != W12_STARTKEY_NONE {
-                    // Pelepasan Win asli ditahan; penggantinya (0xE8 down/up + VK Win up) dikirim di sini.
+                    // The real release of Win is held back; its replacement (0xE8 down/up + VK Win up) is sent here.
                     let mut inp: [INPUT; 3] = std::mem::zeroed();
                     for i in inp.iter_mut() {
                         i.r#type = INPUT_KEYBOARD;
@@ -440,7 +438,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     KB_WIN_SS_SWALLOWED.set(true);
                     return LRESULT(1);
                 }
-                // Fase 5 Task 5 (ruling 5m): Win+Shift+S di mode shell.
+                // Win+Shift+S in shell mode.
                 let sh_down = ak(VK_SHIFT.0 as u32) < 0;
                 let ct_down = ak(VK_CONTROL.0 as u32) < 0;
                 let al_down = ak(VK_MENU.0 as u32) < 0;
@@ -481,16 +479,17 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
     CallNextHookEx(Some(KB_HOOK.get()), code, wp, lp)
 }
 
-/// C++ KbThread (4696-4703). WM_QUIT dari kb_hook_stop menghentikan loop pesan.
+/// WM_QUIT from kb_hook_stop ends the message loop.
 unsafe extern "system" fn kb_thread(_param: *mut c_void) -> u32 {
     let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook_proc), Some(HI.get()), 0).ok();
     KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
     let mut m: MSG = std::mem::zeroed();
-    // Windows melepas kait LL diam-diam bila sekali saja melewati LowLevelHooksTimeout (mis. CPU penuh saat game).
-    // Akibatnya tombol Win tidak lagi membuka Start. Kait dipasang ulang tiap 20 dtk saat Win tidak ditahan.
+    // Windows silently removes a low-level hook that exceeds LowLevelHooksTimeout once (e.g. a full CPU during a
+    // game). Then the Win key no longer opens Start. So the hook is set again every 20 s while Win isn't held.
     let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 20_000, None);
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-        // Jangan pasang ulang kait saat game fullscreen aktif (di luar mode shell) agar tidak memicu stutter/anti-cheat.
+        // Don't set the hook again during a full-screen game (outside shell mode), to avoid stutter and trouble with
+        // anti-cheat.
         let game_active = GAME_FS.load(std::sync::atomic::Ordering::Relaxed) && !SHELL_MODE.get();
         if m.message == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && !KB_WIN_DOWN.get() && !game_active {
             let old = KB_HOOK.get();
@@ -511,7 +510,44 @@ unsafe extern "system" fn kb_thread(_param: *mut c_void) -> u32 {
     0
 }
 
-/// C++ KbHookStart (4705-4708): thread kait dinyalakan bila tombol Win dipakai atau mode shell aktif.
+/// `WM_W12_TAKEOVER`: from running beside Explorer to being the desktop, without closing the taskbar.
+fn takeover_step(step: usize) -> isize {
+    if SHELL_MODE.get() {
+        return 0;
+    }
+    match step {
+        1 => {
+            super::desk_layer::cover_begin();
+            super::core_c3::give_auto_hide_back(super::core_c3::tray_wnd());
+        }
+        2 => {
+            // SAFETY: a plain question to Windows. While Explorer's desktop is there, this must not begin.
+            if unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null()) {
+                log("takeover: Explorer's desktop is still there; staying beside it");
+                return 0;
+            }
+            super::core_c3::forget_explorer_taskbar();
+            SHELL_MODE.set(true);
+            NOTCH_HUD.set(true);
+            shell_mode_start();
+            kb_hook_start();
+            app_bar_register();
+            refresh_windows();
+            relayout();
+            std::thread::spawn(|| crate::handlers::sync(true));
+            log("takeover: AetherRS is the desktop now, the taskbar stayed open");
+        }
+        3 => {
+            super::desk_layer::cover_end();
+            hide_native_taskbar();
+            app_bar_register();
+        }
+        _ => return 0,
+    }
+    1
+}
+
+/// the hook's thread starts when the Win key is used or in shell mode.
 pub fn kb_hook_start() {
     if (WIN_KEY.get() || SHELL_MODE.get()) && KB_THREAD.get().0.is_null() {
         let mut tid: u32 = 0;
@@ -532,7 +568,6 @@ pub fn kb_hook_start() {
     }
 }
 
-/// C++ KbHookStop (4710-4717).
 pub fn kb_hook_stop() {
     let th = KB_THREAD.get();
     if th.0.is_null() {
@@ -546,18 +581,17 @@ pub fn kb_hook_stop() {
     KB_THREAD.set(HANDLE(std::ptr::null_mut()));
 }
 
-// ---------------------------------------------------------------- Start native (C++ 4719-4786)
+// ---------------------------------------------------------------- Start native
 
-/// C++ DeactivateNativeStartProcesses (4727-4768). Di C, kFreezeNativeStart = false sehingga fungsi keluar
-/// pada baris pertama. Port: no-op. Tidak ada NtSuspendProcess / SetProcessWorkingSetSize (deviasi terdokumentasi).
+/// Does nothing: AetherRS doesn't suspend the Windows Start processes.
 pub fn deactivate_native_start_processes() {}
 
-/// C++ ResumeNativeStartProcesses (4770-4786). g_suspendedNativeCount selalu 0 karena tidak pernah dibekukan: no-op.
+/// Does nothing, because nothing is suspended.
 pub fn resume_native_start_processes() {}
 
-// ---------------------------------------------------------------- StartFromKey (C++ 4788-4832)
+// ---------------------------------------------------------------- StartFromKey
 
-/// Pembungkus InvalidateRect(g_pan, nullptr, FALSE) bila panel ada (lewat w12_invalidate: panel berlapis).
+/// Redraws the panel when there is one.
 fn invalidate_pan() {
     let p = PAN.get();
     if !p.0.is_null() {
@@ -565,8 +599,8 @@ fn invalidate_pan() {
     }
 }
 
-/// C++ StartFromKey. Buka/tutup Start AetherRS di atas ikon Start dok; fallback: panel di tengah bawah layar.
-/// `shortcut` = W12_STARTKEY_TOGGLE atau W12_STARTKEY_SEARCH (ui_logic.rs).
+/// Opens or closes AetherRS's Start above the dock's Start icon, or at the bottom center of the screen. `shortcut` =
+/// W12_STARTKEY_TOGGLE or W12_STARTKEY_SEARCH (ui_logic.rs).
 pub fn start_from_key(shortcut: i32) {
     let search = shortcut == W12_STARTKEY_SEARCH;
     if PANEL_OPEN.get() == PN_START {
@@ -582,8 +616,8 @@ pub fn start_from_key(shortcut: i32) {
         if MICA_FULLSCREEN_SNAPSHOT.get() {
             mica_restore_wallpaper();
         }
-        let _ = mica_reload_wallpaper_if_changed(false, false); // jika capture game gagal, wallpaper terbaru tetap dipakai
-        MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // satu sampel sebelum AetherRS muncul di atas game
+        let _ = mica_reload_wallpaper_if_changed(false, false); // when the game can't be captured, the current wallpaper is used
+        MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // one sample before AetherRS appears above a game
         FULLSCREEN_START_PEEK.set(true);
         apply_pills(true);
     }
@@ -626,13 +660,13 @@ pub fn start_from_key(shortcut: i32) {
     }
 }
 
-// ---------------------------------------------------------------- Pemantau wallpaper (C++ 4834-4856)
+// ---------------------------------------------------------------- watching the wallpaper
 
 static WALL_KEY: SyncCell<Cell<HKEY>> = SyncCell::new(Cell::new(HKEY(std::ptr::null_mut())));
 static WALL_EV: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(std::ptr::null_mut())));
 static WALL_WAIT: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(std::ptr::null_mut())));
 
-/// C++ WallWatchCb: kunci registri berubah, kirim WM_W12_WALLCHG ke jendela utama.
+/// the registry key changed: send WM_W12_WALLCHG to the main window.
 unsafe extern "system" fn wall_watch_cb(_param: *mut c_void, _fired: bool) {
     let m = MSG.get();
     if !m.0.is_null() {
@@ -640,7 +674,6 @@ unsafe extern "system" fn wall_watch_cb(_param: *mut c_void, _fired: bool) {
     }
 }
 
-/// C++ WallWatchStop (4842-4847).
 fn wall_watch_stop() {
     let w = WALL_WAIT.get();
     if !w.0.is_null() {
@@ -659,7 +692,7 @@ fn wall_watch_stop() {
     }
 }
 
-/// C++ WallWatchArm (4848-4856): pasang notifikasi sekali jalan untuk HKCU\Control Panel\Desktop.
+/// asks for one message about HKCU\Control Panel\Desktop.
 pub fn wall_watch_arm() {
     let w = WALL_WAIT.get();
     if !w.0.is_null() {
@@ -702,29 +735,29 @@ pub fn wall_watch_arm() {
     }
 }
 
-// ---------------------------------------------------------------- Shutdown (C++ 4858-4891)
+// ---------------------------------------------------------------- Shutdown
 
-// ---------------------------------------------------------------- AppCmd (C++ 4893-4929)
+// ---------------------------------------------------------------- AppCmd
 
-/// `FAPPCOMMAND_MASK` (winuser.h), tidak ada di crate windows 0.61.3.
+/// `FAPPCOMMAND_MASK` (winuser.h), missing in windows 0.61.3.
 const FAPPCOMMAND_MASK_W12: u32 = 0xF000;
 
-/// Pengganti makro `GET_APPCOMMAND_LPARAM` (`(short)HIWORD(lp) & ~FAPPCOMMAND_MASK`).
+/// `(short)HIWORD(lp) & ~FAPPCOMMAND_MASK`.
 pub fn get_appcommand_lparam(lp: LPARAM) -> i32 {
     let hi = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
     hi & !(FAPPCOMMAND_MASK_W12 as i32)
 }
 
-/// Pengganti makro `GET_DEVICE_LPARAM` (`HIWORD(lp) & FAPPCOMMAND_MASK`).
+/// `HIWORD(lp) & FAPPCOMMAND_MASK`.
 pub fn get_device_lparam(lp: LPARAM) -> u32 {
     (((lp.0 >> 16) & 0xFFFF) as u32) & FAPPCOMMAND_MASK_W12
 }
 
-/// Riwayat lompat lagu (C++ `s_at`, `s_n`) dan batas blokir (C++ `s_blockUntil`).
+/// When songs were skipped, and until when skipping is blocked.
 static APPCMD_AT: SyncCell<RefCell<Vec<Instant>>> = SyncCell::new(RefCell::new(Vec::new()));
 static APPCMD_BLOCK: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
 
-/// Sumber: AppCmdSkipAllowed (C++ 4897-4915). Lebih dari 4 lompat dalam 10 dtk diblokir 60 dtk.
+/// More than 4 skips within 10 s are blocked for 60 s.
 fn app_cmd_skip_allowed() -> bool {
     let now = Instant::now();
     if let Some(until) = APPCMD_BLOCK.get() {
@@ -745,14 +778,14 @@ fn app_cmd_skip_allowed() -> bool {
     true
 }
 
-/// Sumber: ShellAppCommand (C++ 4917-4929). `true` = perintah ditelan (tidak diteruskan ke app lain).
+/// `true` = the command is swallowed (not passed on to other programs).
 pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
     let src = if dev == FAPPCOMMAND_MOUSE {
         "appcommand-mouse"
     } else if dev == FAPPCOMMAND_OEM {
         "appcommand-oem"
     } else {
-        "appcommand-tombol"
+        "appcommand-key"
     };
     let c = cmd as u32;
     if c == APPCOMMAND_VOLUME_UP.0 {
@@ -792,7 +825,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
     }
 }
 
-/// Antre tombol volume ke thread UI (dipanggil dari kait keyboard dan roda pada pil volume).
+/// Queues a volume key for the UI thread (from the keyboard hook and the wheel on the volume pill).
 pub fn vol_key_post(cmd: u32) {
     let _ = unsafe { PostMessageW(Some(MSG.get()), WM_W12_VOLKEY, WPARAM(cmd as usize), LPARAM(0)) };
 }
@@ -800,13 +833,13 @@ pub fn vol_key_post(cmd: u32) {
 /// The volume was scrolled on the taskbar: the next change also opens the icon's pop-up.
 static VOL_WHEEL: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// Roda mouse di pil volume: satu langkah per notch roda (sama seperti tombol volume, tanpa OSD Windows).
+/// Mouse wheel on the volume pill: one step per notch (the same as the volume keys, without Windows' own display).
 pub fn vol_wheel_post(up: bool) {
     VOL_WHEEL.set(true);
     vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
 }
 
-/// Hancurkan jendela bila ada lalu kosongkan handle-nya (pola C: `if (g_x) { DestroyWindow(g_x); g_x = nullptr; }`).
+/// Destroys a window when there is one and clears its handle.
 fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
     let h = cell.get();
     if !h.0.is_null() {
@@ -815,10 +848,11 @@ fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
     }
 }
 
-/// C++ Shutdown. Urutan langkah sama dengan C. Dipanggil dari WM_DESTROY / akhir wWinMain.
+/// Shuts the shell down, from WM_DESTROY or at the end of the main function. The order of the steps matters.
 pub fn shutdown_app() {
     log("exit: shutdown_app started");
     super::personal::stop();
+    super::pack::stop();
     QUITTING.set(true);
     kill_timer(T_START_TRIM);
     kb_hook_stop();
@@ -830,7 +864,7 @@ pub fn shutdown_app() {
     kill_timer(T_WALLPAPER);
     wall_watch_stop();
     kill_timer(T_FSSTART);
-    fs_stop(); // hentikan thread indeks berkas sebelum jendela dilepas (w12filesearch.rs)
+    fs_stop(); // stop the file index's threads before the windows go
     kill_timer(T_SYSW);
     kill_timer(T_NL);
     kill_timer(T_NL_ICON);
@@ -849,7 +883,8 @@ pub fn shutdown_app() {
     }
     app_bar_remove();
     if SHELL_MODE.get() {
-        shell_mode_stop(); // aetherboot menjalankan explorer.exe bila AetherRS ditutup pengguna
+        crate::handlers::give_back();
+        shell_mode_stop(); // aetherboot starts explorer.exe when the user closed AetherRS
     } else {
         restore_native_taskbar();
     }
@@ -862,11 +897,11 @@ pub fn shutdown_app() {
         }
     }
     if !PAN.get().0.is_null() {
-        PANEL_OPEN.set(-1); // -1 dulu: WM_ACTIVATE tidak memanggil panel_close
+        PANEL_OPEN.set(-1); // -1 first: WM_ACTIVATE then doesn't call panel_close
     }
     destroy_win(&PAN);
     destroy_win(&GLOW);
-    destroy_win(&TRAY_HOST); // aplikasi kembali ke tray Explorer
+    destroy_win(&TRAY_HOST); // the programs go back to Explorer's tray
     destroy_win(&FLY);
     min_anim_stop();
     destroy_win(&ANIM_WND);
@@ -884,7 +919,7 @@ pub fn shutdown_app() {
         let _ = unsafe { CancelMibChangeNotify2(nn) };
         NET_NOTIFY.set(HANDLE(std::ptr::null_mut()));
     }
-    media_clear(); // juga melepas event sesi per-sesi (media_unhook)
+    media_clear(); // also removes the events of each session (media_unhook)
     if MGR_HOOKED.get() {
         if let Some(m) = MGR.borrow().as_ref() {
             let _ = m.RemoveCurrentSessionChanged(TOK_SESSION.get());
@@ -896,22 +931,20 @@ pub fn shutdown_app() {
     log("exit: shutdown_app done");
 }
 
-// ---------------------------------------------------------------- MsgProc (C++ 4931-5080)
+// ---------------------------------------------------------------- MsgProc
 
-/// HSHELL_FLASH (0x8006) dan HSHELL_RUDEAPPACTIVATED (0x8004): tidak ada di crate windows 0.61.3,
-/// jadi C++-nya didefinisikan sendiri (`#define`/literal). Di sini juga lokal.
+/// HSHELL_FLASH (0x8006) and HSHELL_RUDEAPPACTIVATED (0x8004) are missing in windows 0.61.3.
 const HSHELL_FLASH_W12: usize = 0x8006;
 const HSHELL_RUDEAPPACTIVATED_W12: usize = 0x8004;
 
-/// Struktur SHELLHOOKINFO milik C++ (wp == HSHELL_GETMINRECT): `hwnd` masukan, `rc` keluaran.
+/// SHELLHOOKINFO (wp == HSHELL_GETMINRECT): `hwnd` is the input, `rc` the output.
 #[repr(C)]
 pub struct ShellHookInfo {
     pub hwnd: HWND,
     pub rc: RECT,
 }
 
-/// Rect ikon dock untuk jendela `hwnd` (C++ HSHELL_GETMINRECT, 4938-4949).
-/// Hanya item aplikasi di pill yang tampil. `NITEMS` membatasi loop seperti `g_nitems`.
+/// The rectangle of the dock icon of window `hwnd` (HSHELL_GETMINRECT). Only program items in a visible pill.
 fn min_rect_for(hwnd: HWND) -> Option<RECT> {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
@@ -933,23 +966,18 @@ fn min_rect_for(hwnd: HWND) -> Option<RECT> {
         if !app.wins.contains(&hwnd) {
             continue;
         }
-        return Some(RECT {
-            left: p.x + it.x as i32,
-            top: p.y,
-            right: p.x + (it.x + it.w) as i32,
-            bottom: p.y + p.ht,
-        });
+        return Some(super::core_c2::item_rect(it, p));
     }
     None
 }
 
-/// String wide NUL-terminated dari LPARAM (WM_SETTINGCHANGE). Kosong bila pointer null.
-fn lparam_wstr(lp: LPARAM) -> String {
+/// A wide string from LPARAM (WM_SETTINGCHANGE). Empty for a null pointer.
+pub fn lparam_wstr(lp: LPARAM) -> String {
     let p = lp.0 as usize as *const u16;
     if p.is_null() {
         return String::new();
     }
-    // SAFETY: lp untuk WM_SETTINGCHANGE adalah string wide NUL-terminated dari sistem.
+    // SAFETY: lp of WM_SETTINGCHANGE is a wide string with NUL from the system.
     unsafe {
         let mut n = 0usize;
         while *p.add(n) != 0 {
@@ -959,11 +987,11 @@ fn lparam_wstr(lp: LPARAM) -> String {
     }
 }
 
-/// WM_SHELLHOOK selain AppCommand (C++ 4935-4961). Selalu mengembalikan LRESULT.
+/// WM_SHELLHOOK, except AppCommand. Always gives an LRESULT.
 fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
     if wp.0 == 5 /* HSHELL_GETMINRECT */ && lp.0 != 0 {
         let info = lp.0 as usize as *mut ShellHookInfo;
-        // SAFETY: lp adalah SHELLHOOKINFO* dari sistem untuk HSHELL_GETMINRECT.
+        // SAFETY: for HSHELL_GETMINRECT lp is a SHELLHOOKINFO* from the system.
         let hwnd = unsafe { (*info).hwnd };
         return match min_rect_for(hwnd) {
             Some(rc) => {
@@ -982,9 +1010,9 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
                 flashed = true;
             }
         }
-        // C++ memanggil InvalidatePills per kecocokan; hasilnya sama dengan sekali di sini.
-        // Dipanggil setelah borrow_mut APPS dilepas agar tidak terjadi BorrowMutError.
+        // Called after the borrow_mut of APPS ended, to avoid a BorrowMutError.
         if flashed {
+            super::barhide::attention();
             invalidate_pills(true, false);
         }
     } else if [
@@ -992,9 +1020,9 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
         HSHELL_WINDOWDESTROYED as usize,
         HSHELL_WINDOWACTIVATED as usize,
         HSHELL_RUDEAPPACTIVATED_W12,
-        HSHELL_WINDOWREPLACED as usize, // 13 (C++ literal)
-        14,                             // HSHELL_WINDOWREPLACING (C++ literal)
-        16,                             // HSHELL_MONITORCHANGED (C++ literal)
+        HSHELL_WINDOWREPLACED as usize, // 13
+        14,                             // HSHELL_WINDOWREPLACING
+        16,                             // HSHELL_MONITORCHANGED
     ]
     .contains(&wp.0)
     {
@@ -1003,8 +1031,8 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
-/// Window procedure utama shell (C++ MsgProc 4931-5080). Pesan terdaftar (WM_SHELLHOOK,
-/// WM_TASKBARCREATED) dicek sebelum `match`, seperti di C, karena nilainya dinamis.
+/// The shell's main window procedure. Registered messages (WM_SHELLHOOK, WM_TASKBARCREATED) are checked before the
+/// `match`, because their numbers aren't constant.
 pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let shell_msg = WM_SHELLHOOK.get();
     if shell_msg != 0 && m == shell_msg {
@@ -1023,6 +1051,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::widgets::wg_toggle_edit_mode();
             return LRESULT(1);
         }
+        if wp.0 == 0x5749 {
+            super::nightlight::open_settings();
+            return LRESULT(1);
+        }
+        if wp.0 == 0x5748 {
+            super::widgets::wg_edit_taskbar();
+            return LRESULT(1);
+        }
         if wp.0 == 0x4347 {
             super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
             return LRESULT(1);
@@ -1036,16 +1072,21 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         settings_reload();
+        super::look_trial::begin();
+        super::island_host::drop_switched_off();
+        super::widgets::widgets_drop_switched_off();
+        let desktop = SHELL_MODE.get();
+        std::thread::spawn(move || crate::handlers::sync(desktop));
         return LRESULT(1);
     }
 
     let tbc_msg = WM_TASKBARCREATED.get();
     if tbc_msg != 0 && m == tbc_msg {
-        // explorer dimulai ulang (C++ 4962-4974)
+        // explorer was started again
         let old = TRAY_WND.get();
         TRAY_WND.set(HWND(std::ptr::null_mut()));
         if !old.0.is_null() && tray_wnd() == old {
-            // siaran kita sendiri (sinkron ikon tray): Explorer tidak berganti
+            // our own broadcast (for the tray icons): Explorer didn't change
             return LRESULT(0);
         }
         AB_REG.set(false);
@@ -1067,7 +1108,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         hide_native_taskbar();
         app_bar_register();
         let _ = unsafe { RegisterShellHookWindow(MSG.get()) };
-        DESK_Z_DIRTY.set(true); // desktop baru: widget disisipkan ulang tepat di atasnya
+        DESK_Z_DIRTY.set(true); // a new desktop: put the widgets right above it again
         relayout();
         return LRESULT(0);
     }
@@ -1079,20 +1120,25 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        WM_W12_ICON => {
+            super::icon_worker::icon_done(lp);
+            return LRESULT(0);
+        }
         WM_W12_APPIDX => {
-            // indeks aplikasi Start selesai dibangun (start.rs)
+            // Start's index of programs is ready (start.rs)
             st_idx_install(lp);
             return LRESULT(0);
         }
         WM_W12_STARTNOTIFY => {
-            // perubahan folder Start Menu/AppsFolder (start.rs st_idx_register_notify); debounce lalu pindai ulang
+            // the Start Menu folder or AppsFolder changed (start.rs st_idx_register_notify): wait a little, then scan
+            // again
             st_idx_notify_changed();
             return LRESULT(0);
         }
         WM_W12_FXHITS => {
-            // hasil pencarian berkas; wp = generasi, lp = FsResult* (filesearch.rs)
+            // file search results; wp = generation, lp = FsResult* (filesearch.rs)
             if unsafe { fs_accept_hits(wp.0 as i32, lp.0 as usize as *mut FsResult) } {
-                ST_HITS_Q.borrow_mut().clear(); // paksa st_search menghitung ulang
+                ST_HITS_Q.borrow_mut().clear(); // make st_search work again
                 st_search();
                 if PANEL_OPEN.get() == PN_START
                     && (ST_Q_LEN.get() > 0 || ST_ALL_APPS_MODE.get())
@@ -1116,30 +1162,34 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_WLAN => {
-            // daftar jaringan Wi-Fi (flyout.rs)
+            // the list of Wi-Fi networks (flyout.rs)
             wifi_wlan_notify(lp.0);
             return LRESULT(0);
         }
         WM_W12_MEDIAEV => {
-            // sesi/status/judul media berubah
+            // the media's session, state or title changed
             media_event();
             invalidate_pills(false, true);
             return LRESULT(0);
         }
         WM_W12_NOTIF => {
-            // notifikasi Windows baru -> kartu notch
+            // a new Windows notification -> a card in the notch
             super::notif_worker::deliver();
             return LRESULT(0);
         }
         WM_W12_VOLKEY => {
-            // tombol volume dari kait keyboard / roda (lihat kb_hook_proc)
+            // volume keys from the keyboard hook / wheel (see kb_hook_proc)
             shell_app_command(wp.0 as i32, FAPPCOMMAND_OEM);
             return LRESULT(0);
         }
         WM_W12_LYRIC => {
-            // lirik lagu aktif sudah diambil (lyrics.rs): gambar ulang pulau/notch & widget Now Playing
+            // the lyrics of this song have arrived (lyrics.rs): draw the notch and the Now Playing widget again
             super::notch::notch_invalidate();
             invalidate_pills(false, true);
+            return LRESULT(0);
+        }
+        super::state::WM_W12_GLASS => {
+            mica_reload_wallpaper_if_changed(true, true);
             return LRESULT(0);
         }
         WM_W12_CALSYNC => {
@@ -1150,6 +1200,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::notch::notch_invalidate();
             return LRESULT(0);
         }
+        WM_W12_TAKEOVER => return LRESULT(takeover_step(wp.0)),
         WM_W12_OPENREST => {
             super::hotkeys::open_rest_deliver();
             return LRESULT(0);
@@ -1176,16 +1227,16 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
             super::widgets::widgets_on_volume();
-            notch_volume(pv, pm); // HUD volume di notch (tambahan OSD Windows)
+            notch_volume(pv, pm); // the volume shown in the notch
             return LRESULT(0);
         }
         super::cliphist::WM_CLIPBOARDUPDATE => {
-            // Riwayat clipboard (Win+V): simpan teks yang baru disalin (cliphist.rs)
+            // Clipboard history (Win+V): keep the text that was just copied (cliphist.rs)
             super::cliphist::ch_on_update();
             return LRESULT(0);
         }
         WM_HOTKEY => {
-            // Win+Alt+N: notch; selain itu pintasan mode shell (hotkeys.rs)
+            // Win+Alt+N: notch; the others are shell mode shortcuts (hotkeys.rs)
             if wp.0 == NT_HOTKEY as usize {
                 notch_hotkey();
             } else {
@@ -1194,7 +1245,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_SYSCOMMAND => {
-            // SC_TASKLIST: tombol Windows yang tidak terlihat kait (jendela admin fokus)
+            // SC_TASKLIST: a Windows key press the hook can't see (an administrator window has the focus)
             if SHELL_MODE.get() && ((wp.0 as u32) & 0xFFF0) == SC_TASKLIST {
                 hk_task_list();
                 return LRESULT(0);
@@ -1233,14 +1284,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 match target.trim() {
                     "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
                     "aether:switch-explorer" => crate::shell::hotkeys::shell_switch_to_windows(None),
-                    _ => shell_open(&target),
+                    // Settings itself asks for the pages that only Windows has: they are not turned around here.
+                    _ => crate::shell::hotkeys::shell_open_with(&target, None),
                 }
             }
             return LRESULT(0);
         }
         WM_W12_NEEDEXP => {
-            // DEVIASI: C++ mengirim wchar_t*; Rust mengirim Box<String> mentah (hotkeys.rs:164-169).
-            // Penerima WAJIB mengambil alih kepemilikan dengan Box::from_raw.
+            // lp is a raw Box<String> (hotkeys.rs). The receiver MUST take it over with Box::from_raw.
             if lp.0 != 0 {
                 let s: String = *unsafe { Box::from_raw(lp.0 as usize as *mut String) };
                 if wp.0 == 1 {
@@ -1276,6 +1327,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 relayout();
                 app_bar_set_pos();
                 update_foreground(true);
+                super::nightlight::reapply();
             } else if ev == PBT_APMPOWERSTATUSCHANGE {
                 let had = HAS_BAT.get();
                 if battery_update() {
@@ -1286,13 +1338,13 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 }
             } else if ev == PBT_POWERSETTINGCHANGE {
-                // kecerahan layar berubah: HUD di notch
+                // the screen's brightness changed: show it in the notch
                 notch_power(lp);
             }
             return LRESULT(1);
         }
         WM_DEVICECHANGE => {
-            // volume USB tiba/dilepas (broadcast ke jendela top-level)
+            // a USB volume arrived or left (broadcast to top-level windows)
             let ev = wp.0 as u32;
             if ev != DBT_DEVICEARRIVAL && ev != DBT_DEVICEREMOVECOMPLETE {
                 return LRESULT(1);
@@ -1300,7 +1352,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if lp.0 == 0 {
                 return LRESULT(1);
             }
-            // SAFETY: lp untuk DBT_DEVICEARRIVAL/REMOVECOMPLETE adalah DEV_BROADCAST_HDR* dari sistem.
+            // SAFETY: for DBT_DEVICEARRIVAL/REMOVECOMPLETE lp is a DEV_BROADCAST_HDR* from the system.
             let devtype = unsafe { (*(lp.0 as usize as *const DEV_BROADCAST_HDR)).dbch_devicetype };
             if devtype.0 != DBT_DEVTYP_VOLUME.0 {
                 return LRESULT(1);
@@ -1317,6 +1369,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_DISPLAYCHANGE => {
             // A mode change can re-create the desktop stack; re-insert the widget pills above it.
             DESK_Z_DIRTY.set(true);
+            super::nightlight::reapply();
             relayout();
             app_bar_set_pos();
             if MICA_FULLSCREEN_SNAPSHOT.get() {
@@ -1334,8 +1387,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_SETTINGCHANGE => {
-            // Personalization tidak selalu mengirim SPI_SETDESKWALLPAPER
+            // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
+            if wp.0 == SPI_SETCURSORS.0 as usize {
+                super::pack::pointers_again();
+            }
+            if s == "Environment" {
+                crate::envs::refresh();
+            }
             if s.eq_ignore_ascii_case("intl")
                 || s.eq_ignore_ascii_case("TimeZoneInformation")
                 || (wp.0 == 0 && s.is_empty())
@@ -1356,14 +1415,18 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             if s == "ImmersiveColorSet" {
                 if THEME_PREF.get() == 0 {
-                    load_theme(); // tema gelap/terang ikut Windows
+                    load_theme(); // the dark/light theme follows Windows
                 } else {
-                    load_accent_colors(); // aksen tetap mengikuti Windows walau tema dikunci
+                    load_accent_colors(); // the accent still follows Windows when the theme is fixed
                     // Transparency effects is announced the same way; load_theme above already reloads the glass.
                     mica_reload_wallpaper_if_changed(true, false);
                 }
+                super::qs::QS_DARK.set(!windows_uses_light());
                 GLOW_DIRTY.set(true);
                 invalidate_pills(true, true);
+                if PANEL_OPEN.get() >= 0 {
+                    invalidate_pan(); // an open panel kept its old colors until the mouse moved
+                }
                 notch_invalidate();
             }
             return LRESULT(0);
@@ -1402,7 +1465,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_WALLCHG => {
-            // pasang ulang dulu, lalu muat ulang
+            // ask again first, then load again
             wall_watch_arm();
             super::slideshow::slideshow_refresh();
             mica_reload_wallpaper_if_changed(false, true);
@@ -1437,15 +1500,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 // ---------------------------------------------------------------------------
-// Crash filter dan helper kelas jendela (port CrashFilter, C++ 5083-5106, dan
-// pendaftaran kelas di wWinMain, C++ 5179-5202).
+// Crash filter and helpers for window classes.
 // ---------------------------------------------------------------------------
 
-/// Port `CrashFilter` (C++ 5083-5106): tulis crash.log (append, UTF-8), hentikan proses start
-/// native, lalu tampilkan lagi taskbar native agar shell tidak hilang saat crash.
+/// writes crash.log (append, UTF-8), then shows the Windows taskbar again, so that a crash doesn't leave the user
+/// without one.
 pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32 {
     use std::io::Write as _;
-    // Kode dan alamat exception (C++ 5089-5092).
+    // The exception's code and address.
     let (has_rec, code, addr) = if !ep.is_null() && !(*ep).ExceptionRecord.is_null() {
         let rec = (*ep).ExceptionRecord;
         (true, (*rec).ExceptionCode.0 as u32, (*rec).ExceptionAddress as usize)
@@ -1454,7 +1516,7 @@ pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32
     };
     let base = GetModuleHandleW(PCWSTR::null()).map(|h| h.0 as usize).unwrap_or(0);
     let rva = if has_rec { addr.wrapping_sub(base) } else { 0 };
-    // PORT: napps/media memakai -1 bila RefCell sedang dipinjam (C++ membaca g_napps/g_media langsung).
+    // napps/media are -1 when their RefCell is borrowed at this moment.
     let napps: i64 = APPS.try_borrow().map(|a| a.len() as i64).unwrap_or(-1);
     let media: i64 = MEDIA.try_borrow().map(|m| if m.has { 1 } else { 0 }).unwrap_or(-1);
     let nitems = NITEMS.get();
@@ -1465,7 +1527,7 @@ pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
         code, rva, napps, nitems, media
     );
-    // Sama dengan C++: path = g_dir + "\\crash.log", OPEN_ALWAYS + FILE_APPEND_DATA.
+    // crash.log in the program folder, appended.
     let path = format!("{}\\crash.log", dir);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(line.as_bytes());
@@ -1474,7 +1536,7 @@ pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32
     EXCEPTION_EXECUTE_HANDLER
 }
 
-/// Pemulihan bersama untuk CrashFilter dan panic hook: hentikan proses start, kembalikan tray dan jendela Explorer.
+/// What the crash filter and the panic hook share: give the tray and Explorer's windows back.
 unsafe fn crash_recover() {
     resume_native_start_processes();
     let th = TRAY_HOST.get();
@@ -1497,12 +1559,12 @@ unsafe fn crash_recover() {
     }
 }
 
-/// Prosedur jendela default untuk kelas glow (C++ 5198-5199).
+/// Default window procedure of the glow class.
 pub unsafe extern "system" fn glow_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Daftarkan kelas jendela (pola `pill_class_register`). Gagal diam-diam seperti C++ (`RegisterClassExW` tanpa cek).
+/// Registers a window class. Fails silently, like `pill_class_register`.
 pub fn reg_class(name: PCWSTR, proc_: WNDPROC, style: WNDCLASS_STYLES, cursor: bool) {
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
@@ -1518,37 +1580,36 @@ pub fn reg_class(name: PCWSTR, proc_: WNDPROC, style: WNDCLASS_STYLES, cursor: b
     let _ = unsafe { RegisterClassExW(&wc) };
 }
 
-/// Jendela pesan AetherRSShell yang sudah berjalan (C++ `FindWindowW(L"AetherRSShellMsg", nullptr)`); null bila tidak ada.
+/// The message window of an AetherRS that is already running; null when there is none.
 pub fn find_msg_window() -> HWND {
     unsafe { FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()) }.unwrap_or(HWND(std::ptr::null_mut()))
 }
 
-/// HWND dari hasil pembuatan jendela; null bila gagal (C++ hanya memeriksa nilai null).
+/// The HWND of a window that was just made; null on failure.
 fn hwnd_or_null(r: windows::core::Result<HWND>) -> HWND {
     r.unwrap_or(HWND(std::ptr::null_mut()))
 }
 
 // ---------------------------------------------------------------------------
-// wWinMain (port, C++ 5108-5284).
+// The entry point.
 // ---------------------------------------------------------------------------
 
-/// Titik masuk shell (port `wWinMain`). Kembalian = kode keluar proses:
-/// 0 = selesai / perintah diteruskan ke instans lain; 1 = gagal inisialisasi / shell tidak berjalan (diag);
-/// 2 = argumen --diag-cycle tidak valid.
+/// The shell's entry point. The exit code: 0 = done, or the command was passed to a running instance; 1 = it couldn't
+/// start, or no shell is running (diag); 2 = invalid --diag-cycle arguments.
 pub fn w_win_main() -> i32 {
-    // C++ 5110-5111: g_hi dan filter crash.
+    // instance handle and crash filter.
     let hi = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map(|h| HINSTANCE(h.0))
         .unwrap_or(HINSTANCE(std::ptr::null_mut()));
     HI.set(hi);
     let _ = unsafe { SetUnhandledExceptionFilter(Some(crash_filter)) };
-    // Panic Rust tidak lewat UnhandledExceptionFilter (mis. panic di thread utama). Catat baris "shell panic"
-    // ke crash.log dengan format yang sama, lalu pulihkan shell seperti CrashFilter. Hook bawaan tetap dipanggil.
+    // A Rust panic doesn't reach UnhandledExceptionFilter. Write "shell panic" to crash.log in the same form, then
+    // recover like the crash filter. The default hook still runs.
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         use std::io::Write as _;
         let dir = DIR.try_borrow().map(|d| String::clone(&d)).unwrap_or_default();
-        // SAFETY: GetLocalTime tidak punya prasyarat selain berjalan di thread proses ini.
+        // SAFETY: GetLocalTime has no conditions.
         let st = unsafe { GetLocalTime() };
         let msg = format!("{info}").replace('\r', "").replace('\n', " | ");
         let line = format!(
@@ -1558,12 +1619,12 @@ pub fn w_win_main() -> i32 {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{}\\crash.log", dir)) {
             let _ = f.write_all(line.as_bytes());
         }
-        // SAFETY: pemulihan memakai handle jendela milik proses ini; dipanggil dari hook panic.
+        // SAFETY: recovery uses window handles of this process; called from the panic hook.
         unsafe { crash_recover() };
         prev_hook(info);
     }));
 
-    // PORT: C++ memakai lpCmdLine. Di sini argumen digabung spasi; tanda kutip asli tidak dipertahankan.
+    // The arguments are joined with spaces; the original quotes are not kept.
     let cmd_str: String = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -1572,7 +1633,7 @@ pub fn w_win_main() -> i32 {
     let cmd_w = to_wide_z(&cmd_str);
     let has = |flag: &str| cmd_str.contains(flag);
 
-    // C++ 5112-5117: --mode segmented|dock|classic mengganti mode pada instans yang berjalan.
+    // --mode segmented|dock|classic changes the mode of the running instance.
     let mut cmd_mode: i32 = -1;
     if has("--mode") {
         cmd_mode = if has("dock") {
@@ -1596,7 +1657,7 @@ pub fn w_win_main() -> i32 {
         let target = cmd_str[i + 7..].trim().trim_matches('"').to_string();
         return if crate::shell_ipc::ask_shell_open(&target) { 0 } else { 1 };
     }
-    // C++ 5118-5122: --peek.
+    // --peek.
     if has("--peek") {
         let w = find_msg_window();
         if !w.0.is_null() {
@@ -1604,7 +1665,7 @@ pub fn w_win_main() -> i32 {
         }
         return 0;
     }
-    // C++ 5123-5130: --exit menunggu hingga jendela pesan tertutup (maks. 50 x 100 ms).
+    // --exit waits until the message window is gone (at most 50 x 100 ms).
     if has("--exit") {
         let w = find_msg_window();
         if !w.0.is_null() {
@@ -1618,7 +1679,7 @@ pub fn w_win_main() -> i32 {
         }
         return 0;
     }
-    // C++ 5133-5143: --diag-cycle. Kode keluar: 0 terkirim; 1 shell tidak berjalan; 2 argumen tidak valid.
+    // --diag-cycle. Exit code: 0 sent; 1 no shell is running; 2 invalid arguments.
     {
         let (mut dc, mut dn) = (0i32, 0i32);
         let parsed = w12_diag_parse_cmd(Some(&cmd_w[..]), &mut dc, &mut dn);
@@ -1636,7 +1697,7 @@ pub fn w_win_main() -> i32 {
             return 0;
         }
     }
-    // C++ 5144-5145: instans tunggal.
+    // only one instance.
     let mtx = unsafe { CreateMutexW(None, false, w!("AetherRSShellSingleInstance")) }.ok();
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
@@ -1663,15 +1724,15 @@ pub fn w_win_main() -> i32 {
     let shell_mode = has("--shell") && progman_absent;
     SHELL_MODE.set(shell_mode);
     if has("--shell") && !progman_absent {
-        // PORT: log tambahan (2026-11-14) agar boot.log menunjukkan sebab mode shell tidak aktif.
+        // Tells boot.log why shell mode is not active.
         log("--shell ignored: Progman (Explorer) is still running after 2500 ms; running without shell mode");
     }
 
-    // C++ 5149-5154: DPI dan folder program.
+    // DPI and program folder.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let dpi = unsafe { GetDpiForSystem() } as i32;
     DPI.set(dpi);
-    // PORT: C++ memakai GetModuleFileNameW + PathRemoveFileSpecW; di sini current_exe().parent().
+    // the program folder
     let dir: String = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -1680,7 +1741,7 @@ pub fn w_win_main() -> i32 {
     *APPS_TXT.borrow_mut() = format!("{}\\apps.txt", dir);
     *DIR.borrow_mut() = dir;
 
-    // C++ 5156-5159: WinRT, AUMID (GetApplicationUserModelId dari kernel32).
+    // WinRT and AUMID.
     let _ = unsafe { RoInitialize(RO_INIT_SINGLETHREADED) };
     if let Ok(k32) = unsafe { GetModuleHandleW(w!("kernel32.dll")) } {
         let f = unsafe {
@@ -1689,10 +1750,8 @@ pub fn w_win_main() -> i32 {
         let pfn = unsafe { std::mem::transmute::<FARPROC, Option<PfnGetAppUserModelId>>(f) };
         PFN_GET_APP_USER_MODEL_ID.set(pfn);
     }
-    // PORT: C++ memuat CreateStreamOverRandomAccessStream lewat LoadLibrary (shcore.dll). Rust mengimpornya
-    // langsung (core_c1.rs:109), jadi tidak ada pointer fungsi yang perlu diisi di sini.
 
-    // C++ 5160-5164: kontrol umum dan faktori D2D/DirectWrite/WIC.
+    // common controls and the Direct2D/DirectWrite/WIC factories.
     let icc = INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_WIN95_CLASSES,
@@ -1705,16 +1764,21 @@ pub fn w_win_main() -> i32 {
         CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
     }
     .ok();
-    // C++ 5165: tanpa faktori atau target, shell berhenti dengan kode 1.
+    // without the factories or a target the shell ends with code 1.
     let have = D2D.borrow().is_some() && DW.borrow().is_some() && WIC.borrow().is_some();
     if !have || !create_target() {
         return 1;
     }
 
-    // C++ 5166-5171: pengaturan, tema, dan format.
+    // settings, theme and formats.
+    super::look_trial::finish_old(); // before the settings are read
+    crate::envs::refresh();
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
-    std::thread::spawn(crate::apps::sync);
+    std::thread::spawn(move || {
+        crate::apps::sync();
+        crate::handlers::sync(shell_mode);
+    });
     if shell_mode {
         NOTCH_HUD.set(true);
     }
@@ -1729,8 +1793,8 @@ pub fn w_win_main() -> i32 {
     WM_TASKBARCREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     WM_AETHER_SETTINGS.set(unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) });
 
-    // C++ 5175-5204: kelas jendela. Kursor mengikuti C++: kelas Msg tanpa kursor (wc = {}), kelas lain dengan panah.
-    // PORT: kelas "AetherRSShellPill" didaftar di create_pill (idempoten), bukan di sini.
+    // window classes. The message window has no cursor, the others have the arrow. "AetherRSShellPill" is registered
+    // in create_pill.
     reg_class(w!("AetherRSShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
     reg_class(w!("AetherRSShellFlyout"), Some(flyout_proc), CS_DBLCLKS, true);
     reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
@@ -1738,7 +1802,7 @@ pub fn w_win_main() -> i32 {
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
 
-    // C++ 5205-5209: jendela pesan dan filter pesan (agar perintah dari proses biasa tetap diterima).
+    // the message window and its message filter (so that commands from a normal process are still accepted).
     let msg_hwnd = match unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -1764,7 +1828,7 @@ pub fn w_win_main() -> i32 {
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_SETMODE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_PEEK, MSGFLT_ALLOW, None) };
 
-    // C++ 5211-5218: tooltip pelacak (TTF_TRACK) dan lebar maksimum 360 px.
+    // tracking tooltip (TTF_TRACK), at most 360 px wide.
     let tip = unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -1799,7 +1863,7 @@ pub fn w_win_main() -> i32 {
         }
     }
 
-    // C++ 5219-5225: pil. Penugasan PILLS[i].h dilakukan di sini (bukan di create_pill), seperti C++.
+    // the pills. PILLS[i].h is set here, not in create_pill.
     pills_ensure();
     let set_pill = |idx: i32| {
         let h = create_pill(idx);
@@ -1815,7 +1879,7 @@ pub fn w_win_main() -> i32 {
     set_pill(P_SYS);
     set_pill(P_CAL);
 
-    // C++ 5226-5227: jendela glow (cahaya di belakang dok).
+    // the glow window (light behind the dock).
     GLOW.set(hwnd_or_null(unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
@@ -1833,10 +1897,10 @@ pub fn w_win_main() -> i32 {
         )
     }));
 
-    // C++ 5229-5237: ikon catatan, aplikasi, jam, jaringan, baterai, USB, volume, menu.
+    // note icon, programs, clock, network, battery, USB, volume, menus.
     NOTE_ICON.borrow_mut().src = icon_from_parsing_name(NOTE_APP, icon_size());
     load_apps();
-    // Indeks aplikasi: pemberitahuan folder Start Menu, pemindaian awal, dan pemindaian berkala (start.rs, 2026-11-24).
+    // Index of programs: Start Menu folder messages, the first scan and the regular scan (start.rs).
     st_idx_register_notify();
     st_idx_refresh_now();
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
@@ -1849,7 +1913,7 @@ pub fn w_win_main() -> i32 {
     volume_attach();
     menu_icons();
 
-    // C++ 5239-5245: shell hook dan hook event jendela (WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS = 0 | 2).
+    // shell hook and window events (WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS = 0 | 2).
     let _ = unsafe { RegisterShellHookWindow(msg_hwnd) };
     let fl: u32 = 0x0002;
     let hook = |lo: u32, hi_ev: u32| unsafe {
@@ -1862,9 +1926,10 @@ pub fn w_win_main() -> i32 {
     HK_WEV_LIFE.set(hook(0x8001, 0x8002)); // EVENT_OBJECT_DESTROY..SHOW
     kb_hook_start();
     super::personal::reload();
+    super::pack::reload();
     set_timer(T_START_TRIM, 5000);
 
-    // C++ 5247-5259: mode shell atau taskbar native, dok, flyout, jendela animasi, dan tampilan awal.
+    // shell mode or the Windows taskbar, dock, flyout, animation window, and the first view.
     if shell_mode {
         shell_mode_start();
     } else {
@@ -1895,7 +1960,7 @@ pub fn w_win_main() -> i32 {
     notch_create();
     arm_clock();
 
-    // C++ 5260-5267: timer.
+    // timers.
     set_timer(T_STATUS, 10000);
     set_timer(T_MEDIA, 3000);
     media_tick();
@@ -1917,25 +1982,30 @@ pub fn w_win_main() -> i32 {
     );
     super::cal_sync::init_and_sync();
     super::nightlight::init();
+    super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
     set_timer(T_FGPOLL, 500);
     set_timer(T_WALLPAPER, 15000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 
-    // C++ 5269-5273: loop pesan.
+    // message loop.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        // A frame for an animation that is over already
+        if msg.message == WM_TIMER && !aether_core::anim::beat_taken(msg.hwnd, msg.wParam.0) {
+            continue;
+        }
         unsafe {
             let _ = TranslateMessage(&msg);
             let t0 = Instant::now();
             DispatchMessageW(&msg);
-            crate::log::note_stall(t0.elapsed(), msg.message, msg.wParam.0);
+            crate::log::note_stall(t0.elapsed(), msg.hwnd, msg.message, msg.wParam.0);
         }
     }
     log("exit: message loop done");
 
-    // C++ 5274-5282: lepas mutex; bila "Beralih ke Windows biasa", jalankan explorer.exe.
+    // release the mutex; after "Switch to normal Windows" start explorer.exe.
     if let Some(m) = mtx {
         let _ = unsafe { CloseHandle(m) };
     }

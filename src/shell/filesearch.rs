@@ -1,4 +1,4 @@
-//! Sumber: w12filesearch.inc. Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime.
+//! File search for the Start menu: one thread builds the index, another one answers queries.
 use super::prelude::*;
 
 use std::ffi::c_void;
@@ -44,22 +44,22 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW};
 
-// ---- Konstanta (`enum` di w12filesearch.inc:10-23) ----
-const FS_MAXROOTS: usize = 8; // akar pemindaian: folder pengguna + OneDrive
-const FS_MAXQ: usize = 63; // kueri dipotong ke panjang ini (unit UTF-16)
-const FS_MAXWATCH: usize = 9; // 8 akar + 1 Recent
-const FS_RECENT_IDX: usize = 8; // indeks pemantau Recent (tanpa subfolder)
-const FS_FOLDER_SLOT: usize = 32; // slot ikon folder
-const FS_ICON_SLOTS: usize = 33; // 32 ekstensi + folder
-const FS_RECENT_BONUS: i32 = 60; // bonus untuk FILE yang juga ada di Recent
-const FS_QUIET_MS: u64 = 30_000; // bangun setelah 30 detik tenang
-const FS_MAXDELAY_MS: u64 = 300_000; // paling lambat 5 menit sejak perubahan pertama
-const FS_OLDIDX_MS: u64 = 600_000; // indeks lebih tua dari 10 menit: bangun ulang saat mulai
-const FS_STARTBUILD_MS: u64 = 60_000; // jeda bangun ulang saat mulai untuk indeks tua
-const FS_RETRY_MS: u64 = 300_000; // gagal bangun: coba lagi 5 menit kemudian
+// ---- Constants ----
+const FS_MAXROOTS: usize = 8; // folders to scan: the user's folder + OneDrive
+const FS_MAXQ: usize = 63; // queries are cut to this length (UTF-16 units)
+const FS_MAXWATCH: usize = 9; // 8 folders + Recent
+const FS_RECENT_IDX: usize = 8; // the watcher of Recent (without subfolders)
+const FS_FOLDER_SLOT: usize = 32; // the folder icon's slot
+const FS_ICON_SLOTS: usize = 33; // 32 extensions + the folder
+const FS_RECENT_BONUS: i32 = 60; // bonus for a FILE that is also in Recent
+const FS_QUIET_MS: u64 = 30_000; // build after 30 quiet seconds
+const FS_MAXDELAY_MS: u64 = 300_000; // at the latest 5 minutes after the first change
+const FS_OLDIDX_MS: u64 = 600_000; // an index older than 10 minutes is built again at the start
+const FS_STARTBUILD_MS: u64 = 60_000; // pause before that
+const FS_RETRY_MS: u64 = 300_000; // building failed: try again 5 minutes later
 
-/// Hasil kueri untuk UI (`struct FsResult`, :26). Dibuat thread pencari dengan alokasi nol,
-/// lalu diserahkan ke UI lewat PostMessageW (lp). Setelah diterima, UI memilikinya.
+/// The answer to a query, for the UI. The search thread allocates it zeroed and hands it over with PostMessageW (lp).
+/// The UI owns it from then on.
 #[repr(C)]
 pub struct FsResult {
     pub r#gen: i32,
@@ -71,22 +71,22 @@ pub struct FsResult {
     pub path: [[u16; FS_PATH as usize]; FS_MAXHITS as usize],
 }
 
-/// Satu pemantau folder (`struct FsWatch`, :34). Disimpan di Box agar alamat `ov` dan `buf`
-/// stabil selama operasi overlapped menunggu.
+/// One folder watcher. It lives in a Box, so that `ov` and `buf` keep their addresses while an overlapped operation
+/// waits.
 struct FsWatch {
     dir: HANDLE,
     ov: OVERLAPPED,
-    buf: [u32; 1024], // 4 KB; bila meluap, tetap dianggap berubah
+    buf: [u32; 1024], // 4 KB; an overflow still counts as a change
     dummy: u32,
     subtree: bool,
-    armed: bool, // ReadDirectoryChangesW sedang menunggu
+    armed: bool, // ReadDirectoryChangesW is waiting
 }
 
 impl FsWatch {
     fn zeroed() -> FsWatch {
         FsWatch {
             dir: fs_null(),
-            // SAFETY: OVERLAPPED adalah struct POD; nilai nol valid untuk semua field-nya.
+            // SAFETY: OVERLAPPED is plain data; zero is valid for every field.
             ov: unsafe { std::mem::zeroed() },
             buf: [0; 1024],
             dummy: 0,
@@ -95,7 +95,7 @@ impl FsWatch {
         }
     }
 
-    /// Setara ZeroMemory(&w) di C++.
+    /// An empty watcher.
     fn clear(&mut self) {
         *self = FsWatch::zeroed();
     }
@@ -105,11 +105,11 @@ const fn fs_null() -> HANDLE {
     HANDLE(std::ptr::null_mut())
 }
 
-/// Pembungkus `Box<FsWatch>` agar bisa disimpan di `Mutex` lintas thread (UI membuat/menutup saat thread berhenti,
-/// thread pembangun memantau saat hidup).
+/// Wraps `Box<FsWatch>`, so that it can be kept in a `Mutex` across threads (the UI opens and closes it while the
+/// thread is stopped, the builder thread watches while it runs).
 struct SendWatch(Box<FsWatch>);
 
-// SAFETY: FsWatch hanya diakses secara eksklusif di bawah FS_WATCH Mutex; handle Win32 & OVERLAPPED aman dipindah antar thread.
+// SAFETY: FsWatch is only used under the FS_WATCH mutex; its Win32 handle and OVERLAPPED may move between threads.
 unsafe impl Send for SendWatch {}
 
 struct FsQueryState {
@@ -126,10 +126,9 @@ struct FsConfig {
 }
 
 // ---- Global (`static` di :43-64) ----
-// Global UI-only memakai SyncCell; global yang diakses thread pekerja memakai Mutex / Atomic.
-// FS_GEN, FS_RUNNING, FS_MAXHITS, FS_PATH, WM_W12_FXHITS, dan MSG sudah ada di state.rs: tidak dideklarasikan ulang.
+// State used only by the UI is in a SyncCell; what worker threads use is in a Mutex or atomic.
 pub static FS_RES: SyncCell<Cell<*mut FsResult>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
-/// Critical section (`g_fsCs`): melindungi FS_GEN, kueri (`q`), dan kapasitas (`cap`).
+/// Protects FS_GEN, the query (`q`) and the capacity (`cap`).
 static FS_QUERY: Mutex<FsQueryState> = Mutex::new(FsQueryState {
     q: String::new(),
     cap: 8,
@@ -149,19 +148,19 @@ static FS_CFG: Mutex<FsConfig> = Mutex::new(FsConfig {
     roots: Vec::new(),
 });
 static FS_WATCH: Mutex<Vec<SendWatch>> = Mutex::new(Vec::new());
-/// Jatuh tempo pembangunan indeks (diinisialisasi sebelum thread berjalan, lalu dipakai thread pembangun).
+/// When the index is due (set before the threads run, then used by the builder).
 static FS_DIRTY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 static FS_FIRST_CHG: AtomicU64 = AtomicU64::new(0);
 static FS_DUE_AT: AtomicU64 = AtomicU64::new(0);
-/// Slot ikon (`g_fsIcon`, `g_fsIconUsed`, `g_fsIconKey`, `g_fsIconPx`). Diisi saat FsStart (UI-only).
+/// Icon slots, filled by fs_start (UI only).
 static FS_ICON: SyncCell<RefCell<Vec<Icon>>> = SyncCell::new(RefCell::new(Vec::new()));
 static FS_ICON_USED: SyncCell<RefCell<Vec<bool>>> = SyncCell::new(RefCell::new(Vec::new()));
 static FS_ICON_KEY: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 static FS_ICON_PX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
-// ---- Pembantu global ----
+// ---- Helpers ----
 
-/// Kunci critical section (`EnterCriticalSection` g_fsCs). Racun (poison) diabaikan agar tidak panik.
+/// Takes the lock. A poisoned one is used anyway instead of panicking.
 fn fs_query_lock() -> MutexGuard<'static, FsQueryState> {
     FS_QUERY.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -174,34 +173,33 @@ fn fs_watch_lock() -> MutexGuard<'static, Vec<SendWatch>> {
     FS_WATCH.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// ---- Waktu, path, lingkungan (:66-106) ----
+// ---- Time, paths, environment ----
 
-/// Waktu monotonik dalam ms (`FsNowMs`, :67).
+/// Monotonic time in ms.
 fn fs_now_ms() -> u64 {
-    // SAFETY: GetTickCount64 tidak punya prasyarat dan tidak menulis memori pemanggil.
+    // SAFETY: GetTickCount64 has no conditions and writes no memory of ours.
     unsafe { GetTickCount64() }
 }
 
-/// Waktu dinding dalam satuan FILETIME, UTC (`FsNowFt`, :68).
+/// Wall clock as FILETIME units, UTC.
 fn fs_now_ft() -> u64 {
-    // SAFETY: GetSystemTimeAsFileTime tidak punya prasyarat; nilainya hanya dibaca.
+    // SAFETY: GetSystemTimeAsFileTime has no conditions.
     let ft = unsafe { GetSystemTimeAsFileTime() };
     ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64
 }
 
-/// Panjang dalam unit UTF-16, yang dibandingkan dengan kapasitas FS_PATH.
+/// Length in UTF-16 units, compared with FS_PATH.
 fn fs_len16(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// Gabung a + b (`FsCat`, :86). None bila hasilnya tidak muat di FS_PATH unit UTF-16 (C++: false).
-/// `FsCopy` (:76) memakai fungsi ini dengan b kosong.
+/// Joins a + b. None when it doesn't fit in FS_PATH UTF-16 units.
 fn fs_cat(a: &str, b: &str) -> Option<String> {
     let s = format!("{a}{b}");
     (fs_len16(&s) < FS_PATH as usize).then_some(s)
 }
 
-/// Potong s ke paling banyak `max` unit UTF-16 tanpa memecah pasangan surrogate (`FsCopy` untuk kueri, :76).
+/// Cuts s to at most `max` UTF-16 units without splitting a surrogate pair.
 fn fs_trunc16(s: &str, max: usize) -> String {
     let mut out = String::new();
     let mut n = 0usize;
@@ -216,16 +214,16 @@ fn fs_trunc16(s: &str, max: usize) -> String {
     out
 }
 
-/// Nilai variabel lingkungan (`FsEnv`, :102). Kosong atau tidak muat di FS_PATH dianggap gagal.
+/// An environment variable. An empty one, or one longer than FS_PATH, counts as missing.
 fn fs_env(name: &str) -> Option<String> {
     let v = std::env::var_os(name)?.into_string().ok()?;
     (!v.is_empty() && fs_len16(&v) < FS_PATH as usize).then_some(v)
 }
 
-// ---- Pemantau folder (:108-149) ----
+// ---- Watching folders ----
 
-/// Pasang ulang pemantau (`FsWatchArm`, :112). TRUE berarti permintaan DIANTREKAN, bukan selesai.
-/// Jangan SetEvent di sini: lihat komentar C++ :108-111 (penumpukan IRP sampai RAM habis).
+/// Asks for the next change. TRUE means that the request is QUEUED, not done. Don't call SetEvent here: requests
+/// would pile up until the memory is full.
 fn fs_watch_arm(w: &mut FsWatch) -> bool {
     if w.dir.0.is_null() {
         return false;
@@ -235,8 +233,8 @@ fn fs_watch_arm(w: &mut FsWatch) -> bool {
     let buf_ptr = w.buf.as_mut_ptr() as *mut c_void;
     let dummy_ptr: *mut u32 = &mut w.dummy;
     let ov_ptr: *mut OVERLAPPED = &mut w.ov;
-    // SAFETY: dir adalah handel folder yang valid. buf, dummy, dan ov hidup selama operasi: FsWatch
-    // ada di Box, dan operasi dibatalkan lalu ditunggu di fs_watch_close sebelum dibebaskan.
+    // SAFETY: dir is a valid folder handle. buf, dummy and ov live during the operation: FsWatch is in a Box, and
+    // fs_watch_close cancels the operation and waits for it before freeing.
     let r = unsafe {
         let _ = ResetEvent(w.ov.hEvent);
         ReadDirectoryChangesW(
@@ -266,13 +264,13 @@ fn fs_watch_arm(w: &mut FsWatch) -> bool {
     }
 }
 
-/// Tutup pemantau (`FsWatchClose`, :125). Urutan CancelIoEx, GetOverlappedResult(wait=TRUE),
-/// CloseHandle(dir), lalu CloseHandle(ov.hEvent) meniru C++ persis.
+/// Closes a watcher. The order matters: CancelIoEx, GetOverlappedResult(wait=TRUE), CloseHandle(dir),
+/// CloseHandle(ov.hEvent).
 fn fs_watch_close(w: &mut FsWatch) {
     if !w.dir.0.is_null() && w.armed {
-        // Batalkan operasi yang menunggu, lalu tunggu sampai kernel benar-benar selesai menulis ke buf/ov.
-        // Tanpa menunggu, kernel bisa masih menulis ke memori ini setelah handel ditutup.
-        // SAFETY: dir dan ov adalah handel serta OVERLAPPED yang dipasang fs_watch_arm.
+        // Cancel the waiting operation, then wait until the kernel is really done with buf/ov. Without waiting it
+        // could still write to this memory after the handle is closed. SAFETY: dir and ov are the handle and
+        // OVERLAPPED used by fs_watch_arm.
         unsafe {
             let _ = CancelIoEx(w.dir, Some(&w.ov as *const OVERLAPPED));
             let mut got: u32 = 0;
@@ -280,13 +278,13 @@ fn fs_watch_close(w: &mut FsWatch) {
         }
     }
     if !w.dir.0.is_null() {
-        // SAFETY: dir adalah handel yang dibuka CreateFileW dan belum ditutup.
+        // SAFETY: dir was opened by CreateFileW and isn't closed yet.
         unsafe {
             let _ = CloseHandle(w.dir);
         }
     }
     if !w.ov.hEvent.0.is_null() {
-        // SAFETY: hEvent adalah handel event yang dibuat CreateEventW dan belum ditutup.
+        // SAFETY: hEvent was made by CreateEventW and isn't closed yet.
         unsafe {
             let _ = CloseHandle(w.ov.hEvent);
         }
@@ -294,17 +292,17 @@ fn fs_watch_close(w: &mut FsWatch) {
     w.clear();
 }
 
-/// Buka folder untuk dipantau (`FsWatchOpen`, :138). Gagal bila folder tidak ada atau pemantau tidak bisa dipasang.
+/// Opens a folder to watch. Fails when it doesn't exist or can't be watched.
 fn fs_watch_open(w: &mut FsWatch, path: &str, subtree: bool) -> bool {
     w.clear();
     w.subtree = subtree;
-    // SAFETY: CreateEventW tanpa atribut keamanan dan tanpa nama; hasilnya diperiksa.
+    // SAFETY: CreateEventW without security attributes and name; the result is checked.
     w.ov.hEvent = match unsafe { CreateEventW(None, true, false, PCWSTR::null()) } {
         Ok(h) => h,
         Err(_) => return false,
     };
     let wpath = to_wide_z(path);
-    // SAFETY: wpath berakhir NUL dan hidup selama panggilan.
+    // SAFETY: wpath ends with a NUL and lives during the call.
     let dir = unsafe {
         CreateFileW(
             pcw(&wpath),
@@ -330,14 +328,14 @@ fn fs_watch_open(w: &mut FsWatch, path: &str, subtree: bool) -> bool {
     true
 }
 
-// ---- Jatuh tempo indeks (:159-192) ----
+// ---- When the index is due ----
 
-/// Jatuh tempo awal (`FsInitDue`, :160). Indeks belum ada: bangun segera. Indeks lebih tua dari 10 menit:
-/// bangun setelah FS_STARTBUILD_MS. Selain itu dianggap segar.
+/// When the first build is due. No index yet: right away. Older than 10 minutes: after FS_STARTBUILD_MS. Otherwise it
+/// is fresh.
 fn fs_init_due() {
     let now = fs_now_ms();
     let idx = fs_cfg_lock().idx_path.clone();
-    // Setara GetFileAttributesExW: waktu tulis terakhir berkas indeks.
+    // When the index file was last written.
     let mtime = std::fs::metadata(&idx).ok().and_then(|m| m.modified().ok());
     let Some(mtime) = mtime else {
         FS_DIRTY.set(true);
@@ -345,7 +343,7 @@ fn fs_init_due() {
         FS_DUE_AT.store(now, Ordering::Relaxed);
         return;
     };
-    // Waktu tulis di masa depan dihitung usia 0, seperti `nowFt > ft ? ... : 0` di C++.
+    // A time in the future counts as age 0.
     let age_ms = std::time::SystemTime::now()
         .duration_since(mtime)
         .map(|d| d.as_millis() as u64)
@@ -359,7 +357,7 @@ fn fs_init_due() {
     }
 }
 
-/// Catat perubahan pada waktu `now` (`FsMarkDirty`, :183). Jatuh tempo = min(tenang 30 detik, perubahan pertama + 5 menit).
+/// Notes a change at time `now`. Due = min(30 quiet seconds, first change + 5 minutes).
 fn fs_mark_dirty(now: u64) {
     if !FS_DIRTY.get() {
         FS_DIRTY.set(true);
@@ -370,13 +368,12 @@ fn fs_mark_dirty(now: u64) {
     FS_DUE_AT.store(quiet.min(cap), Ordering::Relaxed);
 }
 
-/// Pengganti HasOverlappedIoCompleted (makro winbase.h): Internal != STATUS_PENDING (0x103).
+/// Is the overlapped operation done? (Internal != STATUS_PENDING, 0x103)
 fn fs_overlapped_done(ov: &OVERLAPPED) -> bool {
     ov.Internal != 0x103
 }
 
-/// Memeriksa pemantau yang sudah selesai (`FsPollWatchers`, :195). Tiap perubahan menandai indeks kotor,
-/// lalu pemantau dipasang ulang.
+/// Looks at the watchers that finished. Every change marks the index as old, then the watcher is armed again.
 fn fs_poll_watchers() {
     let mut watches = fs_watch_lock();
     for slot in watches.iter_mut() {
@@ -385,44 +382,43 @@ fn fs_poll_watchers() {
             continue;
         }
         let ev = w.ov.hEvent;
-        // SAFETY: ev adalah event pemantau yang dibuat fs_watch_open.
+        // SAFETY: ev is the watcher's event, made by fs_watch_open.
         if unsafe { WaitForSingleObject(ev, 0) }.0 != WAIT_OBJECT_0.0 {
             continue;
         }
         if !fs_overlapped_done(&w.ov) {
-            // Event tersinyal tetapi I/O belum selesai: jangan pasang ulang (IRP akan menumpuk).
-            // SAFETY: ev adalah handel event yang valid.
+            // The event is set but the request isn't done: don't arm it again (requests would pile up). SAFETY: ev is
+            // a valid event handle.
             let _ = unsafe { ResetEvent(ev) };
             if !fs_overlapped_done(&w.ov) {
                 continue;
             }
         }
         let mut got: u32 = 0;
-        // SAFETY: dir dan ov adalah operasi overlapped yang dipasang fs_watch_arm; wait = FALSE.
+        // SAFETY: dir and ov belong to the overlapped operation of fs_watch_arm; wait = FALSE.
         let code = unsafe { GetOverlappedResult(w.dir, &w.ov, &mut got, false) }
             .err()
             .map(|e| e.code());
         if code == Some(HRESULT::from_win32(ERROR_IO_INCOMPLETE.0)) {
-            continue; // pertahanan tambahan: masih menunggu
+            continue; // extra safety: still waiting
         }
         w.armed = false;
-        // Isi buffer diabaikan: selesai (atau meluap) berarti ada perubahan.
+        // The buffer's content doesn't matter: done (or overflowed) means that something changed.
         fs_mark_dirty(fs_now_ms());
-        let galat = matches!(code, Some(c) if c != HRESULT::from_win32(ERROR_NOTIFY_ENUM_DIR.0));
-        if galat {
-            fs_watch_close(w); // galat lain: lepas, jangan berputar
+        let failed = matches!(code, Some(c) if c != HRESULT::from_win32(ERROR_NOTIFY_ENUM_DIR.0));
+        if failed {
+            fs_watch_close(w); // another error: drop it, don't spin
             continue;
         }
         if !fs_watch_arm(w) {
-            fs_watch_close(w); // gagal pasang ulang: lepas pemantau ini saja
+            fs_watch_close(w); // couldn't arm it again: drop only this watcher
         }
     }
 }
 
-/// Membangun indeks ke files.idx.new (hanya thread pembangun, `FsBuildIndex`, :217).
-/// Bila berhasil, pencari diminta menukar indeks.
+/// Builds the index in files.idx.new (builder thread only). On success the search thread is asked to switch over.
 fn fs_build_index() {
-    fs_poll_watchers(); // pemantau dipasang ulang dulu: perubahan selama pembangunan tertangkap putaran berikutnya
+    fs_poll_watchers(); // arm the watchers first: changes made during the build are caught in the next round
     FS_DIRTY.set(false);
     FS_BUILDING.store(1, Ordering::SeqCst);
     let mut st = W12FxBuildStats::default();
@@ -436,10 +432,10 @@ fn fs_build_index() {
     FS_BUILDING.store(0, Ordering::SeqCst);
     if ok {
         FS_SWAP.store(1, Ordering::SeqCst);
-        // SAFETY: FS_QUERY_EV dibuat fs_start; SetEvent hanya membangunkan thread pencari.
+        // SAFETY: FS_QUERY_EV was made by fs_start; SetEvent only wakes the search thread.
         let _ = unsafe { SetEvent(FS_QUERY_EV.get()) };
     } else if FS_CANCEL.load(Ordering::SeqCst) == 0 {
-        // Gagal (bukan dibatalkan): coba lagi nanti.
+        // Failed (not cancelled): try again later.
         let now = fs_now_ms();
         FS_DIRTY.set(true);
         FS_FIRST_CHG.store(now, Ordering::Relaxed);
@@ -447,14 +443,13 @@ fn fs_build_index() {
     }
 }
 
-/// Thread pembangun (`FsBuildThread`, :238). Menunggu jatuh tempo atau perubahan, lalu membangun indeks.
-/// Keluar saat FS_QUIT diset.
+/// The builder thread. Waits until the index is due or something changed, then builds it. Ends when FS_QUIT is set.
 unsafe extern "system" fn fs_build_thread(_param: *mut c_void) -> u32 {
-    // SAFETY: GetCurrentThread mengembalikan pseudo-handle; SetThreadPriority hanya mengubah thread ini.
+    // SAFETY: GetCurrentThread gives a pseudo handle; SetThreadPriority only changes this thread.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
     loop {
         let quit = FS_QUIT.get();
-        // SAFETY: quit adalah event manual-reset yang dibuat fs_start.
+        // SAFETY: quit is a manual-reset event made by fs_start.
         if unsafe { WaitForSingleObject(quit, 0) }.0 == WAIT_OBJECT_0.0 {
             break;
         }
@@ -463,7 +458,7 @@ unsafe extern "system" fn fs_build_thread(_param: *mut c_void) -> u32 {
             fs_build_index();
             continue;
         }
-        // Susun daftar handel tanpa memegang kunci FS_WATCH saat menunggu. Indeks 0 selalu quit.
+        // Collect the handles without holding the FS_WATCH lock while waiting. Index 0 is always quit.
         let mut hs: Vec<HANDLE> = vec![quit];
         {
             let watches = fs_watch_lock();
@@ -478,7 +473,7 @@ unsafe extern "system" fn fs_build_thread(_param: *mut c_void) -> u32 {
         } else {
             INFINITE
         };
-        // SAFETY: hs berisi handel event yang hidup selama thread berjalan.
+        // SAFETY: hs holds event handles that live as long as the thread.
         let r = unsafe { WaitForMultipleObjects(&hs, false, wait) }.0;
         if r == WAIT_OBJECT_0.0 || r == WAIT_FAILED.0 {
             break;
@@ -491,19 +486,18 @@ unsafe extern "system" fn fs_build_thread(_param: *mut c_void) -> u32 {
     0
 }
 
-/// Membuang hasil terakhir milik UI (`FsClearHits`, :263). Hanya dipanggil dari thread UI.
+/// Drops the UI's last results. Only called on the UI thread.
 pub fn fs_clear_hits() {
     let p = FS_RES.get();
     FS_RES.set(std::ptr::null_mut());
     if !p.is_null() {
-        // SAFETY: p dibuat fs_alloc_result dengan alloc_zeroed(Layout::new::<FsResult>()) dan
-        // kepemilikannya ada di sini; Box::from_raw membebaskannya dengan layout yang sama.
+        // SAFETY: p was made by fs_alloc_result with alloc_zeroed(Layout::new::<FsResult>()) and is owned here;
+        // Box::from_raw frees it with the same layout.
         drop(unsafe { Box::from_raw(p) });
     }
 }
 
-/// Mengirim kueri ke thread pencari (`FsQuery`, :270). Tiap pemanggilan menaikkan generasi;
-/// kueri kosong membuang hasil lama.
+/// Sends a query to the search thread. Every call raises the generation; an empty query drops the old results.
 pub fn fs_query(q: &str, cap: i32) {
     if !FS_RUNNING.get() {
         if q.is_empty() {
@@ -524,17 +518,17 @@ pub fn fs_query(q: &str, cap: i32) {
     if q.is_empty() {
         fs_clear_hits();
     }
-    // SAFETY: FS_QUERY_EV dibuat fs_start; SetEvent hanya membangunkan thread pencari.
+    // SAFETY: FS_QUERY_EV was made by fs_start; SetEvent only wakes the search thread.
     let _ = unsafe { SetEvent(FS_QUERY_EV.get()) };
 }
 
-/// true bila indeks belum bisa dicari atau sedang dibangun (`FsIndexing`, :285).
+/// true when the index can't be searched yet or is being built.
 pub fn fs_indexing() -> bool {
     FS_HAVE_VIEW.load(Ordering::SeqCst) == 0 || FS_BUILDING.load(Ordering::SeqCst) != 0
 }
 
-/// Menentukan files.idx dan files.idx.new di %LOCALAPPDATA%\AetherRSShell (`FsInitPaths`, :291).
-/// Folder dibuat bila belum ada.
+/// Sets the paths of files.idx and files.idx.new in %LOCALAPPDATA%\AetherRSShell. The folder is made when it is
+/// missing.
 fn fs_init_paths() -> bool {
     let Some(lad) = fs_env("LOCALAPPDATA") else {
         return false;
@@ -542,7 +536,7 @@ fn fs_init_paths() -> bool {
     let Some(dir) = fs_cat(&lad, "\\AetherRSShell") else {
         return false;
     };
-    let _ = std::fs::create_dir(&dir); // gagal bila sudah ada: diabaikan
+    let _ = std::fs::create_dir(&dir); // fails when it exists already, which is fine
     match (fs_cat(&dir, "\\files.idx"), fs_cat(&dir, "\\files.idx.new")) {
         (Some(idx), Some(new)) => {
             let mut cfg = fs_cfg_lock();
@@ -554,17 +548,16 @@ fn fs_init_paths() -> bool {
     }
 }
 
-/// Membaca PWSTR milik COM menjadi String, lalu membebaskannya dengan CoTaskMemFree.
+/// Reads a PWSTR that belongs to COM into a String, then frees it with CoTaskMemFree.
 fn fs_take_pwstr(p: PWSTR) -> String {
-    // SAFETY: p adalah string wide berakhir NUL yang dikembalikan SHGetKnownFolderPath.
+    // SAFETY: p is a wide string with NUL from SHGetKnownFolderPath.
     let s = unsafe { p.to_string() }.unwrap_or_default();
-    // SAFETY: p dialokasikan COM dan dibebaskan tepat sekali di sini.
+    // SAFETY: COM allocated p, and it is freed exactly once, here.
     unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
     s
 }
 
-/// Mengisi akar pemindaian, profil, dan folder Recent (`FsRoots`, :302). Dipanggil dari fs_start
-/// sebelum thread berjalan.
+/// Fills in the folders to scan, the profile and the Recent folder. Called by fs_start before the threads run.
 fn fs_roots() {
     let folders = [
         &FOLDERID_Desktop,
@@ -576,10 +569,10 @@ fn fs_roots() {
     ];
     let mut roots: Vec<String> = Vec::new();
     for rfid in folders {
-        // SAFETY: rfid menunjuk GUID konstanta; dwflags 0; token None (token pengguna saat ini).
+        // SAFETY: rfid points to a constant GUID; flags 0; no token (the current user).
         if let Ok(p) = unsafe { SHGetKnownFolderPath(rfid, KNOWN_FOLDER_FLAG(0), None) } {
             let s = fs_take_pwstr(p);
-            // FsCopy gagal bila terpotong: entri seperti itu tidak dimasukkan.
+            // A path that would be cut is left out.
             if fs_len16(&s) < FS_PATH as usize {
                 roots.push(s);
             }
@@ -602,7 +595,7 @@ fn fs_roots() {
     cfg.recent_dir = recent;
 }
 
-/// Menyiapkan 33 slot ikon bila belum ada. C++ memakai global nol; di Rust slot dibuat saat start.
+/// Makes the 33 icon slots when they don't exist yet.
 fn fs_icon_ensure() {
     {
         let mut v = FS_ICON.borrow_mut();
@@ -627,8 +620,8 @@ fn fs_icon_ensure() {
     }
 }
 
-/// Menyalakan indeks file (`FsStart`, :327): jalur, akar, pemantau, lalu dua thread. Idempoten.
-/// Bila gagal membuat handel atau thread, fs_stop dipanggil.
+/// Starts the file index: paths, folders, watchers, then two threads. Calling it again does nothing. When a handle or
+/// thread can't be made, fs_stop is called.
 pub fn fs_start() {
     if FS_RUNNING.get() {
         return;
@@ -641,9 +634,9 @@ pub fn fs_start() {
     FS_SWAP.store(0, Ordering::SeqCst);
     FS_HAVE_VIEW.store(0, Ordering::SeqCst);
     FS_BUILDING.store(0, Ordering::SeqCst);
-    // Sebelum handel dibuat: fs_stop bisa membersihkan bila langkah berikutnya gagal.
+    // Before any handle is made: fs_stop can clean up when a later step fails.
     FS_RUNNING.set(true);
-    // SAFETY: CreateEventW tanpa atribut keamanan dan tanpa nama; kegagalan dijadikan handel nol.
+    // SAFETY: CreateEventW without security attributes and name; a failure becomes a null handle.
     let quit = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.unwrap_or(fs_null());
     let qev = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.unwrap_or(fs_null());
     FS_QUIT.set(quit);
@@ -671,7 +664,7 @@ pub fn fs_start() {
         }
     }
     fs_init_due();
-    // SAFETY: fungsi thread punya signature LPTHREAD_START_ROUTINE; lpparameter None.
+    // SAFETY: the thread function has the signature LPTHREAD_START_ROUTINE; lpparameter is None.
     let th_build = unsafe {
         CreateThread(None, 0, Some(fs_build_thread), None, THREAD_CREATION_FLAGS(0), None)
     }
@@ -686,8 +679,8 @@ pub fn fs_start() {
     }
 }
 
-/// Menghentikan indeks (`FsStop`, :353): batalkan pembangunan, minta thread keluar, lalu lepas sumbernya.
-/// Dipanggil dari thread UI. Bila thread belum keluar dalam 2 detik, sumber tidak dilepas.
+/// Stops the index: cancel the build, ask the threads to end, then free everything. Called on the UI thread. When a
+/// thread hasn't ended within 2 seconds, nothing is freed.
 pub fn fs_stop() {
     if !FS_RUNNING.get() {
         return;
@@ -695,29 +688,29 @@ pub fn fs_stop() {
     FS_CANCEL.store(1, Ordering::SeqCst);
     let quit = FS_QUIT.get();
     if !quit.0.is_null() {
-        // SAFETY: quit adalah event yang dibuat fs_start.
+        // SAFETY: quit is the event made by fs_start.
         let _ = unsafe { SetEvent(quit) };
     }
     {
         let _cs = fs_query_lock();
-        FS_GEN.set(FS_GEN.get() + 1); // hasil yang masih terbang menjadi basi
+        FS_GEN.set(FS_GEN.get() + 1); // results still on their way become old
     }
     let threads = FS_THREADS.get();
     let mut alive = false;
     for th in threads {
         if !th.0.is_null() {
-            // SAFETY: th adalah handel thread yang dibuat fs_start.
+            // SAFETY: th is a thread handle made by fs_start.
             if unsafe { WaitForSingleObject(th, 2000) }.0 != WAIT_OBJECT_0.0 {
                 alive = true;
             }
         }
     }
     if alive {
-        return; // thread belum keluar: sumbernya masih dipakai, jangan dilepas sekarang
+        return; // the thread hasn't ended: it still uses its data, so don't free it now
     }
     for th in threads {
         if !th.0.is_null() {
-            // SAFETY: th adalah handel thread yang belum ditutup.
+            // SAFETY: th is a thread handle that isn't closed yet.
             let _ = unsafe { CloseHandle(th) };
         }
     }
@@ -731,21 +724,21 @@ pub fn fs_stop() {
     let qev = FS_QUERY_EV.get();
     for h in [quit, qev] {
         if !h.0.is_null() {
-            // SAFETY: h adalah handel event yang dibuat fs_start.
+            // SAFETY: h is an event handle made by fs_start.
             let _ = unsafe { CloseHandle(h) };
         }
     }
     FS_QUIT.set(fs_null());
     FS_QUERY_EV.set(fs_null());
-    // DeleteCriticalSection tidak diperlukan: FS_CS adalah Mutex statis.
+    // FS_CS is a static Mutex, so there is nothing to delete.
     fs_icon_free_all();
     fs_clear_hits();
     FS_RUNNING.set(false);
 }
 
-// ---- Bagian 3: pencarian dan penerimaan hasil (w12filesearch.inc:76-83, 381-534) ----
+// ---- Searching and taking results ----
 
-/// FsCopy (:76-83): salin sumber ke dst sampai cap-1 unit lalu NUL. false bila sumber terpotong.
+/// Copies the source to dst, up to cap-1 units, then a NUL. false when it was cut.
 fn fs_copy(dst: &mut [u16], src: &[u16]) -> bool {
     if dst.is_empty() {
         return false;
@@ -758,21 +751,21 @@ fn fs_copy(dst: &mut [u16], src: &[u16]) -> bool {
     end <= cap
 }
 
-/// Alokasi FsResult bernilai nol (`malloc` + `memset` di C++). Null bila alokasi gagal.
+/// Allocates a zeroed FsResult. Null when there is no memory.
 fn fs_alloc_result() -> *mut FsResult {
-    // SAFETY: FsResult hanya berisi bilangan bulat dan array bilangan bulat, sehingga pola bit nol valid.
+    // SAFETY: FsResult only holds integers and arrays of integers, so all zero bits are valid.
     unsafe { std::alloc::alloc_zeroed(std::alloc::Layout::new::<FsResult>()) as *mut FsResult }
 }
 
-/// Membebaskan FsResult dari fs_alloc_result (`free`, :391, :395, :500). Null diabaikan.
+/// Frees an FsResult from fs_alloc_result. Null is ignored.
 fn fs_free_result(p: *mut FsResult) {
     if !p.is_null() {
-        // SAFETY: p dialokasikan fs_alloc_result dengan layout FsResult dan belum dibebaskan.
+        // SAFETY: p was allocated by fs_alloc_result with FsResult's layout and hasn't been freed.
         drop(unsafe { Box::from_raw(p) });
     }
 }
 
-/// Tampilan indeks kosong (`W12FxView v = {}` di C++, :507).
+/// An empty view of the index.
 fn fs_view_empty() -> W12FxView {
     W12FxView {
         file: fs_null(),
@@ -783,16 +776,16 @@ fn fs_view_empty() -> W12FxView {
     }
 }
 
-/// Entri ke-i pada tampilan (`v->e[i]`). i berasal dari hasil pencarian indeks yang sedang terbuka.
+/// Entry i of the view. i comes from a search in the index that is open.
 fn fs_entry(v: &W12FxView, i: u32) -> W12FxEntry {
-    // SAFETY: v.e menunjuk tabel entri selama view terbuka, dan i selalu di dalam batas tabel.
+    // SAFETY: v.e points to the table of entries while the view is open, and i is always inside it.
     unsafe { *v.e.add(i as usize) }
 }
 
-/// Potongan pool sepanjang len unit mulai off (`v->pool + off`).
+/// A piece of the pool: len units from off.
 fn fs_pool(v: &W12FxView, off: u32, len: usize) -> &[u16] {
-    // SAFETY: nama dan bentuk huruf kecilnya disimpan di pool (model.rs:349-353), sehingga off + len
-    // berada di dalam pool yang dipetakan selama view terbuka.
+    // SAFETY: a name and its lower-case form are stored in the pool, so off + len is inside the mapped pool while the
+    // view is open.
     unsafe { std::slice::from_raw_parts(v.pool.add(off as usize), len) }
 }
 
@@ -800,12 +793,12 @@ fn fs_flags_of(v: &W12FxView, idx: i32) -> u32 {
     u32::from(fs_entry(v, idx as u32).flags)
 }
 
-/// FsIsFile (:412): FILE biasa, bukan folder dan bukan entri Recent.
+/// A plain FILE, not a folder and not an entry of Recent.
 fn fs_is_file(flags: u32) -> bool {
     (flags & (W12FX_DIR | W12FX_RECENT)) == 0
 }
 
-/// FsSameName (:399): dua entri dengan nama huruf kecil yang sama.
+/// Two entries with the same lower-case name.
 fn fs_same_name(v: &W12FxView, a: u32, b: u32) -> bool {
     let ea = fs_entry(v, a);
     let eb = fs_entry(v, b);
@@ -816,7 +809,7 @@ fn fs_same_name(v: &W12FxView, a: u32, b: u32) -> bool {
     fs_pool(v, ea.lower, n) == fs_pool(v, eb.lower, n)
 }
 
-/// FsBuildHits (:418): menyusun baris hasil untuk UI (nama, subjudul, jalur, flags).
+/// Builds the result rows for the UI (name, second line, path, flags).
 fn fs_build_hits(v: &W12FxView, h: &[W12SearchHit], res: &mut FsResult) {
     let profile = fs_cfg_lock().profile.clone();
     for (row, hit) in h.iter().enumerate() {
@@ -837,14 +830,13 @@ fn fs_build_hits(v: &W12FxView, h: &[W12SearchHit], res: &mut FsResult) {
         }
         res.flags[row] = u32::from(e.flags);
         res.hit[row] = *hit;
-        // ref kini indeks baris di FsResult, bukan indeks entri
+        // ref is now the row in FsResult, not the index of the entry
         res.hit[row].reference = row as i32;
     }
 }
 
-/// FsRankInto (:441): FILE yang namanya sama dengan entri Recent naik FS_RECENT_BONUS; entri Recent
-/// yang pasangan FILE-nya ada di hasil dibuang. Hasil diurutkan score turun, lalu order naik.
-/// Mengembalikan jumlah hasil yang tersisa.
+/// A FILE with the same name as an entry in Recent gets FS_RECENT_BONUS; the Recent entry is then dropped. Sorted by
+/// score (highest first), then by order. Gives the number of results left.
 fn fs_rank_into(v: &W12FxView, h: &mut [W12SearchHit]) -> usize {
     let n = h.len();
     for i in 0..n {
@@ -860,7 +852,7 @@ fn fs_rank_into(v: &W12FxView, h: &mut [W12SearchHit]) -> usize {
             }
         }
     }
-    // FS_MAXHITS (20) adalah batas tmp di fs_search_once, sehingga n tidak pernah melebihi ukuran ini.
+    // FS_MAXHITS (20) is the limit in fs_search_once, so n is never larger.
     let mut dropped = [false; FS_MAXHITS as usize];
     for i in 0..n {
         let ai = h[i].reference as u32;
@@ -880,11 +872,11 @@ fn fs_rank_into(v: &W12FxView, h: &mut [W12SearchHit]) -> usize {
     let mut m = 0usize;
     for i in 0..n {
         if !dropped[i] {
-            h[m] = h[i]; // m selalu <= i, jadi aman ditulis di tempat
+            h[m] = h[i]; // m is always <= i, so writing in place is safe
             m += 1;
         }
     }
-    // Insertion sort: score turun, lalu order naik (sama dengan C++ :466-474).
+    // Insertion sort: highest score first, then by order.
     for i in 1..m {
         let x = h[i];
         let mut j = i;
@@ -899,8 +891,8 @@ fn fs_rank_into(v: &W12FxView, h: &mut [W12SearchHit]) -> usize {
     m
 }
 
-/// FsSearchOnce (:480): menjalankan satu kueri pada indeks terbuka dan mengirim hasil ke UI lewat
-/// PostMessage WM_W12_FXHITS. Hasil basi (generasi sudah berganti) dibuang di sini.
+/// Runs one query on the open index and sends the results to the UI with WM_W12_FXHITS. Old results (the generation
+/// changed) are dropped here.
 fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
     let mut sq = W12SearchQuery::default();
     w12_search_make_query(q, &mut sq);
@@ -916,8 +908,8 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
     if res.is_null() {
         return;
     }
-    // SAFETY: res adalah FsResult nol yang baru dialokasikan dan hanya dipegang di sini
-    // sampai PostMessageW berhasil (kepemilikan lalu berpindah ke UI lewat LPARAM).
+    // SAFETY: res is a new, zeroed FsResult held only here until PostMessageW succeeds (then the UI owns it through
+    // LPARAM).
     let r = unsafe { &mut *res };
     r.r#gen = gen;
     r.n = n as i32;
@@ -927,7 +919,7 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
         FS_GEN.get() == gen
     };
     let posted = if fresh {
-        // SAFETY: MSG adalah jendela UI yang dibuat shell; LPARAM berisi pointer yang baru dibuat di atas.
+        // SAFETY: MSG is the shell's UI window; LPARAM holds the pointer made above.
         let sent = unsafe {
             PostMessageW(Some(MSG.get()), WM_W12_FXHITS, WPARAM(gen as usize), LPARAM(res as isize))
         };
@@ -940,8 +932,8 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
     }
 }
 
-/// Thread pencari (`FsSearchThread`, :505): membuka indeks, menukarnya bila pembangun sudah siap,
-/// lalu menjawab kueri terbaru. Keluar saat FS_QUIT diset (atau WAIT gagal).
+/// The search thread: opens the index, switches to a new one when the builder is done, and answers the latest query.
+/// Ends when FS_QUIT is set (or the wait fails).
 unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
     let (idx, new_path_str) = {
         let cfg = fs_cfg_lock();
@@ -952,7 +944,7 @@ unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
     FS_HAVE_VIEW.store(i32::from(open), Ordering::SeqCst);
     loop {
         let hs = [FS_QUIT.get(), FS_QUERY_EV.get()];
-        // SAFETY: hs berisi dua event yang dibuat fs_start; fs_stop menutupnya hanya setelah thread ini keluar.
+        // SAFETY: hs holds two events made by fs_start; fs_stop closes them only after this thread ended.
         let wait = unsafe { WaitForMultipleObjects(&hs, false, INFINITE) };
         if wait.0 != WAIT_OBJECT_0.0 + 1 {
             break;
@@ -964,8 +956,7 @@ unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
             FS_HAVE_VIEW.store(0, Ordering::SeqCst);
             let new_path = to_wide_z(&new_path_str);
             let idx_wide = to_wide_z(&idx);
-            // SAFETY: kedua buffer hidup sampai panggilan selesai. Kegagalan dibiarkan seperti C++ (:517):
-            // files.idx.new ditinggal.
+            // SAFETY: both buffers live during the call. A failure is left alone: files.idx.new stays.
             let _ = unsafe {
                 MoveFileExW(pcw(&new_path), pcw(&idx_wide), MOVEFILE_REPLACE_EXISTING)
             };
@@ -976,7 +967,7 @@ unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
             let qs = fs_query_lock();
             (qs.q.clone(), qs.cap, FS_GEN.get())
         };
-        // C++ memeriksa qbuf[0] (:527): kueri kosong atau berawal NUL tidak dicari.
+        // An empty query, or one that starts with a NUL, isn't searched.
         if open && !q.is_empty() && !q.starts_with('\0') {
             fs_search_once(&v, &q, cap, gen);
         }
@@ -988,11 +979,9 @@ unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
     0
 }
 
-/// FsAcceptHits (:381): dipanggil UI pada WM_W12_FXHITS. true bila hasil milik kueri terbaru dan
-/// menggantikan FS_RES; selain itu hasil dibebaskan.
-///
-/// # Safety
-/// `res` harus berasal dari fs_search_once (lewat LPARAM WM_W12_FXHITS) dan belum dibebaskan.
+/// The UI calls this on WM_W12_FXHITS. true when the results belong to the latest query and replaced FS_RES;
+/// otherwise they are freed.
+/// # Safety `res` has to come from fs_search_once (through the LPARAM of WM_W12_FXHITS) and must not have been freed.
 pub unsafe fn fs_accept_hits(gen: i32, res: *mut FsResult) -> bool {
     if res.is_null() {
         return false;
@@ -1013,9 +1002,9 @@ pub unsafe fn fs_accept_hits(gen: i32, res: *mut FsResult) -> bool {
     true
 }
 
-// ---- Bagian 4: kunci dan ikon hasil (w12filesearch.inc:534-634) ----
+// ---- Keys and icons of results ----
 
-/// ASCII A-Z menjadi a-z. Pengganti `_wcsicmp` untuk ".lnk" (:593) dan kunci ekstensi (:547).
+/// ASCII A-Z to a-z, for ".lnk" and extension keys.
 fn fs_ascii_lower(c: u16) -> u16 {
     if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) {
         c + 32
@@ -1024,13 +1013,13 @@ fn fs_ascii_lower(c: u16) -> u16 {
     }
 }
 
-/// FsExtKey (:536): kunci ikon = ekstensi setelah titik terakhir (separator mereset), huruf A-Z jadi a-z,
-/// maksimal 15 unit. Kosong bila tanpa ekstensi.
+/// The icon key = the extension after the last dot (a separator starts over), A-Z to a-z, at most 15 units. Empty
+/// without an extension.
 fn fs_ext_key(path: &[u16]) -> String {
     let mut dot: Option<usize> = None;
     for (i, &c) in path.iter().enumerate() {
         if c == u16::from(b'\\') || c == u16::from(b'/') {
-            dot = None; // titik sebelum separator bukan ekstensi
+            dot = None; // a dot before a separator is not an extension
         } else if c == u16::from(b'.') {
             dot = Some(i);
         }
@@ -1039,7 +1028,7 @@ fn fs_ext_key(path: &[u16]) -> String {
     if let Some(d) = dot {
         for &c in path[d + 1..].iter().take(15) {
             if c == 0 {
-                break; // C++ berhenti di NUL (:545)
+                break; // stop at a NUL
             }
             key.push(fs_ascii_lower(c));
         }
@@ -1047,19 +1036,19 @@ fn fs_ext_key(path: &[u16]) -> String {
     String::from_utf16_lossy(&key)
 }
 
-/// FsKeyEq (:555): dua kunci sama bila isinya sama.
+/// Two keys are the same when their content is.
 fn fs_key_eq(a: &str, b: &str) -> bool {
     a == b
 }
 
-/// FsIconSrc (:562): sumber ikon sistem untuk ekstensi (atau folder) pada ukuran px. Memakai atribut
-/// saja, sehingga berkas tidak perlu ada. px <= 32 memakai daftar ikon 32 px, selain itu 48 px.
+/// The system's icon for an extension (or folder) at px. Only attributes are used, so the file doesn't have to exist.
+/// px <= 32 uses the 32 px image list, otherwise the 48 px one.
 fn fs_icon_src(path: &str, folder: bool, px: i32) -> Option<IWICBitmapSource> {
-    // SAFETY: SHFILEINFOW hanya berisi bilangan bulat dan array, sehingga pola bit nol valid (`= {}` di C++).
+    // SAFETY: SHFILEINFOW only holds integers and arrays, so all zero bits are valid.
     let mut sfi: SHFILEINFOW = unsafe { std::mem::zeroed() };
     let wide = to_wide_z(path);
     let attr = if folder { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-    // SAFETY: wide hidup sampai panggilan selesai; sfi adalah buffer keluaran yang valid.
+    // SAFETY: wide lives during the call; sfi is a valid output buffer.
     let got = unsafe {
         SHGetFileInfoW(
             pcw(&wide),
@@ -1073,30 +1062,29 @@ fn fs_icon_src(path: &str, folder: bool, px: i32) -> Option<IWICBitmapSource> {
         return None;
     }
     let list: i32 = if px <= 32 { SHIL_LARGE as i32 } else { SHIL_EXTRALARGE as i32 };
-    // SAFETY: SHGetImageList mengembalikan IImageList yang sudah di-AddRef; Drop melepasnya (C++ :576 Release).
+    // SAFETY: SHGetImageList gives an IImageList with a reference of ours; dropping it releases that.
     let il: IImageList = unsafe { SHGetImageList::<IImageList>(list) }.ok()?;
-    // SAFETY: il valid; sfi.iIcon diisi SHGetFileInfoW di atas.
+    // SAFETY: il is valid; SHGetFileInfoW filled in sfi.iIcon above.
     let hi = unsafe { il.GetIcon(sfi.iIcon, ILD_TRANSPARENT.0) }.ok()?;
     if hi.0.is_null() {
         return None;
     }
     let src = icon_from_hicon(hi, px);
-    // SAFETY: hi dibuat GetIcon dan tidak dipakai lagi; IconFromHICON tidak menghancurkannya (C++ :573-574).
+    // SAFETY: hi was made by GetIcon and is no longer used; IconFromHICON doesn't destroy it.
     let _ = unsafe { DestroyIcon(hi) };
     src
 }
 
-/// FsIcon (:583): ikon untuk satu baris hasil. Folder memakai FS_FOLDER_SLOT; file memakai slot per
-/// ekstensi (32 slot). Entri Recent memakai ekstensi targetnya (".lnk" dibuang). None bila tak ada ikon
-/// atau slot penuh; pemanggil lalu menggambar ikon generik. Hanya dipanggil dari thread UI.
-/// Deviasi: mengembalikan clone IWICBitmapSource (AddRef), bukan pointer ke cache `Icon*`.
+/// The icon of one result. Folders use FS_FOLDER_SLOT; files use one slot per extension (32 slots). Entries of Recent
+/// use their target's extension (without ".lnk"). None when there is no icon or no slot is free; the caller then
+/// draws a generic one. UI thread only.
 pub fn fs_icon(path: &str, flags: u32, px: i32) -> Option<IWICBitmapSource> {
     fs_icon_ensure();
     if px != FS_ICON_PX.get() {
         fs_icon_free_all();
         FS_ICON_PX.set(px);
     }
-    // FsCopy(buf, FS_PATH, path) gagal bila sumber tidak muat (:590): cap-1 unit maksimum.
+    // a path that doesn't fit (cap-1 units) has no icon.
     if fs_len16(path) >= FS_PATH as usize {
         return None;
     }
@@ -1131,7 +1119,7 @@ pub fn fs_icon(path: &str, flags: u32, px: i32) -> Option<IWICBitmapSource> {
     let mut keys = FS_ICON_KEY.borrow_mut();
     for i in 0..FS_FOLDER_SLOT {
         if used[i] && fs_key_eq(&keys[i], &key) {
-            // kegagalan ikon ikut di-cache agar tidak dicoba ulang (:610)
+            // a missing icon is remembered too, so that it isn't tried again
             return icon[i].src.clone();
         }
     }
@@ -1140,15 +1128,15 @@ pub fn fs_icon(path: &str, flags: u32, px: i32) -> Option<IWICBitmapSource> {
             continue;
         }
         used[i] = true;
-        keys[i] = key.clone(); // FsCopy(g_fsIconKey[i], 16, key) (:616): key <= 15 unit
+        keys[i] = key.clone(); // FsCopy(g_fsIconKey[i], 16, key): key <= 15 unit
         icon[i] = Icon::default();
         icon[i].src = fs_icon_src(&full, false, px);
         return icon[i].src.clone();
     }
-    None // slot ekstensi penuh: pakai ikon generik (:621)
+    None // no slot is free: use the generic icon
 }
 
-/// FsIconFreeAll (:625): melepas semua ikon cache, saat fs_stop atau ukuran ikon berubah.
+/// Frees all icons, on fs_stop or when the icon size changes.
 pub fn fs_icon_free_all() {
     let mut icon = FS_ICON.borrow_mut();
     let mut used = FS_ICON_USED.borrow_mut();

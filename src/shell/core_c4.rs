@@ -1,5 +1,4 @@
-//! Sumber: aethershell.cpp:3961-4297 dan 4316-4530 (DockIconRect s.d. TrimWorkingSet; baris 4298-4315 = include .inc).
-//! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H03.
+//! Window events, the minimize animation, dragging icons, and the window procedure of the pills.
 use super::prelude::*;
 use std::time::Instant;
 use windows::Win32::Graphics::Dwm::{
@@ -12,9 +11,9 @@ use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
-// ---------------------------------------------------------------- hit-test ikon dok (aethershell.cpp:3961)
+// ---------------------------------------------------------------- finding a dock icon
 
-/// Sumber: `DockIconRect` (:3961). Mengisi `r` dengan kotak layar ikon dok milik jendela `w`.
+/// Fills `r` with the screen box of the dock icon of window `w`.
 pub fn dock_icon_rect(w: HWND, r: &mut RECT) -> bool {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
@@ -34,17 +33,14 @@ pub fn dock_icon_rect(w: HWND, r: &mut RECT) -> bool {
             continue;
         };
         if a.wins.contains(&w) {
-            r.left = p.x + it.x as i32;
-            r.top = p.y;
-            r.right = p.x + (it.x + it.w) as i32;
-            r.bottom = p.y + p.ht;
+            *r = super::core_c2::item_rect(it, &p);
             return true;
         }
     }
     false
 }
 
-/// Sumber: `AnimWndProc` (:3977). Jendela animasi transparan dan tidak pernah aktif.
+/// The animation's window is transparent and never active.
 pub unsafe extern "system" fn anim_wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_NCHITTEST {
         return LRESULT(HTTRANSPARENT as isize);
@@ -80,9 +76,9 @@ fn base_boost_set(on: bool) {
     }
 }
 
-/// Sumber: `MinAnimStop` (:3984).
+/// Ends the minimize animation.
 pub fn min_anim_stop() {
-    let _ = unsafe { KillTimer(Some(MSG.get()), T_MINANIM as usize) };
+    aether_core::anim::beat_end(MSG.get(), T_MINANIM as usize);
     min_boost_set(false);
     let thumb = ANIM_THUMB.get();
     if thumb != 0 {
@@ -95,20 +91,20 @@ pub fn min_anim_stop() {
     }
 }
 
-/// Sumber: `MinAnimStep` (:3991). Satu langkah animasi: thumbnail diskala dari jendela ke ikon dok.
+/// One step of the animation: the thumbnail shrinks from the window to the dock icon.
 pub fn min_anim_step() {
     if ANIM_THUMB.get() == 0 {
         min_anim_stop();
         return;
     }
-    // Selisih DWORD bersifat wrap-around, sama seperti pengurangan unsigned di C.
+    // The difference wraps around, as tick counts do.
     let elapsed = unsafe { GetTickCount64() }.saturating_sub(ANIM_START.get()) as f32;
     let t = elapsed / 300.0;
     if t >= 1.0 {
         min_anim_stop();
         return;
     }
-    // Percepatan seperti efek "scale" macOS.
+    // Speeds up like the "scale" effect of macOS.
     let e = t * t * (1.6 - 0.6 * t);
     let from = ANIM_FROM.get();
     let to = ANIM_TO.get();
@@ -130,8 +126,8 @@ pub fn min_anim_step() {
     let _ = unsafe { DwmUpdateThumbnailProperties(ANIM_THUMB.get(), &props) };
 }
 
-/// Sumber: `RaisePills` (:4014). Pil dok dan pil atas tetap di atas thumbnail animasi.
-/// Handle disalin lebih dulu agar `PILLS` tidak dipinjam saat `SetWindowPos` mengirim pesan sinkron.
+/// The dock and top pills stay above the animated thumbnail. The handles are copied first, so that `PILLS` isn't
+/// borrowed while `SetWindowPos` sends messages.
 fn raise_pills() {
     let targets: Vec<HWND> = {
         let pills = PILLS.borrow();
@@ -150,9 +146,9 @@ fn raise_pills() {
     }
 }
 
-// ---------------------------------------------------------------- alas adaptif (aethershell.cpp:4020-4118)
+// ---------------------------------------------------------------- adaptive background
 
-/// Sumber: `ZoomedOnPrimary` (:4031). Jendela maksimal yang terlihat, tidak tercloak, di monitor utama.
+/// A maximized window that is visible, not cloaked, and on the main screen.
 pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
     if w.0.is_null() {
         return false;
@@ -171,7 +167,7 @@ pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
         .is_ok()
             && cloaked != 0
         {
-            return false; // desktop virtual lain
+            return false; // another virtual desktop
         }
         let tmon = super::monitors::target_monitor().monitor;
         let center = POINT { x: (tmon.left + tmon.right) / 2, y: (tmon.top + tmon.bottom) / 2 };
@@ -179,12 +175,12 @@ pub(crate) fn zoomed_on_primary(w: HWND) -> bool {
     }
 }
 
-// ---------------------------------------------------------------- animasi minimize (aethershell.cpp:4120-4157)
+// ---------------------------------------------------------------- minimize animation
 
-/// Stempel `GetTickCount64` terakhir untuk `min_anim_start`.
+/// The last `GetTickCount64` of `min_anim_start`.
 static MIN_ANIM_LAST_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
-/// Sumber: `MinAnimStart` (:4120). Memulai animasi jendela yang diminimalkan menuju ikon dok.
+/// Starts the animation of a minimized window towards its dock icon.
 pub fn min_anim_start(w: HWND) {
     if !aether_core::anim::is_enabled() {
         return;
@@ -193,12 +189,12 @@ pub fn min_anim_start(w: HWND) {
     if aw.0.is_null() || FULLSCREEN.get() {
         return;
     }
-    // Win+D / Win+M meminimalkan banyak jendela sekaligus: animasi per jendela saling menimpa dan tampak aneh.
-    // Dilewati saat ada rentetan minimize (400 ms) atau tombol Win + D/M sedang ditekan.
+    // Win+D / Win+M minimize many windows at once; their animations would cover each other. Skipped during a series
+    // of minimizes (400 ms) or while Win + D/M is held.
     let now = unsafe { GetTickCount64() };
     let burst = now.saturating_sub(MIN_ANIM_LAST_TICK.get()) < 400;
     MIN_ANIM_LAST_TICK.set(now);
-    // GetAsyncKeyState: bit tinggi (tekan) = nilai negatif pada i16.
+    // GetAsyncKeyState: the high bit (down) is a negative i16.
     let key_down = |vk: i32| unsafe { GetAsyncKeyState(vk) } < 0;
     let win_held = key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32);
     let dm_held = key_down(b'D' as i32) || key_down(b'M' as i32);
@@ -231,10 +227,10 @@ pub fn min_anim_start(w: HWND) {
     min_anim_stop();
     let thumb = match unsafe { DwmRegisterThumbnail(aw, w) } {
         Ok(t) => t,
-        Err(_) => return, // g_thumb tetap nol (sudah di-reset oleh min_anim_stop)
+        Err(_) => return, // the thumbnail stays zero (reset by min_anim_stop)
     };
     ANIM_THUMB.set(thumb);
-    let tw = icon_size() as f32 * 1.4; // akhir: seukuran ikon, rasio jendela tetap
+    let tw = icon_size() as f32 * 1.4; // the end: as large as the icon, with the window's proportions
     let thh = tw * fh as f32 / fw as f32;
     let cx = (icon.left + icon.right) as f32 / 2.0;
     let cy = (icon.top + icon.bottom) as f32 / 2.0;
@@ -251,32 +247,32 @@ pub fn min_anim_start(w: HWND) {
     let _ = unsafe {
         SetWindowPos(aw, Some(HWND_TOPMOST), 0, 0, sw, sh, SWP_NOACTIVATE | SWP_SHOWWINDOW)
     };
-    raise_pills(); // dok tetap di atas thumbnail: naikkan ulang pil setelah g_animWnd
+    raise_pills(); // the dock stays above the thumbnail: raise the pills again
     min_anim_step();
     min_boost_set(true);
-    let _ = unsafe { SetTimer(Some(MSG.get()), T_MINANIM as usize, aether_core::anim::frame_ms(), None) };
+    aether_core::anim::beat(MSG.get(), T_MINANIM as usize);
 }
 
-// ---------------------------------------------------------------- jendela app (aethershell.cpp:4159-4243)
+// ---------------------------------------------------------------- program windows
 
-/// Pengganti `EVENT_OBJECT_UNCLOAKED` (0x8018). Konstanta ini tidak diekspor crate windows 0.61.3.
+/// `EVENT_OBJECT_UNCLOAKED` (0x8018) isn't exported by windows 0.61.3.
 const EV_OBJECT_UNCLOAKED: u32 = 0x8018;
 
-/// `IsKnownAppWindow` (C++ 4159): `h` sudah tercatat sebagai jendela salah satu aplikasi di `APPS`.
+/// Is `h` known as a window of one of the programs in `APPS`?
 pub fn is_known_app_window(h: HWND) -> bool {
     let apps = APPS.borrow();
     apps.iter().any(|a| a.wins.contains(&h))
 }
 
-/// Nama kelas jendela (`GetClassNameW`). Kosong bila gagal.
+/// The window's class name. Empty on failure.
 fn class_of(h: HWND) -> String {
     let mut buf = [0u16; 256];
     let n = unsafe { GetClassNameW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
-/// `IsNewAppWindow` (C++ 4170): jendela tingkat atas yang tampil dan layak dianggap aplikasi baru.
-/// Judul dan status cloak sengaja tidak diperiksa (lihat komentar C++ 4167-4169).
+/// a visible top-level window that counts as a new program. Title and cloaking are left out on purpose: at this
+/// moment they are often not set yet.
 pub fn is_new_app_window(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() || is_our_window(h) {
@@ -304,13 +300,13 @@ pub fn is_new_app_window(h: HWND) -> bool {
     !matches!(cls.as_str(), "Progman" | "AetherRSDesktop" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
 
-/// `PillsHideFor` (C++ 4188): sembunyikan pil atas saat jendela app baru muncul, lalu masa tenang 2,5 dtk.
+/// hides the top pills when a new program window appears, then a quiet time of 2.5 s.
 pub fn pills_hide_for() {
     if DESK_LAYER.get() {
-        return; // lapisan desktop: jendela app baru muncul di atas widget
+        return; // desktop layer: the new window opens above the widgets
     }
     pills_ensure();
-    // Kumpulkan handle dulu agar borrow PILLS tidak dipegang saat ShowWindow.
+    // Collect the handles first, so that PILLS isn't borrowed during ShowWindow.
     let mut hide: Vec<HWND> = Vec::new();
     {
         let mut pills = PILLS.borrow_mut();
@@ -855,7 +851,7 @@ fn folder_window_wanted(h: HWND) -> bool {
     cmd.is_some_and(|c| crate::files::takeover::has_arguments(&c))
 }
 
-/// `WinEventProc` (C++ 4200): hook WinEvent untuk jendela app, taskbar bawaan, dan foreground.
+/// WinEvent hook for program windows, the Windows taskbar and the foreground.
 pub unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
     ev: u32,
@@ -873,9 +869,10 @@ pub unsafe extern "system" fn win_event_proc(
     let is_win = obj == OBJID_WINDOW.0;
     if ev == EVENT_SYSTEM_MINIMIZESTART && is_win && has_h {
         min_anim_start(h);
+        super::personal::tile_soon();
     }
     if ev == EVENT_OBJECT_SHOW {
-        // Explorer menampilkan taskbar bawaan lagi: sembunyikan.
+        // Explorer shows its taskbar again: hide it.
         if has_h && is_win {
             let cls = class_of(h);
             if h == TRAY_WND.get()
@@ -905,8 +902,8 @@ pub unsafe extern "system" fn win_event_proc(
         if has_h && is_win && h == LAST_CENTERED_DLG.get().0 {
             LAST_CENTERED_DLG.set((HWND(std::ptr::null_mut()), 0));
         }
-        // Jendela app ditutup: fokus sementara ke desktop tidak menampilkan pil atas,
-        // dan jaga saudara grup snap tetap tampil (tidak tertutup jendela latar).
+        // A program window closed: the focus passes over the desktop without showing the top pills, and its partners
+        // in a snap group stay visible (not covered by a window behind).
         if has_h && is_win && is_self && is_known_app_window(h) {
             super::snap::snap_on_window_closed(h);
             super::personal::window_gone(h);
@@ -917,12 +914,15 @@ pub unsafe extern "system" fn win_event_proc(
     }
     if ev == EVENT_OBJECT_LOCATIONCHANGE {
         if is_win && is_self && has_h && h == GetForegroundWindow() {
+            if super::personal::tiling_on() && super::tiling::restored(h) {
+                super::personal::tile_soon();
+            }
             update_foreground(false);
         }
         return;
     }
     if ev == 0x000A /* EVENT_SYSTEM_MOVESIZESTART */ {
-        if is_win && has_h {
+        if is_win && has_h && !(super::personal::tiling_on() && super::tiling::drag_start(h)) {
             super::snap::snap_drag_start(h);
         }
         return;
@@ -930,16 +930,19 @@ pub unsafe extern "system" fn win_event_proc(
     if ev == EVENT_SYSTEM_MOVESIZEEND {
         if is_win && has_h {
             super::snap::snap_drag_end(h);
+            super::tiling::drag_end(h);
+            super::personal::tile_after(40);
         }
         update_foreground(false);
         return;
     }
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h {
-        // Dipulihkan lewat jalur apa pun: catatan maksimal dari dok tidak berlaku lagi.
+        // Restored in any way: the note that it was maximized no longer counts.
         take_dock_zoomed(h);
+        super::personal::tile_soon();
     }
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h && is_new_app_window(h) {
-        pills_hide_for(); // app dipulihkan dari dok
+        pills_hide_for(); // the program was restored from the dock
     }
     if ev == EVENT_SYSTEM_FOREGROUND && is_win && has_h {
         // Uploads and Open: File Explorer stands in for the Windows dialog (Settings > File Explorer).
@@ -959,19 +962,20 @@ pub unsafe extern "system" fn win_event_proc(
     }
     if ev == EV_OBJECT_UNCLOAKED {
         center_stuck_system_dialog(h);
-        // Uncloaked: hanya jendela taskbar.
+        // Uncloaked: only taskbar windows.
         if is_task_window(h) {
+            super::personal::tile_soon();
             schedule_refresh();
         }
         return;
     }
-    // Cloaked: hanya jendela yang dikenal.
+    // Cloaked: only windows we know.
     if is_known_app_window(h) {
         schedule_refresh();
     }
 }
 
-/// `OnDpi` (C++ 4244): DPI berubah, bangun ulang format, ikon, tata letak, dan posisi app bar.
+/// The DPI changed: make formats, icons, layout and app bar position again.
 pub fn on_dpi(dpi: i32) {
     if dpi <= 0 || dpi == DPI.get() {
         return;
@@ -984,7 +988,7 @@ pub fn on_dpi(dpi: i32) {
     app_bar_set_pos();
 }
 
-/// `HitItem` (C++ 4255): indeks item di pil `pi` yang memuat koordinat x klien, atau -1.
+/// the item in pill `pi` at client x, or -1.
 pub fn hit_item(pi: i32, x: i32) -> i32 {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
@@ -997,7 +1001,7 @@ pub fn hit_item(pi: i32, x: i32) -> i32 {
     -1
 }
 
-/// `MicaReloadWallpaperIfChanged` (C++ 4317): muat ulang mica bila berkas wallpaper berubah.
+/// loads the glass again when the wallpaper file changed.
 pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     if MICA_FULLSCREEN_SNAPSHOT.get() {
         return false;
@@ -1008,7 +1012,10 @@ pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     if !force && same_path && size == MICA_FILE_SIZE.get() && write == MICA_FILE_WRITE.get() {
         return false;
     }
-    GLASS_OK.set(mica_load());
+    if !super::core_c2::mica_ahead(super::state::WM_W12_GLASS) {
+        return false; // comes back with WM_W12_GLASS
+    }
+    GLASS_OK.set(crate::log::timed("glass", mica_load));
     apply_wallpaper_surface_tint();
     if repaint {
         invalidate_pills(true, true);
@@ -1021,15 +1028,15 @@ pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     true
 }
 
-// ---------------------------------------------------------------- seret ikon (aethershell.cpp:4265-4296)
+// ---------------------------------------------------------------- dragging icons
 
-/// `FinishDrag` (C++ 4265): akhiri seret ikon app. Bila urutan berubah: pindahkan di `APPS`, simpan, susun ulang.
+/// ends dragging a program's icon. When the order changed: move it in `APPS`, save, arrange again.
 pub fn finish_drag() {
     let from = DRAG_FROM.get();
     let to = DRAG_TO.get();
     let nslots = NSLOTS.get();
     let slots = SLOTS.get();
-    // Indeks app di slot `s` (dari `SLOTS` -> `ITEMS`). -1 bila di luar jangkauan.
+    // The app in slot `s` (`SLOTS` -> `ITEMS`). -1 out of range.
     let slot_app = |s: i32| -> i32 {
         if s < 0 || s >= nslots {
             return -1;
@@ -1037,7 +1044,7 @@ pub fn finish_drag() {
         ITEMS.borrow().get(slots[s as usize] as usize).map_or(-1, |it| it.app)
     };
     if from < 0 || to < 0 || from == to || from >= nslots || to >= nslots {
-        // Kembali ke tempat: ukuran ikon tetap meluruh halus.
+        // Back in its place: the icon's size still goes back smoothly.
         if from >= 0 && from < nslots {
             SETTLE_APP.set(slot_app(from));
             SETTLE_K.set(1.0);
@@ -1049,13 +1056,13 @@ pub fn finish_drag() {
     let b = slot_app(to);
     let napps_len = APPS.borrow().len() as i32;
     if a < 0 || b < 0 || a >= napps_len || b >= napps_len || a >= MAXAPPS || b >= MAXAPPS {
-        // Indeks app tak valid: jangan memindahkan apa pun (C++ tidak memeriksa; di sini dicegah panic).
+        // An invalid index: don't move anything.
         SETTLE_APP.set(a);
         SETTLE_K.set(1.0);
         start_anim();
         return;
     }
-    // Posisi yang sedang tergambar sebelum urutan berubah (ikon yang dipegang ada di kursor).
+    // Where the items are drawn before the order changes (the held icon is at the pointer).
     let mut drawn = vec![0.0f32; MAXAPPS as usize];
     let mut seen = vec![false; MAXAPPS as usize];
     {
@@ -1068,14 +1075,14 @@ pub fn finish_drag() {
             }
         }
     }
-    // C++ `memmove` pada `g_apps`: lepas elemen `a`, sisipkan di `b`.
+    // Take out element `a`, insert it at `b`.
     {
         let mut apps = APPS.borrow_mut();
         let tmp = apps.remove(a as usize);
         apps.insert(b as usize, tmp);
     }
     save_apps();
-    relayout(); // semua item langsung di slot baru; posisi tergambar dikembalikan di bawah agar meluncur halus
+    relayout(); // every item is in its new slot at once; the drawn positions are put back below, so that they glide
     {
         let mut items = ITEMS.borrow_mut();
         let n = NITEMS.get().max(0) as usize;
@@ -1083,8 +1090,8 @@ pub fn finish_drag() {
             if it.ty != IT_APP {
                 continue;
             }
-            let nn = it.app; // indeks baru aplikasi ini
-            let mut o = nn; // indeks lama (kebalikan dari pemindahan di atas)
+            let nn = it.app; // this program's new index
+            let mut o = nn; // its old index (the reverse of the move above)
             if nn == b {
                 o = a;
             } else if a < b && nn >= a && nn < b {
@@ -1097,14 +1104,14 @@ pub fn finish_drag() {
             }
         }
     }
-    SETTLE_APP.set(b); // ikon yang dilepas mulai dari ukuran saat digeser
+    SETTLE_APP.set(b); // the dropped icon starts at the size it was dragged with
     SETTLE_K.set(1.0);
     start_anim();
 }
 
-// ---------------------------------------------------------------- pil (aethershell.cpp:4337-4494)
+// ---------------------------------------------------------------- pills
 
-// GET_X_LPARAM / GET_Y_LPARAM: crate tidak menyediakan macro-nya (lihat CONVENTIONS).
+// GET_X_LPARAM / GET_Y_LPARAM: the crate doesn't have these macros.
 fn lp_x(lp: LPARAM) -> i32 {
     (lp.0 & 0xFFFF) as u16 as i16 as i32
 }
@@ -1113,20 +1120,20 @@ fn lp_y(lp: LPARAM) -> i32 {
     ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32
 }
 
-// GET_WHEEL_DELTA_WPARAM: delta roda bertanda dari HIWORD(wp).
+// GET_WHEEL_DELTA_WPARAM: the signed wheel delta from HIWORD(wp).
 fn wp_hi_signed(wp: WPARAM) -> i32 {
     ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32
 }
 
-// Pengganti PtInRect (kiri/atas inklusif, kanan/bawah eksklusif).
+// Left/top inclusive, right/bottom exclusive.
 fn point_in_rect(pt: POINT, rc: &RECT) -> bool {
     pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
 }
 
-/// `PillProc` (C++ 4337): wndproc jendela pil (kapsul dok, pil atas, pil widget). `GWLP_USERDATA` = indeks pil.
+/// window procedure of the pills (dock, top pills, widgets). `GWLP_USERDATA` = the pill's index.
 pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_WINDOWPOSCHANGED {
-        mica_moved(h, lp); // widget digeser: potongan wallpaper kaca ikut posisi baru
+        mica_moved(h, lp); // a widget was moved: its glass shows another part of the wallpaper
     }
     let mut pi = GetWindowLongPtrW(h, GWLP_USERDATA) as i32;
     if pi < 0 || pi >= MAXPILLS {
@@ -1139,7 +1146,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-        WM_NCACTIVATE => return DefWindowProcW(h, m, WPARAM(1), lp), // material acrylic tetap "aktif"
+        WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED | WM_SHOWWINDOW => super::widgets::stage_watch(m, lp),
+        WM_NCACTIVATE => return DefWindowProcW(h, m, WPARAM(1), lp), // the acrylic material stays "active"
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_GETMINMAXINFO => {
             let mm = lp.0 as *mut MINMAXINFO;
@@ -1149,7 +1157,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
-            // jendela berlapis: isi digambar lewat WM_W12_RENDER
+            // layered window: drawn through WM_W12_RENDER
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             BeginPaint(h, &mut ps);
             let _ = EndPaint(h, &ps);
@@ -1161,8 +1169,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_MOUSEMOVE => {
             if (pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED) {
-                // kilau bibir dok/segmen mengikuti kursor (render hanya saat bergerak > 2 px)
-                let nx = lp_x(lp) as f32;
+                // the shine on the dock's rim follows the pointer (drawn only after moving more than 2 px)
+                let nx = super::core_c2::along(pi, lp_x(lp), lp_y(lp)) as f32;
                 let hx = DOCK_HX.get();
                 let hp = super::state::DOCK_HPILL.get();
                 if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(2.0) {
@@ -1172,7 +1180,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 }
             }
             let mut tr = TRACKING.get();
-            if !tr[pi as usize] {
+            // On the picture of the desktop the stage says when the mouse leaves.
+            if !tr[pi as usize] && !super::widgets::stage_on() {
                 let mut t: TRACKMOUSEEVENT = std::mem::zeroed();
                 t.cbSize = std::mem::size_of::<TRACKMOUSEEVENT>() as u32;
                 t.dwFlags = TME_LEAVE;
@@ -1182,7 +1191,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 TRACKING.set(tr);
             }
             if wg_idx(pi) >= 0 {
-                // widget: sorot (pegangan ukuran tampil), geser, atau ubah ukuran
+                // widget: hover (its size handle appears), move, or resize
                 if WG_HOVER.get() != pi {
                     WG_HOVER.set(pi);
                     let _ = w12_invalidate(h, None, false);
@@ -1193,8 +1202,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 return LRESULT(0);
             }
             if DRAG_CAND.get() && (wp.0 & (MK_LBUTTON.0 as usize)) != 0 && DRAG_PILL.get() == pi {
-                // geser aplikasi
-                let mx = lp_x(lp);
+                // dragging a program
+                let mx = super::core_c2::along(pi, lp_x(lp), lp_y(lp));
                 if !DRAG_ON.get() && (mx - DRAG_DOWN_X.get()).abs() > s(6.0) {
                     DRAG_ON.set(true);
                     HOT.set(-1);
@@ -1217,7 +1226,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                             }
                         }
                     }
-                    // ikon yang dipegang langsung ikut kursor; nilai dihitung dulu agar tidak memegang borrow
+                    // the held icon follows the pointer; values are worked out first, so that nothing stays borrowed
                     let di = DRAG_ITEM.get();
                     let tx = drag_target_x(di);
                     if di >= 0 {
@@ -1231,11 +1240,13 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                     return LRESULT(0);
                 }
             }
-            let hit = hit_item(pi, lp_x(lp));
+            let hit = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
             if hit != HOT.get() {
                 HOT.set(hit);
                 start_anim();
-                tip_hover(hit);
+                if !super::widgets::stage_on() {
+                    tip_hover(hit);
+                }
             }
             return LRESULT(0);
         }
@@ -1262,25 +1273,29 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             if wg_idx(pi) >= 0 {
-                // widget: calon geser/ubah ukuran; klik biasa diputuskan saat tombol dilepas
+                // widget: maybe a move or resize; a plain click is decided when the button is released
                 if m == WM_LBUTTONDOWN {
                     tip_hide();
                     wg_down(h, pi, lp_x(lp), lp_y(lp));
                 }
                 return LRESULT(0);
             }
-            let pressed = hit_item(pi, lp_x(lp));
+            if m == WM_LBUTTONDOWN && super::widgets::bar_edit_down(pi, lp_x(lp), lp_y(lp)) {
+                return LRESULT(0);
+            }
+            let pressed = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
             PRESSED.set(pressed);
             DRAG_CAND.set(false);
             DRAG_ON.set(false);
             let pressed_is_app = pressed >= 0 && ITEMS.borrow().get(pressed as usize).map_or(false, |it| it.ty == IT_APP);
             if m == WM_LBUTTONDOWN && pi < NBOTTOM && pressed_is_app {
-                // calon geser ikon app: kumpulkan slot app di pil ini
+                // maybe dragging a program's icon: collect the program slots of this pill
                 DRAG_CAND.set(true);
                 DRAG_ITEM.set(pressed);
                 DRAG_PILL.set(pi);
-                DRAG_DOWN_X.set(lp_x(lp));
-                DRAG_X.set(lp_x(lp));
+                let at = super::core_c2::along(pi, lp_x(lp), lp_y(lp));
+                DRAG_DOWN_X.set(at);
+                DRAG_X.set(at);
                 let mut slots = [0i32; MAXITEMS as usize];
                 let mut n = 0i32;
                 let mut from = -1i32;
@@ -1304,7 +1319,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 }
                 DRAG_TO.set(DRAG_FROM.get());
             }
-            SetCapture(h);
+            super::widgets::edit_capture(h);
             tip_hide();
             let _ = w12_invalidate(h, None, false);
             return LRESULT(0);
@@ -1319,14 +1334,14 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 let pt = POINT { x: lp_x(lp), y: lp_y(lp) };
                 let mut rc: RECT = std::mem::zeroed();
                 let _ = GetClientRect(h, &mut rc);
-                let sc = wg_scale(pi); // kotak klik widget dalam koordinat dasar (sebelum skala)
+                let sc = wg_scale(pi); // the widget's click box in basic coordinates (before scaling)
                 if !moved && point_in_rect(pt, &rc) {
                     widget_click(pi, (pt.x as f32 / sc) as i32, (pt.y as f32 / sc) as i32);
                 }
                 return LRESULT(0);
             }
             if DRAG_ON.get() && m == WM_LBUTTONUP {
-                // lepas setelah menggeser: simpan urutan, tanpa klik
+                // released after dragging: save the order, no click
                 DRAG_ON.set(false);
                 DRAG_CAND.set(false);
                 PRESSED.set(-1);
@@ -1336,25 +1351,29 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
             DRAG_CAND.set(false);
             let pt = POINT { x: lp_x(lp), y: lp_y(lp) };
-            let hit = hit_item(pi, pt.x);
+            let hit = hit_item(pi, super::core_c2::along(pi, pt.x, pt.y));
             let pr = PRESSED.get();
             PRESSED.set(-1);
             let _ = ReleaseCapture();
             let _ = w12_invalidate(h, None, false);
             let mut rc: RECT = std::mem::zeroed();
             let _ = GetClientRect(h, &mut rc);
-            if hit >= 0 && hit == pr && point_in_rect(pt, &rc) {
+            // While the desktop is being arranged nothing is opened.
+            if hit >= 0 && hit == pr && point_in_rect(pt, &rc) && !super::widgets::wg_is_edit_mode() {
                 activate_item(hit, m == WM_MBUTTONUP);
             }
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
-            let hit = hit_item(pi, lp_x(lp));
+            let hit = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
             let mut pt = POINT { x: 0, y: 0 };
             let _ = GetCursorPos(&mut pt);
             tip_hide();
             if wg_idx(pi) >= 0 {
-                wg_menu(h, pi, pt); // widget: ukuran, posisi, lalu menu shell
+                wg_menu(h, pi, pt); // widget: size, position, then the shell menu
+                return LRESULT(0);
+            }
+            if super::widgets::bar_edit_menu(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp))) {
                 return LRESULT(0);
             }
             let (ty, app) = if hit >= 0 {
@@ -1365,17 +1384,16 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             if ty == IT_APP {
                 app_menu(h, pt, app);
             } else if ty == IT_START && SHELL_MODE.get() {
-                winx_menu(Some(h)); // mode shell: menu Win+X di atas Start
+                winx_menu(Some(h)); // shell mode: the Win+X menu above Start
             } else {
                 main_menu(h, pt, pi >= P_TOP);
             }
             return LRESULT(0);
         }
         WM_SETCURSOR => {
-            // widget: kursor ubah ukuran di pegangan, kursor geser saat menggeser
+            // widget: resize pointer over the handle, move pointer while moving
             if wg_idx(pi) >= 0 && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
-                let mut c = POINT { x: 0, y: 0 };
-                let _ = GetCursorPos(&mut c);
+                let mut c = super::widgets::edit_cursor();
                 let _ = ScreenToClient(h, &mut c);
                 let grip = if WG_PILL.get() == pi { WG_MODE.get() >= 3 } else { wg_in_grip(h, c.x, c.y) };
                 let cur = if grip {
@@ -1394,14 +1412,14 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         WM_CAPTURECHANGED => {
-            // tangkapan hilang di tengah geser (mis. Alt+Tab): akhiri dan simpan posisi terakhir
+            // the capture was lost during a drag (e.g. Alt+Tab): end it and keep the last position
             if WG_PILL.get() == pi && WG_MODE.get() != 0 {
                 wg_up();
             }
         }
         WM_MOUSEWHEEL => {
             if wg_idx(pi) >= 0 {
-                // Ctrl + roda: perbesar/perkecil widget
+                // Ctrl + wheel: makes a widget larger or smaller
                 if (wp.0 & 0xFFFF) & (MK_CONTROL.0 as usize) != 0 {
                     wg_step(pi, if wp_hi_signed(wp) > 0 { 0.1 } else { -0.1 });
                 }
@@ -1409,19 +1427,19 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
             let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
             let _ = ScreenToClient(h, &mut pt);
-            let hit = hit_item(pi, pt.x);
+            let hit = hit_item(pi, super::core_c2::along(pi, pt.x, pt.y));
             if hit >= 0 && ITEMS.borrow().get(hit as usize).map_or(false, |it| it.ty == IT_VOL) {
                 let d = wp_hi_signed(wp);
                 let n = d.unsigned_abs() / WHEEL_DELTA;
                 for _ in 0..n.max(1) {
-                    // Lewat shell (bukan send_keys) agar OSD volume bawaan Windows tidak muncul
+                    // Through the shell (not send_keys), so that Windows' own volume display doesn't appear
                     super::core_c4b::vol_wheel_post(d > 0);
                 }
             }
             return LRESULT(0);
         }
         WM_DPICHANGED => {
-            on_dpi(((wp.0 >> 16) & 0xFFFF) as i32); // HIWORD(wp) = DPI baru
+            on_dpi(((wp.0 >> 16) & 0xFFFF) as i32); // HIWORD(wp) = the new DPI
             return LRESULT(0);
         }
         _ => {}
@@ -1429,7 +1447,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Mendaftarkan kelas jendela pil "AetherRSShellPill" (C++ WinMain 5181–5184, bagian pil). Idempoten: pemanggilan ulang gagal diam-diam.
+/// Registers the pills' window class "AetherRSShellPill". Calling it again fails silently.
 fn pill_class_register() {
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
@@ -1442,9 +1460,9 @@ fn pill_class_register() {
     let _ = unsafe { RegisterClassExW(&wc) };
 }
 
-/// `CreatePill` (C++ 4496): satu jendela pil berlapis per-piksel. `idx` = indeks pil (0..MAXPILLS).
+/// one layered window per pill. `idx` = the pill's index (0..MAXPILLS).
 pub fn create_pill(idx: i32) -> HWND {
-    // Pil atas di lapisan desktop tidak topmost: jendela app dan menu selalu di atasnya (lihat PillsToDesk di C++).
+    // The top pills on the desktop layer aren't topmost: program windows and menus are always above them.
     let top = if desk_layer(idx) { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST };
     let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | top | WS_EX_NOACTIVATE;
     pill_class_register();
@@ -1473,7 +1491,7 @@ pub fn create_pill(idx: i32) -> HWND {
     h
 }
 
-/// `ArmClock` (C++ 4509): jadwalkan T_CLOCK tepat di pergantian detik (bila detik aktif) atau menit berikutnya.
+/// sets T_CLOCK exactly to the next second (when seconds are shown) or minute.
 pub fn arm_clock() {
     let st = unsafe { GetLocalTime() };
     if super::state::CLOCK_SEC.get() {

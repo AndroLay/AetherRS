@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, GW_HWNDPREV,
     HWND_BOTTOM, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SWP_SHOWWINDOW, SW_HIDE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 /// `[shell] wallpaperapps` (core_c1 load_settings).
@@ -123,8 +123,10 @@ fn has_live_child(container: HWND) -> bool {
     let mut c = first_child(container);
     while let Some(ch) = c {
         c = next_sibling(ch);
+        // The window's own flag: `IsWindowVisible` also asks the container, which stays hidden until somebody is in it.
+        // SAFETY: plain window queries.
         if unsafe { IsWindow(Some(ch)) }.as_bool()
-            && unsafe { IsWindowVisible(ch) }.as_bool()
+            && unsafe { GetWindowLongPtrW(ch, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0
             && !unsafe { IsIconic(ch) }.as_bool()
         {
             let mut rc = RECT::default();
@@ -765,8 +767,8 @@ impl Default for SideRescue {
     }
 }
 
-const WALLPAPER_EXES: [&str; 6] =
-    ["wallpaper32.exe", "wallpaper64.exe", "webwallpaper32.exe", "webwallpaper64.exe", "lively.exe", "livelywpf.exe"];
+const WALLPAPER_EXES: [&str; 7] =
+    ["aetherwall.exe", "wallpaper32.exe", "wallpaper64.exe", "webwallpaper32.exe", "webwallpaper64.exe", "lively.exe", "livelywpf.exe"];
 
 fn wallpaper_pids() -> Vec<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::{

@@ -1,16 +1,14 @@
-//! Pekerja media GSMTC di thread MTA sendiri.
+//! The GSMTC media worker on its own MTA thread.
+//! Polling GSMTC on the UI thread missed changes (Spotify was playing, but its title never arrived), so a worker does
+//! it:
 //!
-//! Pengganti polling async lewat slot vtable di thread UI (core_c2 `media_tick` lama). Build 2026-11-15 10:52
-//! terbukti tidak pernah mencatat `media: metadata berubah` walau Spotify diputar dan GSMTC OS melaporkannya
-//! (probe PowerShell 15:10: sesi Spotify status 4, judul, artis, sampul, timeline ada).
-//!
-//! Desain:
-//! - Thread `w12-media` (MTA) memakai API bertipe aman `IAsyncOperation::get()`.
-//! - Event CurrentSessionChanged, SessionsChanged, PlaybackInfoChanged, MediaPropertiesChanged, dan
-//!   TimelinePropertiesChanged hanya menyalakan bit di `DIRTY` lalu membangunkan thread (SetEvent).
-//! - Hasil dikirim sebagai snapshot (`MediaSnap`) ke thread UI lewat WM_W12_MEDIAEV (digabung: satu pesan
-//!   sampai UI mengambil snapshot). Sampul dikirim sebagai byte (didekode WIC di thread UI).
-//! - Perintah (sebelumnya, putar/jeda, berikutnya, seek) diantre dari UI dan dijalankan di thread ini.
+//! How it works:
+//! - The thread `w12-media` (MTA) uses the typed calls `IAsyncOperation::get()`.
+//! - The events CurrentSessionChanged, SessionsChanged, PlaybackInfoChanged, MediaPropertiesChanged and
+//!   TimelinePropertiesChanged only set bits in `DIRTY` and wake the thread (SetEvent).
+//! - Results go to the UI thread as a snapshot (`MediaSnap`) with WM_W12_MEDIAEV (joined: one message until the UI
+//!   takes it). The cover is sent as bytes (decoded by WIC on the UI thread).
+//! - Commands (previous, play/pause, next, seek) are queued by the UI and run on this thread.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -34,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use super::state::WM_W12_MEDIAEV;
 use crate::log::log;
 
-/// Keadaan media yang dikirim ke thread UI. Waktu dalam satuan 100 ns (TimeSpan/DateTime WinRT).
+/// The media state sent to the UI thread. Times are in 100 ns (WinRT TimeSpan/DateTime).
 #[derive(Clone, Default, PartialEq)]
 pub struct MediaSnap {
     pub has: bool,
@@ -43,25 +41,25 @@ pub struct MediaSnap {
     pub app: String,
     pub title: String,
     pub artist: String,
-    /// Naik setiap sampul baru dibaca; 0 = tidak ada sampul.
+    /// Goes up with every new cover; 0 = no cover.
     pub art_seq: u32,
     pub tl_start: i64,
     pub tl_end: i64,
     pub tl_pos: i64,
-    /// LastUpdatedTime (FILETIME UTC, 100 ns sejak 1601).
+    /// LastUpdatedTime (FILETIME in UTC, 100 ns since 1601).
     pub tl_upd: i64,
     pub can_prev: bool,
     pub can_next: bool,
     pub can_seek: bool,
 }
 
-/// Perintah dari UI.
+/// A command from the UI.
 #[derive(Clone, Copy)]
 pub enum Cmd {
     Prev,
     Toggle,
     Next,
-    /// Fraksi 0..1 dari panjang lagu.
+    /// A fraction 0..1 of the song's length.
     Seek(f32),
 }
 
@@ -73,9 +71,9 @@ const D_CMD: u32 = 16;
 /// The notch was shown or hidden.
 const D_VIEW: u32 = 32;
 
-/// Batas catatan per proses agar boot.log tidak membengkak (lagu berganti terus selama Spotify diputar).
+/// Most log lines per process, so that boot.log doesn't grow (songs keep changing while music plays).
 const LOG_MAX: u32 = 400;
-/// Sampul lebih besar dari ini diabaikan.
+/// Larger covers are ignored.
 const ART_MAX: u64 = 8 << 20;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -83,7 +81,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static DIRTY: AtomicU32 = AtomicU32::new(0);
 static WAKE: AtomicIsize = AtomicIsize::new(0);
 static HWND_MSG: AtomicIsize = AtomicIsize::new(0);
-/// Snapshot baru belum diambil UI (pesan WM_W12_MEDIAEV sudah dikirim).
+/// The UI hasn't taken the new snapshot yet (WM_W12_MEDIAEV was sent).
 static NEW: AtomicBool = AtomicBool::new(false);
 static LOGS: AtomicU32 = AtomicU32::new(0);
 
@@ -96,7 +94,7 @@ fn mlog(msg: &str) {
     if n < LOG_MAX {
         log(msg);
     } else if n == LOG_MAX {
-        log("media: batas catatan tercapai");
+        log("media: no more lines are logged");
     }
 }
 
@@ -104,12 +102,12 @@ fn wake(bits: u32) {
     DIRTY.fetch_or(bits, Ordering::SeqCst);
     let h = WAKE.load(Ordering::SeqCst);
     if h != 0 {
-        // SAFETY: h adalah event dari CreateEventW yang tidak pernah ditutup selama proses hidup.
+        // SAFETY: h is an event from CreateEventW that is never closed while the process lives.
         let _ = unsafe { SetEvent(HANDLE(h as *mut c_void)) };
     }
 }
 
-/// Menyalakan pekerja bila belum berjalan. `true` bila pekerja berjalan setelah panggilan ini.
+/// Starts the worker when it isn't running. `true` when it runs afterwards.
 pub fn start(msg: HWND) -> bool {
     if msg.0.is_null() {
         return false;
@@ -120,7 +118,7 @@ pub fn start(msg: HWND) -> bool {
     }
     STOP.store(false, Ordering::SeqCst);
     if WAKE.load(Ordering::SeqCst) == 0 {
-        // SAFETY: event auto-reset tanpa nama; handle disimpan untuk seluruh umur proses.
+        // SAFETY: an auto-reset event without a name; the handle is kept as long as the process.
         match unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
             Ok(h) => WAKE.store(h.0 as isize, Ordering::SeqCst),
             Err(e) => {
@@ -142,13 +140,13 @@ pub fn start(msg: HWND) -> bool {
     true
 }
 
-/// Meminta pekerja berhenti (tidak menunggu). Event dilepas oleh pekerja sebelum keluar.
+/// Asks the worker to stop (doesn't wait). The worker removes its events before it ends.
 pub fn stop() {
     STOP.store(true, Ordering::SeqCst);
     wake(0);
 }
 
-/// Mengantre perintah media.
+/// Queues a media command.
 pub fn send(c: Cmd) {
     if let Ok(mut q) = CMDS.lock() {
         if q.len() < 16 {
@@ -158,7 +156,7 @@ pub fn send(c: Cmd) {
     wake(D_CMD);
 }
 
-/// Mengambil snapshot terbaru bila ada yang belum diambil.
+/// Takes the latest snapshot when there is a new one.
 pub fn take() -> Option<MediaSnap> {
     if !NEW.swap(false, Ordering::SeqCst) {
         return None;
@@ -166,7 +164,7 @@ pub fn take() -> Option<MediaSnap> {
     SNAP.lock().ok().and_then(|g| g.clone())
 }
 
-/// Byte sampul untuk `seq` (None bila sudah diganti sampul yang lebih baru).
+/// The cover's bytes for `seq` (None when a newer cover replaced it).
 pub fn take_art(seq: u32) -> Option<Vec<u8>> {
     let g = ART.lock().ok()?;
     match g.as_ref() {
@@ -180,24 +178,24 @@ fn post() {
     if h == 0 {
         return;
     }
-    // SAFETY: PostMessageW hanya memakai handle jendela pesan milik thread UI; gagal bila jendela sudah hilang.
+    // SAFETY: PostMessageW only uses the handle of the UI thread's message window; it fails when that is gone.
     let _ = unsafe { PostMessageW(Some(HWND(h as *mut c_void)), WM_W12_MEDIAEV, WPARAM(0), LPARAM(0)) };
 }
 
 fn now_ms() -> u64 {
-    // SAFETY: tanpa argumen; hanya membaca penghitung waktu sistem.
+    // SAFETY: no arguments; only reads the system's tick count.
     unsafe { GetTickCount64() }
 }
 
 fn worker_main() {
-    // SAFETY: inisialisasi COM untuk thread ini saja; dipasangkan dengan CoUninitialize di bawah.
+    // SAFETY: starts COM on this thread only; CoUninitialize below is its pair.
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     mlog(&format!("media: GSMTC worker started (MTA hr=0x{:08X})", hr.0 as u32));
     let mut w = Worker::default();
     w.run();
     w.unhook_all();
     mlog("media: GSMTC worker stopped");
-    // SAFETY: pasangan CoInitializeEx di awal fungsi ini.
+    // SAFETY: the pair of CoInitializeEx at the start of this function.
     unsafe { CoUninitialize() };
     RUNNING.store(false, Ordering::SeqCst);
 }
@@ -213,7 +211,7 @@ struct Worker {
     tok_props: i64,
     tok_tl: i64,
     snap: MediaSnap,
-    /// Judul|artis yang sampulnya sudah dicoba dibaca.
+    /// Title|artist whose cover was tried already.
     art_key: String,
     art_seq: u32,
     last_props: u64,
@@ -225,7 +223,8 @@ struct Worker {
 /// The notch is on screen, so the position in the song matters.
 static TL_HOT: AtomicBool = AtomicBool::new(false);
 
-/// Dipanggil UI saat notch tampil/tersembunyi: tampil = event garis waktu langsung diproses (lirik, bar progres).
+/// The UI calls this when the notch appears or hides: while it is visible, timeline events are handled at once
+/// (lyrics, progress bar).
 pub fn set_tl_hot(hot: bool) {
     if TL_HOT.swap(hot, Ordering::SeqCst) != hot && RUNNING.load(Ordering::SeqCst) {
         wake(D_VIEW);
@@ -239,7 +238,7 @@ impl Worker {
             std::thread::sleep(std::time::Duration::from_millis(ms as u64));
             return;
         }
-        // SAFETY: h adalah event yang valid selama proses hidup.
+        // SAFETY: h is an event that is valid as long as the process lives.
         let _ = unsafe { WaitForSingleObject(HANDLE(h as *mut c_void), ms) };
     }
 
@@ -269,7 +268,7 @@ impl Worker {
             if STOP.load(Ordering::SeqCst) {
                 break;
             }
-            // Event adalah pemicu utama; batas waktu hanya jaring pengaman bila event terlewat.
+            // Events are the main trigger; the time limit is only a safety net for a missed one.
             let timeout = if noisy {
                 crate::media_calm::LOOK_MS
             } else if self.snap.status == 4 { 4000 } else { 20000 };
@@ -407,7 +406,7 @@ impl Worker {
         let Some(mgr) = self.mgr.clone() else {
             return;
         };
-        // 1. Sesi aktif (dicek setiap bangun: murah, dan menangkap event sesi yang terlewat).
+        // 1. The active session (checked every time: cheap, and it catches missed session events).
         let cur = mgr.GetCurrentSession().ok();
         let key = cur
             .as_ref()
@@ -436,7 +435,7 @@ impl Worker {
             return;
         };
 
-        // 2. Perintah dari UI (setelah sesi mutakhir).
+        // 2. Commands from the UI (once the session is up to date).
         if (bits & D_CMD) != 0 {
             self.run_cmds(&s);
         }
@@ -445,7 +444,7 @@ impl Worker {
         next.has = true;
         next.app = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
 
-        // 3. Status dan kontrol.
+        // 3. State and controls.
         if let Ok(pi) = s.GetPlaybackInfo() {
             let raw = pi.PlaybackStatus().map(|v| v.0).unwrap_or(0);
             next.status = self.calm.see(raw, now_ms(), (bits & D_CMD) != 0);
@@ -456,7 +455,7 @@ impl Worker {
             }
         }
 
-        // 4. Garis waktu.
+        // 4. Timeline.
         if let Ok(tl) = s.GetTimelineProperties() {
             next.tl_start = tl.StartTime().map(|v| v.Duration).unwrap_or(0);
             next.tl_end = tl.EndTime().map(|v| v.Duration).unwrap_or(0);
@@ -464,7 +463,8 @@ impl Worker {
             next.tl_upd = tl.LastUpdatedTime().map(|v| v.UniversalTime).unwrap_or(0);
         }
 
-        // 5. Judul dan artis: saat event properti/sesi, bila judul masih kosong, atau tiap 30 dtk sebagai jaring pengaman.
+        // 5. Title and artist: on a property/session event, while the title is still empty, or every 30 s as a safety
+        //    net.
         let t = now_ms();
         if props_needed || next.title.is_empty() || t.wrapping_sub(self.last_props) > 30_000 {
             self.last_props = t;
@@ -473,8 +473,8 @@ impl Worker {
                     next.title = p.Title().map(|h| h.to_string()).unwrap_or_default();
                     next.artist = p.Artist().map(|h| h.to_string()).unwrap_or_default();
                     let key = format!("{}\u{1}{}", next.title, next.artist);
-                    // Sampul dibaca sekali per lagu; bila gagal (aplikasi sering mengirim sampul sesudah judul),
-                    // event properti berikutnya mencoba lagi karena art_key dikosongkan.
+                    // The cover is read once per song; when that fails (programs often send it after the title), the
+                    // next property event tries again, because art_key is cleared.
                     if key != self.art_key && !next.title.is_empty() {
                         match read_art(&p) {
                             Some(bytes) => {
@@ -526,9 +526,9 @@ impl Worker {
         };
         for c in cmds {
             let (name, r) = match c {
-                Cmd::Prev => ("sebelumnya", s.TrySkipPreviousAsync().and_then(|o| o.get())),
-                Cmd::Toggle => ("putar/jeda", s.TryTogglePlayPauseAsync().and_then(|o| o.get())),
-                Cmd::Next => ("berikutnya", s.TrySkipNextAsync().and_then(|o| o.get())),
+                Cmd::Prev => ("previous", s.TrySkipPreviousAsync().and_then(|o| o.get())),
+                Cmd::Toggle => ("play/pause", s.TryTogglePlayPauseAsync().and_then(|o| o.get())),
+                Cmd::Next => ("next", s.TrySkipNextAsync().and_then(|o| o.get())),
                 Cmd::Seek(f) => {
                     let r = s.GetTimelineProperties().and_then(|tl| {
                         let s0 = tl.StartTime().map(|v| v.Duration).unwrap_or(0);
@@ -543,15 +543,15 @@ impl Worker {
                 }
             };
             match r {
-                Ok(ok) => mlog(&format!("media: perintah {} diterima={}", name, ok)),
+                Ok(ok) => mlog(&format!("media: command {} accepted={}", name, ok)),
                 Err(e) => mlog(&format!("media: command {} failed hr=0x{:08X}", name, e.code().0 as u32)),
             }
         }
-        // Status sesudah perintah dibaca di langkah berikutnya; event PlaybackInfoChanged juga akan datang.
+        // The state after a command is read in the next step; PlaybackInfoChanged will come too.
     }
 }
 
-/// Membaca byte sampul (PNG/JPEG) dari properti media. None bila tidak ada atau gagal.
+/// Reads the cover (PNG/JPEG bytes) from the media properties. None when there is none or on failure.
 fn read_art(p: &Props) -> Option<Vec<u8>> {
     let r = p.Thumbnail().ok()?;
     let st = r.OpenReadAsync().ok()?.get().ok()?;
@@ -560,14 +560,14 @@ fn read_art(p: &Props) -> Option<Vec<u8>> {
         return None;
     }
     let unk: IUnknown = st.cast().ok()?;
-    // SAFETY: unk adalah IRandomAccessStream yang valid; fungsi membungkusnya sebagai IStream.
+    // SAFETY: unk is a valid IRandomAccessStream; the function wraps it as an IStream.
     let is: IStream = unsafe { CreateStreamOverRandomAccessStream(&unk).ok()? };
     let mut buf = vec![0u8; size as usize];
     let mut off = 0usize;
     while off < buf.len() {
         let mut got = 0u32;
         let rest = (buf.len() - off) as u32;
-        // SAFETY: pointer menunjuk ke sisa buffer `buf` sepanjang `rest` byte.
+        // SAFETY: the pointer is inside `buf`, with `rest` bytes left.
         let hr = unsafe { is.Read(buf[off..].as_mut_ptr() as *mut c_void, rest, Some(&mut got)) };
         if hr.is_err() || got == 0 {
             break;

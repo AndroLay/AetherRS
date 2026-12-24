@@ -1,27 +1,26 @@
-//! Sumber: w12snap.inc:1-148 (Win+panah snap dan menu tata letak Win+Z, hanya mode shell).
-//! Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Aturan keadaan dan rect ada di tasks_logic.rs (w12_snap_next, w12_snap_rect).
+//! Snapping with Win+arrow and the layout menu Win+Z (shell mode only). The rules for states and rectangles are in
+//! tasks_logic.rs (w12_snap_next, w12_snap_rect).
 
 use super::prelude::*;
 use std::ffi::c_void;
 use std::mem::size_of;
 
-// Dwm tidak diekspor prelude; harus di-use eksplisit.
+// The prelude doesn't export Dwm.
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 
-/// Jumlah catatan jendela maksimum (`W12SNAP_MAX_SLOTS`).
+/// Most windows remembered.
 const SNAP_MAX_SLOTS: usize = 32;
 
-/// Status per jendela (`W12SnapSlot`): keadaan terakhir yang diterapkan, dan rect pulih yang dicatat
-/// saat jendela keluar dari RESTORED.
+/// What is known of a window: the last state it was given, and the rectangle it had before.
 #[derive(Clone, Copy)]
 struct SnapSlot {
     hwnd: HWND,
     state: i32,
     has_restore: bool,
     restore: RECT,
-    /// Area snap terakhir (fraksi area kerja kiri, atas, kanan, bawah); None = tidak di-snap. Untuk grup snap.
+    /// Its last snap area (part of the work area: left, top, right, bottom); None = not snapped. For snap groups.
     frac: Option<[f32; 4]>,
-    /// Urutan snap (makin besar = makin baru).
+    /// Order of snapping (larger = later).
     seq: u64,
     /// Monitor handle at the last snap; still usable after the window is destroyed.
     mon: isize,
@@ -30,7 +29,7 @@ struct SnapSlot {
 static SNAP_SLOTS: SyncCell<RefCell<Vec<SnapSlot>>> = SyncCell::new(RefCell::new(Vec::new()));
 static SNAP_SEQ: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
-/// Catat keadaan dan area snap `h` (dipakai grup snap Alt+Tab).
+/// Remembers the state and snap area of `h` (used by Alt+Tab's snap groups).
 fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
     let seq = SNAP_SEQ.get() + 1;
     SNAP_SEQ.set(seq);
@@ -43,8 +42,8 @@ fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
     });
 }
 
-/// Tata letak snap baku (fraksi area kerja: kiri, atas, kanan, bawah): setengah kiri/kanan/atas/bawah,
-/// empat kuadran, tiga sepertiga, dan dua pertiga kiri/kanan. Sama dengan Windows 11 dan menu Win+Z.
+/// The standard snap layouts (parts of the work area: left, top, right, bottom): halves, quarters, thirds, and two
+/// thirds left/right. The same as in Windows 11 and the Win+Z menu.
 pub const SNAP_STD_FRACS: [[f32; 4]; 17] = [
     [0.0, 0.0, 0.5, 1.0],
     [0.5, 0.0, 1.0, 1.0],
@@ -65,10 +64,10 @@ pub const SNAP_STD_FRACS: [[f32; 4]; 17] = [
     [0.0, 0.0, 1.0, 1.0],
 ];
 
-/// Toleransi (px fisik) antara bingkai nyata dan area snap yang diharapkan.
+/// How far (physical px) a real frame may be from the expected snap area.
 const SNAP_MATCH_TOL: f32 = 16.0;
 
-/// Apakah bingkai terlihat `fr` cocok dengan fraksi `f` dari area kerja `work`.
+/// Does the visible frame `fr` match the part `f` of the work area `work`?
 fn frac_matches(work: &RECT, fr: &RECT, f: &[f32; 4]) -> bool {
     frac_matches_px([work.left, work.top, work.right, work.bottom], [fr.left, fr.top, fr.right, fr.bottom], f)
 }
@@ -132,17 +131,14 @@ pub fn group_snap_indices(cands: &[([f32; 4], isize)]) -> Vec<Vec<usize>> {
     out
 }
 
-/// Grup snap (seperti Windows 11): jendela yang di-snap berdampingan di satu monitor, tidak saling tumpang
-/// tindih, masih di posisi snap-nya, dan tidak diminimalkan. Tiap grup 2–4 jendela, terbaru dulu.
-/// Fraksi area relatif terhadap area kerja monitor.
-///
-/// 2026-11-23: `zorder` = jendela kartu Alt+Tab (urutan Z, terdepan dulu). Selain jendela yang di-snap lewat
-/// AetherRS (Win+panah, Win+Z), jendela yang posisinya cocok dengan tata letak snap baku juga dihitung, sehingga
-/// snap bawaan Windows (Snap Assist, seret ke tepi, menu tombol maksimalkan) ikut tergabung. Sebelumnya hanya
-/// catatan AetherRS yang dipakai, sehingga grup sering hanya berisi satu jendela dan tidak terbentuk.
+/// Snap groups (like Windows 11): windows snapped side by side on one screen that don't overlap, are still in place,
+/// and aren't minimized. 2–4 windows per group, the latest first. Areas are parts of the screen's work area.
+/// `zorder` = the windows of Alt+Tab, frontmost first. Besides windows snapped by AetherRS (Win+arrow, Win+Z),
+/// windows whose place matches a standard layout count too, so that Windows' own snapping (Snap Assist, dragging to
+/// an edge, the maximize button's menu) also makes groups.
 pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
     snap_prune();
-    // (hwnd, fraksi, seq, monitor, peringkat Z)
+    // (hwnd, area, seq, monitor, place in the window order)
     let mut cands: Vec<(HWND, [f32; 4], u64, isize, usize)> = Vec::new();
     let slots: Vec<SnapSlot> = SNAP_SLOTS.borrow().clone();
     let mut hs: Vec<HWND> = zorder.to_vec();
@@ -157,7 +153,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         }
         let Some((work, _wr, fr)) = monitor_and_frame(h) else { continue };
         let rec = slots.iter().find(|sl| sl.hwnd == h).and_then(|sl| sl.frac.map(|f| (f, sl.seq)));
-        // Catatan AetherRS didahulukan bila posisinya masih cocok; selain itu cocokkan ke tata letak baku.
+        // Prefer AetherRS's own note when the place still matches; otherwise look for a standard layout.
         let (f, seq) = match rec {
             Some((f, seq)) if frac_matches(&work, &fr, &f) => (f, seq),
             _ => match SNAP_STD_FRACS.iter().find(|f| frac_matches(&work, &fr, f)) {
@@ -168,7 +164,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
         cands.push((h, f, seq, mon, rank));
     }
-    // Snap AetherRS terbaru dulu, lalu urutan Z (jendela yang lebih depan dulu).
+    // Snapped by AetherRS first (latest first), then in window order (frontmost first).
     cands.sort_by(|a, b| b.2.cmp(&a.2).then(a.4.cmp(&b.4)));
     let keys: Vec<([f32; 4], isize)> = cands.iter().map(|c| (c.1, c.3)).collect();
     group_snap_indices(&keys)
@@ -177,7 +173,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         .collect()
 }
 
-/// Item menu tata letak (`kItems` di SnapLayoutMenu). Id 0 adalah pemisah.
+/// One item of the layout menu. Id 0 is a separator.
 const SNAP_MENU: &[(i32, &str)] = &[
     (SNL_LEFT, "&1  Left half"),
     (SNL_RIGHT, "&2  Right half"),
@@ -198,7 +194,7 @@ const SNAP_MENU: &[(i32, &str)] = &[
     (SNL_MAX, "&M  Maximize"),
 ];
 
-/// Indeks catatan `h`. Bila belum ada, buat catatan baru (RESTORED). Bila penuh, buang yang paling lama.
+/// The note about `h`. Makes a new one (RESTORED) when there is none, and drops the oldest when full.
 fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
     if let Some(i) = slots.iter().position(|sl| sl.hwnd == h) {
         return i;
@@ -218,14 +214,14 @@ fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
     slots.len() - 1
 }
 
-/// Baca atau ubah catatan `h`. Borrow hanya dipegang di dalam fungsi ini, tidak melewati panggilan Win32.
+/// Reads or changes the note about `h`. Only borrowed inside this function, never across Win32 calls.
 fn snap_with<R>(h: HWND, f: impl FnOnce(&mut SnapSlot) -> R) -> R {
     let mut slots = SNAP_SLOTS.borrow_mut();
     let i = slot_index(&mut slots, h);
     f(&mut slots[i])
 }
 
-/// Buang catatan jendela yang sudah tidak ada, supaya catatan lama tidak dipakai HWND baru yang sama (`SnapPrune`).
+/// Drops the notes of windows that are gone, so that a new window with the same HWND doesn't get them.
 fn snap_prune() {
     SNAP_SLOTS
         .borrow_mut()
@@ -240,8 +236,8 @@ fn is_zoomed(w: HWND) -> bool {
     unsafe { IsZoomed(w) }.as_bool()
 }
 
-/// Area kerja monitor `w`, `GetWindowRect`, dan bingkai tak terlihat (`DWMWA_EXTENDED_FRAME_BOUNDS`).
-/// Mengembalikan `None` bila info monitor tidak terbaca. Bila atribut DWM gagal, bingkai = `GetWindowRect`.
+/// The work area of the screen of `w`, its `GetWindowRect`, and its invisible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`).
+/// `None` when the screen can't be read. When DWM fails, the frame = `GetWindowRect`.
 fn monitor_and_frame(w: HWND) -> Option<(RECT, RECT, RECT)> {
     aether_core::motion::finish_glide(w);
     let mut mi = MONITORINFO {
@@ -452,7 +448,7 @@ pub fn snap_on_window_closed(closed: HWND) {
     });
 }
 
-/// LEFT/RIGHT: area kerja monitor jendela, dikoreksi bingkai tak terlihat (`SnapPlace`).
+/// LEFT/RIGHT: the work area of the window's screen, corrected for the invisible frame.
 fn snap_place(w: HWND, state: i32) {
     let (work, wr, fr) = match monitor_and_frame(w) {
         Some(v) => v,
@@ -474,10 +470,10 @@ fn snap_place(w: HWND, state: i32) {
     aether_core::motion::glide_to(w, None, rc.l, rc.t, rc.r - rc.l, rc.b - rc.t, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-/// Hitung grid untuk `n` jendela: kolom = ceil(sqrt(n)), baris = ceil(n / kolom).
-/// Baris terakhir yang kurang terisi dibagi rata selebar layar agar tidak ada lubang.
-/// Hasil: fraksi area kerja (kiri, atas, kanan, bawah) per jendela, urut kiri-atas ke kanan-bawah.
-fn grid_fracs(n: usize) -> Vec<[f32; 4]> {
+/// A grid for `n` windows: columns = ceil(sqrt(n)), rows = ceil(n / columns). A last row with fewer windows is
+/// divided evenly, so that there are no holes. Gives each window's part of the work area (left, top, right, bottom),
+/// from the top left to the bottom right.
+pub fn grid_fracs(n: usize) -> Vec<[f32; 4]> {
     if n == 0 {
         return Vec::new();
     }
@@ -494,19 +490,21 @@ fn grid_fracs(n: usize) -> Vec<[f32; 4]> {
     out
 }
 
-/// Tata semua jendela (Win+Alt+T): jendela tugas yang terlihat di monitor jendela depan disusun berdampingan
-/// dalam grid (maks. 16). Jendela terdepan mendapat petak kiri atas. Petak dicatat sebagai area snap sehingga
-/// jendela yang ditata ikut terbaca sebagai grup snap di Alt+Tab.
+/// Arranges all windows (Win+Alt+T): the visible task windows on the front window's screen go side by side in a grid
+/// (at most 16). The front window gets the top left cell. Cells are remembered as snap areas, so the windows count as
+/// a snap group in Alt+Tab.
 pub fn tile_all_windows() {
     let fg = unsafe { GetForegroundWindow() };
     let mon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) };
-    // Urutan Z dari depan ke belakang.
+    // Window order, front to back.
     let mut wins: Vec<HWND> = Vec::new();
     let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
     while !h.0.is_null() && wins.len() < 16 {
         let ok = unsafe { IsWindowVisible(h) }.as_bool()
             && !is_iconic(h)
             && is_task_window(h)
+            // Dialogs and tools of a fixed size keep it.
+            && unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_THICKFRAME.0 != 0
             && unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) } == mon;
         if ok {
             wins.push(h);
@@ -519,42 +517,56 @@ pub fn tile_all_windows() {
     let fracs = grid_fracs(wins.len());
     let gap = tile_margin().max(0) as f32;
     for (&w, f) in wins.iter().zip(fracs.iter()) {
-        if is_zoomed(w) {
-            unsafe {
-                let _ = ShowWindow(w, SW_RESTORE);
-            }
-        }
-        let Some((work, wr, fr)) = monitor_and_frame(w) else { continue };
-        let saved = snap_with(w, |sl| sl.state);
-        if saved == W12SN_RESTORED {
-            snap_with(w, |sl| {
-                sl.restore = wr;
-                sl.has_restore = true;
-            });
-        }
-        let ww = (work.right - work.left) as f32;
-        let hh = (work.bottom - work.top) as f32;
-        // Bingkai terlihat yang diinginkan, dengan setengah celah di tiap sisi dalam dan celah penuh di tepi layar.
-        let half = gap / 2.0;
-        let edge = |v: f32, lo: bool| if (lo && v <= 0.0) || (!lo && v >= 1.0) { gap } else { half };
-        let l = work.left as f32 + ww * f[0] + edge(f[0], true);
-        let t = work.top as f32 + hh * f[1] + edge(f[1], true);
-        let r = work.left as f32 + ww * f[2] - edge(f[2], false);
-        let b = work.top as f32 + hh * f[3] - edge(f[3], false);
-        // Tambahkan bingkai tak terlihat supaya bingkai yang tampak pas di petaknya.
-        let (il, it) = (fr.left - wr.left, fr.top - wr.top);
-        let (ir, ib) = (wr.right - fr.right, wr.bottom - fr.bottom);
-        let x = l as i32 - il;
-        let y = t as i32 - it;
-        let cx = (r - l) as i32 + il + ir;
-        let cy = (b - t) as i32 + it + ib;
-        aether_core::motion::glide_to(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
-        snap_set(w, saved, Some(*f));
+        tile_into(w, *f, gap);
     }
     log(&format!("arrange windows: {} windows placed in a grid", wins.len()));
 }
 
-/// Cari monitor tetangga (`dir < 0` = kiri, `dir > 0` = kanan) berdasarkan pusat `rcWork`.
+/// The work area of the screen a window is on.
+pub fn work_of(w: HWND) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `mi` has its size set.
+    unsafe { GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool().then_some(mi.rcWork)
+}
+
+/// Puts a window into its part of the work area, with `gap` pixels around it.
+pub fn tile_into(w: HWND, f: [f32; 4], gap: f32) {
+    if is_zoomed(w) {
+        unsafe {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+    }
+    let Some((work, wr, fr)) = monitor_and_frame(w) else { return };
+    let saved = snap_with(w, |sl| sl.state);
+    if saved == W12SN_RESTORED {
+        snap_with(w, |sl| {
+            sl.restore = wr;
+            sl.has_restore = true;
+        });
+    }
+    let ww = (work.right - work.left) as f32;
+    let hh = (work.bottom - work.top) as f32;
+    // The visible frame we want: half a gap on inner sides, a full gap at the screen's edges.
+    let half = gap / 2.0;
+    let edge = |v: f32, lo: bool| if (lo && v <= 0.001) || (!lo && v >= 0.999) { gap } else { half };
+    let l = work.left as f32 + ww * f[0] + edge(f[0], true);
+    let t = work.top as f32 + hh * f[1] + edge(f[1], true);
+    let r = work.left as f32 + ww * f[2] - edge(f[2], false);
+    let b = work.top as f32 + hh * f[3] - edge(f[3], false);
+    // Add the invisible frame, so that the visible one fits its cell.
+    let (il, it) = (fr.left - wr.left, fr.top - wr.top);
+    let (ir, ib) = (wr.right - fr.right, wr.bottom - fr.bottom);
+    let x = l as i32 - il;
+    let y = t as i32 - it;
+    let cx = (r - l) as i32 + il + ir;
+    let cy = (b - t) as i32 + it + ib;
+    if (wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top) != (x, y, cx, cy) {
+        aether_core::motion::glide_to(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    snap_set(w, saved, Some(f));
+}
+
+/// The screen next to this one (`dir < 0` = left, `dir > 0` = right), by the center of `rcWork`.
 fn adjacent_monitor(cur: HMONITOR, dir: i32) -> Option<RECT> {
     struct Ctx {
         cur: HMONITOR,
@@ -615,7 +627,8 @@ fn snap_place_on_work(w: HWND, state: i32, work: RECT) {
     }
 }
 
-/// Win+Shift+Left / Win+Shift+Right: pindahkan jendela aktif ke monitor sebelah sambil mempertahankan ukuran relatif / maximize.
+/// Win+Shift+Left / Win+Shift+Right: moves the active window to the next screen and keeps its relative size or
+/// maximized state.
 pub fn snap_move_monitor(dir: i32) {
     let w = unsafe { GetForegroundWindow() };
     if w.0.is_null() || !is_task_window(w) {
@@ -647,8 +660,8 @@ pub fn snap_move_monitor(dir: i32) {
     }
 }
 
-/// Win+panah (mode shell): ← → ↑ ↓ mengubah keadaan jendela depan menurut tabel `w12_snap_next` (`SnapKey`),
-/// termasuk perpindahan otomatis ke monitor tetangga pada tepi kiri/kanan.
+/// Win+arrow (shell mode): ← → ↑ ↓ change the front window's state by the table `w12_snap_next`, and go on to the
+/// next screen at the left/right edge.
 pub fn snap_key(vk: i32) {
     let w = unsafe { GetForegroundWindow() };
     if w.0.is_null() || !is_task_window(w) {
@@ -670,7 +683,8 @@ pub fn snap_key(vk: i32) {
     }
     snap_prune();
     let (saved_state, saved_frac) = snap_with(w, |sl| (sl.state, sl.frac));
-    // Keadaan nyata didahulukan; cek pula apakah posisi nyata masih cocok dengan snap slot agar drag manual tidak tertimpa.
+    // The real state counts first; also check that the window is still where it was snapped, so that a window moved
+    // by hand isn't overwritten.
     let mut cur = saved_state;
     if is_iconic(w) {
         cur = W12SN_MIN;
@@ -686,7 +700,7 @@ pub fn snap_key(vk: i32) {
         }
     }
 
-    // Multi-monitor wrap: dari sisi kiri tekan ← -> pindah ke sisi kanan monitor kiri (dan sebaliknya).
+    // Several screens: ← at the left side goes to the right side of the screen on the left (and the other way round).
     if matches!(cur, W12SN_LEFT | W12SN_LEFT_THIRD | W12SN_TL | W12SN_BL) && key == W12SK_LEFT {
         let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
         if let Some(dst_work) = adjacent_monitor(hm, -1) {
@@ -759,7 +773,7 @@ pub fn snap_key(vk: i32) {
     }
 }
 
-/// Tata letak snap (`SnapLayout`). Fraksi per enam area kerja, urutan sama dengan SNL_LEFT..SNL_R23.
+/// Snap layouts: parts of the work area in sixths, in the order SNL_LEFT..SNL_R23.
 pub fn snap_layout(w: HWND, layout: i32) {
     const K: [[i32; 4]; 13] = [
         [0, 0, 3, 6],
@@ -794,7 +808,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
     }
     let (state, has_restore) = snap_with(w, |sl| (sl.state, sl.has_restore));
     if state == W12SN_RESTORED || !has_restore {
-        // rect pulih untuk Win+↓
+        // the rectangle Win+↓ goes back to
         let mut rc = RECT::default();
         unsafe {
             let _ = GetWindowRect(w, &mut rc);
@@ -822,8 +836,8 @@ pub fn snap_layout(w: HWND, layout: i32) {
     rc.right += wr.right - fr.right;
     rc.bottom += wr.bottom - fr.bottom;
     aether_core::motion::glide_to(w, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    // bukan RESTORED: Win+↓ memulihkan rect semula
-    // Kuadran memakai keadaan kuadran (Win+panah berikutnya bergerak antarkuadran); lainnya kiri/kanan.
+    // not RESTORED: Win+↓ gives the original rectangle back. Quarters use the quarter states (the next Win+arrow
+    // moves between them); the others use left/right.
     let next = match layout - SNL_LEFT {
         4 => W12SN_TL,
         5 => W12SN_TR,
@@ -837,7 +851,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
     snap_restack_siblings(w);
 }
 
-/// Win+Z: menu tata letak di tepi atas jendela depan (`SnapLayoutMenu`).
+/// Win+Z: the layout menu at the top edge of the front window.
 pub fn snap_layout_menu() {
     super::desk_menu_ui::desk_menu_close();
     let w = unsafe { GetForegroundWindow() };
@@ -847,7 +861,7 @@ pub fn snap_layout_menu() {
     let m = match unsafe { CreatePopupMenu() } {
         Ok(m) => m,
         Err(_) => {
-            // Menu tidak bisa dibuat: C tetap lanjut dan hanya mengembalikan fokus.
+            // The menu couldn't be made: just give the focus back.
             activate_window(w);
             return;
         }
@@ -882,7 +896,7 @@ pub fn snap_layout_menu() {
     if c != 0 {
         snap_layout(w, c);
     }
-    activate_window(w); // fokus kembali ke jendela, juga bila menu dibatalkan
+    activate_window(w); // the focus goes back to the window, also when the menu was cancelled
 }
 
 // ============================================================================
@@ -1072,11 +1086,11 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
     fill_rr(0.0, 0.0, fw, fh, sf(14.0), bg, 1.0);
     if let Some(br_s) = BR.borrow().as_ref() {
         set_color(rim, 1.0);
-        let rr = D2D1_ROUNDED_RECT {
+        let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
             rect: rf(0.5, 0.5, fw - 0.5, fh - 0.5),
             radiusX: sf(14.0),
             radiusY: sf(14.0),
-        };
+        });
         unsafe { rt.DrawRoundedRectangle(&rr, br_s, 1.0, None) };
     }
 
@@ -1092,11 +1106,11 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
         if card_hot {
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(pal.accent, 0.45);
-                let rr = D2D1_ROUNDED_RECT {
+                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cl + 0.5, top_y + 0.5, cl + card_w - 0.5, top_y + card_h - 0.5),
                     radiusX: sf(8.0),
                     radiusY: sf(8.0),
-                };
+                });
                 unsafe { rt.DrawRoundedRectangle(&rr, br_s, 1.0, None) };
             }
         }
@@ -1107,11 +1121,11 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
             fill_rr(zr.left, zr.top, zr.right, zr.bottom, sf(4.5), fill, if is_hot { 0.94 } else { 1.0 });
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(if is_hot { rgba(255, 255, 255, 0.55) } else { zone_edge }, 1.0);
-                let rr = D2D1_ROUNDED_RECT {
+                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(zr.left + 0.5, zr.top + 0.5, zr.right - 0.5, zr.bottom - 0.5),
                     radiusX: sf(4.5),
                     radiusY: sf(4.5),
-                };
+                });
                 unsafe { rt.DrawRoundedRectangle(&rr, br_s, 1.0, None) };
             }
         }
@@ -1167,11 +1181,11 @@ fn snap_paint_preview(prev: HWND, wr: RECT) {
     );
     if let Some(br_s) = BR.borrow().as_ref() {
         set_color(pal.accent, 0.85);
-        let rr = D2D1_ROUNDED_RECT {
+        let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
             rect: rf(inset + 1.0, inset + 1.0, fw - inset - 1.0, fh - inset - 1.0),
             radiusX: sf(12.0),
             radiusY: sf(12.0),
-        };
+        });
         unsafe { rt.DrawRoundedRectangle(&rr, br_s, sf(2.0), None) };
     }
     let _ = unsafe { rt.EndDraw(None, None) };
@@ -1408,9 +1422,7 @@ pub fn snap_drag_start(w: HWND) {
     };
     snap_hide_windows(old_bar, old_prev);
     if !bar_h.0.is_null() {
-        unsafe {
-            let _ = SetTimer(Some(bar_h), T_SNAP_DRAG, aether_core::anim::frame_ms().max(12), None);
-        }
+        aether_core::anim::beat(bar_h, T_SNAP_DRAG);
     }
 }
 
@@ -1438,9 +1450,7 @@ pub fn snap_drag_end(w: HWND) {
     }
     snap_hide_windows(hide_bar, hide_prev);
     if !bar_h.0.is_null() {
-        unsafe {
-            let _ = KillTimer(Some(bar_h), T_SNAP_DRAG);
-        }
+        aether_core::anim::beat_end(bar_h, T_SNAP_DRAG);
     }
     if let Some((frac, work)) = drop_target {
         if !drag_h.0.is_null() && unsafe { IsWindow(Some(drag_h)) }.as_bool() {

@@ -128,6 +128,23 @@ pub fn give_up(helped: usize, had_window: bool) -> bool {
     helped >= 2 && !had_window
 }
 
+/// Did somebody ask for this app? Windows starts some of them by itself (Settings about every 75 minutes) and never shows
+/// a window; a hidden Explorer for a minute would be for nothing. `pressed` = how long ago a mouse button or Enter was
+/// pressed, `unseen` = sessions in a row in which this app showed no window, `game` = a window fills the screen.
+pub fn asked_for(pressed: Option<Duration>, unseen: usize, game: bool) -> bool {
+    // A slow installer can take some seconds to open its page. An app that came to nothing before has to be quicker.
+    let within = Duration::from_millis(if unseen == 0 { 8_000 } else { 2_500 });
+    !game && pressed.is_some_and(|p| p <= within)
+}
+
+/// Was a mouse button, Enter, or Space pressed since the last look?
+fn pressed_now() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE};
+    // Both bits: down right now, or pressed in between.
+    // SAFETY: plain question.
+    [VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE].iter().fold(false, |any, k| (unsafe { GetAsyncKeyState(k.0 as i32) } != 0) || any)
+}
+
 /// The app behind a process that needs Explorer to show itself: (file name, app id).
 pub fn app_of(pid: u32) -> Option<(String, String)> {
     let mut session = 0u32;
@@ -178,8 +195,15 @@ fn run() {
     let mut helped: Vec<(String, Instant)> = Vec::new();
     let n = pids(&mut buf);
     let mut young = Young::settled(&buf[..n]);
+    let mut pressed: Option<Instant> = None;
+    // App -> sessions in a row without a window, and the app the last session was for.
+    let mut unseen: HashMap<String, usize> = HashMap::new();
+    let mut last: Option<String> = None;
     loop {
         std::thread::sleep(if idle_ms() > IDLE_AFTER_MS { EVERY_IDLE } else { EVERY });
+        if pressed_now() {
+            pressed = Some(Instant::now());
+        }
         let n = pids(&mut buf);
         if n == 0 {
             continue;
@@ -192,12 +216,22 @@ fn run() {
         for pid in look_at {
             let Some((exe, aumid)) = look(pid, session) else { continue };
             young.done(pid);
+            if let Some(app) = last.take() {
+                let n = unseen.entry(app).or_default();
+                *n = if super::uwp_host::uwp_host_last_had_window() { 0 } else { *n + 1 };
+            }
+            let before = unseen.get(&exe).copied().unwrap_or(0);
+            if !asked_for(pressed.map(|t| t.elapsed()), before, super::state::GAME_FS.load(Ordering::Relaxed)) {
+                log(&format!("app watch: {exe} was started by Windows, not by somebody; left alone"));
+                continue;
+            }
             helped.retain(|(_, t)| t.elapsed() < QUIET);
             let times = helped.iter().filter(|(e, _)| *e == exe).count();
             if give_up(times, super::uwp_host::uwp_host_last_had_window()) {
                 continue;
             }
             helped.push((exe.clone(), Instant::now()));
+            last = Some(exe.clone());
             log(&format!("app watch: {exe} was opened by another program and waits for Explorer ({aumid})"));
             super::uwp_host::uwp_host_rescue();
         }

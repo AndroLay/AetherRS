@@ -60,7 +60,7 @@ fn only_real_apps_wake_explorer() {
 
 #[test]
 fn new_processes_are_looked_at_until_they_settle() {
-    use aether_rs::shell::uwp_watch::{give_up, Young};
+    use aether_rs::shell::uwp_watch::{asked_for, give_up, Young};
     use std::time::{Duration, Instant};
     let (t0, ms) = (Instant::now(), Duration::from_millis);
     let mut y = Young::settled(&[1, 2]);
@@ -76,10 +76,15 @@ fn new_processes_are_looked_at_until_they_settle() {
     assert!(y.update(&[1, 2], t0 + ms(3_000)).is_empty());
     assert_eq!(y.update(&[1, 2, 7], t0 + ms(3_400)), [7]);
     assert!(!give_up(0, false) && !give_up(1, false) && give_up(2, false) && !give_up(9, true));
+    // Windows starts Settings by itself every 75 minutes: without a click nobody waits for it.
+    let ms = |n| Some(std::time::Duration::from_millis(n));
+    assert!(asked_for(ms(300), 0, false) && asked_for(ms(6_000), 0, false) && !asked_for(ms(20_000), 0, false) && !asked_for(None, 0, false));
+    assert!(asked_for(ms(300), 3, false) && !asked_for(ms(6_000), 3, false), "one that came to nothing before has to be quicker");
+    assert!(!asked_for(ms(300), 0, true), "not over a game");
 }
 
 fn app(id: &str, name: &str) -> apps::AppUpdate {
-    apps::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false }
+    apps::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false, scope: String::new() }
 }
 
 #[test]
@@ -127,39 +132,89 @@ fn loading(part: u16) -> Work {
 #[test]
 fn an_app_update_pauses_and_goes_on() {
     use apps::End;
+    use updates::fetch::Stop;
     let wait = || Step::Working(Work { can_pause: true, ..Work::from("Waiting…") });
     let mut s = State { apps: Phase::Known, app_list: vec![app("A", "Alpha"), app("B", "Beta")], ..Default::default() };
     s.set_step("A", wait());
     s.set_step("B", wait());
     assert!(s.begin("A") && s.progress("A", loading(430)));
     // One that waits stops at once, the one in work when its download has stopped.
-    s.pause("B");
+    s.stop("B", Stop::Pause);
     assert_eq!(s.step("B"), Some(&Step::Paused(None)));
-    s.pause("A");
-    assert!(s.stop_active && s.busy() && !s.can_pause("A"));
+    s.stop("A", Stop::Pause);
+    assert!(s.wish("A") == Some(Stop::Pause) && s.busy() && !s.can_pause("A"));
     assert!(!s.progress("A", loading(440)), "a late report changes nothing");
-    s.finish("A", &Ok(End::Paused));
+    s.finish("A", &Ok(End::Stopped(Stop::Pause)));
     assert_eq!(updates::app_text(&s, &s.app_list[0]), "Paused at 43%");
     // Its turn is over, and both can go on.
     assert!(!s.begin("B") && !s.busy() && s.overall().is_none());
     assert_eq!(s.open_ids(), ["A", "B"]);
     s.set_step("A", wait());
-    assert!(s.begin("A") && !s.stop_active);
+    assert!(s.begin("A") && s.wish("A").is_none());
     s.finish("A", &Ok(End::Done { restart: false }));
     assert!(!s.begin("A"), "a second request finds it done");
 }
 
 #[test]
+fn an_app_update_is_cancelled() {
+    use apps::End;
+    use updates::fetch::Stop;
+    let mut s = State { apps: Phase::Known, app_list: vec![app("A", "Alpha"), app("B", "Beta"), app("C", "Gamma")], ..Default::default() };
+    for id in ["A", "B"] {
+        s.set_step(id, Step::Working(Work { can_pause: true, ..Work::from("Waiting…") }));
+    }
+    assert!(s.begin("A") && s.progress("A", loading(430)) && s.can_cancel("A") && !s.can_cancel("C"));
+    s.stop("B", Stop::Cancel);
+    assert!(s.step("B").is_none(), "one that waits is gone at once");
+    s.stop("A", Stop::Cancel);
+    assert!(s.wish("A") == Some(Stop::Cancel) && s.busy() && !s.can_cancel("A"));
+    s.finish("A", &Ok(End::Stopped(Stop::Cancel)));
+    assert!(s.step("A").is_none() && s.wish("A").is_none() && s.active.is_empty() && !s.busy());
+    assert_eq!(s.open_ids(), ["A", "B", "C"], "all can be updated another time");
+    // A paused one can be given up, too.
+    s.set_step("C", Step::Paused(Some(300)));
+    assert!(s.can_cancel("C"));
+    s.stop("C", Stop::Cancel);
+    assert!(s.step("C").is_none());
+}
+
+#[test]
+fn one_app_downloads_while_another_is_installed() {
+    use updates::fetch::Stop;
+    let mut s = State::default();
+    for id in ["A", "B"] {
+        s.set_step(id, Step::Working(Work { can_pause: true, ..Work::from("Waiting…") }));
+    }
+    assert!(s.begin("A") && s.progress("A", loading(999)) && s.waits("A"));
+    assert!(s.begin("A") && s.progress("A", apps::progress(2, 1.0, 0, 0.3)));
+    assert!(s.begin("B") && s.progress("B", loading(200)));
+    s.stop("A", Stop::Cancel);
+    s.stop("B", Stop::Pause);
+    assert_eq!((s.wish("A"), s.wish("B")), (None, Some(Stop::Pause)), "each for itself, and an installer is not stopped");
+    // Pause in the very moment the download was done.
+    assert!(!s.waits("B"));
+    assert!(matches!(s.step("B"), Some(Step::Paused(_))) && !s.begin("B"));
+}
+
+#[test]
+fn a_download_shows_its_speed() {
+    assert_eq!(updates::speed_text(430, 187 << 20, 8.5 * 1_048_576.0), "Downloading, 43% of 187 MB at 8.5 MB/s");
+    assert_eq!(updates::speed_text(10, 3 << 30, 300.0 * 1024.0), "Downloading, 1% of 3.0 GB at 300 KB/s");
+    assert_eq!(updates::speed_text(430, 187 << 20, 0.0), "Downloading, 43% of 187 MB");
+}
+
+#[test]
 fn a_pause_that_comes_too_late_does_no_harm() {
+    use updates::fetch::Stop;
     let mut s = State::default();
     s.set_step("A", Step::Working(loading(990)));
     assert!(s.begin("A"));
-    s.pause("A");
+    s.stop("A", Stop::Pause);
     let installing = apps::progress(2, 1.0, 0, 0.3);
-    assert!(s.progress("A", installing.clone()) && !s.stop_active);
+    assert!(s.progress("A", installing.clone()) && s.wish("A").is_none());
     assert_eq!(s.step("A"), Some(&Step::Working(installing)));
-    s.pause("A");
-    assert!(!s.stop_active, "an installer is not stopped");
+    s.stop("A", Stop::Pause);
+    assert!(s.wish("A").is_none(), "an installer is not stopped");
 }
 
 #[test]

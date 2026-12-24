@@ -713,12 +713,55 @@ fn launch_thread(job: HkLaunchJob) {
             break;
         }
     }
+    if ok && (job.proto || job.args.starts_with("page=")) && !window_within(7_000) {
+        // Windows gave the order to an old Settings process that still waits for an Explorer of before: it never shows
+        // anything. A new one does. Settings keeps nothing that could be lost.
+        log("UWP host: Settings shows no window; its old process is ended and it is opened again");
+        end_processes("SystemSettings.exe");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        ok = hk_launch_job(&job);
+    }
     if !ok {
         log(&format!("UWP host: activation failed for {}", job.aumid));
         let name = Box::new(job.orig.clone());
         post(EV_LAUNCH_FAILED, Box::into_raw(name) as isize);
     }
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Does an app window appear in this time?
+fn window_within(ms: u64) -> bool {
+    let t0 = now();
+    while now().saturating_sub(t0) < ms && !QUITTING.get() {
+        if uwp_windows_open() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
+}
+
+/// End every process with this file name in our own session.
+fn end_processes(name: &str) {
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    let (mut list, mut used, mut mine) = (vec![0u32; 4096], 0u32, 0u32);
+    // SAFETY: the list has the stated size; handles are closed again.
+    unsafe {
+        let _ = ProcessIdToSessionId(GetCurrentProcessId(), &mut mine);
+        if EnumProcesses(list.as_mut_ptr(), (list.len() * 4) as u32, &mut used).is_err() {
+            return;
+        }
+        for &pid in list.iter().take(used as usize / 4) {
+            let mut s = 0u32;
+            if ProcessIdToSessionId(pid, &mut s).is_err() || s != mine || !process_name(pid).eq_ignore_ascii_case(name) {
+                continue;
+            }
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                let _ = TerminateProcess(h, 0);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
 }
 
 /// A visible, non-cloaked UWP app frame (ApplicationFrameWindow). Minimized apps count; closed or suspended

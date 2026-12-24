@@ -1,17 +1,16 @@
-//! Tes dari `w12dock_logic_test.cpp` (baris 1–26) untuk `w12_dock_pick`. Status: ditulis; hasil uji ada di laporan.
-//! Dijalankan dengan `cargo test --test dock_logic`.
+//! Tests of `w12_dock_pick`.
 use aether_rs::dock_logic::{w12_dock_pick, W12DK_LAUNCH, W12DK_MINIMIZE};
 
-// Fase 5 Task 6: Win+1..9 memilih aksi untuk aplikasi dok (aktifkan, jendela berikutnya, minimize, atau jalankan).
+// Win+1..9 on a dock program: activate, next window, minimize, or start.
 #[test]
-fn pick_sesuai_sumber() {
-    assert_eq!(w12_dock_pick(0, -1), W12DK_LAUNCH, "tanpa jendela: jalankan aplikasi");
-    assert_eq!(w12_dock_pick(0, 0), W12DK_LAUNCH, "indeks tidak relevan bila tanpa jendela");
-    assert_eq!(w12_dock_pick(1, -1), 0, "satu jendela, tidak aktif: aktifkan");
-    assert_eq!(w12_dock_pick(1, 0), W12DK_MINIMIZE, "satu jendela sudah aktif: minimize");
-    assert_eq!(w12_dock_pick(3, -1), 0, "tidak ada yang aktif: jendela pertama");
-    assert_eq!(w12_dock_pick(3, 0), 1, "jendela berikutnya milik aplikasi itu");
+fn pick_works() {
+    assert_eq!(w12_dock_pick(0, -1), W12DK_LAUNCH, "no window: start the program");
+    assert_eq!(w12_dock_pick(0, 0), W12DK_LAUNCH, "the index does not matter without a window");
+    assert_eq!(w12_dock_pick(1, -1), 0, "one window, not active: activate it");
+    assert_eq!(w12_dock_pick(1, 0), W12DK_MINIMIZE, "one window, active already: minimize it");
+    assert_eq!(w12_dock_pick(3, -1), 0, "none is active: the first window");
+    assert_eq!(w12_dock_pick(3, 0), 1, "the program's next window");
     assert_eq!(w12_dock_pick(3, 1), 2);
-    assert_eq!(w12_dock_pick(3, 2), 0, "membungkus ke jendela pertama");
-    assert_eq!(w12_dock_pick(2, 5), 0, "indeks di luar daftar: dianggap tidak aktif");
+    assert_eq!(w12_dock_pick(3, 2), 0, "wraps around to the first window");
+    assert_eq!(w12_dock_pick(2, 5), 0, "an index outside the list counts as not active");
 }

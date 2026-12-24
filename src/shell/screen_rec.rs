@@ -164,7 +164,7 @@ fn open_bar(area: RECT) -> bool {
     let Ok(bar) = made else { return false };
     unsafe {
         let _ = SetWindowDisplayAffinity(bar, WDA_EXCLUDEFROMCAPTURE);
-        let pref: u32 = 2; // DWMWCP_ROUND
+        let pref = aether_core::corners::dwm();
         let _ = DwmSetWindowAttribute(bar, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const u32 as *const c_void, 4);
         let dark: u32 = 1;
         let _ = DwmSetWindowAttribute(bar, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const u32 as *const c_void, 4);

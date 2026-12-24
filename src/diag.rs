@@ -1,21 +1,20 @@
-//! Port `w12diag.h` (baris 1–203): logika murni perintah `--diag-cycle <komponen> <N>` dan format baris log. Status: lengkap.
-//! Tanpa WinAPI. `DiagLog` tidak ada di header ini (dipakai `w12diag.inc`), jadi tidak ada panggilan log di sini.
-//! Buffer `wchar_t` keluaran menjadi `&mut [u16]` (kapasitas = panjang slice). Tes di `tests/diag_logic.rs`.
+//! Plain logic of the `--diag-cycle <component> <N>` command and its log lines. No Windows API and no logging here.
+//! The output buffer is a `&mut [u16]` (capacity = its length). Tests are in `tests/diag_logic.rs`.
 
-/// Komponen yang bisa diukur (`enum W12DiagComp`). Konstanta enum menjadi `i32`.
+/// The components that can be measured.
 pub const W12DIAG_START: i32 = 0;
 pub const W12DIAG_PANEL: i32 = 1;
 pub const W12DIAG_QS: i32 = 2;
 pub const W12DIAG_FLYOUT: i32 = 3;
 pub const W12DIAG_TASKVIEW: i32 = 4;
-/// Jumlah komponen (`W12DIAG_COUNT`). Tipe `usize` karena dipakai sebagai ukuran array.
+/// Number of components (`usize`, because it is an array length).
 pub const W12DIAG_COUNT: usize = 5;
 
-/// Nama komponen untuk log (`kNames`), urut sesuai konstanta `W12DIAG_*`.
+/// Component names for the log, in the order of `W12DIAG_*`.
 const NAMES: [&str; W12DIAG_COUNT] = ["start", "panel", "qs", "flyout", "taskview"];
 
-/// Satu pengukuran: handle proses, objek GDI, objek USER, dan memori privat (byte).
-/// Field `priv` menjadi `priv_` karena `priv` adalah kata cadangan Rust.
+/// One measurement: handles, GDI objects, USER objects and private memory (bytes). `priv_`, because `priv` is a
+/// reserved word in Rust.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct W12DiagSample {
     pub handles: u32,
@@ -24,18 +23,18 @@ pub struct W12DiagSample {
     pub priv_: u64,
 }
 
-/// Memotong slice di NUL pertama (atau akhir slice), meniru string ber-NUL di C.
+/// Cuts a slice at the first NUL (or its end).
 fn until_nul(s: &[u16]) -> &[u16] {
     let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
     &s[..end]
 }
 
-/// Unit spasi atau tab (`W12DiagIsSep`).
+/// Space or tab.
 pub fn w12_diag_is_sep(c: u16) -> bool {
     c == u16::from(b' ') || c == u16::from(b'\t')
 }
 
-/// Perbandingan dua string sampai NUL (`W12DiagEq`). Salah satu `None` menghasilkan false.
+/// Compares two strings up to NUL. False when one of them is `None`.
 pub fn w12_diag_eq(a: Option<&[u16]>, b: Option<&[u16]>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => until_nul(a) == until_nul(b),
@@ -43,7 +42,7 @@ pub fn w12_diag_eq(a: Option<&[u16]>, b: Option<&[u16]>) -> bool {
     }
 }
 
-/// Nama komponen untuk log (`W12DiagCompName`). Indeks di luar rentang menghasilkan "?".
+/// The component's name for the log. An index out of range gives "?".
 pub fn w12_diag_comp_name(comp: i32) -> &'static str {
     usize::try_from(comp)
         .ok()
@@ -51,7 +50,7 @@ pub fn w12_diag_comp_name(comp: i32) -> &'static str {
         .unwrap_or("?")
 }
 
-/// "start" menjadi `W12DIAG_START`. Case-sensitive, harus cocok penuh. Gagal (termasuk `None`) menghasilkan -1.
+/// "start" becomes `W12DIAG_START`. Case matters and the whole name has to match. -1 on failure (also for `None`).
 pub fn w12_diag_parse_comp(s: Option<&[u16]>) -> i32 {
     let Some(s) = s else {
         return -1;
@@ -65,7 +64,7 @@ pub fn w12_diag_parse_comp(s: Option<&[u16]>) -> i32 {
     -1
 }
 
-/// Hanya digit 1..100 (boleh diawali nol). Selain itu, termasuk `None` dan kosong, menghasilkan -1 (`W12DiagParseN`).
+/// Only digits, 1..100 (leading zeros allowed). Anything else, also `None` and empty, gives -1.
 pub fn w12_diag_parse_n(s: Option<&[u16]>) -> i32 {
     let Some(s) = s else {
         return -1;
@@ -91,13 +90,13 @@ pub fn w12_diag_parse_n(s: Option<&[u16]>) -> i32 {
     }
 }
 
-/// Unit di posisi kursor, atau 0 bila sudah habis (meniru `*p` di C).
+/// The unit at the cursor, or 0 at the end.
 fn peek(cur: &[u16]) -> u16 {
     cur.first().copied().unwrap_or(0)
 }
 
-/// Salin token berikutnya (dipisah spasi/tab) ke `tok` lalu NUL-kan. Gagal bila kosong atau tidak muat
-/// (maksimal `tok.len() - 1` unit). `cur` adalah kursor yang dimajukan (`W12DiagNextToken`).
+/// Copies the next token (separated by spaces or tabs) to `tok` and adds a NUL. Fails when it is empty or doesn't fit
+/// (at most `tok.len() - 1` units). `cur` moves forward.
 pub fn w12_diag_next_token(cur: &mut &[u16], tok: &mut [u16]) -> bool {
     while peek(*cur) != 0 && w12_diag_is_sep(peek(*cur)) {
         let s: &[u16] = *cur;
@@ -120,9 +119,9 @@ pub fn w12_diag_next_token(cur: &mut &[u16], tok: &mut [u16]) -> bool {
     true
 }
 
-/// Mengurai "--diag-cycle <komponen> <N>" (`W12DiagParseCmd`). Flag harus berdiri sendiri: di awal atau didahului
-/// spasi/tab/kutip, dan diikuti akhir/spasi/tab, sehingga "--diag-cycles" tidak cocok.
-/// Mengembalikan 0 = flag tidak ada (termasuk `None`); 1 = valid (`comp` dan `n` diisi); -1 = flag ada tetapi argumen tidak valid.
+/// Parses "--diag-cycle <component> <N>". The flag has to stand alone: at the start or after a space/tab/quote, and
+/// followed by the end/space/tab, so "--diag-cycles" doesn't match. 0 = no flag (also `None`); 1 = valid (`comp` and
+/// `n` are filled in); -1 = the flag is there but its arguments are not valid.
 pub fn w12_diag_parse_cmd(cmd: Option<&[u16]>, comp: &mut i32, n: &mut i32) -> i32 {
     let Some(cmd) = cmd else {
         return 0;
@@ -160,12 +159,12 @@ pub fn w12_diag_parse_cmd(cmd: Option<&[u16]>, comp: &mut i32, n: &mut i32) -> i
     0
 }
 
-/// Byte menjadi persepuluh MB (1 MB = 2^20), dibulatkan ke bawah (`W12DiagTenthsMB`).
+/// Bytes to tenths of a MB (1 MB = 2^20), rounded down.
 pub fn w12_diag_tenths_mb(bytes: u64) -> u64 {
     (bytes >> 20) * 10 + (((bytes & 0xFFFFF) * 10) >> 20)
 }
 
-/// Penulis buffer wide-char tanpa format (`W12DiagOut`). Kapasitas = panjang `buf`, sudah termasuk NUL.
+/// Writes into a wide-character buffer without formatting. Capacity = length of `buf`, NUL included.
 struct DiagOut<'a> {
     buf: &'a mut [u16],
     len: usize,
@@ -203,7 +202,7 @@ impl DiagOut<'_> {
         self.put_c(u16::from(b'0') + (t % 10) as u16);
     }
 
-    /// Menutup string. Bila gagal, buffer dinolkan di indeks 0 dan mengembalikan -1 (`W12DiagEnd`).
+    /// Ends the string. On failure the buffer becomes empty and the result is -1.
     fn end(self) -> i32 {
         if !self.ok {
             if let Some(first) = self.buf.first_mut() {
@@ -221,8 +220,8 @@ impl DiagOut<'_> {
     }
 }
 
-/// Baris log: "diag <komponen> <N> handle a→b gdi a→b user a→b privat x.x→y.y MB" (`W12DiagFormatRow`).
-/// Mengembalikan jumlah unit tanpa NUL, atau -1 bila `buf` kurang dari 2 unit atau tidak muat.
+/// Log line: "diag <component> <N> handle a→b gdi a→b user a→b private x.x→y.y MB". Gives the number of units without
+/// NUL, or -1 when `buf` has fewer than 2 units or is too small.
 pub fn w12_diag_format_row(buf: &mut [u16], comp: i32, n: i32, a: &W12DiagSample, b: &W12DiagSample) -> i32 {
     if buf.len() < 2 {
         return -1;
@@ -244,7 +243,7 @@ pub fn w12_diag_format_row(buf: &mut [u16], comp: i32, n: i32, a: &W12DiagSample
     o.put_u(u64::from(a.user));
     o.put_s("→");
     o.put_u(u64::from(b.user));
-    o.put_s(" privat ");
+    o.put_s(" private ");
     o.put_tenths(w12_diag_tenths_mb(a.priv_));
     o.put_s("→");
     o.put_tenths(w12_diag_tenths_mb(b.priv_));
@@ -252,8 +251,8 @@ pub fn w12_diag_format_row(buf: &mut [u16], comp: i32, n: i32, a: &W12DiagSample
     o.end()
 }
 
-/// Baris catatan: "diag <komponen> <teks>" (mis. komponen tidak tersedia) (`W12DiagFormatNote`).
-/// `text` `None` diperlakukan seperti teks kosong. Mengembalikan jumlah unit tanpa NUL, atau -1 bila gagal.
+/// Note line: "diag <component> <text>" (e.g. component not available). `None` is treated as empty text. Gives the
+/// number of units without NUL, or -1 on failure.
 pub fn w12_diag_format_note(buf: &mut [u16], comp: i32, text: Option<&str>) -> i32 {
     if buf.len() < 2 {
         return -1;

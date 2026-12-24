@@ -32,6 +32,7 @@ crate::w12_lazy!(DLL, "wlanapi.dll", "WlanConnect", fn wl_connect(h: HANDLE, g: 
 crate::w12_lazy!(DLL, "wlanapi.dll", "WlanScan", fn wl_scan(h: HANDLE, g: *const GUID, s: *const DOT11_SSID, raw: *const c_void, r: *const c_void) -> u32, NO);
 crate::w12_lazy!(DLL, "wlanapi.dll", "WlanSetProfile", fn wl_set_profile(h: HANDLE, g: *const GUID, f: u32, xml: PCWSTR, sec: PCWSTR, over: BOOL, r: *const c_void, why: *mut u32) -> u32, NO);
 crate::w12_lazy!(DLL, "wlanapi.dll", "WlanDeleteProfile", fn wl_del_profile(h: HANDLE, g: *const GUID, name: PCWSTR, r: *const c_void) -> u32, NO);
+crate::w12_lazy!(DLL, "wlanapi.dll", "WlanDisconnect", fn wl_disconnect(h: HANDLE, g: *const GUID, r: *const c_void) -> u32, NO);
 crate::w12_lazy_void!(DLL, "wlanapi.dll", "WlanFreeMemory", fn wl_free(p: *const c_void));
 
 /// How a network is protected, as far as joining it matters.
@@ -118,6 +119,43 @@ fn tell() {
         // SAFETY: a window that is gone makes the call fail.
         let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_WIFI, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Networks are being looked for now.
+pub fn looking() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+/// Something short in the background, and the list again a moment later.
+fn act(h: HWND, f: impl FnOnce(&Wlan) + Send + 'static) {
+    WND.store(h.0 as isize, Ordering::SeqCst);
+    let _ = std::thread::Builder::new().name("wifi-act".into()).spawn(move || {
+        if let Ok(w) = open() {
+            f(&w);
+            std::thread::sleep(Duration::from_millis(700));
+            if let Ok(v) = read(&w) {
+                shared(|s| s.nets = v);
+            }
+        }
+        tell();
+    });
+}
+
+/// Leave the network in use. Windows does not join it again by itself until somebody asks for it.
+pub fn leave(h: HWND) {
+    // SAFETY: the handle is open for the call.
+    act(h, |w| unsafe {
+        wl_disconnect(w.h, &w.g, std::ptr::null());
+    });
+}
+
+/// Windows forgets the network and its password.
+pub fn forget(h: HWND, net: Net) {
+    act(h, move |w| {
+        let name = to_wide_z(&net.profile);
+        // SAFETY: the name lives for the call.
+        unsafe { wl_del_profile(w.h, &w.g, pcw(&name), std::ptr::null()) };
+    });
 }
 
 /// 8 to 63 characters, or the 64 digits of the key itself.

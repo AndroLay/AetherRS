@@ -1,23 +1,23 @@
-//! Panel Win+V: daftar riwayat clipboard (dari `cliphist`) di pojok kanan bawah monitor kursor.
-//! Enter atau klik baris: teks disalin ke clipboard, fokus kembali ke jendela sebelumnya, lalu Ctrl+V dikirim.
-//! Esc, klik di luar panel, atau Win+V lagi menutup panel. Riwayat tidak pernah ditulis ke disk.
+//! The Win+V panel: the clipboard history (from `cliphist`) in the bottom right corner of the pointer's screen. Enter
+//! or a click on a row copies the text, gives the focus back to the previous window and sends Ctrl+V. Esc, a click
+//! outside or Win+V again closes the panel. The history is never written to disk.
 use super::cliphist::{ch_items, ch_remove};
 use super::prelude::*;
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
-/// Lebar panel (piksel).
+/// Panel width (pixels).
 const CLP_W: i32 = 360;
-/// Tinggi area judul.
+/// Height of the title.
 const CLP_HEAD: i32 = 40;
-/// Tinggi satu baris riwayat.
+/// Height of one row.
 const CLP_ROW: i32 = 44;
-/// Jumlah baris yang tampil sekaligus; sisanya digulir dengan panah.
+/// Rows shown at once; the arrow keys scroll to the others.
 const CLP_VIS: usize = 8;
-/// Jeda sebelum Ctrl+V dikirim, memberi waktu jendela tujuan kembali aktif.
+/// Pause before Ctrl+V is sent, so that the target window can become active again.
 const CLP_PASTE_MS: u32 = 120;
-/// Id timer (tanpa jendela) untuk pengiriman Ctrl+V.
+/// Id of the timer (without a window) that sends Ctrl+V.
 const CLP_PASTE_ID: usize = 0x5C50;
 /// Dark-mode fallback background COLORREF (#202020); active palette colors come from `PALETTE`.
 const CLP_BG: u32 = 0x0020_2020;
@@ -29,7 +29,7 @@ static CLP_SEL_IDX: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
 static CLP_TOP: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
 static CLP_ITEMS: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Win+V: buka panel bila tertutup, tutup bila sudah terbuka.
+/// Win+V: opens the panel, or closes it when it is open.
 pub fn clp_toggle() {
     if !CLP_WND.get().0.is_null() {
         clp_close();
@@ -38,11 +38,11 @@ pub fn clp_toggle() {
     clp_open();
 }
 
-/// Buka panel di pojok kanan bawah work area monitor kursor, lalu minta fokus keyboard.
+/// Opens the panel in the bottom right corner of the pointer's work area and asks for the keyboard focus.
 fn clp_open() {
     let items = ch_items();
     let hi = HI.get();
-    // SAFETY: GetForegroundWindow tidak punya prasyarat; jendela ini dipakai sebagai tujuan Ctrl+V.
+    // SAFETY: GetForegroundWindow has no conditions; this window will receive Ctrl+V.
     CLP_PREV.set(unsafe { GetForegroundWindow() });
     CLP_SEL_IDX.set(0);
     CLP_TOP.set(0);
@@ -52,29 +52,29 @@ fn clp_open() {
         wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
         wc.lpfnWndProc = Some(clp_proc);
         wc.hInstance = hi;
-        // SAFETY: IDC_ARROW adalah kursor sistem.
+        // SAFETY: IDC_ARROW is a system cursor.
         if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
             wc.hCursor = cur;
         }
         wc.lpszClassName = w!("AetherRSClipPanel");
-        // SAFETY: wc hidup selama pemanggilan.
+        // SAFETY: wc lives during the call.
         CLP_REG.set(unsafe { RegisterClassExW(&wc) } != 0);
     }
     let rows = CLP_ITEMS.borrow().len().clamp(1, CLP_VIS) as i32;
-    let tinggi = CLP_HEAD + rows * CLP_ROW + 8;
+    let height = CLP_HEAD + rows * CLP_ROW + 8;
     let mut pt = POINT::default();
-    // SAFETY: pt adalah POINT yang hidup selama pemanggilan.
+    // SAFETY: pt is a POINT that lives during the call.
     let _ = unsafe { GetCursorPos(&mut pt) };
     let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    // SAFETY: mi berukuran cbSize dan hidup selama pemanggilan.
+    // SAFETY: mi has cbSize set and lives during the call.
     let hm = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
     if !unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
         return;
     }
     let r = mi.rcWork;
-    let (x, y) = (r.right - CLP_W - 12, r.bottom - tinggi - 12);
-    // SAFETY: kelas AetherRSClipPanel sudah didaftarkan; jendela top-level tanpa parent.
+    let (x, y) = (r.right - CLP_W - 12, r.bottom - height - 12);
+    // SAFETY: the class AetherRSClipPanel is registered; a top-level window without a parent.
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -84,7 +84,7 @@ fn clp_open() {
             x,
             y,
             CLP_W,
-            tinggi,
+            height,
             None,
             None,
             Some(hi),
@@ -96,7 +96,7 @@ fn clp_open() {
     CLP_WND.set(hwnd);
     // Apply Windows 11 DWM rounded corners so the Win+V popup matches the shell design language.
     unsafe {
-        let pref: u32 = 2; // DWMWCP_ROUND
+        let pref = aether_core::corners::dwm();
         let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
             hwnd,
             windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -108,18 +108,18 @@ fn clp_open() {
     }
 }
 
-/// Tutup panel. Pointer diosongkan dulu agar WM_ACTIVATE yang muncul saat DestroyWindow tidak mengulang.
+/// Closes the panel. The pointer is cleared first, so that the WM_ACTIVATE sent by DestroyWindow doesn't do it again.
 fn clp_close() {
     let wnd = CLP_WND.get();
     if wnd.0.is_null() {
         return;
     }
     CLP_WND.set(HWND(std::ptr::null_mut()));
-    // SAFETY: wnd adalah jendela panel yang dibuat clp_open.
+    // SAFETY: wnd is the panel window made by clp_open.
     let _ = unsafe { DestroyWindow(wnd) };
 }
 
-/// Pindah pilihan sebesar `delta` dan geser daftar bila pilihan keluar dari area tampil.
+/// Moves the selection by `delta` and scrolls the list when it leaves the visible part.
 fn clp_move(delta: isize) {
     let n = CLP_ITEMS.borrow().len();
     if n == 0 {
@@ -137,7 +137,7 @@ fn clp_move(delta: isize) {
     clp_repaint();
 }
 
-/// Hapus entri ke-`idx` dari riwayat dan daftar panel. Pilihan dijaga tetap valid; panel tutup bila kosong.
+/// Deletes entry `idx` from the history and the panel. The selection stays valid; an empty panel closes.
 fn clp_delete(idx: usize) {
     let text = {
         let mut items = CLP_ITEMS.borrow_mut();
@@ -165,28 +165,28 @@ fn clp_delete(idx: usize) {
     clp_repaint();
 }
 
-/// Minta WM_PAINT untuk panel bila masih terbuka.
+/// Asks for a WM_PAINT when the panel is still open.
 fn clp_repaint() {
     let wnd = CLP_WND.get();
     if !wnd.0.is_null() {
-        // SAFETY: wnd adalah jendela panel yang masih hidup.
+        // SAFETY: wnd is the panel window, still alive.
         let _ = unsafe { InvalidateRect(Some(wnd), None, true) };
     }
 }
 
-/// Salin riwayat ke-`idx` lalu tempel: fokus ke jendela sebelumnya selagi panel masih foreground,
-/// tutup panel, dan kirim Ctrl+V setelah jeda singkat.
+/// Copies entry `idx` and pastes it: focus goes to the previous window while the panel is still in the foreground,
+/// the panel closes, and Ctrl+V is sent after a short pause.
 fn clp_pick(idx: usize) {
     let text = CLP_ITEMS.borrow().get(idx).cloned();
     if let Some(text) = text {
         if clp_set_clipboard(&text) {
             let prev = CLP_PREV.get();
             if !prev.0.is_null() {
-                // SAFETY: panel masih foreground sehingga shell berhak memindah fokus ke jendela tujuan.
+                // SAFETY: the panel is in the foreground, so the shell may move the focus to the target window.
                 let _ = unsafe { SetForegroundWindow(prev) };
             }
             clp_close();
-            // SAFETY: timer tanpa jendela; callback dipanggil dari antrean pesan thread shell.
+            // SAFETY: a timer without a window; its callback runs from the shell thread's message queue.
             unsafe { SetTimer(None, CLP_PASTE_ID, CLP_PASTE_MS, Some(clp_paste_timer)) };
             return;
         }
@@ -194,14 +194,14 @@ fn clp_pick(idx: usize) {
     clp_close();
 }
 
-/// Callback timer sekali jalan: hentikan timer lalu kirim Ctrl+V.
+/// One-time timer callback: stops the timer, then sends Ctrl+V.
 unsafe extern "system" fn clp_paste_timer(_h: HWND, _m: u32, id: usize, _t: u32) {
-    // SAFETY: id adalah timer yang dipasang clp_pick.
+    // SAFETY: id is the timer set by clp_pick.
     let _ = unsafe { KillTimer(None, id) };
     clp_send_ctrl_v();
 }
 
-/// Kirim Ctrl+V sintetis. dwExtraInfo = W12_KBSIG agar kait keyboard tidak memproses ulang input ini.
+/// Sends Ctrl+V. dwExtraInfo = W12_KBSIG, so that the keyboard hook leaves this input alone.
 pub(super) fn clp_send_ctrl_v() {
     let keys: [(u16, KEYBD_EVENT_FLAGS); 4] = [
         (VK_CONTROL.0, KEYBD_EVENT_FLAGS(0)),
@@ -209,7 +209,7 @@ pub(super) fn clp_send_ctrl_v() {
         (b'V' as u16, KEYEVENTF_KEYUP),
         (VK_CONTROL.0, KEYEVENTF_KEYUP),
     ];
-    // SAFETY: INPUT nol-kan lalu seluruh field yang dipakai diisi di bawah.
+    // SAFETY: INPUT is zeroed and every field in use is filled in below.
     let mut inp: [INPUT; 4] = unsafe { std::mem::zeroed() };
     for (slot, &(vk, flags)) in inp.iter_mut().zip(keys.iter()) {
         slot.r#type = INPUT_KEYBOARD;
@@ -217,14 +217,14 @@ pub(super) fn clp_send_ctrl_v() {
         slot.Anonymous.ki.dwFlags = flags;
         slot.Anonymous.ki.dwExtraInfo = W12_KBSIG;
     }
-    // SAFETY: inp berisi empat INPUT keyboard yang sudah lengkap.
+    // SAFETY: inp holds four complete keyboard INPUTs.
     unsafe { SendInput(&inp, std::mem::size_of::<INPUT>() as i32) };
 }
 
-/// Tulis teks ke clipboard sebagai CF_UNICODETEXT. Memori dibebaskan sendiri bila gagal sebelum diserahkan.
+/// Writes text to the clipboard as CF_UNICODETEXT. The memory is freed when it could not be handed over.
 pub(super) fn clp_set_clipboard(text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: memori dialokasi, diisi, dibuka-kunci, lalu diserahkan ke clipboard; bila gagal dibebaskan lagi.
+    // SAFETY: the memory is allocated, filled, unlocked and handed to the clipboard; on failure it is freed.
     unsafe {
         let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) else {
             return false;
@@ -250,7 +250,7 @@ pub(super) fn clp_set_clipboard(text: &str) -> bool {
     }
 }
 
-/// Prosedur jendela panel: gambar, tombol panah/Enter/Esc, klik baris, dan tutup saat kehilangan fokus.
+/// The panel's window procedure: drawing, arrows/Enter/Esc, clicks, and closing when it loses the focus.
 unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => {
@@ -283,13 +283,13 @@ unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            // WA_INACTIVE: panel kehilangan fokus (klik di luar, atau fokus sudah pindah ke jendela tujuan).
+            // WA_INACTIVE: the panel lost the focus (a click outside, or the focus went to the target window).
             if wp.0 & 0xFFFF == WA_INACTIVE as usize {
                 clp_close();
             }
             LRESULT(0)
         }
-        // SAFETY: argumen diteruskan apa adanya dari sistem.
+        // SAFETY: the arguments are passed on as the system gave them.
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
     }
 }

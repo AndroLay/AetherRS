@@ -1,6 +1,5 @@
-//! Sumber: w12usb.inc (seluruh file). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H15.
-//! Dipanggil integrator: `usb_refresh(arrival)` dari WM_DEVICECHANGE, `usb_menu(x, y)` dari klik ikon USB di dok.
-//! Deviasi: label String (buffer 64 wchar seperti C); daftar `USB_VOLS` berupa Vec maks 8; notifikasi lewat `NT_MSG` (String, state.rs) seperti hotkeys.rs.
+//! USB drives: the list, its menu on the dock, and safe removal. The shell calls `usb_refresh(arrival)` on
+//! WM_DEVICECHANGE and `usb_menu(x, y)` on a click on the USB icon.
 use super::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -22,7 +21,7 @@ use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 
 const USB_MAX: usize = 8;
 
-/// C: `UsbVol`. Satu drive USB: huruf, label volume, dan simpul induk USB (DEVINST = u32).
+/// One USB drive: letter, volume label, and its USB parent node (DEVINST = u32).
 #[derive(Clone)]
 pub struct UsbVol {
     pub letter: char,
@@ -30,10 +29,10 @@ pub struct UsbVol {
     pub inst: u32,
 }
 
-/// C: `g_usb` + `g_usbCount`. Jumlah = `USB_COUNT`.
+/// At most 8 drives; `USB_COUNT` is their number.
 pub static USB_VOLS: SyncCell<RefCell<Vec<UsbVol>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Nomor disk fisik dari handle volume/disk lewat IOCTL. None bila IOCTL gagal.
+/// The physical disk number of a volume or disk handle, through an IOCTL. None on failure.
 fn usb_storage_number(h: HANDLE) -> Option<u32> {
     let mut sdn = STORAGE_DEVICE_NUMBER::default();
     let mut got: u32 = 0;
@@ -55,7 +54,7 @@ fn usb_storage_number(h: HANDLE) -> Option<u32> {
     Some(sdn.DeviceNumber)
 }
 
-/// C: `UsbDiskNumber`. Nomor disk fisik dari huruf drive. Akses 0: tanpa hak administrator.
+/// The physical disk number of a drive letter. Access 0: needs no administrator rights.
 fn usb_disk_number(letter: char) -> Option<u32> {
     let path = to_wide_z(&format!(r"\\.\{letter}:"));
     let h = unsafe {
@@ -75,7 +74,8 @@ fn usb_disk_number(letter: char) -> Option<u32> {
     num
 }
 
-/// C: `UsbParentOf`. Naik dari simpul disk sampai induk pertama berawalan "USB\"; 0 bila tidak ada (SD bawaan, SSD internal).
+/// Goes up from the disk's node to the first parent that starts with "USB\"; 0 when there is none (built-in SD,
+/// internal SSD).
 fn usb_parent_of(mut dn: u32) -> u32 {
     for _ in 0..4 {
         let mut p: u32 = 0;
@@ -96,7 +96,7 @@ fn usb_parent_of(mut dn: u32) -> u32 {
     0
 }
 
-/// C: `UsbNodeOfDisk`. Simpul USB induk dari disk bernomor `num`; 0 bila disk itu bukan USB.
+/// The USB parent node of disk `num`; 0 when the disk isn't on USB.
 fn usb_node_of_disk(num: u32) -> u32 {
     let set = unsafe {
         SetupDiGetClassDevsW(
@@ -110,7 +110,7 @@ fn usb_node_of_disk(num: u32) -> u32 {
         return 0;
     };
     let mut usb: u32 = 0;
-    // 1 KB; u32 agar sejajar untuk SP_DEVICE_INTERFACE_DETAIL_DATA_W.
+    // 1 KB; u32 for the alignment of SP_DEVICE_INTERFACE_DETAIL_DATA_W.
     let mut det_buf = vec![0u32; 256];
     let cap = (det_buf.len() * std::mem::size_of::<u32>()) as u32;
     for i in 0u32.. {
@@ -129,7 +129,7 @@ fn usb_node_of_disk(num: u32) -> u32 {
             ..Default::default()
         };
         let det = det_buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
-        // SAFETY: det_buf berukuran 1 KB dan sejajar DWORD; cbSize diisi sesuai ukuran struct.
+        // SAFETY: det_buf has 1 KB and DWORD alignment; cbSize is the struct's size.
         unsafe {
             (*det).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
         }
@@ -146,7 +146,7 @@ fn usb_node_of_disk(num: u32) -> u32 {
         if detailed.is_err() {
             continue;
         }
-        // DevicePath mulai di byte 4 (setelah cbSize), string ber-NUL di dalam buffer.
+        // DevicePath starts at byte 4 (after cbSize), a string with NUL inside the buffer.
         let path = unsafe { (det_buf.as_ptr() as *const u16).add(2) };
         let h = unsafe {
             CreateFileW(
@@ -173,7 +173,7 @@ fn usb_node_of_disk(num: u32) -> u32 {
     usb
 }
 
-/// C: `UsbList`. Drive USB yang terpasang (flashdisk, HDD eksternal). Drive internal dan kartu SD bawaan tidak tercakup.
+/// The connected USB drives (sticks, external disks). Internal drives and built-in SD cards aren't included.
 fn usb_list() -> Vec<UsbVol> {
     let mut out: Vec<UsbVol> = Vec::new();
     let mask = unsafe { GetLogicalDrives() };
@@ -210,7 +210,7 @@ fn usb_list() -> Vec<UsbVol> {
     out
 }
 
-/// C: `UsbEject`. Keluarkan drive (sama dengan "Safely Remove Hardware"). Err berisi teks alasan gagal.
+/// Ejects a drive (the same as "Safely Remove Hardware"). Err holds the reason.
 fn usb_eject(v: &UsbVol) -> Result<(), String> {
     let mut veto = PNP_VetoTypeUnknown;
     let mut name = buf(260); // MAX_PATH
@@ -236,15 +236,15 @@ fn usb_eject(v: &UsbVol) -> Result<(), String> {
     Err(from_wide(&why))
 }
 
-/// C: `UsbNotice`. Notifikasi HUD notch. Bila notch terbuka: repaint via w12_invalidate; selain itu NtShowTemp 6000 ms.
+/// A message in the notch: drawn again when it is open, otherwise shown for 6 seconds.
 fn usb_notice(text: &str, warn: bool) {
     if super::notch::NT_WND.get().0.is_null() {
         return;
     }
-    // Buffer C 96 wchar_t: maksimal 95 karakter.
+    // at most 95 characters.
     *NT_MSG.borrow_mut() = text.chars().take(95).collect();
     NT_MSG_WARN.set(warn);
-    // glyph pengisi daya (NT_GLYPH_CHG) tidak boleh terbawa ke pesan USB
+    // the charging glyph (NT_GLYPH_CHG) must not stay in a USB message
     NT_MSG_GLYPH.set(0);
     NT_HUD_KIND.set(HUD_MSG);
     if NT_STATE.get() == NT_OPEN {
@@ -254,7 +254,7 @@ fn usb_notice(text: &str, warn: bool) {
     }
 }
 
-/// C: `UsbRefresh`. Membaca ulang daftar. arrival: drive yang baru muncul diberi tahu "<label> terhubung" (mode shell saja).
+/// Reads the drives again. arrival: a new drive is announced as "<label> connected" (shell mode only).
 pub fn usb_refresh(arrival: bool) {
     let old: Vec<char> = USB_VOLS.borrow().iter().map(|v| v.letter).collect();
     let list = usb_list();
@@ -262,7 +262,7 @@ pub fn usb_refresh(arrival: bool) {
     let fresh = list
         .iter()
         .find(|v| !old.contains(&v.letter))
-        .map(|v| format!("{} terhubung", v.label));
+        .map(|v| format!("{} connected", v.label));
     *USB_VOLS.borrow_mut() = list;
     if !arrival || !SHELL_MODE.get() {
         return;
@@ -272,11 +272,11 @@ pub fn usb_refresh(arrival: bool) {
     }
 }
 
-/// C: `UsbMenu`. Menu ikon USB di dok: per drive "Keluarkan" (id 100+i) dan "Buka" (id 200+i).
-/// x, y = posisi ikon di layar (menu terbuka ke atas).
+/// The menu of the dock's USB icon: "Eject" (id 100+i) and "Open" (id 200+i) per drive. x, y = the icon's place on
+/// the screen (the menu opens upwards).
 pub fn usb_menu(x: i32, y: i32) {
     usb_refresh(false);
-    // Salinan: menu bersifat modal, daftar global bisa berubah selama menu terbuka.
+    // A copy: the list can change while the menu is open.
     let snap: Vec<UsbVol> = USB_VOLS.borrow().to_vec();
     if snap.is_empty() {
         return;
@@ -303,7 +303,7 @@ pub fn usb_menu(x: i32, y: i32) {
     }
     let v = &snap[idx as usize];
     if cmd >= 200 {
-        // "E:\." : tanpa tanda kutip tertutup setelah backslash (CommandLineToArgvW membaca \" sebagai kutip).
+        // "E:\." : so that the closing quote doesn't follow a backslash (CommandLineToArgvW reads \" as a quote).
         open_folder_window(&format!("{}:\\.", v.letter));
         return;
     }

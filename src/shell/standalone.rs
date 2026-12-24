@@ -234,6 +234,9 @@ pub fn run_standalone_island() -> i32 {
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        if msg.message == WM_TIMER && !aether_core::anim::beat_taken(msg.hwnd, msg.wParam.0) {
+            continue;
+        }
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -356,6 +359,10 @@ pub fn run_standalone_widgets() -> i32 {
             super::widgets::taskbar_preview(args.get(i + 1).map(String::as_str).unwrap_or("."));
             return 0;
         }
+        if args.iter().any(|a| a == "--panel") {
+            super::qs_preview::draw_all(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
+            return 0;
+        }
         super::widgets::widgets_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
         super::overlay::switcher_preview(args.get(i + 1).map(String::as_str).unwrap_or("."), light);
         return 0;
@@ -442,6 +449,9 @@ pub fn run_standalone_widgets() -> i32 {
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        if msg.message == WM_TIMER && !aether_core::anim::beat_taken(msg.hwnd, msg.wParam.0) {
+            continue;
+        }
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);

@@ -1,6 +1,5 @@
-//! Port `tests\w12files_test.cpp` (baris 1–282): format, skip entry, bonus rank, dedupe akar, induk pendek,
-//! lower-into, indeks rusak, build+cari, dan batas kedalaman. Status: lengkap sebagai kode tes, belum dijalankan.
-//! Tes bergantung FX (`w12_fx_*` masih `todo!()` di `src\files\model.rs`): indeks rusak, build+cari, batas kedalaman.
+//! Tests of the file index: format, skipped entries, ranking, duplicate roots, short parent names, lower case, broken
+//! indexes, build + search, and the depth limit.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -16,7 +15,7 @@ use aether_rs::files::model::{
 };
 use aether_rs::search::{w12_search_lower_into, w12_search_make_query, W12SearchHit, W12SearchQuery};
 
-/// Pengganti `CHECK` C++: gagal -> cetak `FAIL: <ekspresi>` ke stderr, lalu `return false` dari fungsi tes.
+/// On failure it prints `FAIL: <expression>` to stderr and leaves the test function with `false`.
 macro_rules! check {
     ($c:expr) => {
         if !($c) {
@@ -26,38 +25,38 @@ macro_rules! check {
     };
 }
 
-const H: u64 = 36_000_000_000; // 1 jam dalam satuan FILETIME (100 ns)
-const D: u64 = 864_000_000_000; // 1 hari
+const H: u64 = 36_000_000_000; // 1 hour in FILETIME units (100 ns)
+const D: u64 = 864_000_000_000; // 1 day
 const NOW: u64 = 1000 * D;
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-/// Pola `memset(&v, 0xAB, ...)` untuk pegangan palsu (non-null) pada `W12FxView`.
+/// Fills an `W12FxView` with fake handles that aren't null.
 const POISON: usize = usize::from_ne_bytes([0xAB; std::mem::size_of::<usize>()]);
 
-/// Panjang string UTF-16 sampai NUL pertama (`wcslen`); tanpa NUL, panjang buffer.
+/// The length of a UTF-16 string up to its first NUL, or of the buffer when there is none.
 fn wide_len(buf: &[u16]) -> usize {
     buf.iter().position(|&c| c == 0).unwrap_or(buf.len())
 }
 
-/// Isi buffer UTF-16 sampai NUL pertama sebagai `String`.
+/// A UTF-16 buffer up to its first NUL as a `String`.
 fn wide_str(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..wide_len(buf)])
 }
 
-/// Folder sementara tanpa '\' di akhir (`GetTempPathW` memberi '\' di akhir).
+/// The temporary folder without a final '\'.
 fn temp_dir_str() -> String {
     std::env::temp_dir().to_string_lossy().trim_end_matches('\\').to_string()
 }
 
-/// Nama 30 karakter: "lapisan_NN_" lalu dipadatkan dengan 'x' (sumber: MakeLongName).
+/// A name of 30 characters: "layer_NN_" filled up with 'x'.
 fn make_long_name(level: i32) -> String {
-    let mut s = format!("lapisan_{level:02}_");
+    let mut s = format!("layer_{level:02}_");
     while s.len() < 30 {
         s.push('x');
     }
     s
 }
 
-/// Berkas kosong dengan CREATE_NEW; `attrs` != 0 dipasang saat pembuatan (sumber: TouchFile).
+/// An empty file made with CREATE_NEW; `attrs` != 0 is set when it is made.
 fn touch_file(path: &str, attrs: u32) -> bool {
     let mut opt = std::fs::OpenOptions::new();
     opt.write(true).create_new(true);
@@ -67,31 +66,31 @@ fn touch_file(path: &str, attrs: u32) -> bool {
     opt.open(path).is_ok()
 }
 
-/// Pohon uji (sumber: BuildTree); `long_root` berawalan `\\?\`.
+/// The test tree; `long_root` starts with `\\?\`.
 fn build_tree(long_root: &str) -> bool {
     let docs = format!("{long_root}\\Docs");
-    check!(std::fs::create_dir(long_root).is_ok()); // akar uji; tidak pernah dibuat sebelumnya
+    check!(std::fs::create_dir(long_root).is_ok()); // the root of the test; has never existed before
     check!(std::fs::create_dir(&docs).is_ok());
-    check!(touch_file(&format!("{docs}\\Laporan Akhir.docx"), 0));
-    check!(std::fs::create_dir(format!("{docs}\\Proyek")).is_ok());
-    check!(touch_file(&format!("{docs}\\Proyek\\anggaran.xlsx"), 0));
+    check!(touch_file(&format!("{docs}\\Report Final.docx"), 0));
+    check!(std::fs::create_dir(format!("{docs}\\Project")).is_ok());
+    check!(touch_file(&format!("{docs}\\Project\\budget.xlsx"), 0));
     check!(std::fs::create_dir(format!("{docs}\\node_modules")).is_ok());
     check!(touch_file(&format!("{docs}\\node_modules\\x.js"), 0));
     check!(std::fs::create_dir(format!("{docs}\\.git")).is_ok());
     check!(touch_file(&format!("{docs}\\.git\\config"), 0));
-    check!(touch_file(&format!("{docs}\\rahasia.txt"), FILE_ATTRIBUTE_HIDDEN));
+    check!(touch_file(&format!("{docs}\\secret.txt"), FILE_ATTRIBUTE_HIDDEN));
     check!(touch_file(&format!("{docs}\\\u{00dc}n\u{00ef}code \u{00e4}.txt"), 0));
-    check!(touch_file(&format!("{docs}\\~$kunci.docx"), 0));
+    check!(touch_file(&format!("{docs}\\~$locked.docx"), 0));
     let mut p = docs.clone();
     for i in 0..9 {
         p = format!("{p}\\{}", make_long_name(i));
         check!(std::fs::create_dir(&p).is_ok());
     }
-    check!(touch_file(&format!("{p}\\dalam.txt"), 0));
+    check!(touch_file(&format!("{p}\\inside.txt"), 0));
     true
 }
 
-/// Pegangan kosong untuk `w12_fx_open` (`W12FxView` tidak punya Default).
+/// An empty view for `w12_fx_open` (`W12FxView` has no Default).
 fn empty_view() -> W12FxView {
     W12FxView {
         file: HANDLE(std::ptr::null_mut()),
@@ -102,7 +101,7 @@ fn empty_view() -> W12FxView {
     }
 }
 
-/// Jumlah hasil pencarian indeks (sumber: Count), kapasitas 64. Bergantung FX.
+/// The number of results, at most 64.
 fn count(v: &W12FxView, q: &str) -> i32 {
     let mut query = W12SearchQuery::default();
     w12_search_make_query(q, &mut query);
@@ -110,7 +109,7 @@ fn count(v: &W12FxView, q: &str) -> i32 {
     w12_fx_search(v, &query, NOW, &mut hits)
 }
 
-/// Jalur hasil teratas untuk `q` (sumber: TopPath). Bergantung FX.
+/// The path of the best result for `q`.
 fn top_path(v: &W12FxView, q: &str, out: &mut [u16]) -> bool {
     let mut query = W12SearchQuery::default();
     w12_search_make_query(q, &mut query);
@@ -119,27 +118,27 @@ fn top_path(v: &W12FxView, q: &str, out: &mut [u16]) -> bool {
     n > 0 && w12_fx_path(v, hits[0].reference as u32, out) > 0
 }
 
-/// Verifikasi indeks hasil build (sumber: CheckIndex, 13 CHECK). Bergantung FX.
+/// Checks the index that was built.
 fn check_index(v: &W12FxView, root: &str) -> bool {
     let mut path = [0u16; 4096];
-    let expect: Vec<u16> = format!("{root}\\Docs\\Laporan Akhir.docx").encode_utf16().collect();
-    check!(top_path(v, "laporan", &mut path));
+    let expect: Vec<u16> = format!("{root}\\Docs\\Report Final.docx").encode_utf16().collect();
+    check!(top_path(v, "report", &mut path));
     check!(path[..wide_len(&path)] == expect[..]);
-    check!(count(v, "w12fx") == 0); // akar tidak pernah menjadi hasil
-    check!(count(v, "x.js") == 0); // node_modules dilewati
-    check!(count(v, "config") == 0); // .git dilewati
-    check!(count(v, "rahasia") == 0); // HIDDEN dilewati
-    check!(count(v, "kunci") == 0); // ~$ dilewati
+    check!(count(v, "w12fx") == 0); // a root is never a result
+    check!(count(v, "x.js") == 0); // node_modules is skipped
+    check!(count(v, "config") == 0); // .git is skipped
+    check!(count(v, "secret") == 0); // HIDDEN is skipped
+    check!(count(v, "locked") == 0); // ~$ is skipped
     check!(count(v, "\u{00e4}") >= 1); // accents are ignored both ways, like Windows search, so plain "a" matches too
-    check!(count(v, "anggaran") == 1);
-    check!(count(v, "proyek") == 1); // folder ikut terindeks
-    check!(count(v, "dalam") == 1);
-    check!(top_path(v, "dalam", &mut path));
-    check!(wide_len(&path) > 260); // jalur lebih dari 260 karakter
+    check!(count(v, "budget") == 1);
+    check!(count(v, "project") == 1); // folders are indexed too
+    check!(count(v, "inside") == 1);
+    check!(top_path(v, "inside", &mut path));
+    check!(wide_len(&path) > 260); // a path longer than 260 characters
     true
 }
 
-/// Build indeks dari pohon uji, lalu buka dan verifikasi (sumber: RunIndexCheck, 4 CHECK). Bergantung FX.
+/// Builds an index of the test tree, opens and checks it.
 fn run_index_check(root: &str, long_root: &str, idx: &str) -> bool {
     let mut st = W12FxBuildStats::default();
     let cancel = AtomicI32::new(0);
@@ -153,7 +152,7 @@ fn run_index_check(root: &str, long_root: &str, idx: &str) -> bool {
     ok
 }
 
-/// Ukuran struct dan konstanta format (sumber: TestFormatSizes, 3 CHECK).
+/// The sizes of the structs and the constants of the format.
 fn test_format_sizes() -> bool {
     check!(std::mem::size_of::<W12FxHeader>() == 32);
     check!(std::mem::size_of::<W12FxEntry>() == 24);
@@ -161,36 +160,36 @@ fn test_format_sizes() -> bool {
     true
 }
 
-/// Aturan lewati entri direktori (sumber: TestSkipEntry, 10 CHECK).
+/// Which folder entries are skipped.
 fn test_skip_entry() -> bool {
     check!(w12_file_skip_entry(Some("j"), 0x410, 0xA000_0003, true)); // junction
-    check!(!w12_file_skip_entry(Some("c.pdf"), 0x400400, 0x9000_001A, false)); // file awan: tetap diindeks
+    check!(!w12_file_skip_entry(Some("c.pdf"), 0x400400, 0x9000_001A, false)); // a cloud file is still indexed
     check!(w12_file_skip_entry(Some("."), 0x10, 0, true));
     check!(w12_file_skip_entry(Some(".."), 0x10, 0, true));
     check!(w12_file_skip_entry(Some("NODE_MODULES"), 0x10, 0, true));
     check!(w12_file_skip_entry(Some(".git"), 0x10, 0, true));
-    check!(w12_file_skip_entry(Some("rahasia.txt"), 0x2, 0, false)); // HIDDEN
-    check!(w12_file_skip_entry(Some("~$kunci.docx"), 0x20, 0, false));
-    check!(w12_file_skip_entry(Some("unduhan.tmp"), 0x20, 0, false));
-    check!(!w12_file_skip_entry(Some("Laporan Akhir.docx"), 0x20, 0, false));
+    check!(w12_file_skip_entry(Some("secret.txt"), 0x2, 0, false)); // HIDDEN
+    check!(w12_file_skip_entry(Some("~$locked.docx"), 0x20, 0, false));
+    check!(w12_file_skip_entry(Some("download.tmp"), 0x20, 0, false));
+    check!(!w12_file_skip_entry(Some("Report Final.docx"), 0x20, 0, false));
     true
 }
 
-/// Bonus peringkat berdasarkan umur, folder, dan penanda baru (sumber: TestRankBonus, 5 CHECK).
+/// Ranking bonus by age, folder, and the mark for new files.
 fn test_rank_bonus() -> bool {
     check!(w12_fx_rank_bonus(NOW - H, NOW, 0) == -80);
     check!(w12_fx_rank_bonus(NOW - 10 * D, NOW, W12FX_DIR) == -90);
     check!(w12_fx_rank_bonus(NOW - 2 * D, NOW, W12FX_RECENT) == -35);
-    check!(w12_fx_rank_bonus(NOW + D, NOW, 0) == -80); // mtime di masa depan dianggap baru
+    check!(w12_fx_rank_bonus(NOW + D, NOW, 0) == -80); // an mtime in the future counts as new
     check!(w12_fx_rank_bonus(NOW - 40 * D, NOW, 0) == -120);
     true
 }
 
-/// Dedupe akar: induk/anak dan duplikat tanpa memperhatikan huruf besar-kecil (sumber: TestDedupeRoots, 4 CHECK).
+/// Duplicate roots: parent/child and the same path in another case.
 fn test_dedupe_roots() -> bool {
     let mut r: Vec<String> = [
         "C:\\U\\a\\OneDrive",
-        "C:\\U\\a\\OneDrive\\Dokumen",
+        "C:\\U\\a\\OneDrive\\Documents",
         "C:\\U\\a\\Desktop",
         "c:\\u\\a\\desktop\\",
     ]
@@ -205,30 +204,29 @@ fn test_dedupe_roots() -> bool {
     true
 }
 
-/// Induk relatif terhadap profil (sumber: TestShortParent, 2 CHECK).
+/// The parent folder relative to the profile.
 fn test_short_parent() -> bool {
     let mut out = [0u16; 260];
-    w12_fx_short_parent(Some("C:\\Users\\u\\Documents\\Proyek\\a.xlsx"), Some("C:\\Users\\u"), &mut out);
-    check!(wide_str(&out) == "Documents\\Proyek");
+    w12_fx_short_parent(Some("C:\\Users\\u\\Documents\\Project\\a.xlsx"), Some("C:\\Users\\u"), &mut out);
+    check!(wide_str(&out) == "Documents\\Project");
     w12_fx_short_parent(Some("E:\\Data\\b.txt"), Some("C:\\Users\\u"), &mut out);
     check!(wide_str(&out) == "E:\\Data");
     true
 }
 
-/// Pengecilan huruf ke buffer terbatas (sumber: TestLowerInto, 2 CHECK).
+/// Lower case into a limited buffer.
 fn test_lower_into() -> bool {
     let mut buf = [0u16; 8];
     w12_search_lower_into("ABC\u{00c4}DEF", &mut buf, 7);
     check!(wide_str(&buf) == "abc\u{00e4}def");
-    w12_search_lower_into("ABCDEF", &mut buf, 3); // dibatasi n karakter
+    w12_search_lower_into("ABCDEF", &mut buf, 3); // limited to n characters
     check!(wide_str(&buf) == "abc");
     true
 }
 
-/// Indeks rusak (header terpotong) harus ditolak dan semua pegangan dikosongkan
-/// (sumber: TestBrokenIndexRejected, 5 CHECK). Bergantung FX: `w12_fx_open` belum diport.
+/// A broken index (cut header) has to be refused with every handle cleared.
 fn test_broken_index_rejected() -> bool {
-    const JUNK: &[u8; 16] = b"WFX1-dipotong\0\0\0"; // header 32 B terpotong
+    const JUNK: &[u8; 16] = b"WFX1-dipotong\0\0\0"; // the 32 B header is cut
     check!(std::env::temp_dir().is_dir()); // GetTempPathW > 0
     let tmp = temp_dir_str();
     let bad = format!("{tmp}\\w12fx_bad.idx");
@@ -240,7 +238,7 @@ fn test_broken_index_rejected() -> bool {
     let wrote = f.write_all(JUNK).is_ok();
     drop(f);
     check!(wrote);
-    // memset(&v, 0xAB) di sumber: semua pegangan diisi pola non-null
+    // every handle starts with a pattern that isn't null
     let mut v = W12FxView {
         file: HANDLE(POISON as *mut c_void),
         map: HANDLE(POISON as *mut c_void),
@@ -249,38 +247,36 @@ fn test_broken_index_rejected() -> bool {
         pool: POISON as *const u16,
     };
     let opened = w12_fx_open(&bad, &mut v);
-    let _ = std::fs::remove_file(&bad); // DeleteFileW di sumber (berkas uji sendiri)
+    let _ = std::fs::remove_file(&bad); // delete our own test file
     check!(!opened);
     check!(v.h.is_null() && v.e.is_null() && v.pool.is_null() && v.file.0.is_null() && v.map.0.is_null());
     true
 }
 
-/// Build lalu cari pada pohon uji (sumber: TestBuildAndSearch, 1 CHECK; RunIndexCheck 4 CHECK).
-/// Bergantung FX: `w12_fx_build` belum diport.
+/// Builds an index of the test tree and searches it.
 fn test_build_and_search() -> bool {
     check!(std::env::temp_dir().is_dir()); // GetTempPathW > 0
     let tmp = temp_dir_str();
     let root = format!("{tmp}\\w12fx_test");
     let idx = format!("{tmp}\\w12fx_test.idx");
     let long_root = format!("\\\\?\\{root}");
-    let _ = std::fs::remove_dir_all(&long_root); // RemoveTree di sumber
-    let _ = std::fs::remove_file(&idx); // DeleteFileW di sumber
+    let _ = std::fs::remove_dir_all(&long_root); // remove the test tree
+    let _ = std::fs::remove_file(&idx); // delete the index file
     let ok = run_index_check(&root, &long_root, &idx);
     let _ = std::fs::remove_dir_all(&long_root);
     let _ = std::fs::remove_file(&idx);
     ok
 }
 
-/// Batas kedalaman indeks: berkas di kedalaman 16 terindeks, di kedalaman 17 tidak
-/// (sumber: TestDepthLimit, 9 CHECK). Bergantung FX: `w12_fx_build`, `w12_fx_open`, `w12_fx_search` belum diport.
+/// The depth limit: a file at depth 16 is indexed, one at depth 17 isn't.
 fn test_depth_limit() -> bool {
     check!(std::env::temp_dir().is_dir()); // GetTempPathW > 0
     let tmp = temp_dir_str();
     let root = format!("{tmp}\\w12fx_depth");
     let idx = format!("{tmp}\\w12fx_depth.idx");
     let long_root = format!("\\\\?\\{root}");
-    let _ = std::fs::remove_dir_all(&long_root); // RemoveTree di sumber
-    let _ = std::fs::remove_file(&idx); // DeleteFileW di sumber
+    let _ = std::fs::remove_dir_all(&long_root); // remove the test tree
+    let _ = std::fs::remove_file(&idx); // delete the index file
     check!(std::fs::create_dir(&long_root).is_ok());
     let mut p = long_root.clone();
     for level in 1..=16 {
@@ -288,10 +284,10 @@ fn test_depth_limit() -> bool {
         check!(std::fs::create_dir(&next).is_ok());
         p = next;
         if level == 15 {
-            check!(touch_file(&format!("{p}\\kedalaman16.txt"), 0));
+            check!(touch_file(&format!("{p}\\depth16.txt"), 0));
         }
         if level == 16 {
-            check!(touch_file(&format!("{p}\\kedalaman17.txt"), 0));
+            check!(touch_file(&format!("{p}\\depth17.txt"), 0));
         }
     }
     let roots = [Some(root.as_str())];
@@ -300,19 +296,19 @@ fn test_depth_limit() -> bool {
     check!(w12_fx_build(&roots, None, &idx, Some(&cancel), Some(&mut st)));
     let mut v = empty_view();
     check!(w12_fx_open(&idx, &mut v));
-    let in16 = count(&v, "kedalaman16");
-    let in17 = count(&v, "kedalaman17");
+    let in16 = count(&v, "depth16");
+    let in17 = count(&v, "depth17");
     w12_fx_close(&mut v);
     let _ = std::fs::remove_dir_all(&long_root);
     let _ = std::fs::remove_file(&idx);
-    check!(in16 == 1); // kedalaman 16 terindeks
-    check!(in17 == 0); // kedalaman 17 tidak terindeks
+    check!(in16 == 1); // depth 16 is indexed
+    check!(in17 == 0); // depth 17 is not indexed
     true
 }
 
-/// Harness: urutan sama dengan `main` di sumber (`&&` berhenti pada tes pertama yang gagal).
+/// The tests run in this order; the first failure stops them.
 #[test]
-fn files_semua_uji() {
+fn file_index_works() {
     assert!(
         test_format_sizes()
             && test_skip_entry()
@@ -323,7 +319,7 @@ fn files_semua_uji() {
             && test_broken_index_rejected()
             && test_build_and_search()
             && test_depth_limit(),
-        "w12files: salah satu tes gagal (lihat baris FAIL di stderr)"
+        "one of the checks failed (see the FAIL line above)"
     );
 }
 

@@ -11,6 +11,15 @@ pub const STYLE_SIDE: i32 = 2;
 pub const STYLE_CAROUSEL: i32 = 3;
 /// A compact list of titles.
 pub const STYLE_LIST: i32 = 4;
+/// The reel on the right edge.
+pub const STYLE_SIDE_RIGHT: i32 = 5;
+/// Highest value of `[shell] alttab`.
+pub const STYLE_LAST: i32 = STYLE_SIDE_RIGHT;
+
+/// The reel, on either edge.
+pub fn is_reel(style: i32) -> bool {
+    matches!(style, STYLE_SIDE | STYLE_SIDE_RIGHT)
+}
 
 /// `[shell] alttabanim`.
 pub const ANIM_AUTO: i32 = 0;
@@ -26,14 +35,14 @@ pub fn anim_for(style: i32, choice: i32) -> i32 {
     }
     match style {
         STYLE_ICONS | STYLE_CAROUSEL => ANIM_ZOOM,
-        STYLE_SIDE => ANIM_SLIDE,
+        STYLE_SIDE | STYLE_SIDE_RIGHT => ANIM_SLIDE,
         _ => ANIM_FADE,
     }
 }
 
 /// The cards move past a fixed selection instead of the selection moving over fixed cards.
 pub fn scrolls(style: i32) -> bool {
-    matches!(style, STYLE_SIDE | STYLE_CAROUSEL | STYLE_LIST)
+    is_reel(style) || matches!(style, STYLE_CAROUSEL | STYLE_LIST)
 }
 
 /// Where one card goes, relative to the panel. `thumb` is empty (all zero) when the style has no preview.
@@ -93,7 +102,7 @@ pub fn panel(style: i32, n: usize, mw: f32, mh: f32, k: f32) -> (f32, f32) {
             let h = (rows * ICON_CELL + 2.0 * ICON_PAD + ICON_NAME_H - 8.0) * k;
             (w.max(240.0 * k), h)
         }
-        STYLE_SIDE => {
+        STYLE_SIDE | STYLE_SIDE_RIGHT => {
             let all = nf * side_card_h(k) + (nf - 1.0) * SIDE_GAP * k + 32.0 * k;
             (SIDE_W * k, all.min(mh * 0.88))
         }
@@ -130,7 +139,7 @@ fn place_one(style: i32, n: usize, i: f32, pos: f32, w: f32, h: f32, k: f32) -> 
     let d = i - pos;
     let near = d.abs().min(1.0);
     match style {
-        STYLE_SIDE => {
+        STYLE_SIDE | STYLE_SIDE_RIGHT => {
             let zoom = 1.0 - 0.12 * near;
             let ch = side_card_h(k);
             let cy = h / 2.0 + d * (ch + SIDE_GAP * k);

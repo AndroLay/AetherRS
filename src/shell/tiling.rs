@@ -1,0 +1,271 @@
+//! Windows that arrange themselves (`[windows] autotile`). Each screen is divided among its windows; when one comes, goes,
+//! or is minimized, the others take the room.
+//!
+//! Every window keeps its turn, whichever one is in front, so nothing changes places by itself. Dragging a window onto
+//! another swaps the two; dragging the edge between the large window and the others moves that edge. Left out are windows
+//! with a fixed size, programs with a place of their own (window rules), and windows the user took out.
+
+use super::prelude::*;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// More windows than this on one screen would be too small to use; the others stay where they are.
+const MOST: usize = 12;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    Grid,
+    /// One large window, the others beside it.
+    Main,
+    Columns,
+}
+
+impl Layout {
+    pub fn named(s: &str) -> Self {
+        match s {
+            "main" => Self::Main,
+            "columns" => Self::Columns,
+            _ => Self::Grid,
+        }
+    }
+}
+
+/// The part of the screen for each of `n` windows (left, top, right, bottom). `part` = how much the large window gets,
+/// `tall` = the screen is higher than wide, so they lie below each other instead of side by side.
+pub fn cells(layout: Layout, n: usize, part: f32, tall: bool) -> Vec<[f32; 4]> {
+    let part = part.clamp(0.2, 0.8);
+    let side_by_side = |n: usize| (0..n).map(|i| [i as f32 / n as f32, 0.0, (i + 1) as f32 / n as f32, 1.0]).collect::<Vec<_>>();
+    let turn = |v: Vec<[f32; 4]>| -> Vec<[f32; 4]> { v.into_iter().map(|c| [c[1], c[0], c[3], c[2]]).collect() };
+    let out = match layout {
+        Layout::Columns if n <= 4 => side_by_side(n),
+        Layout::Main if n > 1 => {
+            // Up to three others lie below each other; more of them make a grid.
+            let others = if n <= 4 { turn(side_by_side(n - 1)) } else { super::snap::grid_fracs(n - 1) };
+            let room = 1.0 - part;
+            std::iter::once([0.0, 0.0, part, 1.0]).chain(others.into_iter().map(|c| [part + c[0] * room, c[1], part + c[2] * room, c[3]])).collect()
+        }
+        _ => super::snap::grid_fracs(n),
+    };
+    if tall { turn(out) } else { out }
+}
+
+/// The turns of the windows: those that are gone are forgotten, new ones come last. `front` = all windows, front to back.
+/// The very first time the window in front comes first.
+pub fn turns(before: &[isize], front: &[isize], alive: &dyn Fn(isize) -> bool) -> Vec<isize> {
+    let mut out: Vec<isize> = before.iter().copied().filter(|w| alive(*w)).collect();
+    let new = front.iter().copied().filter(|w| !before.contains(w));
+    if out.is_empty() {
+        out.extend(new);
+    } else {
+        // The newest is in front, and comes last.
+        out.extend(new.collect::<Vec<_>>().into_iter().rev());
+    }
+    out
+}
+
+/// Where the edge of the large window is after a window was resized by hand; None = the edge was not moved.
+/// `from` and `to` are the sides along the direction in which the screen is divided, `work` that of the screen.
+pub fn moved_edge(large: bool, from: [i32; 2], to: [i32; 2], work: [i32; 2]) -> Option<f32> {
+    let i = usize::from(large);
+    let wide = work[1] - work[0];
+    ((from[i] - to[i]).abs() > 8 && wide > 0).then(|| ((to[i] - work[0]) as f32 / wide as f32).clamp(0.2, 0.8))
+}
+
+static LAYOUT: SyncCell<Cell<Layout>> = SyncCell::new(Cell::new(Layout::Grid));
+static GAP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(3));
+static PART: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.6));
+static TURNS: SyncCell<RefCell<Vec<isize>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// Taken out by the user or by a window rule.
+static OUT: SyncCell<RefCell<Vec<isize>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// Maximized by the user: they cover the others, and get their place back when they are restored.
+static LARGE: SyncCell<RefCell<Vec<isize>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// The window being dragged and where it was.
+static DRAG: SyncCell<Cell<Option<(isize, RECT)>>> = SyncCell::new(Cell::new(None));
+
+pub fn reload() {
+    LAYOUT.set(Layout::named(&ini_string("windows", "tilelayout", "grid", 16)));
+    GAP.set(ini_int("windows", "tilegap", 3).clamp(0, 40));
+}
+
+/// Switched off: the next time everything begins anew.
+pub fn stop() {
+    TURNS.borrow_mut().clear();
+    OUT.borrow_mut().clear();
+    LARGE.borrow_mut().clear();
+    DRAG.set(None);
+}
+
+fn alive(w: isize) -> bool {
+    // SAFETY: plain question.
+    unsafe { IsWindow(Some(HWND(w as *mut _))) }.as_bool()
+}
+
+fn takes_part(h: HWND) -> bool {
+    // SAFETY: plain questions about a window.
+    unsafe {
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        // Dialogs and tools of a fixed size have no edge to drag or can't be maximized.
+        let free = style & WS_THICKFRAME.0 != 0 && style & WS_MAXIMIZEBOX.0 != 0;
+        free && is_task_window(h) && !IsIconic(h).as_bool() && !OUT.borrow().contains(&(h.0 as isize))
+    }
+}
+
+/// The windows that take part, front to back.
+fn windows_now() -> Vec<isize> {
+    let mut out = Vec::new();
+    // SAFETY: walks the windows; one that goes away meanwhile ends the walk.
+    let mut h = unsafe { GetTopWindow(None) }.unwrap_or_default();
+    for _ in 0..2000 {
+        if h.0.is_null() {
+            break;
+        }
+        if takes_part(h) {
+            out.push(h.0 as isize);
+        }
+        // SAFETY: as above.
+        h = unsafe { GetWindow(h, GW_HWNDNEXT) }.unwrap_or_default();
+    }
+    out
+}
+
+fn screen_of(w: isize) -> isize {
+    // SAFETY: plain question.
+    unsafe { MonitorFromWindow(HWND(w as *mut _), MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
+/// Give every window its place.
+pub fn arrange() {
+    if DRAG.get().is_some_and(|d| alive(d.0)) {
+        return;
+    }
+    DRAG.set(None);
+    let known = TURNS.borrow().clone();
+    let mut front = windows_now();
+    front.retain(|w| {
+        let h = HWND(*w as *mut _);
+        let own = !known.contains(w) && super::personal::has_own_place(h);
+        if own {
+            leave_out(h);
+        }
+        !own
+    });
+    let all = turns(&known, &front, &alive);
+    *TURNS.borrow_mut() = all.clone();
+    OUT.borrow_mut().retain(|w| alive(*w));
+    LARGE.borrow_mut().retain(|w| alive(*w));
+    let here: Vec<(isize, isize)> = all.into_iter().filter(|w| front.contains(w)).map(|w| (w, screen_of(w))).collect();
+    let mut screens: Vec<isize> = here.iter().map(|h| h.1).collect();
+    screens.sort_unstable();
+    screens.dedup();
+    for m in screens {
+        let mine: Vec<HWND> = here.iter().filter(|h| h.1 == m).take(MOST).map(|h| HWND(h.0 as *mut _)).collect();
+        let Some(work) = mine.first().and_then(|w| super::snap::work_of(*w)) else { continue };
+        let tall = work.bottom - work.top > work.right - work.left;
+        for (w, c) in mine.iter().zip(cells(LAYOUT.get(), mine.len(), PART.get(), tall)) {
+            let id = w.0 as isize;
+            // SAFETY: plain question.
+            if unsafe { IsZoomed(*w) }.as_bool() && known.contains(&id) {
+                // Its room stays free until it comes back.
+                if !LARGE.borrow().contains(&id) {
+                    LARGE.borrow_mut().push(id);
+                }
+                continue;
+            }
+            super::snap::tile_into(*w, c, s(GAP.get() as f32) as f32);
+        }
+    }
+}
+
+/// The front window changed its place or size. `true` = it was maximized and is not any more: arrange again.
+pub fn restored(h: HWND) -> bool {
+    let id = h.0 as isize;
+    // SAFETY: plain question.
+    if !LARGE.borrow().contains(&id) || unsafe { IsZoomed(h) }.as_bool() {
+        return false;
+    }
+    LARGE.borrow_mut().retain(|w| *w != id);
+    true
+}
+
+/// Leave this window alone from now on.
+pub fn leave_out(h: HWND) {
+    let id = h.0 as isize;
+    if !OUT.borrow().contains(&id) {
+        OUT.borrow_mut().push(id);
+    }
+}
+
+/// Take the front window out of the arrangement, or back in.
+pub fn toggle_out(h: HWND) {
+    let id = h.0 as isize;
+    let mut o = OUT.borrow_mut();
+    match o.iter().position(|w| *w == id) {
+        Some(i) => {
+            o.remove(i);
+            // With a turn it is known, and its window rule is not asked again.
+            if !TURNS.borrow().contains(&id) {
+                TURNS.borrow_mut().push(id);
+            }
+        }
+        None => o.push(id),
+    }
+}
+
+/// The front window takes the first place, which is the large one in "One large window".
+pub fn to_first(h: HWND) {
+    let id = h.0 as isize;
+    let m = screen_of(id);
+    let mut t = TURNS.borrow_mut();
+    let Some(i) = t.iter().position(|w| *w == id) else { return };
+    if let Some(first) = t.iter().position(|w| screen_of(*w) == m && takes_part(HWND(*w as *mut _))) {
+        t.swap(first, i);
+    }
+}
+
+/// `true` = the window takes part, so the layouts at the top edge are not offered.
+pub fn drag_start(h: HWND) -> bool {
+    let mut r = RECT::default();
+    // SAFETY: `r` lives for the call.
+    let ours = TURNS.borrow().contains(&(h.0 as isize)) && takes_part(h) && unsafe { GetWindowRect(h, &mut r) }.is_ok();
+    if ours {
+        aether_core::motion::cancel_glide(h);
+        DRAG.set(Some((h.0 as isize, r)));
+    }
+    ours
+}
+
+/// The window was let go: resized = the edge moves along; dropped onto another one = the two swap.
+pub fn drag_end(h: HWND) {
+    let Some((id, was)) = DRAG.take().filter(|d| d.0 == h.0 as isize) else { return };
+    let (mut now, mut p) = (RECT::default(), POINT::default());
+    // SAFETY: both live for the calls.
+    let m = unsafe {
+        if GetWindowRect(h, &mut now).is_err() || GetCursorPos(&mut p).is_err() {
+            return;
+        }
+        MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST).0 as isize
+    };
+    let resized = (was.right - was.left, was.bottom - was.top) != (now.right - now.left, now.bottom - now.top);
+    let mine: Vec<isize> = TURNS.borrow().iter().copied().filter(|w| screen_of(*w) == m && takes_part(HWND(*w as *mut _))).collect();
+    if resized && LAYOUT.get() == Layout::Main {
+        let Some(work) = super::snap::work_of(h) else { return };
+        let tall = work.bottom - work.top > work.right - work.left;
+        let sides = |r: &RECT| if tall { [r.top, r.bottom] } else { [r.left, r.right] };
+        if let Some(e) = moved_edge(mine.first() == Some(&id), sides(&was), sides(&now), sides(&work)) {
+            PART.set(e);
+        }
+    }
+    if !resized {
+        let under = mine.iter().copied().find(|w| {
+            let mut r = RECT::default();
+            // SAFETY: `r` lives for the call.
+            *w != id && unsafe { GetWindowRect(HWND(*w as *mut _), &mut r) }.is_ok() && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+        });
+        let mut t = TURNS.borrow_mut();
+        if let Some((a, b)) = t.iter().position(|w| *w == id).zip(under.and_then(|u| t.iter().position(|w| *w == u))) {
+            t.swap(a, b);
+        }
+    }
+}

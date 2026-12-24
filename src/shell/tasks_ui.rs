@@ -1,4 +1,4 @@
-//! Sumber: w12tasks.inc (seluruh file). Status: kode lengkap; cargo check lib+bins lolos 2026-11-14; belum diuji runtime. Pemilik: H12.
+//! Desktop wallpaper, virtual desktops and the desktop's short on-screen message.
 use super::prelude::*;
 
 use std::ffi::c_void;
@@ -20,20 +20,19 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
 
 // ================================================================ wallpaper desktop
-// Gaya seperti Pengaturan Windows (HKCU\Control Panel\Desktop): 10 Isi, 6 Paskan, 2 Rentangkan, 0 Tengah,
-// 22 Bentang (satu gambar melintasi semua layar), TileWallpaper=1 berarti Ubin.
-// Warna latar: Control Panel\Colors\Background.
+// Styles as in Windows Settings (HKCU\Control Panel\Desktop): 10 Fill, 6 Fit, 2 Stretch, 0 Center, 22 Span (one
+// picture over all screens), TileWallpaper=1 means Tile. Background color: Control Panel\Colors\Background.
 
 const DESK_KEY: &str = "Control Panel\\Desktop";
 const COLORS_KEY: &str = "Control Panel\\Colors";
 const ZERO_RECT: RECT = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 
-/// Pekerjaan wallpaper untuk thread latar (C++ `WallJob`). Tanpa pointer mentah agar aman dikirim ke thread.
+/// A wallpaper job for the background thread. It holds no raw pointers, so it can be sent to a thread.
 struct WallJob {
     gen: i32,
     style: i32,
     nmon: usize,
-    /// Warna latar sebagai piksel 0x00RRGGBB.
+    /// The background color as a 0x00RRGGBB pixel.
     bg: u32,
     virt: RECT,
     mon: [RECT; 8],
@@ -48,7 +47,7 @@ pub const DW_STYLE: i32 = 41;
 pub const DW_NEXT: i32 = 47;
 pub const DW_SETTINGS: i32 = 48;
 
-/// Fit choices in the submenu, in Windows' order (C++ `kWallStyles`). -1 = tile.
+/// Fit choices in the submenu, in Windows' order. -1 = tile.
 const WALL_STYLES: [(i32, &str); 6] = [
     (10, "Fill"),
     (6, "Fit"),
@@ -58,7 +57,7 @@ const WALL_STYLES: [(i32, &str); 6] = [
     (22, "Span (all displays)"),
 ];
 
-/// Seperti `_wtoi`: angka di depan string (spasi awal dilewati), 0 bila tidak ada.
+/// The number at the start of the text (leading spaces skipped), 0 when there is none.
 fn wtoi(s: &str) -> i32 {
     let t = s.trim_start();
     let mut end = 0usize;
@@ -87,7 +86,7 @@ unsafe extern "system" fn wall_mon_proc(m: HMONITOR, _dc: HDC, _rc: *mut RECT, l
     BOOL(1)
 }
 
-/// Gaya dari registri. -1 berarti Ubin (WallpaperStyle 0 dan TileWallpaper 1).
+/// The style from the registry. -1 means Tile (WallpaperStyle 0 and TileWallpaper 1).
 fn desk_wall_style() -> i32 {
     let st = reg::get_string(DESK_KEY, "WallpaperStyle").map(|v| wtoi(&v)).unwrap_or(0);
     let tile = reg::get_string(DESK_KEY, "TileWallpaper").map(|v| wtoi(&v)).unwrap_or(0);
@@ -147,7 +146,7 @@ fn fallback_static_wallpaper() -> Option<String> {
     None
 }
 
-/// Mengisi `j`: path, gaya, warna latar, layar virtual, dan daftar monitor.
+/// Fills `j`: path, style, background color, virtual screen and monitors.
 fn desk_wall_read(j: &mut WallJob) {
     let bg_type = reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType");
     // When Windows Personalization is set to "Solid color" (BackgroundType = 1), render the solid color directly.
@@ -175,7 +174,8 @@ fn desk_wall_read(j: &mut WallJob) {
         }
     }
 
-    // File asli hilang atau dikosongkan Wallpaper Engine: pulihkan wallpaper statis tersimpan / TranscodedWallpaper / Bloom.
+    // The original file is gone or was emptied by Wallpaper Engine: use the saved wallpaper / TranscodedWallpaper /
+    // Bloom.
     if path.is_empty() || !std::path::Path::new(&path).exists() {
         if let Some(fb) = fallback_static_wallpaper() {
             path = fb;
@@ -200,7 +200,7 @@ fn desk_wall_read(j: &mut WallJob) {
             Err(_) => break,
         }
     }
-    // Makro RGB() di C memotong tiap komponen ke byte.
+    // Each component is cut to a byte.
     j.bg = ((rgb[0] as u8 as u32) << 16) | ((rgb[1] as u8 as u32) << 8) | (rgb[2] as u8 as u32);
 
     let (x, y, cx, cy) = unsafe {
@@ -225,8 +225,8 @@ fn desk_wall_read(j: &mut WallJob) {
     }
 }
 
-/// Menyalin bagian gambar yang tampak ke DIB pada koordinat layar virtual.
-/// `d` = (lebar, tinggi, dx, dy) gambar hasil skala terhadap monitor `m`.
+/// Copies the visible part of the picture into the DIB, in virtual screen coordinates. `d` = (width, height, dx, dy)
+/// of the scaled picture on monitor `m`.
 fn wall_copy(
     src: &IWICBitmapSource,
     d: (i32, i32, i32, i32),
@@ -252,7 +252,8 @@ fn wall_copy(
     }
 }
 
-/// Skala gambar sesuai gaya (bila perlu), lalu salin ke satu monitor. Skala gagal berarti monitor dilewati.
+/// Scales the picture for the style (when needed) and copies it to one monitor. A monitor whose scaling fails is
+/// skipped.
 fn wall_place(
     f: &IWICImagingFactory,
     src: &IWICBitmapSource,
@@ -287,7 +288,7 @@ fn wall_place(
     }
 }
 
-/// Mendekode gambar wallpaper ke DIB. Bila ada tahap yang gagal, DIB tetap berisi warna latar.
+/// Decodes the wallpaper into the DIB. When a step fails, the DIB keeps the background color.
 fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
     if job.path.is_empty() {
         return;
@@ -336,7 +337,7 @@ fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
     let src: &IWICBitmapSource = &cv;
 
     if job.style == -1 {
-        // Ubin: sumber dibuat bitmap sekali, lalu ditempel berulang dari pojok kiri atas layar virtual.
+        // Tile: the source becomes a bitmap once and is repeated from the top left of the virtual screen.
         let Ok(mem) = (unsafe { f.CreateBitmapFromSource(src, WICBitmapCacheOnLoad) }) else {
             return;
         };
@@ -366,14 +367,14 @@ fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
     }
 }
 
-/// Membuat DIB 32 bit top-down seukuran layar virtual lalu mengisinya. None bila DIB gagal dibuat.
+/// Makes a top-down 32-bit DIB as large as the virtual screen and fills it. None when it can't be made.
 fn wall_render(job: &WallJob) -> Option<HBITMAP> {
     let vw = job.virt.right - job.virt.left;
     let vh = job.virt.bottom - job.virt.top;
     if vw <= 0 || vh <= 0 {
         return None;
     }
-    // BITMAPINFO di windows 0.61 tidak derive Default; struct POD ini valid di-zero-kan.
+    // BITMAPINFO has no Default; it is plain data and zero is valid.
     let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
     bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
     bi.bmiHeader.biWidth = vw;
@@ -395,7 +396,7 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
         }
         return Some(bmp);
     }
-    // Latar dulu, lalu gambar, lalu alpha penuh.
+    // First the background, then the picture, then full alpha.
     {
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
         px.fill(job.bg);
@@ -416,7 +417,7 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
 /// Set once the first desktop wallpaper frame has painted; keeps initial boot paint at normal priority.
 static FIRST_WALL_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Isi thread latar: render wallpaper lalu kirim HBITMAP ke jendela tasks lewat WM_W12_WALL.
+/// The background thread: draws the wallpaper and sends the HBITMAP to the tasks window with WM_W12_WALL.
 fn wall_thread(job: Box<WallJob>) {
     if FIRST_WALL_DONE.load(Ordering::Relaxed) {
         unsafe {
@@ -425,7 +426,7 @@ fn wall_thread(job: Box<WallJob>) {
     }
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let bmp = wall_render(&job);
-    // HBITMAP dikirim sebagai isize; pemilik akhirnya jendela tasks (desk_wall_apply).
+    // The HBITMAP is sent as an isize; the tasks window owns it in the end (desk_wall_apply).
     let lp = bmp.map(|b| b.0 as isize).unwrap_or(0);
     let tk = TK_MSG.get();
     let posted = !tk.0.is_null()
@@ -445,7 +446,7 @@ fn wall_thread(job: Box<WallJob>) {
     }
 }
 
-/// Memulai pemuatan wallpaper di thread latar. Generasi baru membuat hasil generasi lama diabaikan.
+/// Starts loading the wallpaper in the background. Results of an older generation are ignored.
 pub fn desk_wall_load() {
     if DESK.get().0.is_null() || TK_MSG.get().0.is_null() {
         return;
@@ -461,13 +462,13 @@ pub fn desk_wall_load() {
         see_through: false,
     });
     desk_wall_read(&mut job);
-    // InterlockedIncrement mengembalikan nilai baru = nilai lama + 1.
+    // the new value = the old one + 1.
     job.gen = WALL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-    // Bila spawn gagal, closure (dan job) dibuang; sama dengan free(j) di C++.
+    // When the thread can't start, the closure and its job are dropped.
     let _ = std::thread::Builder::new().spawn(move || wall_thread(job));
 }
 
-/// Menerapkan hasil thread latar ke jendela desktop bila generasinya masih terbaru.
+/// Puts the background thread's result on the desktop when its generation is still the latest.
 pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
     let desk = DESK.get();
     let gen_ok = (wp.0 as u32 as i32) == WALL_GEN.load(Ordering::SeqCst);
@@ -523,6 +524,8 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
         }
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
         super::uwp_host::uwp_host_desk_painted();
+        super::desk_layer::cover_end();
+        super::desk_icons::desk_icons_dirty(); // also for a new desktop window
     }
     if !b.0.is_null() {
         unsafe {
@@ -532,7 +535,8 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
     trim_soon();
 }
 
-/// Menulis pilihan ke registri (path bila ada, gaya bila bukan -100), lalu memberi tahu sistem dan memuat ulang.
+/// Writes the choice to the registry (the path when there is one, the style unless it is -100), then tells the system
+/// and loads it again.
 pub fn desk_wall_set(path: Option<&str>, style: i32) {
     if let Some(p) = path {
         reg::set_string(DESK_KEY, "WallPaper", p);
@@ -555,7 +559,7 @@ pub fn desk_wall_set(path: Option<&str>, style: i32) {
     desk_wall_load();
 }
 
-/// Mengubah PWSTR milik COM menjadi String. Pemanggil yang membebaskan memorinya.
+/// Turns a PWSTR that belongs to COM into a String. The caller frees its memory.
 unsafe fn pwstr_to_string(p: PWSTR) -> String {
     if p.0.is_null() {
         return String::new();
@@ -617,7 +621,6 @@ pub fn desk_wall_cmd(c: i32) -> bool {
         unsafe {
             let _ = dlg.SetFileTypes(&filt);
             let _ = dlg.SetTitle(w!("Choose a wallpaper"));
-            // PORT: IFileDialog::Show menerima Option<HWND> di binding windows 0.61.
             if dlg.Show(Some(DESK.get())).is_ok() {
                 if let Ok(si) = dlg.GetResult() {
                     if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
@@ -643,12 +646,11 @@ pub fn desk_wall_cmd(c: i32) -> bool {
 }
 
 // ================================================================ desktop virtual
-// Jendela desktop lain disembunyikan (ShowWindowAsync SW_HIDE, tidak bisa menggantung pada aplikasi macet) dan
-// ditampilkan lagi saat kembali. Daftar yang tersembunyi ditulis ke vdesk-hidden.txt (hwnd + pid) agar dipulihkan
-// bila shell berhenti mendadak (oleh shell berikutnya atau aetherboot sebelum Explorer cadangan).
-// Pemetaan: g_vd->VD, g_vdN->VD_N (state.rs), g_vdCount->VD_COUNT (state.rs), g_vdCur->VD_CUR, g_vdFocus->VD_FOCUS.
+// Virtual desktops: the windows of the other desktops are hidden (ShowWindowAsync SW_HIDE, which can't hang on a
+// frozen program) and shown again on return. Hidden windows are listed in vdesk-hidden.txt (hwnd + pid), so that they
+// come back if the shell stops suddenly (through the next shell, or aetherboot before it starts Explorer).
 
-/// Satu jendela milik desktop virtual (C++ `VdWin`): `d` = indeks desktop, `hid` = sedang disembunyikan.
+/// One window on a virtual desktop: `d` = the desktop, `hid` = it is hidden now.
 #[derive(Clone, Copy)]
 pub struct VdWin {
     pub h: HWND,
@@ -658,12 +660,12 @@ pub struct VdWin {
 
 const VD_EMPTY: VdWin = VdWin { h: HWND(std::ptr::null_mut()), d: 0, hid: false };
 
-/// Daftar jendela desktop virtual; jumlah yang terpakai ada di `VD_N` (state.rs).
+/// The windows on virtual desktops; `VD_N` (state.rs) says how many are used.
 pub static VD: SyncCell<RefCell<[VdWin; VD_WINS as usize]>> =
     SyncCell::new(RefCell::new([VD_EMPTY; VD_WINS as usize]));
-/// Indeks desktop aktif (C++ `g_vdCur`).
+/// The active desktop.
 pub static VD_CUR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Jendela fokus terakhir tiap desktop (C++ `g_vdFocus`).
+/// The window that last had the focus on each desktop.
 static VD_FOCUS: SyncCell<RefCell<[HWND; VD_MAX as usize]>> =
     SyncCell::new(RefCell::new([HWND(std::ptr::null_mut()); VD_MAX as usize]));
 
@@ -699,7 +701,7 @@ fn vd_path() -> String {
     format!("{}\\vdesk-hidden.txt", DIR.borrow().as_str())
 }
 
-/// Tulis daftar jendela tersembunyi (hwnd + pid). Daftar kosong berarti berkas dihapus.
+/// Writes the list of hidden windows (hwnd + pid). An empty list deletes the file.
 pub fn vd_save() {
     let p = vd_path();
     let mut out = String::new();
@@ -722,7 +724,7 @@ pub fn vd_save() {
     let _ = std::fs::write(&p, out.as_bytes());
 }
 
-/// Shell sebelumnya berhenti saat ada jendela desktop lain tersembunyi: tampilkan lagi lalu hapus berkas.
+/// The last shell stopped while windows of other desktops were hidden: show them again and delete the file.
 pub fn vd_recover() {
     let p = vd_path();
     let Ok(bytes) = std::fs::read(&p) else {
@@ -733,7 +735,7 @@ pub fn vd_recover() {
         let mut hv: u64 = 0;
         let mut pid: u32 = 0;
         if !w12_vd_parse_next(&mut cur, &mut hv, &mut pid) {
-            // baris rusak dilewati; baris sahih sesudahnya tetap dipulihkan
+            // broken lines are skipped; valid ones after them still count
             match cur.iter().position(|&b| b == b'\n') {
                 Some(nl) => cur = &cur[nl + 1..],
                 None => break,
@@ -755,7 +757,7 @@ pub fn vd_recover() {
     let _ = std::fs::remove_file(&p);
 }
 
-/// Segarkan daftar: buang jendela yang sudah tertutup, catat jendela tugas baru ke desktop aktif.
+/// Updates the list: drops closed windows and puts new task windows on the active desktop.
 pub fn vd_scan() {
     {
         let mut vd = VD.borrow_mut();
@@ -778,7 +780,7 @@ pub fn vd_scan() {
             if i < 0 {
                 vd_add(w, cur, false);
             } else {
-                // tampil = milik desktop aktif (mis. aplikasi memunculkan diri sendiri)
+                // visible = on the active desktop (e.g. a program showed itself)
                 let mut vd = VD.borrow_mut();
                 vd[i as usize].d = cur;
                 vd[i as usize].hid = false;
@@ -788,9 +790,9 @@ pub fn vd_scan() {
     }
 }
 
-/// Sembunyikan jendela desktop `d` beserta dialog miliknya. `only` = batasi ke jendela itu (dan dialognya).
+/// Hides the windows of desktop `d` with their dialogs. `only` = just that window (and its dialogs).
 fn vd_hide(d: i32, only: Option<HWND>) {
-    // dialog/jendela milik (owned) ikut disembunyikan bersama pemiliknya
+    // dialogs and other owned windows are hidden with their owner
     let mut w = top_window();
     while !w.0.is_null() {
         if unsafe { IsWindowVisible(w) }.as_bool() && !is_our_window(w) {
@@ -824,7 +826,7 @@ fn vd_hide(d: i32, only: Option<HWND>) {
     }
 }
 
-/// Tampilkan lagi jendela tersembunyi milik desktop `d`.
+/// Shows the hidden windows of desktop `d` again.
 fn vd_show(d: i32) {
     let n = VD_N.get().clamp(0, VD_WINS) as usize;
     for i in 0..n {
@@ -848,7 +850,7 @@ fn vd_focus_set(i: i32, h: HWND) {
     }
 }
 
-/// Fokuskan jendela terakhir di desktop aktif; bila tidak ada, jendela tugas pertama yang tidak minimize.
+/// Focuses the last window of the active desktop, or its first task window that isn't minimized.
 pub fn vd_focus_now() {
     let mut f = vd_focus_get(VD_CUR.get());
     let unusable = f.0.is_null()
@@ -877,7 +879,7 @@ pub fn vd_focus_now() {
     refresh_windows();
 }
 
-/// Pindah ke desktop `n`. `focus` = fokuskan jendela desktop tujuan setelah pindah.
+/// Goes to desktop `n`. `focus` = also focus a window there.
 pub fn vd_go(n: i32, focus: bool) {
     if n < 0 || n >= VD_COUNT.get() {
         return;
@@ -901,12 +903,12 @@ pub fn vd_go(n: i32, focus: bool) {
         vd_hud();
     }
     if focus {
-        // setelah ShowWindowAsync selesai diproses aplikasi
+        // after the programs have handled ShowWindowAsync
         unsafe { SetTimer(Some(TK_MSG.get()), TKT_FOCUS as usize, 90, None) };
     }
 }
 
-/// Tambah desktop baru di kanan; `go` = langsung pindah ke sana.
+/// Adds a desktop on the right; `go` = go there at once.
 pub fn vd_new(go: bool) {
     let count = VD_COUNT.get();
     if count >= VD_MAX {
@@ -922,7 +924,7 @@ pub fn vd_new(go: bool) {
     }
 }
 
-/// Tutup desktop `n`: jendelanya pindah ke desktop di sebelah kirinya (atau kanan bila `n` = 0).
+/// Closes desktop `n`: its windows go to the desktop on its left (or right when `n` = 0).
 pub fn vd_close(n: i32) {
     let count = VD_COUNT.get();
     if count <= 1 || n < 0 || n >= count {
@@ -965,7 +967,7 @@ pub fn vd_close(n: i32) {
     }
 }
 
-/// Pindahkan jendela `h` ke desktop `n`; `n` sama dengan jumlah desktop berarti buat desktop baru.
+/// Moves window `h` to desktop `n`; `n` equal to the number of desktops makes a new one.
 pub fn vd_move(h: HWND, n: i32) {
     if h.0.is_null() {
         return;
@@ -991,7 +993,7 @@ pub fn vd_move(h: HWND, n: i32) {
         return;
     }
     if from == VD_CUR.get() {
-        vd_hide(from, Some(h)); // sembunyikan h (dan dialognya) sebelum dipindah
+        vd_hide(from, Some(h)); // hide h (and its dialogs) before it moves
     }
     let total = VD_N.get().clamp(0, VD_WINS) as usize;
     for k in 0..total {
@@ -1008,13 +1010,13 @@ pub fn vd_move(h: HWND, n: i32) {
     unsafe { SetTimer(Some(TK_MSG.get()), TKT_FOCUS as usize, 90, None) };
 }
 
-/// HUD singkat "Desktop N" + titik per desktop di tengah atas; tembus klik, hilang sendiri (TKT_HUD).
+/// A short message "Desktop N" with a dot per desktop at the top center; clicks pass through and it goes away by
+/// itself (TKT_HUD).
 pub fn vd_hud() {
     let tk = TK_MSG.get();
     if tk.0.is_null() {
         return;
     }
-    // PORT: s() menerima f32 (core_c1.rs:253); literal diberi bentuk float.
     let bw = s(220.0);
     let bh = s(66.0);
     let mut mi = MONITORINFO {
@@ -1073,11 +1075,11 @@ pub fn vd_hud() {
         rgba(36, 36, 36, 0.96)
     };
     fill_rr(0.5, 0.5, fw - 0.5, fh - 0.5, sf(16.0), panel, 1.0);
-    let rr = D2D1_ROUNDED_RECT {
+    let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
         rect: rf(0.5, 0.5, fw - 0.5, fh - 0.5),
         radiusX: sf(16.0),
         radiusY: sf(16.0),
-    };
+    });
     set_color(PALETTE.borrow().line, 1.0);
     {
         let brg = BR.borrow();

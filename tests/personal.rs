@@ -1,6 +1,7 @@
 //! Own shortcuts and rules for windows (src/shell/personal.rs). Nothing here registers keys or moves windows.
 
 use aether_rs::shell::personal::*;
+use aether_rs::shell::tiling::{cells, moved_edge, turns, Layout};
 
 const ALT: u32 = 1;
 const CTRL: u32 = 2;
@@ -67,4 +68,44 @@ fn accent_choices() {
     assert_eq!(accent_choice("3B82F6"), 0x013B_82F6);
     assert_eq!(accent_choice("#3b82f6"), 0x013B_82F6);
     assert_eq!(accent_choice("zzzzzz"), 0);
+}
+
+#[test]
+fn arranged_windows_fill_the_screen_without_overlapping() {
+    for layout in [Layout::Grid, Layout::Main, Layout::Columns] {
+        for tall in [false, true] {
+            for n in 0..=12 {
+                let c = cells(layout, n, 0.6, tall);
+                assert_eq!(c.len(), n);
+                let area: f32 = c.iter().map(|c| (c[2] - c[0]) * (c[3] - c[1])).sum();
+                assert!(n == 0 || (area - 1.0).abs() < 0.001, "{layout:?} {n}: {area}");
+                for (i, a) in c.iter().enumerate() {
+                    for b in &c[i + 1..] {
+                        let (x, y) = (a[2].min(b[2]) - a[0].max(b[0]), a[3].min(b[3]) - a[1].max(b[1]));
+                        assert!(x < 0.001 || y < 0.001, "{layout:?} {n}: {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cells(Layout::Main, 2, 0.6, false), [[0.0, 0.0, 0.6, 1.0], [0.6, 0.0, 1.0, 1.0]]);
+    assert_eq!(cells(Layout::Main, 1, 0.6, false), [[0.0, 0.0, 1.0, 1.0]]);
+}
+
+#[test]
+fn windows_keep_their_turn_whatever_is_in_front() {
+    let all = |_: isize| true;
+    let first = turns(&[], &[3, 1, 2], &all);
+    assert_eq!(first, [3, 1, 2]);
+    assert_eq!(turns(&first, &[2, 3, 1], &all), first);
+    // A minimized window (not in the list) keeps its turn, a new one comes last, one that is gone is forgotten.
+    assert_eq!(turns(&first, &[9, 2, 3], &|w| w != 1), [3, 2, 9]);
+}
+
+#[test]
+fn the_edge_of_the_large_window_follows_the_mouse() {
+    assert_eq!(moved_edge(true, [0, 600], [0, 500], [0, 1000]), Some(0.5));
+    assert_eq!(moved_edge(false, [600, 1000], [700, 1000], [0, 1000]), Some(0.7));
+    assert_eq!(moved_edge(true, [0, 600], [0, 604], [0, 1000]), None);
+    assert_eq!(moved_edge(true, [0, 600], [0, 990], [0, 1000]), Some(0.8));
 }

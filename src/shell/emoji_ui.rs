@@ -1,62 +1,61 @@
-//! Panel emoji (Win+. dan Win+;): kisi emoji di pojok kanan bawah monitor kursor.
-//! Di atas kisi ada tab kategori. Mengetik langsung mencari emoji lintas kategori (kata kunci Indonesia dan Inggris).
-//! Tab (atau klik tab) pindah kategori; Backspace menghapus huruf pencarian; Esc menghapus pencarian, lalu menutup.
-//! Enter atau klik sel: emoji disalin ke clipboard, fokus kembali ke jendela sebelumnya, lalu Ctrl+V dikirim.
-//! Klik di luar panel atau pintasan yang sama lagi menutup panel. Glyph digambar D2D dengan
-//! Segoe UI Emoji (berwarna); bila target D2D gagal, jatuh ke GDI (monokrom).
+//! The emoji panel (Win+. and Win+;): a grid in the bottom right corner of the pointer's screen, with category tabs
+//! above it. Typing searches all categories (Indonesian and English words). Tab (or a click on a tab) changes the
+//! category; Backspace deletes a letter; Esc clears the search, then closes. Enter or a click copies the emoji, gives
+//! the focus back to the previous window and sends Ctrl+V. A click outside or the same shortcut closes the panel.
+//! Glyphs are drawn in color by Direct2D with Segoe UI Emoji; without a target GDI draws them in one color.
 use super::cliphist_ui::{clp_send_ctrl_v, clp_set_clipboard};
 use super::emoji_data::{EmoItem, EMO_CATS, EMO_ITEMS};
 use super::prelude::*;
 use std::cell::RefCell;
 
-/// Jumlah kolom dan baris kisi; jumlah emoji yang tampil sekaligus dibatasi COLS * ROWS.
+/// Columns and rows of the grid; at most COLS * ROWS emoji are visible at once.
 const EMO_COLS: usize = 8;
 const EMO_ROWS: usize = 8;
 const EMO_MAX_SHOWN: usize = EMO_COLS * EMO_ROWS;
-/// Panjang maksimum kueri pencarian (karakter).
+/// Longest query (characters).
 const EMO_QUERY_MAX: usize = 32;
-/// Ukuran satu sel dan margin panel (piksel).
+/// Size of a cell and the panel's margin (pixels).
 const EMO_CELL: i32 = 44;
 const EMO_PAD: i32 = 8;
-/// Tinggi area judul dan baris tab kategori.
+/// Height of the title and of the tabs.
 const EMO_HEAD: i32 = 32;
 const EMO_TAB_H: i32 = 40;
-/// Posisi atas kisi emoji (di bawah judul dan tab).
+/// Top of the grid (below title and tabs).
 const EMO_GRID_Y: i32 = EMO_HEAD + EMO_TAB_H;
 const EMO_W: i32 = EMO_PAD * 2 + EMO_COLS as i32 * EMO_CELL;
 const EMO_H: i32 = EMO_GRID_Y + EMO_ROWS as i32 * EMO_CELL + EMO_PAD;
-/// Jeda sebelum Ctrl+V dikirim, sama seperti panel riwayat.
+/// Pause before Ctrl+V is sent, as in the clipboard panel.
 const EMO_PASTE_MS: u32 = 120;
-/// Id timer (tanpa jendela) untuk pengiriman Ctrl+V.
+/// Id of the timer (without a window) that sends Ctrl+V.
 const EMO_PASTE_ID: usize = 0x5C51;
-/// Warna COLORREF (0x00BBGGRR), sama dengan panel riwayat.
+/// COLORREF values (0x00BBGGRR), the same as in the clipboard panel.
 const EMO_BG: u32 = 0x0020_2020;
 const EMO_SEL: u32 = 0x00D4_7800;
 const EMO_FG: u32 = 0x00FF_FFFF;
 const EMO_DIM: u32 = 0x00A0_A0A0;
-/// Latar tab kategori yang sedang aktif.
+/// Background of the active tab.
 const EMO_TAB_ON: u32 = 0x0040_4040;
-/// Tinggi em font glyph (negatif = tinggi karakter).
+/// Em height of the glyph font (negative = character height).
 const EMO_FONT_H: i32 = -24;
-/// Ukuran font emoji berwarna (D2D, DIP pada DPI 96 = piksel); sama dengan `EMO_FONT_H`.
+/// Size of the color emoji font (Direct2D, DIP at 96 DPI = pixels); the same as `EMO_FONT_H`.
 const EMO_GLYPH_PX: f32 = 24.0;
 
 static EMO_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static EMO_PREV: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static EMO_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Indeks sel terpilih dalam daftar yang tampil sekarang.
+/// The selected cell in the list on screen.
 static EMO_SEL_IDX: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
-/// Kategori aktif (indeks ke EMO_CATS); hanya dipakai bila kueri kosong.
+/// The active category (index into EMO_CATS); only used without a query.
 static EMO_CAT: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
-/// Kueri pencarian; kosong berarti tampilkan kategori aktif.
+/// The query; empty = show the active category.
 static EMO_QUERY: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 
-/// Akses ke kueri pencarian (RefCell di dalam SyncCell, dipakai dari WndProc).
+/// Access to the query (a RefCell in a SyncCell, used from the window procedure).
 fn emo_qcell() -> &'static RefCell<String> {
     &EMO_QUERY
 }
 
-/// Win+. / Win+;: buka panel bila tertutup, tutup bila sudah terbuka.
+/// Win+. / Win+;: opens the panel, or closes it when it is open.
 pub fn emo_toggle() {
     if !EMO_WND.get().0.is_null() {
         emo_close();
@@ -65,10 +64,10 @@ pub fn emo_toggle() {
     emo_open();
 }
 
-/// Buka panel di pojok kanan bawah work area monitor kursor, lalu minta fokus keyboard.
+/// Opens the panel in the bottom right corner of the pointer's work area and asks for the keyboard focus.
 fn emo_open() {
     let hi = HI.get();
-    // SAFETY: GetForegroundWindow tidak punya prasyarat; jendela ini dipakai sebagai tujuan Ctrl+V.
+    // SAFETY: GetForegroundWindow has no conditions; this window will receive Ctrl+V.
     EMO_PREV.set(unsafe { GetForegroundWindow() });
     EMO_SEL_IDX.set(0);
     EMO_CAT.set(0);
@@ -78,27 +77,27 @@ fn emo_open() {
         wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
         wc.lpfnWndProc = Some(emo_proc);
         wc.hInstance = hi;
-        // SAFETY: IDC_ARROW adalah kursor sistem.
+        // SAFETY: IDC_ARROW is a system cursor.
         if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
             wc.hCursor = cur;
         }
         wc.lpszClassName = w!("AetherRSEmojiPanel");
-        // SAFETY: wc hidup selama pemanggilan.
+        // SAFETY: wc lives during the call.
         EMO_REG.set(unsafe { RegisterClassExW(&wc) } != 0);
     }
     let mut pt = POINT::default();
-    // SAFETY: pt adalah POINT yang hidup selama pemanggilan.
+    // SAFETY: pt is a POINT that lives during the call.
     let _ = unsafe { GetCursorPos(&mut pt) };
     let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    // SAFETY: mi berukuran cbSize dan hidup selama pemanggilan.
+    // SAFETY: mi has cbSize set and lives during the call.
     let hm = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
     if !unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
         return;
     }
     let r = mi.rcWork;
     let (x, y) = (r.right - EMO_W - 12, r.bottom - EMO_H - 12);
-    // SAFETY: kelas AetherRSEmojiPanel sudah didaftarkan; jendela top-level tanpa parent.
+    // SAFETY: the class AetherRSEmojiPanel is registered; a top-level window without a parent.
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -118,34 +117,34 @@ fn emo_open() {
         return;
     };
     EMO_WND.set(hwnd);
-    // SAFETY: hwnd baru dibuat di atas dan belum dipakai pihak lain.
+    // SAFETY: hwnd was just made above and nothing else uses it yet.
     unsafe {
         aether_core::motion::popup_show(hwnd, true, 12);
         let _ = SetForegroundWindow(hwnd);
     }
 }
 
-/// Tutup panel. Pointer dikosongkan dulu agar WM_ACTIVATE yang muncul saat DestroyWindow tidak mengulang.
+/// Closes the panel. The pointer is cleared first, so that the WM_ACTIVATE sent by DestroyWindow doesn't do it again.
 fn emo_close() {
     let wnd = EMO_WND.get();
     if wnd.0.is_null() {
         return;
     }
     EMO_WND.set(HWND(std::ptr::null_mut()));
-    // SAFETY: wnd adalah jendela panel yang dibuat emo_open.
+    // SAFETY: wnd is the panel window made by emo_open.
     let _ = unsafe { DestroyWindow(wnd) };
 }
 
-/// Minta WM_PAINT untuk panel bila masih terbuka.
+/// Asks for a WM_PAINT when the panel is still open.
 fn emo_repaint() {
     let wnd = EMO_WND.get();
     if !wnd.0.is_null() {
-        // SAFETY: wnd adalah jendela panel yang masih hidup.
+        // SAFETY: wnd is the panel window, still alive.
         let _ = unsafe { InvalidateRect(Some(wnd), None, true) };
     }
 }
 
-/// Emoji yang tampil sekarang: kategori aktif bila kueri kosong, atau hasil pencarian lintas kategori.
+/// The emoji on screen: the active category without a query, or the results from every category.
 fn emo_visible() -> Vec<&'static EmoItem> {
     let cat = EMO_CAT.get();
     let q: String = emo_qcell().borrow().clone();
@@ -162,8 +161,8 @@ fn emo_visible() -> Vec<&'static EmoItem> {
         .collect()
 }
 
-/// Tambah satu karakter ke kueri (huruf kecil, maksimal EMO_QUERY_MAX). Karakter kontrol
-/// (Backspace, Tab, Enter, Esc) dan surrogate diabaikan karena ditangani di WM_KEYDOWN atau tidak valid.
+/// Adds a character to the query (lower case, at most EMO_QUERY_MAX). Control characters (Backspace, Tab, Enter, Esc)
+/// and surrogates are ignored: WM_KEYDOWN handles them, or they aren't valid.
 fn emo_query_add(code: u32) {
     emo_query_edit(|q| crate::text_edit::typed("emoji", q, code as u16, EMO_QUERY_MAX));
 }
@@ -186,7 +185,7 @@ fn emo_query_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
     used
 }
 
-/// Kosongkan kueri. Mengembalikan false bila kueri memang sudah kosong (Esc lalu menutup panel).
+/// Clears the query. False when it was empty already (Esc then closes the panel).
 fn emo_query_clear() -> bool {
     let cleared = {
         let mut q = emo_qcell().borrow_mut();
@@ -200,7 +199,7 @@ fn emo_query_clear() -> bool {
     cleared
 }
 
-/// Pindah ke kategori `cat` (dibungkus ke jumlah tab) dan hapus kueri pencarian.
+/// Goes to category `cat` (wraps around) and clears the query.
 fn emo_set_cat(cat: usize) {
     emo_qcell().borrow_mut().clear();
     EMO_CAT.set(cat % EMO_CATS.len());
@@ -208,7 +207,7 @@ fn emo_set_cat(cat: usize) {
     emo_repaint();
 }
 
-/// Geser pilihan satu sel ke kiri/kanan (dx) atau atas/bawah (dy), dibatasi tepi kisi dan jumlah emoji yang tampil.
+/// Moves the selection by one cell left/right (dx) or up/down (dy), within the grid and the emoji on screen.
 fn emo_move(dx: isize, dy: isize) {
     let n = emo_visible().len();
     if n == 0 {
@@ -221,7 +220,7 @@ fn emo_move(dx: isize, dy: isize) {
     emo_repaint();
 }
 
-/// Indeks tab kategori di bawah titik klien (x, y), bila titik itu berada di baris tab.
+/// The tab at client point (x, y), when it is in the row of tabs.
 fn emo_tab_at(x: i32, y: i32) -> Option<usize> {
     if x < EMO_PAD || y < EMO_HEAD || y >= EMO_GRID_Y {
         return None;
@@ -230,7 +229,7 @@ fn emo_tab_at(x: i32, y: i32) -> Option<usize> {
     (col < EMO_CATS.len()).then_some(col)
 }
 
-/// Posisi sel (dalam daftar yang tampil) di bawah titik klien (x, y), bila titik itu berada di dalam kisi.
+/// The cell (in the list on screen) at client point (x, y), when it is inside the grid.
 fn emo_cell_at(x: i32, y: i32) -> Option<usize> {
     if x < EMO_PAD || y < EMO_GRID_Y {
         return None;
@@ -243,8 +242,9 @@ fn emo_cell_at(x: i32, y: i32) -> Option<usize> {
     Some(row * EMO_COLS + col)
 }
 
-/// Salin emoji ke-`pos` dari daftar yang tampil lalu tempel: fokus ke jendela sebelumnya selagi panel
-/// masih foreground, tutup panel, dan kirim Ctrl+V setelah jeda singkat. Bila posisi tidak ada, panel tetap terbuka.
+/// Copies emoji `pos` of the list on screen and pastes it: focus goes to the previous window while the panel is still
+/// in the foreground, the panel closes, and Ctrl+V is sent after a short pause. Without such an emoji the panel stays
+/// open.
 fn emo_pick(pos: usize) {
     let items = emo_visible();
     let Some(item) = items.get(pos) else {
@@ -253,25 +253,25 @@ fn emo_pick(pos: usize) {
     if clp_set_clipboard(item.ch) {
         let prev = EMO_PREV.get();
         if !prev.0.is_null() {
-            // SAFETY: panel masih foreground sehingga shell berhak memindah fokus ke jendela tujuan.
+            // SAFETY: the panel is in the foreground, so the shell may move the focus to the target window.
             let _ = unsafe { SetForegroundWindow(prev) };
         }
         emo_close();
-        // SAFETY: timer tanpa jendela; callback dipanggil dari antrean pesan thread shell.
+        // SAFETY: a timer without a window; its callback runs from the shell thread's message queue.
         unsafe { SetTimer(None, EMO_PASTE_ID, EMO_PASTE_MS, Some(emo_paste_timer)) };
         return;
     }
     emo_close();
 }
 
-/// Callback timer sekali jalan: hentikan timer lalu kirim Ctrl+V.
+/// One-time timer callback: stops the timer, then sends Ctrl+V.
 unsafe extern "system" fn emo_paste_timer(_h: HWND, _m: u32, id: usize, _t: u32) {
-    // SAFETY: id adalah timer yang dipasang emo_pick.
+    // SAFETY: id is the timer set by emo_pick.
     let _ = unsafe { KillTimer(None, id) };
     clp_send_ctrl_v();
 }
 
-/// Prosedur jendela panel: gambar, tombol panah/Enter/Esc, klik sel, dan tutup saat kehilangan fokus.
+/// The panel's window procedure: drawing, arrows/Enter/Esc, clicks, and closing when it loses the focus.
 unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_PAINT => {
@@ -286,7 +286,7 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 return LRESULT(0);
             }
             if vk == VK_ESCAPE.0 {
-                // Esc: hapus kueri dulu; bila kueri sudah kosong, tutup panel.
+                // Esc: clear the query first; when it is empty, close the panel.
                 if emo_query_clear() {
                     emo_repaint();
                 } else {
@@ -322,21 +322,21 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            // WA_INACTIVE: panel kehilangan fokus (klik di luar, atau fokus sudah pindah ke jendela tujuan).
+            // WA_INACTIVE: the panel lost the focus (a click outside, or the focus went to the target window).
             if wp.0 & 0xFFFF == WA_INACTIVE as usize {
                 emo_close();
             }
             LRESULT(0)
         }
-        // SAFETY: argumen diteruskan apa adanya dari sistem.
+        // SAFETY: the arguments are passed on as the system gave them.
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
     }
 }
 
-/// Gambar latar, judul (nama kategori atau hasil pencarian), baris tab, dan kisi emoji dengan sorot pada sel terpilih.
-/// Semua objek GDI dihapus sebelum EndPaint.
+/// Draws background, title (category or search), tabs and the grid with the selected cell. Every GDI object is
+/// deleted before EndPaint.
 fn emo_paint(h: HWND) {
-    // SAFETY: PAINTSTRUCT dan RECT nol-kan lalu diisi sistem; BeginPaint dan EndPaint dipasangkan di bawah.
+    // SAFETY: PAINTSTRUCT and RECT are zeroed and filled by the system; BeginPaint and EndPaint are a pair below.
     let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
     let mut rc: RECT = unsafe { std::mem::zeroed() };
     let items = emo_visible();
@@ -351,13 +351,13 @@ fn emo_paint(h: HWND) {
         let _ = FillRect(dc, &rc, bg);
         let _ = SetBkMode(dc, TRANSPARENT);
         let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        let judul_teks = if query.is_empty() {
+        let title_text = if query.is_empty() {
             EMO_CATS[cat].name.to_string()
         } else {
             format!("Search: {} ({} results)", query, items.len())
         };
-        let judul = RECT { left: EMO_PAD + 4, top: 0, right: rc.right - EMO_PAD, bottom: EMO_HEAD };
-        emo_draw(dc, &judul_teks, judul, EMO_DIM, DT_LEFT.0);
+        let title_rect = RECT { left: EMO_PAD + 4, top: 0, right: rc.right - EMO_PAD, bottom: EMO_HEAD };
+        emo_draw(dc, &title_text, title_rect, EMO_DIM, DT_LEFT.0);
 
         let font = CreateFontW(
             EMO_FONT_H,
@@ -377,9 +377,8 @@ fn emo_paint(h: HWND) {
         );
         SelectObject(dc, HGDIOBJ(font.0));
 
-        // Baris tab kategori; saat pencarian aktif tidak ada tab yang disorot.
-        // Glyph emoji (ikon tab dan sel) dikumpulkan dulu, digambar setelah semua sorot GDI:
-        // lewat D2D berwarna; bila gagal, jatuh ke GDI monokrom.
+        // The row of tabs; none is highlighted during a search. The emoji (tabs and cells) are collected and drawn
+        // after all GDI highlights: in color by Direct2D, or in one color by GDI when that fails.
         let mut glyphs: Vec<(&str, RECT)> = Vec::with_capacity(EMO_CATS.len() + EMO_MAX_SHOWN);
         for (i, c) in EMO_CATS.iter().enumerate() {
             let x0 = EMO_PAD + i as i32 * EMO_CELL;
@@ -422,10 +421,9 @@ fn emo_paint(h: HWND) {
     }
 }
 
-/// Gambar glyph emoji berwarna lewat Direct2D (`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`) ke `dc`.
-/// `client` adalah area klien jendela (sub-rect `BindDC`). Mengembalikan false bila target DC,
-/// kuas, format, atau EndDraw gagal; pemanggil lalu menggambar ulang dengan GDI.
-/// Pola mengikuti `create_target` (core_c1) dan `draw_text_units`.
+/// Draws color emoji with Direct2D (`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`) into `dc`. `client` is the window's
+/// client area (the `BindDC` rectangle). False when the target, brush, format or EndDraw fails; the caller then draws
+/// with GDI.
 fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)]) -> bool {
     use windows::Win32::Graphics::Direct2D::Common::*;
     use windows::Win32::Graphics::Direct2D::*;
@@ -436,7 +434,7 @@ fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)]) -> bool {
         return false;
     };
     let p = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, // sama dengan create_target: tanpa GPU
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, // as in create_target: without the GPU
         pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
         dpiX: 96.0,
         dpiY: 96.0,
@@ -472,11 +470,11 @@ fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)]) -> bool {
     }
 }
 
-/// Gambar satu teks satu baris di dalam `rc`. `align` berisi DT_LEFT atau DT_CENTER.
+/// Draws one line of text in `rc`. `align` is DT_LEFT or DT_CENTER.
 fn emo_draw(dc: HDC, s: &str, mut rc: RECT, col: u32, align: u32) {
     let mut buf: Vec<u16> = s.encode_utf16().collect();
     let fmt = DRAW_TEXT_FORMAT(align | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0);
-    // SAFETY: dc adalah HDC sah dari BeginPaint; buf dan rc hidup selama pemanggilan.
+    // SAFETY: dc is a valid HDC from BeginPaint; buf and rc live during the call.
     unsafe {
         let _ = SetTextColor(dc, COLORREF(col));
         let _ = DrawTextW(dc, &mut buf, &mut rc, fmt);

@@ -1,5 +1,5 @@
-//! Tes dari `w12tasks_logic_test.cpp` (baris 1–155): Alt+Tab, tombol Win, desktop virtual, wallpaper, tata letak alur, snap, dan parser `w12vdfile.h` (TestVdFile dari berkas yang sama). Status: ditulis; hasil uji ada di laporan.
-//! Dijalankan dengan `cargo test --test tasks_logic`.
+//! Tests of Alt+Tab, the Win key, virtual desktops, wallpaper, card layout, snapping, and the parser of the virtual
+//! desktop file.
 use aether_rs::tasks_logic::{
     w12_alt_tab_key, w12_flow_layout, w12_snap_next, w12_snap_rect, w12_vd_close_dest,
     w12_vd_index_after_close, w12_vd_step, w12_wall_rect, w12_win_task_key, W12AltTab, W12FlowParams,
@@ -124,7 +124,7 @@ fn flow_layout() {
 
 #[test]
 fn vd_file() {
-    // Berkas desktop virtual: "hwnd_hex pid" per baris, CRLF.
+    // The virtual desktop file: "hwnd_hex pid" per line, CRLF.
     let f: &[u8] = b"1a2b 345\r\nff 7\r\n";
     let mut cur: &[u8] = f;
     let mut hw: u64 = 0;
@@ -143,17 +143,17 @@ fn vd_file() {
     assert!(hw == 0x2f && pid == 9);
 }
 
-// Fase 5 Task 3: Win+panah men-snap jendela. Baris = keadaan, kolom = ← → ↑ ↓ (MIN memakai baris RESTORED; ruling 5l).
+// Win+arrow snaps windows. Rows = states, columns = ← → ↑ ↓ (MIN uses the row of RESTORED).
 #[test]
 fn snap_next() {
-    let kasus = [
+    let cases = [
         (W12SN_RESTORED, W12SK_LEFT, W12SN_LEFT),
         (W12SN_RESTORED, W12SK_RIGHT, W12SN_RIGHT),
         (W12SN_RESTORED, W12SK_UP, W12SN_MAX),
         (W12SN_RESTORED, W12SK_DOWN, W12SN_MIN),
         (W12SN_LEFT, W12SK_LEFT, W12SN_LEFT),
         (W12SN_LEFT, W12SK_RIGHT, W12SN_RESTORED),
-        // 2026-11-19: setengah + ↑/↓ = kuadran (5 kiri atas, 6 kiri bawah, 7 kanan atas, 8 kanan bawah).
+        // a half + ↑/↓ = a quarter (5 top left, 6 bottom left, 7 top right, 8 bottom right).
         (W12SN_LEFT, W12SK_UP, 5),
         (W12SN_LEFT, W12SK_DOWN, 6),
         (W12SN_RIGHT, W12SK_LEFT, W12SN_RESTORED),
@@ -173,15 +173,15 @@ fn snap_next() {
         (W12SN_MIN, W12SK_UP, W12SN_RESTORED),
         (W12SN_MIN, W12SK_DOWN, W12SN_MIN),
     ];
-    for (state, key, expect) in kasus {
-        assert_eq!(w12_snap_next(state, key), expect, "keadaan {state}, tombol {key}");
+    for (state, key, expect) in cases {
+        assert_eq!(w12_snap_next(state, key), expect, "state {state}, key {key}");
     }
 }
 
 #[test]
 fn snap_rect() {
-    let work = W12RectI { l: 0, t: 0, r: 1921, b: 1150 }; // lebar ganjil: sisa 1 px ke kanan
-    let inset = W12RectI { l: 7, t: 0, r: 7, b: 7 }; // bingkai tak terlihat: kiri, atas, kanan, bawah
+    let work = W12RectI { l: 0, t: 0, r: 1921, b: 1150 }; // odd width: the spare pixel goes to the right
+    let inset = W12RectI { l: 7, t: 0, r: 7, b: 7 }; // the invisible frame: left, top, right, bottom
     assert_eq!(
         w12_snap_rect(work, W12SN_LEFT, inset),
         W12RectI { l: -7, t: 0, r: 960 + 7, b: 1150 + 7 }

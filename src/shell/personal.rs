@@ -26,6 +26,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("notifications", "Notifications and calendar"),
     ("edit", "Edit the desktop"),
     ("tile", "Arrange all windows"),
+    ("large", "Make this window the large one"),
+    ("float", "Leave this window out of the arrangement, or back in"),
     ("snap", "Choose a window layout"),
     ("shot", "Take a screenshot"),
     ("clipboard", "Clipboard history"),
@@ -41,6 +43,17 @@ pub const APP_SLOTS: usize = 5;
 
 fn run(action: &str) {
     match action {
+        "large" | "float" if AUTOTILE.get() => {
+            // SAFETY: no parameters.
+            let h = unsafe { GetForegroundWindow() };
+            if action == "large" {
+                super::tiling::to_first(h);
+            } else {
+                super::tiling::toggle_out(h);
+            }
+            tile_after(20);
+        }
+        "large" | "float" => {}
         "edit" => super::widgets::wg_toggle_edit_mode(),
         "nextback" => super::slideshow::slideshow_next(),
         "settings" => {
@@ -238,6 +251,16 @@ fn corners_start() {
     *CORNER_ACT.borrow_mut() = acts;
 }
 
+/// The corners go before the line that brings back a hidden taskbar.
+pub fn corners_up() {
+    for h in CORNER_WND.get() {
+        if !h.0.is_null() && !CORNER_HIDDEN.get() {
+            // SAFETY: our own window.
+            let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+        }
+    }
+}
+
 /// A full-screen game or film gets the screen for itself. Called often; does something only on a change.
 pub fn on_fullscreen(full: bool) {
     if CORNER_HIDDEN.replace(full) == full {
@@ -251,6 +274,8 @@ pub fn on_fullscreen(full: bool) {
     }
     if full {
         dim_hide();
+    } else {
+        tile_soon(); // windows may have come or gone meanwhile
     }
 }
 
@@ -422,17 +447,32 @@ pub fn window_gone(h: HWND) {
     tile_soon();
 }
 
-fn tile_soon() {
+/// Does its program have a window rule?
+pub fn has_own_place(h: HWND) -> bool {
+    // SAFETY: only reads the name of the process.
+    !RULES.borrow().is_empty() && unsafe { super::core_c4::window_exe_basename(h) }.is_some_and(|e| rule_of(&e).is_some())
+}
+
+pub fn tiling_on() -> bool {
+    AUTOTILE.get()
+}
+
+/// Windows came, went, or were moved: arrange them when it is quiet.
+pub fn tile_soon() {
+    tile_after(260);
+}
+
+pub fn tile_after(ms: u32) {
     if AUTOTILE.get() {
         // SAFETY: timer on our own message window; a second window within that time starts it again.
-        unsafe { SetTimer(Some(MSG.get()), T_TILE, 260, Some(tile_tick)) };
+        unsafe { SetTimer(Some(MSG.get()), T_TILE, ms, Some(tile_tick)) };
     }
 }
 
 unsafe extern "system" fn tile_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
     let _ = KillTimer(Some(MSG.get()), T_TILE);
     if AUTOTILE.get() && !FULLSCREEN.get() {
-        super::snap::tile_all_windows();
+        super::tiling::arrange();
     }
 }
 
@@ -547,10 +587,11 @@ pub fn reload() {
     corners_start();
     *RULES.borrow_mut() = rules_load();
     let tile = ini_int("windows", "autotile", 0) == 1;
-    if tile && !AUTOTILE.replace(tile) {
-        tile_soon();
+    super::tiling::reload();
+    if AUTOTILE.replace(tile) && !tile {
+        super::tiling::stop();
     }
-    AUTOTILE.set(tile);
+    tile_soon();
     let dim = ini_int("windows", "dim", 0).clamp(0, 80);
     if DIM.replace(dim) != dim && dim == 0 {
         let h = DIM_WND.replace(HWND(std::ptr::null_mut()));

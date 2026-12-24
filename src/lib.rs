@@ -1,7 +1,5 @@
-//! Pustaka inti AetherRS (port Rust dari sumber C++/C di `..\AetherRS`).
-//!
-//! Aturan penulisan ada di `CONVENTIONS.md`; pemetaan file C++ -> modul Rust
-//! ada di `PORT-MAP.md`. Modul di bawah ini diisi bertahap oleh pemilik masing-masing.
+//! AetherRS's core library.
+//! Every program in `src/bin` is a thin entry point; what it does lives in the modules below.
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
@@ -23,7 +21,7 @@ pub mod agent;
 /// Prelaunched/cloaked UWP splash window dismissal before Explorer teardown.
 pub mod uwp_cleanup;
 
-// Modul logika murni (tanpa Win32 UI); punya tes paritas di `tests/`.
+// Plain logic (no Win32); its tests are in `tests/`.
 pub mod query;
 pub mod search;
 pub mod nl_json;
@@ -34,7 +32,12 @@ pub mod gesture_logic;
 pub mod dock_logic;
 pub mod switcher_logic;
 pub mod widget_logic;
+pub mod bar_plan;
 pub mod places;
+pub mod envs;
+pub mod focus;
+pub mod tones;
+pub mod themepack;
 pub mod wifi;
 pub mod tasks_logic;
 pub mod media_calm;
@@ -49,16 +52,18 @@ pub mod gov_logic;
 // Shell (UI Win32/D2D).
 pub mod shell;
 
-// Aplikasi berkas (aetherfiles).
+// The file manager (aetherfiles).
 pub mod files;
+pub mod form;
 pub mod aether_settings;
 pub(crate) mod terminal_shell;
 
-// Pengganti aplikasi sistem Windows (versi AetherRS).
+// AetherRS's versions of the Windows system apps.
 pub mod taskmgr;
 pub mod notif_db;
 pub(crate) mod picfile;
 pub mod photos;
+pub mod profile;
 /// Media Player (`aethermedia.exe`).
 pub mod media;
 /// Disk Cleanup & Storage (`aethercleanup.exe`).
@@ -71,6 +76,8 @@ pub mod calc;
 pub mod clock;
 /// Snipping Tool editor (`aethersnip.exe`).
 pub mod snip;
+/// Live wallpaper (`aetherwall.exe`).
+pub mod livewall;
 /// Volume Mixer (`aethervolmixer.exe`).
 pub mod volmixer;
 /// File Copy/Move Progress Dialog (`aethercopy.exe`).
@@ -92,6 +99,11 @@ pub mod installer;
 pub mod sky;
 /// Switches, routing, and file-handler registration for the AetherRS apps.
 pub mod apps;
+pub mod watch;
+pub mod why;
+pub mod addons;
+pub mod logon_task;
+pub mod handlers;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
 pub use aether_island_sdk as island_sdk;
 /// Re-export of the zero-dependency wallpaper-adaptive theme & contrast crate.

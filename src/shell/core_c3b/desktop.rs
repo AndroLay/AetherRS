@@ -1,6 +1,6 @@
 ﻿// ---------------------------------------------------------------- mode shell: desktop, Win+D, Win+R, Win+A
-// Jendela desktop berkelas "Progman" agar kode lapisan desktop (PillsToDesk, deteksi desktop aktif) bekerja sama
-// seperti dengan Explorer. Wallpaper digambar lewat PaintDesktop; jendela selalu paling bawah.
+// The desktop window has the class "Progman", so that the code for desktop layers works as it does with Explorer. The
+// wallpaper is painted with PaintDesktop; the window always stays at the bottom.
 
 /// `DeskFit()`: stretch the desktop window over the whole virtual screen, at the bottom.
 pub fn desk_fit() {
@@ -21,25 +21,24 @@ fn desk_fit_window(d: HWND) {
     }
 }
 
-/// `DeskMenu(pt)`: menu klik kanan desktop.
-/// Menu latar (Tampilan, Tempel, Baru, wallpaper, ...) kini ada di desk_icons.rs.
+/// The desktop's right-click menu. The menu of the background (View, Paste, New, wallpaper, ...) is in desk_icons.rs.
 pub fn desk_menu(pt: POINT) {
     super::desk_icons::desk_background_menu(pt);
 }
 
-/// `DeskProc`: WNDPROC jendela desktop "Progman" AetherRS.
+/// Window procedure of AetherRS's desktop window "Progman".
 pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // 0x052C from live wallpaper apps (Wallpaper Engine, Lively): layers behind the icons.
     if let Some(r) = super::wallapps::wallapps_on_message(h, m) {
         return r;
     }
-    // Ikon desktop: mouse, keyboard, menu shell, ganti nama, pemberitahuan perubahan.
+    // Desktop icons: mouse, keyboard, shell menus, renaming, change messages.
     if let Some(r) = super::desk_icons::desk_icons_on_message(h, m, wp, lp) {
         return r;
     }
     match m {
-        // Tombol Win saat jendela admin (mis. Task Manager) aktif: kait LL tidak dipanggil (UIPI), Windows
-        // memposting WM_SYSCOMMAND SC_TASKLIST ke jendela shell (GetShellWindow = jendela desktop ini).
+        // The Win key while an administrator window (e.g. Task Manager) is active: the hook isn't called (UIPI), and
+        // Windows posts WM_SYSCOMMAND SC_TASKLIST to the shell window, which is this desktop window.
         windows::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND
             if super::state::SHELL_MODE.get()
                 && ((wp.0 as u32) & 0xFFF0) == windows::Win32::UI::WindowsAndMessaging::SC_TASKLIST =>
@@ -51,15 +50,13 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = unsafe { zeroed() };
             let dc = unsafe { BeginPaint(h, &mut ps) };
-            // PaintDesktop adalah export user32 (windows 0.61: Graphics::Gdi), tidak perlu port ulang.
+            // PaintDesktop is exported by user32.
             let _ = unsafe { windows::Win32::Graphics::Gdi::PaintDesktop(dc) };
-            // Ikon desktop (mode shell) digambar di atas wallpaper.
-            super::desk_icons::desk_icons_paint(dc);
             let _ = unsafe { EndPaint(h, &ps) };
             return LRESULT(0);
         }
         WM_WINDOWPOSCHANGING => {
-            // tidak pernah naik di atas jendela lain
+            // never goes above another window
             let p = lp.0 as *mut WINDOWPOS;
             // With a live wallpaper app the desktop stays strictly below desktop widgets and above Wallpaper Engine.
             match super::wallapps::wallapps_desk_z(h) {
@@ -78,29 +75,32 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_WINDOWPOSCHANGED => {
             super::wallapps::wallapps_keep_below(h);
+            super::desk_layer::icons_follow(h);
         }
         WM_SETTINGCHANGE => {
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize {
                 desk_wall_load();
                 let _ = unsafe { InvalidateRect(Some(h), None, true) };
             } else if wp.0 == SPI_SETWORKAREA.0 as usize {
-                // Area kerja berubah (bilah AetherRS): ikon desktop dihitung ulang saat WM_PAINT.
-                let _ = unsafe { InvalidateRect(Some(h), None, true) };
+                // The work area changed (AetherRS's bar): arrange the icons again.
+                super::desk_icons::desk_icons_dirty();
+                super::personal::tile_soon();
             }
         }
         WM_DISPLAYCHANGE => {
+            super::personal::tile_soon();
             desk_fit();
-            super::desk_icons::desk_icons_layout();
+            super::desk_icons::desk_icons_dirty();
             desk_wall_load();
             let _ = unsafe { InvalidateRect(Some(h), None, true) };
         }
-        WM_CLOSE => return LRESULT(0), // Alt+F4 di desktop: desktop tidak boleh tertutup
+        WM_CLOSE => return LRESULT(0), // Alt+F4 on the desktop: the desktop must not close
         _ => {}
     }
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-// ---------------------------------------------------------------- mode shell: mulai/hentikan (TIDAK DIPANGGIL, aturan T09)
+// ---------------------------------------------------------------- shell mode: start and stop
 
 /// Window class of the desktop while it is the shell window ("Progman", like Explorer's desktop).
 const DESK_CLASS_SHELL: PCWSTR = w!("Progman");
@@ -257,7 +257,7 @@ pub fn desk_move_to(win: HWND) {
 }
 
 /// `ShellModeStart()`: the "Progman" window becomes the shell, then tasks and shortcuts start.
-/// Called once from core_c4b (`shell_mode` at startup). C++ 5248.
+/// Called once from core_c4b (`shell_mode` at startup).
 pub fn shell_mode_start() {
     // A previous UWP host session that did not finish (crash, deploy) left Explorer's taskbar settings changed.
     super::uwp_host::uwp_host_recover();
@@ -285,13 +285,14 @@ pub fn shell_mode_start() {
         }
     }
     super::uwp_watch::start();
+    super::crash_watch::start();
 }
 
 /// Without Explorer, minimized windows stack up as small bars: hide them instead (ARW_HIDE).
 pub fn arrange_hide_minimized() {
     let mut mm: MINIMIZEDMETRICS = unsafe { zeroed() };
     mm.cbSize = size_of::<MINIMIZEDMETRICS>() as u32;
-    // SAFETY: mm hidup selama pemanggilan; ukuran diteruskan sesuai cbSize.
+    // SAFETY: mm lives during the call; its size is passed in cbSize.
     let got = unsafe {
         SystemParametersInfoW(
             SPI_GETMINIMIZEDMETRICS,
@@ -302,7 +303,7 @@ pub fn arrange_hide_minimized() {
     };
     if got.is_ok() && (mm.iArrange.0 & ARW_HIDE) == 0 {
         mm.iArrange = MINIMIZEDMETRICS_ARRANGE(mm.iArrange.0 | ARW_HIDE);
-        // SAFETY: sama seperti pemanggilan GET di atas.
+        // SAFETY: as for GET above.
         let _ = unsafe {
             SystemParametersInfoW(
                 SPI_SETMINIMIZEDMETRICS,
@@ -314,7 +315,7 @@ pub fn arrange_hide_minimized() {
     }
 }
 
-/// `ShellModeStop()`: the reverse of `shell_mode_start`. Called from core_c4b on exit (C++ 4873).
+/// The reverse of `shell_mode_start`. Called from core_c4b on exit.
 pub fn shell_mode_stop() {
     super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
     super::uwp_host::uwp_host_on_exit();
@@ -331,8 +332,8 @@ pub fn shell_mode_stop() {
     }
 }
 
-/// `DeskRestoreAll()`: kembalikan jendela yang diminimalkan Win+D/Win+M/Win+Home, dari yang paling bawah
-/// agar urutan seperti semula. `false` bila tidak ada yang perlu dikembalikan.
+/// Brings back the windows minimized by Win+D/Win+M/Win+Home, from the lowest up, so that their order is the same as
+/// before. `false` when there is nothing to bring back.
 pub fn desk_restore_all() -> bool {
     let wins: Vec<HWND> = SD_WINS.borrow().to_vec();
     let iconic = |w: HWND| unsafe { IsWindow(Some(w)).as_bool() && IsIconic(w).as_bool() };
@@ -340,7 +341,7 @@ pub fn desk_restore_all() -> bool {
     if any {
         for &w in wins.iter().rev() {
             if iconic(w) {
-                // SAFETY: w sudah diperiksa IsWindow dan IsIconic di atas.
+                // SAFETY: w was checked with IsWindow and IsIconic above.
                 let _ = unsafe { ShowWindowAsync(w, SW_RESTORE) };
             }
         }
@@ -349,11 +350,11 @@ pub fn desk_restore_all() -> bool {
     any
 }
 
-/// `DeskMinimizeAll(keep)`: minimalkan semua jendela app kecuali `keep` (Win+Home). Jendela admin (High IL)
-/// tidak bisa diminimalkan dari proses biasa (UIPI) dan tetap tampil.
+/// Minimizes every program window except `keep` (Win+Home). Administrator windows can't be minimized by a normal
+/// process (UIPI) and stay visible.
 pub fn desk_minimize_all(keep: Option<HWND>) {
     let mut found: Vec<HWND> = Vec::new();
-    // SAFETY: GetTopWindow dan GetWindow hanya membaca urutan Z jendela.
+    // SAFETY: GetTopWindow and GetWindow only read the order of windows.
     let mut w = unsafe { GetTopWindow(None) }.unwrap_or_default();
     while !w.0.is_null() && found.len() < 64 {
         let visible_app = unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() };
@@ -363,7 +364,7 @@ pub fn desk_minimize_all(keep: Option<HWND>) {
         w = unsafe { GetWindow(w, GW_HWNDNEXT) }.unwrap_or_default();
     }
     for &h in &found {
-        // SAFETY: h adalah jendela yang baru dienumerasi.
+        // SAFETY: h is a window that was just enumerated.
         let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) };
     }
     *SD_WINS.borrow_mut() = found;
@@ -372,14 +373,14 @@ pub fn desk_minimize_all(keep: Option<HWND>) {
         None => {
             let desk = DESK.get();
             if !desk.0.is_null() {
-                // SAFETY: desk adalah jendela milik kita.
+                // SAFETY: desk is our own window.
                 let _ = unsafe { SetForegroundWindow(desk) };
             }
         }
     }
 }
 
-/// `RunDlgThread`: dialog Run bawaan Windows (shell32 ordinal 61), modal di thread sendiri dengan foreground activation.
+/// The Windows Run dialog (shell32 ordinal 61), modal on its own thread, activated in the foreground.
 pub unsafe extern "system" fn run_dlg_thread(_arg: *mut c_void) -> u32 {
     type RunFileDlg = unsafe extern "system" fn(HWND, HICON, PCWSTR, PCWSTR, PCWSTR, u32);
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -388,7 +389,7 @@ pub unsafe extern "system" fn run_dlg_thread(_arg: *mut c_void) -> u32 {
     if let Ok(sh) = unsafe { windows::Win32::System::LibraryLoader::LoadLibraryW(w!("shell32.dll")) } {
         if let Some(f) = unsafe { GetProcAddress(sh, PCSTR(61usize as *const u8)) } {
             let run: RunFileDlg = unsafe { std::mem::transmute(f) };
-            // Buat owner tersembunyi yang diaktifkan foreground agar dialog Run selalu muncul di paling depan & fokus ketik.
+            // A hidden owner in the foreground, so that the Run dialog always appears in front and takes the typing.
             let owner = unsafe {
                 CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -432,7 +433,7 @@ pub unsafe extern "system" fn run_dlg_thread(_arg: *mut c_void) -> u32 {
     0
 }
 
-/// `ShellOpenQs()`: buka panel Quick Settings dari ikon volume di bilah bawah; bila tidak ada, di pojok kanan bawah.
+/// Opens Quick Settings above the bar's volume icon, or in the bottom right corner when there is none.
 pub fn shell_open_qs() {
     let nitems = NITEMS.get().max(0) as usize;
     let anchor = {
@@ -446,7 +447,8 @@ pub fn shell_open_qs() {
             if !p.shown {
                 return None;
             }
-            Some((p.x + (it.x + it.w / 2.0) as i32, p.y))
+            super::core_c2::OPEN_FROM.set(Some(super::core_c2::edge_of(it.pill)));
+            Some(super::core_c2::item_anchor(it, p))
         });
         found
     };
@@ -455,7 +457,7 @@ pub fn shell_open_qs() {
         return;
     }
     let mut work = RECT::default();
-    // SAFETY: work adalah RECT yang hidup selama pemanggilan.
+    // SAFETY: work is a RECT that lives during the call.
     let _ = unsafe {
         SystemParametersInfoW(
             SPI_GETWORKAREA,
@@ -467,8 +469,8 @@ pub fn shell_open_qs() {
     panel_toggle(PN_QS, work.right - s(200.0), work.bottom);
 }
 
-/// `DockNumber(n)`: Win+1..9 membuka aplikasi dok ke-n (urutan IT_APP pada bilah bawah).
-/// Pilihan jendela (fokus, minimalkan, atau luncurkan) mengikuti `w12_dock_pick`.
+/// Win+1..9 opens the nth program on the dock (in the order of the IT_APP items). `w12_dock_pick` decides between
+/// focus, minimize and start.
 pub fn dock_number(n: i32) {
     let nitems = NITEMS.get().max(0) as usize;
     let ai = {
@@ -493,18 +495,18 @@ pub fn dock_number(n: i32) {
     let Ok(idx) = usize::try_from(ai) else {
         return;
     };
-    // Salin jendela app agar borrow APPS tidak dipegang saat memanggil fungsi lain.
+    // Copy the program's windows, so that APPS isn't borrowed while calling other functions.
     let wins: Vec<HWND> = match APPS.borrow().get(idx) {
         Some(a) => a.wins.clone(),
         None => return,
     };
-    // SAFETY: GetForegroundWindow tanpa parameter.
+    // SAFETY: GetForegroundWindow has no parameters.
     let fg = unsafe { GetForegroundWindow() };
-    // C menyimpan indeks terakhir yang cocok; rposition memberi hasil yang sama.
+    // the last match counts, hence rposition.
     let cur = wins.iter().rposition(|&w| w == fg).map_or(-1, |p| p as i32);
     let pick = w12_dock_pick(wins.len() as i32, cur);
     if pick == W12DK_LAUNCH {
-        // Tanpa jendela: sama dengan klik dok.
+        // Without a window: the same as a click on the dock.
         click_app(ai, false);
         return;
     }
@@ -518,8 +520,8 @@ pub fn dock_number(n: i32) {
     }
 }
 
-/// `OpenFolderWindow(path)`: buka `aetherfiles.exe` bila `FILES_OWN` dan berkasnya ada; selain itu `explorer.exe`.
-/// `path` kosong berarti tanpa argumen lokasi.
+/// Opens `aetherfiles.exe` when `FILES_OWN` is on and the file exists, otherwise `explorer.exe`. An empty `path`
+/// means no folder argument.
 pub fn open_folder_window(path: &str) {
     let dir = DIR.borrow().clone();
     let args = (!path.is_empty()).then(|| format!("\"{path}\""));
@@ -532,7 +534,7 @@ pub fn open_folder_window(path: &str) {
     }
 }
 
-/// `ShellKey(vk)`: pintasan tombol Win (tanpa modifier tambahan).
+/// Shortcuts with the Win key (without other modifiers).
 pub fn shell_key(vk: i32) {
     shell_key_ex(vk, 0);
 }
@@ -544,7 +546,7 @@ fn shell_open_qs_sub(sub: i32) {
     }
 }
 
-/// `ShellKeyEx(vk, mods)`: pintasan tombol Win lengkap (`mods`: bit0=Shift, bit1=Ctrl, bit2=Alt).
+/// Shortcuts with the Win key (`mods`: bit0=Shift, bit1=Ctrl, bit2=Alt).
 pub fn shell_key_ex(vk: i32, mods: u32) {
     crate::shell::desk_menu_ui::desk_menu_close();
     if mods == 1 {
@@ -553,7 +555,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             0x53 => super::shot_area::shot_area_start(), // Win+Shift+S
             0x52 => super::shot_area::shot_area_start_record(), // Win+Shift+R: record the screen
             0x4D => {
-                // Win+Shift+M: pulihkan jendela yang diminimalkan
+                // Win+Shift+M: bring minimized windows back
                 for w in snap_visible_windows_for_restore() {
                     let _ = unsafe { ShowWindowAsync(w, SW_RESTORE) };
                 }
@@ -597,7 +599,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
     match vk {
         0x45 => open_folder_window(""), // Win+E
         0x52 => {
-            // Win+R: selalu buka Windows Run dialog (shell32 ordinal 61 + fallback shell:::).
+            // Win+R: always the Windows Run dialog (shell32 ordinal 61, or shell:::).
             let res = unsafe {
                 windows::Win32::System::Threading::CreateThread(
                     None,
@@ -615,7 +617,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         0x49 => shell_open("ms-settings:"), // Win+I
         0x44 => show_desktop_toggle(),      // Win+D
         0x4D => {
-            // Win+M: minimize semua jendela aktif
+            // Win+M: minimize every window
             let mut list: Vec<HWND> = Vec::new();
             unsafe extern "system" fn cb(w: HWND, lp: LPARAM) -> BOOL {
                 if is_task_window(w) && !unsafe { IsIconic(w).as_bool() } {
@@ -632,7 +634,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         }
         0x41 => shell_open_qs(),            // Win+A: Quick Settings
         0x4E | 0x57 => {
-            // Win+N / Win+W: buka Aether Island / Notification Center
+            // Win+N / Win+W: open Aether Island / Notification Center
             crate::shell::notch::notch_hotkey();
         }
         0x58 => winx_menu(None),            // Win+X
@@ -640,9 +642,9 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         0xBE | 0xBA => emoji_picker_menu(), // Win+. / Win+;
         0x5A => super::snap::snap_layout_menu(), // Win+Z: Snap Layouts
         0x50 => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT), // Win+P: Project
-        0x4B => shell_open_qs_sub(crate::shell::qs_sub::SUB_CAST),    // Win+K: Cast
+        0x4B => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT),    // Win+K: Cast
         0x24 => {
-            // Win+Home: minimize semua jendela kecuali foreground
+            // Win+Home: minimize every window except the active one
             let fg = unsafe { GetForegroundWindow() };
             let mut list: Vec<HWND> = Vec::new();
             unsafe extern "system" fn cb(w: HWND, lp: LPARAM) -> BOOL {
@@ -684,9 +686,8 @@ fn snap_visible_windows_for_restore() -> Vec<HWND> {
     list
 }
 
-/// `FindAppByIdentity(s)`: indeks app di `APPS` yang identitasnya sama dengan `s`.
-/// Bila `s` punya AUMID, cocok AUMID tanpa membedakan huruf besar/kecil; bila tidak, cocok exe dan launch
-/// pada app yang juga tanpa AUMID. Deviasi: membaca `APPS` langsung (tanpa `g_napps`).
+/// The app in `APPS` with the same identity as `s`. With an AUMID that has to match (case ignored); without one, exe
+/// and launch have to match on an app that has no AUMID either.
 fn app_index_by_identity(s: &App) -> Option<usize> {
     let apps = APPS.borrow();
     apps.iter().position(|a| {
@@ -698,8 +699,8 @@ fn app_index_by_identity(s: &App) -> Option<usize> {
     })
 }
 
-/// `TogglePin(s)`: sematkan atau lepas app dari bilah. Melepas app tanpa jendela dan tanpa urutan Start
-/// menghapusnya dari daftar. Menyematkan memindahkan app ke akhir daftar dengan `pin = 1`.
+/// Pins an app to the bar or unpins it. An unpinned app without windows and without a place in Start is removed from
+/// the list. Pinning moves it to the end with `pin = 1`.
 pub fn toggle_pin(s: &App) {
     let Some(i) = app_index_by_identity(s) else {
         return;
@@ -723,11 +724,11 @@ pub fn toggle_pin(s: &App) {
         }
     }
     save_apps();
-    start_lists_invalidate(); // C: TogglePin (aethershell.cpp:3761)
+    start_lists_invalidate();
     relayout();
 }
 
-/// Identitas apps.txt dari nama parsing Start (`shell:AppsFolder\<AUMID>` -> AUMID; jalur tetap jalur).
+/// The identity in apps.txt for a parsing name from Start (`shell:AppsFolder\<AUMID>` -> AUMID; a path stays a path).
 pub fn ident_from_parsing(parsing: &str) -> String {
     let p = parsing.trim();
     let low = p.to_ascii_lowercase();
@@ -738,7 +739,7 @@ pub fn ident_from_parsing(parsing: &str) -> String {
     }
 }
 
-/// Indeks `APPS` untuk identitas apps.txt (AUMID atau jalur launch/exe), tanpa membedakan huruf besar-kecil.
+/// The `APPS` index for an identity in apps.txt (AUMID, or launch/exe path), case ignored.
 pub fn app_index_by_ident(ident: &str) -> Option<usize> {
     if ident.is_empty() {
         return None;
@@ -753,7 +754,7 @@ pub fn app_index_by_ident(ident: &str) -> Option<usize> {
     })
 }
 
-/// (disematkan di Start, disematkan di taskbar) untuk identitas apps.txt.
+/// (pinned to Start, pinned to the taskbar) for an identity in apps.txt.
 pub fn ident_pin_state(ident: &str) -> (bool, bool) {
     match app_index_by_ident(ident) {
         Some(i) => APPS.borrow().get(i).map_or((false, false), |a| (a.spin > 0, a.pin >= 0)),
@@ -761,8 +762,8 @@ pub fn ident_pin_state(ident: &str) -> (bool, bool) {
     }
 }
 
-/// Sematkan/lepas dari Start (2026-11-15). Aplikasi yang belum ada di `APPS` dibuat dari `resolve_entry`.
-/// Melepas aplikasi tanpa jendela dan tanpa pin taskbar menghapusnya dari daftar, seperti `toggle_pin`.
+/// Pins to Start or unpins. An app that isn't in `APPS` yet is made with `resolve_entry`. An unpinned app without
+/// windows and without a taskbar pin is removed, as in `toggle_pin`.
 pub fn start_pin_toggle_ident(ident: &str) {
     let idx = app_index_by_ident(ident);
     {
@@ -804,7 +805,7 @@ pub fn start_pin_toggle_ident(ident: &str) {
     relayout();
 }
 
-/// Sematkan/lepas dari taskbar berdasarkan identitas (menu Start, 2026-11-15).
+/// Pins to the taskbar or unpins, by identity (Start's menu).
 pub fn taskbar_pin_toggle_ident(ident: &str) {
     if let Some(i) = app_index_by_ident(ident) {
         let snap = {
@@ -835,8 +836,8 @@ pub fn taskbar_pin_toggle_ident(ident: &str) {
 
 // ---------------------------------------------------------------- foreground, fullscreen, auto-hide Widgets Bar
 
-/// `IsSystemFlyout(cls)`: kelas popup sistem (Start, Search, Quick Settings, Task View). Pil atas disembunyikan
-/// selama popup tersebut terbuka.
+/// The class of a system popup (Start, Search, Quick Settings, Task View). The top pills are hidden while one is
+/// open.
 pub(crate) fn is_system_flyout(cls: &str) -> bool {
     matches!(
         cls,
@@ -847,41 +848,43 @@ pub(crate) fn is_system_flyout(cls: &str) -> bool {
             | "MultitaskingViewFrame"
             | "#32768"
             | "tooltips_class32"
-            | "ControlCenterWindow" // Quick Settings (Win+A) dari dok: keadaan pill jam tidak boleh ikut berubah
+            | "ControlCenterWindow" // Quick Settings (Win+A) from the dock: the clock pill must not change
     )
 }
 
-/// `UpdateForeground(force)`: perbarui keadaan fokus, fullscreen, dan flyout, lalu atur ulang pil.
-/// Dipanggil dari hook WinEvent dan timer `T_REFRESH`.
+/// Updates the focus, full-screen and flyout states, then the pills. Called from the WinEvent hook and the timer
+/// `T_REFRESH`.
 pub fn update_foreground(force: bool) {
-    // SAFETY: GetForegroundWindow tanpa parameter.
+    // SAFETY: GetForegroundWindow has no parameters.
     let fg = unsafe { GetForegroundWindow() };
-    let ada_fg = !fg.0.is_null();
-    if ada_fg {
+    let has_fg = !fg.0.is_null();
+    if has_fg {
         unsafe { center_stuck_system_dialog(fg) };
     }
     // SAFETY: only reads window state and moves stuck system dialogs.
     unsafe { super::core_c4::sweep_dialogs_if_due() };
-    if ada_fg && is_our_window(fg) {
-        // flyout dok diatur POP_OPEN; popup sistem sudah tertutup
+    if has_fg && is_our_window(fg) {
+        super::barhide::think(); // the last program may have been minimized or closed
+        // a dock flyout set POP_OPEN; the system popup is closed already
         if POP_OPEN.get() {
             POP_OPEN.set(false);
             apply_pills(false);
         }
         return;
     }
-    let cls: String = if ada_fg { window_class(fg) } else { String::new() };
-    // Desktop aktif (klik desktop, Win+D, atau jendela Wallpaper Engine/Lively): pastikan widget tetap tepat di atas desktop!
-    let wall_app = ada_fg && super::wallapps::is_wallpaper_app_window(fg);
-    let desk_cls = cls == "Progman" || cls == "WorkerW" || cls == DESK_INTERIM_CLASS_NAME || wall_app;
-    if DESK_LAYER.get() && ((ada_fg && desk_cls) || (!ada_fg && super::wallapps::wallapps_active())) {
+    let cls: String = if has_fg { window_class(fg) } else { String::new() };
+    // The desktop is active (a click on it, Win+D, or a window of Wallpaper Engine/Lively): keep the widgets right
+    // above the desktop.
+    let wall_app = has_fg && super::wallapps::is_wallpaper_app_window(fg);
+    let desk_cls = cls == "Progman" || cls == "WorkerW" || cls == DESK_INTERIM_CLASS_NAME || wall_app || is_desktop_skin(&cls);
+    if DESK_LAYER.get() && ((has_fg && desk_cls) || (!has_fg && super::wallapps::wallapps_active())) {
         // Our own desktop window when there is one: while the UWP host runs, Explorer's desktop (which can
         // also get focus) lies below it, and widgets stacked on Explorer's would end up hidden.
         let d = DESK.get();
         pills_to_desk(Some(if d.0.is_null() { fg } else { d }));
     }
-    if ada_fg && is_system_flyout(&cls) {
-        // Start, Search, Quick Settings, Task View: pil atas disembunyikan selama terbuka.
+    if has_fg && is_system_flyout(&cls) {
+        // Start, Search, Quick Settings, Task View: the top pills are hidden while they are open.
         if !POP_OPEN.get() {
             POP_OPEN.set(true);
             apply_pills(false);
@@ -892,14 +895,14 @@ pub fn update_foreground(force: bool) {
     // `fs`: on the screen with the taskbar; `any_fs`: on any screen (the keyboard hook steps aside for games).
     let (mut any_fs, mut fs) = (false, false);
     let mut fr = RECT::default();
-    if ada_fg
+    if has_fg
         && unsafe { IsWindowVisible(fg) }.as_bool()
         && !unsafe { IsIconic(fg) }.as_bool()
         && !desk_cls
         && cls != "Shell_TrayWnd"
         && cls != "Shell_SecondaryTrayWnd"
     {
-        // SAFETY: fr adalah RECT yang hidup selama pemanggilan; ukuran dikirim sesuai struct.
+        // SAFETY: fr is a RECT that lives during the call; its size is the struct's.
         let dwm_ok = unsafe {
             DwmGetWindowAttribute(
                 fg,
@@ -915,7 +918,12 @@ pub fn update_foreground(force: bool) {
         valid = true;
         let mut wr = RECT::default();
         let _ = unsafe { GetWindowRect(fg, &mut wr) };
-        // SAFETY: mi.cbSize diisi sesuai ukuran struct sebelum GetMonitorInfoW.
+        // The frame of a maximized window reaches past the space it fills. When the taskbar hides itself, it would reach
+        // past the screen and look like full screen.
+        if super::barhide::on() && unsafe { IsZoomed(fg) }.as_bool() {
+            wr = fr;
+        }
+        // SAFETY: mi.cbSize is set before GetMonitorInfoW.
         let mut mi: MONITORINFO = unsafe { zeroed() };
         mi.cbSize = size_of::<MONITORINFO>() as u32;
         let mon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) };
@@ -926,60 +934,61 @@ pub fn update_foreground(force: bool) {
     if valid {
         LAST_APP.set(fg);
     } else {
-        // Win+D, Win+M, atau minimize: app terakhir diminimalkan lalu desktop aktif. Desktop sengaja dibuka, jadi masa
-        // tenang dihentikan dan widget langsung tampil (permintaan pengguna 2026-11-06). Saat app ditutup, jendelanya
-        // sudah hilang (IsWindow gagal), jadi masa tenang tetap menahan pil seperti sebelumnya.
+        // Win+D, Win+M or minimize: the last program is minimized and the desktop is active. The desktop was opened
+        // on purpose, so the quiet time ends and the widgets appear at once. When a program closes, its window is
+        // gone (IsWindow fails), so the quiet time keeps holding the pills back.
         let la = LAST_APP.get();
         let la_minimized = !la.0.is_null()
             && unsafe { IsWindow(Some(la)) }.as_bool()
             && unsafe { IsIconic(la) }.as_bool();
-        if QUIET.get() && FG_VALID.get() && ada_fg && desk_cls && la_minimized {
+        if QUIET.get() && FG_VALID.get() && has_fg && desk_cls && la_minimized {
             QUIET.set(false);
             kill_timer(T_QUIET);
         }
     }
-    // Masa tenang: transisi sementara (desktop, bilah tugas, tanpa fokus) tidak dicatat.
+    // Quiet time: passing states (desktop, taskbar, no focus) are not noted.
     if QUIET.get() && !valid {
         return;
     }
     let pop_was = POP_OPEN.get();
     POP_OPEN.set(false);
     let old_rect = FG_RECT.get();
-    // SAFETY: kedua RECT hidup selama pemanggilan.
+    // SAFETY: both RECTs live during the call.
     let same_rect = unsafe { EqualRect(&fr, &old_rect) }.as_bool();
-    // Jenis layar penuh untuk notch pintar: video (peramban/pemutar) atau game (selain itu).
+    // The kind of full screen, for the notch: video (browser/player) or game (anything else).
     let kind = if fs { fs_kind(fg) } else { 0 };
     let kind_same = kind == super::state::FS_KIND.get();
     super::state::FS_KIND.set(kind);
     if !force && !pop_was && kind_same && valid == FG_VALID.get() && fs == FULLSCREEN.get() && (!valid || same_rect) {
-        apply_pills(false); // keadaan fokus sama, tetapi flyout dok mungkin baru ditutup
+        apply_pills(false); // the focus is the same, but a dock flyout may just have closed
         return;
     }
     FG_VALID.set(valid);
     FG_RECT.set(fr);
     FULLSCREEN.set(fs);
-    // Mode game: kait keyboard membaca GAME_FS. Dengan gamehook=0 (di luar mode shell) kait dilepas selama fullscreen.
+    // Game mode: the keyboard hook reads GAME_FS. With gamehook=0 (outside shell mode) the hook is removed during
+    // full screen.
     let game_was = GAME_FS.swap(any_fs, std::sync::atomic::Ordering::Relaxed);
     if game_was != any_fs && !GAME_HOOK.get() && !SHELL_MODE.get() {
         if any_fs {
             crate::shell::core_c4b::kb_hook_stop();
-            log("mode game: fullscreen, kait keyboard dilepas (gamehook=0)");
+            log("game mode: full screen, keyboard hook removed (gamehook=0)");
         } else {
             crate::shell::core_c4b::kb_hook_start();
             log("game mode: full screen ended, keyboard hook active again");
         }
     }
     if fs {
-        // Dock tidak tampil saat fullscreen: lepas buffer dan kecilkan working set.
+        // The dock isn't visible during full screen: free the buffer and give back memory.
         release_mem();
-        // C++ aethershell.cpp:3949 memanggil TrimWorkingSet(true) langsung (bukan TrimSoon).
+        // trims right away instead of later.
         crate::shell::core_c4::trim_working_set(true);
     }
     apply_pills(false);
 }
 
-/// Proses yang layar penuhnya dianggap video. `[shell] notchvideoapps` menambah nama exe lain (dipisah koma,
-/// tanpa ".exe"). Semua layar penuh lain dianggap game.
+/// Processes whose full screen counts as video. `[shell] notchvideoapps` adds exe names (separated by commas, without
+/// ".exe"). Every other full screen counts as a game.
 const FS_VIDEO_EXES: &[&str] = &[
     "zen", "firefox", "chrome", "msedge", "brave", "opera", "opera_gx", "vivaldi", "librewolf", "floorp",
     "waterfox", "thorium", "chromium", "arc", "vlc", "mpv", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64",
@@ -987,7 +996,8 @@ const FS_VIDEO_EXES: &[&str] = &[
     "kodi", "plex", "stremio", "spotify", "netflix", "smplayer", "mpvnet", "celluloid", "obs64",
 ];
 
-/// Jendela terakhir yang jenisnya sudah dihitung: T_FGPOLL (500 ms) tidak membuka proses berulang selama layar penuh.
+/// The last window whose kind was worked out: T_FGPOLL (500 ms) doesn't open the process again and again during full
+/// screen.
 static FS_KIND_CACHE: SyncCell<Cell<(isize, u8)>> = SyncCell::new(Cell::new((0, 0)));
 
 /// 1 = video, 2 = game.
@@ -1006,13 +1016,13 @@ fn fs_kind_uncached(h: HWND) -> u8 {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     let mut pid = 0u32;
-    // SAFETY: pid lokal; h dari GetForegroundWindow.
+    // SAFETY: pid is local; h comes from GetForegroundWindow.
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid as *mut u32)) };
     if pid == 0 {
         return 2;
     }
     let mut name = String::new();
-    // SAFETY: handle proses ditutup sebelum keluar; buffer lokal.
+    // SAFETY: the process handle is closed before leaving; the buffer is local.
     unsafe {
         if let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
             let mut buf = [0u16; 260];
@@ -1040,7 +1050,7 @@ fn fs_kind_uncached(h: HWND) -> u8 {
     2
 }
 
-/// `ScheduleRefresh()`: jadwalkan penyegaran keadaan fokus 60 ms lagi (timer `T_REFRESH`).
+/// Plans an update of the focus state in 60 ms (timer `T_REFRESH`).
 pub fn schedule_refresh() {
     set_timer(T_REFRESH, 60);
 }
