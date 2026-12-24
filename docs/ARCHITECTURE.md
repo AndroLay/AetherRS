@@ -1,97 +1,237 @@
-# AetherRS Modular Monorepo Architecture
+# How AetherRS works
 
-AetherRS is designed as a **free, community-driven Windows desktop ecosystem** built in native Rust (Win32, Direct2D/DirectWrite, WinRT) with strict performance discipline: **low RAM, near-zero idle CPU, zero Electron/WebView2 bloat, and instant startup**.
+This page shows the parts of AetherRS, how they talk to each other, and what happens step by step when something important
+takes place. You don't need to know Rust to follow it.
 
-Users can install **individual apps standalone** (for example only *AetherRS Photos*, *AetherRS Task Manager*, *AetherRS Search*, or *Aether Island*) or install the **complete AetherRS Suite** via `AetherRS-Setup.exe`.
+- [The big picture](#the-big-picture)
+- [The parts](#the-parts)
+- [Workflows](#workflows): [signing in](#signing-in) · [when something goes wrong](#when-something-goes-wrong) · [updating](#updating-aetherrs) · [apps from the Store](#apps-from-the-microsoft-store) · [add-ons](#add-ons) · [updating your apps](#updating-your-apps)
+- [Your data](#your-data)
+- [From source code to your PC](#from-source-code-to-your-pc)
+- [Rules every change follows](#rules-every-change-follows)
 
----
+## The big picture
 
-## Why a Modular Monorepo (Cargo Workspace)?
-
-- **Single source of truth for design & IPC:** Adaptive wallpaper/system accent colors, Per-Monitor DPI scaling, Direct2D rendering helpers, and Named Pipe IPC stay 100% consistent across every module without multi-repo version drift.
-- **Fast contributor onboarding:** Clone once, build or test a single crate or binary (`cargo build -p aether-island-ctl`, `cargo build --bin aetherphotos`), and open one clean PR.
-- **Standalone downloads for end users:** `scripts/build-module.ps1` packages any app independently as a portable `.zip` with `SHA256SUMS.txt`, while `scripts/pack-installer.ps1` bundles the full suite into `AetherRS-Setup.exe`.
-
----
-
-## Workspace Layout
-
-```text
-aether-rs/
-├── Cargo.toml                     # Cargo Workspace root (shared metadata & members)
-├── crates/
-│   ├── aether-core/               # Core Win32 foundation (`sync`, `wide`, `crash`, `reg`, `log`, `fmt`, `ini`, `app_frame`, `canvas`, `#![deny(unsafe_op_in_unsafe_fn)]`)
-│   ├── aether-island-sdk/         # Zero-dependency Aether Island Activity Engine & IPC v2 Named Pipe SDK
-│   ├── aether-theme/              # Zero-dependency wallpaper accent extractor & contrast harmonizer
-│   ├── aether-tz/                 # Zero-dependency universal Windows time-zone & clock formatter
-│   ├── aether-ical/               # Zero-dependency RFC 5545 iCalendar (.ics) parser (`VTIMEZONE`/`EXDATE`/`BYDAY`)
-│   └── aether-widget-sdk/         # Zero-dependency Desktop Widget SDK, layout board & DoS-hardened IPC protocol
-├── apps/
-│   └── aether-island-ctl/         # Standalone CLI bridge for Git, Cargo, Docker & AI agents
-├── packaging/
-│   ├── winget/AetherRS.Suite.yaml # WinGet singleton package manifest
-│   └── scoop/aetherrs.json        # Scoop package manifest
-├── src/                           # Core shell + standalone Island/Widgets + 20 native binaries (crate `aether-rs`)
-│   ├── ui_logic.rs                # Pure UI & universal global clock/timezone logic
-│   ├── shell/                     # Domain-split shell: `core_c1/`..`core_c3b/`, `notch/`, `widgets/`, `monitors.rs`, `standalone.rs`, Direct2D `cliphist_ui.rs`
-│   ├── aether_settings/           # Unified Settings hub (`model/{schema,win_bg,proc_ctrl,sys_actions}.rs` + `ui.rs`)
-│   ├── files/                     # Multi-tab File Manager (`chrome.rs` cached DIB/fonts + ConPTY terminal)
-│   ├── taskmgr/                   # Native Task Manager (CPU/GPU/RAM/Services/Startup)
-│   ├── photos/                    # Low-RAM Direct2D Photo Viewer
-│   ├── fastsearch/                # Instant file search with category filters
-│   └── ...                        # Media, Cleanup, Notepad, Calc, Clock, Snip, VolMixer, Admin, Camera
-├── tests/                         # Logic & parity test suite
-├── scripts/
-│   ├── build-module.ps1           # Build & package any standalone app or all modules
-│   ├── pack-installer.ps1         # Bundle full suite into AetherRS-Setup.exe
-│   ├── icons/make.py              # Draws the logo and all app icons
-│   └── smoke-test.ps1             # Non-destructive runtime smoke tests
-├── docs/
-│   ├── ARCHITECTURE.md            # This document
-│   ├── ISLAND_BLUEPRINT.md        # Aether Island for Windows specification & roadmap
-│   └── HANDOFF.md                 # Engineering notes & verified baselines
-├── .github/
-│   ├── CODEOWNERS                 # Module ownership for community maintainers
-│   └── workflows/ci.yml           # Automated Windows CI (workspace tests & build checks)
-└── CONTRIBUTING.md                # Contributor guide & performance rules
-```
-
----
-
-## Module Dependency Boundaries
+AetherRS is not one large program. It is a set of small ones. Each does one job, starts only when it is needed, and can be
+left out. If one of them stops, the others go on.
 
 ```mermaid
-flowchart TD
-    SDK["crates/aether-island-sdk (0 deps)"]
-    CTL["apps/aether-island-ctl (CLI bridge)"]
-    CORE["crates/aether-core (sync, wide, crash) + aether_rs::app_frame + reg + ui_logic"]
-    SHELL["aethershell (Taskbar, Dock, Start, Notch/Island)"]
-    APPS["Standalone Apps (Files, TaskMgr, Photos, Search, Clock, ...)"]
-    PLUGINS["3rd-Party Plugins (Git, Docker, Codex, Claude, Browser)"]
+flowchart TB
+    You(["You"])
 
-    CTL --> SDK
-    SHELL --> SDK
-    SHELL --> CORE
-    APPS --> CORE
-    APPS -. "Named Pipe \\\\.\\pipe\\aether-island" .-> SHELL
-    PLUGINS -. "Named Pipe / aether-island-ctl" .-> SHELL
+    subgraph Desktop["The desktop"]
+        Shell["<b>aethershell</b><br/>taskbar, Start, notch, widgets,<br/>Quick Settings, Alt+Tab"]
+        Wall["<b>aetherwall</b><br/>live wallpaper"]
+    end
+
+    subgraph Apps["Apps: each one is a program of its own"]
+        direction LR
+        Files["File Explorer"]
+        Settings["Settings"]
+        Task["Task Manager"]
+        More["Notepad, Photos,<br/>Media Player, Clock, ..."]
+    end
+
+    subgraph Care["Looking after it"]
+        Boot["<b>aetherboot</b><br/>starts the desktop and<br/>brings Windows' back"]
+        Setup["<b>aethersetup</b><br/>installs, updates, removes"]
+    end
+
+    Win[("Windows<br/>unchanged")]
+
+    You --> Desktop
+    You --> Apps
+    Boot -- "starts and watches" --> Shell
+    Boot -. "if AetherRS can't run" .-> Win
+    Setup -- "replaces old versions" --> Desktop
+    Shell -- "opens" --> Apps
+    Settings -- "changes apply at once" --> Shell
+    Desktop --> Win
+    Apps --> Win
 ```
 
----
+## The parts
 
-## Evolution Roadmap (Incremental, Zero-Regression)
+The code is a [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html): building blocks at the bottom,
+programs on top. An arrow means "uses". Building blocks never use a program, so each can be understood and tested alone.
 
-1. **Stage 1 (Done — `v0.1.0`):** Cargo Workspace root + `crates/aether-island-sdk` + `apps/aether-island-ctl` + standalone modular packaging (`scripts/build-module.ps1`) + CI & contributor governance.
-2. **Stage 2 (Done — `v0.3.0`):** Full `crates/aether-core` extraction (`sync`, `wide`, `crash`, `reg`, `log`, `fmt`, `ini`, `app_frame`, `canvas`), `crates/aether-widget-sdk`, domain splits for `aether_settings/model/` and `src/shell/`, IPC v2 two-way Island callbacks, event-driven Privacy HUD, multi-monitor support, Direct2D `cliphist_ui`, cached `files/chrome`, zero-PowerShell/zero-curl core, and P0 security/memory hardening.
-3. **Stage 3 (Done — `v0.3.0`):** Standalone `aetherisland.exe` and `aetherwidgets.exe` binaries (run alongside stock Windows Explorer without replacing the taskbar), 24-binary `AetherRS-Setup.exe`, CI `cargo clippy` gate, `crates.io` metadata for all 6 reusable crates, and WinGet/Scoop manifests.
-4. **Stage 4 (Planned — `v0.4+`):** Per-module checkboxes in `aethersetup.exe`, community plugin catalog, and incremental extraction of standalone apps into `apps/<name>/`.
+```mermaid
+flowchart BT
+    subgraph Blocks["Building blocks: crates/"]
+        direction LR
+        Theme["<b>aether-theme</b><br/>colors from the wallpaper"]
+        Tz["<b>aether-tz</b><br/>time zones"]
+        Ical["<b>aether-ical</b><br/>calendars"]
+        Text["<b>aether-text</b><br/>text editing, Markdown"]
+        ISdk["<b>aether-island-sdk</b><br/>cards in the notch"]
+        WSdk["<b>aether-widget-sdk</b><br/>widgets"]
+    end
+    Core["<b>aether-core</b><br/>windows, drawing, languages, animation"]
+    Lib["<b>src/</b><br/>desktop and apps"]
+    Ctl["<b>aether-island-ctl</b><br/>command line"]
+    Exe["26 small programs"]
 
----
+    Core --> Theme
+    Lib --> Core
+    Lib --> Blocks
+    Ctl --> ISdk
+    Exe --> Lib
+```
 
-## Non-Negotiable Engineering Rules
+| Folder | What is in it |
+| :--- | :--- |
+| `crates/aether-core` | What every window needs: drawing, sharp text at any scaling, colors, languages, animation, logs |
+| `crates/aether-*` | Six small libraries without any dependency. You can use them in your own projects |
+| `src/shell` | The desktop: taskbar, Start, notch, widgets, notifications, shortcuts |
+| `src/files`, `src/notepad`, ... | One folder for each app |
+| `src/bin` | The start of each program, a few lines each |
+| `src/installer` | The installer |
+| `lang` | One text file for each language |
+| `tests` | Tests of the parts together. Most tests are beside the code they test |
 
-1. **Native First:** Use Win32 / Direct2D / DirectWrite / WinRT APIs directly. Do not introduce Electron, Chromium, or WebView2 into core modules.
-2. **Event-Driven & Idle-Quiet:** Background processes must approach **0% CPU when idle** and trim working sets gently when minimized/hidden.
-3. **Graceful Degradation:** Optional hardware sensors or app integrations must degrade cleanly when unavailable — never fabricate fake metrics or crash.
-4. **Adaptive & Accessible UI:** Every module inherits AetherRS adaptive wallpaper/system accent colors (`app_frame::adaptive_accent` + `contrast_on_accent`) and Per-Monitor DPI v2 scaling.
-5. **Privacy-First:** Notifications, search indices, clipboard history, and Island activities remain 100% local by default.
+## Workflows
+
+### Signing in
+
+Windows itself is never told to start something else as its desktop. AetherRS is an ordinary startup program that takes over
+once it is ready. That is why removing one entry is enough to go back.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Windows
+    participant B as aetherboot
+    participant S as aethershell
+    participant E as Windows' desktop
+
+    W->>B: You signed in
+    alt You hold Shift
+        B-->>E: Nothing happens, Windows stays
+    else
+        B->>S: Start the desktop
+        S-->>B: Taskbar is ready
+        B->>E: Please close
+        E-->>B: Closed, its memory is free
+        B->>W: Open your startup programs
+        loop While you are signed in
+            B->>S: Still answering?
+        end
+    end
+```
+
+### When something goes wrong
+
+```mermaid
+flowchart LR
+    Run["Desktop runs"] --> Q{"Problem?"}
+    Q -- "it ended with an error" --> C{"More than 3 times<br/>in 2 minutes?"}
+    Q -- "no answer for<br/>about 10 seconds" --> C
+    Q -- "you press<br/>Ctrl+Alt+Shift+Backspace" --> Win["Windows' desktop<br/>comes back"]
+    C -- no --> Again["Started again,<br/>your programs stay open"] --> Run
+    C -- yes --> Win
+```
+
+`aetherboot` is a separate program on purpose: it still works when the desktop doesn't. Every way back is in
+[RECOVERY.md](RECOVERY.md).
+
+### Updating AetherRS
+
+```mermaid
+flowchart LR
+    A["Look on GitHub,<br/>at most twice a day"] --> B{"Newer<br/>version?"}
+    B -- no --> Z["Nothing happens"]
+    B -- yes --> C["Download the installer<br/>and its checksum"]
+    C --> D{"Do they<br/>match?"}
+    D -- no --> X["Deleted,<br/>never started"]
+    D -- yes --> E["Install"]
+    E --> F["The new desktop takes over.<br/>Settings and open programs stay"]
+```
+
+Switch it off in *Settings > Home*.
+
+### Apps from the Microsoft Store
+
+Some of these apps only show their window when Windows' own desktop runs. AetherRS starts it for them, hidden, and closes it
+again.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant You
+    participant S as aethershell
+    participant E as Windows' desktop (hidden)
+    participant A as Store app
+
+    You->>S: Open the app
+    S->>E: Start in the background
+    S->>A: Open
+    A-->>You: Window appears
+    You->>A: Close
+    S->>E: No longer needed, close
+```
+
+### Add-ons
+
+Nothing of an add-on runs inside AetherRS. It sends a line of text, and AetherRS draws it.
+
+```mermaid
+flowchart LR
+    P["Your script or program<br/><i>any language</i>"] -- "a line of text<br/>over a local pipe" --> G{"Allowed by<br/>the user?"}
+    G -- "asked once,<br/>changed in Settings" --> D["AetherRS draws<br/>a widget or a notch card"]
+    G -- no --> N["Not shown"]
+    D -- "a button was clicked" --> P
+```
+
+The pipes only exist on this PC. How to write one: [ADDONS.md](ADDONS.md).
+
+### Updating your apps
+
+*Settings > Updates* uses the Windows Package Manager. AetherRS only does the downloading itself, so that it can pause and go on.
+
+```mermaid
+flowchart LR
+    L["Package manager:<br/>which apps are old?"] --> Y{"You choose<br/>Update"}
+    Y --> F["AetherRS downloads.<br/>Pause, go on, or cancel"]
+    F --> H["Checksum is compared"]
+    H --> I["Package manager checks it again<br/>and installs, one after the other"]
+```
+
+## Your data
+
+| What | Where it is | Does it leave the PC? |
+| :--- | :--- | :--- |
+| Settings, widgets, notes, clipboard history | `%LOCALAPPDATA%\AetherRS` | No |
+| Index of file names for the search | `%LOCALAPPDATA%\AetherRS` | No |
+| Sign-in for a calendar you connect | Encrypted by Windows for your account | Only to that calendar service |
+| Weather, news, markets, sports | Loaded when such a widget is on your desktop | The question, for example the city |
+| Updates | GitHub, the package manager, Windows Update | The question which version is the newest |
+
+There is no telemetry, no advertising, and no AetherRS account. AetherRS never imitates windows that ask for a password, such
+as Windows Hello or the question for an administrator.
+
+## From source code to your PC
+
+```mermaid
+flowchart LR
+    PR["A change<br/>is proposed"] --> CI["GitHub runs all tests,<br/>code checks, and size limits"]
+    CI --> M["master"]
+    M --> T["Version tag"]
+    T --> B["GitHub builds<br/>the installer"]
+    B --> S["Checksum and proof<br/>of where it was built"]
+    S --> D["Draft release"]
+    D --> V["Installed on a clean<br/>virtual PC"]
+    V --> R["Published"]
+    R --> U["Installed copies<br/>find the update"]
+```
+
+The installer you download is built by GitHub from the code you can read here, not on somebody's own PC.
+[RELEASING.md](RELEASING.md) has every step.
+
+## Rules every change follows
+
+1. **Native.** Windows' own interfaces, without a browser or a runtime inside.
+2. **Quiet.** Nothing runs in a loop to see whether something changed. A program that isn't seen gives its memory back.
+3. **Honest.** What can't be measured or doesn't exist on a PC is not shown, and an error says why.
+4. **Reversible.** No file of Windows is changed, and there is always a way back.
+5. **For everybody.** Every text can be translated, every control works with a screen reader and at every scaling.
+6. **Private.** What happens on the PC stays there.

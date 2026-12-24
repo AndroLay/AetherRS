@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Aether Island** uses a zero-dependency local Named Pipe protocol (`\\.\pipe\aether-island`) so any tool can publish live activities cleanly. See [`docs/ISLAND_BLUEPRINT.md`](../../docs/ISLAND_BLUEPRINT.md).
+        **Aether Island** uses a zero-dependency local Named Pipe protocol (`\\.\pipe\aether-island`) so any tool can publish live activities cleanly. Start with [the add-on guide](https://github.com/AndroLay/AetherRS/blob/master/docs/ADDONS.md).
 
   - type: input
     id: plugin_name

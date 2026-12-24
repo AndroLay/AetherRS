@@ -1,0 +1,89 @@
+# Make and share a theme
+
+A theme is the look of AetherRS in one small text file: colors, glass, the taskbar, the notch, and if you like a
+wallpaper. **It can only change the look.** A line AetherRS doesn't know is ignored, so opening somebody else's theme can
+never start a program or change how Windows works.
+
+## Without writing anything
+
+1. Set everything as you like it in **Settings > Appearance**, **Taskbar**, and **Notch**.
+2. Open **Settings > Themes** and choose **Save my look**. You decide whether your wallpaper is included.
+3. The file is in `%LOCALAPPDATA%\AetherRS\themes`. Give it to somebody, or choose **Open a theme
+   file** for theirs.
+
+## The file
+
+`Evening.aethertheme`:
+
+```
+AetherRS theme 1
+name = Evening
+shell.theme = dark
+shell.accent = F97316
+shell.mode = 1
+shell.barpos = 0
+shell.tbcolormode = 2
+shell.tbcolor = 12162E
+shell.tbopacity = 78
+shell.notchopacity = 90
+files.surface = glass
+```
+
+The first line has to be exactly this one. A setting that is missing gets its usual value.
+
+| Setting | Values |
+| --- | --- |
+| `shell.theme` | `dark`, `light`, `system` |
+| `shell.accent` | A color as `RRGGBB` |
+| `shell.glass` | `1` or `0` |
+| `shell.animpreset` | `quality`, `performance`, `off` |
+| `shell.mode` | Taskbar: `0` segmented, `1` dock, `2` classic, `3` top bar and dock |
+| `shell.barpos` | `0` bottom, `1` top, `2` left, `3` right |
+| `shell.barsize` | Thickness in percent, `80` to `140` |
+| `shell.barlen` | Length in percent of the screen, `0` = as long as needed |
+| `shell.baralign` | `0` middle, `1` left, `2` right |
+| `shell.small`, `shell.applabels`, `shell.iconsleft` | `1` or `0` |
+| `shell.tbcolormode` | `0` from the wallpaper, `1` neutral, `2` your color in `shell.tbcolor` |
+| `shell.tbopacity`, `shell.notchopacity` | Percent |
+| `files.surface`, `files.opacity` | File Explorer's background and how much shines through |
+| `picture` | A wallpaper: a JPG or PNG as Base64, 20 MB at most |
+
+The full list is `LOOK` in [`src/aether_settings/model/themes.rs`](../src/aether_settings/model/themes.rs).
+
+## A theme with its own icons and pointers
+
+A **theme pack** is a ZIP file with the ending `.aetherpack`. It looks like this:
+
+```
+theme.txt               the same lines as above
+wallpaper.jpg           or wallpaper.png, 20 MB at most
+icons/firefox.png       PNG, 8 to 1024 pixels wide, best 256
+icons/file-explorer.png
+cursors/default.cur     .cur, or .ani for a moving one
+cursors/pointer.cur
+license.txt             who made it, and what others may do with it
+```
+
+- **Icons** are found by the name of the program, without `.exe`: `chrome.png`, `code.png`, `spotify.png`. Many names from
+  Linux icon themes work too, such as `org.kde.dolphin.png`, `utilities-terminal.png`, or `system-file-manager.png`.
+  Programs without a picture keep their own. SVG files have to be turned into PNG first.
+- **Pointers** have the names of Linux cursor themes or simple ones: `default` (or `arrow`), `pointer` (`hand`), `text`,
+  `wait`, `progress`, `crosshair`, `help`, `not-allowed`, `move`, `ns-resize`, `ew-resize`, `nwse-resize`, `nesw-resize`,
+  `up-arrow`.
+- Open it with **Settings > Themes > Open a theme file**. To try your work, put the folder itself into
+  `%LOCALAPPDATA%\AetherRS\themes`.
+
+**What a pack can't do.** Nothing in it is started. Files of any other kind are left out, and pictures and pointers are
+checked before Windows sees them. Nothing is written into Windows either: the pointers are only lent, and yours come back
+when you choose another theme, close AetherRS, or sign out.
+
+**It costs nothing while you work.** No program runs for a theme. A picture is read once, when its program is shown.
+
+A theme may look like anything, also like another system. Make the pictures yourself or use ones that others may pass on:
+the icons and sounds of Windows and macOS belong to Microsoft and Apple, and most icon themes of KDE have a license whose
+terms you have to keep.
+
+## Share it
+
+Show it in [Discussions](https://github.com/AndroLay/AetherRS/discussions) with a picture. Only add wallpapers you made
+yourself or may pass on, and say where they are from.

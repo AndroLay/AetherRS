@@ -1,61 +1,70 @@
 # Contributing to AetherRS
 
-Thank you for helping build **AetherRS** — a free, open-source, lightweight Windows desktop ecosystem written in native Rust!
+Thank you for being here. AetherRS is a light desktop for Windows, written in Rust, and it is in **beta**: things still
+change, and every report, translation, and idea helps.
 
-Whether you want to fix a small UI bug, improve a single app (*Photos*, *Task Manager*, *Search*, *Files*), or build a new plugin for **Aether Island**, you are very welcome here.
+## Without writing Rust
 
----
+| You want to | Start here |
+| --- | --- |
+| Report something that doesn't work | [Bug report](https://github.com/AndroLay/AetherRS/issues/new/choose). The file `%LOCALAPPDATA%\AetherRS\boot.log` helps; look through it first, it can contain names of your windows and files |
+| Translate | [docs/TRANSLATING.md](docs/TRANSLATING.md) |
+| Make a theme | [docs/THEMES.md](docs/THEMES.md) |
+| Show your own data on the desktop or in the notch | [docs/ADDONS.md](docs/ADDONS.md) |
+| Suggest or ask something | [Discussions](https://github.com/AndroLay/AetherRS/discussions) |
 
-## Prerequisites (Windows 10/11 x64)
+Found a security problem? Please report it [privately](SECURITY.md), not as an issue.
 
-- **Rust toolchain** (`rustup` — GNU target `x86_64-pc-windows-gnu` or MSVC, matching `Cargo.toml`)
-- **MinGW `windres`** (e.g. `C:\msys64\ucrt64\bin` on `PATH`, or set `WINDRES` env var) for embedding app manifests & icons
+## With Rust
 
----
-
-## Fast Development Workflow (Build Only What You Touch!)
-
-Because AetherRS is organized as a **Modular Monorepo (Cargo Workspace)**, you do **not** need to compile all 21 binaries to work on one feature:
+You need Windows 11 (x64), [Rust](https://rustup.rs) with the target `x86_64-pc-windows-gnu`, and `windres` from
+[MSYS2](https://www.msys2.org) (`pacman -S mingw-w64-ucrt-x86_64-gcc`) on your `PATH`.
 
 ```powershell
-# Run all unit & logic tests across the entire workspace (fast!)
-cargo test --workspace
-
-# Build & run just one app
-cargo run --bin aetherphotos
-cargo run --bin aethertaskmgr
-cargo run --bin aethersearch
-cargo run --bin aethersettings
-
-# Work on the Aether Island SDK or CLI bridge in <2 seconds
-cargo test -p aether-island-sdk
-cargo run -p aether-island-ctl -- push --id demo --app cargo --category developer --title "Build OK" --dry-run
-
-# Package a single app as a standalone portable zip
-.\scripts\build-module.ps1 -List
-.\scripts\build-module.ps1 -Module photos
+git clone https://github.com/AndroLay/AetherRS
+cd AetherRS
+cargo run --bin aethercalc        # one app is enough for most work
+cargo check --workspace --bins    # does everything still compile?
+cargo test --workspace            # what the checks on GitHub run as well
 ```
 
----
+Apps can be started next to an installed AetherRS. Be careful with `aethershell` and `aetherboot`: they are the desktop
+itself. Try changes to them in a virtual machine, and read [how to get Windows' desktop back](docs/RECOVERY.md) first.
 
-## Building a Aether Island Plugin in 5 Minutes
+New here? Look for [good first issues](https://github.com/AndroLay/AetherRS/labels/good%20first%20issue), and for the map
+of the code in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For something large, open an issue before you start, so
+nobody works for nothing.
 
-You do **not** need to modify `aethershell` to integrate a tool (Git, Docker, CI/CD, browser downloader, or AI agent) with Aether Island:
+## What we look for
 
-1. **From Rust:** Depend on `crates/aether-island-sdk` and send an `Activity` via `send_to_island(&WireMessage::Upsert(activity))`.
-2. **From any language / shell script:** Call `aether-island-ctl push ...` or write one JSON line to `\\.\pipe\aether-island`.
+1. **Light.** No Electron, no web view, no large dependency. What is switched off costs nothing: no window, no timer.
+2. **Quiet.** React to what Windows reports instead of asking again and again. Animations use
+   `aether_core::anim::beat` or `on_frames`, never a timer of their own.
+3. **The desktop never waits.** Nothing slow on the thread that draws: files, icons, and the network go to a thread.
+4. **Everybody can use it.** Light and dark, any scaling, the keyboard, screen readers. Texts are short, plain English in
+   the code; translations are in `lang/`.
+5. **Safe to try.** What is changed in Windows can be taken back, and files are never deleted without asking.
+6. **Your own work.** No code, icons, or names taken from Windows, KDE, or other projects.
 
-See [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md) for the full wire schema and design principles.
+Comments and documents are in English. A comment says why, not what.
 
----
+## Commits and pull requests
 
-## Engineering & PR Standards
+One topic per commit, and a first line that says what is different now:
 
-1. **Stay Lightweight:** No Electron, WebView2, or heavy runtime dependencies in core apps. Keep idle CPU near 0% and memory strictly bounded.
-2. **Event-Driven over Polling:** Prefer Win32/WinRT callbacks, `WM_TIMECHANGE`, `WM_SETTINGCHANGE`, and one-shot timers over tight polling loops.
-3. **Harmonious Native UI:** Use `aether_rs::app_frame::adaptive_accent` + `contrast_on_accent` (and `aether_core` primitives) so every app adapts automatically to the user's wallpaper/Windows accent color in both dark and light themes.
-4. **Universal & Accessible:** Respect user Windows locale/region/timezone settings (`GetDateFormatEx`, `GetLocaleInfoEx`, `GetDynamicTimeZoneInformation`) and Per-Monitor DPI v2.
-5. **Verify Before Opening a PR:**
-   - Run `cargo test --workspace`
-   - Run `cargo check --workspace --bins`
-   - Keep commits clean, focused, and clearly scoped to one module or improvement.
+```
+taskbar: Let it stand at the left or right side
+
+Panels, tips, and menus open next to it, and other programs are told
+through the app bar API where it is.
+```
+
+- Area, colon, then a sentence without a full stop, 72 characters at most. Areas are, for example, `taskbar`, `start`,
+  `notch`, `widgets`, `files`, `settings`, `installer`, `notepad`, `docs`, `build`.
+- The text below says why, and what somebody has to know. Leave it out when the first line is enough.
+- Please add a line to `CHANGELOG.md` under `[Unreleased]` when people will notice the change.
+- For everything that can be seen: a picture before and after.
+- If an AI helped, that is fine. You are the author: you have read it, understood it, and tried it.
+
+By contributing you agree that your work is published under the [Apache License 2.0](LICENSE). Please follow the
+[code of conduct](CODE_OF_CONDUCT.md).

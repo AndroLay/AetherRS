@@ -27,6 +27,14 @@ Without Explorer, a Windows app's process starts and waits for the immersive she
 sends no event, so `uwp_watch.rs` compares the list of process ids about twice a second (0.04 ms per look, slower when
 nobody is at the PC).
 
+## Programs that change how Windows looks
+
+- **Rainmeter:** skins (`RainmeterMeterWindow`) lie on the desktop. They have no taskbar button, are not arranged, minimized,
+  or counted as full screen, even when one is as large as the screen.
+- **Wallpaper Engine, Lively:** see `shell/wallapps.rs`; our own live wallpaper steps aside.
+- **Windhawk, StartAllBack, ExplorerPatcher, TranslucentTB** change Explorer's taskbar. They do no harm, but have nothing to
+  change while AetherRS has its own taskbar.
+
 ## Not answered
 
 - Preview buttons (`ThumbBarAddButtons`), tab previews and preview clips: calls succeed, nothing is shown.
@@ -42,6 +50,10 @@ nobody is at the PC).
   app update is cancelled while it downloads and requested again on Resume.
 - `aethersettings.exe --page=updates --demo-updates` (debug builds) shows made-up updates in every state.
 - `updates/apps.rs` uses the COM interface of the Windows Package Manager. `winget_api.rs` is generated.
+- `updates/fetch.rs` downloads the installers. Address and checksum come from `winget show`. The finished file goes to
+  `%TEMP%\WinGet\<id>.<version>\<sha256>`, where the package manager looks before it downloads; it checks the file and
+  installs it. Unfinished parts are in `%LOCALAPPDATA%\AetherRS\downloads` for up to 14 days. When this fails, and for apps
+  of the Microsoft Store, the package manager downloads by itself.
 - `updates/pending.rs`: an update waits for a restart when `...\WindowsUpdate\Auto Update\RebootRequired` exists or
   `...\WindowsUpdate\Orchestrator\ShutdownFlyoutOptions` is not 0. The power menu then uses `SHUTDOWN_INSTALL_UPDATES`.
 
