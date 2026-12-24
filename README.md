@@ -116,7 +116,7 @@ Press **Win + arrow keys** to place windows next to each other. AetherRS remembe
 
 ### File Explorer
 
-Tabs, two folders side by side, colored tags, and a preview before you open a file. The search also looks *inside* documents. Right-click to pack files into a ZIP or to unpack one, in seconds.
+Tabs, two folders side by side, colored tags, and a preview before you open a file. The search also looks *inside* documents. Right-click to quickly pack files into a ZIP or unpack one.
 
 </td>
 <td width="58%">

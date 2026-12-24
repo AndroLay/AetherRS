@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: AetherRS.Suite
-PackageVersion: 0.5.0
+PackageVersion: 0.6.0
 PackageLocale: en-US
 Publisher: AetherRS
 PublisherUrl: https://github.com/AndroLay/AetherRS
@@ -26,8 +26,8 @@ Installers:
   - Architecture: x64
     Scope: user
     InstallerType: exe
-    InstallerUrl: https://github.com/AndroLay/AetherRS/releases/download/v0.5.0/AetherRS-Setup.exe
-    InstallerSha256: 608D1ABF2832D1E3AE64EC80E81E76DB6A9FDA29F2EDC28914091DB22D3EB4D1
+    InstallerUrl: https://github.com/AndroLay/AetherRS/releases/download/v0.6.0/AetherRS-Setup.exe
+    InstallerSha256: C75726CDB53C3794B76D258D060AE1D44BF9FBBADF3AE803F2A37C059CB777E8
     InstallerSwitches:
       Silent: --silent
       SilentWithProgress: --silent
