@@ -1,7 +1,6 @@
-//! Sumber: w12overlay.inc (seluruh file). Status: kode lengkap; cargo check lib+bins dan --tests lolos (0 error, 0 warning) 2026-11-14; belum diuji runtime. Pemilik: H11.
-//! Mode shell: Alt+Tab (SWITCH) dan Task View (TV). Tiga jendela dibuat saat dibuka lalu dihancurkan:
-//! OV_BG (thumbnail wallpaper, hanya Task View), OV_UI (berlapis, menerima mouse/keyboard),
-//! OV_TH (thumbnail DWM jendela, tembus klik, paling atas).
+//! Shell mode: Alt+Tab (SWITCH) and Task View (TV). Three windows are made when it opens and destroyed afterwards:
+//! OV_BG (wallpaper, only Task View), OV_UI (layered, takes mouse and keyboard), OV_TH (DWM thumbnails, clicks pass
+//! through, on top).
 use super::prelude::*;
 use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
@@ -22,10 +21,10 @@ use windows::Win32::System::Com::{CoInitializeEx, IDispatch, IDispatch_Impl, ITy
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
 use windows::Win32::UI::Accessibility::{IAccessible, IAccessible_Impl, LresultFromObject, NotifyWinEvent};
 
-/// Jumlah maksimum kartu jendela (`OV_MAX` di C). Dinaikkan ke 64 agar semua jendela tugas tampil (Alt+Tab dan Task View).
+/// Most window cards. 64, so that every task window is shown (Alt+Tab and Task View).
 const OV_ITEM_MAX: usize = 64;
 
-/// Satu kartu jendela (`OvItem` di C). `th` = handle thumbnail DWM (0 bila belum ada).
+/// One window card. `th` = its DWM thumbnail (0 when there is none yet).
 #[derive(Clone, Copy)]
 struct OvItem {
     h: HWND,
@@ -35,12 +34,12 @@ struct OvItem {
     th: isize,
     asp: f32,
     title: [u16; 128],
-    /// Grup snap (Alt+Tab, 2026-11-19): jumlah anggota (0 = jendela tunggal). Anggota 0 = `h`.
+    /// Snap group (Alt+Tab): number of members (0 = a single window). Member 0 = `h`.
     gn: u8,
     gh: [HWND; 4],
-    /// Fraksi area tiap anggota di dalam area thumbnail (kiri, atas, kanan, bawah).
+    /// The part of the thumbnail area each member takes (left, top, right, bottom).
     gf: [[f32; 4]; 4],
-    /// Thumbnail DWM anggota 1..3 (anggota 0 memakai `th`).
+    /// DWM thumbnails of members 1..3 (member 0 uses `th`).
     gth: [isize; 4],
     /// Alt+Tab reel styles: 1 = the selected card, less for its neighbours.
     dim: f32,
@@ -68,9 +67,9 @@ fn ov_item_new(w: HWND) -> OvItem {
     }
 }
 
-/// Alt+Tab: gabungkan jendela satu grup snap menjadi satu kartu (posisi kartu = anggota terbaru di urutan Z).
+/// Alt+Tab: joins the windows of a snap group into one card (at the place of the member used last).
 fn sw_group_items() {
-    // Urutan kartu = urutan Z; borrow dilepas sebelum snap_groups memanggil Win32.
+    // The cards are in window order; the borrow ends before snap_groups calls Win32.
     let zorder: Vec<HWND> = OV_ITEMS.borrow().iter().filter(|it| it.gn == 0).map(|it| it.h).collect();
     let groups = super::snap::snap_groups(&zorder);
     if groups.is_empty() {
@@ -87,7 +86,7 @@ fn sw_group_items() {
         let first = *pos.iter().min().unwrap_or(&0);
         let mut it = items[first];
         it.gn = 0;
-        // Anggota: jendela kartu terdepan dulu, lalu sisanya.
+        // Members: the card's frontmost window first, then the others.
         let mut members: Vec<(HWND, [f32; 4])> = g.iter().filter(|(h, _)| items.iter().any(|x| x.h == *h)).cloned().collect();
         if let Some(k) = members.iter().position(|(h, _)| *h == it.h) {
             let m = members.remove(k);
@@ -101,7 +100,7 @@ fn sw_group_items() {
                 mem_snapshot.push(*mi_item);
             }
         }
-        // Rasio kartu = rasio area kerja monitor.
+        // The card has the proportions of the screen's work area.
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if unsafe { GetMonitorInfoW(MonitorFromWindow(it.h, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool() {
             let w = (mi.rcWork.right - mi.rcWork.left) as f32;
@@ -112,20 +111,22 @@ fn sw_group_items() {
         }
         group_cards.push((first, it));
     }
-    // Pertahankan SEMUA kartu jendela individual DAN tampilkan pula kartu Grup Snap di sampingnya (seperti Windows 11)
-    // sehingga pengguna dapat memilih 1 aplikasi saja ATAU seluruh grup snap sekaligus!
+    // Keep EVERY window's own card AND show the snap group's card next to them (like Windows 11), so that the user
+    // can pick one program OR the whole group.
     group_cards.sort_by(|a, b| b.0.cmp(&a.0));
     for (pos, gcard) in group_cards {
-        let insert_at = pos.min(items.len());
+        // The group of the window in front stands behind the two windows used last: a short Alt+Tab goes to the other
+        // window, not to the one that is in front already.
+        let insert_at = if pos == 0 { 2 } else { pos }.min(items.len());
         items.insert(insert_at, gcard);
     }
     SW_MEMBERS.borrow_mut().extend(mem_snapshot);
 }
 
-/// Item anggota grup yang kartunya digabung (untuk ikon dan nama). Dikosongkan `ov_close`.
+/// Group members whose cards were joined (for icon and name). Emptied by `ov_close`.
 static SW_MEMBERS: SyncCell<RefCell<Vec<OvItem>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-/// Item anggota `k` dari kartu grup `it` (anggota 0 = kartu itu sendiri).
+/// Member `k` of group card `it` (member 0 = the card itself).
 fn sw_member(it: &OvItem, k: usize) -> OvItem {
     if k == 0 {
         return *it;
@@ -133,7 +134,34 @@ fn sw_member(it: &OvItem, k: usize) -> OvItem {
     SW_MEMBERS.borrow().iter().find(|m| m.h == it.gh[k]).copied().unwrap_or_else(|| ov_item_new(it.gh[k]))
 }
 
-/// Rect anggota `k` grup di dalam area thumbnail kartu (dengan celah kecil seperti Windows).
+/// Name of a card: the title of its window, or the apps of a group ("Zen + Notepad").
+fn sw_label(it: &OvItem) -> String {
+    if it.gn == 0 {
+        return sw_name(it);
+    }
+    let mut names: Vec<String> = Vec::new();
+    for k in 0..it.gn as usize {
+        let m = sw_member(it, k);
+        let app = APPS.borrow().get(m.app.max(0) as usize).filter(|_| m.app >= 0).map(|a| a.name.clone()).filter(|n| !n.is_empty());
+        names.push(app.unwrap_or_else(|| sw_name(&m)));
+    }
+    names.join(" + ")
+}
+
+/// A group as a small picture of its layout: one tile per window where it stands, with its icon.
+fn sw_draw_layout(it: &OvItem, x: f32, y: f32, w: f32, h: f32, light: bool) {
+    let tile = if light { rgba(0, 0, 0, 0.12) } else { rgba(255, 255, 255, 0.17) };
+    let gap = (w * 0.02).max(1.0);
+    for k in 0..it.gn as usize {
+        let f = it.gf[k];
+        let (l, t, r, b) = (x + w * f[0] + gap, y + h * f[1] + gap, x + w * f[2] - gap, y + h * f[3] - gap);
+        fill_rr(l, t, r, b, (w * 0.07).min(sf(7.0)), tile, 1.0);
+        let sz = ((r - l).min(b - t) * 0.74).min(sf(36.0));
+        sw_draw_item_icon(&sw_member(it, k), (l + r - sz) / 2.0, (t + b - sz) / 2.0, sz);
+    }
+}
+
+/// The rectangle of member `k` in the card's thumbnail area (with a small gap, like Windows).
 fn sw_member_rect(it: &OvItem, k: usize) -> RECT {
     let t = it.thumb;
     let (w, h) = ((t.right - t.left) as f32, (t.bottom - t.top) as f32);
@@ -147,7 +175,7 @@ fn sw_member_rect(it: &OvItem, k: usize) -> RECT {
     }
 }
 
-// Pengganti g_ov* (state Alt+Tab / Task View). Semua privat ke modul ini.
+// The state of Alt+Tab and Task View. All private to this module.
 static OV_ITEMS: SyncCell<RefCell<Vec<OvItem>>> = SyncCell::new(RefCell::new(Vec::new()));
 static OV_SEL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static OV_HOT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
@@ -158,47 +186,48 @@ static OV_TRACK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static OV_UI: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static OV_TH: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static OV_BG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-/// Area layar (koordinat layar) yang ditutupi overlay.
+/// The part of the screen (screen coordinates) covered by the overlay.
 static OV_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-/// Kartu desktop Task View; indeks `VD_COUNT` = "New desktop".
+/// The desktop cards of Task View; index `VD_COUNT` = "New desktop".
 static OV_DK: SyncCell<RefCell<[RECT; VD_MAX as usize + 1]>> =
     SyncCell::new(RefCell::new([RECT { left: 0, top: 0, right: 0, bottom: 0 }; VD_MAX as usize + 1]));
 static OV_DK_TH: SyncCell<RefCell<[isize; VD_MAX as usize]>> = SyncCell::new(RefCell::new([0; VD_MAX as usize]));
 static OV_BG_TH: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
 static OV_DK_HOT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static OV_DK_HOT_X: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// Status Alt+Tab (`g_atState`, didefinisikan di dekat TasksStop di C).
+/// The state of Alt+Tab.
 static AT_STATE: SyncCell<Cell<W12AltTab>> = SyncCell::new(Cell::new(W12AltTab { state: 0, alt_vk: 0 }));
 
-// Alt+Tab gaya Windows (`ov_render_switch`): kartu per aplikasi (judul + ikon di atas, lalu thumbnail DWM) yang mengalir
-// per baris di tengah layar, susunan sama dengan Task View (`ov_layout`). Navigasi: Tab / panah kanan maju,
-// Shift+Tab / panah kiri mundur (±1); panah atas/bawah berpindah baris secara spasial (`sw_vstep`). Sorotan meluncur
-// (`SW_GLIDE`) dan latar blur (`SW_BLUR`). Nilai dasar dalam DIP (dikali `sf`).
-/// Tinggi thumbnail awal pada skala 100%; `w12_flow_layout` memperkecilnya bila kartu tidak muat di layar.
+// Alt+Tab like in Windows (`ov_render_switch`): one card per program (title + icon above, DWM thumbnail below) in
+// rows in the middle of the screen, arranged like Task View (`ov_layout`). Tab / right arrow go forward, Shift+Tab /
+// left arrow back (±1); up/down go to the row above or below (`sw_vstep`). The highlight glides (`SW_GLIDE`) and the
+// background is blurred (`SW_BLUR`). Basic values in DIP (times `sf`).
+/// The thumbnail height to start with at 100% scale; `w12_flow_layout` makes it smaller when the cards don't fit.
 const SW_THUMB_H0: f32 = 180.0;
-/// Batas panel terhadap monitor (fraksi lebar dan tinggi).
+/// Largest panel (part of the screen's width and height).
 const SW_MAX_W_FRAC: f32 = 0.92;
 const SW_MAX_H_FRAC: f32 = 0.70;
-/// Padding panel pada skala 100%.
+/// The panel's padding at 100% scale.
 const SW_PAD0: f32 = 12.0;
-/// Jarak ikon ke judul dan jarak tepi kartu ke isi.
+/// Space between icon and title, and between the card's edge and its content.
 const SW_TEXT_GAP0: f32 = 8.0;
-/// Ikon kecil di baris judul kartu.
+/// The small icon in the card's title.
 const SW_HEAD_ICON0: f32 = 20.0;
-/// Ikon besar: di tengah thumbnail untuk jendela tanpa thumbnail (mis. diminimalkan); juga ukuran cache ikon.
+/// The large icon: in the middle of windows without a thumbnail (e.g. minimized); also the size kept in the icon
+/// cache.
 const SW_BIG_ICON0: f32 = 64.0;
-/// Radius sudut panel.
+/// Corner radius of the panel.
 const SW_PANEL_RAD0: f32 = 8.0;
-/// Radius sudut kartu dan sorotan.
+/// Corner radius of cards and highlight.
 const SW_ROW_RAD0: f32 = 8.0;
-/// Durasi fade-in panel (ms) dan jeda antar langkah timer fade.
+/// Duration of the panel's fade-in (ms) and the time between its steps.
 const SW_FADE_MS: u32 = 120;
 const SW_FADE_STEP_MS: u32 = 16;
-/// Timer fade-in Alt+Tab (lokal, id 1–4 dipakai `state.rs`).
+/// Timer of the Alt+Tab fade-in (local; `state.rs` uses ids 1–4).
 const TKT_SWFADE: i32 = 5;
-/// Timer animasi sorotan Alt+Tab (`SW_GLIDE`).
+/// Timer of the Alt+Tab highlight (`SW_GLIDE`).
 const TKT_SWGLIDE: i32 = 6;
-/// Timer animasi masuk/keluar/pindah-desktop Task View (`TV_ANIM`).
+/// Timer of Task View's opening, closing and desktop changes (`TV_ANIM`).
 const TKT_TVANIM: i32 = 7;
 /// Task View animation phase: 0 = idle, 1 = entering, 2 = exiting.
 static TV_PHASE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
@@ -208,15 +237,15 @@ static TV_ANIM_P: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
 static TV_CLOSE_ACTIVATE: SyncCell<Cell<Option<HWND>>> = SyncCell::new(Cell::new(None));
 static TV_SW_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
 static TV_SW_DIR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Durasi animasi sorotan (ms) dan jeda antar langkah timer.
+/// Duration of the highlight's move (ms) and the time between its steps.
 const SW_GLIDE_MS: u128 = 140;
 const SW_GLIDE_STEP_MS: u32 = 16;
-/// Nilai `lp` untuk `TK_SW_STEP` saat panah atas/bawah (langkah ±1 memakai ±1).
+/// The `lp` of `TK_SW_STEP` for up/down (left and right use ±1).
 const SW_VSTEP_UP: isize = 100;
 const SW_VSTEP_DOWN: isize = 101;
-/// Toleransi (px) agar dua kartu dianggap satu baris.
+/// How far apart (px) two cards may be and still count as one row.
 const SW_ROW_TOL: i32 = 4;
-/// Sorotan yang sedang bergeser dari kartu lama ke kartu baru (koordinat relatif panel).
+/// The highlight on its way from the old card to the new one (panel coordinates).
 #[derive(Clone, Copy)]
 struct SwGlide {
     from: RECT,
@@ -237,16 +266,52 @@ fn sw_boost_set(on: bool) {
         aether_core::anim::boost_end();
     }
 }
-/// Latar panel Alt+Tab yang sudah diburamkan (BGRA premultiplied, ukuran `OV_RC`). Kosong = tanpa blur.
+/// The blurred background of the Alt+Tab panel (premultiplied BGRA, the size of `OV_RC`). Empty = no blur.
 static SW_BLUR: SyncCell<RefCell<Vec<u8>>> = SyncCell::new(RefCell::new(Vec::new()));
-/// Ikon besar per kunci (exe aplikasi, atau `#<hwnd>` untuk jendela tanpa aplikasi). Diisi saat overlay dibuka; bila tidak ada, pakai ikon taskbar `App.icon`.
+/// Its size; it is a quarter of the panel each way and is stretched while drawing.
+static SW_BLUR_SIZE: SyncCell<Cell<(u32, u32)>> = SyncCell::new(Cell::new((0, 0)));
+/// The same on the graphics side, with the generation of the render target. Made once, not for every frame.
+static SW_BLUR_BR: SyncCell<RefCell<Option<(i32, windows::Win32::Graphics::Direct2D::ID2D1BitmapBrush)>>> = SyncCell::new(RefCell::new(None));
+
+fn sw_blur_drop() {
+    SW_BLUR.borrow_mut().clear();
+    *SW_BLUR_BR.borrow_mut() = None;
+}
+
+/// Draw the blurred background of the panel. False = there is none.
+fn sw_blur_draw(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32) -> bool {
+    use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP};
+    let (sw, sh) = SW_BLUR_SIZE.get();
+    if SW_BLUR.borrow().is_empty() || sw == 0 || sh == 0 {
+        return false;
+    }
+    let mut br = SW_BLUR_BR.borrow_mut();
+    if br.as_ref().is_none_or(|b| b.0 != RT_GEN.get()) {
+        let px = SW_BLUR.borrow();
+        let Some(bmp) = d2d_bitmap_bgra(rt, sw, sh, px.as_slice(), sw * 4) else { return false };
+        let p = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+        // SAFETY: a bitmap of this render target.
+        let Ok(b) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&p), None) }) else { return false };
+        *br = Some((RT_GEN.get(), b));
+    }
+    let Some((_, b)) = br.as_ref() else { return false };
+    // SAFETY: drawing between BeginDraw and EndDraw of the caller.
+    unsafe {
+        b.SetTransform(&windows_numerics::Matrix3x2 { M11: w / sw as f32, M12: 0.0, M21: 0.0, M22: h / sh as f32, M31: 0.0, M32: 0.0 });
+        rt.FillRoundedRectangle(&ov_rr(0.0, 0.0, w, h, rad), b);
+    }
+    true
+}
+
+/// Large icons by key (the program's exe, or `#<hwnd>` for windows without a program). Filled when the overlay opens;
+/// otherwise the taskbar's `App.icon` is used.
 static SW_ICONS: SyncCell<RefCell<Vec<(String, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 fn ov_rc(l: i32, t: i32, r: i32, b: i32) -> RECT {
     RECT { left: l, top: t, right: r, bottom: b }
 }
 
-/// `OffsetRect` (tidak ada di crate windows).
+/// `OffsetRect`.
 fn ov_rc_off(rc: &mut RECT, dx: i32, dy: i32) {
     rc.left += dx;
     rc.right += dx;
@@ -254,17 +319,17 @@ fn ov_rc_off(rc: &mut RECT, dx: i32, dy: i32) {
     rc.bottom += dy;
 }
 
-/// `IsRectEmpty` (tidak ada di crate windows).
+/// `IsRectEmpty`.
 fn ov_rc_empty(rc: &RECT) -> bool {
     rc.right <= rc.left || rc.bottom <= rc.top
 }
 
-/// `PtInRect` (tidak ada di crate windows): batas kiri/atas inklusif, kanan/bawah eksklusif.
+/// left/top inclusive, right/bottom exclusive.
 fn ov_pt_in(rc: &RECT, x: i32, y: i32) -> bool {
     x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom
 }
 
-/// `OvAppOf`: indeks app yang memuat jendela `h`, atau -1.
+/// the app that owns window `h`, or -1.
 fn ov_app_of(h: HWND) -> i32 {
     let apps = APPS.borrow();
     for (a, app) in apps.iter().enumerate() {
@@ -275,7 +340,7 @@ fn ov_app_of(h: HWND) -> i32 {
     -1
 }
 
-/// `OvAspect`: rasio lebar/tinggi (dijepit 0.6..2.4). Jendela diminimalkan memakai rcNormalPosition.
+/// width/height, limited to 0.6..2.4. Minimized windows use rcNormalPosition.
 fn ov_aspect(h: HWND) -> f32 {
     let mut r = RECT::default();
     let mut got = false;
@@ -307,7 +372,7 @@ fn ov_aspect(h: HWND) -> f32 {
     }
 }
 
-/// `OvUnthumb`: lepas semua thumbnail jendela dan desktop.
+/// releases every window and desktop thumbnail.
 fn ov_unthumb() {
     {
         let mut items = OV_ITEMS.borrow_mut();
@@ -333,7 +398,7 @@ fn ov_unthumb() {
     }
 }
 
-/// `OvCollect`: isi daftar kartu dari jendela tugas (urutan Z). Jendela aktif dipindah ke indeks 0.
+/// fills the cards from the task windows (in window order). The active window goes to index 0.
 fn ov_collect() {
     let fg = unsafe { GetForegroundWindow() };
     let mut v: Vec<OvItem> = Vec::new();
@@ -344,7 +409,7 @@ fn ov_collect() {
         }
         w = unsafe { GetWindow(w, GW_HWNDNEXT) }.unwrap_or_default();
     }
-    // Jendela aktif selalu pertama (jendela topmost lain bisa ada di atasnya).
+    // The active window is always first (another topmost window can be above it).
     if let Some(i) = v.iter().skip(1).position(|it| it.h == fg).map(|p| p + 1) {
         let t = v.remove(i);
         v.insert(0, t);
@@ -352,8 +417,8 @@ fn ov_collect() {
     *OV_ITEMS.borrow_mut() = v;
 }
 
-/// `OvLayout`: kartu mengalir per baris, rata tengah; tinggi thumbnail diperkecil sampai semua muat.
-/// Koordinat relatif (0,0). Mengembalikan (outW, outH).
+/// arranges the cards in centered rows; the thumbnails get smaller until everything fits. Coordinates from (0,0).
+/// Gives (outW, outH).
 fn ov_layout(max_w: f32, max_h: f32, th0: f32) -> (f32, f32) {
     let mut items = OV_ITEMS.borrow_mut();
     let n = items.len().min(OV_ITEM_MAX);
@@ -392,7 +457,7 @@ fn ov_layout(max_w: f32, max_h: f32, th0: f32) -> (f32, f32) {
     (out_w, out_h)
 }
 
-/// `OvOffset`: geser semua kartu dan thumbnail.
+/// moves all cards and thumbnails.
 fn ov_offset(dx: i32, dy: i32) {
     for it in OV_ITEMS.borrow_mut().iter_mut() {
         ov_rc_off(&mut it.card, dx, dy);
@@ -400,7 +465,7 @@ fn ov_offset(dx: i32, dy: i32) {
     }
 }
 
-/// `OvThumbPropsAlpha`: atur thumbnail DWM dengan opasitas kustom (untuk transisi halus Task View).
+/// places a DWM thumbnail with an opacity (for Task View's transitions).
 fn ov_thumb_props_alpha(th: isize, mut dst: RECT, src: Option<&RECT>, fit: bool, visible: bool, opacity: u8) {
     if fit {
         if let Ok(sz) = unsafe { DwmQueryThumbnailSourceSize(th) } {
@@ -435,7 +500,7 @@ fn ov_thumb_props_alpha(th: isize, mut dst: RECT, src: Option<&RECT>, fit: bool,
     let _ = unsafe { DwmUpdateThumbnailProperties(th, &p) };
 }
 
-/// `OvThumbProps`: atur thumbnail DWM. `fit` = letterbox ke ukuran sumber (menjaga rasio).
+/// places a DWM thumbnail. `fit` = letterbox (keeps the source's proportions).
 fn ov_thumb_props(th: isize, dst: RECT, src: Option<&RECT>, fit: bool, visible: bool) {
     ov_thumb_props_alpha(th, dst, src, fit, visible, 255);
 }
@@ -561,9 +626,7 @@ fn tv_anim_kick() {
         return;
     }
     sw_boost_set(true);
-    unsafe {
-        let _ = SetTimer(Some(tk), TKT_TVANIM as usize, aether_core::anim::frame_ms(), None);
-    }
+    aether_core::anim::beat(tk, TKT_TVANIM as usize);
 }
 
 /// Advance Task View enter/exit/desktop-switch animation one frame.
@@ -624,7 +687,7 @@ fn tv_anim_tick() {
     }
 }
 
-/// `OvThumbs`: daftarkan dan posisikan thumbnail jendela; pada Task View juga thumbnail desktop.
+/// registers and places the window thumbnails; in Task View the desktop thumbnails too.
 fn ov_thumbs() {
     let th = OV_TH.get();
     if th.0.is_null() {
@@ -637,10 +700,23 @@ fn ov_thumbs() {
             let it = &items[i];
             (it.h, it.thumb, it.th, if it.gn > 0 { Some(*it) } else { None })
         };
-        // Kartu grup snap: satu thumbnail per anggota, di posisi snap-nya.
+        // Icon and list styles have no preview area; cards rolled out of the panel need no live preview.
+        let hidden = OV_MODE.get() == OV_SWITCH
+            && (thumb.right <= thumb.left || thumb.bottom <= 0 || thumb.right <= 0 || {
+                let rc = OV_RC.get();
+                thumb.top >= rc.bottom - rc.top || thumb.left >= rc.right - rc.left
+            });
+        // A snap group's card: one thumbnail per member, where it is snapped.
         if let Some(it) = grp {
+            OV_ITEMS.borrow_mut()[i].live = !hidden;
             for k in 0..it.gn as usize {
                 let mut t = if k == 0 { it.th } else { it.gth[k] };
+                if hidden {
+                    if t != 0 {
+                        ov_thumb_props(t, thumb, None, false, false);
+                    }
+                    continue;
+                }
                 if t == 0 {
                     match unsafe { DwmRegisterThumbnail(th, it.gh[k]) } {
                         Ok(v) => t = v,
@@ -653,21 +729,16 @@ fn ov_thumbs() {
                         items[i].gth[k] = t;
                     }
                 }
-                ov_thumb_props(t, sw_view_rect(sw_member_rect(&it, k)), None, true, true);
+                let a = ((SW_ALPHA.get() as f32 * it.dim) as u8).max(1);
+                ov_thumb_props_alpha(t, sw_view_rect(sw_member_rect(&it, k)), None, true, true, a);
             }
             continue;
         }
-        // Task View: jendela diminimalkan tetap ikon besar (digambar OvRender).
-        // Alt+Tab: jendela diminimalkan juga diberi thumbnail DWM seperti Windows (bisa kosong bila app tidak menyimpan frame).
+        // Task View: a minimized window keeps its large icon (drawn by ov_render). Alt+Tab: it gets a DWM thumbnail,
+        // like in Windows (which can be empty when the program keeps no picture).
         if OV_MODE.get() != OV_SWITCH && unsafe { IsIconic(h) }.as_bool() {
             continue;
         }
-        // Icon and list styles have no preview area; cards rolled out of the panel need no live preview.
-        let hidden = OV_MODE.get() == OV_SWITCH
-            && (thumb.right <= thumb.left || thumb.bottom <= 0 || thumb.right <= 0 || {
-                let rc = OV_RC.get();
-                thumb.top >= rc.bottom - rc.top || thumb.left >= rc.right - rc.left
-            });
         if hidden {
             if th_i != 0 {
                 ov_thumb_props(th_i, thumb, None, false, false);
@@ -732,23 +803,23 @@ fn ov_thumbs() {
     tv_sync_thumbs();
 }
 
-/// `OvCloseRect`: area tombol X (pojok kanan atas kartu).
+/// the X button's area (the card's top right corner).
 fn ov_close_rect(card: &RECT) -> RECT {
     ov_rc(card.right - s(32.0), card.top + s(5.0), card.right - s(6.0), card.top + s(29.0))
 }
 
-/// Judul kartu (u16 ber-NUL) menjadi String.
+/// A card's title (u16 with NUL) as a String.
 fn ov_title(t: &[u16; 128]) -> String {
     let end = t.iter().position(|&c| c == 0).unwrap_or(t.len());
     String::from_utf16_lossy(&t[..end])
 }
 
-/// Kotak membulat dengan radius sama (`RF` + `D2D1_ROUNDED_RECT` di C).
+/// A rounded box with one radius.
 fn ov_rr(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad }
+    super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
-/// `DrawRoundedRectangle` dengan kuas `BR` (warna sudah diset lewat `set_color`).
+/// `DrawRoundedRectangle` with the brush `BR` (its color was set with `set_color`).
 fn ov_outline(rr: &D2D1_ROUNDED_RECT, width: f32) {
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
@@ -758,12 +829,12 @@ fn ov_outline(rr: &D2D1_ROUNDED_RECT, width: f32) {
     }
 }
 
-/// HWND kosong (pengganti `nullptr`).
+/// An empty HWND.
 fn ov_null() -> HWND {
     HWND(std::ptr::null_mut())
 }
 
-/// `OvRender`: gambar overlay ke DIB lalu tampilkan lewat `layer_present`.
+/// draws the overlay into a DIB and shows it with `layer_present`.
 fn ov_render() {
     if OV_MODE.get() == OV_SWITCH {
         ov_render_switch();
@@ -783,7 +854,7 @@ fn ov_render() {
     if unsafe { rt.BindDC(MEMDC.get(), &brc) }.is_err() {
         return;
     }
-    // SAFETY: rt adalah render target D2D yang valid; BindDC sudah berhasil di atas.
+    // SAFETY: rt is a valid Direct2D target; BindDC succeeded above.
     unsafe {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
@@ -1070,7 +1141,7 @@ fn ov_render() {
         }
         let is_sel = i as i32 == sel;
         let hv = i as i32 == hot_i;
-        // Alt+Tab: pilihan = isian tipis + cincin netral; Task View tetap aksen.
+        // Alt+Tab: the selection is a light fill + a neutral ring; Task View uses the accent.
         let sw = mode == OV_SWITCH;
         if mode == OV_TV {
             let mul = (if is_sel || hv { 1.0 } else { 0.92 }) * af;
@@ -1133,7 +1204,7 @@ fn ov_render() {
                 af,
             );
         }
-        // Diminimalkan atau thumbnail tidak tersedia: ikon besar.
+        // Minimized or without a thumbnail: a large icon.
         if it.th == 0 {
             let t = trc;
             fill_rr(t.left as f32, t.top as f32, t.right as f32, t.bottom as f32, sf(6.0), hot, af);
@@ -1160,7 +1231,7 @@ fn ov_render() {
     layer_present(ui, &rc, ui_alpha);
 }
 
-/// `OvMakeWnd`: jendela overlay (WS_POPUP) seukuran area overlay.
+/// an overlay window (WS_POPUP) as large as the overlay's area.
 fn ov_make_wnd(ex: WINDOW_EX_STYLE) -> HWND {
     let rc = OV_RC.get();
     unsafe {
@@ -1206,10 +1277,11 @@ fn sw_leave(h: HWND) {
 fn sw_out_tick() {
     let (h, Some(t0)) = SW_OUT.get() else { return };
     let p = t0.elapsed().as_secs_f32() * 1000.0 / aether_core::anim::scale_ms(SW_OUT_MS).max(1.0);
-    if p >= 1.0 || unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWOUT as usize, aether_core::anim::frame_ms(), None) } == 0 {
+    if p >= 1.0 {
         sw_leave(ov_null());
         return;
     }
+    aether_core::anim::beat(TK_MSG.get(), TKT_SWOUT as usize);
     let bf = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
@@ -1220,16 +1292,16 @@ fn sw_out_tick() {
     let _ = unsafe { UpdateLayeredWindow(h, None, None, None, None, None, COLORREF(0), Some(&bf), ULW_ALPHA) };
 }
 
-/// `OvClose`: tutup Alt+Tab / Task View dan lepas semua sumber daya overlay.
+/// closes Alt+Tab / Task View and frees everything it used.
 fn ov_close() {
     let tk = TK_MSG.get();
     if !tk.0.is_null() {
         unsafe {
             let _ = KillTimer(Some(tk), TKT_SWSHOW as usize);
-            let _ = KillTimer(Some(tk), TKT_SWFADE as usize);
-            let _ = KillTimer(Some(tk), TKT_SWGLIDE as usize);
+            aether_core::anim::beat_end(tk, TKT_SWFADE as usize);
+            aether_core::anim::beat_end(tk, TKT_SWGLIDE as usize);
             let _ = KillTimer(Some(tk), TKT_TVREBUILD as usize);
-            let _ = KillTimer(Some(tk), TKT_TVANIM as usize);
+            aether_core::anim::beat_end(tk, TKT_TVANIM as usize);
         }
     }
     SW_FADE_T0.set(None);
@@ -1244,7 +1316,7 @@ fn ov_close() {
     SW_ENTER.set(1.0);
     SW_ROLL.set(None);
     SW_GLIDE.set(None);
-    SW_BLUR.borrow_mut().clear();
+    sw_blur_drop();
     if OV_MODE.get() == OV_NONE {
         return;
     }
@@ -1278,11 +1350,11 @@ fn ov_close() {
             let _ = unsafe { DestroyWindow(w) };
         }
     }
-    release_mem(); // DIB seukuran layar tidak disimpan; dok membuat DIB kecilnya lagi saat menggambar
+    release_mem(); // the DIB as large as the screen isn't kept; the dock makes its small one again when it draws
     trim_soon();
 }
 
-/// Input tombol untuk `SendInput` (`in[i].ki` di C).
+/// A key press for `SendInput`.
 fn ov_key_input(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -1300,7 +1372,7 @@ fn ov_key_input(vk: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 
 // ---------------------------------------------------------------- Alt+Tab
 
-/// `SwShow`: buat jendela overlay Alt+Tab dan tampilkan.
+/// makes the Alt+Tab window and shows it.
 fn sw_show() {
     super::desk_menu_ui::desk_menu_close();
     panel_close();
@@ -1324,7 +1396,7 @@ fn sw_show() {
     let m = mi.rcMonitor;
     SW_POS.set(OV_SEL.get().max(0) as f32);
     OV_RC.set(sw_panel_rect(m));
-    // Blur latar dihitung sebelum jendela overlay dibuat, agar layar di bawah panel belum tertutup.
+    // The background is blurred before the overlay window exists, while nothing covers the screen below the panel.
     sw_blur_capture(OV_RC.get());
     let ui = ov_make_wnd(WS_EX_LAYERED | WS_EX_NOACTIVATE);
     let th = ov_make_wnd(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
@@ -1336,8 +1408,8 @@ fn sw_show() {
         return;
     }
     OV_SHOWN.set(true);
-    sw_load_icons(); // ikon besar per item (cache SW_ICONS) untuk jendela tanpa thumbnail
-    // Fade-in: mulai dari alpha 0, naik lewat `TKT_SWFADE`. Bila timer gagal dipasang, langsung tampil penuh.
+    sw_load_icons(); // a large icon per item (cache SW_ICONS) for windows without a thumbnail
+    // Fade-in: starts at alpha 0 and rises with `TKT_SWFADE`. Without the timer it appears at once.
     let anim = alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get());
     let animate = aether_core::anim::is_enabled() && anim != alt::ANIM_NONE;
     SW_ALPHA.set(if animate { 0 } else { 255 });
@@ -1346,7 +1418,7 @@ fn sw_show() {
         ov_thumbs(); // first, so no placeholder icon is drawn under a dimmed preview
     }
     ov_render();
-    ov_thumbs(); // thumbnail DWM di atas panel (OV_TH); opacity-nya ikut fade panel
+    ov_thumbs(); // DWM thumbnails above the panel (OV_TH); their opacity follows the panel's fade
     sw_thumb_alpha(SW_ALPHA.get());
     unsafe {
         let _ = ShowWindow(ui, SW_SHOWNA);
@@ -1358,19 +1430,11 @@ fn sw_show() {
     }
     SW_FADE_T0.set(Some(Instant::now()));
     sw_boost_set(true);
-    let armed = unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, aether_core::anim::frame_ms(), None) } != 0;
-    if !armed {
-        SW_FADE_T0.set(None);
-        sw_boost_set(false);
-        SW_ALPHA.set(255);
-        SW_ENTER.set(1.0);
-        ov_render();
-        ov_thumbs();
-        sw_thumb_alpha(255);
-    }
+    aether_core::anim::beat(TK_MSG.get(), TKT_SWFADE as usize);
 }
 
-/// Satu langkah fade-in Alt+Tab (`TKT_SWFADE`): naikkan alpha berbasis waktu (cubic ease-out) pada refresh rate monitor.
+/// One step of the Alt+Tab fade-in (`TKT_SWFADE`): the alpha follows the time (cubic ease-out), at the screen's
+/// refresh rate.
 fn sw_fade_tick() {
     if !OV_SHOWN.get() || OV_MODE.get() != OV_SWITCH {
         SW_FADE_T0.set(None);
@@ -1404,7 +1468,7 @@ fn sw_fade_tick() {
     }
     sw_thumb_alpha(a);
     if p < 1.0 {
-        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWFADE as usize, aether_core::anim::frame_ms(), None) };
+        aether_core::anim::beat(TK_MSG.get(), TKT_SWFADE as usize);
     } else {
         SW_FADE_T0.set(None);
         if SW_GLIDE.get().is_none() && SW_ROLL.get().is_none() {
@@ -1413,13 +1477,13 @@ fn sw_fade_tick() {
     }
 }
 
-/// `SwStep`: langkah pilihan Alt+Tab (`dir` = +1 / -1). `kb` = dipicu keyboard (tampil tertunda 110 ms).
+/// moves the Alt+Tab selection (`dir` = +1 / -1). `kb` = by keyboard (shown after 110 ms).
 fn sw_step(dir: i32, kb: bool) {
     super::desk_menu_ui::desk_menu_close();
     panel_close();
     let mode = OV_MODE.get();
     if mode == OV_TV {
-        // Alt+Tab di Task View: pindahkan pilihan.
+        // Alt+Tab in Task View: move the selection.
         let n = OV_ITEMS.borrow().len() as i32;
         if n > 0 {
             let cur = OV_SEL.get().max(0);
@@ -1429,18 +1493,18 @@ fn sw_step(dir: i32, kb: bool) {
         return;
     }
     if mode != OV_SWITCH {
-        // Per jendela (seperti Windows): setiap jendela tugas punya kartu sendiri, termasuk jendela tanpa aplikasi.
-        // Jendela satu grup snap (Win+panah) digabung menjadi satu kartu, seperti Windows 11.
+        // Per window (like Windows): every task window has its own card, also windows without a program. The windows
+        // of a snap group (Win+arrow) also share one card, like in Windows 11.
         ov_collect();
         SW_MEMBERS.borrow_mut().clear();
-        match ALT_STYLE.get() {
-            alt::STYLE_PREVIEWS => sw_group_items(),
-            alt::STYLE_ICONS => sw_one_per_app(),
-            _ => {}
+        // Windows arranged side by side are also one card together, in every style.
+        sw_group_items();
+        if ALT_STYLE.get() == alt::STYLE_ICONS {
+            sw_one_per_app();
         }
         let n = OV_ITEMS.borrow().len() as i32;
         if n == 0 {
-            at_reset_sticky(); // Ctrl+Alt+Tab tanpa jendela: tidak ada panel, jangan tinggalkan mode tetap
+            at_reset_sticky(); // Ctrl+Alt+Tab without windows: there is no panel, so don't stay in sticky mode
             return;
         }
         OV_MODE.set(OV_SWITCH);
@@ -1450,7 +1514,8 @@ fn sw_step(dir: i32, kb: bool) {
         } else {
             0
         });
-        // Alt+Tab cepat (dilepas < 110 ms) berpindah tanpa menggambar apa pun; gestur langsung menampilkan.
+        // A quick Alt+Tab (released within 110 ms) switches without drawing anything; a gesture shows the panel at
+        // once.
         if kb {
             unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWSHOW as usize, 110, None) };
         } else {
@@ -1467,7 +1532,8 @@ fn sw_step(dir: i32, kb: bool) {
     }
 }
 
-/// Pindah pilihan ke `to`. Bila panel sudah tampil, sorotan meluncur dari kartu lama (`SW_GLIDE`). Pemanggil menggambar ulang.
+/// Moves the selection to `to`. When the panel is visible, the highlight glides from the old card (`SW_GLIDE`). The
+/// caller draws.
 fn sw_select(to: i32) {
     let from = OV_SEL.get();
     OV_SEL.set(to);
@@ -1480,7 +1546,7 @@ fn sw_select(to: i32) {
         if aether_core::anim::is_enabled() {
             SW_ROLL.set(Some((SW_POS.get(), to as f32, Instant::now())));
             sw_boost_set(true);
-            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+            aether_core::anim::beat(TK_MSG.get(), TKT_SWGLIDE as usize);
         } else {
             SW_POS.set(to as f32);
             sw_place();
@@ -1493,15 +1559,15 @@ fn sw_select(to: i32) {
         if aether_core::anim::is_enabled() {
             SW_GLIDE.set(Some(SwGlide { from: a.card, to: b.card, t0: Instant::now() }));
             sw_boost_set(true);
-            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+            aether_core::anim::beat(TK_MSG.get(), TKT_SWGLIDE as usize);
         }
     }
 }
 
-/// Navigasi spasial (panah atas/bawah): pindah ke baris berikutnya di arah itu, pilih kartu dengan pusat X terdekat.
-/// Tanpa baris di arah itu, bungkus ke baris ujung di arah berlawanan. Hanya satu baris: langkah linear
-/// (bawah = kartu berikutnya, atas = kartu sebelumnya), supaya keempat panah selalu memindahkan pilihan.
-/// Bila panel belum tampil (masih dalam jeda 110 ms), pilihan tetap diperbarui; panel tampil dengan pilihan itu.
+/// Up/down: goes to the next row in that direction and picks the card whose center X is nearest. Without a row there
+/// it wraps around to the other end. With only one row it moves by one card (down = next, up = previous), so that all
+/// four arrows always do something. While the panel isn't visible yet (110 ms), the selection still changes and the
+/// panel opens with it.
 fn sw_vstep(down: bool) {
     if OV_MODE.get() != OV_SWITCH {
         return;
@@ -1525,7 +1591,7 @@ fn sw_vstep(down: bool) {
             return;
         }
         let c = items[cur as usize].card;
-        // Jarak vertikal searah panah (positif = di arah itu).
+        // Vertical distance in the arrow's direction (positive = that way).
         let dy_of = |r: &RECT| if down { r.top - c.top } else { c.top - r.top };
         let mut row = i32::MAX;
         for it in items.iter() {
@@ -1534,7 +1600,7 @@ fn sw_vstep(down: bool) {
                 row = dy;
             }
         }
-        // `top` baris sasaran: baris berikutnya; bila tidak ada, baris ujung di arah berlawanan (bungkus).
+        // `top` of the target row: the next one, or the last one at the other end (wrap).
         let target_top = if row != i32::MAX {
             Some(if down { c.top + row } else { c.top - row })
         } else {
@@ -1560,7 +1626,7 @@ fn sw_vstep(down: bool) {
                 }
                 best.map(|(_, i)| i)
             }
-            // Satu baris saja: atas/bawah berfungsi seperti kiri/kanan.
+            // Only one row: up/down work like left/right.
             None => Some(if down { (cur as usize + 1) % n } else { (cur as usize + n - 1) % n }),
         }
     };
@@ -1572,7 +1638,8 @@ fn sw_vstep(down: bool) {
     }
 }
 
-/// Satu langkah animasi sorotan (`TKT_SWGLIDE`): gambar ulang panel; timer dipasang ulang sampai `SW_GLIDE_MS` terlewati.
+/// One step of the highlight's move (`TKT_SWGLIDE`): draws the panel; the timer is set again until `SW_GLIDE_MS` have
+/// passed.
 fn sw_glide_tick() {
     if let Some((from, to, t0)) = SW_ROLL.get() {
         if !OV_SHOWN.get() || OV_MODE.get() != OV_SWITCH {
@@ -1588,7 +1655,7 @@ fn sw_glide_tick() {
                 sw_boost_set(false);
             }
         } else {
-            unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+            aether_core::anim::beat(TK_MSG.get(), TKT_SWGLIDE as usize);
         }
         sw_place();
         ov_thumbs();
@@ -1607,24 +1674,25 @@ fn sw_glide_tick() {
             sw_boost_set(false);
         }
     } else {
-        unsafe { SetTimer(Some(TK_MSG.get()), TKT_SWGLIDE as usize, aether_core::anim::frame_ms(), None) };
+        aether_core::anim::beat(TK_MSG.get(), TKT_SWGLIDE as usize);
     }
     ov_render();
 }
 
-/// Blur latar panel Alt+Tab: tangkap layar di bawah `rc` (ukuran panel), kecilkan 4×, box blur, besarkan lagi (bilinear),
-/// lalu kalikan dengan bentuk rounded-rect agar sudut membulat. Hasil di `SW_BLUR` (BGRA premultiplied). Gagal = kosong.
+/// Blurs the background of the Alt+Tab panel: captures the screen under `rc` (the panel's size), makes it 4× smaller,
+/// box blur, larger again (bilinear), then multiplies with a rounded rectangle for the corners. The result is in
+/// `SW_BLUR` (premultiplied BGRA). Empty on failure.
 fn sw_blur_capture(rc: RECT) {
     const DS: usize = 4;
     const BLUR_R: usize = 3;
-    SW_BLUR.borrow_mut().clear();
+    sw_blur_drop();
     let w = (rc.right - rc.left).max(1) as usize;
     let h = (rc.bottom - rc.top).max(1) as usize;
     let sw = (w / DS).max(1);
     let sh = (h / DS).max(1);
     let mut small = vec![0u8; sw * sh * 4];
     let mut ok = false;
-    // SAFETY: GDI dipakai seperti `mica_grab`: DC dan DIB dilepas di semua jalur.
+    // SAFETY: GDI as in `mica_grab`: DC and DIB are freed on every path.
     unsafe {
         let screen = GetDC(None);
         if screen.0.is_null() {
@@ -1672,42 +1740,13 @@ fn sw_blur_capture(rc: RECT) {
     if !ok {
         return;
     }
-    let blurred = ov_box_blur(&small, sw, sh, BLUR_R);
-    let (wf, hf) = (w as f32, h as f32);
-    let (hw, hh) = (wf / 2.0, hf / 2.0);
-    let rad = sw_panel_rad().min(hw.min(hh));
-    let mut out = vec![0u8; w * h * 4];
-    let (sxk, syk) = (sw as f32 / wf, sh as f32 / hf);
-    for y in 0..h {
-        // Koordinat kecil (bilinear); tepi dijepit.
-        let sy = ((y as f32 + 0.5) * syk - 0.5).clamp(0.0, (sh - 1) as f32);
-        let (y0, ty) = (sy.floor() as usize, sy - sy.floor());
-        let y1 = (y0 + 1).min(sh - 1);
-        // Cakupan rounded-rect (jarak bertanda, anti-alias 1 px).
-        let py = y as f32 + 0.5 - hh;
-        let qy = py.abs() - (hh - rad);
-        for x in 0..w {
-            let sx = ((x as f32 + 0.5) * sxk - 0.5).clamp(0.0, (sw - 1) as f32);
-            let (x0, tx) = (sx.floor() as usize, sx - sx.floor());
-            let x1 = (x0 + 1).min(sw - 1);
-            let px = x as f32 + 0.5 - hw;
-            let qx = px.abs() - (hw - rad);
-            let dist = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
-            let cov = (0.5 - dist).clamp(0.0, 1.0);
-            for c in 0..3 {
-                let at = |xx: usize, yy: usize| blurred[(yy * sw + xx) * 4 + c] as f32;
-                let top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
-                let bot = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
-                let v = top + (bot - top) * ty;
-                out[(y * w + x) * 4 + c] = (v * cov).round() as u8;
-            }
-            out[(y * w + x) * 4 + 3] = (255.0 * cov).round() as u8;
-        }
-    }
+    let mut out = ov_box_blur(&small, sw, sh, BLUR_R);
+    out.chunks_exact_mut(4).for_each(|p| p[3] = 255); // GDI leaves this byte empty
+    SW_BLUR_SIZE.set((sw as u32, sh as u32));
     *SW_BLUR.borrow_mut() = out;
 }
 
-/// Box blur terpisah (horizontal lalu vertikal) dengan radius `r` piksel; tepi dijepit. Masukan dan keluaran BGRA.
+/// Separable box blur (horizontal, then vertical) with a radius of `r` pixels; clamped at the edges. BGRA in and out.
 fn ov_box_blur(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
     let mut tmp = vec![0u8; w * h * 4];
     for y in 0..h {
@@ -1736,7 +1775,8 @@ fn ov_box_blur(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
     out
 }
 
-/// Klik mouse memilih lalu menutup panel: status Alt+Tab kembali diam (state 1 = Alt masih ditahan, 3 = mode tetap).
+/// A mouse click picks a window and closes the panel: Alt+Tab goes back to idle (state 1 = Alt still held, 3 = sticky
+/// mode).
 fn at_reset_active() {
     let mut st = AT_STATE.get();
     if st.state == 1 || st.state == 3 {
@@ -1745,8 +1785,8 @@ fn at_reset_active() {
     }
 }
 
-/// Mode tetap (state 3) tanpa panel yang tampil (tanpa jendela, Win+Tab, gagal buat jendela): kembali diam.
-/// Tanpa ini kait terus menelan semua tombol sampai Enter/Spasi/Esc. State 1 (Alt ditahan) sengaja tidak disentuh.
+/// Sticky mode (state 3) without a visible panel (no windows, Win+Tab, the window couldn't be made): back to idle.
+/// Otherwise the hook would swallow every key until Enter/Space/Esc. State 1 (Alt held) is left alone on purpose.
 fn at_reset_sticky() {
     let mut st = AT_STATE.get();
     if st.state == 3 {
@@ -1755,8 +1795,8 @@ fn at_reset_sticky() {
     }
 }
 
-/// Letakkan `others` berurutan tepat di bawah `target` (urutan Z), tanpa mengaktifkan. Aman dipanggil dari
-/// thread mana pun; jendela yang sudah tertutup atau diminimalkan dilewati.
+/// Puts `others` right below `target`, one after the other, without activating them. Safe from any thread; closed or
+/// minimized windows are skipped.
 fn sw_restack(target: HWND, others: &[HWND]) {
     let mut after = target;
     for &g in others {
@@ -1770,7 +1810,7 @@ fn sw_restack(target: HWND, others: &[HWND]) {
     }
 }
 
-/// `SwCommit`: aktifkan pilihan. `alt_vk` != 0 = Alt yang ditahan kait harus dilepas (lihat komentar C).
+/// activates the selection. `alt_vk` != 0 = the Alt held back by the hook has to be released.
 fn sw_commit(alt_vk: usize) {
     let mode = OV_MODE.get();
     let sel = OV_SEL.get();
@@ -1783,7 +1823,8 @@ fn sw_commit(alt_vk: usize) {
             (ov_null(), Vec::new())
         }
     };
-    // Kartu grup snap: semua anggota naik ke depan bersama (seperti Windows 11); anggota terdepan diaktifkan.
+    // A snap group's card: all members come to the front together (like Windows 11); the frontmost one becomes
+    // active.
     for &g in group.iter().skip(1).rev() {
         if unsafe { IsWindow(Some(g)) }.as_bool() {
             unsafe {
@@ -1795,15 +1836,15 @@ fn sw_commit(alt_vk: usize) {
     if mode == OV_SWITCH {
         ov_close();
     }
-    // Tombol kosong 0xE8 dulu: aplikasi tidak membuka bilah menunya, dan proses ini boleh memindah fokus.
-    // Dikirim juga tanpa Alt (mode tetap, Enter/Spasi), karena tanpa Alt Windows menolak pindah fokus.
+    // The unused key 0xE8 first: the program doesn't open its menu bar, and this process may move the focus. Also
+    // sent without Alt (sticky mode, Enter/Space), because otherwise Windows refuses the change of focus.
     let pad = [ov_key_input(0xE8, KEYBD_EVENT_FLAGS(0)), ov_key_input(0xE8, KEYEVENTF_KEYUP)];
     unsafe { SendInput(&pad, std::mem::size_of::<INPUT>() as i32) };
     if !target.0.is_null() && unsafe { IsWindow(Some(target)) }.as_bool() {
         activate_window(target);
-        // 2026-11-23: aktivasi lintas proses berjalan asinkron dan bisa menimpa urutan di atas, sehingga
-        // sering hanya satu anggota yang naik. Tumpuk ulang anggota tepat di bawah target sekarang dan
-        // sesudah aktivasi selesai.
+        // Activating a window of another process is asynchronous and can undo the order above, so that only one
+        // member comes to the front. So put the members right below the target now, and again when the activation is
+        // done.
         if group.len() > 1 {
             sw_restack(target, &group[1..]);
             let t = target.0 as isize;
@@ -1812,7 +1853,7 @@ fn sw_commit(alt_vk: usize) {
                 for ms in [60u64, 180, 400] {
                     std::thread::sleep(std::time::Duration::from_millis(ms));
                     let th = HWND(t as *mut std::ffi::c_void);
-                    // Berhenti bila pengguna sudah pindah ke jendela lain.
+                    // Stop when the user has gone to another window.
                     if unsafe { GetForegroundWindow() } != th {
                         break;
                     }
@@ -1832,13 +1873,11 @@ fn sw_commit(alt_vk: usize) {
     }
 }
 
-/// Alpha panel Alt+Tab saat fade-in (0–255). Diatur `sw_show` / `sw_fade_tick`, dipakai `ov_render_switch`.
+/// The panel's alpha during the fade-in (0–255). Set by `sw_show` / `sw_fade_tick`, used by `ov_render_switch`.
 static SW_ALPHA: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(255));
 
-/// Judul kartu Alt+Tab: judul jendela (seperti Windows). Bila judul kosong, pakai nama aplikasi dari `APPS`;
-/// bila jendela tidak terdaftar di `APPS` (`app` = -1), pakai nama berkas exe-nya.
-/// PORT: cadangan exe ini tidak ada di C. Ditambahkan agar kartu tidak tampil tanpa nama; penyebab nama kosong
-/// di build lama belum terbukti (belum diuji runtime).
+/// The title of an Alt+Tab card: the window's title (like Windows). An empty one uses the program's name from `APPS`,
+/// or the name of its exe when the window isn't in `APPS` (`app` = -1), so that no card is without a name.
 fn sw_name(it: &OvItem) -> String {
     let t = ov_title(&it.title);
     if !t.is_empty() {
@@ -1852,7 +1891,7 @@ fn sw_name(it: &OvItem) -> String {
     ov_exe_stem(it.h)
 }
 
-/// Nama berkas exe (tanpa ekstensi) proses pemilik jendela `h`; kosong bila gagal.
+/// The exe name (without extension) of the process that owns window `h`; empty on failure.
 fn ov_exe_stem(h: HWND) -> String {
     let mut pid: u32 = 0;
     unsafe {
@@ -1890,8 +1929,8 @@ fn ov_exe_stem(h: HWND) -> String {
         .unwrap_or_default()
 }
 
-/// Ukuran panel Alt+Tab `(bw, bh)` untuk monitor `mw` x `mh`. Kartu memakai susunan Task View (`ov_layout`)
-/// dengan batas fraksi monitor; `ov_offset` menggeser kartu dan thumbnail ke dalam padding panel.
+/// The size `(bw, bh)` of the Alt+Tab panel on a screen of `mw` x `mh`. The cards are arranged like in Task View
+/// (`ov_layout`) within a part of the screen; `ov_offset` moves cards and thumbnails inside the padding.
 fn sw_layout(mw: f32, mh: f32) -> (f32, f32) {
     if ALT_STYLE.get() != alt::STYLE_PREVIEWS {
         let n = OV_ITEMS.borrow().len();
@@ -1924,11 +1963,15 @@ fn sw_panel_rad() -> f32 {
     })
 }
 
-/// Where the panel goes on monitor `m`: the reel sits at the left edge, everything else in the middle.
+/// Where the panel goes on monitor `m`: a reel sits at its edge, everything else in the middle.
 fn sw_panel_rect(m: RECT) -> RECT {
     let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
     let (bw, bh) = sw_layout(mw, mh);
-    let left = if ALT_STYLE.get() == alt::STYLE_SIDE { m.left + s(16.0) } else { m.left + ((mw - bw) / 2.0) as i32 };
+    let left = match ALT_STYLE.get() {
+        alt::STYLE_SIDE => m.left + s(16.0),
+        alt::STYLE_SIDE_RIGHT => m.right - s(16.0) - bw.round() as i32,
+        _ => m.left + ((mw - bw) / 2.0) as i32,
+    };
     let top = m.top + ((mh - bh) / 2.0) as i32;
     ov_rc(left, top, left + bw.round() as i32, top + bh.round() as i32)
 }
@@ -1952,6 +1995,9 @@ fn sw_one_per_app() {
     let mut seen: Vec<String> = Vec::new();
     let mut items = OV_ITEMS.borrow_mut();
     items.retain(|it| {
+        if it.gn > 0 {
+            return true; // a group is no app
+        }
         let key = if it.app >= 0 { format!("a{}", it.app) } else { sw_icon_key(it).0 };
         let new = !seen.contains(&key);
         if new {
@@ -1966,10 +2012,10 @@ fn sw_present_rc() -> RECT {
     let mut rc = OV_RC.get();
     if alt::anim_for(ALT_STYLE.get(), ALT_ANIM.get()) == alt::ANIM_SLIDE {
         let left = 1.0 - SW_ENTER.get();
-        if ALT_STYLE.get() == alt::STYLE_SIDE {
-            ov_rc_off(&mut rc, -(left * sf(140.0)) as i32, 0);
-        } else {
-            ov_rc_off(&mut rc, 0, (left * sf(56.0)) as i32);
+        match ALT_STYLE.get() {
+            alt::STYLE_SIDE => ov_rc_off(&mut rc, -(left * sf(140.0)) as i32, 0),
+            alt::STYLE_SIDE_RIGHT => ov_rc_off(&mut rc, (left * sf(140.0)) as i32, 0),
+            _ => ov_rc_off(&mut rc, 0, (left * sf(56.0)) as i32),
         }
     }
     rc
@@ -2041,9 +2087,20 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
             fill_rr(l, t, r, b, crad, hot_fill, 1.0);
         }
         match style {
+            alt::STYLE_ICONS if it.gn > 0 => {
+                let (gw, gh) = (sf(84.0), sf(62.0));
+                sw_draw_layout(&it, (l + r - gw) / 2.0, (t + b - gh) / 2.0, gw, gh, light);
+            }
             alt::STYLE_ICONS => {
                 let sz = sf(76.0);
                 sw_draw_item_icon(&it, (l + r - sz) / 2.0, (t + b - sz) / 2.0, sz);
+            }
+            alt::STYLE_LIST if it.gn > 0 => {
+                let (gw, gh) = (sf(38.0), sf(28.0));
+                sw_draw_layout(&it, l + sf(7.0), (t + b - gh) / 2.0, gw, gh, light);
+                let (x_right, kind_w) = (r - sf(14.0), sf(130.0));
+                text(crate::lang::keep(&sw_label(&it)), TF_S.borrow().as_ref(), l + sf(52.0), t, x_right - kind_w - sf(8.0), b, c.text, 1.0);
+                text("Side by side", TF_XS.borrow().as_ref(), x_right - kind_w, t, x_right, b, c.sub, 1.0);
             }
             alt::STYLE_LIST => {
                 let sz = sf(28.0);
@@ -2060,9 +2117,26 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
             _ => {
                 let (tl, tt, tx, tb) = (it.thumb.left as f32, it.thumb.top as f32, it.thumb.right as f32, it.thumb.bottom as f32);
                 let isz = sf(20.0) * (0.75 + 0.25 * it.dim);
-                sw_draw_item_icon(&it, tl + sf(2.0), (t + tt - isz) / 2.0, isz);
-                let right = if is_sel || is_hot { r - sf(36.0) } else { tx };
-                text(crate::lang::keep(&sw_name(&it)), TF_S.borrow().as_ref(), tl + isz + sf(10.0), t, right, tt, c.text, it.dim);
+                // A group shows the icons of all its windows.
+                let icons = (it.gn as usize).max(1);
+                for k in 0..icons {
+                    sw_draw_item_icon(&if it.gn > 0 { sw_member(&it, k) } else { it }, tl + sf(2.0) + k as f32 * (isz + sf(3.0)), (t + tt - isz) / 2.0, isz);
+                }
+                let right = if it.gn == 0 && (is_sel || is_hot) { r - sf(36.0) } else { tx };
+                let from = tl + icons as f32 * (isz + sf(3.0)) + sf(7.0);
+                text(crate::lang::keep(&sw_label(&it)), TF_S.borrow().as_ref(), from, t, right, tt, c.text, it.dim);
+                if it.gn > 0 {
+                    for k in 0..it.gn as usize {
+                        let m = sw_member_rect(&it, k);
+                        let (ml, mt, mr, mb) = (m.left as f32, m.top as f32, m.right as f32, m.bottom as f32);
+                        fill_rr(ml, mt, mr, mb, sf(6.0), thumb_bg, it.dim);
+                        if (if k == 0 { it.th } else { it.gth[k] }) == 0 {
+                            let big = sf(40.0) * it.dim;
+                            sw_draw_item_icon(&sw_member(&it, k), (ml + mr - big) / 2.0, (mt + mb - big) / 2.0, big);
+                        }
+                    }
+                    continue;
+                }
                 fill_rr(tl, tt, tx, tb, sf(10.0), thumb_bg, it.dim);
                 // Minimized windows often have an empty preview: show the icon there too.
                 if it.th == 0 || unsafe { IsIconic(it.h) }.as_bool() {
@@ -2086,6 +2160,9 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
     if style == alt::STYLE_ICONS {
         let shown = if hot >= 0 { hot } else { sel };
         let name = OV_ITEMS.borrow().get(shown.max(0) as usize).copied().map(|it| {
+            if it.gn > 0 {
+                return sw_label(&it);
+            }
             APPS.borrow().get(it.app.max(0) as usize).filter(|_| it.app >= 0).map(|a| a.name.clone()).unwrap_or_else(|| sw_name(&it))
         });
         if let Some(name) = name {
@@ -2095,7 +2172,7 @@ fn sw_draw_styled(wf: f32, hf: f32, light: bool, c: &Palette) {
     }
 }
 
-/// Alpha thumbnail DWM Alt+Tab (0–255), mengikuti fade panel. Hanya kartu yang punya thumbnail.
+/// The alpha of the Alt+Tab thumbnails (0–255), which follows the panel's fade. Only cards with a thumbnail.
 fn sw_thumb_alpha(a: u8) {
     for it in OV_ITEMS.borrow().iter() {
         let p = DWM_THUMBNAIL_PROPERTIES {
@@ -2111,41 +2188,8 @@ fn sw_thumb_alpha(a: u8) {
     }
 }
 
-/// Ikon besar satu exe (SHIL_JUMBO, 256 px), di-scale ke `px`. None bila gagal (mis. UWP atau exe kosong).
-fn sw_big_icon(exe: &str, px: i32) -> Option<IWICBitmapSource> {
-    if exe.is_empty() {
-        return None;
-    }
-    // SAFETY: SHFILEINFOW hanya berisi bilangan bulat dan array, sehingga pola bit nol valid.
-    let mut sfi: SHFILEINFOW = unsafe { std::mem::zeroed() };
-    let wide = to_wide_z(exe);
-    // SAFETY: wide hidup sampai panggilan selesai; sfi adalah buffer keluaran yang valid.
-    let got = unsafe {
-        SHGetFileInfoW(
-            pcw(&wide),
-            FILE_FLAGS_AND_ATTRIBUTES(0),
-            Some(&mut sfi as *mut SHFILEINFOW),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_SYSICONINDEX,
-        )
-    };
-    if got == 0 {
-        return None;
-    }
-    // SAFETY: SHGetImageList mengembalikan IImageList ber-AddRef; Drop melepasnya.
-    let il: IImageList = unsafe { SHGetImageList::<IImageList>(SHIL_JUMBO as i32) }.ok()?;
-    // SAFETY: il valid; sfi.iIcon diisi SHGetFileInfoW di atas.
-    let hi = unsafe { il.GetIcon(sfi.iIcon, ILD_TRANSPARENT.0) }.ok()?;
-    if hi.0.is_null() {
-        return None;
-    }
-    let src = icon_from_hicon(hi, px);
-    // SAFETY: hi dibuat GetIcon dan tidak dipakai lagi; icon_from_hicon tidak menghancurkannya.
-    let _ = unsafe { DestroyIcon(hi) };
-    src
-}
-
-/// Kunci cache `SW_ICONS` dan exe item `it`. Kunci = exe bila jendela punya aplikasi dengan exe; selain itu `#<hwnd>`.
+/// The `SW_ICONS` key and exe of item `it`. Key = the exe when the window has a program with one, otherwise
+/// `#<hwnd>`.
 fn sw_icon_key(it: &OvItem) -> (String, String) {
     let exe = if it.app < 0 {
         String::new()
@@ -2156,9 +2200,9 @@ fn sw_icon_key(it: &OvItem) -> (String, String) {
     (key, exe)
 }
 
-/// Muat ikon besar untuk item `OV_ITEMS` yang belum ada di `SW_ICONS`, dan buang entri yang tidak dipakai lagi.
-/// Ikon dari exe (`sw_big_icon`), selain itu ikon jendela (`window_icon_src`), jadi jendela tanpa aplikasi tetap berikon.
-/// Hanya dari thread UI.
+/// Loads the large icons of `OV_ITEMS` that aren't in `SW_ICONS` and drops the ones no longer used. From the exe
+/// (`sw_big_icon`), otherwise from the window (`window_icon_src`), so that windows without a program have an icon
+/// too. UI thread only.
 fn sw_load_icons() {
     let px = sf(if ALT_STYLE.get() == alt::STYLE_ICONS { 76.0 } else { SW_BIG_ICON0 }).round() as i32;
     let want: Vec<(String, String, HWND)> = OV_ITEMS
@@ -2179,7 +2223,7 @@ fn sw_load_icons() {
     }
     let mut i = 0;
     while i < cache.len() {
-        // Entri `#<hwnd>` selalu diambil ulang: handle jendela bisa dipakai lagi untuk jendela lain.
+        // `#<hwnd>` entries are always read again: a window handle can be used again for another window.
         if !cache[i].0.starts_with('#') && want.iter().any(|(k, _, _)| *k == cache[i].0) {
             i += 1;
         } else {
@@ -2191,7 +2235,14 @@ fn sw_load_icons() {
         if cache.iter().any(|(k, _)| *k == key) {
             continue;
         }
-        if let Some(src) = sw_big_icon(&exe, px).or_else(|| window_icon_src(h, px)) {
+        if !exe.is_empty() {
+            // Read beside: until it is here the icon of the taskbar stands in for it.
+            use super::icon_worker::{ask, Place, Whose};
+            ask(Whose::Switch(key.clone()), vec![Place::Exe(exe.clone()), Place::Name(exe)], px);
+            cache.push((key, Icon::default()));
+            continue;
+        }
+        if let Some(src) = window_icon_src(h, px) {
             let mut ic = Icon::default();
             ic.src = Some(src);
             cache.push((key, ic));
@@ -2199,10 +2250,22 @@ fn sw_load_icons() {
     }
 }
 
-/// Gambar ikon item `it` di kotak (x, y, sz): ikon besar dari cache `SW_ICONS` bila ada; selain itu ikon taskbar aplikasinya.
+/// A large icon has been read (icon_worker.rs).
+pub fn sw_icon_done(key: &str, src: Option<IWICBitmapSource>) {
+    let Some(src) = src else { return };
+    if let Some((_, ic)) = SW_ICONS.borrow_mut().iter_mut().find(|(k, _)| k == key) {
+        icon_free(ic);
+        ic.src = Some(src);
+    }
+    if OV_MODE.get() == OV_SWITCH && OV_SHOWN.get() {
+        ov_render();
+    }
+}
+
+/// Draws the icon of `it` in (x, y, sz): the large one from `SW_ICONS`, or else its taskbar icon.
 fn sw_draw_item_icon(it: &OvItem, x: f32, y: f32, sz: f32) {
     let (key, _) = sw_icon_key(it);
-    let pos = SW_ICONS.borrow().iter().position(|(k, _)| *k == key);
+    let pos = SW_ICONS.borrow().iter().position(|(k, i)| *k == key && i.src.is_some());
     match pos {
         Some(p) => draw_icon_at(&mut SW_ICONS.borrow_mut()[p].1, x, y, sz, 1.0),
         None => {
@@ -2216,8 +2279,8 @@ fn sw_draw_item_icon(it: &OvItem, x: f32, y: f32, sz: f32) {
     }
 }
 
-/// Gambar Alt+Tab gaya Windows: panel membulat translucent, kartu per aplikasi (judul di atas, thumbnail DWM
-/// di bawahnya), sorotan pilihan. Tanpa blur sejati (hanya isian translucent). Dipanggil dari `ov_render` bila mode SWITCH.
+/// Draws Alt+Tab like Windows does: a translucent rounded panel, one card per program (title above, DWM thumbnail
+/// below), and the highlight. Called from `ov_render` in SWITCH mode.
 fn ov_render_switch() {
     let ui = OV_UI.get();
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
@@ -2233,7 +2296,7 @@ fn ov_render_switch() {
     if unsafe { rt.BindDC(MEMDC.get(), &brc) }.is_err() {
         return;
     }
-    // SAFETY: rt adalah render target D2D yang valid; BindDC sudah berhasil di atas.
+    // SAFETY: rt is a valid Direct2D target; BindDC succeeded above.
     unsafe {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
@@ -2253,26 +2316,9 @@ fn ov_render_switch() {
     let hot_i = OV_HOT.get();
     let rad = sw_panel_rad();
     let trad = sf(SW_ROW_RAD0);
-    // Blur latar (`sw_blur_capture`) digambar dulu; dengan blur, tint panel dibuat lebih tembus agar blur terlihat.
-    let blur_ok = {
-        let b = SW_BLUR.borrow();
-        !b.is_empty() && b.len() == (wi.max(0) as usize) * (hi.max(0) as usize) * 4
-    };
-    if blur_ok {
-        let b = SW_BLUR.borrow();
-        let dst = rf(0.0, 0.0, wf, hf);
-        if let Some(bmp) = d2d_bitmap_bgra(&rt, wi as u32, hi as u32, b.as_slice(), (wi * 4) as u32) {
-            unsafe {
-                rt.DrawBitmap(
-                    &bmp,
-                    Some(&dst as *const D2D_RECT_F),
-                    1.0,
-                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                    None,
-                )
-            };
-        }
-    }
+    // The blurred background (`sw_blur_capture`) is drawn first; the panel's tint is then more transparent, so that
+    // the blur can be seen.
+    let blur_ok = sw_blur_draw(&rt, wf, hf, rad);
     let (pa_d, pa_l): (f32, f32) = if blur_ok { (0.55, 0.60) } else { (0.82, 0.88) };
     let panel = if light { rgba(245, 245, 245, pa_l) } else { rgba(30, 30, 30, pa_d) };
     let edge = if light { rgba(0, 0, 0, 0.12) } else { rgba(255, 255, 255, 0.10) };
@@ -2289,15 +2335,15 @@ fn ov_render_switch() {
         return;
     }
 
-    // Satu kartu per aplikasi: judul (ikon kecil + nama) di pita atas, lalu area thumbnail. Thumbnail DWM
-    // digambar `ov_thumbs` di atas panel; di sini hanya sorotan, placeholder, dan ikon besar untuk jendela
-    // tanpa thumbnail (diminimalkan).
+    // One card per program: the title (small icon + name) at the top, then the thumbnail area. `ov_thumbs` draws the
+    // DWM thumbnails above the panel; here only the highlight, the placeholder and the large icon of windows without
+    // a thumbnail (minimized).
     let items_n = OV_ITEMS.borrow().len();
     let thumb_bg = if light { rgba(0, 0, 0, 0.06) } else { rgba(0, 0, 0, 0.25) };
     let head_isz = sf(SW_HEAD_ICON0);
     let big_isz = sf(SW_BIG_ICON0);
-    // Sorotan animasi (`sw_select`): meluncur dari kartu lama ke kartu baru dengan ease-out cubic.
-    // Selama meluncur, sorotan kartu terpilih tidak digambar dulu; yang tampil hanya persegi peluncur.
+    // The highlight in motion (`sw_select`): glides from the old card to the new one with a cubic ease-out. Meanwhile
+    // the selected card has no highlight of its own.
     let glide_rc: Option<RECT> = SW_GLIDE.get().map(|g| {
         let el = g.t0.elapsed().as_millis();
         let t = (el as f32 / SW_GLIDE_MS as f32).clamp(0.0, 1.0);
@@ -2319,7 +2365,7 @@ fn ov_render_switch() {
         let (l, t) = (cr.left as f32, cr.top as f32);
         let (r, b) = (cr.right as f32, cr.bottom as f32);
         if b <= 0.0 || t >= hf {
-            continue; // kartu di luar panel
+            continue; // cards outside the panel
         }
         if i as i32 == sel {
             if glide_rc.is_none() {
@@ -2331,8 +2377,9 @@ fn ov_render_switch() {
         let tr = it.thumb;
         let (tl, tt) = (tr.left as f32, tr.top as f32);
         let (tx, tb) = (tr.right as f32, tr.bottom as f32);
-        // Pita judul: ikon kecil di kiri, judul di kanannya (tengah vertikal, lihat `text`), tombol X di ujung kanan
-        // saat kartu disorot/dipilih. Kartu grup snap: pita dibagi per anggota (ikon + nama + X masing-masing).
+        // The title: small icon on the left, title beside it (vertically centered, see `text`), the X button at the
+        // right when the card is hovered or selected. A snap group's card divides the title among its members (each
+        // with icon, name and X).
         let iy = t + (tt - t - head_isz) / 2.0;
         let show_x = i as i32 == sel || i as i32 == hot_i;
         let xs = sw_x_rects(&it);
@@ -2363,16 +2410,16 @@ fn ov_render_switch() {
                 );
             }
         }
-        // Area thumbnail: placeholder; thumbnail DWM menutupinya bila ada.
+        // Thumbnail area: a placeholder, covered by the DWM thumbnail when there is one.
         fill_rr(tl, tt, tx, tb, trad, thumb_bg, 1.0);
         if it.gn > 0 {
-            // Kartu grup: kotak placeholder per anggota (thumbnail DWM tiap anggota digambar di atasnya).
+            // Group card: one placeholder per member (each member's DWM thumbnail is drawn above it).
             for k in 0..it.gn as usize {
                 let mr = sw_member_rect(&it, k);
                 fill_rr(mr.left as f32, mr.top as f32, mr.right as f32, mr.bottom as f32, sf(4.0), thumb_bg, 1.0);
             }
         } else if it.th == 0 {
-            // Tanpa thumbnail (diminimalkan): ikon besar di tengah area.
+            // Without a thumbnail (minimized): a large icon in the middle.
             let cx = (tl + tx) / 2.0 - big_isz / 2.0;
             let cy = (tt + tb) / 2.0 - big_isz / 2.0;
             sw_draw_item_icon(&it, cx, cy, big_isz);
@@ -2392,7 +2439,7 @@ fn sw_end_draw(rt: &ID2D1DCRenderTarget, ui: HWND) {
 
 // ---------------------------------------------------------------- Task View
 
-/// `TvRelayout`: hitung ulang tata letak kartu dan kartu desktop Task View.
+/// works out the layout of Task View's window and desktop cards again.
 fn tv_relayout() {
     if OV_MODE.get() != OV_TV {
         return;
@@ -2439,13 +2486,13 @@ fn tv_relayout() {
     ov_render();
 }
 
-/// `TvOpen`: buka Task View pada monitor jendela aktif.
+/// opens Task View on the active window's screen.
 fn tv_open() {
     super::desk_menu_ui::desk_menu_close();
     panel_close();
     if OV_MODE.get() == OV_SWITCH {
         ov_close();
-        at_reset_sticky(); // Win+Tab menutup panel Alt+Tab tetap: status mode tetap ikut diatur ulang
+        at_reset_sticky(); // Win+Tab closes a sticky Alt+Tab panel: its state is reset too
     }
     if OV_MODE.get() == OV_TV {
         if TV_PHASE.get() == 2 {
@@ -2513,7 +2560,7 @@ fn tv_open() {
     unsafe {
         let _ = ShowWindow(ui, SW_SHOW);
         let _ = ShowWindow(th, SW_SHOWNA);
-        let _ = SetForegroundWindow(ui); // Esc, panah, Enter
+        let _ = SetForegroundWindow(ui); // Esc, arrows, Enter
         let _ = SetWindowPos(th, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if !bg.0.is_null() {
             let _ = SetWindowPos(bg, Some(ui), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -2537,7 +2584,7 @@ fn tv_finish_close(activate: Option<HWND>) {
     }
 }
 
-/// `TvClose`: tutup overlay dengan transisi keluar halus; fokus ke `activate` bila ada.
+/// closes the overlay with a smooth transition; the focus goes to `activate`, if any.
 fn tv_close(activate: Option<HWND>) {
     if OV_MODE.get() != OV_TV {
         return;
@@ -2559,7 +2606,7 @@ fn tv_close(activate: Option<HWND>) {
     tv_anim_kick();
 }
 
-/// `TvToggle`: buka/tutup Task View (dipanggil dari core_c3 saat tombol Win+Tab / gestur).
+/// opens or closes Task View (from core_c3 on Win+Tab, or a gesture).
 pub fn tv_toggle() {
     if !SHELL_MODE.get() || TK_MSG.get().0.is_null() {
         return;
@@ -2571,17 +2618,17 @@ pub fn tv_toggle() {
     }
 }
 
-/// Apakah Task View sedang terbuka (`TvIsOpen`).
+/// Is Task View open?
 pub fn tv_is_open() -> bool {
     OV_MODE.get() == OV_TV
 }
 
-/// Mode overlay saat ini (`OV_NONE` / `OV_SWITCH` / `OV_TV`); dibaca diagnostik (`g_ovMode` di C).
+/// The overlay's mode (`OV_NONE` / `OV_SWITCH` / `OV_TV`); read by the diagnosis.
 pub fn ov_mode() -> i32 {
     OV_MODE.get()
 }
 
-/// `OvHitItem`: indeks kartu jendela di titik (x, y) dan apakah titik di tombol X.
+/// the window card at (x, y), and whether the point is on its X button.
 fn ov_hit_item(x: i32, y: i32) -> (i32, bool) {
     let items = OV_ITEMS.borrow();
     for (i, it) in items.iter().enumerate() {
@@ -2601,17 +2648,18 @@ fn ov_hit_item(x: i32, y: i32) -> (i32, bool) {
     (-1, false)
 }
 
-/// Anggota grup di bawah tombol X Alt+Tab (-1 = tidak ada); `OV_HOT_M_DRAWN` = nilai saat terakhir digambar.
+/// The group member under Alt+Tab's X button (-1 = none); `OV_HOT_M_DRAWN` = the value that was drawn last.
 static OV_HOT_M: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static OV_HOT_M_DRAWN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// Tombol X Alt+Tab di ujung kanan pita judul kartu (2026-11-19, permintaan pengguna). Kartu grup: pita dibagi
-/// per anggota, tiap anggota punya X sendiri.
+/// Alt+Tab's X button at the right end of a card's title. In a group card every member has its own X.
 fn sw_x_rects(it: &OvItem) -> Vec<(usize, RECT)> {
     let c = it.card;
     match ALT_STYLE.get() {
         alt::STYLE_PREVIEWS => {}
         alt::STYLE_ICONS => return Vec::new(), // an icon stands for the whole app
+        // Which of its windows would it close? Each of them has a card of its own with an x.
+        _ if it.gn > 0 => return Vec::new(),
         style => {
             let sz = s(24.0);
             let mid = if style == alt::STYLE_LIST { (c.top + c.bottom) / 2 } else { (c.top + it.thumb.top) / 2 };
@@ -2633,7 +2681,8 @@ fn sw_x_rects(it: &OvItem) -> Vec<(usize, RECT)> {
         .collect()
 }
 
-/// Tutup jendela (anggota `k` dari kartu `i`) dari Alt+Tab tanpa menutup panel; kartu lain disusun ulang.
+/// Closes a window (member `k` of card `i`) from Alt+Tab without closing the panel; the other cards are arranged
+/// again.
 fn sw_close_member(i: i32, k: i32) {
     let Some(it) = OV_ITEMS.borrow().get(i.max(0) as usize).copied() else { return };
     let k = k.max(0) as usize;
@@ -2642,7 +2691,7 @@ fn sw_close_member(i: i32, k: i32) {
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
     super::snap::snap_on_window_closed(h);
-    // Lepas thumbnail kartu-kartu terkait lalu bersihkan `h` dari kartu individual maupun grup snap.
+    // Release the thumbnails of the cards concerned, then remove `h` from its own card and from its snap group.
     {
         let mut items = OV_ITEMS.borrow_mut();
         let mut updated: Vec<OvItem> = Vec::with_capacity(items.len());
@@ -2704,12 +2753,12 @@ fn sw_close_member(i: i32, k: i32) {
     sw_relayout();
 }
 
-/// Susun ulang panel Alt+Tab yang sedang tampil (setelah kartu ditutup).
+/// Arranges the visible Alt+Tab panel again (after a card was closed).
 fn sw_relayout() {
     let ui = OV_UI.get();
     let th = OV_TH.get();
     let Some(first) = OV_ITEMS.borrow().first().map(|it| it.h) else { return };
-    // Thumbnail lama dilepas; posisi kartu berubah.
+    // Release the old thumbnails; the cards move.
     {
         let mut items = OV_ITEMS.borrow_mut();
         for it in items.iter_mut() {
@@ -2732,8 +2781,8 @@ fn sw_relayout() {
     let rc = sw_panel_rect(m);
     OV_RC.set(rc);
     if old.right - old.left != rc.right - rc.left || old.bottom - old.top != rc.bottom - rc.top {
-        // Blur lama tidak cocok lagi ukurannya; panel memakai warna buram tanpa blur.
-        SW_BLUR.borrow_mut().clear();
+        // The old blur has the wrong size now; the panel uses an opaque color instead.
+        sw_blur_drop();
     }
     if !th.0.is_null() {
         unsafe {
@@ -2751,7 +2800,7 @@ fn sw_relayout() {
     sw_thumb_alpha(SW_ALPHA.get());
 }
 
-/// `OvHitDesk`: indeks kartu desktop (0..=VD_MAX) di titik (x, y) dan apakah titik di tombol X.
+/// the desktop card (0..=VD_MAX) at (x, y), and whether the point is on its X button.
 fn ov_hit_desk(x: i32, y: i32) -> (i32, bool) {
     if OV_MODE.get() != OV_TV {
         return (-1, false);
@@ -2770,7 +2819,7 @@ fn ov_hit_desk(x: i32, y: i32) -> (i32, bool) {
     (-1, false)
 }
 
-/// Handle jendela kartu ke-`i` (null bila indeks tidak ada).
+/// The window of card `i` (null when there is none).
 fn ov_item_h(i: i32) -> HWND {
     if i < 0 {
         return ov_null();
@@ -2782,7 +2831,7 @@ fn ov_item_h(i: i32) -> HWND {
     }
 }
 
-/// Minta jendela kartu ditutup lalu jadwalkan penyusunan ulang Task View (350 ms).
+/// Asks a card's window to close and plans a new layout of Task View (350 ms).
 fn ov_post_close(h: HWND) {
     unsafe {
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2790,7 +2839,7 @@ fn ov_post_close(h: HWND) {
     }
 }
 
-/// `TvMenu`: menu konteks kartu jendela (pindah ke desktop lain, atau tutup jendela).
+/// a window card's right-click menu (move to another desktop, or close the window).
 fn tv_menu(i: i32, pt: POINT) {
     let h = ov_item_h(i);
     let Ok(m) = (unsafe { CreatePopupMenu() }) else {
@@ -2815,8 +2864,8 @@ fn tv_menu(i: i32, pt: POINT) {
     let t_pindah = to_wide_z("Move to");
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, pcw(&t_pindah)) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let t_tutup = to_wide_z("Close window");
-    let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 1, pcw(&t_tutup)) };
+    let close_text = to_wide_z("Close window");
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 1, pcw(&close_text)) };
     let c = track_menu(m, OV_UI.get(), pt, false);
     let _ = unsafe { DestroyMenu(m) };
     if OV_MODE.get() != OV_TV {
@@ -2831,7 +2880,7 @@ fn tv_menu(i: i32, pt: POINT) {
     }
 }
 
-/// `OvMouse`: pesan mouse di jendela UI overlay; (`x`, `y`) relatif ke jendela.
+/// mouse messages of the overlay's UI window; (`x`, `y`) are window coordinates.
 fn ov_mouse(m: u32, x: i32, y: i32) {
     let (hi, ix) = ov_hit_item(x, y);
     let (hd, dx) = ov_hit_desk(x, y);
@@ -2859,7 +2908,7 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
             // A reel would roll away under the pointer, so there hovering only marks the card.
             if OV_MODE.get() == OV_SWITCH && hi >= 0 && hi != OV_SEL.get() && !alt::scrolls(ALT_STYLE.get()) {
                 OV_SEL.set(hi);
-                SW_GLIDE.set(None); // hover langsung pindah, tanpa animasi
+                SW_GLIDE.set(None); // hovering moves the highlight at once, without animation
                 ov_acc_sel_changed();
             }
             ov_render();
@@ -2926,7 +2975,7 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
     }
 }
 
-/// `TvKey`: tombol di jendela UI Task View (Esc, panah, Tab, Enter, Spasi, Delete).
+/// keys in Task View's UI window (Esc, arrows, Tab, Enter, Space, Delete).
 fn tv_key(vk: u16) {
     if OV_MODE.get() != OV_TV {
         return;
@@ -2953,7 +3002,7 @@ fn tv_key(vk: u16) {
     }
 }
 
-/// `TkTask`: pesan tugas (WM_W12_TASK) yang dijalankan di thread UI.
+/// task messages (WM_W12_TASK), handled on the UI thread.
 fn tk_task(k: i32, lp: isize) {
     match k {
         TK_SW_STEP if lp == SW_VSTEP_UP => sw_vstep(false),
@@ -3043,14 +3092,14 @@ fn tk_task(k: i32, lp: isize) {
     }
 }
 
-/// Kirim pesan tugas (WM_W12_TASK) ke jendela pesan tersembunyi; aman dipanggil dari thread kait.
+/// Sends a task message (WM_W12_TASK) to the hidden message window; safe from the hook's thread.
 fn tk_post(k: i32, lp: isize) {
     let _ = unsafe { PostMessageW(Some(TK_MSG.get()), WM_W12_TASK, WPARAM(k as usize), LPARAM(lp)) };
 }
 
-// ---------- Aksesibilitas panel Alt+Tab (MSAA / IAccessible) ----------
-// Anak ID 0 = panel (LIST); anak 1..=n = kartu (LISTITEM) sesuai urutan OV_ITEMS.
-// Aktif hanya di mode SWITCH. Klien (mis. pembaca layar) mengambilnya lewat WM_GETOBJECT.
+// ---------- Accessibility of the Alt+Tab panel (MSAA / IAccessible) ----------
+// Child id 0 = the panel (LIST); children 1..=n = cards (LISTITEM) in the order of OV_ITEMS. Only in SWITCH mode. A
+// client (e.g. a screen reader) gets it through WM_GETOBJECT.
 
 const ACC_OBJID_CLIENT: i32 = -4;
 const ACC_CHILDID_SELF: i32 = 0;
@@ -3067,10 +3116,10 @@ const ACC_NAV_LAST: i32 = 8;
 const ACC_SELFLAG_TAKESELECTION: i32 = 2;
 const ACC_EVT_SELECTION: u32 = 0x8006;
 
-/// 0 = belum dicoba, 1 = siap (STA), 2 = gagal (thread sudah MTA; aksesibilitas dinonaktifkan).
+/// 0 = not tried yet, 1 = ready (STA), 2 = failed (the thread is an MTA already; accessibility is off).
 static ACC_COM: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 
-/// Masuk STA sekali untuk thread UI. Tidak ada CoUninitialize: thread UI hidup sepanjang proses.
+/// Enters an STA once for the UI thread. No CoUninitialize: the UI thread lives as long as the process.
 fn ov_acc_com_ready() -> bool {
     if ACC_COM.get() == 0 {
         let ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
@@ -3079,7 +3128,7 @@ fn ov_acc_com_ready() -> bool {
     ACC_COM.get() == 1
 }
 
-/// VARIANT berisi VT_I4.
+/// A VARIANT with VT_I4.
 fn acc_var_i4(v: i32) -> VARIANT {
     VARIANT {
         Anonymous: VARIANT_0 {
@@ -3094,7 +3143,7 @@ fn acc_var_i4(v: i32) -> VARIANT {
     }
 }
 
-/// ID anak yang diminta klien. Selain VT_I4 dianggap diri sendiri (0).
+/// The child id a client asks for. Anything but VT_I4 means the object itself (0).
 fn acc_child_of(v: &VARIANT) -> i32 {
     unsafe {
         let inner = &v.Anonymous.Anonymous;
@@ -3106,7 +3155,7 @@ fn acc_child_of(v: &VARIANT) -> i32 {
     }
 }
 
-/// Jumlah anak yang berlaku. Nol bila bukan mode SWITCH.
+/// The number of children. Zero outside SWITCH mode.
 fn acc_count() -> i32 {
     if OV_MODE.get() == OV_SWITCH {
         OV_ITEMS.borrow().len() as i32
@@ -3115,7 +3164,7 @@ fn acc_count() -> i32 {
     }
 }
 
-/// Apakah `c` menunjuk panel (0) atau kartu yang berlaku (1..=n).
+/// Does `c` mean the panel (0) or an existing card (1..=n)?
 fn acc_ok(c: i32) -> bool {
     c == ACC_CHILDID_SELF || (c >= 1 && c <= acc_count())
 }
@@ -3124,7 +3173,7 @@ fn acc_err() -> windows::core::Error {
     windows::core::Error::from(E_INVALIDARG)
 }
 
-/// Rectangle layar anak `c`: panel = OV_RC; kartu = OV_RC + posisi kartu (window-relatif).
+/// The screen rectangle of child `c`: panel = OV_RC; card = OV_RC + the card's place in the window.
 fn acc_rect(c: i32) -> Option<RECT> {
     if !acc_ok(c) {
         return None;
@@ -3151,10 +3200,10 @@ fn acc_name(c: i32) -> Option<String> {
         return None;
     }
     let items = OV_ITEMS.borrow();
-    items.get((c - 1) as usize).map(sw_name)
+    items.get((c - 1) as usize).map(sw_label)
 }
 
-/// Anak yang terpilih sebagai VT_I4 (ID 1-based), atau VT_EMPTY bila tidak ada.
+/// The selected child as VT_I4 (from 1), or VT_EMPTY when there is none.
 fn acc_sel_var() -> VARIANT {
     let s = OV_SEL.get();
     if s >= 0 && s < acc_count() {
@@ -3164,7 +3213,7 @@ fn acc_sel_var() -> VARIANT {
     }
 }
 
-/// Objek IAccessible panel Alt+Tab. Tanpa state: semua data dibaca dari OV_* saat dipanggil.
+/// The IAccessible object of the Alt+Tab panel. It has no state: everything is read from OV_* when it is called.
 #[windows::core::implement(IAccessible)]
 struct OvAcc;
 
@@ -3351,7 +3400,7 @@ impl IAccessible_Impl for OvAcc_Impl {
     }
 }
 
-/// Jawaban WM_GETOBJECT untuk objek klien panel. None = tidak ditangani (diteruskan ke DefWindowProcW).
+/// Answers WM_GETOBJECT for the panel's client object. None = not handled (passed on to DefWindowProcW).
 fn ov_wm_getobject(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if OV_MODE.get() != OV_SWITCH || lp.0 as i32 != ACC_OBJID_CLIENT || !ov_acc_com_ready() {
         return None;
@@ -3360,8 +3409,8 @@ fn ov_wm_getobject(wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     Some(unsafe { LresultFromObject(&IAccessible::IID, wp, &acc) })
 }
 
-/// Beri tahu klien aksesibilitas bahwa kartu terpilih berubah (EVENT_OBJECT_SELECTION).
-/// Jangan dipanggil saat ada RefCell yang sedang dipinjam mutable: klien bisa memanggil balik lewat WM_GETOBJECT.
+/// Tells accessibility clients that another card is selected (EVENT_OBJECT_SELECTION). Don't call it while a RefCell
+/// is borrowed mutably: a client can call back through WM_GETOBJECT.
 fn ov_acc_sel_changed() {
     let ui = OV_UI.get();
     if OV_MODE.get() != OV_SWITCH || !OV_SHOWN.get() || ui.0.is_null() {
@@ -3374,7 +3423,7 @@ fn ov_acc_sel_changed() {
     unsafe { NotifyWinEvent(ACC_EVT_SELECTION, ui, ACC_OBJID_CLIENT, sel + 1) };
 }
 
-/// `TkProc`: prosedur jendela kelas `AetherRSTasks` (jendela pesan, overlay UI, lapisan tembus, HUD).
+/// window procedure of the class `AetherRSTasks` (message window, overlay UI, click-through layers, HUD).
 unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == WM_GETOBJECT && h == OV_UI.get() {
         if let Some(r) = ov_wm_getobject(wp, lp) {
@@ -3384,7 +3433,7 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     match m {
         WM_NCHITTEST => {
             if h == OV_TH.get() || h == OV_BG.get() || h == HUD.get() {
-                return LRESULT(HTTRANSPARENT as isize); // klik tembus ke OV_UI
+                return LRESULT(HTTRANSPARENT as isize); // clicks pass through to OV_UI
             }
         }
         WM_ERASEBKGND => return LRESULT(1),
@@ -3437,9 +3486,9 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             return LRESULT(0);
         }
         WM_TIMER => {
-            // Deviasi dari C (KillTimer(h, wp)): timer selalu dipasang pada TK_MSG, jadi id dihapus dari sana.
+            // The timers are always set on TK_MSG, so they are removed from there.
             let id = wp.0;
-            let _ = unsafe { KillTimer(Some(TK_MSG.get()), id) };
+            aether_core::anim::beat_end(TK_MSG.get(), id);
             if id == TKT_SWSHOW as usize {
                 sw_show();
             } else if id == TKT_SWFADE as usize {
@@ -3472,19 +3521,19 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-/// Daftarkan kelas dan buat jendela pesan tersembunyi.
+/// Registers the class and makes the hidden message window.
 fn tk_create() {
-    // SAFETY: WNDCLASSEXW adalah struct POD; nol berarti None/null untuk setiap pointer dan handle.
+    // SAFETY: WNDCLASSEXW is plain data; zero means None/null for every pointer and handle.
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(tk_proc);
     wc.hInstance = HI.get();
     wc.lpszClassName = w!("AetherRSTasks");
-    // SAFETY: IDC_ARROW adalah kursor sistem.
+    // SAFETY: IDC_ARROW is a system cursor.
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         wc.hCursor = cur;
     }
-    // Gagal bila kelas sudah terdaftar dari mode shell sebelumnya: diabaikan (sama seperti C).
+    // Fails when an earlier shell mode registered the class already, which is fine.
     let _ = unsafe { RegisterClassExW(&wc) };
     let tk = unsafe {
         CreateWindowExW(
@@ -3515,16 +3564,15 @@ pub fn tasks_start() {
     vd_recover();
     vd_scan();
     desk_wall_load();
-    gest_start(); // gestur touchpad: no-op bila [gestures] enabled=0 atau tanpa touch pad
+    gest_start(); // touchpad gestures: nothing happens with [gestures] enabled=0 or without a touchpad
 }
 
-/// `TasksStop`: hentikan gestur, tutup overlay, tampilkan lagi jendela yang disembunyikan, lalu bersihkan.
+/// stops gestures, closes the overlay, shows hidden windows again, then cleans up.
 pub fn tasks_stop() {
-    gest_stop(); // dulu: tidak ada gestur baru saat teardown
+    gest_stop(); // first, so that no new gesture arrives meanwhile
     ov_close();
     let n = VD_N.get().max(0) as usize;
     {
-        // VD: array VdWin (field h: HWND, hid: bool), belum dideklarasikan di Rust (lihat laporan).
         let mut vd = VD.borrow_mut();
         for i in 0..n {
             if vd[i].hid {
@@ -3536,8 +3584,8 @@ pub fn tasks_stop() {
     VD_N.set(0);
     VD_COUNT.set(1);
     VD_CUR.set(0);
-    vd_save(); // tanpa entri tersembunyi: berkas vdesk-hidden dihapus
-    WALL_GEN.fetch_add(1, Ordering::SeqCst); // hasil wallpaper yang terlambat diabaikan (desk_wall_apply)
+    vd_save(); // without hidden entries the file vdesk-hidden is deleted
+    WALL_GEN.fetch_add(1, Ordering::SeqCst); // a wallpaper that arrives late is ignored (desk_wall_apply)
     AT_STATE.set(W12AltTab::default());
     let hud = HUD.get();
     if !hud.0.is_null() {
@@ -3551,15 +3599,15 @@ pub fn tasks_stop() {
     }
 }
 
-/// `TasksKey`: dipanggil dari kait keyboard (thread kait); hanya membaca state dan memposting WM_W12_TASK.
-/// Hasil: 0 = lewatkan, 1 = telan, 2 = telan + kombinasi Win (pemanggil mengatur agar Start tidak terbuka).
+/// called from the keyboard hook (its own thread); only reads state and posts WM_W12_TASK. Result: 0 = pass, 1 =
+/// swallow, 2 = swallow + a Win combination (the caller makes sure that Start doesn't open).
 pub fn tasks_key(k: &KBDLLHOOKSTRUCT, wp: usize, win_down: bool) -> i32 {
     if TK_MSG.get().0.is_null() {
         return 0;
     }
     let vk = k.vkCode;
     let down = wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize;
-    // SAFETY: GetAsyncKeyState hanya membaca status tombol.
+    // SAFETY: GetAsyncKeyState only reads the state of a key.
     let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
     let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
     let alt = (k.flags.0 & LLKHF_ALTDOWN.0) != 0;
@@ -3580,8 +3628,8 @@ pub fn tasks_key(k: &KBDLLHOOKSTRUCT, wp: usize, win_down: bool) -> i32 {
         }
     }
     let mut st = AT_STATE.get();
-    // Pulihkan status Alt bila pelepasan Alt terlewat (mis. Alt+Tab terbuka lalu kunci layar),
-    // supaya tombol berikutnya tidak tertelan dan panel tidak tertinggal terbuka.
+    // Correct the Alt state when its release was missed (e.g. Alt+Tab open, then the screen was locked), so that the
+    // next keys aren't swallowed and the panel doesn't stay open.
     if (st.state == 1 || st.state == 2)
         && !w12_is_alt_vk(vk)
         && unsafe { GetAsyncKeyState(0x12) } >= 0
@@ -3591,7 +3639,7 @@ pub fn tasks_key(k: &KBDLLHOOKSTRUCT, wp: usize, win_down: bool) -> i32 {
         }
         st.state = 0;
     }
-    let alt_vk = st.alt_vk; // dibaca dulu: w12_alt_tab_key mereset state saat COMMIT
+    let alt_vk = st.alt_vk; // read it first: w12_alt_tab_key resets the state on COMMIT
     let a = w12_alt_tab_key(&mut st, vk, down, alt, shift, ctrl);
     AT_STATE.set(st);
     match a {
@@ -3687,7 +3735,7 @@ pub fn switcher_selftest(pump: &dyn Fn(u64)) -> bool {
     };
     pump(1200);
     let mut ok = true;
-    for style in 0..5 {
+    for style in 0..=alt::STYLE_LAST {
         for anim in [alt::ANIM_AUTO, alt::ANIM_SLIDE, alt::ANIM_ZOOM, alt::ANIM_NONE] {
             ALT_STYLE.set(style);
             ALT_ANIM.set(anim);
