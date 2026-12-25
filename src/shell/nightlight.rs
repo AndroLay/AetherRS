@@ -56,6 +56,8 @@ struct NlConfig {
     end_hour: i32,
     /// Last schedule window state so manual toggles aren't immediately overridden.
     last_in_window: Option<bool>,
+    /// Pause warm color tint while color-critical design/print apps are in the foreground.
+    pause_design: bool,
 }
 
 impl Default for NlConfig {
@@ -67,6 +69,7 @@ impl Default for NlConfig {
             start_hour: 21,
             end_hour: 7,
             last_in_window: None,
+            pause_design: true,
         }
     }
 }
@@ -78,7 +81,30 @@ static CFG: SyncCell<RefCell<NlConfig>> = SyncCell::new(RefCell::new(NlConfig {
     start_hour: 21,
     end_hour: 7,
     last_in_window: None,
+    pause_design: true,
 }));
+
+const DEFAULT_DESIGN_APPS: &[&str] = &[
+    "coreldrw.exe",
+    "illustrator.exe",
+    "photoshop.exe",
+    "indesign.exe",
+    "designer.exe",
+    "photo.exe",
+    "affinitydesigner2.exe",
+    "affinityphoto2.exe",
+    "affinitypublisher2.exe",
+    "inkscape.exe",
+    "krita.exe",
+    "gimp-2.10.exe",
+    "gimp-3.exe",
+    "lightroom.exe",
+    "captureone.exe",
+    "davinciresolve.exe",
+];
+
+static PAUSED_FOR_APP: SyncCell<RefCell<Option<String>>> = SyncCell::new(RefCell::new(None));
+static PAUSE_LIST: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 static MAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 static MAG_INIT: AtomicBool = AtomicBool::new(false);
@@ -206,8 +232,63 @@ fn fade_hardware(enabled: bool, strength: i32) {
 /// After the screens have changed or the PC woke up: drivers forget the tint.
 pub fn reapply() {
     let c = *CFG.borrow();
-    if c.enabled {
+    if c.enabled && PAUSED_FOR_APP.borrow().is_none() {
         apply_hardware(true, c.strength);
+    }
+}
+
+/// Reload `[nightlight]` design-app auto-pause settings when Settings updates `settings.ini`.
+pub fn reload_design_pause() {
+    let pause_design = super::core_c1::ini_int("nightlight", "pausedesign", 1) != 0;
+    let custom = crate::ini::IniStore::new().get("nightlight", "pauseapps").unwrap_or_default();
+    let mut list: Vec<String> = DEFAULT_DESIGN_APPS.iter().map(|s| s.to_string()).collect();
+    for item in custom.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+        if !list.iter().any(|x| x == &item) {
+            list.push(item);
+        }
+    }
+    *PAUSE_LIST.borrow_mut() = list;
+    CFG.borrow_mut().pause_design = pause_design;
+    if !pause_design && PAUSED_FOR_APP.borrow_mut().take().is_some() {
+        let c = *CFG.borrow();
+        if c.enabled {
+            fade_hardware(true, c.strength);
+        }
+        refresh_settings_window();
+    }
+}
+
+/// Automatically pause Night Light when a color-critical design or print app is in the foreground,
+/// restoring true ICC/monitor color accuracy immediately and resuming once the user switches away.
+pub fn on_foreground_exe(exe_name: &str) {
+    let c = *CFG.borrow();
+    if !c.enabled || !c.pause_design {
+        if PAUSED_FOR_APP.borrow_mut().take().is_some() && c.enabled {
+            fade_hardware(true, c.strength);
+            refresh_settings_window();
+        }
+        return;
+    }
+    let low = exe_name.trim().to_ascii_lowercase();
+    let matched = !low.is_empty() && {
+        let list = PAUSE_LIST.borrow();
+        if list.is_empty() {
+            DEFAULT_DESIGN_APPS.iter().any(|a| *a == low)
+        } else {
+            list.iter().any(|a| a == &low)
+        }
+    };
+    let prev = PAUSED_FOR_APP.borrow().clone();
+    if matched {
+        if prev.as_deref() != Some(exe_name) {
+            *PAUSED_FOR_APP.borrow_mut() = Some(exe_name.to_string());
+            apply_hardware(false, c.strength);
+            refresh_settings_window();
+        }
+    } else if prev.is_some() {
+        *PAUSED_FOR_APP.borrow_mut() = None;
+        fade_hardware(true, c.strength);
+        refresh_settings_window();
     }
 }
 
@@ -247,7 +328,8 @@ fn load_cfg() -> NlConfig {
     let schedule = super::core_c1::ini_int("nightlight", "schedule", 0) != 0;
     let start_hour = super::core_c1::ini_int("nightlight", "start_hour", 21).clamp(0, 23);
     let end_hour = super::core_c1::ini_int("nightlight", "end_hour", 7).clamp(0, 23);
-    NlConfig { enabled, strength, schedule, start_hour, end_hour, last_in_window: None }
+    let pause_design = super::core_c1::ini_int("nightlight", "pausedesign", 1) != 0;
+    NlConfig { enabled, strength, schedule, start_hour, end_hour, last_in_window: None, pause_design }
 }
 
 fn save_cfg(c: NlConfig) {
@@ -257,6 +339,7 @@ fn save_cfg(c: NlConfig) {
     let _ = st.set("nightlight", "schedule", if c.schedule { "1" } else { "0" });
     let _ = st.set("nightlight", "start_hour", &c.start_hour.to_string());
     let _ = st.set("nightlight", "end_hour", &c.end_hour.to_string());
+    let _ = st.set("nightlight", "pausedesign", if c.pause_design { "1" } else { "0" });
 }
 
 fn in_schedule_window(start_h: i32, end_h: i32) -> bool {
@@ -366,6 +449,7 @@ pub fn init() {
         }
     }
     *CFG.borrow_mut() = c;
+    reload_design_pause();
     if c.enabled {
         apply_hardware(true, c.strength);
     }
@@ -490,6 +574,10 @@ impl DlgState {
     fn toggle_rc(&self) -> Rect { Rect { left: self.w - 72.0, top: 88.0, right: self.w - 28.0, bottom: 112.0 } }
     fn slider_rc(&self) -> Rect { Rect { left: 32.0, top: 184.0, right: self.w - 32.0, bottom: 208.0 } }
     fn sched_rc(&self) -> Rect { Rect { left: self.w - 72.0, top: 244.0, right: self.w - 28.0, bottom: 268.0 } }
+    fn design_rc(&self) -> Rect {
+        let top = if CFG.borrow().schedule { 338.0 } else { 300.0 };
+        Rect { left: self.w - 72.0, top, right: self.w - 28.0, bottom: top + 24.0 }
+    }
     fn start_minus_rc(&self) -> Rect { Rect { left: 100.0, top: 282.0, right: 124.0, bottom: 306.0 } }
     fn start_plus_rc(&self) -> Rect { Rect { left: 178.0, top: 282.0, right: 202.0, bottom: 306.0 } }
     fn end_minus_rc(&self) -> Rect { Rect { left: self.w - 134.0, top: 282.0, right: self.w - 110.0, bottom: 306.0 } }
@@ -503,6 +591,7 @@ impl DlgState {
         if inside(self.toggle_rc()) { return 2; }
         if inside(self.slider_rc()) { return 3; }
         if inside(self.sched_rc()) { return 4; }
+        if inside(self.design_rc()) { return 11; }
         if CFG.borrow().schedule {
             if inside(self.start_minus_rc()) { return 5; }
             if inside(self.start_plus_rc()) { return 6; }
@@ -569,8 +658,11 @@ impl DlgState {
         c.fill(c1, 10.0, card);
         c.stroke(c1, 10.0, border, 1.0);
         c.text("Turn on now", &f_lbl, Rect { left: 34.0, top: 80.0, right: self.w - 90.0, bottom: 100.0 }, text);
-        let st_txt = if cfg.enabled {
-            format!("Active \u{00B7} {}K warm tint", kelvin)
+        let paused_app = PAUSED_FOR_APP.borrow().clone();
+        let st_txt = if let Some(app) = paused_app {
+            format!("Paused for {app} (accurate colors)")
+        } else if cfg.enabled {
+            format!("Active \u{00B7} {}K warm tint (alters screen colors)", kelvin)
         } else {
             "Off \u{00B7} 6500K standard daylight".to_string()
         };
@@ -616,6 +708,15 @@ impl DlgState {
             c.text(&e_lbl, &f_btn, Rect { left: self.w - 108.0, top: 282.0, right: self.w - 58.0, bottom: 306.0 }, text);
             draw_stepper(&c, self.end_plus_rc(), "+", self.hover == 8, btn_bg, btn_hot, text, &f_btn);
         }
+
+        // Card 4: Color accuracy notice & auto-pause for design/print apps
+        let c4_top = if cfg.schedule { 328.0 } else { 290.0 };
+        let c4 = Rect { left: 20.0, top: c4_top, right: self.w - 20.0, bottom: c4_top + 52.0 };
+        c.fill(c4, 10.0, card);
+        c.stroke(c4, 10.0, border, 1.0);
+        c.text("Pause for design & print apps", &f_lbl, Rect { left: 34.0, top: c4_top + 7.0, right: self.w - 86.0, bottom: c4_top + 26.0 }, text);
+        c.text("Night light alters screen colors; auto-pause keeps print colors true", &f_sub, Rect { left: 34.0, top: c4_top + 27.0, right: self.w - 86.0, bottom: c4_top + 46.0 }, sub);
+        draw_switch(&c, self.design_rc(), cfg.pause_design, acc, border, dark);
 
         // Footer buttons
         let rr = self.reset_rc();
@@ -802,6 +903,18 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     save_cfg(def);
                     apply_hardware(false, def.strength);
                 }
+                11 => {
+                    let mut c = CFG.borrow_mut();
+                    c.pause_design = !c.pause_design;
+                    save_cfg(*c);
+                    let on = c.pause_design;
+                    let enabled = c.enabled;
+                    let strength = c.strength;
+                    drop(c);
+                    if !on && PAUSED_FOR_APP.borrow_mut().take().is_some() && enabled {
+                        fade_hardware(true, strength);
+                    }
+                }
                 _ => {}
             }
             let _ = InvalidateRect(Some(h), None, false);
@@ -871,7 +984,7 @@ pub fn open_settings() {
     let dpi = unsafe { GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
     let w_dip = 440.0f32;
-    let h_dip = 392.0f32;
+    let h_dip = 448.0f32;
     let ww = (work.right - work.left).max(320);
     let wh = (work.bottom - work.top).max(300);
     let pw = ((w_dip * scale).round() as i32).min(ww - 24);

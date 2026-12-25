@@ -219,6 +219,10 @@ fn needs_own(path: &str) -> bool {
     if a == u32::MAX || a & 0x10 != 0 {
         return false;
     }
+    // Never decode giant print-production images (> 30 MB TIFF/etc.) inline in the thumbnail worker.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 30 * 1024 * 1024) {
+        return false;
+    }
     if !crate::files::frame::explorer_process_running() {
         return true;
     }

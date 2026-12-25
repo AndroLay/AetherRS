@@ -369,6 +369,66 @@ fn load_wic_preview(path: &Path, max_px: i32) -> Option<(HBITMAP, i32, i32, u32,
     }
 }
 
+/// Decode a small embedded preview (JPEG/PNG/BMP/TIFF bytes extracted from PSD/EPS/CDR headers) via WIC
+/// without ever reading or decoding the surrounding multi-GB file.
+fn load_wic_preview_bytes(data: &[u8], max_px: i32) -> Option<(HBITMAP, i32, i32)> {
+    if data.len() < 16 {
+        return None;
+    }
+    unsafe {
+        let fac: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = fac.CreateStream().ok()?;
+        stream.InitializeFromMemory(data).ok()?;
+        let dec = fac.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = dec.GetFrame(0).ok()?;
+        let (mut ow, mut oh) = (0u32, 0u32);
+        frame.GetSize(&mut ow, &mut oh).ok()?;
+        if ow == 0 || oh == 0 {
+            return None;
+        }
+        let scale = (max_px as f64 / ow.max(oh) as f64).min(1.0);
+        let tw = ((ow as f64 * scale).round() as u32).max(1);
+        let th = ((oh as f64 * scale).round() as u32).max(1);
+        let scaler = fac.CreateBitmapScaler().ok()?;
+        scaler.Initialize(&frame, tw, th, WICBitmapInterpolationModeFant).ok()?;
+        let conv = fac.CreateFormatConverter().ok()?;
+        conv.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )
+        .ok()?;
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: tw as i32,
+                biHeight: -(th as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let hbmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        if bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            return None;
+        }
+        let stride = tw * 4;
+        let slice = std::slice::from_raw_parts_mut(bits as *mut u8, (stride * th) as usize);
+        if conv.CopyPixels(std::ptr::null(), stride, slice).is_err() {
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            return None;
+        }
+        Some((hbmp, tw as i32, th as i32))
+    }
+}
+
 /// Convert any shell HBITMAP into a clean top-down 32-bit premultiplied BGRA DIBSection
 /// so transparent icons/PNGs NEVER render with a black background box under AlphaBlend!
 fn normalize_shell_bitmap(src: HBITMAP, w: i32, h: i32) -> Option<(HBITMAP, i32, i32, bool)> {
@@ -814,6 +874,19 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
     let mut thumb_h = 0;
     let mut thumb_alpha = false;
 
+    // Fast header-only parse for print-shop files (TIFF, PSD/PSB, PDF, EPS, AI, CDR):
+    // never decodes full multi-GB rasters, reports physical cm/m print size, DPI, and CMYK/RGB immediately.
+    let print_meta = if !is_dir && !cloud && crate::files::print_meta::is_print_ext(&ext) {
+        crate::files::print_meta::parse(&path, &ext)
+    } else {
+        None
+    };
+    if let Some(pm) = &print_meta {
+        if let (Some(w), Some(h)) = (pm.width_px, pm.height_px) {
+            dims = Some((w, h));
+        }
+    }
+
     if mode == PaneMode::Icon {
         if let Some((b, w, h, a)) = load_shell_thumb(&path, max_thumb.min(128), true) {
             thumb = b;
@@ -822,8 +895,21 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
             thumb_alpha = a;
         }
     } else {
+        let is_print = crate::files::print_meta::is_print_ext(&ext);
+        let is_vec_print = crate::files::print_meta::is_vector_print_ext(&ext);
+        let embedded_preview = print_meta.as_ref().and_then(|pm| pm.embedded_thumb.as_deref());
+        let has_embedded = print_meta.as_ref().is_some_and(|pm| pm.has_embedded_preview);
+
         if cloud {
             // Only the thumbnail the provider keeps locally (below).
+        } else if let Some(emb) = embedded_preview {
+            // Decode only the compact embedded thumbnail from PSD/EPS/CDR headers (zero freeze even on GB files).
+            if let Some((b, w, h)) = load_wic_preview_bytes(emb, max_thumb) {
+                thumb = b;
+                thumb_w = w;
+                thumb_h = h;
+                thumb_alpha = true;
+            }
         } else if !is_dir && IMG_EXTS.contains(&ext.as_str()) {
             if !allow_heavy && file_len > MAX_AUTO_IMG_BYTES {
                 deferred_heavy = true;
@@ -836,16 +922,43 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
             }
         } else if !is_dir && TEXT_EXTS.contains(&ext.as_str()) {
             text_lines = read_text_lines(&path);
-        } else if !is_dir && DOC_EXTS.contains(&ext.as_str()) && !allow_heavy && file_len > MAX_AUTO_DOC_BYTES {
+        } else if !is_dir && (DOC_EXTS.contains(&ext.as_str()) || is_print) && !allow_heavy && file_len > MAX_AUTO_DOC_BYTES {
             deferred_heavy = true;
         }
 
         if thumb.0.is_null() && text_lines.is_empty() {
-            if let Some((b, w, h, a)) = load_shell_thumb(&path, max_thumb.min(256), deferred_heavy) {
+            // For EPS/AI/CDR: only request a shell thumbnail when an embedded preview exists or a handler app is installed.
+            let icon_only = deferred_heavy
+                || (is_vec_print && !has_embedded && !crate::files::print_meta::has_registered_app(&ext));
+            if let Some((b, w, h, a)) = load_shell_thumb(&path, max_thumb.min(256), icon_only) {
                 thumb = b;
                 thumb_w = w;
                 thumb_h = h;
                 thumb_alpha = a;
+            }
+        }
+    }
+
+    let mut facts = if is_dir || cloud { Vec::new() } else { file_facts(&path, &ext) };
+    if let Some(pm) = &print_meta {
+        if let (Some(wc), Some(hc)) = (pm.width_cm, pm.height_cm) {
+            facts.insert(0, ("Print size", crate::files::print_meta::format_physical_size(wc, hc)));
+        }
+        if let Some(dx) = pm.dpi_x {
+            let dy = pm.dpi_y.unwrap_or(dx);
+            let dpi_s = if (dx - dy).abs() < 1.0 {
+                format!("{} DPI", dx.round() as u32)
+            } else {
+                format!("{} \u{00D7} {} DPI", dx.round() as u32, dy.round() as u32)
+            };
+            facts.push(("Resolution", dpi_s));
+        }
+        if let Some(cm) = pm.color_mode {
+            facts.push(("Color mode", cm.to_string()));
+        }
+        if let Some(pg) = pm.pages {
+            if !facts.iter().any(|(k, _)| *k == "Pages") {
+                facts.push(("Pages", pg.to_string()));
             }
         }
     }
@@ -859,7 +972,7 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         modified,
         created,
         dims,
-        facts: if is_dir || cloud { Vec::new() } else { file_facts(&path, &ext) },
+        facts,
         cloud,
         space: (path_str.len() <= 3).then(|| crate::files::sidebar::query_drive_space(path_str)).flatten(),
         tags: crate::files::tags::list_tags()

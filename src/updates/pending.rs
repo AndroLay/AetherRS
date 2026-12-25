@@ -69,8 +69,12 @@ fn allow_shutdown() {
 }
 
 /// Restart or shut down and let Windows install the update on the way. Programs can still stop it for unsaved work.
-/// False = Windows refused; the caller uses the ordinary way.
+/// Never interrupts an active print job. False = refused; the caller uses the ordinary way.
 pub fn shut_down(restart: bool) -> bool {
+    if crate::printers::has_active_print_jobs() {
+        log("update restart deferred: active print job in progress");
+        return false;
+    }
     allow_shutdown();
     let flags = SHUTDOWN_FLAGS(SHUTDOWN_INSTALL_UPDATES.0 | if restart { SHUTDOWN_RESTART.0 } else { SHUTDOWN_POWEROFF.0 });
     let reason = SHUTDOWN_REASON(SHTDN_REASON_MAJOR_OPERATINGSYSTEM.0 | SHTDN_REASON_MINOR_UPGRADE.0 | SHTDN_REASON_FLAG_PLANNED.0);

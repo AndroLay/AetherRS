@@ -237,6 +237,7 @@ pub fn settings_reload() -> bool {
     }
     super::notch::notch_cfg_reset();
     super::notif_worker::apply_settings();
+    super::nightlight::reload_design_pause();
     super::personal::reload();
     super::pack::reload();
     if MODE.get() != old_mode {

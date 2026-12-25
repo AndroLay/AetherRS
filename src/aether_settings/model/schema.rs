@@ -1270,7 +1270,10 @@ fn all_pages() -> Vec<Page> {
                 live_choice(LiveChoiceId::Pc(PcChoice::RefreshRate), super::quick::rate_opts(), "Refresh rate", "Higher is smoother, lower saves battery").i('\u{E895}').g("Display"),
                 live_choice(LiveChoiceId::Pc(PcChoice::Orientation), super::quick::TURN_OPTS, "Orientation", "For a screen that stands or hangs").i('\u{E7AD}').g("Display"),
                 live_choice(LiveChoiceId::Pc(PcChoice::Project), super::quick::PROJECT_OPTS, "Second screen", "What a projector or another monitor shows").i('\u{E7F8}').g("Display"),
-                act(Act::NightLight, "Night light", "Warmer colors in the evening").i('\u{E708}').g("Display"),
+                act(Act::NightLight, "Night light", "Warmer colors in the evening (changes screen color accuracy)").i('\u{E708}').g("Display"),
+                t("nightlight", "pausedesign", "Pause Night light in design apps", "Keeps monitor colors accurate in CorelDRAW, Illustrator, Photoshop, Affinity, and other print apps", true)
+                    .i('\u{E790}')
+                    .g("Display"),
                 act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, text size, and HDR").i('\u{E7F4}').g("Display"),
                 item("", "", "Sound comes out of", "Speakers and headphones", Kind::OutList).i('\u{E7F5}').g("Sound output"),
                 live(LiveSwitch::Sound, "Sound", "Off mutes everything").i('\u{E767}').g("Sound"),

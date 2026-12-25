@@ -860,6 +860,20 @@ pub fn update_foreground(force: bool) {
     let has_fg = !fg.0.is_null();
     if has_fg {
         unsafe { center_stuck_system_dialog(fg) };
+        // Auto-pause Night Light for color-critical design/print apps only when foreground HWND changes.
+        static LAST_NL_FG: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+        let cur = fg.0 as isize;
+        if LAST_NL_FG.swap(cur, std::sync::atomic::Ordering::Relaxed) != cur {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+            let exe = if pid != 0 {
+                let p = super::compat::program_path(pid);
+                p.rsplit('\\').next().unwrap_or(&p).to_string()
+            } else {
+                String::new()
+            };
+            super::nightlight::on_foreground_exe(&exe);
+        }
     }
     // SAFETY: only reads window state and moves stuck system dialogs.
     unsafe { super::core_c4::sweep_dialogs_if_due() };

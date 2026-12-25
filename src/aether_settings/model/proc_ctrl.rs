@@ -437,7 +437,13 @@ pub fn run_action(a: Act) -> String {
             "Installing Windows updates".into()
         }
         Act::UpdRestart => {
-            if crate::updates::pending::shut_down(true) { "Restarting".into() } else { "Windows couldn't restart the PC. Use Start > Power.".into() }
+            if crate::printers::has_active_print_jobs() {
+                "A print job is in progress — wait until printing finishes before restarting".into()
+            } else if crate::updates::pending::shut_down(true) {
+                "Restarting".into()
+            } else {
+                "Windows couldn't restart the PC. Use Start > Power.".into()
+            }
         }
         Act::UpdInfo => String::new(),
         Act::UpdAppsCheck => {
@@ -1824,6 +1830,10 @@ pub fn spawn_background_auto_update() {
         let cur_v = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
         let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
         if lat_v > cur_v {
+            if crate::printers::has_active_print_jobs() {
+                crate::log::log("auto-update deferred: active print job in progress");
+                return;
+            }
             let act = aether_island_sdk::Activity::new("aether:update", "AetherRS", format!("Updating to {latest_tag}..."))
                 .subtitle("Downloading latest GitHub Release")
                 .transient_ms(6000);

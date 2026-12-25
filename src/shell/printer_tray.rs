@@ -24,6 +24,7 @@ pub static PRINTER_JOBS: AtomicU32 = AtomicU32::new(0);
 pub static PRINTER_PROBLEM: AtomicBool = AtomicBool::new(false);
 
 static WATCH_STARTED: AtomicBool = AtomicBool::new(false);
+static SLEEP_HELD: AtomicBool = AtomicBool::new(false);
 static KNOWN_USB: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static DEV_NOTIF_USB: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
 static DEV_NOTIF_PRN: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
@@ -76,23 +77,29 @@ pub fn tooltip() -> String {
 }
 
 /// Register event-driven device interface notifications + local print spooler watcher once the shell starts.
+/// The spooler watcher also runs in side-by-side mode purely to prevent Windows sleep while printing (Q36),
+/// while USB arrival notices and the taskbar printer icon stay active ONLY in `SHELL_MODE`.
 pub fn start(msg_wnd: HWND) {
-    if !SHELL_MODE.get() || msg_wnd.0.is_null() {
+    if msg_wnd.0.is_null() {
         return;
     }
-    register_dev_iface(msg_wnd, GUID_USB_DEVICE, &DEV_NOTIF_USB);
-    register_dev_iface(msg_wnd, GUID_PRINTER_DEV, &DEV_NOTIF_PRN);
+    if SHELL_MODE.get() {
+        register_dev_iface(msg_wnd, GUID_USB_DEVICE, &DEV_NOTIF_USB);
+        register_dev_iface(msg_wnd, GUID_PRINTER_DEV, &DEV_NOTIF_PRN);
+    }
 
-    // Seed baseline present USB devices on a background thread so already-plugged devices do not toast at startup.
     if !WATCH_STARTED.swap(true, Ordering::SeqCst) {
         let hwnd_raw = msg_wnd.0 as isize;
+        let shell_mode = SHELL_MODE.get();
         let _ = std::thread::Builder::new().name("aether-usb-seed".into()).spawn(move || {
-            let baseline: HashSet<String> = crate::printers::scan_present_usb_notables()
-                .into_iter()
-                .map(|(id, ..)| id)
-                .collect();
-            if let Ok(mut g) = KNOWN_USB.lock() {
-                *g = Some(baseline);
+            if shell_mode {
+                let baseline: HashSet<String> = crate::printers::scan_present_usb_notables()
+                    .into_iter()
+                    .map(|(id, ..)| id)
+                    .collect();
+                if let Ok(mut g) = KNOWN_USB.lock() {
+                    *g = Some(baseline);
+                }
             }
             refresh_spool_state(hwnd_raw);
         });
@@ -103,6 +110,7 @@ pub fn start(msg_wnd: HWND) {
 }
 
 pub fn stop() {
+    set_print_sleep_guard(false);
     for slot in [&DEV_NOTIF_USB, &DEV_NOTIF_PRN] {
         let raw = slot.get();
         if raw != 0 {
@@ -111,6 +119,25 @@ pub fn stop() {
             let _ = unsafe { UnregisterDeviceNotification(HDEVNOTIFY(raw as *mut std::ffi::c_void)) };
         }
     }
+}
+
+/// Prevent Windows from entering sleep while any print job is active; release immediately when the queue clears.
+fn set_print_sleep_guard(active: bool) {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    let prev = SLEEP_HELD.swap(active, Ordering::SeqCst);
+    if prev == active {
+        return;
+    }
+    let flags = if active { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+    // SAFETY: per-thread execution state hint; harmless if called from UI or spooler thread.
+    unsafe {
+        let _ = SetThreadExecutionState(flags);
+    }
+    crate::log::log(if active {
+        "print guard: keeping PC awake while print jobs are active"
+    } else {
+        "print guard: print queue cleared, normal sleep resumed"
+    });
 }
 
 fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
@@ -138,6 +165,7 @@ fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
 
 fn refresh_spool_state(msg_hwnd: isize) {
     let (jobs, prob) = crate::printers::summary();
+    set_print_sleep_guard(jobs > 0);
     let old_jobs = PRINTER_JOBS.swap(jobs, Ordering::Relaxed);
     let old_prob = PRINTER_PROBLEM.swap(prob.is_some(), Ordering::Relaxed);
     if (old_jobs == 0) != (jobs == 0) || old_prob != prob.is_some() || old_jobs != jobs {
