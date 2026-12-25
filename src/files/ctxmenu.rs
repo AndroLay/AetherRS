@@ -86,28 +86,50 @@ pub(crate) fn attach(sv: &IShellView, frame_hwnd: HWND) {
     attach_item_children(view_hwnd, frame_hwnd);
 }
 
-/// The one folder that is selected. A ZIP file counts as a file.
-fn selected_folder(sv: &IShellView) -> Option<windows::Win32::UI::Shell::IShellItem> {
-    use windows::Win32::System::SystemServices::{SFGAO_FLAGS, SFGAO_FOLDER, SFGAO_STREAM};
+/// The one folder that is selected (or focused when `require_selected == false`).
+/// ZIP archives (`SFGAO_STREAM`) and `.lnk` shortcuts (`SFGAO_LINK`) are excluded.
+fn selected_folder(sv: &IShellView, require_selected: bool) -> Option<windows::Win32::UI::Shell::IShellItem> {
+    use windows::Win32::System::SystemServices::{SFGAO_FLAGS, SFGAO_FOLDER, SFGAO_LINK, SFGAO_STREAM};
     // SAFETY: questions to the view and its items on their own thread.
     unsafe {
-        let sel = sv.cast::<IFolderView2>().ok()?.GetSelection(false).ok()?;
-        let it = (sel.GetCount().ok()? == 1).then(|| sel.GetItemAt(0).ok()).flatten()?;
-        let a = it.GetAttributes(SFGAO_FLAGS(SFGAO_FOLDER.0 | SFGAO_STREAM.0)).ok()?;
-        (a.0 & (SFGAO_FOLDER.0 | SFGAO_STREAM.0) == SFGAO_FOLDER.0).then_some(it)
+        let fv2 = sv.cast::<IFolderView2>().ok()?;
+        let selected = fv2
+            .GetSelection(false)
+            .ok()
+            .filter(|sel| sel.GetCount().unwrap_or(0) == 1)
+            .and_then(|sel| sel.GetItemAt(0).ok());
+        let it = if require_selected {
+            selected?
+        } else {
+            selected.or_else(|| {
+                let idx = fv2.GetFocusedItem().ok()?;
+                (idx >= 0)
+                    .then(|| fv2.GetItem::<windows::Win32::UI::Shell::IShellItem>(idx).ok())
+                    .flatten()
+            })?
+        };
+        let mask = SFGAO_FOLDER.0 | SFGAO_STREAM.0 | SFGAO_LINK.0;
+        let a = it.GetAttributes(SFGAO_FLAGS(mask)).ok()?;
+        (a.0 & mask == SFGAO_FOLDER.0).then_some(it)
     }
 }
 
-/// While a file is chosen for another app: a folder opens in this window. Windows would run the folder's own command,
-/// which opens it somewhere else. The view is left alone until its message is done. False = no folder is selected.
-pub(crate) fn ask_enter_folder(frame: HWND, sv: &IShellView) -> bool {
+/// Navigate an activated folder in the current window and tab instead of letting Windows execute
+/// `HKCU\Software\Classes\Folder\shell\open\command` (which spawns a new `aetherfiles.exe` window
+/// when `DelegateExecute` is cleared in AetherRS replace mode).
+fn ask_enter_folder_ex(frame: HWND, sv: &IShellView, require_selected: bool) -> bool {
     // SAFETY: a message to our own window.
-    crate::files::picker::active() && selected_folder(sv).is_some() && unsafe { PostMessageW(Some(frame), crate::files::state::MSG_ENTER_FOLDER, WPARAM(0), LPARAM(0)) }.is_ok()
+    selected_folder(sv, require_selected).is_some()
+        && unsafe { PostMessageW(Some(frame), crate::files::state::MSG_ENTER_FOLDER, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+pub(crate) fn ask_enter_folder(frame: HWND, sv: &IShellView) -> bool {
+    ask_enter_folder_ex(frame, sv, true)
 }
 
 pub(crate) fn enter_folder(frame: HWND) {
     let Some(sv) = fm_with_win(frame, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten() else { return };
-    let Some(it) = selected_folder(&sv) else { return };
+    let Some(it) = selected_folder(&sv, false) else { return };
     // SAFETY: the list belongs to us and is freed below.
     let Ok(pidl) = (unsafe { windows::Win32::UI::Shell::SHGetIDListFromObject(&it) }) else { return };
     fm_with_win(frame, |w| fm_active(w).map(|t| crate::files::app::fm_browse(t, pidl)));
@@ -160,7 +182,7 @@ pub(crate) fn try_activate_selected_file(frame_hwnd: HWND, require_selected: boo
     }
     let sv = fm_with_win(frame_hwnd, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten();
     let Some(sv) = sv else { return false };
-    if ask_enter_folder(frame_hwnd, &sv) {
+    if ask_enter_folder_ex(frame_hwnd, &sv, require_selected) {
         return true;
     }
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
@@ -221,9 +243,14 @@ unsafe extern "system" fn items_subclass(
             let _ = RemoveWindowSubclass(h, Some(items_subclass), uid);
         }
         WM_LBUTTONDBLCLK => {
-            let frame = HWND(ref_data as *mut c_void);
-            if try_activate_selected_file(frame, true) {
-                return LRESULT(0);
+            let alt = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0;
+            let ctrl = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL.0 as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            if !alt && !ctrl && !shift {
+                let frame = HWND(ref_data as *mut c_void);
+                if try_activate_selected_file(frame, true) {
+                    return LRESULT(0);
+                }
             }
         }
         WM_KEYDOWN => {
@@ -1678,6 +1705,8 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             } else if let Some(ref dp) = single_dir {
                 let s = dp.to_string_lossy().into_owned();
                 fm_with_win(frame_hwnd, |w| { let _ = crate::files::app::fm_navigate(w, &s); });
+                return true;
+            } else if ask_enter_folder(frame_hwnd, &sv) {
                 return true;
             }
             if let Ok(cm) = unsafe { psia.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) } {
