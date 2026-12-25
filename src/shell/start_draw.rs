@@ -643,7 +643,7 @@ pub fn start_key(vk: i32) -> bool {
             }
             ST_ALL_SELECTED.set(sel);
             let row_top = sel * step;
-            let mut scroll = ST_ALL_TGT.get();
+            let mut scroll = ST_ALL_TGT.get().round() as i32;
             if row_top < scroll {
                 scroll = row_top;
             } else if row_top + step > scroll + view {
@@ -707,34 +707,87 @@ pub fn start_key(vk: i32) -> bool {
 }
 
 // ---------------------------------------------------------------- smooth scrolling of "All apps"
-// ST_ALL_SCROLL = the position on screen (for drawing and hits); ST_ALL_TGT = where it is going. The timer
-// T_ALLSCROLL moves the position towards the target with an exponential easing, and also runs the list's entrance.
-static ST_ALL_TGT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+// ST_ALL_SCROLL = integer position (for hit-testing); ST_ALL_SCROLL_F = subpixel accumulator;
+// ST_ALL_TGT = target scroll offset. Driven by `aether_core::anim::beat()` at the display's native
+// refresh rate (60–240 Hz) with frame-rate-independent exponential smoothing (`FrameClock` + `exp_smooth`)
+// and reference-counted 1 ms timer boost only while moving.
+static ST_ALL_SCROLL_F: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static ST_ALL_TGT: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static ST_ALL_ENTER: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
-/// The whole entrance: 14 rows × 14 ms delay + 180 ms per row.
-const ALL_ENTER_MS: f32 = 380.0;
+static ST_ALL_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
+static ST_ALL_ANIM_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static ST_ALL_PERF: SyncCell<Cell<(u32, u64, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
+/// The whole entrance: 14 rows × 10 ms delay + 160 ms per row.
+const ALL_ENTER_MS: f32 = 300.0;
+
+pub fn all_apps_anim_active() -> bool {
+    ST_ALL_ANIM_ON.get()
+}
+
+fn all_anim_set(on: bool) {
+    let was = ST_ALL_ANIM_ON.get();
+    if on && !was {
+        ST_ALL_ANIM_ON.set(true);
+        ST_ALL_CLOCK.start();
+        aether_core::anim::boost_begin();
+        aether_core::anim::beat(MSG.get(), T_ALLSCROLL as usize);
+    } else if !on && was {
+        ST_ALL_ANIM_ON.set(false);
+        aether_core::anim::beat_end(MSG.get(), T_ALLSCROLL as usize);
+        aether_core::anim::boost_end();
+        let (frames, total_us, max_us) = ST_ALL_PERF.replace((0, 0, 0));
+        if frames >= 5 {
+            let avg_ms = (total_us as f64 / f64::from(frames)) / 1000.0;
+            let max_ms = max_us as f64 / 1000.0;
+            crate::log::log(&format!(
+                "start all-apps perf: {frames} frames, avg={avg_ms:.2}ms, max={max_ms:.2}ms, pace={}ms",
+                aether_core::anim::frame_ms()
+            ));
+        }
+    }
+}
 
 /// Progress of the entrance, 0..1 (1 = done).
 fn all_enter_k() -> f32 {
     match ST_ALL_ENTER.get() {
-        Some(t0) => (t0.elapsed().as_secs_f32() * 1000.0 / ALL_ENTER_MS).min(1.0),
+        Some(t0) => {
+            let dur = aether_core::anim::scale_ms(ALL_ENTER_MS);
+            if dur <= 0.0 { 1.0 } else { (t0.elapsed().as_secs_f32() * 1000.0 / dur).min(1.0) }
+        }
         None => 1.0,
     }
 }
 
 /// Scrolls smoothly to `t` (clamped to the valid range).
 pub fn all_scroll_to(t: i32) {
-    let t = t.clamp(0, st_all_apps_max_scroll());
-    ST_ALL_TGT.set(t);
-    if t != ST_ALL_SCROLL.get() {
-        set_timer(T_ALLSCROLL, 16);
+    let max_s = st_all_apps_max_scroll() as f32;
+    let tf = (t as f32).clamp(0.0, max_s);
+    ST_ALL_TGT.set(tf);
+    if !aether_core::anim::is_enabled() {
+        ST_ALL_SCROLL_F.set(tf);
+        ST_ALL_SCROLL.set(tf.round() as i32);
+        if !PAN.get().0.is_null() {
+            let _ = w12_invalidate(PAN.get(), None, false);
+        }
+        return;
+    }
+    if (tf - ST_ALL_SCROLL_F.get()).abs() > 0.25 {
+        let was_active = ST_ALL_ANIM_ON.get();
+        all_anim_set(true);
+        // Step immediately on the first input event to eliminate one full frame of input-to-render latency.
+        if !was_active {
+            all_apps_tick();
+        }
     }
 }
 
 /// Back to the top at once (no animation); position and target become the same.
 pub fn all_scroll_reset() {
+    all_anim_set(false);
+    ST_ALL_ENTER.set(None);
     ST_ALL_SCROLL.set(0);
-    ST_ALL_TGT.set(0);
+    ST_ALL_SCROLL_F.set(0.0);
+    ST_ALL_TGT.set(0.0);
 }
 
 /// Starts the list's entrance (when switching to "All apps").
@@ -742,37 +795,40 @@ fn all_enter_start() {
     all_scroll_reset();
     if aether_core::anim::is_enabled() {
         ST_ALL_ENTER.set(Some(std::time::Instant::now()));
-        set_timer(T_ALLSCROLL, 16);
+        all_anim_set(true);
     }
 }
 
-/// Timer T_ALLSCROLL.
+/// Timer T_ALLSCROLL: display-refresh-rate-aware exponential smoothing.
 pub fn all_apps_tick() {
     let open = PANEL_OPEN.get() == PN_START && ST_ALL_APPS_MODE.get() && !PAN.get().0.is_null();
     if !open {
-        kill_timer(T_ALLSCROLL);
+        all_anim_set(false);
         ST_ALL_ENTER.set(None);
         return;
     }
-    let cur = ST_ALL_SCROLL.get();
-    let tgt = ST_ALL_TGT.get().clamp(0, st_all_apps_max_scroll());
+    let dt_s = (ST_ALL_CLOCK.step() / 1000.0).clamp(0.001, 0.05);
+    let cur = ST_ALL_SCROLL_F.get();
+    let tgt = ST_ALL_TGT.get().clamp(0.0, st_all_apps_max_scroll() as f32);
     let diff = tgt - cur;
-    let next = if diff.abs() <= 1 || !aether_core::anim::is_enabled() {
+    let next = if diff.abs() <= 0.35 || !aether_core::anim::is_enabled() {
         tgt
     } else {
-        let stepv = ((diff as f32) * 0.28).round() as i32;
-        cur + if stepv == 0 { diff.signum() } else { stepv }
+        aether_core::anim::exp_smooth(cur, tgt, 16.0, dt_s)
     };
-    ST_ALL_SCROLL.set(next);
+    ST_ALL_SCROLL_F.set(next);
+    ST_ALL_SCROLL.set(next.round() as i32);
     let entering = all_enter_k() < 1.0;
-    if next == tgt && !entering {
-        kill_timer(T_ALLSCROLL);
+    if (next - tgt).abs() <= 0.35 && !entering {
+        ST_ALL_SCROLL_F.set(tgt);
+        ST_ALL_SCROLL.set(tgt.round() as i32);
         ST_ALL_ENTER.set(None);
+        all_anim_set(false);
     }
     let _ = w12_invalidate(PAN.get(), None, false);
 }
 
-/// Scrolls All apps: animated, 2 rows per wheel notch; a touchpad (small deltas) stays proportional.
+/// Scrolls All apps: animated, 2.5 rows per wheel notch; a touchpad (small deltas) stays proportional.
 pub fn start_wheel(delta: i32) {
     if !ST_ALL_APPS_MODE.get() || ST_Q_LEN.get() != 0 {
         return;
@@ -780,9 +836,13 @@ pub fn start_wheel(delta: i32) {
     st_all_apps_ensure();
     let row = ST_ALL_ROW_STEP.get();
     let step = if row > 0 { row } else { s(40.0) };
-    let moved = unsafe { MulDiv(delta, step * 2, WHEEL_DELTA as i32) };
-    // from the current target, so that several quick notches add up
-    let base = if ST_ALL_TGT.get() != ST_ALL_SCROLL.get() { ST_ALL_TGT.get() } else { ST_ALL_SCROLL.get() };
+    let moved = unsafe { MulDiv(delta, step * 5 / 2, WHEEL_DELTA as i32) };
+    // Accumulate from the current target so rapid wheel/touchpad flicks feel continuous like Settings.
+    let base = if (ST_ALL_TGT.get() - ST_ALL_SCROLL_F.get()).abs() > 0.5 {
+        ST_ALL_TGT.get().round() as i32
+    } else {
+        ST_ALL_SCROLL.get()
+    };
     ST_ALL_SELECTED.set(-1);
     all_scroll_to(base - moved);
 }
@@ -1345,8 +1405,8 @@ fn st_hit_icon_draw(hh: &StHit, x: f32, y: f32, sz: f32) {
     st_hit_icon_draw_a(hh, x, y, sz, 1.0);
 }
 
-/// Like `st_hit_icon_draw`, with opacity `a` (the entrance of All apps).
-fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
+/// Like `st_hit_icon_draw`, with opacity `a` (the entrance of All apps) and caller-chosen decode size `decode_px`.
+fn st_hit_icon_draw_sized(hh: &StHit, x: f32, y: f32, sz: f32, a: f32, decode_px: i32) {
     let p = PALETTE.borrow();
     if hh.kind == ST_HIT_CALC || hh.kind == ST_HIT_CMD {
         let g: u16 = if hh.kind == ST_HIT_CALC { 0xE8EF } else { 0xE756 };
@@ -1359,12 +1419,11 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
         .is_some_and(|ix| !ix.icon_tried);
     if hh.kind == ST_HIT_APP_INDEX && not_loaded {
         // On its way (icon_worker.rs): a soft square until then.
-        super::start::start_icon_want(hh.reference, s(56.0));
+        super::start::start_icon_want(hh.reference, decode_px);
         fill_rr(x, y, x + sz, y + sz, sz * 0.25, p.chip, a);
         return;
     }
-    // sharp enough for the 56 dip preview
-    let drawn = st_hit_icon_with(hh, s(56.0), |ic| {
+    let drawn = st_hit_icon_with(hh, decode_px, |ic| {
         if ic.src.is_some() {
             draw_icon_at(ic, x, y, sz, a);
             true
@@ -1378,6 +1437,11 @@ fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
         let scale = if hh.kind == ST_HIT_SETTING { 0.56 } else { 0.5 };
         glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sz * 0.5, y + sz * 0.5, sz * scale, col, a);
     }
+}
+
+/// Like `st_hit_icon_draw`, with opacity `a` at preview resolution (56 DIP).
+fn st_hit_icon_draw_a(hh: &StHit, x: f32, y: f32, sz: f32, a: f32) {
+    st_hit_icon_draw_sized(hh, x, y, sz, a, s(56.0));
 }
 
 /// adds " · <parent folder>" from the file's full path. Nothing is added for a path without '\'. The folder name is
@@ -1598,7 +1662,10 @@ fn start_query_draw(m: f32, top: f32, lx1: f32) {
 }
 
 /// "All apps", the letters at the right edge, then the Phone card, the footer and the power menu.
+/// Optimized for zero heap allocations per frame, 28-DIP lazy icon decode (matching 22-DIP draw size),
+/// aliased axis-aligned clip on software D2D, and subpixel refresh-rate-aware scrolling.
 fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top: f32, sec_y: f32, body_bot: f32, foot_t: f32) {
+    let perf_t0 = std::time::Instant::now();
     st_all_apps_ensure();
     let p = PALETTE.borrow();
     text("All apps", TF_SS.borrow().as_ref(), m, sec_y, lx1, sec_y + sf(18.0), p.sub, 1.0);
@@ -1624,53 +1691,54 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
         let note = if busy { "Loading app list\u{2026}" } else { "No apps found yet" };
         text(note, TF_S.borrow().as_ref(), m, list_top, list_right, list_top + sf(22.0), p.sub, 1.0);
     } else {
-        let scroll = ST_ALL_SCROLL.get();
+        let scroll_f = ST_ALL_SCROLL_F.get().clamp(0.0, st_all_apps_max_scroll() as f32);
+        let scroll = scroll_f.round() as i32;
         let step = ST_ALL_ROW_STEP.get();
         let range = w12_start_visible_items(n_apps, scroll, step, ST_ALL_VIEW_HEIGHT.get());
         let selected = ST_ALL_SELECTED.get();
-        // grouped by letter; the letter is on the left of the group's first row.
-        let group_of = |i: i32| -> char {
-            let r = ST_ALL_APPS.borrow().get(i as usize).copied();
-            let c = r.map(|r| st_first_lower(&st_all_app_name(r))).unwrap_or('\0');
-            if c.is_ascii_alphabetic() {
-                c.to_ascii_uppercase()
-            } else {
-                '#'
-            }
-        };
-        let mut prev = if range.first > 0 { group_of(range.first - 1) } else { '\0' };
-        // smooth scrolling leaves cut rows at the edges; clip them to the list.
         let clip = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
-            left: m - sf(2.0),
-            top: list_top,
-            right: list_right + sf(2.0),
-            bottom: list_bottom,
+            left: (m - sf(2.0)).floor(),
+            top: list_top.floor(),
+            right: (list_right + sf(2.0)).ceil(),
+            bottom: list_bottom.ceil(),
         };
         if let Some(rt) = RT.borrow().as_ref() {
+            // ALIASED clip on an integer-aligned rectangle avoids per-pixel AA coverage overhead on software D2D.
             unsafe {
-                rt.PushAxisAlignedClip(&clip, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+                rt.PushAxisAlignedClip(&clip, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED)
             };
         }
-        let enter_ms = all_enter_k() * ALL_ENTER_MS;
+        let enter_ms = all_enter_k() * aether_core::anim::scale_ms(ALL_ENTER_MS);
+        let entering = enter_ms < aether_core::anim::scale_ms(ALL_ENTER_MS);
+        let icon_decode_px = s(28.0);
+        let tf_ssc = TF_SSC.borrow();
+        let tf_s = TF_S.borrow();
+        let tf_glyph_md = TF_GLYPH_MD.borrow();
+        let all_refs = ST_ALL_APPS.borrow();
+        let all_meta = ST_ALL_META.borrow();
         for i in range.first..range.last {
-            // entrance: the rows appear one after the other, rising 18 dip while they fade in
-            let j = (i - range.first).min(14) as f32;
-            let kr = ((enter_ms - j * 14.0) / 180.0).clamp(0.0, 1.0);
-            let e = 1.0 - (1.0 - kr).powi(3);
-            let a = e;
-            let y = list_top + (i * step - scroll) as f32 + (1.0 - e) * sf(18.0);
-            let g = group_of(i);
-            let starts = g != prev;
-            prev = g;
+            let iu = i as usize;
+            let (Some(&rf), Some(&meta)) = (all_refs.get(iu), all_meta.get(iu)) else {
+                continue;
+            };
+            let (e, a) = if entering {
+                let j = (i - range.first).min(14) as f32;
+                let kr = ((enter_ms - j * 10.0) / 160.0).clamp(0.0, 1.0);
+                let ease = 1.0 - (1.0 - kr).powi(3);
+                (ease, ease)
+            } else {
+                (1.0, 1.0)
+            };
+            let y = list_top + (i as f32 * step as f32 - scroll_f) + (1.0 - e) * sf(14.0);
             if y + row_h <= list_top || y >= list_bottom || a <= 0.0 {
                 continue;
             }
-            if starts {
+            if meta.starts_group {
                 if i > 0 && y - sf(2.0) > list_top {
                     fill_rr(m + sf(30.0), y - sf(2.5), list_right - sf(8.0), y - sf(1.5), 0.0, p.sep, a);
                 }
                 fill_rr(m, y + sf(6.0), m + sf(24.0), y + sf(30.0), sf(8.0), p.chip, a);
-                text(&g.to_string(), TF_SSC.borrow().as_ref(), m, y + sf(6.0), m + sf(24.0), y + sf(30.0), p.accent, a);
+                text(meta.group, tf_ssc.as_ref(), m, y + sf(6.0), m + sf(24.0), y + sf(30.0), p.accent, a);
             }
             let x0 = m + sf(30.0);
             let x1 = list_right;
@@ -1681,10 +1749,6 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
             }
             // click boxes are clipped to the list, so that a cut row doesn't take clicks on the header or footer
             pan_hover(x0, y.max(list_top), x1, (y + row_h).min(list_bottom), sf(9.0), id);
-            let rf: StAllAppRef = match ST_ALL_APPS.borrow().get(i as usize) {
-                Some(r) => *r,
-                None => continue,
-            };
             if rf.kind == 0 {
                 let hit = StHit {
                     kind: ST_HIT_APP_INDEX,
@@ -1694,7 +1758,7 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
                     match_len: 0,
                     order: 0,
                 };
-                st_hit_icon_draw_a(&hit, x0 + sf(9.0), y + sf(7.0), sf(22.0), a);
+                st_hit_icon_draw_sized(&hit, x0 + sf(9.0), y + sf(7.0), sf(22.0), a, icon_decode_px);
             } else {
                 let drawn = {
                     let mut apps = APPS.borrow_mut();
@@ -1707,12 +1771,26 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
                     }
                 };
                 if !drawn {
-                    glyph(0xE71D, TF_GLYPH_MD.borrow().as_ref(), x0 + sf(20.0), y + sf(18.0), sf(11.0), p.sub, a);
+                    glyph(0xE71D, tf_glyph_md.as_ref(), x0 + sf(20.0), y + sf(18.0), sf(11.0), p.sub, a);
                 }
             }
-            let name = st_all_app_name(rf);
-            text(crate::lang::keep(&name), TF_S.borrow().as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
+            st_all_app_with_name(rf, |name| {
+                text(crate::lang::keep(name), tf_s.as_ref(), x0 + sf(42.0), y, x1 - sf(8.0), y + row_h, p.text, a);
+            });
         }
+        // Prefetch up to 2 icons just below the visible fold so scrolling down feels instant.
+        for i in range.last..(range.last + 2).min(n_apps) {
+            if let Some(&rf) = all_refs.get(i as usize) {
+                if rf.kind == 0 {
+                    super::start::start_icon_want(rf.reference, icon_decode_px);
+                }
+            }
+        }
+        drop(all_meta);
+        drop(all_refs);
+        drop(tf_glyph_md);
+        drop(tf_s);
+        drop(tf_ssc);
         if let Some(rt) = RT.borrow().as_ref() {
             unsafe { rt.PopAxisAlignedClip() };
         }
@@ -1720,16 +1798,22 @@ fn start_all_apps_draw(w: f32, h: f32, m: f32, lx1: f32, px0: f32, px1: f32, top
 
     let letter_h = (list_bottom - list_top) / 26.0;
     let letter_x = lx1 - strip_w;
-    for i in 0..26 {
+    let tf_xsc = TF_XSC.borrow();
+    for (i, &letter) in super::start::ALPHA_LABELS.iter().enumerate() {
         let y = list_top + i as f32 * letter_h;
-        pan_hover(letter_x, y, lx1, y + letter_h, sf(4.0), PAN_ID_START_ALPHA + i);
-        let letter = ((b'A' + i as u8) as char).to_string();
-        text(&letter, TF_XSC.borrow().as_ref(), letter_x, y, lx1, y + letter_h, p.sub, 1.0);
+        pan_hover(letter_x, y, lx1, y + letter_h, sf(4.0), PAN_ID_START_ALPHA + i as i32);
+        text(letter, tf_xsc.as_ref(), letter_x, y, lx1, y + letter_h, p.sub, 1.0);
     }
+    drop(tf_xsc);
     start_side_card(px0, top, px1, body_bot);
     start_footer(w, m, foot_t);
     if ST_POWER.get() != 0 {
         start_power_menu(w, h, m, foot_t);
+    }
+    if ST_ALL_ANIM_ON.get() {
+        let us = perf_t0.elapsed().as_micros() as u64;
+        let (f, tot, mx) = ST_ALL_PERF.get();
+        ST_ALL_PERF.set((f.saturating_add(1), tot.saturating_add(us), mx.max(us)));
     }
 }
 

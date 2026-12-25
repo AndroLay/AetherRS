@@ -109,8 +109,33 @@ pub struct StAppSearchFields {
     pub fields: Option<W12SearchFields>,
 }
 
+/// Precomputed display metadata for one All Apps row (zero heap allocations in the render loop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StAllRowMeta {
+    pub group: &'static str,
+    pub group_ch: char,
+    pub starts_group: bool,
+}
+
+pub const ALPHA_LABELS: [&str; 26] = [
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+];
+
+/// Map a lowercased leading character to its static group header (`"A"`..`"Z"` or `"#"`).
+pub fn st_group_label(c: char) -> (&'static str, char) {
+    if c.is_ascii_alphabetic() {
+        let up = c.to_ascii_uppercase();
+        let idx = (up as u8 - b'A') as usize;
+        (ALPHA_LABELS[idx], up)
+    } else {
+        ("#", '#')
+    }
+}
+
 // The state of Start and its search. Copy values are in a Cell; lists and strings in a RefCell.
 pub static ST_ALL_APPS: SyncCell<RefCell<Vec<StAllAppRef>>> = SyncCell::new(RefCell::new(Vec::new()));
+pub static ST_ALL_META: SyncCell<RefCell<Vec<StAllRowMeta>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_ALL_IDX_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static ST_ALL_N_APPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static ST_ALL_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -703,20 +728,22 @@ pub fn st_all_apps_invalidate() {
     ST_ALL_N_APPS.set(-1);
 }
 
+/// Zero-copy access to the display name of an All Apps row without cloning per frame.
+pub fn st_all_app_with_name<R>(r: StAllAppRef, f: impl FnOnce(&str) -> R) -> R {
+    if r.kind == 0 {
+        let idx = ST_IDX.borrow();
+        let s = idx.get(r.reference as usize).map_or("", |e| e.name.as_str());
+        f(s)
+    } else {
+        let apps = APPS.borrow();
+        let s = apps.get(r.reference as usize).map_or("", |a| a.name.as_str());
+        f(s)
+    }
+}
+
 /// The name of a row of all apps. Out of range → empty.
 pub fn st_all_app_name(r: StAllAppRef) -> String {
-    if r.kind == 0 {
-        ST_IDX
-            .borrow()
-            .get(r.reference as usize)
-            .map(|e| e.name.clone())
-            .unwrap_or_default()
-    } else {
-        APPS.borrow()
-            .get(r.reference as usize)
-            .map(|a| a.name.clone())
-            .unwrap_or_default()
-    }
+    st_all_app_with_name(r, str::to_string)
 }
 
 /// The first letter of the name in lower case, for sorting and jumping. Empty name → '\0'.
@@ -768,7 +795,19 @@ pub fn st_all_apps_ensure() {
             .then(a.1.reference.cmp(&b.1.reference))
     });
     let n = list.len();
-    *ST_ALL_APPS.borrow_mut() = list.into_iter().map(|(_, r)| r).collect();
+    let mut refs = Vec::with_capacity(n);
+    let mut meta = Vec::with_capacity(n);
+    let mut prev_ch = '\0';
+    for (key, r) in list {
+        let first = key.chars().next().unwrap_or('\0');
+        let (group, group_ch) = st_group_label(first);
+        let starts_group = group_ch != prev_ch;
+        prev_ch = group_ch;
+        refs.push(r);
+        meta.push(StAllRowMeta { group, group_ch, starts_group });
+    }
+    *ST_ALL_APPS.borrow_mut() = refs;
+    *ST_ALL_META.borrow_mut() = meta;
     ST_ALL_IDX_GEN.set(ST_IDX_GEN.get());
     ST_ALL_N_APPS.set(napps);
     if n == 0 {
@@ -849,24 +888,23 @@ pub fn st_all_apps_clamp_scroll() {
     ST_ALL_SCROLL.set(ST_ALL_SCROLL.get().clamp(0, max));
 }
 
-/// Goes to the first row that starts with `letter` (0 = a ... 25 = z). The binary search relies on the order made by
-/// `st_all_apps_ensure`.
+/// Goes to the first row that starts with `letter` (0 = a ... 25 = z). Uses precomputed `ST_ALL_META`
+/// for zero-allocation O(log N) lookup.
 pub fn start_all_apps_jump_to_letter(letter: i32) {
     st_all_apps_ensure();
     if !(0..=25).contains(&letter) {
         return;
     }
-    let names: Vec<char> = ST_ALL_APPS
-        .borrow()
-        .iter()
-        .map(|r| st_first_lower(&st_all_app_name(*r)))
-        .collect();
-    let n = names.len();
-    if n == 0 {
-        return;
-    }
-    let target = char::from(b'a' + letter as u8);
-    let lo = names.partition_point(|&c| c < target).min(n - 1);
+    let lo = {
+        let meta = ST_ALL_META.borrow();
+        let n = meta.len();
+        if n == 0 {
+            return;
+        }
+        let target = char::from(b'A' + letter as u8);
+        // '#' entries sort before 'A'..'Z' in ASCII order, matching `list.sort_by` on lowercased names.
+        meta.partition_point(|m| m.group_ch < target).min(n - 1)
+    };
     ST_ALL_SELECTED.set(lo as i32);
     // scroll smoothly to the letter instead of jumping
     super::start_draw::all_scroll_to(lo as i32 * st_all_row_step());
@@ -1503,7 +1541,11 @@ pub fn start_icon_arrived(id: &str, round: u32, src: Option<IWICBitmapSource>) {
         (e.icon_tried, e.icon_asked) = (true, false);
     }
     if PANEL_OPEN.get() == PN_START && !PAN.get().0.is_null() {
-        let _ = w12_invalidate(PAN.get(), None, false);
+        // While smooth scroll/entrance animation is already driving frames at monitor Hz, skip redundant
+        // invalidations so incoming async icons coalesce cleanly into the next animation frame.
+        if !(ST_ALL_APPS_MODE.get() && super::start_draw::all_apps_anim_active()) {
+            let _ = w12_invalidate(PAN.get(), None, false);
+        }
     }
 }
 
