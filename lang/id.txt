@@ -4403,3 +4403,6 @@ Plain = Polos
 Licenses = Lisensi
 What AetherRS is made with, and the terms of each part = Komponen yang dipakai AetherRS, dan ketentuan masing-masing
 The licenses could not be found. Install AetherRS again = Berkas lisensi tidak ditemukan. Pasang ulang AetherRS
+Start button = Tombol Start
+Four panes = Empat kotak
+AetherRS logo = Logo AetherRS

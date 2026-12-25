@@ -5,7 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Changed
-- **Start wears the logo of AetherRS**, and accounts in the calendar have plain signs of our own instead of drawings that resembled those of other companies.
+- **The Start button** can show the logo of AetherRS instead of the four panes. Accounts in the calendar have plain signs of our own.
 - **Licenses** of everything AetherRS is made with come with the installation; Settings > System opens them.
 
 ### Added

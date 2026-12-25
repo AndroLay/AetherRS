@@ -4403,3 +4403,6 @@ Plain = Simples
 Licenses = Licenças
 What AetherRS is made with, and the terms of each part = Do que o AetherRS é feito e os termos de cada parte
 The licenses could not be found. Install AetherRS again = As licenças não foram encontradas. Instale o AetherRS de novo
+Start button = Botão Iniciar
+Four panes = Quatro quadros
+AetherRS logo = Logotipo do AetherRS

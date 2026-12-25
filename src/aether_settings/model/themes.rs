@@ -84,6 +84,7 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "ncard_timer"),
     ("shell", "ncard_system"),
     ("shell", "sounds"),
+    ("shell", "barstart"),
 ];
 
 /// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar or in the notch itself.

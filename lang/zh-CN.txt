@@ -4403,3 +4403,6 @@ Plain = 朴素
 Licenses = 许可证
 What AetherRS is made with, and the terms of each part = AetherRS 所用的组件及其条款
 The licenses could not be found. Install AetherRS again = 找不到许可证。请重新安装 AetherRS
+Start button = “开始”按钮
+Four panes = 四格
+AetherRS logo = AetherRS 徽标

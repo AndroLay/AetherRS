@@ -366,6 +366,8 @@ pub static BAR_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_ALIGN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] allscreens`: the taskbar is on every screen (mirror.rs).
 pub static ALL_SCREENS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// `[shell] barstart`: what Start shows, 0 = four panes, 1 = the logo of AetherRS.
+pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// `[shell] applabels=1`: running apps show their name next to the icon.
 /// `[shell] barzoom`: how much an icon grows under the mouse. 0 not at all, 1 a little, 2 clearly.

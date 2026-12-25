@@ -1,8 +1,26 @@
 ﻿// ---------------------------------------------------------------- drawing
 
-/// Start wears the logo of AetherRS: the same four panes as the kite in the sky, each in one color, so that they stay
-/// clear at the size of a button.
+/// The sign of Start: four panes, as people look for it, or the logo of AetherRS (`[shell] barstart`).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
+    if super::state::BAR_START.get() == 1 { draw_kite(cx, cy, s) } else { draw_panes(cx, cy, s) }
+}
+
+/// Four panes on whole pixels, from light to deep blue.
+fn draw_panes(cx: f32, cy: f32, s: f32) {
+    let sz = (s * 0.88).round().max(12.0);
+    let gap = (sz * 0.095).round().max(1.5);
+    let pane = ((sz - gap) * 0.5).floor().max(4.0);
+    let total = pane * 2.0 + gap;
+    let (x0, y0) = ((cx - total * 0.5).round(), (cy - total * 0.5).round());
+    let rad = (pane * 0.14).clamp(0.8, 2.0);
+    for (i, c) in [rgba(76, 206, 255, 1.0), rgba(36, 178, 255, 1.0), rgba(18, 150, 245, 1.0), rgba(0, 120, 212, 1.0)].into_iter().enumerate() {
+        let (x, y) = (x0 + (i % 2) as f32 * (pane + gap), y0 + (i / 2) as f32 * (pane + gap));
+        fill_rr(x, y, x + pane, y + pane, rad, c, 1.0);
+    }
+}
+
+/// The same four panes as the kite in the sky, each in one color, so that they stay clear at the size of a button.
+fn draw_kite(cx: f32, cy: f32, s: f32) {
     use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
     use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1PathGeometry};
     /// Height of the panes in their own units, and the middle of them.
