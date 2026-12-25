@@ -516,6 +516,8 @@ pub struct CalcEngine {
     pub conv_kind: ConvKind,
     pub conv_from: usize,
     pub conv_to: usize,
+    /// USD per 1 unit of each currency in `ConvKind::Currency.units()` (updated from live/cached FX rates).
+    pub fx_rates: [f64; 12],
     // Date calculation
     pub date_add_mode: bool,
     pub date_from: SimpleDate,
@@ -545,13 +547,27 @@ pub fn fmt_num(v: f64) -> String {
     if abs != 0.0 && (abs >= 1e14 || abs < 1e-9) {
         return format!("{v:.8e}");
     }
-    let s = format!("{v:.12}");
+    // Snap to 12 significant digits so binary floating-point artifacts (e.g. 0.30000000000000004 or 999.9999999999999)
+    // round cleanly without truncating small unit conversions.
+    let exp = if abs == 0.0 { 0 } else { abs.log10().floor() as i32 };
+    let dec = (11 - exp).clamp(0, 12) as usize;
+    let s = format!("{v:.dec$}");
     if s.contains('.') {
         let trimmed = s.trim_end_matches('0').trim_end_matches('.');
         if trimmed == "-0" { "0".into() } else { trimmed.to_string() }
+    } else if s == "-0" {
+        "0".into()
     } else {
         s
     }
+}
+
+/// Extract the compact unit symbol from labels like `"Millimeters (mm)"` -> `"mm"`.
+pub fn unit_symbol(label: &str) -> &str {
+    label
+        .rsplit_once('(')
+        .and_then(|(_, s)| s.strip_suffix(')'))
+        .unwrap_or(label)
 }
 
 pub fn fmt_with_commas(s: &str) -> String {
@@ -609,6 +625,7 @@ impl CalcEngine {
             conv_kind: ConvKind::Length,
             conv_from: 4, // Meters
             conv_to: 5,   // Kilometers
+            fx_rates: super::fx::REFERENCE_USD_PER_UNIT,
             date_add_mode: false,
             date_from: today,
             date_to: today,
@@ -1073,11 +1090,14 @@ impl CalcEngine {
         }
     }
 
-    pub fn convert_result(&self) -> f64 {
-        let v = self.cur_val();
+    pub fn set_fx_rates(&mut self, rates: [f64; 12]) {
+        self.fx_rates = rates;
+    }
+
+    pub fn convert_value(&self, v: f64, from: usize, to: usize) -> f64 {
         let units = self.conv_kind.units();
-        let f = self.conv_from.min(units.len() - 1);
-        let t = self.conv_to.min(units.len() - 1);
+        let f = from.min(units.len() - 1);
+        let t = to.min(units.len() - 1);
         if self.conv_kind == ConvKind::Temperature {
             let c = match f {
                 0 => v,
@@ -1089,10 +1109,18 @@ impl CalcEngine {
                 1 => c * 9.0 / 5.0 + 32.0,
                 _ => c + 273.15,
             }
+        } else if self.conv_kind == ConvKind::Currency {
+            let rf = self.fx_rates.get(f).copied().unwrap_or(units[f].1);
+            let rt = self.fx_rates.get(t).copied().unwrap_or(units[t].1);
+            (v * rf) / rt
         } else {
             let base = v * units[f].1;
             base / units[t].1
         }
+    }
+
+    pub fn convert_result(&self) -> f64 {
+        self.convert_value(self.cur_val(), self.conv_from, self.conv_to)
     }
 
     pub fn graph_zoom(&mut self, factor: f64) {

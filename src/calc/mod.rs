@@ -4,6 +4,7 @@
 //! plus Copy/Paste (Ctrl+C/V + toolbar + context menu) and clickable inline-editable readout.
 
 pub mod engine;
+pub mod fx;
 pub mod keys;
 
 use std::cell::RefCell;
@@ -27,7 +28,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK,
-    VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT,
+    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT,
+    VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -38,6 +40,7 @@ use engine::{eval_graph_expr, CalcEngine, ConvKind, Mode, Op, Radix, SimpleDate}
 
 const CLASS: &str = "AetherRSCalc";
 const TIMER_TOAST: usize = 7;
+const WM_FX_DONE: u32 = WM_APP + 0x42;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -84,6 +87,9 @@ enum BtnAct {
     ConvFromMenu,
     ConvToMenu,
     ConvSwap,
+    PickUnit(usize),
+    CloseUnitPicker,
+    FxRefresh,
     // Date calc
     DateSubMode(bool),
     DateStep(u8, i32), // field id 0..8, delta
@@ -108,6 +114,13 @@ enum BtnStyle {
     Subtle,
 }
 
+#[derive(Clone, Copy)]
+struct UnitPicker {
+    is_to: bool,
+    scroll: f32,
+    max_scroll: f32,
+}
+
 struct AppState {
     hwnd: HWND,
     eng: CalcEngine,
@@ -119,9 +132,12 @@ struct AppState {
     nav_open: bool,
     nav_scroll: f32,
     nav_max_scroll: f32,
+    unit_picker: Option<UnitPicker>,
+    fx: fx::FxState,
+    fx_notify: bool,
     hist_open: bool,
-    hover: Option<usize>,
-    pressed: Option<usize>,
+    hover: Option<BtnAct>,
+    pressed: Option<BtnAct>,
     hits: Vec<(Rect, BtnAct)>,
     display_rect: Rect,
     display_text_left: f32,
@@ -381,10 +397,13 @@ impl AppState {
         let calc_w = if show_side_hist { self.w - 224.0 } else { self.w };
         let pad = 10.0;
 
+        let overlay_open = self.nav_open || self.unit_picker.is_some();
+        let main_hover = if overlay_open { None } else { self.hover };
+        let main_pressed = if overlay_open { None } else { self.pressed };
+
         // Top Windows 11 header bar: [☰] Mode Title    [Copy] [Paste] [History]
         let hb = Rect { left: pad, top: 8.0, right: pad + 34.0, bottom: 38.0 };
-        let hb_idx = hits.len();
-        if self.hover == Some(hb_idx) || self.nav_open {
+        if main_hover == Some(BtnAct::ToggleNav) || self.nav_open {
             c.fill(hb, 6.0, fn_hov);
         }
         c.text("\u{E700}", &f_ico, hb, text);
@@ -393,8 +412,7 @@ impl AppState {
         let mut right_edge = calc_w - pad;
         if supports_hist && !show_side_hist {
             let hr = Rect { left: right_edge - 32.0, top: 8.0, right: right_edge, bottom: 38.0 };
-            let hi = hits.len();
-            if self.hist_open || self.hover == Some(hi) {
+            if self.hist_open || main_hover == Some(BtnAct::ToggleHist) {
                 c.fill(hr, 6.0, fn_hov);
             }
             c.text("\u{E81C}", &f_ico, hr, text);
@@ -404,8 +422,7 @@ impl AppState {
         // Paste button
         if self.eng.mode != Mode::DateCalc {
             let pr = Rect { left: right_edge - 32.0, top: 8.0, right: right_edge, bottom: 38.0 };
-            let pi = hits.len();
-            if self.hover == Some(pi) {
+            if main_hover == Some(BtnAct::PasteVal) {
                 c.fill(pr, 6.0, fn_hov);
             }
             c.text("\u{E77F}", &f_ico, pr, text);
@@ -414,8 +431,7 @@ impl AppState {
         }
         // Copy button
         let cr = Rect { left: right_edge - 32.0, top: 8.0, right: right_edge, bottom: 38.0 };
-        let ci = hits.len();
-        if self.hover == Some(ci) {
+        if main_hover == Some(BtnAct::CopyVal) {
             c.fill(cr, 6.0, fn_hov);
         }
         c.text("\u{E8C8}", &f_ico, cr, text);
@@ -445,14 +461,11 @@ impl AppState {
             }
         }
 
-        // Helper to draw one button
-        let hover = self.hover;
-        let pressed = self.pressed;
+        // Helper to draw one button (isolated from overlay hover/pressed state)
         let accent = self.accent;
         let draw_btn = |hits: &mut Vec<(Rect, BtnAct)>, r: Rect, lbl: &str, style: BtnStyle, act: BtnAct, enabled: bool| {
-            let idx = hits.len();
-            let hov = enabled && hover == Some(idx);
-            let prs = enabled && pressed == Some(idx);
+            let hov = enabled && main_hover == Some(act);
+            let prs = enabled && main_pressed == Some(act);
             let bg = match style {
                 BtnStyle::Num => if prs { num_prs } else if hov { num_hov } else { num_bg },
                 BtnStyle::Func => if prs { fn_prs } else if hov { fn_hov } else { fn_bg },
@@ -505,37 +518,41 @@ impl AppState {
         match self.eng.mode {
             Mode::Converter => {
                 let units = self.eng.conv_kind.units();
-                let fu = units[self.eng.conv_from.min(units.len() - 1)].0;
-                let tu = units[self.eng.conv_to.min(units.len() - 1)].0;
+                let fi = self.eng.conv_from.min(units.len() - 1);
+                let ti = self.eng.conv_to.min(units.len() - 1);
+                let fu = units[fi].0;
+                let tu = units[ti].0;
                 let in_s = engine::fmt_with_commas(&self.eng.display);
                 let out_s = engine::fmt_with_commas(&engine::fmt_num(self.eng.convert_result()));
+                let is_fx = self.eng.conv_kind == ConvKind::Currency;
 
-                // Clickable editable input readout
-                let in_rect = Rect { left: pad, top: 46.0, right: calc_w - pad, bottom: 92.0 };
-                let in_idx = hits.len();
-                if self.edit_caret.is_some() {
-                    c.fill(in_rect, 6.0, card_bg);
-                    c.stroke(in_rect, 6.0, self.accent, 1.5);
-                } else if self.hover == Some(in_idx) {
+                // Source unit card
+                let from_card = Rect { left: pad, top: 44.0, right: calc_w - pad, bottom: 128.0 };
+                c.fill(from_card, 8.0, card_bg);
+                c.stroke(from_card, 8.0, if self.edit_caret.is_some() { self.accent } else { border }, if self.edit_caret.is_some() { 1.5 } else { 1.0 });
+                c.text("From", &f_sec, Rect { left: from_card.left + 10.0, top: from_card.top + 4.0, right: from_card.right - 80.0, bottom: from_card.top + 20.0 }, sub);
+
+                let in_rect = Rect { left: from_card.left + 6.0, top: from_card.top + 18.0, right: from_card.right - 6.0, bottom: from_card.top + 52.0 };
+                if main_hover == Some(BtnAct::ClickDisplay) && self.edit_caret.is_none() {
                     c.fill(in_rect, 6.0, fn_bg);
                 }
                 let in_font = if in_s.len() > 14 { &f_key } else { &f_med };
                 let in_tw = c.text_w(&in_s, in_font);
-                let in_tl = in_rect.left + 8.0;
+                let in_tl = in_rect.left + 6.0;
                 if self.edit_select_all && self.edit_caret.is_some() {
                     c.fill(
-                        Rect { left: in_tl - 2.0, top: in_rect.top + 7.0, right: (in_tl + in_tw + 2.0).min(in_rect.right - 6.0), bottom: in_rect.bottom - 7.0 },
+                        Rect { left: in_tl - 2.0, top: in_rect.top + 4.0, right: (in_tl + in_tw + 2.0).min(in_rect.right - 6.0), bottom: in_rect.bottom - 4.0 },
                         4.0,
                         Color { r: self.accent.r, g: self.accent.g, b: self.accent.b, a: 0.30 },
                     );
                 }
-                c.text(&in_s, in_font, Rect { left: in_tl, top: in_rect.top, right: in_rect.right - 8.0, bottom: in_rect.bottom }, text);
+                c.text(&in_s, in_font, Rect { left: in_tl, top: in_rect.top, right: in_rect.right - 6.0, bottom: in_rect.bottom }, text);
                 if let Some(pos) = self.edit_caret {
                     if !self.edit_select_all {
                         let fci = raw_pos_to_formatted(&in_s, pos);
                         let prefix: String = in_s.chars().take(fci).collect();
-                        let cx = (in_tl + c.text_w(&prefix, in_font)).min(in_rect.right - 8.0);
-                        c.fill(Rect { left: cx, top: in_rect.top + 8.0, right: cx + 2.0, bottom: in_rect.bottom - 8.0 }, 1.0, self.accent);
+                        let cx = (in_tl + c.text_w(&prefix, in_font)).min(in_rect.right - 6.0);
+                        c.fill(Rect { left: cx, top: in_rect.top + 5.0, right: cx + 2.0, bottom: in_rect.bottom - 5.0 }, 1.0, self.accent);
                     }
                 }
                 self.display_rect = in_rect;
@@ -543,27 +560,98 @@ impl AppState {
                 self.display_text_w = in_tw;
                 hits.push((in_rect, BtnAct::ClickDisplay));
 
-                draw_btn(&mut hits, Rect { left: pad, top: 96.0, right: calc_w - pad - 74.0, bottom: 126.0 }, &format!("{fu}  \u{25BE}"), BtnStyle::Func, BtnAct::ConvFromMenu, true);
-                draw_btn(&mut hits, Rect { left: calc_w - pad - 68.0, top: 96.0, right: calc_w - pad, bottom: 126.0 }, "Swap", BtnStyle::Func, BtnAct::ConvSwap, true);
+                // Source unit dropdown pill + Swap button
+                let from_btn = Rect { left: from_card.left + 8.0, top: from_card.bottom - 32.0, right: from_card.right - 74.0, bottom: from_card.bottom - 6.0 };
+                let from_hov = main_hover == Some(BtnAct::ConvFromMenu);
+                let from_prs = main_pressed == Some(BtnAct::ConvFromMenu);
+                c.fill(from_btn, 6.0, if from_prs { fn_prs } else if from_hov { fn_hov } else { fn_bg });
+                c.stroke(from_btn, 6.0, border, 1.0);
+                c.text(fu, &f_mode_l, Rect { left: from_btn.left + 10.0, top: from_btn.top, right: from_btn.right - 24.0, bottom: from_btn.bottom }, text);
+                c.text("\u{E70D}", &f_sub, Rect { left: from_btn.right - 22.0, top: from_btn.top + 1.0, right: from_btn.right - 6.0, bottom: from_btn.bottom }, sub);
+                hits.push((from_btn, BtnAct::ConvFromMenu));
 
-                // Converted output (click to copy)
-                let out_rect = Rect { left: pad, top: 138.0, right: calc_w - pad, bottom: 184.0 };
-                let out_idx = hits.len();
-                if self.hover == Some(out_idx) {
+                draw_btn(&mut hits, Rect { left: from_card.right - 68.0, top: from_card.bottom - 32.0, right: from_card.right - 8.0, bottom: from_card.bottom - 6.0 }, "\u{21C5}", BtnStyle::Func, BtnAct::ConvSwap, true);
+
+                // Target unit card
+                let to_card = Rect { left: pad, top: 134.0, right: calc_w - pad, bottom: 218.0 };
+                c.fill(to_card, 8.0, card_bg);
+                c.stroke(to_card, 8.0, border, 1.0);
+                c.text("To", &f_sec, Rect { left: to_card.left + 10.0, top: to_card.top + 4.0, right: to_card.right - 10.0, bottom: to_card.top + 20.0 }, sub);
+
+                let out_rect = Rect { left: to_card.left + 6.0, top: to_card.top + 18.0, right: to_card.right - 6.0, bottom: to_card.top + 52.0 };
+                if main_hover == Some(BtnAct::ClickConvOut) {
                     c.fill(out_rect, 6.0, fn_bg);
                 }
                 let out_font = if out_s.len() > 14 { &f_key } else { &f_med };
-                c.text(&out_s, out_font, Rect { left: out_rect.left + 8.0, top: out_rect.top, right: out_rect.right - 8.0, bottom: out_rect.bottom }, self.accent);
+                c.text(&out_s, out_font, Rect { left: out_rect.left + 6.0, top: out_rect.top, right: out_rect.right - 6.0, bottom: out_rect.bottom }, self.accent);
                 hits.push((out_rect, BtnAct::ClickConvOut));
 
-                draw_btn(&mut hits, Rect { left: pad, top: 188.0, right: calc_w - pad, bottom: 218.0 }, &format!("{tu}  \u{25BE}"), BtnStyle::Func, BtnAct::ConvToMenu, true);
+                let to_btn = Rect { left: to_card.left + 8.0, top: to_card.bottom - 32.0, right: to_card.right - 8.0, bottom: to_card.bottom - 6.0 };
+                let to_hov = main_hover == Some(BtnAct::ConvToMenu);
+                let to_prs = main_pressed == Some(BtnAct::ConvToMenu);
+                c.fill(to_btn, 6.0, if to_prs { fn_prs } else if to_hov { fn_hov } else { fn_bg });
+                c.stroke(to_btn, 6.0, border, 1.0);
+                c.text(tu, &f_mode_l, Rect { left: to_btn.left + 10.0, top: to_btn.top, right: to_btn.right - 24.0, bottom: to_btn.bottom }, text);
+                c.text("\u{E70D}", &f_sub, Rect { left: to_btn.right - 22.0, top: to_btn.top + 1.0, right: to_btn.right - 6.0, bottom: to_btn.bottom }, sub);
+                hits.push((to_btn, BtnAct::ConvToMenu));
 
-                if self.eng.conv_kind == ConvKind::Currency {
-                    c.text("Offline reference rates (click result to copy)", &f_sub, Rect { left: pad + 4.0, top: 222.0, right: calc_w - pad, bottom: 238.0 }, sub);
-                }
+                // Unit ratio line & Currency status bar (live/offline badge + timestamp + source + refresh)
+                let sym_f = engine::unit_symbol(fu);
+                let sym_t = engine::unit_symbol(tu);
+                let one_val = engine::fmt_with_commas(&engine::fmt_num(self.eng.convert_value(1.0, fi, ti)));
+                let ratio = format!("1 {sym_f} = {one_val} {sym_t}");
+
+                let grid_top = if is_fx {
+                    let ref_btn = Rect { left: calc_w - pad - 28.0, top: 222.0, right: calc_w - pad, bottom: 248.0 };
+                    let ref_hov = main_hover == Some(BtnAct::FxRefresh);
+                    if ref_hov {
+                        c.fill(ref_btn, 6.0, fn_hov);
+                    }
+                    c.text("\u{E72C}", &f_ico, ref_btn, if self.fx.fetching { self.accent } else { text });
+                    if !self.fx.fetching {
+                        hits.push((ref_btn, BtnAct::FxRefresh));
+                    }
+
+                    {
+                        let _raw = crate::lang::raw();
+                        c.text(&ratio, &f_sec, Rect { left: pad + 4.0, top: 222.0, right: ref_btn.left - 6.0, bottom: 238.0 }, text);
+                    }
+                    let (status_s, status_col) = if self.fx.fetching {
+                        ("Updating rates\u{2026}".to_string(), self.accent)
+                    } else if self.fx.live && self.fx.has_saved() {
+                        let base = crate::lang::tr("Updated {}").replace("{}", &self.fx.updated);
+                        if self.fx.source.is_empty() {
+                            (base, sub)
+                        } else {
+                            let src = crate::lang::tr("Source: {}").replace("{}", &self.fx.source);
+                            (format!("{base} \u{00B7} {src}"), sub)
+                        }
+                    } else if self.fx.has_saved() {
+                        let base = crate::lang::tr("Offline \u{00B7} Updated {}").replace("{}", &self.fx.updated);
+                        let warn = if dark { rgba(242, 196, 108, 1.0) } else { rgba(176, 104, 16, 1.0) };
+                        if self.fx.source.is_empty() {
+                            (base, warn)
+                        } else {
+                            (format!("{base} \u{00B7} {}", self.fx.source), warn)
+                        }
+                    } else {
+                        let warn = if dark { rgba(242, 196, 108, 1.0) } else { rgba(176, 104, 16, 1.0) };
+                        (crate::lang::tr("Offline \u{00B7} Reference rates").into_owned(), warn)
+                    };
+                    {
+                        let _raw = crate::lang::raw();
+                        c.text(&status_s, &f_sub, Rect { left: pad + 4.0, top: 238.0, right: ref_btn.left - 6.0, bottom: 254.0 }, status_col);
+                    }
+                    260.0
+                } else {
+                    {
+                        let _raw = crate::lang::raw();
+                        c.text(&ratio, &f_sub, Rect { left: pad + 4.0, top: 222.0, right: calc_w - pad, bottom: 238.0 }, sub);
+                    }
+                    244.0
+                };
 
                 // Numeric keypad
-                let grid_top = if self.eng.conv_kind == ConvKind::Currency { 242.0 } else { 230.0 };
                 let grid_h = (self.h - grid_top - pad).max(140.0);
                 let rows: [[(&str, BtnStyle, BtnAct); 4]; 4] = [
                     [("7", BtnStyle::Num, BtnAct::Digit('7')), ("8", BtnStyle::Num, BtnAct::Digit('8')), ("9", BtnStyle::Num, BtnAct::Digit('9')), ("\u{232B}", BtnStyle::Func, BtnAct::Back)],
@@ -635,8 +723,7 @@ impl AppState {
                     draw_date_card(214.0, "To", self.eng.date_to, 3, true);
                     let (summary, days) = SimpleDate::diff_summary(self.eng.date_from, self.eng.date_to);
                     let res_card = Rect { left: pad, top: 342.0, right: calc_w - pad, bottom: (self.h - pad).max(450.0) };
-                    let ridx = hits.len();
-                    c.fill(res_card, 8.0, if self.hover == Some(ridx) { fn_hov } else { card_bg });
+                    c.fill(res_card, 8.0, if main_hover == Some(BtnAct::DateCopyResult) { fn_hov } else { card_bg });
                     c.stroke(res_card, 8.0, border, 1.0);
                     c.text("Difference", &f_sec, Rect { left: res_card.left + 14.0, top: res_card.top + 12.0, right: res_card.right - 14.0, bottom: res_card.top + 30.0 }, sub);
                     let sum_font = if summary.len() > 26 { &f_key } else { &f_med };
@@ -681,8 +768,7 @@ impl AppState {
                     }
                     let res = self.eng.date_add_result();
                     let res_card = Rect { left: pad, top: 356.0, right: calc_w - pad, bottom: (self.h - pad).max(450.0) };
-                    let ridx = hits.len();
-                    c.fill(res_card, 8.0, if self.hover == Some(ridx) { fn_hov } else { card_bg });
+                    c.fill(res_card, 8.0, if main_hover == Some(BtnAct::DateCopyResult) { fn_hov } else { card_bg });
                     c.stroke(res_card, 8.0, border, 1.0);
                     c.text("Date", &f_sec, Rect { left: res_card.left + 14.0, top: res_card.top + 12.0, right: res_card.right - 14.0, bottom: res_card.top + 30.0 }, sub);
                     c.text(&res.fmt_long(), &f_title, Rect { left: res_card.left + 14.0, top: res_card.top + 38.0, right: res_card.right - 14.0, bottom: res_card.top + 74.0 }, self.accent);
@@ -856,11 +942,10 @@ impl AppState {
                 c.text(&self.eng.expr, &f_expr, Rect { left: (calc_w - pad - ew).max(pad), top: 44.0, right: calc_w - pad, bottom: 64.0 }, sub);
 
                 let disp_rect = Rect { left: pad, top: 66.0, right: calc_w - pad, bottom: 122.0 };
-                let d_idx = hits.len();
                 if self.edit_caret.is_some() {
                     c.fill(disp_rect, 6.0, card_bg);
                     c.stroke(disp_rect, 6.0, self.accent, 1.5);
-                } else if self.hover == Some(d_idx) {
+                } else if main_hover == Some(BtnAct::ClickDisplay) {
                     c.fill(disp_rect, 6.0, fn_bg);
                 }
                 let big_font = if disp.len() > 14 { &f_med } else { &f_big };
@@ -894,8 +979,7 @@ impl AppState {
                         let y = 126.0 + i as f32 * 23.0;
                         let r = Rect { left: pad, top: y, right: calc_w - pad, bottom: y + 21.0 };
                         let active = self.eng.radix == *rad;
-                        let ridx = hits.len();
-                        if self.hover == Some(ridx) {
+                        if main_hover == Some(BtnAct::Radix(*rad)) {
                             c.fill(r, 4.0, fn_bg);
                         }
                         if active {
@@ -1106,8 +1190,7 @@ impl AppState {
                         break;
                     }
                     let ir = Rect { left: hr.left + 8.0, top: hy, right: hr.right - 8.0, bottom: hy + 44.0 };
-                    let idx = hits.len();
-                    if self.hover == Some(idx) {
+                    if main_hover == Some(BtnAct::HistItem(i)) {
                         c.fill(ir, 5.0, fn_hov);
                     }
                     c.text(e, &f_sub, Rect { left: ir.left + 8.0, top: ir.top + 4.0, right: ir.right - 8.0, bottom: ir.top + 20.0 }, sub);
@@ -1118,7 +1201,7 @@ impl AppState {
             }
         }
 
-        // Windows 11 Hamburger NavigationView Flyout Drawer (rendered on top)
+        // Windows 11 Hamburger NavigationView Flyout Drawer (rendered on top; own isolated hover/hit layer)
         if self.nav_open {
             hits.clear();
             let dw = 252.0f32.min(self.w - 36.0);
@@ -1133,12 +1216,11 @@ impl AppState {
 
             // Close / hamburger button inside drawer header
             let dhb = Rect { left: pad, top: 8.0, right: pad + 34.0, bottom: 38.0 };
-            let dhb_idx = hits.len();
-            if self.hover == Some(dhb_idx) {
+            if self.hover == Some(BtnAct::ToggleNav) {
                 c.fill(dhb, 6.0, fn_hov);
             }
             c.text("\u{E700}", &f_ico, dhb, text);
-            hits.push((dhb, BtnAct::CloseNav));
+            hits.push((dhb, BtnAct::ToggleNav));
 
             let list_rect = Rect { left: 0.0, top: 44.0, right: dw - 2.0, bottom: self.h - 6.0 };
             let list_h = (list_rect.bottom - list_rect.top).max(1.0);
@@ -1153,21 +1235,28 @@ impl AppState {
             y += 24.0;
             for &m in Mode::all_calc() {
                 let r = Rect { left: 8.0, top: y, right: dw - 10.0, bottom: y + 32.0 };
+                let act = BtnAct::Mode(m);
                 let active = self.eng.mode == m;
-                let idx = hits.len();
-                let hov = self.hover == Some(idx);
-                if active {
+                let hov = self.hover == Some(act);
+                let prs = self.pressed == Some(act);
+                if prs {
+                    c.fill(r, 6.0, fn_prs);
+                } else if active && hov {
+                    c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.13) } else { rgba(0, 0, 0, 0.10) });
+                } else if active {
                     c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.06) });
-                    c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
                 } else if hov {
                     c.fill(r, 6.0, fn_hov);
+                }
+                if active {
+                    c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
                 }
                 c.text(m.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top, right: r.left + 34.0, bottom: r.bottom }, if active { self.accent } else { text });
                 c.text(m.label(), &f_mode_l, Rect { left: r.left + 38.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
                 if r.bottom > list_rect.top && r.top < list_rect.bottom {
                     hits.push((
                         Rect { left: r.left, top: r.top.max(list_rect.top), right: r.right, bottom: r.bottom.min(list_rect.bottom) },
-                        BtnAct::Mode(m),
+                        act,
                     ));
                 }
                 y += 36.0;
@@ -1179,21 +1268,28 @@ impl AppState {
             y += 24.0;
             for &k in ConvKind::all() {
                 let r = Rect { left: 8.0, top: y, right: dw - 10.0, bottom: y + 32.0 };
+                let act = BtnAct::ConvMode(k);
                 let active = self.eng.mode == Mode::Converter && self.eng.conv_kind == k;
-                let idx = hits.len();
-                let hov = self.hover == Some(idx);
-                if active {
+                let hov = self.hover == Some(act);
+                let prs = self.pressed == Some(act);
+                if prs {
+                    c.fill(r, 6.0, fn_prs);
+                } else if active && hov {
+                    c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.13) } else { rgba(0, 0, 0, 0.10) });
+                } else if active {
                     c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.06) });
-                    c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
                 } else if hov {
                     c.fill(r, 6.0, fn_hov);
+                }
+                if active {
+                    c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
                 }
                 c.text(k.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top, right: r.left + 34.0, bottom: r.bottom }, if active { self.accent } else { text });
                 c.text(k.label(), &f_mode_l, Rect { left: r.left + 38.0, top: r.top, right: r.right - 8.0, bottom: r.bottom }, text);
                 if r.bottom > list_rect.top && r.top < list_rect.bottom {
                     hits.push((
                         Rect { left: r.left, top: r.top.max(list_rect.top), right: r.right, bottom: r.bottom.min(list_rect.bottom) },
-                        BtnAct::ConvMode(k),
+                        act,
                     ));
                 }
                 y += 36.0;
@@ -1207,42 +1303,127 @@ impl AppState {
                 let ty = list_rect.top + (self.nav_scroll / self.nav_max_scroll) * (list_h - th);
                 c.fill(Rect { left: dw - 6.0, top: ty, right: dw - 2.5, bottom: ty + th }, 2.0, sub);
             }
+        } else if let Some(mut picker) = self.unit_picker {
+            // Modern in-app Unit Picker overlay (replaces native Win32 TrackPopupMenu)
+            hits.clear();
+            let full = Rect { left: 0.0, top: 0.0, right: self.w, bottom: self.h };
+            c.fill(full, 0.0, rgba(0, 0, 0, if dark { 0.42 } else { 0.20 }));
+            hits.push((full, BtnAct::CloseUnitPicker));
+
+            let units = self.eng.conv_kind.units();
+            let cur = if picker.is_to { self.eng.conv_to } else { self.eng.conv_from };
+            let other = if picker.is_to { self.eng.conv_from } else { self.eng.conv_to };
+            let card_w = (self.w - 32.0).clamp(240.0, 340.0);
+            let row_h = 38.0;
+            let max_list_h = (self.h - 120.0).max(160.0);
+            let content_h = units.len() as f32 * row_h + 8.0;
+            let list_h = content_h.min(max_list_h);
+            let card_h = 46.0 + list_h + 8.0;
+            let card_l = (self.w - card_w) * 0.5;
+            let card_t = ((self.h - card_h) * 0.5).max(20.0);
+            let card = Rect { left: card_l, top: card_t, right: card_l + card_w, bottom: card_t + card_h };
+
+            c.fill(card, 10.0, if dark { rgba(36, 37, 43, 0.98) } else { rgba(250, 251, 254, 0.99) });
+            c.stroke(card, 10.0, border, 1.0);
+            // Swallow clicks on the card background so only clicking outside dismisses the picker.
+            hits.push((card, BtnAct::PickUnit(cur)));
+
+            let hdr_title = if picker.is_to { "To unit" } else { "From unit" };
+            let title_s = format!("{} \u{00B7} {}", crate::lang::tr(hdr_title), crate::lang::tr(self.eng.conv_kind.label()));
+            {
+                let _raw = crate::lang::raw();
+                c.text(&title_s, &f_mode, Rect { left: card.left + 14.0, top: card.top + 8.0, right: card.right - 40.0, bottom: card.top + 38.0 }, text);
+            }
+            let close_r = Rect { left: card.right - 36.0, top: card.top + 8.0, right: card.right - 8.0, bottom: card.top + 36.0 };
+            if self.hover == Some(BtnAct::CloseUnitPicker) {
+                c.fill(close_r, 6.0, fn_hov);
+            }
+            c.text("\u{E711}", &f_sub, close_r, sub);
+            hits.push((close_r, BtnAct::CloseUnitPicker));
+            c.line(card.left + 10.0, card.top + 42.0, card.right - 10.0, card.top + 42.0, border, 1.0);
+
+            let list_rect = Rect { left: card.left + 4.0, top: card.top + 46.0, right: card.right - 4.0, bottom: card.bottom - 6.0 };
+            picker.max_scroll = (content_h - (list_rect.bottom - list_rect.top)).max(0.0);
+            picker.scroll = picker.scroll.clamp(0.0, picker.max_scroll);
+            self.unit_picker = Some(picker);
+
+            c.set_clip(Some(list_rect));
+            let mut y = list_rect.top + 4.0 - picker.scroll;
+            let other_sym = engine::unit_symbol(units[other.min(units.len() - 1)].0);
+            for (i, &(uname, _)) in units.iter().enumerate() {
+                let r = Rect { left: list_rect.left + 6.0, top: y, right: list_rect.right - 10.0, bottom: y + row_h - 4.0 };
+                let act = BtnAct::PickUnit(i);
+                let active = i == cur;
+                let hov = self.hover == Some(act);
+                let prs = self.pressed == Some(act);
+                if prs {
+                    c.fill(r, 6.0, fn_prs);
+                } else if active && hov {
+                    c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.14) } else { rgba(0, 0, 0, 0.10) });
+                } else if active {
+                    c.fill(r, 6.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.06) });
+                } else if hov {
+                    c.fill(r, 6.0, fn_hov);
+                }
+                if active {
+                    c.fill(Rect { left: r.left + 2.0, top: r.top + 7.0, right: r.left + 5.0, bottom: r.bottom - 7.0 }, 1.5, self.accent);
+                }
+                c.text(uname, &f_mode_l, Rect { left: r.left + 12.0, top: r.top, right: r.right - 88.0, bottom: r.bottom }, if active { self.accent } else { text });
+                let preview_v = if picker.is_to {
+                    self.eng.convert_value(1.0, other, i)
+                } else {
+                    self.eng.convert_value(1.0, i, other)
+                };
+                let pv_s = if picker.is_to {
+                    format!("{} {}", engine::fmt_with_commas(&engine::fmt_num(preview_v)), engine::unit_symbol(uname))
+                } else {
+                    format!("{} {other_sym}", engine::fmt_with_commas(&engine::fmt_num(preview_v)))
+                };
+                {
+                    let _raw = crate::lang::raw();
+                    let pw = c.text_w(&pv_s, &f_sub).min(82.0);
+                    c.text(&pv_s, &f_sub, Rect { left: r.right - pw - 8.0, top: r.top + 2.0, right: r.right - 8.0, bottom: r.bottom }, sub);
+                }
+                if r.bottom > list_rect.top && r.top < list_rect.bottom {
+                    hits.push((
+                        Rect { left: r.left, top: r.top.max(list_rect.top), right: r.right, bottom: r.bottom.min(list_rect.bottom) },
+                        act,
+                    ));
+                }
+                y += row_h;
+            }
+            c.set_clip(None);
+
+            if picker.max_scroll > 0.0 {
+                let lh = (list_rect.bottom - list_rect.top).max(1.0);
+                let frac = (lh / content_h).clamp(0.15, 1.0);
+                let th = (lh * frac).max(24.0);
+                let ty = list_rect.top + (picker.scroll / picker.max_scroll) * (lh - th);
+                c.fill(Rect { left: card.right - 7.0, top: ty, right: card.right - 3.5, bottom: ty + th }, 2.0, sub);
+            }
         }
 
         self.hits = hits;
     }
 
-    fn show_unit_menu(&mut self, is_to: bool) {
-        let units = self.eng.conv_kind.units();
-        let cur = if is_to { self.eng.conv_to } else { self.eng.conv_from };
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            for (i, &(name, _)) in units.iter().enumerate() {
-                let w = to_wide_z(name);
-                let flags = MF_STRING | if i == cur { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
-                let _ = crate::lang::AppendMenuW(menu, flags, i + 1, pcw(&w));
-            }
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let cmd = TrackPopupMenu(
-                menu,
-                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                pt.x,
-                pt.y,
-                Some(0),
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            if cmd.0 > 0 {
-                let idx = (cmd.0 as usize - 1).min(units.len() - 1);
-                if is_to {
-                    self.eng.conv_to = idx;
-                } else {
-                    self.eng.conv_from = idx;
-                }
-            }
+    fn maybe_refresh_fx(&mut self, force: bool) {
+        if self.fx.fetching {
+            return;
         }
+        if !force && self.fx.live && !self.fx.is_stale() {
+            return;
+        }
+        self.fx.fetching = true;
+        self.fx_notify = force;
+        fx::fetch_async(self.hwnd, WM_FX_DONE);
+    }
+
+    fn open_unit_picker(&mut self, is_to: bool) {
+        let cur = if is_to { self.eng.conv_to } else { self.eng.conv_from };
+        let initial_scroll = ((cur as f32) * 38.0 - 76.0).max(0.0);
+        self.unit_picker = Some(UnitPicker { is_to, scroll: initial_scroll, max_scroll: 0.0 });
+        self.hover = None;
+        self.pressed = None;
     }
 
     fn show_display_context_menu(&mut self) {
@@ -1365,7 +1546,10 @@ impl AppState {
             BtnAct::Mode(m) => {
                 self.eng.mode = m;
                 self.nav_open = false;
+                self.unit_picker = None;
                 self.hist_open = false;
+                self.hover = None;
+                self.pressed = None;
                 if m == Mode::Programmer {
                     self.eng.prog_val = self.eng.word_size.mask_signed(self.eng.cur_val() as i64);
                 }
@@ -1376,14 +1560,29 @@ impl AppState {
                 self.eng.conv_from = 0;
                 self.eng.conv_to = 1.min(k.units().len().saturating_sub(1));
                 self.nav_open = false;
+                self.unit_picker = None;
                 self.hist_open = false;
+                self.hover = None;
+                self.pressed = None;
+                if k == ConvKind::Currency {
+                    self.maybe_refresh_fx(false);
+                }
             }
             BtnAct::Radix(r) => {
                 self.eng.radix = r;
                 self.eng.fresh_input = true;
             }
-            BtnAct::ToggleNav => self.nav_open = !self.nav_open,
-            BtnAct::CloseNav => self.nav_open = false,
+            BtnAct::ToggleNav => {
+                self.nav_open = !self.nav_open;
+                self.unit_picker = None;
+                self.hover = None;
+                self.pressed = None;
+            }
+            BtnAct::CloseNav => {
+                self.nav_open = false;
+                self.hover = None;
+                self.pressed = None;
+            }
             BtnAct::ToggleHist => self.hist_open = !self.hist_open,
             BtnAct::ClearHist => self.eng.history.clear(),
             BtnAct::HistItem(i) => {
@@ -1412,8 +1611,26 @@ impl AppState {
                 copy_text_to_clipboard(self.hwnd, &v);
                 self.show_toast("Copied");
             }
-            BtnAct::ConvFromMenu => self.show_unit_menu(false),
-            BtnAct::ConvToMenu => self.show_unit_menu(true),
+            BtnAct::ConvFromMenu => self.open_unit_picker(false),
+            BtnAct::ConvToMenu => self.open_unit_picker(true),
+            BtnAct::PickUnit(idx) => {
+                if let Some(picker) = self.unit_picker.take() {
+                    let max_i = self.eng.conv_kind.units().len().saturating_sub(1);
+                    if picker.is_to {
+                        self.eng.conv_to = idx.min(max_i);
+                    } else {
+                        self.eng.conv_from = idx.min(max_i);
+                    }
+                    self.hover = None;
+                    self.pressed = None;
+                }
+            }
+            BtnAct::CloseUnitPicker => {
+                self.unit_picker = None;
+                self.hover = None;
+                self.pressed = None;
+            }
+            BtnAct::FxRefresh => self.maybe_refresh_fx(true),
             BtnAct::ConvSwap => std::mem::swap(&mut self.eng.conv_from, &mut self.eng.conv_to),
             BtnAct::DateSubMode(add) => self.eng.date_add_mode = add,
             BtnAct::DateAddOp(add) => self.eng.date_add_op = add,
@@ -1454,10 +1671,10 @@ impl AppState {
         }
     }
 
-    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
-        for (i, &(r, _)) in self.hits.iter().enumerate().rev() {
+    fn hit_at(&self, x: f32, y: f32) -> Option<BtnAct> {
+        for &(r, act) in self.hits.iter().rev() {
             if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
-                return Some(i);
+                return Some(act);
             }
         }
         None
@@ -1497,6 +1714,42 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 
     match msg {
+        WM_FX_DONE => {
+            if let Some(res) = fx::take_result() {
+                STATE.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.fx.fetching = false;
+                        match res {
+                            fx::FetchResult::Ok { usd_per_unit, updated, updated_epoch, source } => {
+                                st.fx.usd_per_unit = usd_per_unit;
+                                st.fx.updated = updated;
+                                st.fx.updated_epoch = updated_epoch;
+                                st.fx.source = source;
+                                st.fx.live = true;
+                                st.eng.set_fx_rates(usd_per_unit);
+                                if st.fx_notify {
+                                    st.show_toast("Rates updated");
+                                }
+                            }
+                            fx::FetchResult::Err => {
+                                st.fx.live = false;
+                                if st.fx_notify {
+                                    let msg = if st.fx.has_saved() {
+                                        "Offline \u{2014} using saved rates"
+                                    } else {
+                                        "Offline \u{2014} using reference rates"
+                                    };
+                                    st.show_toast(msg);
+                                }
+                            }
+                        }
+                        st.fx_notify = false;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_TIMER => {
             if wp.0 == TIMER_TOAST {
@@ -1558,6 +1811,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if st.nav_open {
                         st.nav_scroll = (st.nav_scroll - delta * 0.45).clamp(0.0, st.nav_max_scroll);
+                        let _ = InvalidateRect(Some(h), None, false);
+                    } else if let Some(picker) = &mut st.unit_picker {
+                        picker.scroll = (picker.scroll - delta * 0.45).clamp(0.0, picker.max_scroll);
                         let _ = InvalidateRect(Some(h), None, false);
                     } else if st.eng.mode == Mode::Graphing {
                         if delta > 0.0 { st.eng.graph_zoom(0.85); } else { st.eng.graph_zoom(1.18); }
@@ -1644,11 +1900,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let prev = st.pressed.take();
                     let dx = px / st.scale;
                     let dy = py / st.scale;
-                    if let Some(pidx) = prev {
-                        if st.hit_at(dx, dy) == Some(pidx) {
-                            if let Some(&(_, act)) = st.hits.get(pidx) {
-                                st.run_act(act, dx);
-                            }
+                    if let Some(pact) = prev {
+                        if st.hit_at(dx, dy) == Some(pact) {
+                            st.run_act(pact, dx);
                         }
                     }
                     let _ = InvalidateRect(Some(h), None, false);
@@ -1660,13 +1914,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    let dx = px / st.scale;
-                    let dy = py / st.scale;
-                    let dr = st.display_rect;
-                    if dx >= dr.left && dx <= dr.right && dy >= dr.top && dy <= dr.bottom && st.editable_display_mode() {
-                        st.edit_caret = Some(st.eng.display.len());
-                        st.edit_select_all = true;
-                        let _ = InvalidateRect(Some(h), None, false);
+                    if !st.nav_open && st.unit_picker.is_none() {
+                        let dx = px / st.scale;
+                        let dy = py / st.scale;
+                        let dr = st.display_rect;
+                        if dx >= dr.left && dx <= dr.right && dy >= dr.top && dy <= dr.bottom && st.editable_display_mode() {
+                            st.edit_caret = Some(st.eng.display.len());
+                            st.edit_select_all = true;
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
                     }
                 }
             });
@@ -1678,7 +1934,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = ClientToScreen(h, &mut pt);
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    if !st.nav_open {
+                    if !st.nav_open && st.unit_picker.is_none() {
                         st.show_display_context_menu();
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -1693,7 +1949,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    if st.nav_open {
+                    if st.nav_open || st.unit_picker.is_some() {
                         return;
                     }
                     if st.eng.mode == Mode::Graphing {
@@ -1805,8 +2061,81 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    if vk == VK_ESCAPE.0 && st.nav_open {
-                        st.nav_open = false;
+                    if st.unit_picker.is_some() {
+                        match vk {
+                            x if x == VK_ESCAPE.0 => {
+                                st.unit_picker = None;
+                                st.hover = None;
+                                st.pressed = None;
+                            }
+                            x if x == VK_UP.0 || x == VK_DOWN.0 => {
+                                let len = st.eng.conv_kind.units().len();
+                                if let Some(picker) = &mut st.unit_picker {
+                                    let cur = match st.hover {
+                                        Some(BtnAct::PickUnit(i)) => i,
+                                        _ => if picker.is_to { st.eng.conv_to } else { st.eng.conv_from },
+                                    };
+                                    let next = if x == VK_UP.0 {
+                                        cur.saturating_sub(1)
+                                    } else {
+                                        (cur + 1).min(len.saturating_sub(1))
+                                    };
+                                    st.hover = Some(BtnAct::PickUnit(next));
+                                    picker.scroll = ((next as f32) * 38.0 - 76.0).clamp(0.0, picker.max_scroll);
+                                }
+                            }
+                            x if x == VK_RETURN.0 => {
+                                if let Some(BtnAct::PickUnit(i)) = st.hover {
+                                    st.run_act(BtnAct::PickUnit(i), 0.0);
+                                } else {
+                                    st.unit_picker = None;
+                                    st.hover = None;
+                                }
+                            }
+                            _ => {}
+                        }
+                        let _ = InvalidateRect(Some(h), None, false);
+                        return;
+                    }
+                    if st.nav_open {
+                        let nav_items: Vec<BtnAct> = Mode::all_calc()
+                            .iter()
+                            .map(|&m| BtnAct::Mode(m))
+                            .chain(ConvKind::all().iter().map(|&k| BtnAct::ConvMode(k)))
+                            .collect();
+                        match vk {
+                            x if x == VK_ESCAPE.0 => {
+                                st.nav_open = false;
+                                st.hover = None;
+                                st.pressed = None;
+                            }
+                            x if x == VK_UP.0 || x == VK_DOWN.0 => {
+                                let cur_act = st.hover.filter(|a| nav_items.contains(a)).unwrap_or_else(|| {
+                                    if st.eng.mode == Mode::Converter {
+                                        BtnAct::ConvMode(st.eng.conv_kind)
+                                    } else {
+                                        BtnAct::Mode(st.eng.mode)
+                                    }
+                                });
+                                let pos = nav_items.iter().position(|a| *a == cur_act).unwrap_or(0);
+                                let next = if x == VK_UP.0 {
+                                    pos.saturating_sub(1)
+                                } else {
+                                    (pos + 1).min(nav_items.len().saturating_sub(1))
+                                };
+                                st.hover = Some(nav_items[next]);
+                                st.nav_scroll = ((next as f32) * 36.0 - 108.0).clamp(0.0, st.nav_max_scroll);
+                            }
+                            x if x == VK_RETURN.0 => {
+                                if let Some(act) = st.hover.filter(|a| nav_items.contains(a)) {
+                                    st.run_act(act, 0.0);
+                                } else {
+                                    st.nav_open = false;
+                                    st.hover = None;
+                                }
+                            }
+                            _ => {}
+                        }
                         let _ = InvalidateRect(Some(h), None, false);
                         return;
                     }
@@ -1883,7 +2212,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let handled = STATE.with(|c| {
                 let mut b = c.borrow_mut();
                 let Some(st) = b.as_mut() else { return false };
-                if st.nav_open {
+                if st.nav_open || st.unit_picker.is_some() {
                     return false;
                 }
                 match keys::key_action(vk, false, true, st.eng.mode) {
@@ -2003,6 +2332,8 @@ pub fn run() -> i32 {
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
 
     let mut eng = CalcEngine::new();
+    let fx_state = fx::load_cached();
+    eng.set_fx_rates(fx_state.usd_per_unit);
     let (ty, tm, td) = today_date();
     eng.set_today(ty, tm, td);
     for a in std::env::args().skip(1) {
@@ -2016,9 +2347,15 @@ pub fn run() -> i32 {
             eng.mode = Mode::DateCalc;
         } else if a.eq_ignore_ascii_case("--mode=converter") {
             eng.mode = Mode::Converter;
+        } else if a.eq_ignore_ascii_case("--mode=currency") {
+            eng.mode = Mode::Converter;
+            eng.conv_kind = ConvKind::Currency;
+            eng.conv_from = 0;
+            eng.conv_to = 1;
         }
     }
 
+    let auto_fx = eng.mode == Mode::Converter && eng.conv_kind == ConvKind::Currency;
     STATE.with(|c| {
         *c.borrow_mut() = Some(Box::new(AppState {
             hwnd,
@@ -2031,6 +2368,9 @@ pub fn run() -> i32 {
             nav_open: false,
             nav_scroll: 0.0,
             nav_max_scroll: 0.0,
+            unit_picker: None,
+            fx: fx_state,
+            fx_notify: false,
             hist_open: false,
             hover: None,
             pressed: None,
@@ -2046,6 +2386,11 @@ pub fn run() -> i32 {
             tracking: false,
             msg_settings: settings_msg(),
         }));
+        if auto_fx {
+            if let Some(st) = c.borrow_mut().as_mut() {
+                st.maybe_refresh_fx(false);
+            }
+        }
     });
 
     crate::app_frame::follow_title(hwnd, "Calculator");
