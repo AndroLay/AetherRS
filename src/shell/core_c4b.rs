@@ -1452,6 +1452,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_SETTINGCHANGE => {
             // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
+            if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || super::uwp_host::uwp_host_explorer_up()) {
+                // Explorer commits AppBar work-area changes asynchronously; refit maximized & restored
+                // windows right after Explorer broadcasts SPI_SETWORKAREA.
+                let msg = MSG.get();
+                if !msg.0.is_null() {
+                    unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 120, None) };
+                }
+            }
             if wp.0 == SPI_SETCURSORS.0 as usize {
                 super::pack::pointers_again();
             }

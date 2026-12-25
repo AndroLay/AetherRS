@@ -635,6 +635,67 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
     perform_uninstall_progress(dst_dir, dry_run, |_, _| {})
 }
 
+/// Stop background CLI helper processes (`aether.exe`, e.g. `pcindex` background indexer)
+/// running from `dst_dir` during uninstall so `aether.exe` and `names.idx` can be removed cleanly.
+/// Never touches user-facing applications.
+fn stop_cli_helpers_in_dir(dst_dir: &Path) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+    let target = dst_dir.join("aether.exe");
+    let target_s = target.to_string_lossy().to_ascii_lowercase();
+    let my_pid = std::process::id();
+    let mut terminated = false;
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let pid = pe.th32ProcessID;
+                    if pid != my_pid && crate::wide::from_wide(&pe.szExeFile).eq_ignore_ascii_case("aether.exe") {
+                        let matches_dir = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+                            .ok()
+                            .map(|hp| {
+                                let mut buf = [0u16; 1024];
+                                let mut n = buf.len() as u32;
+                                let ok = QueryFullProcessImageNameW(
+                                    hp,
+                                    PROCESS_NAME_WIN32,
+                                    windows::core::PWSTR(buf.as_mut_ptr()),
+                                    &mut n,
+                                )
+                                .is_ok();
+                                let _ = CloseHandle(hp);
+                                ok && String::from_utf16_lossy(&buf[..n as usize]).eq_ignore_ascii_case(&target_s)
+                            })
+                            .unwrap_or(true);
+                        if matches_dir {
+                            if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                                if TerminateProcess(hp, 0).is_ok() {
+                                    terminated = true;
+                                }
+                                let _ = CloseHandle(hp);
+                            }
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    if terminated {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+    }
+}
+
 pub fn perform_uninstall_progress(
     dst_dir: &Path,
     dry_run: bool,
@@ -673,6 +734,7 @@ pub fn perform_uninstall_progress(
         // Safely stop desktop shell daemons only and ensure Windows Explorer desktop is active.
         on_progress(0.14, "Stopping AetherRS desktop & ensuring Windows Explorer is active...");
         let _ = crate::aether_settings::model::stop_desktop_shell_only(dst_dir, true);
+        stop_cli_helpers_in_dir(dst_dir);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
         crate::apps_triggers::remove_all();

@@ -1316,8 +1316,98 @@ fn visible_frame(h: HWND, rc: RECT) -> RECT {
 /// The last AppBar rectangle that was sent (SETPOS with the same one is skipped, so that ABN_POSCHANGED doesn't go on
 /// forever).
 static AB_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+/// Secondary hidden AppBar window used in Side-by-Side "Top bar and dock" mode so BOTH top bar and
+/// bottom dock reserve real Windows work area simultaneously.
+static AB_EXTRA_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+static AB_EXTRA_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static AB_EXTRA_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 /// (start of the time window, number of changes, pause until): guards against a loop over the work area.
 static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
+
+fn app_bar_extra_ensure() -> HWND {
+    let cur = AB_EXTRA_WND.get();
+    if !cur.0.is_null() && unsafe { IsWindow(Some(cur)) }.as_bool() {
+        return cur;
+    }
+    let h = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("Static"),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(HI.get()),
+            None,
+        )
+    }
+    .unwrap_or_default();
+    AB_EXTRA_WND.set(h);
+    h
+}
+
+fn app_bar_extra_remove() {
+    let h = AB_EXTRA_WND.get();
+    if AB_EXTRA_REG.get() && !h.0.is_null() {
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: h,
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
+    }
+    AB_EXTRA_REG.set(false);
+    AB_EXTRA_LAST_RC.set(RECT::default());
+}
+
+fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
+    if reserve <= 0 {
+        let was = AB_EXTRA_REG.get();
+        app_bar_extra_remove();
+        return was;
+    }
+    let h = app_bar_extra_ensure();
+    if h.0.is_null() {
+        return false;
+    }
+    if !AB_EXTRA_REG.get() {
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: h,
+            ..Default::default()
+        };
+        if unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } == 0 {
+            return false;
+        }
+        AB_EXTRA_REG.set(true);
+        AB_EXTRA_LAST_RC.set(RECT::default());
+    }
+    if force {
+        AB_EXTRA_LAST_RC.set(RECT::default());
+    }
+    let sh = mon.bottom;
+    let mut ab = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: h,
+        uEdge: ABE_BOTTOM,
+        rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
+        ..Default::default()
+    };
+    unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+    let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
+    let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
+    if !unsafe { EqualRect(&AB_EXTRA_LAST_RC.get(), &want) }.as_bool() {
+        ab.rc = want;
+        unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+        AB_EXTRA_LAST_RC.set(want);
+        return true;
+    }
+    false
+}
 
 /// Shell mode: there is no Explorer to manage app bars, so the work area of the main screen is set directly. No
 /// broadcast without a change: WM_SETTINGCHANGE causes a new layout.
@@ -1422,39 +1512,73 @@ fn app_bar_set_pos_ex(force: bool) {
     if force {
         AB_LAST_RC.set(RECT::default());
     }
-    let [_, over, left, right] = super::barhide::space(super::core_c2::main_reserved()); // one edge can be registered
+    let [bottom_res, over, left, right] = super::barhide::space(super::core_c2::main_reserved());
     let mut updated = false;
     if left + right > 0 {
-        let rc = RECT { left: if left > 0 { mon.left } else { mon.right - right }, top: mon.top, right: if left > 0 { mon.left + left } else { mon.right }, bottom: mon.bottom };
+        if AB_EXTRA_REG.get() {
+            app_bar_extra_remove();
+            updated = true;
+        }
+        let edge = if left > 0 {
+            windows::Win32::UI::Shell::ABE_LEFT
+        } else {
+            windows::Win32::UI::Shell::ABE_RIGHT
+        };
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: MSG.get(),
+            uEdge: edge,
+            rc: RECT {
+                left: if left > 0 { mon.left } else { mon.right - right },
+                top: mon.top,
+                right: if left > 0 { mon.left + left } else { mon.right },
+                bottom: mon.bottom,
+            },
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        if left > 0 {
+            ab.rc.right = ab.rc.left + left;
+        } else {
+            ab.rc.left = ab.rc.right - right;
+        }
+        let rc = ab.rc;
         if rc != AB_LAST_RC.get() {
-            let mut ab = APPBARDATA {
-                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                hWnd: MSG.get(),
-                uEdge: if left > 0 { windows::Win32::UI::Shell::ABE_LEFT } else { windows::Win32::UI::Shell::ABE_RIGHT },
-                rc,
-                ..Default::default()
-            };
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
             AB_LAST_RC.set(rc);
             updated = true;
         }
     } else if super::core_c2::bar_on_top() {
-        // At the top nothing of Explorer is in the way: its hidden taskbar sits at the bottom. "Top bar and dock"
-        // can only register one edge; the dock then stays above maximized windows until Explorer leaves again.
-        let rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over };
+        // Reserve the top bar on MSG.get(); when "Top bar and dock" (`MODE_SPLIT`) is active, also
+        // reserve the bottom dock via the secondary AppBar window so BOTH edges stay clear of windows.
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: MSG.get(),
+            uEdge: windows::Win32::UI::Shell::ABE_TOP,
+            rc: RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over },
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        ab.rc.bottom = ab.rc.top + over;
+        let rc = ab.rc;
         if !unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
-            let mut ab = APPBARDATA {
-                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                hWnd: MSG.get(),
-                uEdge: windows::Win32::UI::Shell::ABE_TOP,
-                rc,
-                ..Default::default()
-            };
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
             AB_LAST_RC.set(rc);
             updated = true;
         }
+        if bottom_res > 0 {
+            if app_bar_extra_set_bottom(mon, bottom_res, force) {
+                updated = true;
+            }
+        } else if AB_EXTRA_REG.get() {
+            app_bar_extra_remove();
+            updated = true;
+        }
     } else {
+        if AB_EXTRA_REG.get() {
+            app_bar_extra_remove();
+            updated = true;
+        }
         let sh = mon.bottom;
         let reserve = reserve_h();
         let mut ab = APPBARDATA {
@@ -1485,11 +1609,11 @@ fn app_bar_set_pos_ex(force: bool) {
         if updated || new_work != old_work || force {
             apply_monitor_windows(&snap, old_work, new_work, true);
         }
-        // Explorer commits AppBar work-area changes asynchronously on its own thread; schedule one
-        // follow-up refit pass 180 ms later so maximized windows always settle cleanly in Side-by-Side mode.
+        // Explorer commits AppBar work-area changes asynchronously on its own thread; schedule a
+        // fallback refit pass (WM_SETTINGCHANGE SPI_SETWORKAREA also triggers a prompt 120 ms refit).
         let msg = MSG.get();
         if !msg.0.is_null() {
-            unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 180, None) };
+            unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 450, None) };
         }
     }
     super::mirror::work_areas_ex(true, force);
@@ -1513,6 +1637,7 @@ pub fn refit_after_appbar() {
 /// The UWP host's hidden Explorer has left: the AppBar registration with it is gone, and shell mode
 /// reserves the work area itself again.
 pub fn app_bar_after_explorer() {
+    app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
     WA_GUARD.set((0, 0, 0));
@@ -1521,6 +1646,7 @@ pub fn app_bar_after_explorer() {
 
 /// The UWP host's hidden Explorer is ready: register the AetherRS bar with it from scratch.
 pub fn app_bar_register_new_explorer() {
+    app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
     app_bar_register();
@@ -1536,6 +1662,7 @@ pub fn forget_explorer_taskbar() {
     }
     TRAY_PID.set(0);
     TRAY_WND.set(HWND(std::ptr::null_mut()));
+    app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
 }
@@ -1567,6 +1694,7 @@ pub fn app_bar_remove() {
         shell_work_area(false);
         return;
     }
+    app_bar_extra_remove();
     if AB_REG.get() {
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,

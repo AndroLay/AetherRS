@@ -867,8 +867,8 @@ pub fn fm_main() -> i32 {
     // `aetherfiles.exe --openwith [path|protocol]` or `--openwith-empty [path|protocol]`.
     if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-empty")) {
         let mut force_empty = first_arg.as_deref() == Some("--openwith-empty");
-        let target = args.next().unwrap_or_default();
-        let p = std::path::PathBuf::from(target);
+        let target = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+        let p = std::path::PathBuf::from(target.trim().trim_matches('"'));
         let is_real_file = p.is_file();
         if !is_real_file {
             force_empty = true;
