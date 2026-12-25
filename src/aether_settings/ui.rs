@@ -1416,7 +1416,10 @@ impl App {
         match self.pages[i].id {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
-            "performance" => crate::gamebar::refresh_async(),
+            "performance" => {
+                crate::gamebar::refresh_async();
+                model::perf_stats::refresh_async();
+            }
             model::setup::PAGE => self.setup_opened(),
             _ => self.thumbs.forget(),
         }
@@ -3462,6 +3465,22 @@ impl App {
                     }
                 }
             }
+            Kind::Action(model::Act::PerfMetric(k)) => match model::perf_stats::snapshot() {
+                Some(s) => match k {
+                    0 => s.cpu_text,
+                    1 => s.ram_text,
+                    2 => s.gpu_text,
+                    3 => s.disk_text,
+                    4 => s.procs_text,
+                    5 => s.startup_text,
+                    6 => s.aether_text,
+                    _ => it.desc.to_string(),
+                },
+                None => {
+                    model::perf_stats::refresh_async();
+                    it.desc.to_string()
+                }
+            },
             Kind::Action(model::Act::TaskMgrIfeo) => {
                 if crate::apps_triggers::taskmgr_ifeo_enabled() {
                     "Active — Ctrl+Shift+Esc opens AetherRS Task Manager (click to restore Windows)".into()
@@ -4812,7 +4831,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             "network" => drop(model::quick_state(model::LiveSwitch::Wifi)),
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
                             "performance" => {
+                                static LAST_PERF_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                                 crate::gamebar::refresh_async();
+                                model::perf_stats::refresh_async();
+                                let pv = model::perf_stats::version();
+                                if LAST_PERF_VER.swap(pv, std::sync::atomic::Ordering::Relaxed) != pv {
+                                    dirty = true;
+                                }
                                 dirty |= crate::gamebar::is_repairing();
                             }
                             _ => {}

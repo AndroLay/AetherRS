@@ -24,7 +24,11 @@ const RULES: &[(&str, Show)] = &[
     ("dock", Only(&["Arrange the taskbar", "Style", "Position", "Hide the taskbar", "Thickness", "Color", "Custom color", "Opacity"])),
     ("notch", Only(&["Notch", "Volume, brightness, and battery", "How volume and brightness look", "Open from the top edge", "Size", "Shape", "Show media by itself", "Show notifications", "How notifications look", "Sounds", "Do not disturb at certain times", "From", "Until", "Show downloads"])),
     ("widgets", Only(&["Desktop widgets", "Add and arrange widgets", "Weather city", "Photo folder", "Productivity", "Power user", "Default"])),
-    ("windows", Only(&["Snap windows at the edges", "Arrange windows automatically", "How they are arranged", "Space between windows", "Open my apps again after signing in"])),
+    ("windows", Only(&[
+        "Snap windows at the edges", "Arrange windows automatically", "How they are arranged", "Space between windows",
+        "Workspaces & virtual desktops", "Alt+Tab & task switching", "Windows multitasking settings",
+        "Open my apps again after signing in",
+    ])),
     ("files", Except(&["Use when choosing files", "Open folders from other apps", "Opacity", "Item check boxes", "Built-in terminal"])),
     ("performance", Except(&[
         "Strength", "The button of a controller opens Game Bar", "Game Bar may record", "Undo optimizing", "Save processor power", "Free memory first", "Save graphics power", "Check every",

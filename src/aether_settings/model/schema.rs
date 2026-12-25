@@ -403,6 +403,8 @@ pub enum Act {
     AddCustomTerminal,
     /// Remove a previously added custom terminal entry.
     RemoveCustomTerminal,
+    /// Live system performance metric row (0=CPU, 1=RAM, 2=GPU, 3=Disk, 4=Processes, 5=Startup, 6=AetherRS).
+    PerfMetric(u8),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1312,9 +1314,9 @@ fn all_pages() -> Vec<Page> {
             id: "windows",
             icon: '\u{E737}',
             tint: (96, 112, 230),
-            section: 2,
-            title: "Windows & shortcuts",
-            subtitle: "Arrange windows, your own keys, and screen corners",
+            section: 3,
+            title: "Multitasking & windows",
+            subtitle: "Auto tiling, snap windows, virtual desktops, task switching, and shortcuts",
             items: window_items(),
         },
         Page {
@@ -1413,7 +1415,7 @@ fn all_pages() -> Vec<Page> {
             tint: (34, 170, 90),
             section: 3,
             title: "Performance",
-            subtitle: "Keep the PC fast and free up memory",
+            subtitle: "Live CPU, memory, graphics, disk, startup, and AetherRS resource usage",
             items: performance_items(),
         },
         Page {
@@ -1439,8 +1441,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E770}',
             tint: (100, 116, 139),
             section: 3,
-            title: "Power & Windows",
-            subtitle: "Power, Windows apps, and troubleshooting",
+            title: "Power & system",
+            subtitle: "Power, notifications, focus, storage, clipboard, optional features, and about",
             items: vec![
                 live_choice(LiveChoiceId::PowerPlan, POWER_PLAN_OPTS, "Power mode", "Save battery or get the most speed").i('\u{E945}').g("Power"),
             ]
@@ -1452,10 +1454,17 @@ fn all_pages() -> Vec<Page> {
             // Only where a battery tells how it is.
             .chain(crate::battery::health().map(|_| act(Act::LaunchTarget("ms-settings:batterysaver-usagedetails"), "Battery health", "").i('\u{E83F}').g("Power")))
             .chain([
+                act(Act::OpenPage("notch"), "Notifications & Do not disturb", "Notification style, alert sounds, and quiet hours").i('\u{EA8F}').g("Notifications & Focus"),
+                act(Act::LaunchTarget("ms-settings:quiethours"), "Focus sessions", "Windows Focus timer and Do not disturb rules").i('\u{E708}').g("Notifications & Focus"),
+                act(Act::LaunchTarget("aethercleanup.exe"), "Storage & Disk Cleanup", "Inspect drive usage and clean temporary files safely").i('\u{EDA2}').g("Storage & sharing"),
+                win_t("storagesense", "Storage Sense", "Automatically free space when storage runs low", false).i('\u{EDA2}').g("Storage & sharing"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Share files with nearby Windows PCs").i('\u{E72D}').g("Storage & sharing"),
+                win_t("clipboard", "Clipboard history", "Press Win+V to view and paste recent items", false).i('\u{E77F}').g("Storage & sharing"),
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
                 t("shell", "ownsettings", "Settings open in AetherRS", "Off: buttons and shortcuts open the settings of Windows", true).i('\u{E713}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
+                act(Act::LaunchTarget("ms-settings:optionalfeatures"), "Optional features", "Add or remove optional Windows components").i('\u{E71D}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:about"), "About this PC", "Device name, processor, RAM, Windows edition, and activation").i('\u{E946}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:startupapps"), "Startup apps", "Choose which programs start when you sign in").i('\u{E7B5}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:defaultapps"), "Default apps in Windows", "Set default apps by file extension or link type").i('\u{E7AC}').g("Windows"),
@@ -1752,6 +1761,13 @@ pub fn addon_items() -> Vec<Item> {
 pub fn performance_items() -> Vec<Item> {
     let governor = |t: &'static str| (LiveSwitch::Governor, t, "Slows down idle background apps so the app you're using stays fast");
     let mut v = vec![
+        act(Act::PerfMetric(0), "CPU utilization", "Sampling system metrics\u{2026}").i('\u{E950}').g("Live system telemetry"),
+        act(Act::PerfMetric(1), "Memory utilization", "Sampling system metrics\u{2026}").i('\u{E964}').g("Live system telemetry"),
+        act(Act::PerfMetric(2), "Graphics & VRAM", "Sampling system metrics\u{2026}").i('\u{E7F4}').g("Live system telemetry"),
+        act(Act::PerfMetric(3), "Disk capacity & drives", "Sampling system metrics\u{2026}").i('\u{EDA2}').g("Live system telemetry"),
+        act(Act::PerfMetric(4), "Background processes", "Sampling system metrics\u{2026}").i('\u{E9D9}').g("Live system telemetry"),
+        act(Act::PerfMetric(5), "Startup impact", "Sampling system metrics\u{2026}").i('\u{E7B5}').g("Live system telemetry"),
+        act(Act::PerfMetric(6), "AetherRS resource usage", "Sampling system metrics\u{2026}").i('\u{EC4A}').g("Live system telemetry"),
         {
             let (sw, title, desc) = governor("Background app optimizer");
             live(sw, title, desc).i('\u{EC4A}').g("Background apps")
@@ -1846,6 +1862,9 @@ pub fn window_items() -> Vec<Item> {
         win_t("titlecolor", "Title bars in the accent color", "In windows of other programs", false).i('\u{E790}').g("Windows"),
         win_t("transparency", "Transparency in Windows and its apps", "", true).i('\u{E81E}').g("Windows"),
         win_t("restartapps", "Open my apps again after signing in", "Those that support it", false).i('\u{E72C}').g("Windows"),
+        act(Act::OpenPage("workspaces"), "Workspaces & virtual desktops", "Manage desktop profiles and per-workspace apps").i('\u{E7C4}').g("Virtual desktops & switching"),
+        act(Act::OpenPage("dock"), "Alt+Tab & task switching", "Choose Alt+Tab style and window transitions").i('\u{E7C4}').g("Virtual desktops & switching"),
+        act(Act::LaunchTarget("ms-settings:multitasking"), "Windows multitasking settings", "Snap layouts, virtual desktop taskbar behavior, and Alt+Tab tabs").i('\u{E713}').g("Virtual desktops & switching"),
     ];
     let rules = rules_load();
     if rules.is_empty() {

@@ -519,6 +519,36 @@ pub fn run_action(a: Act) -> String {
             "Opened the themes folder".into()
         }
         Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
+        Act::PerfMetric(kind) => {
+            let launch_app = |exe_name: &str, arg: Option<&str>, ok_msg: &str| {
+                let exe = dir.join(exe_name);
+                if exe.is_file() {
+                    let mut cmd = std::process::Command::new(exe);
+                    if let Some(a) = arg {
+                        cmd.arg(a);
+                    }
+                    let _ = cmd.spawn();
+                    ok_msg.to_string()
+                } else {
+                    open("taskmgr.exe");
+                    "Opened Task Manager".to_string()
+                }
+            };
+            match kind {
+                0 | 1 => launch_app("aethertaskmgr.exe", Some("--page=perf"), "Opened Performance in Task Manager"),
+                2 => {
+                    open("ms-settings:display-advancedgraphics");
+                    "Opened Graphics settings".into()
+                }
+                3 => launch_app("aethercleanup.exe", None, "Opened Storage & Disk Cleanup"),
+                4 | 6 => launch_app("aethertaskmgr.exe", Some("--page=procs"), "Opened Processes in Task Manager"),
+                5 => {
+                    open("ms-settings:startupapps");
+                    "Opened Startup apps".into()
+                }
+                _ => String::new(),
+            }
+        }
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,
