@@ -2737,6 +2737,7 @@ impl App {
                 p.rsplit('\\').next().filter(|n| !n.is_empty()).map_or_else(|| it.desc.to_string(), str::to_string)
             }
             Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
+            Kind::Action(model::Act::LaunchTarget("ms-settings:batterysaver-usagedetails")) => crate::battery::health().map(|h| h.text()).unwrap_or_default(),
             Kind::LiveChoice { id: model::LiveChoiceId::PowerPlan, .. } => {
                 model::battery_text().map_or_else(|| it.desc.to_string(), |b| format!("Battery: {b}"))
             }

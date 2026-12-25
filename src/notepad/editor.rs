@@ -11,6 +11,7 @@ use crate::notepad::config::Config;
 use crate::notepad::doc::Doc;
 use aether_text::find::Find;
 use crate::notepad::gfx::{mix, px, Canvas, Ctx, R};
+use crate::notepad::mdlive;
 use crate::notepad::theme::Theme;
 
 /// The editor's display settings from notepad.ini ([editor]).
@@ -43,15 +44,23 @@ pub struct Metrics {
     /// Text padding (pixels, DPI included).
     pub pad: i32,
     pub lay: Layout,
-    /// Color headings and `code`.
+    /// Show Markdown while it is written.
     pub markdown: bool,
+    /// Bold, italic, and both. The same as `font` until `with_styles`.
+    pub styled: [HFONT; 3],
+}
+
+impl Metrics {
+    pub fn with_styles(self, cx: &mut Ctx, face: &str, pt: i32) -> Metrics {
+        Metrics { styled: [cx.font(face, pt, 700, false), cx.font(face, pt, 400, true), cx.font(face, pt, 700, true)], ..self }
+    }
 }
 
 /// Works out the metrics of `font`. `pad` is in pixels already.
 pub fn metrics(cv: &Canvas, font: HFONT, pad: i32, lay: Layout) -> Metrics {
     let lh = cv.line_h(font).max(1);
     let sp = cv.width(font, " ").max(1);
-    Metrics { font, lh, sp, tab: sp * 4, pad, lay, markdown: true }
+    Metrics { font, lh, sp, tab: sp * 4, pad, lay, markdown: true, styled: [font; 3] }
 }
 
 /// Moves `col` down to the nearest UTF-8 boundary and limits it to the line's length.
@@ -96,41 +105,36 @@ pub fn col_at(cv: &Canvas, m: &Metrics, line: &str, x: i32) -> usize {
     line.len()
 }
 
-/// One visual line: bytes [s, e) of the logical line, its absolute x, and whether it starts inside backticks.
+/// One visual line: bytes [s, e) of the logical line, and its absolute x.
 #[derive(Clone, Copy)]
 pub struct Seg {
     pub s: usize,
     pub e: usize,
     pub x: i32,
-    pub code: bool,
 }
 
 /// Breaks a logical line into segments at most `maxw` pixels wide: before a word, and inside one only when it is wider
 /// than a whole line. An empty line gives one empty segment.
 fn segs(cv: &Canvas, m: &Metrics, line: &str, maxw: i32) -> Vec<Seg> {
     let mut out = Vec::new();
-    let mut cur = Seg { s: 0, e: 0, x: 0, code: false };
+    let mut cur = Seg { s: 0, e: 0, x: 0 };
     let mut x = 0;
-    let mut code = false;
     // Where the word being read starts, and whether the character before was a space.
     let mut word = cur;
     let mut space = false;
     for (i, c) in line.char_indices() {
         let nx = adv(cv, m, x, c);
         if space && c != ' ' {
-            word = Seg { s: i, e: i, x, code };
+            word = Seg { s: i, e: i, x };
         }
         // One space after the last word may stand past the edge.
         while i > cur.s && nx - cur.x > maxw && (c != ' ' || space) {
-            let next = if word.s > cur.s { word } else { Seg { s: i, e: i, x, code } };
+            let next = if word.s > cur.s { word } else { Seg { s: i, e: i, x } };
             cur.e = next.s;
             out.push(cur);
             cur = next;
         }
         space = c == ' ';
-        if c == '`' {
-            code = !code;
-        }
         x = nx;
     }
     cur.e = line.len();
@@ -220,46 +224,59 @@ fn span(cv: &Canvas, m: &Metrics, line: &str, sg: &Seg, last: bool, ox: i32, y: 
     }
 }
 
-/// Draws one segment `sg` of the logical line `line` at (ox + sg.x, y). Headings use `heading`, code between
-/// backticks uses `code`, everything else `editor_fg`. Tabs jump to the next tab stop.
-fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, sg: &Seg) {
-    let heading = m.markdown && line.starts_with('#');
-    let base = if heading { th.heading } else { th.editor_fg };
+/// Draws one segment `sg` of the logical line `line` at (ox + sg.x, y). `looks` has one byte for each byte of the line
+/// (`mdlive`), or is empty. Tabs jump to the next tab stop.
+fn draw_line(cv: &Canvas, m: &Metrics, th: &Theme, ox: i32, y: i32, line: &str, looks: &[u8], sg: &Seg) {
+    use crate::notepad::mdlive::{BOLD, CODE, HEADING, ITALIC, LINK, SIGN, STRUCK};
     let text = &line[sg.s..sg.e];
-    let mut x = sg.x;
-    let mut rx = sg.x;
-    let mut run = 0usize;
-    let mut col = base;
-    let mut code = sg.code;
-    for (i, c) in text.char_indices() {
-        let want = if heading {
-            th.heading
-        } else if m.markdown && c == '`' {
-            code = !code;
-            th.code
-        } else if m.markdown && code {
-            th.code
-        } else {
-            th.editor_fg
+    let look = |i: usize| looks.get(sg.s + i).copied().unwrap_or(0);
+    let put = |from: usize, to: usize, x0: i32, x1: i32, f: u8| {
+        let part = &text[from..to];
+        let ink = match f {
+            f if f & HEADING != 0 => th.heading,
+            f if f & CODE != 0 => th.code,
+            f if f & LINK != 0 => th.link,
+            _ => th.editor_fg,
         };
-        if c == '\t' || want != col {
-            if i > run {
-                cv.text(m.font, ox + rx, y, &text[run..i], col);
-            }
-            run = i;
-            rx = x;
-            col = want;
-        }
-        if c == '\t' {
-            x = (x / m.tab + 1) * m.tab;
-            run = i + 1;
-            rx = x;
+        // The signs of Markdown can still be read, but step back.
+        let ink = if f & SIGN != 0 { mix(th.editor_bg, ink, 125) } else { ink };
+        let font = match (f & BOLD != 0, f & ITALIC != 0) {
+            (true, true) => m.styled[2],
+            (true, _) => m.styled[0],
+            (_, true) => m.styled[1],
+            _ => m.font,
+        };
+        if font == m.font || cv.width(font, part) == x1 - x0 {
+            cv.text(font, ox + x0, y, part, ink);
         } else {
-            x = adv(cv, m, x, c);
+            // Bold letters of this font are wider: each one stands where the normal one would, so the caret is right.
+            let mut x = x0;
+            for (i, c) in part.char_indices() {
+                cv.text(font, ox + x, y, &part[i..i + c.len_utf8()], ink);
+                x = adv(cv, m, x, c);
+            }
+        }
+        if f & STRUCK != 0 && x1 > x0 {
+            cv.fill(R::new(ox + x0, y + m.lh * 11 / 20, ox + x1, y + m.lh * 11 / 20 + (m.lh / 18).max(1)), ink);
+        }
+    };
+    let mut x = sg.x;
+    let (mut run, mut rx, mut now) = (0usize, sg.x, look(0));
+    for (i, c) in text.char_indices() {
+        let want = look(i);
+        if c == '\t' || want != now {
+            if i > run {
+                put(run, i, rx, x, now);
+            }
+            (run, rx, now) = (i, x, want);
+        }
+        x = adv(cv, m, x, c);
+        if c == '\t' {
+            (run, rx) = (i + 1, x);
         }
     }
     if text.len() > run {
-        cv.text(m.font, ox + rx, y, &text[run..], col);
+        put(run, text.len(), rx, x, now);
     }
 }
 
@@ -281,6 +298,12 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
     let maxw = max_w(r, m, nl);
     let sel = buf.sel();
     let mut nums: Vec<(i32, usize)> = Vec::new();
+    // Blocks of code begin somewhere above.
+    let mut fence = None;
+    if m.markdown {
+        fence = buf.lines[..doc.top.min(nl)].iter().fold(None, |f, l| mdlive::step(f, l));
+    }
+    let mut looks: (usize, Vec<u8>) = (usize::MAX, Vec::new());
     cv.clip(r);
     visit(cv, doc, m, maxw, view_rows(r, m) + 1, |row, li, si, v| {
         let y = r.t + m.pad + row as i32 * m.lh;
@@ -311,7 +334,12 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
                 span(cv, m, line, &sg, last, ox, y, s.col, hi, e.line != li, c);
             }
         }
-        draw_line(cv, m, th, ox, y, line, &sg);
+        if m.markdown && looks.0 != li {
+            let after = mdlive::step(fence, line);
+            looks = (li, mdlive::looks(line, fence.is_some()));
+            fence = after;
+        }
+        draw_line(cv, m, th, ox, y, line, &looks.1, &sg);
         if si == 0 {
             nums.push((y, li));
         }

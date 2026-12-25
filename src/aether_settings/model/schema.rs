@@ -1241,6 +1241,10 @@ fn all_pages() -> Vec<Page> {
             .chain(power_rows())
             .chain([
                 pc(PcSwitch::EnergySaver, "Energy saver", "Always save while running on battery").i('\u{E863}').g("Power"),
+            ])
+            // Only where a battery tells how it is.
+            .chain(crate::battery::health().map(|_| act(Act::LaunchTarget("ms-settings:batterysaver-usagedetails"), "Battery health", "").i('\u{E83F}').g("Power")))
+            .chain([
                 t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
                 t("shell", "ownsettings", "Settings open in AetherRS", "Off: buttons and shortcuts open the settings of Windows", true).i('\u{E713}').g("Windows"),
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),

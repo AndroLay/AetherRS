@@ -73,10 +73,13 @@ impl App {
                 if geo.editor.w() > 0 {
                     cx.dpi = zd;
                     let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
-                    cx.dpi = dpi;
                     let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
                     let mut m = m;
                     m.markdown = d.is_markdown();
+                    if m.markdown {
+                        m = m.with_styles(&mut cx, &self.cfg.font, self.cfg.font_size);
+                    }
+                    cx.dpi = dpi;
                     editor::paint(&mut cx, d, &self.find, geo.editor, &m, self.caret_on, self.follow);
                     cx.hit(geo.editor, Hit::Editor);
                     let (pos, vis, total) = editor::doc_scroll_info(&cx.cv, d, &m, geo.editor);
