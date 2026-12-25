@@ -52,6 +52,9 @@ const CMD_APP_WINDOWS: i32 = 219;
 pub const CMD_WIN0: i32 = 300;
 pub const CMD_RECENT0: i32 = 400;
 const CMD_TASK0: i32 = 450;
+/// Workspaces, and the page they are arranged on.
+const CMD_SPACE0: i32 = 620;
+const CMD_SPACES: i32 = 640;
 pub const JL_MAX: u32 = 8;
 
 /// CLSID Task Scheduler (`kClsidTaskSched`).
@@ -505,6 +508,28 @@ fn menu_flags(base: MENU_ITEM_FLAGS, extra: MENU_ITEM_FLAGS, on: bool) -> MENU_I
     }
 }
 
+/// "Workspace" with all of them, once there are some.
+fn append_spaces(m: HMENU) -> Vec<String> {
+    use crate::aether_settings::model::{spaces, Store};
+    let all = spaces::names();
+    if all.is_empty() {
+        return all;
+    }
+    let Ok(sub) = (unsafe { CreatePopupMenu() }) else { return Vec::new() };
+    let here = spaces::now(&Store::new());
+    for (i, n) in all.iter().enumerate() {
+        let name = crate::wide::to_wide_z(&n.replace('&', "&&"));
+        let raw = crate::lang::raw(); // names stay as they were written
+        let _ = unsafe { crate::lang::AppendMenuW(sub, menu_flags(MF_STRING, MF_CHECKED, here.as_ref() == Some(n)), (CMD_SPACE0 + i as i32) as usize, pcw(&name)) };
+        drop(raw);
+    }
+    let _ = unsafe { crate::lang::AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null()) };
+    append_text(sub, MF_STRING, CMD_SPACES, "Arrange workspaces");
+    // SAFETY: the menu takes the submenu over and destroys it with itself.
+    let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Workspace")) };
+    all
+}
+
 /// AetherRS's main menu (right click on the taskbar or desktop).
 pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let (Ok(m), Ok(sub)) = (unsafe { CreatePopupMenu() }, unsafe { CreatePopupMenu() }) else {
@@ -576,6 +601,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     };
     super::widgets::wg_append_desktop_menu(m);
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    let spaces = append_spaces(m);
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
     if crate::to_windows::possible() {
@@ -619,6 +645,12 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         }
         CMD_TBSETTINGS => open_aether_settings(Some("--page=home")),
         CMD_SWITCH => crate::to_windows::ask(),
+        CMD_SPACES => open_aether_settings(Some("--page=workspaces")),
+        c if (CMD_SPACE0..CMD_SPACES).contains(&c) => {
+            if let Some(n) = spaces.get((c - CMD_SPACE0) as usize) {
+                crate::aether_settings::model::spaces::go_beside(Some(n.clone()));
+            }
+        }
         _ => {}
     }
 }

@@ -321,6 +321,15 @@ pub enum Act {
     GetCancel(usize),
     /// The apps listed in the backup of another PC.
     OldApps,
+    /// Settings > Workspaces (`spaces.rs`): go to one, add a ready one or an own one, and what belongs to the one in use.
+    SpaceGo(usize),
+    SpaceReady(usize),
+    SpaceNew,
+    SpaceName,
+    SpaceDelete,
+    SpaceApp,
+    SpaceAppRemove(usize),
+    SpaceOpens,
     /// Remove the app with this name.
     Uninstall(&'static str),
     InstalledCheck,
@@ -650,7 +659,7 @@ pub struct Hub {
 }
 
 pub const HUBS: [Hub; 6] = [
-    Hub { id: "personal", icon: '\u{E771}', tint: (168, 85, 247), title: "Personalization", subtitle: "Colors, background, and themes", pages: &["appearance", "background", "themes"] },
+    Hub { id: "personal", icon: '\u{E771}', tint: (168, 85, 247), title: "Personalization", subtitle: "Colors, background, themes, and workspaces", pages: &["appearance", "background", "themes", "workspaces"] },
     Hub { id: "bars", icon: '\u{E90E}', tint: (59, 130, 246), title: "Taskbar & notch", subtitle: "What is at the edges of your screen", pages: &["dock", "notch"] },
     Hub { id: "desk", icon: '\u{F0E2}', tint: (20, 160, 150), title: "Desktop & widgets", subtitle: "Widgets, calendar, and what other programs show", pages: &["widgets", "calendar", "addons"] },
     Hub { id: "work", icon: '\u{E737}', tint: (96, 112, 230), title: "Start & windows", subtitle: "Search, keys, and how windows are arranged", pages: &["search", "windows"] },
@@ -877,6 +886,15 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E768}')
                     .g("More"),
             ],
+        },
+        Page {
+            id: "workspaces",
+            icon: '\u{E7C4}',
+            tint: (96, 112, 230),
+            section: 1,
+            title: "Workspaces",
+            subtitle: "A desktop for work, one for studying, one for games. What you change stays with the one you are in",
+            items: super::spaces::items(),
         },
         Page {
             id: "addons",

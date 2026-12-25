@@ -388,7 +388,7 @@ pub fn read(text: &str) -> Option<Theme> {
 }
 
 /// The look as it is now.
-fn current(store: &Store, name: &str, picture: bool) -> Theme {
+pub(super) fn current(store: &Store, name: &str, picture: bool) -> Theme {
     let all = pages();
     let value = |s: &str, k: &str| {
         let v = store.get(s, k).filter(|v| fits(&all, s, k, v));
@@ -570,7 +570,7 @@ fn ask_about_shape(store: &Store, th: &Theme) -> Option<bool> {
 }
 
 /// Writes a look, all in one go; the shell reads it once afterwards, so nothing is half changed. `on`: which parts.
-fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool {
+pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool {
     let mut ok = true;
     for (i, (s, k)) in whole_look().enumerate() {
         let v = th.values.iter().find(|x| x.0 == *s && x.1 == *k).map(|x| x.2.as_str());
@@ -700,6 +700,15 @@ pub fn use_whole(store: &Store, i: usize) -> Result<String, String> {
     let (listed, path) = LIST.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned().ok_or(gone)?;
     let th = path.map_or(Some(listed), |p| load(&p)).ok_or(gone)?;
     if put(store, &th, |_| true) { Ok(format!("Theme: {}", th.name)) } else { Err(format!("Could not write {}", store.ini.display())) }
+}
+
+/// The colors of a theme that comes with AetherRS on top of another look: for a workspace that shall feel different, with
+/// the taskbar and widgets where they were.
+pub(super) fn take_colors(th: &mut Theme, from: &str) {
+    let Some(t) = built_in().into_iter().find(|t| t.name == from) else { return };
+    let color = |s: &str, k: &str| matches!(part_of(s, k), "p_colors" | "p_barlook");
+    th.values.retain(|v| !color(v.0, v.1));
+    th.values.extend(t.values.into_iter().filter(|v| color(v.0, v.1)));
 }
 
 /// Set while a look is being tried. When the shell finds it at its start, the trial never ended: it goes back.

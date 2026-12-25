@@ -1110,6 +1110,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::cal_sync::sync_async();
             return LRESULT(1);
         }
+        if let Some(s) = crate::aether_settings::model::spaces::said() {
+            super::hotkeys::hk_toast(&s, 0xE7C4);
+        }
         if !settings_reload() {
             return LRESULT(1);
         }

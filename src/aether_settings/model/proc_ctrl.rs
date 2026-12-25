@@ -80,6 +80,11 @@ impl Store {
         }
     }
 
+    /// Another file of the same kind.
+    pub fn at(ini: PathBuf) -> Self {
+        Store { ini, cache: Default::default() }
+    }
+
     pub fn clear_cache(&self) {
         self.cache.borrow_mut().clear();
     }
@@ -490,7 +495,7 @@ pub fn run_action(a: Act) -> String {
             crate::updates::cancel_apps(&[id]);
             format!("Cancelled: {name}")
         }
-        Act::OldApps => String::new(), // the window does it: it asks first
+        Act::OldApps | Act::SpaceGo(_) | Act::SpaceReady(_) | Act::SpaceNew | Act::SpaceName | Act::SpaceDelete | Act::SpaceApp | Act::SpaceAppRemove(_) | Act::SpaceOpens => String::new(), // the window does it
         Act::UpdCancel(i) => {
             let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
             crate::updates::cancel_apps(&[a.id]);
@@ -1961,6 +1966,8 @@ const APP_LIST: &str = "apps.txt";
 /// Before the name of a theme, and of a theme with icons; the second is written in base64.
 const THEME: &str = "themes/";
 const PACK: &str = "packs/";
+/// How a workspace looks. The programs it opens stay out: a file must not bring something that is started later.
+const SPACE: &str = "workspaces/";
 /// Themes with pictures can be large; what does not fit is left out, and said.
 const MOST_THEMES: usize = 60 << 20;
 
@@ -2011,7 +2018,7 @@ fn bundle_of(dir: &Path) -> (String, usize, usize) {
         }
     }
     let themes = super::themes::folder();
-    for (sub, before, ends) in [(themes.clone(), THEME, super::themes::EXTENSION), (themes.join(".packs"), PACK, crate::themepack::EXTENSION)] {
+    for (sub, before, ends) in [(themes.clone(), THEME, super::themes::EXTENSION), (super::spaces::folder(), SPACE, super::themes::EXTENSION), (themes.join(".packs"), PACK, crate::themepack::EXTENSION)] {
         for e in std::fs::read_dir(sub).into_iter().flatten().flatten() {
             let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
             let own = p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ends)) && part_ok(&format!("{before}{name}"));
@@ -2023,7 +2030,7 @@ fn bundle_of(dir: &Path) -> (String, usize, usize) {
                 left_out += 1;
                 continue;
             }
-            let text = if before == PACK { std::fs::read(&p).ok().map(|b| base64(&b)) } else { std::fs::read_to_string(&p).ok() };
+            let text = if before == PACK { std::fs::read(&p).ok().map(|b| super::win_bg::base64_encode(&b)) } else { std::fs::read_to_string(&p).ok() };
             if let Some(t) = text {
                 room -= size;
                 add_part(&mut bundle, &format!("{before}{name}"), &t);
@@ -2032,18 +2039,6 @@ fn bundle_of(dir: &Path) -> (String, usize, usize) {
         }
     }
     (bundle, count, left_out)
-}
-
-fn base64(b: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
-    for c in b.chunks(3) {
-        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            out.push(if i <= c.len() { A[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
-        }
-    }
-    out
 }
 
 /// A part a backup may have. A theme is only a name, never a way to another folder.
@@ -2055,6 +2050,7 @@ fn part_ok(name: &str) -> bool {
     BACKUP_FILES.contains(&name)
         || name == APP_LIST
         || name.strip_prefix(THEME).is_some_and(|n| theme(n, super::themes::EXTENSION))
+        || name.strip_prefix(SPACE).is_some_and(|n| theme(n, super::themes::EXTENSION))
         || name.strip_prefix(PACK).is_some_and(|n| theme(n, crate::themepack::EXTENSION))
 }
 
@@ -2092,10 +2088,12 @@ fn read_backup(raw: &str) -> Option<Vec<(&str, &str)>> {
 fn bring_themes(all: &[(&str, &str)]) {
     let to = super::themes::folder();
     for (name, text) in all {
-        if let Some(n) = name.strip_prefix(THEME) {
-            let p = to.join(n);
+        let place = name.strip_prefix(THEME).map(|n| (&to, n));
+        let spaces = super::spaces::folder();
+        if let Some((dir, n)) = place.or_else(|| name.strip_prefix(SPACE).map(|n| (&spaces, n))) {
+            let p = dir.join(n);
             if !p.exists() && super::themes::read(text).is_some() {
-                let _ = std::fs::create_dir_all(&to).and_then(|()| std::fs::write(&p, text));
+                let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&p, text));
             }
         } else if let Some(n) = name.strip_prefix(PACK) {
             let own = to.join(Path::new(n).file_stem().unwrap_or_default());
@@ -2172,7 +2170,7 @@ mod backup_tests {
             assert!(!super::part_ok(bad), "{bad}");
         }
         for b in [&b""[..], b"a", b"ab", b"abc", b"abcd"] {
-            assert_eq!(crate::shell::slideshow::base64_decode(super::base64(b).as_bytes()).unwrap(), b);
+            assert_eq!(crate::shell::slideshow::base64_decode(super::super::win_bg::base64_encode(b).as_bytes()).unwrap(), b);
         }
     }
 }

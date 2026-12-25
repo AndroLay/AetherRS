@@ -35,6 +35,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("emoji", "Emoji"),
     ("mic", "Mute the microphone"),
     ("nextback", "Next background"),
+    ("nextspace", "Next workspace"),
     ("lock", "Lock the PC"),
     ("settings", "AetherRS Settings"),
 ];
@@ -69,6 +70,7 @@ fn run(action: &str) {
                 super::slideshow::slideshow_next();
             }
         }
+        "nextspace" => crate::aether_settings::model::spaces::go_beside(None),
         "settings" => {
             open_aether_settings(None);
         }

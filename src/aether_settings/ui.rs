@@ -633,6 +633,67 @@ impl App {
         self.set_status(said, true);
     }
 
+    /// Settings > Workspaces.
+    fn space(&mut self, a: model::Act) {
+        use model::{spaces, Act};
+        let tr = crate::lang::tr;
+        let here = spaces::now(&self.store);
+        let mine = here.clone().unwrap_or_default();
+        let ask = |now: &str| crate::app_frame::prompt_text(self.h, &tr("Workspace"), &tr("Name"), now).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        let r = match a {
+            Act::SpaceGo(i) => match spaces::names().get(i) {
+                Some(n) => spaces::go(&self.store, n),
+                None => return,
+            },
+            Act::SpaceReady(i) => match spaces::READY.get(i) {
+                Some((n, colors, _)) => spaces::add(&self.store, &tr(n), colors),
+                None => return,
+            },
+            Act::SpaceNew => match ask("") {
+                Some(n) => spaces::add(&self.store, &n, ""),
+                None => return,
+            },
+            Act::SpaceName => match ask(&mine) {
+                Some(n) => spaces::rename(&self.store, &n),
+                None => return,
+            },
+            Act::SpaceDelete => {
+                let others: Vec<String> = spaces::names().into_iter().filter(|n| Some(n) != here.as_ref()).collect();
+                let buttons: Vec<(i32, String)> = others.iter().enumerate().map(|(i, n)| (100 + i as i32, n.clone())).collect();
+                let pressed = crate::to_windows::dialog(&tr("Which workspace shall be deleted?"), &tr("Its look, widgets, and list of apps are gone then. Your files and the apps themselves stay."), &buttons, None).0;
+                match others.get(usize::try_from(pressed - 100).unwrap_or(usize::MAX)) {
+                    Some(n) if spaces::delete(&self.store, n) => Ok(format!("Deleted: {n}")),
+                    Some(_) => Err("The workspace could not be deleted".into()),
+                    None => return,
+                }
+            }
+            Act::SpaceApp => match model::pick_program(self.h) {
+                Some(p) if spaces::add_app(&mine, &p) => Ok("It opens with this workspace from now on".into()),
+                Some(_) => Err("It is on the list already, or the list is full".into()),
+                None => return,
+            },
+            Act::SpaceAppRemove(i) => {
+                spaces::remove_app(&mine, i);
+                Ok("Removed from the list".into())
+            }
+            _ => {
+                spaces::set_opens_apps(&mine, !spaces::opens_apps(&mine));
+                Ok(String::new())
+            }
+        };
+        self.store.clear_cache();
+        if let Some(p) = self.pages.iter().position(|p| p.id == "workspaces") {
+            self.pages[p].items = spaces::items();
+        }
+        match r {
+            Ok(s) if s.is_empty() => {}
+            Ok(s) => self.changed(&s),
+            Err(s) => self.set_status(s, false),
+        }
+        self.wallpaper.invalidate();
+        self.rebuild_keep_scroll();
+    }
+
     /// Open or close the rest of the page.
     fn toggle_more(&mut self) {
         let id = self.pages[self.page].id;
@@ -1580,6 +1641,7 @@ impl App {
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
                     Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
+                    Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -3202,7 +3264,7 @@ impl App {
         let bar = if d2.is_none() { update_part(it) } else { None };
         let ty = cy - if d2.is_some() { 28.0 } else if bar.is_some() { 25.0 } else if d1.is_empty() { 11.0 } else { 20.0 };
         // Names of apps and Windows updates stay as they are.
-        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdInfo | model::Act::Uninstall(_))).then(crate::lang::raw);
+        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::SpaceGo(_) | model::Act::SpaceAppRemove(_) | model::Act::UpdInfo | model::Act::Uninstall(_))).then(crate::lang::raw);
         self.text(it.title, &self.fonts.group, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
         drop(name);
         if enabled && self.store.is_custom(it) {
@@ -3391,7 +3453,7 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
-                    if matches!(a, model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
+                    if matches!(a, model::Act::Tell | model::Act::SpaceGo(_) | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
@@ -4030,6 +4092,13 @@ fn action_label(a: model::Act) -> Option<&'static str> {
             });
         }
         OldApps => "Open",
+        SpaceGo(model::spaces::HERE_NOW) => return None,
+        SpaceGo(_) => "Go there",
+        SpaceReady(_) | SpaceApp | SpaceNew => "Add",
+        SpaceName => "Rename",
+        SpaceDelete => "Delete",
+        SpaceAppRemove(_) => "Remove",
+        SpaceOpens => "Change",
         ApplyTheme(_) => "Use",
         KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
         RuleRemove(_) | WindowsAppRemove(_) | NeverSlowRemove(_) => "Remove",
@@ -4141,7 +4210,7 @@ fn needs_confirm(a: model::Act) -> bool {
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
+    if let Kind::Action(a @ (model::Act::Tell | model::Act::SpaceGo(_) | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)

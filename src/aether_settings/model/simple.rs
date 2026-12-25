@@ -74,6 +74,7 @@ pub fn guide_items() -> Vec<Item> {
         tell("Calendar and notifications", "Click the clock on the taskbar").i('\u{E787}').g("Every day"),
         page("notch", "The notch at the top", "It shows music, downloads, and messages. Hold the mouse at the very top in the middle, or press Win+Alt+N").i('\u{E8BD}').g("Every day"),
         page("themes", "Change the whole look", "Choose a theme. Previous look brings yours back").i('\u{E771}').g("Make it yours"),
+        page("workspaces", "A desktop for work, one for games", "Each workspace keeps its look, widgets, and apps. Change it with a right-click on the taskbar").i('\u{E7C4}').g("Make it yours"),
         page("background", "Change the picture on the desktop", "Your own picture, a slideshow, or something that moves").i('\u{E91B}').g("Make it yours"),
         page("dock", "Choose the shape of the taskbar", "Classic fills the whole edge, a dock is as long as your apps, Segmented has a group for each thing").i('\u{E90E}').g("Make it yours"),
         act(Act::ArrangeTaskbar, "Move things on the taskbar", "Drag them along it or off it, then choose Done. Undo takes the last step back").i('\u{E70F}').g("Make it yours"),

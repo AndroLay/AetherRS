@@ -7,6 +7,7 @@ All notable changes to **AetherRS** are documented in this file.
 ### Added
 - **Set up AetherRS**: after the first installation, a few steps to choose how much of Windows it replaces, a style, the taskbar, colors, and a picture, with a small desktop that shows each choice. Skip is always there, everything can be put back at once, and Home opens it again.
 - **Apps for a new PC**: apps for every day, school, games, and design from the Windows Package Manager. None is chosen beforehand, and the terms come first.
+- **Workspaces**: a desktop for work, one for studying, one for games, and your own. Each keeps its look, background, widgets, and taskbar, and opens its apps. Change them in Settings, with a right-click on the taskbar, or with a shortcut.
 - **Your old PC comes along**: *Back up settings* now also saves your themes and the list of your apps; the new PC installs what is missing. Passwords and accounts are not in the file.
 - **Daily Tools**: read, search, and print PDF files, take pages out, and join files without losing their text; scan documents and read their text; copy your files to a USB drive; read and make QR codes, also for your Wi-Fi.
 - **Apps only**: the apps of AetherRS in place of those of Windows, with the desktop and taskbar of Windows.
