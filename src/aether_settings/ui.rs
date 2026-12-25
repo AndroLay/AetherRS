@@ -28,6 +28,7 @@ const TITLE_H: f32 = 36.0;
 const ROW_H: f32 = 64.0;
 const HEAD_H: f32 = 46.0;
 const RESET_H: f32 = 64.0;
+const MORE_H: f32 = 78.0;
 const HERO_H: f32 = 238.0;
 const STAGE_H: f32 = 214.0;
 const MODES_H: f32 = 152.0;
@@ -85,6 +86,7 @@ enum Hit {
     Update,
     /// Something in a list of networks or devices: row of the page, and line * 8 + part.
     Near(usize, usize),
+    More,
     Reset,
     Min,
     Max,
@@ -115,6 +117,8 @@ enum Entry {
     Stage,
     Head(String),
     Row(usize, usize),
+    /// "More settings": the number of rows that wait, and whether they are shown.
+    More(usize, bool),
     Reset,
 }
 
@@ -202,6 +206,8 @@ struct App {
     toast_on: bool,
     toast_at: std::time::Instant,
     reset_armed: bool,
+    /// Pages whose "More settings" are open.
+    more: std::collections::HashSet<&'static str>,
     /// Entry and option waiting for a confirming second click.
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
@@ -397,11 +403,35 @@ impl App {
 
     /// Rebuild the row list for the active page or the search results.
     fn rebuild(&mut self) {
-        let mut out = Vec::new();
-        let mut last = String::new();
         if self.searching() || self.pages[self.page].id == model::winlist::PAGE {
             model::winlist::start(self.h);
         }
+        self.entries = self.arranged();
+        self.near_measure();
+        self.measure();
+        self.drop = None;
+        self.recording = None;
+        self.arm = None;
+        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
+        self.focus = None;
+        self.reset_armed = false;
+        self.scroll = 0.0;
+        self.scroll_to = 0.0;
+    }
+
+    /// Open or close the rest of the page.
+    fn toggle_more(&mut self) {
+        let id = self.pages[self.page].id;
+        if !self.more.remove(id) {
+            self.more.insert(id);
+        }
+        self.rebuild_keep_scroll();
+    }
+
+    /// The rows of the page, or what the search found.
+    fn arranged(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        let mut last = String::new();
         if self.searching() {
             for (p, pg) in self.pages.iter().enumerate().filter(|(_, pg)| !model::HUBS.iter().any(|h| h.id == pg.id)) {
                 for (i, it) in pg.items.iter().enumerate() {
@@ -421,28 +451,31 @@ impl App {
             } else if STAGED.contains(&pg.id) {
                 out.push(Entry::Stage);
             }
-            for (i, it) in pg.items.iter().enumerate() {
-                if !it.group.is_empty() && it.group != last {
-                    last = it.group.to_string();
-                    out.push(Entry::Head(last.clone()));
+            let all = self.store.get("shell", "advanced").is_some_and(|v| v.trim() == "1");
+            let wait = if all { Vec::new() } else { model::simple::waiting(pg, |it| self.store.req_ok(it)) };
+            let mut rows = |out: &mut Vec<Entry>, later: bool| {
+                last.clear();
+                for (i, it) in pg.items.iter().enumerate().filter(|(i, _)| wait.contains(i) == later) {
+                    if !it.group.is_empty() && it.group != last {
+                        last = it.group.to_string();
+                        out.push(Entry::Head(last.clone()));
+                    }
+                    out.push(Entry::Row(self.page, i));
                 }
-                out.push(Entry::Row(self.page, i));
+            };
+            rows(&mut out, false);
+            if !wait.is_empty() {
+                let open = self.more.contains(pg.id);
+                out.push(Entry::More(wait.len(), open));
+                if open {
+                    rows(&mut out, true);
+                }
             }
             if pg.items.iter().any(Item::resettable) {
                 out.push(Entry::Reset);
             }
         }
-        self.entries = out;
-        self.near_measure();
-        self.measure();
-        self.drop = None;
-        self.recording = None;
-        self.arm = None;
-        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
-        self.focus = None;
-        self.reset_armed = false;
-        self.scroll = 0.0;
-        self.scroll_to = 0.0;
+        out
     }
 
     /// Where every row stands, and how high it is.
@@ -468,6 +501,7 @@ impl App {
                         _ => (ROW_H, 0.0),
                     }
                 }
+                Entry::More(..) => (MORE_H, 0.0),
                 Entry::Reset => (RESET_H, 0.0),
             };
             tops.push(y);
@@ -820,6 +854,7 @@ impl App {
             Hit::Search => (0, 6),
             Hit::Update => (0, 7),
             Hit::Reset => (0, 8),
+            Hit::More => (0, 15),
             Hit::Min => (0, 9),
             Hit::Max => (0, 10),
             Hit::Close => (0, 11),
@@ -985,6 +1020,10 @@ impl App {
             self.pal = palette(dark);
             apply_frame(self.h, dark, &self.pal);
         }
+        // Rows that only now do something come, others go.
+        if self.arranged() != self.entries {
+            self.rebuild_keep_scroll();
+        }
     }
 
     /// Why a row is locked, e.g. "Only applies when Notch is on".
@@ -1012,6 +1051,7 @@ impl App {
         let (p, i) = match self.entries.get(e) {
             Some(Entry::Row(p, i)) => (*p, *i),
             Some(Entry::Reset) => return self.reset(),
+            Some(Entry::More(..)) => return self.toggle_more(),
             _ => return,
         };
         if self.store.req_ok(self.item(p, i)) && !self.confirmed(e, p, i, opt) {
@@ -1405,7 +1445,7 @@ impl App {
     }
 
     fn focusable(&self, e: usize) -> bool {
-        matches!(self.entries.get(e), Some(Entry::Row(..)) | Some(Entry::Reset))
+        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::More(..) | Entry::Reset))
     }
 
     /// Toggle search caret focus and run `T_CARET` only while the search box is actually active.
@@ -1652,6 +1692,7 @@ impl App {
                 }
             }
             Some(Hit::Reset) => self.reset(),
+            Some(Hit::More) => self.toggle_more(),
             Some(Hit::Status) => {
                 if let Some(i) = self.pages.iter().position(|p| p.id == "home") {
                     self.set_page(i);
@@ -1860,7 +1901,7 @@ impl App {
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
                 Hit::Bar | Hit::DropClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::Reset | Hit::Status => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Status => {}
             }
             out.push(one);
         }
@@ -2220,6 +2261,7 @@ impl App {
                     }
                     self.draw_row(e, *pi, *ii, x0, x1, y);
                 }
+                Entry::More(n, open) => self.draw_more(*n, *open, x0, x1, y),
                 Entry::Reset => self.draw_reset(x0, x1, y),
             }
         }
@@ -2741,7 +2783,7 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
-                    if matches!(a, model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
+                    if matches!(a, model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
@@ -3167,6 +3209,25 @@ impl App {
         }
     }
 
+    /// The way to the rest of the page: a card of its own, so that it is not taken for a setting.
+    fn draw_more(&self, n: usize, open: bool, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let r = rf(x0, y + 16.0, x1, y + MORE_H - 4.0);
+        let focused = self.kb_focus && self.focus.and_then(|f| self.entries.get(f)).is_some_and(|e| matches!(e, Entry::More(..)));
+        self.fill(r, 14.0, mix(p.card, p.card_hot, self.heat(Hit::More)));
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, if focused { p.accent } else { p.line }, if focused { 2.0 } else { 1.0 });
+        self.text("\u{E713}", &self.fonts.icon_s, rf(r.left + 20.0, r.top, r.left + 44.0, r.bottom), p.text);
+        let (title, about) = if open {
+            ("Fewer settings", "Shows only what is needed most".to_string())
+        } else {
+            ("More settings", format!("{n} more, to set everything the way you like it"))
+        };
+        self.text(title, &self.fonts.body, rf(r.left + 56.0, r.top + 9.0, r.right - 50.0, r.top + 30.0), p.text);
+        self.text(&about, &self.fonts.small, rf(r.left + 56.0, r.top + 29.0, r.right - 50.0, r.bottom - 7.0), p.sub);
+        self.text(if open { "\u{E70E}" } else { "\u{E70D}" }, &self.fonts.icon_s, rf(r.right - 40.0, r.top, r.right - 16.0, r.bottom), p.sub);
+        self.push_hit(Hit::More, r);
+    }
+
     fn draw_reset(&self, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let label = if self.reset_armed { "Click again to reset this page" } else { "Reset this page" };
@@ -3399,7 +3460,7 @@ fn needs_confirm(a: model::Act) -> bool {
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
+    if let Kind::Action(a @ (model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)
@@ -4196,6 +4257,7 @@ pub fn run() -> i32 {
                 toast_on: false,
                 toast_at: std::time::Instant::now(),
                 reset_armed: false,
+                more: Default::default(),
                 arm: None,
                 drop: None,
                 picker: None,

@@ -379,7 +379,7 @@ pub fn run_action(a: Act) -> String {
             }
             "Windows Settings opened".into()
         }
-        Act::OpenPage(_) => String::new(),
+        Act::OpenPage(_) | Act::Tell => String::new(),
         Act::LaunchTarget(target) => {
             if target.ends_with(".exe") {
                 let exe = dir.join(target);

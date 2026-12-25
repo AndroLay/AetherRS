@@ -5,6 +5,9 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Settings shows what matters first.** The rest of a page is under *More settings*, and the search finds everything. *Always show all settings* on Home is for those who like to set everything themselves. Settings that do nothing at the moment stay out of the way.
+- **Guide** in Settings: how things are done, in one sentence each, with a click to the right place.
+- **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
 - **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
 - **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows classic*, *Top bar and dock*, and *Game*.
 - **Day and night**: light and dark, or a theme for each, by the clock or by the sun. Windows and its apps can follow.

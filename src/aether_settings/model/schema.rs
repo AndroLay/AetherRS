@@ -352,6 +352,8 @@ pub enum Act {
     NeverSlowAdd,
     NeverSlowRemove(usize),
     SwitchToWindows,
+    /// Only says something; unlike `UpdInfo` its title is translated.
+    Tell,
     /// Any color as the accent color, with the color dialog of Windows.
     AccentPick,
 }
@@ -639,8 +641,8 @@ pub const HUBS: [Hub; 6] = [
 ];
 
 /// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 9] =
-    [("home", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
+const SIDEBAR: [(&str, u8); 10] =
+    [("home", 0), ("guide", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
 
 /// The entry a page is found in; nothing = it stands in the sidebar itself.
 pub fn hub_of(page: &str) -> Option<&'static str> {
@@ -670,6 +672,8 @@ fn all_pages() -> Vec<Page> {
                     live(sw, title, desc).i('\u{EC4A}').g("Essentials")
                 },
                 live(LiveSwitch::Startup, "Start with Windows", "Run AetherRS automatically when you sign in").i('\u{E7E8}').g("Essentials"),
+                act(Act::OpenPage("guide"), "New here?", "The guide shows how things are done").i('\u{E897}').g("Help"),
+                super::simple::everything().g("Help"),
                 t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
                     .i('\u{E895}')
                     .g("Updates & backup"),
@@ -690,6 +694,15 @@ fn all_pages() -> Vec<Page> {
             ],
         },
         Page {
+            id: "guide",
+            icon: '\u{E897}',
+            tint: (52, 168, 130),
+            section: 0,
+            title: "Guide",
+            subtitle: "How things are done, in one sentence each",
+            items: super::simple::guide_items(),
+        },
+        Page {
             id: "appearance",
             icon: '\u{E790}',
             tint: (217, 70, 160),
@@ -702,6 +715,11 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Same as Windows")],
                 })
                 .i('\u{E793}'),
+                item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
+                    def: "en",
+                    opts: language_opts(),
+                })
+                .i('\u{F2B7}'),
                 item("shell", "daynight", "Change by day and night", "Light by day and dark at night, or a theme for each", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Off"), ("1", "By the clock"), ("2", "By the sun")],
@@ -741,11 +759,6 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E7F4}')
                     .g("Day and night")
                     .req("shell", "daynight", "!0", "0"),
-                item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
-                    def: "en",
-                    opts: language_opts(),
-                })
-                .i('\u{F2B7}'),
                 item("shell", "accent", "Accent color", "For buttons, selections, and lights in all of AetherRS", Kind::Choice {
                     def: "",
                     opts: ACCENTS,
@@ -840,7 +853,7 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Shape, color, and what the taskbar shows",
             items: vec![
                 act(Act::ArrangeTaskbar, "Arrange the taskbar", "Drag things onto it, along it, or off it, right on the taskbar").i('\u{E70F}'),
-                item("shell", "mode", "Style", "The shape of the taskbar", Kind::Choice {
+                item("shell", "mode", "Style", "Classic fills the whole edge like in Windows, a dock is only as long as your apps", Kind::Choice {
                     def: "1",
                     opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic"), ("3", "Top bar and dock")],
                 })
@@ -1425,7 +1438,7 @@ pub fn addon_items() -> Vec<Item> {
     let mut v = vec![t("addons", "on", "Live info from other programs", "Turn off to hide everything other programs show", true).i('\u{EA86}').g("Everything")];
     let all = crate::addons::programs(&crate::addons::file());
     if all.is_empty() {
-        v.push(act(Act::UpdInfo, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
+        v.push(act(Act::Tell, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
     }
     for p in all {
         v.push(
@@ -1436,7 +1449,7 @@ pub fn addon_items() -> Vec<Item> {
         );
     }
     v.push(
-        act(Act::UpdInfo, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
+        act(Act::Tell, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
             .i('\u{E72E}')
             .g("Programs"),
     );
@@ -1526,7 +1539,7 @@ pub fn window_items() -> Vec<Item> {
     ];
     let rules = rules_load();
     if rules.is_empty() {
-        v.push(act(Act::UpdInfo, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
+        v.push(act(Act::Tell, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
     }
     for (i, t) in crate::to_windows::always_list().iter().enumerate() {
         let name = keep(crate::to_windows::always_name(t).as_str());

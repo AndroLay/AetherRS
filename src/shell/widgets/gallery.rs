@@ -348,7 +348,7 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
     } else if !note.is_empty() {
         &note
     } else if GAL_CAT.get() == SEC_BAR {
-        "Drag things onto the taskbar, along it, or off it"
+        bar_help(hov).unwrap_or("Drag things on the taskbar to move them, or off it to remove them. Then choose Done")
     } else {
         "Drag widgets onto your desktop"
     };
@@ -915,6 +915,9 @@ unsafe extern "system" fn wg_gallery_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             let _ = unsafe { TrackMouseEvent(&mut tme) };
             let hit = gallery_hit(h, p.x, p.y);
             if WG_GALLERY_HOVER.replace(hit) != hit {
+                if hit >= 0 && GAL_CAT.get() == SEC_BAR {
+                    GAL_NOTE.borrow_mut().clear(); // the message was about the thing before
+                }
                 gallery_repaint();
             }
         }
