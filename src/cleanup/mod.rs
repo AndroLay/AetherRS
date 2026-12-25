@@ -453,9 +453,14 @@ impl AppState {
             }
             Hit::MapShow => {
                 if let Some(r) = &self.map {
-                    let p = to_wide_z(&map::path(r, &self.map_way).to_string_lossy());
-                    // SAFETY: the text lives for the call.
-                    unsafe { ShellExecuteW(None, windows::core::w!("open"), pcw(&p), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+                    let target = map::path(r, &self.map_way);
+                    if target.is_file() && crate::files::openwith::activate_file(HWND::default(), &target) {
+                        // Opened via universal activator.
+                    } else {
+                        let p = to_wide_z(&target.to_string_lossy());
+                        // SAFETY: the text lives for the call.
+                        unsafe { ShellExecuteW(None, windows::core::w!("open"), pcw(&p), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+                    }
                 }
             }
             _ => {}

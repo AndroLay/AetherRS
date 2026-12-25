@@ -965,6 +965,8 @@ impl AppState {
                 let _ = std::process::Command::new(files_exe).arg(dir).spawn();
                 return;
             }
+        } else if p.is_file() && crate::files::openwith::activate_file(self.hwnd, &p) {
+            return;
         }
         let pw = to_wide_z(&p.to_string_lossy());
         let _ = unsafe { ShellExecuteW(None, PCWSTR::null(), pcw(&pw), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };

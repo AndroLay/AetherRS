@@ -695,11 +695,12 @@ pub(crate) fn start_aside(file: &str, params: Option<String>, dir: Option<String
 /// Open a document with the user's default, an AetherRS app, or the Open With window. False when `target` is a
 /// program, a shortcut, or not a file at all. Runs on a worker thread: no shell state here.
 fn open_document(target: &str) -> bool {
-    let p = std::path::Path::new(target);
+    let cleaned = target.trim().trim_matches('"');
+    let p = std::path::Path::new(cleaned);
     if !p.is_file() {
         return false;
     }
-    record_opened_file(target);
+    record_opened_file(cleaned);
     let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
     if matches!(ext.as_str(), "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr") {
         return false;
@@ -707,23 +708,23 @@ fn open_document(target: &str) -> bool {
     if crate::files::openwith::open_with_user_default(HWND::default(), p) {
         return true;
     }
-    if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(target) {
+    if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(cleaned) {
         return true;
     }
     // Route document opening through `aetherfiles.exe --open` (universal 6-source Win32/Office/UWP
     // activator) so files with multiple OpenWithProgids and no UserChoice (e.g. .csv) launch their
     // registered app directly instead of triggering Windows 11's broken `OpenWith.exe -Embedding`.
     let fm = crate::log::exe_dir().join("aetherfiles.exe");
-    if fm.is_file() && std::process::Command::new(&fm).args(["--open", target]).spawn().is_ok() {
+    if fm.is_file() && std::process::Command::new(&fm).args(["--open", cleaned]).spawn().is_ok() {
         return true;
     }
     if crate::files::openwith::has_default_assoc(p) {
         let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
-        if shell_exec_wait(target, None, dir.as_deref(), true) > 32 {
+        if shell_exec_wait(cleaned, None, dir.as_deref(), true) > 32 {
             return true;
         }
     }
-    open_with_window(target);
+    open_with_window(cleaned);
     true
 }
 

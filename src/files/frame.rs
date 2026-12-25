@@ -915,7 +915,13 @@ pub fn fm_main() -> i32 {
     }
     let mut args = std::env::args_os().skip(1);
     let first_arg = args.next().and_then(|a| a.into_string().ok());
-    // Standalone universal file activation mode (used by desktop icons in AetherRS-only mode so
+    // Per-user COM out-of-proc `Execute Unknown` (`OpenWith`) server for `AetherRS only` mode:
+    // handles `ShellExecuteExW` fallthrough from ANY terminal (CMD, PowerShell, pwsh, Nushell, Git Bash)
+    // or external app (Chrome, VS Code, Discord, etc.) with the exact IShellItemArray file path.
+    if first_arg.as_deref() == Some("--openwith-server") {
+        return crate::files::openwith::run_execute_unknown_server();
+    }
+    // Standalone universal file activation mode (used by desktop icons & shell opens in AetherRS-only mode so
     // files like .csv, .jpg, .png never loop into Windows's broken OpenWith.exe without Explorer):
     // `aetherfiles.exe --open "<path>"`.
     if first_arg.as_deref() == Some("--open") {

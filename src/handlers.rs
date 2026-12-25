@@ -15,6 +15,12 @@ use windows::Win32::System::Registry::{
 /// (below `Software\Classes`, arguments). Machine-wide settings are never touched.
 const VERBS: [(&str, &str); 3] =
     [(r"Folder\shell\open\command", "\"%1\""), (r"Folder\shell\explore\command", "\"%1\""), (r"Unknown\shell\openas\command", "--openwith \"%1\"")];
+/// Windows 10/11 `Execute Unknown` (`OpenWith.exe`) COM LocalServer32 CLSID invoked by `ShellExecuteExW`
+/// from ANY terminal (CMD, PowerShell, pwsh, Nushell, Git Bash) or external app when a file type has
+/// multiple `OpenWithProgids` and no `UserChoice` (e.g. `.csv`), or an unknown extension.
+/// Overridden strictly per-user under `HKCU\Software\Classes` ONLY while `AetherRS only` runs without Explorer,
+/// and removed cleanly on `Side-by-side`, `Apps only`, `Windows only`, and uninstall.
+const EXEC_UNKNOWN_LS32: &str = r"CLSID\{e44e9428-bdbc-4987-a099-40dc8fd255e7}\LocalServer32";
 const CLASSES: &str = r"Software\Classes";
 /// Windows asks this component first; an empty value here makes it use the command.
 const DELEGATE: &str = "DelegateExecute";
@@ -54,9 +60,38 @@ impl Handlers {
         changed
     }
 
+    /// Register our per-user COM LocalServer32 for `CLSID_ExecuteUnknown` (used only in `AetherRS only`
+    /// without Explorer so terminals/shells/external apps never hit Windows 11's broken `OpenWith.exe -Embedding`).
+    pub fn take_exec_unknown(&self, files_exe: &str) -> bool {
+        let key = format!(r"{}\{EXEC_UNKNOWN_LS32}", self.root);
+        let want = format!("\"{files_exe}\" --openwith-server");
+        let now = crate::reg::get_string(&key, "");
+        if now.as_deref().is_some_and(|c| !c.is_empty() && !ours(c)) {
+            return false;
+        }
+        if now.as_deref() != Some(want.as_str()) {
+            return crate::reg::set_string(&key, "", &want);
+        }
+        false
+    }
+
+    /// Remove our per-user `CLSID_ExecuteUnknown` LocalServer32 override cleanly.
+    pub fn give_back_exec_unknown(&self) -> bool {
+        let key = format!(r"{}\{EXEC_UNKNOWN_LS32}", self.root);
+        if !crate::reg::get_string(&key, "").is_some_and(|c| ours(&c)) {
+            return false;
+        }
+        crate::reg::delete_value(&key, "");
+        let mut at = key.as_str();
+        while at.len() > self.root.len() && remove_empty(at) {
+            at = at.rsplit_once('\\').map_or("", |p| p.0);
+        }
+        true
+    }
+
     /// Takes away what `take` wrote, and the keys that are empty after that.
     pub fn give_back(&self) -> bool {
-        let mut changed = false;
+        let mut changed = self.give_back_exec_unknown();
         for (verb, _) in VERBS {
             let key = format!(r"{}\{verb}", self.root);
             if !crate::reg::get_string(&key, "").is_some_and(|c| ours(&c)) {
@@ -103,7 +138,15 @@ pub fn sync(desktop: bool) {
     let catch = crate::aether_settings::model::Store::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
     let want = (desktop || crate::apps::apps_only_mode()) && catch && exe.is_file() && crate::apps::files_replace_mode();
     let h = Handlers::default();
-    let changed = if want { h.take(&exe.to_string_lossy()) } else { h.give_back() };
+    let mut changed = if want { h.take(&exe.to_string_lossy()) } else { h.give_back() };
+    // In `AetherRS only` (no Explorer), Windows 11's `OpenWith.exe` COM server (`CLSID_ExecuteUnknown`)
+    // fails to render. Override it per-user in HKCU ONLY while `desktop == true` so terminals (CMD,
+    // PowerShell, pwsh, Nushell, Git Bash) and external apps open files cleanly with their real paths.
+    changed |= if desktop && exe.is_file() {
+        h.take_exec_unknown(&exe.to_string_lossy())
+    } else {
+        h.give_back_exec_unknown()
+    };
     if changed {
         tell_windows();
         crate::log::log(&format!("handlers: folders and unknown files are opened by {}", if want { "AetherRS" } else { "Windows" }));
