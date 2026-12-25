@@ -3655,3 +3655,4 @@ Click to add one, or drag it between two things = Clique para adicionar ou arras
 It is on the taskbar. Click to take it off = Está na barra de tarefas. Clique para remover
 Click to add it, or drag it where you want it = Clique para adicionar ou arraste para onde quiser
 Drag things on the taskbar to move them, or off it to remove them. Then choose Done = Arraste os itens na barra para mover ou para fora para remover. Depois escolha Concluído
+No longer installed, removed from your pins: {} = Não está mais instalado, removido dos fixados: {}

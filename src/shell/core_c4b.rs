@@ -1924,6 +1924,7 @@ pub fn w_win_main() -> i32 {
     load_apps();
     // Index of programs: Start Menu folder messages, the first scan and the regular scan (start.rs).
     st_idx_register_notify();
+    super::app_watch::start();
     st_idx_refresh_now();
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
     set_timer(T_FSSTART, 60_000);

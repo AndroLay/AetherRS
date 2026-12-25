@@ -23,6 +23,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Less work in the background**: Windows tells the taskbar when a window moves or fills the screen instead of being asked twice a second, names of programs are remembered, and the background app optimizer reads all programs in one question.
 
 ### Fixed
+- **Programs installed or removed through Windows are noticed at once**, apps from the Store too. Pins of removed programs go by themselves, and a pin follows a program that moves with an update.
 - **The notch can be turned on and off without a restart**, and without it notifications come as Windows' own banners where Windows shows them.
 - **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
 

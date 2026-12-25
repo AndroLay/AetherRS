@@ -352,15 +352,18 @@ pub(crate) unsafe fn window_exe_basename(h: HWND) -> Option<String> {
 }
 
 /// File name in small letters of the program a window belongs to. The same few windows are asked about all the time, and
-/// the answer never changes as long as the window is there: it is kept by window and process.
+/// the answer never changes as long as the window is there: it is kept by window and process. No answer is only kept for a
+/// moment: a program that is just starting can be asked a little later.
 pub(crate) fn program_of(h: HWND, pid: u32) -> Option<String> {
     use std::collections::HashMap;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    static KNOWN: std::sync::Mutex<Option<HashMap<(isize, u32), Option<String>>>> = std::sync::Mutex::new(None);
+    static KNOWN: std::sync::Mutex<Option<HashMap<(isize, u32), (Option<String>, std::time::Instant)>>> = std::sync::Mutex::new(None);
     const MOST: usize = 256;
     let key = (h.0 as isize, pid);
-    if let Some(n) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&key)) {
-        return n.clone();
+    if let Some((n, at)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&key)) {
+        if n.is_some() || at.elapsed().as_secs() < 2 {
+            return n.clone();
+        }
     }
     // SAFETY: the handle is closed again; the buffer has the stated size.
     let name = unsafe {
@@ -378,7 +381,7 @@ pub(crate) fn program_of(h: HWND, pid: u32) -> Option<String> {
     if k.len() >= MOST {
         k.clear(); // windows that are long gone; the rest is asked again once
     }
-    k.insert(key, name.clone());
+    k.insert(key, (name.clone(), std::time::Instant::now()));
     name
 }
 

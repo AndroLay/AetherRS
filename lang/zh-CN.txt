@@ -3655,3 +3655,4 @@ Click to add one, or drag it between two things = 单击添加，或拖到两个
 It is on the taskbar. Click to take it off = 已在任务栏上。单击可移除
 Click to add it, or drag it where you want it = 单击添加，或拖到想要的位置
 Drag things on the taskbar to move them, or off it to remove them. Then choose Done = 在任务栏上拖动可移动项目，拖出可移除。然后选择完成
+No longer installed, removed from your pins: {} = 已卸载，已从固定项中移除：{}

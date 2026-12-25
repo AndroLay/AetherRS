@@ -3655,3 +3655,4 @@ Click to add one, or drag it between two things = Щёлкните, чтобы �
 It is on the taskbar. Click to take it off = Уже на панели задач. Щёлкните, чтобы убрать
 Click to add it, or drag it where you want it = Щёлкните, чтобы добавить, или перетащите куда нужно
 Drag things on the taskbar to move them, or off it to remove them. Then choose Done = Перетаскивайте элементы по панели, чтобы переместить, или с неё, чтобы убрать. Затем нажмите «Готово»
+No longer installed, removed from your pins: {} = Больше не установлено, убрано из закреплённых: {}

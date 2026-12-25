@@ -178,7 +178,7 @@ fn path_remove_extension(name: &str) -> String {
 }
 
 /// What identifies an entry of apps.txt: the AUMID when there is one, otherwise `launch`.
-fn app_identity(a: &App) -> &str {
+pub(crate) fn app_identity(a: &App) -> &str {
     if a.aumid.is_empty() { &a.launch } else { &a.aumid }
 }
 

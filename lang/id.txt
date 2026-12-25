@@ -3655,3 +3655,4 @@ Click to add one, or drag it between two things = Klik untuk menambah, atau gese
 It is on the taskbar. Click to take it off = Sudah ada di taskbar. Klik untuk melepasnya
 Click to add it, or drag it where you want it = Klik untuk menambah, atau geser ke tempat yang diinginkan
 Drag things on the taskbar to move them, or off it to remove them. Then choose Done = Geser isi taskbar untuk memindahkan, atau keluar untuk melepasnya. Lalu pilih Selesai
+No longer installed, removed from your pins: {} = Sudah tidak terpasang, dilepas dari sematan: {}

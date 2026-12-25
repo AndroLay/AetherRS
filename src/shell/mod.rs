@@ -55,6 +55,7 @@ pub mod calendar;
 pub mod cal_oauth;
 pub mod cal_sync;
 pub mod game;
+pub mod app_watch;
 pub mod daynight;
 pub mod gesture_ui;
 pub mod filesearch;
