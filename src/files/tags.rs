@@ -2,8 +2,10 @@
 //! Zero database overhead: persists tags in `%LOCALAPPDATA%\AetherRS\file-tags.ini` and tab session in `files-session.txt`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -39,6 +41,80 @@ const DEFAULT_TAGS: &[(&str, u32)] = &[
     ("Review", 0xF59E0B),
     ("Ideas", 0xA855F7),
 ];
+
+pub const TAG_PALETTE: &[u32] = &[
+    0xE84E4E, // Red
+    0xF97316, // Orange
+    0xF59E0B, // Amber
+    0x22C55E, // Green
+    0x14B8A6, // Teal
+    0x06B6D4, // Cyan
+    0x3B82F6, // Blue
+    0x6366F1, // Indigo
+    0xA855F7, // Purple
+    0xEC4899, // Pink
+];
+
+/// Fast in-memory path -> tag colors cache for O(1) list-view custom draw painting.
+static PATH_CACHE: Mutex<Option<(u64, HashMap<String, Vec<u32>>)>> = Mutex::new(None);
+static TAG_EPOCH: AtomicU64 = AtomicU64::new(1);
+static HIGHLIGHTS_ON: AtomicBool = AtomicBool::new(true);
+static HIGHLIGHTS_LOADED: AtomicBool = AtomicBool::new(false);
+
+pub fn highlights_enabled() -> bool {
+    if !HIGHLIGHTS_LOADED.swap(true, Ordering::Relaxed) {
+        let on = crate::aether_settings::model::Store::new()
+            .get("files", "tag_highlights")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(true);
+        HIGHLIGHTS_ON.store(on, Ordering::Relaxed);
+    }
+    HIGHLIGHTS_ON.load(Ordering::Relaxed)
+}
+
+pub fn set_highlights_enabled(on: bool) {
+    HIGHLIGHTS_LOADED.store(true, Ordering::Relaxed);
+    HIGHLIGHTS_ON.store(on, Ordering::Relaxed);
+    let _ = crate::aether_settings::model::Store::new().set("files", "tag_highlights", Some(if on { "1" } else { "0" }));
+    crate::files::thumbs::repaint_all();
+}
+
+pub fn reload_highlight_setting() {
+    HIGHLIGHTS_LOADED.store(false, Ordering::Relaxed);
+    let _ = highlights_enabled();
+    crate::files::thumbs::repaint_all();
+}
+
+fn invalidate_tag_caches() {
+    TAG_EPOCH.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut g) = PATH_CACHE.lock() {
+        *g = None;
+    }
+    crate::files::details::invalidate_cache();
+    crate::files::thumbs::repaint_all();
+}
+
+/// Fast O(1) lookup of tag colors (`0xRRGGBB`) assigned to `path` for list-view highlights.
+pub fn colors_for_path(path: &str) -> Vec<u32> {
+    let ep = TAG_EPOCH.load(Ordering::Relaxed);
+    let key = path.to_ascii_lowercase();
+    let mut g = PATH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let needs_build = g.as_ref().is_none_or(|(cached_ep, _)| *cached_ep != ep);
+    if needs_build {
+        let st = load_store();
+        let mut map: HashMap<String, Vec<u32>> = HashMap::new();
+        for (tag, list) in &st.items {
+            let col = st.colors.get(tag).copied().unwrap_or(0x3B82F6);
+            for p in list {
+                map.entry(p.to_ascii_lowercase()).or_default().push(col);
+            }
+        }
+        *g = Some((ep, map));
+    }
+    g.as_ref()
+        .and_then(|(_, m)| m.get(&key).cloned())
+        .unwrap_or_default()
+}
 
 fn data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -133,7 +209,81 @@ fn save_store(st: &TagStore) {
     let tmp = tags_path().with_extension(format!("tmp{}", std::process::id()));
     if std::fs::write(&tmp, out).is_err() || std::fs::rename(&tmp, tags_path()).is_err() {
         let _ = std::fs::remove_file(&tmp);
+    } else {
+        invalidate_tag_caches();
     }
+}
+
+/// Create a new tag (with custom RGB color) without requiring a file to be selected.
+pub fn create_tag(name: &str, color: u32) -> bool {
+    let clean = name.trim().replace(['[', ']', '\r', '\n', '='], "");
+    if clean.is_empty() {
+        return false;
+    }
+    let mut st = load_store();
+    if st.colors.keys().any(|k| k.eq_ignore_ascii_case(&clean)) {
+        return false;
+    }
+    st.colors.insert(clean.clone(), color & 0x00FF_FFFF);
+    st.items.entry(clean).or_default();
+    save_store(&st);
+    true
+}
+
+/// Change a tag's color (`0xRRGGBB`).
+pub fn set_tag_color(name: &str, color: u32) -> bool {
+    let mut st = load_store();
+    let Some(canon) = st.colors.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned() else {
+        return false;
+    };
+    st.colors.insert(canon, color & 0x00FF_FFFF);
+    save_store(&st);
+    true
+}
+
+/// Rename a tag, preserving its color and all tagged file paths. Never touches user files.
+pub fn rename_tag(old_name: &str, new_name: &str) -> bool {
+    let clean = new_name.trim().replace(['[', ']', '\r', '\n', '='], "");
+    if clean.is_empty() {
+        return false;
+    }
+    let mut st = load_store();
+    let Some(old_key) = st.colors.keys().find(|k| k.eq_ignore_ascii_case(old_name)).cloned() else {
+        return false;
+    };
+    if old_key != clean && st.colors.keys().any(|k| k.eq_ignore_ascii_case(&clean)) {
+        return false;
+    }
+    let col = st.colors.remove(&old_key).unwrap_or(0x3B82F6);
+    let items = st.items.remove(&old_key).unwrap_or_default();
+    st.colors.insert(clean.clone(), col);
+    st.items.insert(clean.clone(), items);
+    save_store(&st);
+    let old_dir = tags_root().join(safe_name(&old_key));
+    let new_dir = tags_root().join(safe_name(&clean));
+    if old_dir.is_dir() && old_dir != new_dir {
+        let _ = std::fs::rename(&old_dir, &new_dir);
+    }
+    let old_idx = tag_index_path(&old_key);
+    let new_idx = tag_index_path(&clean);
+    if old_idx.is_file() && old_idx != new_idx {
+        let _ = std::fs::rename(&old_idx, &new_idx);
+    }
+    true
+}
+
+/// Delete a tag definition and its virtual shortcut folder. Never deletes the user's real files.
+pub fn delete_tag(name: &str) -> bool {
+    let mut st = load_store();
+    let Some(key) = st.colors.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned() else {
+        return false;
+    };
+    st.colors.remove(&key);
+    st.items.remove(&key);
+    save_store(&st);
+    let _ = std::fs::remove_dir_all(tags_root().join(safe_name(&key)));
+    let _ = std::fs::remove_file(tag_index_path(&key));
+    true
 }
 
 pub fn list_tags() -> Vec<TagDef> {
@@ -633,6 +783,408 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 pub fn colorref_of(rgb: u32) -> COLORREF {
     COLORREF(((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16))
+}
+
+// ----------------------------------------------------------------------------
+// Tag Manager Dialog (create, rename, color, delete, open, toggle highlights)
+// ----------------------------------------------------------------------------
+
+const TM_CLASS: &str = "AetherRSTagManager";
+
+#[derive(Clone)]
+enum TmHit {
+    NewTag,
+    ToggleHighlights,
+    ColorSwatch(usize),
+    CustomColor(usize),
+    OpenTag(usize),
+    RenameTag(usize),
+    DeleteTag(usize),
+}
+
+struct TmState {
+    hwnd: HWND,
+    owner: HWND,
+    dark: bool,
+    scale: f32,
+    w: f32,
+    h: f32,
+    scroll: f32,
+    tags: Vec<TagDef>,
+    hits: Vec<(Rect, TmHit)>,
+    hover: Option<usize>,
+    tracking: bool,
+}
+
+thread_local! {
+    static TM: RefCell<Option<TmState>> = const { RefCell::new(None) };
+}
+
+fn pick_custom_color(owner: HWND, initial_rgb: u32) -> Option<u32> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
+    let swap = |c: u32| ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
+    let mut custom = [0x00FF_FFFFu32; 16];
+    for (i, &c) in TAG_PALETTE.iter().enumerate().take(16) {
+        custom[i] = swap(c);
+    }
+    let mut cc = CHOOSECOLORW {
+        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: owner.0,
+        hInstance: std::ptr::null_mut(),
+        rgbResult: swap(initial_rgb),
+        lpCustColors: custom.as_mut_ptr(),
+        Flags: CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR,
+        lCustData: 0,
+        lpfnHook: None,
+        lpTemplateName: std::ptr::null(),
+    };
+    if unsafe { ChooseColorW(&mut cc) } != 0 {
+        Some(swap(cc.rgbResult) & 0x00FF_FFFF)
+    } else {
+        None
+    }
+}
+
+fn refresh_owner_after_tag_change(owner: HWND) {
+    crate::files::app::fm_with_win(owner, |w| {
+        crate::files::sidebar::refresh_drives(w.sidebar);
+        let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+    });
+}
+
+/// Open (or focus) the interactive Tag Manager window for File Explorer.
+pub fn show_manager(owner: HWND) {
+    let existing = TM.with(|c| {
+        c.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.hwnd))
+    });
+    if let Some(h) = existing {
+        if !h.0.is_null() && unsafe { IsWindow(Some(h)) }.as_bool() {
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.tags = list_tags();
+                }
+            });
+            unsafe {
+                let _ = InvalidateRect(Some(h), None, false);
+                let _ = SetForegroundWindow(h);
+            }
+            return;
+        }
+    }
+
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls = to_wide_z(TM_CLASS);
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(tm_proc),
+        hInstance: inst.into(),
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: pcw(&cls),
+        ..Default::default()
+    };
+    unsafe { RegisterClassExW(&wc) };
+
+    let dpi = unsafe { if !owner.0.is_null() { GetDpiForWindow(owner) } else { 96 } }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let pw = (500.0 * scale).round() as i32;
+    let ph = (440.0 * scale).round() as i32;
+    let mut orc = RECT::default();
+    let (x, y) = if !owner.0.is_null() && unsafe { GetWindowRect(owner, &mut orc) }.is_ok() {
+        (orc.left + ((orc.right - orc.left) - pw) / 2, orc.top + ((orc.bottom - orc.top) - ph) / 2)
+    } else {
+        ((unsafe { GetSystemMetrics(SM_CXSCREEN) } - pw) / 2, (unsafe { GetSystemMetrics(SM_CYSCREEN) } - ph) / 2)
+    };
+    let title_w = to_wide_z(&crate::lang::tr("Manage Tags"));
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            pcw(&cls),
+            pcw(&title_w),
+            WS_POPUP | WS_THICKFRAME | WS_CAPTION | WS_SYSMENU,
+            x,
+            y,
+            pw,
+            ph,
+            Some(owner),
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        return;
+    };
+    let dark = want_dark();
+    apply_frame(hwnd, dark, true);
+    let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    unsafe { let _ = DwmExtendFrameIntoClientArea(hwnd, &margins); }
+    let mut cr = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut cr); }
+    TM.with(|c| {
+        *c.borrow_mut() = Some(TmState {
+            hwnd,
+            owner,
+            dark,
+            scale,
+            w: (cr.right as f32 / scale).max(1.0),
+            h: (cr.bottom as f32 / scale).max(1.0),
+            scroll: 0.0,
+            tags: list_tags(),
+            hits: Vec::new(),
+            hover: None,
+            tracking: false,
+        });
+    });
+    unsafe {
+        crate::app_frame::show_first(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE => {
+            let pw = (lp.0 & 0xFFFF) as u16 as f32;
+            let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.w = (pw / st.scale).max(1.0);
+                    st.h = (ph / st.scale).max(1.0);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            if wp.0 as u16 == VK_ESCAPE.0 {
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let max_s = (st.tags.len() as f32 * 44.0 - (st.h - 110.0)).max(0.0);
+                    st.scroll = (st.scroll - delta * 44.0).clamp(0.0, max_s);
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let mut changed = false;
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if !st.tracking {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking = true;
+                    }
+                    let (lx, ly) = (px / st.scale, py / st.scale);
+                    let hov = st.hits.iter().enumerate().rev().find_map(|(i, (r, _))| {
+                        (lx >= r.left && lx <= r.right && ly >= r.top && ly <= r.bottom).then_some(i)
+                    });
+                    if hov != st.hover {
+                        st.hover = hov;
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.tracking = false;
+                    st.hover = None;
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let clicked = TM.with(|c| {
+                let b = c.try_borrow().ok()?;
+                let st = b.as_ref()?;
+                let (lx, ly) = (px / st.scale, py / st.scale);
+                let hit = st.hits.iter().rev().find_map(|(r, ht)| {
+                    (lx >= r.left && lx <= r.right && ly >= r.top && ly <= r.bottom).then(|| ht.clone())
+                })?;
+                Some((st.owner, hit, st.tags.clone()))
+            });
+            if let Some((owner, hit, tags)) = clicked {
+                match hit {
+                    TmHit::ToggleHighlights => {
+                        set_highlights_enabled(!highlights_enabled());
+                    }
+                    TmHit::NewTag => {
+                        if let Some(name) = crate::app_frame::prompt_text(h, "New Tag", "Enter tag name:", "") {
+                            let col = TAG_PALETTE[tags.len() % TAG_PALETTE.len()];
+                            if create_tag(&name, col) {
+                                refresh_owner_after_tag_change(owner);
+                            }
+                        }
+                    }
+                    TmHit::ColorSwatch(i) => {
+                        if let Some(td) = tags.get(i) {
+                            let next_idx = TAG_PALETTE.iter().position(|&c| c == td.color).map_or(0, |p| (p + 1) % TAG_PALETTE.len());
+                            set_tag_color(&td.name, TAG_PALETTE[next_idx]);
+                            refresh_owner_after_tag_change(owner);
+                        }
+                    }
+                    TmHit::CustomColor(i) => {
+                        if let Some(td) = tags.get(i) {
+                            if let Some(rgb) = pick_custom_color(h, td.color) {
+                                set_tag_color(&td.name, rgb);
+                                refresh_owner_after_tag_change(owner);
+                            }
+                        }
+                    }
+                    TmHit::OpenTag(i) => {
+                        if let Some(td) = tags.get(i) {
+                            let uri = format!("{TAG_URI_PREFIX}{}", td.name);
+                            crate::files::app::fm_with_win(owner, |w| {
+                                let _ = crate::files::app::fm_navigate_to(w, &uri, false);
+                            });
+                            let _ = DestroyWindow(h);
+                            return LRESULT(0);
+                        }
+                    }
+                    TmHit::RenameTag(i) => {
+                        if let Some(td) = tags.get(i) {
+                            if let Some(next) = crate::app_frame::prompt_text(h, "Rename Tag", "Enter new tag name:", &td.name) {
+                                if rename_tag(&td.name, &next) {
+                                    refresh_owner_after_tag_change(owner);
+                                }
+                            }
+                        }
+                    }
+                    TmHit::DeleteTag(i) => {
+                        if let Some(td) = tags.get(i) {
+                            if delete_tag(&td.name) {
+                                refresh_owner_after_tag_change(owner);
+                            }
+                        }
+                    }
+                }
+                TM.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        st.tags = list_tags();
+                    }
+                });
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            TM.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let pw = (st.w * st.scale).round().max(1.0) as i32;
+                    let ph = (st.h * st.scale).round().max(1.0) as i32;
+                    if let Some(cv) = Canvas::new(pw, ph, st.scale) {
+                        cv.set_mica(true);
+                        cv.backdrop(st.dark);
+                        let (ar, ag, ab) = crate::app_frame::adaptive_accent(st.dark);
+                        let acc = rgba(ar, ag, ab, 1.0);
+                        let text = if st.dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
+                        let sub = if st.dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
+                        let card = if st.dark { rgba(255, 255, 255, 0.06) } else { rgba(255, 255, 255, 0.88) };
+                        let border = if st.dark { rgba(255, 255, 255, 0.10) } else { rgba(0, 0, 0, 0.10) };
+                        let btn = if st.dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.06) };
+                        let btn_h = if st.dark { rgba(255, 255, 255, 0.16) } else { rgba(0, 0, 0, 0.11) };
+
+                        let f_h1 = Font::new("Segoe UI Variable Display", 16.0, 600, false, st.scale);
+                        let f_body = Font::new("Segoe UI Variable Text", 12.5, 600, false, st.scale);
+                        let f_sub = Font::new("Segoe UI Variable Text", 11.0, 400, false, st.scale);
+                        let f_btn = Font::new("Segoe UI Variable Text", 11.0, 600, true, st.scale);
+
+                        let mut hits = Vec::new();
+                        cv.text("Manage Tags", &f_h1, Rect { left: 16.0, top: 12.0, right: 200.0, bottom: 38.0 }, text);
+
+                        // Highlight toggle pill
+                        let hl_on = highlights_enabled();
+                        let hl_r = Rect { left: st.w - 266.0, top: 12.0, right: st.w - 110.0, bottom: 38.0 };
+                        let hi = hits.len();
+                        cv.fill(hl_r, 6.0, if hl_on { acc } else if st.hover == Some(hi) { btn_h } else { btn });
+                        if !hl_on { cv.stroke(hl_r, 6.0, border, 1.0); }
+                        cv.text("Highlight tagged files", &f_btn, hl_r, if hl_on { rgba(255, 255, 255, 1.0) } else { text });
+                        hits.push((hl_r, TmHit::ToggleHighlights));
+
+                        // "+ New tag" pill
+                        let new_r = Rect { left: st.w - 102.0, top: 12.0, right: st.w - 16.0, bottom: 38.0 };
+                        let ni = hits.len();
+                        cv.fill(new_r, 6.0, if st.hover == Some(ni) { btn_h } else { btn });
+                        cv.stroke(new_r, 6.0, border, 1.0);
+                        cv.text("+ New tag", &f_btn, new_r, text);
+                        hits.push((new_r, TmHit::NewTag));
+
+                        cv.text("Click a color dot to cycle colors, or Color to pick any custom shade. Deleting a tag never deletes your files.", &f_sub, Rect { left: 16.0, top: 44.0, right: st.w - 16.0, bottom: 64.0 }, sub);
+
+                        let list_r = Rect { left: 16.0, top: 70.0, right: st.w - 16.0, bottom: st.h - 14.0 };
+                        cv.set_clip(Some(list_r));
+                        let mut y = list_r.top - st.scroll;
+                        for (i, td) in st.tags.iter().enumerate() {
+                            let rr = Rect { left: list_r.left, top: y, right: list_r.right, bottom: y + 38.0 };
+                            if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
+                                cv.fill(rr, 7.0, card);
+                                cv.stroke(rr, 7.0, border, 1.0);
+                                let tc = rgba(((td.color >> 16) & 0xFF) as u8, ((td.color >> 8) & 0xFF) as u8, (td.color & 0xFF) as u8, 1.0);
+                                let dot = Rect { left: rr.left + 12.0, top: rr.top + 10.0, right: rr.left + 30.0, bottom: rr.top + 28.0 };
+                                cv.fill(dot, 9.0, tc);
+                                hits.push((dot, TmHit::ColorSwatch(i)));
+
+                                cv.text(crate::lang::keep(&td.name), &f_body, Rect { left: rr.left + 40.0, top: rr.top + 5.0, right: rr.right - 226.0, bottom: rr.top + 23.0 }, text);
+                                let cnt = format!("{} {}", td.count, if td.count == 1 { crate::lang::tr("item") } else { crate::lang::tr("items") });
+                                cv.text(crate::lang::keep(&cnt), &f_sub, Rect { left: rr.left + 40.0, top: rr.top + 21.0, right: rr.right - 226.0, bottom: rr.bottom - 2.0 }, sub);
+
+                                let mut bx = rr.right - 8.0;
+                                for (lbl, w_b, ht) in [
+                                    ("Delete", 54.0, TmHit::DeleteTag(i)),
+                                    ("Rename", 58.0, TmHit::RenameTag(i)),
+                                    ("Color", 48.0, TmHit::CustomColor(i)),
+                                    ("Open", 46.0, TmHit::OpenTag(i)),
+                                ] {
+                                    let br = Rect { left: bx - w_b, top: rr.top + 7.0, right: bx, bottom: rr.bottom - 7.0 };
+                                    let bi = hits.len();
+                                    cv.fill(br, 5.0, if st.hover == Some(bi) { btn_h } else { btn });
+                                    cv.text(lbl, &f_btn, br, text);
+                                    hits.push((br, ht));
+                                    bx -= w_b + 5.0;
+                                }
+                            }
+                            y += 44.0;
+                        }
+                        cv.set_clip(None);
+                        st.hits = hits;
+                        cv.blit(hdc);
+                    }
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            TM.with(|c| *c.borrow_mut() = None);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
 }
 
 #[cfg(test)]

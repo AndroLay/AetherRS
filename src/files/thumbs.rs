@@ -29,8 +29,9 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::Storage::FileSystem::GetFileAttributesW;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Controls::{
-    CDDS_ITEMPOSTPAINT, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT, LVIR_ICON,
-    LVM_GETITEMRECT, LVM_GETVIEW, LV_VIEW_ICON, LV_VIEW_TILE, NMHDR, NMLVCUSTOMDRAW, NM_CUSTOMDRAW,
+    CDDS_ITEMPOSTPAINT, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDIS_SELECTED, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
+    CDRF_NOTIFYPOSTPAINT, LVIR_BOUNDS, LVIR_ICON, LVIR_LABEL, LVM_GETITEMRECT, LVM_GETVIEW, LV_VIEW_ICON,
+    LV_VIEW_TILE, NMHDR, NMLVCUSTOMDRAW, NM_CUSTOMDRAW,
 };
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
@@ -172,16 +173,33 @@ unsafe extern "system" fn subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: 
         let nm = &*(lp.0 as *const NMHDR);
         if nm.code == NM_CUSTOMDRAW {
             let r = DefSubclassProc(h, m, wp, lp);
-            let cd = &*(lp.0 as *const NMLVCUSTOMDRAW);
+            let cd = &mut *(lp.0 as *mut NMLVCUSTOMDRAW);
             let stage = cd.nmcd.dwDrawStage;
             if stage == CDDS_PREPAINT {
                 return LRESULT(r.0 | CDRF_NOTIFYITEMDRAW as isize);
             }
             if stage == CDDS_ITEMPREPAINT {
-                return LRESULT(r.0 | CDRF_NOTIFYPOSTPAINT as isize);
+                let mut extra = CDRF_NOTIFYPOSTPAINT as isize;
+                if crate::files::tags::highlights_enabled() && (cd.nmcd.uItemState & CDIS_SELECTED).0 == 0 {
+                    if let Some(path) = item_path(h, cd.nmcd.dwItemSpec as i32) {
+                        let cols = crate::files::tags::colors_for_path(&path);
+                        if let Some(&first) = cols.first() {
+                            let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+                            let base = crate::files::chrome::pal(dark).raised;
+                            let tint = crate::files::chrome::blend(base, first, if dark { 0.16 } else { 0.12 });
+                            cd.clrTextBk = crate::files::tags::colorref_of(tint);
+                            extra |= CDRF_NEWFONT as isize;
+                        }
+                    }
+                }
+                return LRESULT(r.0 | extra);
             }
             if stage == CDDS_ITEMPOSTPAINT {
-                draw_item(h, nm.hwndFrom, cd.nmcd.hdc, cd.nmcd.dwItemSpec as i32);
+                let idx = cd.nmcd.dwItemSpec as i32;
+                draw_item(h, nm.hwndFrom, cd.nmcd.hdc, idx);
+                if crate::files::tags::highlights_enabled() {
+                    draw_tag_badges(h, nm.hwndFrom, cd.nmcd.hdc, idx);
+                }
             }
             return r;
         }
@@ -229,6 +247,71 @@ unsafe fn item_path(h: HWND, i: i32) -> Option<String> {
     }
     CoTaskMemFree(Some(pidl as *const c_void));
     out
+}
+
+/// Repaint all live Explorer list views (e.g. after toggling tag highlights or recoloring a tag).
+pub(crate) fn repaint_all() {
+    let hwnds: Vec<HWND> = VIEWS.borrow().iter().map(|v| v.hwnd).collect();
+    for h in hwnds {
+        unsafe {
+            if let Ok(lv) = FindWindowExW(Some(h), None, w!("SysListView32"), PCWSTR::null()) {
+                let _ = InvalidateRect(Some(lv), None, true);
+            }
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
+/// Draw crisp colored tag dots for tagged items across Details, List, Tiles, and Icon views.
+unsafe fn draw_tag_badges(h: HWND, lv: HWND, hdc: HDC, i: i32) {
+    let Some(path) = item_path(h, i) else { return };
+    let cols = crate::files::tags::colors_for_path(&path);
+    if cols.is_empty() {
+        return;
+    }
+    let view = SendMessageW(lv, LVM_GETVIEW, None, None).0 as u32;
+    let is_icon = view == LV_VIEW_ICON || view == LV_VIEW_TILE;
+    let mut rc = RECT {
+        left: if is_icon { LVIR_ICON as i32 } else { LVIR_LABEL as i32 },
+        ..Default::default()
+    };
+    if SendMessageW(lv, LVM_GETITEMRECT, Some(WPARAM(i as usize)), Some(LPARAM(&mut rc as *mut RECT as isize))).0 == 0 {
+        let mut brc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
+        if SendMessageW(lv, LVM_GETITEMRECT, Some(WPARAM(i as usize)), Some(LPARAM(&mut brc as *mut RECT as isize))).0 == 0 {
+            return;
+        }
+        rc = brc;
+    }
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(lv).max(96) as i32;
+    let rad = (4 * dpi / 96).max(3);
+    let step = rad * 2 + (3 * dpi / 96).max(2);
+    let count = cols.len().min(4) as i32;
+    if is_icon {
+        let mut x = rc.right - rad * 2 - (2 * dpi / 96).max(1);
+        let y = rc.top + (2 * dpi / 96).max(1);
+        for &col in cols.iter().take(4).rev() {
+            crate::files::chrome::round_fill(
+                hdc,
+                &RECT { left: x, top: y, right: x + rad * 2, bottom: y + rad * 2 },
+                rad,
+                col,
+            );
+            x -= step;
+        }
+    } else {
+        let total_w = count * step;
+        let mut x = (rc.right - total_w - (4 * dpi / 96).max(2)).max(rc.left + (4 * dpi / 96).max(2));
+        let cy = (rc.top + rc.bottom) / 2;
+        for &col in cols.iter().take(4) {
+            crate::files::chrome::round_fill(
+                hdc,
+                &RECT { left: x, top: cy - rad, right: x + rad * 2, bottom: cy + rad },
+                rad,
+                col,
+            );
+            x += step;
+        }
+    }
 }
 
 /// Evict cached thumbnails under `dir` so Refresh (F5) immediately re-decodes modified images.

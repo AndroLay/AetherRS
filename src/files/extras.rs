@@ -1093,15 +1093,25 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
 pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
     use crate::files::popup::{show_animated_menu, FmMenuItem};
     let all_tags = crate::files::tags::list_tags();
+    let sel = selected_paths(w);
     let mut items = Vec::new();
     items.push(FmMenuItem::header("Open tagged files"));
     for (i, td) in all_tags.iter().enumerate() {
         items.push(FmMenuItem::tag(100 + i, td.color, &td.name, td.count));
     }
+    if !sel.is_empty() && !all_tags.is_empty() {
+        items.push(FmMenuItem::sep());
+        items.push(FmMenuItem::header("Tag selected"));
+        let first_p = std::path::Path::new(&sel[0]);
+        for (i, td) in all_tags.iter().enumerate() {
+            let on = crate::files::tags::has_tag(&td.name, first_p);
+            items.push(FmMenuItem::action(300 + i, "\u{E8EC}", &td.name, "", on, true));
+        }
+    }
     items.push(FmMenuItem::sep());
-    let sel = selected_paths(w);
-    items.push(FmMenuItem::action(200, "\u{E8EC}", "Add / Remove tag on selected...", "", false, !sel.is_empty()));
     items.push(FmMenuItem::action(201, "\u{E710}", "New custom tag on selected...", "", false, !sel.is_empty()));
+    items.push(FmMenuItem::action(203, "\u{E70F}", "Manage tags...", "", false, true));
+    items.push(FmMenuItem::action(204, "\u{E790}", "Highlight tagged files", "", crate::files::tags::highlights_enabled(), true));
     items.push(FmMenuItem::sep());
     items.push(FmMenuItem::action(202, "\u{ED1A}", "Hide Tags button", "", false, true));
 
@@ -1119,28 +1129,29 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
     if id >= 100 && id < 100 + all_tags.len() {
         let tag_url = format!("aether-tag://{}", all_tags[id - 100].name);
         crate::files::app::fm_navigate_to(w, &tag_url, true);
-    } else if id == 200 {
-        if let Some(first) = sel.first() {
-            let names: Vec<String> = all_tags.iter().map(|t| t.name.clone()).collect();
-            let hint = format!("Available: {}", names.join(", "));
-            if let Some(tag) = crate::app_frame::prompt_text(w.h, "Add / Remove Tag", &hint, "Work") {
-                let tag = tag.trim();
-                if !tag.is_empty() {
-                    let _ = crate::files::tags::toggle_tag(tag, std::path::Path::new(first));
-                    crate::files::sidebar::refresh_drives(w.sidebar);
-                }
-            }
+    } else if id >= 300 && id < 300 + all_tags.len() {
+        let tag_name = &all_tags[id - 300].name;
+        for p in &sel {
+            let _ = crate::files::tags::toggle_tag(tag_name, std::path::Path::new(p));
         }
+        crate::files::sidebar::refresh_drives(w.sidebar);
+        crate::files::bar::fm_refresh_selection(w);
     } else if id == 201 {
-        if let Some(first) = sel.first() {
-            if let Some(name) = crate::app_frame::prompt_text(w.h, "New Custom Tag", "Enter tag name:", "") {
-                let name = name.trim();
-                if !name.is_empty() {
-                    let _ = crate::files::tags::add_custom_tag(name, std::path::Path::new(first));
-                    crate::files::sidebar::refresh_drives(w.sidebar);
+        if let Some(name) = crate::app_frame::prompt_text(w.h, "New Custom Tag", "Enter tag name:", "") {
+            let name = name.trim();
+            if !name.is_empty() {
+                for p in &sel {
+                    let _ = crate::files::tags::add_custom_tag(name, std::path::Path::new(p));
                 }
+                crate::files::sidebar::refresh_drives(w.sidebar);
+                crate::files::bar::fm_refresh_selection(w);
             }
         }
+    } else if id == 203 {
+        crate::files::tags::show_manager(w.h);
+    } else if id == 204 {
+        let next = !crate::files::tags::highlights_enabled();
+        crate::files::tags::set_highlights_enabled(next);
     } else if id == 202 {
         w.tags_bar = false;
         let st = crate::aether_settings::model::Store::new();
