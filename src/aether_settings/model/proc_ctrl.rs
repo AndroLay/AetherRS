@@ -346,6 +346,14 @@ pub fn run_action(a: Act) -> String {
             open(&dir.to_string_lossy());
             "Install folder opened".into()
         }
+        Act::SwitchToWindows => {
+            if crate::to_windows::possible() {
+                crate::to_windows::ask();
+                String::new()
+            } else {
+                "The Windows desktop is there already".into()
+            }
+        }
         Act::OpenLog => {
             let log = dir.join("boot.log");
             if log.is_file() {
@@ -394,7 +402,7 @@ pub fn run_action(a: Act) -> String {
                 }
             }
         }
-        Act::OpenPage(_) => String::new(),
+        Act::OpenPage(_) | Act::Tell => String::new(),
         Act::LaunchTarget(target) => {
             if target.ends_with(".exe") {
                 let exe = dir.join(target);
@@ -482,7 +490,7 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,
@@ -1109,6 +1117,8 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             let _ = crate::apps_triggers::give_back_taskmgr(&dir);
             let _ = stop_all_aether_processes(&dir, true);
             let _ = store.set("shell", "shell_mode", Some("replace"));
+            crate::to_windows::startup_off(); // "Windows only" also holds after the next sign-in
+            crate::to_windows::leave_shortcuts();
             let _ = store.set("files", "own", Some("0"));
             for &a in ALL_APP_MODS {
                 let _ = store.set("apps", a.key(), Some("0"));
@@ -1195,6 +1205,8 @@ fn stop_windows_counterparts(a: AppMod) -> usize {
 }
 
 fn start_aether_side_by_side(dir: &Path) -> String {
+    crate::to_windows::came_back(true);
+    sync_startup_if_enabled();
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -1317,6 +1329,8 @@ fn start_aether_shell(dir: &Path) -> String {
     if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
         return "AetherRS is running already".into();
     }
+    crate::to_windows::came_back(true);
+    sync_startup_if_enabled();
 
     // Seed lightweight Windows background host trimming on first run (honors explicit user edits).
     let store = Store::new();
@@ -1553,6 +1567,7 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
 
 fn stop_all_aether_safely(dir: &Path) -> String {
     let (stopped, explorer_ok) = stop_all_aether_processes(dir, true);
+    crate::to_windows::leave_shortcuts();
     let desk = if explorer_ok {
         "The Windows desktop is back"
     } else {
@@ -1867,6 +1882,10 @@ pub fn spawn_background_auto_update() {
             .unwrap_or(0);
         if now_secs.saturating_sub(last) < 12 * 3600 {
             return;
+        }
+        // An update starts the desktop again: not in the middle of a game.
+        while crate::shell::game::playing() {
+            std::thread::sleep(std::time::Duration::from_secs(120));
         }
         let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
         let Some(latest_tag) = fetch_latest_github_tag() else {

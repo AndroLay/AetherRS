@@ -959,6 +959,10 @@ pub fn qs_activate(id: i32) {
             panel_close();
             super::core_c3b::open_aether_settings(None);
         }
+        PAN_ID_QS_WINDOWS => {
+            panel_close();
+            crate::to_windows::ask();
+        }
         PAN_ID_QS_AUDIO => {
             super::qs_sub::open(super::qs_sub::SUB_AUDIO);
         }
@@ -1386,6 +1390,12 @@ fn qs_header(cw: i32, t: i32, b: i32) {
     let c = *PALETTE.borrow();
     let l = sd(QS_PAD) as f32;
     let r = (cw - sd(QS_PAD)) as f32;
+    if crate::to_windows::possible() {
+        let (x0, x1) = (r - sf(190.0), r - sf(40.0));
+        fill_rr(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), c.chip, 1.0);
+        pan_hover(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), PAN_ID_QS_WINDOWS);
+        text("Switch to Windows", TF_SSC.borrow().as_ref(), x0 + sf(4.0), t as f32, x1 - sf(4.0), b as f32, c.text, 1.0);
+    }
     text(
         "Quick Settings",
         TF_T2.borrow().as_ref(),

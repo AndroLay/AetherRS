@@ -18,12 +18,34 @@ All notable changes to **AetherRS** are documented in this file.
 - **Markdown looks like what it means while you write** in Notepad: bold, italic, headings, code, and links, with the signs still there but paler.
 - **Battery health** in Settings, where the battery tells it.
 - **Tags** can be highlighted in File Explorer, renamed, and given any color. **Disk Cleanup** finds more caches, build folders of finished projects, and the size of each app.
+- **Settings shows what matters first.** The rest of a page is under *More settings*, and the search finds everything. *Always show all settings* on Home is for those who like to set everything themselves. Settings that do nothing at the moment stay out of the way.
+- **Guide** in Settings: how things are done, in one sentence each, with a click to the right place.
+- **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
+- **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
+- **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows 7 style* (light glass), *Windows classic*, *Top bar and dock*, and *Game*.
+- **See a theme before you use it**: every theme has a small picture of the whole desktop, the large one follows the mouse, and a label says how much it asks of the PC. A theme from a file is shown first and only used when you choose *Use*.
+- **Notifications as cards** at the edge of the screen, like in Windows: in the corner you like, for as long as you like. Without a notch they are always cards.
+- **Volume and brightness in a style of their own**: in the notch, as a bar, upright at the side, or as a large square, on glass, solid, or in the accent color. Themes bring theirs along.
+- **Keep the shape of your taskbar** and still use the colors of a theme: AetherRS asks when the two differ, and remembers your answer if you like.
+- **A look with its own icons and pointers is saved in one file**, ready for another PC or for others.
+- **Day and night**: light and dark, or a theme for each, by the clock or by the sun. Windows and its apps can follow.
+- **A theme with missing parts says so**: what is gone, what that changes, and what is used instead. Icons and pointers can be brought back.
+- **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.
+- **The last wallpaper you choose is the one you see**, also with Wallpaper Engine or Lively running: a picture chosen in Windows or AetherRS covers the live wallpaper, and choosing something in the wallpaper app brings it back.
+- **Long work in the background keeps its full speed**: printing, rendering, slicing, and backups are noticed by what they do, whatever the program is called. *Settings › Performance* has a list of apps that are never slowed down.
+- **Games**: a game keeps its speed after Alt+Tab, whatever its name is, and calendar, file search, and updates of AetherRS wait until it is over.
+- **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
 
 ### Improved
+- **Settings is much lighter while it is open**: the kite on Home flies when you arrive and under the mouse, not all the time, and page backgrounds no longer pile up on the graphics card.
+- **Less work in the background**: Windows tells the taskbar when a window moves or fills the screen instead of being asked twice a second, names of programs are remembered, and the background app optimizer reads all programs in one question.
 - **The live wallpaper gives its memory back** when nobody can see it: the part with the video ends, and a small one holds the last picture. Large videos get a copy in the size of the screen once.
 - **Search This PC** uses the index and has filters. The size and resolution of print files (TIFF, PSD, PDF, EPS) are shown without opening them, and the PC stays awake while it prints.
 
 ### Fixed
+- **Programs installed or removed through Windows are noticed at once**, apps from the Store too. Pins of removed programs go by themselves, and a pin follows a program that moves with an update.
+- **The notch can be turned on and off without a restart**, and without it notifications, volume, and messages have a place of their own.
+- **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
 - **No white flashes** while File Explorer is resized, and Shift with the wheel scrolls sideways everywhere.
 - **Game Bar** is found and repaired for your account.
 - **The memory of the live wallpaper no longer grows** when screens or the desktop change.

@@ -573,7 +573,10 @@ pub fn st_idx_refresh_now() {
 /// one scan, after `APPIDX_DEBOUNCE_MS` without a new one.
 pub fn st_idx_notify_changed() {
     ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
-    set_timer(T_APPIDX_DEBOUNCE, APPIDX_DEBOUNCE_MS);
+    // The first message after a quiet time is answered almost at once; an installer that sends many waits for its end.
+    // SAFETY: GetTickCount has no conditions.
+    let quiet = unsafe { GetTickCount64() }.saturating_sub(ST_IDX_TICK.get()) > 10_000;
+    set_timer(T_APPIDX_DEBOUNCE, if quiet { 300 } else { APPIDX_DEBOUNCE_MS });
 }
 
 /// Registers for the shell's messages about the Start Menu folders (all users and this user, with subfolders) and
@@ -635,6 +638,7 @@ pub fn st_idx_install(lp: LPARAM) {
     if v.is_empty() && ST_IDX_LOADED.get() {
         return;
     }
+    super::app_watch::sort_out(&v);
     // the list is the same as before → keep the icons that are loaded (no flicker).
     if ST_IDX_LOADED.get() {
         let same = {

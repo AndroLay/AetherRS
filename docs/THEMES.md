@@ -6,10 +6,29 @@ never start a program or change how Windows works.
 
 ## Without writing anything
 
-1. Set everything as you like it in **Settings > Appearance**, **Taskbar**, and **Notch**.
+1. Set everything as you like it in **Settings > Appearance**, **Taskbar**, **Notch**, and **Widgets**.
 2. Open **Settings > Themes** and choose **Save my look**. You decide whether your wallpaper is included.
-3. The file is in `%LOCALAPPDATA%\AetherRS\themes`. Give it to somebody, or choose **Open a theme
+3. If you use icons or pointers of a theme, they are saved with it in one `.aetherpack` file, together with the notes about
+   who made them. Look into its `license.txt` before you pass it on.
+4. The file is in `%LOCALAPPDATA%\AetherRS\themes`. Give it to somebody, or choose **Open a theme
    file** for theirs.
+
+**Shape and colors of the taskbar are two things.** A theme brings the shape it looks best with: a dock, a full bar, a bar
+above and a dock below, or groups. If yours is another one, AetherRS asks whether to use the whole theme or keep your
+shape; the colors, glass, and corners of the theme suit every shape. You can also change the shape afterwards.
+
+**What a theme changes** on the same page leaves other parts out. The look from before is always there as **Previous look**.
+
+Each theme has a small picture of the desktop as it would look, with your own wallpaper when it has none, and a label: *Light*, *Medium*, or *Heavy on the PC*. The label is an
+order by what the theme uses (glass, animations, widgets, a live wallpaper), not a measurement. Point at a theme and the large picture above the list shows it. A theme opened from
+a file is added and shown first; nothing changes until you choose **Use**. The pictures show shapes and colors, not your icons, or the order of things on your taskbar.
+
+For notifications and volume a theme may set `shell.notifstyle` (`0` in the notch, `1` cards), `shell.notifpos` (`0` bottom right, `1` top right, `2` bottom left, `3` top left),
+`shell.hudstyle` (`0` in the notch, `1` bar, `2` upright at the side, `3` large square), and `shell.poplook` (`0` glass, `1` solid, `2` accent color). How long cards stay
+(`shell.notifsecs`) is a habit of yours and never part of a theme.
+
+**Day and night.** Settings > Appearance > Change by day and night switches between light and dark, or between two themes,
+by the clock or by the sun.
 
 ## The file
 
@@ -29,7 +48,9 @@ shell.notchopacity = 90
 files.surface = glass
 ```
 
-The first line has to be exactly this one. A setting that is missing gets its usual value.
+The first line has to be exactly this one. With the line `whole = 1` a theme describes the entire look, and a setting that
+is missing gets its usual value. Without it, that is only true for the settings themes had before 0.7: the notch, what is on
+the taskbar, widgets, and corners stay as they are. The clock format and live wallpapers only change when a theme names them.
 
 | Setting | Values |
 | --- | --- |
@@ -46,9 +67,18 @@ The first line has to be exactly this one. A setting that is missing gets its us
 | `shell.tbcolormode` | `0` from the wallpaper, `1` neutral, `2` your color in `shell.tbcolor` |
 | `shell.tbopacity`, `shell.notchopacity` | Percent |
 | `files.surface`, `files.opacity` | File Explorer's background and how much shines through |
+| `shell.corners`, `shell.barcorners` | Rounding of everything and of the taskbar, `0` to `100` |
+| `shell.barhide` | `0` never, `1` always, `2` when a window is in the way |
+| `shell.bar2` | Second taskbar: `0` off, `1` top, `2` left, `3` right, `4` bottom |
+| `shell.barorder` | What is on the taskbar, in order: `start,search,tasks,apps,gap,clock` and so on |
+| `shell.notch`, `shell.widgets` | `1` or `0` |
+| `shell.notchshape` | `0` island, `1` notch, `2` rectangle |
+| `windows.tilegap`, `windows.tilelayout` | Windows that arrange themselves: `0`, `3`, `8`, `16`, and `grid`, `main`, `columns` |
+| `livewall.on`, `livewall.what` | Live wallpaper: `aurora`, `sky`, `waves`, or `video` (the user's own) |
+| `widgets` | Which widgets there are and where: `widgets.ini` as Base64. Never what they show |
 | `picture` | A wallpaper: a JPG or PNG as Base64, 20 MB at most |
 
-The full list is `LOOK` in [`src/aether_settings/model/themes.rs`](../src/aether_settings/model/themes.rs).
+The full list is `LOOK` and `MORE_LOOK` in [`src/aether_settings/model/themes.rs`](../src/aether_settings/model/themes.rs).
 
 ## A theme with its own icons and pointers
 
@@ -76,6 +106,9 @@ license.txt             who made it, and what others may do with it
 **What a pack can't do.** Nothing in it is started. Files of any other kind are left out, and pictures and pointers are
 checked before Windows sees them. Nothing is written into Windows either: the pointers are only lent, and yours come back
 when you choose another theme, close AetherRS, or sign out.
+
+**When a part is gone.** AetherRS says what is missing, what that changes, and what is used instead. It keeps the file of a
+pack in `themes\.packs`, so icons and pointers that were deleted can be brought back with one click.
 
 **It costs nothing while you work.** No program runs for a theme. A picture is read once, when its program is shown.
 

@@ -67,6 +67,11 @@ foreach ($name in @('AetherRS', 'AetherRSShell', 'AetherRSBoot')) {
 }
 
 # 3a. Remove the Start menu shortcuts made by deploy-aetherrs.ps1 (and the older "AetherRS" folder).
+# "Back to AetherRS" on the desktop and in the Start menu, left there while Windows was the desktop
+$back = (Get-ItemProperty -Path 'HKCU:\Software\AetherRS' -Name BackLinks -ErrorAction SilentlyContinue).BackLinks
+foreach ($l in ("$back" -split '\|')) {
+    if ($l -like '*.lnk' -and (Test-Path -LiteralPath $l)) { Remove-Item -LiteralPath $l -Force -Confirm:$false }
+}
 $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 foreach ($folder in @('AetherRS')) {
     $p = Join-Path $programs $folder

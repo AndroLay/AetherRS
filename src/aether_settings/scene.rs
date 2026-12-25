@@ -212,18 +212,23 @@ pub struct Thumbs(Arc<Mutex<ThumbState>>);
 struct ThumbState {
     /// `None` = asked for but not read yet, or not readable.
     done: std::collections::HashMap<PathBuf, Option<Arc<Small>>>,
-    waiting: std::collections::VecDeque<PathBuf>,
+    /// File, and how wide it is read.
+    waiting: std::collections::VecDeque<(PathBuf, f32)>,
     busy: bool,
 }
 
 impl Thumbs {
     pub fn get(&self, file: &Path, h: HWND) -> Option<Arc<Small>> {
+        self.get_wide(file, h, 320.0)
+    }
+
+    pub fn get_wide(&self, file: &Path, h: HWND, most: f32) -> Option<Arc<Small>> {
         let mut s = self.0.lock().ok()?;
         if let Some(p) = s.done.get(file) {
             return p.clone();
         }
         s.done.insert(file.to_path_buf(), None);
-        s.waiting.push_back(file.to_path_buf());
+        s.waiting.push_back((file.to_path_buf(), most));
         if !s.busy {
             s.busy = true;
             let (to, window) = (self.0.clone(), h.0 as isize);
@@ -233,8 +238,8 @@ impl Thumbs {
                     s.busy = n.is_some();
                     n
                 });
-                let Some(file) = next else { return };
-                let picture = read_to_width(&file, 320.0).map(Arc::new);
+                let Some((file, most)) = next else { return };
+                let picture = read_to_width(&file, most).map(Arc::new);
                 if let Ok(mut s) = to.lock() {
                     s.done.insert(file, picture);
                 }
@@ -349,33 +354,12 @@ const ALWAYS: [&str; 6] = ["aethershell.exe", "aetherboot.exe", "aetherguard.exe
 
 /// Memory AetherRS itself uses, in MB.
 pub fn own_memory() -> u32 {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::*;
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    let mut sum = 0usize;
-    // SAFETY: the snapshot and the process handles are closed here; the structures have their sizes set.
-    unsafe {
-        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut more = Process32FirstW(all, &mut e).is_ok();
-        while more {
-            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
-            let name = String::from_utf16_lossy(&e.szExeFile[..n]).to_ascii_lowercase();
-            if ALWAYS.contains(&name.as_str()) {
-                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
-                    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
-                    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-                    if GetProcessMemoryInfo(p, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size).is_ok() {
-                        sum += m.PrivateUsage;
-                    }
-                    let _ = CloseHandle(p);
-                }
-            }
-            more = Process32NextW(all, &mut e).is_ok();
+    let mut sum = 0u64;
+    crate::procs::each(|p| {
+        if ALWAYS.iter().any(|n| p.is(n)) {
+            sum += p.private;
         }
-        let _ = CloseHandle(all);
-    }
+    });
     (sum / (1024 * 1024)) as u32
 }
 

@@ -681,6 +681,33 @@ fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
     ]
 }
 
+/// What the thing under the mouse does, in place of the general hint.
+fn bar_help(hov: i32) -> Option<&'static str> {
+    if (T_BAR_STEP..T_BAR_END).contains(&hov) {
+        return [
+            "The shape: groups, a dock, a full bar, or a bar above and a dock below",
+            "Which edge of the screen the taskbar is on",
+            "Where the taskbar or its icons stand along the edge",
+            "Thicker also makes the icons larger",
+            "How much of the edge the taskbar fills",
+            "One more taskbar on another edge, for the things you drag there",
+            "From square to fully round",
+            "It comes back when the mouse touches the edge",
+            "Height of the bar at the top",
+        ]
+        .get((hov - T_BAR_STEP) as usize / 2)
+        .copied();
+    }
+    let p = *bar_cards().get(usize::try_from(hov).ok()?)?;
+    Some(if p.spacer() {
+        "Click to add one, or drag it between two things"
+    } else if bar_setup().on & p.bit() != 0 {
+        "It is on the taskbar. Click to take it off"
+    } else {
+        "Click to add it, or drag it where you want it"
+    })
+}
+
 /// Row `i` of the panel: the whole row, and its two arrows.
 fn bar_row_rect(panel: &D2D_RECT_F, i: usize) -> (D2D_RECT_F, [D2D_RECT_F; 2]) {
     let wide = (panel.right - panel.left) / BAR_ROWS.div_ceil(3) as f32;

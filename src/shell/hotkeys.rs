@@ -22,7 +22,7 @@ use windows::Win32::System::Ole::CF_DIB;
 /// Short message in the notch (HkToast). glyph: Segoe MDL2 icon code (e.g. 0xE946).
 pub fn hk_toast(msg: &str, glyph: u16) {
     if super::notch::NT_WND.get().0.is_null() {
-        return;
+        return super::popups::message(msg, glyph, false, 2600);
     }
     // at most 95 characters.
     *NT_MSG.borrow_mut() = msg.chars().take(95).collect();
@@ -442,7 +442,7 @@ const HK_SETTINGS_ALT: [(&str, bool, &str, Option<&str>); 9] = [
 const HK_SECHEALTH_AUMID: &str = "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI";
 
 /// Settings app AUMID (pure UWP). Verified with Get-StartApps on this machine.
-const HK_SETTINGS_AUMID: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+pub(crate) const HK_SETTINGS_AUMID: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
 /// Win32 equivalent for `ms-settings:<page>`: (file, arguments). None when there is no equivalent.
 fn hk_settings_alt(page: &str) -> Option<(&'static str, Option<&'static str>)> {
@@ -479,6 +479,11 @@ fn shell_exec(verb: Option<&str>, file: &str, params: Option<&str>, dir: Option<
 /// Shell mode (ShellModeOpen): true when the target is handled (launched or offered a switch).
 /// false = a normal ShellExecute.
 fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
+    if args.is_none() && crate::to_windows::always(target) {
+        log("this program always opens with the Windows desktop");
+        hk_temp_explorer(target.trim().trim_matches('"').to_string());
+        return true;
+    }
     const APPS: &str = "shell:AppsFolder\\";
     // explorer.exe and control.exe called without special arguments would start the Explorer shell in shell mode.
     // Both are redirected to aetherfiles (IExplorerBrowser), which can also host Control Panel. Other arguments
@@ -829,38 +834,48 @@ pub(crate) fn hk_target_name(target: &str) -> String {
     }
 }
 
-/// The "UWP app can only open while Explorer runs" message (HkNeedExplorer).
-/// The WM_W12_NEEDEXP receiver calls this with the String unpacked from the Box (LPARAM contract).
-/// Yes -> shell_switch_to_windows(target); no -> nothing happens.
+/// An app could not be opened here: offer the Windows desktop for it. The WM_W12_NEEDEXP receiver calls this with the
+/// String unpacked from the Box (LPARAM contract).
 pub fn hk_need_explorer(target: String) {
-    let name = if crate::gamebar::is_gamebar_uri(&target) {
-        "Xbox Game Bar".to_string()
-    } else if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
-        if target.get(12..).map_or(false, |p| p.eq_ignore_ascii_case("windowsdefender")) {
-            "Windows Security".to_string()
+    crate::to_windows::offer(&target, &hk_target_name(&target), 0);
+}
+
+/// The Windows version of one of our own apps, or None when Windows has none.
+pub fn windows_version(exe: &str) -> Option<&'static str> {
+    Some(match exe.rsplit(['\\', '/']).next()?.to_ascii_lowercase().as_str() {
+        "aetherfiles.exe" => crate::to_windows::FOLDER,
+        "aethernotepad.exe" => "shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+        "aethercalc.exe" => "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+        "aetherclock.exe" => "shell:AppsFolder\\Microsoft.WindowsAlarms_8wekyb3d8bbwe!App",
+        "aetherphotos.exe" => "shell:AppsFolder\\Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
+        "aethermedia.exe" => "shell:AppsFolder\\Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
+        "aethercam.exe" => "shell:AppsFolder\\Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
+        "aetherrecorder.exe" => "shell:AppsFolder\\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe!App",
+        "aethersnip.exe" => "shell:AppsFolder\\Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+        "aethersettings.exe" => "ms-settings:",
+        "aethercleanup.exe" => "ms-settings:storagesense",
+        "aethervolmixer.exe" => "ms-settings:apps-volume",
+        "aethertaskmgr.exe" => "taskmgr.exe",
+        _ => return None,
+    })
+}
+
+/// Open the Windows version of one of our own apps, past everything that would turn it around to ours again.
+pub fn open_windows_version(exe: &str) {
+    let Some(t) = windows_version(exe) else { return };
+    if t == crate::to_windows::FOLDER {
+        // File Explorer needs the Windows desktop; AetherRS comes back when its windows are closed.
+        if SHELL_MODE.get() {
+            hk_temp_explorer(t.to_string());
         } else {
-            "Windows Settings".to_string()
+            start_aside("explorer.exe", None, None);
         }
+    } else if !SHELL_MODE.get() || t == "taskmgr.exe" {
+        start_aside(t, None, None);
+    } else if let Some(aumid) = t.strip_prefix("shell:AppsFolder\\") {
+        hk_launch_packaged(aumid, "", t);
     } else {
-        shell_display_name(&target).unwrap_or_else(|| target.clone())
-    };
-    let text = to_wide_z(&format!(
-        "{name} is a modern Windows (UWP) app that requires Explorer to open.\n\n\
-         Switch back to regular Windows now? Open app windows stay open, and {name} will open once Windows is ready.\n\n\
-         To start AetherRS again later, open the AetherRS app and click Start on the Home page."
-    ));
-    let caption = to_wide_z("AetherRS");
-    // SAFETY: text and caption are NUL-terminated and live for the call.
-    let r = unsafe {
-        crate::lang::MessageBoxW(
-            None,
-            pcw(&text),
-            pcw(&caption),
-            MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
-        )
-    };
-    if r == IDYES {
-        shell_switch_to_windows(Some(&target));
+        hk_launch_settings_uri(t);
     }
 }
 
@@ -891,6 +906,11 @@ pub fn shell_switch_to_windows(pending: Option<&str>) {
             crate::reg::delete_value(AETHER_KEY, "OpenAfterSwitch");
         }
     }
+    shell_leave();
+}
+
+/// Close the shell so that Windows can take over. `aetherboot` asks for this too (`aether:switch-explorer`).
+pub fn shell_leave() {
     let mname = to_wide_z(BOOT_MUTEX);
     // SAFETY: mname is NUL-terminated and lives for the call; a handle that opens is closed right away.
     match unsafe { OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0000), false, pcw(&mname)) } {

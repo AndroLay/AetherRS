@@ -150,40 +150,7 @@ fn window_pid(h: HWND) -> u32 {
 /// Returns `true` if `h` belongs to a known live wallpaper process (Wallpaper Engine, Lively, etc.).
 pub fn is_wallpaper_app_window(h: HWND) -> bool {
     let pid = window_pid(h);
-    if pid == 0 {
-        return false;
-    }
-    let Ok(hp) = (unsafe {
-        windows::Win32::System::Threading::OpenProcess(
-            windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-            false,
-            pid,
-        )
-    }) else {
-        return false;
-    };
-    let mut buf = [0u16; 520];
-    let mut len = buf.len() as u32;
-    let ok = unsafe {
-        windows::Win32::System::Threading::QueryFullProcessImageNameW(
-            hp,
-            windows::Win32::System::Threading::PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-    }
-    .is_ok();
-    let _ = unsafe { CloseHandle(hp) };
-    if !ok || len == 0 {
-        return false;
-    }
-    let p = String::from_utf16_lossy(&buf[..len as usize]);
-    let exe = std::path::Path::new(&p)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    WALLPAPER_EXES.contains(&exe.as_str())
+    pid != 0 && super::core_c4::program_of(h, pid).is_some_and(|n| WALLPAPER_EXES.contains(&n.as_str()))
 }
 
 /// A live wallpaper shows behind the desktop: hosted by AetherRS, or by Windows Explorer in side-by-side mode.
@@ -196,6 +163,11 @@ pub fn wallapps_active() -> bool {
 pub fn primary_live_container() -> Option<HWND> {
     if !wallapps_active() {
         return None;
+    }
+    if !SHELL_MODE.get() {
+        // Side by side it is a part of Explorer's desktop.
+        // SAFETY: a plain window query.
+        return Some(unsafe { GetShellWindow() }).filter(|h| !h.0.is_null());
     }
     shown_tops().into_iter().next().map(hw)
 }
@@ -591,7 +563,23 @@ fn poll() {
         (s.tops.clone(), s.live)
     };
     let attached: Vec<isize> = tops.iter().copied().filter(|&w| has_live_child(hw(w))).collect();
-    let want = enabled && !attached.is_empty();
+    let mut kids: Vec<(isize, RECT)> = Vec::new();
+    for &w in &attached {
+        let mut c = first_child(hw(w));
+        while let Some(ch) = c {
+            c = next_sibling(ch);
+            if let Some(rc) = covers_screen(ch) {
+                kids.push((ch.0 as isize, rc));
+            }
+        }
+    }
+    let ids: Vec<isize> = kids.iter().map(|k| k.0).collect();
+    let picture = enabled && picture_first(&ids);
+    if enabled && set_live_at(kids.iter().map(|k| k.1).collect()) {
+        invalidate_pills(true, true);
+        super::notch::notch_invalidate();
+    }
+    let want = enabled && !attached.is_empty() && !picture;
     // Only from the shell window: during a UWP host hand-over the desktop already sits elsewhere.
     if want && live == 0 && DESK.get() == shell {
         enter_live();
@@ -792,40 +780,46 @@ fn wallpaper_pids() -> Vec<u32> {
     out
 }
 
-/// A shown wallpaper app window directly inside `parent` (Explorer's own windows are skipped by pid).
-fn app_child(parent: HWND, explorer: u32) -> Option<HWND> {
-    let mut c = first_child(parent);
-    while let Some(ch) = c {
-        c = next_sibling(ch);
-        let pid = window_pid(ch);
-        if pid == 0 || pid == explorer || !visible(ch.0 as isize) {
-            continue;
-        }
-        let mut rc = RECT::default();
-        let big = unsafe { GetWindowRect(ch, &mut rc) }.is_ok() && rc.right - rc.left >= 64 && rc.bottom - rc.top >= 64;
-        if big && is_wallpaper_app_window(ch) {
-            return Some(ch);
+/// Does this window cover (nearly) a whole screen? Gives its place.
+fn covers_screen(h: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, IntersectRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let mut rc = RECT::default();
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let mut cut = RECT::default();
+    // SAFETY: plain window and monitor queries into our own variables.
+    unsafe {
+        GetWindowRect(h, &mut rc).ok()?;
+        if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() || !IntersectRect(&mut cut, &rc, &mi.rcMonitor).as_bool() {
+            return None;
         }
     }
-    None
+    let area = |r: &RECT| (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+    (area(&cut) * 10 >= area(&mi.rcMonitor) * 7).then_some(rc)
 }
 
-/// The live wallpaper on Explorer's desktop, if one shows: in Progman, in a WorkerW inside it (Windows 11 24H2 and
-/// later), or in a top-level WorkerW (before 24H2).
-fn side_wallpaper(progman: HWND, explorer: u32) -> Option<HWND> {
-    if let Some(app) = app_child(progman, explorer) {
-        uncover(progman, app, explorer);
-        return Some(app);
-    }
-    let mut c = first_child(progman);
-    while let Some(ch) = c {
-        c = next_sibling(ch);
-        if window_class(ch) == "WorkerW" && visible(ch.0 as isize) {
-            if let Some(app) = app_child(ch, explorer) {
-                return Some(app);
+/// The live wallpapers on Explorer's desktop. They are known by where they are, not by their name: any window of
+/// another program that fills a screen inside Progman, a WorkerW in it (Windows 11 24H2 and later), or a top-level
+/// WorkerW (before 24H2). Players such as mpv or a web view belong to programs with all kinds of names.
+fn side_wallpapers(progman: HWND, explorer: u32) -> Vec<(HWND, RECT)> {
+    fn inside(parent: HWND, explorer: u32, depth: u32, out: &mut Vec<(HWND, RECT)>) {
+        let mut c = first_child(parent);
+        while let Some(ch) = c {
+            c = next_sibling(ch);
+            let pid = window_pid(ch);
+            if pid == 0 || pid == std::process::id() || !visible(ch.0 as isize) {
+                continue;
+            }
+            if pid == explorer {
+                if depth < 3 && window_class(ch) == "WorkerW" {
+                    inside(ch, explorer, depth + 1, out);
+                }
+            } else if let Some(rc) = covers_screen(ch) {
+                out.push((ch, rc));
             }
         }
     }
+    let mut out = Vec::new();
+    inside(progman, explorer, 0, &mut out);
     let mut after: Option<HWND> = None;
     for _ in 0..64 {
         // SAFETY: plain window query.
@@ -835,17 +829,67 @@ fn side_wallpaper(progman: HWND, explorer: u32) -> Option<HWND> {
         }
         after = Some(w);
         if window_pid(w) == explorer && visible(w.0 as isize) {
-            if let Some(app) = app_child(w, explorer) {
-                return Some(app);
+            inside(w, explorer, 1, &mut out);
+        }
+    }
+    out
+}
+
+fn program_path(pid: u32) -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    let (mut b, mut n) = ([0u16; 520], 520u32);
+    // SAFETY: the handle is closed again; the buffer has the stated size.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        ok.then(|| std::path::PathBuf::from(from_wide(&b)))
+    }
+}
+
+fn program_name(pid: u32) -> String {
+    program_path(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| format!("pid {pid}"))
+}
+
+/// For the log: what is on Explorer's desktop. Written once per Explorer when a wallpaper app runs but nothing was
+/// found, because then the glass shows a picture that may not be on the screen.
+fn log_desktop(progman: HWND) {
+    fn walk(parent: HWND, depth: usize, out: &mut Vec<String>) {
+        let mut c = first_child(parent);
+        while let Some(ch) = c {
+            c = next_sibling(ch);
+            if out.len() >= 24 {
+                return;
+            }
+            let mut r = RECT::default();
+            // SAFETY: a plain window query.
+            let _ = unsafe { GetWindowRect(ch, &mut r) };
+            out.push(format!(
+                "{}{} of {} {}x{}{}",
+                ">".repeat(depth),
+                window_class(ch),
+                program_name(window_pid(ch)),
+                r.right - r.left,
+                r.bottom - r.top,
+                if visible(ch.0 as isize) { "" } else { " hidden" }
+            ));
+            if depth < 3 {
+                walk(ch, depth + 1, out);
             }
         }
     }
-    None
+    let mut out = Vec::new();
+    walk(progman, 1, &mut out);
+    log(&format!("side by side: a wallpaper app runs, but no live wallpaper was found. {}: {}", window_class(progman), out.join(", ")));
 }
 
 /// Explorer's own picture (an empty WorkerW next to the app's window) belongs below the live wallpaper. After a
 /// theme or picture change it can come back on top of it.
 fn uncover(progman: HWND, app: HWND, explorer: u32) {
+    // SAFETY: a plain window query.
+    if unsafe { GetParent(app) }.ok() != Some(progman) {
+        return; // inside a WorkerW: there the picture is behind it anyway
+    }
     let mut c = first_child(progman);
     while let Some(ch) = c {
         if ch == app {
@@ -878,24 +922,212 @@ fn nudge_wallpaper_apps() {
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&pids as *const Vec<u32> as isize)) };
 }
 
-/// Called twice a second; looks once a second while a hand-over is recent, otherwise every five seconds.
+/// The other way round: the user chose a picture after the live wallpaper, so Windows' picture belongs above it. true =
+/// the picture shows. Only the order changes; the app keeps running.
+fn cover(progman: HWND, app: HWND, explorer: u32) -> bool {
+    let mut picture = None;
+    let mut c = first_child(progman);
+    while let Some(ch) = c {
+        c = next_sibling(ch);
+        if ch == app {
+            if picture.is_some() {
+                return true;
+            }
+        } else if window_pid(ch) == explorer && visible(ch.0 as isize) && window_class(ch) == "WorkerW" && first_child(ch).is_none() {
+            picture = Some(ch);
+        }
+    }
+    // SAFETY: as in `uncover`.
+    if picture.is_none() || unsafe { GetParent(app) }.ok() != Some(progman) {
+        return false;
+    }
+    unsafe { SetWindowPos(app, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok()
+}
+
+// ---------------------------------------------------------------- the last choice wins
+//
+// A picture chosen in Windows or AetherRS while a live wallpaper shows replaces it on the screen. Something chosen in
+// the wallpaper app after that brings the live wallpaper back: it makes a new window or writes its settings.
+
+struct Choice {
+    /// Windows' picture as it was last seen: path, size, time.
+    picture: Option<(String, u64, u64)>,
+    /// A picture was chosen while these windows showed a live wallpaper.
+    over: Option<(Vec<isize>, std::time::SystemTime)>,
+    /// The windows of the live wallpaper, and since when.
+    live: Vec<isize>,
+    live_since: u64,
+    next_look: u64,
+}
+
+static CHOICE: Mutex<Choice> = Mutex::new(Choice { picture: None, over: None, live: Vec::new(), live_since: 0, next_look: 0 });
+/// Where live wallpapers are on the screen.
+static LIVE_AT: Mutex<Vec<RECT>> = Mutex::new(Vec::new());
+
+fn choice() -> std::sync::MutexGuard<'static, Choice> {
+    CHOICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn ticks() -> u64 {
+    // SAFETY: a plain query.
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+}
+
+/// Does a live wallpaper show where the window is that is being drawn? The one answer for taskbar, notch, panels and
+/// widgets.
+pub fn wallapps_live_here() -> bool {
+    if !wallapps_active() {
+        return false;
+    }
+    let at = LIVE_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let p = super::core_c2::MICA_ORG.get();
+    // A little inside the window: shadows reach over the edge of the screen.
+    let (x, y) = (p.x + 48, p.y + 24);
+    at.is_empty() || at.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+}
+
+fn windows_picture() -> (String, u64, u64) {
+    let path = crate::reg::get_string("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
+    let (size, write) = super::core_c2::mica_wallpaper_stamp(&path);
+    (path, size, write)
+}
+
+/// Windows says that the wallpaper changed. Called before the slideshow looks at it.
+pub fn picture_changed() {
+    let new = windows_picture();
+    let old = choice().picture.replace(new.clone());
+    if old.is_none_or(|o| o == new) || !wallapps_active() {
+        return;
+    }
+    // Slideshows and Spotlight change by themselves; nobody chose this picture. 1 = color, 0 = picture.
+    let kind = crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType").unwrap_or(0);
+    if kind > 1 || super::slideshow::slideshow_current().is_some_and(|p| p.eq_ignore_ascii_case(&new.0)) {
+        return;
+    }
+    // Wallpaper apps can set a still of their own as Windows' picture, for its colors.
+    let low = new.0.to_ascii_lowercase();
+    let mut c = choice();
+    if low.contains("wallpaper_engine") || low.contains("lively") || ticks().saturating_sub(c.live_since) < 10_000 {
+        return;
+    }
+    c.over = Some((c.live.clone(), std::time::SystemTime::now()));
+    drop(c);
+    log("wallpaper: a picture was chosen after the live wallpaper; the picture shows now");
+    look_now();
+}
+
+/// Something was chosen in Settings > Live wallpaper.
+pub fn live_chosen() {
+    if choice().over.take().is_some() {
+        log("wallpaper: a live wallpaper was chosen again");
+        look_now();
+    }
+}
+
+fn look_now() {
+    SIDE_NEXT.store(0, Ordering::Relaxed);
+    if SHELL_MODE.get() {
+        poll();
+    } else {
+        side_tick();
+    }
+}
+
+/// Keeps the windows of the live wallpaper and says whether a picture chosen later goes before them.
+fn picture_first(now: &[isize]) -> bool {
+    let t = ticks();
+    let (since, look) = {
+        let mut c = choice();
+        if !now.is_empty() && now != c.live.as_slice() {
+            c.live = now.to_vec();
+            c.live_since = t;
+        }
+        let Some((seen, since)) = &c.over else { return false };
+        if now.iter().any(|w| !seen.contains(w)) {
+            c.over = None;
+            log("wallpaper: the wallpaper app shows something new; the live wallpaper is back");
+            return false;
+        }
+        let since = *since;
+        let look = t >= c.next_look;
+        if look {
+            c.next_look = t + 5_000;
+        }
+        (since, look)
+    };
+    if look && app_settings_written().is_some_and(|w| w > since + std::time::Duration::from_secs(2)) {
+        choice().over = None;
+        log("wallpaper: something was chosen in the wallpaper app; the live wallpaper is back");
+        return false;
+    }
+    true
+}
+
+/// When a running wallpaper app last wrote its settings: Wallpaper Engine next to its program, Lively in the user's
+/// folder.
+fn app_settings_written() -> Option<std::time::SystemTime> {
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for pid in wallpaper_pids() {
+        let Some(p) = program_path(pid) else { continue };
+        let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if matches!(name.as_str(), "wallpaper32.exe" | "wallpaper64.exe") {
+            files.push(p.with_file_name("config.json"));
+        } else if name.starts_with("lively") {
+            if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+                files.push(std::path::Path::new(&d).join("Lively Wallpaper").join("WallpaperLayout.json"));
+            }
+        }
+    }
+    files.iter().filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).max()
+}
+
+fn set_live_at(r: Vec<RECT>) -> bool {
+    let mut at = LIVE_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let new = *at != r;
+    *at = r;
+    new
+}
+
+/// One log line per Explorer about a wallpaper that was not found.
+static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Called every two seconds; looks each time while a hand-over is recent, otherwise every five seconds or so.
 pub fn side_tick() {
+    if choice().picture.is_none() {
+        let p = windows_picture();
+        choice().picture = Some(p);
+    }
     if SHELL_MODE.get() || !WALLPAPER_APPS.load(Ordering::Relaxed) {
         SIDE_LIVE.store(false, Ordering::Relaxed);
         return;
     }
-    // SAFETY: plain queries.
-    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let now = ticks();
     if now < SIDE_NEXT.load(Ordering::Relaxed) {
         return;
     }
-    let progman = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default();
+    // The shell window is Explorer's desktop; a window of the same class can belong to somebody else.
+    // SAFETY: plain queries.
+    let shell = unsafe { GetShellWindow() };
+    let progman = if shell.0.is_null() { unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default() } else { shell };
     let explorer = if progman.0.is_null() { 0 } else { window_pid(progman) };
-    let live = explorer != 0 && side_wallpaper(progman, explorer).is_some();
+    let found = if explorer != 0 { side_wallpapers(progman, explorer) } else { Vec::new() };
+    let ids: Vec<isize> = found.iter().map(|f| f.0 .0 as isize).collect();
+    let picture = picture_first(&ids);
+    let mut shown: Vec<RECT> = Vec::new();
+    for (app, rc) in &found {
+        if !picture {
+            uncover(progman, *app, explorer);
+        } else if cover(progman, *app, explorer) {
+            continue;
+        }
+        shown.push(*rc);
+    }
+    let live = !shown.is_empty();
+    let there = !found.is_empty();
     let (nudge, pending) = {
         let mut s = SIDE.lock().unwrap_or_else(|e| e.into_inner());
         let ready = explorer != 0;
-        let n = ready && s.step(now, explorer, live, || !FULLSCREEN.get() && !wallpaper_pids().is_empty());
+        let n = ready && s.step(now, explorer, there, || !FULLSCREEN.get() && !wallpaper_pids().is_empty());
         (n, !ready || s.pending(now))
     };
     SIDE_NEXT.store(now + if pending { 1_000 } else { 5_000 }, Ordering::Relaxed);
@@ -903,9 +1135,21 @@ pub fn side_tick() {
         log("side by side: the live wallpaper did not come back after Explorer started; asked it to attach again");
         nudge_wallpaper_apps();
     }
-    if SIDE_LIVE.swap(live, Ordering::Relaxed) != live {
-        log(if live { "side by side: live wallpaper on Explorer's desktop" } else { "side by side: live wallpaper gone" });
-        if !live {
+    if !there && !pending && explorer != 0 && TOLD.swap(explorer, Ordering::Relaxed) != explorer && !wallpaper_pids().is_empty() {
+        log_desktop(progman);
+    }
+    let moved = set_live_at(shown);
+    let was = SIDE_LIVE.swap(live, Ordering::Relaxed);
+    if was != live || (live && moved) {
+        if live {
+            for (app, rc) in &found {
+                log(&format!(
+                    "side by side: live wallpaper on Explorer's desktop: {} of {} at {},{} {}x{}",
+                    window_class(*app), program_name(window_pid(*app)), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top
+                ));
+            }
+        } else {
+            log("side by side: live wallpaper gone");
             let _ = super::core_c4::mica_reload_wallpaper_if_changed(true, true);
         }
         DESK_Z_DIRTY.set(true);

@@ -48,6 +48,7 @@ pub const CMD_APP_ADMIN: i32 = 205;
 pub const CMD_APP_LOC: i32 = 206;
 pub const CMD_APP_RULE: i32 = 207;
 pub const CMD_APP_TOP: i32 = 208;
+const CMD_APP_WINDOWS: i32 = 219;
 pub const CMD_WIN0: i32 = 300;
 pub const CMD_RECENT0: i32 = 400;
 const CMD_TASK0: i32 = 450;
@@ -233,6 +234,7 @@ pub fn settings_reload() -> bool {
     let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
     let old_glass = GLASS.get();
     let old_icon = icon_size();
+    let old_notch = NOTCH_ON.get();
     let old_lang = crate::lang::version();
     let relaxed = std::sync::atomic::Ordering::Relaxed;
     let old_sync = super::slideshow::WALL_SYNC.load(relaxed);
@@ -249,6 +251,16 @@ pub fn settings_reload() -> bool {
         super::wallapps::wallapps_settings_changed();
     }
     super::notch::notch_cfg_reset();
+    if NOTCH_ON.get() != old_notch {
+        // Themes with and without a notch follow each other without a restart.
+        if NOTCH_ON.get() {
+            super::notch::notch_create();
+        } else {
+            super::notch::notch_destroy();
+        }
+        DESK_Z_DIRTY.set(true);
+    }
+    super::popups::reload();
     super::notif_worker::apply_settings();
     super::nightlight::reload_design_pause();
     super::personal::reload();
@@ -299,6 +311,7 @@ pub fn settings_reload() -> bool {
     }
     super::notch::notch_invalidate();
     super::livewall_host::sync();
+    super::daynight::look(true);
     log("settings: settings.ini reloaded");
     true
 }
@@ -565,6 +578,9 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
+    if crate::to_windows::possible() {
+        append_text(m, MF_STRING, CMD_SWITCH, "Switch to Windows");
+    }
     let mb = *MENU_BMP.borrow();
     set_item_bitmap(m, CMD_SMALL as u32, false, mb[0]);
     set_item_bitmap(m, CMD_SEARCH as u32, false, mb[1]);
@@ -602,6 +618,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
             crate::apps::launch_taskmgr(None);
         }
         CMD_TBSETTINGS => open_aether_settings(Some("--page=home")),
+        CMD_SWITCH => crate::to_windows::ask(),
         _ => {}
     }
 }
@@ -799,6 +816,12 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     if !snap.exe.is_empty() {
         append_text(m, MF_STRING, CMD_APP_LOC, "Open file location");
     }
+    let ours = crate::shell::hotkeys::windows_version(&snap.exe).is_some();
+    if ours {
+        append_text(m, MF_STRING, CMD_APP_WINDOWS, "Open the Windows version");
+    } else if SHELL_MODE.get() && !snap.launch.is_empty() {
+        append_text(m, MF_STRING, CMD_APP_WINDOWS, "Open with the Windows desktop");
+    }
     let ruled = super::personal::rule_of(&snap.exe).is_some();
     if !snap.exe.is_empty() && (nwin > 0 || ruled) {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, ruled), CMD_APP_RULE, "Always open like this");
@@ -850,6 +873,13 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
     } else if cmd == CMD_APP_TOP {
         super::personal::set_on_top(&snap.wins, !top);
+    } else if cmd == CMD_APP_WINDOWS {
+        if ours {
+            crate::shell::hotkeys::open_windows_version(&snap.exe);
+        } else {
+            let t = if packaged { format!("shell:AppsFolder\\{}", snap.aumid) } else { snap.exe.clone() };
+            crate::shell::hotkeys::hk_temp_explorer(t);
+        }
     } else if cmd == CMD_APP_PIN {
         toggle_pin(&snap);
     } else if cmd == CMD_APP_SPIN {

@@ -759,6 +759,16 @@ pub fn build_bottom() {
 
 /// The top pills: the clock, then the media controls when there is a title or artist.
 pub fn build_top() {
+    if TRAY_CLOCK.get() {
+        return; // the taskbar has the clock; without a notch the top of the screen stays free
+    }
+    // They were not made at the start when the notch was on then.
+    for i in [P_CLOCK, P_MEDIA] {
+        if PILLS.borrow()[i as usize].h.0.is_null() {
+            let h = super::core_c4::create_pill(i);
+            PILLS.borrow_mut()[i as usize].h = h;
+        }
+    }
     add_item(IT_CLOCK, -1, -1, 0.0);
     let show = {
         let m = MEDIA.borrow();

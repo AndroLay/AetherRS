@@ -105,7 +105,7 @@ fn winx_run(cmd: i32) {
         }
         WX_RUN => shell_key(b'R' as i32),
         WX_DESKTOP => show_desktop_toggle(),
-        WX_SWITCH => shell_switch_to_windows(None),
+        WX_SWITCH => crate::to_windows::ask(),
         _ => {}
     }
 }
@@ -225,6 +225,9 @@ pub fn winx_menu(owner: Option<HWND>) {
     winx_sep(m);
     // MF_POPUP: the id holds the handle of the power submenu.
     winx_item(m, MF_POPUP, pw.0 as usize, "Shut down or sign out");
+    if crate::to_windows::possible() {
+        winx_item(m, MF_STRING, WX_SWITCH as usize, "Switch to Windows");
+    }
     winx_item(m, MF_STRING, WX_DESKTOP as usize, "Desktop");
     let cmd = track_menu(m, owner, winx_anchor(), false);
     // SAFETY: m is still a valid menu; destroyed once, here.

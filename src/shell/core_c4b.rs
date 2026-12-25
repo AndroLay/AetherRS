@@ -104,6 +104,7 @@ pub fn on_timer(id: i32) {
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
             super::kbd::look();
+            super::daynight::look(false);
             super::widgets::widgets_on_status_tick();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
             {
@@ -111,7 +112,9 @@ pub fn on_timer(id: i32) {
                 let cn = CAL_SYNC_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if cn >= 90 {
                     CAL_SYNC_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
-                    super::cal_sync::sync_async();
+                    if !super::game::later(super::game::CALENDAR) {
+                        super::cal_sync::sync_async();
+                    }
                 }
             }
             // Gentle idle heap/COM cleanup every 60s (6 x 10s) when all panels/flyouts are closed:
@@ -156,7 +159,11 @@ pub fn on_timer(id: i32) {
             PEEK.set(false);
             apply_pills(false);
         }
+        super::state::T_LOOK => super::core_c4::look_now(),
         T_FGPOLL => {
+            // Windows tells about changes itself; this is only for what was missed.
+            // SAFETY: no parameters.
+            super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
             update_foreground(false);
             tray_check();
@@ -166,8 +173,7 @@ pub fn on_timer(id: i32) {
         }
         T_FSSTART => {
             kill_timer(T_FSSTART);
-            // Bring the list of file names up to date in a program of its own. Start's own index opens with the first search.
-            let _ = std::thread::Builder::new().name("launch".into()).spawn(crate::pcindex::build_aside);
+            super::game::index_file_names();
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),
@@ -885,6 +891,7 @@ pub fn shutdown_app() {
     kill_timer(T_NL_ICON);
     nl_api_close();
     sys_release();
+    super::core_c4::watch_place_end();
     for cell in [&HK_WEV_FG, &HK_WEV_MIN, &HK_WEV_CLOAK, &HK_WEV_LOC, &HK_WEV_LIFE] {
         let h = cell.get();
         if !h.0.is_null() {
@@ -906,6 +913,7 @@ pub fn shutdown_app() {
     }
     resume_native_start_processes();
     notch_destroy();
+    super::popups::end();
     for p in PILLS.borrow_mut().iter_mut() {
         if !p.h.0.is_null() {
             let _ = unsafe { DestroyWindow(p.h) };
@@ -1316,7 +1324,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
                 match target.trim() {
                     "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
-                    "aether:switch-explorer" => crate::shell::hotkeys::shell_switch_to_windows(None),
+                    "aether:switch-explorer" => crate::shell::hotkeys::shell_leave(),
+                    t if t.starts_with("aether:windows-for=") => {
+                        crate::shell::hotkeys::hk_temp_explorer(t["aether:windows-for=".len()..].to_string());
+                    }
                     // Settings itself asks for the pages that only Windows has: they are not turned around here.
                     _ => crate::shell::hotkeys::shell_open_with(&target, None),
                 }
@@ -1446,6 +1457,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
                 DESK_Z_DIRTY.set(true); // new wallpaper window may sit above the widget pills
+                super::wallapps::picture_changed();
                 super::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
                 load_accent_colors();
@@ -1952,6 +1964,7 @@ pub fn w_win_main() -> i32 {
     load_apps();
     // Index of programs: Start Menu folder messages, the first scan and the regular scan (start.rs).
     st_idx_register_notify();
+    super::app_watch::start();
     st_idx_refresh_now();
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
     set_timer(T_FSSTART, 60_000);
@@ -2009,6 +2022,7 @@ pub fn w_win_main() -> i32 {
     relayout();
     update_foreground(true);
     notch_create();
+    super::popups::reload();
     arm_clock();
 
     // timers.
@@ -2035,8 +2049,8 @@ pub fn w_win_main() -> i32 {
     super::nightlight::init();
     super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
-    set_timer(T_FGPOLL, 500);
-    set_timer(T_WALLPAPER, 15000);
+    super::core_c1::set_timer_loose(T_FGPOLL, 2000, 500);
+    super::core_c1::set_timer_loose(T_WALLPAPER, 15000, 3000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 

@@ -76,6 +76,8 @@ pub struct Canvas {
     icons: RefCell<HashMap<(isize, i32), ID2D1Bitmap>>,
     pictures: RefCell<HashMap<usize, (ID2D1Bitmap, ID2D1BitmapBrush, u32)>>,
     picture: Cell<u32>,
+    /// What is written now belongs to a small picture and is not read aloud.
+    quiet: Cell<bool>,
 }
 
 fn target() -> D2D1_RENDER_TARGET_PROPERTIES {
@@ -132,7 +134,7 @@ impl Canvas {
         Some(Canvas {
             rt, window, w, h, scale, id: next(), brush,
             across: RefCell::default(), clip: Cell::new(None), words: RefCell::default(), icons: RefCell::default(),
-            pictures: RefCell::default(), picture: Cell::new(0),
+            pictures: RefCell::default(), picture: Cell::new(0), quiet: Cell::new(false),
         })
     }
 
@@ -191,6 +193,11 @@ impl Canvas {
         if now % 240 == 0 {
             self.words.borrow_mut().retain(|_, w| now.wrapping_sub(w.used) < 240);
             self.pictures.borrow_mut().retain(|_, p| now.wrapping_sub(p.2) < 240);
+            // Every place on a scrolled page makes brushes of its own.
+            let mut across = self.across.borrow_mut();
+            if across.len() > 64 {
+                across.clear();
+            }
         }
         // SAFETY: begun by `begin`.
         unsafe { self.rt.EndDraw(None, None) }.is_ok()
@@ -223,6 +230,19 @@ impl Canvas {
             draw();
             self.rt.PopAxisAlignedClip();
         }
+    }
+
+    /// Draw something smaller, with its corner at `x`, `y`. What it clips is its own matter; no clip is set afterwards.
+    pub fn scaled(&self, k: f32, x: f32, y: f32, draw: impl FnOnce()) {
+        let m = |k: f32, x: f32, y: f32| Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y };
+        // SAFETY: own target; every other drawing is without a transform.
+        unsafe { self.rt.SetTransform(&m(k, x, y)) };
+        self.quiet.set(true);
+        draw();
+        self.quiet.set(false);
+        self.set_clip(None);
+        // SAFETY: as above.
+        unsafe { self.rt.SetTransform(&m(1.0, 0.0, 0.0)) };
     }
 
     /// Draw something as one see-through layer: `a` = 1 is solid.
@@ -351,7 +371,9 @@ impl Canvas {
             return;
         }
         self.with_words(s, f, r.right - r.left, r.bottom - r.top, |w| {
-            aether_core::uia::wrote(&aether_core::lang::tr(s), [r.left, r.top, r.left + w.width.min(r.right - r.left), r.bottom]);
+            if !self.quiet.get() {
+                aether_core::uia::wrote(&aether_core::lang::tr(s), [r.left, r.top, r.left + w.width.min(r.right - r.left), r.bottom]);
+            }
             // SAFETY: own target and brush.
             unsafe { self.rt.DrawTextLayout(Vector2 { X: r.left, Y: r.top }, &w.layout, self.paint(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
         });
@@ -396,14 +418,39 @@ impl Canvas {
         }
     }
 
+    /// Is this picture on the graphics card already?
+    pub fn has(&self, id: usize) -> bool {
+        self.pictures.borrow().contains_key(&id)
+    }
+
+    /// Nobody looks at the window: the graphics card gives back what it keeps for the next picture.
+    pub fn rest(&self) {
+        // SAFETY: between two pictures.
+        unsafe {
+            if let Ok(d) = self.rt.cast::<ID2D1DeviceContext>().and_then(|c| c.GetDevice()) {
+                d.ClearResources(0);
+            }
+        }
+    }
+
     /// An opaque picture that covers `r` without being distorted, with round corners. It is handed to the graphics card
     /// once for every `id`.
     pub fn cover(&self, id: usize, px: &[u32], w: i32, h: i32, r: Rect, rad: f32) {
-        if w <= 0 || h <= 0 || px.len() < (w * h) as usize {
+        if w > 0 && h > 0 && px.len() >= (w * h) as usize {
+            self.cover_kept(id, px, w, h, r, rad);
+        }
+    }
+
+    /// The same; `px` may be empty when the graphics card has the picture (`has`).
+    pub fn cover_kept(&self, id: usize, px: &[u32], w: i32, h: i32, r: Rect, rad: f32) {
+        if w <= 0 || h <= 0 {
             return;
         }
         let mut all = self.pictures.borrow_mut();
         if !all.contains_key(&id) {
+            if px.len() < (w * h) as usize {
+                return;
+            }
             let size = D2D_SIZE_U { width: w as u32, height: h as u32 };
             let p = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, dpiX: 96.0, dpiY: 96.0 };
             // SAFETY: `px` holds w*h pixels of four bytes.
@@ -411,6 +458,14 @@ impl Canvas {
                 self.rt.CreateBitmap(size, Some(px.as_ptr() as _), w as u32 * 4, &p).and_then(|b| self.rt.CreateBitmapBrush(&b, None, None).map(|k| (b, k)))
             };
             let Ok((b, k)) = made else { return };
+            // A window-sized picture that is not in this picture any more makes room at once: every page has a background
+            // of its own, and each takes several megabytes on the graphics card.
+            let now = self.picture.get();
+            all.retain(|_, p| {
+                // SAFETY: a plain question.
+                let s = unsafe { p.0.GetPixelSize() };
+                p.2 == now || s.width as u64 * u64::from(s.height) < 500_000
+            });
             all.insert(id, (b, k, 0));
         }
         let Some((_, brush, used)) = all.get_mut(&id) else { return };

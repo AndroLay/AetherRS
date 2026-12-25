@@ -663,15 +663,23 @@ fn history_load() {
 /// Runs off the UI thread; locks are held only while copying the data.
 fn history_saver() {
     let path = history_path();
-    let mut last = String::new();
+    // Only a number of what was written last, not a second copy of it.
+    let number = |t: &str| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    let mut last = 0u64;
     loop {
         std::thread::sleep(HISTORY_SAVE_EVERY);
         let recs = recent_notifications();
         let mut dismissed: Vec<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot().into_iter().collect()).unwrap_or_default();
         dismissed.sort();
         let text = history_encode(&recs, &dismissed);
-        if text != last && history_write_atomic(&path, &text).is_ok() {
-            last = text;
+        let now = number(&text);
+        if now != last && history_write_atomic(&path, &text).is_ok() {
+            last = now;
         }
     }
 }
@@ -687,6 +695,7 @@ pub fn start(msg: HWND) {
         let _ = std::thread::Builder::new().name("notif-history".into()).stack_size(256 * 1024).spawn(history_saver);
     }
     let on = super::core_c1::ini_int("shell", "notchnotif", 1) != 0;
+    // Without a notch they come as cards (`popups`), so Windows' own banners are not needed either.
     let only = super::core_c1::ini_int("shell", "notchonly", 1) != 0;
     ENABLED.store(on, Ordering::SeqCst);
     ONLY.store(only && on, Ordering::SeqCst);

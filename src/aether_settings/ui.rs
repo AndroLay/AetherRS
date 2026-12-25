@@ -28,6 +28,11 @@ const TITLE_H: f32 = 36.0;
 const ROW_H: f32 = 64.0;
 const HEAD_H: f32 = 46.0;
 const RESET_H: f32 = 64.0;
+const MORE_H: f32 = 78.0;
+/// A theme with its small picture: height of the row, width of the picture, and how wide the desktop on it is.
+const LOOK_H: f32 = 96.0;
+const LOOK_W: f32 = 128.0;
+const LOOK_DESK: f32 = 640.0;
 const HERO_H: f32 = 238.0;
 const STAGE_H: f32 = 214.0;
 const MODES_H: f32 = 152.0;
@@ -63,6 +68,8 @@ const T_LIVE: usize = 6;
 const T_SKY: usize = 7;
 /// How often it looks whether the sky may move.
 const SKY_MS: u32 = 250;
+/// So long the kite flies when Home appears; later only under the mouse.
+const SKY_FLIES: std::time::Duration = std::time::Duration::from_secs(4);
 const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
@@ -86,6 +93,7 @@ enum Hit {
     Update,
     /// Something in a list of networks or devices: row of the page, and line * 8 + part.
     Near(usize, usize),
+    More,
     Reset,
     Min,
     Max,
@@ -116,6 +124,8 @@ enum Entry {
     Stage,
     Head(String),
     Row(usize, usize),
+    /// "More settings": the number of rows that wait, and whether they are shown.
+    More(usize, bool),
     Reset,
 }
 
@@ -203,6 +213,8 @@ struct App {
     toast_on: bool,
     toast_at: std::time::Instant,
     reset_armed: bool,
+    /// Pages whose "More settings" are open.
+    more: std::collections::HashSet<&'static str>,
     /// Entry and option waiting for a confirming second click.
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
@@ -230,10 +242,21 @@ struct App {
     recording: Option<usize>,
     in_use: Option<usize>,
     thumbs: scene::Thumbs,
+    /// The theme the small desktop is drawn with just now; None = the settings as they are.
+    over: RefCell<Option<std::sync::Arc<model::ThemeLook>>>,
+    /// A theme that was just opened from a file: it stays on the small desktop until it is used.
+    shown: Option<usize>,
+    /// The part of the window the page may draw on.
+    page_clip: std::cell::Cell<D2D_RECT_F>,
+    /// Wallpaper and accent color (light, dark), looked up once for every picture of the window.
+    stage_pic: RefCell<Option<Option<std::sync::Arc<scene::Small>>>>,
+    stage_accent: std::cell::Cell<[Option<D2D1_COLOR_F>; 2]>,
     /// The sky may move now.
     flies: bool,
     /// It has not come to rest.
     sky_moving: bool,
+    /// Since when Home is in front.
+    sky_since: Option<std::time::Instant>,
     active: bool,
     /// Folder with the AetherRS programs, for their icons.
     dir: std::path::PathBuf,
@@ -399,11 +422,35 @@ impl App {
 
     /// Rebuild the row list for the active page or the search results.
     fn rebuild(&mut self) {
-        let mut out = Vec::new();
-        let mut last = String::new();
         if self.searching() || self.pages[self.page].id == model::winlist::PAGE {
             model::winlist::start(self.h);
         }
+        self.entries = self.arranged();
+        self.near_measure();
+        self.measure();
+        self.drop = None;
+        self.recording = None;
+        self.arm = None;
+        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
+        self.focus = None;
+        self.reset_armed = false;
+        self.scroll = 0.0;
+        self.scroll_to = 0.0;
+    }
+
+    /// Open or close the rest of the page.
+    fn toggle_more(&mut self) {
+        let id = self.pages[self.page].id;
+        if !self.more.remove(id) {
+            self.more.insert(id);
+        }
+        self.rebuild_keep_scroll();
+    }
+
+    /// The rows of the page, or what the search found.
+    fn arranged(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        let mut last = String::new();
         if self.searching() {
             for (p, pg) in self.pages.iter().enumerate().filter(|(_, pg)| !model::HUBS.iter().any(|h| h.id == pg.id)) {
                 for (i, it) in pg.items.iter().enumerate() {
@@ -423,28 +470,31 @@ impl App {
             } else if STAGED.contains(&pg.id) {
                 out.push(Entry::Stage);
             }
-            for (i, it) in pg.items.iter().enumerate() {
-                if !it.group.is_empty() && it.group != last {
-                    last = it.group.to_string();
-                    out.push(Entry::Head(last.clone()));
+            let all = self.store.get("shell", "advanced").is_some_and(|v| v.trim() == "1");
+            let wait = if all { Vec::new() } else { model::simple::waiting(pg, |it| self.store.req_ok(it)) };
+            let mut rows = |out: &mut Vec<Entry>, later: bool| {
+                last.clear();
+                for (i, it) in pg.items.iter().enumerate().filter(|(i, _)| wait.contains(i) == later) {
+                    if !it.group.is_empty() && it.group != last {
+                        last = it.group.to_string();
+                        out.push(Entry::Head(last.clone()));
+                    }
+                    out.push(Entry::Row(self.page, i));
                 }
-                out.push(Entry::Row(self.page, i));
+            };
+            rows(&mut out, false);
+            if !wait.is_empty() {
+                let open = self.more.contains(pg.id);
+                out.push(Entry::More(wait.len(), open));
+                if open {
+                    rows(&mut out, true);
+                }
             }
             if pg.items.iter().any(Item::resettable) {
                 out.push(Entry::Reset);
             }
         }
-        self.entries = out;
-        self.near_measure();
-        self.measure();
-        self.drop = None;
-        self.recording = None;
-        self.arm = None;
-        self.eased.borrow_mut().retain(|k, _| matches!(k.0, NAV | TOAST));
-        self.focus = None;
-        self.reset_armed = false;
-        self.scroll = 0.0;
-        self.scroll_to = 0.0;
+        out
     }
 
     /// Where every row stands, and how high it is.
@@ -465,11 +515,13 @@ impl App {
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
+                        (Kind::Action(model::Act::ApplyTheme(_)), _) => (LOOK_H, 0.0),
                         (k @ (Kind::Gallery | Kind::Videos), _) => (ROW_H + self.shelf(k).len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
                         (k, _) if nearby::in_list(k) && self.near_page() => (self.near.height(k), 0.0),
                         _ => (ROW_H, 0.0),
                     }
                 }
+                Entry::More(..) => (MORE_H, 0.0),
                 Entry::Reset => (RESET_H, 0.0),
             };
             tops.push(y);
@@ -564,6 +616,41 @@ impl App {
                     let name = r.remove(i).exe;
                     if rules_save(&r) {
                         self.changed(&format!("Removed: {name}"));
+                    }
+                }
+                if let Some(p) = self.pages.iter().position(|p| p.id == "windows") {
+                    self.pages[p].items = model::window_items();
+                }
+                self.rebuild();
+            }
+            model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) => {
+                let mut v = model::never_slow();
+                if let model::Act::NeverSlowRemove(i) = a {
+                    if i < v.len() {
+                        v.remove(i);
+                    }
+                } else if let Some(p) = model::pick_program(self.h) {
+                    let link = p.to_ascii_lowercase().ends_with(".lnk");
+                    let p = if link { crate::shell::core_c1::shell_link_target(&p).unwrap_or_default() } else { p };
+                    let n = crate::gov_logic::never_name(&p);
+                    if !n.is_empty() && !v.contains(&n) {
+                        v.push(n);
+                    }
+                } else {
+                    return;
+                }
+                if self.store.set("governor", "never", Some(&v.join("|"))) {
+                    self.changed("Saved");
+                }
+                if let Some(p) = self.pages.iter().position(|p| p.id == "performance") {
+                    self.pages[p].items = model::performance_items();
+                }
+                self.rebuild();
+            }
+            model::Act::WindowsAppRemove(i) => {
+                if let Some(t) = crate::to_windows::always_list().get(i) {
+                    if crate::to_windows::set_always(t, false) {
+                        self.changed(&format!("Removed: {}", crate::to_windows::always_name(t)));
                     }
                 }
                 if let Some(p) = self.pages.iter().position(|p| p.id == "windows") {
@@ -729,16 +816,30 @@ impl App {
 
     /// Use, save, or open a theme, then show the list as it is now.
     fn theme(&mut self, a: model::Act) {
+        self.shown = None;
         let r = match a {
             model::Act::ApplyTheme(i) => model::apply_theme(&self.store, i),
             model::Act::SaveTheme => model::save_theme(&self.store),
-            _ => model::open_theme(&self.store),
+            _ => {
+                match model::open_theme() {
+                    Ok(None) => {}
+                    Ok(Some((said, i))) => {
+                        self.themes_opened();
+                        self.rebuild(); // from the top: that is where it is seen
+                        self.shown = Some(i);
+                        self.set_status(said, true);
+                    }
+                    Err(s) => self.set_status(s, false),
+                }
+                return;
+            }
         };
         match r {
             Ok(s) if s.is_empty() => {} // the file dialog was closed
             Ok(s) => self.changed(&s),
             Err(s) => self.set_status(s, false),
         }
+        self.thumbs.forget(); // "Previous look" may have another picture now
         self.themes_opened();
         self.rebuild();
         self.scroll = self.scroll.min(self.max_scroll());
@@ -833,6 +934,10 @@ impl App {
         if !self.at_home() {
             self.hero = None;
         }
+        self.sky_since = match self.sky_since {
+            t @ Some(_) if home => t,
+            _ => home.then(std::time::Instant::now),
+        };
         if !home {
             (self.flies, self.sky_moving) = (false, false);
         }
@@ -847,7 +952,19 @@ impl App {
     }
 
     fn sky_check(&mut self) {
-        self.flies = self.shell_ok && self.sky_seen() && aether_core::anim::is_enabled() && scene::may_move();
+        // The cheap questions first: this is asked four times a second.
+        self.flies = self.shell_ok
+            && self.sky_seen()
+            && aether_core::anim::is_enabled()
+            && (self.sky_since.is_some_and(|t| t.elapsed() < SKY_FLIES) || self.mouse_in_sky())
+            && scene::may_move();
+    }
+
+    fn mouse_in_sky(&self) -> bool {
+        let mut p = POINT::default();
+        // SAFETY: a local variable and our own window.
+        let there = unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.h && windows::Win32::Graphics::Gdi::ScreenToClient(self.h, &mut p).as_bool() };
+        there && p.x as f32 / self.scale > NAV_W && (p.y as f32 / self.scale) < HERO_H - self.scroll
     }
 
     /// Whether the next picture is wanted right away: `Some(true)` as fast as the screen, `Some(false)` for the sky alone.
@@ -902,6 +1019,7 @@ impl App {
             Hit::Search => (0, 6),
             Hit::Update => (0, 7),
             Hit::Reset => (0, 8),
+            Hit::More => (0, 15),
             Hit::Min => (0, 9),
             Hit::Max => (0, 10),
             Hit::Close => (0, 11),
@@ -975,6 +1093,7 @@ impl App {
         }
         let changed = i != self.page || self.searching();
         self.page = i;
+        self.shown = None;
         match self.pages[i].id {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
@@ -1075,6 +1194,10 @@ impl App {
             self.pal = palette(dark);
             apply_frame(self.h, dark, &self.pal);
         }
+        // Rows that only now do something come, others go.
+        if self.arranged() != self.entries {
+            self.rebuild_keep_scroll();
+        }
     }
 
     /// Why a row is locked, e.g. "Only applies when Notch is on".
@@ -1102,6 +1225,7 @@ impl App {
         let (p, i) = match self.entries.get(e) {
             Some(Entry::Row(p, i)) => (*p, *i),
             Some(Entry::Reset) => return self.reset(),
+            Some(Entry::More(..)) => return self.toggle_more(),
             _ => return,
         };
         if self.store.req_ok(self.item(p, i)) && !self.confirmed(e, p, i, opt) {
@@ -1238,7 +1362,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -1502,7 +1626,7 @@ impl App {
     }
 
     fn focusable(&self, e: usize) -> bool {
-        matches!(self.entries.get(e), Some(Entry::Row(..)) | Some(Entry::Reset))
+        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::More(..) | Entry::Reset))
     }
 
     /// Toggle search caret focus and run `T_CARET` only while the search box is actually active.
@@ -1754,6 +1878,7 @@ impl App {
                 }
             }
             Some(Hit::Reset) => self.reset(),
+            Some(Hit::More) => self.toggle_more(),
             Some(Hit::Status) => {
                 if let Some(i) = self.pages.iter().position(|p| p.id == "home") {
                     self.set_page(i);
@@ -1874,12 +1999,16 @@ impl App {
         let Some((cw, ch)) = self.cv.as_ref().map(|c| (c.w, c.h)) else { return };
         let (r, g, b) = self.pages[self.page].tint;
         let tint = (!self.at_home() && !self.searching()).then(|| (r as u32) << 16 | (g as u32) << 8 | b as u32);
-        self.back = Some(Backdrop::get(self.back.take(), cw, ch, self.scale, self.dark, tint));
         let Some(cv) = &self.cv else { return };
+        // Its pixels are only here until the graphics card has them; a new canvas needs them again.
+        let old = self.back.take().filter(|b| !b.px.is_empty() || cv.has(b.id));
+        let mut back = Backdrop::get(old, cw, ch, self.scale, self.dark, tint);
         cv.begin();
-        if let Some(b) = &self.back {
-            cv.cover(b.id, &b.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
+        cv.cover_kept(back.id, &back.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
+        if cv.has(back.id) {
+            back.px = Vec::new();
         }
+        self.back = Some(back);
         self.draw_sky();
         self.draw_nav(h);
         self.draw_content(w, h);
@@ -1962,7 +2091,7 @@ impl App {
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
                 Hit::Bar | Hit::DropClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::Reset | Hit::Status => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Status => {}
             }
             out.push(one);
         }
@@ -2285,6 +2414,9 @@ impl App {
         let p = self.pal;
         let Some(cv) = &self.cv else { return };
         cv.set_clip(Some(clip));
+        self.page_clip.set(clip);
+        *self.stage_pic.borrow_mut() = None;
+        self.stage_accent.set([None; 2]);
         let top = |e: usize| from + self.tops[e] + if matches!(self.entries[e], Entry::Hero) { 0.0 } else { slide };
         // One continuous surface behind each run of rows.
         let mut e = 0;
@@ -2312,16 +2444,25 @@ impl App {
             match entry {
                 Entry::Hero => self.draw_hero(x0, x1, y),
                 Entry::Stage => {
-                    self.draw_stage(rf(x0, y, x1, y + STAGE_H), clip);
+                    let r = rf(x0, y, x1, y + STAGE_H);
+                    let seen = self.looked_at();
+                    *self.over.borrow_mut() = seen.and_then(model::look);
+                    self.draw_stage(r, clip);
+                    *self.over.borrow_mut() = None;
                     cv.set_clip(Some(clip));
+                    if let Some(i) = seen {
+                        self.draw_look_name(i, r);
+                    }
                 }
                 Entry::Head(t) => self.text(t, &self.fonts.group, rf(x0 + 4.0, y + self.heights[e] - 30.0, x1, y + self.heights[e] - 4.0), p.text),
                 Entry::Row(pi, ii) => {
                     if e > 0 && self.on_card(e) && self.on_card(e - 1) {
-                        self.line(x0 + 56.0, y, x1 - 1.0, y, p.line, 1.0);
+                        let theme = matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::ApplyTheme(_)));
+                        self.line(x0 + if theme { LOOK_W + 30.0 } else { 56.0 }, y, x1 - 1.0, y, p.line, 1.0);
                     }
                     self.draw_row(e, *pi, *ii, x0, x1, y);
                 }
+                Entry::More(n, open) => self.draw_more(*n, *open, x0, x1, y),
                 Entry::Reset => self.draw_reset(x0, x1, y),
             }
         }
@@ -2382,19 +2523,80 @@ impl App {
     }
 
     fn val(&self, key: &str, def: &str) -> String {
-        self.store.get("shell", key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| def.to_string())
+        self.val_in("shell", key, def)
+    }
+
+    /// A setting as the small desktop shows it: from the theme that is looked at, or as it is.
+    fn val_in(&self, sec: &str, key: &str, def: &str) -> String {
+        if let Some(v) = self.over.borrow().as_ref().and_then(|t| t.value(&self.store, sec, key).map(|v| v.unwrap_or(def).to_string())) {
+            return v;
+        }
+        self.store.get(sec, key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| def.to_string())
+    }
+
+    /// Theme under the mouse or the keyboard on this page, or the one that was opened.
+    fn looked_at(&self) -> Option<usize> {
+        if self.pages[self.page].id != "themes" || self.searching() {
+            return None;
+        }
+        let row = match self.hot {
+            Some(Hit::Row(e) | Hit::Opt(e, _)) => Some(e),
+            _ => self.focus.filter(|_| self.kb_focus),
+        };
+        let of = |e: usize| match self.entries.get(e) {
+            Some(Entry::Row(p, i)) => match self.item(*p, *i).kind {
+                Kind::Action(model::Act::ApplyTheme(n)) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        };
+        row.and_then(of).or(self.shown)
+    }
+
+    /// The whole desktop of a theme as a small picture.
+    fn draw_look(&self, i: usize, x: f32, y: f32) {
+        let (Some(cv), Some(look)) = (&self.cv, model::look(i)) else { return };
+        let k = LOOK_W / LOOK_DESK;
+        let clip = self.page_clip.get();
+        *self.over.borrow_mut() = Some(look);
+        let r = rf(0.0, 0.0, LOOK_DESK, LOOK_DESK * 9.0 / 16.0);
+        // Its words are part of a picture.
+        cv.scaled(k, x, y, || self.draw_stage(r, rf(0.0, (clip.top - y) / k, r.right, r.bottom)));
+        *self.over.borrow_mut() = None;
+        cv.set_clip(Some(clip));
+    }
+
+    /// A name on the small desktop, so that nobody takes a preview for the look of now.
+    fn draw_look_name(&self, i: usize, r: D2D_RECT_F) {
+        let Some(look) = model::look(i) else { return };
+        let w = self.text_w(&look.name, &self.fonts.pill).min(260.0) + 44.0;
+        let q = rf(r.right - w - 12.0, r.top + 8.0, r.right - 12.0, r.top + 32.0);
+        self.fill(q, 12.0, D2D1_COLOR_F { r: 0.05, g: 0.05, b: 0.09, a: 0.78 });
+        let c = rgb(243, 244, 250);
+        self.text("\u{E7B3}", &self.fonts.icon_s, rf(q.left + 6.0, q.top, q.left + 30.0, q.bottom), c);
+        self.text(&look.name, &self.fonts.pill, rf(q.left + 28.0, q.top, q.right - 8.0, q.bottom), c);
     }
 
     /// The desktop as it looks with these settings: background, taskbar, notch, widgets, and a window in the theme.
     fn draw_stage(&self, r: D2D_RECT_F, clip: D2D_RECT_F) {
         let Some(cv) = &self.cv else { return };
+        let theme = self.over.borrow().clone();
+        // Settings follows the look that is in use; the small desktop has the one of the theme.
+        let dark = match (&theme, self.val("theme", "dark").as_str()) {
+            (None, _) => self.dark,
+            (_, "light") => false,
+            (_, "system") => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
+            _ => true,
+        };
         let p = self.pal;
         let on = |key: &str, def: &str| self.val(key, def) == "1";
         for i in (1..=5).rev() {
             let g = i as f32 * 2.0;
             self.fill(rf(r.left - g * 0.5, r.top + g, r.right + g * 0.5, r.bottom + g), 14.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.05, a: if self.dark { 0.06 } else { 0.022 } });
         }
-        if let Some(pic) = self.wallpaper.picture(self.h) {
+        let own = theme.as_ref().and_then(|t| self.thumbs.get_wide(t.picture(&self.store)?, self.h, 640.0));
+        let pic = own.or_else(|| self.stage_pic.borrow_mut().get_or_insert_with(|| self.wallpaper.picture(self.h)).clone());
+        if let Some(pic) = pic {
             cv.cover(pic.id, &pic.px, pic.w, pic.h, r, 14.0);
         } else {
             let plain = crate::reg::get_string(r"Control Panel\Colors", "Background").filter(|c| !c.trim().is_empty());
@@ -2405,8 +2607,16 @@ impl App {
         }
         cv.set_clip(Some(rf(r.left.max(clip.left), r.top.max(clip.top), r.right, r.bottom)));
         let (dark_ui, light_ui) = (rgb(22, 22, 32), rgb(243, 244, 250));
-        let (ui, ink) = if self.dark { (dark_ui, light_ui) } else { (light_ui, dark_ui) };
-        let accent = accent(self.dark);
+        let (ui, ink) = if dark { (dark_ui, light_ui) } else { (light_ui, dark_ui) };
+        let chosen = self.val("accent", "");
+        let accent = if theme.is_some() && chosen.len() == 6 {
+            parse_color(&chosen)
+        } else {
+            let mut known = self.stage_accent.get();
+            let a = *known[dark as usize].get_or_insert_with(|| accent(dark));
+            self.stage_accent.set(known);
+            a
+        };
         let cx = (r.left + r.right) * 0.5;
         // SAFETY: only reads the clock.
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -2428,14 +2638,19 @@ impl App {
                 self.circle(x, y, if i == 8 { 5.0 } else { 2.4 }, if i == 8 { accent } else { alpha(ink, 0.5) });
             }
         }
-        if self.pages[self.page].id == "appearance" {
-            let c = rf(r.right - 246.0, r.top + 30.0, r.right - 30.0, r.top + 138.0);
-            if c.left > cx + 90.0 {
+        let page = self.pages[self.page].id;
+        if matches!(page, "appearance" | "themes") {
+            let c = rf(r.right - 246.0, r.top + 30.0 + push, r.right - 30.0, r.top + push + if page == "themes" { 116.0 } else { 138.0 });
+            if c.left > cx + 70.0 {
                 for i in (1..=4).rev() {
                     let g = i as f32 * 2.0;
                     self.fill(rf(c.left - g, c.top - g + 4.0, c.right + g, c.bottom + g + 4.0), 10.0 + g, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.06 });
                 }
-                self.fill(c, 10.0, if self.dark { rgb(32, 31, 46) } else { rgb(252, 252, 255) });
+                let see = match self.val_in("files", "surface", "mica").as_str() {
+                    "glass" => self.val_in("files", "opacity", "100").parse::<f32>().unwrap_or(100.0).clamp(40.0, 100.0) / 100.0,
+                    _ => 1.0,
+                };
+                self.fill(c, 10.0, alpha(if dark { rgb(32, 31, 46) } else { rgb(252, 252, 255) }, see));
                 for i in 0..3 {
                     self.circle(c.right - 14.0 - i as f32 * 12.0, c.top + 13.0, 2.4, alpha(ink, 0.4));
                 }
@@ -2470,11 +2685,11 @@ impl App {
         }
 
         // The taskbar.
-        let plain = if self.dark { dark_ui } else { light_ui };
+        let plain = if dark { dark_ui } else { light_ui };
         let base = match self.val("tbcolormode", "0").as_str() {
             "1" => plain,
             "2" => parse_color(&self.val("tbcolor", "12162E")),
-            _ => mix(plain, accent, if self.dark { 0.30 } else { 0.22 }),
+            _ => mix(plain, accent, if dark { 0.30 } else { 0.22 }),
         };
         let see = on("glass", "1") && self.val("tbstyle", "0") != "3";
         let a = if see { (self.val("tbopacity", "70").parse::<f32>().unwrap_or(70.0) / 100.0).clamp(0.06, 1.0) } else { 1.0 };
@@ -2482,6 +2697,9 @@ impl App {
         // What stands on the bar has to stand out from it.
         let on_bar = if base.r * 0.3 + base.g * 0.6 + base.b * 0.1 > 0.55 && a > 0.35 { dark_ui } else if a > 0.35 { light_ui } else { ink };
         let icon = if on("small", "0") { 18.0 } else { 23.0 } * (self.val("barsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.8, 1.4);
+        if matches!(page, "themes" | "notch") {
+            self.draw_pops(r, ui, ink, accent, push);
+        }
         // Left edge of a taskbar that is `w` wide.
         let side = |w: f32| match self.val("baralign", "0").as_str() {
             "1" => r.left + 16.0,
@@ -2632,6 +2850,63 @@ impl App {
         (s[..cut].to_string(), Some(s[cut + 1..].to_string()))
     }
 
+    /// A notification and the volume on the small desktop, where the settings put them outside the notch.
+    fn draw_pops(&self, r: D2D_RECT_F, ui: D2D1_COLOR_F, ink: D2D1_COLOR_F, accent: D2D1_COLOR_F, push: f32) {
+        let on = |key: &str, def: &str| self.val(key, def) == "1";
+        let notch = on("notch", "1");
+        let (back, ink, fill) = match self.val("poplook", "0").as_str() {
+            "1" => (ui, ink, accent),
+            "2" => {
+                let c = if accent.r * 0.3 + accent.g * 0.6 + accent.b * 0.1 > 0.55 { rgb(22, 22, 32) } else { rgb(243, 244, 250) };
+                (accent, c, c)
+            }
+            _ => (alpha(ui, 0.78), ink, accent),
+        };
+        let side = self.val("barpos", "0");
+        // The room between the taskbars.
+        let low = if matches!(side.as_str(), "1" | "2" | "3") && self.val("mode", "1") != "3" { 10.0 } else { 58.0 };
+        let (top, bottom) = (r.top + push + 10.0, r.bottom - low);
+        if on("notchnotif", "1") && (on("notifstyle", "0") || !notch) {
+            let at = self.val("notifpos", "0");
+            let (w, h) = (136.0, 36.0);
+            let l = if matches!(at.as_str(), "2" | "3") { r.left + 14.0 + if side == "2" { 46.0 } else { 0.0 } } else { r.right - 14.0 - w - if side == "3" { 46.0 } else { 0.0 } };
+            let t = if matches!(at.as_str(), "1" | "3") { top } else { bottom - h };
+            self.fill(rf(l, t, l + w, t + h), 9.0, back);
+            self.stroke(rf(l + 0.5, t + 0.5, l + w - 0.5, t + h - 0.5), 8.5, alpha(ink, 0.12), 1.0);
+            self.fill(rf(l + 9.0, t + 9.0, l + 27.0, t + 27.0), 5.0, alpha(fill, 0.9));
+            self.fill(rf(l + 35.0, t + 11.0, l + 92.0, t + 15.5), 2.2, alpha(ink, 0.8));
+            self.fill(rf(l + 35.0, t + 21.0, l + 120.0, t + 25.0), 2.0, alpha(ink, 0.36));
+        }
+        let hud = self.val("hudstyle", "0");
+        if !on("notchhud", "1") || hud == "0" && notch {
+            return;
+        }
+        let cx = (r.left + r.right) * 0.5;
+        let track = alpha(ink, 0.2);
+        match hud.as_str() {
+            "2" => {
+                let (l, m) = (r.right - 40.0 - if side == "3" { 46.0 } else { 0.0 }, (top + bottom) * 0.5 - 14.0);
+                self.fill(rf(l, m - 34.0, l + 20.0, m + 34.0), 10.0, back);
+                self.fill(rf(l + 8.0, m - 25.0, l + 12.0, m + 25.0), 2.0, track);
+                self.fill(rf(l + 8.0, m - 5.0, l + 12.0, m + 25.0), 2.0, fill);
+            }
+            "3" => {
+                let t = bottom - 66.0;
+                self.fill(rf(cx - 30.0, t, cx + 30.0, t + 60.0), 9.0, back);
+                self.text("\u{E767}", &self.fonts.icon, rf(cx - 13.0, t + 10.0, cx + 13.0, t + 36.0), ink);
+                self.fill(rf(cx - 21.0, t + 45.0, cx + 21.0, t + 49.0), 1.0, track);
+                self.fill(rf(cx - 21.0, t + 45.0, cx + 6.0, t + 49.0), 1.0, fill);
+            }
+            _ => {
+                let t = bottom - 22.0;
+                self.fill(rf(cx - 52.0, t, cx + 52.0, t + 20.0), 10.0, back);
+                self.fill(rf(cx - 42.0, t + 6.0, cx - 34.0, t + 14.0), 4.0, alpha(ink, 0.8));
+                self.fill(rf(cx - 26.0, t + 8.5, cx + 40.0, t + 11.5), 1.5, track);
+                self.fill(rf(cx - 26.0, t + 8.5, cx + 14.0, t + 11.5), 1.5, fill);
+            }
+        }
+    }
+
     fn row_icon(&self, it: &Item, x: f32, cy: f32, enabled: bool) {
         let exe = match it.kind {
             Kind::SmartModule(ModuleId::Shell) => Some("aethershell.exe"),
@@ -2686,11 +2961,15 @@ impl App {
         let tiles = it.look == Look::SwitchTiles || gallery;
         let cy = y + if tiles { ROW_H * 0.5 } else { rh * 0.5 };
         let right = x1 - 18.0;
-        self.row_icon(it, x0 + 16.0, cy, enabled);
+        let look = if let Kind::Action(model::Act::ApplyTheme(i)) = it.kind { Some(i) } else { None };
+        match look {
+            Some(i) => self.draw_look(i, x0 + 14.0, y + (rh - LOOK_W * 9.0 / 16.0) * 0.5),
+            None => self.row_icon(it, x0 + 16.0, cy, enabled),
+        }
 
         // The control is drawn first so the text knows how much room is left.
         let left = if tiles { right } else { self.draw_control(e, it, right, cy, enabled, hot) };
-        let tx0 = x0 + 58.0;
+        let tx0 = x0 + if look.is_some() { LOOK_W + 32.0 } else { 58.0 };
         let tw = (left - 16.0 - tx0).max(60.0);
         let (tc, dc) = if enabled { (p.text, p.sub) } else { (p.faint, p.faint) };
         let desc = if enabled { self.row_desc(it) } else { self.req_reason(it) };
@@ -2706,6 +2985,20 @@ impl App {
             let w = self.text_w(it.title, &self.fonts.group);
             if w + 14.0 < tw {
                 self.circle(tx0 + w + 9.0, ty + 11.0, 2.5, p.accent);
+            }
+        }
+        if let Some(look) = look.and_then(model::look) {
+            // How much it asks of the PC, beside its name.
+            let (word, c) = match look.weight {
+                0 => ("Light on the PC", rgb(46, 176, 110)),
+                1 => ("Medium", p.sub),
+                _ => ("Heavy on the PC", rgb(224, 138, 40)),
+            };
+            let l = tx0 + self.text_w(it.title, &self.fonts.group) + 12.0;
+            let w = self.text_w(word, &self.fonts.small) + 16.0;
+            if l + w < tx0 + tw {
+                self.fill(rf(l, ty + 2.0, l + w, ty + 20.0), 9.0, alpha(c, 0.16));
+                self.text(word, &self.fonts.small, rf(l + 8.0, ty + 2.0, l + w, ty + 20.0), c);
             }
         }
         self.text(&d1, &self.fonts.small, rf(tx0, ty + 21.0, tx0 + tw, ty + 38.0), dc);
@@ -2872,7 +3165,7 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
-                    if matches!(a, model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
+                    if matches!(a, model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
@@ -3339,6 +3632,25 @@ impl App {
         }
     }
 
+    /// The way to the rest of the page: a card of its own, so that it is not taken for a setting.
+    fn draw_more(&self, n: usize, open: bool, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let r = rf(x0, y + 16.0, x1, y + MORE_H - 4.0);
+        let focused = self.kb_focus && self.focus.and_then(|f| self.entries.get(f)).is_some_and(|e| matches!(e, Entry::More(..)));
+        self.fill(r, 14.0, mix(p.card, p.card_hot, self.heat(Hit::More)));
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, if focused { p.accent } else { p.line }, if focused { 2.0 } else { 1.0 });
+        self.text("\u{E713}", &self.fonts.icon_s, rf(r.left + 20.0, r.top, r.left + 44.0, r.bottom), p.text);
+        let (title, about) = if open {
+            ("Fewer settings", "Shows only what is needed most".to_string())
+        } else {
+            ("More settings", format!("{n} more, to set everything the way you like it"))
+        };
+        self.text(title, &self.fonts.body, rf(r.left + 56.0, r.top + 9.0, r.right - 50.0, r.top + 30.0), p.text);
+        self.text(&about, &self.fonts.small, rf(r.left + 56.0, r.top + 29.0, r.right - 50.0, r.bottom - 7.0), p.sub);
+        self.text(if open { "\u{E70E}" } else { "\u{E70D}" }, &self.fonts.icon_s, rf(r.right - 40.0, r.top, r.right - 16.0, r.bottom), p.sub);
+        self.push_hit(Hit::More, r);
+    }
+
     fn draw_reset(&self, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let label = if self.reset_armed { "Click again to reset this page" } else { "Reset this page" };
@@ -3480,7 +3792,9 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         }
         ApplyTheme(_) => "Use",
         KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
-        RuleRemove(_) => "Remove",
+        RuleRemove(_) | WindowsAppRemove(_) | NeverSlowRemove(_) => "Remove",
+        NeverSlowAdd => "Add",
+        SwitchToWindows => "Switch",
         SaveTheme => "Save",
         OpenTheme => "Open",
         ExportBackup => "Back up",
@@ -3585,7 +3899,7 @@ fn needs_confirm(a: model::Act) -> bool {
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
+    if let Kind::Action(a @ (model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)
@@ -4056,6 +4370,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
                 T_TRIM => {
                     let _ = KillTimer(Some(h), T_TRIM);
+                    with_app(|a| {
+                        if let Some(cv) = &a.cv {
+                            cv.rest();
+                        }
+                    });
                     trim_self();
                     return LRESULT(0);
                 }
@@ -4081,7 +4400,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             _ => {}
                         }
                         let sig = model::live_status_signature();
-                        let mem = scene::own_memory();
+                        // Only Home shows it.
+                        let mem = if a.at_home() { scene::own_memory() } else { a.mem };
                         let mem_new = mem != a.mem;
                         if sig != a.live_sig || mem_new || dirty {
                             a.live_sig = sig;
@@ -4264,11 +4584,11 @@ fn run_window() {
         // Until the desktop has shown it: 60, 120 or more times a second.
         // SAFETY: only waits.
         let waited = hidden == Some(false) && unsafe { DwmFlush() }.is_ok();
-        // The sky alone is content with 60 pictures; what nobody sees needs hardly any.
+        // The sky alone is content with 30 pictures: clouds and light move slowly. What nobody sees needs hardly any.
         let least = match (hidden, fast) {
             (Some(true), _) => Duration::from_millis(100),
             (_, true) => Duration::from_millis(if waited { 2 } else { 8 }),
-            _ => Duration::from_millis(15),
+            _ => Duration::from_millis(33),
         };
         let left = least.saturating_sub(begun.elapsed()).as_millis() as u32;
         if left > 0 {
@@ -4417,6 +4737,7 @@ pub fn run() -> i32 {
                 toast_on: false,
                 toast_at: std::time::Instant::now(),
                 reset_armed: false,
+                more: Default::default(),
                 arm: None,
                 drop: None,
                 picker: None,
@@ -4433,8 +4754,14 @@ pub fn run() -> i32 {
                 recording: None,
                 in_use: None,
                 thumbs: Default::default(),
+                over: RefCell::new(None),
+                shown: None,
+                page_clip: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
+                stage_pic: RefCell::new(None),
+                stage_accent: std::cell::Cell::new([None; 2]),
                 flies: false,
                 sky_moving: false,
+                sky_since: None,
                 active: true,
                 dir: model::install_dir(),
                 icons: RefCell::new(Default::default()),

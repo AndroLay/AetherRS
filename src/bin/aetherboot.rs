@@ -36,7 +36,7 @@ use windows::Win32::UI::Shell::{
     SHGetFolderPathW, ShellExecuteW, CSIDL_COMMON_STARTUP, CSIDL_STARTUP, SHGFP_TYPE_CURRENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetMessageW, GetShellWindow, MSG, WM_HOTKEY, GetSystemMetrics, GetWindowThreadProcessId, IsWindow,
+    FindWindowExW, FindWindowW, GetShellWindow, MSG, WM_HOTKEY, GetSystemMetrics, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, PostMessageW, SendMessageTimeoutW, ShowWindowAsync, SMTO_ABORTIFHUNG, SM_CLEANBOOT, SM_SHUTTINGDOWN, SW_SHOWNA, SW_SHOWNORMAL,
     WM_CLOSE, WM_USER,
 };
@@ -64,10 +64,11 @@ const SHELL_CLASS: &str = "AetherRSShellMsg";
 /// Window class of Explorer's taskbar.
 const TRAY_CLASS: &str = "Shell_TrayWnd";
 /// Set by the emergency shortcut: no other shell is started, Windows takes over.
-static GO_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 1 = the shell was asked to leave, 2 = it did not and may be ended.
+static GO_BACK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn go_back_asked() -> bool {
-    GO_BACK.load(std::sync::atomic::Ordering::SeqCst)
+    GO_BACK.load(std::sync::atomic::Ordering::SeqCst) != 0
 }
 
 /// `WM_USER + 436`: switch to AetherRS completely.
@@ -460,6 +461,7 @@ fn start_explorer(why: &str) {
     // explorer.exe would only open a File Explorer window.
     if explorer_is_shell() {
         log(&format!("Explorer is already the shell; not started again ({why})"));
+        show_hidden_taskbar();
         return;
     }
     // For the log (Explorer has been seen alive without a taskbar): the state of the shell windows before Explorer
@@ -561,18 +563,128 @@ fn wait_while_updating() {
     }
 }
 
-/// Opens the `OpenAfterSwitch` target after switching to Explorer.
-fn open_after_switch() {
-    let Some(target) = reg::get_string(OUR_KEY, "OpenAfterSwitch") else {
+/// Explorer was the hidden helper of a shell that had to be ended: its taskbar is still hidden and set to hide itself.
+fn show_hidden_taskbar() {
+    use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
+    const SAVED: &str = "UwpHostTaskbar"; // `uwp_host::SAVED_TASKBAR`
+    let Some(t) = find_window(TRAY_CLASS) else { return };
+    if let Some(v) = reg::get_binary(OUR_KEY, SAVED) {
+        let hides = v.get(8).is_some_and(|b| b & 1 != 0);
+        let mut d = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: t, ..Default::default() };
+        d.lParam = LPARAM(if hides { ABS_AUTOHIDE as isize } else { 0 });
+        // SAFETY: `d` lives for the call.
+        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+        del_value(OUR_KEY, SAVED);
+    }
+    // SAFETY: a request to a window, whoever owns it.
+    let _ = unsafe { ShowWindowAsync(t, SW_SHOWNA) };
+}
+
+/// Windows is the desktop now: leave the way back, and ask what did not work when the user wanted to leave.
+fn windows_leads(ask: bool) {
+    aether_rs::lang::start();
+    aether_rs::to_windows::leave_shortcuts();
+    if ask {
+        aether_rs::to_windows::ask_why();
+    }
+}
+
+/// `--to-windows`: the running `aetherboot` brings Windows back. Without one, this process does it.
+fn to_windows() {
+    if aether_rs::to_windows::signal() {
         return;
-    };
+    }
+    log("switch to Windows: no aetherboot is waiting; doing it here");
+    let com_flags = COINIT(COINIT_APARTMENTTHREADED.0 | COINIT_DISABLE_OLE1DDE.0);
+    let _ = unsafe { CoInitializeEx(None, com_flags) };
+    ask_shell_to_leave();
+    unsafe { Sleep(500) };
+    start_explorer("the user switched to Windows");
+    windows_leads(true);
+}
+
+/// Ask the shell to close, which gives everything back it changed. A shell that does not answer is ended.
+fn ask_shell_to_leave() {
+    let ready = find_window(SHELL_CLASS).is_some_and(answers);
+    if ready && aether_rs::shell_ipc::ask_shell_open("aether:switch-explorer") {
+        for _ in 0..60 {
+            if find_window(SHELL_CLASS).is_none() {
+                return;
+            }
+            unsafe { Sleep(100) };
+        }
+    }
+    log("the shell did not leave by itself; it is ended");
+    GO_BACK.store(2, std::sync::atomic::Ordering::SeqCst);
+    end_shell();
+}
+
+/// What was opened after the switch, so that a temporary Explorer knows when it is closed again.
+enum Opened {
+    App,
+    Folder,
+    /// The process and the folder its program is in.
+    Program(HANDLE, String),
+}
+
+impl Opened {
+    fn still_open(&self) -> bool {
+        match self {
+            Opened::App => uwp_windows_open(),
+            Opened::Folder => unsafe { FindWindowExW(None, None, windows::core::w!("CabinetWClass"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null()),
+            Opened::Program(p, dir) => (unsafe { WaitForSingleObject(*p, 0) } == WAIT_TIMEOUT) || (!dir.is_empty() && window_from(dir)),
+        }
+    }
+}
+
+/// The program file of a process, in small letters.
+fn program_of(p: HANDLE) -> String {
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let (mut b, mut n) = ([0u16; 1024], 1024u32);
+    // SAFETY: the buffer has the stated size.
+    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n) }.is_ok();
+    if ok { from_wide(&b).to_lowercase() } else { String::new() }
+}
+
+/// Is a window open of a program in this folder? Many programs start another one and leave.
+fn window_from(dir: &str) -> bool {
+    use windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+    use windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GetWindow, GetWindowTextLengthW, GW_HWNDNEXT};
+    // SAFETY: plain questions about windows; each process handle is closed again.
+    unsafe {
+        let mut h = GetTopWindow(None).unwrap_or_default();
+        while !h.0.is_null() {
+            if IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let exe = program_of(p);
+                    let _ = CloseHandle(p);
+                    if exe.starts_with(dir) {
+                        return true;
+                    }
+                }
+            }
+            h = GetWindow(h, GW_HWNDNEXT).unwrap_or_default();
+        }
+    }
+    false
+}
+
+/// Opens the `OpenAfterSwitch` target after switching to Explorer.
+fn open_after_switch() -> Option<Opened> {
+    let target = reg::get_string(OUR_KEY, "OpenAfterSwitch")?;
     del_value(OUR_KEY, "OpenAfterSwitch");
-    // Only targets that start with ms-settings: or shell:AppsFolder\ are accepted (case is ignored).
+    // Only settings pages, apps, folders and programs that are there are accepted (case is ignored).
     let starts_with_ci =
         |p: &str| target.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
-    if !starts_with_ci("ms-settings:") && !starts_with_ci("shell:AppsFolder\\") {
+    let app = starts_with_ci("ms-settings:") || starts_with_ci("shell:AppsFolder\\");
+    let folder = target.strip_prefix(aether_rs::to_windows::FOLDER);
+    let p = Path::new(&target);
+    let program = p.is_absolute() && p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("lnk"));
+    if !app && !program && !folder.is_some_and(|f| f.is_empty() || Path::new(f).is_dir()) {
         log(&format!("OpenAfterSwitch ignored: {}", target));
-        return;
+        return None;
     }
     let mut i: u32 = 0;
     while i < 100 && find_window(TRAY_CLASS).is_none() {
@@ -580,6 +692,17 @@ fn open_after_switch() {
         i += 1;
     }
     unsafe { Sleep(2500) };
+    if let Some(f) = folder {
+        let mut c = std::process::Command::new(format!("{}\\explorer.exe", windows_dir()));
+        if !f.is_empty() {
+            c.arg(f);
+        }
+        log(&format!("opened File Explorer of Windows: {}", c.spawn().is_ok()));
+        return Some(Opened::Folder);
+    }
+    if program {
+        return open_program(p);
+    }
     let verb = to_wide_z("open");
     let file = to_wide_z(&target);
     let r = unsafe {
@@ -597,6 +720,32 @@ fn open_after_switch() {
         "opened after switching to Explorer: {} (result {})",
         target, code
     ));
+    Some(Opened::App)
+}
+
+fn open_program(path: &Path) -> Option<Opened> {
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let file = to_wide_z(&path.to_string_lossy());
+    let dir = to_wide_z(&path.parent().unwrap_or(path).to_string_lossy());
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        lpFile: pcw(&file),
+        lpDirectory: pcw(&dir),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: every buffer lives until the call returns.
+    let r = unsafe { ShellExecuteExW(&mut sei) };
+    log(&format!("opened with the Windows desktop: {} ({})", path.file_name().unwrap_or_default().to_string_lossy(), if r.is_ok() { "started" } else { "failed" }));
+    if r.is_err() || sei.hProcess.is_invalid() {
+        return None;
+    }
+    let exe = program_of(sei.hProcess);
+    let dir = exe.rsplit_once('\\').map(|(d, _)| format!("{d}\\")).unwrap_or_default();
+    // In the folder of Windows are too many other programs.
+    let dir = if dir.starts_with(&windows_dir().to_lowercase()) { String::new() } else { dir };
+    Some(Opened::Program(sei.hProcess, dir))
 }
 
 /// Switches from Explorer to AetherRS completely. `true` when Explorer has left; otherwise the earlier AetherRS shell
@@ -873,8 +1022,8 @@ fn uwp_windows_open() -> bool {
 /// normal mode. When no UWP window has been open for 20 s (or the app never appeared within 60 s), AetherRS takes
 /// over completely again. true = back in full shell mode (the caller starts aethershell --shell).
 fn temp_explorer_session() -> bool {
-    start_explorer("temporary, for Store apps");
-    open_after_switch();
+    start_explorer("temporary, for one app");
+    let opened = open_after_switch().unwrap_or(Opened::App);
     let dir = exe_dir();
     let shell_s = dir.join("aethershell.exe").to_string_lossy().into_owned();
     // AetherRS in normal mode on top of Explorer, once Explorer's taskbar is ready (start_explorer has waited for
@@ -888,7 +1037,7 @@ fn temp_explorer_session() -> bool {
             }
         }
     }
-    log("temporary Explorer: waiting until all Store apps are closed");
+    log("temporary Explorer: waiting until the app is closed");
     let start: u64 = unsafe { GetTickCount64() };
     let mut seen = false;
     let mut idle_ms: u32 = 0;
@@ -905,7 +1054,12 @@ fn temp_explorer_session() -> bool {
             log("temporary Explorer: cancelled (TempExplorerKeep), staying in Windows");
             return false;
         }
-        if uwp_windows_open() {
+        if go_back_asked() {
+            log("temporary Explorer: the user stays in Windows");
+            windows_leads(true);
+            return false;
+        }
+        if opened.still_open() || uwp_windows_open() {
             seen = true;
             idle_ms = 0;
         } else {
@@ -918,7 +1072,7 @@ fn temp_explorer_session() -> bool {
     }
     log(&format!(
         "temporary Explorer: {} -> back to AetherRS only",
-        if seen { "all Store apps are closed" } else { "no Store app appeared within 60 s" }
+        if seen { "the app is closed" } else { "no app appeared within 60 s" }
     ));
     if !switch_from_explorer(false) {
         return false;
@@ -946,8 +1100,8 @@ fn look_after(p: HANDLE, started: u64) {
         if unsafe { WaitForSingleObject(p, w.wait_ms()) } != WAIT_TIMEOUT {
             return;
         }
-        if go_back_asked() {
-            // Pressed before the shell had its window.
+        if GO_BACK.load(std::sync::atomic::Ordering::SeqCst) == 2 {
+            // Pressed before the shell had its window, or it does not leave.
             // SAFETY: our own shell, opened with the right to end it.
             let _ = unsafe { TerminateProcess(p, FROZEN) };
             return;
@@ -985,24 +1139,38 @@ fn look_after(p: HANDLE, started: u64) {
 
 /// Ctrl+Alt+Shift+Backspace brings Windows back, whatever state the desktop is in. It lives here and not in the shell,
 /// so it also works when the shell is frozen. Only for this session: the next sign-in is AetherRS again.
+/// Also waits for the other programs that ask for Windows (`to_windows::signal`).
 fn listen_for_emergency() {
     let listen = || {
+        use windows::Win32::System::Threading::CreateEventW;
+        use windows::Win32::UI::WindowsAndMessaging::{MsgWaitForMultipleObjects, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
         const ID: i32 = 1;
         // SAFETY: a shortcut and a message loop of this thread; `m` lives for each call.
         unsafe {
             if let Err(e) = RegisterHotKey(None, ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_BACK.0)) {
                 log(&format!("the emergency shortcut is not available: {e}"));
-                return;
             }
+            let asked = CreateEventW(None, false, false, aether_rs::to_windows::EVENT).ok();
+            let list: Vec<HANDLE> = asked.into_iter().collect();
             let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-                let on = aether_core::ini::IniStore::new().get("shell", "emergencykey").unwrap_or_default();
-                if m.message != WM_HOTKEY || on.trim() == "0" || updating() {
+            loop {
+                let r = MsgWaitForMultipleObjects(Some(&list), false, INFINITE, QS_ALLINPUT);
+                let mut go = !list.is_empty() && r == WAIT_OBJECT_0;
+                if go {
+                    log("a program asked for Windows: Windows takes over");
+                }
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    let on = aether_core::ini::IniStore::new().get("shell", "emergencykey").unwrap_or_default();
+                    if m.message == WM_HOTKEY && on.trim() != "0" {
+                        log("the emergency shortcut was pressed: Windows takes over");
+                        go = true;
+                    }
+                }
+                if !go || updating() || go_back_asked() {
                     continue;
                 }
-                log("the emergency shortcut was pressed: Windows takes over");
-                GO_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
-                end_shell();
+                GO_BACK.store(1, std::sync::atomic::Ordering::SeqCst);
+                ask_shell_to_leave();
             }
         }
     };
@@ -1114,6 +1282,9 @@ fn store_programs_at_startup() -> bool {
 
 fn main() {
     aether_rs::crash::install_crash_hook("aetherboot");
+    if std::env::args_os().skip(1).any(|a| a == "--to-windows") {
+        return to_windows();
+    }
     let name = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&name)) };
     let last = unsafe { GetLastError() };
@@ -1183,6 +1354,7 @@ fn main() {
             ""
         }
     ));
+    aether_rs::to_windows::came_back(sw && !early && !cmd.contains("--login"));
     listen_for_emergency();
     let mut restarts: u32 = 0;
     let mut replaced = false;
@@ -1190,7 +1362,8 @@ fn main() {
     loop {
         wait_while_updating();
         if go_back_asked() {
-            start_explorer("the emergency shortcut was pressed");
+            start_explorer("the user switched to Windows");
+            windows_leads(true);
             break;
         }
         let mut shell_proc = adopt_running_shell();
@@ -1276,6 +1449,9 @@ fn main() {
             reg::our_dword("Updating"),
             upd_at_exit || updating()
         ));
+        if go_back_asked() {
+            continue; // the loop begins with it
+        }
         if new_version && code == 0 {
             replaced = true;
             continue;
@@ -1307,15 +1483,13 @@ fn main() {
             // treated like a crash (started again, at most 3 times in 2 minutes).
             if alive_ms >= 20_000 {
                 start_explorer("AetherRS was closed by the user");
+                windows_leads(false);
                 open_after_switch();
                 break;
             }
             log(&format!("shell exited with code 0 after {alive_ms} ms (too soon); treated as a failed start"));
         }
         log(&format!("shell exited, code=0x{:08X} after {} ms", code, alive_ms));
-        if go_back_asked() {
-            continue; // the loop begins with it
-        }
         let now = unsafe { GetTickCount64() };
         if now.saturating_sub(window_start) > 120_000 {
             restarts = 0;
@@ -1330,6 +1504,7 @@ fn main() {
         }
         if restarts > 3 {
             start_explorer("the shell crashed more than 3 times in 2 minutes");
+            windows_leads(true);
             break;
         }
         // Again and again: give the PC a moment.

@@ -353,6 +353,14 @@ pub enum Act {
     /// Settings > Windows & shortcuts: choose the program for shortcut 1..5, forget the window rule with this number.
     KeyApp(usize),
     RuleRemove(usize),
+    /// Take a program from the list of `to_windows::always_list`.
+    WindowsAppRemove(usize),
+    /// `[governor] never`: programs the optimizer leaves alone.
+    NeverSlowAdd,
+    NeverSlowRemove(usize),
+    SwitchToWindows,
+    /// Only says something; unlike `UpdInfo` its title is translated.
+    Tell,
     /// Any color as the accent color, with the color dialog of Windows.
     AccentPick,
     /// Open, repair per-user registration, or install official Xbox Game Bar.
@@ -646,8 +654,8 @@ pub const HUBS: [Hub; 6] = [
 ];
 
 /// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 9] =
-    [("home", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
+const SIDEBAR: [(&str, u8); 10] =
+    [("home", 0), ("guide", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
 
 /// The entry a page is found in; nothing = it stands in the sidebar itself.
 pub fn hub_of(page: &str) -> Option<&'static str> {
@@ -677,6 +685,8 @@ fn all_pages() -> Vec<Page> {
                     live(sw, title, desc).i('\u{EC4A}').g("Essentials")
                 },
                 live(LiveSwitch::Startup, "Start with Windows", "Run AetherRS automatically when you sign in").i('\u{E7E8}').g("Essentials"),
+                act(Act::OpenPage("guide"), "New here?", "The guide shows how things are done").i('\u{E897}').g("Help"),
+                super::simple::everything().g("Help"),
                 t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
                     .i('\u{E895}')
                     .g("Updates & backup"),
@@ -690,10 +700,20 @@ fn all_pages() -> Vec<Page> {
                 t("shell", "emergencykey", "Emergency shortcut", "Ctrl+Alt+Shift+Backspace brings the Windows desktop back until you sign in again, even when AetherRS is stuck", true)
                     .i('\u{E7BA}')
                     .g("If something goes wrong"),
+                act(Act::SwitchToWindows, "Switch to Windows", "For now or from now on. Your open programs stay open").i('\u{E7F4}').g("If something goes wrong"),
                 act(Act::LaunchTarget("SystemPropertiesProtection.exe"), "Restore points", "Windows can go back to an earlier day. Turn it on and make one here")
                     .i('\u{E81C}')
                     .g("If something goes wrong"),
             ],
+        },
+        Page {
+            id: "guide",
+            icon: '\u{E897}',
+            tint: (52, 168, 130),
+            section: 0,
+            title: "Guide",
+            subtitle: "How things are done, in one sentence each",
+            items: super::simple::guide_items(),
         },
         Page {
             id: "appearance",
@@ -713,6 +733,45 @@ fn all_pages() -> Vec<Page> {
                     opts: language_opts(),
                 })
                 .i('\u{F2B7}'),
+                item("shell", "daynight", "Change by day and night", "Light by day and dark at night, or a theme for each", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Off"), ("1", "By the clock"), ("2", "By the sun")],
+                })
+                .i('\u{E706}')
+                .g("Day and night"),
+                item("shell", "dayfrom", "Day starts at", "Used when it changes by the clock", Kind::Choice {
+                    def: "7:00",
+                    opts: &[("5:00", "5:00"), ("5:30", "5:30"), ("6:00", "6:00"), ("6:30", "6:30"), ("7:00", "7:00"), ("7:30", "7:30"), ("8:00", "8:00"), ("9:00", "9:00")],
+                })
+                .i('\u{E706}')
+                .g("Day and night")
+                .req("shell", "daynight", "1", "0"),
+                item("shell", "nightfrom", "Night starts at", "Used when it changes by the clock", Kind::Choice {
+                    def: "18:30",
+                    opts: &[("16:30", "16:30"), ("17:30", "17:30"), ("18:00", "18:00"), ("18:30", "18:30"), ("19:00", "19:00"), ("20:00", "20:00"), ("21:00", "21:00"), ("22:00", "22:00")],
+                })
+                .i('\u{E708}')
+                .g("Day and night")
+                .req("shell", "daynight", "1", "0"),
+                item("shell", "daynightwhat", "What changes", "A theme can also bring its own taskbar and wallpaper", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Light and dark"), ("1", "Two themes")],
+                })
+                .i('\u{E771}')
+                .g("Day and night")
+                .req("shell", "daynight", "!0", "0"),
+                item("shell", "daytheme", "Theme for the day", "", Kind::Choice { def: "Paper", opts: super::themes::name_opts() })
+                    .i('\u{E706}')
+                    .g("Day and night")
+                    .req("shell", "daynightwhat", "1", "0"),
+                item("shell", "nighttheme", "Theme for the night", "", Kind::Choice { def: "Midnight", opts: super::themes::name_opts() })
+                    .i('\u{E708}')
+                    .g("Day and night")
+                    .req("shell", "daynightwhat", "1", "0"),
+                t("shell", "daynightwin", "Also Windows and its apps", "They become light and dark at the same time", true)
+                    .i('\u{E7F4}')
+                    .g("Day and night")
+                    .req("shell", "daynight", "!0", "0"),
                 item("shell", "accent", "Accent color", "For buttons, selections, and lights in all of AetherRS", Kind::Choice {
                     def: "",
                     opts: ACCENTS,
@@ -829,7 +888,7 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Shape, color, and what the taskbar shows",
             items: vec![
                 act(Act::ArrangeTaskbar, "Arrange the taskbar", "Drag things onto it, along it, or off it, right on the taskbar").i('\u{E70F}'),
-                item("shell", "mode", "Style", "The shape of the taskbar", Kind::Choice {
+                item("shell", "mode", "Style", "Classic fills the whole edge like in Windows, a dock is only as long as your apps", Kind::Choice {
                     def: "1",
                     opts: &[("0", "Segmented"), ("1", "Dock"), ("2", "Classic"), ("3", "Top bar and dock")],
                 })
@@ -956,7 +1015,14 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Media, notifications, and status at the top of the screen",
             items: vec![
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
-                notch(t("shell", "notchhud", "Volume, brightness, and battery", "Show changes in the notch", true)).i('\u{E767}').g("General"),
+                t("shell", "notchhud", "Volume, brightness, and battery", "Show it for a moment when they change", true).i('\u{E767}').g("General"),
+                item("shell", "hudstyle", "How volume and brightness look", "In the notch, or in a place of their own. Without a notch they always have their own", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "In the notch"), ("1", "Bar"), ("2", "Upright, at the side"), ("3", "Large square")],
+                })
+                .i('\u{E9E9}')
+                .g("General")
+                .req("shell", "notchhud", "1", "1"),
                 notch(item("shell", "notchhold", "Open from the top edge", "Touch the very top of the screen, in the middle, and hold still. Win+Alt+N always works", Kind::Choice {
                     def: "500",
                     opts: &[("250", "Quick"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")],
@@ -1011,7 +1077,34 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "notchmedtemp", "Only for a moment", "Show media when the track changes, then hide it", false)).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
-                notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                t("shell", "notchnotif", "Show notifications", "What apps tell you appears for a moment", true).i('\u{EA8F}').g("Notifications"),
+                item("shell", "notifstyle", "How notifications look", "In the notch, or as cards at the edge of the screen like in Windows. Without a notch they are always cards", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "In the notch"), ("1", "Cards")],
+                })
+                .i('\u{E8BD}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "notifpos", "Where the cards appear", "", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Bottom right"), ("1", "Top right"), ("2", "Bottom left"), ("3", "Top left")],
+                })
+                .i('\u{E7F4}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "notifsecs", "How long the cards stay", "They wait while the mouse is on them", Kind::Choice {
+                    def: "5",
+                    opts: &[("3", "3 seconds"), ("5", "5 seconds"), ("8", "8 seconds"), ("15", "15 seconds")],
+                })
+                .i('\u{E916}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "poplook", "Background of cards and volume", "Outside the notch", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Glass"), ("1", "Solid"), ("2", "Accent color")],
+                })
+                .i('\u{EB42}')
+                .g("Notifications"),
                 item("shell", "sounds", "Sounds", "For notifications, the charger, and a low battery", Kind::Choice { def: "windows", opts: &crate::tones::THEMES }).i('\u{E767}').g("Notifications"),
                 item("shell", "soundvol", "Loudness of the sounds", "Of those that are not from Windows", Kind::Slider { def: 60, min: 0, max: 100, unit: "%" }).i('\u{E995}').g("Notifications").req("shell", "sounds", "!windows", "windows"),
                 t("shell", "quiet", "Do not disturb at certain times", "No notifications and no sound then. They wait behind the clock", false).i('\u{E708}').g("Notifications"),
@@ -1019,7 +1112,7 @@ fn all_pages() -> Vec<Page> {
                 item("shell", "quietto", "Until", "", Kind::Choice { def: "07:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
                 t("shell", "quietgame", "Do not disturb during games", "While a game fills the screen", false).i('\u{E7FC}').g("Notifications"),
                 notch(t("shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done", true)).i('\u{E896}').g("Notifications"),
-                t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", true)
+                t("shell", "notchonly", "Hide Windows banners", "AetherRS shows them already, so they do not appear twice", true)
                     .i('\u{E7ED}')
                     .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),
@@ -1221,40 +1314,7 @@ fn all_pages() -> Vec<Page> {
             section: 3,
             title: "Performance",
             subtitle: "Keep the PC fast and free up memory",
-            items: vec![
-                {
-                    let (sw, title, desc) = governor("Background app optimizer");
-                    live(sw, title, desc).i('\u{EC4A}').g("Background apps")
-                },
-                choice("governor", "profile", "Strength", "How early idle apps are slowed down when memory runs low", "balanced", &[
-                    ("off", "Off"),
-                    ("light", "Light (under 1.5 GB free)"),
-                    ("balanced", "Balanced (under 2.5 GB free)"),
-                    ("aggressive", "Strong (under 4 GB free)"),
-                ])
-                .i('\u{E9E9}')
-                .g("Background apps"),
-                win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
-                act(Act::GameBarAction, "Xbox Game Bar", "Open, repair, or install Game Bar").i('\u{E7FC}').g("Games"),
-                win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
-                win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
-                win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
-                act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
-                act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
-                act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
-                act(Act::LaunchTarget("aethercleanup.exe"), "Free up storage", "Clear temporary files and caches").i('\u{EDA2}').g("Tools"),
-                t("governor", "eco_qos", "Save processor power", "Run idle apps in Windows Efficiency mode", true).i('\u{E950}').g("Advanced"),
-                t("governor", "mem_priority", "Free memory first", "Take memory from idle apps before the ones in use", true).i('\u{E964}').g("Advanced"),
-                t("governor", "gpu_priority", "Save graphics power", "Lower graphics priority for idle apps, never for games", true).i('\u{E7F4}').g("Advanced"),
-                choice("governor", "interval", "Check every", "How often the optimizer looks at running apps", "5", &[
-                    ("3", "3 seconds"),
-                    ("5", "5 seconds"),
-                    ("10", "10 seconds"),
-                    ("15", "15 seconds"),
-                ])
-                .i('\u{E916}')
-                .g("Advanced"),
-            ],
+            items: performance_items(),
         },
         Page {
             id: "installed",
@@ -1570,7 +1630,7 @@ pub fn addon_items() -> Vec<Item> {
     let mut v = vec![t("addons", "on", "Live info from other programs", "Turn off to hide everything other programs show", true).i('\u{EA86}').g("Everything")];
     let all = crate::addons::programs(&crate::addons::file());
     if all.is_empty() {
-        v.push(act(Act::UpdInfo, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
+        v.push(act(Act::Tell, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
     }
     for p in all {
         v.push(
@@ -1581,11 +1641,60 @@ pub fn addon_items() -> Vec<Item> {
         );
     }
     v.push(
-        act(Act::UpdInfo, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
+        act(Act::Tell, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
             .i('\u{E72E}')
             .g("Programs"),
     );
     v
+}
+
+pub fn performance_items() -> Vec<Item> {
+    let governor = |t: &'static str| (LiveSwitch::Governor, t, "Slows down idle background apps so the app you're using stays fast");
+    let mut v = vec![
+        {
+            let (sw, title, desc) = governor("Background app optimizer");
+            live(sw, title, desc).i('\u{EC4A}').g("Background apps")
+        },
+        choice("governor", "profile", "Strength", "How early idle apps are slowed down when memory runs low", "balanced", &[
+            ("off", "Off"),
+            ("light", "Light (under 1.5 GB free)"),
+            ("balanced", "Balanced (under 2.5 GB free)"),
+            ("aggressive", "Strong (under 4 GB free)"),
+        ])
+        .i('\u{E9E9}')
+        .g("Background apps"),
+        win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
+        act(Act::GameBarAction, "Xbox Game Bar", "Open, repair, or install Game Bar").i('\u{E7FC}').g("Games"),
+        win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
+        t("shell", "gamequiet", "Background work waits while a game runs", "Calendar, file search, and updates of AetherRS go on afterwards", true).i('\u{E7FC}').g("Games"),
+        win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
+        win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
+        act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
+        act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
+        act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
+        act(Act::LaunchTarget("aethercleanup.exe"), "Free up storage", "Clear temporary files and caches").i('\u{EDA2}').g("Tools"),
+        t("governor", "eco_qos", "Save processor power", "Run idle apps in Windows Efficiency mode", true).i('\u{E950}').g("Advanced"),
+        t("governor", "mem_priority", "Free memory first", "Take memory from idle apps before the ones in use", true).i('\u{E964}').g("Advanced"),
+        t("governor", "gpu_priority", "Save graphics power", "Lower graphics priority for idle apps, never for games", true).i('\u{E7F4}').g("Advanced"),
+        choice("governor", "interval", "Check every", "How often the optimizer looks at running apps", "5", &[
+            ("3", "3 seconds"),
+            ("5", "5 seconds"),
+            ("10", "10 seconds"),
+            ("15", "15 seconds"),
+        ])
+        .i('\u{E916}')
+        .g("Advanced"),
+    ];
+    v.push(act(Act::NeverSlowAdd, "Never slow down an app", "Programs that work for a long time are noticed by themselves. Add one here to be sure").i('\u{E710}').g("Never slowed down"));
+    for n in never_slow() {
+        let i = v.iter().filter(|i| matches!(i.kind, Kind::Action(Act::NeverSlowRemove(_)))).count();
+        v.push(act(Act::NeverSlowRemove(i), keep(n.as_str()), "Always runs at full speed").i('\u{E945}').g("Never slowed down"));
+    }
+    v
+}
+
+pub fn never_slow() -> Vec<String> {
+    crate::gov_logic::never_list(&super::Store::new().get("governor", "never").unwrap_or_default())
 }
 
 /// Rows of Windows & shortcuts. The rules for windows come from a file.
@@ -1639,7 +1748,11 @@ pub fn window_items() -> Vec<Item> {
     ];
     let rules = rules_load();
     if rules.is_empty() {
-        v.push(act(Act::UpdInfo, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
+        v.push(act(Act::Tell, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
+    }
+    for (i, t) in crate::to_windows::always_list().iter().enumerate() {
+        let name = keep(crate::to_windows::always_name(t).as_str());
+        v.push(act(Act::WindowsAppRemove(i), name, "Opens with the Windows desktop; AetherRS comes back when you close it").i('\u{E7F4}').g("Apps that need the Windows desktop"));
     }
     for (i, r) in rules.iter().enumerate() {
         let what = match (r.place, r.on_top) {

@@ -259,6 +259,13 @@ pub fn set_timer(id: i32, ms: u32) {
     unsafe { SetTimer(Some(MSG.get()), id as usize, ms, None) };
 }
 
+/// The same for work that is not urgent: Windows may let it wait up to `late` ms, together with other timers, so that
+/// the processor sleeps longer in one piece.
+pub fn set_timer_loose(id: i32, ms: u32, late: u32) {
+    // SAFETY: a timer of our own message window.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::SetCoalescableTimer(Some(MSG.get()), id as usize, ms, None, late) };
+}
+
 /// `KillTimer(g_msg, id)`.
 pub fn kill_timer(id: i32) {
     let _ = unsafe { KillTimer(Some(MSG.get()), id as usize) };

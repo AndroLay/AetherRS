@@ -101,6 +101,8 @@ pub mod sky;
 pub mod apps;
 pub mod apps_triggers;
 pub mod watch;
+pub mod procs;
+pub mod to_windows;
 pub mod why;
 pub mod addons;
 pub mod logon_task;

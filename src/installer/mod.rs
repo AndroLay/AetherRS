@@ -610,6 +610,7 @@ pub fn perform_uninstall_progress(
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
         crate::apps_triggers::remove_all();
+        crate::to_windows::remove_shortcuts();
         crate::logon_task::remove();
         crate::handlers::give_back();
         crate::apps::forget_all();

@@ -663,6 +663,9 @@ static NT_MSG_APP: SyncCell<RefCell<Option<Icon>>> = SyncCell::new(RefCell::new(
 /// One-line message in the island: `glyph` 0 = info icon, `red` = red glyph (warning).
 /// Does not override a notification that is showing; not shown in full screen (NT_SHOWN false).
 pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
+    if NOTCH_HUD.get() && NT_WND.get().0.is_null() {
+        return super::popups::message(text, glyph, red, ms);
+    }
     if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return;
     }
@@ -754,6 +757,9 @@ pub fn notch_notify(n: NtNotif) {
 
 /// Shows a notification card without the chime, for in-island messages such as a missing app.
 pub fn notch_show_notif(n: NtNotif) {
+    if super::popups::cards() {
+        return super::popups::card(n);
+    }
     if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return;
     }
@@ -788,7 +794,7 @@ fn nt_notif_next() -> bool {
 static NT_APP_ICONS: SyncCell<RefCell<Vec<(String, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 /// Draw the icon of `aumid` in a square at (x, y). False when the app has none.
-fn nt_app_icon(aumid: &str, x: f32, y: f32, size: f32) -> bool {
+pub(crate) fn nt_app_icon(aumid: &str, x: f32, y: f32, size: f32) -> bool {
     if aumid.is_empty() || super::compat::balloon_parse(aumid).is_some() {
         return false;
     }
