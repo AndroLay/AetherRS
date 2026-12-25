@@ -282,6 +282,150 @@ pub fn all_hidden(windows: &[Area], screens: &[Area]) -> bool {
     !screens.is_empty() && screens.iter().all(|s| windows.iter().any(|w| hides(*w, *s, 12)))
 }
 
+/// Action recommended by `PlaybackWatchdog` when a live video stops producing frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchdogAction {
+    None,
+    /// Soft recovery: re-trigger `Play()` / loop wrap without tearing down GPU or decoder.
+    Nudge,
+    /// Hard recovery: preserve last frame on guard, recreate decoder/surfaces without restarting AetherRS.
+    RecreateDecoder,
+    /// Repeated recoveries failed within a short window: fall back cleanly to a built-in scene.
+    FallbackScene,
+}
+
+/// Pure, deterministic freeze detector for long-running video wallpaper playback.
+#[derive(Clone, Debug)]
+pub struct PlaybackWatchdog {
+    last_pts: Option<i64>,
+    last_progress_sec: u64,
+    nudged: bool,
+    recoveries: u32,
+    window_start_sec: u64,
+}
+
+impl PlaybackWatchdog {
+    pub const NUDGE_AFTER_SECS: u64 = 4;
+    pub const RECREATE_AFTER_SECS: u64 = 9;
+    pub const INITIAL_LOAD_TIMEOUT_SECS: u64 = 15;
+    pub const RECOVERY_WINDOW_SECS: u64 = 300;
+    pub const MAX_RECOVERIES_IN_WINDOW: u32 = 4;
+
+    pub fn new(now_sec: u64) -> Self {
+        Self {
+            last_pts: None,
+            last_progress_sec: now_sec,
+            nudged: false,
+            recoveries: 0,
+            window_start_sec: now_sec,
+        }
+    }
+
+    /// Reset timers on new video, resume from pause/rest, or after completing a recovery.
+    pub fn reset_stream(&mut self, now_sec: u64) {
+        self.last_pts = None;
+        self.last_progress_sec = now_sec;
+        self.nudged = false;
+    }
+
+    /// Record a freshly rendered video frame. Returns true if PTS actually advanced.
+    pub fn on_frame(&mut self, pts: i64, now_sec: u64) -> bool {
+        let advanced = self.last_pts != Some(pts);
+        if advanced {
+            self.last_pts = Some(pts);
+            self.last_progress_sec = now_sec;
+            self.nudged = false;
+        }
+        advanced
+    }
+
+    /// Evaluate whether active (unpaused) video playback has stalled.
+    pub fn check(&mut self, now_sec: u64, has_shown_frame: bool) -> WatchdogAction {
+        let idle = now_sec.saturating_sub(self.last_progress_sec);
+        let recreate_limit = if has_shown_frame {
+            Self::RECREATE_AFTER_SECS
+        } else {
+            Self::INITIAL_LOAD_TIMEOUT_SECS
+        };
+        if has_shown_frame && !self.nudged && idle >= Self::NUDGE_AFTER_SECS && idle < recreate_limit {
+            self.nudged = true;
+            return WatchdogAction::Nudge;
+        }
+        if idle >= recreate_limit {
+            return self.record_recovery(now_sec);
+        }
+        WatchdogAction::None
+    }
+
+    /// Record a recovery attempt (either from stall timeout or `EV_ERROR`) and return whether to recreate or fall back.
+    pub fn record_recovery(&mut self, now_sec: u64) -> WatchdogAction {
+        if now_sec.saturating_sub(self.window_start_sec) >= Self::RECOVERY_WINDOW_SECS {
+            self.window_start_sec = now_sec;
+            self.recoveries = 0;
+        }
+        self.recoveries += 1;
+        self.reset_stream(now_sec);
+        if self.recoveries > Self::MAX_RECOVERIES_IN_WINDOW {
+            WatchdogAction::FallbackScene
+        } else {
+            WatchdogAction::RecreateDecoder
+        }
+    }
+}
+
+/// Bounded restart backoff used by the guard process when `--play` exits unexpectedly.
+#[derive(Clone, Debug)]
+pub struct GuardBackoff {
+    failures: u32,
+    next_retry_sec: u64,
+    window_start_sec: u64,
+}
+
+impl GuardBackoff {
+    pub const MAX_FAILURES: u32 = 5;
+    pub const WINDOW_SECS: u64 = 600;
+    pub const HEALTHY_RUN_SECS: u64 = 60;
+
+    pub fn new() -> Self {
+        Self { failures: 0, next_retry_sec: 0, window_start_sec: 0 }
+    }
+
+    pub fn reset(&mut self) {
+        self.failures = 0;
+        self.next_retry_sec = 0;
+        self.window_start_sec = 0;
+    }
+
+    /// Record an unexpected player exit. Returns `Some(delay_secs)` to retry or `None` if limit exceeded.
+    pub fn on_crash(&mut self, now_sec: u64, run_duration_secs: u64) -> Option<u64> {
+        if run_duration_secs >= Self::HEALTHY_RUN_SECS
+            || (self.window_start_sec > 0 && now_sec.saturating_sub(self.window_start_sec) >= Self::WINDOW_SECS)
+        {
+            self.failures = 0;
+            self.window_start_sec = now_sec;
+        }
+        if self.window_start_sec == 0 {
+            self.window_start_sec = now_sec;
+        }
+        self.failures += 1;
+        if self.failures > Self::MAX_FAILURES {
+            return None;
+        }
+        let delay = match self.failures {
+            1 => 3,
+            2 => 10,
+            3 => 25,
+            _ => 45,
+        };
+        self.next_retry_sec = now_sec.saturating_add(delay);
+        Some(delay)
+    }
+
+    pub fn can_start(&self, now_sec: u64) -> bool {
+        now_sec >= self.next_retry_sec
+    }
+}
+
 /// Which part of a picture of `w` x `h` fills `tw` x `th` without empty edges: (left, top, right, bottom) from 0 to 1.
 pub fn fill(w: u32, h: u32, tw: u32, th: u32) -> (f32, f32, f32, f32) {
     if w == 0 || h == 0 || tw == 0 || th == 0 {
@@ -376,5 +520,41 @@ mod tests {
         let (l, t, r, b) = fill(1080, 1920, 1920, 1080); // an upright video: above and below
         assert!(l == 0.0 && r == 1.0 && t > 0.3 && b < 0.7);
         assert_eq!(fill(0, 0, 10, 10), (0.0, 0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn watchdog_detects_freeze_nudges_recreates_and_bounds_fallback() {
+        let mut wd = PlaybackWatchdog::new(0);
+        assert!(wd.on_frame(100, 1));
+        assert_eq!(wd.check(4, true), WatchdogAction::None);
+        // Frozen for 4 s -> soft nudge once.
+        assert_eq!(wd.check(5, true), WatchdogAction::Nudge);
+        assert_eq!(wd.check(6, true), WatchdogAction::None);
+        // Frozen for 9 s -> recreate decoder.
+        assert_eq!(wd.check(10, true), WatchdogAction::RecreateDecoder);
+        // If frames resume, timer resets cleanly.
+        assert!(wd.on_frame(200, 12));
+        assert_eq!(wd.check(15, true), WatchdogAction::None);
+        // Exceeding MAX_RECOVERIES_IN_WINDOW triggers scene fallback.
+        for t in [30, 50, 70] {
+            assert_eq!(wd.record_recovery(t), WatchdogAction::RecreateDecoder);
+        }
+        assert_eq!(wd.record_recovery(90), WatchdogAction::FallbackScene);
+    }
+
+    #[test]
+    fn guard_backoff_recovers_with_bounds_and_resets_after_healthy_run() {
+        let mut gb = GuardBackoff::new();
+        assert_eq!(gb.on_crash(10, 5), Some(3));
+        assert!(!gb.can_start(12));
+        assert!(gb.can_start(13));
+        assert_eq!(gb.on_crash(20, 5), Some(10));
+        // Healthy 120 s run resets failure counter.
+        assert_eq!(gb.on_crash(200, 120), Some(3));
+        // 5 consecutive fast crashes exceed MAX_FAILURES.
+        for i in 1..=4 {
+            assert!(gb.on_crash(200 + i * 10, 2).is_some());
+        }
+        assert_eq!(gb.on_crash(260, 2), None);
     }
 }

@@ -173,6 +173,9 @@ pub fn run() -> windows::core::Result<i32> {
     let mut wish = Wish::read();
     let mut stills: Vec<Window> = Vec::new();
     let mut player: Option<Child> = None;
+    let mut player_started = Instant::now();
+    let mut backoff = rest::GuardBackoff::new();
+    let guard_begun = Instant::now();
     let mut preparer: Option<Child> = None;
     // Something else was chosen: it is shown once, even while the desktop is covered.
     let mut must = true;
@@ -211,6 +214,9 @@ pub fn run() -> windows::core::Result<i32> {
                 break 0;
             }
             must |= new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf;
+            if new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf {
+                backoff.reset();
+            }
             wish = new;
             if let Some(h) = player_window() {
                 // SAFETY: the same message without data goes on to the player.
@@ -224,12 +230,30 @@ pub fn run() -> windows::core::Result<i32> {
         }
         if let Some(code) = player.as_mut().and_then(|p| p.try_wait().ok().flatten()) {
             player = None;
+            let lived = player_started.elapsed().as_secs();
+            let now_sec = guard_begun.elapsed().as_secs();
             match code.code() {
-                Some(RESTS) => must = false,
+                Some(RESTS) => {
+                    must = false;
+                    backoff.reset();
+                }
                 Some(0) => break 0,
-                _ => {
-                    log("live wallpaper: the player failed; the desktop stays without it until something is changed");
-                    break 1;
+                other => {
+                    // Keep the guard's last-frame still visible (zero black flash) and auto-recover
+                    // the player with bounded backoff instead of killing live wallpaper permanently.
+                    match backoff.on_crash(now_sec, lived) {
+                        Some(delay) => {
+                            log(&format!(
+                                "live wallpaper: player exited ({other:?}) after {lived}s; keeping last frame and recovering in {delay}s"
+                            ));
+                        }
+                        None => {
+                            log(&format!(
+                                "live wallpaper: player exited repeatedly ({other:?}); keeping last still frame until settings change"
+                            ));
+                            break 1;
+                        }
+                    }
                 }
             }
         }
@@ -272,9 +296,11 @@ pub fn run() -> windows::core::Result<i32> {
             }
         }
         let want_play = !SUSPENDED.load(Relaxed)
+            && backoff.can_start(guard_begun.elapsed().as_secs())
             && (must || (!wish.paused && rest::rest_with(&look(), wish.battery, wish.pause_mode).is_none()));
         if player.is_none() && want_play {
             player = std::process::Command::new(&me).arg("--play").spawn().ok();
+            player_started = Instant::now();
             if player.is_none() {
                 break 1;
             }

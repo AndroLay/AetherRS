@@ -46,7 +46,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::log::log;
 use crate::media::engine::{self, Engine, WM_MF_EVENT};
 use gpu::{Gpu, Now, Surface};
-use rest::{Area, PauseAction, PauseMode, PerfMode, Seen, Why};
+use rest::{Area, PauseAction, PauseMode, PerfMode, PlaybackWatchdog, Seen, WatchdogAction, Why};
 
 const CLASS: PCWSTR = w!("AetherRSWall");
 /// Everything is looked at again this often; most changes are also told by Windows.
@@ -686,15 +686,36 @@ impl Drop for Pace {
     }
 }
 
-/// Explicitly shut down Media Foundation, release surfaces, flush D3D11 deferred refs, and trim working set.
+/// Explicitly shut down Media Foundation, clear stale MF events, release surfaces, flush D3D11 deferred refs,
+/// and trim working set so repeated wallpaper switches or recoveries never leak GPU/CPU memory.
 fn teardown(gpu: &Gpu, hung: &mut Vec<Screen>, video: &mut Option<Engine>, shown: &mut bool) {
     if let Some(e) = video.take() {
         e.shutdown();
+    }
+    if let Ok(mut ev) = EVENTS.lock() {
+        ev.clear();
     }
     hung.clear();
     *shown = false;
     gpu.slim();
     Gpu::trim_working_set();
+}
+
+/// Sleep up to `dur` while continuing to pump Win32 messages (returns false if `WM_QUIT` arrives).
+fn sleep_pumping(dur: Duration) -> bool {
+    let end = Instant::now() + dur;
+    while Instant::now() < end {
+        if !messages() {
+            return false;
+        }
+        if AGAIN.load(Relaxed) {
+            return true;
+        }
+        let rem = end.saturating_duration_since(Instant::now()).min(Duration::from_millis(50));
+        // SAFETY: message-aware short wait on this thread.
+        unsafe { MsgWaitForMultipleObjects(None, false, rem.as_millis() as u32, QS_ALLINPUT) };
+    }
+    true
 }
 
 /// Where a video stopped, for the next player. Scenes go on by their clock.
@@ -754,7 +775,9 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
     let mut fitted = false;
     let mut looked: Option<Instant> = None;
     let mut last_trim = Instant::now();
+    let mut last_still_refresh = Instant::now();
     let begun = Instant::now();
+    let mut watchdog = PlaybackWatchdog::new(0);
     // The clock of the scenes stands still with them, so they go on where they were.
     let (mut clock, mut last) = (wish.scene.map_or(0.0, |_| saved_pos.take().unwrap_or(0.0) as f32), Instant::now());
     log(&format!(
@@ -764,6 +787,7 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
         wish.pause_mode
     ));
     loop {
+        let now_sec = begun.elapsed().as_secs();
         if !messages() {
             if shown {
                 lie_down(&gpu, &wish, video.as_ref(), clock);
@@ -782,6 +806,7 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 }
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
             }
+            watchdog.reset_stream(now_sec);
             NUDGE.store(true, Relaxed);
         }
         if AGAIN.swap(false, Relaxed) {
@@ -805,6 +830,7 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 saved_pos = video.as_ref().filter(|_| new.chosen == wish.chosen).map(Engine::time);
                 fitted = false;
                 still_seeded = false;
+                watchdog = PlaybackWatchdog::new(now_sec);
             }
             if perf_changed {
                 apply_qos(new.perf.eco_qos());
@@ -845,7 +871,17 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
             if hung.is_empty() && !SUSPENDED.load(Relaxed) {
                 hung = hang(&gpu, &wish).unwrap_or_default();
                 if !hung.is_empty() && wish.scene.is_none() {
-                    video = Some(engine_for(ctl, &gpu, &wish)?);
+                    match engine_for(ctl, &gpu, &wish) {
+                        Ok(e) => {
+                            video = Some(e);
+                            watchdog.reset_stream(now_sec);
+                        }
+                        Err(err) => {
+                            log(&format!("live wallpaper: decoder open failed ({err}); falling back to scene"));
+                            wish.scene = Some(0);
+                            saved_pos = None;
+                        }
+                    }
                 }
             }
             let now = if wish.paused {
@@ -861,7 +897,10 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 still_since = now.map(|_| Instant::now());
                 match (&video, now.is_some()) {
                     (Some(e), true) => e.pause(),
-                    (Some(e), false) => e.play(),
+                    (Some(e), false) => {
+                        e.play();
+                        watchdog.reset_stream(now_sec);
+                    }
                     _ => {}
                 }
                 if now.is_some() && shown {
@@ -886,16 +925,53 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 if wish.perf == PerfMode::RamEfficient {
                     Gpu::trim_working_set();
                 }
+                // Periodically refresh the guard still frame during multi-hour playback so any sudden
+                // driver reset or decoder recovery always preserves a recent frame with zero black flash.
+                if shown && last_still_refresh.elapsed() >= Duration::from_secs(120) {
+                    last_still_refresh = Instant::now();
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                }
             }
         }
         let events = EVENTS.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
         if events.contains(&engine::EV_ERROR) && video.is_some() {
-            log("live wallpaper: the video can't be played; a scene is shown instead");
-            wish.scene = Some(0);
-            saved_pos = None;
-            teardown(&gpu, &mut hung, &mut video, &mut shown);
-            NUDGE.store(true, Relaxed);
-            continue;
+            if shown {
+                lie_down(&gpu, &wish, video.as_ref(), clock);
+            }
+            saved_pos = video.as_ref().map(Engine::time).filter(|t| *t > 0.0);
+            match watchdog.record_recovery(now_sec) {
+                WatchdogAction::RecreateDecoder => {
+                    log("live wallpaper: decoder error, preserving last frame and recreating decoder");
+                    teardown(&gpu, &mut hung, &mut video, &mut shown);
+                    if gpu.lost() {
+                        if let Ok(g) = Gpu::new_with_latency(wish.perf.max_frame_latency()) {
+                            gpu = g;
+                        }
+                    }
+                    if !sleep_pumping(Duration::from_millis(600)) {
+                        return Ok(0);
+                    }
+                    NUDGE.store(true, Relaxed);
+                    continue;
+                }
+                _ => {
+                    log("live wallpaper: repeated video decode errors; falling back to built-in scene");
+                    wish.scene = Some(0);
+                    saved_pos = None;
+                    teardown(&gpu, &mut hung, &mut video, &mut shown);
+                    NUDGE.store(true, Relaxed);
+                    continue;
+                }
+            }
+        }
+        if events.contains(&engine::EV_ENDED) {
+            // Some MF codecs occasionally stall on loop boundary despite `SetLoop(true)`: restart cleanly.
+            if let Some(e) = &video {
+                if still.is_none() {
+                    e.seek(0.0);
+                    e.play();
+                }
+            }
         }
         if events.contains(&engine::EV_LOADED) {
             if let Some(e) = &video {
@@ -931,14 +1007,19 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
             unsafe { MsgWaitForMultipleObjects(None, false, LOOK.as_millis() as u32, QS_ALLINPUT) };
             continue;
         }
+        let mut need_decoder_recreate = false;
         let ok = match &video {
             Some(e) => {
-                if e.new_frame().is_some() {
+                if let Some(pts) = e.new_frame() {
                     let ok = hung.iter().all(|s| s.surface.video(e));
+                    if ok {
+                        watchdog.on_frame(pts, now_sec);
+                    }
                     let first = !shown && ok;
                     shown |= ok && uncover(&hung, shown);
                     if first && !still_seeded {
                         still_seeded = true;
+                        last_still_refresh = Instant::now();
                         // Seed the guard still right away so any subsequent pause/switch/sleep never flashes black.
                         lie_down(&gpu, &wish, Some(e), clock);
                         if wish.perf == PerfMode::RamEfficient {
@@ -951,6 +1032,35 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                     // Paused before its first frame: let it get that far.
                     if still.is_some() && !shown && e.paused() {
                         e.play();
+                    } else if still.is_none() {
+                        // Watchdog detects frozen video playback during long-running sessions.
+                        match watchdog.check(now_sec, shown) {
+                            WatchdogAction::None => {}
+                            WatchdogAction::Nudge => {
+                                log("live wallpaper: playback stall detected, nudging decoder");
+                                let pos = e.time();
+                                let dur = e.duration();
+                                if e.ended() || (dur > 0.0 && pos >= dur - 0.15) {
+                                    e.seek(0.0);
+                                } else if pos > 0.0 {
+                                    e.seek(pos);
+                                }
+                                e.play();
+                            }
+                            WatchdogAction::RecreateDecoder => {
+                                log("live wallpaper: playback frozen, preserving last frame and rebuilding decoder");
+                                need_decoder_recreate = true;
+                            }
+                            WatchdogAction::FallbackScene => {
+                                log("live wallpaper: persistent video freeze, falling back to scene");
+                                if shown {
+                                    lie_down(&gpu, &wish, Some(e), clock);
+                                }
+                                wish.scene = Some(0);
+                                saved_pos = None;
+                                need_decoder_recreate = true;
+                            }
+                        }
                     }
                     true
                 }
@@ -965,11 +1075,28 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 shown |= ok && uncover(&hung, shown);
                 if first && !still_seeded {
                     still_seeded = true;
+                    last_still_refresh = Instant::now();
                     lie_down(&gpu, &wish, None, clock);
                 }
                 ok
             }
         };
+        if need_decoder_recreate {
+            if shown && !gpu.lost() {
+                lie_down(&gpu, &wish, video.as_ref(), clock);
+            }
+            if wish.scene.is_none() {
+                saved_pos = video.as_ref().map(Engine::time).filter(|t| *t > 0.0);
+            }
+            teardown(&gpu, &mut hung, &mut video, &mut shown);
+            if gpu.lost() {
+                if let Ok(g) = Gpu::new_with_latency(wish.perf.max_frame_latency()) {
+                    gpu = g;
+                }
+            }
+            NUDGE.store(true, Relaxed);
+            continue;
+        }
         if shown && still.is_some() {
             if let Some(e) = &video {
                 e.pause();
@@ -977,9 +1104,16 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
         }
         if !ok && (gpu.lost() || begun.elapsed() > Duration::from_secs(5)) {
             // The driver was updated or reset: preserve last still underneath before recreating the GPU device.
+            if shown && !gpu.lost() {
+                lie_down(&gpu, &wish, video.as_ref(), clock);
+            }
+            saved_pos = video.as_ref().map(Engine::time).filter(|t| *t > 0.0);
             teardown(&gpu, &mut hung, &mut video, &mut shown);
-            std::thread::sleep(Duration::from_secs(2));
+            if !sleep_pumping(Duration::from_millis(1200)) {
+                return Ok(0);
+            }
             gpu = Gpu::new_with_latency(wish.perf.max_frame_latency())?;
+            watchdog.reset_stream(begun.elapsed().as_secs());
             NUDGE.store(true, Relaxed);
             continue;
         }
