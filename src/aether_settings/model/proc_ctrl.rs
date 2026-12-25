@@ -549,6 +549,21 @@ pub fn run_action(a: Act) -> String {
                 _ => String::new(),
             }
         }
+        Act::StorageNextDrive => super::storage::next_drive(),
+        Act::StorageScan => {
+            super::storage::scan_async();
+            "Scanning storage and cleanup categories\u{2026}".into()
+        }
+        Act::StorageToggle(id) => match super::storage::toggle_category(id) {
+            Some((name, true)) => format!("{name}: selected for cleanup"),
+            Some((name, false)) => format!("{name}: skipped"),
+            None => "Scan storage first to inspect this category".into(),
+        },
+        Act::StorageOverview(0) => {
+            super::storage::scan_async();
+            "Refreshing storage category breakdown\u{2026}".into()
+        }
+        Act::StorageOverview(_) | Act::StorageClean => String::new(),
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,

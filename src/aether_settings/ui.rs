@@ -1091,6 +1091,38 @@ impl App {
                     }
                 }
             }
+            model::Act::StorageOverview(1) => {
+                if let Some(p) = self.pages.iter().position(|p| p.id == "installed") {
+                    self.set_page(p);
+                }
+            }
+            model::Act::StorageClean => {
+                let Some((cnt, bytes, files, summary)) = model::storage::preview_selected() else {
+                    self.set_status("Scan storage and select at least one cleanup category first.".into(), false);
+                    return;
+                };
+                let est = crate::cleanup::scan::fmt_bytes(bytes);
+                let ask = format!(
+                    "Clean {cnt} selected categories (~{est} across {files} files)?\n\n{summary}\n\nPersonal documents, photos, and application configurations are never deleted. Files currently in use will be skipped safely."
+                );
+                let ask_w = crate::wide::to_wide_z(&ask);
+                // SAFETY: our own window; text lives for the duration of MessageBoxW.
+                let yes = unsafe {
+                    MessageBoxW(
+                        Some(self.h),
+                        PCWSTR(ask_w.as_ptr()),
+                        w!("Storage & Disk Cleanup"),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    )
+                } == IDYES;
+                if yes {
+                    if model::storage::clean_confirmed_async() {
+                        self.set_status("Cleaning selected temporary files\u{2026}".into(), true);
+                    } else {
+                        self.set_status("A storage scan or cleanup is already running.".into(), false);
+                    }
+                }
+            }
             model::Act::RemoveCustomTerminal => {
                 let custom = crate::terminal_shell::load_custom_terminals();
                 if custom.is_empty() {
@@ -1420,6 +1452,12 @@ impl App {
                 crate::gamebar::refresh_async();
                 model::perf_stats::refresh_async();
             }
+            "storage" => {
+                model::storage::ensure_drives();
+                if !model::storage::snapshot().scanned {
+                    model::storage::scan_async();
+                }
+            }
             model::setup::PAGE => self.setup_opened(),
             _ => self.thumbs.forget(),
         }
@@ -1711,7 +1749,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1))) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3481,6 +3519,11 @@ impl App {
                     it.desc.to_string()
                 }
             },
+            Kind::Action(model::Act::StorageNextDrive) => model::storage::overview_drive_text(),
+            Kind::Action(model::Act::StorageOverview(0)) => model::storage::buckets_summary_text(),
+            Kind::Action(model::Act::StorageOverview(1)) => model::storage::apps_summary_text(),
+            Kind::Action(model::Act::StorageClean) => model::storage::clean_button_text(),
+            Kind::Action(model::Act::StorageToggle(id)) => model::storage::category_row_text(id),
             Kind::Action(model::Act::TaskMgrIfeo) => {
                 if crate::apps_triggers::taskmgr_ifeo_enabled() {
                     "Active — Ctrl+Shift+Esc opens AetherRS Task Manager (click to restore Windows)".into()
@@ -4830,6 +4873,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         match pid {
                             "network" => drop(model::quick_state(model::LiveSwitch::Wifi)),
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
+                            "storage" => {
+                                static LAST_STORAGE_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                let sv = model::storage::version();
+                                if LAST_STORAGE_VER.swap(sv, std::sync::atomic::Ordering::Relaxed) != sv {
+                                    dirty = true;
+                                }
+                            }
                             "performance" => {
                                 static LAST_PERF_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                                 crate::gamebar::refresh_async();
@@ -5082,6 +5132,7 @@ fn page_id(id: &str) -> &str {
         "taskbar" | "topbar" => "dock",
         "island" => "notch",
         "multitasking" => "windows",
+        "cleanup" => "storage",
         "system-apps" => "apps",
         id => id,
     }

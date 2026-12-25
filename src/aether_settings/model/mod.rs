@@ -16,6 +16,7 @@ pub mod setup;
 pub mod spaces;
 pub mod start_pic;
 pub mod simple;
+pub mod storage;
 pub mod sys_actions;
 pub mod themes;
 pub mod win_bg;

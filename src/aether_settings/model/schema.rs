@@ -405,6 +405,12 @@ pub enum Act {
     RemoveCustomTerminal,
     /// Live system performance metric row (0=CPU, 1=RAM, 2=GPU, 3=Disk, 4=Processes, 5=Startup, 6=AetherRS).
     PerfMetric(u8),
+    /// Unified Storage & Disk Cleanup actions (`model::storage`).
+    StorageNextDrive,
+    StorageScan,
+    StorageToggle(&'static str),
+    StorageClean,
+    StorageOverview(u8),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -688,8 +694,8 @@ pub const HUBS: [Hub; 3] = [
         icon: '\u{E770}',
         tint: (100, 116, 139),
         title: "System",
-        subtitle: "Display, sound, power, multitasking, performance, and privacy",
-        pages: &["system", "display", "windows", "performance", "input", "time", "privacy", "access", "winall"],
+        subtitle: "Display, sound, power, storage, multitasking, performance, and privacy",
+        pages: &["system", "display", "storage", "windows", "performance", "input", "time", "privacy", "access", "winall"],
     },
 ];
 
@@ -1459,7 +1465,7 @@ fn all_pages() -> Vec<Page> {
             .chain([
                 act(Act::OpenPage("notch"), "Notifications & Do not disturb", "Notification style, alert sounds, and quiet hours").i('\u{EA8F}').g("Notifications & Focus"),
                 act(Act::LaunchTarget("ms-settings:quiethours"), "Focus sessions", "Windows Focus timer and Do not disturb rules").i('\u{E708}').g("Notifications & Focus"),
-                act(Act::LaunchTarget("aethercleanup.exe"), "Storage & Disk Cleanup", "Inspect drive usage and clean temporary files safely").i('\u{EDA2}').g("Storage & sharing"),
+                act(Act::OpenPage("storage"), "Storage & Disk Cleanup", "Inspect drive usage, preview temporary files, and reclaim space safely").i('\u{EDA2}').g("Storage & sharing"),
                 win_t("storagesense", "Storage Sense", "Automatically free space when storage runs low", false).i('\u{EDA2}').g("Storage & sharing"),
                 live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Share files with nearby Windows PCs").i('\u{E72D}').g("Storage & sharing"),
                 win_t("clipboard", "Clipboard history", "Press Win+V to view and paste recent items", false).i('\u{E77F}').g("Storage & sharing"),
@@ -1510,6 +1516,32 @@ fn all_pages() -> Vec<Page> {
                 win_t("applaunch", "Windows remembers which apps I start", "", true).i('\u{E81C}').g("Traces"),
                 win_t("notiflock", "Show notifications on the lock screen", "Off keeps incoming notifications hidden until you unlock", true).i('\u{EA8F}').g("Lock screen"),
                 act(Act::LaunchTarget("ms-settings:privacy"), "Choose app by app", "All privacy settings of Windows").i('\u{E713}').g("More"),
+            ],
+        },
+        Page {
+            id: "storage",
+            icon: '\u{EDA2}',
+            tint: (34, 150, 210),
+            section: 3,
+            title: "Storage & Disk Cleanup",
+            subtitle: "Drive capacity, storage categories, app usage, and safe temporary file cleanup",
+            items: vec![
+                act(Act::StorageNextDrive, "Selected drive", "Reading drive capacity\u{2026}").i('\u{EDA2}').g("Storage overview"),
+                act(Act::StorageOverview(0), "Storage by category", "Click Scan storage now to measure folders and caches").i('\u{E8B7}').g("Storage overview"),
+                act(Act::StorageOverview(1), "Storage by installed apps", "Opens Installed apps for per-app sizes").i('\u{E71D}').g("Storage overview"),
+                act(Act::StorageScan, "Scan storage now", "Measure temporary files, caches, thumbnails, Recycle Bin, and developer build caches").i('\u{E72C}').g("Disk Cleanup"),
+                act(Act::StorageToggle("temp"), "Temporary files", "Click to include or skip").i('\u{E74D}').g("Cleanup categories"),
+                act(Act::StorageToggle("edge_cache"), "Browser caches", "Click to include or skip").i('\u{E774}').g("Cleanup categories"),
+                act(Act::StorageToggle("app_caches"), "Application caches", "Click to include or skip").i('\u{E71D}').g("Cleanup categories"),
+                act(Act::StorageToggle("thumbs"), "Thumbnails & icon cache", "Click to include or skip").i('\u{EB9F}').g("Cleanup categories"),
+                act(Act::StorageToggle("recycle"), "Recycle Bin", "Click to include or skip").i('\u{E74D}').g("Cleanup categories"),
+                act(Act::StorageToggle("wucache"), "Windows Update Cleanup", "Click to include or skip").i('\u{E895}').g("Cleanup categories"),
+                act(Act::StorageToggle("delivery"), "Delivery Optimization files", "Click to include or skip").i('\u{E896}').g("Cleanup categories"),
+                act(Act::StorageToggle("pkg_caches"), "Developer & package manager caches", "Click to include or skip").i('\u{E943}').g("Cleanup categories"),
+                act(Act::StorageClean, "Preview & clean selected files", "Shows exact categories and reclaimable estimate before deleting").i('\u{E74D}').g("Disk Cleanup"),
+                win_t("storagesense", "Storage Sense", "Windows automatically removes temporary files when space runs low", false).i('\u{EDA2}').g("Automation & tools"),
+                act(Act::LaunchTarget("aethercleanup.exe"), "Open Disk Map & Duplicates", "Visual treemap, largest files, growth history, and duplicate finder").i('\u{E80A}').g("Automation & tools"),
+                act(Act::LaunchTarget("ms-settings:storagesense"), "Windows Storage settings", "Configure Windows Storage Sense schedules and cleanup recommendations").i('\u{E713}').g("Automation & tools"),
             ],
         },
         Page {
