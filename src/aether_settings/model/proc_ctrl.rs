@@ -476,6 +476,21 @@ pub fn run_action(a: Act) -> String {
             crate::updates::update_apps(vec![a.id]);
             format!("Updating {}", a.name)
         }
+        Act::GetApp(i) => {
+            let Some((id, name)) = crate::updates::bundle::at(i) else { return String::new() };
+            if crate::updates::with(|s| s.can_pause(&id)) {
+                crate::updates::pause_apps(&[id]);
+                return format!("Pausing {name}");
+            }
+            crate::updates::bundle::get(&[i]);
+            format!("Installing: {name}")
+        }
+        Act::GetCancel(i) => {
+            let Some((id, name)) = crate::updates::bundle::at(i) else { return String::new() };
+            crate::updates::cancel_apps(&[id]);
+            format!("Cancelled: {name}")
+        }
+        Act::OldApps => String::new(), // the window does it: it asks first
         Act::UpdCancel(i) => {
             let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
             crate::updates::cancel_apps(&[a.id]);
@@ -519,7 +534,7 @@ pub fn run_action(a: Act) -> String {
             }
         }
         Act::ApplyTheme(_) | Act::SaveTheme | Act::OpenTheme => String::new(), // the window does it, it has the settings
-        Act::ExportBackup => export_aether_backup(&dir),
+        Act::ExportBackup => export_aether_backup(dir),
         Act::ImportBackup => import_aether_backup(&dir),
         Act::CalSignInGoogle => {
             let mut sent = false;
@@ -1941,28 +1956,118 @@ const BACKUP_FILES: &[&str] = &[
     "files-session.txt",
 ];
 
-fn export_aether_backup(dir: &Path) -> String {
-    let mut bundle = String::from("AETHER_BACKUP_V1\n");
-    let mut count = 0usize;
-    for name in BACKUP_FILES {
-        let p = dir.join(name);
-        if let Ok(content) = std::fs::read_to_string(&p) {
-            bundle.push_str(&format!("===FILE:{name}:{}===\n", content.len()));
-            bundle.push_str(&content);
-            if !content.ends_with('\n') {
-                bundle.push('\n');
-            }
-            count += 1;
-        }
-    }
+/// The apps of this PC as `updates::bundle` writes them. Never a file of AetherRS.
+const APP_LIST: &str = "apps.txt";
+/// Before the name of a theme, and of a theme with icons; the second is written in base64.
+const THEME: &str = "themes/";
+const PACK: &str = "packs/";
+/// Themes with pictures can be large; what does not fit is left out, and said.
+const MOST_THEMES: usize = 60 << 20;
+
+/// First without the list of apps, so that there is a file even when the window is closed; then again with it.
+fn export_aether_backup(dir: PathBuf) -> String {
+    let (bundle, count, left_out) = bundle_of(&dir);
     if count == 0 {
         return "No configuration files found to export.".into();
     }
     let out = backup_file_path();
-    match std::fs::write(&out, bundle) {
-        Ok(_) => format!("Exported {count} config files to {}", out.display()),
-        Err(e) => format!("Failed to write backup: {e}"),
+    if let Err(e) = std::fs::write(&out, &bundle) {
+        return format!("Failed to write backup: {e}");
     }
+    crate::updates::bundle::beside(move || {
+        let Some(apps) = crate::updates::bundle::written() else {
+            return ("Your settings and themes are saved. The list of your apps could not be read".into(), false);
+        };
+        let mut all = bundle;
+        add_part(&mut all, APP_LIST, &apps);
+        let new = out.with_extension("aether.new");
+        if std::fs::write(&new, all).and_then(|()| std::fs::rename(&new, &out)).is_err() {
+            return ("Your settings and themes are saved. The list of your apps could not be written".into(), false);
+        }
+        match left_out {
+            0 => ("Saved on the desktop: your settings, themes, and the list of your apps".into(), true),
+            n => (format!("Saved on the desktop. Themes too large for the file: {n}"), true),
+        }
+    });
+    "Saving. Your apps are listed too, that takes a moment".into()
+}
+
+fn add_part(bundle: &mut String, name: &str, text: &str) {
+    bundle.push_str(&format!("===FILE:{name}:{}===\n", text.len()));
+    bundle.push_str(text);
+    if !text.ends_with('\n') {
+        bundle.push('\n');
+    }
+}
+
+/// The backup without the apps, how many parts it has, and how many themes were left out.
+fn bundle_of(dir: &Path) -> (String, usize, usize) {
+    let mut bundle = String::from("AETHER_BACKUP_V1\n");
+    let (mut count, mut left_out, mut room) = (0, 0, MOST_THEMES);
+    for name in BACKUP_FILES {
+        if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+            add_part(&mut bundle, name, &text);
+            count += 1;
+        }
+    }
+    let themes = super::themes::folder();
+    for (sub, before, ends) in [(themes.clone(), THEME, super::themes::EXTENSION), (themes.join(".packs"), PACK, crate::themepack::EXTENSION)] {
+        for e in std::fs::read_dir(sub).into_iter().flatten().flatten() {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            let own = p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ends)) && part_ok(&format!("{before}{name}"));
+            if !own {
+                continue;
+            }
+            let size = e.metadata().map_or(0, |m| m.len() as usize);
+            if size > room {
+                left_out += 1;
+                continue;
+            }
+            let text = if before == PACK { std::fs::read(&p).ok().map(|b| base64(&b)) } else { std::fs::read_to_string(&p).ok() };
+            if let Some(t) = text {
+                room -= size;
+                add_part(&mut bundle, &format!("{before}{name}"), &t);
+                count += 1;
+            }
+        }
+    }
+    (bundle, count, left_out)
+}
+
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// A part a backup may have. A theme is only a name, never a way to another folder.
+fn part_ok(name: &str) -> bool {
+    let theme = |n: &str, ends: &str| {
+        let stem = n.len().checked_sub(ends.len() + 1).filter(|&at| n.is_char_boundary(at) && n[at..].eq_ignore_ascii_case(&format!(".{ends}"))).map(|at| &n[..at]);
+        stem.is_some_and(|s| !s.is_empty() && super::themes::file_name(s) == s)
+    };
+    BACKUP_FILES.contains(&name)
+        || name == APP_LIST
+        || name.strip_prefix(THEME).is_some_and(|n| theme(n, super::themes::EXTENSION))
+        || name.strip_prefix(PACK).is_some_and(|n| theme(n, crate::themepack::EXTENSION))
+}
+
+/// The list of apps in the backup at `p`.
+pub fn apps_in_backup(p: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(p).ok()?;
+    read_backup(&raw)?.into_iter().find(|f| f.0 == APP_LIST).map(|f| f.1.to_string())
+}
+
+/// The backup on the desktop, or the one the user points at.
+pub fn choose_backup(owner: windows::Win32::Foundation::HWND) -> Option<PathBuf> {
+    let usual = backup_file_path();
+    if usual.is_file() { Some(usual) } else { crate::tools::img::open_file_dialog(owner, "AetherRS backup", "*.aether") }
 }
 
 /// The files in a backup. Nothing is given back when any part of it is not as it should be.
@@ -1973,7 +2078,7 @@ fn read_backup(raw: &str) -> Option<Vec<(&str, &str)>> {
         let (head, body) = rest.split_once("===\n")?;
         let (name, len) = head.strip_prefix("===FILE:")?.rsplit_once(':')?;
         let text = body.get(..len.parse().ok()?)?;
-        if !BACKUP_FILES.contains(&name) || text.contains('\0') || out.iter().any(|(n, _)| *n == name) {
+        if !part_ok(name) || text.contains('\0') || out.iter().any(|(n, _)| *n == name) {
             return None;
         }
         out.push((name, text));
@@ -1983,12 +2088,35 @@ fn read_backup(raw: &str) -> Option<Vec<(&str, &str)>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Themes of a backup come beside those that are here; one with the same name stays as it is.
+fn bring_themes(all: &[(&str, &str)]) {
+    let to = super::themes::folder();
+    for (name, text) in all {
+        if let Some(n) = name.strip_prefix(THEME) {
+            let p = to.join(n);
+            if !p.exists() && super::themes::read(text).is_some() {
+                let _ = std::fs::create_dir_all(&to).and_then(|()| std::fs::write(&p, text));
+            }
+        } else if let Some(n) = name.strip_prefix(PACK) {
+            let own = to.join(Path::new(n).file_stem().unwrap_or_default());
+            let kept = to.join(".packs").join(n);
+            let bytes = crate::shell::slideshow::base64_decode(text.as_bytes()).filter(|_| !own.exists());
+            // Read and checked like a pack somebody gives away.
+            if let Some((b, pack)) = bytes.and_then(|b| crate::themepack::read(&b).ok().map(|p| (b, p))) {
+                let _ = std::fs::create_dir_all(to.join(".packs")).and_then(|()| std::fs::write(&kept, &b));
+                let _ = crate::themepack::install(&pack, &own);
+            }
+        }
+    }
+}
+
 fn import_aether_backup(dir: &Path) -> String {
-    let src = backup_file_path();
+    let Some(src) = choose_backup(windows::Win32::Foundation::HWND::default()) else { return String::new() };
     let Ok(raw) = std::fs::read_to_string(&src) else {
         return format!("Backup file not found at {}", src.display());
     };
-    let Some(files) = read_backup(&raw) else { return "This backup is damaged. Nothing was changed.".into() };
+    let Some(all) = read_backup(&raw) else { return "This backup is damaged. Nothing was changed.".into() };
+    let files: Vec<_> = all.iter().copied().filter(|f| BACKUP_FILES.contains(&f.0)).collect();
     // What is there now is kept, and comes back when something can't be written.
     let kept = dir.join("backup").join("settings-before-restore");
     let _ = std::fs::remove_dir_all(&kept);
@@ -2015,7 +2143,12 @@ fn import_aether_backup(dir: &Path) -> String {
             return "The settings could not be written. Everything is as it was.".into();
         }
     }
+    bring_themes(&all);
+    let more = all.iter().find(|f| f.0 == APP_LIST).is_some_and(|f| !crate::updates::bundle::take_over(f.1).is_empty());
     notify_shell();
+    if more {
+        return "Restored. The apps of your old PC are under Set up AetherRS".into();
+    }
     format!("Restored {} config files from {} (reloaded)", files.len(), src.display())
 }
 
@@ -2027,6 +2160,19 @@ mod backup_tests {
         assert_eq!(super::read_backup(good).unwrap(), [("settings.ini", "theme=\u{e9}\n"), ("widgets.ini", "ab")]);
         for bad in ["", "AETHER_BACKUP_V1\n", "AETHER_BACKUP_V1\n===FILE:settings.ini:900===\nab\n", "AETHER_BACKUP_V1\n===FILE:..\\x.exe:2===\nab\n", "AETHER_BACKUP_V1\n===FILE:settings.ini:7===\ntheme=\u{e9}\n"] {
             assert!(super::read_backup(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_theme_in_a_backup_stays_in_its_folder() {
+        for ok in ["apps.txt", "themes/Paper.aethertheme", "packs/My look.aetherpack"] {
+            assert!(super::part_ok(ok), "{ok}");
+        }
+        for bad in ["themes/../x.aethertheme", "themes/a\\b.aethertheme", "themes/.aethertheme", "packs/x.exe", "x.aethertheme", "themes/a.aethertheme/b"] {
+            assert!(!super::part_ok(bad), "{bad}");
+        }
+        for b in [&b""[..], b"a", b"ab", b"abc", b"abcd"] {
+            assert_eq!(crate::shell::slideshow::base64_decode(super::base64(b).as_bytes()).unwrap(), b);
         }
     }
 }

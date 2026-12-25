@@ -147,6 +147,21 @@ pub fn check() -> Result<Vec<AppUpdate>, String> {
     Ok(v)
 }
 
+/// Id and name of the installed apps a catalog has. Takes a few seconds; call it on a worker thread.
+pub fn known() -> Result<Vec<(String, String)>, String> {
+    let _com = Com::start();
+    let m = manager()?;
+    let mut v: Vec<(String, String)> = installed_any(&m)?
+        .iter()
+        .filter_map(|p| Some((p.Id().ok()?.to_string(), p.Name().ok()?.to_string())))
+        // Those only this PC knows have names such as "ARP\\Machine\\X64\\...".
+        .filter(|(id, _)| !id.contains('\\') && fetch::plain(id))
+        .collect();
+    v.sort_by_key(|a| a.1.to_lowercase());
+    v.dedup_by(|a, b| a.0 == b.0);
+    Ok(v)
+}
+
 /// Progress of one update for its row. `size` in bytes, 0 = not known.
 pub fn progress(state: i32, download: f64, size: u64, install: f64) -> Work {
     let part = |v: f64| (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
@@ -423,11 +438,13 @@ pub struct Hooks<'a, S> {
     pub end: &'a (dyn Fn(&str, Outcome) + Sync),
 }
 
+/// Only one installer runs at a time, also when apps are installed and updated at once.
+pub static INSTALLS: Mutex<()> = Mutex::new(());
+
 /// Update these apps. While one is installed, the next one is downloaded already; installers never run side by side.
 pub fn upgrade(apps: &[AppUpdate], h: &Hooks<impl Fn(&str, Work) + Copy + Send + Sync + 'static>) {
     // A second request waits for the first.
     static LOADS: Mutex<()> = Mutex::new(());
-    static INSTALLS: Mutex<()> = Mutex::new(());
     let (tx, rx) = mpsc::channel::<(&AppUpdate, bool)>();
     std::thread::scope(|threads| {
         let _ = std::thread::Builder::new().name("app-download".into()).spawn_scoped(threads, move || {

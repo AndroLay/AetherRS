@@ -11,6 +11,7 @@ pub mod privacy;
 pub mod quick;
 pub mod proc_ctrl;
 pub mod schema;
+pub mod setup;
 pub mod simple;
 pub mod sys_actions;
 pub mod themes;

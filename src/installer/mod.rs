@@ -659,6 +659,7 @@ pub fn perform_uninstall_progress(
             crate::reg::delete_value(r"Software\RegisteredApplications", name);
         }
         crate::reg::delete_value(crate::reg::OUR_KEY, "AppsRegistered");
+        crate::reg::delete_value(crate::reg::OUR_KEY, crate::aether_settings::model::setup::PENDING);
     } else {
         removed = files.len();
     }

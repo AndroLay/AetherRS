@@ -316,6 +316,11 @@ pub enum Act {
     UpdAppsCheck,
     UpdAppsAll,
     UpdApp(usize),
+    /// Settings > Set up AetherRS: install the app in this row of `updates::bundle`, or stop its download.
+    GetApp(usize),
+    GetCancel(usize),
+    /// The apps listed in the backup of another PC.
+    OldApps,
     /// Remove the app with this name.
     Uninstall(&'static str),
     InstalledCheck,
@@ -654,11 +659,14 @@ pub const HUBS: [Hub; 6] = [
 ];
 
 /// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 10] =
-    [("home", 0), ("guide", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
+const SIDEBAR: [(&str, u8); 11] =
+    [("home", 0), ("setup", 0), ("guide", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
 
 /// The entry a page is found in; nothing = it stands in the sidebar itself.
 pub fn hub_of(page: &str) -> Option<&'static str> {
+    if page == super::setup::PAGE {
+        return Some("home"); // opened from there, and only now and then
+    }
     HUBS.iter().find(|h| h.pages.contains(&page)).map(|h| h.id)
 }
 
@@ -685,16 +693,17 @@ fn all_pages() -> Vec<Page> {
                     live(sw, title, desc).i('\u{EC4A}').g("Essentials")
                 },
                 live(LiveSwitch::Startup, "Start with Windows", "Run AetherRS automatically when you sign in").i('\u{E7E8}').g("Essentials"),
+                act(Act::OpenPage("setup"), "Set up AetherRS", "Choose how it looks step by step, and get apps for this PC").i('\u{E771}').g("Help"),
                 act(Act::OpenPage("guide"), "New here?", "The guide shows how things are done").i('\u{E897}').g("Help"),
                 super::simple::everything().g("Help"),
                 t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
                     .i('\u{E895}')
                     .g("Updates & backup"),
                 act(Act::CheckUpdates, "Check for updates", "Look for a newer version of AetherRS now").i('\u{E896}').g("Updates & backup"),
-                act(Act::ExportBackup, "Back up settings", "Save your settings, widgets, tags, and shortcuts to a file on the desktop")
+                act(Act::ExportBackup, "Back up settings", "Your settings, themes, widgets, and the list of your apps in one file on the desktop. No passwords and no files of yours")
                     .i('\u{E74E}')
                     .g("Updates & backup"),
-                act(Act::ImportBackup, "Restore from backup", "Bring back everything from AetherRS-Backup.aether on the desktop")
+                act(Act::ImportBackup, "Restore from backup", "From AetherRS-Backup.aether on the desktop, or a file you choose")
                     .i('\u{E777}')
                     .g("Updates & backup"),
                 t("shell", "emergencykey", "Emergency shortcut", "Ctrl+Alt+Shift+Backspace brings the Windows desktop back until you sign in again, even when AetherRS is stuck", true)
@@ -705,6 +714,15 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E81C}')
                     .g("If something goes wrong"),
             ],
+        },
+        Page {
+            id: "setup",
+            icon: '\u{E771}',
+            tint: (59, 130, 246),
+            section: 0,
+            title: "Set up AetherRS",
+            subtitle: "Choose how it looks, and get apps for this PC",
+            items: super::setup::setup_items(),
         },
         Page {
             id: "guide",

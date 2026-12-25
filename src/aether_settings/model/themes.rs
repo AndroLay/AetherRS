@@ -145,7 +145,7 @@ fn part_of(sec: &str, key: &str) -> &'static str {
 const FIRST_LINE: &str = "AetherRS theme 1";
 pub const EXTENSION: &str = "aethertheme";
 /// The look before the last theme, to go back.
-const PREVIOUS: &str = "Previous look";
+pub const PREVIOUS: &str = "Previous look";
 const MOST_PICTURE: usize = 20 << 20;
 const MOST_THEMES: usize = 40;
 
@@ -691,6 +691,15 @@ pub fn use_named(store: &Store, name: &str) -> bool {
     let Some((listed, path)) = found else { return false };
     let Some(th) = path.map_or(Some(listed), |p| load(&p)) else { return false };
     put(store, &th, |part| store.get("themes", part).as_deref() != Some("0"))
+}
+
+/// Use theme number `i` as a whole and without a question: while AetherRS is set up nothing is arranged yet, and
+/// "Undo everything" brings back what was.
+pub fn use_whole(store: &Store, i: usize) -> Result<String, String> {
+    let gone = "This theme no longer exists";
+    let (listed, path) = LIST.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned().ok_or(gone)?;
+    let th = path.map_or(Some(listed), |p| load(&p)).ok_or(gone)?;
+    if put(store, &th, |_| true) { Ok(format!("Theme: {}", th.name)) } else { Err(format!("Could not write {}", store.ini.display())) }
 }
 
 /// Set while a look is being tried. When the shell finds it at its start, the trial never ended: it goes back.

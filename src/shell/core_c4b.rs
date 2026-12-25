@@ -1831,6 +1831,7 @@ pub fn w_win_main() -> i32 {
 
     // settings, theme and formats.
     super::look_trial::finish_old(); // before the settings are read
+    crate::aether_settings::model::setup::open_if_new();
     crate::envs::refresh();
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).

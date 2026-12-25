@@ -314,6 +314,7 @@ pub fn run() -> i32 {
 
     // Keep GitHub update checks working in Apps-only mode without needing `aethershell`.
     crate::aether_settings::model::spawn_background_auto_update();
+    crate::aether_settings::model::setup::open_if_new();
     trim_working_set_light();
 
     let mut msg = MSG::default();

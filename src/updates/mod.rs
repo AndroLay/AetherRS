@@ -2,6 +2,7 @@
 //! All work happens on worker threads; the window reads `with` and is told by a message when something changed.
 
 pub mod apps;
+pub mod bundle;
 pub mod fetch;
 pub mod installed;
 pub mod pending;

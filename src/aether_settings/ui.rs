@@ -3,6 +3,7 @@
 
 use aether_core::uia;
 use super::gpu::{Canvas, Font};
+use super::model::setup::Step;
 use super::model::{self, Item, Kind, Look, ModuleId, Page, Store};
 use super::scene::{self, Backdrop, Hero, Wallpaper, GROUND};
 use std::cell::RefCell;
@@ -60,6 +61,12 @@ const MODE_CARDS: [(&str, &str); 4] = [
     ("Apps only", "Keep the Windows desktop; use AetherRS apps."),
     ("Windows only", "Turns AetherRS off and brings Windows back."),
 ];
+const STEP_BACK: usize = 0;
+const STEP_NEXT: usize = 1;
+const STEP_SKIP: usize = 2;
+const STEP_UNDO: usize = 3;
+/// Height of the bar with these buttons.
+const STEPS_H: f32 = 68.0;
 const T_STATUS: usize = 1;
 const T_CARET: usize = 3;
 const T_ARM: usize = 4;
@@ -95,6 +102,8 @@ enum Hit {
     Near(usize, usize),
     More,
     Reset,
+    /// While AetherRS is set up: see `STEP_BACK` and its friends.
+    Step(usize),
     Min,
     Max,
     Close,
@@ -127,6 +136,8 @@ enum Entry {
     /// "More settings": the number of rows that wait, and whether they are shown.
     More(usize, bool),
     Reset,
+    /// The bar at the lower edge while AetherRS is set up. Always the last one; it stands still.
+    Steps,
 }
 
 #[derive(Clone, Copy)]
@@ -215,6 +226,9 @@ struct App {
     reset_armed: bool,
     /// Pages whose "More settings" are open.
     more: std::collections::HashSet<&'static str>,
+    /// "Set up AetherRS": where it is, and how everything was before.
+    step: Step,
+    before: Option<model::setup::Before>,
     /// Entry and option waiting for a confirming second click.
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
@@ -438,6 +452,187 @@ impl App {
         self.scroll_to = 0.0;
     }
 
+    /// "Set up AetherRS" is open.
+    fn setting_up(&self) -> bool {
+        self.pages[self.page].id == model::setup::PAGE && !self.searching()
+    }
+
+    fn apps_only(&self) -> bool {
+        model::smart_preset_state(&self.store) == 2
+    }
+
+    /// The page was opened: from its beginning, and it is not opened by itself again.
+    fn setup_opened(&mut self) {
+        crate::reg::delete_value(crate::reg::OUR_KEY, model::setup::PENDING);
+        self.step = Step::How;
+        if self.before.is_none() {
+            self.before = Some(model::setup::Before::now(&self.store));
+        }
+        self.themes_opened();
+        self.background_opened();
+        self.pages[self.page].items = model::setup::setup_items();
+        if crate::updates::installed::list().is_none() {
+            crate::updates::installed::look();
+        }
+    }
+
+    /// A button of the bar below.
+    fn step_to(&mut self, n: usize) {
+        if n == STEP_UNDO {
+            if self.arm.take() != Some((usize::MAX, STEP_UNDO)) {
+                self.arm = Some((usize::MAX, STEP_UNDO));
+                self.set_status("Click again to put everything back as it was before".into(), false);
+                // SAFETY: timer owned by this window.
+                unsafe {
+                    let _ = SetTimer(Some(self.h), T_ARM, 4000, None);
+                }
+                return;
+            }
+            let Some(b) = self.before.take() else { return };
+            let ok = b.bring_back(&self.store);
+            self.before = Some(b);
+            self.themes_opened();
+            self.background_opened();
+            self.changed(if ok { "Everything is as it was" } else { "Not everything could be put back" });
+            self.rebuild_keep_scroll();
+            return;
+        }
+        let all = Step::all(self.apps_only());
+        let at = all.iter().position(|s| *s == self.step).unwrap_or(0);
+        let next = match n {
+            STEP_BACK if at > 0 => at - 1,
+            STEP_BACK => return,
+            STEP_NEXT if at + 1 < all.len() => at + 1,
+            _ => {
+                // Done or skipped; what was chosen stays.
+                self.before = None;
+                let home = self.pages.iter().position(|p| p.id == "home").unwrap_or(0);
+                return self.set_page(home);
+            }
+        };
+        self.step = all[next];
+        self.shown = None;
+        self.rebuild();
+        if self.kb_focus {
+            self.focus = self.entries.len().checked_sub(1); // Enter goes on
+        }
+        self.hot = None;
+        self.page_t0 = Some(std::time::Instant::now());
+        self.kick_anim();
+    }
+
+    /// Back, how far it is, and the way on: always in sight.
+    fn draw_steps(&self, x0: f32, x1: f32, h: f32) {
+        let p = self.pal;
+        let top = h - STEPS_H;
+        self.fill(rf(NAV_W, top, x1 + 32.0, h), 0.0, p.bg);
+        self.line(x0, top, x1, top, p.line, 1.0);
+        let all = Step::all(self.apps_only());
+        let at = all.iter().position(|s| *s == self.step).unwrap_or(0);
+        let (t, b) = (top + 16.0, top + 52.0);
+        let focused = self.kb_focus && self.focus.and_then(|f| self.entries.get(f)) == Some(&Entry::Steps);
+        let button = |hit: usize, label: &str, x: f32, from_right: bool, main: bool| {
+            let w = (self.text_w(label, &self.fonts.pill) + 40.0).max(92.0);
+            let r = if from_right { rf(x - w, t, x, b) } else { rf(x, t, x + w, b) };
+            let k = self.heat(Hit::Step(hit));
+            if main {
+                self.glow(r, 9.0, 1.0);
+                self.fill(r, 9.0, D2D1_COLOR_F { a: 0.12 * k, ..p.on_accent });
+            } else {
+                self.fill(r, 9.0, mix(p.btn, p.btn_hot, k));
+            }
+            if main && focused {
+                self.stroke(rf(r.left - 3.0, r.top - 3.0, r.right + 3.0, r.bottom + 3.0), 11.0, p.accent, 2.0);
+            }
+            self.text(label, &self.fonts.pill, r, if main { p.on_accent } else { p.text });
+            self.push_hit(Hit::Step(hit), r);
+            r
+        };
+        let last = at + 1 == all.len();
+        let next = button(STEP_NEXT, if last { "Done" } else { "Next" }, x1, true, true);
+        let mut left = next.left - 10.0;
+        if !last {
+            left = button(STEP_SKIP, "Skip", left, true, false).left - 10.0;
+        }
+        let mut x = x0;
+        if at > 0 {
+            x = button(STEP_BACK, "Back", x, false, false).right + 18.0;
+        }
+        for n in 0..all.len() {
+            let k = self.ease((CHOICE, usize::MAX, n), f32::from(n == at), 14.0);
+            let r = rf(x, (t + b) * 0.5 - 4.0, x + 8.0 + 14.0 * k, (t + b) * 0.5 + 4.0);
+            self.fill(r, 4.0, mix(p.track, p.accent, k));
+            x = r.right + 7.0;
+        }
+        let undo = "Undo everything";
+        let w = self.text_w(undo, &self.fonts.small) + 24.0;
+        if x + 10.0 + w < left {
+            let r = rf(x + 10.0, t + 4.0, x + 10.0 + w, b - 4.0);
+            self.fill(r, 8.0, alpha(p.btn_hot, self.heat(Hit::Step(STEP_UNDO))));
+            self.text(undo, &self.fonts.small, rf(r.left + 12.0, (t + b) * 0.5 - 9.0, r.right, (t + b) * 0.5 + 9.0), p.sub);
+            self.push_hit(Hit::Step(STEP_UNDO), r);
+        }
+    }
+
+    /// Install an app after its terms were shown, or the apps of another PC.
+    fn get_app(&mut self, a: model::Act) {
+        use crate::updates::{bundle, with, Step as Now};
+        let tr = crate::lang::tr;
+        let line = |a: &str, b: &str| format!("{}\n{}", tr(a), tr(b));
+        let model::Act::GetApp(i) = a else {
+            let Some(file) = model::choose_backup(self.h) else { return };
+            let Some(list) = model::apps_in_backup(&file) else {
+                return self.set_status("This file has no list of apps. Back up the settings on the old PC again".into(), false);
+            };
+            let rows = bundle::take_over(&list);
+            self.pages[self.page].items = model::setup::setup_items();
+            self.rebuild_keep_scroll();
+            if rows.is_empty() {
+                return self.set_status("All apps in this list are on this PC already".into(), true);
+            }
+            let names: Vec<String> = rows.iter().filter_map(|i| bundle::at(*i)).map(|a| a.1).collect();
+            let more = names.len().saturating_sub(12);
+            let shown = names.iter().take(12).cloned().collect::<Vec<_>>().join(", ") + &if more > 0 { format!(" + {more}") } else { String::new() };
+            let text = format!(
+                "{shown}\n\n{}",
+                tr("Passwords, accounts, and the files inside the apps do not come along. Each app has terms of its maker; by installing it you accept them.")
+            );
+            let title = tr("Install {} apps?").replace("{}", &names.len().to_string());
+            let buttons = [
+                (100, line("Install them all", "One after the other. You can go on working, and stop each of them")),
+                (101, line("I choose myself", "They are listed here, each with a button")),
+            ];
+            if crate::to_windows::dialog(&title, &text, &buttons, None).0 == 100 {
+                bundle::get(&rows);
+                self.set_status("Your apps are being installed".into(), true);
+            }
+            return;
+        };
+        let Some((id, name)) = bundle::at(i) else { return };
+        // Pausing, going on, and trying again need no question.
+        if with(|s| s.step(&id).is_some_and(|s| !matches!(s, Now::Done { .. }))) {
+            return self.set_status(model::run_action(a), true);
+        }
+        let offer = bundle::OFFERS.get(i);
+        let title = tr("Install {}?").replace("{}", &name);
+        let text = tr("It comes from its maker, through the Windows Package Manager. By installing it you accept its terms.");
+        loop {
+            let mut buttons = vec![(100, tr("Install").into_owned())];
+            if offer.is_some() {
+                buttons.push((101, tr("Read the terms first").into_owned()));
+            }
+            match crate::to_windows::dialog(&title, &text, &buttons, None).0 {
+                100 => break,
+                101 => {
+                    model::open(offer.map_or("", |o| o.terms));
+                }
+                _ => return,
+            }
+        }
+        let said = model::run_action(a);
+        self.set_status(said, true);
+    }
+
     /// Open or close the rest of the page.
     fn toggle_more(&mut self) {
         let id = self.pages[self.page].id;
@@ -465,6 +660,22 @@ impl App {
             }
         } else {
             let pg = &self.pages[self.page];
+            if self.setting_up() {
+                let only = self.apps_only();
+                if self.step.staged(only) {
+                    out.push(Entry::Stage);
+                }
+                for (p, i) in self.step.entries(only, &self.pages) {
+                    let g = self.pages[p].items[i].group;
+                    if self.step == Step::Apps && g != last {
+                        last = g.to_string();
+                        out.push(Entry::Head(last.clone()));
+                    }
+                    out.push(Entry::Row(p, i));
+                }
+                out.push(Entry::Steps);
+                return out;
+            }
             if pg.id == "home" {
                 out.push(Entry::Hero);
             } else if STAGED.contains(&pg.id) {
@@ -523,6 +734,7 @@ impl App {
                 }
                 Entry::More(..) => (MORE_H, 0.0),
                 Entry::Reset => (RESET_H, 0.0),
+                Entry::Steps => (0.0, 0.0),
             };
             tops.push(y);
             heights.push(h);
@@ -818,6 +1030,7 @@ impl App {
     fn theme(&mut self, a: model::Act) {
         self.shown = None;
         let r = match a {
+            model::Act::ApplyTheme(i) if self.setting_up() => model::themes::use_whole(&self.store, i),
             model::Act::ApplyTheme(i) => model::apply_theme(&self.store, i),
             model::Act::SaveTheme => model::save_theme(&self.store),
             _ => {
@@ -911,7 +1124,7 @@ impl App {
     }
 
     fn view_h(&self) -> f32 {
-        (self.size().1 - self.top0() - 16.0).max(1.0)
+        (self.size().1 - self.top0() - 16.0 - if self.setting_up() { STEPS_H } else { 0.0 }).max(1.0)
     }
 
     fn at_home(&self) -> bool {
@@ -1020,6 +1233,7 @@ impl App {
             Hit::Update => (0, 7),
             Hit::Reset => (0, 8),
             Hit::More => (0, 15),
+            Hit::Step(n) => (n, 17),
             Hit::Min => (0, 9),
             Hit::Max => (0, 10),
             Hit::Close => (0, 11),
@@ -1098,6 +1312,7 @@ impl App {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
             "performance" => crate::gamebar::refresh_async(),
+            model::setup::PAGE => self.setup_opened(),
             _ => self.thumbs.forget(),
         }
         self.search.clear();
@@ -1226,6 +1441,7 @@ impl App {
             Some(Entry::Row(p, i)) => (*p, *i),
             Some(Entry::Reset) => return self.reset(),
             Some(Entry::More(..)) => return self.toggle_more(),
+            Some(Entry::Steps) => return self.step_to(STEP_NEXT),
             _ => return,
         };
         if self.store.req_ok(self.item(p, i)) && !self.confirmed(e, p, i, opt) {
@@ -1363,6 +1579,7 @@ impl App {
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
                     Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -1592,6 +1809,9 @@ impl App {
     }
 
     fn step_choice(&mut self, e: usize, delta: i32) {
+        if self.entries.get(e) == Some(&Entry::Steps) {
+            return self.step_to(if delta < 0 { STEP_BACK } else { STEP_NEXT });
+        }
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
         match &self.item(p, i).kind {
             Kind::Choice { opts, .. } => {
@@ -1626,7 +1846,7 @@ impl App {
     }
 
     fn focusable(&self, e: usize) -> bool {
-        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::More(..) | Entry::Reset))
+        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::More(..) | Entry::Reset | Entry::Steps))
     }
 
     /// Toggle search caret focus and run `T_CARET` only while the search box is actually active.
@@ -1879,6 +2099,7 @@ impl App {
             }
             Some(Hit::Reset) => self.reset(),
             Some(Hit::More) => self.toggle_more(),
+            Some(Hit::Step(n)) => self.step_to(n),
             Some(Hit::Status) => {
                 if let Some(i) = self.pages.iter().position(|p| p.id == "home") {
                     self.set_page(i);
@@ -2091,7 +2312,7 @@ impl App {
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
                 Hit::Bar | Hit::DropClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Status => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Status => {}
             }
             out.push(one);
         }
@@ -2356,7 +2577,7 @@ impl App {
             ("Search results", sub)
         } else {
             let pg = &self.pages[self.page];
-            (pg.title, pg.subtitle.to_string())
+            if self.setting_up() { (self.step.title(), self.step.about().to_string()) } else { (pg.title, pg.subtitle.to_string()) }
         };
         if !self.at_home() {
             // Inside another page: the way back stands before the title.
@@ -2382,7 +2603,7 @@ impl App {
         let scroll = (self.scroll * self.scale).round() / self.scale;
         let Some(cv) = &self.cv else { return };
         // On Home the rows pass under the window buttons once the sky is gone.
-        let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, h);
+        let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, if self.setting_up() { h - STEPS_H } else { h });
         cv.faded(clip, come, || self.draw_rows(x0, x1, h, clip, top0 - scroll, slide));
         if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
             let cy = CONTENT_TOP + 56.0;
@@ -2393,6 +2614,9 @@ impl App {
                 rf(x0, cy + 32.0, x1, cy + 60.0),
                 p.sub,
             );
+        }
+        if self.setting_up() {
+            self.draw_steps(x0, x1, h);
         }
         // The scrollbar is thin until the pointer comes near.
         let ms = self.max_scroll();
@@ -2464,6 +2688,7 @@ impl App {
                 }
                 Entry::More(n, open) => self.draw_more(*n, *open, x0, x1, y),
                 Entry::Reset => self.draw_reset(x0, x1, y),
+                Entry::Steps => {} // it does not scroll: `draw_steps`
             }
         }
         cv.set_clip(None);
@@ -2536,7 +2761,7 @@ impl App {
 
     /// Theme under the mouse or the keyboard on this page, or the one that was opened.
     fn looked_at(&self) -> Option<usize> {
-        if self.pages[self.page].id != "themes" || self.searching() {
+        if self.searching() || self.pages[self.page].id != "themes" && !(self.setting_up() && self.step == Step::Look) {
             return None;
         }
         let row = match self.hot {
@@ -2922,7 +3147,7 @@ impl App {
             }
         }
         // The app's own icon, once it was read.
-        if let (Kind::Action(model::Act::UpdApp(_) | model::Act::Uninstall(_)), Some(cv)) = (&it.kind, &self.cv) {
+        if let (Kind::Action(model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::Uninstall(_)), Some(cv)) = (&it.kind, &self.cv) {
             if let Some(h) = crate::updates::installed::icon(it.title) {
                 cv.icon(h, x - 1.0, cy - 14.0, 28.0, if enabled { 1.0 } else { 0.45 });
                 return;
@@ -2977,7 +3202,7 @@ impl App {
         let bar = if d2.is_none() { update_part(it) } else { None };
         let ty = cy - if d2.is_some() { 28.0 } else if bar.is_some() { 25.0 } else if d1.is_empty() { 11.0 } else { 20.0 };
         // Names of apps and Windows updates stay as they are.
-        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::UpdInfo | model::Act::Uninstall(_))).then(crate::lang::raw);
+        let name = matches!(it.kind, Kind::Action(model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdInfo | model::Act::Uninstall(_))).then(crate::lang::raw);
         self.text(it.title, &self.fonts.group, rf(tx0, ty, tx0 + tw, ty + 21.0), tc);
         drop(name);
         if enabled && self.store.is_custom(it) {
@@ -3054,6 +3279,7 @@ impl App {
             Kind::Action(model::Act::UpdApp(i)) => {
                 crate::updates::with(|s| s.app_list.get(i).map(|a| crate::updates::app_text(s, a)).unwrap_or_default())
             }
+            Kind::Action(model::Act::GetApp(i)) => crate::updates::bundle::text(i),
             Kind::Action(model::Act::GameBarAction) => {
                 if crate::gamebar::is_repairing() {
                     "Registering Game Bar for this account\u{2026}".into()
@@ -3165,7 +3391,7 @@ impl App {
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
-                    if matches!(a, model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
+                    if matches!(a, model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck) {
                         return right; // only information, or already at work
                     }
                     // Rows that only open something get a quiet arrow instead of a button.
@@ -3790,6 +4016,20 @@ fn action_label(a: model::Act) -> Option<&'static str> {
                 }
             });
         }
+        GetApp(i) => {
+            use crate::updates::{bundle, with, Step};
+            if bundle::done(i) {
+                return None;
+            }
+            let id = bundle::at(i).map(|a| a.0).unwrap_or_default();
+            return with(|s| match s.step(&id) {
+                Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
+                Some(Step::Paused(_)) => Some("Resume"),
+                Some(Step::Failed(_)) => Some("Try again"),
+                _ => Some("Install"),
+            });
+        }
+        OldApps => "Open",
         ApplyTheme(_) => "Use",
         KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
         RuleRemove(_) | WindowsAppRemove(_) | NeverSlowRemove(_) => "Remove",
@@ -3841,6 +4081,7 @@ const CANCEL: usize = 90;
 fn cancel_of(a: model::Act) -> Option<model::Act> {
     crate::updates::with(|s| match a {
         model::Act::UpdApp(i) => s.app_list.get(i).is_some_and(|a| s.can_cancel(&a.id)).then_some(model::Act::UpdCancel(i)),
+        model::Act::GetApp(i) => crate::updates::bundle::at(i).is_some_and(|a| s.can_cancel(&a.0)).then_some(model::Act::GetCancel(i)),
         model::Act::UpdAppsCheck => (s.busy() && !s.pausable().is_empty()).then_some(model::Act::UpdCancelAll),
         _ => None,
     })
@@ -3859,6 +4100,7 @@ fn update_part(it: &Item) -> Option<(f32, bool)> {
         model::Act::UpdWindowsCheck => s.win_step.as_ref().and_then(|w| w.part).map(|p| (p as f32 / 1000.0, s.win_paused)),
         model::Act::UpdInfo => of(s.win_step_of(it.title)),
         model::Act::UpdApp(i) => of(s.app_list.get(i).and_then(|a| s.step(&a.id))),
+        model::Act::GetApp(i) => of(crate::updates::bundle::at(i).and_then(|a| s.step(&a.0))),
         _ => None,
     })
 }
@@ -3899,7 +4141,7 @@ fn needs_confirm(a: model::Act) -> bool {
 
 /// Whether a click anywhere on the row does something (not just on its control).
 fn row_clickable(it: &Item) -> bool {
-    if let Kind::Action(a @ (model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
+    if let Kind::Action(a @ (model::Act::Tell | model::Act::UpdInfo | model::Act::UpdApp(_) | model::Act::GetApp(_) | model::Act::UpdWindowsCheck | model::Act::UpdAppsCheck)) = it.kind {
         return action_label(a).is_some();
     }
     matches!(it.kind, Kind::Toggle { .. } | Kind::ListMember { .. } | Kind::LiveToggle(_) | Kind::Action(_) | Kind::Keys) || nearby::in_list(&it.kind)
@@ -4456,6 +4698,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             with_app(|a| {
                 a.updates_changed();
                 a.installed_changed();
+                if let Some((said, ok)) = crate::updates::bundle::said() {
+                    a.set_status(said, ok);
+                }
             });
             show_on_taskbar(h);
             redraw(h);
@@ -4738,6 +4983,8 @@ pub fn run() -> i32 {
                 toast_at: std::time::Instant::now(),
                 reset_armed: false,
                 more: Default::default(),
+                step: Step::How,
+                before: None,
                 arm: None,
                 drop: None,
                 picker: None,
@@ -4779,6 +5026,9 @@ pub fn run() -> i32 {
             app.background_opened();
             if app.pages[app.page].id == "performance" {
                 crate::gamebar::refresh_async();
+            }
+            if app.pages[app.page].id == model::setup::PAGE {
+                app.setup_opened();
             }
             app.rebuild();
             app.sky_clock();

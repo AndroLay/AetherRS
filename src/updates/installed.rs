@@ -74,6 +74,16 @@ pub fn list() -> Option<Vec<App>> {
     LIST.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Is there a program whose name begins like this? In small letters.
+pub fn has(name: &str) -> bool {
+    let name = plain(name);
+    if name.is_empty() {
+        return false;
+    }
+    let g = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    g.iter().flatten().any(|a| a.name.get(..name.len()).is_some_and(|b| b.eq_ignore_ascii_case(&name)) && !a.name[name.len()..].starts_with(char::is_alphanumeric))
+}
+
 pub fn looking() -> bool {
     LOOKING.load(Ordering::Relaxed)
 }

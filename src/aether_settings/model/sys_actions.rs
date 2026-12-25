@@ -197,7 +197,7 @@ fn quick_sound(change: Option<(usize, bool)>) -> Quick {
     }
 }
 
-pub(super) fn open(target: &str) {
+pub(crate) fn open(target: &str) {
     let f = to_wide_z(target);
     // SAFETY: NUL-terminated strings live for the duration of the call.
     unsafe {

@@ -43,7 +43,7 @@ fn folder() -> PathBuf {
 }
 
 /// Ids and versions become names of files and words of a command.
-fn plain(s: &str) -> bool {
+pub fn plain(s: &str) -> bool {
     !s.is_empty() && s.len() < 120 && !s.starts_with(['-', '.']) && !s.ends_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
 }
 
@@ -145,6 +145,41 @@ fn ask(args: &[&str]) -> Option<String> {
     }
     let _ = child.wait();
     b.map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The newest version of `id` in the catalog. The line under its name has it, in every language.
+pub fn newest(id: &str) -> Option<String> {
+    if !plain(id) {
+        return None;
+    }
+    version_in(&ask(&["show", "--id", id, "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"])?, id)
+}
+
+fn version_in(text: &str, id: &str) -> Option<String> {
+    let mark = format!("[{id}]").to_lowercase();
+    let mut lines = text.lines().skip_while(|l| !l.trim_end().to_lowercase().ends_with(&mark)).skip(1);
+    let v = lines.find(|l| !l.trim().is_empty())?.split_once([':', '\u{FF1A}'])?.1.trim().to_string();
+    plain(&v).then_some(v)
+}
+
+/// Let the package manager install `id`, without a window of its own; Windows asks for administrator rights when the
+/// app needs them. The user has seen and accepted its terms. Its exit code, None = it could not be started.
+pub fn install(id: &str, store: bool) -> Option<u32> {
+    use std::os::windows::process::CommandExt;
+    if !plain(id) {
+        return None;
+    }
+    let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
+    let end = std::process::Command::new(exe)
+        .args(["install", "--id", id, "--exact", "--silent", "--source", if store { "msstore" } else { "winget" }])
+        .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+        .creation_flags(0x0800_0000) // no window
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    end.code().map(|c| c as u32)
 }
 
 /// `scope`: "user" or "machine", as the app is installed; empty when nobody knows.

@@ -292,6 +292,10 @@ impl App {
                     done.map(|_| {
                         if !dry {
                             plan.apply(&dst);
+                            if fresh {
+                                // The choices come once, not again after an update.
+                                crate::reg::set_our_dword(crate::aether_settings::model::setup::PENDING, 1);
+                            }
                             if let Some(code) = code.filter(|_| fresh || picked) {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
@@ -416,7 +420,7 @@ impl App {
     fn open_hub(&self) {
         let hub = self.start.dst.join("aethersettings.exe");
         if !self.start.dry_run && hub.is_file() {
-            let _ = std::process::Command::new(&hub).arg("--page=home").current_dir(&self.start.dst).spawn();
+            let _ = std::process::Command::new(&hub).arg(if crate::reg::our_dword(crate::aether_settings::model::setup::PENDING) != 0 { "--page=setup" } else { "--page=home" }).current_dir(&self.start.dst).spawn();
         }
     }
 
