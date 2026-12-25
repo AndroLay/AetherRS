@@ -5,6 +5,7 @@
 pub mod control;
 pub mod data;
 pub mod events;
+pub mod page_devices;
 pub mod page_env;
 pub mod page_events;
 pub mod page_registry;
@@ -54,11 +55,12 @@ enum Page {
     Events,
     Registry,
     Environment,
+    Devices,
 }
 
 impl Page {
-    fn all() -> [Page; 5] {
-        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment]
+    fn all() -> [Page; 6] {
+        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment, Page::Devices]
     }
     fn label(self) -> &'static str {
         match self {
@@ -67,6 +69,7 @@ impl Page {
             Page::Events => "Event Viewer",
             Page::Registry => "Registry Editor",
             Page::Environment => "Environment",
+            Page::Devices => "Devices & drivers",
         }
     }
     /// Its place in `AppState::pages`.
@@ -77,6 +80,7 @@ impl Page {
             Page::Events => Some(1),
             Page::Registry => Some(2),
             Page::Environment => Some(3),
+            Page::Devices => Some(4),
         }
     }
     fn icon(self) -> &'static str {
@@ -86,6 +90,7 @@ impl Page {
             Page::Events => "\u{E7BA}",
             Page::Registry => "\u{E74C}",
             Page::Environment => "\u{E943}",
+            Page::Devices => "\u{E772}",
         }
     }
 }
@@ -110,9 +115,9 @@ struct AppState {
     w: f32,
     h: f32,
     page: Page,
-    /// Services, Event Viewer, Registry Editor; and which of them have been opened.
-    pages: [Box<dyn Tool>; 4],
-    opened: [bool; 4],
+    /// Services, Event Viewer, Registry Editor, Environment, Devices & drivers; and which of them have been opened.
+    pages: [Box<dyn Tool>; 5],
+    opened: [bool; 5],
     /// How far the list and the part at the right are scrolled, and how much there is to scroll.
     ways: [f32; 2],
     tall: [f32; 2],
@@ -368,9 +373,17 @@ fn follow(h: HWND, first: Ask) {
                 Some(p) => (id, p.to_string_lossy().into_owned()),
                 None => return,
             },
+            Ask::OpenInf(id) => match open_inf_dialog(h) {
+                Some(p) => (id, p.to_string_lossy().into_owned()),
+                None => return,
+            },
+            Ask::PickFolder(id) => match pick_folder_dialog(h) {
+                Some(p) => (id, p.to_string_lossy().into_owned()),
+                None => return,
+            },
             Ask::Admin => {
                 let page = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.page));
-                let page = match page { Some(Page::Services) => "--page=services", Some(Page::Events) => "--page=events", Some(Page::Environment) => "--page=environment --pc", _ => "--page=regchanges" };
+                let page = match page { Some(Page::Services) => "--page=services", Some(Page::Events) => "--page=events", Some(Page::Environment) => "--page=environment --pc", Some(Page::Devices) => "--page=devices", _ => "--page=regchanges" };
                 let Ok(exe) = std::env::current_exe() else { return };
                 let (f, a) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(page));
                 // SAFETY: the texts live for the call. Windows asks for permission itself.
@@ -415,6 +428,38 @@ pub(crate) fn save_dialog(owner: HWND, name: &str) -> Option<std::path::PathBuf>
 
 pub(crate) fn open_dialog(owner: HWND) -> Option<std::path::PathBuf> {
     open_file(owner, true)
+}
+
+fn open_inf_dialog(owner: HWND) -> Option<std::path::PathBuf> {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Driver INF (*.inf)"), pszSpec: w!("*.inf") }]).ok()?;
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s.map(Into::into)
+    }
+}
+
+fn pick_folder_dialog(owner: HWND) -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS).ok()?;
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s.map(Into::into)
+    }
 }
 
 /// Any file, not only `.reg`.
@@ -466,6 +511,7 @@ fn begin(h: HWND, hit: Hit) {
         (Hit::Original, Some(Page::Events)) => control::open_console("eventvwr.msc"),
         (Hit::Original, Some(Page::Registry)) => control::open_registry(),
         (Hit::Original, Some(Page::Environment)) => control::open_environment(),
+        (Hit::Original, Some(Page::Devices)) => control::open_console("devmgmt.msc"),
         _ => return,
     };
     STATE.with(|c| {
@@ -833,6 +879,7 @@ pub fn run() -> i32 {
         else if a.eq_ignore_ascii_case("--page=regchanges") { start_page = Page::Registry; }
         else if a.eq_ignore_ascii_case("--page=services") { start_page = Page::Services; }
         else if a.eq_ignore_ascii_case("--page=environment") { start_page = Page::Environment; }
+        else if a.eq_ignore_ascii_case("--page=devices") { start_page = Page::Devices; }
     }
 
     let mut st = Box::new(AppState {
@@ -843,8 +890,14 @@ pub fn run() -> i32 {
         w: (cr.right as f32 / wdpi).max(1.0),
         h: (cr.bottom as f32 / wdpi).max(1.0),
         page: start_page,
-        pages: [Box::<page_services::Page>::default(), Box::<page_events::Page>::default(), Box::<page_registry::Page>::default(), Box::<page_env::Page>::default()],
-        opened: [false; 4],
+        pages: [
+            Box::<page_services::Page>::default(),
+            Box::<page_events::Page>::default(),
+            Box::<page_registry::Page>::default(),
+            Box::<page_env::Page>::default(),
+            Box::<page_devices::Page>::default(),
+        ],
+        opened: [false; 5],
         ways: [0.0; 2],
         tall: [0.0; 2],
         list: String::new(),

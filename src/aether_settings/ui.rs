@@ -599,6 +599,29 @@ impl App {
                     }
                 }
             }
+            model::Act::AddPrinterScan => {
+                self.trigger_printer_scan();
+                self.set_status("Searching USB, Wi-Fi, Bluetooth, and 3D printers…".into(), true);
+            }
+            model::Act::AddPrinterIp => {
+                if let Some(ip) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Add printer by IP address",
+                    "Enter the printer's IP address (for example 192.168.1.50)",
+                    "",
+                ) {
+                    let ip = ip.trim().to_string();
+                    if !ip.is_empty() {
+                        match crate::printers::add_network_printer_ip(&ip, "") {
+                            Ok(msg) => {
+                                self.refresh_printers_now();
+                                self.set_status(msg, true);
+                            }
+                            Err(e) => self.set_status(e, false),
+                        }
+                    }
+                }
+            }
             _ => {
                 let now = self.store.get("shell", "accent").unwrap_or_default();
                 if let Some(c) = model::pick_color(self.h, &now) {
@@ -1058,7 +1081,7 @@ impl App {
                     }
                     Kind::Place { .. } | Kind::Zone => return self.open_picker(e),
                     // Found by the search: the list itself is on its page.
-                    Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList => return self.set_page(p),
+                    Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => return self.set_page(p),
                     Kind::Gallery => {
                         let Some(file) = opt.and_then(|o| self.gallery.get(o)).cloned() else { return };
                         let said = model::use_gallery_picture(&file);
@@ -1108,7 +1131,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_))) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp)) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -2691,7 +2714,7 @@ impl App {
                 self.text(label, &self.fonts.center, r, if v.is_some() || live { p.text } else { p.sub });
                 r.left
             }
-            Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList => right,
+            Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => right,
             Kind::Slider { min, max, unit, .. } => {
                 let val = self.store.slider(it);
                 let frac = ((val - *min) as f32 / (*max - *min).max(1) as f32).clamp(0.0, 1.0);
@@ -3308,6 +3331,10 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         NextBackground => "Next",
         ResetScreenshotFolder => "Reset",
         DefaultApps(_) => "Set default",
+        AddPrinterScan => "Search",
+        AddPrinterIp => "Add by IP",
+        WindowsAddPrinter | OpenDevicesDrivers => "Open",
+        AddMiniPaper(_) => "Add size",
         GameBarAction => {
             if crate::gamebar::is_repairing() {
                 return None;

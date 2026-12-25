@@ -1383,6 +1383,8 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             };
             if ty == IT_APP {
                 app_menu(h, pt, app);
+            } else if ty == super::state::IT_PRINTER {
+                super::printer_tray::printer_menu(pt.x, pt.y, true);
             } else if ty == IT_START && SHELL_MODE.get() {
                 winx_menu(Some(h)); // shell mode: the Win+X menu above Start
             } else {

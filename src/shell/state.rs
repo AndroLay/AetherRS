@@ -74,6 +74,10 @@ pub const WM_W12_ISLAND: u32 = WM_APP + 37;
 /// From aetherboot at sign-in, while the shell runs beside Explorer. wParam: 1 = Explorer is about to go, 2 = it has
 /// gone, become the desktop, 3 = it stays after all.
 pub const WM_W12_TAKEOVER: u32 = WM_APP + 45;
+/// USB device / printer arrival notice delivered onto the shell UI thread.
+pub const WM_W12_PRINTER_TOAST: u32 = WM_APP + 48;
+/// Print spooler status/job-count changed (event-driven from `FindFirstPrinterChangeNotification`).
+pub const WM_W12_PRINTER_UPD: u32 = WM_APP + 49;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;
@@ -169,6 +173,8 @@ pub const IT_BIN: i32 = 25;
 pub const IT_DESKTOP: i32 = 26;
 /// The name of the app in front.
 pub const IT_TITLE: i32 = 27;
+/// Taskbar printer queue/status tray icon (appears when printing or when a printer needs attention).
+pub const IT_PRINTER: i32 = 28;
 pub const MAXITEMS: i32 = 96;
 pub const NBOTTOM: i32 = 6;
 pub const P_SYS: i32 = 6;

@@ -399,6 +399,9 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
     }
+    if aumid.starts_with("AetherRS.Printer.") {
+        return super::printer_tray::on_notif_click(aumid);
+    }
     // Message of a tray icon: the program itself decides what a click does. When it is gone, look for it by name.
     let aumid = match super::compat::balloon_click(aumid) {
         Some(true) => return true,
@@ -779,6 +782,20 @@ pub fn push(n: NtNotif) {
         }
     }
     post();
+}
+
+/// Replace any existing notification sharing the same `aumid` before showing `n`, so progressive
+/// device setup notices ("Setting up" -> "Ready to use" / "Needs driver") never stack.
+pub fn push_replacing_aumid(n: NtNotif) {
+    if !n.aumid.is_empty() {
+        if let Ok(mut h) = HISTORY.lock() {
+            h.retain(|r| !r.aumid.eq_ignore_ascii_case(&n.aumid));
+        }
+        if let Ok(mut q) = QUEUE.lock() {
+            q.retain(|q_item| !q_item.aumid.eq_ignore_ascii_case(&n.aumid));
+        }
+    }
+    push(n);
 }
 
 fn post() {

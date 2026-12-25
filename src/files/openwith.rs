@@ -324,6 +324,9 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     if has_default_assoc(file_path) && shell_exec_no_ui(owner, file_path) {
         return true;
     }
+    if crate::printers::is_3d_model_ext(&ext) && crate::printers::open_in_slicer(file_path, None) {
+        return true;
+    }
     let pdo = data_object_for_path(file_path);
     show_dialog(owner, file_path, pdo);
     true
@@ -889,6 +892,27 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
     let mut rec: Vec<AssocApp> = Vec::new();
     let mut other: Vec<AssocApp> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
+
+    if let Some(raw_ext) = file_path.extension().and_then(|e| e.to_str()) {
+        if crate::printers::is_3d_model_ext(raw_ext) {
+            for s in crate::printers::installed_slicers() {
+                let exe_str = s.exe.to_string_lossy().into_owned();
+                let key = s.name.to_ascii_lowercase();
+                if !seen.contains(&key) {
+                    seen.push(key);
+                    rec.push(AssocApp {
+                        ui_name: s.name.to_string(),
+                        raw_name: exe_str.clone(),
+                        icon_path: exe_str,
+                        icon_idx: 0,
+                        recommended: true,
+                        subtitle: "3D Slicer".to_string(),
+                        handler: None,
+                    });
+                }
+            }
+        }
+    }
 
     enum_sh_assoc(&ext, true, &mut rec, &mut other, &mut seen);
     // If Windows returned few handlers for an uncommon/unknown extension, also include text/general handlers.

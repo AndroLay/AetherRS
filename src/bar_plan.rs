@@ -24,6 +24,7 @@ pub enum Part {
     Sound,
     Battery,
     Usb,
+    Printer,
     Bell,
     Clock,
     Desktop,
@@ -48,7 +49,7 @@ const fn i(part: Part, name: &'static str, key: &'static str, on: bool, title: &
 }
 
 /// Every part, in the order of the enum. This is also the order when nobody has changed it (without gaps and lines).
-pub const PARTS: [Info; 23] = [
+pub const PARTS: [Info; 24] = [
     i(Part::Start, "start", "", true, "Start"),
     i(Part::Search, "search", "search", true, "Search"),
     i(Part::Tasks, "tasks", "taskview", true, "All windows"),
@@ -67,6 +68,7 @@ pub const PARTS: [Info; 23] = [
     i(Part::Sound, "sound", "barsound", true, "Volume"),
     i(Part::Battery, "battery", "barbattery", true, "Battery"),
     i(Part::Usb, "usb", "barusb", true, "USB drives"),
+    i(Part::Printer, "printer", "barprinter", true, "Printers"),
     i(Part::Bell, "bell", "barbell", true, "Notifications"),
     i(Part::Clock, "clock", "trayclock", true, "Clock"),
     i(Part::Desktop, "desktop", "bardesktop", false, "Show desktop"),

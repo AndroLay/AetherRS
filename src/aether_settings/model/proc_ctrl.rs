@@ -476,7 +476,34 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp => String::new(), // also the window's work
+        Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
+            Ok(()) => "Opened Windows Add Printer wizard".into(),
+            Err(e) => e,
+        },
+        Act::OpenDevicesDrivers => {
+            let exe = dir.join("aetheradmin.exe");
+            if exe.is_file() {
+                let _ = std::process::Command::new(exe).arg("--page=devices").spawn();
+                "Opened Devices & drivers".into()
+            } else {
+                open("devmgmt.msc");
+                "Opened Device Manager".into()
+            }
+        }
+        Act::AddMiniPaper(preset_id) => {
+            let Some(preset) = crate::printers::MINI_PAPER_PRESETS.iter().find(|p| p.id == preset_id) else {
+                return "Unknown paper size".into();
+            };
+            let target = crate::printers::default_printer_name();
+            if target.is_empty() {
+                return "Set a default printer first".into();
+            }
+            match crate::printers::add_custom_form(&target, preset.form_name, preset.width_mm, preset.height_mm) {
+                Ok(()) => format!("Added {} to {target}", preset.label),
+                Err(e) => e,
+            }
+        }
         Act::ApplyTheme(_) | Act::SaveTheme | Act::OpenTheme => String::new(), // the window does it, it has the settings
         Act::ExportBackup => export_aether_backup(&dir),
         Act::ImportBackup => import_aether_backup(&dir),

@@ -22,6 +22,10 @@ pub enum Ask {
     Show(std::path::PathBuf),
     /// Choose a `.reg` file; its place comes back with this number.
     Open(u32),
+    /// Choose a `.inf` driver file; its path comes back with this number.
+    OpenInf(u32),
+    /// Choose a folder (e.g. for driver backup); its path comes back with this number.
+    PickFolder(u32),
     /// Open this window again with administrator rights.
     Admin,
     Copy(String),

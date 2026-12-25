@@ -877,6 +877,7 @@ pub fn shutdown_app() {
             cell.set(HWINEVENTHOOK(std::ptr::null_mut()));
         }
     }
+    super::printer_tray::stop();
     let msg = MSG.get();
     if !msg.0.is_null() {
         let _ = unsafe { DeregisterShellHookWindow(msg) };
@@ -1358,8 +1359,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         WM_DEVICECHANGE => {
-            // a USB volume arrived or left (broadcast to top-level windows)
+            // a USB volume, printer, or device arrived or left (broadcast to top-level windows)
             let ev = wp.0 as u32;
+            super::printer_tray::on_device_change(ev, lp);
             if ev != DBT_DEVICEARRIVAL && ev != DBT_DEVICEREMOVECOMPLETE {
                 return LRESULT(1);
             }
@@ -1379,6 +1381,15 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 invalidate_pills(true, false);
             }
             return LRESULT(1);
+        }
+        WM_W12_PRINTER_TOAST => {
+            super::printer_tray::deliver_toast(wp.0 != 0, lp);
+            return LRESULT(0);
+        }
+        WM_W12_PRINTER_UPD => {
+            relayout();
+            invalidate_pills(true, false);
+            return LRESULT(0);
         }
         WM_DISPLAYCHANGE => {
             // A mode change can re-create the desktop stack; re-insert the widget pills above it.
@@ -1927,6 +1938,7 @@ pub fn w_win_main() -> i32 {
     net_update();
     battery_update();
     usb_refresh(false);
+    super::printer_tray::start(msg_hwnd);
     volume_attach();
     menu_icons();
 

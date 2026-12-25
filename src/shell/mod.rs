@@ -56,6 +56,7 @@ pub mod cal_oauth;
 pub mod cal_sync;
 pub mod gesture_ui;
 pub mod filesearch;
+pub mod printer_tray;
 pub mod usb;
 pub mod nl_ui;
 pub mod diag_ui;

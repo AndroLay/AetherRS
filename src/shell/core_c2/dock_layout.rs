@@ -693,6 +693,12 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             }
             (IT_USB, tray_w())
         }
+        Part::Printer => {
+            if !super::printer_tray::should_show_icon() {
+                return None;
+            }
+            (super::state::IT_PRINTER, tray_w() + sf(4.0))
+        }
         Part::Bell => (IT_BELL, tray_w() + sf(2.0)),
         Part::Clock => {
             // Two lines: "21.41 WIB" / "Thu, 5 Nov"

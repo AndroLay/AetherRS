@@ -1025,6 +1025,26 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             if stands { super::widgets::bar_widget_draw_standing(it.ty, x, w, h) } else { super::widgets::bar_widget_draw(it.ty, x, w, h) }
         }
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
+        super::state::IT_PRINTER => {
+            let jobs = super::printer_tray::PRINTER_JOBS.load(std::sync::atomic::Ordering::Relaxed);
+            let prob = super::printer_tray::PRINTER_PROBLEM.load(std::sync::atomic::Ordering::Relaxed);
+            let col = if prob { rgba(240, 140, 48, 1.0) } else { pal.glyph };
+            glyph(0xE749, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), col, 1.0);
+            if jobs > 0 || prob {
+                let bx = cx + sf(4.0);
+                let by = cy + sf(2.0);
+                let badge = if prob { rgba(224, 68, 56, 1.0) } else { pal.accent };
+                fill_rr(bx, by, bx + sf(13.0), by + sf(12.0), sf(6.0), badge, 1.0);
+                let lbl = if prob && jobs == 0 {
+                    "!".to_string()
+                } else if jobs > 9 {
+                    "9+".to_string()
+                } else {
+                    jobs.to_string()
+                };
+                text(&lbl, TF_XS.borrow().as_ref(), bx, by - sf(1.0), bx + sf(13.0), by + sf(12.0), rgba(255, 255, 255, 1.0), 1.0);
+            }
+        }
         IT_CHEV => glyph(
             if FLY_OPEN.get() { 0xE70D } else { 0xE70E },
             TF_GLYPH_SM.borrow().as_ref(),

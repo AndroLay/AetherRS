@@ -18,7 +18,10 @@ pub(super) const T_NEAR: usize = 0x4E;
 
 /// Rows that are such a list.
 pub(super) fn in_list(k: &Kind) -> bool {
-    matches!(k, Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList)
+    matches!(
+        k,
+        Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList
+    )
 }
 
 #[derive(Clone)]
@@ -30,6 +33,10 @@ pub(super) enum What {
     Vpn(VpnEntry),
     /// Id, name, picture, and whether sound comes out of it now.
     Out(String, String, u16, bool),
+    /// Installed Windows printer (`crate::printers`).
+    Printer(crate::printers::PrinterInfo),
+    /// Discovered USB / Wi-Fi / Bluetooth / 3D printer.
+    PrinterFound(crate::printers::DiscoveredPrinter),
     /// Windows or a device asks something.
     Ask(BtAuthPrompt),
     All(usize),
@@ -57,6 +64,8 @@ pub(super) struct Near {
     devs: Vec<Line>,
     vpns: Vec<Line>,
     outs: Vec<Line>,
+    printers: Vec<Line>,
+    found_printers: Vec<Line>,
     /// Line under the keyboard.
     at: usize,
 }
@@ -67,12 +76,16 @@ const MAIN: usize = 1;
 const SECOND: usize = 2;
 const EYE: usize = 3;
 const BOX: usize = 4;
+const THIRD: usize = 5;
+const FOURTH: usize = 6;
 
 fn key_of(w: &What) -> String {
     match w {
         What::Net(n) => format!("n{}", n.name),
         What::Dev(d) => format!("d{}{}", d.address, d.le),
         What::Vpn(v) => format!("v{}", v.name),
+        What::Printer(p) => format!("p{}", p.name),
+        What::PrinterFound(d) => format!("pf{}{}", d.name, d.address),
         What::Ask(_) => "ask".into(),
         _ => String::new(),
     }
@@ -92,6 +105,8 @@ impl Near {
             Kind::BtList => &self.devs,
             Kind::VpnList => &self.vpns,
             Kind::OutList => &self.outs,
+            Kind::PrinterList => &self.printers,
+            Kind::PrinterFoundList => &self.found_printers,
             _ => &self.nets,
         }
     }
@@ -157,6 +172,35 @@ impl Near {
         let outs = OUTS.lock().map(|o| o.clone()).unwrap_or_default();
         let none = vec![What::Say("No speakers or headphones found".into())];
         self.outs = self.put(if outs.is_empty() { none } else { outs.into_iter().map(|(i, n, g, on)| What::Out(i, n, g, on)).collect() });
+
+        let prns = PRINTERS.lock().map(|p| p.clone()).unwrap_or_default();
+        self.printers = self.put(if prns.is_empty() {
+            vec![What::Say("No printers installed yet".into())]
+        } else {
+            prns.into_iter().map(What::Printer).collect()
+        });
+
+        let scanning = PRINTER_SCANNING.load(std::sync::atomic::Ordering::Relaxed);
+        let scanned = PRINTER_SCANNED.load(std::sync::atomic::Ordering::Relaxed);
+        let found = FOUND_PRINTERS.lock().map(|f| f.clone()).unwrap_or_default();
+        let mut pf = Vec::new();
+        if scanning {
+            pf.push(What::Head("Searching USB, Wi-Fi, Bluetooth & 3D…", true));
+        } else if !found.is_empty() {
+            pf.push(What::Head("Found nearby", false));
+        }
+        if found.is_empty() {
+            pf.push(What::Say(if scanning {
+                "Looking for USB, Wi-Fi, Bluetooth, and 3D printers…".into()
+            } else if scanned {
+                "No new printers found. Use Add printer by IP address or Windows Add Printer wizard below.".into()
+            } else {
+                "Click Search above to look for USB, Wi-Fi, Bluetooth, and 3D printers.".into()
+            }));
+        } else {
+            pf.extend(found.into_iter().map(What::PrinterFound));
+        }
+        self.found_printers = self.put(pf);
     }
 
     pub(super) fn height(&self, kind: &Kind) -> f32 {
@@ -166,6 +210,36 @@ impl Near {
 
 type Out = (String, String, u16, bool);
 static OUTS: std::sync::Mutex<Vec<Out>> = std::sync::Mutex::new(Vec::new());
+static PRINTERS: std::sync::Mutex<Vec<crate::printers::PrinterInfo>> = std::sync::Mutex::new(Vec::new());
+static FOUND_PRINTERS: std::sync::Mutex<Vec<crate::printers::DiscoveredPrinter>> = std::sync::Mutex::new(Vec::new());
+static PRINTER_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PRINTER_SCANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn refresh_printers_bg() {
+    let _ = std::thread::Builder::new().name("printers-list".into()).spawn(|| {
+        let list = crate::printers::list_printers();
+        if let Ok(mut g) = PRINTERS.lock() {
+            *g = list;
+        }
+        bt::invalidate_panel();
+    });
+}
+
+fn scan_printers_bg() {
+    if PRINTER_SCANNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    bt::invalidate_panel();
+    let _ = std::thread::Builder::new().name("printers-scan".into()).spawn(|| {
+        let found = crate::printers::discover_all();
+        if let Ok(mut g) = FOUND_PRINTERS.lock() {
+            *g = found;
+        }
+        PRINTER_SCANNED.store(true, std::sync::atomic::Ordering::Relaxed);
+        PRINTER_SCANNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        bt::invalidate_panel();
+    });
+}
 
 /// Read the speakers and headphones, after choosing one of them.
 fn look_for_outputs(choose: Option<String>) {
@@ -200,7 +274,16 @@ fn bars(signal: u32) -> &'static str {
 impl App {
     /// The lists belong to this page.
     pub(super) fn near_page(&self) -> bool {
-        !self.searching() && self.pages.get(self.page).is_some_and(|p| matches!(p.id, "network" | "display"))
+        !self.searching() && self.pages.get(self.page).is_some_and(|p| matches!(p.id, "network" | "display" | "printers"))
+    }
+
+    pub(super) fn trigger_printer_scan(&mut self) {
+        scan_printers_bg();
+        self.near_changed();
+    }
+
+    pub(super) fn refresh_printers_now(&mut self) {
+        refresh_printers_bg();
     }
 
     pub(super) fn near_measure(&mut self) {
@@ -226,6 +309,10 @@ impl App {
             look_for_outputs(None);
             return self.near_changed();
         }
+        if self.pages[self.page].id == "printers" {
+            refresh_printers_bg();
+            return self.near_changed();
+        }
         wifi::look(self.h);
         bt::vpn_refresh();
         // Asking Windows for the paired devices can take a moment.
@@ -245,6 +332,9 @@ impl App {
         }
         if self.pages[self.page].id == "display" {
             return look_for_outputs(None);
+        }
+        if self.pages[self.page].id == "printers" {
+            return refresh_printers_bg();
         }
         bt::vpn_refresh();
         // While somebody types nothing should move under the pointer.
@@ -370,9 +460,13 @@ impl App {
                 self.near.all = true;
                 self.near_changed();
             }
-            (What::Head(..), MAIN) => {
-                wifi::look(self.h);
-                bt::bt_start_scan();
+            (What::Head(t, ..), MAIN) => {
+                if t == "Found nearby" || t == "Searching USB, Wi-Fi, Bluetooth & 3D…" {
+                    scan_printers_bg();
+                } else {
+                    wifi::look(self.h);
+                    bt::bt_start_scan();
+                }
                 self.near_changed();
             }
             (What::Net(n), MAIN) if n.connected => {
@@ -420,7 +514,113 @@ impl App {
                 self.set_status(format!("Sound comes out of {name}"), true);
                 look_for_outputs(Some(id));
             }
-            (What::Net(_) | What::Dev(_) | What::Vpn(_), _) => self.near_open(if l.open { String::new() } else { key }),
+            (What::Printer(p), MAIN) => {
+                if !p.is_default {
+                    match crate::printers::set_default(&p.name) {
+                        Ok(()) => self.set_status(format!("Default printer: {}", p.name), true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                    refresh_printers_bg();
+                } else {
+                    match crate::printers::open_preferences(&p.name) {
+                        Ok(()) => self.set_status(format!("Opened preferences: {}", p.name), true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+                self.near_open(String::new());
+            }
+            (What::Printer(p), SECOND) => {
+                match crate::printers::print_test_page(&p.name) {
+                    Ok(()) => self.set_status(format!("Sent test page to {}", p.name), true),
+                    Err(e) => self.set_status(e, false),
+                }
+                refresh_printers_bg();
+                self.near_open(String::new());
+            }
+            (What::Printer(p), THIRD) => {
+                let want_pause = !p.is_paused;
+                match crate::printers::pause_printer(&p.name, want_pause) {
+                    Ok(()) => self.set_status(
+                        format!("{}: {}", if want_pause { "Paused" } else { "Resumed" }, p.name),
+                        true,
+                    ),
+                    Err(e) => self.set_status(e, false),
+                }
+                refresh_printers_bg();
+                self.near_open(String::new());
+            }
+            (What::Printer(p), FOURTH) => {
+                if p.jobs > 0 {
+                    match crate::printers::purge_printer(&p.name) {
+                        Ok(()) => self.set_status(format!("Cleared print queue: {}", p.name), true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                    refresh_printers_bg();
+                } else if p.is_default {
+                    match crate::printers::open_properties(&p.name) {
+                        Ok(()) => self.set_status(format!("Opened properties: {}", p.name), true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                } else {
+                    match crate::printers::open_preferences(&p.name) {
+                        Ok(()) => self.set_status(format!("Opened preferences: {}", p.name), true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+                self.near_open(String::new());
+            }
+            (What::PrinterFound(d), MAIN) => {
+                match d.kind {
+                    crate::printers::ConnKind::WifiNetwork => {
+                        let ip = d.address.clone();
+                        let name = d.name.clone();
+                        self.set_status(format!("Adding {name}…"), true);
+                        let _ = std::thread::Builder::new().name("printer-add-ip".into()).spawn(move || {
+                            let _ = crate::printers::add_network_printer_ip(&ip, &name);
+                            let list = crate::printers::list_printers();
+                            if let Ok(mut g) = PRINTERS.lock() {
+                                *g = list;
+                            }
+                            bt::invalidate_panel();
+                        });
+                    }
+                    crate::printers::ConnKind::Usb => {
+                        if d.note.contains("Needs a driver") {
+                            let said = model::run_action(model::Act::OpenDevicesDrivers);
+                            self.set_status(said, true);
+                        } else {
+                            let said = model::run_action(model::Act::WindowsAddPrinter);
+                            self.set_status(said, true);
+                        }
+                    }
+                    crate::printers::ConnKind::ThreeDUsb => {
+                        if d.address.starts_with("https://") {
+                            let _ = model::run_action(model::Act::LaunchTarget(
+                                crate::printers::official_maker_url(&d.name).unwrap_or("https://learn.microsoft.com/en-us/windows-hardware/drivers/"),
+                            ));
+                            self.set_status(format!("Opened official driver page for {}", d.name), true);
+                        } else {
+                            let said = model::run_action(model::Act::OpenDevicesDrivers);
+                            self.set_status(said, true);
+                        }
+                    }
+                    crate::printers::ConnKind::Bluetooth => {
+                        if let Some(p) = self.pages.iter().position(|pg| pg.id == "network") {
+                            self.set_page(p);
+                            return;
+                        }
+                    }
+                }
+                self.near_open(String::new());
+            }
+            (What::PrinterFound(_), SECOND) => {
+                let said = model::run_action(model::Act::OpenDevicesDrivers);
+                self.set_status(said, true);
+                self.near_open(String::new());
+            }
+            (What::Net(_) | What::Dev(_) | What::Vpn(_) | What::Printer(_) | What::PrinterFound(_), _) => {
+                self.near_open(if l.open { String::new() } else { key })
+            }
             _ => {}
         }
         self.kick_anim();
@@ -492,6 +692,35 @@ impl App {
                 }
                 What::Vpn(v) => (v.name.clone(), if v.connected { "Connected" } else { "Not connected" }.into(), v.connected, "\u{E705}".into()),
                 What::Out(_, name, g, on) => (name.clone(), if *on { "Used now" } else { "" }.into(), *on, char::from_u32(u32::from(*g)).unwrap_or('\u{E7F5}').to_string()),
+                What::Printer(pr) => {
+                    let mut parts: Vec<String> = Vec::new();
+                    if pr.is_default {
+                        parts.push("Default".into());
+                    }
+                    parts.push(pr.status_text.to_string());
+                    if pr.jobs == 1 {
+                        parts.push("1 queued".into());
+                    } else if pr.jobs > 1 {
+                        parts.push(format!("{} queued", pr.jobs));
+                    }
+                    if pr.mobile_only {
+                        parts.push("Phone app only".into());
+                    } else if pr.is_mini {
+                        parts.push("Mini / receipt".into());
+                    }
+                    let glyph = if pr.has_problem { "\u{E7BA}" } else { "\u{E749}" };
+                    (pr.name.clone(), parts.join(" · "), pr.is_default || pr.jobs > 0, glyph.into())
+                }
+                What::PrinterFound(d) => {
+                    let sub = format!("{} · {}", d.kind.label(), d.note);
+                    let glyph = match d.kind {
+                        crate::printers::ConnKind::Usb => "\u{E88E}",
+                        crate::printers::ConnKind::WifiNetwork => "\u{E701}",
+                        crate::printers::ConnKind::Bluetooth => "\u{E702}",
+                        crate::printers::ConnKind::ThreeDUsb => "\u{F158}",
+                    };
+                    (d.name.clone(), sub, false, glyph.into())
+                }
                 What::Ask(a) => {
                     let sub = match a.kind {
                         BtAuthKind::NumericCompare => "Does the device show the same code?",
@@ -570,6 +799,31 @@ impl App {
             What::Dev(d) if d.remembered => two(if d.connected { "Disconnect" } else { "Connect" }, Some("Remove"), !d.connected),
             What::Dev(_) => two("Pair", None, true),
             What::Vpn(v) => two(if v.connected { "Disconnect" } else { "Connect" }, None, !v.connected),
+            What::Printer(pr) => {
+                let b1 = if pr.is_default { "Preferences" } else { "Set default" };
+                let b2 = "Test page";
+                let b3 = if pr.is_paused { "Resume" } else { "Pause" };
+                let b4 = if pr.jobs > 0 { "Clear queue" } else if pr.is_default { "Properties" } else { "Preferences" };
+                let mut x = l;
+                for (part, label, strong) in [(MAIN, b1, !pr.is_default), (SECOND, b2, false), (THIRD, b3, false), (FOURTH, b4, false)] {
+                    let w = (self.text_w(label, &self.fonts.center) + 28.0).max(86.0);
+                    if x + w > r + 2.0 {
+                        break;
+                    }
+                    self.near_button(hit(part), rf(x, t, x + w, b), label, strong);
+                    x += w + 8.0;
+                }
+            }
+            What::PrinterFound(d) => {
+                let main = match d.kind {
+                    crate::printers::ConnKind::WifiNetwork => "Add printer",
+                    crate::printers::ConnKind::Usb if d.note.contains("Needs a driver") => "Install driver",
+                    crate::printers::ConnKind::Usb => "Windows setup",
+                    crate::printers::ConnKind::ThreeDUsb => "Official driver",
+                    crate::printers::ConnKind::Bluetooth => "Pair in Bluetooth",
+                };
+                two(main, Some("Devices & drivers"), !d.mobile_only);
+            }
             What::Ask(a) if wants_code(a) => {
                 self.near_button(hit(SECOND), rf(r - 96.0, t, r, b), "Cancel", false);
                 self.near_button(hit(MAIN), rf(r - 200.0, t, r - 104.0, b), "Pair", true);
@@ -643,6 +897,8 @@ impl App {
                 What::Dev(d) => (uia::Role::Choice(d.connected), d.name.clone()),
                 What::Vpn(v) => (uia::Role::Choice(v.connected), v.name.clone()),
                 What::Out(_, n, _, on) => (uia::Role::Choice(*on), n.clone()),
+                What::Printer(pr) => (uia::Role::Choice(pr.is_default), pr.name.clone()),
+                What::PrinterFound(d) => (uia::Role::Button, d.name.clone()),
                 _ => (uia::Role::Button, String::new()),
             },
             _ => (uia::Role::Button, String::new()),

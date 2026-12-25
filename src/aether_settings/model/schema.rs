@@ -244,6 +244,10 @@ pub enum Kind {
     VpnList,
     /// Speakers and headphones, to choose where sound comes out.
     OutList,
+    /// Installed local and network printers with status, queue actions, and test page (`crate::printers`).
+    PrinterList,
+    /// Discovered USB, Wi-Fi/LAN, Bluetooth, and 3D printers from a unified scan (`crate::printers`).
+    PrinterFoundList,
     /// The time zone of the PC, with a search box.
     Zone,
     /// Small pictures of the backgrounds to choose from (`gallery.rs`).
@@ -350,6 +354,16 @@ pub enum Act {
     AccentPick,
     /// Open, repair per-user registration, or install official Xbox Game Bar.
     GameBarAction,
+    /// Search USB, Wi-Fi, Bluetooth, and 3D printers into the unified discovery list.
+    AddPrinterScan,
+    /// Prompt for an IP address to add a Wi-Fi / LAN printer manually.
+    AddPrinterIp,
+    /// Launch Windows' built-in Add Printer wizard (`printui.dll /il`).
+    WindowsAddPrinter,
+    /// Open AetherRS System Tools directly on the Devices & drivers page.
+    OpenDevicesDrivers,
+    /// Register a zero-margin custom receipt/label/photo paper form on the default printer.
+    AddMiniPaper(&'static str),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1367,6 +1381,56 @@ fn all_pages() -> Vec<Page> {
                 act(Act::LaunchTarget("ms-settings:network-wifi"), "More Wi-Fi options", "Saved networks and hidden networks").i('\u{E713}').g("More"),
             ],
         },
+        Page {
+            id: "printers",
+            icon: '\u{E749}',
+            tint: (38, 132, 198),
+            section: 3,
+            title: "Printers & devices",
+            subtitle: "Printers, mini printers, 3D printers, and installed drivers",
+            items: vec![
+                item("", "", "Installed printers", "Click a printer to set default, print a test page, pause, clear queue, or change paper", Kind::PrinterList)
+                    .i('\u{E749}')
+                    .g("Printers"),
+                act(Act::AddPrinterScan, "Add printer", "Search USB, Wi-Fi, Bluetooth, and 3D printers in one list")
+                    .i('\u{E710}')
+                    .g("Add a printer"),
+                item("", "", "Found printers & devices", "Network printers are never added until you click Add", Kind::PrinterFoundList)
+                    .i('\u{E721}')
+                    .g("Add a printer"),
+                act(Act::AddPrinterIp, "Add printer by IP address", "Connect a Wi-Fi or office printer when it does not show up automatically")
+                    .i('\u{E774}')
+                    .g("Add a printer"),
+                act(Act::WindowsAddPrinter, "Windows Add Printer wizard", "Use Windows' own setup for shared or vendor-specific printers")
+                    .i('\u{E8A7}')
+                    .g("Add a printer"),
+                act(Act::AddMiniPaper("58mm"), "Add 58 mm receipt paper", "Register a zero-margin 58 mm paper size on the default printer")
+                    .i('\u{E8C7}')
+                    .g("Mini & label printers"),
+                act(Act::AddMiniPaper("80mm"), "Add 80 mm receipt paper", "Register a zero-margin 80 mm paper size on the default printer")
+                    .i('\u{E8C7}')
+                    .g("Mini & label printers"),
+                act(Act::AddMiniPaper("label100"), "Add 100×150 mm label paper", "Register a zero-margin shipping label size on the default printer")
+                    .i('\u{E8EC}')
+                    .g("Mini & label printers"),
+                act(Act::AddMiniPaper("photo4x6"), "Add 4×6 in photo paper", "Register a zero-margin pocket photo size on the default printer")
+                    .i('\u{EB9F}')
+                    .g("Mini & label printers"),
+                choice("shell", "printericon", "Printer icon on the taskbar", "Only shown in AetherRS desktop mode; Windows shows its own icon otherwise", "auto", &[
+                    ("auto", "When printing or problem"),
+                    ("always", "Always"),
+                    ("off", "Off"),
+                ])
+                .i('\u{E749}')
+                .g("Taskbar & drivers"),
+                act(Act::OpenDevicesDrivers, "Devices & drivers", "See all installed drivers, fix missing drivers, or install a .inf file")
+                    .i('\u{E90F}')
+                    .g("Taskbar & drivers"),
+                act(Act::LaunchTarget("ms-settings:printers"), "Open in Windows Settings", "Windows' own Printers & scanners page")
+                    .i('\u{E713}')
+                    .g("Taskbar & drivers"),
+            ],
+        },
     ]
 }
 
@@ -1641,6 +1705,11 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("clock", "time date"),
     ("time", "clock"),
     ("date", "clock calendar"),
+    ("printer", "printers print paper queue mini receipt label 3d driver"),
+    ("driver", "drivers devices inf usb camera printer"),
+    ("receipt", "mini printer 58 80 thermal label"),
+    ("thermal", "mini printer receipt label"),
+    ("3d", "printer slicer stl 3mf gcode ch340"),
 ];
 
 /// Match the query against the title, description, group, and page title. Every query word must be

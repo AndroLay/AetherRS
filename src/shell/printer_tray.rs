@@ -1,0 +1,400 @@
+//! Event-driven taskbar printer tray icon and USB printer/device arrival notifications.
+//!
+//! - Uses Windows `RegisterDeviceNotificationW` (`WM_DEVICECHANGE`) and `FindFirstPrinterChangeNotification`
+//!   instead of polling loops.
+//! - Active ONLY when AetherRS runs as the desktop (`SHELL_MODE == true`): in side-by-side and Apps-only modes,
+//!   Windows' own notifications and printer tray icon handle this so nothing appears twice.
+
+use super::prelude::*;
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, RegisterDeviceNotificationW, TrackPopupMenu,
+    UnregisterDeviceNotification, DEV_BROADCAST_DEVICEINTERFACE_W, DEVICE_NOTIFY_WINDOW_HANDLE,
+    HDEVNOTIFY, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON,
+};
+
+/// Active queued print jobs across all printers (updated event-driven by the spooler watcher).
+pub static PRINTER_JOBS: AtomicU32 = AtomicU32::new(0);
+/// True when any printer currently reports a problem (out of paper, jam, offline while printing, etc.).
+pub static PRINTER_PROBLEM: AtomicBool = AtomicBool::new(false);
+
+static WATCH_STARTED: AtomicBool = AtomicBool::new(false);
+static KNOWN_USB: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static DEV_NOTIF_USB: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
+static DEV_NOTIF_PRN: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
+
+/// GUID_DEVINTERFACE_USB_DEVICE (`A5DCBF10-6530-11D2-901F-00C04FB951ED`).
+const GUID_USB_DEVICE: GUID = GUID::from_u128(0xA5DCBF10_6530_11D2_901F_00C04FB951ED);
+/// GUID_DEVINTERFACE_PRINTER (`28D78FAD-5A12-11D1-AE5B-0000F803A8C2`).
+const GUID_PRINTER_DEV: GUID = GUID::from_u128(0x28D78FAD_5A12_11D1_AE5B_0000F803A8C2);
+
+const DBT_DEVTYP_DEVICEINTERFACE: u32 = 0x0000_0005;
+const DBT_DEVNODES_CHANGED: u32 = 0x0007;
+
+/// Configured visibility of the taskbar printer icon: `"auto"` (default), `"always"`, `"off"`.
+pub fn icon_mode() -> String {
+    let st = crate::ini::IniStore::new();
+    st.get("shell", "printericon")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "auto".into())
+}
+
+/// Whether the taskbar printer icon should be shown right now.
+/// In side-by-side mode, Windows' own tray icon is used so it never appears twice.
+pub fn should_show_icon() -> bool {
+    if !SHELL_MODE.get() {
+        return false;
+    }
+    match icon_mode().as_str() {
+        "off" => false,
+        "always" => true,
+        _ => PRINTER_JOBS.load(Ordering::Relaxed) > 0 || PRINTER_PROBLEM.load(Ordering::Relaxed),
+    }
+}
+
+/// Tooltip text for the taskbar printer icon.
+pub fn tooltip() -> String {
+    let jobs = PRINTER_JOBS.load(Ordering::Relaxed);
+    let prob = PRINTER_PROBLEM.load(Ordering::Relaxed);
+    if prob && jobs > 0 {
+        format!("Printers: {jobs} queued (needs attention)")
+    } else if prob {
+        "Printer needs attention".to_string()
+    } else if jobs == 1 {
+        "1 document printing".to_string()
+    } else if jobs > 1 {
+        format!("{jobs} documents in print queue")
+    } else {
+        "Printers & devices".to_string()
+    }
+}
+
+/// Register event-driven device interface notifications + local print spooler watcher once the shell starts.
+pub fn start(msg_wnd: HWND) {
+    if !SHELL_MODE.get() || msg_wnd.0.is_null() {
+        return;
+    }
+    register_dev_iface(msg_wnd, GUID_USB_DEVICE, &DEV_NOTIF_USB);
+    register_dev_iface(msg_wnd, GUID_PRINTER_DEV, &DEV_NOTIF_PRN);
+
+    // Seed baseline present USB devices on a background thread so already-plugged devices do not toast at startup.
+    if !WATCH_STARTED.swap(true, Ordering::SeqCst) {
+        let hwnd_raw = msg_wnd.0 as isize;
+        let _ = std::thread::Builder::new().name("aether-usb-seed".into()).spawn(move || {
+            let baseline: HashSet<String> = crate::printers::scan_present_usb_notables()
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect();
+            if let Ok(mut g) = KNOWN_USB.lock() {
+                *g = Some(baseline);
+            }
+            refresh_spool_state(hwnd_raw);
+        });
+        crate::printers::watch_spooler(move || {
+            refresh_spool_state(hwnd_raw);
+        });
+    }
+}
+
+pub fn stop() {
+    for slot in [&DEV_NOTIF_USB, &DEV_NOTIF_PRN] {
+        let raw = slot.get();
+        if raw != 0 {
+            slot.set(0);
+            // SAFETY: handle returned by `RegisterDeviceNotificationW`.
+            let _ = unsafe { UnregisterDeviceNotification(HDEVNOTIFY(raw as *mut std::ffi::c_void)) };
+        }
+    }
+}
+
+fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
+    if slot.get() != 0 {
+        return;
+    }
+    let mut filter = DEV_BROADCAST_DEVICEINTERFACE_W {
+        dbcc_size: std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+        dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE,
+        dbcc_reserved: 0,
+        dbcc_classguid: guid,
+        dbcc_name: [0],
+    };
+    // SAFETY: `filter` has valid `dbcc_size` and lives for the call.
+    if let Ok(h) = unsafe {
+        RegisterDeviceNotificationW(
+            HANDLE(hwnd.0),
+            std::ptr::from_mut(&mut filter).cast(),
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        )
+    } {
+        slot.set(h.0 as isize);
+    }
+}
+
+fn refresh_spool_state(msg_hwnd: isize) {
+    let (jobs, prob) = crate::printers::summary();
+    let old_jobs = PRINTER_JOBS.swap(jobs, Ordering::Relaxed);
+    let old_prob = PRINTER_PROBLEM.swap(prob.is_some(), Ordering::Relaxed);
+    if (old_jobs == 0) != (jobs == 0) || old_prob != prob.is_some() || old_jobs != jobs {
+        // Trigger a lightweight taskbar refresh on the UI thread.
+        // SAFETY: posting a registered harmless wake message to our shell message window.
+        let _ = unsafe { PostMessageW(Some(HWND(msg_hwnd as *mut _)), WM_W12_PRINTER_UPD, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// Handle `WM_DEVICECHANGE` for non-volume USB/printer arrivals in `Only AetherRS` mode.
+/// Deduplicates per device instance ID so notifications never stack for the same device.
+pub fn on_device_change(ev: u32, lp: LPARAM) {
+    if !SHELL_MODE.get() {
+        return;
+    }
+    if ev != DBT_DEVICEARRIVAL && ev != DBT_DEVICEREMOVECOMPLETE && ev != DBT_DEVNODES_CHANGED {
+        return;
+    }
+    let is_arrival = ev == DBT_DEVICEARRIVAL || ev == DBT_DEVNODES_CHANGED;
+    if ev == DBT_DEVICEARRIVAL && lp.0 != 0 {
+        // Skip plain storage volumes (already handled by `usb.rs`).
+        let devtype = unsafe { (*(lp.0 as usize as *const DEV_BROADCAST_HDR)).dbch_devicetype };
+        if devtype.0 == DBT_DEVTYP_VOLUME.0 {
+            return;
+        }
+    }
+    let msg_hwnd = MSG.get().0 as isize;
+    let _ = std::thread::Builder::new().name("aether-dev-arrive".into()).spawn(move || {
+        // Brief settle so Windows finishes creating the DevNode before we query its status.
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let now_list = crate::printers::scan_present_usb_notables();
+        let now_ids: HashSet<String> = now_list.iter().map(|(id, ..)| id.clone()).collect();
+        let mut arrived: Vec<(String, String, bool)> = Vec::new();
+        if let Ok(mut g) = KNOWN_USB.lock() {
+            let known = g.get_or_insert_with(HashSet::new);
+            if is_arrival {
+                for (id, name, needs_driver, _) in &now_list {
+                    if !known.contains(id) {
+                        arrived.push((id.clone(), name.clone(), *needs_driver));
+                    }
+                }
+            }
+            *known = now_ids;
+        }
+        refresh_spool_state(msg_hwnd);
+        if arrived.is_empty() {
+            return;
+        }
+        // Notify once for the newly connected device (replaces previous state; never stacked).
+        let (id, name, needs_driver) = arrived.remove(0);
+        if needs_driver {
+            push_device_notif(
+                &format!("AetherRS.Printer.Driver:{id}"),
+                format!("{name}"),
+                "Needs a driver — click to install".into(),
+            );
+        } else {
+            push_device_notif(
+                &format!("AetherRS.Printer.Ready:{name}"),
+                format!("Setting up {name}…"),
+                "Preparing device for use".into(),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2000));
+            let after = crate::printers::scan_present_usb_notables();
+            let still_missing = after.iter().find(|(i, ..)| i == &id).is_some_and(|(_, _, nd, _)| *nd);
+            if still_missing {
+                push_device_notif(
+                    &format!("AetherRS.Printer.Driver:{id}"),
+                    format!("{name}"),
+                    "Needs a driver — click to install".into(),
+                );
+            } else {
+                push_device_notif(
+                    &format!("AetherRS.Printer.Ready:{name}"),
+                    format!("{name} is ready to use"),
+                    "Click for Test Page or Printers & devices settings".into(),
+                );
+            }
+        }
+    });
+}
+
+fn push_device_notif(aumid: &str, title: String, body: String) {
+    crate::log::log(&format!("devices: {title} — {body}"));
+    // SAFETY: only reads tick counter.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    super::notif_worker::push_replacing_aumid(super::notch::NtNotif {
+        app: "Printers & devices".into(),
+        title,
+        body,
+        aumid: aumid.to_string(),
+        t,
+        ..Default::default()
+    });
+}
+
+/// Handle a click on a printer/device notification card in the Notch or Notification Center.
+pub fn on_notif_click(aumid: &str) -> bool {
+    if aumid.starts_with("AetherRS.Printer.Driver:") {
+        let exe = crate::log::exe_dir().join("aetheradmin.exe");
+        return std::process::Command::new(exe).arg("--page=devices").spawn().is_ok();
+    }
+    if let Some(name) = aumid.strip_prefix("AetherRS.Printer.Ready:") {
+        let mut pt = POINT::default();
+        // SAFETY: reads current cursor position on UI thread.
+        let _ = unsafe { GetCursorPos(&mut pt) };
+        crate::app_frame::menu_theme(!LIGHT.get());
+        if let Ok(m) = unsafe { CreatePopupMenu() } {
+            let add = |text: &str, id: usize| {
+                let w = to_wide_z(text);
+                let _ = unsafe { AppendMenuW(m, MF_STRING, id, pcw(&w)) };
+            };
+            add(&crate::lang::tr("Print test page"), 1);
+            add(&crate::lang::tr("Printers & devices settings"), 2);
+            add(&crate::lang::tr("Devices & drivers"), 3);
+            let owner = MSG.get();
+            let _ = unsafe { SetForegroundWindow(owner) };
+            let cmd = unsafe {
+                TrackPopupMenu(m, TPM_LEFTALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), owner, None).0 as usize
+            };
+            let _ = unsafe { DestroyMenu(m) };
+            match cmd {
+                1 => {
+                    let target = name.to_string();
+                    let _ = std::thread::spawn(move || {
+                        let _ = crate::printers::print_test_page(&target);
+                    });
+                }
+                2 => {
+                    let exe = crate::log::exe_dir().join("aethersettings.exe");
+                    let _ = std::process::Command::new(exe).arg("--page=printers").spawn();
+                }
+                3 => {
+                    let exe = crate::log::exe_dir().join("aetheradmin.exe");
+                    let _ = std::process::Command::new(exe).arg("--page=devices").spawn();
+                }
+                _ => {}
+            }
+            return true;
+        }
+        let exe = crate::log::exe_dir().join("aethersettings.exe");
+        return std::process::Command::new(exe).arg("--page=printers").spawn().is_ok();
+    }
+    let exe = crate::log::exe_dir().join("aethersettings.exe");
+    std::process::Command::new(exe).arg("--page=printers").spawn().is_ok()
+}
+
+/// UI-thread handler for `WM_W12_PRINTER_TOAST`.
+pub fn deliver_toast(warn: bool, lp: LPARAM) {
+    if lp.0 == 0 {
+        return;
+    }
+    let msg = unsafe { *Box::from_raw(lp.0 as usize as *mut String) };
+    super::hotkeys::hk_toast(&msg, if warn { 0xE7BA } else { 0xE749 });
+}
+
+/// Left-click or right-click menu on the taskbar printer icon.
+pub fn printer_menu(ax: i32, ay: i32, right_click: bool) {
+    let printers = crate::printers::list_printers();
+    crate::app_frame::menu_theme(!LIGHT.get());
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
+
+    const CMD_SETTINGS: usize = 10;
+    const CMD_DRIVERS: usize = 11;
+    const CMD_TEST_BASE: usize = 100;
+    const CMD_PAUSE_BASE: usize = 200;
+    const CMD_PURGE_BASE: usize = 300;
+    const CMD_CANCEL_JOB_BASE: usize = 1000;
+
+    let mut job_actions: Vec<(String, u32)> = Vec::new();
+    let add = |text: &str, id: usize, enabled: bool| {
+        let w = to_wide_z(text);
+        let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+        let _ = unsafe { AppendMenuW(m, flags, id, pcw(&w)) };
+    };
+    let sep = || {
+        let _ = unsafe { AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
+    };
+
+    if right_click {
+        add(&crate::lang::tr("Printers & devices settings"), CMD_SETTINGS, true);
+        if let Some((idx, p)) = printers.iter().enumerate().find(|(_, p)| p.is_default).or_else(|| printers.iter().enumerate().next()) {
+            add(&format!("{}: {}", crate::lang::tr("Print test page"), p.name), CMD_TEST_BASE + idx, true);
+        }
+        sep();
+        add(&crate::lang::tr("Devices & drivers"), CMD_DRIVERS, true);
+    } else {
+        let active: Vec<(usize, &crate::printers::PrinterInfo)> = printers
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.jobs > 0 || p.has_problem || p.is_paused)
+            .collect();
+        if active.is_empty() {
+            add(&crate::lang::tr("No active print jobs"), 0, false);
+        } else {
+            for (idx, p) in active.iter().take(4) {
+                let head = format!("{} — {} ({})", p.name, crate::lang::tr(p.status_text), p.jobs);
+                add(&head, 0, false);
+                let jobs = crate::printers::list_jobs(&p.name);
+                for j in jobs.iter().take(5) {
+                    let jid = CMD_CANCEL_JOB_BASE + job_actions.len();
+                    job_actions.push((p.name.clone(), j.id));
+                    let lbl = format!("  {} {} ({})", crate::lang::tr("Cancel"), j.document, crate::lang::tr(j.status_text));
+                    add(&lbl, jid, true);
+                }
+                let pause_lbl = if p.is_paused {
+                    format!("  {}", crate::lang::tr("Resume printing"))
+                } else {
+                    format!("  {}", crate::lang::tr("Pause printing"))
+                };
+                add(&pause_lbl, CMD_PAUSE_BASE + *idx, true);
+                if p.jobs > 0 {
+                    add(&format!("  {}", crate::lang::tr("Cancel all documents")), CMD_PURGE_BASE + *idx, true);
+                }
+                sep();
+            }
+        }
+        add(&crate::lang::tr("Printers & devices settings"), CMD_SETTINGS, true);
+        add(&crate::lang::tr("Devices & drivers"), CMD_DRIVERS, true);
+    }
+
+    let owner = MSG.get();
+    let _ = unsafe { SetForegroundWindow(owner) };
+    let cmd = unsafe {
+        TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN, ax, ay, Some(0), owner, None)
+    }
+    .0 as usize;
+    let _ = unsafe { DestroyMenu(m) };
+
+    match cmd {
+        0 => {}
+        CMD_SETTINGS => super::core_c3b::open_aether_settings(Some("--page=printers")),
+        CMD_DRIVERS => {
+            let exe = format!("{}\\aetheradmin.exe", DIR.borrow());
+            super::hotkeys::start_aside(&exe, Some("--page=devices".into()), None);
+        }
+        c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
+            if let Some(p) = printers.get(c - CMD_TEST_BASE) {
+                let _ = crate::printers::print_test_page(&p.name);
+            }
+        }
+        c if (CMD_PAUSE_BASE..CMD_PURGE_BASE).contains(&c) => {
+            if let Some(p) = printers.get(c - CMD_PAUSE_BASE) {
+                let _ = crate::printers::pause_printer(&p.name, !p.is_paused);
+            }
+        }
+        c if (CMD_PURGE_BASE..CMD_CANCEL_JOB_BASE).contains(&c) => {
+            if let Some(p) = printers.get(c - CMD_PURGE_BASE) {
+                let _ = crate::printers::purge_printer(&p.name);
+            }
+        }
+        c if c >= CMD_CANCEL_JOB_BASE => {
+            if let Some((pname, jid)) = job_actions.get(c - CMD_CANCEL_JOB_BASE) {
+                let _ = crate::printers::control_job(pname, *jid, crate::printers::JobCmd::Cancel);
+            }
+        }
+        _ => {}
+    }
+    refresh_spool_state(MSG.get().0 as isize);
+}
