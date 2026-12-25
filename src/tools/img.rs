@@ -79,7 +79,17 @@ pub fn decode_file_bgra(path: &Path) -> Result<BgraImage, String> {
     let f = wic_factory()?;
     let dec = crate::picfile::decoder(&f, path).map_err(|e| format!("Could not open image: {e}"))?;
     unsafe {
-        let frame = dec.GetFrame(0).map_err(|e| e.to_string())?;
+        // An icon file holds the same picture in several sizes, often the smallest first.
+        let mut best = (0, 0);
+        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ico")) {
+            for i in 0..dec.GetFrameCount().unwrap_or(1).min(64) {
+                let (mut w, mut h) = (0, 0);
+                if dec.GetFrame(i).and_then(|x| x.GetSize(&mut w, &mut h)).is_ok() && w > best.0 {
+                    best = (w, i);
+                }
+            }
+        }
+        let frame = dec.GetFrame(best.1).map_err(|e| e.to_string())?;
         frame_to_bgra(&f, &frame)
     }
 }

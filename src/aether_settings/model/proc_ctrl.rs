@@ -717,6 +717,7 @@ pub fn run_action(a: Act) -> String {
             let _ = notify_shell();
             msg.into()
         }
+        Act::StartPicture => super::start_pic::choose(),
         Act::ChooseWallpaper => super::gallery::add(crate::wall_library::Of::Pictures),
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
         Act::ChooseLiveVideo => super::gallery::add(crate::wall_library::Of::Videos),

@@ -1400,6 +1400,9 @@ impl App {
     }
 
     fn set_status(&mut self, s: String, ok: bool) {
+        if s.is_empty() {
+            return; // a dialog was closed: nothing happened
+        }
         // A slider says the same thing with another number many times: the message stays and only its number changes.
         let same = self.toast_on && self.status_ok == ok && s.split(": ").next() == self.status.split(": ").next();
         self.status = s;
@@ -4153,7 +4156,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         OpenCalendarFeeds => "Add",
         SyncCalendars => "Sync",
         EditDesktopWidgets | ArrangeTaskbar => "Arrange",
-        ChooseWallpaper | ChooseSlideshowFolder | ChooseLiveVideo | ChoosePhotoFolder => "Browse",
+        StartPicture | ChooseWallpaper | ChooseSlideshowFolder | ChooseLiveVideo | ChoosePhotoFolder => "Browse",
         ChooseScreenshotFolder => "Change",
         NextBackground | NextVideo => "Next",
         ResetScreenshotFolder => "Reset",

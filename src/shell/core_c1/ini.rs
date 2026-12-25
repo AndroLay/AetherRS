@@ -329,6 +329,7 @@ pub fn load_settings() {
     bar_load();
     super::state::ALL_SCREENS.set(ini_int("shell", "allscreens", 0) == 1);
     super::state::BAR_START.set(ini_int("shell", "barstart", 0));
+    super::state::BAR_START_PIC.set(ini_int("shell", "barstartpic", 0));
     super::state::ICONS_LEFT.set(ini_int("shell", "iconsleft", 0) == 1);
     super::state::BAR_ZOOM.set(ini_int("shell", "barzoom", 1).clamp(0, 2));
     super::state::APP_LABELS.set(ini_int("shell", "applabels", 0) == 1);

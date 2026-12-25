@@ -5,7 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Changed
-- **The Start button** can show the logo of AetherRS instead of the four panes. Accounts in the calendar have plain signs of our own.
+- **The Start button** can show the logo of AetherRS or a picture of yours instead of the four panes. Accounts in the calendar have plain signs of our own.
 - **Licenses** of everything AetherRS is made with come with the installation; Settings > System opens them.
 
 ### Added

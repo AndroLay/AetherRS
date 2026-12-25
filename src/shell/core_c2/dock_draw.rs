@@ -1,8 +1,32 @@
 ﻿// ---------------------------------------------------------------- drawing
 
-/// The sign of Start: four panes, as people look for it, or the logo of AetherRS (`[shell] barstart`).
+/// The sign of Start: four panes, as people look for it, the logo of AetherRS, or a picture of the user
+/// (`[shell] barstart`).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
-    if super::state::BAR_START.get() == 1 { draw_kite(cx, cy, s) } else { draw_panes(cx, cy, s) }
+    match super::state::BAR_START.get() {
+        1 => draw_kite(cx, cy, s),
+        2 if draw_own_start(cx, cy, s) => {}
+        _ => draw_panes(cx, cy, s),
+    }
+}
+
+/// The picture Settings made ready (`start_pic.rs`). It is read once, and again after another one was chosen.
+/// False without a usable picture.
+fn draw_own_start(cx: f32, cy: f32, s: f32) -> bool {
+    static OWN: SyncCell<RefCell<(i32, Icon)>> = SyncCell::new(RefCell::new((-1, Icon::new())));
+    let mut own = OWN.borrow_mut();
+    let which = super::state::BAR_START_PIC.get();
+    if own.0 != which {
+        icon_free(&mut own.1);
+        own.0 = which;
+        let file = crate::aether_settings::model::install_dir().join(crate::aether_settings::model::start_pic::FILE);
+        own.1.src = std::fs::read(file).ok().and_then(|b| super::core_c1::decode_art_bytes(&b, 128));
+    }
+    if own.1.src.is_none() {
+        return false;
+    }
+    draw_icon_tile(&mut own.1, cx, cy, s.round() as i32);
+    true
 }
 
 /// Four panes on whole pixels, from light to deep blue.

@@ -348,6 +348,8 @@ pub enum Act {
     ImportBackup,
     /// Pick a desktop wallpaper image via Windows File Open dialog (updates Windows & AetherRS).
     ChooseWallpaper,
+    /// A picture of the user for the Start button (`start_pic.rs`).
+    StartPicture,
     /// Pick a slideshow folder via Windows Folder picker (writes Windows `SlideshowDirectoryPath1` & switches to Slideshow).
     ChooseSlideshowFolder,
     /// Pick the video of the live wallpaper (livewall/), and switch it on.
@@ -1009,7 +1011,8 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E8B1}')
                 .g("Switching windows"),
                 t("shell", "allscreens", "On every screen", "The same taskbar on all connected screens", false).i('\u{E7F9}'),
-                item("shell", "barstart", "Start button", "What it shows", Kind::Choice { def: "0", opts: &[("0", "Four panes"), ("1", "AetherRS logo")] }).i('\u{E8FC}').g("Items"),
+                item("shell", "barstart", "Start button", "What it shows", Kind::Choice { def: "0", opts: &[("0", "Four panes"), ("1", "AetherRS logo"), ("2", "Your picture")] }).i('\u{E8FC}').g("Items"),
+                act(Act::StartPicture, "Picture for the Start button", "A PNG, icon, or photo of yours. A simple shape without a background looks best").i('\u{EB9F}').g("Items"),
                 t("shell", "iconsleft", "Icons on the left", "Start and your apps begin at the left edge", false).i('\u{E8E4}').g("Items").req("shell", "mode", "2", "1"),
                 t("shell", "taskview", "All windows button", "Shows all open windows and desktops", true).i('\u{E7C4}').g("Items"),
                 t("shell", "barstat", "Processor and memory", "Small numbers next to the tray", false).i('\u{E9D9}').g("Items"),
