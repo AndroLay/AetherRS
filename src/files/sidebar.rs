@@ -14,10 +14,10 @@ use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, RoundRect,
-    ScreenToClient, SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, HGDIOBJ, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, IntersectClipRect, InvalidateRect, LineTo,
+    MoveToEx, RestoreDC, RoundRect, SaveDC, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
+    HGDIOBJ, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
@@ -37,8 +37,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, RegisterClassExW, SetCursor,
     SetTimer, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, WINDOW_EX_STYLE, WM_ERASEBKGND,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
 use crate::files::chrome;
@@ -104,6 +104,10 @@ struct SbState {
     scroll: i32,
     scroll_f: f32,
     scroll_to: f32,
+    scroll_x: i32,
+    scroll_x_f: f32,
+    scroll_x_to: f32,
+    max_content_w: i32,
     scroll_t: Option<std::time::Instant>,
     tracking: bool,
     /// Row under a drag, -1 for none.
@@ -1330,11 +1334,11 @@ fn paint(h: HWND, dc: HDC) {
     let (cw, ch) = (rc.right, rc.bottom);
     let dpi = dpi_of(h);
     // A paint may arrive while the state is in use; paint again shortly instead of ending the program.
-    let Ok(states) = STATES.try_borrow() else {
+    let Ok(mut states) = STATES.try_borrow_mut() else {
         let _ = unsafe { SetTimer(Some(h), T_REPAINT, 30, None) };
         return;
     };
-    let Some(st) = states.get(&(h.0 as isize)) else { return };
+    let Some(st) = states.get_mut(&(h.0 as isize)) else { return };
     let dark = st.dark;
     let p = chrome::pal(dark);
     let Some(sf) = chrome::Surface::new(cw, ch) else { return };
@@ -1353,9 +1357,26 @@ fn paint(h: HWND, dc: HDC) {
         let _ = unsafe { ImageList_GetIconSize(HIMAGELIST(st.himl), Some(&mut iw), Some(&mut ih)) };
     }
 
-    let focused = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == h;
     let pad_x = px(8, dpi);
-    let left_mid = DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS;
+    // Measure horizontal extent of the expanded tree so Shift+wheel / touchpad can pan deep or long labels.
+    let mut widest = cw;
+    for row in &st.flat {
+        let tx0 = pad_x + px(6, dpi) + row.depth * px(14, dpi) + px(18, dpi) + iw + px(9, dpi);
+        let lbl_tr = crate::lang::tr(&row.label);
+        let lw = chrome::text_width(mem, &to_wide(&lbl_tr), f_on);
+        widest = widest.max(tx0 + lw + pad_x + px(12, dpi));
+    }
+    st.max_content_w = widest;
+    let max_sx = (widest - cw).max(0);
+    if st.scroll_x > max_sx {
+        st.scroll_x = max_sx;
+        st.scroll_x_f = max_sx as f32;
+        st.scroll_x_to = st.scroll_x_to.min(max_sx as f32);
+    }
+    let sx = st.scroll_x;
+
+    let focused = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == h;
+    let left_mid = if max_sx > 0 { DT_LEFT | DT_VCENTER } else { DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS };
     let mut cy = px(6, dpi) - st.scroll;
     for (i, row) in st.flat.iter().enumerate() {
         let rh = row_h(row, dpi);
@@ -1407,7 +1428,10 @@ fn paint(h: HWND, dc: HDC) {
             );
         }
 
-        let x0 = bx.left + px(6, dpi) + row.depth * px(14, dpi);
+        let saved_dc = unsafe { SaveDC(mem) };
+        let _ = unsafe { IntersectClipRect(mem, bx.left + px(4, dpi), bx.top, bx.right - px(4, dpi), bx.bottom) };
+
+        let x0 = bx.left + px(6, dpi) + row.depth * px(14, dpi) - sx;
         let line_b = if row.drive_space.is_some() { bx.top + px(25, dpi) } else { bx.bottom };
         if row.has_children {
             let glyph = if row.expanded { "\u{E70D}" } else { "\u{E76C}" };
@@ -1430,7 +1454,7 @@ fn paint(h: HWND, dc: HDC) {
         }
 
         let tx = ix + iw + px(9, dpi);
-        let tr = RECT { left: tx, top: bx.top, right: bx.right - px(8, dpi), bottom: line_b };
+        let tr = RECT { left: tx, top: bx.top, right: (bx.right - px(8, dpi)).max(tx + widest), bottom: line_b };
         chrome::text(mem, &tr, &row.label, p.text, if active { f_on } else { f_lbl }, left_mid);
 
         // Usage bar and free space under drives.
@@ -1459,7 +1483,21 @@ fn paint(h: HWND, dc: HDC) {
             let sr = RECT { left: tx, top: bar.bottom + px(1, dpi), right: bar.right, bottom: bx.bottom - px(1, dpi) };
             chrome::text(mem, &sr, &cap, p.sub, f_sub, left_mid);
         }
+        if saved_dc != 0 {
+            let _ = unsafe { RestoreDC(mem, saved_dc) };
+        }
         cy += rh;
+    }
+
+    // Subtle horizontal scroll indicator along the bottom when wide tree items exceed the sidebar width.
+    if max_sx > 0 && (sx > 0 || st.hover >= 0) {
+        let track_l = pad_x;
+        let track_w = (cw - pad_x * 2).max(px(24, dpi));
+        let thumb_w = ((track_w as f64 * (cw as f64 / widest as f64)).round() as i32).clamp(px(22, dpi), track_w);
+        let frac = sx as f64 / max_sx as f64;
+        let thumb_x = track_l + ((track_w - thumb_w) as f64 * frac).round() as i32;
+        let th = px(3, dpi).max(2);
+        chrome::round_fill(mem, &RECT { left: thumb_x, top: ch - th - px(2, dpi), right: thumb_x + thumb_w, bottom: ch - px(2, dpi) }, th / 2, p.dim);
     }
 
     // The splitter is invisible until the pointer reaches it.
@@ -1605,22 +1643,59 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
+            const MK_SHIFT_BIT: usize = 0x0004;
+            const MK_CTRL_BIT: usize = 0x0008;
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
             let dpi = dpi_of(h);
             let mut rc = RECT::default();
             let _ = GetClientRect(h, &mut rc);
-            let ch = rc.bottom - rc.top;
+            let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
+            let horiz = (wp.0 & (MK_SHIFT_BIT | MK_CTRL_BIT)) == MK_SHIFT_BIT;
             let mut start_timer = false;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                let max_s = (total_height(&st.flat, dpi) - ch).max(0) as f32;
                 let step = px(48, dpi) as f32;
-                st.scroll_to = (st.scroll_to - (delta / 120.0) * step).clamp(0.0, max_s);
+                if horiz {
+                    let max_sx = (st.max_content_w - cw).max(0) as f32;
+                    st.scroll_x_to = (st.scroll_x_to - (delta / 120.0) * step).clamp(0.0, max_sx);
+                } else {
+                    let max_s = (total_height(&st.flat, dpi) - ch).max(0) as f32;
+                    st.scroll_to = (st.scroll_to - (delta / 120.0) * step).clamp(0.0, max_s);
+                }
                 if aether_core::anim::is_enabled() {
                     st.scroll_t = Some(std::time::Instant::now());
                     start_timer = true;
                 } else {
                     st.scroll_f = st.scroll_to;
                     st.scroll = st.scroll_f.round() as i32;
+                    st.scroll_x_f = st.scroll_x_to;
+                    st.scroll_x = st.scroll_x_f.round() as i32;
+                }
+            }
+            if start_timer {
+                aether_core::anim::beat(h, 77);
+            } else {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEHWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
+            let dpi = dpi_of(h);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let cw = rc.right - rc.left;
+            let mut start_timer = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                let max_sx = (st.max_content_w - cw).max(0) as f32;
+                let step = px(48, dpi) as f32;
+                // Positive WM_MOUSEHWHEEL delta tilts right.
+                st.scroll_x_to = (st.scroll_x_to + (delta / 120.0) * step).clamp(0.0, max_sx);
+                if aether_core::anim::is_enabled() {
+                    st.scroll_t = Some(std::time::Instant::now());
+                    start_timer = true;
+                } else {
+                    st.scroll_x_f = st.scroll_x_to;
+                    st.scroll_x = st.scroll_x_f.round() as i32;
                 }
             }
             if start_timer {
@@ -1640,13 +1715,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let dt = st.scroll_t.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(0.016).min(0.05);
                 st.scroll_t = Some(now);
                 st.scroll_f = aether_core::anim::exp_smooth(st.scroll_f, st.scroll_to, 18.0, dt);
-                if (st.scroll_f - st.scroll_to).abs() < 0.5 {
+                st.scroll_x_f = aether_core::anim::exp_smooth(st.scroll_x_f, st.scroll_x_to, 18.0, dt);
+                let dy = (st.scroll_f - st.scroll_to).abs();
+                let dx = (st.scroll_x_f - st.scroll_x_to).abs();
+                if dy < 0.5 {
                     st.scroll_f = st.scroll_to;
-                    st.scroll_t = None;
                 } else {
                     keep = true;
                 }
+                if dx < 0.5 {
+                    st.scroll_x_f = st.scroll_x_to;
+                } else {
+                    keep = true;
+                }
+                if !keep {
+                    st.scroll_t = None;
+                }
                 st.scroll = st.scroll_f.round() as i32;
+                st.scroll_x = st.scroll_x_f.round() as i32;
             }
             if !keep {
                 aether_core::anim::beat_end(h, 77);
@@ -1713,7 +1799,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let idx = hit_row(st, y, dpi);
                 if idx >= 0 {
                     if let Some(row) = st.flat.get(idx as usize) {
-                        let chev_left = px(6, dpi) + px(6, dpi) + row.depth * px(14, dpi);
+                        let chev_left = px(8, dpi) + px(6, dpi) + row.depth * px(14, dpi) - st.scroll_x;
                         let chev_right = chev_left + px(18, dpi);
                         if msg == WM_LBUTTONDOWN && row.has_children && x >= chev_left - px(4, dpi) && x <= chev_right {
                             open_row = Some(idx);
@@ -1825,6 +1911,10 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
             scroll: 0,
             scroll_f: 0.0,
             scroll_to: 0.0,
+            scroll_x: 0,
+            scroll_x_f: 0.0,
+            scroll_x_to: 0.0,
+            max_content_w: 0,
             scroll_t: None,
             tracking: false,
             drop_row: -1,

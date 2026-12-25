@@ -685,26 +685,13 @@ fn fm_run_loop() {
             }
             sideways(&mut msg);
             crate::files::split::route_mouse(&msg);
-            if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_MOUSEWHEEL {
-                // Route mouse wheel directly to the F4 terminal pane whenever cursor hovers over it,
-                // even when DefView/DirectUI still owns keyboard focus.
-                let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-                if let Some(rc) = fm_win_rc(root) {
-                    if let Ok(guard) = rc.try_borrow() {
-                        if guard.term_on && !guard.term.0.is_null() && msg.hwnd != guard.term {
-                            let mut tr = windows::Win32::Foundation::RECT::default();
-                            if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(guard.term, &mut tr) }.is_ok() {
-                                let px = (msg.lParam.0 & 0xFFFF) as i16 as i32;
-                                let py = ((msg.lParam.0 >> 16) & 0xFFFF) as i16 as i32;
-                                if px >= tr.left && px < tr.right && py >= tr.top && py < tr.bottom {
-                                    let th = guard.term;
-                                    drop(guard);
-                                    let _ = unsafe { SendMessageW(th, msg.message, Some(msg.wParam), Some(msg.lParam)) };
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+            if matches!(
+                msg.message,
+                windows::Win32::UI::WindowsAndMessaging::WM_MOUSEWHEEL
+                    | windows::Win32::UI::WindowsAndMessaging::WM_MOUSEHWHEEL
+            ) {
+                if route_wheel(&mut msg) {
+                    continue;
                 }
             }
             if fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
@@ -1066,4 +1053,90 @@ fn sideways(msg: &mut windows::Win32::UI::WindowsAndMessaging::MSG) {
     msg.message = WM_MOUSEHWHEEL;
     // Wheel down goes right, which is a positive tilt.
     msg.wParam.0 = ((delta.saturating_neg() as u16 as usize) << 16) | (msg.wParam.0 & 0xFFFF & !SHIFT);
+}
+
+/// Route vertical and horizontal mouse-wheel messages to the pane actually under the pointer
+/// (sidebar, Details pane, F4 terminal, or hovered file list / split pane), and translate
+/// horizontal wheel events for SysListView32 views that ignore raw WM_MOUSEHWHEEL.
+fn route_wheel(msg: &mut windows::Win32::UI::WindowsAndMessaging::MSG) -> bool {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowRect, IsChild, IsWindowVisible, WindowFromPoint, WM_MOUSEHWHEEL,
+    };
+    let pt = POINT {
+        x: (msg.lParam.0 & 0xFFFF) as i16 as i32,
+        y: ((msg.lParam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    let contains = |h: HWND| -> bool {
+        if h.0.is_null() || !unsafe { IsWindowVisible(h) }.as_bool() {
+            return false;
+        }
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h, &mut r) }.is_ok()
+            && pt.x >= r.left
+            && pt.x < r.right
+            && pt.y >= r.top
+            && pt.y < r.bottom
+    };
+
+    let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
+    let Some(rc) = fm_win_rc(root) else {
+        return false;
+    };
+    let (sidebar, details, term) = {
+        let Ok(guard) = rc.try_borrow() else {
+            return false;
+        };
+        (
+            guard.sidebar,
+            guard.details_pane,
+            if guard.term_on { guard.term } else { HWND::default() },
+        )
+    };
+
+    // 1. F4 terminal pane
+    if contains(term) && msg.hwnd != term {
+        let _ = unsafe { SendMessageW(term, msg.message, Some(msg.wParam), Some(msg.lParam)) };
+        return true;
+    }
+    // 2. Sidebar tree pane
+    if contains(sidebar) && msg.hwnd != sidebar {
+        let _ = unsafe { SendMessageW(sidebar, msg.message, Some(msg.wParam), Some(msg.lParam)) };
+        return true;
+    }
+    // 3. Details pane (let a visible COM preview child receive wheel events directly)
+    if contains(details) {
+        let under = unsafe { WindowFromPoint(pt) };
+        let in_com_child = !under.0.is_null() && under != details && unsafe { IsChild(details, under) }.as_bool();
+        if in_com_child {
+            msg.hwnd = under;
+            return false;
+        }
+        if msg.hwnd != details {
+            let _ = unsafe { SendMessageW(details, msg.message, Some(msg.wParam), Some(msg.lParam)) };
+            return true;
+        }
+        return false;
+    }
+
+    // 4. Horizontal wheel over the file list / split pane: retarget to window under cursor.
+    if msg.message == WM_MOUSEHWHEEL {
+        let under = unsafe { WindowFromPoint(pt) };
+        if !under.0.is_null() && (under == root || unsafe { IsChild(root, under) }.as_bool()) {
+            msg.hwnd = under;
+            let mut cls = [0u16; 64];
+            let n = unsafe { GetClassNameW(under, &mut cls) } as usize;
+            if n > 0 && from_wide(&cls[..n]).eq_ignore_ascii_case("SysListView32") {
+                const LVM_SCROLL: u32 = 0x1014;
+                let delta = ((msg.wParam.0 >> 16) & 0xFFFF) as i16 as f32;
+                let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(under) }.max(96) as f32;
+                let step = (delta / 120.0 * (48.0 * dpi / 96.0)).round() as isize;
+                if step != 0 {
+                    let _ = unsafe { SendMessageW(under, LVM_SCROLL, Some(WPARAM(step as usize)), Some(LPARAM(0))) };
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

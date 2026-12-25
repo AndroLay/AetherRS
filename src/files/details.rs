@@ -51,9 +51,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, MoveWindow,
     RegisterClassExW, SetCursor, SetTimer, ShowWindow, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_SIZEWE, SW_HIDE,
-    SW_SHOW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_VISIBLE,
+    SW_SHOW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
 use crate::files::chrome;
@@ -271,6 +271,8 @@ struct DetState {
     hover_split: bool,
     drag_split: bool,
     text_scroll: usize,
+    text_scroll_x: usize,
+    text_max_scroll_x: usize,
     facts_scroll: usize,
     facts_max_scroll: usize,
     tracking: bool,
@@ -1172,6 +1174,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     st.preview_rect = RECT::default();
     st.facts_rect = RECT::default();
     st.facts_max_scroll = 0;
+    st.text_max_scroll_x = 0;
 
     let (l, r) = (d(12), cw - d(12));
     // Header: refined segmented Details / Icon switch (no X button — closed via the toolbar Details button).
@@ -1271,10 +1274,47 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         let inner = RECT { left: card.left + d(8), top: card.top + d(8), right: card.right - d(8), bottom: card.bottom - d(8) };
         if live && !info.text_lines.is_empty() {
             let line_h = d(15).max(12);
-            let visible = ((inner.bottom - inner.top) / line_h).max(1) as usize;
+            let visible = ((inner.bottom - inner.top - d(6)) / line_h).max(1) as usize;
             let start = st.text_scroll.min(info.text_lines.len().saturating_sub(visible));
-            let snippet = info.text_lines[start..(start + visible).min(info.text_lines.len())].join("\n");
-            draw_wrapped(mem, &RECT { left: inner.left + d(4), ..inner }, crate::lang::keep(&snippet), p.text, f.code);
+            let char_w = chrome::text_width(mem, &to_wide("M"), f.code).max(d(6));
+            let text_l = inner.left + d(4);
+            let text_r = inner.right - d(8);
+            let vis_cols = ((text_r - text_l).max(char_w) / char_w).max(6) as usize;
+            let longest = info.text_lines.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+            let max_sx = longest.saturating_sub(vis_cols);
+            st.text_max_scroll_x = max_sx;
+            st.text_scroll_x = st.text_scroll_x.min(max_sx);
+            let sx = st.text_scroll_x;
+            let mut ty = inner.top;
+            for line in &info.text_lines[start..(start + visible).min(info.text_lines.len())] {
+                let slice: String = line.chars().skip(sx).take(vis_cols + 4).collect();
+                if !slice.is_empty() {
+                    chrome::text(
+                        mem,
+                        &RECT { left: text_l, top: ty, right: text_r, bottom: ty + line_h },
+                        crate::lang::keep(&slice),
+                        p.text,
+                        f.code,
+                        DT_LEFT | DT_VCENTER,
+                    );
+                }
+                ty += line_h;
+            }
+            if info.text_lines.len() > visible {
+                let track_h = (inner.bottom - inner.top - d(8)).max(d(16));
+                let thumb_h = ((track_h as f64 * (visible as f64 / info.text_lines.len() as f64)).round() as i32).clamp(d(14), track_h);
+                let max_sy = info.text_lines.len().saturating_sub(visible).max(1);
+                let thumb_y = inner.top + ((track_h - thumb_h) as f64 * (start as f64 / max_sy as f64)).round() as i32;
+                let tw = d(3).max(2);
+                chrome::round_fill(mem, &RECT { left: inner.right - tw, top: thumb_y, right: inner.right, bottom: thumb_y + thumb_h }, tw / 2, p.dim);
+            }
+            if max_sx > 0 {
+                let track_w = (text_r - text_l).max(d(20));
+                let thumb_w = ((track_w as f64 * (vis_cols as f64 / longest.max(1) as f64)).round() as i32).clamp(d(18), track_w);
+                let thumb_x = text_l + ((track_w - thumb_w) as f64 * (sx as f64 / max_sx as f64)).round() as i32;
+                let th = d(3).max(2);
+                chrome::round_fill(mem, &RECT { left: thumb_x, top: inner.bottom - th, right: thumb_x + thumb_w, bottom: inner.bottom }, th / 2, p.dim);
+            }
         } else if info.thumb.is_valid() && info.thumb_w > 0 && info.thumb_h > 0 {
             draw_bitmap(mem, (info.thumb.handle(), info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
         }
@@ -1625,7 +1665,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
         }
         WM_MOUSEWHEEL => {
+            const MK_SHIFT_BIT: usize = 0x0004;
+            const MK_CTRL_BIT: usize = 0x0008;
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let horiz = (wp.0 & (MK_SHIFT_BIT | MK_CTRL_BIT)) == MK_SHIFT_BIT;
             let mut pt = POINT {
                 x: (lp.0 & 0xFFFF) as i16 as i32,
                 y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
@@ -1633,41 +1676,79 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = ScreenToClient(h, &mut pt);
             let mut changed = false;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                let over_facts = st.facts_rect.bottom > st.facts_rect.top
-                    && pt.y >= st.facts_rect.top
-                    && pt.y <= st.facts_rect.bottom;
-                let has_text = st.info.as_ref().is_some_and(|i| !i.text_lines.is_empty());
-                if over_facts && st.facts_max_scroll > 0 {
-                    let next = if delta > 0 {
-                        st.facts_scroll.saturating_sub(2)
-                    } else {
-                        (st.facts_scroll + 2).min(st.facts_max_scroll)
-                    };
-                    if next != st.facts_scroll {
-                        st.facts_scroll = next;
-                        changed = true;
-                    }
-                } else if has_text {
-                    if let Some(ref info) = st.info {
-                        let step = 3usize;
+                if horiz {
+                    if st.text_max_scroll_x > 0 {
+                        let step = ((delta.abs() + 119) / 120).max(1) as usize * 4;
                         let next = if delta > 0 {
-                            st.text_scroll.saturating_sub(step)
+                            st.text_scroll_x.saturating_sub(step)
                         } else {
-                            (st.text_scroll + step).min(info.text_lines.len().saturating_sub(1))
+                            (st.text_scroll_x + step).min(st.text_max_scroll_x)
                         };
-                        if next != st.text_scroll {
-                            st.text_scroll = next;
+                        if next != st.text_scroll_x {
+                            st.text_scroll_x = next;
                             changed = true;
                         }
                     }
-                } else if st.facts_max_scroll > 0 {
+                } else {
+                    let over_facts = st.facts_rect.bottom > st.facts_rect.top
+                        && pt.y >= st.facts_rect.top
+                        && pt.y <= st.facts_rect.bottom;
+                    let has_text = st.info.as_ref().is_some_and(|i| !i.text_lines.is_empty());
+                    if over_facts && st.facts_max_scroll > 0 {
+                        let next = if delta > 0 {
+                            st.facts_scroll.saturating_sub(2)
+                        } else {
+                            (st.facts_scroll + 2).min(st.facts_max_scroll)
+                        };
+                        if next != st.facts_scroll {
+                            st.facts_scroll = next;
+                            changed = true;
+                        }
+                    } else if has_text {
+                        if let Some(ref info) = st.info {
+                            let step = 3usize;
+                            let next = if delta > 0 {
+                                st.text_scroll.saturating_sub(step)
+                            } else {
+                                (st.text_scroll + step).min(info.text_lines.len().saturating_sub(1))
+                            };
+                            if next != st.text_scroll {
+                                st.text_scroll = next;
+                                changed = true;
+                            }
+                        }
+                    } else if st.facts_max_scroll > 0 {
+                        let next = if delta > 0 {
+                            st.facts_scroll.saturating_sub(2)
+                        } else {
+                            (st.facts_scroll + 2).min(st.facts_max_scroll)
+                        };
+                        if next != st.facts_scroll {
+                            st.facts_scroll = next;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEHWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let mut changed = false;
+            if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
+                if st.text_max_scroll_x > 0 {
+                    let step = ((delta.abs() + 119) / 120).max(1) as usize * 4;
+                    // Positive WM_MOUSEHWHEEL delta scrolls right.
                     let next = if delta > 0 {
-                        st.facts_scroll.saturating_sub(2)
+                        (st.text_scroll_x + step).min(st.text_max_scroll_x)
                     } else {
-                        (st.facts_scroll + 2).min(st.facts_max_scroll)
+                        st.text_scroll_x.saturating_sub(step)
                     };
-                    if next != st.facts_scroll {
-                        st.facts_scroll = next;
+                    if next != st.text_scroll_x {
+                        st.text_scroll_x = next;
                         changed = true;
                     }
                 }
@@ -1906,6 +1987,8 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 hover_split: false,
                 drag_split: false,
                 text_scroll: 0,
+                text_scroll_x: 0,
+                text_max_scroll_x: 0,
                 facts_scroll: 0,
                 facts_max_scroll: 0,
                 tracking: false,
@@ -1955,6 +2038,7 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
         }
         if force || st.wanted.as_deref() != path {
             st.text_scroll = 0;
+            st.text_scroll_x = 0;
             st.facts_scroll = 0;
             st.pending_preview_path = None;
             old = Some(detach(st));
