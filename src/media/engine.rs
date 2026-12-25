@@ -2,6 +2,8 @@
 //! Engine events arrive on a Media Foundation thread and are posted to the window as `WM_MF_EVENT`
 //! (`WPARAM` = event, `LPARAM` = param1, or the HRESULT for errors).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use windows::core::{implement, Interface, BSTR, GUID, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, S_OK, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
@@ -42,6 +44,24 @@ impl IMFMediaEngineNotify_Impl for Notify_Impl {
 pub struct Engine {
     pub me: IMFMediaEngine,
     _mgr: IMFDXGIDeviceManager,
+    shut_down: AtomicBool,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Ensures `MFStartup` is balanced by `MFShutdown` if engine creation fails mid-way.
+struct MfInitGuard(bool);
+impl Drop for MfInitGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: balances the `MFStartup` that armed this guard.
+            let _ = unsafe { MFShutdown() };
+        }
+    }
 }
 
 impl Engine {
@@ -58,6 +78,7 @@ impl Engine {
         // SAFETY: Media Foundation objects created and used on the UI thread; the callback only posts messages.
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
+            let mut mf_guard = MfInitGuard(true);
             let mut token = 0u32;
             let mut mgr = None;
             MFCreateDXGIDeviceManager(&mut token, &mut mgr)?;
@@ -72,7 +93,8 @@ impl Engine {
             attrs.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
             let me = f.CreateInstance(flags, &attrs)?;
-            Ok(Engine { me, _mgr: mgr })
+            mf_guard.0 = false;
+            Ok(Engine { me, _mgr: mgr, shut_down: AtomicBool::new(false) })
         }
     }
 
@@ -261,8 +283,13 @@ impl Engine {
     }
 
     pub fn shutdown(&self) {
-        // SAFETY: final call before the engine is dropped.
+        if self.shut_down.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // SAFETY: breaks IMFMediaEngine circular COM references (session, DXGI manager, callback)
+        // and balances `MFStartup` exactly once, whether called explicitly or from `Drop`.
         unsafe {
+            let _ = self.me.SetSource(&BSTR::new());
             let _ = self.me.Shutdown();
             let _ = MFShutdown();
         }

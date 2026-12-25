@@ -117,14 +117,26 @@ impl Gpu {
         }
     }
 
-    /// Standing still: the driver may give back what it only keeps for speed.
+    /// Standing still: drop bound pipeline references, flush deferred frees, and ask DXGI to trim caches.
     pub fn slim(&self) {
         // SAFETY: plain calls on our own device.
         unsafe {
+            self.ctx.OMSetRenderTargets(None, None);
+            self.ctx.ClearState();
             self.ctx.Flush();
             if let Ok(d) = self.dev.cast::<IDXGIDevice3>() {
                 d.Trim();
             }
+        }
+    }
+
+    /// Return freed pages to Windows after releasing the video decoder or tearing down surfaces.
+    pub fn trim_working_set() {
+        use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: trimming our own process working set is always safe.
+        unsafe {
+            let _ = K32EmptyWorkingSet(GetCurrentProcess());
         }
     }
 

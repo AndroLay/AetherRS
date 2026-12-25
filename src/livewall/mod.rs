@@ -16,15 +16,20 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Power::{GetSystemPowerStatus, RegisterPowerSettingNotification, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS};
-use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+use windows::Win32::System::Power::{
+    GetSystemPowerStatus, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
+};
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{
     CreateMutexW, CreateWaitableTimerExW, GetCurrentProcess, SetPriorityClass, SetProcessInformation, SetWaitableTimer, ProcessPowerThrottling, BELOW_NORMAL_PRIORITY_CLASS,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, TIMER_ALL_ACCESS,
 };
-use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -36,6 +41,10 @@ use rest::{Area, Seen, Why};
 const CLASS: PCWSTR = w!("AetherRSWall");
 /// Everything is looked at again this often; most changes are also told by Windows.
 const LOOK: Duration = Duration::from_millis(1000);
+/// Release the video decoder completely after being covered/paused this long (fullscreen releases immediately).
+const SUSPEND_DECODER_AFTER: Duration = Duration::from_secs(25);
+/// Periodic DXGI/D3D11 cache trim during continuous playback so driver scratch buffers never creep upward.
+const PERIODIC_TRIM: Duration = Duration::from_secs(5 * 60);
 
 /// Something may have changed: look now.
 static NUDGE: AtomicBool = AtomicBool::new(true);
@@ -125,8 +134,17 @@ pub fn run() -> i32 {
         M_SETTINGS.store(RegisterWindowMessageW(w!("AetherRS.SettingsChanged")), Relaxed);
         M_DESKTOP.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
     }
-    let Some(ctl) = control() else { return 1 };
-    let r = live(ctl);
+    let Some(ctl) = Control::new() else {
+        if let Ok(m) = one {
+            let _ = unsafe { CloseHandle(m) };
+        }
+        return 1;
+    };
+    let r = live(ctl.hwnd);
+    drop(ctl);
+    if let Ok(m) = one {
+        let _ = unsafe { CloseHandle(m) };
+    }
     if let Err(e) = &r {
         log(&format!("live wallpaper: stopped, {e}"));
     }
@@ -173,7 +191,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_CLOSE | WM_ENDSESSION if m == WM_CLOSE || wp.0 != 0 => PostQuitMessage(0),
         WM_MF_EVENT => {
             if let Ok(mut e) = EVENTS.lock() {
-                e.push(wp.0 as u32);
+                if e.len() < 64 {
+                    e.push(wp.0 as u32);
+                }
             }
         }
         WM_DISPLAYCHANGE => AGAIN.store(true, Relaxed),
@@ -194,7 +214,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             NUDGE.store(true, Relaxed);
             return LRESULT(1);
         }
-        m if m != 0 && (m == M_SETTINGS.load(Relaxed) || m == M_DESKTOP.load(Relaxed)) => AGAIN.store(true, Relaxed),
+        m if m != 0 && m == M_SETTINGS.load(Relaxed) => {
+            if lp.0 != crate::app_frame::ACCENT_ONLY {
+                AGAIN.store(true, Relaxed);
+            }
+        }
+        m if m != 0 && m == M_DESKTOP.load(Relaxed) => AGAIN.store(true, Relaxed),
         _ => return DefWindowProcW(h, m, wp, lp),
     }
     LRESULT(0)
@@ -204,20 +229,75 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i3
     NUDGE.store(true, Relaxed);
 }
 
-/// The hidden window that hears what happens on the PC.
-fn control() -> Option<HWND> {
-    // SAFETY: our own class and window on this thread.
-    unsafe {
-        let hi = GetModuleHandleW(None).ok()?;
-        let c = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: CLASS, ..Default::default() };
-        RegisterClassExW(&c);
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!("AetherRS live wallpaper"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None).ok()?;
-        let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
-        let _ = RegisterPowerSettingNotification(HANDLE(h.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
-        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)] {
-            let _ = SetWinEventHook(a, b, None, Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+/// Hidden control window + OS event registrations, all released cleanly on exit.
+struct Control {
+    hwnd: HWND,
+    hooks: Vec<HWINEVENTHOOK>,
+    power: Option<HPOWERNOTIFY>,
+    wts: bool,
+}
+
+impl Control {
+    fn new() -> Option<Self> {
+        // SAFETY: our own class and window on this thread; every registration is paired in `Drop`.
+        unsafe {
+            let hi = GetModuleHandleW(None).ok()?;
+            let c = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(proc),
+                hInstance: hi.into(),
+                lpszClassName: CLASS,
+                ..Default::default()
+            };
+            RegisterClassExW(&c);
+            let h = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                CLASS,
+                w!("AetherRS live wallpaper"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(hi.into()),
+                None,
+            )
+            .ok()?;
+            let wts = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION).is_ok();
+            let power = RegisterPowerSettingNotification(HANDLE(h.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE).ok();
+            let mut hooks = Vec::with_capacity(3);
+            for (a, b) in [
+                (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+                (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+            ] {
+                let hk = SetWinEventHook(a, b, None, Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                if !hk.0.is_null() {
+                    hooks.push(hk);
+                }
+            }
+            Some(Self { hwnd: h, hooks, power, wts })
         }
-        Some(h)
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        // SAFETY: balances every registration created in `Control::new`.
+        unsafe {
+            for hk in self.hooks.drain(..) {
+                let _ = UnhookWinEvent(hk);
+            }
+            if let Some(p) = self.power.take() {
+                let _ = UnregisterPowerSettingNotification(p);
+            }
+            if self.wts {
+                let _ = WTSUnRegisterSessionNotification(self.hwnd);
+            }
+            let _ = DestroyWindow(self.hwnd);
+        }
     }
 }
 
@@ -442,6 +522,31 @@ impl Drop for Pace {
     }
 }
 
+/// Explicitly shut down Media Foundation, release surfaces, flush D3D11 deferred refs, and trim working set.
+fn teardown(gpu: &Gpu, hung: &mut Vec<Screen>, video: &mut Option<Engine>, shown: &mut bool) {
+    if let Some(e) = video.take() {
+        e.shutdown();
+    }
+    hung.clear();
+    *shown = false;
+    gpu.slim();
+    Gpu::trim_working_set();
+}
+
+/// Release only the Media Foundation video decoder while keeping the last presented frame on screen via DWM.
+fn suspend_video(gpu: &Gpu, video: &mut Option<Engine>, saved_pos: &mut Option<f64>) {
+    if let Some(e) = video.take() {
+        let pos = e.time();
+        if pos > 0.0 {
+            *saved_pos = Some(pos);
+        }
+        e.shutdown();
+        gpu.slim();
+        Gpu::trim_working_set();
+        log("live wallpaper: video decoder released while standing still");
+    }
+}
+
 fn live(ctl: HWND) -> windows::core::Result<()> {
     let mut gpu = Gpu::new()?;
     let pace = Pace::new()?;
@@ -450,7 +555,10 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
     let mut video: Option<Engine> = None;
     let mut shown = false;
     let mut still: Option<Why> = None;
+    let mut still_since: Option<Instant> = None;
+    let mut saved_pos: Option<f64> = None;
     let mut looked: Option<Instant> = None;
+    let mut last_trim = Instant::now();
     let mut others = Instant::now();
     let mut without_shell: Option<Instant> = None;
     let begun = Instant::now();
@@ -459,19 +567,24 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
     log(&format!("live wallpaper: started, {}", wish.scene.map_or("a video", |s| SCENES[s as usize])));
     loop {
         if !messages() {
+            teardown(&gpu, &mut hung, &mut video, &mut shown);
             return Ok(());
         }
         if AGAIN.swap(false, Relaxed) {
             let new = Wish::read();
             if !new.on {
                 log("live wallpaper: switched off");
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
                 return Ok(());
             }
             let same = new.scene == wish.scene && new.file == wish.file;
+            if !same {
+                saved_pos = None;
+            }
             wish = new;
             // Another desktop or other screens: everything is hung up again. Another pace is not worth that.
             if !same || hung.is_empty() || !in_place(&hung) || hung.len() != screens().len() || !fits(&hung) {
-                (hung, video, shown) = (Vec::new(), None, false);
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
             }
             NUDGE.store(true, Relaxed);
         }
@@ -482,6 +595,7 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
             without_shell = if shell { None } else { without_shell.or(Some(Instant::now())) };
             if without_shell.is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
                 log("live wallpaper: AetherRS is not running any more");
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
                 return Ok(());
             }
             // Whoever starts another wallpaper program wants to see that one. Its window is noticed at once, its name (it
@@ -492,10 +606,11 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
             }
             if let Some(n) = guest().map(|p| format!("another program ({p})")).or_else(|| known.then(another).flatten()) {
                 log(&format!("live wallpaper: {n} shows a wallpaper; it gets the desktop"));
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
                 return Ok(());
             }
             if !hung.is_empty() && !in_place(&hung) {
-                (hung, video, shown) = (Vec::new(), None, false);
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
             }
             if hung.is_empty() {
                 hung = hang(&gpu, &wish).unwrap_or_default();
@@ -512,9 +627,18 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                     Some(w) => format!("live wallpaper: stands still ({w:?})"),
                     None => "live wallpaper: moves".to_string(),
                 });
+                still_since = now.map(|_| Instant::now());
                 match (&video, now.is_some()) {
                     (Some(e), true) => e.pause(),
                     (Some(e), false) => e.play(),
+                    (None, false) if !hung.is_empty() && wish.scene.is_none() => {
+                        if let Ok(e) = Engine::silent(ctl, &gpu.dev) {
+                            e.set_loop(true);
+                            if e.open(&wish.file, true).is_ok() {
+                                video = Some(e);
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 if now.is_some() && shown {
@@ -522,14 +646,36 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                 }
                 (still, last) = (now, Instant::now());
             }
+            if let Some(why) = still {
+                if shown
+                    && video.is_some()
+                    && (why == Why::FullScreen || still_since.is_some_and(|t| t.elapsed() >= SUSPEND_DECODER_AFTER))
+                {
+                    suspend_video(&gpu, &mut video, &mut saved_pos);
+                }
+            } else if last_trim.elapsed() >= PERIODIC_TRIM {
+                last_trim = Instant::now();
+                gpu.slim();
+            }
         }
         let events = EVENTS.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
         if events.contains(&engine::EV_ERROR) && video.is_some() {
             log("live wallpaper: the video can't be played; a scene is shown instead");
             wish.scene = Some(0);
-            (hung, video, shown) = (Vec::new(), None, false);
+            saved_pos = None;
+            teardown(&gpu, &mut hung, &mut video, &mut shown);
             NUDGE.store(true, Relaxed);
             continue;
+        }
+        if (events.contains(&engine::EV_LOADED) || events.contains(&engine::EV_CANPLAY)) && saved_pos.is_some() {
+            if let Some(e) = &video {
+                if let Some(pos) = saved_pos.take() {
+                    let dur = e.duration();
+                    if dur > 0.0 && pos < dur {
+                        e.seek(pos);
+                    }
+                }
+            }
         }
         // The first picture is always made, or there would be a hole in the desktop.
         if hung.is_empty() || (still.is_some() && shown) {
@@ -551,6 +697,10 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                     true
                 }
             }
+            None if wish.scene.is_none() => {
+                // Suspended video decoder waiting for resume.
+                true
+            }
             None => {
                 clock += last.elapsed().as_secs_f32().min(0.2);
                 last = Instant::now();
@@ -567,7 +717,7 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
         }
         if !ok && (gpu.lost() || begun.elapsed() > Duration::from_secs(5)) {
             // The driver was updated or began again.
-            (hung, video, shown) = (Vec::new(), None, false);
+            teardown(&gpu, &mut hung, &mut video, &mut shown);
             std::thread::sleep(Duration::from_secs(2));
             gpu = Gpu::new()?;
             NUDGE.store(true, Relaxed);
