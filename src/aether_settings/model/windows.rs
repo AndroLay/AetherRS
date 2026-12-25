@@ -82,6 +82,25 @@ const ALL: &[(&str, Place, i32)] = &[
     ("suggestions", Place::Reg(CONTENT, &["SubscribedContent-338393Enabled", "SubscribedContent-353694Enabled", "SubscribedContent-353696Enabled"], false), 1),
     ("tips", Place::Reg(CONTENT, &["SubscribedContent-338389Enabled"], false), 1),
     ("finishsetup", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement", &["ScoobeSystemSettingEnabled"], false), 1),
+    // File Explorer (native Windows HKCU Explorer options)
+    ("showext", Place::Reg(EXPLORER, &["HideFileExt"], true), 0),
+    ("showhidden", Place::Own, 0),
+    ("showsuperhidden", Place::Reg(EXPLORER, &["ShowSuperHidden"], false), 0),
+    ("compactview", Place::Reg(EXPLORER, &["UseCompactMode"], false), 0),
+    ("launchseparate", Place::Reg(EXPLORER, &["SeparateProcess"], false), 0),
+    ("showrecent", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\Explorer", &["ShowRecent"], false), 1),
+    ("showfrequent", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\Explorer", &["ShowFrequent"], false), 1),
+    // Multitasking & developer convenience
+    ("snapassist", Place::Reg(EXPLORER, &["SnapAssist"], false), 1),
+    ("snapfill", Place::Reg(EXPLORER, &["SnapFill"], false), 1),
+    ("taskbarendtask", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings", &["TaskbarEndTask"], false), 0),
+    // Typing & screen capture
+    ("autocorrect", Place::Reg(r"Software\Microsoft\TabletTip\1.7", &["EnableAutocorrection"], false), 1),
+    ("spellhighlight", Place::Reg(r"Software\Microsoft\TabletTip\1.7", &["EnableSpellchecking"], false), 1),
+    ("textsuggest", Place::Reg(r"Software\Microsoft\Input\Settings", &["EnableHwkbTextPrediction"], false), 0),
+    ("printscrnsnip", Place::Reg(r"Control Panel\Keyboard", &["PrintScreenKeyForSnippingEnabled"], false), 1),
+    // Lock screen notifications
+    ("notiflock", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings", &["NOC_GLOBAL_SETTING_ALLOW_TOASTS_ABOVE_LOCK"], false), 1),
 ];
 
 fn entry(key: &str) -> Option<&'static (&'static str, Place, i32)> {
@@ -160,6 +179,7 @@ pub fn read(key: &str) -> Option<i32> {
                     ask(0x48, 8, &mut a);
                     i32::from(a[1] != 0)
                 }
+                "showhidden" => i32::from(crate::reg::get_dword(EXPLORER, "Hidden").unwrap_or(2) == 1),
                 _ => return None,
             }
         },
@@ -206,6 +226,11 @@ pub fn write(key: &str, n: i32) -> bool {
             "minanim" => {
                 let mut a = [8u32, u32::from(n != 0)];
                 tell(0x49, 8, a.as_mut_ptr().cast())
+            }
+            "showhidden" => {
+                let ok = crate::reg::set_dword(EXPLORER, "Hidden", if n != 0 { 1 } else { 2 });
+                announce();
+                ok
             }
             _ => false,
         },
