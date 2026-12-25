@@ -291,11 +291,11 @@ impl App {
                     }
                     done.map(|_| {
                         if !dry {
-                            plan.apply(&dst);
                             if fresh {
                                 // The choices come once, not again after an update.
                                 crate::reg::set_our_dword(crate::aether_settings::model::setup::PENDING, 1);
                             }
+                            plan.apply(&dst);
                             if let Some(code) = code.filter(|_| fresh || picked) {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
