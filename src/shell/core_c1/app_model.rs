@@ -838,16 +838,19 @@ pub fn window_icon_src(h: HWND, px: i32) -> Option<IWICBitmapSource> {
     icon_from_hicon(hi, px)
 }
 
-/// Loads the icons of the apps with an `icon_name` again, and the note icon.
+/// Loads the icons of the apps with an `icon_name` again, and refreshes running window icons without clearing
+/// existing icons before replacements arrive.
 pub fn reload_icons() {
+    use super::icon_worker::{ask, bump_app_icon_gen, Place, Whose};
     KNOWN_APPS.borrow_mut().clear();
+    let gen = bump_app_icon_gen();
+    let px = src_px();
     // Copy what is needed first, so that APPS isn't borrowed while icons are made; a change between replacing Windows
     // and side by side then updates the icons right away.
-    let entries: Vec<(usize, String, String, String, String, String)> = APPS
+    let entries: Vec<(usize, String, String, String, String, String, Option<HWND>, bool)> = APPS
         .borrow()
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.icon_name.is_empty() || !a.aumid.is_empty() || !a.launch.is_empty())
         .map(|(i, a)| {
             (
                 i,
@@ -856,11 +859,36 @@ pub fn reload_icons() {
                 a.launch.clone(),
                 a.exe.clone(),
                 a.name.clone(),
+                a.wins.first().copied(),
+                a.icon.src.is_some(),
             )
         })
         .collect();
-    use super::icon_worker::{ask, Place, Whose};
-    for (_, icon_name, aumid, launch, exe, title) in entries {
+    for (idx, icon_name, aumid, launch, exe, title, first_win, has_src) in entries {
+        // Running window without a stable parsing name/exe icon: refresh directly from its live HWND if needed.
+        if icon_name.is_empty() && aumid.is_empty() && launch.is_empty() {
+            if let Some(hw) = first_win {
+                if let Some(src) = window_icon_src(hw, px) {
+                    if let Some(a) = APPS.borrow_mut().get_mut(idx) {
+                        icon_free(&mut a.icon);
+                        a.icon.src = Some(src);
+                    }
+                }
+            }
+            continue;
+        }
+        // If an app somehow lost its source icon earlier, grab a quick live window icon immediately as fallback
+        // while the async worker fetches the crisp shell/pack icon.
+        if !has_src {
+            if let Some(hw) = first_win {
+                if let Some(src) = window_icon_src(hw, px) {
+                    if let Some(a) = APPS.borrow_mut().get_mut(idx) {
+                        icon_free(&mut a.icon);
+                        a.icon.src = Some(src);
+                    }
+                }
+            }
+        }
         let target = if !aumid.is_empty() {
             format!("shell:AppsFolder\\{aumid}")
         } else if !launch.is_empty() {
@@ -869,8 +897,16 @@ pub fn reload_icons() {
             icon_name.clone()
         };
         let own = if icon_name.is_empty() { target.clone() } else { icon_name };
-        // The old picture stays until the new one is here.
-        ask(Whose::App(aumid, launch, title.clone()), vec![Place::Ours(target, exe, title), Place::Name(own)], src_px());
+        let pack_keys: Vec<String> = [aumid.clone(), exe.clone(), own.clone()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+        // The old picture stays until the new one is here; stale reload jobs are rejected via `gen`.
+        ask(
+            Whose::App(aumid, launch, title.clone(), gen),
+            vec![Place::Pack(pack_keys), Place::Ours(target, exe, title), Place::Name(own)],
+            px,
+        );
     }
 }
 

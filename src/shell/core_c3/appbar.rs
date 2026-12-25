@@ -1353,6 +1353,10 @@ static AB_MAIN_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr
 static AB_EXTRA_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static AB_EXTRA_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static AB_EXTRA_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+/// Work area recorded right before the last forced AppBar change, so `refit_after_appbar()` compares
+/// against the real previous work area instead of `tmon.monitor` (which otherwise remapped centered
+/// restored windows unexpectedly on theme switches).
+static AB_PENDING_OLD_WORK: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 /// (start of the time window, number of changes, pause until): guards against a loop over the work area.
 static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
 
@@ -1774,14 +1778,19 @@ fn app_bar_set_pos_ex(force: bool) {
     }
     if let Some(snap) = snap {
         let new_work = super::monitors::target_monitor().work;
-        if updated || new_work != old_work || force {
+        if updated || new_work != old_work {
             apply_monitor_windows(&snap, old_work, new_work, true);
-        }
-        // Explorer commits AppBar work-area changes asynchronously on its own thread; schedule a
-        // fallback refit pass (WM_SETTINGCHANGE SPI_SETWORKAREA also triggers a prompt 120 ms refit).
-        let msg = MSG.get();
-        if !msg.0.is_null() {
-            unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 450, None) };
+            AB_PENDING_OLD_WORK.set(old_work);
+            // Explorer commits AppBar work-area changes asynchronously on its own thread; schedule a
+            // fallback refit pass only when the bar geometry/work area actually changed.
+            let msg = MSG.get();
+            if !msg.0.is_null() {
+                unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 450, None) };
+            }
+        } else {
+            // Color/glass-only theme switch where work area did not move: only clamp windows that
+            // genuinely overlap the reserved bar strip, never disturb unrelated restored windows.
+            apply_monitor_windows(&snap, old_work, new_work, true);
         }
     }
     super::mirror::work_areas_ex(true, force);
@@ -1797,9 +1806,52 @@ pub fn refit_after_appbar() {
         return;
     }
     let tmon = super::monitors::target_monitor();
+    let prev_work = AB_PENDING_OLD_WORK.replace(RECT::default());
+    let old_work = if prev_work.right > prev_work.left && prev_work.bottom > prev_work.top {
+        prev_work
+    } else {
+        tmon.work
+    };
     let snap = snapshot_monitor_windows(tmon.monitor);
-    apply_monitor_windows(&snap, tmon.monitor, tmon.work, true);
+    apply_monitor_windows(&snap, old_work, tmon.work, true);
     super::mirror::work_areas_ex(true, true);
+}
+
+#[cfg(test)]
+mod theme_switch_refit_tests {
+    use super::{refit_maximized_rect, refit_restored_frame};
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn repeated_theme_switches_preserve_restored_window_position() {
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let dock_work = RECT { left: 0, top: 0, right: 1920, bottom: 1004 };
+        let split_work = RECT { left: 0, top: 48, right: 1920, bottom: 1004 };
+        let classic_work = RECT { left: 0, top: 0, right: 1920, bottom: 1024 };
+        // Centered restored window whose top/bottom do NOT touch any bar edge (and near monitor midline).
+        let win = RECT { left: 460, top: 180, right: 1460, bottom: 860 };
+
+        // Color-only theme switch (same work area) must never move the window.
+        assert_eq!(refit_restored_frame(win, dock_work, dock_work, mon, true), None);
+        // Repeated switches Dock -> Split -> Classic -> Dock must never move a non-overlapping window.
+        assert_eq!(refit_restored_frame(win, dock_work, split_work, mon, true), None);
+        assert_eq!(refit_restored_frame(win, split_work, classic_work, mon, true), None);
+        assert_eq!(refit_restored_frame(win, classic_work, dock_work, mon, true), None);
+    }
+
+    #[test]
+    fn repeated_theme_switches_refit_maximized_window_cleanly() {
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let dock_work = RECT { left: 0, top: 0, right: 1920, bottom: 1004 };
+        let split_work = RECT { left: 0, top: 48, right: 1920, bottom: 1004 };
+        let rc = RECT { left: -8, top: -8, right: 1928, bottom: 1012 };
+        let frame = dock_work;
+
+        let to_split = refit_maximized_rect(rc, frame, dock_work, split_work, mon, false).unwrap();
+        assert_eq!(to_split, RECT { left: -8, top: 40, right: 1928, bottom: 1012 });
+        let back_dock = refit_maximized_rect(to_split, split_work, split_work, dock_work, mon, false).unwrap();
+        assert_eq!(back_dock, rc);
+    }
 }
 
 /// The UWP host's hidden Explorer has left: the AppBar registration with it is gone, and shell mode

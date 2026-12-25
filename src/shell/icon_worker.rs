@@ -3,9 +3,28 @@
 //! into a picture there. The thread ends after a few quiet seconds.
 
 use super::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
+
+/// Generation counter for taskbar app icon reloads so stale async results from rapid repeated
+/// theme switches never overwrite icons from the latest theme/pack/size.
+static APP_ICON_GEN: AtomicU32 = AtomicU32::new(1);
+
+pub fn bump_app_icon_gen() -> u32 {
+    APP_ICON_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+}
+
+pub fn app_icon_gen() -> u32 {
+    APP_ICON_GEN.load(Ordering::Acquire)
+}
+
+/// Pure check used by `icon_done` (and unit tests): accept an async taskbar app icon only if it
+/// belongs to the latest reload generation and matches the current taskbar icon pixel size.
+pub fn should_accept_app_icon(gen: u32, current_gen: u32, px: i32, current_px: i32) -> bool {
+    gen == current_gen && px > 0 && px == current_px
+}
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED};
@@ -20,12 +39,14 @@ pub enum Whose {
     Start(String, u32),
     /// A card of Alt+Tab (its key there).
     Switch(String),
-    /// An app on the taskbar: aumid, command, name.
-    App(String, String, String),
+    /// An app on the taskbar: aumid, command, name, and reload generation.
+    App(String, String, String, u32),
 }
 
 /// Where to look, in this order. A program file is asked for its own icon first.
 pub enum Place {
+    /// Active theme pack custom icon (`crate::shell::pack`), checked first when a pack is active.
+    Pack(Vec<String>),
     /// The AetherRS program that stands for this entry, if one does: target, program file, name.
     Ours(String, String, String),
     Exe(String),
@@ -98,7 +119,14 @@ pub fn ask(whose: Whose, from: Vec<Place>, px: i32) {
 }
 
 fn work(job: Job) -> Done {
+    // Drop superseded taskbar reload jobs before touching disk/shell COM.
+    if let Whose::App(_, _, _, gen) = &job.whose {
+        if *gen != app_icon_gen() {
+            return Done { whose: job.whose, px: job.px, found: None };
+        }
+    }
     let found = job.from.iter().find_map(|f| match f {
+        Place::Pack(keys) => keys.iter().filter(|k| !k.is_empty()).find_map(|k| from_pack(k, job.px)),
         Place::Ours(target, exe, name) => {
             crate::apps::icon_exe_for_entry(target, exe, Some(name)).and_then(|p| from_exe(&p.to_string_lossy(), job.px))
         }
@@ -109,6 +137,19 @@ fn work(job: Job) -> Done {
         }
     });
     Done { whose: job.whose, px: job.px, found }
+}
+
+fn from_pack(what: &str, px: i32) -> Option<Found> {
+    let src = super::pack::icon(what, px)?;
+    let (mut w, mut h) = (0u32, 0u32);
+    // SAFETY: local out-parameters on our own WIC bitmap created on this thread.
+    unsafe { src.GetSize(&mut w, &mut h) }.ok()?;
+    if w == 0 || h == 0 || w > 512 || h > 512 {
+        return None;
+    }
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    unsafe { src.CopyPixels(std::ptr::null(), w * 4, &mut buf) }.ok()?;
+    Some(Found::Pixels(w as i32, h as i32, buf))
 }
 
 fn deliver(hwnd: isize, done: Done) {
@@ -169,13 +210,17 @@ pub fn icon_done(lp: LPARAM) {
     // SAFETY: made by `deliver`, and every message is handled once.
     let done = unsafe { *Box::from_raw(lp.0 as *mut Done) };
     let whose = done.whose.clone();
+    let px = done.px;
     let src = to_source(done);
     match whose {
         Whose::Start(id, round) => {
             super::start::start_icon_arrived(&id, round, src);
         }
         Whose::Switch(key) => super::overlay::sw_icon_done(&key, src),
-        Whose::App(aumid, launch, name) => {
+        Whose::App(aumid, launch, name, gen) => {
+            if !should_accept_app_icon(gen, app_icon_gen(), px, src_px()) {
+                return;
+            }
             let Some(src) = src else { return }; // the old picture is better than none
             for a in APPS.borrow_mut().iter_mut().filter(|a| a.aumid == aumid && a.launch == launch && a.name == name) {
                 icon_free(&mut a.icon);
@@ -183,5 +228,18 @@ pub fn icon_done(lp: LPARAM) {
             }
             invalidate_pills(true, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_accept_app_icon;
+
+    #[test]
+    fn rejects_stale_theme_switch_app_icons() {
+        assert!(should_accept_app_icon(5, 5, 48, 48));
+        assert!(!should_accept_app_icon(4, 5, 48, 48));
+        assert!(!should_accept_app_icon(5, 5, 32, 48));
+        assert!(!should_accept_app_icon(5, 5, 0, 0));
     }
 }

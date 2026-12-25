@@ -551,8 +551,8 @@ pub fn d2d_bitmap_from_wic(rt: &ID2D1DCRenderTarget, wic: &IWICBitmapSource) -> 
     unsafe { rt.CreateBitmapFromWicBitmap(wic, None) }.ok()
 }
 
-/// Direct2D bitmap from a WIC source (PBGRA, no dithering), kept per `RT_GEN`. The generation is stored even when
-/// making it failed; without a bitmap the next call tries again. None without `RT`.
+/// Direct2D bitmap from a WIC source (PBGRA, no dithering), kept per `RT_GEN`. Failures are NOT cached so a
+/// transient render-target rebuild or theme switch never permanently blanks an icon. None without `RT`.
 pub fn icon_bitmap(ic: &mut Icon) -> Option<ID2D1Bitmap> {
     let src = ic.src.as_ref()?;
     if ic.bmp.is_some() && ic.bmp_gen == RT_GEN.get() {
@@ -581,21 +581,23 @@ pub fn icon_bitmap(ic: &mut Icon) -> Option<ID2D1Bitmap> {
             }
         }
     }
-    ic.bmp_gen = RT_GEN.get();
+    ic.bmp_gen = if ic.bmp.is_some() { RT_GEN.get() } else { 0 };
     ic.bmp.clone()
 }
 
-/// releases bitmap, source and tile; resets the tile's generation.
+/// releases bitmap, source and tile; resets both bitmap and tile cache generations/sizes.
 pub fn icon_free(ic: &mut Icon) {
     ic.bmp = None;
+    ic.bmp_gen = 0;
     ic.src = None;
     ic.tile = None;
     ic.tile_gen = 0;
+    ic.tile_sz = 0;
 }
 
-/// draws an icon in (x, y)-(x+size, y+size) with `opacity`.
-pub fn draw_icon_at(ic: &mut Icon, x: f32, y: f32, size: f32, opacity: f32) {
-    let Some(b) = icon_bitmap(ic) else { return };
+/// draws an icon in (x, y)-(x+size, y+size) with `opacity`. Returns true when a bitmap was actually drawn.
+pub fn draw_icon_at_ok(ic: &mut Icon, x: f32, y: f32, size: f32, opacity: f32) -> bool {
+    let Some(b) = icon_bitmap(ic) else { return false };
     let rc = rf(x, y, x + size, y + size);
     let rt_g = RT.borrow();
     if let Some(rt) = rt_g.as_ref() {
@@ -608,7 +610,14 @@ pub fn draw_icon_at(ic: &mut Icon, x: f32, y: f32, size: f32, opacity: f32) {
                 None,
             )
         };
+        return true;
     }
+    false
+}
+
+/// draws an icon in (x, y)-(x+size, y+size) with `opacity`.
+pub fn draw_icon_at(ic: &mut Icon, x: f32, y: f32, size: f32, opacity: f32) {
+    let _ = draw_icon_at_ok(ic, x, y, size, opacity);
 }
 
 

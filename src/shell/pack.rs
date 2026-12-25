@@ -23,8 +23,8 @@ fn folder(name: &str) -> Option<PathBuf> {
     tp::folder_of(&crate::log::exe_dir().join("themes"), name)
 }
 
-/// Read the setting again. Also the start.
-pub fn reload() {
+/// Read the setting again without triggering `reload_icons()` itself. Returns true when the active pack changed.
+pub fn reload_only() -> bool {
     let name = ini_string("shell", "pack", "", 80);
     let dir = folder(name.trim());
     let name = if dir.is_some() { name.trim().to_string() } else { String::new() };
@@ -32,7 +32,7 @@ pub fn reload() {
         if name.is_empty() && crate::reg::our_dword(LENT) != 0 {
             give_back();
         }
-        return;
+        return false;
     }
     let had = !NOW.replace(name).is_empty();
     tp::use_icons(dir.as_deref());
@@ -40,8 +40,15 @@ pub fn reload() {
         give_back();
     }
     lend();
-    reload_icons();
-    invalidate_pills(true, true);
+    true
+}
+
+/// Read the setting again. Also the start.
+pub fn reload() {
+    if reload_only() {
+        reload_icons();
+        invalidate_pills(true, true);
+    }
 }
 
 /// Windows loaded its own pointers again (another scheme, another scale): lend ours once more.

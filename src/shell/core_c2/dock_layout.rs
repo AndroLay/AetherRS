@@ -1427,6 +1427,11 @@ pub fn apply_pills(repaint: bool) {
             }
         } else if p.shown {
             let _ = unsafe { ShowWindow(p.h, SW_HIDE) };
+            // Reset `topped` and `applied` so the next time a theme or mode reveals this pill it is
+            // cleanly placed back in its intended Z-order band instead of behind normal app windows.
+            let mut pills = PILLS.borrow_mut();
+            pills[iu].topped = false;
+            pills[iu].applied = RECT::default();
         }
         PILLS.borrow_mut()[iu].shown = vis;
     }

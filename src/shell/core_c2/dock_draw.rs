@@ -326,8 +326,8 @@ unsafe fn icon_tile_fill(
     cv.CopyPixels(std::ptr::null(), (n * 4) as u32, buf).is_ok()
 }
 
-/// a PBGRA tile of `b` px with a frame of `TileMargin()` around it. Kept per `Icon` (`tile_sz`, `tile_gen`), failures
-/// (None) included.
+/// a PBGRA tile of `b` px with a frame of `TileMargin()` around it. Kept per `Icon` (`tile_sz`, `tile_gen`)
+/// only on success so transient failures during theme/DPI/render-target transitions never permanently hide an icon.
 pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     let src = ic.src.as_ref()?;
     let wic_g = WIC.borrow();
@@ -337,12 +337,10 @@ pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     if b < 8 {
         return None;
     }
-    if ic.tile_gen == RT_GEN.get() && ic.tile_sz == b {
+    if ic.tile.is_some() && ic.tile_gen == RT_GEN.get() && ic.tile_sz == b {
         return ic.tile.clone();
     }
     ic.tile = None;
-    ic.tile_gen = RT_GEN.get();
-    ic.tile_sz = b;
     let m = tile_margin();
     let n = b + 2 * m;
     let total = (n as usize) * (n as usize) * 4;
@@ -354,12 +352,19 @@ pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
     } else {
         None
     };
+    if out.is_some() {
+        ic.tile_gen = RT_GEN.get();
+        ic.tile_sz = b;
+    } else {
+        ic.tile_gen = 0;
+        ic.tile_sz = 0;
+    }
     ic.tile = out.clone();
     out
 }
 
 /// the original Windows icon, a body of `B` px centered at (cx, cy). Drawn 1:1 with its `TileMargin` when there is a
-/// tile, otherwise through `draw_icon_at`.
+/// tile, otherwise through `draw_icon_at`, and falls back to a neutral app glyph if no icon bitmap is available.
 pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
     let mut b = bb;
     if b < 8 {
@@ -373,7 +378,14 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
     let by = (cy - b as f32 / 2.0).round();
     match icon_tile(ic, b) {
         Some(tb) => draw_bitmap_at(&tb, bx - m as f32, by - m as f32, (b + 2 * m) as f32),
-        None => draw_icon_at(ic, bx, by, b as f32, 1.0),
+        None => {
+            if !super::core_c1::draw_icon_at_ok(ic, bx, by, b as f32, 1.0) {
+                let pal = PALETTE.borrow();
+                let rad = (b as f32 * 0.24).max(4.0);
+                fill_rr(bx, by, bx + b as f32, by + b as f32, rad, pal.chip_hover, 0.95);
+                glyph(0xE71D, TF_GLYPH.borrow().as_ref(), cx, cy, (b as f32 * 0.55).max(8.0), pal.glyph, 0.9);
+            }
+        }
     }
 }
 

@@ -234,7 +234,12 @@ pub fn settings_reload() -> bool {
         SettingsDiff::BarOnly | SettingsDiff::Full => {}
     }
     let only_bar = diff == SettingsDiff::BarOnly;
-    let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
+    let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
+    let (old_bar_top, old_bar_side, old_bar_hide) = (
+        super::state::BAR_TOP.get(),
+        super::state::BAR_SIDE.get(),
+        super::barhide::BAR_HIDE.get(),
+    );
     let old_glass = GLASS.get();
     let old_icon = icon_size();
     let old_notch = NOTCH_ON.get();
@@ -244,6 +249,11 @@ pub fn settings_reload() -> bool {
     let old_apps = super::wallapps::WALLPAPER_APPS.load(relaxed);
     crate::log::timed("settings.ini", load_settings);
     let lang_changed = crate::lang::version() != old_lang;
+    let bar_geometry_changed = MODE.get() != old_mode
+        || super::state::BAR_TOP.get() != old_bar_top
+        || super::state::BAR_SIDE.get() != old_bar_side
+        || super::barhide::BAR_HIDE.get() != old_bar_hide
+        || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
         mica_reload_wallpaper_if_changed(true, false);
     }
@@ -267,31 +277,41 @@ pub fn settings_reload() -> bool {
     super::notif_worker::apply_settings();
     super::nightlight::reload_design_pause();
     super::personal::reload();
-    super::pack::reload();
+    let pack_changed = super::pack::reload_only();
     if MODE.get() != old_mode {
         hide_native_taskbar();
     }
-    // Which program stands for a Windows app can have changed; a changed taskbar at most needs another size.
-    if !only_bar || icon_size() != old_icon {
+    if bar_geometry_changed && PANEL_OPEN.get() >= 0 {
+        // Avoid leaving an open panel anchored to the previous taskbar edge/size after a theme switch.
+        panel_close();
+    }
+    // Always sync theme/palette on Full reloads (handles `theme=system` + Windows light/dark switches too).
+    if !only_bar || THEME_PREF.get() != old_theme || lang_changed {
+        load_theme();
+        if LIGHT.get() != old_light || THEME_PREF.get() != old_theme || lang_changed {
+            menu_icons();
+        }
+    }
+    load_accent_colors();
+    // Single icon reload per settings change so rapid theme switches never flood the icon worker twice.
+    if pack_changed || !only_bar || icon_size() != old_icon {
         crate::log::timed("icons", reload_icons);
     }
-    if !only_bar || lang_changed {
+    if pack_changed || !only_bar || lang_changed {
         crate::shell::start::start_icons_invalidate();
     }
     if lang_changed {
         crate::shell::start::start_lists_invalidate();
         crate::shell::start::st_all_apps_invalidate();
     }
-    if THEME_PREF.get() != old_theme || lang_changed {
-        load_theme();
-        menu_icons();
-    }
-    load_accent_colors();
     clock_update();
     arm_clock();
     crate::log::timed("widgets", super::widgets::widgets_load);
     GLOW_DIRTY.set(true);
     crate::log::timed("layout", relayout);
+    if bar_geometry_changed {
+        app_bar_register();
+    }
     app_bar_set_pos_force();
     invalidate_pills(true, true);
     if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() {
@@ -300,7 +320,7 @@ pub fn settings_reload() -> bool {
         }
         let _ = w12_invalidate(PAN.get(), None, false);
     }
-    if lang_changed && !DESK.get().0.is_null() {
+    if !DESK.get().0.is_null() && (!only_bar || lang_changed) {
         let _ = w12_invalidate(DESK.get(), None, false);
     }
     if only_bar {
@@ -313,6 +333,7 @@ pub fn settings_reload() -> bool {
         super::cal_sync::sync_async();
     }
     super::notch::notch_ensure();
+    super::notch::notch_invalidate();
     super::livewall_host::sync();
     super::daynight::look(true);
     log("settings: settings.ini reloaded");
