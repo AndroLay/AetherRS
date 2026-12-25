@@ -987,8 +987,7 @@ pub fn reserve_h() -> i32 {
     super::barhide::space(super::core_c2::main_reserved())[0]
 }
 
-/// Returns `true` when `frame` covers (virtually) the entire `mon` — fullscreen game, video, or borderless fullscreen.
-/// Fullscreen windows are NEVER repositioned or resized by work-area updates.
+/// Returns `true` when `frame` covers (virtually) the entire `mon`.
 pub fn is_fullscreen_rect(frame: RECT, mon: RECT) -> bool {
     mon.right > mon.left
         && mon.bottom > mon.top
@@ -998,36 +997,56 @@ pub fn is_fullscreen_rect(frame: RECT, mon: RECT) -> bool {
         && frame.bottom >= mon.bottom - 2
 }
 
-/// Compute the target window rect for a maximized window on `mon` when its work area changes from `old` to `new`
-/// (or on a forced theme/bar refresh where `old == new` and the window still overlaps the reserved bar strip).
-/// Returns `None` if the window is fullscreen or already properly aligned.
-pub fn refit_maximized_rect(rc: RECT, frame: RECT, old: RECT, new: RECT, mon: RECT) -> Option<RECT> {
-    if new.right <= new.left || new.bottom <= new.top || is_fullscreen_rect(frame, mon) {
+/// Returns `true` when a window covering `mon` is a genuine fullscreen app (game, F11 browser,
+/// borderless video) rather than a normal framed maximized window (`WS_CAPTION | WS_THICKFRAME`)
+/// that expanded to the full monitor while the taskbar was set to auto-hide.
+pub fn is_fullscreen_window(style: u32, zoomed: bool, frame: RECT, mon: RECT) -> bool {
+    if !is_fullscreen_rect(frame, mon) {
+        return false;
+    }
+    let framed = (style & WS_CAPTION.0) == WS_CAPTION.0 && (style & WS_THICKFRAME.0) != 0;
+    !(zoomed && framed)
+}
+
+/// Compute the target window rect for a maximized window on `mon` when its work area changes to `new`.
+/// Uses the window's actual invisible DWM resize borders so even windows previously maximized under
+/// auto-hide (`frame == mon` or `mon - 2px`) or stuck from an earlier layout refit pixel-accurately
+/// to `new`. Returns `None` if `fullscreen` is true or the window already fits `new`.
+pub fn refit_maximized_rect(rc: RECT, frame: RECT, old: RECT, new: RECT, mon: RECT, fullscreen: bool) -> Option<RECT> {
+    if fullscreen || new.right <= new.left || new.bottom <= new.top {
         return None;
     }
-    if old != new && old.right > old.left && old.bottom > old.top {
-        let out = RECT {
-            left: new.left + (rc.left - old.left),
-            top: new.top + (rc.top - old.top),
-            right: new.right + (rc.right - old.right),
-            bottom: new.bottom + (rc.bottom - old.bottom),
-        };
-        return (out != rc).then_some(out);
-    }
-    // Even if `old == new` (e.g. after a multi-step theme switch or AppBar race), check whether the visible
-    // maximized frame still invades the reserved bar region on any edge.
     const TOL: i32 = 2;
-    let invades = (new.bottom < mon.bottom && frame.bottom > new.bottom + TOL)
+    let misaligned = old != new
+        || (frame.left - new.left).abs() > TOL
+        || (frame.top - new.top).abs() > TOL
+        || (frame.right - new.right).abs() > TOL
+        || (frame.bottom - new.bottom).abs() > TOL
+        || (new.bottom < mon.bottom && frame.bottom > new.bottom + TOL)
         || (new.top > mon.top && frame.top < new.top - TOL)
         || (new.left > mon.left && frame.left < new.left - TOL)
         || (new.right < mon.right && frame.right > new.right + TOL);
-    if !invades {
+    if !misaligned {
         return None;
     }
-    let bl = (frame.left - rc.left).clamp(0, 16);
-    let bt = (frame.top - rc.top).clamp(0, 16);
-    let br = (rc.right - frame.right).clamp(0, 16);
-    let bb = (rc.bottom - frame.bottom).clamp(0, 16);
+    // Derive invisible resize borders from DWM visible frame (fallback to `old - rc` when DWM unavailable).
+    let (bl, bt, br, bb) = if frame != rc {
+        (
+            (frame.left - rc.left).clamp(0, 16),
+            (frame.top - rc.top).clamp(0, 16),
+            (rc.right - frame.right).clamp(0, 16),
+            (rc.bottom - frame.bottom).clamp(0, 16),
+        )
+    } else if old.right > old.left && old.bottom > old.top {
+        (
+            (old.left - rc.left).clamp(0, 16),
+            (old.top - rc.top).clamp(0, 16),
+            (rc.right - old.right).clamp(0, 16),
+            (rc.bottom - old.bottom).clamp(0, 16),
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
     let out = RECT {
         left: new.left - bl,
         top: new.top - bt,
@@ -1144,11 +1163,12 @@ pub(crate) struct MonitorWindows {
     flow: Vec<FlowFit>,
 }
 
-/// A maximized window on a monitor with its rectangle and visible frame from before the work area changed.
+/// A maximized window on a monitor with its rectangle, visible frame, and Win32 style from before the work area changed.
 struct ZoomRefit {
     h: HWND,
     rc: RECT,
     frame: RECT,
+    style: u32,
 }
 
 /// Context passed to `EnumWindows` when snapshotting a specific monitor.
@@ -1187,11 +1207,11 @@ unsafe extern "system" fn mon_windows_enum(h: HWND, lp: LPARAM) -> BOOL {
         return BOOL(1);
     }
     let frame = visible_frame(h, rc);
+    let style = GetWindowLongW(h, GWL_STYLE) as u32;
     if IsZoomed(h).as_bool() {
-        ctx.zoomed.push(ZoomRefit { h, rc, frame });
+        ctx.zoomed.push(ZoomRefit { h, rc, frame, style });
         return BOOL(1);
     }
-    let style = GetWindowLongW(h, GWL_STYLE) as u32;
     let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
     // Include standard framed windows AND modern custom-titlebar apps (WS_THICKFRAME / WS_MINIMIZEBOX / WS_MAXIMIZEBOX).
     let app_like = style & WS_CAPTION.0 == WS_CAPTION.0
@@ -1222,7 +1242,8 @@ pub(crate) fn apply_monitor_windows(snap: &MonitorWindows, old: RECT, new: RECT,
         if !unsafe { window_on_monitor(z.h, hmon) && IsZoomed(z.h).as_bool() } {
             continue;
         }
-        if let Some(out) = refit_maximized_rect(z.rc, z.frame, old, new, snap.mon) {
+        let fs = is_fullscreen_window(z.style, true, z.frame, snap.mon);
+        if let Some(out) = refit_maximized_rect(z.rc, z.frame, old, new, snap.mon, fs) {
             let _ = unsafe {
                 SetWindowPos(
                     z.h,

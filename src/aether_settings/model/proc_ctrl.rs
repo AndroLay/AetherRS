@@ -1592,6 +1592,19 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
             if explorer_taskbar_ready() {
                 break;
             }
+            // If explorer.exe is already starting (e.g. launched by aetherboot.exe), wait for its
+            // taskbar instead of spawning a second explorer.exe that opens a stray File Explorer window.
+            if is_process_running("explorer.exe") {
+                for _ in 0..25 {
+                    std::thread::sleep(std::time::Duration::from_millis(160));
+                    if explorer_taskbar_ready() {
+                        break;
+                    }
+                }
+                if explorer_taskbar_ready() {
+                    break;
+                }
+            }
             let exp_path = std::env::var("SystemRoot")
                 .map(|r| PathBuf::from(r).join("explorer.exe"))
                 .ok()

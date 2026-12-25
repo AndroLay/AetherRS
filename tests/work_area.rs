@@ -1,8 +1,9 @@
 //! Pure geometry checks for V3 work-area & window refit on theme switch, bar edge change,
 //! auto-hide toggle, DPI/resolution change, multi-monitor, and fullscreen preservation.
 
-use aether_rs::shell::core_c3::{is_fullscreen_rect, refit_maximized_rect, refit_restored_frame};
+use aether_rs::shell::core_c3::{is_fullscreen_rect, is_fullscreen_window, refit_maximized_rect, refit_restored_frame};
 use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::{WS_OVERLAPPEDWINDOW, WS_POPUP};
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT { left, top, right, bottom }
@@ -54,8 +55,11 @@ fn fullscreen_windows_are_never_touched() {
     let old = r(0, 0, 1920, 1080);
     let new = r(0, 0, 1920, 1006);
     assert!(is_fullscreen_rect(fs, mon));
+    assert!(is_fullscreen_window(WS_POPUP.0, false, fs, mon), "borderless fullscreen game");
+    assert!(is_fullscreen_window(WS_POPUP.0, true, fs, mon), "F11 fullscreen without caption/thickframe");
+    assert!(!is_fullscreen_window(WS_OVERLAPPEDWINDOW.0, true, fs, mon), "maximized normal app under auto-hide");
     assert_eq!(refit_restored_frame(fs, old, new, mon, true), None);
-    assert_eq!(refit_maximized_rect(fs, fs, old, new, mon), None);
+    assert_eq!(refit_maximized_rect(fs, fs, old, new, mon, true), None);
 }
 
 #[test]
@@ -66,17 +70,22 @@ fn maximized_window_refits_on_work_area_change_and_forced_repair() {
     // Typical Win32 maximized window with 8 px invisible resize border on every side.
     let rc = r(-8, -8, 1928, 1048);
     let frame = r(0, 0, 1920, 1040);
-    let out = refit_maximized_rect(rc, frame, old, new, mon).expect("maximized must shrink to new work area");
+    let out = refit_maximized_rect(rc, frame, old, new, mon, false).expect("maximized must shrink to new work area");
     assert_eq!(out, r(-8, -8, 1928, 1012));
 
-    // Forced repair when `old == new` but a maximized window is still stuck covering the bottom dock!
-    let stuck_rc = r(-8, -8, 1928, 1088);
-    let stuck_frame = r(0, 0, 1920, 1080); // note: 1080 > 1004, but wait: stuck_frame == mon is fullscreen!
-    // Typical stuck maximized window covering dock (e.g. 1040 > 1004, not fullscreen 1080):
+    // Maximized window coming out of auto-hide (`frame == mon` or `mon - 2px`) MUST refit to new work area!
+    let autohide_rc = r(-8, -8, 1928, 1088);
+    let autohide_frame = r(0, 0, 1920, 1080);
+    let split_new = r(0, 48, 1920, 1004);
+    let out_ah = refit_maximized_rect(autohide_rc, autohide_frame, mon, split_new, mon, false)
+        .expect("maximized app from auto-hide must shrink between top bar and dock");
+    assert_eq!(out_ah, r(-8, 40, 1928, 1012));
+
+    // True fullscreen stays untouched; stuck maximized window covering dock gets repaired even when `old == new`.
+    assert_eq!(refit_maximized_rect(autohide_rc, autohide_frame, new, new, mon, true), None, "true fullscreen stays untouched");
     let stuck_rc2 = r(-8, -8, 1928, 1048);
     let stuck_frame2 = r(0, 0, 1920, 1040);
-    assert_eq!(refit_maximized_rect(stuck_rc, stuck_frame, new, new, mon), None, "true fullscreen stays untouched");
-    let repaired = refit_maximized_rect(stuck_rc2, stuck_frame2, new, new, mon).expect("stuck maximized repaired");
+    let repaired = refit_maximized_rect(stuck_rc2, stuck_frame2, new, new, mon, false).expect("stuck maximized repaired");
     assert_eq!(repaired, r(-8, -8, 1928, 1012));
 }
 

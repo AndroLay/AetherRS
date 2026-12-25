@@ -1649,7 +1649,7 @@ fn notch_render() {
     if !NT_SHOWN.get() {
         return;
     }
-    if NT_STATE.get() == NT_IDLE && NT_T.get() >= 1.0 {
+    if NT_STATE.get() == NT_IDLE && !nt_always() && NT_T.get() >= 1.0 {
         return; // hidden: clock/theme changes need no drawing
     }
     let Some(rt) = RT.borrow().as_ref().cloned() else {
