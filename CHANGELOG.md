@@ -9,7 +9,9 @@ All notable changes to **AetherRS** are documented in this file.
 - **Guide** in Settings: how things are done, in one sentence each, with a click to the right place.
 - **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
 - **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
-- **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows classic*, *Top bar and dock*, and *Game*.
+- **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows 7 style* (light glass), *Windows classic*, *Top bar and dock*, and *Game*.
+- **Keep the shape of your taskbar** and still use the colors of a theme: AetherRS asks when the two differ, and remembers your answer if you like.
+- **A look with its own icons and pointers is saved in one file**, ready for another PC or for others.
 - **Day and night**: light and dark, or a theme for each, by the clock or by the sun. Windows and its apps can follow.
 - **A theme with missing parts says so**: what is gone, what that changes, and what is used instead. Icons and pointers can be brought back.
 - **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.

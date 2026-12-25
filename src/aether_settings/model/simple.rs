@@ -19,7 +19,7 @@ const RULES: &[(&str, Show)] = &[
     ])),
     ("background", Only(&["Background", "Pictures", "Choose another picture", "Picture fit", "Solid color", "Slideshow folder", "Live wallpaper", "What it shows", "Choose a video"])),
     ("themes", Except(&[
-        "Colors and effects", "Taskbar", "Notch", "Widgets and window gaps", "Background", "Icons and pointers", "Include my wallpaper", "Themes folder",
+        "Colors and effects", "Shape of the taskbar", "Colors of the taskbar", "Ask before the taskbar changes its shape", "Notch", "Widgets and window gaps", "Background", "Icons and pointers", "Include my wallpaper", "Themes folder",
     ])),
     ("dock", Only(&["Arrange the taskbar", "Style", "Position", "Hide the taskbar", "Thickness", "Color", "Custom color", "Opacity"])),
     ("notch", Only(&["Notch", "Volume, brightness, and battery", "Open from the top edge", "Shape", "Show media by itself", "Show notifications", "Show downloads"])),

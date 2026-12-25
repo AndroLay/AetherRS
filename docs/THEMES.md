@@ -8,11 +8,16 @@ never start a program or change how Windows works.
 
 1. Set everything as you like it in **Settings > Appearance**, **Taskbar**, **Notch**, and **Widgets**.
 2. Open **Settings > Themes** and choose **Save my look**. You decide whether your wallpaper is included.
-3. The file is in `%LOCALAPPDATA%\AetherRS\themes`. Give it to somebody, or choose **Open a theme
+3. If you use icons or pointers of a theme, they are saved with it in one `.aetherpack` file, together with the notes about
+   who made them. Look into its `license.txt` before you pass it on.
+4. The file is in `%LOCALAPPDATA%\AetherRS\themes`. Give it to somebody, or choose **Open a theme
    file** for theirs.
 
-**What a theme changes** on the same page leaves parts out: use a theme only for its colors, or keep your taskbar. The
-look from before is always there as **Previous look**.
+**Shape and colors of the taskbar are two things.** A theme brings the shape it looks best with: a dock, a full bar, a bar
+above and a dock below, or groups. If yours is another one, AetherRS asks whether to use the whole theme or keep your
+shape; the colors, glass, and corners of the theme suit every shape. You can also change the shape afterwards.
+
+**What a theme changes** on the same page leaves other parts out. The look from before is always there as **Previous look**.
 
 **Day and night.** Settings > Appearance > Change by day and night switches between light and dark, or between two themes,
 by the clock or by the sun.

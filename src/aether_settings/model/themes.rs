@@ -100,12 +100,16 @@ fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
 /// Parts of a look that can be left out when a theme is used: key in `[themes]`, title, what it is.
 const PARTS: &[(&str, &str, &str)] = &[
     ("p_colors", "Colors and effects", "Dark or light, accent color, corners, glass, animations, and File Explorer"),
-    ("p_bar", "Taskbar", "Its shape and place, what is on it, and Alt+Tab"),
+    (SHAPE, "Shape of the taskbar", "Dock or full bar, where it is, what is on it, and Alt+Tab"),
+    ("p_barlook", "Colors of the taskbar", "Its color, glass, and corners. They suit every shape"),
     ("p_notch", "Notch", "Whether there is one, its shape and colors"),
     ("p_desktop", "Widgets and window gaps", "Which widgets there are and where"),
     ("p_background", "Background", "The wallpaper, when the theme has one"),
     ("p_icons", "Icons and pointers", "When the theme has its own"),
 ];
+
+/// The part of a theme most people have made their own already.
+const SHAPE: &str = "p_bar";
 
 fn part_of(sec: &str, key: &str) -> &'static str {
     match (sec, key) {
@@ -113,7 +117,8 @@ fn part_of(sec: &str, key: &str) -> &'static str {
         ("windows", _) | (_, "widgets") => "p_desktop",
         ("files", _) | (_, "theme" | "accent" | "glass" | "animpreset" | "corners") => "p_colors",
         (_, k) if k.starts_with("notch") || k == "notifstyle" => "p_notch",
-        _ => "p_bar",
+        (_, k) if k.starts_with("tb") || k == "barcorners" => "p_barlook",
+        _ => SHAPE,
     }
 }
 
@@ -158,6 +163,12 @@ fn built_in() -> Vec<Theme> {
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "0"), ("shell", "tbopacity", "82"),
             ("shell", "corners", "60"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
             ("shell", "notifstyle", "1"), ("shell", "kbdlang", "1"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
+        ]),
+        th("Windows 7 style", "Light glass, icons on the left, and no notch", &[
+            ("shell", "theme", "light"), ("shell", "accent", "3B82F6"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "1"),
+            ("shell", "corners", "35"), ("shell", "glass", "1"), ("shell", "animpreset", "quality"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "BCD4EE"),
+            ("shell", "tbopacity", "58"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"), ("shell", "taskview", "0"),
+            ("shell", "search", "0"), ("shell", "notifstyle", "1"), ("files", "surface", "glass"), ("files", "opacity", "88"), ("shell", "bardesktop", "1"),
         ]),
         th("Windows classic", "Square, solid, and with the names of apps", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "iconsleft", "1"), ("shell", "applabels", "1"), ("shell", "corners", "0"),
@@ -382,6 +393,7 @@ pub fn theme_items() -> Vec<Item> {
     for (key, title, what) in PARTS {
         v.push(t("themes", key, title, what, true).i('\u{E73E}').g("What a theme changes"));
     }
+    v.push(t("themes", "askbar", "Ask before the taskbar changes its shape", "You choose each time whether your own stays", true).i('\u{E90E}').g("What a theme changes"));
     v.push(act(Act::SaveTheme, "Save my look", "Keeps your colors, taskbar, notch, widgets, and effects as a theme, also to give to others").i('\u{E74E}').g("Save and share"));
     v.push(t("themes", "picture", "Include my wallpaper", "Anyone you give the theme to gets your picture too", false).i('\u{EB9F}').g("Save and share"));
     v.push(act(Act::OpenTheme, "Open a theme file", "A theme can only change the look, nothing else").i('\u{E8E5}').g("Save and share"));
@@ -404,7 +416,10 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
         Some(p) if th.pack.is_some() || th.lost_pack.is_some() => load(p).unwrap_or(th),
         _ => th,
     };
-    let on = |part: &str| store.get("themes", part).as_deref() != Some("0");
+    // "Previous look" brings everything back, whatever a theme may change.
+    let back = th.name == PREVIOUS;
+    let Some(keep_shape) = (if back { Some(false) } else { ask_about_shape(store, &th) }) else { return Ok(String::new()) };
+    let on = |part: &str| back || !(keep_shape && part == SHAPE) && store.get("themes", part).as_deref() != Some("0");
     let before = current(store, PREVIOUS, th.picture.is_some() && on("p_background"));
     let _ = std::fs::create_dir_all(folder());
     if std::fs::write(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before)).is_err() {
@@ -420,6 +435,44 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
         return Err(format!("Could not write {}", store.ini.display()));
     }
     Ok(format!("Theme: {}", th.name))
+}
+
+/// A theme brings the shape of the taskbar it looks best with. Somebody who arranged their own may keep it: the colors
+/// suit every shape. Some(true) = keep it, None = the theme is not used after all.
+fn ask_about_shape(store: &Store, th: &Theme) -> Option<bool> {
+    if store.get("themes", SHAPE).as_deref() == Some("0") || store.get("themes", "askbar").as_deref() == Some("0") {
+        return Some(false); // decided earlier; `SHAPE` says how
+    }
+    let all = pages();
+    let value = |s: &str, k: &str, v: Option<String>| v.or_else(|| usual(&all, s, k)).unwrap_or_default();
+    let differs = ["mode", "barpos", "barhide", "bar2", "iconsleft", "baralign", "barorder"].into_iter().any(|k| {
+        let new = th.values.iter().find(|x| x.0 == "shell" && x.1 == k).map(|x| x.2.clone());
+        (new.is_some() || th.whole) && value("shell", k, new) != value("shell", k, store.get("shell", k))
+    });
+    if !differs {
+        return Some(false);
+    }
+    let tr = crate::lang::tr;
+    let link = |a: &str, b: &str| format!("{}\n{}", tr(a), tr(b));
+    let (pressed, always) = crate::to_windows::dialog(
+        &tr("Change the shape of the taskbar too?"),
+        &tr("This theme has a taskbar of its own. Its colors and everything else are used either way."),
+        &[
+            (100, link("Use the whole theme", "The taskbar looks as it was meant for this theme")),
+            (101, link("Keep the shape of my taskbar", "It stays where it is, with the same things on it")),
+        ],
+        Some(&tr("Do not ask again")),
+    );
+    let keep = match pressed {
+        100 => false,
+        101 => true,
+        _ => return None,
+    };
+    if always {
+        store.set("themes", "askbar", Some("0"));
+        store.set("themes", SHAPE, Some(if keep { "0" } else { "1" }));
+    }
+    Some(keep)
 }
 
 /// Writes a look, all in one go; the shell reads it once afterwards, so nothing is half changed. `on`: which parts.
@@ -566,11 +619,27 @@ fn use_picture_of(th: &Theme) {
 
 pub fn save_theme(store: &Store) -> Result<String, String> {
     let _ = std::fs::create_dir_all(folder());
-    let Some(p) = super::win_bg::theme_dialog(true, &folder()) else { return Ok(String::new()) };
+    // With icons or pointers of its own the look is a pack: everything in one file, also for others.
+    let pack = store.get("shell", "pack").and_then(|n| crate::themepack::folder_of(&folder(), n.trim()));
+    let Some(p) = super::win_bg::theme_dialog(true, pack.is_some(), &folder()) else { return Ok(String::new()) };
     let name = clean(&p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-    let th = current(store, &name, store.get("themes", "picture").as_deref() == Some("1"));
-    std::fs::write(&p, write(&th)).map_err(|_| "The theme could not be saved there".to_string())?;
-    Ok(format!("Theme saved: {name}"))
+    let mut th = current(store, &name, store.get("themes", "picture").as_deref() == Some("1"));
+    let failed = |_| "The theme could not be saved there".to_string();
+    let Some(from) = pack else {
+        std::fs::write(&p, write(&th)).map_err(failed)?;
+        return Ok(format!("Theme saved: {name}"));
+    };
+    let picture = th.picture.take();
+    th.pack = None; // the pack is this file itself
+    let file = crate::themepack::write(&write(&th), &from, picture.as_ref().map(|(e, b)| (*e, b.as_slice()))).map_err(failed)?;
+    std::fs::write(&p, &file).map_err(failed)?;
+    // Beside the other themes too, as if it had been opened.
+    let read = crate::themepack::read(&file)?;
+    let own = file_name(&name);
+    crate::themepack::install(&read, &folder().join(&own)).map_err(failed)?;
+    let _ = std::fs::create_dir_all(folder().join(".packs"));
+    let _ = std::fs::write(kept_pack(&own), &file);
+    Ok(format!("Theme saved with its icons and pointers: {name}"))
 }
 
 /// Copies the file to the themes folder and uses it.
@@ -594,7 +663,7 @@ fn open_pack(store: &Store, p: &Path) -> Result<String, String> {
 
 pub fn open_theme(store: &Store) -> Result<String, String> {
     let _ = std::fs::create_dir_all(folder());
-    let Some(p) = super::win_bg::theme_dialog(false, &folder()) else { return Ok(String::new()) };
+    let Some(p) = super::win_bg::theme_dialog(false, false, &folder()) else { return Ok(String::new()) };
     if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(crate::themepack::EXTENSION)) {
         return open_pack(store, &p);
     }

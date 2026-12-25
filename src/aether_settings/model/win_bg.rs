@@ -250,17 +250,17 @@ pub(super) fn current_picture() -> Option<String> {
 }
 
 /// Windows' file dialog for a theme; `None` when it was closed.
-pub(super) fn theme_dialog(save: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(super) fn theme_dialog(save: bool, pack: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use windows::core::{w, Interface};
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
-    let filt = [COMDLG_FILTERSPEC { pszName: w!("AetherRS theme"), pszSpec: if save { w!("*.aethertheme") } else { w!("*.aethertheme;*.aetherpack") } }];
+    let filt = [COMDLG_FILTERSPEC { pszName: w!("AetherRS theme"), pszSpec: match (save, pack) { (true, false) => w!("*.aethertheme"), (true, true) => w!("*.aetherpack"), _ => w!("*.aethertheme;*.aetherpack") } }];
     // SAFETY: plain COM calls on the UI thread; the returned text is copied and freed once.
     unsafe {
         let dlg: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
         dlg.SetFileTypes(&filt).ok()?;
-        let _ = dlg.SetDefaultExtension(w!("aethertheme"));
+        let _ = dlg.SetDefaultExtension(if pack { w!("aetherpack") } else { w!("aethertheme") });
         if save {
             let d = crate::wide::to_wide_z(&dir.to_string_lossy());
             if let Ok(it) = SHCreateItemFromParsingName::<_, _, IShellItem>(crate::wide::pcw(&d), None) {

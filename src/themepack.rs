@@ -175,6 +175,70 @@ pub fn read(zip: &[u8]) -> Result<Pack, String> {
     if p.look.is_empty() { Err("This file is not an AetherRS theme".into()) } else { Ok(p) }
 }
 
+/// A pack made from a look and the folder of the pack that is in use, with its notes about who made it. Pictures are
+/// packed already, so the files are only put one after the other.
+pub fn write(look: &str, from: &Path, picture: Option<(&str, &[u8])>) -> std::io::Result<Vec<u8>> {
+    let mut files: Vec<(String, Vec<u8>)> = vec![(LOOK_FILE.into(), look.as_bytes().to_vec())];
+    if let Some((end, b)) = picture {
+        files.push((format!("wallpaper.{end}"), b.to_vec()));
+    }
+    for dir in ["", ICONS, CURSORS] {
+        let mut names: Vec<PathBuf> = std::fs::read_dir(from.join(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        names.sort();
+        for p in names {
+            let file = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = if dir.is_empty() { file } else { format!("{dir}/{file}") };
+            // The look is the one of now, and a wallpaper is only given away when the user wants that.
+            let Some((sort, _)) = place(&name).filter(|s| !matches!(s.0, Sort::Look | Sort::Wallpaper)) else { continue };
+            let b = std::fs::read(&p)?;
+            if fine(sort, &name.to_lowercase(), &b) {
+                files.push((name, b));
+            }
+        }
+    }
+    zip(&files)
+}
+
+/// A ZIP file with everything as it is.
+fn zip(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
+    let table: [u32; 256] = std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+    let sum = |b: &[u8]| !b.iter().fold(!0u32, |c, x| c >> 8 ^ table[((c ^ u32::from(*x)) & 0xFF) as usize]);
+    let too_large = || std::io::Error::other("too large for a theme");
+    let (mut out, mut list) = (Vec::new(), Vec::new());
+    for (name, b) in files {
+        let at = u32::try_from(out.len()).map_err(|_| too_large())?;
+        let size = u32::try_from(b.len()).map_err(|_| too_large())?;
+        // Version, names in UTF-8, stored, 1 January 1980, checksum, both sizes, length of the name, nothing extra.
+        let mut head = Vec::new();
+        for n in [20u16, 0x0800, 0, 0, 0x0021] {
+            head.extend(n.to_le_bytes());
+        }
+        for n in [sum(b), size, size] {
+            head.extend(n.to_le_bytes());
+        }
+        head.extend((name.len() as u16).to_le_bytes());
+        head.extend([0, 0]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&head);
+        out.extend(name.as_bytes());
+        out.extend(b);
+        list.extend(b"PK\x01\x02\x14\x00");
+        list.extend(&head);
+        list.extend([0u8; 10]); // no comment, first disk, no attributes
+        list.extend(at.to_le_bytes());
+        list.extend(name.as_bytes());
+    }
+    let (at, size, n) = (u32::try_from(out.len()).map_err(|_| too_large())?, list.len() as u32, files.len() as u16);
+    out.extend(list);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend(n.to_le_bytes());
+    out.extend(n.to_le_bytes());
+    out.extend(size.to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    Ok(out)
+}
+
 /// Put a pack into its folder; what was there of an earlier version goes.
 pub fn install(p: &Pack, to: &Path) -> std::io::Result<()> {
     for old in [ICONS, CURSORS] {
