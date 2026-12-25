@@ -976,9 +976,7 @@ pub fn give_auto_hide_back(tray: HWND) {
     let mut ab = new_appbar(tray);
     let flag: u32 = if orig != 0 { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP };
     ab.lParam = LPARAM(flag as isize);
-    unsafe {
-        SHAppBarMessage(ABM_SETSTATE, &mut ab);
-    }
+    explorer_appbar_msg(ABM_SETSTATE, &mut ab);
     ORIG_AUTO_HIDE.set(-1);
     let _ = ini_delete("state", "OrigAutoHide");
 }
@@ -1369,13 +1367,45 @@ unsafe extern "system" fn appbar_proxy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPA
     DefWindowProcW(h, m, wp, lp)
 }
 
+/// Send `SHAppBarMessage` directly to Windows Explorer's `Shell_TrayWnd`, temporarily lowering
+/// AetherRS's topmost `TRAY_HOST` (`Shell_TrayWnd`) below Explorer so `shell32.dll` resolves
+/// Explorer's real HWND & PID for `SHAllocShared` instead of routing back into our own `tray_host_proc`.
+fn explorer_appbar_msg(msg: u32, ab: &mut APPBARDATA) -> usize {
+    let host = TRAY_HOST.get();
+    let lowered = !host.0.is_null() && !tray_wnd().0.is_null();
+    if lowered {
+        let _ = unsafe {
+            SetWindowPos(
+                host,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
+    }
+    let res = unsafe { SHAppBarMessage(msg, ab) };
+    if lowered {
+        let _ = unsafe {
+            SetWindowPos(
+                host,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
+    }
+    res
+}
+
 fn app_bar_proxy_create() -> HWND {
     use std::sync::Once;
-    use windows::Win32::Foundation::COLORREF;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        RegisterClassExW, SetLayeredWindowAttributes, LWA_ALPHA, WNDCLASSEXW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{RegisterClassExW, WNDCLASSEXW};
     static REG: Once = Once::new();
     REG.call_once(|| {
         let wc = WNDCLASSEXW {
@@ -1389,9 +1419,9 @@ fn app_bar_proxy_create() -> HWND {
             let _ = RegisterClassExW(&wc);
         }
     });
-    let h = unsafe {
+    unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW,
             w!("AetherRSAppBarProxy"),
             PCWSTR::null(),
             WS_POPUP,
@@ -1405,11 +1435,7 @@ fn app_bar_proxy_create() -> HWND {
             None,
         )
     }
-    .unwrap_or_default();
-    if !h.0.is_null() {
-        let _ = unsafe { SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA) };
-    }
-    h
+    .unwrap_or_default()
 }
 
 fn app_bar_main_ensure() -> HWND {
@@ -1436,40 +1462,15 @@ fn app_bar_ensure_edge(edge: u32) {
             hWnd: h,
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
+        explorer_appbar_msg(ABM_REMOVE, &mut ab);
         ab.uCallbackMessage = WM_APPBAR;
-        let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } != 0;
+        let ok = explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
         AB_REG.set(ok);
         AB_LAST_RC.set(RECT::default());
         crate::log::log(&format!("AppBar: edge switch {} -> {} ABM_NEW ok={}", prev, edge, ok));
     }
     if AB_REG.get() {
         AB_LAST_EDGE.set(edge);
-    }
-}
-
-/// Sync a click-through transparent AppBar proxy window's rect & visibility to `rc` so Windows 11
-/// Explorer's AppBar manager honors its reserved work-area strip on every edge.
-fn app_bar_sync_hwnd_rect(h: HWND, rc: RECT) {
-    if h.0.is_null() {
-        return;
-    }
-    let w = (rc.right - rc.left).max(0);
-    let ht = (rc.bottom - rc.top).max(0);
-    if w > 0 && ht > 0 {
-        let _ = unsafe {
-            SetWindowPos(
-                h,
-                None,
-                rc.left,
-                rc.top,
-                w,
-                ht,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
-            )
-        };
-    } else {
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
     }
 }
 
@@ -1491,10 +1492,7 @@ fn app_bar_extra_remove() {
             hWnd: h,
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
-    }
-    if !h.0.is_null() {
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+        explorer_appbar_msg(ABM_REMOVE, &mut ab);
     }
     AB_EXTRA_REG.set(false);
     AB_EXTRA_LAST_RC.set(RECT::default());
@@ -1516,7 +1514,7 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
             hWnd: h,
             ..Default::default()
         };
-        if unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } == 0 {
+        if explorer_appbar_msg(ABM_NEW, &mut ab) == 0 {
             return false;
         }
         AB_EXTRA_REG.set(true);
@@ -1533,14 +1531,12 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
         rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
         ..Default::default()
     };
-    unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+    explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
     let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
     let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
     if !unsafe { EqualRect(&AB_EXTRA_LAST_RC.get(), &want) }.as_bool() {
         ab.rc = want;
-        app_bar_sync_hwnd_rect(h, want);
-        unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-        app_bar_sync_hwnd_rect(h, ab.rc);
+        explorer_appbar_msg(ABM_SETPOS, &mut ab);
         AB_EXTRA_LAST_RC.set(want);
         crate::log::log(&format!(
             "AppBar extra: SETPOS bottom top={} bottom={} (result {}..{})",
@@ -1697,7 +1693,7 @@ fn app_bar_set_pos_ex(force: bool) {
             },
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         if left > 0 {
             ab.rc.right = ab.rc.left + left;
         } else {
@@ -1705,9 +1701,7 @@ fn app_bar_set_pos_ex(force: bool) {
         }
         let rc = ab.rc;
         if rc != AB_LAST_RC.get() {
-            app_bar_sync_hwnd_rect(main_ab, rc);
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-            app_bar_sync_hwnd_rect(main_ab, ab.rc);
+            explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(rc);
             updated = true;
         }
@@ -1723,13 +1717,11 @@ fn app_bar_set_pos_ex(force: bool) {
             rc: RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over },
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         ab.rc.bottom = ab.rc.top + over;
         let rc = ab.rc;
         if !unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
-            app_bar_sync_hwnd_rect(main_ab, rc);
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-            app_bar_sync_hwnd_rect(main_ab, ab.rc);
+            explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(rc);
             updated = true;
             crate::log::log(&format!(
@@ -1760,16 +1752,14 @@ fn app_bar_set_pos_ex(force: bool) {
             rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         let shift = (sh - ab.rc.bottom).max(0);
         let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
         let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
         let last = AB_LAST_RC.get();
         if !unsafe { EqualRect(&last, &want) }.as_bool() {
             ab.rc = want;
-            app_bar_sync_hwnd_rect(main_ab, want);
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-            app_bar_sync_hwnd_rect(main_ab, ab.rc);
+            explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(want);
             updated = true;
             crate::log::log(&format!(
@@ -1866,7 +1856,7 @@ pub fn app_bar_register() {
             uCallbackMessage: WM_APPBAR,
             ..Default::default()
         };
-        let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } != 0;
+        let ok = explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
         AB_REG.set(ok);
         AB_LAST_RC.set(RECT::default());
         AB_LAST_EDGE.set(u32::MAX);
@@ -1889,13 +1879,10 @@ pub fn app_bar_remove() {
             hWnd: h,
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
+        explorer_appbar_msg(ABM_REMOVE, &mut ab);
         AB_REG.set(false);
         AB_LAST_RC.set(RECT::default());
         AB_LAST_EDGE.set(u32::MAX);
-    }
-    if !h.0.is_null() {
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
     }
     // The work area may have been reserved through SPI_SETWORKAREA (app_bar_set_pos); give it back at the end.
     shell_work_area(false);
