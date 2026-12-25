@@ -6,6 +6,7 @@
 
 pub mod clock;
 pub mod gallery;
+pub mod net_info;
 pub mod notch_editor;
 pub mod perf_stats;
 pub mod power;

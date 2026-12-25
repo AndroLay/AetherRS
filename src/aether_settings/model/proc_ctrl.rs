@@ -574,7 +574,54 @@ pub fn run_action(a: Act) -> String {
         | Act::NotchPageRename
         | Act::NotchPageAdd
         | Act::NotchPageRemove
-        | Act::InstallAppWinget => String::new(),
+        | Act::InstallAppWinget
+        | Act::NetForgetWifi
+        | Act::HotspotConfig
+        | Act::ProxySetScript
+        | Act::ProxySetManual
+        | Act::ProxySetBypass => String::new(),
+        Act::NetInfo(kind) => match kind {
+            0 => {
+                super::net_info::refresh_async(true);
+                "Refreshing Wi-Fi status\u{2026}".into()
+            }
+            1 => {
+                open("ms-settings:network-ethernet");
+                "Opened Ethernet settings".into()
+            }
+            2 => {
+                open("ms-settings:network-airplanemode");
+                "Opened Flight Mode settings".into()
+            }
+            3 => {
+                open("rasphone.exe");
+                "Opened Dial-up connections".into()
+            }
+            _ => {
+                super::net_info::refresh_async(true);
+                "Refreshed network configuration".into()
+            }
+        },
+        Act::HotspotQr => match super::net_info::generate_hotspot_qr_png() {
+            Ok(path) => {
+                let photos = dir.join("aetherphotos.exe");
+                if photos.is_file() {
+                    let _ = std::process::Command::new(photos).arg(&path).spawn();
+                } else {
+                    open(&path.to_string_lossy());
+                }
+                "Generated Mobile Hotspot Wi-Fi QR code".into()
+            }
+            Err(e) => e,
+        },
+        Act::ProxyToggleAuto => {
+            let cur = super::net_info::snapshot().proxy_auto_detect;
+            super::net_info::set_proxy_auto_detect(!cur)
+        }
+        Act::ProxyToggleManual => {
+            let cur = super::net_info::snapshot().proxy_manual_on;
+            super::net_info::set_proxy_manual(!cur, None, None)
+        }
         Act::NotchPreview => {
             if super::notch_editor::trigger_live_preview() {
                 "Toggled live Notch preview on screen".into()

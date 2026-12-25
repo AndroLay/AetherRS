@@ -981,6 +981,87 @@ impl App {
                     }
                 }
             }
+            model::Act::NetForgetWifi => {
+                let profiles = model::net_info::snapshot().wifi_known;
+                if profiles.is_empty() {
+                    self.set_status("No saved Wi-Fi network profiles found".into(), true);
+                    return;
+                }
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                for (i, p) in profiles.iter().enumerate() {
+                    let w = crate::wide::to_wide_z(&format!("Forget {p}"));
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING, 1 + i, crate::wide::pcw(&w)) };
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                let _ = unsafe { DestroyMenu(menu) };
+                if let Some(p) = cmd.checked_sub(1).and_then(|i| profiles.get(i)) {
+                    match model::net_info::forget_wifi_profile(p) {
+                        Ok(msg) => self.set_status(msg, true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+            }
+            model::Act::HotspotConfig => {
+                let h = crate::shell::qs_link::hotspot();
+                let Some(ssid) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Mobile Hotspot network name",
+                    "Enter Wi-Fi hotspot SSID (1–32 characters):",
+                    &h.name,
+                ) else {
+                    return;
+                };
+                let Some(pass) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Mobile Hotspot password",
+                    "Enter Wi-Fi hotspot password (8–63 characters):",
+                    &h.password,
+                ) else {
+                    return;
+                };
+                crate::shell::qs_link::hotspot_name(ssid, pass);
+                self.set_status("Updating Mobile Hotspot credentials\u{2026}".into(), true);
+            }
+            model::Act::ProxySetScript => {
+                let cur = model::net_info::snapshot().proxy_script;
+                if let Some(url) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Proxy setup script",
+                    "Enter PAC script URL (leave empty to clear):",
+                    &cur,
+                ) {
+                    let msg = model::net_info::set_proxy_script(&url);
+                    self.set_status(msg, true);
+                }
+            }
+            model::Act::ProxySetManual => {
+                let cur = model::net_info::snapshot().proxy_server;
+                if let Some(srv) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Manual proxy server",
+                    "Enter proxy address and port (e.g. 127.0.0.1:8080):",
+                    &cur,
+                ) {
+                    let on = !srv.trim().is_empty();
+                    let msg = model::net_info::set_proxy_manual(on, Some(&srv), None);
+                    self.set_status(msg, true);
+                }
+            }
+            model::Act::ProxySetBypass => {
+                let cur = model::net_info::snapshot().proxy_bypass;
+                if let Some(list) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Proxy bypass list",
+                    "Semicolon-separated hosts to bypass proxy (e.g. localhost;127.0.0.1;<local>):",
+                    &cur,
+                ) {
+                    let on = model::net_info::snapshot().proxy_manual_on;
+                    let msg = model::net_info::set_proxy_manual(on, None, Some(&list));
+                    self.set_status(msg, true);
+                }
+            }
             model::Act::InstallAppWinget => {
                 if let Some(pkg) = crate::app_frame::prompt_text(
                     self.h,
@@ -1709,6 +1790,10 @@ impl App {
                     model::storage::scan_async();
                 }
             }
+            "network" => {
+                model::net_info::refresh_async(true);
+                crate::shell::qs_link::hotspot_refresh();
+            }
             model::setup::PAGE => self.setup_opened(),
             _ => self.thumbs.forget(),
         }
@@ -2000,7 +2085,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3770,6 +3855,46 @@ impl App {
                     it.desc.to_string()
                 }
             },
+            Kind::Action(model::Act::NetInfo(k)) => {
+                let s = model::net_info::snapshot();
+                match k {
+                    0 => s.wifi_summary,
+                    1 => format!("{} \u{00B7} {}", s.ethernet_summary, s.ethernet_details),
+                    2 => match s.flight_mode {
+                        Some(true) => "On \u{2014} Wireless radios disabled (click to manage in Windows Settings)".into(),
+                        Some(false) => "Off \u{2014} Normal wireless operation (click to toggle in Windows Settings)".into(),
+                        None => "Status unavailable on this PC (click to open Windows Flight Mode)".into(),
+                    },
+                    3 => {
+                        if s.dialup_profiles.is_empty() {
+                            "No dial-up connections configured (click to open Dial-up)".into()
+                        } else {
+                            format!("{} profile(s): {}", s.dialup_profiles.len(), s.dialup_profiles.join(", "))
+                        }
+                    }
+                    _ => model::net_info::proxy_summary(&s),
+                }
+            }
+            Kind::Action(model::Act::HotspotConfig) => model::net_info::hotspot_summary(),
+            Kind::Action(model::Act::ProxyToggleAuto) => {
+                if model::net_info::snapshot().proxy_auto_detect { "On — WPAD automatic detection enabled".into() } else { "Off".into() }
+            }
+            Kind::Action(model::Act::ProxySetScript) => {
+                let u = model::net_info::snapshot().proxy_script;
+                if u.is_empty() { "Not configured (click to set a PAC script URL)".into() } else { u }
+            }
+            Kind::Action(model::Act::ProxyToggleManual) => {
+                let s = model::net_info::snapshot();
+                if s.proxy_manual_on {
+                    if s.proxy_server.is_empty() { "On (no server address set)".into() } else { format!("On — {}", s.proxy_server) }
+                } else {
+                    "Off".into()
+                }
+            }
+            Kind::Action(model::Act::ProxySetBypass) => {
+                let b = model::net_info::snapshot().proxy_bypass;
+                if b.is_empty() { "None (click to add exceptions)".into() } else { b }
+            }
             Kind::Action(model::Act::NotchPageReorder) => model::notch_editor::pages_summary(&self.store),
             Kind::Action(model::Act::NotchEditCancel) if model::notch_editor::is_editing() => {
                 "Preview snapshot active — restores your previous Notch configuration safely".into()
@@ -5136,7 +5261,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         let pid = a.pages[a.page].id;
                         // Wi-Fi, Bluetooth, and sound are read in the background, which repaints when they change
                         match pid {
-                            "network" => drop(model::quick_state(model::LiveSwitch::Wifi)),
+                            "network" => {
+                                static LAST_NET_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                let _ = model::quick_state(model::LiveSwitch::Wifi);
+                                model::net_info::refresh_async(false);
+                                let nv = model::net_info::version();
+                                if LAST_NET_VER.swap(nv, std::sync::atomic::Ordering::Relaxed) != nv {
+                                    dirty = true;
+                                }
+                            }
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
                             "storage" => {
                                 static LAST_STORAGE_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -5391,7 +5524,7 @@ fn forward_to(prev: HWND, page: Option<&str>) {
 fn page_id(id: &str) -> &str {
     match id.trim() {
         "input" => "search",
-        "wifi" => "network",
+        "wifi" | "bluetooth" | "internet" => "network",
         "bars" | "desk" | "personalization" => "personal",
         "work" | "sys" => "pc",
         "taskbar" | "topbar" => "dock",
