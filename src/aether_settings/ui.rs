@@ -1699,6 +1699,9 @@ impl App {
             Err((s, ok)) => {
                 self.store.clear_cache();
                 self.shell_ok = model::shell_running();
+                if matches!(self.item(p, i).kind, Kind::SmartPreset | Kind::SmartModule(ModuleId::Shell)) {
+                    self.rebuild();
+                }
                 self.set_status(s, ok);
             }
         }
@@ -2008,10 +2011,10 @@ impl App {
     }
 
     /// The pages in the sidebar, and the one of them that is open or holds the open page.
-    /// In `Apps only` mode, desktop-only pages (taskbar, notch, widgets, background, add-ons) stay hidden.
+    /// In `Apps only` mode, desktop-shell-only hubs/pages stay hidden while Personalization, Apps, and Files stay accessible.
     fn nav(&self) -> (Vec<usize>, usize) {
         let apps_only = model::smart_preset_state(&self.store) == 2;
-        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets" | "background" | "addons");
+        let hide_in_apps_only = |id: &str| matches!(id, "bars" | "desk" | "dock" | "notch" | "widgets" | "addons");
         let all: Vec<usize> = (0..self.pages.len())
             .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
             .collect();

@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetClassNameW,
@@ -42,6 +42,7 @@ const WM_TRIG_ACTION: u32 = 0x8000 + 0x51;
 const ACT_FILES: usize = 1;
 const ACT_SNIP: usize = 2;
 const ACT_CALC: usize = 3;
+const ACT_SEARCH: usize = 4;
 
 static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
 static SETTINGS_MSG: AtomicU32 = AtomicU32::new(0);
@@ -141,10 +142,15 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         let vk = kb.vkCode;
         let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
             || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
-        let act = if vk == b'E' as u32 && win_down && crate::apps::files_replace_mode() {
+        let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+        let act = if vk == b'E' as u32 && win_down && !shift_down && crate::apps::files_replace_mode() {
             ACT_FILES
-        } else if vk == 0x2C /* VK_SNAPSHOT */ && !win_down && crate::apps::replaces_windows(&crate::apps::SNIP) {
+        } else if ((vk == 0x2C /* VK_SNAPSHOT */ && !win_down) || (vk == b'S' as u32 && win_down && shift_down))
+            && crate::apps::replaces_windows(&crate::apps::SNIP)
+        {
             ACT_SNIP
+        } else if vk == b'F' as u32 && win_down && shift_down && crate::apps::replaces_windows(&crate::apps::SEARCH) {
+            ACT_SEARCH
         } else if vk == 0xB7 /* VK_LAUNCH_APP2 (Calculator key) */ && crate::apps::replaces_windows(&crate::apps::CALC) {
             ACT_CALC
         } else {
@@ -209,6 +215,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 ACT_FILES => Some("aetherfiles.exe"),
                 ACT_SNIP => Some("aethersnip.exe"),
                 ACT_CALC => Some("aethercalc.exe"),
+                ACT_SEARCH => Some("aethersearch.exe"),
                 _ => None,
             };
             if let Some(name) = exe {

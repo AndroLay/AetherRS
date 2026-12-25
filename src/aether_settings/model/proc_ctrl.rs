@@ -866,31 +866,41 @@ pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
     }
 }
 
+thread_local! {
+    static SHELL_RUN_CACHE: std::cell::Cell<(Option<std::time::Instant>, bool)> =
+        const { std::cell::Cell::new((None, false)) };
+}
+
+fn invalidate_shell_cache() {
+    SHELL_RUN_CACHE.with(|c| c.set((None, false)));
+    LIVE_SW_CACHE.with(|c| c.borrow_mut().clear());
+}
+
 /// Live `(enabled, mode)` state of a smart module (`AetherRS only` vs `Side by Side` + `On/Off`).
 pub fn module_state(store: &Store, m: ModuleId) -> (bool, ModuleMode) {
     match m {
         ModuleId::Shell => {
-            thread_local! {
-                static SHELL_RUN_CACHE: std::cell::Cell<(Option<std::time::Instant>, bool)> =
-                    const { std::cell::Cell::new((None, false)) };
-            }
+            let saved = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
             let now = std::time::Instant::now();
             let running = if let (Some(t), val) = SHELL_RUN_CACHE.with(|c| c.get()) {
                 if now.duration_since(t).as_millis() < 750 {
                     val
                 } else {
-                    let v = shell_running() || is_process_running("aethershell.exe");
+                    let v = shell_running()
+                        || is_process_running("aethershell.exe")
+                        || (saved == ModuleMode::Replace && is_process_running("aetherboot.exe"));
                     SHELL_RUN_CACHE.with(|c| c.set((Some(now), v)));
                     v
                 }
             } else {
-                let v = shell_running() || is_process_running("aethershell.exe");
+                let v = shell_running()
+                    || is_process_running("aethershell.exe")
+                    || (saved == ModuleMode::Replace && is_process_running("aetherboot.exe"));
                 SHELL_RUN_CACHE.with(|c| c.set((Some(now), v)));
                 v
             };
-            let saved = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
             let mode = if running {
-                if !is_explorer_shell() {
+                if !is_explorer_shell() || (saved == ModuleMode::Replace && is_process_running("aetherboot.exe")) {
                     ModuleMode::Replace
                 } else {
                     ModuleMode::SideBySide
@@ -921,11 +931,12 @@ pub fn module_state(store: &Store, m: ModuleId) -> (bool, ModuleMode) {
     }
 }
 
-/// Toggle a smart module On or Off with smart bidirectional counterpart cleanup for lower RAM usage.
+/// Toggle a smart module On or Off without closing open user app windows or losing unsaved work.
 pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
     let dir = install_dir();
     match m {
         ModuleId::Shell => {
+            invalidate_shell_cache();
             if on {
                 let mode = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref());
                 match mode {
@@ -938,61 +949,47 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
         }
         ModuleId::Files => {
             let _ = store.set("files", "own", Some(if on { "1" } else { "0" }));
+            let desktop = shell_running() && !is_explorer_shell();
+            crate::apps::sync();
+            crate::handlers::sync(desktop);
+            sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
                 let mode = ModuleMode::from_ini(store.get("files", "mode").as_deref());
                 if mode == ModuleMode::Replace {
-                    let closed = close_cabinet_windows();
-                    if closed > 0 {
-                        format!("File Explorer On (AetherRS only) · closed {closed} Windows Explorer window(s)")
-                    } else {
-                        "File Explorer On (AetherRS only — replaces Windows Explorer)".into()
-                    }
+                    "File Explorer On (AetherRS only — replaces Windows Explorer)".into()
                 } else {
                     "File Explorer On (Side by Side with Windows Explorer)".into()
                 }
             } else {
-                let closed = close_windows_for_exe("aetherfiles.exe");
-                if closed > 0 {
-                    "File Explorer Off · switched to Windows Explorer & closed AetherRS Files".into()
-                } else {
-                    "File Explorer Off · using Windows File Explorer".into()
-                }
+                "File Explorer Off · using Windows File Explorer".into()
             }
         }
         ModuleId::App(a) => {
             let _ = store.set("apps", a.key(), Some(if on { "1" } else { "0" }));
             crate::apps::sync();
+            sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
                 let mode = ModuleMode::from_ini(store.get("apps", &format!("{}_mode", a.key())).as_deref());
                 if mode == ModuleMode::Replace {
-                    let closed = stop_windows_counterparts(a);
-                    if closed > 0 {
-                        format!("{} On (AetherRS only) · closed Windows counterpart to save RAM", a.label())
-                    } else {
-                        format!("{} On (AetherRS only — replaces Windows app)", a.label())
-                    }
+                    format!("{} On (AetherRS only — replaces Windows app)", a.label())
                 } else {
                     format!("{} On (Side by Side with Windows app)", a.label())
                 }
             } else {
-                let closed = close_windows_for_exe(a.aether_exe());
-                if closed > 0 {
-                    format!("{} Off · switched to Windows app & closed AetherRS process", a.label())
-                } else {
-                    format!("{} Off · using built-in Windows app", a.label())
-                }
+                format!("{} Off · using built-in Windows app", a.label())
             }
         }
     }
 }
 
-/// Switch a smart module between `AetherRS only` (replace & stop Windows counterpart) and `Side by Side`.
+/// Switch a smart module between `AetherRS only` and `Side by Side` without closing open user windows.
 pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
     let dir = install_dir();
     match m {
         ModuleId::Shell => {
+            invalidate_shell_cache();
             let full = mode == ModuleMode::Replace;
             let _ = store.set("shell", "shell_mode", Some(mode.as_ini()));
             let _ = store.set("shell", "startup_full", Some(if full { "1" } else { "0" }));
@@ -1011,14 +1008,11 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
         ModuleId::Files => {
             let _ = store.set("files", "mode", Some(mode.as_ini()));
             let (on, _) = module_state(store, ModuleId::Files);
+            let desktop = shell_running() && !is_explorer_shell();
+            crate::apps::sync();
+            crate::handlers::sync(desktop);
             sync_apps_only_runtime(store);
             let _ = notify_shell();
-            if on && mode == ModuleMode::Replace {
-                let closed = close_cabinet_windows();
-                if closed > 0 {
-                    return format!("File Explorer: AetherRS only · closed {closed} Windows Explorer window(s)");
-                }
-            }
             if on {
                 format!("File Explorer: {}", mode.label())
             } else {
@@ -1030,13 +1024,8 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
             let _ = store.set("apps", &mk, Some(mode.as_ini()));
             let (on, _) = module_state(store, ModuleId::App(a));
             crate::apps::sync();
+            sync_apps_only_runtime(store);
             let _ = notify_shell();
-            if on && mode == ModuleMode::Replace {
-                let closed = stop_windows_counterparts(a);
-                if closed > 0 {
-                    return format!("{}: AetherRS only · closed Windows counterpart to save RAM", a.label());
-                }
-            }
             if on {
                 format!("{}: {}", a.label(), mode.label())
             } else {
@@ -1080,11 +1069,55 @@ pub fn smart_preset_state(store: &Store) -> usize {
     0
 }
 
+/// Snapshot of shell/files/apps INI keys so a failed mode switch can roll back cleanly.
+struct ModeSnapshot {
+    entries: Vec<(String, String, Option<String>)>,
+}
+
+impl ModeSnapshot {
+    fn capture(store: &Store) -> Self {
+        let mut entries = Vec::with_capacity(4 + ALL_APP_MODS.len() * 2);
+        for (sec, key) in [
+            ("shell", "shell_mode"),
+            ("shell", "startup_full"),
+            ("shell", "stopHosts"),
+            ("files", "own"),
+            ("files", "mode"),
+            ("governor", "profile"),
+        ] {
+            entries.push((sec.into(), key.into(), store.get(sec, key)));
+        }
+        for &a in ALL_APP_MODS {
+            let k = a.key();
+            let mk = format!("{k}_mode");
+            entries.push(("apps".into(), k.into(), store.get("apps", k)));
+            entries.push(("apps".into(), mk.clone(), store.get("apps", &mk)));
+        }
+        Self { entries }
+    }
+
+    fn restore(&self, store: &Store) {
+        for (sec, key, val) in &self.entries {
+            let _ = store.set(sec, key, val.as_deref());
+        }
+        store.clear_cache();
+        crate::apps::sync();
+        invalidate_shell_cache();
+    }
+}
+
 /// Apply one of the 4 modes (`0` Only AetherRS, `1` Side by Side, `2` Apps only, `3` Windows only).
+/// Never closes or terminates open user apps (Notepad, File Explorer, Copy Progress, Recorder, etc.)
+/// and rolls back settings if the target desktop shell fails to come up.
 pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
     let dir = install_dir();
+    let snap = ModeSnapshot::capture(store);
+    invalidate_shell_cache();
     match idx {
         0 => {
+            if !dir.join("aethershell.exe").is_file() {
+                return format!("Could not switch mode — aethershell.exe not found in {}", dir.display());
+            }
             crate::apps_triggers::remove_all();
             let _ = store.set("shell", "shell_mode", Some("replace"));
             let _ = store.set("shell", "startup_full", Some("1"));
@@ -1095,18 +1128,30 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             for &a in ALL_APP_MODS {
                 let _ = store.set("apps", a.key(), Some("1"));
                 let _ = store.set("apps", &format!("{}_mode", a.key()), Some("replace"));
-                let _ = stop_windows_counterparts(a);
             }
-            let _ = close_cabinet_windows();
             crate::apps::sync();
             crate::handlers::sync(true);
             sync_startup_if_enabled();
             let _ = set_governor_running(true, &dir);
-            let _ = start_aether_shell(&dir);
+            let res = start_aether_shell(&dir);
+            if res.contains("could not be started") || res.contains("not found") {
+                snap.restore(store);
+                crate::handlers::sync(false);
+                return format!("Could not switch to AetherRS only — restored previous settings ({res})");
+            }
+            invalidate_shell_cache();
             "AetherRS now replaces the Windows desktop".into()
         }
         1 => {
+            if !dir.join("aethershell.exe").is_file() {
+                return format!("Could not switch mode — aethershell.exe not found in {}", dir.display());
+            }
             crate::apps_triggers::remove_all();
+            let res = start_aether_side_by_side(&dir);
+            if res.contains("could not be started") || res.contains("not found") || res.starts_with("Could not ") {
+                snap.restore(store);
+                return res;
+            }
             let _ = store.set("shell", "shell_mode", Some("sidebyside"));
             let _ = store.set("shell", "startup_full", Some("0"));
             let _ = store.set("files", "own", Some("1"));
@@ -1118,13 +1163,22 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             crate::apps::sync();
             crate::handlers::sync(false);
             sync_startup_if_enabled();
-            let _ = start_aether_side_by_side(&dir);
+            let _ = notify_shell();
+            invalidate_shell_cache();
             "AetherRS now runs beside the Windows desktop".into()
         }
         2 => {
-            // Apps only: keep Windows desktop, taskbar, and Start; stop aethershell/aetherboot/notch/widgets.
+            // Apps only: restore Windows desktop FIRST and stop only desktop shell daemons.
+            // Open user apps (Notepad, File Explorer, Copy Progress, Sound Recorder, etc.) stay open.
             let was_startup = startup_enabled();
-            let _ = stop_all_aether_processes(&dir, true);
+            let keep_livewall = store.get("livewall", "on").as_deref() == Some("1");
+            let (_stopped, explorer_ok) = stop_desktop_shell_only(&dir, !keep_livewall);
+            if !explorer_ok {
+                // Never leave the user with an empty desktop: restore previous desktop shell & settings.
+                snap.restore(store);
+                let _ = start_aether_shell(&dir);
+                return "Could not bring back the Windows desktop — kept previous mode so your desktop stays available".into();
+            }
             let _ = store.set("shell", "shell_mode", Some("appsonly"));
             let _ = store.set("shell", "startup_full", Some("0"));
             let _ = store.set("files", "own", Some("1"));
@@ -1139,12 +1193,20 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             crate::apps::sync();
             crate::handlers::sync(false);
             crate::apps_triggers::sync(&dir, was_startup);
-            "Apps-only mode active — Windows keeps the desktop, AetherRS apps are ready".into()
+            invalidate_shell_cache();
+            "Apps-only mode active — Windows keeps the desktop, your open apps stayed open".into()
         }
         _ => {
+            // Windows only: restore Windows desktop FIRST and stop only desktop shell daemons.
+            // Never kill or close open user apps (Notepad, File Explorer, Copy Progress, etc.).
+            let taskmgr_ok = crate::apps_triggers::give_back_taskmgr(&dir);
+            let (_stopped, explorer_ok) = stop_desktop_shell_only(&dir, true);
+            if !explorer_ok {
+                snap.restore(store);
+                let _ = start_aether_shell(&dir);
+                return "Could not bring back the Windows desktop — kept previous mode so your desktop stays available".into();
+            }
             crate::apps_triggers::remove_all();
-            let _ = crate::apps_triggers::give_back_taskmgr(&dir);
-            let _ = stop_all_aether_processes(&dir, true);
             let _ = store.set("shell", "shell_mode", Some("replace"));
             crate::to_windows::startup_off(); // "Windows only" also holds after the next sign-in
             crate::to_windows::leave_shortcuts();
@@ -1154,40 +1216,27 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             }
             crate::handlers::give_back();
             crate::apps::sync();
-            "AetherRS is off. The Windows desktop is back".into()
+            invalidate_shell_cache();
+            if taskmgr_ok {
+                "AetherRS desktop is off. The Windows desktop is back and your open apps stayed open".into()
+            } else {
+                "The Windows desktop is back (Ctrl+Shift+Esc Task Manager redirect was kept because admin permission was cancelled)".into()
+            }
         }
     }
-}
-
-/// Gracefully close stock Windows File Explorer folder windows (`CabinetWClass`) without killing the desktop shell.
-fn close_cabinet_windows() -> usize {
-    let cls = to_wide_z("CabinetWClass");
-    let mut after: Option<HWND> = None;
-    let mut closed = 0usize;
-    for _ in 0..32 {
-        let h = unsafe { FindWindowExW(None, after, pcw(&cls), PCWSTR::null()) }.unwrap_or_default();
-        if h.0.is_null() {
-            break;
-        }
-        unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
-        closed += 1;
-        after = Some(h);
-    }
-    closed
 }
 
 /// Gracefully post `WM_CLOSE` to top-level windows belonging to `exe_name` so unsaved documents are never lost.
-fn close_windows_for_exe(exe_name: &str) -> usize {
+fn close_windows_for_exe(exe_name: &str, exclude_pid: Option<u32>) -> usize {
     let mut pids: Vec<u32> = Vec::new();
     unsafe {
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             if Process32FirstW(snap, &mut pe).is_ok() {
                 loop {
-                    if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
-                        pids.push(pe.th32ProcessID);
+                    let pid = pe.th32ProcessID;
+                    if exclude_pid != Some(pid) && from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe_name) {
+                        pids.push(pid);
                     }
                     if Process32NextW(snap, &mut pe).is_err() {
                         break;
@@ -1221,71 +1270,33 @@ fn close_windows_for_exe(exe_name: &str) -> usize {
     ctx.closed
 }
 
-fn stop_windows_counterparts(a: AppMod) -> usize {
-    let mut n = 0usize;
-    for &exe in a.win_exes() {
-        if exe.eq_ignore_ascii_case("SearchHost.exe") {
-            n += terminate_by_name(exe);
-        } else {
-            n += close_windows_for_exe(exe);
-        }
-    }
-    n
-}
-
 fn start_aether_side_by_side(dir: &Path) -> String {
-    crate::to_windows::came_back(true);
-    sync_startup_if_enabled();
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    // If currently in Full Shell mode (Explorer stopped), restore Windows 11 Explorer FIRST,
-    // then run aethershell.exe alongside Explorer.
-    if !explorer_taskbar_ready() {
-        let _ = crate::reg::set_our_dword("StopRequested", 1);
-        let shell_exe = dir.join("aethershell.exe");
-        if is_process_running("aethershell.exe") && shell_exe.is_file() {
-            if let Ok(mut c) = std::process::Command::new(&shell_exe)
-                .arg("--exit")
-                .current_dir(dir)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-            {
-                let _ = c.wait();
-            }
-            for _ in 0..25 {
-                if !is_process_running("aethershell.exe") {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-        }
-        if !explorer_taskbar_ready() {
-            let exp_path = std::env::var("SystemRoot")
-                .map(|r| PathBuf::from(r).join("explorer.exe"))
-                .ok()
-                .filter(|p| p.is_file())
-                .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-            let _ = std::process::Command::new(&exp_path).spawn();
-            for _ in 0..40 {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                if explorer_taskbar_ready() {
-                    break;
-                }
-            }
-        }
-        let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
-    }
-
-    if shell_running() || is_process_running("aethershell.exe") {
-        return "AetherRS is already running Side by Side with Windows Explorer".into();
-    }
     let shell_exe = dir.join("aethershell.exe");
     if !shell_exe.is_file() {
         return format!("aethershell.exe not found in {}", dir.display());
     }
+    crate::to_windows::came_back(true);
+    sync_startup_if_enabled();
+
+    // If currently in Full Shell mode (Explorer stopped), restore Windows Explorer AND wait for
+    // aetherboot.exe to finish exiting cleanly BEFORE clearing StopRequested or starting aethershell.
+    // Otherwise aetherboot can treat the quick shell exit as a failed start and take over again.
+    if !explorer_taskbar_ready() || is_process_running("aetherboot.exe") {
+        let (_stopped, explorer_ok) = stop_desktop_shell_only(dir, false);
+        if !explorer_ok {
+            return "Could not bring back the Windows desktop for Side by Side mode".into();
+        }
+    }
+
+    if shell_running() || is_process_running("aethershell.exe") {
+        invalidate_shell_cache();
+        return "AetherRS is already running Side by Side with Windows Explorer".into();
+    }
     match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
-        Ok(_) => "AetherRS started Side by Side with Windows Explorer".into(),
+        Ok(_) => {
+            invalidate_shell_cache();
+            "AetherRS started Side by Side with Windows Explorer".into()
+        }
         Err(_) => "AetherRS could not be started".into(),
     }
 }
@@ -1438,9 +1449,96 @@ pub(crate) fn terminate_by_name(exe_name: &str) -> usize {
     n
 }
 
-/// Restore normal Windows 11 desktop & taskbar FIRST, and only then cleanly stop all
-/// running AetherRS processes (keeping this control window alive when `keep_self` is true).
-pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
+/// Desktop shell / background daemon processes owned by the AetherRS desktop shell.
+/// Strictly separate from user-facing apps (`USER_APP_PROCESSES`) so switching desktop modes
+/// NEVER terminates user documents, file transfers, or recordings.
+pub const DESKTOP_SHELL_PROCESSES: &[&str] = &[
+    "aetherboot.exe",
+    "aethershell.exe",
+    "aetherguard.exe",
+    "aethergov.exe",
+    "aetherisland.exe",
+    "aetherwidgets.exe",
+];
+
+/// User-facing AetherRS application processes `(exe, display_name)`.
+/// Mode switches MUST NEVER close or kill these. Only explicit uninstallation may ask the user
+/// to save & close them politely via `WM_CLOSE`.
+pub const USER_APP_PROCESSES: &[(&str, &str)] = &[
+    ("aetherfiles.exe", "AetherRS File Explorer"),
+    ("aethernotepad.exe", "AetherRS Notepad"),
+    ("aethercopy.exe", "AetherRS File Transfer"),
+    ("aetherrecorder.exe", "AetherRS Sound Recorder"),
+    ("aethercam.exe", "AetherRS Camera"),
+    ("aetherphotos.exe", "AetherRS Photos"),
+    ("aethermedia.exe", "AetherRS Media Player"),
+    ("aethertaskmgr.exe", "AetherRS Task Manager"),
+    ("aethercleanup.exe", "AetherRS Disk Cleanup"),
+    ("aethertools.exe", "AetherRS Daily Tools"),
+    ("aethercalc.exe", "AetherRS Calculator"),
+    ("aetherclock.exe", "AetherRS Clock"),
+    ("aethersnip.exe", "AetherRS Snipping Tool"),
+    ("aethervolmixer.exe", "AetherRS Volume Mixer"),
+    ("aetheradmin.exe", "AetherRS System Tools"),
+    ("aethersearch.exe", "AetherRS Fast File Search"),
+    ("aethersettings.exe", "AetherRS Settings"),
+];
+
+/// Returns `(exe, display_name)` for each user-facing AetherRS app currently running.
+pub fn running_user_apps(exclude_self: bool) -> Vec<(&'static str, &'static str)> {
+    let my_pid = std::process::id();
+    let mut found: Vec<(&'static str, &'static str)> = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let pid = pe.th32ProcessID;
+                    if !(exclude_self && pid == my_pid) {
+                        let name = from_wide(&pe.szExeFile);
+                        if let Some(&pair) = USER_APP_PROCESSES.iter().find(|(exe, _)| name.eq_ignore_ascii_case(exe)) {
+                            if !found.iter().any(|(e, _)| e.eq_ignore_ascii_case(pair.0)) {
+                                found.push(pair);
+                            }
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    found
+}
+
+/// Politely asks all open user-facing AetherRS apps to close via `WM_CLOSE` and waits up to
+/// `timeout_ms`. NEVER calls `TerminateProcess` on user apps — returns whichever apps stayed open
+/// (e.g. unsaved Notepad prompt or active File Transfer / Sound Recorder).
+pub fn close_user_apps_gracefully(exclude_self: bool, timeout_ms: u64) -> Vec<(&'static str, &'static str)> {
+    let skip_pid = exclude_self.then(std::process::id);
+    let open = running_user_apps(exclude_self);
+    if open.is_empty() {
+        return open;
+    }
+    for (exe, _) in &open {
+        let _ = close_windows_for_exe(exe, skip_pid);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        let still = running_user_apps(exclude_self);
+        if still.is_empty() || std::time::Instant::now() >= deadline {
+            return still;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+}
+
+/// Restore normal Windows desktop & taskbar FIRST, then cleanly stop ONLY desktop shell daemons
+/// (`aethershell`, `aetherboot`, `aetherisland`, `aetherwidgets`, `aethergov`, `aetherguard`, and
+/// optionally `aetherwall`). Open user apps (`USER_APP_PROCESSES`) are NEVER closed or killed.
+pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool) {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1449,10 +1547,10 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     let mut stopped = 0usize;
 
     // Signal aetherboot.exe that this is an intentional stop so it immediately restores
-    // Windows 11 Explorer instead of treating a short session as a crash-restart.
+    // Windows Explorer instead of treating a short session as a crash-restart.
     let _ = crate::reg::set_our_dword("StopRequested", 1);
 
-    // 1. Release AetherRS shell cleanly first so "Progman" is freed for Windows 11 explorer.exe
+    // 1. Release AetherRS shell cleanly first so "Progman" is freed for Windows explorer.exe
     //    (and aetherboot.exe immediately starts explorer.exe & waits for Shell_TrayWnd).
     let shell_exe = dir.join("aethershell.exe");
     if is_process_running("aethershell.exe") {
@@ -1479,18 +1577,21 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
         stopped += 1;
     }
 
-    // 2. Restore normal Windows 11 Explorer & wait until desktop + taskbar (Shell_TrayWnd) are visibly back
-    //    BEFORE stopping any remaining AetherRS background processes.
+    // 2. Restore normal Windows Explorer & wait until desktop + taskbar (Shell_TrayWnd) are visibly back
+    //    BEFORE stopping any remaining AetherRS shell daemons. Retry once if Explorer was slow to claim Progman.
     if !explorer_taskbar_ready() {
         if is_process_running("aetherboot.exe") {
-            for _ in 0..15 {
+            for _ in 0..20 {
                 if explorer_taskbar_ready() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
         }
-        if !explorer_taskbar_ready() {
+        for _attempt in 0..2 {
+            if explorer_taskbar_ready() {
+                break;
+            }
             let exp_path = std::env::var("SystemRoot")
                 .map(|r| PathBuf::from(r).join("explorer.exe"))
                 .ok()
@@ -1507,9 +1608,9 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     }
     let explorer_ok = explorer_taskbar_ready() || is_explorer_shell() || is_process_running("explorer.exe");
 
-    // 3. Now that Windows 11 normal desktop & taskbar are back, let aetherboot finish exiting cleanly,
-    //    restore normal process priorities from Resource Governor, and stop all remaining AetherRS processes.
-    for _ in 0..10 {
+    // 3. Wait for aetherboot.exe to finish observing StopRequested=1 and exit cleanly BEFORE clearing
+    //    StopRequested (prevents aetherboot from misinterpreting a fast mode switch as a crash-restart).
+    for _ in 0..20 {
         if !is_process_running("aetherboot.exe") {
             break;
         }
@@ -1525,45 +1626,17 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
             .output();
     }
 
-    const RELATED: &[&str] = &[
-        "aetherboot.exe",
-        "aethershell.exe",
-        "aetherguard.exe",
-        "aethergov.exe",
-        "aetherfiles.exe",
-        "aethertaskmgr.exe",
-        "aetherphotos.exe",
-        "aethermedia.exe",
-        "aethercleanup.exe",
-        "aethertools.exe",
-        "aethernotepad.exe",
-        "aethercalc.exe",
-        "aetherclock.exe",
-        "aethersnip.exe",
-        "aethervolmixer.exe",
-        "aethercopy.exe",
-        "aetheradmin.exe",
-        "aethersearch.exe",
-        "aethercam.exe",
-        "aetherrecorder.exe",
-        "aetherwall.exe",
-        "aethersettings.exe",
-    ];
-    // Ask editor apps to close gracefully via WM_CLOSE first so unsaved work is protected.
-    let mut asked_editors = false;
-    for ed in ["aethernotepad.exe"] {
-        if close_windows_for_exe(ed) > 0 {
-            asked_editors = true;
-        }
-    }
-    if asked_editors {
+    if stop_livewall && is_process_running("aetherwall.exe") {
+        let _ = close_windows_for_exe("aetherwall.exe", Some(my_pid));
         for _ in 0..10 {
-            if !is_process_running("aethernotepad.exe") {
+            if !is_process_running("aetherwall.exe") {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(120));
         }
     }
+
+    // Stop ONLY desktop shell daemons (never user apps!).
     unsafe {
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -1571,8 +1644,9 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
                 loop {
                     let pid = pe.th32ProcessID;
                     let name = from_wide(&pe.szExeFile);
-                    let skip = keep_self && pid == my_pid;
-                    if !skip && RELATED.iter().any(|r| name.eq_ignore_ascii_case(r)) {
+                    let is_shell_daemon = DESKTOP_SHELL_PROCESSES.iter().any(|r| name.eq_ignore_ascii_case(r))
+                        || (stop_livewall && name.eq_ignore_ascii_case("aetherwall.exe"));
+                    if pid != my_pid && is_shell_daemon {
                         if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, pid) {
                             if TerminateProcess(hp, 0).is_ok() {
                                 stopped += 1;
@@ -1591,21 +1665,31 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
 
     let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
     crate::apps_triggers::stop();
+    invalidate_shell_cache();
     (stopped, explorer_ok)
 }
 
+/// Kept for compatibility with callers expecting the old name: stops desktop shell daemons only
+/// (never force-kills user apps!). When `keep_self` is false, also politely asks Settings to close.
+pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
+    if !keep_self {
+        let _ = close_windows_for_exe("aethersettings.exe", Some(std::process::id()));
+    }
+    stop_desktop_shell_only(dir, true)
+}
+
 fn stop_all_aether_safely(dir: &Path) -> String {
-    let (stopped, explorer_ok) = stop_all_aether_processes(dir, true);
+    let (stopped, explorer_ok) = stop_desktop_shell_only(dir, true);
     crate::to_windows::leave_shortcuts();
     let desk = if explorer_ok {
         "The Windows desktop is back"
     } else {
-        "started Windows 11 Explorer"
+        "started Windows Explorer"
     };
     if stopped == 0 {
-        format!("{desk} · AetherRS was off already")
+        format!("{desk} · AetherRS desktop was off already")
     } else {
-        format!("{desk} · AetherRS is off")
+        format!("{desk} · AetherRS desktop is off (open apps stayed open)")
     }
 }
 
@@ -2201,6 +2285,32 @@ mod update_tests {
         assert!(!super::is_listed("", "AetherRS-Setup.exe", b""));
         let sample = r#"{"url":"https://api.github.com/...","tag_name":"v0.4.1","draft":false}"#;
         assert_eq!(extract_json_tag_name(sample).as_deref(), Some("v0.4.1"));
+    }
+
+    #[test]
+    fn shell_daemons_and_user_apps_never_overlap() {
+        for &shell in DESKTOP_SHELL_PROCESSES {
+            assert!(
+                !USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(shell)),
+                "desktop daemon {shell} must not be in USER_APP_PROCESSES"
+            );
+        }
+        for app in crate::apps::ALL_APPS {
+            assert!(
+                USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(app.exe)),
+                "user app {} missing from USER_APP_PROCESSES",
+                app.exe
+            );
+            assert!(
+                !DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(app.exe)),
+                "user app {} must NEVER be in DESKTOP_SHELL_PROCESSES",
+                app.exe
+            );
+        }
+        for must_keep in ["aetherfiles.exe", "aethertools.exe", "aethersettings.exe", "aethernotepad.exe", "aethercopy.exe", "aetherrecorder.exe"] {
+            assert!(USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(must_keep)));
+            assert!(!DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(must_keep)));
+        }
     }
 }
 

@@ -240,6 +240,12 @@ impl State {
 
 /// The likely reason in plain words. The exact message is behind "Show details".
 pub fn reason(error: &str) -> &'static str {
+    if error.starts_with("Some AetherRS apps are still open") {
+        return "Save your work, close the open AetherRS apps, and try again.";
+    }
+    if error.starts_with("Ctrl+Shift+Esc still opens") {
+        return "Allow Windows to restore Task Manager, then try again.";
+    }
     let code = error.rsplit("os error ").next().and_then(|e| e.split(')').next()).and_then(|e| e.parse::<u32>().ok());
     match code {
         Some(112 | 39) => "There is not enough free space on this PC. Make some room and try again.",

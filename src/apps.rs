@@ -182,7 +182,29 @@ pub const ALL_APPS: &[&App] = &[
 
 const CLASSES: &str = r"Software\Classes";
 const REGISTERED: &str = r"Software\RegisteredApplications";
+const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
 const STAMP: &str = "AppsRegistered";
+
+/// Apps exposed in Windows Start Menu (`Start Menu\Programs\AetherRS\Apps\`) in `Apps only` mode
+/// and registered under per-user `HKCU\...\App Paths`.
+const LAUNCHABLE_APPS: &[(&str, &str, &str, Option<&str>)] = &[
+    // (exe, shortcut_name, description, [apps] key or None for files/tools)
+    ("aetherfiles.exe", "AetherRS File Explorer", "Browse files with tabs, tags, and fast search.", None),
+    ("aethernotepad.exe", "AetherRS Notepad", "Edit text, logs, configuration, and code files with tabs.", Some("notepad")),
+    ("aethercalc.exe", "AetherRS Calculator", "Standard, Scientific, Programmer calculator, and unit converter.", Some("calc")),
+    ("aetherclock.exe", "AetherRS Clock", "Focus sessions, timers, alarms, stopwatch, and world clock.", Some("clock")),
+    ("aetherphotos.exe", "AetherRS Photos", "View and crop pictures in a folder.", Some("photos")),
+    ("aethermedia.exe", "AetherRS Media Player", "Play music and videos with queue, shuffle, and repeat.", Some("media")),
+    ("aethercam.exe", "AetherRS Camera", "Live webcam preview, photo, and video capture.", Some("camera")),
+    ("aetherrecorder.exe", "AetherRS Sound Recorder", "Record and play voice notes.", Some("recorder")),
+    ("aethersnip.exe", "AetherRS Snipping Tool", "Capture and annotate screenshots.", Some("snip")),
+    ("aethervolmixer.exe", "AetherRS Volume Mixer", "Control master and per-app audio levels.", Some("volmixer")),
+    ("aethertaskmgr.exe", "AetherRS Task Manager", "Monitor processes, performance, startup apps, and services.", Some("taskmgr")),
+    ("aethercleanup.exe", "AetherRS Disk Cleanup", "Clean temporary files, caches, and inspect storage usage.", Some("cleanup")),
+    ("aetheradmin.exe", "AetherRS System Tools", "Services, Event Viewer, Registry Editor, Devices, and Disks.", Some("admin")),
+    ("aethersearch.exe", "AetherRS Fast File Search", "Instant indexed file search across folders and drives.", Some("search")),
+    ("aethertools.exe", "AetherRS Daily Tools", "PDF tools, scanning, backup, and QR codes.", Some("tools")),
+];
 
 pub fn exe_path(app: &App) -> PathBuf {
     crate::aether_settings::model::install_dir().join(app.exe)
@@ -846,25 +868,148 @@ fn unregister(app: &App) {
     crate::reg::delete_value(REGISTERED, app.name);
 }
 
+fn apps_start_menu_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join(r"Microsoft\Windows\Start Menu\Programs\AetherRS\Apps"))
+}
+
+fn launchable_enabled(dir: &std::path::Path, exe: &str, key: Option<&str>) -> bool {
+    if !dir.join(exe).is_file() {
+        return false;
+    }
+    let st = crate::aether_settings::model::Store::new();
+    match key {
+        None => files_own(),
+        Some(k) => st.get("apps", k).map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true)).unwrap_or(true),
+    }
+}
+
+fn sync_app_paths(dir: &std::path::Path) {
+    let set = crate::reg::set_string;
+    let dir_s = dir.to_string_lossy().into_owned();
+    for &(exe, _, _, key) in LAUNCHABLE_APPS {
+        let sub = format!(r"{APP_PATHS}\{exe}");
+        if launchable_enabled(dir, exe, key) {
+            let full = dir.join(exe).to_string_lossy().into_owned();
+            set(&sub, "", &full);
+            set(&sub, "Path", &dir_s);
+        } else {
+            delete_tree(&sub);
+        }
+    }
+}
+
+fn forget_app_paths() {
+    for &(exe, _, _, _) in LAUNCHABLE_APPS {
+        delete_tree(&format!(r"{APP_PATHS}\{exe}"));
+    }
+}
+
+fn create_lnk(lnk: &std::path::Path, target: &std::path::Path, work_dir: &std::path::Path, desc: &str) {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let t_w = crate::wide::to_wide_z(&target.to_string_lossy());
+    let d_w = crate::wide::to_wide_z(&work_dir.to_string_lossy());
+    let desc_w = crate::wide::to_wide_z(desc);
+    let lnk_w = crate::wide::to_wide_z(&lnk.to_string_lossy());
+    unsafe {
+        if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) {
+            let _ = link.SetPath(PCWSTR(t_w.as_ptr()));
+            let _ = link.SetWorkingDirectory(PCWSTR(d_w.as_ptr()));
+            let _ = link.SetIconLocation(PCWSTR(t_w.as_ptr()), 0);
+            let _ = link.SetDescription(PCWSTR(desc_w.as_ptr()));
+            if let Ok(pf) = link.cast::<IPersistFile>() {
+                let _ = pf.Save(PCWSTR(lnk_w.as_ptr()), true);
+            }
+        }
+    }
+}
+
+fn notify_start_menu_dir(path: &std::path::Path) {
+    use windows::Win32::UI::Shell::{SHCNE_UPDATEDIR, SHCNF_PATHW};
+    let w = crate::wide::to_wide_z(&path.to_string_lossy());
+    // SAFETY: NUL-terminated path for SHCNF_PATHW.
+    unsafe { SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Some(w.as_ptr() as _), None) };
+}
+
+/// In `Apps only` mode, Windows Start Menu is active, so populate `Start Menu\Programs\AetherRS\Apps\`
+/// with shortcuts for every enabled & installed AetherRS app. Outside `Apps only` (or on uninstall),
+/// remove that subfolder so AetherRS Start Menu stays clean with zero duplicates.
+fn sync_apps_only_shortcuts(dir: &std::path::Path) {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+    let Some(menu_dir) = apps_start_menu_dir() else { return };
+    if !apps_only_mode() {
+        if menu_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&menu_dir);
+            if let Some(parent) = menu_dir.parent() {
+                notify_start_menu_dir(parent);
+            }
+        }
+        return;
+    }
+
+    let _ = std::fs::create_dir_all(&menu_dir);
+    let init_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    for &(exe, name, desc, key) in LAUNCHABLE_APPS {
+        let lnk = menu_dir.join(format!("{name}.lnk"));
+        if launchable_enabled(dir, exe, key) {
+            create_lnk(&lnk, &dir.join(exe), dir, desc);
+        } else if lnk.is_file() {
+            let _ = std::fs::remove_file(&lnk);
+        }
+    }
+    if init_ok {
+        unsafe { CoUninitialize() };
+    }
+    notify_start_menu_dir(&menu_dir);
+}
+
+fn remove_apps_only_shortcuts() {
+    if let Some(menu_dir) = apps_start_menu_dir() {
+        if menu_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&menu_dir);
+            if let Some(parent) = menu_dir.parent() {
+                notify_start_menu_dir(parent);
+            }
+        }
+    }
+}
+
 /// Every entry of every app goes: for the removal of AetherRS.
 pub fn forget_all() {
     APPS.iter().for_each(|a| unregister(a));
+    ALL_APPS.iter().for_each(|a| unregister_protocols(a));
+    forget_app_paths();
+    remove_apps_only_shortcuts();
 }
 
-/// Make the registry match the settings (register switched-on apps, remove the others). Cheap when nothing
-/// changed: the state is stamped in `HKCU\Software\AetherRS\AppsRegistered`.
+/// Make the registry & Apps-only Start Menu shortcuts match the settings (register switched-on apps,
+/// remove the others). Cheap when nothing changed: stamped in `HKCU\Software\AetherRS\AppsRegistered`.
 pub fn sync() {
     let dir = crate::aether_settings::model::install_dir();
-    let state: Vec<String> = APPS
+    let apps_only = apps_only_mode();
+    let all_state: Vec<String> = ALL_APPS
         .iter()
         .map(|a| format!("{}={}{}", a.key, enabled(a) as u8, replaces_windows(a) as u8))
         .collect();
-    let stamp = format!("5|{}|{}", dir.display(), state.join(","));
-    // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later.
+    let extra = format!(
+        "ao={}|f={}{}|t={}",
+        apps_only as u8,
+        files_own() as u8,
+        files_replace_mode() as u8,
+        launchable_enabled(&dir, "aethertools.exe", Some("tools")) as u8
+    );
+    let stamp = format!("6|{}|{}|{}", dir.display(), extra, all_state.join(","));
+    // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later,
+    // or Apps-only shortcuts may have been removed manually.
     let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {
         let cmd = crate::reg::get_string(&format!(r"{CLASSES}\Applications\{}\shell\open\command", a.exe), "");
         cmd.is_some_and(|c| c.eq_ignore_ascii_case(&open_command(a)))
-    });
+    }) && (!apps_only || apps_start_menu_dir().is_some_and(|d| d.is_dir()));
     if intact && crate::reg::get_string(crate::reg::OUR_KEY, STAMP).as_deref() == Some(stamp.as_str()) {
         return;
     }
@@ -876,6 +1021,17 @@ pub fn sync() {
             unregister(a);
         }
     }
+    // Sync protocol bindings (calculator:, ms-clock:, ms-screenclip:, ms-photos:) across ALL_APPS,
+    // not just the 3 file-association apps.
+    for a in ALL_APPS {
+        if enabled(a) && replaces_windows(a) {
+            register_protocols(a);
+        } else {
+            unregister_protocols(a);
+        }
+    }
+    sync_app_paths(&dir);
+    sync_apps_only_shortcuts(&dir);
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, STAMP, &stamp);
     // SAFETY: no item arguments for SHCNE_ASSOCCHANGED.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };

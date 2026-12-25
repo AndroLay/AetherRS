@@ -607,9 +607,21 @@ pub fn perform_uninstall_progress(
         if !crate::apps_triggers::give_back_taskmgr(dst_dir) {
             return Err("Ctrl+Shift+Esc still opens the Task Manager of AetherRS. Allow the change when Windows asks, or no Task Manager could be opened afterwards. Nothing was removed".into());
         }
-        // Safely stop all running AetherRS processes first and ensure Windows Explorer desktop is active.
-        on_progress(0.12, "Stopping AetherRS processes & ensuring Windows Explorer is active...");
-        let _ = crate::aether_settings::model::stop_all_aether_processes(dst_dir, false);
+        // Politely ask open user-facing AetherRS apps to close (NEVER TerminateProcess user work!).
+        if !crate::aether_settings::model::running_user_apps(true).is_empty() {
+            on_progress(0.09, "Asking open AetherRS apps to close...");
+            let still_open = crate::aether_settings::model::close_user_apps_gracefully(true, 10_000);
+            if !still_open.is_empty() {
+                let names: Vec<&str> = still_open.iter().map(|(_, n)| *n).collect();
+                return Err(format!(
+                    "Some AetherRS apps are still open ({}). Save your work, close them, and try removing AetherRS again.",
+                    names.join(", ")
+                ));
+            }
+        }
+        // Safely stop desktop shell daemons only and ensure Windows Explorer desktop is active.
+        on_progress(0.14, "Stopping AetherRS desktop & ensuring Windows Explorer is active...");
+        let _ = crate::aether_settings::model::stop_desktop_shell_only(dst_dir, true);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
         crate::apps_triggers::remove_all();

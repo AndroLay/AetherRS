@@ -327,8 +327,16 @@ impl App {
         }
         match h {
             Hit::Main => match self.st.page {
-                Page::Confirm => self.begin(Work::Remove),
-                Page::Failed if self.st.removing => self.begin(Work::Remove),
+                Page::Confirm => {
+                    if self.confirm_close_open_apps() {
+                        self.begin(Work::Remove);
+                    }
+                }
+                Page::Failed if self.st.removing => {
+                    if self.confirm_close_open_apps() {
+                        self.begin(Work::Remove);
+                    }
+                }
                 Page::Done => {
                     self.open_hub();
                     return true;
@@ -388,6 +396,28 @@ impl App {
         }
         self.wake();
         false
+    }
+
+    fn confirm_close_open_apps(&self) -> bool {
+        if self.start.dry_run {
+            return true;
+        }
+        let open = crate::aether_settings::model::running_user_apps(true);
+        if open.is_empty() {
+            return true;
+        }
+        let names: Vec<&str> = open.iter().map(|(_, n)| *n).collect();
+        let text = crate::lang::tr(
+            "These AetherRS apps are still open: {}.\n\nSave your work first. AetherRS will ask them to close before removing itself.",
+        )
+        .replace("{}", &names.join(", "));
+        let (btn, _) = crate::to_windows::dialog(
+            &crate::lang::tr("Close open AetherRS apps?"),
+            &text,
+            &[(100, crate::lang::tr("Close apps and remove").into_owned())],
+            None,
+        );
+        btn == 100
     }
 
     /// The values of a new installation. The folder and the start with Windows go back to how they were.
