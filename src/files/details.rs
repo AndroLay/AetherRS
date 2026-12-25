@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::core::{Interface, PCWSTR, PWSTR};
@@ -97,6 +99,37 @@ impl PaneMode {
     }
 }
 
+/// Owned GDI HBITMAP wrapper safe to share inside `Arc<DetailInfo>` across the LRU cache.
+/// Never selected into a DC concurrently (`draw_bitmap` only reads pixels via `GetDIBits`).
+struct OwnedBmp(isize);
+
+unsafe impl Send for OwnedBmp {}
+unsafe impl Sync for OwnedBmp {}
+
+impl OwnedBmp {
+    fn from_hbitmap(h: HBITMAP) -> Self {
+        Self(h.0 as isize)
+    }
+    fn empty() -> Self {
+        Self(0)
+    }
+    fn handle(&self) -> HBITMAP {
+        HBITMAP(self.0 as *mut c_void)
+    }
+    fn is_valid(&self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl Drop for OwnedBmp {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            let _ = unsafe { DeleteObject(HGDIOBJ(self.0 as *mut c_void)) };
+            self.0 = 0;
+        }
+    }
+}
+
 struct DetailInfo {
     path: String,
     name: String,
@@ -116,18 +149,76 @@ struct DetailInfo {
     text_lines: Vec<String>,
     /// True when the file is large/heavy and preview is deferred until the user clicks "Load preview".
     deferred_heavy: bool,
-    thumb: HBITMAP,
+    thumb: OwnedBmp,
     thumb_w: i32,
     thumb_h: i32,
     thumb_alpha: bool,
 }
 
-impl Drop for DetailInfo {
-    fn drop(&mut self) {
-        if !self.thumb.0.is_null() {
-            let _ = unsafe { DeleteObject(HGDIOBJ(self.thumb.0)) };
-            self.thumb = HBITMAP::default();
-        }
+#[derive(Clone, PartialEq, Eq)]
+struct CacheKey {
+    path_low: String,
+    mode: u8,
+    max_thumb: i32,
+    file_len: u64,
+    mtime_secs: u64,
+    allow_heavy: bool,
+    epoch: u32,
+}
+
+const DETAIL_CACHE_MAX: usize = 20;
+static CACHE_EPOCH: AtomicU32 = AtomicU32::new(1);
+static DETAIL_CACHE: Mutex<Vec<(CacheKey, Arc<DetailInfo>)>> = Mutex::new(Vec::new());
+
+/// Clear cached previews/details (e.g. after tags or file metadata change externally).
+#[allow(dead_code)]
+pub(crate) fn invalidate_cache() {
+    CACHE_EPOCH.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut c) = DETAIL_CACHE.lock() {
+        c.clear();
+    }
+}
+
+fn metadata_stamp(path: &Path) -> Option<(u64, u64)> {
+    let md = fs::metadata(path).ok()?;
+    let len = if md.is_dir() { 0 } else { md.len() };
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some((len, mtime))
+}
+
+fn cache_key_for(path_str: &str, mode: PaneMode, max_thumb: i32, allow_heavy: bool) -> Option<CacheKey> {
+    let (file_len, mtime_secs) = metadata_stamp(Path::new(path_str))?;
+    Some(CacheKey {
+        path_low: path_str.to_ascii_lowercase(),
+        mode: mode as u8,
+        max_thumb,
+        file_len,
+        mtime_secs,
+        allow_heavy,
+        epoch: CACHE_EPOCH.load(Ordering::Relaxed),
+    })
+}
+
+fn cache_lookup(key: &CacheKey) -> Option<Arc<DetailInfo>> {
+    let mut cache = DETAIL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let pos = cache.iter().position(|(k, _)| k == key)?;
+    let entry = cache.remove(pos);
+    let hit = Arc::clone(&entry.1);
+    cache.push(entry);
+    Some(hit)
+}
+
+fn cache_insert(key: CacheKey, info: Arc<DetailInfo>) {
+    let mut cache = DETAIL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(k, _)| k != &key);
+    cache.push((key, info));
+    while cache.len() > DETAIL_CACHE_MAX {
+        cache.remove(0);
     }
 }
 
@@ -171,7 +262,7 @@ struct DetState {
     com_preview_path: String,
     pending_preview_path: Option<String>,
     mode: PaneMode,
-    info: Option<DetailInfo>,
+    info: Option<Arc<DetailInfo>>,
     sel_count: i32,
     folder_items: i32,
     dark: bool,
@@ -180,9 +271,13 @@ struct DetState {
     hover_split: bool,
     drag_split: bool,
     text_scroll: usize,
+    facts_scroll: usize,
+    facts_max_scroll: usize,
     tracking: bool,
     mode_rects: [RECT; 2],
     load_btn_rect: RECT,
+    preview_rect: RECT,
+    facts_rect: RECT,
     /// Name and icon of the open place when it has no folder on disk (This PC, Home, ...).
     place: (String, String),
     place_icon: Option<PlaceIcon>,
@@ -750,7 +845,7 @@ fn file_facts(path: &Path, ext: &str) -> Vec<(&'static str, String)> {
     out
 }
 
-/// Posted when a file's details are ready: wParam = request number, lParam = Box<Option<DetailInfo>>.
+/// Posted when a file's details are ready: wParam = request number, lParam = Box<Option<Arc<DetailInfo>>>.
 const MSG_DETAIL: u32 = 0x8000 + 0x32;
 
 struct Request {
@@ -801,7 +896,7 @@ fn request(r: Request) {
 }
 
 /// The background thread finished: show the result unless something else was selected meanwhile.
-fn on_detail(h: HWND, gen: u32, info: Option<DetailInfo>) {
+fn on_detail(h: HWND, gen: u32, info: Option<Arc<DetailInfo>>) {
     let mut arm = false;
     if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
         if st.gen != gen {
@@ -835,7 +930,13 @@ pub(crate) fn set_note(h: HWND, note: &str) {
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
-fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: bool) -> Option<DetailInfo> {
+fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: bool) -> Option<Arc<DetailInfo>> {
+    let key = cache_key_for(path_str, mode, max_thumb, allow_heavy);
+    if let Some(ref k) = key {
+        if let Some(hit) = cache_lookup(k) {
+            return Some(hit);
+        }
+    }
     let path = PathBuf::from(path_str);
     let md = fs::metadata(&path).ok()?;
     let is_dir = md.is_dir();
@@ -963,7 +1064,7 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         }
     }
 
-    Some(DetailInfo {
+    let built = Arc::new(DetailInfo {
         path: path_str.to_string(),
         name,
         kind,
@@ -982,11 +1083,15 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
             .collect(),
         text_lines,
         deferred_heavy,
-        thumb,
+        thumb: if thumb.0.is_null() { OwnedBmp::empty() } else { OwnedBmp::from_hbitmap(thumb) },
         thumb_w,
         thumb_h,
         thumb_alpha,
-    })
+    });
+    if let Some(k) = key {
+        cache_insert(k, Arc::clone(&built));
+    }
+    Some(built)
 }
 
 /// Multi-line text, cut off with "..." when it does not fit. Returns the height used.
@@ -1064,47 +1169,77 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     };
     chrome::fill(mem, &RECT { left: 0, top: 0, right: cw, bottom: ch }, p.tabrow);
     st.load_btn_rect = RECT::default();
+    st.preview_rect = RECT::default();
+    st.facts_rect = RECT::default();
+    st.facts_max_scroll = 0;
 
     let (l, r) = (d(12), cw - d(12));
-    // Header: view switch. The Details button of the toolbar closes the pane.
-    let seg = RECT { left: l, top: d(2), right: r, bottom: d(32) };
-    chrome::round_fill(mem, &seg, d(8), p.hover);
+    // Header: refined segmented Details / Icon switch (no X button — closed via the toolbar Details button).
+    let seg = RECT { left: l, top: d(4), right: r, bottom: d(36) };
+    chrome::round_fill(mem, &seg, d(9), p.card_line);
+    chrome::round_fill(
+        mem,
+        &RECT { left: seg.left + 1, top: seg.top + 1, right: seg.right - 1, bottom: seg.bottom - 1 },
+        d(8),
+        chrome::blend(p.tabrow, p.hover, 0.72),
+    );
     let half = (seg.right - seg.left) / 2;
-    for (i, (label, mode)) in [("Details", PaneMode::Details), ("Icon", PaneMode::Icon)].into_iter().enumerate() {
-        let i = i as i32;
+    let modes = [("\u{E946}", "Details", PaneMode::Details), ("\u{E8FD}", "Icon", PaneMode::Icon)];
+    for (i, (glyph, label, mode)) in modes.into_iter().enumerate() {
+        let idx = i as i32;
         let b = RECT {
-            left: seg.left + d(2) + i * half,
-            top: seg.top + d(2),
-            right: seg.left + (i + 1) * half - d(2),
-            bottom: seg.bottom - d(2),
+            left: seg.left + d(3) + idx * half,
+            top: seg.top + d(3),
+            right: if i == 1 { seg.right - d(3) } else { seg.left + (idx + 1) * half - d(2) },
+            bottom: seg.bottom - d(3),
         };
-        st.mode_rects[i as usize] = b;
+        st.mode_rects[i] = b;
         let on = st.mode == mode;
+        let hot = st.hover_btn == 10 + idx;
         if on {
             chrome::round_fill(mem, &b, d(6), p.box_line);
-            chrome::round_fill(mem, &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 }, d(6) - 1, if st.dark { p.press } else { p.raised });
+            chrome::round_fill(
+                mem,
+                &RECT { left: b.left + 1, top: b.top + 1, right: b.right - 1, bottom: b.bottom - 1 },
+                d(5),
+                if st.dark { p.press } else { p.raised },
+            );
+            // Subtle centered accent pill under the active mode.
+            let uw = d(18).min((b.right - b.left) / 3);
+            let ux = (b.left + b.right - uw) / 2;
+            chrome::round_fill(mem, &RECT { left: ux, top: b.bottom - d(3), right: ux + uw, bottom: b.bottom - d(1) }, d(1), acc);
+        } else if hot {
+            chrome::round_fill(mem, &b, d(6), chrome::blend(p.hover, p.raised, 0.35));
         }
-        let c = if on || st.hover_btn == 10 + i { p.text } else { p.sub };
-        chrome::text(mem, &b, label, c, f.button, mid);
+        let lbl_tr = crate::lang::tr(label);
+        let tw = chrome::text_width(mem, &to_wide(&lbl_tr), f.button);
+        let iw = d(13);
+        let gap = d(5);
+        let tot = iw + gap + tw;
+        let sx = (b.left + b.right - tot) / 2;
+        let ic = if on { acc } else if hot { p.text } else { p.sub };
+        let tc = if on || hot { p.text } else { p.sub };
+        chrome::text(mem, &RECT { left: sx, top: b.top, right: sx + iw, bottom: b.bottom - d(1) }, glyph, ic, f.icon, mid);
+        chrome::text(mem, &RECT { left: sx + iw + gap, top: b.top, right: b.right - d(4), bottom: b.bottom - d(1) }, label, tc, f.button, left);
     }
-    let mut y = d(48);
+    let mut y = d(46);
 
     if st.sel_count > 1 || st.info.is_none() {
-        let card = RECT { left: l, top: y, right: r, bottom: y + d(132) };
+        let card = RECT { left: l, top: y, right: r, bottom: y + d(120) };
         block(&card, d(10));
         let many = st.sel_count > 1;
         match &st.place_icon {
             Some(i) if !many => draw_bitmap(mem, (i.bmp, i.w, i.h, i.alpha), &card),
             _ => chrome::text(mem, &card, if many { "\u{E762}" } else if st.place.0.starts_with("Results for ") { "\u{E721}" } else { "\u{E8B7}" }, if many { acc } else { p.dim }, f.big_icon, mid),
         }
-        y = card.bottom + d(14);
+        y = card.bottom + d(12);
         let n = st.folder_items.max(0);
         let title = if many {
             format!("{} items selected", st.sel_count)
         } else {
             st.place.0.clone()
         };
-        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(44) }, &title, p.text, f.title) + d(4);
+        y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + d(40) }, &title, p.text, f.title) + d(4);
         let hint = if many {
             let total = if st.note.is_empty() { String::new() } else { format!("{}. ", st.note) };
             format!("{total}Select a single item to see its preview and details.")
@@ -1117,14 +1252,21 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     }
 
     let has_com = st.com_preview.is_some() && st.mode == PaneMode::Details;
-    let Some(info) = &st.info else { return };
+    let Some(info) = st.info.clone() else { return };
     if has_com {
         // The document preview fills `st.host`; the facts go below it.
-        y = preview_host_rect(h).bottom + d(10);
+        y = preview_host_rect(h).bottom + d(8);
     } else {
         let live = st.mode == PaneMode::Details && (info.dims.is_some() || !info.text_lines.is_empty());
-        let card_h = if live { (ch - y - d(290) - d(32) * info.facts.len().min(3) as i32).clamp(d(150), d(320)) } else { d(132) };
+        let card_h = if st.mode == PaneMode::Icon {
+            d(104)
+        } else if live {
+            (ch - y - d(224) - d(22) * info.facts.len().min(3) as i32).clamp(d(124), d(280))
+        } else {
+            d(114)
+        };
         let card = RECT { left: l, top: y, right: r, bottom: y + card_h };
+        st.preview_rect = card;
         block(&card, d(10));
         let inner = RECT { left: card.left + d(8), top: card.top + d(8), right: card.right - d(8), bottom: card.bottom - d(8) };
         if live && !info.text_lines.is_empty() {
@@ -1133,57 +1275,75 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             let start = st.text_scroll.min(info.text_lines.len().saturating_sub(visible));
             let snippet = info.text_lines[start..(start + visible).min(info.text_lines.len())].join("\n");
             draw_wrapped(mem, &RECT { left: inner.left + d(4), ..inner }, crate::lang::keep(&snippet), p.text, f.code);
-        } else if !info.thumb.0.is_null() && info.thumb_w > 0 && info.thumb_h > 0 {
-            draw_bitmap(mem, (info.thumb, info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
+        } else if info.thumb.is_valid() && info.thumb_w > 0 && info.thumb_h > 0 {
+            draw_bitmap(mem, (info.thumb.handle(), info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
         }
         if info.deferred_heavy && st.mode == PaneMode::Details {
             let bw = d(170).min(inner.right - inner.left);
             let bx = (card.left + card.right - bw) / 2;
-            let b = RECT { left: bx, top: card.bottom - d(40), right: bx + bw, bottom: card.bottom - d(10) };
+            let b = RECT { left: bx, top: card.bottom - d(38), right: bx + bw, bottom: card.bottom - d(10) };
             st.load_btn_rect = b;
             let hot = st.hover_btn == 20;
             chrome::round_fill(mem, &b, d(7), if hot { acc } else { p.press });
             chrome::text(mem, &b, &format!("Load preview ({})", info.size_str), if hot { chrome::on_color(acc) } else { p.text }, f.button, mid);
         }
-        y = card.bottom + d(14);
+        y = card.bottom + d(10);
     }
 
-    // Name and kind.
-    let name_h = if has_com { d(22) } else { d(44) };
+    // Name and compact inline summary (kind · size · dimensions) to save vertical room.
+    let name_h = if has_com { d(20) } else { d(38) };
     y += draw_wrapped(mem, &RECT { left: l, top: y, right: r, bottom: y + name_h }, crate::lang::keep(&info.name), p.text, f.title) + d(2);
-    let kind = if has_com {
+    let summary = if has_com {
         format!("{} \u{00B7} {} \u{00B7} {}", info.kind, info.size_str, info.modified)
-    } else {
+    } else if info.space.is_some() {
         info.kind.clone()
+    } else if let Some((ow, oh)) = info.dims {
+        format!("{} \u{00B7} {} \u{00B7} {} \u{00D7} {}", info.kind, info.size_str, ow, oh)
+    } else {
+        format!("{} \u{00B7} {}", info.kind, info.size_str)
     };
-    chrome::text(mem, &RECT { left: l, top: y, right: r, bottom: y + d(18) }, &kind, p.sub, f.value, left);
-    y += d(28);
+    chrome::text(mem, &RECT { left: l, top: y, right: r, bottom: y + d(17) }, crate::lang::keep(&summary), p.sub, f.value, left);
+    y += d(22);
 
     if has_com {
         splitter(st, mem, ch, acc, dpi);
         return;
     }
 
-    // Tags as colored chips.
+    // Compact drive capacity bar right beneath the summary for drives.
+    if let Some((used, total)) = info.space.filter(|s| s.1 > 0) {
+        let frac = (used as f64 / total as f64).clamp(0.0, 1.0);
+        let bh = d(5).max(3);
+        let bar = RECT { left: l, top: y, right: r, bottom: y + bh };
+        chrome::round_fill(mem, &bar, bh / 2, p.card_line);
+        let fw = (((bar.right - bar.left) as f64) * frac).round() as i32;
+        if fw > 0 {
+            let c = if frac >= 0.90 { 0xE5484D } else if frac >= 0.80 { 0xE59838 } else { acc };
+            chrome::round_fill(mem, &RECT { right: (bar.left + fw.max(bh)).min(bar.right), ..bar }, bh / 2, c);
+        }
+        y += bh + d(8);
+    }
+
+    // Tags as compact colored chips.
     if !info.tags.is_empty() {
         let mut x = l;
         for (name, color) in &info.tags {
-            let w = (chrome::text_width(mem, &to_wide(name), f.button) + d(30)).min(r - l);
+            let w = (chrome::text_width(mem, &to_wide(name), f.button) + d(26)).min(r - l);
             if x + w > r && x > l {
                 x = l;
-                y += d(30);
+                y += d(26);
             }
-            let b = RECT { left: x, top: y, right: x + w, bottom: y + d(24) };
-            chrome::round_fill(mem, &b, d(12), chrome::blend(p.tabrow, *color, 0.24));
-            let (cy, dot) = ((b.top + b.bottom) / 2, d(4));
-            chrome::round_fill(mem, &RECT { left: b.left + d(9), top: cy - dot, right: b.left + d(9) + dot * 2, bottom: cy + dot }, dot, *color);
-            chrome::text(mem, &RECT { left: b.left + d(22), ..b }, name, p.text, f.button, left);
-            x += w + d(6);
+            let b = RECT { left: x, top: y, right: x + w, bottom: y + d(22) };
+            chrome::round_fill(mem, &b, d(11), chrome::blend(p.tabrow, *color, 0.24));
+            let (cy, dot) = ((b.top + b.bottom) / 2, d(3).max(2));
+            chrome::round_fill(mem, &RECT { left: b.left + d(8), top: cy - dot, right: b.left + d(8) + dot * 2, bottom: cy + dot }, dot, *color);
+            chrome::text(mem, &RECT { left: b.left + d(19), ..b }, crate::lang::keep(name), p.text, f.button, left);
+            x += w + d(5);
         }
-        y += d(36);
+        y += d(28);
     }
 
-    // Facts, grouped in one block.
+    // Facts, grouped cleanly in one compact card (scrollable when the window is short).
     let mut rows: Vec<(&str, String)> = Vec::new();
     if let Some((used, total)) = info.space {
         use crate::files::sidebar::fmt_gb;
@@ -1197,39 +1357,75 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         }
         rows.extend(info.facts.iter().cloned());
         if info.cloud {
-            rows.push(("Available", "Online only".into()));
+            rows.push(("Available", crate::lang::tr("Online only").into_owned()));
         }
         rows.push(("Modified", info.modified.clone()));
         rows.push(("Created", info.created.clone()));
     }
-    let row = d(32);
-    let loc_h = d(54);
-    let room = ((ch - d(10) - y) / row).clamp(0, rows.len() as i32) as usize;
-    rows.truncate(room);
-    if rows.is_empty() {
+    let row_h = d(26);
+    let loc_h = d(44);
+    let avail = (ch - d(10) - y).max(0);
+    if avail < row_h {
         splitter(st, mem, ch, acc, dpi);
         return;
     }
-    let mut hgt = row * rows.len() as i32;
-    let with_loc = y + hgt + loc_h <= ch - d(8);
-    if with_loc {
-        hgt += loc_h;
+    let total_rows = rows.len() + 1; // +1 sentinel for Location row
+    let max_fit_rows = ((avail - loc_h).max(0) / row_h) as usize;
+    let can_fit_all = rows.len() * row_h as usize + loc_h as usize <= avail as usize;
+    let vis_count = if can_fit_all {
+        total_rows
+    } else {
+        (avail / row_h).max(1) as usize
+    };
+    let max_scroll = if can_fit_all { 0 } else { total_rows.saturating_sub(vis_count.max(1)) };
+    st.facts_max_scroll = max_scroll;
+    st.facts_scroll = st.facts_scroll.min(max_scroll);
+
+    let show_loc_end = can_fit_all || (st.facts_scroll + vis_count >= total_rows && avail >= row_h + loc_h);
+    let fact_slots = if can_fit_all {
+        rows.len()
+    } else if show_loc_end {
+        max_fit_rows.min(rows.len().saturating_sub(st.facts_scroll))
+    } else {
+        vis_count.min(rows.len().saturating_sub(st.facts_scroll))
+    };
+    let hgt = (fact_slots as i32 * row_h + if show_loc_end { loc_h } else { 0 }).min(avail);
+    if hgt < row_h {
+        splitter(st, mem, ch, acc, dpi);
+        return;
     }
-    block(&RECT { left: l, top: y, right: r, bottom: y + hgt }, d(10));
-    let (il, ir) = (l + d(12), r - d(12));
-    for (k, (key, val)) in rows.iter().enumerate() {
+    let card_rc = RECT { left: l, top: y, right: r, bottom: y + hgt };
+    st.facts_rect = card_rc;
+    block(&card_rc, d(10));
+    let scroll_pad = if max_scroll > 0 { d(8) } else { 0 };
+    let (il, ir) = (l + d(10), r - d(10) - scroll_pad);
+    let mut cy = y;
+    for (k, (key, val)) in rows.iter().skip(st.facts_scroll).take(fact_slots).enumerate() {
         if k > 0 {
-            chrome::fill(mem, &RECT { left: il, top: y, right: ir, bottom: y + 1 }, p.card_line);
+            chrome::fill(mem, &RECT { left: il, top: cy, right: ir, bottom: cy + 1 }, p.card_line);
         }
-        let kw = chrome::text_width(mem, &to_wide(key), f.value);
-        chrome::text(mem, &RECT { left: il, top: y, right: ir, bottom: y + row }, key, p.sub, f.value, left);
-        chrome::text(mem, &RECT { left: il + kw + d(10), top: y, right: ir, bottom: y + row }, val, p.text, f.value, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
-        y += row;
+        let key_tr = crate::lang::tr(key);
+        let kw = chrome::text_width(mem, &to_wide(&key_tr), f.value);
+        chrome::text(mem, &RECT { left: il, top: cy, right: ir, bottom: cy + row_h }, key, p.sub, f.value, left);
+        chrome::text(mem, &RECT { left: il + kw + d(8), top: cy, right: ir, bottom: cy + row_h }, crate::lang::keep(val), p.text, f.value, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        cy += row_h;
     }
-    if with_loc {
-        chrome::fill(mem, &RECT { left: il, top: y, right: ir, bottom: y + 1 }, p.card_line);
-        chrome::text(mem, &RECT { left: il, top: y + d(7), right: ir, bottom: y + d(25) }, "Location", p.sub, f.value, left);
-        chrome::text(mem, &RECT { left: il, top: y + d(26), right: ir, bottom: y + d(46) }, &info.path, p.text, f.value, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+    if show_loc_end {
+        if fact_slots > 0 {
+            chrome::fill(mem, &RECT { left: il, top: cy, right: ir, bottom: cy + 1 }, p.card_line);
+        }
+        chrome::text(mem, &RECT { left: il, top: cy + d(5), right: ir, bottom: cy + d(20) }, "Location", p.sub, f.label, left);
+        chrome::text(mem, &RECT { left: il, top: cy + d(21), right: ir, bottom: cy + d(39) }, crate::lang::keep(&info.path), p.text, f.value, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+    }
+    // Slim scroll indicator inside the facts card when rows exceed vertical space.
+    if max_scroll > 0 {
+        let track_t = card_rc.top + d(6);
+        let track_h = (card_rc.bottom - card_rc.top - d(12)).max(d(16));
+        let thumb_h = ((track_h as f64 * (vis_count as f64 / total_rows as f64)).round() as i32).clamp(d(16), track_h);
+        let frac = st.facts_scroll as f64 / max_scroll as f64;
+        let thumb_y = track_t + ((track_h - thumb_h) as f64 * frac).round() as i32;
+        let tw = d(3).max(2);
+        chrome::round_fill(mem, &RECT { left: card_rc.right - d(5) - tw, top: thumb_y, right: card_rc.right - d(5), bottom: thumb_y + thumb_h }, tw / 2, p.dim);
     }
     splitter(st, mem, ch, acc, dpi);
 }
@@ -1342,7 +1538,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_ERASEBKGND => return LRESULT(1),
         MSG_DETAIL => {
             // SAFETY: the pointer comes from Box::into_raw in `request`; ownership moves here.
-            let info = Box::from_raw(lp.0 as *mut Option<DetailInfo>);
+            let info = Box::from_raw(lp.0 as *mut Option<Arc<DetailInfo>>);
             on_detail(h, wp.0 as u32, *info);
             return LRESULT(0);
         }
@@ -1430,16 +1626,48 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let mut pt = POINT {
+                x: (lp.0 & 0xFFFF) as i16 as i32,
+                y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            let _ = ScreenToClient(h, &mut pt);
             let mut changed = false;
             if let Some(st) = STATES.borrow_mut().get_mut(&(h.0 as isize)) {
-                if let Some(ref info) = st.info {
-                    if !info.text_lines.is_empty() {
+                let over_facts = st.facts_rect.bottom > st.facts_rect.top
+                    && pt.y >= st.facts_rect.top
+                    && pt.y <= st.facts_rect.bottom;
+                let has_text = st.info.as_ref().is_some_and(|i| !i.text_lines.is_empty());
+                if over_facts && st.facts_max_scroll > 0 {
+                    let next = if delta > 0 {
+                        st.facts_scroll.saturating_sub(2)
+                    } else {
+                        (st.facts_scroll + 2).min(st.facts_max_scroll)
+                    };
+                    if next != st.facts_scroll {
+                        st.facts_scroll = next;
+                        changed = true;
+                    }
+                } else if has_text {
+                    if let Some(ref info) = st.info {
                         let step = 3usize;
-                        if delta > 0 {
-                            st.text_scroll = st.text_scroll.saturating_sub(step);
+                        let next = if delta > 0 {
+                            st.text_scroll.saturating_sub(step)
                         } else {
-                            st.text_scroll = (st.text_scroll + step).min(info.text_lines.len().saturating_sub(1));
+                            (st.text_scroll + step).min(info.text_lines.len().saturating_sub(1))
+                        };
+                        if next != st.text_scroll {
+                            st.text_scroll = next;
+                            changed = true;
                         }
+                    }
+                } else if st.facts_max_scroll > 0 {
+                    let next = if delta > 0 {
+                        st.facts_scroll.saturating_sub(2)
+                    } else {
+                        (st.facts_scroll + 2).min(st.facts_max_scroll)
+                    };
+                    if next != st.facts_scroll {
+                        st.facts_scroll = next;
                         changed = true;
                     }
                 }
@@ -1678,9 +1906,13 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
                 hover_split: false,
                 drag_split: false,
                 text_scroll: 0,
+                facts_scroll: 0,
+                facts_max_scroll: 0,
                 tracking: false,
                 mode_rects: [RECT::default(); 2],
                 load_btn_rect: RECT::default(),
+                preview_rect: RECT::default(),
+                facts_rect: RECT::default(),
                 place: Default::default(),
                 place_icon: None,
                 note: String::new(),
@@ -1723,6 +1955,7 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
         }
         if force || st.wanted.as_deref() != path {
             st.text_scroll = 0;
+            st.facts_scroll = 0;
             st.pending_preview_path = None;
             old = Some(detach(st));
             // Only when the file changes: this function also runs on every selection check, and stopping the
@@ -1731,15 +1964,33 @@ fn update_inner(h: HWND, path: Option<&str>, sel_count: i32, folder_items: i32, 
             st.wanted = path.map(str::to_string);
             st.gen = st.gen.wrapping_add(1);
             match path {
-                // The previous file stays visible for the moment the new one takes to load.
-                Some(p) => request(Request {
-                    h: h.0 as isize,
-                    gen: st.gen,
-                    path: p.to_string(),
-                    max_thumb,
-                    mode: st.mode,
-                    allow_heavy,
-                }),
+                Some(p) => {
+                    // Instant LRU cache hit for local paths avoids re-reading disk or re-decoding thumbnails.
+                    let hit = (!p.starts_with(r"\\"))
+                        .then(|| cache_key_for(p, st.mode, max_thumb, allow_heavy))
+                        .flatten()
+                        .and_then(|k| cache_lookup(&k));
+                    if let Some(cached) = hit {
+                        if st.mode == PaneMode::Details {
+                            let ext = Path::new(&cached.path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+                            if !cached.deferred_heavy && !cached.cloud && DOC_EXTS.contains(&ext.as_str()) {
+                                st.pending_preview_path = Some(cached.path.clone());
+                                let _ = unsafe { SetTimer(Some(h), TIMER_PREVIEW, PREVIEW_DEBOUNCE_MS, None) };
+                            }
+                        }
+                        st.info = Some(cached);
+                    } else {
+                        // The previous file stays visible for the moment the new one takes to load.
+                        request(Request {
+                            h: h.0 as isize,
+                            gen: st.gen,
+                            path: p.to_string(),
+                            max_thumb,
+                            mode: st.mode,
+                            allow_heavy,
+                        });
+                    }
+                }
                 None => st.info = None,
             }
             changed = true;
