@@ -4400,3 +4400,4 @@ Undo takes your last changes back as long as the window is open. = Urungkan memb
 Open the whole guide = Buka panduan lengkap
 In Settings, with a search for everything = Di Settings, dengan pencarian
 New here? Press F1 to see how {} works. = Baru di sini? Tekan F1 untuk melihat cara memakai {}.
+The same for the other apps in this list = Sama untuk aplikasi lain di daftar ini

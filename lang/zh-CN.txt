@@ -4400,3 +4400,4 @@ Undo takes your last changes back as long as the window is open. = 只要窗口�
 Open the whole guide = 打开完整指南
 In Settings, with a search for everything = 在“设置”中，可搜索全部内容
 New here? Press F1 to see how {} works. = 第一次使用？按 F1 查看{}的使用方法。
+The same for the other apps in this list = 对此列表中的其他应用同样处理

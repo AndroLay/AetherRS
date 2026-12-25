@@ -231,6 +231,8 @@ struct App {
     /// "Set up AetherRS": where it is, and how everything was before.
     step: Step,
     before: Option<model::setup::Before>,
+    /// The terms of the other apps are accepted too, until the window closes.
+    terms_ok: bool,
     /// Entry and option waiting for a confirming second click.
     arm: Option<(usize, usize)>,
     /// Open dropdown: entry and keyboard-highlighted option.
@@ -618,13 +620,18 @@ impl App {
         let offer = bundle::OFFERS.get(i);
         let title = tr("Install {}?").replace("{}", &name);
         let text = tr("It comes from its maker, through the Windows Package Manager. By installing it you accept its terms.");
-        loop {
+        // Several apps in a row: one click each, once the user has said so.
+        while !(self.terms_ok && offer.is_some()) {
             let mut buttons = vec![(100, tr("Install").into_owned())];
             if offer.is_some() {
                 buttons.push((101, tr("Read the terms first").into_owned()));
             }
-            match crate::to_windows::dialog(&title, &text, &buttons, None).0 {
-                100 => break,
+            let (pressed, same) = crate::to_windows::dialog(&title, &text, &buttons, Some(&tr("The same for the other apps in this list")));
+            match pressed {
+                100 => {
+                    self.terms_ok = same;
+                    break;
+                }
                 101 => {
                     model::open(offer.map_or("", |o| o.terms));
                 }
@@ -5081,6 +5088,7 @@ pub fn run() -> i32 {
                 more: Default::default(),
                 step: Step::How,
                 before: None,
+                terms_ok: false,
                 arm: None,
                 drop: None,
                 picker: None,

@@ -4400,3 +4400,4 @@ Undo takes your last changes back as long as the window is open. = Отмена 
 Open the whole guide = Открыть всё руководство
 In Settings, with a search for everything = В Параметрах, с поиском по всему
 New here? Press F1 to see how {} works. = Впервые здесь? Нажмите F1, чтобы узнать, как работает {}.
+The same for the other apps in this list = То же для остальных приложений из списка

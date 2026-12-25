@@ -4400,3 +4400,4 @@ Undo takes your last changes back as long as the window is open. = „Rückgäng
 Open the whole guide = Die ganze Anleitung öffnen
 In Settings, with a search for everything = In den Einstellungen, mit Suche
 New here? Press F1 to see how {} works. = Neu hier? Drücken Sie F1, um zu sehen, wie {} funktioniert.
+The same for the other apps in this list = Auch für die anderen Apps dieser Liste

@@ -4400,3 +4400,4 @@ Undo takes your last changes back as long as the window is open. = Desfazer reve
 Open the whole guide = Abrir o guia completo
 In Settings, with a search for everything = Nas Configurações, com pesquisa
 New here? Press F1 to see how {} works. = Novo por aqui? Pressione F1 para ver como funciona: {}.
+The same for the other apps in this list = O mesmo para os outros aplicativos desta lista
