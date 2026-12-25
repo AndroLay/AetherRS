@@ -861,6 +861,7 @@ impl App {
         match self.pages[i].id {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
+            "performance" => crate::gamebar::refresh_async(),
             _ => self.thumbs.forget(),
         }
         self.search.clear();
@@ -2615,6 +2616,19 @@ impl App {
             Kind::Action(model::Act::UpdApp(i)) => {
                 crate::updates::with(|s| s.app_list.get(i).map(|a| crate::updates::app_text(s, a)).unwrap_or_default())
             }
+            Kind::Action(model::Act::GameBarAction) => {
+                if crate::gamebar::is_repairing() {
+                    "Registering Game Bar for this account\u{2026}".into()
+                } else {
+                    match crate::gamebar::cached() {
+                        crate::gamebar::Status::Installed(_) => "Ready \u{2014} press Win+G to open the overlay".into(),
+                        crate::gamebar::Status::NeedsRegistration(_) => {
+                            "Installed on this PC, but not registered for this account".into()
+                        }
+                        crate::gamebar::Status::NotInstalled => "Not installed \u{2014} get it from Microsoft Store".into(),
+                    }
+                }
+            }
             Kind::LiveToggle(sw) if model::quick_state(sw) == Some(model::Quick::Missing) => "Not found on this PC".to_string(),
             _ => it.desc.to_string(),
         }
@@ -3293,6 +3307,16 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         NextBackground => "Next",
         ResetScreenshotFolder => "Reset",
         DefaultApps(_) => "Set default",
+        GameBarAction => {
+            if crate::gamebar::is_repairing() {
+                return None;
+            }
+            match crate::gamebar::cached() {
+                crate::gamebar::Status::Installed(_) => "Open",
+                crate::gamebar::Status::NeedsRegistration(_) => "Repair",
+                crate::gamebar::Status::NotInstalled => "Get from Store",
+            }
+        }
         _ => return None,
     })
 }
@@ -3815,17 +3839,26 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
                 T_LIVE => {
                     let changed = with_app(|a| {
+                        let mut dirty = false;
+                        if let Some((msg, ok)) = crate::gamebar::take_done() {
+                            a.set_status(msg, ok);
+                            dirty = true;
+                        }
                         let pid = a.pages[a.page].id;
                         // Wi-Fi, Bluetooth, and sound are read in the background, which repaints when they change
                         match pid {
                             "network" => drop(model::quick_state(model::LiveSwitch::Wifi)),
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
+                            "performance" => {
+                                crate::gamebar::refresh_async();
+                                dirty |= crate::gamebar::is_repairing();
+                            }
                             _ => {}
                         }
                         let sig = model::live_status_signature();
                         let mem = scene::own_memory();
                         let mem_new = mem != a.mem;
-                        if sig != a.live_sig || mem_new {
+                        if sig != a.live_sig || mem_new || dirty {
                             a.live_sig = sig;
                             a.shell_ok = sig.0;
                             a.mem = mem;
@@ -4191,6 +4224,9 @@ pub fn run() -> i32 {
             };
             app.themes_opened();
             app.background_opened();
+            if app.pages[app.page].id == "performance" {
+                crate::gamebar::refresh_async();
+            }
             app.rebuild();
             app.sky_clock();
             crate::updates::set_window(h);

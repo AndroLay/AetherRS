@@ -142,15 +142,28 @@ fn hk_packaged_exe(pfn: &str, app_id: &str) -> Option<String> {
     hk_manifest_app(&hk_package_dir(pfn)?, app_id)
 }
 
-/// Win+G. Windows leaves this shortcut to Explorer. Game Bar can be removed, so it is looked for each time.
+/// Win+G. Windows leaves this shortcut to Explorer. Checks both current-user registration and staged
+/// machine packages so unregistered installations give a clear repair path instead of "not installed".
 fn game_bar() {
-    const FAMILY: &str = "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe";
-    if hk_package_dir(FAMILY).is_none() {
-        return hk_toast("Game Bar is not installed", 0xE946);
+    match crate::gamebar::detect() {
+        crate::gamebar::Status::Installed(aumid) => {
+            log("Win+G: opening Game Bar");
+            hk_spawn_job(HkLaunchJob {
+                aumid,
+                args: String::new(),
+                orig: "ms-gamebar:".to_string(),
+                proto: false,
+            });
+        }
+        crate::gamebar::Status::NeedsRegistration(_) => {
+            log("Win+G: Game Bar is staged on this PC but not registered for this account");
+            hk_toast("Game Bar needs repair in Settings > Performance", 0xE946);
+        }
+        crate::gamebar::Status::NotInstalled => {
+            log("Win+G: Game Bar is not installed");
+            hk_toast("Game Bar is not installed. Get it in Settings > Performance", 0xE946);
+        }
     }
-    let app = format!("{FAMILY}!App");
-    log("Win+G: opening Game Bar");
-    hk_launch_packaged(&app, "", &format!("shell:AppsFolder\\{app}"));
 }
 
 /// Install folder of the main package of family `pfn`.
@@ -220,6 +233,16 @@ fn hk_post_needexp_kind(target: &str, kind: usize) {
 
 /// Packaged app activation. true on success.
 fn hk_activate(job: &HkLaunchJob) -> bool {
+    if crate::gamebar::is_gamebar_uri(&job.orig) {
+        if hk_activate_mgr(&job.aumid, &job.orig, true) {
+            return true;
+        }
+        log(&format!("activation: protocol failed for {}, falling back to ActivateApplication", job.aumid));
+        if hk_activate_mgr(&job.aumid, "", false) {
+            return true;
+        }
+        return !SHELL_MODE.get() && shell_exec(None, &job.orig, None, None) > 32;
+    }
     if job.proto {
         return hk_activate_mgr(&job.aumid, &job.args, true);
     }
@@ -483,6 +506,10 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
             return false;
         }
         hk_launch_packaged(aumid, args.unwrap_or(""), target);
+        return true;
+    }
+    if crate::gamebar::is_gamebar_uri(target) {
+        game_bar();
         return true;
     }
     if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
@@ -789,7 +816,9 @@ fn shell_display_name(target: &str) -> Option<String> {
 
 /// Display name for a launch target in messages ("Windows Settings", "Camera", ...).
 pub(crate) fn hk_target_name(target: &str) -> String {
-    if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
+    if crate::gamebar::is_gamebar_uri(target) {
+        "Xbox Game Bar".to_string()
+    } else if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
         if target.get(12..).map_or(false, |p| p.eq_ignore_ascii_case("windowsdefender")) {
             "Windows Security".to_string()
         } else {
@@ -804,7 +833,9 @@ pub(crate) fn hk_target_name(target: &str) -> String {
 /// The WM_W12_NEEDEXP receiver calls this with the String unpacked from the Box (LPARAM contract).
 /// Yes -> shell_switch_to_windows(target); no -> nothing happens.
 pub fn hk_need_explorer(target: String) {
-    let name = if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
+    let name = if crate::gamebar::is_gamebar_uri(&target) {
+        "Xbox Game Bar".to_string()
+    } else if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
         if target.get(12..).map_or(false, |p| p.eq_ignore_ascii_case("windowsdefender")) {
             "Windows Security".to_string()
         } else {

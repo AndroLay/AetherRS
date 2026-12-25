@@ -371,6 +371,29 @@ pub fn run_action(a: Act) -> String {
             }
             "Windows Settings opened".into()
         }
+        Act::GameBarAction => {
+            if crate::gamebar::is_repairing() {
+                return "Registering Game Bar for this account\u{2026}".into();
+            }
+            match crate::gamebar::detect() {
+                crate::gamebar::Status::Installed(_) => {
+                    if !crate::shell_ipc::ask_shell_open("ms-gamebar:") {
+                        open("ms-gamebar:");
+                    }
+                    "Opening Xbox Game Bar".into()
+                }
+                crate::gamebar::Status::NeedsRegistration(manifest) => {
+                    crate::gamebar::start_repair(manifest);
+                    "Registering Game Bar for this account\u{2026}".into()
+                }
+                crate::gamebar::Status::NotInstalled => {
+                    if !crate::shell_ipc::ask_shell_open(crate::gamebar::STORE_URI) {
+                        open(crate::gamebar::STORE_URI);
+                    }
+                    "Opened Microsoft Store for Xbox Game Bar".into()
+                }
+            }
+        }
         Act::OpenPage(_) => String::new(),
         Act::LaunchTarget(target) => {
             if target.ends_with(".exe") {

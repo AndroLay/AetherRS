@@ -104,6 +104,7 @@ pub mod why;
 pub mod addons;
 pub mod logon_task;
 pub mod handlers;
+pub mod gamebar;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
 pub use aether_island_sdk as island_sdk;
 /// Re-export of the zero-dependency wallpaper-adaptive theme & contrast crate.

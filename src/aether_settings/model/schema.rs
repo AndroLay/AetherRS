@@ -348,6 +348,8 @@ pub enum Act {
     RuleRemove(usize),
     /// Any color as the accent color, with the color dialog of Windows.
     AccentPick,
+    /// Open, repair per-user registration, or install official Xbox Game Bar.
+    GameBarAction,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1150,6 +1152,7 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E9E9}')
                 .g("Background apps"),
                 win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
+                act(Act::GameBarAction, "Xbox Game Bar", "Open, repair, or install Game Bar").i('\u{E7FC}').g("Games"),
                 win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
                 win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
                 win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
