@@ -21,8 +21,10 @@ use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, IsImmersiveProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, GetPriorityClass, GetProcessInformation, IsImmersiveProcess, OpenProcess,
+    ProcessPowerThrottling, QueryFullProcessImageNameW, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
+    PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
@@ -52,8 +54,35 @@ pub fn needs_explorer(exe: &str, aumid: &str, immersive: bool) -> bool {
     immersive && !aumid.is_empty() && !NOT_APPS.iter().any(|n| exe.eq_ignore_ascii_case(n))
 }
 
+/// True when Windows started this UWP process throttled or at below-normal priority (PLM background task /
+/// PushNotification-Platform wake-up / prelaunch) rather than as an interactive foreground app launch.
+fn is_background_activation(h: windows::Win32::Foundation::HANDLE) -> bool {
+    // SAFETY: `h` has PROCESS_QUERY_LIMITED_INFORMATION.
+    let prio = unsafe { GetPriorityClass(h) };
+    if prio == IDLE_PRIORITY_CLASS.0 || prio == BELOW_NORMAL_PRIORITY_CLASS.0 {
+        return true;
+    }
+    let mut throttle = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    // SAFETY: `throttle` is properly sized and initialized with `Version`.
+    let ok = unsafe {
+        GetProcessInformation(
+            h,
+            ProcessPowerThrottling,
+            std::ptr::from_mut(&mut throttle).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    ok.is_ok()
+        && (throttle.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0
+        && (throttle.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0
+}
+
 /// File name and app id of a process, when it is an immersive app of this session.
-fn look(pid: u32, session: u32) -> Option<(String, String)> {
+fn look(pid: u32, session: u32) -> Option<(String, String, bool)> {
     let mut s = 0u32;
     // SAFETY: output buffers are ours; the handle is closed.
     unsafe {
@@ -77,7 +106,8 @@ fn look(pid: u32, session: u32) -> Option<(String, String)> {
                 let full = from_wide(&path);
                 let exe = full.rsplit('\\').next().unwrap_or("").to_string();
                 if needs_explorer(&exe, &aumid, immersive) {
-                    found = Some((exe, aumid));
+                    let bg = is_background_activation(h);
+                    found = Some((exe, aumid, bg));
                 }
             }
         }
@@ -137,12 +167,17 @@ pub fn asked_for(pressed: Option<Duration>, unseen: usize, game: bool) -> bool {
     !game && pressed.is_some_and(|p| p <= within)
 }
 
-/// Was a mouse button, Enter, or Space pressed since the last look?
-fn pressed_now() -> bool {
+/// Was a mouse button or Enter pressed since the last look? (Space is tracked separately so normal typing does
+/// not trick background `SystemSettings.exe` wake-ups into starting the hidden Explorer.)
+fn input_now() -> (bool, bool) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE};
     // Both bits: down right now, or pressed in between.
     // SAFETY: plain question.
-    [VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE].iter().fold(false, |any, k| (unsafe { GetAsyncKeyState(k.0 as i32) } != 0) || any)
+    let click = [VK_LBUTTON, VK_RBUTTON, VK_RETURN]
+        .iter()
+        .fold(false, |any, k| (unsafe { GetAsyncKeyState(k.0 as i32) } != 0) || any);
+    let space = unsafe { GetAsyncKeyState(VK_SPACE.0 as i32) } != 0;
+    (click, click || space)
 }
 
 /// The app behind a process that needs Explorer to show itself: (file name, app id).
@@ -150,7 +185,7 @@ pub fn app_of(pid: u32) -> Option<(String, String)> {
     let mut session = 0u32;
     // SAFETY: only reads our own session.
     unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }.ok()?;
-    look(pid, session)
+    look(pid, session).map(|(exe, aumid, _)| (exe, aumid))
 }
 
 fn pids(buf: &mut Vec<u32>) -> usize {
@@ -195,13 +230,18 @@ fn run() {
     let mut helped: Vec<(String, Instant)> = Vec::new();
     let n = pids(&mut buf);
     let mut young = Young::settled(&buf[..n]);
+    let mut clicked: Option<Instant> = None;
     let mut pressed: Option<Instant> = None;
     // App -> sessions in a row without a window, and the app the last session was for.
     let mut unseen: HashMap<String, usize> = HashMap::new();
     let mut last: Option<String> = None;
     loop {
         std::thread::sleep(if idle_ms() > IDLE_AFTER_MS { EVERY_IDLE } else { EVERY });
-        if pressed_now() {
+        let (click, any) = input_now();
+        if click {
+            clicked = Some(Instant::now());
+        }
+        if any {
             pressed = Some(Instant::now());
         }
         let n = pids(&mut buf);
@@ -214,16 +254,22 @@ fn run() {
             continue;
         }
         for pid in look_at {
-            let Some((exe, aumid)) = look(pid, session) else { continue };
+            let Some((exe, aumid, is_bg)) = look(pid, session) else { continue };
             young.done(pid);
             if let Some(app) = last.take() {
                 let n = unseen.entry(app).or_default();
                 *n = if super::uwp_host::uwp_host_last_had_window() { 0 } else { *n + 1 };
             }
-            // Windows starts its Settings in the background every hour or two, to renew their notifications: never the
-            // benefit of the doubt for them.
-            let before = unseen.get(&exe).copied().unwrap_or(0).max(usize::from(exe.eq_ignore_ascii_case("systemsettings.exe")));
-            if !asked_for(pressed.map(|t| t.elapsed()), before, super::state::GAME_FS.load(Ordering::Relaxed)) {
+            let is_settings = exe.eq_ignore_ascii_case("systemsettings.exe");
+            // Windows starts Settings in the background every 1-2 hours (PushNotification-Platform / PLM EcoQoS)
+            // without any visible window: skip background-throttled launches directly so Explorer never flashes up.
+            if is_settings && is_bg {
+                log(&format!("app watch: {exe} started as a Windows background task (throttled); left alone"));
+                continue;
+            }
+            let before = unseen.get(&exe).copied().unwrap_or(0).max(usize::from(is_settings));
+            let trigger = if is_settings { clicked } else { pressed };
+            if !asked_for(trigger.map(|t| t.elapsed()), before, super::state::GAME_FS.load(Ordering::Relaxed)) {
                 log(&format!("app watch: {exe} was started by Windows, not by somebody; left alone"));
                 continue;
             }

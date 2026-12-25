@@ -3279,6 +3279,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
                     Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
                     Some(Step::Paused(_)) => Some("Resume"),
                     Some(Step::Done { .. }) => None,
+                    Some(Step::Failed(_)) if s.can_close(&id) => Some("Close & retry"),
                     Some(Step::Failed(_)) => Some("Try again"),
                     None => Some("Update"),
                 }

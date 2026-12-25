@@ -757,6 +757,14 @@ pub fn vd_recover() {
     let _ = std::fs::remove_file(&p);
 }
 
+/// Push current virtual desktop assignments to the COM `IVirtualDesktopManager` snapshot.
+pub fn vd_sync_com() {
+    let n = VD_N.get().clamp(0, VD_WINS) as usize;
+    let vd = VD.borrow();
+    let entries: Vec<(isize, i32, bool)> = vd.iter().take(n).map(|e| (e.h.0 as isize, e.d, e.hid)).collect();
+    super::compat_vdesk::sync(VD_CUR.get(), VD_COUNT.get(), &entries);
+}
+
 /// Updates the list: drops closed windows and puts new task windows on the active desktop.
 pub fn vd_scan() {
     {
@@ -788,6 +796,7 @@ pub fn vd_scan() {
         }
         w = next_window(w);
     }
+    vd_sync_com();
 }
 
 /// Hides the windows of desktop `d` with their dialogs. `only` = just that window (and its dialogs).
@@ -898,6 +907,7 @@ pub fn vd_go(n: i32, focus: bool) {
     vd_hide(cur, None);
     VD_CUR.set(n);
     vd_show(n);
+    vd_sync_com();
     vd_save();
     if !tv_is_open() {
         vd_hud();
@@ -917,6 +927,7 @@ pub fn vd_new(go: bool) {
     }
     vd_focus_set(count, HWND(std::ptr::null_mut()));
     VD_COUNT.set(count + 1);
+    vd_sync_com();
     if go {
         vd_go(count, true);
     } else if !tv_is_open() {
@@ -961,6 +972,7 @@ pub fn vd_close(n: i32) {
     }
     VD_CUR.set(w12_vd_index_after_close(VD_CUR.get(), n));
     VD_COUNT.set(count - 1);
+    vd_sync_com();
     vd_save();
     if !tv_is_open() {
         vd_hud();
@@ -1006,6 +1018,7 @@ pub fn vd_move(h: HWND, n: i32) {
     if n == VD_CUR.get() {
         vd_show(n);
     }
+    vd_sync_com();
     vd_save();
     unsafe { SetTimer(Some(TK_MSG.get()), TKT_FOCUS as usize, 90, None) };
 }

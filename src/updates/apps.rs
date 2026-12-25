@@ -169,12 +169,12 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
     if hr == 0x8007_04C7 || matches!(code, 1602 | 1223) {
         return "Cancelled".into();
     }
-    // Windows wants an administrator for this package.
+    // 0x80073D28 (2147958056): Windows wants an administrator for this package.
     if hr == 0x8007_3D28 || code == 0x8007_3D28 {
         return "It needs administrator rights. Update it from the app itself.".into();
     }
-    // The files of the app are in use.
-    if hr == 0x8007_3D02 || code == 0x8007_3D02 {
+    // 0x80073D02 / winget in-use errors: files of the app are currently locked by a running instance.
+    if hr == 0x8007_3D02 || code == 0x8007_3D02 || matches!(hr, 0x8A15_0044 | 0x8A15_0045) {
         return "The app is open. Close it and try again.".into();
     }
     match status {
@@ -184,10 +184,222 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
         S::NoApplicableUpgrade | S::NoApplicableInstallers => "No matching version for this PC. Update it from the app itself.".into(),
         // 1618: another installation is running.
         S::InstallError if code == 1618 => "Another installation is running. Try again when it is done.".into(),
+        // 1: common exit code from Inno Setup / NSIS (e.g. Git) when the app or one of its files is still open.
+        S::InstallError if code == 1 => "The app or one of its files is in use. Close it and try again.".into(),
+        // 1603: MSI fatal error, usually a locked file or pending restart.
+        S::InstallError if code == 1603 => "The installation could not finish. Close the app or restart, then try again.".into(),
         S::InstallError if code != 0 => format!("Its installer reported error {code}. Close the app and try again."),
         S::InstallError => "Its installer failed. Close the app and try again.".into(),
         _ => format!("The update failed (0x{hr:08X})"),
     }
+}
+
+/// Find running user-session processes that belong to `app` (matched via Uninstall `InstallLocation` or exact
+/// executable stem). System processes, terminals, and AetherRS itself are never returned.
+pub fn find_running_pids(app: &AppUpdate) -> Vec<u32> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    const PROTECTED: &[&str] = &[
+        "explorer.exe", "svchost.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "lsass.exe",
+        "services.exe", "sihost.exe", "taskhostw.exe", "runtimebroker.exe", "searchhost.exe",
+        "conhost.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe",
+    ];
+    const GENERIC_TOKENS: &[&str] = &[
+        "app", "pro", "win", "setup", "update", "updater", "installer", "tool", "tools",
+        "helper", "client", "service", "host", "windows", "microsoft", "desktop", "launcher",
+        "runtime", "redistributable", "package", "driver", "edition", "community",
+    ];
+
+    let install_dir = find_install_location(&app.name);
+    let mut tokens: Vec<String> = Vec::new();
+    for raw in [app.name.as_str(), app.id.rsplit('.').next().unwrap_or("")] {
+        let lower = raw.trim().to_ascii_lowercase();
+        let compact: String = lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if compact.len() >= 3 && !GENERIC_TOKENS.contains(&compact.as_str()) && !tokens.contains(&compact) {
+            tokens.push(compact);
+        }
+        for part in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if part.len() >= 4 && !GENERIC_TOKENS.contains(&part) && !tokens.contains(&part.to_string()) {
+                tokens.push(part.to_string());
+            }
+        }
+    }
+    if install_dir.is_none() && tokens.is_empty() {
+        return Vec::new();
+    }
+
+    let me = unsafe { GetCurrentProcessId() };
+    let mut my_sess = 0u32;
+    if unsafe { ProcessIdToSessionId(me, &mut my_sess) }.is_err() {
+        return Vec::new();
+    }
+    let mut pids = vec![0u32; 2048];
+    let mut used = 0u32;
+    if unsafe { EnumProcesses(pids.as_mut_ptr(), (pids.len() * 4) as u32, &mut used) }.is_err() {
+        return Vec::new();
+    }
+    let count = (used as usize / 4).min(pids.len());
+    let mut out = Vec::new();
+
+    for &pid in &pids[..count] {
+        if pid == 0 || pid == me {
+            continue;
+        }
+        let mut sess = 0u32;
+        if unsafe { ProcessIdToSessionId(pid, &mut sess) }.is_err() || sess != my_sess {
+            continue;
+        }
+        let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+            continue;
+        };
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.is_ok();
+        unsafe { let _ = CloseHandle(h); }
+        if !ok {
+            continue;
+        }
+        let full = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+        let full_lower = full.to_ascii_lowercase();
+        let exe = full_lower.rsplit('\\').next().unwrap_or("");
+        if exe.is_empty() || exe.starts_with("aether") || PROTECTED.contains(&exe) {
+            continue;
+        }
+        let by_dir = install_dir
+            .as_ref()
+            .is_some_and(|dir| full_lower.starts_with(dir));
+        let stem = exe.strip_suffix(".exe").unwrap_or(exe);
+        let by_name = tokens.iter().any(|t| stem == t.as_str());
+        if by_dir || by_name {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+/// Look up a specific `InstallLocation` folder (at least two levels deep, never `C:\Program Files` itself)
+/// from the Uninstall registry keys for `display_name`.
+fn find_install_location(display_name: &str) -> Option<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
+    };
+
+    let want = display_name.trim().to_ascii_lowercase();
+    if want.len() < 3 {
+        return None;
+    }
+    const PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    let pw: Vec<u16> = PATH.encode_utf16().chain(std::iter::once(0)).collect();
+    let v_name: Vec<u16> = "DisplayName\0".encode_utf16().collect();
+    let v_loc: Vec<u16> = "InstallLocation\0".encode_utf16().collect();
+
+    for (hive, view) in [
+        (HKEY_CURRENT_USER, KEY_READ),
+        (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_32KEY),
+    ] {
+        let mut root = HKEY::default();
+        if unsafe { RegOpenKeyExW(hive, PCWSTR(pw.as_ptr()), None, view, &mut root) }.is_err() {
+            continue;
+        }
+        let mut idx = 0u32;
+        let mut sub_buf = [0u16; 256];
+        let mut found = None;
+        loop {
+            let mut n = sub_buf.len() as u32;
+            let rc = unsafe {
+                RegEnumKeyExW(root, idx, Some(PWSTR(sub_buf.as_mut_ptr())), &mut n, None, None, None, None)
+            };
+            if rc == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            idx += 1;
+            if rc != ERROR_SUCCESS {
+                continue;
+            }
+            sub_buf[(n as usize).min(sub_buf.len() - 1)] = 0;
+            let read_sz = |val: &[u16]| -> Option<String> {
+                let mut out = [0u16; 520];
+                let mut bytes = (out.len() * 2) as u32;
+                let r = unsafe {
+                    RegGetValueW(
+                        root,
+                        PCWSTR(sub_buf.as_ptr()),
+                        PCWSTR(val.as_ptr()),
+                        RRF_RT_REG_SZ,
+                        None,
+                        Some(out.as_mut_ptr().cast()),
+                        Some(&mut bytes),
+                    )
+                };
+                if r != ERROR_SUCCESS || bytes < 2 {
+                    return None;
+                }
+                let slice = &out[..(bytes as usize / 2).min(out.len())];
+                let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+                Some(String::from_utf16_lossy(&slice[..end]))
+            };
+            let Some(dn) = read_sz(&v_name) else { continue };
+            let dn_l = dn.trim().to_ascii_lowercase();
+            if dn_l != want && !dn_l.starts_with(&format!("{want} ")) {
+                continue;
+            }
+            let Some(loc) = read_sz(&v_loc) else { continue };
+            let clean = loc.trim().trim_matches('"').trim_end_matches('\\').to_ascii_lowercase();
+            // Require at least `C:\dir\app` depth so we never match a whole `Program Files` directory.
+            if clean.matches('\\').count() >= 2 && std::path::Path::new(&clean).is_dir() {
+                found = Some(format!("{clean}\\"));
+                break;
+            }
+        }
+        unsafe { let _ = RegCloseKey(root); }
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// Ask running top-level windows of `app` to close gracefully via `WM_CLOSE` (never force-kills unsaved work).
+/// Returns true once no matching process remains running within 4 seconds.
+pub fn close_gracefully(app: &AppUpdate) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+
+    let pids = find_running_pids(app);
+    if pids.is_empty() {
+        return true;
+    }
+    unsafe extern "system" fn close_matching(h: HWND, lp: LPARAM) -> BOOL {
+        let targets = unsafe { &*(lp.0 as *const Vec<u32>) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        if pid != 0 && targets.contains(&pid) {
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+        BOOL(1)
+    }
+    // SAFETY: `pids` lives for the entire `EnumWindows` callback.
+    let _ = unsafe { EnumWindows(Some(close_matching), LPARAM(std::ptr::from_ref(&pids) as isize)) };
+
+    for _ in 0..26 {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if find_running_pids(app).is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,12 +515,17 @@ fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, a: &AppUpdate, he
     }
     let r = op.GetResults().map_err(text)?;
     let status = r.Status().map_err(text)?;
+    let code = r.InstallerErrorCode().unwrap_or(0);
     if status == wg::InstallResultStatus::Ok {
         return Ok(End::Done { restart: r.RebootRequired().unwrap_or(false) });
+    }
+    // 3010 (ERROR_SUCCESS_REBOOT_REQUIRED): the installer succeeded and only needs a restart.
+    if status == wg::InstallResultStatus::InstallError && code == 3010 {
+        return Ok(End::Done { restart: true });
     }
     // It stopped, but calls that a failure.
     if let Some(s) = stopped.filter(|_| status == wg::InstallResultStatus::DownloadError) {
         return Ok(End::Stopped(s));
     }
-    Err(why_failed(status, r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0), r.InstallerErrorCode().unwrap_or(0)))
+    Err(why_failed(status, r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0), code))
 }

@@ -63,6 +63,7 @@ pub mod stophosts_ui;
 pub mod compat;
 pub mod compat_desktop;
 pub mod compat_immersive;
+pub mod compat_vdesk;
 pub mod compat_wallpaper;
 pub mod crash_watch;
 pub mod defender_watch;

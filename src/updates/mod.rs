@@ -80,6 +80,8 @@ pub struct State {
     pub win_paused: bool,
     /// Progress and results by title.
     pub win_steps: Vec<(String, Step)>,
+    /// Failed app ids that currently have a matching running process we can offer to close gracefully.
+    pub closable: Vec<String>,
     /// Result of the last Windows installation.
     pub win_result: Option<String>,
 }
@@ -176,9 +178,14 @@ impl State {
         new
     }
 
+    pub fn can_close(&self, id: &str) -> bool {
+        matches!(self.step(id), Some(Step::Failed(_))) && self.closable.iter().any(|c| c == id)
+    }
+
     pub fn finish(&mut self, id: &str, out: &apps::Outcome) {
         let at = self.step(id).and_then(|s| if let Step::Working(w) = s { w.part } else { None });
         self.leave(id);
+        self.closable.retain(|c| c != id);
         match out {
             Ok(apps::End::Done { restart }) => self.set_step(id, Step::Done { restart: *restart }),
             Ok(apps::End::Stopped(Stop::Pause)) => self.set_step(id, Step::Paused(at)),
@@ -422,10 +429,19 @@ pub fn update_apps(ids: Vec<String>) {
             }
         };
         let end = |id: &str, out: apps::Outcome| {
+            let mut running = false;
             if let Err(e) = &out {
                 crate::log::log(&format!("app update: {id}: {e}"));
+                if let Some(app) = list.iter().find(|a| a.id == id) {
+                    running = !apps::find_running_pids(app).is_empty();
+                }
             }
-            with(|s| s.finish(id, &out));
+            with(|s| {
+                s.finish(id, &out);
+                if running && !s.closable.iter().any(|c| c == id) {
+                    s.closable.push(id.to_string());
+                }
+            });
             tell();
         };
         let waits = |id: &str| {
@@ -434,6 +450,34 @@ pub fn update_apps(ids: Vec<String>) {
             go
         };
         apps::upgrade(&list, &apps::Hooks { begin: &|id| with(|s| s.begin(id)), wish: &|id| with(|s| s.wish(id)), waits: &waits, say, end: &end });
+    });
+}
+
+/// Ask a failed app to close gracefully (WM_CLOSE, never force-killing unsaved work) and retry its update.
+pub fn close_and_retry(id: String) {
+    let app = with(|s| {
+        let a = s.app_list.iter().find(|a| a.id == id).cloned()?;
+        s.closable.retain(|c| c != &id);
+        s.set_step(&id, Step::Working(Work::from("Closing the app\u{2026}")));
+        Some(a)
+    });
+    let Some(app) = app else { return };
+    tell();
+    worker("app-close-retry", move || {
+        if apps::close_gracefully(&app) {
+            with(|s| s.steps.retain(|(i, _)| i != &app.id));
+            update_apps(vec![app.id]);
+        } else {
+            with(|s| {
+                s.set_step(
+                    &app.id,
+                    Step::Failed("Close the app yourself (save your work first), then try again.".into()),
+                );
+                if !s.closable.iter().any(|c| c == &app.id) {
+                    s.closable.push(app.id.clone());
+                }
+            });
+        }
     });
 }
 

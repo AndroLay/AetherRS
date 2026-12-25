@@ -3088,12 +3088,17 @@ fn tk_task(k: i32, lp: isize) {
                 };
             }
         }
+        TK_VD_MOVE_TO => {
+            for (h, d) in super::compat_vdesk::drain_moves() {
+                vd_move(h, d);
+            }
+        }
         _ => {}
     }
 }
 
 /// Sends a task message (WM_W12_TASK) to the hidden message window; safe from the hook's thread.
-fn tk_post(k: i32, lp: isize) {
+pub(crate) fn tk_post(k: i32, lp: isize) {
     let _ = unsafe { PostMessageW(Some(TK_MSG.get()), WM_W12_TASK, WPARAM(k as usize), LPARAM(lp)) };
 }
 

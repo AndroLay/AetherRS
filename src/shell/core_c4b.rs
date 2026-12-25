@@ -1079,7 +1079,13 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::cal_sync::sign_out_all();
             return LRESULT(1);
         }
-        settings_reload();
+        if wp.0 == 0x4359 {
+            super::cal_sync::sync_async();
+            return LRESULT(1);
+        }
+        if !settings_reload() {
+            return LRESULT(1);
+        }
         super::look_trial::begin();
         super::island_host::drop_switched_off();
         super::widgets::widgets_drop_switched_off();

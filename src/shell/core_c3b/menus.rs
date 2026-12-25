@@ -91,10 +91,43 @@ pub fn set_mode(m: i32) {
     relayout();
 }
 
-/// Did only settings of the taskbar and the notch change since the last time? Pictures, the calendar, and Start then stay
-/// as they are. When nothing differs, something outside settings.ini did (widgets, calendars), and everything is read.
-fn only_bar_changed() -> bool {
-    static LAST: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsDiff {
+    Unchanged,
+    WidgetsOnly,
+    CalendarsOnly,
+    BarOnly,
+    Full,
+}
+
+fn file_stamp(path: &str) -> (u64, u64) {
+    let Ok(m) = std::fs::metadata(path) else { return (0, 0) };
+    let secs = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() ^ ((d.subsec_nanos() as u64) << 32));
+    (m.len(), secs)
+}
+
+/// Compare `settings.ini`, `widgets.ini`, `calendars.txt`, and Windows theme/wallpaper against the previous reload.
+/// When nothing changed (e.g. a stray `0xC124` broadcast when hidden Explorer starts), skip the 0.7-1.8 s rebuild.
+fn diff_settings() -> SettingsDiff {
+    #[derive(Default)]
+    struct Prev {
+        lines: Vec<String>,
+        widgets: (u64, u64),
+        calendars: (u64, u64),
+        win_wall: String,
+        win_light: Option<u32>,
+    }
+    static LAST: SyncCell<RefCell<Prev>> = SyncCell::new(RefCell::new(Prev {
+        lines: Vec::new(),
+        widgets: (0, 0),
+        calendars: (0, 0),
+        win_wall: String::new(),
+        win_light: None,
+    }));
     // `[section] key=value` for every line, so the same key in two sections stays apart.
     let text = std::fs::read(INI.borrow().as_str()).unwrap_or_default();
     let mut section = String::new();
@@ -106,9 +139,30 @@ fn only_bar_changed() -> bool {
             now.push(format!("{section}{l}"));
         }
     }
-    let old = std::mem::replace(&mut *LAST.borrow_mut(), now.clone());
-    if old.is_empty() || now.is_empty() {
-        return false;
+    let dir = DIR.borrow();
+    let w_stamp = file_stamp(&format!("{}\\widgets.ini", dir.as_str()));
+    let c_stamp = file_stamp(&format!("{}\\calendars.txt", dir.as_str()));
+    drop(dir);
+    let win_wall = crate::reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
+    let win_light = crate::reg::get_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme",
+    );
+
+    let mut prev = LAST.borrow_mut();
+    let first = prev.lines.is_empty();
+    let old_lines = std::mem::replace(&mut prev.lines, now.clone());
+    let w_changed = prev.widgets != w_stamp;
+    let c_changed = prev.calendars != c_stamp;
+    let ext_changed = prev.win_wall != win_wall || prev.win_light != win_light;
+    prev.widgets = w_stamp;
+    prev.calendars = c_stamp;
+    prev.win_wall = win_wall;
+    prev.win_light = win_light;
+    drop(prev);
+
+    if first || now.is_empty() || ext_changed {
+        return SettingsDiff::Full;
     }
     // What pictures, icons, colors, and the calendar depend on. Everything else is there without reading them again,
     // which took up to two seconds on a busy PC, with every step of a slider.
@@ -121,24 +175,52 @@ fn only_bar_changed() -> bool {
         let light = ["[shell]bar", "[shell]notch", "[shell]clock", "[shell]tb", "[shell]iconsleft", "[shell]applabels", "[shell]alttab"].iter().any(|k| l.starts_with(k));
         light || !HEAVY.iter().any(|h| l.contains(h))
     };
-    let mut any = false;
-    for l in now.iter().filter(|l| !old.contains(l)).chain(old.iter().filter(|l| !now.contains(l))) {
+    let mut ini_any = false;
+    for l in now.iter().filter(|l| !old_lines.contains(l)).chain(old_lines.iter().filter(|l| !now.contains(l))) {
         if !bar(l) {
-            return false;
+            return SettingsDiff::Full;
         }
-        any = true;
+        ini_any = true;
     }
-    any
+    if ini_any {
+        if w_changed || c_changed {
+            SettingsDiff::Full
+        } else {
+            SettingsDiff::BarOnly
+        }
+    } else if w_changed && !c_changed {
+        SettingsDiff::WidgetsOnly
+    } else if c_changed && !w_changed {
+        SettingsDiff::CalendarsOnly
+    } else if w_changed && c_changed {
+        SettingsDiff::Full
+    } else {
+        SettingsDiff::Unchanged
+    }
 }
 
 /// AetherRS Settings writes `settings.ini` and sends `AetherRS.SettingsChanged`: load it again and use it without
-/// restarting the shell. Only what changed is rebuilt (bar mode, icon size, theme).
-pub fn settings_reload() {
+/// restarting the shell. Only what changed is rebuilt (bar mode, icon size, theme). Returns false when nothing changed.
+pub fn settings_reload() -> bool {
+    let diff = diff_settings();
+    match diff {
+        SettingsDiff::Unchanged => return false,
+        SettingsDiff::WidgetsOnly => {
+            crate::log::timed("widgets", super::widgets::widgets_load);
+            invalidate_pills(true, true);
+            return true;
+        }
+        SettingsDiff::CalendarsOnly => {
+            super::cal_sync::sync_async();
+            return true;
+        }
+        SettingsDiff::BarOnly | SettingsDiff::Full => {}
+    }
+    let only_bar = diff == SettingsDiff::BarOnly;
     let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
     let old_glass = GLASS.get();
     let old_icon = icon_size();
     let old_lang = crate::lang::version();
-    let only_bar = only_bar_changed();
     let relaxed = std::sync::atomic::Ordering::Relaxed;
     let old_sync = super::slideshow::WALL_SYNC.load(relaxed);
     let old_apps = super::wallapps::WALLPAPER_APPS.load(relaxed);
@@ -204,6 +286,7 @@ pub fn settings_reload() {
     super::notch::notch_invalidate();
     super::livewall_host::sync();
     log("settings: settings.ini reloaded");
+    true
 }
 
 /// Opens AetherRS Settings (aethersettings.exe in the shell's folder), or the taskbar page of Windows Settings when

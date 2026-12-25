@@ -138,7 +138,11 @@ pub fn publish() {
             match CoRegisterClassObject(&CLSID_IMMERSIVE_SHELL, &f, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) {
                 Ok(cookie) => {
                     let wallpaper = super::compat_wallpaper::offer();
+                    let vdesk = super::compat_vdesk::offer();
                     let _ = rx.recv(); // until withdraw() or the end of the program
+                    if let Some(v) = vdesk {
+                        let _ = CoRevokeClassObject(v);
+                    }
                     if let Some(w) = wallpaper {
                         let _ = CoRevokeClassObject(w);
                     }

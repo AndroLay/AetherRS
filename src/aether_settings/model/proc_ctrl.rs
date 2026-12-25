@@ -455,6 +455,10 @@ pub fn run_action(a: Act) -> String {
                 crate::updates::pause_apps(&[a.id]);
                 return format!("Pausing {}", a.name);
             }
+            if crate::updates::with(|s| s.can_close(&a.id)) {
+                crate::updates::close_and_retry(a.id);
+                return format!("Closing {}", a.name);
+            }
             crate::updates::update_apps(vec![a.id]);
             format!("Updating {}", a.name)
         }
@@ -552,7 +556,11 @@ pub fn run_action(a: Act) -> String {
             "calendars.txt opened — paste Google/Outlook/iCloud .ics URL and save".into()
         }
         Act::SyncCalendars => {
-            if notify_shell() {
+            let sent = unsafe {
+                let m = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+                m != 0 && shell_window().is_some_and(|h| PostMessageW(Some(h), m, WPARAM(0x4359), LPARAM(0)).is_ok())
+            };
+            if sent {
                 "Calendar sync triggered in AetherRS shell".into()
             } else {
                 "Start AetherRS shell to sync calendars".into()
