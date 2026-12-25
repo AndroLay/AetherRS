@@ -950,8 +950,13 @@ pub fn fm_main() -> i32 {
         return 0;
     }
     // Standalone centered "Open with" dialog mode:
-    // `aetherfiles.exe --openwith [path|protocol]` or `--openwith-empty [path|protocol]`.
-    if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-empty")) {
+    // - `--openwith [path|protocol]`: used by `Unknown\shell\openas\command` and OS fallbacks;
+    //   honors the user's saved AetherRS "Always" default first (even when Windows 11 UCPD blocks
+    //   UserChoice), showing the picker only if no saved user default exists or it fails to launch.
+    // - `--openwith-pick [path]`: explicit "Open with..." menu click; ALWAYS shows the picker.
+    // - `--openwith-empty [path|protocol]`: file-less Open With fallback.
+    if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-pick" | "--openwith-empty")) {
+        let force_pick = first_arg.as_deref() == Some("--openwith-pick");
         let mut force_empty = first_arg.as_deref() == Some("--openwith-empty");
         let target = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
         let p = std::path::PathBuf::from(target.trim().trim_matches('"'));
@@ -965,6 +970,10 @@ pub fn fm_main() -> i32 {
             }
         }
         let _ = unsafe { OleInitialize(None) };
+        if is_real_file && !force_pick && !force_empty && crate::files::openwith::open_with_user_default(HWND::default(), &p) {
+            unsafe { OleUninitialize() };
+            return 0;
+        }
         let pdo = is_real_file.then(|| crate::files::openwith::data_object_for_path(&p)).flatten();
         crate::files::openwith::show_dialog_opts(HWND::default(), &p, pdo, force_empty);
         unsafe { OleUninitialize() };

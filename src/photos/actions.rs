@@ -315,9 +315,9 @@ pub fn show_in_folder(path: &str) {
 }
 
 pub fn open_with(h: HWND, path: &str) {
-    // Prefer AetherRS's centered native Open With dialog (`aetherfiles.exe --openwith <path>`).
+    // Prefer AetherRS's centered native Open With dialog (`aetherfiles.exe --openwith-pick <path>`).
     let exe = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
-    if exe.is_file() && std::process::Command::new(&exe).args(["--openwith", path]).spawn().is_ok() {
+    if exe.is_file() && std::process::Command::new(&exe).args(["--openwith-pick", path]).spawn().is_ok() {
         return;
     }
     let wz = HSTRING::from(path);
