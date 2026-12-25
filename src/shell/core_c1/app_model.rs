@@ -137,7 +137,7 @@ fn expand_env(entry: &str) -> Option<String> {
 }
 
 /// The target of a `.lnk`, through `IShellLinkW` + `IPersistFile`. None when a step fails.
-fn shell_link_target(path: &str) -> Option<String> {
+pub(crate) fn shell_link_target(path: &str) -> Option<String> {
     let wp = to_wide_z(path);
     let sl: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None::<&IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
     let pf: IPersistFile = sl.cast::<IPersistFile>().ok()?;

@@ -154,6 +154,61 @@ impl GovernorConfig {
     }
 }
 
+// ---------------------------------------------------------------- work that must not be slowed down
+
+/// A program is at work when it keeps the processor or the disk busy, whatever its name is: a print RIP, a video being
+/// rendered, a slicer, a disc being written, a backup.
+pub const BUSY_ROUNDS: u32 = 2;
+/// Work comes in bursts. Only after this long without any is a program idle again.
+pub const REST_SECS: u64 = 90;
+const BUSY_CPU: u64 = 20; // percent of one processor core
+const BUSY_DISK: u64 = 2 * 1024 * 1024; // bytes per second
+/// When a program asked Windows to keep the PC awake, long work is likely and less of it is enough.
+const AWAKE_CPU: u64 = 8;
+const AWAKE_DISK: u64 = 512 * 1024;
+
+/// What one process has done so far. Times in units of 100 ns, as Windows counts them.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Work {
+    pub cpu: u64,
+    pub disk: u64,
+    /// Rounds in a row with work, and seconds without. `resting` starts high: nothing is at work before it was seen.
+    pub busy: u32,
+    pub resting: Option<u64>,
+}
+
+impl Work {
+    /// The next look, `secs` later. `awake`: something keeps the PC awake.
+    pub fn next(self, cpu: u64, disk: u64, secs: u64, awake: bool) -> Work {
+        let secs = secs.max(1);
+        let cpu_percent = cpu.saturating_sub(self.cpu) / (secs * 100_000);
+        let disk_rate = disk.saturating_sub(self.disk) / secs;
+        let (c, d) = if awake { (AWAKE_CPU, AWAKE_DISK) } else { (BUSY_CPU, BUSY_DISK) };
+        if cpu_percent >= c || disk_rate >= d {
+            let busy = self.busy.saturating_add(1);
+            Work { cpu, disk, busy, resting: if busy >= BUSY_ROUNDS { Some(0) } else { self.resting } }
+        } else {
+            let resting = self.resting.map(|r| r + secs).filter(|r| *r < REST_SECS);
+            Work { cpu, disk, busy: 0, resting }
+        }
+    }
+
+    pub fn at_work(&self) -> bool {
+        self.resting.is_some()
+    }
+}
+
+/// `[governor] never`: programs the user never wants slowed down, separated by `|`, in small letters without `.exe`.
+pub fn never_list(raw: &str) -> Vec<String> {
+    raw.split('|').map(|s| never_name(s)).filter(|s| !s.is_empty()).collect()
+}
+
+/// `C:\RIP\Onyx.exe` -> `onyx`
+pub fn never_name(path: &str) -> String {
+    let n = path.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+    n.strip_suffix(".exe").unwrap_or(&n).trim().to_string()
+}
+
 fn parse_bool(raw: &str, default: bool) -> bool {
     match raw.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => true,

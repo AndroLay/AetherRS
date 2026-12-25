@@ -457,7 +457,7 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor => String::new(), // also the window's work
         Act::ApplyTheme(_) | Act::SaveTheme | Act::OpenTheme => String::new(), // the window does it, it has the settings
         Act::ExportBackup => export_aether_backup(&dir),
         Act::ImportBackup => import_aether_backup(&dir),
@@ -1773,6 +1773,10 @@ pub fn spawn_background_auto_update() {
             .unwrap_or(0);
         if now_secs.saturating_sub(last) < 12 * 3600 {
             return;
+        }
+        // An update starts the desktop again: not in the middle of a game.
+        while crate::shell::game::playing() {
+            std::thread::sleep(std::time::Duration::from_secs(120));
         }
         let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
         let Some(latest_tag) = fetch_latest_github_tag() else {

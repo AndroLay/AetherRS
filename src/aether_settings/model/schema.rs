@@ -348,6 +348,9 @@ pub enum Act {
     RuleRemove(usize),
     /// Take a program from the list of `to_windows::always_list`.
     WindowsAppRemove(usize),
+    /// `[governor] never`: programs the optimizer leaves alone.
+    NeverSlowAdd,
+    NeverSlowRemove(usize),
     SwitchToWindows,
     /// Any color as the accent color, with the color dialog of Windows.
     AccentPick,
@@ -1140,39 +1143,7 @@ fn all_pages() -> Vec<Page> {
             section: 3,
             title: "Performance",
             subtitle: "Keep the PC fast and free up memory",
-            items: vec![
-                {
-                    let (sw, title, desc) = governor("Background app optimizer");
-                    live(sw, title, desc).i('\u{EC4A}').g("Background apps")
-                },
-                choice("governor", "profile", "Strength", "How early idle apps are slowed down when memory runs low", "balanced", &[
-                    ("off", "Off"),
-                    ("light", "Light (under 1.5 GB free)"),
-                    ("balanced", "Balanced (under 2.5 GB free)"),
-                    ("aggressive", "Strong (under 4 GB free)"),
-                ])
-                .i('\u{E9E9}')
-                .g("Background apps"),
-                win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
-                win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
-                win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
-                win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
-                act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
-                act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
-                act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
-                act(Act::LaunchTarget("aethercleanup.exe"), "Free up storage", "Clear temporary files and caches").i('\u{EDA2}').g("Tools"),
-                t("governor", "eco_qos", "Save processor power", "Run idle apps in Windows Efficiency mode", true).i('\u{E950}').g("Advanced"),
-                t("governor", "mem_priority", "Free memory first", "Take memory from idle apps before the ones in use", true).i('\u{E964}').g("Advanced"),
-                t("governor", "gpu_priority", "Save graphics power", "Lower graphics priority for idle apps, never for games", true).i('\u{E7F4}').g("Advanced"),
-                choice("governor", "interval", "Check every", "How often the optimizer looks at running apps", "5", &[
-                    ("3", "3 seconds"),
-                    ("5", "5 seconds"),
-                    ("10", "10 seconds"),
-                    ("15", "15 seconds"),
-                ])
-                .i('\u{E916}')
-                .g("Advanced"),
-            ],
+            items: performance_items(),
         },
         Page {
             id: "installed",
@@ -1431,6 +1402,54 @@ pub fn addon_items() -> Vec<Item> {
             .g("Programs"),
     );
     v
+}
+
+pub fn performance_items() -> Vec<Item> {
+    let governor = |t: &'static str| (LiveSwitch::Governor, t, "Slows down idle background apps so the app you're using stays fast");
+    let mut v = vec![
+        {
+            let (sw, title, desc) = governor("Background app optimizer");
+            live(sw, title, desc).i('\u{EC4A}').g("Background apps")
+        },
+        choice("governor", "profile", "Strength", "How early idle apps are slowed down when memory runs low", "balanced", &[
+            ("off", "Off"),
+            ("light", "Light (under 1.5 GB free)"),
+            ("balanced", "Balanced (under 2.5 GB free)"),
+            ("aggressive", "Strong (under 4 GB free)"),
+        ])
+        .i('\u{E9E9}')
+        .g("Background apps"),
+        win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
+        win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
+        t("shell", "gamequiet", "Background work waits while a game runs", "Calendar, file search, and updates of AetherRS go on afterwards", true).i('\u{E7FC}').g("Games"),
+        win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),
+        win_t("storagesense", "Clean up storage automatically", "Windows removes temporary files when room runs low", false).i('\u{EDA2}').g("Tools"),
+        act(Act::GovApplyNow, "Optimize now", "Run it once on apps you're not using").i('\u{E945}').g("Background apps"),
+        act(Act::GovRestore, "Undo optimizing", "Give every app its normal priority back").i('\u{E7A7}').g("Background apps"),
+        act(Act::LaunchTarget("aethertaskmgr.exe"), "Task Manager", "See what is using your PC").i('\u{E9D9}').g("Tools"),
+        act(Act::LaunchTarget("aethercleanup.exe"), "Free up storage", "Clear temporary files and caches").i('\u{EDA2}').g("Tools"),
+        t("governor", "eco_qos", "Save processor power", "Run idle apps in Windows Efficiency mode", true).i('\u{E950}').g("Advanced"),
+        t("governor", "mem_priority", "Free memory first", "Take memory from idle apps before the ones in use", true).i('\u{E964}').g("Advanced"),
+        t("governor", "gpu_priority", "Save graphics power", "Lower graphics priority for idle apps, never for games", true).i('\u{E7F4}').g("Advanced"),
+        choice("governor", "interval", "Check every", "How often the optimizer looks at running apps", "5", &[
+            ("3", "3 seconds"),
+            ("5", "5 seconds"),
+            ("10", "10 seconds"),
+            ("15", "15 seconds"),
+        ])
+        .i('\u{E916}')
+        .g("Advanced"),
+    ];
+    v.push(act(Act::NeverSlowAdd, "Never slow down an app", "Programs that work for a long time are noticed by themselves. Add one here to be sure").i('\u{E710}').g("Never slowed down"));
+    for n in never_slow() {
+        let i = v.iter().filter(|i| matches!(i.kind, Kind::Action(Act::NeverSlowRemove(_)))).count();
+        v.push(act(Act::NeverSlowRemove(i), keep(n.as_str()), "Always runs at full speed").i('\u{E945}').g("Never slowed down"));
+    }
+    v
+}
+
+pub fn never_slow() -> Vec<String> {
+    crate::gov_logic::never_list(&super::Store::new().get("governor", "never").unwrap_or_default())
 }
 
 /// Rows of Windows & shortcuts. The rules for windows come from a file.

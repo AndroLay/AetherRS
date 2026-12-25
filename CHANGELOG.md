@@ -7,6 +7,8 @@ All notable changes to **AetherRS** are documented in this file.
 ### Added
 - **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.
 - **The last wallpaper you choose is the one you see**, also with Wallpaper Engine or Lively running: a picture chosen in Windows or AetherRS covers the live wallpaper, and choosing something in the wallpaper app brings it back.
+- **Long work in the background keeps its full speed**: printing, rendering, slicing, and backups are noticed by what they do, whatever the program is called. *Settings › Performance* has a list of apps that are never slowed down.
+- **Games**: a game keeps its speed after Alt+Tab, whatever its name is, and calendar, file search, and updates of AetherRS wait until it is over.
 - **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
 
 ### Fixed

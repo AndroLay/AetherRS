@@ -109,7 +109,9 @@ pub fn on_timer(id: i32) {
                 let cn = CAL_SYNC_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if cn >= 90 {
                     CAL_SYNC_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
-                    super::cal_sync::sync_async();
+                    if !super::game::later(super::game::CALENDAR) {
+                        super::cal_sync::sync_async();
+                    }
                 }
             }
             // Gentle idle heap/COM cleanup every 60s (6 x 10s) when all panels/flyouts are closed:
@@ -164,8 +166,7 @@ pub fn on_timer(id: i32) {
         }
         T_FSSTART => {
             kill_timer(T_FSSTART);
-            // Bring the list of file names up to date in a program of its own. Start's own index opens with the first search.
-            let _ = std::thread::Builder::new().name("launch".into()).spawn(crate::pcindex::build_aside);
+            super::game::index_file_names();
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),

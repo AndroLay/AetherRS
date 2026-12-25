@@ -54,6 +54,7 @@ pub mod widgets;
 pub mod calendar;
 pub mod cal_oauth;
 pub mod cal_sync;
+pub mod game;
 pub mod gesture_ui;
 pub mod filesearch;
 pub mod usb;

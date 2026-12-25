@@ -569,6 +569,30 @@ impl App {
                 }
                 self.rebuild();
             }
+            model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) => {
+                let mut v = model::never_slow();
+                if let model::Act::NeverSlowRemove(i) = a {
+                    if i < v.len() {
+                        v.remove(i);
+                    }
+                } else if let Some(p) = model::pick_program(self.h) {
+                    let link = p.to_ascii_lowercase().ends_with(".lnk");
+                    let p = if link { crate::shell::core_c1::shell_link_target(&p).unwrap_or_default() } else { p };
+                    let n = crate::gov_logic::never_name(&p);
+                    if !n.is_empty() && !v.contains(&n) {
+                        v.push(n);
+                    }
+                } else {
+                    return;
+                }
+                if self.store.set("governor", "never", Some(&v.join("|"))) {
+                    self.changed("Saved");
+                }
+                if let Some(p) = self.pages.iter().position(|p| p.id == "performance") {
+                    self.pages[p].items = model::performance_items();
+                }
+                self.rebuild();
+            }
             model::Act::WindowsAppRemove(i) => {
                 if let Some(t) = crate::to_windows::always_list().get(i) {
                     if crate::to_windows::set_always(t, false) {
@@ -1118,7 +1142,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_))) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_))) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -3283,7 +3307,8 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         }
         ApplyTheme(_) => "Use",
         KeyApp(_) | AccentPick | NotchAccent | NotchColor => "Choose",
-        RuleRemove(_) | WindowsAppRemove(_) => "Remove",
+        RuleRemove(_) | WindowsAppRemove(_) | NeverSlowRemove(_) => "Remove",
+        NeverSlowAdd => "Add",
         SwitchToWindows => "Switch",
         SaveTheme => "Save",
         OpenTheme => "Open",

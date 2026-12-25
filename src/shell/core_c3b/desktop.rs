@@ -966,6 +966,7 @@ pub fn update_foreground(force: bool) {
     FG_VALID.set(valid);
     FG_RECT.set(fr);
     FULLSCREEN.set(fs);
+    super::game::look();
     // Game mode: the keyboard hook reads GAME_FS. With gamehook=0 (outside shell mode) the hook is removed during
     // full screen.
     let game_was = GAME_FS.swap(any_fs, std::sync::atomic::Ordering::Relaxed);
