@@ -44,10 +44,13 @@ place while you are signed in. Explorer is not removed or changed, so it is ther
 | | What you gain |
 | :--- | :--- |
 | **Taskbar** | At any edge of the screen, as a dock, a full bar, or both. You drag the parts where you want them |
-| **Start** | Finds apps, settings, and files while you type, forgives small typing mistakes, and does sums. No advertising |
+| **Start** | Finds apps, settings, and files while you type, forgives small typing mistakes, and does sums |
 | **Desktop** | Widgets you place by hand, and a notch for music, timers, and downloads |
 | **Folders** | Tabs, two folders side by side, colored tags, and a search that also looks inside documents |
 | **Look** | Colors, glass, corners, and whole themes that you can save and share |
+| **Memory** | The whole desktop uses 34 to 50 MB of its own memory while you work ([how it was measured](#performance)) |
+| **Choice** | Take everything or only the parts you like. Each app also works on its own |
+| **Privacy** | No account and no advertising, and nobody counts what you do |
 | **If it gets stuck** | It is noticed and started again. If that fails several times, the Windows desktop opens by itself |
 
 Not sure yet? Choose **Side by side**: AetherRS and the Windows desktop then run together.
