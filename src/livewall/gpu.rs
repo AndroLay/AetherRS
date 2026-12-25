@@ -54,6 +54,10 @@ fn compiled(entry: PCSTR, kind: PCSTR) -> windows::core::Result<Vec<u8>> {
 
 impl Gpu {
     pub fn new() -> windows::core::Result<Self> {
+        Self::new_with_latency(1)
+    }
+
+    pub fn new_with_latency(max_latency: u32) -> windows::core::Result<Self> {
         let mut last = windows::core::Error::empty();
         for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
             // Without the video part on drivers that don't have it.
@@ -63,7 +67,7 @@ impl Gpu {
                 match unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)) } {
                     Ok(()) => {
                         if let (Some(dev), Some(ctx)) = (dev, ctx) {
-                            return Self::with(dev, ctx);
+                            return Self::with(dev, ctx, max_latency.clamp(1, 3));
                         }
                     }
                     Err(e) => last = e,
@@ -73,7 +77,7 @@ impl Gpu {
         Err(last)
     }
 
-    fn with(dev: ID3D11Device, ctx: ID3D11DeviceContext) -> windows::core::Result<Self> {
+    fn with(dev: ID3D11Device, ctx: ID3D11DeviceContext, max_latency: u32) -> windows::core::Result<Self> {
         // SAFETY: objects of one device, used on this thread; the video engine gets its own protected access.
         unsafe {
             if let Ok(m) = dev.cast::<ID3D11Multithread>() {
@@ -81,7 +85,7 @@ impl Gpu {
             }
             if let Ok(d) = dev.cast::<IDXGIDevice1>() {
                 let _ = d.SetGPUThreadPriority(-7); // everything else on the card goes first
-                let _ = d.SetMaximumFrameLatency(1);
+                let _ = d.SetMaximumFrameLatency(max_latency);
             }
             let (v, p) = (compiled(s!("vs"), s!("vs_4_0"))?, compiled(s!("ps"), s!("ps_4_0"))?);
             let (mut vs, mut ps, mut now) = (None, None, None);
@@ -187,7 +191,11 @@ impl Gpu {
             self.ctx.CopyResource(&copy, &tex);
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
             self.ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
-            let out = (0..h as usize).flat_map(|y| std::slice::from_raw_parts(m.pData.cast::<u8>().add(y * m.RowPitch as usize), w as usize * 4).to_vec()).collect();
+            let row_bytes = w as usize * 4;
+            let mut out = Vec::with_capacity(row_bytes * h as usize);
+            for y in 0..h as usize {
+                out.extend_from_slice(std::slice::from_raw_parts(m.pData.cast::<u8>().add(y * m.RowPitch as usize), row_bytes));
+            }
             self.ctx.Unmap(&copy, 0);
             Ok(out)
         }

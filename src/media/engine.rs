@@ -66,15 +66,22 @@ impl Drop for MfInitGuard {
 
 impl Engine {
     pub fn new(hwnd: HWND, dev: &ID3D11Device) -> windows::core::Result<Engine> {
-        Self::with(hwnd, dev, 0)
+        Self::with(hwnd, dev, 0, false)
     }
 
     /// Without sound: the sound device isn't even opened (live wallpaper).
     pub fn silent(hwnd: HWND, dev: &ID3D11Device) -> windows::core::Result<Engine> {
-        Self::with(hwnd, dev, MF_MEDIA_ENGINE_FORCEMUTE.0 as u32)
+        Self::with(hwnd, dev, MF_MEDIA_ENGINE_FORCEMUTE.0 as u32, false)
     }
 
-    fn with(hwnd: HWND, dev: &ID3D11Device, flags: u32) -> windows::core::Result<Engine> {
+    /// Live wallpaper variant: optionally opens with `MF_LOW_LATENCY` to keep the Media Foundation
+    /// decode surface queue bounded and avoid huge startup RAM spikes on 4K/high-res videos.
+    pub fn for_wallpaper(hwnd: HWND, dev: &ID3D11Device, silent: bool, low_latency: bool) -> windows::core::Result<Engine> {
+        let flags = if silent { MF_MEDIA_ENGINE_FORCEMUTE.0 as u32 } else { 0 };
+        Self::with(hwnd, dev, flags, low_latency)
+    }
+
+    fn with(hwnd: HWND, dev: &ID3D11Device, flags: u32, low_latency: bool) -> windows::core::Result<Engine> {
         // SAFETY: Media Foundation objects created and used on the UI thread; the callback only posts messages.
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
@@ -85,12 +92,15 @@ impl Engine {
             let mgr = mgr.ok_or_else(windows::core::Error::empty)?;
             mgr.ResetDevice(dev, token)?;
             let mut attrs = None;
-            MFCreateAttributes(&mut attrs, 3)?;
+            MFCreateAttributes(&mut attrs, if low_latency { 4 } else { 3 })?;
             let attrs = attrs.ok_or_else(windows::core::Error::empty)?;
             let notify: IMFMediaEngineNotify = Notify { hwnd: hwnd.0 as isize }.into();
             attrs.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
             attrs.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &mgr)?;
             attrs.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
+            if low_latency {
+                let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+            }
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
             let me = f.CreateInstance(flags, &attrs)?;
             mf_guard.0 = false;

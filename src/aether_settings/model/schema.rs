@@ -876,6 +876,31 @@ fn all_pages() -> Vec<Page> {
                 .g("Live")
                 .req("livewall", "what", "video", "aurora"),
                 t("livewall", "fit", "Fit large videos to the screen", "Makes a smaller copy once, which saves memory and power. Your video stays as it is", true).i('\u{E740}').g("Live").req("livewall", "what", "video", "aurora"),
+                item("livewall", "perf", "Performance mode", "RAM-efficient trims memory and resolution, GPU-accelerated keeps native resolution and instant resume", Kind::Choice {
+                    def: "balanced",
+                    opts: &[("ram", "RAM-efficient"), ("balanced", "Balanced"), ("gpu", "GPU-accelerated")],
+                })
+                .i('\u{E945}')
+                .g("Live"),
+                item("livewall", "pausemode", "Pause automatically", "Choose when the wallpaper freezes on its last frame and resumes on the desktop", Kind::Choice {
+                    def: "covered",
+                    opts: &[
+                        ("covered", "When hidden or full screen"),
+                        ("focus", "When an app is focused"),
+                        ("explorer", "When File Explorer is active"),
+                        ("fullscreen", "Only in full screen"),
+                        ("idle", "When idle"),
+                        ("always", "Always animate"),
+                    ],
+                })
+                .i('\u{E769}')
+                .g("Live"),
+                item("livewall", "pauseaction", "When paused", "Keep the last frame ready for quick resume or release memory right away", Kind::Choice {
+                    def: "freeze",
+                    opts: &[("freeze", "Freeze last frame"), ("sleep", "Free memory right away")],
+                })
+                .i('\u{E708}')
+                .g("Live"),
                 item("livewall", "fps", "Pictures per second", "Fewer use less power", Kind::Choice {
                     def: "30",
                     opts: &[("24", "24"), ("30", "30"), ("60", "60")],

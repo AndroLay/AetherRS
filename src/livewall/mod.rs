@@ -32,23 +32,25 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{
-    CreateMutexW, CreateWaitableTimerExW, GetCurrentProcess, SetPriorityClass, SetProcessInformation, SetWaitableTimer, ProcessPowerThrottling, BELOW_NORMAL_PRIORITY_CLASS,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, TIMER_ALL_ACCESS,
+    CreateMutexW, CreateWaitableTimerExW, GetCurrentProcess, OpenProcess, QueryFullProcessImageNameW,
+    SetPriorityClass, SetProcessInformation, SetWaitableTimer, ProcessPowerThrottling, BELOW_NORMAL_PRIORITY_CLASS,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, NORMAL_PRIORITY_CLASS, PROCESS_NAME_WIN32,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    PROCESS_QUERY_LIMITED_INFORMATION, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::log::log;
 use crate::media::engine::{self, Engine, WM_MF_EVENT};
 use gpu::{Gpu, Now, Surface};
-use rest::{Area, Seen, Why};
+use rest::{Area, PauseAction, PauseMode, PerfMode, Seen, Why};
 
 const CLASS: PCWSTR = w!("AetherRSWall");
 /// Everything is looked at again this often; most changes are also told by Windows.
 const LOOK: Duration = Duration::from_millis(1000);
-/// The player ends after standing still this long; for a game or a film at once.
-const REST_AFTER: Duration = Duration::from_secs(25);
 /// Titles of the hidden windows of the two processes.
 const GUARD: PCWSTR = w!("AetherRS live wallpaper");
 const PLAYER: PCWSTR = w!("AetherRS live wallpaper player");
@@ -56,8 +58,8 @@ const PLAYER: PCWSTR = w!("AetherRS live wallpaper player");
 const WM_STILL: u32 = WM_APP + 21;
 /// How the player ended: nobody can see it for now.
 const RESTS: i32 = 10;
-/// Periodic DXGI/D3D11 cache trim during continuous playback so driver scratch buffers never creep upward.
-const PERIODIC_TRIM: Duration = Duration::from_secs(5 * 60);
+/// Registry value holding a deferred `--prepare` request (`w|h|path`) so transcoding never races with `--play`.
+const PENDING_FIT: &str = "LiveWallpaperPendingFit";
 
 /// Something may have changed: look now.
 static NUDGE: AtomicBool = AtomicBool::new(true);
@@ -65,9 +67,25 @@ static NUDGE: AtomicBool = AtomicBool::new(true);
 static AGAIN: AtomicBool = AtomicBool::new(false);
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
+static WOKE: AtomicBool = AtomicBool::new(false);
 static M_SETTINGS: AtomicU32 = AtomicU32::new(0);
 static M_DESKTOP: AtomicU32 = AtomicU32::new(0);
 static EVENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+pub(crate) fn set_pending_prepare(path: &str, w: u32, h: u32) {
+    crate::reg::set_string(crate::reg::OUR_KEY, PENDING_FIT, &format!("{w}|{h}|{path}"));
+}
+
+pub(crate) fn take_pending_prepare() -> Option<(String, u32, u32)> {
+    let raw = crate::reg::get_string(crate::reg::OUR_KEY, PENDING_FIT)?;
+    crate::reg::delete_value(crate::reg::OUR_KEY, PENDING_FIT);
+    let mut parts = raw.splitn(3, '|');
+    let w: u32 = parts.next()?.parse().ok()?;
+    let h: u32 = parts.next()?.parse().ok()?;
+    let p = parts.next()?.trim().to_string();
+    (!p.is_empty() && w > 0 && h > 0).then_some((p, w, h))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Wish {
@@ -87,6 +105,12 @@ struct Wish {
     speed: i32,
     /// Make a copy in the size of the screen.
     fit: bool,
+    /// Performance mode (`ram`, `balanced`, `gpu`).
+    perf: PerfMode,
+    /// Focus-aware pause rule (`covered`, `focus`, `explorer`, `fullscreen`, `idle`, `always`).
+    pause_mode: PauseMode,
+    /// Pause action (`freeze` vs `sleep`).
+    pause_action: PauseAction,
 }
 
 pub const SCENES: [&str; 3] = ["aurora", "sky", "waves"];
@@ -98,9 +122,14 @@ impl Wish {
         let what = get("what");
         let chosen = get("file");
         let video = what == "video" && std::path::Path::new(&chosen).is_file();
-        let fit = get("fit") != "0";
-        let copy = fit.then(|| fit::copy_of(std::path::Path::new(&chosen), main_screen())).filter(|p| video && std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
+        let perf = PerfMode::parse(&get("perf"));
+        let fit = get("fit") != "0" || perf == PerfMode::RamEfficient;
+        let target = perf.fit_target(main_screen());
+        let copy = fit
+            .then(|| fit::copy_of(std::path::Path::new(&chosen), target))
+            .filter(|p| video && std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
         let file = copy.map_or_else(|| chosen.clone(), |p| p.to_string_lossy().into_owned());
+        let chosen_fps = get("fps").parse().unwrap_or(30).clamp(10, 60);
         Self {
             on: get("on") == "1",
             scene: if video { None } else { Some(SCENES.iter().position(|s| *s == what).unwrap_or(0) as u8) },
@@ -110,8 +139,11 @@ impl Wish {
             volume: get("volume").parse().unwrap_or(0).clamp(0, 100),
             speed: get("speed").parse().unwrap_or(100).clamp(25, 200),
             fit,
-            fps: get("fps").parse().unwrap_or(30).clamp(10, 60),
+            fps: perf.effective_fps(chosen_fps),
             battery: get("battery") == "1",
+            perf,
+            pause_mode: PauseMode::parse(&get("pausemode")),
+            pause_action: PauseAction::parse(&get("pauseaction")),
         }
     }
 }
@@ -147,7 +179,7 @@ pub fn run() -> i32 {
     }
     if let [what, video, w, h] = args.as_slice() {
         if what == "--prepare" {
-            stay_small();
+            apply_qos(true);
             // SAFETY: start-up call of this thread.
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let r = fit::prepare(std::path::Path::new(video), (w.parse().unwrap_or(0), h.parse().unwrap_or(0)));
@@ -161,14 +193,15 @@ pub fn run() -> i32 {
     if one.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
     }
-    if !Wish::read().on {
+    let init_wish = Wish::read();
+    if !init_wish.on {
         return 0;
     }
     if let Some(n) = (!plays).then(|| another().or_else(|| guest().map(|p| format!("another program ({p})")))).flatten() {
         log(&format!("live wallpaper: {n} is running; it keeps the desktop"));
         return 0;
     }
-    stay_small();
+    apply_qos(!plays || init_wish.perf.eco_qos());
     // SAFETY: start-up calls of this thread; the hooks end with the program.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -208,16 +241,19 @@ fn main_screen() -> (u32, u32) {
     screens().into_iter().map(|(l, t, r, b)| ((r - l).max(0) as u32, (b - t).max(0) as u32)).max_by_key(|(w, h)| u64::from(*w) * u64::from(*h)).unwrap_or((1920, 1080))
 }
 
-/// The processor's slow, efficient cores are enough, and everything else goes first.
-fn stay_small() {
+/// Applies EcoQoS / background priority for RAM-Efficient & Balanced modes, or restores normal scheduling for GPU mode.
+fn apply_qos(eco: bool) {
     let s = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if eco { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
     };
     // SAFETY: about our own process; the structure lives for the call.
     unsafe {
-        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        let _ = SetPriorityClass(
+            GetCurrentProcess(),
+            if eco { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS },
+        );
         let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const s).cast(), std::mem::size_of_val(&s) as u32);
     }
 }
@@ -264,7 +300,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             NUDGE.store(true, Relaxed);
         }
         WM_POWERBROADCAST => {
-            if wp.0 as u32 == PBT_POWERSETTINGCHANGE && lp.0 != 0 {
+            let ev = wp.0 as u32;
+            if ev == PBT_APMSUSPEND {
+                SUSPENDED.store(true, Relaxed);
+            } else if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
+                SUSPENDED.store(false, Relaxed);
+                SCREEN_OFF.store(false, Relaxed);
+                WOKE.store(true, Relaxed);
+            } else if ev == PBT_POWERSETTINGCHANGE && lp.0 != 0 {
                 // SAFETY: Windows passes this structure with the message.
                 let s = &*(lp.0 as *const POWERBROADCAST_SETTING);
                 if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
@@ -420,9 +463,8 @@ fn hang(gpu: &Gpu, wish: &Wish) -> Option<Vec<Screen>> {
             CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, CLASS, PCWSTR::null(), WS_CHILD, at[0].x, at[0].y, r - l, b - t, Some(parent), None, Some(hi.into()), None).ok()?
         };
         let window = Window(h);
-        // The scenes are soft: half the size is enough and costs a quarter.
-        let n = if wish.scene.is_some() { 2 } else { 1 };
-        match Surface::new(gpu, h, ((r - l) / n) as u32, ((b - t) / n) as u32) {
+        let (sw, sh) = wish.perf.surface_size(((r - l).max(8) as u32, (b - t).max(8) as u32), wish.scene.is_some());
+        match Surface::new(gpu, h, sw, sh) {
             Ok(surface) => out.push(Screen { surface, window }),
             Err(e) => log(&format!("live wallpaper: no picture for a screen, {e}")),
         }
@@ -526,15 +568,77 @@ fn full_screen() -> bool {
     }
 }
 
+fn fg_exe_lower(h: HWND) -> String {
+    let mut pid = 0u32;
+    // SAFETY: plain window and limited process query.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == 0 {
+            return String::new();
+        }
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let (mut buf, mut n) = ([0u16; 260], 260u32);
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if !ok {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..n as usize]);
+        full.rsplit('\\').next().unwrap_or("").to_ascii_lowercase()
+    }
+}
+
+/// Returns `(app_focused, explorer_focused)` from the current foreground window.
+fn focus_state() -> (bool, bool) {
+    // SAFETY: plain foreground window query.
+    let h = unsafe { GetForegroundWindow() };
+    if h.0.is_null() {
+        return (false, false);
+    }
+    let cls = class_of(h);
+    if matches!(
+        cls.as_str(),
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "AetherRSDesktop"
+            | "AetherRSShellPill"
+            | "AetherRSShellNotch"
+            | "AetherRSShellPanel"
+            | "AetherRSWall"
+    ) {
+        return (false, false);
+    }
+    let explorer = matches!(cls.as_str(), "CabinetWClass" | "ExploreWClass")
+        || fg_exe_lower(h) == "aetherfiles.exe";
+    (true, explorer)
+}
+
+/// True when no mouse or keyboard input occurred for at least 60 seconds.
+fn user_idle() -> bool {
+    let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `cbSize` is initialized and `li` is a local variable.
+    if !unsafe { GetLastInputInfo(&mut li) }.as_bool() {
+        return false;
+    }
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    now.wrapping_sub(li.dwTime) >= 60_000
+}
+
 fn look() -> Seen {
     let mut p = SYSTEM_POWER_STATUS::default();
     // SAFETY: fills the local structure.
     let known = unsafe { GetSystemPowerStatus(&mut p) }.is_ok();
+    let (app_focused, explorer_focused) = focus_state();
     Seen {
         locked: LOCKED.load(Relaxed),
-        screen_off: SCREEN_OFF.load(Relaxed),
+        screen_off: SCREEN_OFF.load(Relaxed) || SUSPENDED.load(Relaxed),
         full_screen: full_screen(),
         covered: rest::all_hidden(&windows_over(), &screens()),
+        app_focused,
+        explorer_focused,
+        idle: user_idle(),
         on_battery: known && p.ACLineStatus == 0,
         saver: known && p.SystemStatusFlag & 1 != 0,
     }
@@ -605,9 +709,9 @@ fn place_read(wish: &Wish) -> f64 {
 /// The last picture and the place are written, and the guard shows them before the windows of the player go.
 fn lie_down(gpu: &Gpu, wish: &Wish, video: Option<&Engine>, clock: f32) {
     let (w, h) = main_screen();
-    // Larger than this nobody sees a difference behind the icons, and the guard reads it with every repaint.
-    let k = (2560.0 / f64::from(w.max(1))).min(1.0);
-    let (w, h) = ((f64::from(w) * k) as u32, (f64::from(h) * k) as u32);
+    let max_w = f64::from(wish.perf.still_max_width());
+    let k = (max_w / f64::from(w.max(1))).min(1.0);
+    let (w, h) = (((f64::from(w) * k).round() as u32).max(8), ((f64::from(h) * k).round() as u32).max(8));
     let (px, at) = match video {
         Some(e) => (gpu.video_picture(e, w, h), e.time()),
         None => (gpu.picture(w, h, Now { size: [0.0; 2], time: clock, hour: hour(), scene: f32::from(wish.scene.unwrap_or(0)), pad: [0.0; 3] }), f64::from(clock)),
@@ -626,7 +730,7 @@ fn lie_down(gpu: &Gpu, wish: &Wish, video: Option<&Engine>, clock: f32) {
 }
 
 fn engine_for(ctl: HWND, gpu: &Gpu, wish: &Wish) -> windows::core::Result<Engine> {
-    let e = if wish.volume > 0 { Engine::new(ctl, &gpu.dev)? } else { Engine::silent(ctl, &gpu.dev)? };
+    let e = Engine::for_wallpaper(ctl, &gpu.dev, wish.volume == 0, wish.perf.low_latency_decode())?;
     e.set_loop(true);
     if wish.volume > 0 {
         e.set_volume(f64::from(wish.volume) / 100.0, false);
@@ -637,12 +741,13 @@ fn engine_for(ctl: HWND, gpu: &Gpu, wish: &Wish) -> windows::core::Result<Engine
 
 /// The player. The number says how it ended: 0 = for good, `RESTS` = until somebody can see it again.
 fn live(ctl: HWND) -> windows::core::Result<i32> {
-    let mut gpu = Gpu::new()?;
-    let pace = Pace::new()?;
     let mut wish = Wish::read();
+    let mut gpu = Gpu::new_with_latency(wish.perf.max_frame_latency())?;
+    let pace = Pace::new()?;
     let mut hung: Vec<Screen> = Vec::new();
     let mut video: Option<Engine> = None;
     let mut shown = false;
+    let mut still_seeded = false;
     let mut still: Option<Why> = None;
     let mut still_since: Option<Instant> = None;
     let mut saved_pos: Option<f64> = Some(place_read(&wish)).filter(|p| *p > 0.0);
@@ -652,11 +757,32 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
     let begun = Instant::now();
     // The clock of the scenes stands still with them, so they go on where they were.
     let (mut clock, mut last) = (wish.scene.map_or(0.0, |_| saved_pos.take().unwrap_or(0.0) as f32), Instant::now());
-    log(&format!("live wallpaper: started, {}", wish.scene.map_or("a video", |s| SCENES[s as usize])));
+    log(&format!(
+        "live wallpaper: started, {} (perf={:?}, pause={:?})",
+        wish.scene.map_or("a video", |s| SCENES[s as usize]),
+        wish.perf,
+        wish.pause_mode
+    ));
     loop {
         if !messages() {
+            if shown {
+                lie_down(&gpu, &wish, video.as_ref(), clock);
+            }
             teardown(&gpu, &mut hung, &mut video, &mut shown);
             return Ok(0);
+        }
+        if WOKE.swap(false, Relaxed) {
+            log("live wallpaper: resumed from sleep, verifying surfaces");
+            if gpu.lost() {
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
+                gpu = Gpu::new_with_latency(wish.perf.max_frame_latency())?;
+            } else if !hung.is_empty() && (!in_place(&hung) || !fits(&hung)) {
+                if shown {
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                }
+                teardown(&gpu, &mut hung, &mut video, &mut shown);
+            }
+            NUDGE.store(true, Relaxed);
         }
         if AGAIN.swap(false, Relaxed) {
             let new = Wish::read();
@@ -665,20 +791,40 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
                 return Ok(0);
             }
-            let same = new.scene == wish.scene && new.file == wish.file && (new.volume > 0) == (wish.volume > 0);
+            let perf_changed = new.perf != wish.perf;
+            let same = !perf_changed
+                && new.scene == wish.scene
+                && new.file == wish.file
+                && (new.volume > 0) == (wish.volume > 0);
             if !same {
-                // The smaller copy goes on where the large one was.
+                // Save the current frame to guard still BEFORE tearing down so switching video,
+                // switching performance mode, or adopting a screen-fit copy never flashes black!
+                if shown {
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                }
                 saved_pos = video.as_ref().filter(|_| new.chosen == wish.chosen).map(Engine::time);
                 fitted = false;
+                still_seeded = false;
+            }
+            if perf_changed {
+                apply_qos(new.perf.eco_qos());
             }
             if let Some(e) = &video {
                 e.set_volume(f64::from(new.volume) / 100.0, new.volume == 0);
                 e.set_rate(f64::from(new.speed) / 100.0);
             }
             wish = new;
-            // Another desktop or other screens: everything is hung up again. Another pace is not worth that.
+            // Another desktop, performance mode, or screens: rebuild cleanly behind the still frame.
             if !same || hung.is_empty() || !in_place(&hung) || hung.len() != screens().len() || !fits(&hung) {
+                if shown && same {
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                }
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
+                if perf_changed {
+                    if let Ok(g) = Gpu::new_with_latency(wish.perf.max_frame_latency()) {
+                        gpu = g;
+                    }
+                }
             }
             NUDGE.store(true, Relaxed);
         }
@@ -691,15 +837,22 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 return Ok(0);
             }
             if !hung.is_empty() && !in_place(&hung) {
+                if shown {
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                }
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
             }
-            if hung.is_empty() {
+            if hung.is_empty() && !SUSPENDED.load(Relaxed) {
                 hung = hang(&gpu, &wish).unwrap_or_default();
                 if !hung.is_empty() && wish.scene.is_none() {
                     video = Some(engine_for(ctl, &gpu, &wish)?);
                 }
             }
-            let now = if wish.paused { Some(Why::Paused) } else { rest::rest(&look(), wish.battery) };
+            let now = if wish.paused {
+                Some(Why::Paused)
+            } else {
+                rest::rest_with(&look(), wish.battery, wish.pause_mode)
+            };
             if now != still {
                 log(&match now {
                     Some(w) => format!("live wallpaper: stands still ({w:?})"),
@@ -713,18 +866,26 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 }
                 if now.is_some() && shown {
                     gpu.slim();
+                    if wish.perf == PerfMode::RamEfficient {
+                        Gpu::trim_working_set();
+                    }
                 }
                 (still, last) = (now, Instant::now());
             }
             if let Some(why) = still {
-                if shown && (why == Why::FullScreen || still_since.is_some_and(|t| t.elapsed() >= REST_AFTER)) {
+                let hold = wish.perf.rest_after(wish.pause_action);
+                let immediate = why == Why::FullScreen || SUSPENDED.load(Relaxed);
+                if shown && (immediate || still_since.is_some_and(|t| t.elapsed() >= hold)) {
                     lie_down(&gpu, &wish, video.as_ref(), clock);
                     teardown(&gpu, &mut hung, &mut video, &mut shown);
                     return Ok(RESTS);
                 }
-            } else if last_trim.elapsed() >= PERIODIC_TRIM {
+            } else if last_trim.elapsed() >= wish.perf.trim_interval() {
                 last_trim = Instant::now();
                 gpu.slim();
+                if wish.perf == PerfMode::RamEfficient {
+                    Gpu::trim_working_set();
+                }
             }
         }
         let events = EVENTS.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
@@ -739,13 +900,17 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
         if events.contains(&engine::EV_LOADED) {
             if let Some(e) = &video {
                 e.set_rate(f64::from(wish.speed) / 100.0);
-                // Much larger than the screen: the next time a smaller copy is there. It is made once, by the wall.
-                let size = e.video_size().and_then(|v| fit::size_for(v, main_screen()));
-                if !fitted && wish.fit && wish.file == wish.chosen && size.is_some() && !fit::copy_of(std::path::Path::new(&wish.chosen), main_screen()).exists() && !look().on_battery {
-                    let (w, h) = main_screen();
-                    if let Ok(me) = std::env::current_exe() {
-                        let _ = std::process::Command::new(me).args(["--prepare", &wish.chosen, &w.to_string(), &h.to_string()]).spawn();
-                    }
+                // Defer oversized-video transcoding to guard while resting so we NEVER run a 4K decoder
+                // and a 4K WinRT transcoder concurrently (eliminates the ~600 MB startup RAM spike!).
+                let target = wish.perf.fit_target(main_screen());
+                let size = e.video_size().and_then(|v| fit::size_for(v, target));
+                if !fitted
+                    && wish.fit
+                    && wish.file == wish.chosen
+                    && size.is_some()
+                    && !fit::copy_of(std::path::Path::new(&wish.chosen), target).exists()
+                {
+                    set_pending_prepare(&wish.chosen, target.0, target.1);
                 }
                 fitted = true;
             }
@@ -770,7 +935,17 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
             Some(e) => {
                 if e.new_frame().is_some() {
                     let ok = hung.iter().all(|s| s.surface.video(e));
+                    let first = !shown && ok;
                     shown |= ok && uncover(&hung, shown);
+                    if first && !still_seeded {
+                        still_seeded = true;
+                        // Seed the guard still right away so any subsequent pause/switch/sleep never flashes black.
+                        lie_down(&gpu, &wish, Some(e), clock);
+                        if wish.perf == PerfMode::RamEfficient {
+                            gpu.slim();
+                            Gpu::trim_working_set();
+                        }
+                    }
                     ok
                 } else {
                     // Paused before its first frame: let it get that far.
@@ -786,7 +961,12 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
                 last = Instant::now();
                 let now = Now { size: [0.0; 2], time: clock, hour: hour(), scene: wish.scene.unwrap_or(0) as f32, pad: [0.0; 3] };
                 let ok = hung.iter().all(|s| s.surface.scene(&gpu, now));
+                let first = !shown && ok;
                 shown |= ok && uncover(&hung, shown);
+                if first && !still_seeded {
+                    still_seeded = true;
+                    lie_down(&gpu, &wish, None, clock);
+                }
                 ok
             }
         };
@@ -796,10 +976,10 @@ fn live(ctl: HWND) -> windows::core::Result<i32> {
             }
         }
         if !ok && (gpu.lost() || begun.elapsed() > Duration::from_secs(5)) {
-            // The driver was updated or began again.
+            // The driver was updated or reset: preserve last still underneath before recreating the GPU device.
             teardown(&gpu, &mut hung, &mut video, &mut shown);
             std::thread::sleep(Duration::from_secs(2));
-            gpu = Gpu::new()?;
+            gpu = Gpu::new_with_latency(wish.perf.max_frame_latency())?;
             NUDGE.store(true, Relaxed);
             continue;
         }

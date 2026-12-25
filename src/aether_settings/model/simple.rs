@@ -17,7 +17,7 @@ const RULES: &[(&str, Show)] = &[
         "Theme", "Language", "Change by day and night", "Day starts at", "Night starts at", "What changes", "Theme for the day", "Theme for the night", "Accent color",
         "Rounded corners", "Animations",
     ])),
-    ("background", Only(&["Background", "Show", "Pictures", "Add pictures", "Picture fit", "Solid color", "Slideshow folder", "Live wallpaper", "What it shows", "Videos", "Add videos", "Pause", "Next video", "Change the video every"])),
+    ("background", Only(&["Background", "Show", "Pictures", "Add pictures", "Picture fit", "Solid color", "Slideshow folder", "Live wallpaper", "What it shows", "Videos", "Add videos", "Pause", "Next video", "Change the video every", "Performance mode", "Pause automatically"])),
     ("themes", Except(&[
         "Colors and effects", "Shape of the taskbar", "Colors of the taskbar", "Ask before the taskbar changes its shape", "Notch, notifications, and volume", "Widgets and window gaps", "Background", "Icons and pointers", "Include my wallpaper", "Themes folder",
     ])),

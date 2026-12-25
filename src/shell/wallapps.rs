@@ -527,7 +527,25 @@ fn poll() {
     let child = {
         let mut s = st();
         s.tops.retain(|&w| alive(w));
-        s.child
+        // Prune redundant empty WorkerW containers so restarting live wallpaper never accumulates hidden layers.
+        let mut kept_empty = false;
+        let mut extra = Vec::new();
+        s.tops.retain(|&w| {
+            if first_child(hw(w)).is_some() {
+                true
+            } else if !kept_empty {
+                kept_empty = true;
+                true
+            } else {
+                extra.push(w);
+                false
+            }
+        });
+        drop(s);
+        for w in extra {
+            let _ = unsafe { DestroyWindow(hw(w)) };
+        }
+        st().child
     };
     if enabled {
         // 24H2 layout: the child WorkerW received an app window.

@@ -16,16 +16,24 @@ fn file() -> PathBuf {
     crate::log::exe_dir().join("livewall-still.bmp")
 }
 
-/// `px`: blue, green, red, nothing, from the top.
+/// `px`: blue, green, red, nothing, from the top. Streamed straight to disk without duplicating the pixel buffer.
 pub fn write_still(w: u32, h: u32, px: &[u8]) {
-    let mut b = Vec::with_capacity(54 + px.len());
-    b.extend_from_slice(b"BM");
-    for v in [54 + px.len() as u32, 0, 54, 40, w, (-(h as i32)) as u32, 1 | 32 << 16, 0, px.len() as u32, 0, 0, 0, 0] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    b.extend_from_slice(px);
+    use std::io::Write;
     let new = file().with_extension("new");
-    if std::fs::write(&new, b).and_then(|()| std::fs::rename(&new, file())).is_err() {
+    let ok = std::fs::File::create(&new).and_then(|mut f| {
+        let mut hdr = [0u8; 54];
+        hdr[0..2].copy_from_slice(b"BM");
+        for (i, v) in [54 + px.len() as u32, 0, 54, 40, w, (-(h as i32)) as u32, 1 | 32 << 16, 0, px.len() as u32, 0, 0, 0, 0]
+            .into_iter()
+            .enumerate()
+        {
+            hdr[2 + i * 4..6 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        f.write_all(&hdr)?;
+        f.write_all(px)?;
+        f.flush()
+    });
+    if ok.and_then(|()| std::fs::rename(&new, file())).is_err() {
         let _ = std::fs::remove_file(&new);
     }
 }
@@ -62,9 +70,14 @@ pub fn paint(h: HWND) {
     Gpu::trim_working_set();
 }
 
-/// The player wrote a new last picture. It is drawn at once: the windows of the player go right after.
+/// The player wrote a new last picture. Ensure still windows exist and repaint immediately so
+/// hiding/closing the player never flashes black.
 pub fn still_changed() {
     let all: Vec<isize> = STILLS.lock().map(|s| s.clone()).unwrap_or_default();
+    if all.is_empty() {
+        NUDGE.store(true, Relaxed);
+        return;
+    }
     for h in all {
         // SAFETY: our own windows.
         let _ = unsafe { RedrawWindow(Some(HWND(h as _)), None, None, RDW_INVALIDATE | RDW_UPDATENOW) };
@@ -160,6 +173,7 @@ pub fn run() -> windows::core::Result<i32> {
     let mut wish = Wish::read();
     let mut stills: Vec<Window> = Vec::new();
     let mut player: Option<Child> = None;
+    let mut preparer: Option<Child> = None;
     // Something else was chosen: it is shown once, even while the desktop is covered.
     let mut must = true;
     let mut others = Instant::now();
@@ -170,12 +184,25 @@ pub fn run() -> windows::core::Result<i32> {
     {
         let mut used: Vec<PathBuf> = crate::wall_library::Library::load(crate::wall_library::Of::Videos).all.into_iter().map(|o| o.path).collect();
         used.push(PathBuf::from(&wish.chosen));
-        fit::tidy(&used, main_screen());
+        fit::tidy(&used, wish.perf.fit_target(main_screen()));
     }
     log("live wallpaper: the guard is there");
     let end = loop {
         if !messages() {
             break 0;
+        }
+        if preparer.as_mut().is_some_and(|p| matches!(p.try_wait(), Ok(Some(_)) | Err(_))) {
+            preparer = None;
+        }
+        if WOKE.swap(false, Relaxed) {
+            // After sleep/wake, rebuild still windows if WorkerW/monitors changed and nudge player recovery.
+            if !hang_well(&stills) {
+                hang_stills(&mut stills);
+            }
+            if let Some(h) = player_window() {
+                let _ = unsafe { PostMessageW(Some(h), M_SETTINGS.load(Relaxed), WPARAM(0), LPARAM(0)) };
+            }
+            NUDGE.store(true, Relaxed);
         }
         if AGAIN.swap(false, Relaxed) {
             let new = Wish::read();
@@ -183,7 +210,7 @@ pub fn run() -> windows::core::Result<i32> {
                 log("live wallpaper: switched off");
                 break 0;
             }
-            must |= new.scene != wish.scene || new.chosen != wish.chosen;
+            must |= new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf;
             wish = new;
             if let Some(h) = player_window() {
                 // SAFETY: the same message without data goes on to the player.
@@ -227,7 +254,26 @@ pub fn run() -> windows::core::Result<i32> {
         if !hang_well(&stills) {
             hang_stills(&mut stills);
         }
-        if player.is_none() && (must || !wish.paused && rest::rest(&look(), wish.battery).is_none()) {
+        // Never run `--prepare` concurrently with `--play`: only transcode an oversized video while
+        // the player is resting (zero concurrent 4K decode+encode RAM spike!).
+        if player.is_none() && preparer.is_none() && !SUSPENDED.load(Relaxed) {
+            if let Some((vid, tw, th)) = take_pending_prepare() {
+                let target = (tw, th);
+                if wish.fit
+                    && std::path::Path::new(&vid).is_file()
+                    && !fit::copy_of(std::path::Path::new(&vid), target).exists()
+                    && !look().on_battery
+                {
+                    preparer = std::process::Command::new(&me)
+                        .args(["--prepare", &vid, &tw.to_string(), &th.to_string()])
+                        .spawn()
+                        .ok();
+                }
+            }
+        }
+        let want_play = !SUSPENDED.load(Relaxed)
+            && (must || (!wish.paused && rest::rest_with(&look(), wish.battery, wish.pause_mode).is_none()));
+        if player.is_none() && want_play {
             player = std::process::Command::new(&me).arg("--play").spawn().ok();
             if player.is_none() {
                 break 1;
@@ -237,11 +283,15 @@ pub fn run() -> windows::core::Result<i32> {
         let wait: Vec<HANDLE> = player.iter().map(|p| HANDLE(p.as_raw_handle())).collect();
         // Windows tells when another window comes to the front. What it does not tell is looked at now and then: often
         // enough while nothing moves, rarely while the player looks itself.
-        let ms = if player.is_some() { 10_000 } else { 3_000 };
+        let ms = if player.is_some() { 10_000 } else { 2_000 };
         // SAFETY: waits for messages or the end of our own child.
         unsafe { MsgWaitForMultipleObjects(Some(&wait), false, ms, QS_ALLINPUT) };
     };
     stop(&mut player);
+    if let Some(mut prep) = preparer.take() {
+        let _ = prep.kill();
+        let _ = prep.wait();
+    }
     stills.clear();
     Ok(end)
 }
