@@ -216,7 +216,7 @@ fn paint_popup(h: HWND, dc: HDC) {
                             let _ = DeleteObject(HGDIOBJ(hbr.0));
                         }
                         if *checked {
-                            // Subtle accent left pill bar (Windows 11 style)
+                            // A small bar in the accent color
                             let abr = CreateSolidBrush(rgb(accent));
                             let np = GetStockObject(NULL_PEN);
                             let op = SelectObject(mem, np);

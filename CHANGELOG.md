@@ -4,6 +4,10 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Start wears the logo of AetherRS**, and accounts in the calendar have plain signs of our own instead of drawings that resembled those of other companies.
+- **Licenses** of everything AetherRS is made with come with the installation; Settings > System opens them.
+
 ### Added
 - **Set up AetherRS**: after the first installation, a few steps to choose how much of Windows it replaces, a style, the taskbar, colors, and a picture, with a small desktop that shows each choice. Skip is always there, everything can be put back at once, and Home opens it again.
 - **Apps for a new PC**: apps for every day, school, games, and design from the Windows Package Manager. None is chosen beforehand, and the terms come first.
@@ -26,7 +30,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Guide**: F1 in every app of AetherRS tells what it is for, how it is used, and what to do when something is wrong. Settings has all of it in one place, with a search, and a question mark beside the title of every page. A new app says once that F1 is there.
 - **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
 - **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
-- **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows 7 style* (light glass), *Windows classic*, *Top bar and dock*, and *Game*.
+- **New themes**: *Familiar* (taskbar along the bottom, no notch), *Morning* (light and warm), *Plain*, *Top bar and dock*, and *Game*.
 - **See a theme before you use it**: every theme has a small picture of the whole desktop, the large one follows the mouse, and a label says how much it asks of the PC. A theme from a file is shown first and only used when you choose *Use*.
 - **Notifications as cards** at the edge of the screen, like in Windows: in the corner you like, for as long as you like. Without a notch they are always cards.
 - **Volume and brightness in a style of their own**: in the notch, as a bar, upright at the side, or as a large square, on glass, solid, or in the accent color. Themes bring theirs along.

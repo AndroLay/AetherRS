@@ -78,31 +78,18 @@ pub(crate) fn draw_cal_provider_badge(
 
     match provider {
         super::cal_sync::CalProvider::Google => {
-            // Iconic Google Calendar 4-color tile + crisp 'G'
-            let g_blue = rgba(66, 133, 244, 1.0);
-            let g_red = rgba(234, 67, 53, 1.0);
-            let g_yellow = rgba(251, 188, 5, 1.0);
-            let g_green = rgba(52, 168, 83, 1.0);
-            fill_rr(ix0, iy0, ix1, iy1, irad, g_blue, 1.0);
-            // Bottom-right accent strip inspired by Google Calendar's folded corner
-            let strip = (inner * 0.22).max(sf(3.5));
-            fill_rr(ix1 - strip, iy0, ix1, iy0 + strip, sf(2.0), g_red, 0.95);
-            fill_rr(ix0, iy1 - strip, ix0 + strip, iy1, sf(2.0), g_green, 0.95);
-            fill_rr(ix1 - strip, iy1 - strip, ix1, iy1, sf(2.0), g_yellow, 0.95);
+            // A letter on a tile of our own. The logo of Google may only be shown as Google draws it.
+            fill_rr(ix0, iy0, ix1, iy1, irad, rgba(99, 91, 255, 1.0), 1.0);
             let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
             wf_text_c("G", tf.as_ref(), cx, iy0, iy1, &white);
         }
         super::cal_sync::CalProvider::Microsoft => {
-            // Iconic Microsoft Outlook deep blue emblem + crisp 'O'
-            let ms_blue = rgba(0, 120, 212, 1.0);
-            let ms_sky = rgba(40, 168, 234, 1.0);
-            fill_rr(ix0, iy0, ix1, iy1, irad, ms_blue, 1.0);
-            fill_rr(ix0, iy0, ix1, iy0 + inner * 0.30, irad, ms_sky, 0.9);
+            fill_rr(ix0, iy0, ix1, iy1, irad, rgba(13, 148, 136, 1.0), 1.0);
             let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
             wf_text_c("O", tf.as_ref(), cx, iy0, iy1, &white);
         }
         super::cal_sync::CalProvider::ICloud => {
-            // Apple iCloud sky-blue badge + cloud glyph
+            // A plain cloud
             let ic_blue = rgba(56, 189, 248, 1.0);
             fill_rr(ix0, iy0, ix1, iy1, irad, ic_blue, 1.0);
             let gs = if size >= sf(36.0) { sf(10.0) } else { sf(7.5) };

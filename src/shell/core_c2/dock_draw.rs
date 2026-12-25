@@ -1,28 +1,50 @@
 ﻿// ---------------------------------------------------------------- drawing
 
-/// Crisp authentic Windows 11 4-pane Start button logo (pixel-aligned 2x2 grid with signature
-/// luminous sky-to-azure blue gradient across the four panes).
+/// Start wears the logo of AetherRS: the same four panes as the kite in the sky, each in one color, so that they stay
+/// clear at the size of a button.
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
-    let sz = (s * 0.88).round().max(12.0);
-    let gap = (sz * 0.095).round().max(1.5);
-    let pane = ((sz - gap) * 0.5).floor().max(4.0);
-    let total = pane * 2.0 + gap;
-    let x0 = (cx - total * 0.5).round();
-    let y0 = (cy - total * 0.5).round();
-    let x1 = x0 + pane + gap;
-    let y1 = y0 + pane + gap;
-    let rad = (pane * 0.14).clamp(0.8, 2.0);
-
-    // Authentic Windows 11 4-pane blue gradient palette (top-left lightest sky -> bottom-right rich azure)
-    let c_tl = rgba(76, 206, 255, 1.0);
-    let c_tr = rgba(36, 178, 255, 1.0);
-    let c_bl = rgba(18, 150, 245, 1.0);
-    let c_br = rgba(0, 120, 212, 1.0);
-
-    fill_rr(x0, y0, x0 + pane, y0 + pane, rad, c_tl, 1.0);
-    fill_rr(x1, y0, x1 + pane, y0 + pane, rad, c_tr, 1.0);
-    fill_rr(x0, y1, x0 + pane, y1 + pane, rad, c_bl, 1.0);
-    fill_rr(x1, y1, x1 + pane, y1 + pane, rad, c_br, 1.0);
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
+    use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1PathGeometry};
+    /// Height of the panes in their own units, and the middle of them.
+    const TALL: f32 = 186.3;
+    const MIDDLE: f32 = -5.15;
+    static SHAPES: SyncCell<RefCell<Vec<ID2D1PathGeometry>>> = SyncCell::new(RefCell::new(Vec::new()));
+    let (Some(f), Some(rt), Some(br)) = (D2D.borrow().clone(), RT.borrow().clone(), BR.borrow().clone()) else { return };
+    let mut shapes = SHAPES.borrow_mut();
+    if shapes.is_empty() {
+        for p in &crate::sky::PANES {
+            // SAFETY: COM objects of this thread; the sink is closed before the shape is used.
+            let g = unsafe {
+                f.CreatePathGeometry().and_then(|g| {
+                    let k = g.Open()?;
+                    let at = |i: usize| windows_numerics::Vector2 { X: p.outline[i].0, Y: p.outline[i].1 };
+                    k.BeginFigure(at(0), D2D1_FIGURE_BEGIN_FILLED);
+                    for i in 1..p.outline.len() {
+                        k.AddLine(at(i));
+                    }
+                    k.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    k.Close()?;
+                    Ok(g)
+                })
+            };
+            shapes.extend(g);
+        }
+    }
+    let z = s.round() / TALL;
+    // SAFETY: the target is drawing; the place it had comes back afterwards.
+    unsafe {
+        let mut old = Matrix3x2::default();
+        rt.GetTransform(&mut old);
+        let own = Matrix3x2 { M11: z, M12: 0.0, M21: 0.0, M22: z, M31: cx, M32: cy - MIDDLE * z };
+        rt.SetTransform(&(own * old));
+        for (g, p) in shapes.iter().zip(&crate::sky::PANES) {
+            // The middle between the two ends of its gradient.
+            let half = |shift: u32| (((p.colors.0 >> shift & 255) + (p.colors.1 >> shift & 255)) / 2) as i32;
+            set_color(rgba(half(16), half(8), half(0), 1.0), 1.0);
+            rt.FillGeometry(g, &br, None::<&ID2D1Brush>);
+        }
+        rt.SetTransform(&old);
+    }
 }
 
 /// three windows side by side, in the color `PALETTE.glyph`.

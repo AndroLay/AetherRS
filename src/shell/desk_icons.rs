@@ -1633,7 +1633,7 @@ fn _legacy_desk_background_menu(pt: POINT) {
 
         let _ = crate::lang::AppendMenuW(hm, MF_SEPARATOR, 0, PCWSTR::null());
 
-        // 8. Display settings & Personalize (Windows 11 style)
+        // 8. Display settings & Personalize
         let _ = crate::lang::AppendMenuW(hm, MF_STRING, 2, w!("Display settings"));
         attach_icon(hm, 2, false, 0xE7F4, false); // TVMonitor
         let _ = crate::lang::AppendMenuW(hm, MF_STRING, ID_PERSONALIZE_AETHER as usize, w!("Personalize"));

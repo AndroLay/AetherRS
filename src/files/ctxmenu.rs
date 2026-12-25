@@ -371,7 +371,7 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
     let teal = if dark { c_rgba(78, 212, 196, 1.0) } else { c_rgba(15, 118, 110, 1.0) };
     match action {
         ModAction::NewFolder => {
-            // Signature Windows 11 warm amber/yellow folder icon (matching desk_menu_ui.rs)
+            // A yellow folder (matching desk_menu_ui.rs)
             let hw = 8.0;
             let hh = 6.5;
             c.fill(Rect { left: cx - hw, top: cy - hh, right: cx - 1.0, bottom: cy - hh + 3.5 }, 1.8, c_rgba(226, 165, 36, 1.0));
@@ -379,7 +379,7 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
             c.fill(Rect { left: cx - hw + 1.0, top: cy - hh + 3.2, right: cx + hw - 1.0, bottom: cy - hh + 4.4 }, 0.6, c_rgba(255, 232, 148, 0.85));
         }
         ModAction::OpenTerminal => {
-            // Signature miniature Windows Terminal badge (matching desk_menu_ui.rs)
+            // A small terminal (matching desk_menu_ui.rs)
             let hw = 8.5;
             let hh = 7.0;
             let r = Rect { left: cx - hw, top: cy - hh, right: cx + hw, bottom: cy + hh };

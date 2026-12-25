@@ -893,7 +893,7 @@ pub(crate) fn caption_button_at(h: HWND, sx: i32, sy: i32) -> Option<u32> {
 
 // ---- custom-drawn window buttons ----
 // DWM buttons get no hover/press (DwmDefWindowProc does not recognize them), so the buttons are drawn here
-// in Windows 11 style: width from the DWM button bounds, as tall as the tab row, highlight fades in ~100 ms.
+// width from the DWM button bounds, as tall as the tab row, highlight fades in ~100 ms.
 
 /// Window button fade animation timer.
 pub(crate) const FM_TIMER_CAP: usize = 0xCA9;

@@ -267,6 +267,8 @@ pub enum Act {
     ClearRunHistory,
     OpenInstallFolder,
     OpenLog,
+    /// THIRD_PARTY_NOTICES.txt beside the programs.
+    Licenses,
     OpenWindowsSettings,
     /// Settings > Default apps for the AetherRS app with this `[apps]` key.
     DefaultApps(&'static str),
@@ -1409,6 +1411,7 @@ fn all_pages() -> Vec<Page> {
                 stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
                 act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
                 act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
+                act(Act::Licenses, "Licenses", "What AetherRS is made with, and the terms of each part").i('\u{E8A5}').g("Troubleshooting"),
             ])
             .collect(),
         },

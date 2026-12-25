@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use kite::PANES;
+pub use kite::PANES;
 
 /// The size the picture was composed for, and where the kite is in it. Everything is placed around the kite.
 const H: f32 = 560.0;

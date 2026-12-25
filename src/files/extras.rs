@@ -412,7 +412,7 @@ impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
 
 /// EP_StatusBar (shlguid.h).
 const EP_STATUS_BAR: GUID = GUID::from_u128(0x65bcde4f_4f07_4f27_83a7_1afca4df7ddd);
-/// EP_Commands, EP_Commands_Organize, EP_Commands_View (shlguid.h): Windows 7 style command bar.
+/// EP_Commands, EP_Commands_Organize, EP_Commands_View (shlguid.h): the command bar.
 const EP_COMMANDS: GUID = GUID::from_u128(0xd9745868_ca5f_4a76_91cd_f5a129fbb076);
 const EP_COMMANDS_ORGANIZE: GUID = GUID::from_u128(0x72e81700_e3ec_4660_bf24_3c3b7b648806);
 const EP_COMMANDS_VIEW: GUID = GUID::from_u128(0x21f7c32d_eeaa_439b_bb51_37b96fd6a943);

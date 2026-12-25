@@ -1,8 +1,8 @@
-//! Windows 11 Fluent 2 Desktop Context Menu rendered natively in Direct2D + DirectWrite + Frosted Mica.
+//! The right-click menu of the desktop, drawn natively in Direct2D + DirectWrite + Frosted Mica.
 //! Features:
 //! - Frosted translucent Mica glass + subtle wallpaper-accent tint + crisp 1px rim & top specular highlight
-//! - Signature Windows 11 Top Quick Action Bar (Paste, Refresh, New Folder, Edit Widgets) with live hover label
-//! - Custom multi-color / duotone Fluent icons (Windows Terminal badge, yellow Folder, blue View/Display, purple Personalize)
+//! - A row of quick actions at the top (Paste, Refresh, New Folder, Edit Widgets) with live hover label
+//! - Icons in several colors, drawn here (terminal, yellow Folder, blue View/Display, purple Personalize)
 //! - Distinct Windows 11 radio bullets (View size, Sort by) vs checkmarks (Show desktop icons)
 //! - Smooth 110ms fade-in entrance (timer auto-stops immediately after fade completes -> 0% idle CPU)
 //! - Cascading flyout submenus with TME_LEAVE clean hover reset and full keyboard navigation
@@ -48,9 +48,9 @@ enum IconStyle {
     Accent(u16),
     /// Custom RGB duotone glyph
     Color(u16, i32, i32, i32),
-    /// Signature Windows Terminal miniature badge (`>_` inside dark rounded tile)
+    /// A small terminal (`>_` inside a dark rounded tile)
     TerminalBadge,
-    /// Signature Windows yellow folder icon with subtle top tab
+    /// A yellow folder with a tab
     YellowFolder,
     /// Fluent circled `+` badge for "New"
     PlusCircle,
@@ -530,7 +530,7 @@ fn fade_from(a: u8) -> u8 {
     if aether_core::anim::is_enabled() { a } else { 255 }
 }
 
-/// Show the Windows 11 Fluent 2 Desktop Context Menu at screen coordinates `pt`.
+/// Show the right-click menu of the desktop at screen coordinates `pt`.
 pub fn desk_menu_open(pt: POINT) {
     desk_menu_close();
     ensure_registered();
@@ -637,7 +637,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             glyph(0xE73E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(9.5), pal.accent, 1.0);
         }
         IconStyle::TerminalBadge => {
-            // Miniature Windows Terminal icon: dark slate rounded tile + subtle rim + crisp `>_`
+            // A dark rounded tile + subtle rim + crisp `>_`
             let hw = sf(8.5);
             let hh = sf(7.0);
             fill_rr(cx - hw, cy - hh, cx + hw, cy + hh, sf(3.0), rgba(28, 30, 36, 1.0), 1.0);
@@ -653,7 +653,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             glyph(0xE756, TF_GLYPH.borrow().as_ref(), cx, cy + sf(0.5), sf(6.5), rgba(242, 246, 255, 1.0), 1.0);
         }
         IconStyle::YellowFolder => {
-            // Signature Windows 11 warm amber/yellow folder
+            // A yellow folder with a tab
             let hw = sf(8.0);
             let hh = sf(6.5);
             fill_rr(cx - hw, cy - hh, cx - sf(1.0), cy - hh + sf(3.5), sf(1.8), rgba(226, 165, 36, 1.0), 1.0);
@@ -742,7 +742,7 @@ fn paint_menu_window(h: HWND, is_sub: bool) {
                     1.0,
                 );
 
-                // Signature Windows 11 Top Quick Action Bar (only on main menu)
+                // The row of quick actions (only on main menu)
                 let mut y = if !is_sub {
                     let qn = quick_btns.len();
                     for (i, qb) in quick_btns.iter().enumerate() {

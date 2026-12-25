@@ -178,19 +178,17 @@ fn built_in() -> Vec<Theme> {
     };
     vec![
         th("Aether", "The look AetherRS comes with", &[]),
-        // Forms and places only; the pictures and icons are those this PC has.
-        th("Windows 11 style", "Taskbar along the bottom and no notch", &[
+        // All of these are our own; nothing is named after or copied from another system.
+        th("Familiar", "Taskbar along the bottom and no notch", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "0"), ("shell", "tbopacity", "82"),
             ("shell", "corners", "60"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
             ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "kbdlang", "1"), ("shell", "barzoom", "0"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
         ]),
-        th("Windows 7 style", "Light glass, icons on the left, and no notch", &[
-            ("shell", "theme", "light"), ("shell", "accent", "3B82F6"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "1"),
-            ("shell", "corners", "35"), ("shell", "glass", "1"), ("shell", "animpreset", "quality"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "BCD4EE"),
-            ("shell", "tbopacity", "58"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"), ("shell", "taskview", "0"),
-            ("shell", "search", "0"), ("shell", "notifstyle", "1"), ("shell", "hudstyle", "3"), ("files", "surface", "glass"), ("files", "opacity", "88"), ("shell", "bardesktop", "1"),
+        th("Morning", "Light and warm, with a dock of glass", &[
+            ("shell", "theme", "light"), ("shell", "accent", "F97316"), ("shell", "mode", "1"), ("shell", "corners", "80"), ("shell", "tbcolormode", "2"),
+            ("shell", "tbcolor", "FFE7D1"), ("shell", "tbopacity", "62"), ("shell", "barcorners", "85"), ("shell", "notchshape", "1"), ("shell", "hudstyle", "1"), ("files", "surface", "mica"),
         ]),
-        th("Windows classic", "Square, solid, and with the names of apps", &[
+        th("Plain", "Square, solid, and with the names of apps", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "iconsleft", "1"), ("shell", "applabels", "1"), ("shell", "corners", "0"),
             ("shell", "glass", "0"), ("shell", "tbstyle", "3"), ("shell", "tbcolormode", "1"), ("shell", "notch", "0"), ("shell", "widgets", "0"),
             ("shell", "alttab", "1"), ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "poplook", "1"), ("shell", "kbdlang", "1"), ("shell", "barzoom", "0"), ("files", "surface", "solid"), ("shell", "bardesktop", "1"),

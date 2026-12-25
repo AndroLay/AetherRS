@@ -359,6 +359,14 @@ pub fn run_action(a: Act) -> String {
                 "The Windows desktop is there already".into()
             }
         }
+        Act::Licenses => {
+            let f = dir.join("THIRD_PARTY_NOTICES.txt");
+            if f.is_file() {
+                open(&f.to_string_lossy());
+                return String::new();
+            }
+            "The licenses could not be found. Install AetherRS again".into()
+        }
         Act::OpenLog => {
             let log = dir.join("boot.log");
             if log.is_file() {

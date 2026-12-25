@@ -2,7 +2,7 @@
 //! Mica title bar & NavigationView rail, unified Layer-1 surface with rounded top-left corner,
 //! borderless WinUI 3 CommandBar, edge-to-edge dense DataGrid with vertical column dividers,
 //! precision sharp-bordered Performance charts with compact two-column KPI/spec flow,
-//! and authentic WinUI 3 SettingsExpander cards with Checkboxes, RadioButtons, and ComboBoxes.
+//! and cards that open with Checkboxes, RadioButtons, and ComboBoxes.
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
@@ -506,7 +506,7 @@ impl App {
 
             for (ci, cell) in row.cells.iter().enumerate() {
                 let (cl, cr) = (xs[ci], xs[ci + 1]);
-                // Subtle vertical gridlines between metric columns (authentic Win11 Task Manager ListView look).
+                // Subtle vertical gridlines between metric columns .
                 if let Some(fmc) = first_metric_col {
                     if ci >= fmc {
                         self.cv_line(cl, y, cl, y + ROW_H, p.row_line);
