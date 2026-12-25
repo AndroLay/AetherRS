@@ -6,6 +6,7 @@
 //! One thread waits for a change in the Downloads folder and costs nothing until then. Only while something is being
 //! downloaded does it look once a second. The percentage is the one browsers report for their taskbar button.
 
+use std::collections::BTreeSet;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,6 +226,9 @@ fn watch() {
                     alert = Some(if name.is_empty() { "Download started".to_string() } else { format!("Downloading: {name}") });
                 }
                 News::Finished(name) => {
+                    if let Ok(mut d) = DISMISSED.lock() {
+                        d.remove(&name.to_ascii_lowercase());
+                    }
                     alert = Some(format!("Downloaded: {name}"));
                     done = Some(name);
                     look_finished();
@@ -354,6 +358,8 @@ pub struct Done {
 type SteamNow = Option<(String, Now, f32)>;
 static STEAM: Mutex<SteamNow> = Mutex::new(None);
 static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+/// Lowercase file names dismissed from the Notch Downloads list (never deletes files on disk).
+static DISMISSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Bytes per second, the newest last; at most a minute.
 static SPEEDS: Mutex<std::collections::VecDeque<f32>> = Mutex::new(std::collections::VecDeque::new());
 const MOST_DONE: usize = 8;
@@ -402,6 +408,30 @@ pub fn finished() -> Vec<Done> {
     DONE.lock().map(|d| d.clone()).unwrap_or_default()
 }
 
+/// Remove one finished item from the Notch Downloads list without deleting the file on disk.
+pub fn dismiss_finished(i: usize) {
+    let removed = DONE.lock().ok().and_then(|mut v| (i < v.len()).then(|| v.remove(i)));
+    if let Some(d) = removed {
+        if let Ok(mut hidden) = DISMISSED.lock() {
+            hidden.insert(d.name.to_ascii_lowercase());
+        }
+        super::island_host::redraw();
+    }
+}
+
+/// Clear all currently shown finished items from the Notch Downloads list without deleting files on disk.
+pub fn clear_finished() {
+    let drained: Vec<Done> = DONE.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+    if !drained.is_empty() {
+        if let Ok(mut hidden) = DISMISSED.lock() {
+            for d in drained {
+                hidden.insert(d.name.to_ascii_lowercase());
+            }
+        }
+        super::island_host::redraw();
+    }
+}
+
 /// The website in the mark that browsers put on a file (`[ZoneTransfer]`): only its name, never the whole address.
 pub fn source_of(mark: &str) -> String {
     let of = |key: &str| mark.lines().find_map(|l| l.trim().strip_prefix(key));
@@ -428,12 +458,15 @@ pub fn look_finished() {
     let _ = std::thread::Builder::new().name("downloads-done".into()).spawn(|| {
         let Some(dir) = folder() else { return };
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        let dismissed: BTreeSet<String> = DISMISSED.lock().map(|g| g.clone()).unwrap_or_default();
         let mut all: Vec<(std::time::SystemTime, String, u64)> = rd
             .flatten()
             .filter_map(|e| {
                 let m = e.metadata().ok().filter(|m| m.is_file())?;
                 let name = e.file_name().to_string_lossy().into_owned();
-                let hidden = m.file_attributes() & 2 != 0 || crate::downloads::unfinished(&name);
+                let hidden = m.file_attributes() & 2 != 0
+                    || crate::downloads::unfinished(&name)
+                    || dismissed.contains(&name.to_ascii_lowercase());
                 (!hidden).then_some((m.modified().ok()?, name, m.len()))
             })
             .collect();
@@ -463,7 +496,7 @@ pub fn open_finished(i: usize, show: bool) {
     if show {
         show_file(&p);
     } else {
-        super::hotkeys::start_aside(&p.to_string_lossy(), None, Some(dir.to_string_lossy().into_owned()));
+        super::hotkeys::shell_open(&p.to_string_lossy());
     }
 }
 
@@ -508,7 +541,7 @@ pub fn act(id: &str, what: &str) {
     let Some(p) = TARGET.lock().ok().and_then(|g| g.clone()) else { return };
     let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
     if what == "open" {
-        super::hotkeys::start_aside(&p.to_string_lossy(), None, dir);
+        super::hotkeys::shell_open(&p.to_string_lossy());
     } else {
         let files = crate::ini::install_dir().join("aetherfiles.exe");
         super::hotkeys::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);

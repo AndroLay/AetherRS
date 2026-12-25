@@ -6,6 +6,8 @@ const NI_DL_OPEN: i32 = 430; // 430..437: a finished file
 const NI_DL_SHOW: i32 = 440; // 440..447: its folder
 const NI_DL_RUN: i32 = 450; // 450..453: what is running, where it lands
 const NI_DL_FOLDER: i32 = 460;
+const NI_DL_DISMISS: i32 = 461; // 461..468: dismiss a finished file from the list
+const NI_DL_CLEAR: i32 = 469;
 
 fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
@@ -67,6 +69,14 @@ fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
     let bw = measure_text(&label, TF_XS.borrow().as_ref()) + sf(24.0);
     nt_button(r1 - bw, t + sf(8.0), r1, t + sf(32.0), &label, NI_DL_FOLDER, false);
     let done = super::downloads::finished();
+    if !done.is_empty() {
+        let cl = crate::lang::tr("Clear").into_owned();
+        let cw = measure_text(&cl, TF_XS.borrow().as_ref()) + sf(18.0);
+        let cr = r1 - bw - sf(6.0);
+        if cr - cw > l1 + sf(68.0) {
+            nt_button(cr - cw, t + sf(8.0), cr, t + sf(32.0), &cl, NI_DL_CLEAR, false);
+        }
+    }
     if done.is_empty() {
         let cy = (t + b) * 0.5;
         wf_text_c(&crate::lang::tr("Finished downloads appear here"), TF_S.borrow().as_ref(), (l1 + r1) * 0.5, cy - sf(10.0), cy + sf(12.0), &p.sub);
@@ -81,10 +91,13 @@ fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
         nt_hover(l1 - sf(6.0), y, r1 + sf(6.0), y + rh - sf(2.0), sf(8.0), NI_DL_OPEN + i as i32);
         let cy = y + rh * 0.5 - sf(1.0);
         glyph(0xE8A5, TF_GLYPH_MD.borrow().as_ref(), l1 + sf(9.0), cy, sf(9.0), p.accent_ink, 1.0);
-        let bx = r1 - sf(12.0);
-        nt_round_btn(bx, cy, sf(12.0), NI_DL_SHOW + i as i32, None);
+        let dx = r1 - sf(12.0);
+        nt_round_btn(dx, cy, sf(11.0), NI_DL_DISMISS + i as i32, None);
+        glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), dx, cy, sf(6.5), p.sub, 1.0);
+        let bx = dx - sf(26.0);
+        nt_round_btn(bx, cy, sf(11.0), NI_DL_SHOW + i as i32, None);
         glyph(0xE838, TF_GLYPH_SM.borrow().as_ref(), bx, cy, sf(7.0), p.sub, 1.0);
-        let (x, xr) = (l1 + sf(28.0), bx - sf(18.0));
+        let (x, xr) = (l1 + sf(28.0), bx - sf(16.0));
         let name = nt_fit(&d.name, TF_S.borrow().as_ref(), xr - x);
         text(crate::lang::keep(&name), TF_S.borrow().as_ref(), x, y + sf(2.0), xr, y + sf(19.0), p.text, 1.0);
         let mut sub = crate::downloads::amount(d.size as f64);
@@ -101,6 +114,14 @@ fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
 fn nt_down_act(id: i32) -> bool {
     use super::downloads as dl;
     match id {
+        NI_DL_DISMISS..=468 => {
+            dl::dismiss_finished((id - NI_DL_DISMISS) as usize);
+            return true;
+        }
+        NI_DL_CLEAR => {
+            dl::clear_finished();
+            return true;
+        }
         NI_DL_OPEN..=437 => dl::open_finished((id - NI_DL_OPEN) as usize, false),
         NI_DL_SHOW..=447 => dl::open_finished((id - NI_DL_SHOW) as usize, true),
         NI_DL_RUN..=453 => dl::show_running((id - NI_DL_RUN) as usize),

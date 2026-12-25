@@ -503,45 +503,60 @@ fn launch_command_template(owner: HWND, template: &str, file_path: &Path) -> boo
 }
 
 /// Read our per-user "Always" override for `file_path`'s extension (`HKCU\Software\AetherRS\FileAssoc\.ext`).
-/// Format: `exe_path|ui_name` or `exe_path|ui_name|aumid`.
-fn user_default_override(file_path: &Path) -> Option<(String, String, String)> {
+/// Format: `exe_path|ui_name`, `exe_path|ui_name|aumid`, or `exe_path|ui_name|aumid|cmd_template`.
+fn user_default_override(file_path: &Path) -> Option<(String, String, String, String)> {
     let ext = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty())?;
     let val = crate::reg::get_string(USER_ASSOC_KEY, &format!(".{}", ext.to_ascii_lowercase()))?;
-    let mut parts = val.splitn(3, '|');
+    let mut parts = val.splitn(4, '|');
     let exe = parts.next().unwrap_or("").trim();
     let ui = parts.next().unwrap_or("").trim();
     let aumid = parts.next().unwrap_or("").trim();
+    let cmd = parts.next().unwrap_or("").trim();
+    let valid_cmd = (!cmd.is_empty() && !is_looping_openwith_target(cmd)).then(|| cmd.to_string()).unwrap_or_default();
     if !exe.is_empty() && !is_looping_openwith_target(exe) && Path::new(exe).is_file() {
-        Some((exe.to_string(), ui.to_string(), aumid.to_string()))
+        Some((exe.to_string(), ui.to_string(), aumid.to_string(), valid_cmd))
+    } else if !valid_cmd.is_empty() {
+        Some((String::new(), ui.to_string(), aumid.to_string(), valid_cmd))
     } else if !aumid.is_empty() && aumid.contains('!') {
-        Some((String::new(), ui.to_string(), aumid.to_string()))
+        Some((String::new(), ui.to_string(), aumid.to_string(), String::new()))
     } else if exe.is_empty() && !ui.is_empty() {
-        Some((String::new(), ui.to_string(), String::new()))
+        Some((String::new(), ui.to_string(), String::new(), String::new()))
     } else {
         None
     }
 }
 
 /// Persist the user's explicit "Always" default app choice so changing defaults works reliably
-/// for ALL file types (both desktop `.exe` and packaged UWP/MSIX apps) even without `explorer.exe`.
-fn save_user_default(file_path: &Path, exe_path: &str, ui_name: &str, aumid: &str) {
+/// for ALL file types (desktop `.exe`, Office command templates, and packaged UWP/MSIX apps)
+/// even under Windows 11 UCPD protection and without `explorer.exe`.
+fn save_user_default(file_path: &Path, exe_path: &str, ui_name: &str, aumid: &str, cmd_template: &str) {
     let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
         return;
     };
-    let val = if aumid.is_empty() {
-        format!("{exe_path}|{ui_name}")
+    let clean_cmd = if !cmd_template.is_empty() && !is_looping_openwith_target(cmd_template) {
+        cmd_template
     } else {
+        ""
+    };
+    let val = if !clean_cmd.is_empty() {
+        format!("{exe_path}|{ui_name}|{aumid}|{clean_cmd}")
+    } else if !aumid.is_empty() {
         format!("{exe_path}|{ui_name}|{aumid}")
+    } else {
+        format!("{exe_path}|{ui_name}")
     };
     let _ = crate::reg::set_string(USER_ASSOC_KEY, &format!(".{}", ext.to_ascii_lowercase()), &val);
 }
 
 /// Open `file_path` using the user's saved AetherRS "Always" default app, if one is set.
-/// Desktop apps launch by path; packaged Store/UWP apps launch directly via `ActivateForFile` without Explorer.
+/// Desktop apps launch by command template or path; packaged Store/UWP apps launch directly via `ActivateForFile` without Explorer.
 pub fn open_with_user_default(owner: HWND, file_path: &Path) -> bool {
-    let Some((exe, ui, aumid)) = user_default_override(file_path) else {
+    let Some((exe, ui, aumid, cmd)) = user_default_override(file_path) else {
         return false;
     };
+    if !cmd.is_empty() && launch_command_template(owner, &cmd, file_path) {
+        return true;
+    }
     if !exe.is_empty() && launch_exe_with_file(owner, &exe, file_path) {
         return true;
     }
@@ -2237,21 +2252,27 @@ pub fn make_default_and_invoke(
         let _ = unsafe { handler.MakeDefault(pcw(&desc)) };
     }
     let aumid_str = app.aumid.as_deref().unwrap_or("");
-    if let Some(exe) = resolve_app_exe(&app.raw_name, &app.icon_path) {
-        if !is_looping_openwith_target(&exe) {
-            register_user_exe_default(&exe, &app.ui_name, file_path);
-            save_user_default(file_path, &exe, &app.ui_name, aumid_str);
-        }
-    } else {
-        let raw = app.raw_name.trim().trim_matches('"');
-        if !raw.is_empty() && !is_looping_openwith_target(raw) && Path::new(raw).is_file() {
-            register_user_exe_default(raw, &app.ui_name, file_path);
-            save_user_default(file_path, raw, &app.ui_name, aumid_str);
-        } else if !aumid_str.is_empty() || app.handler.is_some() {
-            // Packaged (Store/UWP) app without a direct desktop .exe: persist AUMID & UI name so
-            // opening launches directly via `ActivateForFile` even in `AetherRS only` without Explorer.
-            save_user_default(file_path, "", &app.ui_name, aumid_str);
-        }
+    let cmd_str = app.cmd_template.as_deref().unwrap_or("");
+    let resolved_exe = resolve_app_exe(&app.raw_name, &app.icon_path)
+        .filter(|e| !is_looping_openwith_target(e))
+        .or_else(|| {
+            app.cmd_template
+                .as_deref()
+                .and_then(extract_exe_from_command)
+                .filter(|e| !is_looping_openwith_target(e) && Path::new(e).is_file())
+        })
+        .or_else(|| {
+            let raw = app.raw_name.trim().trim_matches('"');
+            (!raw.is_empty() && !is_looping_openwith_target(raw) && Path::new(raw).is_file())
+                .then(|| raw.to_string())
+        });
+    if let Some(ref exe) = resolved_exe {
+        register_user_exe_default(exe, &app.ui_name, file_path);
+        save_user_default(file_path, exe, &app.ui_name, aumid_str, cmd_str);
+    } else if !cmd_str.is_empty() || !aumid_str.is_empty() || app.handler.is_some() {
+        // Packaged (Store/UWP) app or template-only handler without a direct desktop .exe:
+        // persist AUMID / command template & UI name so opening launches directly without Explorer.
+        save_user_default(file_path, "", &app.ui_name, aumid_str, cmd_str);
     }
     unsafe {
         windows::Win32::UI::Shell::SHChangeNotify(
@@ -3429,17 +3450,18 @@ fn default_app_name(ext: &str) -> Option<String> {
         return None;
     }
     if let Some(val) = crate::reg::get_string(USER_ASSOC_KEY, &ext.to_ascii_lowercase()) {
-        let mut parts = val.splitn(3, '|');
+        let mut parts = val.splitn(4, '|');
         let exe = parts.next().unwrap_or("").trim();
         let ui = parts.next().unwrap_or("").trim();
         let aumid = parts.next().unwrap_or("").trim();
+        let cmd = parts.next().unwrap_or("").trim();
         if !exe.is_empty() && Path::new(exe).is_file() {
             if !ui.is_empty() {
                 return Some(ui.to_string());
             }
             return Some(friendly_name_for_exe(Path::new(exe)));
         }
-        if !aumid.is_empty() && !ui.is_empty() {
+        if (!aumid.is_empty() || !cmd.is_empty()) && !ui.is_empty() {
             return Some(ui.to_string());
         }
     }
@@ -3495,11 +3517,12 @@ static EXEC_REQ: std::sync::Mutex<ExecRequest> = std::sync::Mutex::new(ExecReque
 #[windows::core::implement(
     windows::Win32::UI::Shell::IExecuteCommand,
     windows::Win32::UI::Shell::IObjectWithSelection,
-    windows::Win32::UI::Shell::IInitializeCommand
+    windows::Win32::UI::Shell::IInitializeCommand,
+    windows::Win32::System::Ole::IObjectWithSite
 )]
 struct ExecUnknownCmd {
     paths: std::sync::Mutex<Vec<PathBuf>>,
-    force_dialog: std::sync::atomic::AtomicBool,
+    site: std::sync::Mutex<Option<windows::core::IUnknown>>,
     main_tid: u32,
 }
 
@@ -3507,8 +3530,29 @@ impl ExecUnknownCmd {
     fn new(main_tid: u32) -> Self {
         Self {
             paths: std::sync::Mutex::new(Vec::new()),
-            force_dialog: std::sync::atomic::AtomicBool::new(false),
+            site: std::sync::Mutex::new(None),
             main_tid,
+        }
+    }
+}
+
+impl windows::Win32::System::Ole::IObjectWithSite_Impl for ExecUnknownCmd_Impl {
+    fn SetSite(&self, punksite: windows::core::Ref<'_, windows::core::IUnknown>) -> windows::core::Result<()> {
+        if let Ok(mut g) = self.site.lock() {
+            *g = punksite.as_ref().cloned();
+        }
+        Ok(())
+    }
+
+    fn GetSite(&self, riid: *const windows::core::GUID, ppvsite: *mut *mut c_void) -> windows::core::Result<()> {
+        if ppvsite.is_null() {
+            return Err(windows::Win32::Foundation::E_POINTER.into());
+        }
+        unsafe { *ppvsite = std::ptr::null_mut() };
+        let site = self.site.lock().ok().and_then(|g| g.clone());
+        match site {
+            Some(s) => unsafe { s.query(riid, ppvsite) }.ok(),
+            None => Err(windows::Win32::Foundation::E_FAIL.into()),
         }
     }
 }
@@ -3560,16 +3604,12 @@ impl windows::Win32::UI::Shell::IObjectWithSelection_Impl for ExecUnknownCmd_Imp
 impl windows::Win32::UI::Shell::IInitializeCommand_Impl for ExecUnknownCmd_Impl {
     fn Initialize(
         &self,
-        pszcommandname: &PCWSTR,
+        _pszcommandname: &PCWSTR,
         _ppb: windows::core::Ref<'_, windows::Win32::System::Com::StructuredStorage::IPropertyBag>,
     ) -> windows::core::Result<()> {
-        if !pszcommandname.is_null() {
-            if let Ok(name) = unsafe { pszcommandname.to_string() } {
-                if name.eq_ignore_ascii_case("openas") {
-                    self.force_dialog.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-        }
+        // Windows passes "openas" even on normal ShellExecuteEx("open") fallthrough when an extension
+        // has multiple OpenWithProgids and no UCPD-signed UserChoice; never suppress the user's saved
+        // AetherRS "Always" default here (explicit "Open with..." calls `show_dialog` directly).
         Ok(())
     }
 }
@@ -3613,10 +3653,9 @@ impl windows::Win32::UI::Shell::IExecuteCommand_Impl for ExecUnknownCmd_Impl {
 
     fn Execute(&self) -> windows::core::Result<()> {
         let paths = self.paths.lock().map(|g| g.clone()).unwrap_or_default();
-        let force_dialog = self.force_dialog.load(std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut req) = EXEC_REQ.lock() {
             req.paths = paths;
-            req.force_dialog = force_dialog;
+            req.force_dialog = false;
             req.triggered = true;
         }
         unsafe {
@@ -3710,12 +3749,23 @@ pub fn run_execute_unknown_server() -> i32 {
         .unwrap_or_default();
 
     if triggered {
+        let ext_tag = paths
+            .first()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{}", e.to_ascii_lowercase()))
+            .unwrap_or_else(|| "<none>".to_string());
+        crate::log::log(&format!(
+            "openwith-server: COM Execute count={} ext={}",
+            paths.len(),
+            ext_tag
+        ));
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         if paths.is_empty() {
             show_dialog_opts(HWND::default(), Path::new(""), None, true);
         } else {
             for p in &paths {
-                if force_dialog {
+                if force_dialog && !open_with_user_default(HWND::default(), p) {
                     let pdo = p.is_file().then(|| data_object_for_path(p)).flatten();
                     show_dialog(HWND::default(), p, pdo);
                 } else if p.is_file() {
