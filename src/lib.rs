@@ -109,6 +109,8 @@ pub mod gamebar;
 pub mod printers;
 /// Daily utility tools (`aethertools.exe`: PDF reader/merge/split, WIA scanner + OCR, personal backup, QR reader/generator).
 pub mod tools;
+/// Pictures and videos the user collected for the desktop.
+pub mod wall_library;
 /// What the battery can still hold.
 pub mod battery;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.

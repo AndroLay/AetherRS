@@ -23,6 +23,8 @@ pub enum Why {
     Covered,
     Battery,
     Saver,
+    /// The user stopped it.
+    Paused,
 }
 
 /// Why it stands still; `None` = it moves. `battery_too` = the user wants it on battery as well.

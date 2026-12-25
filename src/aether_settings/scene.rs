@@ -157,6 +157,8 @@ pub struct Small {
     pub w: i32,
     pub h: i32,
     pub px: Vec<u32>,
+    /// Of a video: length, size, and kind.
+    pub note: String,
 }
 
 impl Wallpaper {
@@ -259,7 +261,42 @@ fn read_small(file: &Path) -> Option<Small> {
     read_to_width(file, 1280.0)
 }
 
+/// "0:32 · 3840 × 2160 · MP4"
+fn video_note(file: &str) -> String {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_Media_Duration, PKEY_Video_FrameHeight, PKEY_Video_FrameWidth};
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+    let mut out = Vec::new();
+    // SAFETY: questions to an item of the shell on this thread.
+    unsafe {
+        if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(file), None) {
+            if let Ok(t) = i.GetUInt64(&PKEY_Media_Duration) {
+                let s = t / 10_000_000;
+                out.push(if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) });
+            }
+            if let (Ok(w), Ok(h)) = (i.GetUInt32(&PKEY_Video_FrameWidth), i.GetUInt32(&PKEY_Video_FrameHeight)) {
+                out.push(format!("{w} \u{D7} {h}"));
+            }
+        }
+    }
+    out.push(crate::media::meta::ext_of(file).to_uppercase());
+    out.join(" \u{B7} ")
+}
+
 fn read_to_width(file: &Path, most: f32) -> Option<Small> {
+    let name = file.to_string_lossy();
+    if crate::media::meta::is_video_type(&name) {
+        // SAFETY: COM on this thread only.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let note = video_note(&name);
+        // Without a picture (a kind Windows cannot read) its name and details are still there.
+        let a = crate::media::meta::art(&name, most as i32);
+        let (w, h, px) = a.map_or((1, 1, vec![0xFF16_1826]), |a| {
+            let px = a.px.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], 0xFF])).collect();
+            (a.w as i32, a.h as i32, px)
+        });
+        return Some(Small { id: new_id(), w, h, px, note });
+    }
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     // SAFETY: COM on this thread only; the buffer has the size that is passed.
@@ -279,7 +316,7 @@ fn read_to_width(file: &Path, most: f32) -> Option<Small> {
         let bytes = std::slice::from_raw_parts_mut(px.as_mut_ptr() as *mut u8, px.len() * 4);
         conv.CopyPixels(std::ptr::null(), w * 4, bytes).ok()?;
         px.iter_mut().for_each(|p| *p |= 0xFF << 24);
-        Some(Small { id: new_id(), w: w as i32, h: h as i32, px })
+        Some(Small { id: new_id(), w: w as i32, h: h as i32, px, note: String::new() })
     }
 }
 

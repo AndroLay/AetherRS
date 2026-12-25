@@ -147,6 +147,22 @@ impl Gpu {
 
     /// A scene as pixels (blue, green, red, nothing), for looking at it without a desktop.
     pub fn picture(&self, w: u32, h: u32, now: Now) -> windows::core::Result<Vec<u8>> {
+        self.pixels(w, h, |_, view| {
+            self.scene(view, w, h, now);
+            Ok(())
+        })
+    }
+
+    /// The same of the video's current frame.
+    pub fn video_picture(&self, e: &Engine, w: u32, h: u32) -> windows::core::Result<Vec<u8>> {
+        let part = e.video_size().map_or((0.0, 0.0, 1.0, 1.0), |(vw, vh)| super::rest::fill(vw, vh, w, h));
+        self.pixels(w, h, |tex, _| {
+            let ok = e.transfer_part(tex, part, RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 });
+            if ok { Ok(()) } else { Err(windows::core::Error::empty()) }
+        })
+    }
+
+    fn pixels(&self, w: u32, h: u32, draw: impl FnOnce(&ID3D11Texture2D, &ID3D11RenderTargetView) -> windows::core::Result<()>) -> windows::core::Result<Vec<u8>> {
         let mut d = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
@@ -167,7 +183,7 @@ impl Gpu {
             self.dev.CreateTexture2D(&d, None, Some(&mut copy))?;
             let (tex, copy): (ID3D11Texture2D, ID3D11Texture2D) = (tex.ok_or_else(none)?, copy.ok_or_else(none)?);
             self.dev.CreateRenderTargetView(&tex, None, Some(&mut view))?;
-            self.scene(&view.ok_or_else(none)?, w, h, now);
+            draw(&tex, &view.ok_or_else(none)?)?;
             self.ctx.CopyResource(&copy, &tex);
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
             self.ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut m))?;

@@ -221,6 +221,7 @@ struct App {
     wallpaper: Wallpaper,
     /// Settings > Background: the pictures, and which one is on the desktop.
     gallery: Vec<std::path::PathBuf>,
+    videos: Vec<std::path::PathBuf>,
     /// The networks and Bluetooth devices around, while their page is open.
     near: nearby::Near,
     /// What Bluetooth said last.
@@ -464,7 +465,7 @@ impl App {
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
-                        (Kind::Gallery, _) => (ROW_H + self.gallery.len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
+                        (k @ (Kind::Gallery | Kind::Videos), _) => (ROW_H + self.shelf(k).len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
                         (k, _) if nearby::in_list(k) && self.near_page() => (self.near.height(k), 0.0),
                         _ => (ROW_H, 0.0),
                     }
@@ -1025,7 +1026,9 @@ impl App {
         self.wallpaper.invalidate();
         let next_gallery = model::gallery();
         let next_in_use = next_gallery.iter().position(|p| model::in_use(p));
-        let changed = next_gallery != self.gallery || next_in_use != self.in_use;
+        let next_videos = model::videos();
+        let changed = next_gallery != self.gallery || next_in_use != self.in_use || next_videos != self.videos;
+        self.videos = next_videos;
         if forget_thumbs || changed {
             if forget_thumbs {
                 self.thumbs.forget();
@@ -1180,6 +1183,12 @@ impl App {
                     Kind::Place { .. } | Kind::Zone => return self.open_picker(e),
                     // Found by the search: the list itself is on its page.
                     Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => return self.set_page(p),
+                    Kind::Videos => {
+                        let Some(file) = opt.and_then(|o| self.videos.get(o)).cloned() else { return };
+                        let (said, ok) = (model::use_video(&file), file.is_file());
+                        self.refresh_background(false);
+                        return self.set_status(said, ok);
+                    }
                     Kind::Gallery => {
                         let Some(file) = opt.and_then(|o| self.gallery.get(o)).cloned() else { return };
                         let said = model::use_gallery_picture(&file);
@@ -1244,6 +1253,7 @@ impl App {
                                 | model::Act::ChooseSlideshowFolder
                                 | model::Act::ChooseLiveVideo
                                 | model::Act::NextBackground
+                                | model::Act::NextVideo
                         ) {
                             bg_refresh = Some(true);
                         }
@@ -2672,7 +2682,7 @@ impl App {
         }
         self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
 
-        let gallery = matches!(it.kind, Kind::Gallery);
+        let gallery = matches!(it.kind, Kind::Gallery | Kind::Videos);
         let tiles = it.look == Look::SwitchTiles || gallery;
         let cy = y + if tiles { ROW_H * 0.5 } else { rh * 0.5 };
         let right = x1 - 18.0;
@@ -2713,7 +2723,7 @@ impl App {
             self.glow(done, 2.0, live);
         }
         if gallery {
-            self.draw_gallery(e, tx0, right, y + ROW_H);
+            self.draw_gallery(e, &it.kind, tx0, right, y + ROW_H);
         } else if tiles {
             self.draw_tiles(e, it, tx0, right, y + ROW_H, enabled);
         }
@@ -2818,7 +2828,7 @@ impl App {
                 let v = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
                 self.draw_combo(e, &place_label(&v), &[], right, cy, enabled)
             }
-            Kind::Gallery => right,
+            Kind::Gallery | Kind::Videos => right,
             Kind::Keys => {
                 let v = self.store.get(it.sec, it.key).filter(|v| !v.trim().is_empty());
                 let live = self.recording == Some(e);
@@ -3021,19 +3031,34 @@ impl App {
     }
 
     /// The backgrounds to choose from; the one in use has a frame.
-    fn draw_gallery(&self, e: usize, x0: f32, x1: f32, y: f32) {
+    fn draw_gallery(&self, e: usize, kind: &Kind, x0: f32, x1: f32, y: f32) {
         let (Some(cv), p) = (&self.cv, self.pal) else { return };
         let n = model::gallery::ACROSS;
         let w = (x1 - x0 - PIC_GAP * (n - 1) as f32) / n as f32;
-        for (o, file) in self.gallery.iter().enumerate() {
+        let films = matches!(kind, Kind::Videos);
+        for (o, file) in self.shelf(kind).iter().enumerate() {
             let (l, t) = (x0 + (o % n) as f32 * (w + PIC_GAP), y + (o / n) as f32 * (PIC_H + PIC_GAP));
             let r = rf(l, t, l + w, t + PIC_H);
-            match self.thumbs.get(file, self.h) {
+            // What is not to be seen is not read: a collection can be long.
+            if r.top > self.size().1 || r.bottom < 0.0 {
+                continue;
+            }
+            let small = self.thumbs.get(file, self.h);
+            match &small {
                 Some(s) => cv.cover(s.id, &s.px, s.w, s.h, r, 9.0),
                 None => self.fill(r, 9.0, p.field),
             }
+            if films {
+                // Which video this is: its name, and how long and large it is.
+                let c = rgb(243, 244, 250);
+                self.fill(rf(r.left, r.bottom - 36.0, r.right, r.bottom), 9.0, D2D1_COLOR_F { r: 0.05, g: 0.05, b: 0.09, a: 0.72 });
+                let _own = crate::lang::raw();
+                let name = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.text(&name, &self.fonts.small, rf(r.left + 8.0, r.bottom - 35.0, r.right - 6.0, r.bottom - 19.0), c);
+                self.text(small.as_ref().map_or("", |s| &s.note), &self.fonts.small, rf(r.left + 8.0, r.bottom - 19.0, r.right - 6.0, r.bottom - 2.0), alpha(c, 0.75));
+            }
             let warm = self.heat(Hit::Opt(e, o));
-            if self.in_use == Some(o) {
+            if if films { model::video_in_use(file) } else { self.in_use == Some(o) } {
                 self.stroke(rf(r.left - 2.0, r.top - 2.0, r.right + 2.0, r.bottom + 2.0), 11.0, p.accent, 2.5);
             } else {
                 self.stroke(r, 9.0, mix(p.line, p.text, warm), 1.0 + warm);
@@ -3042,8 +3067,27 @@ impl App {
         }
     }
 
+    /// The files a gallery shows.
+    fn shelf(&self, kind: &Kind) -> &[std::path::PathBuf] {
+        if matches!(kind, Kind::Videos) { &self.videos } else { &self.gallery }
+    }
+
+    /// The picture or video at this place, for the right mouse button.
+    fn shelf_at(&self, x: f32, y: f32) -> Option<(crate::wall_library::Of, std::path::PathBuf)> {
+        let Some(Hit::Opt(e, o)) = self.hit(x, y) else { return None };
+        let Some(Entry::Row(p, i)) = self.entries.get(e) else { return None };
+        let kind = &self.item(*p, *i).kind;
+        let of = match kind {
+            Kind::Gallery => crate::wall_library::Of::Pictures,
+            Kind::Videos => crate::wall_library::Of::Videos,
+            _ => return None,
+        };
+        Some((of, self.shelf(kind).get(o)?.clone()))
+    }
+
     /// The Background page was opened, or another picture is on the desktop.
     fn background_opened(&mut self) {
+        self.videos = model::videos();
         self.gallery = model::gallery();
         self.in_use = self.gallery.iter().position(|p| model::in_use(p));
     }
@@ -3454,7 +3498,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         EditDesktopWidgets | ArrangeTaskbar => "Arrange",
         ChooseWallpaper | ChooseSlideshowFolder | ChooseLiveVideo | ChoosePhotoFolder => "Browse",
         ChooseScreenshotFolder => "Change",
-        NextBackground => "Next",
+        NextBackground | NextVideo => "Next",
         ResetScreenshotFolder => "Reset",
         DefaultApps(_) => "Set default",
         AddPrinterScan => "Search",
@@ -3812,6 +3856,32 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 redraw(h);
             }
             LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let at = with_app(|a| {
+                let (x, y) = mouse_xy(lp, a.scale);
+                a.shelf_at(x, y)
+            })
+            .flatten();
+            if let Some((of, file)) = at {
+                // The menu runs its own loop; the window is not held meanwhile.
+                if let Some(said) = model::gallery::menu(h, of, &file) {
+                    with_app(|a| {
+                        // Groups may have come or gone: the page is made again.
+                        if let Some(p) = a.pages.iter().position(|p| p.id == "background") {
+                            if let Some(new) = model::pages().into_iter().find(|n| n.id == "background") {
+                                a.pages[p].items = new.items;
+                            }
+                        }
+                        a.refresh_background(false);
+                        a.rebuild_keep_scroll();
+                        a.set_status(said, true);
+                    });
+                    redraw(h);
+                }
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, m, wp, lp)
         }
         WM_LBUTTONUP => {
             let was = with_app(|a| a.drag_slider.take().is_some() | a.drag_bar.take().is_some()).unwrap_or(false);
@@ -4359,6 +4429,7 @@ pub fn run() -> i32 {
                 hero: None,
                 wallpaper: Wallpaper::default(),
                 gallery: Vec::new(),
+                videos: Vec::new(),
                 recording: None,
                 in_use: None,
                 thumbs: Default::default(),

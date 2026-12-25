@@ -69,6 +69,7 @@ windows = { version = "0.61", features = [
     "Media_Control",
     "Media_MediaProperties",
     "Media_Ocr",
+    "Media_Transcoding",
     "Globalization",
     "Graphics",
     "Graphics_Imaging",

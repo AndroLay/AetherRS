@@ -61,7 +61,14 @@ fn run(action: &str) {
             set_on_top(&[h], !is_on_top(h));
         }
         "edit" => super::widgets::wg_toggle_edit_mode(),
-        "nextback" => super::slideshow::slideshow_next(),
+        "nextback" => {
+            let video = ini_int("livewall", "on", 0) == 1 && ini_string("livewall", "what", "", 16) == "video";
+            if video && crate::wall_library::next_video().is_some() {
+                super::livewall_host::sync();
+            } else {
+                super::slideshow::slideshow_next();
+            }
+        }
         "settings" => {
             open_aether_settings(None);
         }

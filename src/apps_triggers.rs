@@ -306,6 +306,12 @@ pub fn run() -> i32 {
         )
     };
 
+    // The live wallpaper is started by the shell otherwise.
+    let wall = crate::aether_settings::model::install_dir().join("aetherwall.exe");
+    if crate::aether_settings::model::Store::new().get("livewall", "on").as_deref() == Some("1") && wall.is_file() {
+        let _ = std::process::Command::new(wall).spawn();
+    }
+
     // Keep GitHub update checks working in Apps-only mode without needing `aethershell`.
     crate::aether_settings::model::spawn_background_auto_update();
     trim_working_set_light();

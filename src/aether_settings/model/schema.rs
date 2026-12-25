@@ -252,6 +252,8 @@ pub enum Kind {
     Zone,
     /// Small pictures of the backgrounds to choose from (`gallery.rs`).
     Gallery,
+    /// The videos of the live wallpaper, in the same way.
+    Videos,
     /// A shortcut of the user's own: click, then press the keys (`shell/personal.rs`).
     Keys,
     /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
@@ -332,6 +334,7 @@ pub enum Act {
     ChooseSlideshowFolder,
     /// Pick the video of the live wallpaper (livewall/), and switch it on.
     ChooseLiveVideo,
+    NextVideo,
     /// Pick the folder of the Photos widget (`[widgets] photos`).
     ChoosePhotoFolder,
     /// Advance to the next Slideshow or Spotlight background immediately.
@@ -738,8 +741,9 @@ fn all_pages() -> Vec<Page> {
             subtitle: "The picture, color, or slideshow on your desktop",
             items: vec![
                 live_choice(LiveChoiceId::BackgroundType, BG_TYPE_OPTS, "Background", "Windows and AetherRS always show the same one").i('\u{E91B}'),
-                item("", "", "Pictures", "Recently used, and those that come with Windows", Kind::Gallery).i('\u{EB9F}').g("Picture"),
-                act(Act::ChooseWallpaper, "Choose another picture", "Use one of your own images").i('\u{E838}').g("Picture"),
+                item("background", "group", "Show", "Right-click a picture to put it into a group", Kind::Choice { def: "", opts: super::gallery::group_opts() }).i('\u{E71C}').g("Picture"),
+                item("", "", "Pictures", "Yours first, then recently used ones and those of Windows", Kind::Gallery).i('\u{EB9F}').g("Picture"),
+                act(Act::ChooseWallpaper, "Add pictures", "One or more of your own, up to 50. The files stay where they are").i('\u{E710}').g("Picture"),
                 live_choice(LiveChoiceId::WallpaperFit, BG_FIT_OPTS, "Picture fit", "How the picture fills the screen").i('\u{E9A6}').g("Picture"),
                 live_choice(LiveChoiceId::SolidBgColor, BG_SOLID_OPTS, "Solid color", "Picking one replaces the picture with a plain color")
                     .look(Look::Swatches)
@@ -758,7 +762,28 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{E7F4}')
                 .g("Live"),
-                act(Act::ChooseLiveVideo, "Choose a video", "It repeats without an end").i('\u{E714}').g("Live"),
+                item("", "", "Videos", "Click one to use it. Right-click it to choose the time of day", Kind::Videos).i('\u{E714}').g("Live").req("livewall", "what", "video", "aurora"),
+                act(Act::ChooseLiveVideo, "Add videos", "One or more, up to 50. The files stay where they are").i('\u{E710}').g("Live"),
+                t("livewall", "pause", "Pause", "It stands still until you turn this off", false).i('\u{E769}').g("Live").req("livewall", "on", "1", "0"),
+                act(Act::NextVideo, "Next video", "Of your collection").i('\u{E893}').g("Live"),
+                item("livewall", "change", "Change the video every", "", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Never"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 hour"), ("180", "3 hours"), ("1440", "1 day")],
+                })
+                .i('\u{E916}')
+                .g("Live")
+                .req("livewall", "what", "video", "aurora"),
+                t("livewall", "bytime", "Follow the time of day", "Videos marked for the morning, daytime, evening, or night are shown then", false).i('\u{E823}').g("Live").req("livewall", "what", "video", "aurora"),
+                t("livewall", "shuffle", "Shuffle videos", "In random order", false).i('\u{E8B1}').g("Live").req("livewall", "what", "video", "aurora"),
+                item("livewall", "volume", "Sound of the video", "0 is silent", Kind::Slider { def: 0, min: 0, max: 100, unit: "%" }).i('\u{E767}').g("Live").req("livewall", "what", "video", "aurora"),
+                item("livewall", "speed", "Speed of the video", "", Kind::Choice {
+                    def: "100",
+                    opts: &[("50", "Half"), ("75", "Slower"), ("100", "Normal"), ("150", "Faster"), ("200", "Double")],
+                })
+                .i('\u{EC4A}')
+                .g("Live")
+                .req("livewall", "what", "video", "aurora"),
+                t("livewall", "fit", "Fit large videos to the screen", "Makes a smaller copy once, which saves memory and power. Your video stays as it is", true).i('\u{E740}').g("Live").req("livewall", "what", "video", "aurora"),
                 item("livewall", "fps", "Pictures per second", "Fewer use less power", Kind::Choice {
                     def: "30",
                     opts: &[("24", "24"), ("30", "30"), ("60", "60")],

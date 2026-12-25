@@ -1,8 +1,14 @@
 //! Live wallpaper (`aetherwall.exe`): a video or a calm scene behind the desktop icons. A program of its own, so the
 //! taskbar never waits for it. It asks for a place on the desktop the way other wallpaper programs do (shell/wallapps.rs),
 //! which works on Windows' own desktop as well. When it may move is in rest.rs.
+//!
+//! It runs as two processes. The guard (guard.rs) is small and always there: it knows when something may move, and holds
+//! the last picture as a plain one while nothing does. The player (`--play`, here) has the graphics card and the video
+//! decoder, which take a hundred megabytes and more; it ends as soon as nobody can see it.
 
+pub mod fit;
 pub mod gpu;
+mod guard;
 pub mod rest;
 
 use std::cell::Cell;
@@ -41,8 +47,15 @@ use rest::{Area, Seen, Why};
 const CLASS: PCWSTR = w!("AetherRSWall");
 /// Everything is looked at again this often; most changes are also told by Windows.
 const LOOK: Duration = Duration::from_millis(1000);
-/// Release the video decoder completely after being covered/paused this long (fullscreen releases immediately).
-const SUSPEND_DECODER_AFTER: Duration = Duration::from_secs(25);
+/// The player ends after standing still this long; for a game or a film at once.
+const REST_AFTER: Duration = Duration::from_secs(25);
+/// Titles of the hidden windows of the two processes.
+const GUARD: PCWSTR = w!("AetherRS live wallpaper");
+const PLAYER: PCWSTR = w!("AetherRS live wallpaper player");
+/// The player says that the last picture is written, before its windows go.
+const WM_STILL: u32 = WM_APP + 21;
+/// How the player ended: nobody can see it for now.
+const RESTS: i32 = 10;
 /// Periodic DXGI/D3D11 cache trim during continuous playback so driver scratch buffers never creep upward.
 const PERIODIC_TRIM: Duration = Duration::from_secs(5 * 60);
 
@@ -61,9 +74,19 @@ struct Wish {
     on: bool,
     /// Number of the scene; `None` = the video.
     scene: Option<u8>,
+    /// The video as the user chose it, and what is played: that, or the smaller copy of it.
+    chosen: String,
     file: String,
     fps: u32,
     battery: bool,
+    /// The user stopped it for now.
+    paused: bool,
+    /// 0 to 100; 0 = the sound device is not even opened.
+    volume: i32,
+    /// Percent of its normal speed.
+    speed: i32,
+    /// Make a copy in the size of the screen.
+    fit: bool,
 }
 
 pub const SCENES: [&str; 3] = ["aurora", "sky", "waves"];
@@ -73,12 +96,20 @@ impl Wish {
         let st = crate::ini::IniStore::new();
         let get = |k: &str| st.get("livewall", k).unwrap_or_default().trim().to_string();
         let what = get("what");
-        let file = get("file");
-        let video = what == "video" && std::path::Path::new(&file).is_file();
+        let chosen = get("file");
+        let video = what == "video" && std::path::Path::new(&chosen).is_file();
+        let fit = get("fit") != "0";
+        let copy = fit.then(|| fit::copy_of(std::path::Path::new(&chosen), main_screen())).filter(|p| video && std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
+        let file = copy.map_or_else(|| chosen.clone(), |p| p.to_string_lossy().into_owned());
         Self {
             on: get("on") == "1",
             scene: if video { None } else { Some(SCENES.iter().position(|s| *s == what).unwrap_or(0) as u8) },
+            chosen,
             file,
+            paused: get("pause") == "1",
+            volume: get("volume").parse().unwrap_or(0).clamp(0, 100),
+            speed: get("speed").parse().unwrap_or(100).clamp(25, 200),
+            fit,
             fps: get("fps").parse().unwrap_or(30).clamp(10, 60),
             battery: get("battery") == "1",
         }
@@ -108,21 +139,32 @@ pub fn run() -> i32 {
     if args.iter().any(|a| a == "--exit") {
         // SAFETY: a message to the running copy.
         unsafe {
-            if let Ok(h) = FindWindowW(CLASS, w!("AetherRS live wallpaper")) {
+            if let Ok(h) = FindWindowW(CLASS, GUARD) {
                 let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
         return 0;
     }
+    if let [what, video, w, h] = args.as_slice() {
+        if what == "--prepare" {
+            stay_small();
+            // SAFETY: start-up call of this thread.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let r = fit::prepare(std::path::Path::new(video), (w.parse().unwrap_or(0), h.parse().unwrap_or(0)));
+            tell_guard(M_SETTINGS_NAME);
+            return r;
+        }
+    }
+    let plays = args.iter().any(|a| a == "--play");
     // SAFETY: held until the program ends.
-    let one = unsafe { CreateMutexW(None, false, w!("AetherRSWallSingleInstance")) };
+    let one = unsafe { CreateMutexW(None, false, if plays { w!("AetherRSWallPlayer") } else { w!("AetherRSWallSingleInstance") }) };
     if one.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return 0;
     }
     if !Wish::read().on {
         return 0;
     }
-    if let Some(n) = another().or_else(|| guest().map(|p| format!("another program ({p})"))) {
+    if let Some(n) = (!plays).then(|| another().or_else(|| guest().map(|p| format!("another program ({p})")))).flatten() {
         log(&format!("live wallpaper: {n} is running; it keeps the desktop"));
         return 0;
     }
@@ -131,24 +173,39 @@ pub fn run() -> i32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        M_SETTINGS.store(RegisterWindowMessageW(w!("AetherRS.SettingsChanged")), Relaxed);
+        M_SETTINGS.store(RegisterWindowMessageW(M_SETTINGS_NAME), Relaxed);
         M_DESKTOP.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
     }
-    let Some(ctl) = Control::new() else {
-        if let Ok(m) = one {
-            let _ = unsafe { CloseHandle(m) };
-        }
-        return 1;
+    let done = match Control::new(if plays { PLAYER } else { GUARD }) {
+        Some(ctl) if plays => live(ctl.hwnd),
+        Some(_ctl) => guard::run(),
+        None => Ok(1),
     };
-    let r = live(ctl.hwnd);
-    drop(ctl);
     if let Ok(m) = one {
+        // SAFETY: made above, closed once.
         let _ = unsafe { CloseHandle(m) };
     }
-    if let Err(e) = &r {
+    done.unwrap_or_else(|e| {
         log(&format!("live wallpaper: stopped, {e}"));
+        1
+    })
+}
+
+const M_SETTINGS_NAME: PCWSTR = w!("AetherRS.SettingsChanged");
+
+/// A message without data to the guard, by its registered name.
+fn tell_guard(name: PCWSTR) {
+    // SAFETY: a question for a window's name and a message to it.
+    unsafe {
+        if let Ok(h) = FindWindowW(CLASS, GUARD) {
+            let _ = PostMessageW(Some(h), RegisterWindowMessageW(name), WPARAM(0), LPARAM(0));
+        }
     }
-    i32::from(r.is_err())
+}
+
+/// Size of the largest screen.
+fn main_screen() -> (u32, u32) {
+    screens().into_iter().map(|(l, t, r, b)| ((r - l).max(0) as u32, (b - t).max(0) as u32)).max_by_key(|(w, h)| u64::from(*w) * u64::from(*h)).unwrap_or((1920, 1080))
 }
 
 /// The processor's slow, efficient cores are enough, and everything else goes first.
@@ -197,6 +254,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
         }
         WM_DISPLAYCHANGE => AGAIN.store(true, Relaxed),
+        WM_STILL => guard::still_changed(),
+        WM_PAINT if guard::is_still(h) => guard::paint(h),
+        WM_ERASEBKGND if guard::is_still(h) => return LRESULT(1),
         WM_WTSSESSION_CHANGE => {
             if matches!(wp.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) {
                 LOCKED.store(wp.0 as u32 == WTS_SESSION_LOCK, Relaxed);
@@ -238,7 +298,7 @@ struct Control {
 }
 
 impl Control {
-    fn new() -> Option<Self> {
+    fn new(title: PCWSTR) -> Option<Self> {
         // SAFETY: our own class and window on this thread; every registration is paired in `Drop`.
         unsafe {
             let hi = GetModuleHandleW(None).ok()?;
@@ -253,7 +313,7 @@ impl Control {
             let h = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS,
-                w!("AetherRS live wallpaper"),
+                title,
                 WS_POPUP,
                 0,
                 0,
@@ -533,21 +593,50 @@ fn teardown(gpu: &Gpu, hung: &mut Vec<Screen>, video: &mut Option<Engine>, shown
     Gpu::trim_working_set();
 }
 
-/// Release only the Media Foundation video decoder while keeping the last presented frame on screen via DWM.
-fn suspend_video(gpu: &Gpu, video: &mut Option<Engine>, saved_pos: &mut Option<f64>) {
-    if let Some(e) = video.take() {
-        let pos = e.time();
-        if pos > 0.0 {
-            *saved_pos = Some(pos);
+/// Where a video stopped, for the next player. Scenes go on by their clock.
+const PLACE: &str = "LiveWallpaperPlace";
+
+fn place_read(wish: &Wish) -> f64 {
+    let kept = crate::reg::get_string(crate::reg::OUR_KEY, PLACE).unwrap_or_default();
+    let key = wish.scene.map_or_else(|| wish.chosen.clone(), |s| SCENES[s as usize].to_string());
+    kept.split_once('|').filter(|(_, k)| *k == key).and_then(|(t, _)| t.parse().ok()).unwrap_or(0.0)
+}
+
+/// The last picture and the place are written, and the guard shows them before the windows of the player go.
+fn lie_down(gpu: &Gpu, wish: &Wish, video: Option<&Engine>, clock: f32) {
+    let (w, h) = main_screen();
+    // Larger than this nobody sees a difference behind the icons, and the guard reads it with every repaint.
+    let k = (2560.0 / f64::from(w.max(1))).min(1.0);
+    let (w, h) = ((f64::from(w) * k) as u32, (f64::from(h) * k) as u32);
+    let (px, at) = match video {
+        Some(e) => (gpu.video_picture(e, w, h), e.time()),
+        None => (gpu.picture(w, h, Now { size: [0.0; 2], time: clock, hour: hour(), scene: f32::from(wish.scene.unwrap_or(0)), pad: [0.0; 3] }), f64::from(clock)),
+    };
+    if let Ok(px) = px {
+        guard::write_still(w, h, &px);
+    }
+    let key = wish.scene.map_or_else(|| wish.chosen.clone(), |s| SCENES[s as usize].to_string());
+    crate::reg::set_string(crate::reg::OUR_KEY, PLACE, &format!("{at:.2}|{key}"));
+    // SAFETY: a message without data; it is waited for, but not without end.
+    unsafe {
+        if let Ok(g) = FindWindowW(CLASS, GUARD) {
+            let _ = SendMessageTimeoutW(g, WM_STILL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 2000, None);
         }
-        e.shutdown();
-        gpu.slim();
-        Gpu::trim_working_set();
-        log("live wallpaper: video decoder released while standing still");
     }
 }
 
-fn live(ctl: HWND) -> windows::core::Result<()> {
+fn engine_for(ctl: HWND, gpu: &Gpu, wish: &Wish) -> windows::core::Result<Engine> {
+    let e = if wish.volume > 0 { Engine::new(ctl, &gpu.dev)? } else { Engine::silent(ctl, &gpu.dev)? };
+    e.set_loop(true);
+    if wish.volume > 0 {
+        e.set_volume(f64::from(wish.volume) / 100.0, false);
+    }
+    e.open(&wish.file, true)?;
+    Ok(e)
+}
+
+/// The player. The number says how it ended: 0 = for good, `RESTS` = until somebody can see it again.
+fn live(ctl: HWND) -> windows::core::Result<i32> {
     let mut gpu = Gpu::new()?;
     let pace = Pace::new()?;
     let mut wish = Wish::read();
@@ -556,30 +645,35 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
     let mut shown = false;
     let mut still: Option<Why> = None;
     let mut still_since: Option<Instant> = None;
-    let mut saved_pos: Option<f64> = None;
+    let mut saved_pos: Option<f64> = Some(place_read(&wish)).filter(|p| *p > 0.0);
+    let mut fitted = false;
     let mut looked: Option<Instant> = None;
     let mut last_trim = Instant::now();
-    let mut others = Instant::now();
-    let mut without_shell: Option<Instant> = None;
     let begun = Instant::now();
     // The clock of the scenes stands still with them, so they go on where they were.
-    let (mut clock, mut last) = (0.0f32, Instant::now());
+    let (mut clock, mut last) = (wish.scene.map_or(0.0, |_| saved_pos.take().unwrap_or(0.0) as f32), Instant::now());
     log(&format!("live wallpaper: started, {}", wish.scene.map_or("a video", |s| SCENES[s as usize])));
     loop {
         if !messages() {
             teardown(&gpu, &mut hung, &mut video, &mut shown);
-            return Ok(());
+            return Ok(0);
         }
         if AGAIN.swap(false, Relaxed) {
             let new = Wish::read();
             if !new.on {
                 log("live wallpaper: switched off");
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
-                return Ok(());
+                return Ok(0);
             }
-            let same = new.scene == wish.scene && new.file == wish.file;
+            let same = new.scene == wish.scene && new.file == wish.file && (new.volume > 0) == (wish.volume > 0);
             if !same {
-                saved_pos = None;
+                // The smaller copy goes on where the large one was.
+                saved_pos = video.as_ref().filter(|_| new.chosen == wish.chosen).map(Engine::time);
+                fitted = false;
+            }
+            if let Some(e) = &video {
+                e.set_volume(f64::from(new.volume) / 100.0, new.volume == 0);
+                e.set_rate(f64::from(new.speed) / 100.0);
             }
             wish = new;
             // Another desktop or other screens: everything is hung up again. Another pace is not worth that.
@@ -591,23 +685,10 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
         if NUDGE.swap(false, Relaxed) || looked.is_none_or(|t| t.elapsed() >= LOOK) {
             looked = Some(Instant::now());
             // SAFETY: a question for a window's name.
-            let shell = unsafe { FindWindowW(w!("AetherRSShellMsg"), None) }.is_ok();
-            without_shell = if shell { None } else { without_shell.or(Some(Instant::now())) };
-            if without_shell.is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
-                log("live wallpaper: AetherRS is not running any more");
+            if unsafe { FindWindowW(CLASS, GUARD) }.is_err() {
+                // Without its guard nobody would end this one.
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
-                return Ok(());
-            }
-            // Whoever starts another wallpaper program wants to see that one. Its window is noticed at once, its name (it
-            // may still be loading) every ten seconds.
-            let known = others.elapsed() > Duration::from_secs(10);
-            if known {
-                others = Instant::now();
-            }
-            if let Some(n) = guest().map(|p| format!("another program ({p})")).or_else(|| known.then(another).flatten()) {
-                log(&format!("live wallpaper: {n} shows a wallpaper; it gets the desktop"));
-                teardown(&gpu, &mut hung, &mut video, &mut shown);
-                return Ok(());
+                return Ok(0);
             }
             if !hung.is_empty() && !in_place(&hung) {
                 teardown(&gpu, &mut hung, &mut video, &mut shown);
@@ -615,13 +696,10 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
             if hung.is_empty() {
                 hung = hang(&gpu, &wish).unwrap_or_default();
                 if !hung.is_empty() && wish.scene.is_none() {
-                    let e = Engine::silent(ctl, &gpu.dev)?;
-                    e.set_loop(true);
-                    e.open(&wish.file, true)?;
-                    video = Some(e);
+                    video = Some(engine_for(ctl, &gpu, &wish)?);
                 }
             }
-            let now = rest::rest(&look(), wish.battery);
+            let now = if wish.paused { Some(Why::Paused) } else { rest::rest(&look(), wish.battery) };
             if now != still {
                 log(&match now {
                     Some(w) => format!("live wallpaper: stands still ({w:?})"),
@@ -631,14 +709,6 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                 match (&video, now.is_some()) {
                     (Some(e), true) => e.pause(),
                     (Some(e), false) => e.play(),
-                    (None, false) if !hung.is_empty() && wish.scene.is_none() => {
-                        if let Ok(e) = Engine::silent(ctl, &gpu.dev) {
-                            e.set_loop(true);
-                            if e.open(&wish.file, true).is_ok() {
-                                video = Some(e);
-                            }
-                        }
-                    }
                     _ => {}
                 }
                 if now.is_some() && shown {
@@ -647,11 +717,10 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                 (still, last) = (now, Instant::now());
             }
             if let Some(why) = still {
-                if shown
-                    && video.is_some()
-                    && (why == Why::FullScreen || still_since.is_some_and(|t| t.elapsed() >= SUSPEND_DECODER_AFTER))
-                {
-                    suspend_video(&gpu, &mut video, &mut saved_pos);
+                if shown && (why == Why::FullScreen || still_since.is_some_and(|t| t.elapsed() >= REST_AFTER)) {
+                    lie_down(&gpu, &wish, video.as_ref(), clock);
+                    teardown(&gpu, &mut hung, &mut video, &mut shown);
+                    return Ok(RESTS);
                 }
             } else if last_trim.elapsed() >= PERIODIC_TRIM {
                 last_trim = Instant::now();
@@ -666,6 +735,20 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
             teardown(&gpu, &mut hung, &mut video, &mut shown);
             NUDGE.store(true, Relaxed);
             continue;
+        }
+        if events.contains(&engine::EV_LOADED) {
+            if let Some(e) = &video {
+                e.set_rate(f64::from(wish.speed) / 100.0);
+                // Much larger than the screen: the next time a smaller copy is there. It is made once, by the wall.
+                let size = e.video_size().and_then(|v| fit::size_for(v, main_screen()));
+                if !fitted && wish.fit && wish.file == wish.chosen && size.is_some() && !fit::copy_of(std::path::Path::new(&wish.chosen), main_screen()).exists() && !look().on_battery {
+                    let (w, h) = main_screen();
+                    if let Ok(me) = std::env::current_exe() {
+                        let _ = std::process::Command::new(me).args(["--prepare", &wish.chosen, &w.to_string(), &h.to_string()]).spawn();
+                    }
+                }
+                fitted = true;
+            }
         }
         if (events.contains(&engine::EV_LOADED) || events.contains(&engine::EV_CANPLAY)) && saved_pos.is_some() {
             if let Some(e) = &video {
@@ -697,10 +780,7 @@ fn live(ctl: HWND) -> windows::core::Result<()> {
                     true
                 }
             }
-            None if wish.scene.is_none() => {
-                // Suspended video decoder waiting for resume.
-                true
-            }
+            None if wish.scene.is_none() => true,
             None => {
                 clock += last.elapsed().as_secs_f32().min(0.2);
                 last = Instant::now();

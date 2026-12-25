@@ -681,31 +681,16 @@ pub fn run_action(a: Act) -> String {
             let _ = notify_shell();
             msg.into()
         }
-        Act::ChooseWallpaper => pick_and_set_wallpaper(),
+        Act::ChooseWallpaper => super::gallery::add(crate::wall_library::Of::Pictures),
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
-        Act::ChooseLiveVideo => {
-            let Some(file) = crate::media::dialogs::open_video() else { return "Live wallpaper unchanged".into() };
-            if !Path::new(&file).is_file() {
-                return "Could not save the setting".into();
+        Act::ChooseLiveVideo => super::gallery::add(crate::wall_library::Of::Videos),
+        Act::NextVideo => match crate::wall_library::next_video() {
+            Some(p) => {
+                let _ = notify_shell();
+                format!("Now: {}", p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
             }
-            let store = Store::new();
-            let prev = [
-                ("what", store.get("livewall", "what")),
-                ("on", store.get("livewall", "on")),
-                ("file", store.get("livewall", "file")),
-            ];
-            let ok = [("what", "video"), ("on", "1"), ("file", file.as_str())]
-                .into_iter()
-                .all(|(k, v)| store.set("livewall", k, Some(v)));
-            if !ok {
-                for (k, old) in prev {
-                    let _ = store.set("livewall", k, old.as_deref());
-                }
-                return "Could not save the setting".into();
-            }
-            let _ = notify_shell();
-            "Your video is the live wallpaper now".into()
-        }
+            None => "Add more videos first".into(),
+        },
         Act::ChoosePhotoFolder => {
             let store = Store::new();
             let Some(folder) = pick_folder("Choose the pictures for the Photos widget", &store.get("widgets", "photos").unwrap_or_default()) else {

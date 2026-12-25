@@ -17,7 +17,7 @@ pub mod win_bg;
 pub mod windows;
 pub mod winlist;
 
-pub use gallery::{gallery, in_use, use_gallery_picture};
+pub use gallery::{gallery, in_use, use_gallery_picture, use_video, video_in_use, videos};
 pub use power::*;
 pub use privacy::*;
 pub use quick::{PcChoice, PcSwitch};
