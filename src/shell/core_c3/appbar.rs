@@ -1244,6 +1244,12 @@ pub(crate) fn apply_monitor_windows(snap: &MonitorWindows, old: RECT, new: RECT,
         }
         let fs = is_fullscreen_window(z.style, true, z.frame, snap.mon);
         if let Some(out) = refit_maximized_rect(z.rc, z.frame, old, new, snap.mon, fs) {
+            let hung = unsafe { windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow(z.h) }.as_bool();
+            let flags = if hung {
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS
+            } else {
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED
+            };
             let _ = unsafe {
                 SetWindowPos(
                     z.h,
@@ -1252,9 +1258,29 @@ pub(crate) fn apply_monitor_windows(snap: &MonitorWindows, old: RECT, new: RECT,
                     out.top,
                     out.right - out.left,
                     out.bottom - out.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+                    flags,
                 )
             };
+            // WinUI 3 / UWP apps (e.g. Windows 11 Notepad) can reject SetWindowPos while maximized
+            // and keep covering the reserved top/bottom bar until re-maximized against the new work area.
+            if !hung {
+                let mut after = RECT::default();
+                if unsafe { GetWindowRect(z.h, &mut after) }.is_ok() {
+                    let af = visible_frame(z.h, after);
+                    let still_covers_bar = (new.top > snap.mon.top && af.top < new.top - 4)
+                        || (new.bottom < snap.mon.bottom && af.bottom > new.bottom + 4)
+                        || (new.left > snap.mon.left && af.left < new.left - 4)
+                        || (new.right < snap.mon.right && af.right > new.right + 4);
+                    if still_covers_bar {
+                        let prev_fg = unsafe { GetForegroundWindow() };
+                        let _ = unsafe { ShowWindow(z.h, SW_SHOWNOACTIVATE) };
+                        let _ = unsafe { ShowWindow(z.h, SW_SHOWMAXIMIZED) };
+                        if !prev_fg.0.is_null() && prev_fg != z.h && unsafe { IsWindow(Some(prev_fg)) }.as_bool() {
+                            let _ = unsafe { SetForegroundWindow(prev_fg) };
+                        }
+                    }
+                }
+            }
         }
     }
     for z in &snap.flow {
@@ -1316,6 +1342,12 @@ fn visible_frame(h: HWND, rc: RECT) -> RECT {
 /// The last AppBar rectangle that was sent (SETPOS with the same one is skipped, so that ABN_POSCHANGED doesn't go on
 /// forever).
 static AB_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+/// The last `uEdge` registered for `MSG.get()`. Changing edges (e.g. `ABE_BOTTOM` -> `ABE_TOP` when
+/// switching to Side-by-Side Split) re-registers via `ABM_REMOVE` + `ABM_NEW` so Explorer always updates
+/// the work area for the new edge cleanly.
+static AB_LAST_EDGE: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));
+/// Reentrancy guard: `SHAppBarMessage(ABM_SETPOS)` synchronously dispatches `ABN_POSCHANGED` to `MSG.get()`.
+static AB_IN_SETPOS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// Secondary hidden AppBar window used in Side-by-Side "Top bar and dock" mode so BOTH top bar and
 /// bottom dock reserve real Windows work area simultaneously.
 static AB_EXTRA_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -1323,6 +1355,44 @@ static AB_EXTRA_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static AB_EXTRA_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 /// (start of the time window, number of changes, pause until): guards against a loop over the work area.
 static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
+
+/// Re-register `MSG.get()` with Explorer whenever its AppBar edge changes so Windows 11 never leaves
+/// stale edge state (e.g. `top=0` after switching from bottom Dock to Split Top+Dock).
+fn app_bar_ensure_edge(edge: u32) {
+    let prev = AB_LAST_EDGE.get();
+    if AB_REG.get() && prev != u32::MAX && prev != edge {
+        let mut ab = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: MSG.get(),
+            ..Default::default()
+        };
+        unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
+        ab.uCallbackMessage = WM_APPBAR;
+        let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } != 0;
+        AB_REG.set(ok);
+        AB_LAST_RC.set(RECT::default());
+        crate::log::log(&format!("AppBar: edge switch {} -> {} ABM_NEW ok={}", prev, edge, ok));
+    }
+    if AB_REG.get() {
+        AB_LAST_EDGE.set(edge);
+    }
+}
+
+/// Sync a hidden AppBar window's Win32 rect to `rc` (keeping it hidden and non-activating) so Explorer's
+/// monitor/edge association matches `ABM_SETPOS`.
+fn app_bar_sync_hwnd_rect(h: HWND, rc: RECT) {
+    let _ = unsafe {
+        SetWindowPos(
+            h,
+            None,
+            rc.left,
+            rc.top,
+            (rc.right - rc.left).max(0),
+            (rc.bottom - rc.top).max(0),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_HIDEWINDOW,
+        )
+    };
+}
 
 fn app_bar_extra_ensure() -> HWND {
     let cur = AB_EXTRA_WND.get();
@@ -1403,7 +1473,12 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
     if !unsafe { EqualRect(&AB_EXTRA_LAST_RC.get(), &want) }.as_bool() {
         ab.rc = want;
         unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+        app_bar_sync_hwnd_rect(h, ab.rc);
         AB_EXTRA_LAST_RC.set(want);
+        crate::log::log(&format!(
+            "AppBar extra: SETPOS bottom top={} bottom={} (result {}..{})",
+            want.top, want.bottom, ab.rc.top, ab.rc.bottom
+        ));
         return true;
     }
     false
@@ -1504,6 +1579,19 @@ fn app_bar_set_pos_ex(force: bool) {
         return;
     }
     // While Explorer runs, the work area is ONLY set through the AppBar (Explorer overwrites SPI_SETWORKAREA).
+    // Guard against synchronous ABN_POSCHANGED reentrancy while updating primary + secondary AppBars.
+    if AB_IN_SETPOS.get() {
+        return;
+    }
+    AB_IN_SETPOS.set(true);
+    struct InSetPosGuard;
+    impl Drop for InSetPosGuard {
+        fn drop(&mut self) {
+            AB_IN_SETPOS.set(false);
+        }
+    }
+    let _in_setpos = InSetPosGuard;
+
     // Snapshot windows before ABM_SETPOS so theme/bar changes also refit restored & custom-titlebar windows cleanly.
     let tmon = super::monitors::target_monitor();
     let mon = tmon.monitor;
@@ -1524,6 +1612,7 @@ fn app_bar_set_pos_ex(force: bool) {
         } else {
             windows::Win32::UI::Shell::ABE_RIGHT
         };
+        app_bar_ensure_edge(edge);
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: MSG.get(),
@@ -1545,16 +1634,19 @@ fn app_bar_set_pos_ex(force: bool) {
         let rc = ab.rc;
         if rc != AB_LAST_RC.get() {
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            app_bar_sync_hwnd_rect(MSG.get(), ab.rc);
             AB_LAST_RC.set(rc);
             updated = true;
         }
     } else if super::core_c2::bar_on_top() {
         // Reserve the top bar on MSG.get(); when "Top bar and dock" (`MODE_SPLIT`) is active, also
         // reserve the bottom dock via the secondary AppBar window so BOTH edges stay clear of windows.
+        let top_edge = windows::Win32::UI::Shell::ABE_TOP;
+        app_bar_ensure_edge(top_edge);
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: MSG.get(),
-            uEdge: windows::Win32::UI::Shell::ABE_TOP,
+            uEdge: top_edge,
             rc: RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over },
             ..Default::default()
         };
@@ -1563,8 +1655,13 @@ fn app_bar_set_pos_ex(force: bool) {
         let rc = ab.rc;
         if !unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            app_bar_sync_hwnd_rect(MSG.get(), ab.rc);
             AB_LAST_RC.set(rc);
             updated = true;
+            crate::log::log(&format!(
+                "AppBar: SETPOS top={} bottom={} (result {}..{})",
+                rc.top, rc.bottom, ab.rc.top, ab.rc.bottom
+            ));
         }
         if bottom_res > 0 {
             if app_bar_extra_set_bottom(mon, bottom_res, force) {
@@ -1579,6 +1676,7 @@ fn app_bar_set_pos_ex(force: bool) {
             app_bar_extra_remove();
             updated = true;
         }
+        app_bar_ensure_edge(ABE_BOTTOM);
         let sh = mon.bottom;
         let reserve = reserve_h();
         let mut ab = APPBARDATA {
@@ -1596,6 +1694,7 @@ fn app_bar_set_pos_ex(force: bool) {
         if !unsafe { EqualRect(&last, &want) }.as_bool() {
             ab.rc = want;
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            app_bar_sync_hwnd_rect(MSG.get(), ab.rc);
             AB_LAST_RC.set(want);
             updated = true;
             crate::log::log(&format!(
@@ -1640,6 +1739,7 @@ pub fn app_bar_after_explorer() {
     app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
+    AB_LAST_EDGE.set(u32::MAX);
     WA_GUARD.set((0, 0, 0));
     shell_work_area(true);
 }
@@ -1649,6 +1749,7 @@ pub fn app_bar_register_new_explorer() {
     app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
+    AB_LAST_EDGE.set(u32::MAX);
     app_bar_register();
 }
 
@@ -1665,6 +1766,7 @@ pub fn forget_explorer_taskbar() {
     app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
+    AB_LAST_EDGE.set(u32::MAX);
 }
 
 /// Registers the app bar.
@@ -1683,6 +1785,7 @@ pub fn app_bar_register() {
         let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut ab) } != 0;
         AB_REG.set(ok);
         AB_LAST_RC.set(RECT::default());
+        AB_LAST_EDGE.set(u32::MAX);
         crate::log::log(&format!("AppBar: ABM_NEW ok={}", ok));
     }
     app_bar_set_pos();
@@ -1704,6 +1807,7 @@ pub fn app_bar_remove() {
         unsafe { SHAppBarMessage(ABM_REMOVE, &mut ab) };
         AB_REG.set(false);
         AB_LAST_RC.set(RECT::default());
+        AB_LAST_EDGE.set(u32::MAX);
     }
     // The work area may have been reserved through SPI_SETWORKAREA (app_bar_set_pos); give it back at the end.
     shell_work_area(false);
