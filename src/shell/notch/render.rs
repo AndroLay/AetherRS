@@ -3078,6 +3078,7 @@ pub fn notch_plug(charging: bool, pct: i32) {
     if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() || pct < 0 {
         return;
     }
+    let _ = nt_sound(if charging { "in" } else { "out" });
     let msg = if charging {
         format!("Charging \u{00B7} {}%", pct)
     } else {
@@ -3159,6 +3160,7 @@ pub fn notch_battery_alert(pct: i32) -> bool {
     if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return false;
     }
+    let _ = nt_sound("low");
     nt_set_msg(&format!("Battery {}% \u{2014} connect the charger", pct));
     NT_MSG_WARN.set(pct <= 5);
     NT_MSG_GLYPH.set(0);

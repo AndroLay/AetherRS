@@ -913,7 +913,13 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             let mut mag = 0.0f32;
             if !small && it.pill < NBOTTOM {
                 // Dock: stronger magnification; the other looks stay subtle.
-                let (k0, k1) = if dock { (0.24, 0.09) } else { (0.16, 0.05) };
+                let (k0, k1) = match (super::state::BAR_ZOOM.get(), dock) {
+                    (0, _) => (0.0, 0.0),
+                    (2, true) => (0.42, 0.20),
+                    (2, _) => (0.28, 0.12),
+                    (_, true) => (0.24, 0.09),
+                    _ => (0.16, 0.05),
+                };
                 mag = it.hov * k0;
                 if let Some(p) = prev {
                     if p.ty == IT_APP && p.pill == it.pill {

@@ -686,6 +686,16 @@ pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
     }
 }
 
+/// A sound of the chosen theme (`[shell] sounds`). true = it was played, or there shall be none.
+fn nt_sound(what: &str) -> bool {
+    use super::core_c1::{ini_int, ini_string};
+    let theme = ini_string("shell", "sounds", "windows", 16);
+    if theme == "none" {
+        return true;
+    }
+    !crate::shell::qs_ops::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
+}
+
 fn play_notif_sound() {
     use std::sync::atomic::{AtomicU64, Ordering};
     if super::core_c1::ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
@@ -705,6 +715,9 @@ fn play_notif_sound() {
         return;
     }
     LAST_CHIME.store(now, Ordering::Relaxed);
+    if nt_sound("note") {
+        return;
+    }
 
     #[link(name = "winmm")]
     extern "system" {

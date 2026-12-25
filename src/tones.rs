@@ -43,8 +43,43 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
         "marimba" => (2.2, row(&[0.0, 0.13, 0.26, 0.39, 0.9, 1.03, 1.16, 1.29], &[523.3, 659.3, 784.0, 1046.5, 587.3, 740.0, 880.0, 1174.7], 0.16, 0.002, WOOD)),
         "digital" => (1.5, row(&[0.0, 0.14, 0.28, 0.42], &[1760.0; 4], 0.03, 0.002, BEEP)),
         "calm" => (4.2, row(&[0.0, 0.5, 1.0, 2.0], &[392.0, 493.9, 587.3, 784.0], 0.8, 0.22, PURE)),
-        _ => return None,
+        _ => {
+            // The sounds of the desktop: a theme and what happened, "glass-in".
+            let (theme, what) = tone.split_once('-')?;
+            let (o, fade, soft): (&'static [(f32, f32)], f32, f32) = match theme {
+                "glass" => (BELL, 0.28, 0.002),
+                "wood" => (WOOD, 0.12, 0.002),
+                "soft" => (PURE, 0.30, 0.03),
+                _ => return None,
+            };
+            let hz: &[f32] = match what {
+                "note" => &[784.0, 1174.7],
+                "in" => &[523.3, 784.0],
+                "out" => &[784.0, 523.3],
+                "low" => &[440.0, 440.0, 349.2],
+                _ => return None,
+            };
+            (1.6, row(&[0.0, 0.11, 0.24], hz, fade, soft, o))
+        }
     })
+}
+
+/// Sounds of the desktop: value of `[shell] sounds`, and text in Settings.
+pub const THEMES: [(&str, &str); 5] = [("windows", "As in Windows"), ("glass", "Glass"), ("wood", "Wood"), ("soft", "Soft"), ("none", "No sound")];
+
+/// Plays a sound of the desktop: "note", "in" and "out" for the charger, "low" for the battery. false = the theme has
+/// none, so the caller may use the one of Windows.
+pub fn desktop(theme: &str, what: &str, volume: u32) -> bool {
+    let name = format!("{theme}-{what}");
+    if notes(&name).is_none() {
+        return false;
+    }
+    let _ = std::thread::Builder::new().name("tone".into()).spawn(move || {
+        if let Some(b) = wave(&name, volume) {
+            play(&b, SND_SYNC);
+        }
+    });
+    true
 }
 
 /// The tone as a WAV file in memory. None = silence.

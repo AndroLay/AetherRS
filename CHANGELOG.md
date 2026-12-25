@@ -4,6 +4,30 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Daily Tools**: read, search, and print PDF files, take pages out, and join files without losing their text; scan documents and read their text; copy your files to a USB drive; read and make QR codes, also for your Wi-Fi.
+- **Apps only**: the apps of AetherRS in place of those of Windows, with the desktop and taskbar of Windows.
+- **Printers & devices** in Settings: find and add printers, see the queue and why it stopped, drivers, and a sign on the taskbar while something is printed.
+- **Your own pictures and videos for the background**, up to 50 of each: pictures in groups, videos by the time of day, in turn, or at random, with speed, sound, and pause. Files are never moved or deleted.
+- **Keyboard language** on the taskbar, with a list to change it. Win+Space works without Explorer too.
+- **Always on top** in the right-click menu of an app, and as a shortcut of your own.
+- **Move a window from anywhere on it** while holding Alt or the Windows key. Off until you choose it.
+- **Do not disturb by itself**: at certain times, and during games.
+- **The notch is smaller and yours to arrange**: choose its size, its pages, and the cards of the main page. A right-click moves or hides them.
+- **Space between groups and things on the taskbar**, icons that grow more or not at all under the mouse, and sounds in several styles.
+- **Markdown looks like what it means while you write** in Notepad: bold, italic, headings, code, and links, with the signs still there but paler.
+- **Battery health** in Settings, where the battery tells it.
+- **Tags** can be highlighted in File Explorer, renamed, and given any color. **Disk Cleanup** finds more caches, build folders of finished projects, and the size of each app.
+
+### Improved
+- **The live wallpaper gives its memory back** when nobody can see it: the part with the video ends, and a small one holds the last picture. Large videos get a copy in the size of the screen once.
+- **Search This PC** uses the index and has filters. The size and resolution of print files (TIFF, PSD, PDF, EPS) are shown without opening them, and the PC stays awake while it prints.
+
+### Fixed
+- **No white flashes** while File Explorer is resized, and Shift with the wheel scrolls sideways everywhere.
+- **Game Bar** is found and repaired for your account.
+- **The memory of the live wallpaper no longer grows** when screens or the desktop change.
+
 ## [0.6.1] - 2026-12-25 (beta)
 
 ### Fixed

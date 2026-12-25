@@ -867,6 +867,11 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("0", "Off"), ("1", "Top"), ("2", "Left"), ("3", "Right"), ("4", "Bottom")],
                 })
                 .i('\u{E90D}'),
+                item("shell", "barzoom", "Icons grow under the mouse", "", Kind::Choice {
+                    def: "1",
+                    opts: &[("0", "Off"), ("1", "A little"), ("2", "Clearly")],
+                })
+                .i('\u{E8A3}'),
                 t("shell", "applabels", "App names", "Show the name of running apps next to their icon", false).i('\u{E8D2}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
@@ -1007,6 +1012,8 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
                 notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                item("shell", "sounds", "Sounds", "For notifications, the charger, and a low battery", Kind::Choice { def: "windows", opts: &crate::tones::THEMES }).i('\u{E767}').g("Notifications"),
+                item("shell", "soundvol", "Loudness of the sounds", "Of those that are not from Windows", Kind::Slider { def: 60, min: 0, max: 100, unit: "%" }).i('\u{E995}').g("Notifications").req("shell", "sounds", "!windows", "windows"),
                 t("shell", "quiet", "Do not disturb at certain times", "No notifications and no sound then. They wait behind the clock", false).i('\u{E708}').g("Notifications"),
                 item("shell", "quietfrom", "From", "", Kind::Choice { def: "22:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
                 item("shell", "quietto", "Until", "", Kind::Choice { def: "07:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),

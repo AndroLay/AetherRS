@@ -85,6 +85,7 @@ AetherRS is intentionally designed to be **non-destructive, user-space-only, and
 | `aethercam.exe` | ~0.5 MB | Native camera viewer. |
 | `aethervolmixer.exe` | ~0.4 MB | Per-app Windows audio volume mixer. |
 | `aethercopy.exe` | ~0.4 MB | Dedicated file copy/move progress dialog. |
+| `aethertools.exe` | not measured | Daily Tools: PDF files, scanning, backup, and QR codes. |
 | `aethercleanup.exe` | ~0.4 MB | Safe temporary file & cache cleanup utility. |
 | `aetheradmin.exe` | ~0.4 MB | Admin/elevation helper for privileged system actions. |
 | `aetherisland.exe` | ~1.2 MB | Standalone Aether Island binary (for users who want only the Notch without replacing the taskbar). |

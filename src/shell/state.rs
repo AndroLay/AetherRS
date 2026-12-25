@@ -364,6 +364,8 @@ pub static BAR_ALIGN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ALL_SCREENS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// `[shell] applabels=1`: running apps show their name next to the icon.
+/// `[shell] barzoom`: how much an icon grows under the mouse. 0 not at all, 1 a little, 2 clearly.
+pub static BAR_ZOOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 pub static APP_LABELS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true);
