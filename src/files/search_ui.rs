@@ -102,17 +102,42 @@ fn results_folder(text: &str, root: &str, paths: &[String]) -> Option<*mut ITEMI
     }
 }
 
+/// Whether to route the query through AetherRS's instant USN-refreshed `pcindex` search view
+/// (orders of magnitude faster than Windows Search crawls on This PC, drive roots, tags, and
+/// advanced filter queries).
+fn wants_fast_search(root: &str, text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    if root.starts_with("::")
+        || root.starts_with("shell:")
+        || root.len() <= 3
+        || low.contains("scope:pc")
+        || low.contains("tag:")
+        || low.contains("hidden:")
+        || low.contains("created:")
+        || low.contains("kind:archive")
+        || low.contains("kind:code")
+    {
+        return true;
+    }
+    false
+}
+
 /// Search from the open folder. Searching again from a result list starts in the same folder.
 pub fn fm_search_start(w: &mut FmWin, text: &str) {
     let text = text.trim();
     if text.is_empty() {
         return;
     }
-    let Some(root) = flat::origin(w) else {
-        fm_status(w, "Open a folder to search in it", true);
-        return;
-    };
+    let root = flat::origin(w).unwrap_or_else(|| "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".to_string());
     stop_reading();
+    if wants_fast_search(&root, text) {
+        let scope_pc = root.starts_with("::")
+            || root.starts_with("shell:")
+            || text.to_ascii_lowercase().contains("scope:pc");
+        crate::files::search_view::start(w, &root, text, scope_pc);
+        return;
+    }
+    crate::files::search_view::close(w);
     if let Some((needle, _)) = crate::files::content::split_query(text) {
         if std::path::Path::new(&root).is_dir() && read_files(w.h, text, &root, needle) {
             fm_status(w, "Looking inside the files\u{2026} Esc to stop", false);
@@ -204,7 +229,8 @@ pub fn fm_search_cancel(w: &mut FmWin) {
     if !w.search.0.is_null() {
         set_text(w.search, "");
     }
-    if !flat::leave(w) {
+    let closed_fast = crate::files::search_view::close(w);
+    if !closed_fast && !flat::leave(w) {
         fm_status(w, "", false);
     }
     if let Some(t) = fm_active(w) {
@@ -240,16 +266,23 @@ const FILTERS: &[(usize, &str, &str, &str)] = &[
     (3, "\u{E8D6}", "Music", "kind:music"),
     (4, "\u{E8A5}", "Documents", "kind:document"),
     (5, "\u{E8B7}", "Folders", "kind:folder"),
+    (6, "\u{F012}", "Archives", "kind:archive"),
+    (7, "\u{E943}", "Code", "kind:code"),
     (11, "\u{E787}", "Today", "date:today"),
     (12, "", "This week", "date:this week"),
     (13, "", "This month", "date:this month"),
     (14, "", "This year", "date:this year"),
-    (21, "\u{E9A6}", "Over 10 MB", "size:>10MB"),
+    (20, "\u{E9A6}", "Over 1 MB", "size:>1MB"),
+    (21, "", "Over 10 MB", "size:>10MB"),
     (22, "", "Over 100 MB", "size:>100MB"),
     (23, "", "Over 1 GB", "size:>1GB"),
+    (29, "\u{E7F4}", "Search This PC", "scope:pc"),
+    (30, "\u{ED1A}", "Hidden files only", "hidden:only"),
 ];
 const ID_CONTENT: usize = 31;
 const ID_CLEAR: usize = 32;
+const ID_FAST_WINDOW: usize = 33;
+const ID_TAG_BASE: usize = 100;
 
 /// Split search text into the words typed and the filters the menu knows.
 fn split_filters(text: &str) -> (String, Vec<&'static str>) {
@@ -283,19 +316,32 @@ pub fn toggle_filter(text: &str, pick: &str) -> String {
     out.join(" ")
 }
 
-/// Magnifier menu: filter by type, date and size, or look inside files.
+/// Magnifier menu: filter by scope, type, date, size, tags, or look inside files.
 pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
     let text = crate::files::frame::fm_window_text(w.search);
     let (words, on) = split_filters(&text);
     let in_files = words.to_ascii_lowercase().starts_with("content:");
+    let tags = crate::files::tags::list_tags();
     let mut items = Vec::new();
-    for (head, range) in [("Type", 1..=5), ("Date modified", 11..=14), ("Size", 21..=23)] {
+    items.push(FmMenuItem::header("Scope"));
+    items.push(FmMenuItem::action(29, "\u{E7F4}", "Search This PC", "", on.contains(&"scope:pc"), true));
+    items.push(FmMenuItem::action(ID_FAST_WINDOW, "\u{E721}", "Open Fast Search window", "", false, true));
+    for (head, range) in [("Type", 1..=7), ("Date modified", 11..=14), ("Size", 20..=23)] {
         items.push(FmMenuItem::header(head));
         for &(id, glyph, label, f) in FILTERS.iter().filter(|x| range.contains(&x.0)) {
             items.push(FmMenuItem::action(id, glyph, label, "", on.contains(&f), true));
         }
     }
+    if !tags.is_empty() {
+        items.push(FmMenuItem::header("Tags"));
+        let low = text.to_ascii_lowercase();
+        for (i, t) in tags.iter().take(8).enumerate() {
+            let tok = format!("tag:{}", t.name.to_ascii_lowercase());
+            items.push(FmMenuItem::action(ID_TAG_BASE + i, "\u{E8EC}", &t.name, "", low.contains(&tok), true));
+        }
+    }
     items.push(FmMenuItem::sep());
+    items.push(FmMenuItem::action(30, "\u{ED1A}", "Hidden files only", "", on.contains(&"hidden:only"), true));
     items.push(FmMenuItem::action(ID_CONTENT, "\u{E8E4}", "Search inside files", "", in_files, !words.is_empty()));
     items.push(FmMenuItem::action(ID_CLEAR, "\u{E711}", "Clear search", "Esc", false, !text.is_empty()));
     let (mut a, mut b) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
@@ -306,6 +352,27 @@ pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
     }
     let anchor = RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
     let Some(id) = show_animated_menu(w.h, w.dark, w.accent, anchor, items) else { return };
+    if id == ID_FAST_WINDOW {
+        let exe = crate::aether_settings::model::install_dir().join("aethersearch.exe");
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--pc");
+        if !text.trim().is_empty() {
+            cmd.arg(format!("--query={}", text.trim()));
+        }
+        let _ = cmd.spawn();
+        return;
+    }
+    if id >= ID_TAG_BASE && id < ID_TAG_BASE + tags.len() {
+        let tag_name = &tags[id - ID_TAG_BASE].name;
+        let tok = if tag_name.contains(' ') { format!("tag:\"{tag_name}\"") } else { format!("tag:{tag_name}") };
+        let next = toggle_filter(&text, &tok);
+        if next.trim().is_empty() {
+            return fm_search_cancel(w);
+        }
+        set_text(w.search, &next);
+        fm_search_start(w, &next);
+        return;
+    }
     let next = match id {
         ID_CLEAR => return fm_search_cancel(w),
         ID_CONTENT if in_files => text.replacen("content:", "", 1).replace('"', ""),

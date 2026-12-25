@@ -60,10 +60,16 @@ enum CatFilter {
     Apps,
     Docs,
     Media,
+    Pictures,
+    Videos,
+    Audio,
+    Archives,
+    Code,
 }
 
 impl CatFilter {
-    const ALL: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
+    const PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
+    const EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
     fn label(self) -> &'static str {
         match self {
             CatFilter::All => "All",
@@ -71,6 +77,11 @@ impl CatFilter {
             CatFilter::Apps => "Apps",
             CatFilter::Docs => "Docs",
             CatFilter::Media => "Media",
+            CatFilter::Pictures => "Pictures",
+            CatFilter::Videos => "Videos",
+            CatFilter::Audio => "Audio",
+            CatFilter::Archives => "Archives",
+            CatFilter::Code => "Code",
         }
     }
     fn matches(self, name: &str, is_dir: bool) -> bool {
@@ -78,8 +89,75 @@ impl CatFilter {
             CatFilter::All => true,
             CatFilter::Folders => is_dir,
             CatFilter::Apps => !is_dir && has_ext(name, &["exe", "msi", "lnk", "bat", "cmd", "ps1"]),
-            CatFilter::Docs => !is_dir && has_ext(name, &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rs", "py", "ts", "js", "json", "toml", "csv", "html", "css"]),
-            CatFilter::Media => !is_dir && has_ext(name, &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "mp3", "wav", "flac", "mp4", "mkv", "mov", "avi"]),
+            CatFilter::Docs => !is_dir && has_ext(name, &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "odt", "ods", "odp", "csv"]),
+            CatFilter::Media => !is_dir && has_ext(name, &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic", "tif", "tiff", "mp3", "wav", "flac", "aac", "ogg", "m4a", "mp4", "mkv", "mov", "avi", "webm"]),
+            CatFilter::Pictures => !is_dir && has_ext(name, &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "ico", "heic", "heif", "tif", "tiff", "psd", "ai", "eps", "cdr"]),
+            CatFilter::Videos => !is_dir && has_ext(name, &["mp4", "mkv", "mov", "avi", "wmv", "webm", "m4v", "mpg", "mpeg", "ts", "flv"]),
+            CatFilter::Audio => !is_dir && has_ext(name, &["mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma"]),
+            CatFilter::Archives => !is_dir && has_ext(name, &["zip", "7z", "rar", "tar", "gz", "xz", "bz2", "zst", "iso", "cab"]),
+            CatFilter::Code => !is_dir && has_ext(name, &["rs", "py", "ts", "tsx", "js", "jsx", "c", "cpp", "h", "hpp", "cs", "go", "java", "json", "toml", "yaml", "yml", "xml", "html", "css", "sql", "sh", "ps1"]),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DateFilter {
+    Any,
+    Today,
+    Week,
+    Month,
+    Year,
+}
+
+impl DateFilter {
+    const ALL: [DateFilter; 5] = [Self::Any, Self::Today, Self::Week, Self::Month, Self::Year];
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any time",
+            Self::Today => "Today",
+            Self::Week => "This week",
+            Self::Month => "This month",
+            Self::Year => "This year",
+        }
+    }
+    fn token(self) -> Option<&'static str> {
+        match self {
+            Self::Any => None,
+            Self::Today => Some("modified:today"),
+            Self::Week => Some("modified:week"),
+            Self::Month => Some("modified:month"),
+            Self::Year => Some("modified:year"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SizeFilter {
+    Any,
+    Over1Mb,
+    Over10Mb,
+    Over100Mb,
+    Over1Gb,
+}
+
+impl SizeFilter {
+    const ALL: [SizeFilter; 5] = [Self::Any, Self::Over1Mb, Self::Over10Mb, Self::Over100Mb, Self::Over1Gb];
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any size",
+            Self::Over1Mb => "> 1 MB",
+            Self::Over10Mb => "> 10 MB",
+            Self::Over100Mb => "> 100 MB",
+            Self::Over1Gb => "> 1 GB",
+        }
+    }
+    fn token(self) -> Option<&'static str> {
+        match self {
+            Self::Any => None,
+            Self::Over1Mb => Some("size:>1mb"),
+            Self::Over10Mb => Some("size:>10mb"),
+            Self::Over100Mb => Some("size:>100mb"),
+            Self::Over1Gb => Some("size:>1gb"),
         }
     }
 }
@@ -162,7 +240,14 @@ enum Hit {
     ScopeUser,
     ScopeDrive,
     Reindex,
+    ToggleAdv,
+    ClearFilters,
     Cat(CatFilter),
+    Date(DateFilter),
+    Size(SizeFilter),
+    TagCycle,
+    ToggleContent,
+    ToggleHidden,
     Sort(SortCol),
 }
 
@@ -189,6 +274,12 @@ struct AppState {
     query: String,
     scope_drive: bool,
     cat: CatFilter,
+    date_filter: DateFilter,
+    size_filter: SizeFilter,
+    tag_filter: Option<String>,
+    search_content: bool,
+    only_hidden: bool,
+    adv_open: bool,
     sort_col: SortCol,
     sort_asc: bool,
     shared: Arc<Mutex<SharedIndex>>,
@@ -379,6 +470,11 @@ pub(crate) fn split_query_tokens(q: &str) -> Vec<String> {
 }
 
 fn match_size_expr(size: u64, expr: &str) -> bool {
+    if let Some((lo, hi)) = expr.split_once("..") {
+        let lo_ok = lo.trim().is_empty() || parse_size_bytes(lo).is_some_and(|v| size >= v);
+        let hi_ok = hi.trim().is_empty() || parse_size_bytes(hi).is_some_and(|v| size <= v);
+        return lo_ok && hi_ok;
+    }
     if let Some(rhs) = expr.strip_prefix(">=") {
         parse_size_bytes(rhs).is_some_and(|v| size >= v)
     } else if let Some(rhs) = expr.strip_prefix("<=") {
@@ -392,16 +488,33 @@ fn match_size_expr(size: u64, expr: &str) -> bool {
     }
 }
 
-fn match_modified_expr(path: &Path, expr: &str) -> bool {
+fn match_time_expr(path: &Path, expr: &str, use_created: bool) -> bool {
     let Ok(meta) = std::fs::metadata(path) else { return false };
-    let Ok(mtime) = meta.modified() else { return false };
-    let Ok(age) = std::time::SystemTime::now().duration_since(mtime) else { return true };
+    let t = if use_created { meta.created() } else { meta.modified() };
+    let Ok(ts) = t else { return false };
+    let Ok(age) = std::time::SystemTime::now().duration_since(ts) else { return true };
     let secs = age.as_secs();
     match expr {
         "today" | "1d" => secs <= 86_400,
-        "week" | "7d" => secs <= 7 * 86_400,
-        "month" | "30d" => secs <= 30 * 86_400,
-        "year" | "365d" => secs <= 365 * 86_400,
+        "week" | "this_week" | "7d" => secs <= 7 * 86_400,
+        "month" | "this_month" | "30d" => secs <= 30 * 86_400,
+        "year" | "this_year" | "365d" => secs <= 365 * 86_400,
+        _ => false,
+    }
+}
+
+fn match_kind(name: &str, is_dir: bool, kind: &str) -> bool {
+    match kind {
+        "folder" | "dir" => is_dir,
+        "file" => !is_dir,
+        "picture" | "pictures" | "photo" | "image" => CatFilter::Pictures.matches(name, is_dir),
+        "video" | "videos" => CatFilter::Videos.matches(name, is_dir),
+        "music" | "audio" => CatFilter::Audio.matches(name, is_dir),
+        "document" | "documents" | "doc" | "docs" => CatFilter::Docs.matches(name, is_dir),
+        "archive" | "archives" | "zip" => CatFilter::Archives.matches(name, is_dir),
+        "code" | "source" => CatFilter::Code.matches(name, is_dir),
+        "app" | "apps" | "program" => CatFilter::Apps.matches(name, is_dir),
+        "media" => CatFilter::Media.matches(name, is_dir),
         _ => false,
     }
 }
@@ -418,12 +531,8 @@ pub(crate) fn match_token_core(name: &str, dir: &str, is_dir: bool, size: u64, t
         !exts.is_empty() && exts.split(',').any(|e| !e.is_empty() && ends_with_ext_icase(name, e.trim_start_matches('.')))
     } else if let Some(folder) = t.strip_prefix("folder:").or_else(|| t.strip_prefix("in:")) {
         !folder.is_empty() && contains_icase(dir, folder)
-    } else if let Some(ty) = t.strip_prefix("type:").or_else(|| t.strip_prefix("is:")) {
-        match ty {
-            "dir" | "folder" => is_dir,
-            "file" => !is_dir,
-            _ => false,
-        }
+    } else if let Some(ty) = t.strip_prefix("type:").or_else(|| t.strip_prefix("is:")).or_else(|| t.strip_prefix("kind:")) {
+        match_kind(name, is_dir, ty)
     } else if let Some(expr) = t.strip_prefix("size:") {
         if is_dir {
             return false;
@@ -438,7 +547,34 @@ pub(crate) fn match_token_core(name: &str, dir: &str, is_dir: bool, size: u64, t
         if !lazy_path {
             return true;
         }
-        match_modified_expr(&Path::new(dir).join(name), expr)
+        match_time_expr(&Path::new(dir).join(name), expr, false)
+    } else if let Some(expr) = t.strip_prefix("created:") {
+        if !lazy_path {
+            return true;
+        }
+        match_time_expr(&Path::new(dir).join(name), expr, true)
+    } else if let Some(val) = t.strip_prefix("hidden:") {
+        if !lazy_path {
+            return true;
+        }
+        use std::os::windows::fs::MetadataExt;
+        let is_hidden = std::fs::metadata(Path::new(dir).join(name))
+            .map(|m| (m.file_attributes() & 0x2) != 0)
+            .unwrap_or(false);
+        match val {
+            "only" | "yes" | "true" | "1" => is_hidden,
+            "no" | "false" | "0" => !is_hidden,
+            _ => true,
+        }
+    } else if let Some(needle) = t.strip_prefix("content:") {
+        if !lazy_path {
+            return true;
+        }
+        if is_dir {
+            return false;
+        }
+        let n = needle.trim().trim_matches('"');
+        !n.is_empty() && crate::files::content::file_has(&Path::new(dir).join(name), n)
     } else {
         contains_icase(name, t) || contains_icase(dir, t)
     }
@@ -700,6 +836,42 @@ impl AppState {
         spawn_indexer(only, again, Arc::clone(&self.shared), self.hwnd.0 as usize);
     }
 
+    fn active_filter_count(&self) -> usize {
+        let mut n = 0;
+        if self.cat != CatFilter::All { n += 1; }
+        if self.date_filter != DateFilter::Any { n += 1; }
+        if self.size_filter != SizeFilter::Any { n += 1; }
+        if self.tag_filter.is_some() { n += 1; }
+        if self.search_content { n += 1; }
+        if self.only_hidden { n += 1; }
+        n
+    }
+
+    fn effective_query(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let q = self.query.trim();
+        if !q.is_empty() {
+            if self.search_content && !q.to_ascii_lowercase().contains("content:") {
+                parts.push(format!("content:\"{}\"", q.replace('"', "")));
+            } else {
+                parts.push(q.to_string());
+            }
+        }
+        if let Some(dt) = self.date_filter.token() {
+            parts.push(dt.to_string());
+        }
+        if let Some(sz) = self.size_filter.token() {
+            parts.push(sz.to_string());
+        }
+        if let Some(ref tag) = self.tag_filter {
+            parts.push(format!("tag:\"{}\"", tag.replace('"', "")));
+        }
+        if self.only_hidden {
+            parts.push("hidden:only".to_string());
+        }
+        parts.join(" ")
+    }
+
     fn refilter(&mut self) {
         if let Ok(g) = self.shared.lock() {
             self.index = Arc::clone(&g.index);
@@ -722,8 +894,9 @@ impl AppState {
             SortCol::Size => Sort::Size(self.sort_asc),
         };
         let cat = self.cat;
-        let until = Instant::now() + std::time::Duration::from_millis(1500);
-        let found = self.index.find(&self.query, &|n, d| cat.matches(n, d), &under, sort, SHOW_LIMIT, until);
+        let eff_q = self.effective_query();
+        let until = Instant::now() + std::time::Duration::from_millis(if self.search_content { 2500 } else { 1500 });
+        let found = self.index.find(&eff_q, &|n, d| cat.matches(n, d), &under, sort, SHOW_LIMIT, until);
         // Best ones first, then cut; report how many were left out.
         self.hidden_hits = found.total - found.items.len();
         self.matched = found.items;
@@ -853,15 +1026,15 @@ impl AppState {
         c.text("Re-index", &f_btn, re_r, text);
         hits.push((re_r, Hit::Reindex));
 
-        // Category filter pills (All | Folders | Apps | Docs | Media)
+        // Primary category filter pills + collapsible Advanced Filters toggle
         let mut px_cat = pad;
-        for cat in CatFilter::ALL {
+        for cat in CatFilter::PRIMARY {
             let pw_cat = match cat {
                 CatFilter::All => 46.0,
                 CatFilter::Folders => 68.0,
                 CatFilter::Apps => 54.0,
                 CatFilter::Docs => 54.0,
-                CatFilter::Media => 60.0,
+                _ => 60.0,
             };
             let cr = Rect { left: px_cat, top: 54.0, right: px_cat + pw_cat, bottom: 78.0 };
             let ci = hits.len();
@@ -875,8 +1048,128 @@ impl AppState {
             px_cat += pw_cat + 6.0;
         }
 
+        let active_n = self.active_filter_count();
+        let adv_lbl = if active_n > 0 {
+            format!("{} ({active_n})", crate::lang::tr("Filters"))
+        } else {
+            crate::lang::tr("Filters").into_owned()
+        };
+        let adv_w = if active_n > 0 { 92.0 } else { 74.0 };
+        let adv_r = Rect { left: px_cat + 4.0, top: 54.0, right: px_cat + 4.0 + adv_w, bottom: 78.0 };
+        let ai = hits.len();
+        let adv_on = self.adv_open || active_n > 0;
+        c.fill(adv_r, 12.0, if self.adv_open { self.accent } else if self.hover == Some(ai) { btn_hov } else { btn_bg });
+        if !self.adv_open {
+            c.stroke(adv_r, 12.0, if adv_on { self.accent } else { border }, 1.0);
+        }
+        c.text(crate::lang::keep(&adv_lbl), &f_btn, adv_r, if self.adv_open { rgba(255, 255, 255, 1.0) } else if adv_on { text } else { sub });
+        hits.push((adv_r, Hit::ToggleAdv));
+        px_cat = adv_r.right + 6.0;
+
+        if active_n > 0 {
+            let clr_r = Rect { left: px_cat, top: 54.0, right: px_cat + 96.0, bottom: 78.0 };
+            let cli = hits.len();
+            c.fill(clr_r, 12.0, if self.hover == Some(cli) { btn_hov } else { btn_bg });
+            c.stroke(clr_r, 12.0, border, 1.0);
+            c.text("Clear filters", &f_btn, clr_r, sub);
+            hits.push((clr_r, Hit::ClearFilters));
+        }
+
+        // Collapsible Advanced Search filter panel
+        let list_top = if self.adv_open {
+            let panel = Rect { left: pad, top: 84.0, right: self.w - pad, bottom: 184.0 };
+            c.fill(panel, 8.0, card);
+            c.stroke(panel, 8.0, border, 1.0);
+
+            // Row 1: Extra Types
+            let mut rx = panel.left + 10.0;
+            let ry1 = panel.top + 8.0;
+            c.text("Type:", &f_sub, Rect { left: rx, top: ry1 + 3.0, right: rx + 44.0, bottom: ry1 + 21.0 }, sub);
+            rx += 46.0;
+            for cat in CatFilter::EXTRA {
+                let w_p = 70.0;
+                let r = Rect { left: rx, top: ry1, right: rx + w_p, bottom: ry1 + 22.0 };
+                let hi = hits.len();
+                let on = self.cat == cat;
+                c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
+                if !on { c.stroke(r, 11.0, border, 1.0); }
+                c.text(cat.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((r, Hit::Cat(cat)));
+                rx += w_p + 5.0;
+            }
+
+            // Row 2: Date & Size
+            let mut rx = panel.left + 10.0;
+            let ry2 = panel.top + 38.0;
+            c.text("Date:", &f_sub, Rect { left: rx, top: ry2 + 3.0, right: rx + 44.0, bottom: ry2 + 21.0 }, sub);
+            rx += 46.0;
+            for df in DateFilter::ALL {
+                let w_p = if df == DateFilter::Today { 54.0 } else { 78.0 };
+                let r = Rect { left: rx, top: ry2, right: rx + w_p, bottom: ry2 + 22.0 };
+                let hi = hits.len();
+                let on = self.date_filter == df;
+                c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
+                if !on { c.stroke(r, 11.0, border, 1.0); }
+                c.text(df.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((r, Hit::Date(df)));
+                rx += w_p + 5.0;
+            }
+
+            // Row 3: Size + Tag + Inside files + Hidden files
+            let mut rx = panel.left + 10.0;
+            let ry3 = panel.top + 68.0;
+            c.text("Size:", &f_sub, Rect { left: rx, top: ry3 + 3.0, right: rx + 44.0, bottom: ry3 + 21.0 }, sub);
+            rx += 46.0;
+            for sf in SizeFilter::ALL {
+                let w_p = if sf == SizeFilter::Any { 64.0 } else { 62.0 };
+                let r = Rect { left: rx, top: ry3, right: rx + w_p, bottom: ry3 + 22.0 };
+                let hi = hits.len();
+                let on = self.size_filter == sf;
+                c.fill(r, 11.0, if on { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
+                if !on { c.stroke(r, 11.0, border, 1.0); }
+                c.text(sf.label(), &f_sub, r, if on { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((r, Hit::Size(sf)));
+                rx += w_p + 5.0;
+            }
+            rx += 6.0;
+            let tag_lbl = match &self.tag_filter {
+                Some(t) => format!("{}: {t}", crate::lang::tr("Tag")),
+                None => format!("{}: {}", crate::lang::tr("Tag"), crate::lang::tr("Any")),
+            };
+            let tr = Rect { left: rx, top: ry3, right: (rx + 108.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
+            if tr.right > tr.left + 40.0 {
+                let ti = hits.len();
+                let on = self.tag_filter.is_some();
+                c.fill(tr, 11.0, if on { self.accent } else if self.hover == Some(ti) { btn_hov } else { btn_bg });
+                if !on { c.stroke(tr, 11.0, border, 1.0); }
+                c.text(crate::lang::keep(&tag_lbl), &f_sub, tr, if on { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((tr, Hit::TagCycle));
+                rx = tr.right + 5.0;
+            }
+            let cr = Rect { left: rx, top: ry3, right: (rx + 90.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
+            if cr.right > cr.left + 40.0 {
+                let ci = hits.len();
+                c.fill(cr, 11.0, if self.search_content { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
+                if !self.search_content { c.stroke(cr, 11.0, border, 1.0); }
+                c.text("Inside files", &f_sub, cr, if self.search_content { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((cr, Hit::ToggleContent));
+                rx = cr.right + 5.0;
+            }
+            let hr = Rect { left: rx, top: ry3, right: (rx + 84.0).min(panel.right - 10.0), bottom: ry3 + 22.0 };
+            if hr.right > hr.left + 40.0 {
+                let hi = hits.len();
+                c.fill(hr, 11.0, if self.only_hidden { self.accent } else if self.hover == Some(hi) { btn_hov } else { btn_bg });
+                if !self.only_hidden { c.stroke(hr, 11.0, border, 1.0); }
+                c.text("Hidden only", &f_sub, hr, if self.only_hidden { rgba(255, 255, 255, 1.0) } else { text });
+                hits.push((hr, Hit::ToggleHidden));
+            }
+            192.0
+        } else {
+            86.0
+        };
+
         // Results table
-        let list_r = Rect { left: pad, top: 86.0, right: self.w - pad, bottom: self.h - 32.0 };
+        let list_r = Rect { left: pad, top: list_top, right: self.w - pad, bottom: self.h - 32.0 };
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
 
@@ -1176,7 +1469,57 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.open_selected(true);
                             }
                             Hit::Cat(cat) => {
-                                st.cat = cat;
+                                st.cat = if st.cat == cat { CatFilter::All } else { cat };
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::ToggleAdv => {
+                                st.adv_open = !st.adv_open;
+                            }
+                            Hit::ClearFilters => {
+                                st.cat = CatFilter::All;
+                                st.date_filter = DateFilter::Any;
+                                st.size_filter = SizeFilter::Any;
+                                st.tag_filter = None;
+                                st.search_content = false;
+                                st.only_hidden = false;
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::Date(df) => {
+                                st.date_filter = df;
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::Size(sf) => {
+                                st.size_filter = sf;
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::TagCycle => {
+                                let tags = crate::files::tags::list_tags();
+                                if tags.is_empty() {
+                                    st.tag_filter = None;
+                                } else {
+                                    st.tag_filter = match &st.tag_filter {
+                                        None => Some(tags[0].name.clone()),
+                                        Some(cur) => {
+                                            let idx = tags.iter().position(|t| t.name == *cur);
+                                            idx.and_then(|i| tags.get(i + 1)).map(|t| t.name.clone())
+                                        }
+                                    };
+                                }
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::ToggleContent => {
+                                st.search_content = !st.search_content;
+                                st.scroll = 0.0;
+                                st.refilter();
+                            }
+                            Hit::ToggleHidden => {
+                                st.only_hidden = !st.only_hidden;
+                                st.scroll = 0.0;
                                 st.refilter();
                             }
                             Hit::Sort(col) => {
@@ -1378,11 +1721,14 @@ pub fn run() -> i32 {
 
     let mut custom_roots = Vec::new();
     let mut init_query = String::new();
+    let mut scope_pc = false;
     for a in std::env::args().skip(1) {
         if let Some(r) = a.strip_prefix("--root=") {
             custom_roots.push(PathBuf::from(r));
         } else if let Some(q) = a.strip_prefix("--query=") {
             init_query = q.to_string();
+        } else if a == "--pc" {
+            scope_pc = true;
         }
     }
     // Folders the index leaves out (caches, Windows itself, other drives) are read just for this window.
@@ -1404,8 +1750,14 @@ pub fn run() -> i32 {
             w: (cr.right as f32 / wdpi).max(1.0),
             h: (cr.bottom as f32 / wdpi).max(1.0),
             query: init_query.clone(),
-            scope_drive: false,
+            scope_drive: scope_pc,
             cat: CatFilter::All,
+            date_filter: DateFilter::Any,
+            size_filter: SizeFilter::Any,
+            tag_filter: None,
+            search_content: false,
+            only_hidden: false,
+            adv_open: false,
             sort_col: SortCol::None,
             sort_asc: true,
             shared,

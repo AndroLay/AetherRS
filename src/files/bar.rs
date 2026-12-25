@@ -253,6 +253,9 @@ fn fm_folder_view(t: &FmTab) -> Option<IFolderView2> {
 }
 
 pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
+    if dir < 0 && crate::files::search_view::close(w) {
+        return;
+    }
     let id = usize::try_from(w.tabs.active)
         .ok()
         .and_then(|i| w.tabs.id.get(i).copied())
@@ -291,6 +294,7 @@ pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
 }
 
 pub(crate) fn fm_activate_tab(w: &mut FmWin) {
+    crate::files::search_view::close(w);
     fm_layout(w);
     fm_refresh_chrome(w);
     fm_apply_sort(w);
@@ -801,6 +805,7 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
     crate::files::sidebar::set_theme(w.sidebar, w.dark, w.accent);
     crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
+    crate::files::search_view::set_theme(w.h, w.dark, w.accent);
     let dark_attr = BOOL(w.dark as i32);
     let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
     let cap = chrome::caption_color(w.dark);

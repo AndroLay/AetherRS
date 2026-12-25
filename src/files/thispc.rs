@@ -77,7 +77,7 @@ fn visible(frame: HWND) -> Option<HWND> {
 fn wanted(w: &FmWin) -> bool {
     use std::sync::atomic::Ordering;
     let Some(t) = usize::try_from(w.tabs.active).ok().and_then(|i| w.tab.get(i)).filter(|_| w.tabs.n > 0) else { return false };
-    if t.cur.is_null() || t.eb.is_none() || t.filter.flat.load(Ordering::Relaxed) || crate::files::filter::active(t) {
+    if t.cur.is_null() || t.eb.is_none() || t.filter.flat.load(Ordering::Relaxed) || crate::files::filter::active(t) || crate::files::search_view::active(w.h) {
         return false;
     }
     if !matches!(w.view_mode, 0 | FVM_TILE) || crate::files::split::visible_pair(w).is_some() || crate::files::picker::active() {

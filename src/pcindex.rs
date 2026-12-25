@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
@@ -700,16 +700,62 @@ impl Index {
     /// Find names. `keep` narrows by name and kind, `under` to some folders (empty = everywhere).
     pub fn find(&self, query: &str, keep: &(dyn Fn(&str, bool) -> bool + Sync), under: &[u32], sort: Sort, limit: usize, until: Instant) -> Hits {
         const MOST: usize = 200_000;
-        let tokens = split_query_tokens(&query.trim().to_lowercase());
+        // Normalize Windows-style multi-word date filters ("date:this week" -> "date:this_week") before splitting.
+        let norm_q = query
+            .trim()
+            .to_lowercase()
+            .replace("date:this week", "date:this_week")
+            .replace("date:this month", "date:this_month")
+            .replace("date:this year", "date:this_year")
+            .replace("modified:this week", "modified:this_week")
+            .replace("modified:this month", "modified:this_month")
+            .replace("modified:this year", "modified:this_year")
+            .replace("created:this week", "created:this_week")
+            .replace("created:this month", "created:this_month")
+            .replace("created:this year", "created:this_year");
+        let tokens = split_query_tokens(&norm_q);
+        // Extract tag:<name> filters up front into O(1) lowercase path sets.
+        let mut tag_sets: Vec<(bool, HashSet<String>)> = Vec::new();
+        let mut filtered_tokens = Vec::with_capacity(tokens.len());
+        for tok in tokens {
+            let (neg, body) = if let Some(b) = tok.strip_prefix('-').or_else(|| tok.strip_prefix('!')) {
+                (true, b)
+            } else {
+                (false, tok.as_str())
+            };
+            if let Some(tname) = body.strip_prefix("tag:") {
+                let want = tname.trim().trim_matches('"');
+                if !want.is_empty() {
+                    let matched_tag = crate::files::tags::list_tags()
+                        .into_iter()
+                        .find(|t| t.name.eq_ignore_ascii_case(want))
+                        .map(|t| t.name)
+                        .unwrap_or_else(|| want.to_string());
+                    let paths: HashSet<String> = crate::files::tags::files_for_tag(&matched_tag)
+                        .into_iter()
+                        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                        .collect();
+                    tag_sets.push((neg, paths));
+                    continue;
+                }
+            }
+            // Strip scope:pc / scope:folder tokens (handled by caller).
+            if body.starts_with("scope:") {
+                continue;
+            }
+            filtered_tokens.push(tok);
+        }
         let bare = |t: &String| !t.starts_with(['-', '!']) && !t.contains([':', '*', '\\', '/']);
-        let (plain, rest): (Vec<String>, Vec<String>) = tokens.iter().cloned().partition(bare);
+        let (plain, rest): (Vec<String>, Vec<String>) = filtered_tokens.iter().cloned().partition(bare);
         let plain = &plain[..plain.len().min(32)];
         let needle = plain.first().cloned().unwrap_or_default();
         let asks = |t: &str, p: &[&str]| p.iter().any(|p| t.trim_start_matches(['-', '!']).starts_with(p));
         // These look at the file itself, so they come last.
-        let (slow, fast): (Vec<String>, Vec<String>) = rest.into_iter().partition(|t| asks(t, &["modified:", "date:"]));
+        let (slow, fast): (Vec<String>, Vec<String>) = rest
+            .into_iter()
+            .partition(|t| asks(t, &["modified:", "date:", "created:", "hidden:", "content:"]));
         // A kind or a size can be told from the name; the others need the folder's path.
-        let paths = fast.iter().any(|t| !asks(t, &["*.", "ext:", "type:", "is:", "size:"]));
+        let paths = !tag_sets.is_empty() || fast.iter().any(|t| !asks(t, &["*.", "ext:", "type:", "kind:", "is:", "size:"]));
         let all = (1u64 << plain.len()) - 1;
 
         // Which words the path of a folder already has. Bit 63: inside `under`.
@@ -751,7 +797,7 @@ impl Index {
                     if !plain.iter().enumerate().all(|(b, t)| known & (1 << b) != 0 || contains_icase(name, t)) || !keep(name, is_dir) {
                         return;
                     }
-                    if !fast.is_empty() || !slow.is_empty() {
+                    if !fast.is_empty() || !slow.is_empty() || !tag_sets.is_empty() {
                         let folder;
                         let dir: &str = if !paths && slow.is_empty() {
                             ""
@@ -761,6 +807,12 @@ impl Index {
                         } else {
                             own.get_or_insert_with(|| self.dir_path(i as u32))
                         };
+                        if !tag_sets.is_empty() {
+                            let full_low = join(dir, name).to_ascii_lowercase();
+                            if !tag_sets.iter().all(|(neg, set)| if *neg { !set.contains(&full_low) } else { set.contains(&full_low) }) {
+                                return;
+                            }
+                        }
                         if !fast.iter().all(|t| match_token_core(name, dir, is_dir, size, t, false)) {
                             return;
                         }
@@ -878,6 +930,58 @@ pub fn current(build: bool, low: bool) -> Option<Index> {
             }
             Some(new)
         }
+    }
+}
+
+/// Shared in-memory snapshot for File Explorer fast searches, refreshed incrementally via the
+/// NTFS USN journal and automatically released on cancel/idle so idle RAM stays near zero.
+static CACHED_INDEX: Mutex<Option<(Arc<Index>, Instant)>> = Mutex::new(None);
+
+/// Return an up-to-date `Arc<Index>` quickly without re-reading the index file on every keystroke.
+/// If no index exists on disk yet and `allow_build` is false, spawns `build_aside()` and returns `None`
+/// so the caller can run an immediate parallel live search without stalling.
+pub fn cached_current(allow_build: bool) -> Option<Arc<Index>> {
+    let roots: Vec<String> = crate::fastsearch::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
+    let prev = {
+        let g = CACHED_INDEX.lock().unwrap_or_else(|e| e.into_inner());
+        g.clone()
+    };
+    if let Some((idx, checked_at)) = prev {
+        if checked_at.elapsed().as_secs() < 3 {
+            return Some(idx);
+        }
+        let refreshed = match idx.refresh(&roots, false) {
+            Some((new_idx, changes)) => {
+                if let Some(p) = file() {
+                    if changes >= 200 {
+                        let _ = new_idx.save(&p);
+                    }
+                }
+                Arc::new(new_idx)
+            }
+            None => idx,
+        };
+        if let Ok(mut g) = CACHED_INDEX.lock() {
+            *g = Some((Arc::clone(&refreshed), Instant::now()));
+        }
+        return Some(refreshed);
+    }
+    let loaded = current(allow_build, false);
+    if loaded.is_none() && !allow_build {
+        build_aside();
+        return None;
+    }
+    let arc = Arc::new(loaded?);
+    if let Ok(mut g) = CACHED_INDEX.lock() {
+        *g = Some((Arc::clone(&arc), Instant::now()));
+    }
+    Some(arc)
+}
+
+/// Free the cached in-memory index snapshot once search closes.
+pub fn release_cache() {
+    if let Ok(mut g) = CACHED_INDEX.lock() {
+        *g = None;
     }
 }
 

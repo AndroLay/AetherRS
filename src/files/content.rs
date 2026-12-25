@@ -117,7 +117,7 @@ fn ext_of(p: &Path) -> String {
 }
 
 /// Types that never hold readable text, so they aren't opened at all.
-fn known_binary(p: &Path) -> bool {
+pub(crate) fn known_binary(p: &Path) -> bool {
     const SKIP: &str = " exe dll sys lib obj o pdb rlib rmeta msi cab iso img vhd vhdx vmdk zip 7z rar gz xz bz2 zst tar jar apk \
         jpg jpeg jfif png gif bmp webp heic heif avif tif tiff ico psd raw cr2 nef arw \
         mp3 flac wav ogg m4a aac opus wma mp4 mkv avi mov webm wmv m4v flv \
@@ -126,7 +126,16 @@ fn known_binary(p: &Path) -> bool {
     !e.is_empty() && SKIP.contains(&format!(" {e} "))
 }
 
-fn file_has(p: &Path, needle: &str) -> bool {
+pub(crate) fn file_has(p: &Path, needle: &str) -> bool {
+    if known_binary(p) {
+        return false;
+    }
+    if let Ok(md) = std::fs::metadata(p) {
+        use std::os::windows::fs::MetadataExt;
+        if md.is_dir() || md.len() == 0 || md.len() > MAX_FILE || (md.file_attributes() & CLOUD_ONLY) != 0 {
+            return false;
+        }
+    }
     let e = ext_of(p);
     let parts: fn(&str) -> bool = match e.as_str() {
         "docx" | "docm" | "dotx" => |n| n.starts_with("word/") && n.ends_with(".xml") && !n.contains("/theme/") && !n.contains("tyles"),

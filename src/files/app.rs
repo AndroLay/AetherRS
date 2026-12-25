@@ -219,8 +219,8 @@ pub(crate) fn fm_focus(w: &FmWin) {
 /// UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
-        // SAFETY: the view is alive; This PC has its own page over it.
-        if unsafe { sv.GetWindow() }.is_ok_and(crate::files::thispc::focus) {
+        // SAFETY: the view is alive; Search Results or This PC may cover it.
+        if unsafe { sv.GetWindow() }.is_ok_and(|h| crate::files::search_view::focus(h) || crate::files::thispc::focus(h)) {
             return;
         }
         // SVUIA_STATUS is i32-based; UIActivate takes u32 (value 2 is the same).
@@ -328,7 +328,9 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let pair = crate::files::split::visible_pair(w);
     let (lc, rc) = crate::files::split::pane_rects(w, card);
     let (lr, rr) = (crate::files::chrome::card_inner(w, &lc), crate::files::chrome::card_inner(w, &rc));
-    let covered = crate::files::thispc::layout(w, view);
+    let thispc_covered = crate::files::thispc::layout(w, view);
+    let search_covered = crate::files::search_view::layout(w, view);
+    let covered = search_covered || thispc_covered;
     for (i, t) in w.tab.iter_mut().enumerate() {
         if let Some(eb) = &t.eb {
             let r = match pair {
@@ -765,6 +767,7 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
 /// FmNavigateTo: translate the address text into a PIDL, then open it in the active tab.
 /// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
+    crate::files::search_view::close(w);
     if let Some(tag) = text.trim().strip_prefix(crate::files::tags::TAG_URI_PREFIX) {
         // A tag opens as a virtual folder of shortcuts (Tags › <tag>); an empty tag opens the Tags root.
         let tag = tag.trim().trim_end_matches('/');

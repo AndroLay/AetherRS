@@ -9,6 +9,7 @@ pub mod frame;
 pub mod model;
 pub mod content;
 pub mod search_ui;
+pub(crate) mod search_view;
 pub mod state;
 pub(crate) mod filter;
 pub(crate) mod split;
