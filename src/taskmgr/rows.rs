@@ -1390,10 +1390,17 @@ pub(super) fn more_menu(h: HWND, pt: POINT) {
             add(menu, 2, "Expand all", MENU_ITEM_FLAGS(0));
             add(menu, 3, "Collapse all", MENU_ITEM_FLAGS(0));
         }
+        if crate::to_windows::possible() {
+            let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            add(menu, 4, "Switch to Windows", MENU_ITEM_FLAGS(0));
+        }
         let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_RIGHTALIGN, pt.x, pt.y, None, h, None).0 as usize;
         let _ = DestroyMenu(menu);
         id
     };
+    if id == 4 {
+        return crate::to_windows::ask();
+    }
     with_app(|a| match id {
         1 => {
             a.refresh_lists(true);

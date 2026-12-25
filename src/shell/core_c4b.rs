@@ -1291,7 +1291,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
                 match target.trim() {
                     "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
-                    "aether:switch-explorer" => crate::shell::hotkeys::shell_switch_to_windows(None),
+                    "aether:switch-explorer" => crate::shell::hotkeys::shell_leave(),
+                    t if t.starts_with("aether:windows-for=") => {
+                        crate::shell::hotkeys::hk_temp_explorer(t["aether:windows-for=".len()..].to_string());
+                    }
                     // Settings itself asks for the pages that only Windows has: they are not turned around here.
                     _ => crate::shell::hotkeys::shell_open_with(&target, None),
                 }

@@ -184,7 +184,11 @@ pub fn run(path: &str) -> bool {
         if ended(proc, 0) && unsafe { GetExitCodeProcess(proc, &mut code) }.is_ok() {
             if let Some(why) = crate::why::ended(code) {
                 crate::log::log(&format!("start failed: code {}", crate::why::number(code)));
-                explain("{} could not be opened", &name_of(path), why, code);
+                if crate::to_windows::may_help(code) && crate::to_windows::possible() {
+                    crate::to_windows::offer(path.trim().trim_matches('"'), &name_of(path), code);
+                } else {
+                    explain("{} could not be opened", &name_of(path), why, code);
+                }
             }
         }
     } else {

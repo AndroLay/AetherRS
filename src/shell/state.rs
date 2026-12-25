@@ -201,6 +201,7 @@ pub const PAN_ID_QS_SET: i32 = 202;
 pub const PAN_ID_BRI_TRACK: i32 = 203;
 pub const PAN_ID_QS_AUDIO: i32 = 204;
 pub const PAN_ID_BRI_ICON: i32 = 205;
+pub const PAN_ID_QS_WINDOWS: i32 = 206;
 pub const PAN_ID_WIFI_SET: i32 = 300;
 pub const PAN_ID_WIFI_ROW: i32 = 301;
 pub const PAN_ID_WIFI_TOG: i32 = 302;
@@ -222,6 +223,7 @@ pub const PAN_ID_START_Q: i32 = 900;
 /// Shown while a Windows update waits for a restart.
 pub const PAN_ID_START_UPD_RESTART: i32 = 960;
 pub const PAN_ID_START_UPD_OFF: i32 = 961;
+pub const PAN_ID_START_WINDOWS: i32 = 962;
 pub const PAN_ID_START_PHONE: i32 = 901;
 pub const PAN_ID_START_GEAR: i32 = 902;
 pub const PAN_ID_START_USER: i32 = 903;

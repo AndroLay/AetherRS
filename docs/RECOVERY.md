@@ -11,6 +11,14 @@ and without your other startup programs, for this one time.
 **While you are signed in: press Ctrl+Alt+Shift+Backspace.** The Windows desktop comes back until you sign in again.
 It also works when AetherRS is stuck, and it can be turned off under Settings › Home.
 
+**With the mouse: Switch to Windows.** It is in the power menu of Start, in the right-click menu of the taskbar, in Quick
+Settings, in the menu (…) of Task Manager, and under Settings › Home. Choose **For now** (AetherRS comes back when you
+sign in again) or **From now on**. Your open programs stay open. **Back to AetherRS**, on the desktop and in the Start
+menu, brings AetherRS back.
+
+**Only one app does not work?** Right-click it on the taskbar and choose **Open with the Windows desktop**. AetherRS
+comes back when you close it.
+
 Try the steps from the top. Each one works without the ones before it.
 
 ## 1. AetherRS still responds

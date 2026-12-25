@@ -254,7 +254,7 @@ pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
             if lp.0 != 0 {
                 // SAFETY: lp comes from Box::into_raw in launch_thread; ownership moves here.
                 let target: String = *unsafe { Box::from_raw(lp.0 as usize as *mut String) };
-                hk_toast(&format!("Couldn't open {}", hk_target_name(&target)), 0xE783);
+                crate::to_windows::offer(&target, &hk_target_name(&target), 0);
             }
         }
         _ => {}
@@ -686,8 +686,7 @@ fn on_start_failed() {
 /// Jobs that could not be launched because Explorer did not start: tell the user.
 fn on_failed_jobs() {
     for job in take_queue() {
-        let name = hk_target_name(&job.orig);
-        hk_toast(&format!("Couldn't open {name}"), 0xE783);
+        crate::to_windows::offer(&job.orig, &hk_target_name(&job.orig), 0);
     }
 }
 

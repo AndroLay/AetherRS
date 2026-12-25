@@ -346,6 +346,9 @@ pub enum Act {
     /// Settings > Windows & shortcuts: choose the program for shortcut 1..5, forget the window rule with this number.
     KeyApp(usize),
     RuleRemove(usize),
+    /// Take a program from the list of `to_windows::always_list`.
+    WindowsAppRemove(usize),
+    SwitchToWindows,
     /// Any color as the accent color, with the color dialog of Windows.
     AccentPick,
 }
@@ -677,6 +680,7 @@ fn all_pages() -> Vec<Page> {
                 t("shell", "emergencykey", "Emergency shortcut", "Ctrl+Alt+Shift+Backspace brings the Windows desktop back until you sign in again, even when AetherRS is stuck", true)
                     .i('\u{E7BA}')
                     .g("If something goes wrong"),
+                act(Act::SwitchToWindows, "Switch to Windows", "For now or from now on. Your open programs stay open").i('\u{E7F4}').g("If something goes wrong"),
                 act(Act::LaunchTarget("SystemPropertiesProtection.exe"), "Restore points", "Windows can go back to an earlier day. Turn it on and make one here")
                     .i('\u{E81C}')
                     .g("If something goes wrong"),
@@ -1465,6 +1469,10 @@ pub fn window_items() -> Vec<Item> {
     let rules = rules_load();
     if rules.is_empty() {
         v.push(act(Act::UpdInfo, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
+    }
+    for (i, t) in crate::to_windows::always_list().iter().enumerate() {
+        let name = keep(crate::to_windows::always_name(t).as_str());
+        v.push(act(Act::WindowsAppRemove(i), name, "Opens with the Windows desktop; AetherRS comes back when you close it").i('\u{E7F4}').g("Apps that need the Windows desktop"));
     }
     for (i, r) in rules.iter().enumerate() {
         let what = match (r.place, r.on_top) {

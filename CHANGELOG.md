@@ -4,6 +4,10 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.
+- **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
+
 ## [0.6.1] - 2026-12-25 (beta)
 
 ### Fixed

@@ -801,6 +801,10 @@ pub fn start_activate(id: i32) {
             ST_POWER.set(5);
         } else if id == PAN_ID_START_UPD_OFF {
             ST_POWER.set(6);
+        } else if id == PAN_ID_START_WINDOWS {
+            ST_POWER.set(0);
+            panel_close();
+            crate::to_windows::ask();
         } else if id == PAN_ID_START_YES {
             start_power_do(ST_POWER.get());
         } else if id != PAN_ID_START_PMENU {
@@ -1266,7 +1270,10 @@ fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     let ask = power >= 2;
     let rs = power == 2 || power == 5;
     let upd = power >= 5;
-    let rows = power_entries(ST_UPDATE_READY.get());
+    let mut rows = power_entries(ST_UPDATE_READY.get());
+    if crate::to_windows::possible() {
+        rows.push((PAN_ID_START_WINDOWS, 0xE7F4, "Switch to Windows"));
+    }
     let r = w - m;
     let l = r - sf(220.0);
     let b = foot_t - sf(6.0);
