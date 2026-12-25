@@ -188,7 +188,31 @@ pub fn install(p: &Pack, to: &Path) -> std::io::Result<()> {
         }
         std::fs::write(f, b)?;
     }
-    Ok(())
+    let picture = p.files.iter().any(|(n, _)| n.file_stem().is_some_and(|s| s == "wallpaper"));
+    std::fs::write(to.join(PARTS_FILE), format!("{} {} {}", p.icons, p.cursors, u8::from(picture)))
+}
+
+/// How many icons and pointers a pack had when it was installed, and whether it had a wallpaper.
+const PARTS_FILE: &str = "parts";
+
+/// What is gone from the folder of a pack: "icons", "cursors", "wallpaper". Packs without the list (made by hand, or
+/// from an older version) are taken as they are.
+pub fn lost(dir: &Path) -> Vec<&'static str> {
+    let Ok(t) = std::fs::read_to_string(dir.join(PARTS_FILE)) else { return Vec::new() };
+    let n: Vec<usize> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    let [icons, cursors, picture] = n[..] else { return Vec::new() };
+    let have = |d: &str| std::fs::read_dir(dir.join(d)).map_or(0, |r| r.flatten().filter(|e| e.metadata().is_ok_and(|m| m.len() > 0)).count());
+    let mut out = Vec::new();
+    if have(ICONS) < icons {
+        out.push(ICONS);
+    }
+    if have(CURSORS) < cursors {
+        out.push(CURSORS);
+    }
+    if picture > 0 && !["jpg", "png"].iter().any(|e| dir.join(format!("wallpaper.{e}")).is_file()) {
+        out.push("wallpaper");
+    }
+    out
 }
 
 // ---------------------------------------------------------------- names

@@ -217,7 +217,7 @@ pub fn command() -> bool {
 }
 
 /// (id of the button, check box). Nothing chosen = 0.
-fn dialog(main: &str, text: &str, buttons: &[(i32, String)], check: Option<&str>) -> (i32, bool) {
+pub fn dialog(main: &str, text: &str, buttons: &[(i32, String)], check: Option<&str>) -> (i32, bool) {
     let (main, text) = (HSTRING::from(main), HSTRING::from(text));
     let check = check.map(HSTRING::from);
     let texts: Vec<HSTRING> = buttons.iter().map(|b| HSTRING::from(b.1.as_str())).collect();

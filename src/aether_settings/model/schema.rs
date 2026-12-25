@@ -702,6 +702,45 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("dark", "Dark"), ("light", "Light"), ("system", "Same as Windows")],
                 })
                 .i('\u{E793}'),
+                item("shell", "daynight", "Change by day and night", "Light by day and dark at night, or a theme for each", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Off"), ("1", "By the clock"), ("2", "By the sun")],
+                })
+                .i('\u{E706}')
+                .g("Day and night"),
+                item("shell", "dayfrom", "Day starts at", "Used when it changes by the clock", Kind::Choice {
+                    def: "7:00",
+                    opts: &[("5:00", "5:00"), ("5:30", "5:30"), ("6:00", "6:00"), ("6:30", "6:30"), ("7:00", "7:00"), ("7:30", "7:30"), ("8:00", "8:00"), ("9:00", "9:00")],
+                })
+                .i('\u{E706}')
+                .g("Day and night")
+                .req("shell", "daynight", "1", "0"),
+                item("shell", "nightfrom", "Night starts at", "Used when it changes by the clock", Kind::Choice {
+                    def: "18:30",
+                    opts: &[("16:30", "16:30"), ("17:30", "17:30"), ("18:00", "18:00"), ("18:30", "18:30"), ("19:00", "19:00"), ("20:00", "20:00"), ("21:00", "21:00"), ("22:00", "22:00")],
+                })
+                .i('\u{E708}')
+                .g("Day and night")
+                .req("shell", "daynight", "1", "0"),
+                item("shell", "daynightwhat", "What changes", "A theme can also bring its own taskbar and wallpaper", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Light and dark"), ("1", "Two themes")],
+                })
+                .i('\u{E771}')
+                .g("Day and night")
+                .req("shell", "daynight", "!0", "0"),
+                item("shell", "daytheme", "Theme for the day", "", Kind::Choice { def: "Paper", opts: super::themes::name_opts() })
+                    .i('\u{E706}')
+                    .g("Day and night")
+                    .req("shell", "daynightwhat", "1", "0"),
+                item("shell", "nighttheme", "Theme for the night", "", Kind::Choice { def: "Midnight", opts: super::themes::name_opts() })
+                    .i('\u{E708}')
+                    .g("Day and night")
+                    .req("shell", "daynightwhat", "1", "0"),
+                t("shell", "daynightwin", "Also Windows and its apps", "They become light and dark at the same time", true)
+                    .i('\u{E7F4}')
+                    .g("Day and night")
+                    .req("shell", "daynight", "!0", "0"),
                 item("shell", "language", "Language", "Used by AetherRS and its apps", Kind::Choice {
                     def: "en",
                     opts: language_opts(),

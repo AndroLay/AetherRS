@@ -138,6 +138,7 @@ pub fn settings_reload() {
     let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
     let old_glass = GLASS.get();
     let old_icon = icon_size();
+    let old_notch = NOTCH_ON.get();
     let old_lang = crate::lang::version();
     let only_bar = only_bar_changed();
     let relaxed = std::sync::atomic::Ordering::Relaxed;
@@ -155,6 +156,15 @@ pub fn settings_reload() {
         super::wallapps::wallapps_settings_changed();
     }
     super::notch::notch_cfg_reset();
+    if NOTCH_ON.get() != old_notch {
+        // Themes with and without a notch follow each other without a restart.
+        if NOTCH_ON.get() {
+            super::notch::notch_create();
+        } else {
+            super::notch::notch_destroy();
+        }
+        DESK_Z_DIRTY.set(true);
+    }
     super::notif_worker::apply_settings();
     super::personal::reload();
     super::pack::reload();
@@ -204,6 +214,7 @@ pub fn settings_reload() {
     }
     super::notch::notch_invalidate();
     super::livewall_host::sync();
+    super::daynight::look(true);
     log("settings: settings.ini reloaded");
 }
 

@@ -102,6 +102,7 @@ pub fn on_timer(id: i32) {
             }
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
+            super::daynight::look(false);
             super::widgets::widgets_on_status_tick();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
             {

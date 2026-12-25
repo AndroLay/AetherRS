@@ -5,6 +5,10 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
+- **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows classic*, *Top bar and dock*, and *Game*.
+- **Day and night**: light and dark, or a theme for each, by the clock or by the sun. Windows and its apps can follow.
+- **A theme with missing parts says so**: what is gone, what that changes, and what is used instead. Icons and pointers can be brought back.
 - **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.
 - **The last wallpaper you choose is the one you see**, also with Wallpaper Engine or Lively running: a picture chosen in Windows or AetherRS covers the live wallpaper, and choosing something in the wallpaper app brings it back.
 - **Long work in the background keeps its full speed**: printing, rendering, slicing, and backups are noticed by what they do, whatever the program is called. *Settings › Performance* has a list of apps that are never slowed down.
@@ -12,6 +16,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
 
 ### Fixed
+- **The notch can be turned on and off without a restart**, and without it notifications come as Windows' own banners where Windows shows them.
 - **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
 
 ## [0.6.1] - 2026-12-25 (beta)

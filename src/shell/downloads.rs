@@ -76,6 +76,10 @@ fn list(dir: &std::path::Path) -> Vec<Entry> {
 }
 
 pub fn start() {
+    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return; // the notch was switched off and on again
+    }
     let _ = std::thread::Builder::new().name("aether-downloads".into()).stack_size(256 * 1024).spawn(watch);
     if crate::reg::get_string(r"Software\Valve\Steam", "SteamPath").is_some() {
         let _ = std::thread::Builder::new().name("aether-steam".into()).stack_size(256 * 1024).spawn(watch_steam);

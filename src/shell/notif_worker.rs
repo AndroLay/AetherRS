@@ -684,7 +684,8 @@ pub fn start(msg: HWND) {
         let _ = std::thread::Builder::new().name("notif-history".into()).stack_size(256 * 1024).spawn(history_saver);
     }
     let on = super::core_c1::ini_int("shell", "notchnotif", 1) != 0;
-    let only = super::core_c1::ini_int("shell", "notchonly", 1) != 0;
+    // Without a notch Windows' own banners have to show them.
+    let only = super::core_c1::ini_int("shell", "notchonly", 1) != 0 && super::core_c1::ini_int("shell", "notch", 1) != 0;
     ENABLED.store(on, Ordering::SeqCst);
     ONLY.store(only && on, Ordering::SeqCst);
     if !on || !only {
