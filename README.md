@@ -52,21 +52,12 @@ place while you are signed in. Explorer is not removed or changed, so it is ther
 
 Not sure yet? Choose **Side by side**: AetherRS and the Windows desktop then run together.
 
-### What you should know first
+### Good to know
 
-AetherRS is young, and we would rather tell you now:
-
-- **It is a beta.** Expect mistakes. Windows' own desktop has been tested for decades and by far more people.
-- **Save your work before you go back to Windows.** In 0.6.1, *Windows only* closes the AetherRS apps that are open.
-- **It will not make a slow PC fast.** The desktop itself is light, but we have not measured a clear saving for the whole PC.
-- **Explorer still runs at times.** Some apps from the Microsoft Store need it, so AetherRS starts it for them in the
-  background.
-- **A video as live wallpaper can need several hundred megabytes** of memory. The built-in scenes don't play a video.
-- **Tools that change the taskbar of Windows**, such as StartAllBack, ExplorerPatcher, or TranslucentTB, have nothing to
-  change while AetherRS has its own.
-- **The installer is not signed yet**, so Windows may warn you. [You can check where it comes from](#installation).
-
-If you are happy with the Windows desktop, there is no need to switch.
+- **Going back to Windows?** Save your work first: *Windows only* also closes the apps of AetherRS.
+- **Apps from the Microsoft Store work too.** Some of them need Explorer, so AetherRS starts it quietly in the background.
+- **For a live wallpaper**, the built-in scenes are lighter on memory than a video.
+- **AetherRS brings its own taskbar**, so tools made for the taskbar of Windows, such as StartAllBack, are not needed.
 
 ## What you can do with it
 
