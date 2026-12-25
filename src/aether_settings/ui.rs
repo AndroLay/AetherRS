@@ -438,12 +438,46 @@ impl App {
         !self.search.trim().is_empty()
     }
 
+    /// True when the active search results include at least one row from page `id`.
+    fn search_has_page(&self, id: &str) -> bool {
+        self.searching()
+            && self
+                .entries
+                .iter()
+                .any(|e| matches!(e, Entry::Row(p, _) if self.pages.get(*p).is_some_and(|pg| pg.id == id)))
+    }
+
+    /// Lazily initialize page-backed state (gallery, themes, installed apps) when their rows
+    /// become visible through Search, matching normal page navigation.
+    fn sync_search_pages(&mut self) {
+        if !self.searching() {
+            return;
+        }
+        if self.search_has_page("background") && self.gallery.is_empty() && self.videos.is_empty() {
+            self.background_opened();
+        }
+        if self.search_has_page("themes") {
+            if let Some(p) = self.pages.iter().position(|p| p.id == "themes") {
+                if self.pages[p].items.is_empty() {
+                    self.themes_opened();
+                    self.entries = self.arranged();
+                }
+            }
+        }
+        if (self.search_has_page("installed") || self.search_has_page("updates"))
+            && crate::updates::installed::list().is_none()
+        {
+            crate::updates::installed::look();
+        }
+    }
+
     /// Rebuild the row list for the active page or the search results.
     fn rebuild(&mut self) {
         if self.searching() || self.pages[self.page].id == model::winlist::PAGE {
             model::winlist::start(self.h);
         }
         self.entries = self.arranged();
+        self.sync_search_pages();
         self.near_measure();
         self.measure();
         self.drop = None;
@@ -1451,6 +1485,12 @@ impl App {
 
     /// After writing settings.ini: apply live locally and notify the shell and all open AetherRS apps.
     fn changed(&mut self, what: &str) {
+        self.changed_from(None, what);
+    }
+
+    /// Like `changed()`, but also knows the owning page of the modified item (essential when
+    /// editing a setting from Search while `self.page` still points to another page).
+    fn changed_from(&mut self, source_page: Option<&str>, what: &str) {
         if let Some(ap) = self.store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
         }
@@ -1463,11 +1503,18 @@ impl App {
             crate::lang::title(self.h, "AetherRS");
             self.rebuild_keep_scroll();
         }
-        if self.pages[self.page].id == "installed" {
+        let active_id = self.pages[self.page].id;
+        let touch_installed = active_id == "installed" || source_page == Some("installed") || self.search_has_page("installed");
+        let touch_bg = active_id == "background" || source_page == Some("background") || self.search_has_page("background");
+        let touch_themes = active_id == "themes" || source_page == Some("themes") || self.search_has_page("themes");
+        if touch_installed {
             self.installed_changed();
         }
-        if self.pages[self.page].id == "background" {
+        if touch_bg {
             self.refresh_background(false);
+        }
+        if touch_themes {
+            self.themes_opened();
         }
         model::sync_apps_only_runtime(&self.store);
         self.shell_ok = model::notify_shell();
@@ -1521,6 +1568,7 @@ impl App {
         if self.store.req_ok(self.item(p, i)) && !self.confirmed(e, p, i, opt) {
             return;
         }
+        let target_page_id = self.pages[p].id;
         let was_on = self.switch_on(p, i);
         let mut bg_refresh: Option<bool> = None;
         // Ok(Some(text)) = saved; Ok(None) = unchanged; Err((text, ok)) = status only.
@@ -1601,6 +1649,10 @@ impl App {
                         let Some(file) = opt.and_then(|o| self.videos.get(o)).cloned() else { return };
                         let (said, ok) = (model::use_video(&file), file.is_file());
                         self.refresh_background(false);
+                        self.shell_ok = model::shell_running();
+                        if self.arranged() != self.entries {
+                            self.rebuild_keep_scroll();
+                        }
                         return self.set_status(said, ok);
                     }
                     Kind::Gallery => {
@@ -1613,6 +1665,10 @@ impl App {
                             self.refresh_background(true);
                         } else {
                             self.in_use = self.gallery.iter().position(|p| model::in_use(p));
+                        }
+                        self.shell_ok = model::shell_running();
+                        if self.arranged() != self.entries {
+                            self.rebuild_keep_scroll();
                         }
                         return self.set_status(said, ok);
                     }
@@ -1694,13 +1750,24 @@ impl App {
             self.refresh_background(forget_thumbs);
         }
         match res {
-            Ok(Some(s)) => self.changed(&s),
+            Ok(Some(s)) => self.changed_from(Some(target_page_id), &s),
             Ok(None) => {}
             Err((s, ok)) => {
                 self.store.clear_cache();
+                if ok && bg_refresh.is_none() && (target_page_id == "background" || self.search_has_page("background")) {
+                    self.refresh_background(false);
+                }
+                let dark = want_dark(&self.store);
+                if dark != self.dark {
+                    self.dark = dark;
+                    self.pal = palette(dark);
+                    apply_frame(self.h, dark, &self.pal);
+                }
                 self.shell_ok = model::shell_running();
                 if matches!(self.item(p, i).kind, Kind::SmartPreset | Kind::SmartModule(ModuleId::Shell)) {
                     self.rebuild();
+                } else if self.arranged() != self.entries {
+                    self.rebuild_keep_scroll();
                 }
                 self.set_status(s, ok);
             }
@@ -4892,10 +4959,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     crate::lang::title(h, "AetherRS");
                     a.rebuild_keep_scroll();
                 }
-                if a.pages[a.page].id == "background" {
+                if a.pages[a.page].id == "background" || a.search_has_page("background") {
                     a.refresh_background(false);
-                } else if a.pages[a.page].id == "themes" {
+                }
+                if a.pages[a.page].id == "themes" || a.search_has_page("themes") {
                     a.themes_opened();
+                }
+                if a.pages[a.page].id == "installed" || a.search_has_page("installed") {
+                    a.installed_changed();
+                }
+                if a.arranged() != a.entries {
+                    a.rebuild_keep_scroll();
                 }
                 a.shell_ok = model::shell_running();
             });

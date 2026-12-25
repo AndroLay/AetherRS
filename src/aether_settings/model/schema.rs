@@ -2026,3 +2026,39 @@ pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
                 .any(|alt| tokens.contains(&alt))
     })
 }
+
+#[cfg(test)]
+mod search_consistency_tests {
+    use super::*;
+
+    #[test]
+    fn search_background_and_language_resolve_to_owning_pages() {
+        let pages = pages();
+        let bg_hits: Vec<(&str, &str)> = pages
+            .iter()
+            .filter(|pg| !HUBS.iter().any(|h| h.id == pg.id))
+            .flat_map(|pg| pg.items.iter().filter(|it| matches(pg, it, "background")).map(move |it| (pg.id, it.title)))
+            .collect();
+        assert!(
+            bg_hits.iter().any(|(pid, title)| *pid == "background" && *title == "Background"),
+            "search('background') must include BackgroundType on page 'background'"
+        );
+        assert!(
+            bg_hits.iter().any(|(pid, title)| *pid == "background" && *title == "Solid color"),
+            "search('background') must include SolidBgColor on page 'background'"
+        );
+        assert!(
+            bg_hits.iter().any(|(pid, title)| *pid == "background" && *title == "Picture fit"),
+            "search('background') must include WallpaperFit on page 'background'"
+        );
+        let lang_hits: Vec<(&str, &str)> = pages
+            .iter()
+            .filter(|pg| !HUBS.iter().any(|h| h.id == pg.id))
+            .flat_map(|pg| pg.items.iter().filter(|it| matches(pg, it, "language")).map(move |it| (pg.id, it.title)))
+            .collect();
+        assert!(
+            lang_hits.iter().any(|(_, title)| *title == "Language"),
+            "search('language') must include the Language item"
+        );
+    }
+}

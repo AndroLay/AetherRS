@@ -127,6 +127,12 @@ fn diff_settings() -> SettingsDiff {
         rules: (u64, u64),
         win_wall: String,
         win_light: Option<u32>,
+        win_bg_type: Option<u32>,
+        win_wall_style: String,
+        win_wall_tile: String,
+        win_bg_color: String,
+        win_slide_interval: Option<u32>,
+        win_slide_shuffle: Option<u32>,
     }
     static LAST: SyncCell<RefCell<Prev>> = SyncCell::new(RefCell::new(Prev {
         lines: Vec::new(),
@@ -135,6 +141,12 @@ fn diff_settings() -> SettingsDiff {
         rules: (0, 0),
         win_wall: String::new(),
         win_light: None,
+        win_bg_type: None,
+        win_wall_style: String::new(),
+        win_wall_tile: String::new(),
+        win_bg_color: String::new(),
+        win_slide_interval: None,
+        win_slide_shuffle: None,
     }));
     // `[section] key=value` for every line, so the same key in two sections stays apart.
     let text = std::fs::read(INI.borrow().as_str()).unwrap_or_default();
@@ -157,6 +169,15 @@ fn diff_settings() -> SettingsDiff {
         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
         "AppsUseLightTheme",
     );
+    let win_bg_type = crate::reg::get_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers",
+        "BackgroundType",
+    );
+    let win_wall_style = crate::reg::get_string(r"Control Panel\Desktop", "WallpaperStyle").unwrap_or_default();
+    let win_wall_tile = crate::reg::get_string(r"Control Panel\Desktop", "TileWallpaper").unwrap_or_default();
+    let win_bg_color = crate::reg::get_string(r"Control Panel\Colors", "Background").unwrap_or_default();
+    let win_slide_interval = crate::reg::get_dword(r"Control Panel\Personalization\Desktop Slideshow", "Interval");
+    let win_slide_shuffle = crate::reg::get_dword(r"Control Panel\Personalization\Desktop Slideshow", "Shuffle");
 
     let mut prev = LAST.borrow_mut();
     let first = prev.lines.is_empty();
@@ -165,11 +186,24 @@ fn diff_settings() -> SettingsDiff {
     let c_changed = prev.calendars != c_stamp;
     let r_changed = prev.rules != r_stamp;
     prev.rules = r_stamp;
-    let ext_changed = prev.win_wall != win_wall || prev.win_light != win_light;
+    let ext_changed = prev.win_wall != win_wall
+        || prev.win_light != win_light
+        || prev.win_bg_type != win_bg_type
+        || prev.win_wall_style != win_wall_style
+        || prev.win_wall_tile != win_wall_tile
+        || prev.win_bg_color != win_bg_color
+        || prev.win_slide_interval != win_slide_interval
+        || prev.win_slide_shuffle != win_slide_shuffle;
     prev.widgets = w_stamp;
     prev.calendars = c_stamp;
     prev.win_wall = win_wall;
     prev.win_light = win_light;
+    prev.win_bg_type = win_bg_type;
+    prev.win_wall_style = win_wall_style;
+    prev.win_wall_tile = win_wall_tile;
+    prev.win_bg_color = win_bg_color;
+    prev.win_slide_interval = win_slide_interval;
+    prev.win_slide_shuffle = win_slide_shuffle;
     drop(prev);
 
     if first || now.is_empty() || ext_changed {
