@@ -263,14 +263,25 @@ fn nt_target(st: i32) -> NtGeo {
             let sw = cx as f32 - sf(32.0);
             let notif_exp = !NT_SET.get() && NT_TAB.get() == NTT_NOTIF && NT_NOTIF_EXPANDED.get() != 0;
             let cards = nt_cards();
-            let want_w = sf((24.0 + 10.0 * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()).clamp(LEAST_W, NT_OPEN_W));
+            let pad = super::state::NOTCH_PAD.get().clamp(8, 24) as f32;
+            let gap = super::state::NOTCH_GAP.get().clamp(6, 20) as f32;
+            let w_scale = super::state::NOTCH_WIDTH.get().clamp(75, 125) as f32 / 100.0;
+            let h_scale = super::state::NOTCH_HEIGHT.get().clamp(80, 130) as f32 / 100.0;
+            let base_w = (2.0 * pad + gap * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()) * w_scale;
+            let want_w = sf(base_w.clamp(LEAST_W * 0.80, NT_OPEN_W * 1.25));
             // Without the line for notes the main page is as much lower.
             let low = !NT_SET.get() && NT_TAB.get() == NTT_HOME && !nt_note_visible();
-            let want_h = if notif_exp { sf(392.0) } else if low { sf(276.0) } else { sf(320.0) };
+            let base_h = if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 };
+            let want_h = sf((base_h * h_scale).clamp(220.0, 520.0));
             let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
-            g.rad = sf(26.0);
+            let custom_rad = super::state::NOTCH_CORNERS.get();
+            g.rad = if super::state::NOTCH_SHAPE.get() == 2 {
+                sf(custom_rad as f32)
+            } else {
+                sf((26.0 * (custom_rad.clamp(0, 32) as f32 / 16.0).clamp(0.35, 1.4)).clamp(6.0, 36.0))
+            };
             g.e = 1.0;
         }
         _ => {}
@@ -286,7 +297,11 @@ fn nt_target(st: i32) -> NtGeo {
 // settles back), giving a spring feel without extra frames.
 fn nt_ease(t: f32) -> f32 {
     let u = t - 1.0;
-    if NT_GROW.get() {
+    let anim = super::state::NOTCH_ANIM.get();
+    if anim == 3 {
+        return 1.0;
+    }
+    if NT_GROW.get() && anim == 0 {
         let c = 0.9f32;
         return 1.0 + (c + 1.0) * u * u * u + c * u * u;
     }
@@ -430,7 +445,14 @@ fn nt_tick() {
         let _ = QueryPerformanceCounter(&mut now);
         let _ = QueryPerformanceFrequency(&mut fq);
     }
-    let base_dur = (if NT_GROW.get() { NT_GROW_MS } else { NT_ANIM_MS }) as f32;
+    let anim = super::state::NOTCH_ANIM.get();
+    let base_dur = if anim == 3 {
+        1.0
+    } else if anim == 2 {
+        (if NT_GROW.get() { NT_GROW_MS } else { NT_ANIM_MS }) as f32 * 0.55
+    } else {
+        (if NT_GROW.get() { NT_GROW_MS } else { NT_ANIM_MS }) as f32
+    };
     let dur = aether_core::anim::scale_ms(base_dur).max(1.0) as f64;
     let t = ((now - NT_T0.get()) as f64 * 1000.0 / fq as f64 / dur) as f32;
     let done = t >= 1.0;

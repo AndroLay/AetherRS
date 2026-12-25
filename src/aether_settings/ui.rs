@@ -1091,6 +1091,122 @@ impl App {
                     }
                 }
             }
+            model::Act::NotchEditEnter => {
+                model::notch_editor::begin_edit(&self.store);
+                let _ = model::notch_editor::trigger_live_preview();
+                if let Some(p) = self.pages.iter().position(|p| p.id == "notch_edit") {
+                    self.set_page(p);
+                }
+                self.set_status("Notch Edit Mode active (click Apply to save or Cancel to restore)".into(), true);
+            }
+            model::Act::NotchEditApply => {
+                model::notch_editor::apply_edit();
+                self.changed("Notch configuration saved");
+                if let Some(p) = self.pages.iter().position(|p| p.id == "notch") {
+                    self.set_page(p);
+                }
+            }
+            model::Act::NotchEditCancel => {
+                let reverted = model::notch_editor::discard_edit(&self.store);
+                self.store.clear_cache();
+                if reverted {
+                    self.changed("Preview cancelled — previous Notch configuration restored");
+                } else {
+                    self.set_status("No unsaved Notch preview changes to cancel".into(), true);
+                }
+                if let Some(p) = self.pages.iter().position(|p| p.id == "notch") {
+                    self.set_page(p);
+                }
+            }
+            model::Act::NotchPageReorder => {
+                let order = model::notch_editor::page_order(&self.store);
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                for (idx, id) in order.iter().enumerate() {
+                    let lbl = model::notch_editor::PAGE_IDS.iter().find(|(k, _)| k == id).map_or(id.as_str(), |(_, l)| *l);
+                    let up = crate::wide::to_wide_z(&format!("Move '{lbl}' earlier"));
+                    let dn = crate::wide::to_wide_z(&format!("Move '{lbl}' later"));
+                    if idx > 0 {
+                        let _ = unsafe { AppendMenuW(menu, MF_STRING, 100 + idx, crate::wide::pcw(&up)) };
+                    }
+                    if idx + 1 < order.len() {
+                        let _ = unsafe { AppendMenuW(menu, MF_STRING, 200 + idx, crate::wide::pcw(&dn)) };
+                    }
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                let _ = unsafe { DestroyMenu(menu) };
+                if cmd >= 100 && cmd < 100 + order.len() {
+                    let id = &order[cmd - 100];
+                    if model::notch_editor::move_page(&self.store, id, -1).is_some() {
+                        self.changed("Moved Notch page earlier");
+                    }
+                } else if cmd >= 200 && cmd < 200 + order.len() {
+                    let id = &order[cmd - 200];
+                    if model::notch_editor::move_page(&self.store, id, 1).is_some() {
+                        self.changed("Moved Notch page later");
+                    }
+                }
+            }
+            model::Act::NotchPageRename => {
+                let names = model::notch_editor::parse_page_names(&self.store.get("shell", "notchpage_names").unwrap_or_default());
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                for (idx, &(id, def)) in model::notch_editor::PAGE_IDS.iter().enumerate() {
+                    let cur = names.get(id).map(String::as_str).unwrap_or(def);
+                    let w = crate::wide::to_wide_z(cur);
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING, 1 + idx, crate::wide::pcw(&w)) };
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                let _ = unsafe { DestroyMenu(menu) };
+                if let Some(&(id, def)) = cmd.checked_sub(1).and_then(|i| model::notch_editor::PAGE_IDS.get(i)) {
+                    let cur = names.get(id).map(String::as_str).unwrap_or(def);
+                    if let Some(new_name) = crate::app_frame::prompt_text(
+                        self.h,
+                        "Rename Notch page",
+                        "Enter a new tab label (leave empty to restore default):",
+                        cur,
+                    ) {
+                        if model::notch_editor::rename_page(&self.store, id, &new_name) {
+                            self.changed("Updated Notch page name");
+                        }
+                    }
+                }
+            }
+            model::Act::NotchPageAdd | model::Act::NotchPageRemove => {
+                let want_enable = a == model::Act::NotchPageAdd;
+                let candidates: Vec<(&str, &str)> = model::notch_editor::PAGE_IDS
+                    .iter()
+                    .copied()
+                    .filter(|(id, _)| {
+                        let on = self.store.get("shell", &format!("npage_{id}")).map_or(true, |v| v.trim() != "0");
+                        if want_enable { !on } else { on }
+                    })
+                    .collect();
+                if candidates.is_empty() {
+                    self.set_status(
+                        if want_enable { "All Notch pages are already enabled".into() } else { "No removable Notch pages left".into() },
+                        true,
+                    );
+                    return;
+                }
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                for (idx, &(_, lbl)) in candidates.iter().enumerate() {
+                    let w = crate::wide::to_wide_z(lbl);
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING, 1 + idx, crate::wide::pcw(&w)) };
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                let _ = unsafe { DestroyMenu(menu) };
+                if let Some(&(id, lbl)) = cmd.checked_sub(1).and_then(|i| candidates.get(i)) {
+                    let val = if want_enable { "1" } else { "0" };
+                    if self.store.set("shell", &format!("npage_{id}"), Some(val)) {
+                        self.changed(&format!("{lbl}: {}", if want_enable { "added" } else { "removed" }));
+                    }
+                }
+            }
             model::Act::NotifSoundPick => {
                 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
                 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -1501,7 +1617,10 @@ impl App {
                 crate::gamebar::refresh_async();
                 model::perf_stats::refresh_async();
             }
-            "storage" => {
+            "notch_edit" => {
+            model::notch_editor::begin_edit(&self.store);
+        }
+        "storage" => {
                 model::storage::ensure_drives();
                 if !model::storage::snapshot().scanned {
                     model::storage::scan_async();
@@ -1798,7 +1917,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3568,6 +3687,10 @@ impl App {
                     it.desc.to_string()
                 }
             },
+            Kind::Action(model::Act::NotchPageReorder) => model::notch_editor::pages_summary(&self.store),
+            Kind::Action(model::Act::NotchEditCancel) if model::notch_editor::is_editing() => {
+                "Preview snapshot active — restores your previous Notch configuration safely".into()
+            }
             Kind::Action(model::Act::NotifSoundPick) => {
                 let p = self.store.get("shell", "notifsound_custom").unwrap_or_default();
                 let trimmed = p.trim();

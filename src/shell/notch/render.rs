@@ -1664,13 +1664,19 @@ fn notch_render() {
     let m = (sf(NT_SHADOW) * g.e).max(ear); // shadow room, only while open
     let mon = super::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
-    let shape_x = mon.left as f32 + (sw as f32 - g.w) * 0.5;
+    let align_margin = sf(16.0);
+    let shape_x = match super::state::NOTCH_ALIGN.get() {
+        1 => mon.left as f32 + align_margin,
+        2 => (mon.right as f32 - g.w - align_margin).max(mon.left as f32 + align_margin),
+        _ => mon.left as f32 + (sw as f32 - g.w) * 0.5,
+    };
     let split = MODE.get() == super::state::MODE_SPLIT;
+    let top_off = s(super::state::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) as f32;
     // Below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
     let shape_y = match (hangs, split) {
         (true, true) => mon.top as f32,
         (true, false) => (mon.top + super::core_c2::reserved().0) as f32,
-        _ => (mon.top + super::core_c2::reserved().0) as f32 + s(NT_TOP as f32) as f32,
+        _ => (mon.top + super::core_c2::reserved().0) as f32 + top_off,
     };
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
@@ -1702,12 +1708,13 @@ fn notch_render() {
         rt.SetTransform(&o);
     }
     mica_begin(h, &wr);
-    if g.e > 0.01 {
+    let shadow_k = (super::state::NOTCH_SHADOW.get().clamp(0, 100) as f32) / 100.0;
+    if g.e > 0.01 && shadow_k > 0.01 {
         // shadow: 8 layers when idle, 4 layers (2x spacing, 2x alpha) while animating = half the pixel fill
         let n: i32 = if NT_T.get() < 1.0 { 4 } else { 8 };
         for i in 0..n {
             let e = sf((i * 16 / n) as f32);
-            fill_rr(-e, -e + sf(5.0), g.w + e, g.h + e + sf(5.0), g.rad + e, p.shadow, 0.56 / n as f32 * g.e);
+            fill_rr(-e, -e + sf(5.0), g.w + e, g.h + e + sf(5.0), g.rad + e, p.shadow, 0.56 * shadow_k / n as f32 * g.e);
         }
     }
     let style = super::state::NOTCH_STYLE.get();
@@ -1740,16 +1747,25 @@ fn notch_render() {
             c
         }
     };
+    let border_col = match super::state::NOTCH_BORDER.get() {
+        0 => rgba(0, 0, 0, 0.0),
+        2 => p.accent_line,
+        _ => p.line,
+    };
     if hangs {
-        nt_hanging(&rt, g.w, g.h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, bg_col, p.line);
+        nt_hanging(&rt, g.w, g.h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, bg_col, border_col);
     } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
-        bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &p.line, 1.0);
+        bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
     } else {
         bg_col.a = bg_col.a.clamp(0.25, 1.0);
         surface(0.0, 0.0, g.w, g.h, g.rad, bg_col);
+        if super::state::NOTCH_BORDER.get() == 2 {
+            let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
+            bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+        }
     }
     let k = nt_k();
     nt_hit(0.0, 0.0, g.w / k, g.h / k, NI_BODY);

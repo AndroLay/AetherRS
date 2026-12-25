@@ -416,6 +416,15 @@ pub enum Act {
     NotifSoundPlay,
     NotifSoundStop,
     NotifSoundReset,
+    /// Notch / Island Visual Editor mode & page management (`model::notch_editor`).
+    NotchEditEnter,
+    NotchEditApply,
+    NotchEditCancel,
+    NotchPreview,
+    NotchPageReorder,
+    NotchPageRename,
+    NotchPageAdd,
+    NotchPageRemove,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -684,7 +693,7 @@ pub const HUBS: [Hub; 3] = [
         tint: (168, 85, 247),
         title: "Personalization",
         subtitle: "Background, themes, colors, Start, taskbar, notch, and widgets",
-        pages: &["background", "themes", "appearance", "search", "dock", "notch", "widgets", "calendar", "workspaces", "addons"],
+        pages: &["background", "themes", "appearance", "search", "dock", "notch", "notch_edit", "widgets", "calendar", "workspaces", "addons"],
     },
     Hub {
         id: "programs",
@@ -1127,6 +1136,8 @@ fn all_pages() -> Vec<Page> {
             title: "Notch / Island",
             subtitle: "Media, notifications, visual style, and status at the top of the screen",
             items: vec![
+                act(Act::NotchEditEnter, "Edit Notch / Island", "Enter Notch Edit Mode with live preview, geometry, border, shadow, animation, and page manager").i('\u{E70F}').g("Visual editor"),
+                act(Act::NotchPreview, "Live preview on screen", "Open or toggle the live Notch preview without overwriting saved settings").i('\u{E890}').g("Visual editor"),
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
                 t("shell", "notchhud", "Volume, brightness, and battery", "Show it for a moment when they change", true).i('\u{E767}').g("General"),
                 item("shell", "hudstyle", "How volume and brightness look", "In the notch, or in a place of their own. Without a notch they always have their own", Kind::Choice {
@@ -1244,6 +1255,76 @@ fn all_pages() -> Vec<Page> {
                 notch(item("shell", "notchfsgame", "During full-screen games", "What the notch may still show", Kind::Choice { def: "1", opts: FS_OPTS }))
                     .i('\u{E7FC}')
                     .g("Full screen"),
+            ],
+        },
+        Page {
+            id: "notch_edit",
+            icon: '\u{E70F}',
+            tint: (124, 92, 246),
+            section: 1,
+            title: "Notch / Island Edit Mode",
+            subtitle: "Live preview editor for shape, size, alignment, corners, border, shadow, animation, widgets, and pages",
+            items: vec![
+                act(Act::NotchPreview, "Live preview on screen", "Show or hide the live Notch preview while editing").i('\u{E890}').g("Edit session"),
+                act(Act::NotchEditApply, "Apply & save changes", "Commit your current Notch layout and style changes").i('\u{E73E}').g("Edit session"),
+                act(Act::NotchEditCancel, "Cancel & restore previous config", "Discard all preview changes and restore your active Notch configuration").i('\u{E711}').g("Edit session"),
+                notch(item("shell", "notchshape", "Shape", "Island floats below the edge, Notch hangs from it, Rectangle uses custom corners", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Island"), ("1", "Notch"), ("2", "Rectangle")],
+                }))
+                .i('\u{E744}')
+                .g("Geometry & placement"),
+                notch(item("shell", "notchsize", "Overall scale", "Scales all content inside the notch", Kind::Slider { def: 90, min: 70, max: 120, unit: "%" })).i('\u{E740}').g("Geometry & placement"),
+                notch(item("shell", "notchwidth", "Width", "Horizontal width of the expanded notch", Kind::Slider { def: 100, min: 75, max: 125, unit: "%" })).i('\u{E76F}').g("Geometry & placement"),
+                notch(item("shell", "notchheight", "Height", "Vertical height of the expanded notch", Kind::Slider { def: 100, min: 80, max: 130, unit: "%" })).i('\u{E74A}').g("Geometry & placement"),
+                notch(item("shell", "notchalign", "Alignment", "Horizontal anchor along the top edge", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Center"), ("1", "Left"), ("2", "Right")],
+                }))
+                .i('\u{E8E4}')
+                .g("Geometry & placement"),
+                notch(item("shell", "notchtop", "Top margin", "Vertical offset from the top screen edge (Island shape)", Kind::Slider { def: 8, min: 0, max: 24, unit: " px" })).i('\u{E74A}').g("Geometry & placement"),
+                notch(item("shell", "notchcorners", "Corner radius", "0 is square, higher values are rounder", Kind::Slider { def: 16, min: 0, max: 32, unit: " px" })).i('\u{E8D7}').g("Geometry & placement"),
+                notch(item("shell", "notchpad", "Padding", "Inner padding around notch cards", Kind::Slider { def: 12, min: 8, max: 24, unit: " px" })).i('\u{E8AB}').g("Geometry & placement"),
+                notch(item("shell", "notchgap", "Spacing", "Gap between cards inside the notch", Kind::Slider { def: 10, min: 6, max: 20, unit: " px" })).i('\u{E8AB}').g("Geometry & placement"),
+                notch(item("shell", "notchstyle", "Background", "How the notch surface looks", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent color"), ("4", "Custom color")],
+                }))
+                .i('\u{E790}')
+                .g("Surface, border & motion"),
+                act(Act::NotchColor, "Custom background color", "Pick any color for the notch background").i('\u{E790}').g("Surface, border & motion"),
+                act(Act::NotchAccent, "Custom accent color", "Pick any accent color for notch buttons and progress").i('\u{EF3C}').g("Surface, border & motion"),
+                notch(item("shell", "notchopacity", "Transparency / opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" })).i('\u{EB42}').g("Surface, border & motion"),
+                notch(item("shell", "notchborder", "Border", "Outline drawn around the notch edge", Kind::Choice {
+                    def: "1",
+                    opts: &[("0", "Off"), ("1", "Subtle"), ("2", "Accent")],
+                }))
+                .i('\u{E8D7}')
+                .g("Surface, border & motion"),
+                notch(item("shell", "notchshadow", "Shadow strength", "Depth shadow behind the expanded notch", Kind::Slider { def: 100, min: 0, max: 100, unit: "%" })).i('\u{E706}').g("Surface, border & motion"),
+                notch(item("shell", "notchanim", "Animation style", "Motion feel when expanding or collapsing", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Spring"), ("1", "Smooth"), ("2", "Fast"), ("3", "None")],
+                }))
+                .i('\u{E8B1}')
+                .g("Surface, border & motion"),
+                notch(item("shell", "notchfont", "Typography scale", "Text size scaling inside notch cards", Kind::Slider { def: 100, min: 85, max: 115, unit: "%" })).i('\u{E8D2}').g("Typography & icons"),
+                notch(item("shell", "notchicons", "Icon size", "Icon density inside the notch bar and cards", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Default"), ("1", "Compact"), ("2", "Large")],
+                }))
+                .i('\u{E8A3}')
+                .g("Typography & icons"),
+                notch(t("shell", "ncard_clock", "Clock & greeting widget", "Show time and greeting on the main page", true)).i('\u{E823}').g("Widget placement"),
+                notch(t("shell", "ncard_media", "Music widget", "Show media playback and lyrics", true)).i('\u{E8D6}').g("Widget placement"),
+                notch(t("shell", "ncard_timer", "Focus timer widget", "Show Pomodoro focus timer card", true)).i('\u{E916}').g("Widget placement"),
+                notch(t("shell", "ncard_system", "System widget", "Show CPU, RAM, network, and volume controls", true)).i('\u{E950}').g("Widget placement"),
+                notch(t("shell", "notchnote", "Quick note bar", "Show single-line quick note input", true)).i('\u{E70B}').g("Widget placement"),
+                act(Act::NotchPageReorder, "Reorder pages", "Move a notch page earlier or later in the tab bar").i('\u{E8CB}').g("Page management"),
+                act(Act::NotchPageRename, "Rename a page", "Set a custom label for any notch page").i('\u{E8AC}').g("Page management"),
+                act(Act::NotchPageAdd, "Add / enable a page", "Restore a hidden page into the notch tab bar").i('\u{E710}').g("Page management"),
+                act(Act::NotchPageRemove, "Remove / hide a page", "Remove an enabled page from the notch tab bar").i('\u{E74D}').g("Page management"),
             ],
         },
         Page {

@@ -417,6 +417,20 @@ pub static NOTCH_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static NOTCH_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(84));
 /// Notch custom RGB color (0xRRGGBB).
 pub static NOTCH_COLOR: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0x141828));
+/// Notch Visual Editor geometry & styling controls.
+pub static NOTCH_WIDTH: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+pub static NOTCH_HEIGHT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+pub static NOTCH_ALIGN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // 0=Center, 1=Left, 2=Right
+pub static NOTCH_TOP_OFFSET: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(8));
+pub static NOTCH_PAD: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(12));
+pub static NOTCH_GAP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(10));
+pub static NOTCH_BORDER: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1)); // 0=Off, 1=Subtle, 2=Accent
+pub static NOTCH_SHADOW: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+pub static NOTCH_ANIM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0)); // 0=Spring, 1=Smooth, 2=Fast, 3=None
+pub static NOTCH_FONT_SCALE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+pub static NOTCH_ICON_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+pub static NOTCH_PAGE_NAMES: SyncCell<RefCell<std::collections::BTreeMap<String, String>>> =
+    SyncCell::new(RefCell::new(std::collections::BTreeMap::new()));
 /// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
 pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar opacity percentage (0..=100).

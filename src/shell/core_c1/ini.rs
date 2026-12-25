@@ -373,7 +373,23 @@ pub fn load_settings() {
     super::state::NOTCH_NOTE_ROW.set(ini_int("shell", "notchnote", 1) != 0);
     super::notch::pages_load();
     super::state::NOTCH_SHAPE.set(ini_int("shell", "notchshape", 0).clamp(0, 2));
-    super::state::NOTCH_CORNERS.set(ini_int("shell", "notchcorners", 8).clamp(0, 24));
+    super::state::NOTCH_CORNERS.set(ini_int("shell", "notchcorners", 8).clamp(0, 32));
+    super::state::NOTCH_WIDTH.set(ini_int("shell", "notchwidth", 100).clamp(75, 125));
+    super::state::NOTCH_HEIGHT.set(ini_int("shell", "notchheight", 100).clamp(80, 130));
+    super::state::NOTCH_ALIGN.set(ini_int("shell", "notchalign", 0).clamp(0, 2));
+    super::state::NOTCH_TOP_OFFSET.set(ini_int("shell", "notchtop", 8).clamp(0, 24));
+    super::state::NOTCH_PAD.set(ini_int("shell", "notchpad", 12).clamp(8, 24));
+    super::state::NOTCH_GAP.set(ini_int("shell", "notchgap", 10).clamp(6, 20));
+    super::state::NOTCH_BORDER.set(ini_int("shell", "notchborder", 1).clamp(0, 2));
+    super::state::NOTCH_SHADOW.set(ini_int("shell", "notchshadow", 100).clamp(0, 100));
+    super::state::NOTCH_ANIM.set(ini_int("shell", "notchanim", 0).clamp(0, 3));
+    super::state::NOTCH_FONT_SCALE.set(ini_int("shell", "notchfont", 100).clamp(85, 115));
+    super::state::NOTCH_ICON_STYLE.set(ini_int("shell", "notchicons", 0).clamp(0, 2));
+    {
+        let raw_names = ini_string("shell", "notchpage_names", "", 512);
+        *super::state::NOTCH_PAGE_NAMES.borrow_mut() =
+            crate::aether_settings::model::notch_editor::parse_page_names(&raw_names).into_iter().collect();
+    }
     super::state::NOTCH_ACCENT.set(u32::from_str_radix(ini_string("shell", "notchaccent", "", 16).trim(), 16).map_or(u32::MAX, |v| v & 0x00FF_FFFF));
     super::state::NOTCH_STYLE.set(ini_int("shell", "notchstyle", 0).clamp(0, 4));
     super::state::NOTCH_OPACITY.set(ini_int("shell", "notchopacity", 84).clamp(20, 100));

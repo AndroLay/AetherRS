@@ -563,7 +563,24 @@ pub fn run_action(a: Act) -> String {
             super::storage::scan_async();
             "Refreshing storage category breakdown\u{2026}".into()
         }
-        Act::StorageOverview(_) | Act::StorageClean | Act::NotifSoundPick | Act::NotifSoundReset => String::new(),
+        Act::StorageOverview(_)
+        | Act::StorageClean
+        | Act::NotifSoundPick
+        | Act::NotifSoundReset
+        | Act::NotchEditEnter
+        | Act::NotchEditApply
+        | Act::NotchEditCancel
+        | Act::NotchPageReorder
+        | Act::NotchPageRename
+        | Act::NotchPageAdd
+        | Act::NotchPageRemove => String::new(),
+        Act::NotchPreview => {
+            if super::notch_editor::trigger_live_preview() {
+                "Toggled live Notch preview on screen".into()
+            } else {
+                "Start AetherRS shell to see the live Notch preview on screen".into()
+            }
+        }
         Act::NotifSoundPlay => {
             let store = Store::new();
             let muted = store.get("shell", "notifsound").is_some_and(|v| v.trim() == "0");

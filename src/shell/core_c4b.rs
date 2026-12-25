@@ -1104,6 +1104,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
             return LRESULT(1);
         }
+        if wp.0 == 0x4E50 {
+            super::notch::notch_ensure();
+            super::notch::notch_hotkey();
+            return LRESULT(1);
+        }
         if wp.0 == 0x4358 {
             super::cal_sync::sign_out_all();
             return LRESULT(1);
