@@ -699,9 +699,10 @@ fn nt_sound(what: &str) -> bool {
     !crate::shell::qs_ops::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
 }
 
-fn play_notif_sound() {
+fn play_notif_sound(app: &str, title: &str) {
+    use super::core_c1::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
-    if super::core_c1::ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
+    if ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
         return;
     }
     // Respect fullscreen games / presentation / busy Focus Assist state.
@@ -718,29 +719,21 @@ fn play_notif_sound() {
         return;
     }
     LAST_CHIME.store(now, Ordering::Relaxed);
-    if nt_sound("note") {
+    let cat = crate::tones::classify_notif_category(app, title);
+    let key = match cat {
+        "msg" => "notifsound_msg",
+        "mail" => "notifsound_mail",
+        "alert" => "notifsound_alert",
+        _ => "notifsound_general",
+    };
+    let theme = ini_string("shell", "sounds", "windows", 16);
+    let choice = ini_string("shell", key, "default", 32);
+    let custom = ini_string("shell", "notifsound_custom", "", 520);
+    let vol = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
+    if crate::tones::play_notification(&choice, &custom, &theme, cat, vol, false) || choice == "none" || theme == "none" {
         return;
     }
-
-    #[link(name = "winmm")]
-    extern "system" {
-        fn PlaySoundW(pszSound: *const u16, hmod: *mut core::ffi::c_void, fdwSound: u32) -> i32;
-    }
-    const SND_ASYNC: u32 = 0x0001;
-    const SND_NODEFAULT: u32 = 0x0002;
-    const SND_ALIAS: u32 = 0x0001_0000;
-    const SND_FILENAME: u32 = 0x0002_0000;
-
-    let alias = crate::wide::to_wide_z("Notification.Default");
-    let ok = unsafe { PlaySoundW(alias.as_ptr(), std::ptr::null_mut(), SND_ALIAS | SND_ASYNC | SND_NODEFAULT) } != 0;
-    if !ok {
-        let wav = crate::wide::to_wide_z(r"C:\Windows\Media\Windows Notify System Generic.wav");
-        let ok2 =
-            unsafe { PlaySoundW(wav.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT) } != 0;
-        if !ok2 {
-            let _ = unsafe { MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
-        }
-    }
+    let _ = unsafe { MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
 }
 
 fn nt_notif_show(n: NtNotif) {
@@ -751,7 +744,7 @@ fn nt_notif_show(n: NtNotif) {
 
 /// New Windows notification. Goes into history; plays notification chime; shown as a card in the island.
 pub fn notch_notify(n: NtNotif) {
-    play_notif_sound();
+    play_notif_sound(&n.app, &n.title);
     notch_show_notif(n);
 }
 

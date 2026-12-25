@@ -411,6 +411,11 @@ pub enum Act {
     StorageToggle(&'static str),
     StorageClean,
     StorageOverview(u8),
+    /// Notification sound controls: pick custom WAV, play non-overlapping preview, stop preview, reset defaults.
+    NotifSoundPick,
+    NotifSoundPlay,
+    NotifSoundStop,
+    NotifSoundReset,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1213,8 +1218,17 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{EB42}')
                 .g("Notifications"),
-                item("shell", "sounds", "Sounds", "For notifications, the charger, and a low battery", Kind::Choice { def: "windows", opts: &crate::tones::THEMES }).i('\u{E767}').g("Notifications"),
-                item("shell", "soundvol", "Loudness of the sounds", "Of those that are not from Windows", Kind::Slider { def: 60, min: 0, max: 100, unit: "%" }).i('\u{E995}').g("Notifications").req("shell", "sounds", "!windows", "windows"),
+                t("shell", "notifsound", "Notification sounds", "Turn off to mute all notification alert sounds", true).i('\u{E767}').g("Notification sounds"),
+                item("shell", "soundvol", "Notification volume", "Adjust alert loudness (0–100%) without changing system volume", Kind::Slider { def: 60, min: 0, max: 100, unit: "%" }).i('\u{E995}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                item("shell", "sounds", "Sound theme", "Default chime style for notifications, charger, and low battery", Kind::Choice { def: "windows", opts: &crate::tones::THEMES }).i('\u{E767}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                item("shell", "notifsound_general", "General notifications", "Sound for standard desktop alerts", Kind::Choice { def: "default", opts: &crate::tones::NOTIF_SOUNDS }).i('\u{EA8F}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                item("shell", "notifsound_msg", "Messages & chat", "Sound for chat and messaging apps", Kind::Choice { def: "default", opts: &crate::tones::NOTIF_SOUNDS }).i('\u{E8BD}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                item("shell", "notifsound_mail", "Mail & calendar", "Sound for emails, reminders, and calendar events", Kind::Choice { def: "default", opts: &crate::tones::NOTIF_SOUNDS }).i('\u{E715}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                item("shell", "notifsound_alert", "Downloads & alerts", "Sound for completed downloads, updates, and system alerts", Kind::Choice { def: "default", opts: &crate::tones::NOTIF_SOUNDS }).i('\u{E896}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                act(Act::NotifSoundPick, "Custom audio file (.wav)", "Choose a WAV audio file for notifications").i('\u{E8D6}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
+                act(Act::NotifSoundPlay, "Play preview", "Test the current notification sound at this volume without changing system volume").i('\u{E768}').g("Notification sounds"),
+                act(Act::NotifSoundStop, "Stop preview", "Immediately stop any playing notification sound preview").i('\u{E71A}').g("Notification sounds"),
+                act(Act::NotifSoundReset, "Reset notification sounds", "Restore default theme, 60% volume, unmuted state, and category sounds").i('\u{E72C}').g("Notification sounds"),
                 t("shell", "quiet", "Do not disturb at certain times", "No notifications and no sound then. They wait behind the clock", false).i('\u{E708}').g("Notifications"),
                 item("shell", "quietfrom", "From", "", Kind::Choice { def: "22:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
                 item("shell", "quietto", "Until", "", Kind::Choice { def: "07:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),

@@ -563,7 +563,32 @@ pub fn run_action(a: Act) -> String {
             super::storage::scan_async();
             "Refreshing storage category breakdown\u{2026}".into()
         }
-        Act::StorageOverview(_) | Act::StorageClean => String::new(),
+        Act::StorageOverview(_) | Act::StorageClean | Act::NotifSoundPick | Act::NotifSoundReset => String::new(),
+        Act::NotifSoundPlay => {
+            let store = Store::new();
+            let muted = store.get("shell", "notifsound").is_some_and(|v| v.trim() == "0");
+            let vol = store
+                .get("shell", "soundvol")
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(60)
+                .min(100);
+            let theme = store.get("shell", "sounds").unwrap_or_else(|| "windows".into());
+            let choice = store.get("shell", "notifsound_general").unwrap_or_else(|| "default".into());
+            let custom = store.get("shell", "notifsound_custom").unwrap_or_default();
+            if muted {
+                "Notification sounds are muted".into()
+            } else if vol == 0 {
+                "Notification volume is 0%".into()
+            } else if crate::tones::play_notification(&choice, &custom, &theme, "note", vol, false) {
+                format!("Playing notification preview ({vol}%)")
+            } else {
+                "Notification sound is set to muted".into()
+            }
+        }
+        Act::NotifSoundStop => {
+            crate::tones::stop();
+            "Stopped sound preview".into()
+        }
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,

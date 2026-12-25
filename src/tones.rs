@@ -54,6 +54,9 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
             };
             let hz: &[f32] = match what {
                 "note" => &[784.0, 1174.7],
+                "msg" => &[659.3, 987.8, 1318.5],
+                "mail" => &[587.3, 880.0, 1174.7],
+                "alert" => &[880.0, 659.3, 880.0],
                 "in" => &[523.3, 784.0],
                 "out" => &[784.0, 523.3],
                 "low" => &[440.0, 440.0, 349.2],
@@ -66,6 +69,90 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
 
 /// Sounds of the desktop: value of `[shell] sounds`, and text in Settings.
 pub const THEMES: [(&str, &str); 5] = [("windows", "As in Windows"), ("glass", "Glass"), ("wood", "Wood"), ("soft", "Soft"), ("none", "No sound")];
+
+/// Per-category notification sound options (`[shell] notifsound_<cat>`).
+pub const NOTIF_SOUNDS: [(&str, &str); 9] = [
+    ("default", "Follow theme"),
+    ("windows", "Windows default"),
+    ("glass-note", "Glass chime"),
+    ("wood-note", "Wood tap"),
+    ("soft-note", "Soft ping"),
+    ("chime", "Bright chime"),
+    ("bell", "Crystal bell"),
+    ("marimba", "Marimba"),
+    ("none", "Muted"),
+];
+
+/// Classify an incoming notification into one of the customizable sound categories.
+pub fn classify_notif_category(app: &str, title: &str) -> &'static str {
+    let hay = format!("{} {}", app.to_ascii_lowercase(), title.to_ascii_lowercase());
+    if ["whatsapp", "telegram", "discord", "slack", "teams", "signal", "messenger", "chat", "message"]
+        .iter()
+        .any(|k| hay.contains(k))
+    {
+        "msg"
+    } else if ["mail", "outlook", "thunderbird", "gmail", "calendar", "event", "reminder"]
+        .iter()
+        .any(|k| hay.contains(k))
+    {
+        "mail"
+    } else if ["download", "update", "security", "defender", "battery", "alert", "warning"]
+        .iter()
+        .any(|k| hay.contains(k))
+    {
+        "alert"
+    } else {
+        "note"
+    }
+}
+
+/// Resolve a notification sound into an in-memory volume-scaled WAV buffer without touching system volume.
+pub fn build_notification_wav(choice: &str, custom_wav: &str, theme: &str, cat: &str, volume: u32, muted: bool) -> Option<Vec<u8>> {
+    if muted || volume == 0 || choice == "none" || (choice == "default" && theme == "none") {
+        return None;
+    }
+    if !custom_wav.trim().is_empty() && choice == "default" {
+        let p = custom_wav.trim();
+        let small = std::fs::metadata(p).is_ok_and(|m| m.len() <= LARGEST);
+        if let Some(b) = small.then(|| std::fs::read(p).ok()).flatten().and_then(|b| quieter(b, volume)) {
+            return Some(b);
+        }
+    }
+    let resolved = if choice == "default" {
+        if theme == "windows" {
+            "windows".to_string()
+        } else {
+            format!("{theme}-{cat}")
+        }
+    } else {
+        choice.to_string()
+    };
+    if resolved == "windows" {
+        let win_wav = r"C:\Windows\Media\Windows Notify System Generic.wav";
+        let small = std::fs::metadata(win_wav).is_ok_and(|m| m.len() <= LARGEST);
+        if let Some(b) = small.then(|| std::fs::read(win_wav).ok()).flatten().and_then(|b| quieter(b, volume)) {
+            return Some(b);
+        }
+        return wave("soft-note", volume);
+    }
+    wave(&resolved, volume).or_else(|| wave("glass-note", volume))
+}
+
+/// Preview or play a notification sound non-overlappingly via `RINGING` without modifying system volume.
+pub fn play_notification(choice: &str, custom_wav: &str, theme: &str, cat: &str, volume: u32, muted: bool) -> bool {
+    stop();
+    let Some(buf) = build_notification_wav(choice, custom_wav, theme, cat, volume, muted) else {
+        return false;
+    };
+    let mut r = RINGING.lock().unwrap_or_else(|e| e.into_inner());
+    *r = Some(buf);
+    if let Some(b) = &*r {
+        play(b, SND_ASYNC);
+        true
+    } else {
+        false
+    }
+}
 
 /// Plays a sound of the desktop: "note", "in" and "out" for the charger, "low" for the battery. false = the theme has
 /// none, so the caller may use the one of Windows.
@@ -230,5 +317,19 @@ mod tests {
         let mut cut = b;
         cut.truncate(50);
         assert!(quieter(cut, 50).is_some());
+    }
+
+    #[test]
+    fn notification_category_and_volume_preview_respect_mute_and_scale() {
+        assert_eq!(classify_notif_category("Discord", "New DM"), "msg");
+        assert_eq!(classify_notif_category("Outlook", "Meeting in 10m"), "mail");
+        assert_eq!(classify_notif_category("Chrome", "Download complete"), "alert");
+        assert_eq!(classify_notif_category("System", "Connected"), "note");
+        assert!(build_notification_wav("default", "", "glass", "msg", 80, true).is_none());
+        assert!(build_notification_wav("none", "", "glass", "msg", 80, false).is_none());
+        assert!(build_notification_wav("default", "", "glass", "msg", 0, false).is_none());
+        let loud = build_notification_wav("default", "", "glass", "msg", 100, false).unwrap();
+        let half = build_notification_wav("default", "", "glass", "msg", 50, false).unwrap();
+        assert!(loudest(&half) < loudest(&loud) / 3);
     }
 }

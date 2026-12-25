@@ -1091,6 +1091,55 @@ impl App {
                     }
                 }
             }
+            model::Act::NotifSoundPick => {
+                use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+                use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+                use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+                let mut picked: Option<String> = None;
+                // SAFETY: standard COM FileOpenDialog on STA UI thread.
+                unsafe {
+                    if let Ok(dlg) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) {
+                        let filt = [COMDLG_FILTERSPEC { pszName: w!("WAV audio (*.wav)"), pszSpec: w!("*.wav") }];
+                        let _ = dlg.SetFileTypes(&filt);
+                        let _ = dlg.SetTitle(w!("Choose notification sound (.wav)"));
+                        if dlg.Show(Some(self.h)).is_ok() {
+                            if let Ok(si) = dlg.GetResult() {
+                                if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
+                                    if !p.0.is_null() {
+                                        let mut n = 0usize;
+                                        while *p.0.add(n) != 0 {
+                                            n += 1;
+                                        }
+                                        picked = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n)));
+                                        CoTaskMemFree(Some(p.0 as *const std::ffi::c_void));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(path) = picked {
+                    let valid = std::fs::read(&path).ok().and_then(|b| crate::tones::quieter(b, 100)).is_some();
+                    if !valid {
+                        self.set_status("Could not read WAV file (only valid PCM WAV files are supported).".into(), false);
+                        return;
+                    }
+                    if self.store.set("shell", "notifsound_custom", Some(&path)) {
+                        let name = path.rsplit('\\').next().unwrap_or(&path);
+                        self.changed(&format!("Custom notification sound: {name}"));
+                    }
+                }
+            }
+            model::Act::NotifSoundReset => {
+                crate::tones::stop();
+                let _ = self.store.set("shell", "notifsound", Some("1"));
+                let _ = self.store.set("shell", "soundvol", Some("60"));
+                let _ = self.store.set("shell", "sounds", Some("windows"));
+                for k in ["notifsound_general", "notifsound_msg", "notifsound_mail", "notifsound_alert", "notifsound_custom"] {
+                    let _ = self.store.set("shell", k, None);
+                }
+                self.changed("Notification sounds reset to defaults");
+            }
             model::Act::StorageOverview(1) => {
                 if let Some(p) = self.pages.iter().position(|p| p.id == "installed") {
                     self.set_page(p);
@@ -1749,7 +1798,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1))) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3519,6 +3568,16 @@ impl App {
                     it.desc.to_string()
                 }
             },
+            Kind::Action(model::Act::NotifSoundPick) => {
+                let p = self.store.get("shell", "notifsound_custom").unwrap_or_default();
+                let trimmed = p.trim();
+                if trimmed.is_empty() {
+                    it.desc.to_string()
+                } else {
+                    let name = trimmed.rsplit('\\').next().unwrap_or(trimmed);
+                    format!("Active custom file: {name}")
+                }
+            }
             Kind::Action(model::Act::StorageNextDrive) => model::storage::overview_drive_text(),
             Kind::Action(model::Act::StorageOverview(0)) => model::storage::buckets_summary_text(),
             Kind::Action(model::Act::StorageOverview(1)) => model::storage::apps_summary_text(),
