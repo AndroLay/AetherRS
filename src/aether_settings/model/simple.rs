@@ -15,7 +15,7 @@ use Show::{Except, Only};
 const RULES: &[(&str, Show)] = &[
     ("appearance", Only(&[
         "Theme", "Language", "Change by day and night", "Day starts at", "Night starts at", "What changes", "Theme for the day", "Theme for the night", "Accent color",
-        "Rounded corners", "Animations",
+        "Rounded corners", "Animations", "Fonts", "Lock screen", "Notification sounds",
     ])),
     ("background", Only(&["Background", "Show", "Pictures", "Add pictures", "Picture fit", "Solid color", "Slideshow folder", "Live wallpaper", "What it shows", "Videos", "Add videos", "Pause", "Next video", "Change the video every", "Performance mode", "Pause automatically"])),
     ("themes", Except(&[

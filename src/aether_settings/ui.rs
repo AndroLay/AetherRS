@@ -2081,7 +2081,7 @@ impl App {
     /// In `Apps only` mode, desktop-shell-only hubs/pages stay hidden while Personalization, Apps, and Files stay accessible.
     fn nav(&self) -> (Vec<usize>, usize) {
         let apps_only = model::smart_preset_state(&self.store) == 2;
-        let hide_in_apps_only = |id: &str| matches!(id, "bars" | "desk" | "dock" | "notch" | "widgets" | "addons");
+        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets" | "addons");
         let all: Vec<usize> = (0..self.pages.len())
             .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
             .collect();
@@ -5052,6 +5052,12 @@ fn page_id(id: &str) -> &str {
     match id.trim() {
         "input" => "search",
         "wifi" => "network",
+        "bars" | "desk" | "personalization" => "personal",
+        "work" | "sys" => "pc",
+        "taskbar" | "topbar" => "dock",
+        "island" => "notch",
+        "multitasking" => "windows",
+        "system-apps" => "apps",
         id => id,
     }
 }

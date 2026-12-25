@@ -664,18 +664,45 @@ pub struct Hub {
     pub pages: &'static [&'static str],
 }
 
-pub const HUBS: [Hub; 6] = [
-    Hub { id: "personal", icon: '\u{E771}', tint: (168, 85, 247), title: "Personalization", subtitle: "Colors, background, themes, and workspaces", pages: &["appearance", "background", "themes", "workspaces"] },
-    Hub { id: "bars", icon: '\u{E90E}', tint: (59, 130, 246), title: "Taskbar & notch", subtitle: "What is at the edges of your screen", pages: &["dock", "notch"] },
-    Hub { id: "desk", icon: '\u{F0E2}', tint: (20, 160, 150), title: "Desktop & widgets", subtitle: "Widgets, calendar, and what other programs show", pages: &["widgets", "calendar", "addons"] },
-    Hub { id: "work", icon: '\u{E737}', tint: (96, 112, 230), title: "Start & windows", subtitle: "Search, keys, and how windows are arranged", pages: &["search", "windows"] },
-    Hub { id: "programs", icon: '\u{E71D}', tint: (236, 140, 60), title: "Apps & files", subtitle: "Installed apps, File Explorer, and the apps of AetherRS", pages: &["installed", "files", "apps"] },
-    Hub { id: "pc", icon: '\u{E770}', tint: (100, 116, 139), title: "System", subtitle: "Power, display, sound, date and time, and privacy", pages: &["system", "display", "input", "time", "privacy", "access", "performance", "winall"] },
+pub const HUBS: [Hub; 3] = [
+    Hub {
+        id: "personal",
+        icon: '\u{E771}',
+        tint: (168, 85, 247),
+        title: "Personalization",
+        subtitle: "Background, themes, colors, Start, taskbar, notch, and widgets",
+        pages: &["background", "themes", "appearance", "search", "dock", "notch", "widgets", "calendar", "workspaces", "addons"],
+    },
+    Hub {
+        id: "programs",
+        icon: '\u{E71D}',
+        tint: (236, 140, 60),
+        title: "Apps & files",
+        subtitle: "Installed apps, System Apps, and File Explorer",
+        pages: &["installed", "files", "apps"],
+    },
+    Hub {
+        id: "pc",
+        icon: '\u{E770}',
+        tint: (100, 116, 139),
+        title: "System",
+        subtitle: "Display, sound, power, multitasking, performance, and privacy",
+        pages: &["system", "display", "windows", "performance", "input", "time", "privacy", "access", "winall"],
+    },
 ];
 
 /// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 11] =
-    [("home", 0), ("setup", 0), ("guide", 0), ("personal", 1), ("bars", 1), ("desk", 1), ("work", 2), ("programs", 2), ("pc", 3), ("network", 3), ("updates", 3)];
+const SIDEBAR: [(&str, u8); 9] = [
+    ("home", 0),
+    ("setup", 0),
+    ("guide", 0),
+    ("personal", 1),
+    ("programs", 2),
+    ("pc", 3),
+    ("network", 3),
+    ("printers", 3),
+    ("updates", 3),
+];
 
 /// The entry a page is found in; nothing = it stands in the sidebar itself.
 pub fn hub_of(page: &str) -> Option<&'static str> {
@@ -753,8 +780,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E790}',
             tint: (217, 70, 160),
             section: 1,
-            title: "Appearance",
-            subtitle: "Dark or light, language, and effects",
+            title: "Colors & appearance",
+            subtitle: "Dark or light, accent color, fonts, lock screen, and effects",
             items: vec![
                 item("shell", "theme", "Theme", "Used by the taskbar, Start, the notch, and AetherRS apps", Kind::Choice {
                     def: "dark",
@@ -822,6 +849,10 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{E916}')
                 .g("Effects"),
+                act(Act::LaunchTarget("ms-settings:fonts"), "Fonts", "Installed typefaces and text size in Windows").i('\u{E8D2}').g("Fonts & lock screen"),
+                act(Act::LaunchTarget("ms-settings:lockscreen"), "Lock screen", "Lock screen background, status, and timeout").i('\u{E72E}').g("Fonts & lock screen"),
+                act(Act::OpenPage("notch"), "Notification sounds", "Configure notch and notification alert sounds").i('\u{E767}').g("Sounds"),
+                act(Act::LaunchTarget("mmsys.cpl,,2"), "Windows sound scheme", "System event sounds in Windows").i('\u{E7F5}').g("Sounds"),
             ],
         },
         Page {
@@ -951,8 +982,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E90E}',
             tint: (14, 165, 183),
             section: 1,
-            title: "Taskbar",
-            subtitle: "Shape, color, and what the taskbar shows",
+            title: "Taskbar, dock & top bar",
+            subtitle: "Shape, color, position, and what the taskbar shows",
             items: vec![
                 act(Act::ArrangeTaskbar, "Arrange the taskbar", "Drag things onto it, along it, or off it, right on the taskbar").i('\u{E70F}'),
                 item("shell", "mode", "Style", "Classic fills the whole edge like in Windows, a dock is only as long as your apps", Kind::Choice {
@@ -1080,8 +1111,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E8BD}',
             tint: (124, 92, 246),
             section: 1,
-            title: "Notch",
-            subtitle: "Media, notifications, and status at the top of the screen",
+            title: "Notch / Island",
+            subtitle: "Media, notifications, visual style, and status at the top of the screen",
             items: vec![
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
                 t("shell", "notchhud", "Volume, brightness, and battery", "Show it for a moment when they change", true).i('\u{E767}').g("General"),
@@ -2060,5 +2091,22 @@ mod search_consistency_tests {
             lang_hits.iter().any(|(_, title)| *title == "Language"),
             "search('language') must include the Language item"
         );
+    }
+
+    #[test]
+    fn personalization_hierarchy_contains_taskbar_and_notch() {
+        assert_eq!(hub_of("dock"), Some("personal"), "Taskbar must live under Personalization");
+        assert_eq!(hub_of("notch"), Some("personal"), "Notch must live under Personalization");
+        assert_eq!(hub_of("background"), Some("personal"));
+        assert_eq!(hub_of("themes"), Some("personal"));
+        assert_eq!(hub_of("widgets"), Some("personal"));
+        assert_eq!(hub_of("search"), Some("personal"));
+        assert_eq!(hub_of("windows"), Some("pc"), "Multitasking/Auto Tiling must live under System");
+        assert_eq!(hub_of("performance"), Some("pc"), "Performance must live under System");
+        assert!(!HUBS.iter().any(|h| h.id == "bars"), "Taskbar & notch must not be a top-level hub");
+        let all = pages();
+        assert!(all.iter().any(|p| p.id == "dock"));
+        assert!(all.iter().any(|p| p.id == "notch"));
+        assert!(all.iter().any(|p| p.id == "personal"));
     }
 }
