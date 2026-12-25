@@ -76,6 +76,8 @@ pub struct Canvas {
     icons: RefCell<HashMap<(isize, i32), ID2D1Bitmap>>,
     pictures: RefCell<HashMap<usize, (ID2D1Bitmap, ID2D1BitmapBrush, u32)>>,
     picture: Cell<u32>,
+    /// What is written now belongs to a small picture and is not read aloud.
+    quiet: Cell<bool>,
 }
 
 fn target() -> D2D1_RENDER_TARGET_PROPERTIES {
@@ -132,7 +134,7 @@ impl Canvas {
         Some(Canvas {
             rt, window, w, h, scale, id: next(), brush,
             across: RefCell::default(), clip: Cell::new(None), words: RefCell::default(), icons: RefCell::default(),
-            pictures: RefCell::default(), picture: Cell::new(0),
+            pictures: RefCell::default(), picture: Cell::new(0), quiet: Cell::new(false),
         })
     }
 
@@ -228,6 +230,19 @@ impl Canvas {
             draw();
             self.rt.PopAxisAlignedClip();
         }
+    }
+
+    /// Draw something smaller, with its corner at `x`, `y`. What it clips is its own matter; no clip is set afterwards.
+    pub fn scaled(&self, k: f32, x: f32, y: f32, draw: impl FnOnce()) {
+        let m = |k: f32, x: f32, y: f32| Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y };
+        // SAFETY: own target; every other drawing is without a transform.
+        unsafe { self.rt.SetTransform(&m(k, x, y)) };
+        self.quiet.set(true);
+        draw();
+        self.quiet.set(false);
+        self.set_clip(None);
+        // SAFETY: as above.
+        unsafe { self.rt.SetTransform(&m(1.0, 0.0, 0.0)) };
     }
 
     /// Draw something as one see-through layer: `a` = 1 is solid.
@@ -356,7 +371,9 @@ impl Canvas {
             return;
         }
         self.with_words(s, f, r.right - r.left, r.bottom - r.top, |w| {
-            aether_core::uia::wrote(&aether_core::lang::tr(s), [r.left, r.top, r.left + w.width.min(r.right - r.left), r.bottom]);
+            if !self.quiet.get() {
+                aether_core::uia::wrote(&aether_core::lang::tr(s), [r.left, r.top, r.left + w.width.min(r.right - r.left), r.bottom]);
+            }
             // SAFETY: own target and brush.
             unsafe { self.rt.DrawTextLayout(Vector2 { X: r.left, Y: r.top }, &w.layout, self.paint(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
         });

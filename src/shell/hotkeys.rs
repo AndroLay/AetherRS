@@ -22,7 +22,7 @@ use windows::Win32::System::Ole::CF_DIB;
 /// Short message in the notch (HkToast). glyph: Segoe MDL2 icon code (e.g. 0xE946).
 pub fn hk_toast(msg: &str, glyph: u16) {
     if super::notch::NT_WND.get().0.is_null() {
-        return;
+        return super::popups::message(msg, glyph, false, 2600);
     }
     // at most 95 characters.
     *NT_MSG.borrow_mut() = msg.chars().take(95).collect();

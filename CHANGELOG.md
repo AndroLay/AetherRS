@@ -10,6 +10,9 @@ All notable changes to **AetherRS** are documented in this file.
 - **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
 - **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
 - **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows 7 style* (light glass), *Windows classic*, *Top bar and dock*, and *Game*.
+- **See a theme before you use it**: every theme has a small picture of the whole desktop, the large one follows the mouse, and a label says how much it asks of the PC. A theme from a file is shown first and only used when you choose *Use*.
+- **Notifications as cards** at the edge of the screen, like in Windows: in the corner you like, for as long as you like. Without a notch they are always cards.
+- **Volume and brightness in a style of their own**: in the notch, as a bar, upright at the side, or as a large square, on glass, solid, or in the accent color. Themes bring theirs along.
 - **Keep the shape of your taskbar** and still use the colors of a theme: AetherRS asks when the two differ, and remembers your answer if you like.
 - **A look with its own icons and pointers is saved in one file**, ready for another PC or for others.
 - **Day and night**: light and dark, or a theme for each, by the clock or by the sun. Windows and its apps can follow.
@@ -26,7 +29,7 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Fixed
 - **Programs installed or removed through Windows are noticed at once**, apps from the Store too. Pins of removed programs go by themselves, and a pin follows a program that moves with an update.
-- **The notch can be turned on and off without a restart**, and without it notifications come as Windows' own banners where Windows shows them.
+- **The notch can be turned on and off without a restart**, and without it notifications, volume, and messages have a place of their own.
 - **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
 
 ## [0.6.1] - 2026-12-25 (beta)

@@ -25,5 +25,5 @@ pub use quick::{PcChoice, PcSwitch};
 pub use proc_ctrl::*;
 pub use schema::*;
 pub use sys_actions::*;
-pub use themes::{apply_theme, open_theme, save_theme, theme_items};
+pub use themes::{apply_theme, look, open_theme, save_theme, theme_items, Look as ThemeLook};
 pub use win_bg::*;

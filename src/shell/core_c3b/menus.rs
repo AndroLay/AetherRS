@@ -165,6 +165,7 @@ pub fn settings_reload() {
         }
         DESK_Z_DIRTY.set(true);
     }
+    super::popups::reload();
     super::notif_worker::apply_settings();
     super::personal::reload();
     super::pack::reload();

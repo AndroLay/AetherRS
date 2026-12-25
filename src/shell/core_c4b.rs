@@ -897,6 +897,7 @@ pub fn shutdown_app() {
     }
     resume_native_start_processes();
     notch_destroy();
+    super::popups::end();
     for p in PILLS.borrow_mut().iter_mut() {
         if !p.h.0.is_null() {
             let _ = unsafe { DestroyWindow(p.h) };
@@ -1981,6 +1982,7 @@ pub fn w_win_main() -> i32 {
     relayout();
     update_foreground(true);
     notch_create();
+    super::popups::reload();
     arm_clock();
 
     // timers.

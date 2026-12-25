@@ -210,18 +210,23 @@ pub struct Thumbs(Arc<Mutex<ThumbState>>);
 struct ThumbState {
     /// `None` = asked for but not read yet, or not readable.
     done: std::collections::HashMap<PathBuf, Option<Arc<Small>>>,
-    waiting: std::collections::VecDeque<PathBuf>,
+    /// File, and how wide it is read.
+    waiting: std::collections::VecDeque<(PathBuf, f32)>,
     busy: bool,
 }
 
 impl Thumbs {
     pub fn get(&self, file: &Path, h: HWND) -> Option<Arc<Small>> {
+        self.get_wide(file, h, 320.0)
+    }
+
+    pub fn get_wide(&self, file: &Path, h: HWND, most: f32) -> Option<Arc<Small>> {
         let mut s = self.0.lock().ok()?;
         if let Some(p) = s.done.get(file) {
             return p.clone();
         }
         s.done.insert(file.to_path_buf(), None);
-        s.waiting.push_back(file.to_path_buf());
+        s.waiting.push_back((file.to_path_buf(), most));
         if !s.busy {
             s.busy = true;
             let (to, window) = (self.0.clone(), h.0 as isize);
@@ -231,8 +236,8 @@ impl Thumbs {
                     s.busy = n.is_some();
                     n
                 });
-                let Some(file) = next else { return };
-                let picture = read_to_width(&file, 320.0).map(Arc::new);
+                let Some((file, most)) = next else { return };
+                let picture = read_to_width(&file, most).map(Arc::new);
                 if let Ok(mut s) = to.lock() {
                     s.done.insert(file, picture);
                 }

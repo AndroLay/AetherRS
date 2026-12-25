@@ -973,7 +973,14 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Media, notifications, and status at the top of the screen",
             items: vec![
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
-                notch(t("shell", "notchhud", "Volume, brightness, and battery", "Show changes in the notch", true)).i('\u{E767}').g("General"),
+                t("shell", "notchhud", "Volume, brightness, and battery", "Show it for a moment when they change", true).i('\u{E767}').g("General"),
+                item("shell", "hudstyle", "How volume and brightness look", "In the notch, or in a place of their own. Without a notch they always have their own", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "In the notch"), ("1", "Bar"), ("2", "Upright, at the side"), ("3", "Large square")],
+                })
+                .i('\u{E9E9}')
+                .g("General")
+                .req("shell", "notchhud", "1", "1"),
                 notch(item("shell", "notchhold", "Open from the top edge", "Touch the very top of the screen, in the middle, and hold still. Win+Alt+N always works", Kind::Choice {
                     def: "500",
                     opts: &[("250", "Quick"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")],
@@ -1015,9 +1022,36 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "notchmedtemp", "Only for a moment", "Show media when the track changes, then hide it", false)).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
-                notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                t("shell", "notchnotif", "Show notifications", "What apps tell you appears for a moment", true).i('\u{EA8F}').g("Notifications"),
+                item("shell", "notifstyle", "How notifications look", "In the notch, or as cards at the edge of the screen like in Windows. Without a notch they are always cards", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "In the notch"), ("1", "Cards")],
+                })
+                .i('\u{E8BD}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "notifpos", "Where the cards appear", "", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Bottom right"), ("1", "Top right"), ("2", "Bottom left"), ("3", "Top left")],
+                })
+                .i('\u{E7F4}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "notifsecs", "How long the cards stay", "They wait while the mouse is on them", Kind::Choice {
+                    def: "5",
+                    opts: &[("3", "3 seconds"), ("5", "5 seconds"), ("8", "8 seconds"), ("15", "15 seconds")],
+                })
+                .i('\u{E916}')
+                .g("Notifications")
+                .req("shell", "notchnotif", "1", "1"),
+                item("shell", "poplook", "Background of cards and volume", "Outside the notch", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Glass"), ("1", "Solid"), ("2", "Accent color")],
+                })
+                .i('\u{EB42}')
+                .g("Notifications"),
                 notch(t("shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done", true)).i('\u{E896}').g("Notifications"),
-                t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", true)
+                t("shell", "notchonly", "Hide Windows banners", "AetherRS shows them already, so they do not appear twice", true)
                     .i('\u{E7ED}')
                     .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),

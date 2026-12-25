@@ -19,6 +19,14 @@ shape; the colors, glass, and corners of the theme suit every shape. You can als
 
 **What a theme changes** on the same page leaves other parts out. The look from before is always there as **Previous look**.
 
+Each theme has a small picture of the desktop as it would look, with your own wallpaper when it has none, and a label: *Light*, *Medium*, or *Heavy on the PC*. The label is an
+order by what the theme uses (glass, animations, widgets, a live wallpaper), not a measurement. Point at a theme and the large picture above the list shows it. A theme opened from
+a file is added and shown first; nothing changes until you choose **Use**. The pictures show shapes and colors, not your icons, or the order of things on your taskbar.
+
+For notifications and volume a theme may set `shell.notifstyle` (`0` in the notch, `1` cards), `shell.notifpos` (`0` bottom right, `1` top right, `2` bottom left, `3` top left),
+`shell.hudstyle` (`0` in the notch, `1` bar, `2` upright at the side, `3` large square), and `shell.poplook` (`0` glass, `1` solid, `2` accent color). How long cards stay
+(`shell.notifsecs`) is a habit of yours and never part of a theme.
+
 **Day and night.** Settings > Appearance > Change by day and night switches between light and dark, or between two themes,
 by the clock or by the sun.
 

@@ -2686,7 +2686,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
 }
 
 // GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS.
-const NT_BRI_GUID: windows::core::GUID = windows::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
+pub(crate) const NT_BRI_GUID: windows::core::GUID = windows::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 
 // Compare two UTF-16 titles up to the first NUL (equivalent of wcscmp).
 fn nt_title_eq(a: &[u16], b: &[u16]) -> bool {
@@ -2785,7 +2785,7 @@ pub fn notch_destroy() {
 static NT_FS_MODE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 
 /// User setting for the kind of full screen in front (0 hide, 1 notifications, 2 notifications + media).
-fn nt_fs_policy() -> u8 {
+pub(crate) fn nt_fs_policy() -> u8 {
     match super::state::FS_KIND.get() {
         1 => super::state::NOTCH_FS_VIDEO.get(),
         _ => super::state::NOTCH_FS_GAME.get(),
@@ -2987,7 +2987,8 @@ fn nt_viz_tick() {
 
 // Charger plugged/unplugged (called by battery_update, core_c1.rs): a short message in the island.
 pub fn notch_plug(charging: bool, pct: i32) {
-    if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() || pct < 0 {
+    let away = NT_WND.get().0.is_null();
+    if !NOTCH_HUD.get() || !away && !NT_SHOWN.get() || pct < 0 {
         return;
     }
     let msg = if charging {
@@ -2995,6 +2996,9 @@ pub fn notch_plug(charging: bool, pct: i32) {
     } else {
         format!("Charger unplugged \u{00B7} {}%", pct)
     };
+    if away {
+        return super::popups::message(&msg, if charging { 0xE945 } else { 0xE83F }, false, 3000);
+    }
     nt_set_msg(&msg);
     NT_MSG_WARN.set(false);
     NT_MSG_GLYPH.set(if charging { NT_GLYPH_CHG } else { 0 });
@@ -3012,14 +3016,18 @@ pub fn notch_volume(prev_vol: i32, prev_mute: bool) {
     if NT_SHOWN.get() && (st == NT_OPEN || (st == NT_HUD && NT_HUD_KIND.get() == HUD_VOL)) {
         nt_inval();
     }
+    let apart = super::popups::hud();
     if !NOTCH_HUD.get()
-        || NT_WND.get().0.is_null()
+        || NT_WND.get().0.is_null() && !apart
         || prev_vol < 0
         || VOL.get() < 0
         || (prev_vol == VOL.get() && prev_mute == MUTE.get())
         || PANEL_OPEN.get() == PN_QS
     {
         return;
+    }
+    if apart {
+        return super::popups::volume();
     }
     NT_HUD_KIND.set(HUD_VOL);
     nt_show_temp(NT_HUD, 1500);
@@ -3028,7 +3036,8 @@ pub fn notch_volume(prev_vol: i32, prev_mute: bool) {
 // Brightness changed (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE). The first notification = initial value,
 // not shown. lp is a POWERBROADCAST_SETTING.
 pub fn notch_power(lp: LPARAM) {
-    if NT_WND.get().0.is_null() || lp.0 == 0 {
+    let apart = super::popups::hud();
+    if NT_WND.get().0.is_null() && !apart || lp.0 == 0 {
         return;
     }
     // SAFETY: lp points to a POWERBROADCAST_SETTING that is valid during WM_POWERBROADCAST;
@@ -3061,6 +3070,9 @@ pub fn notch_power(lp: LPARAM) {
     if !NOTCH_HUD.get() || PANEL_OPEN.get() == PN_QS {
         return;
     }
+    if apart {
+        return super::popups::brightness(v);
+    }
     NT_HUD_KIND.set(HUD_BRI);
     nt_show_temp(NT_HUD, 1500);
 }
@@ -3068,6 +3080,10 @@ pub fn notch_power(lp: LPARAM) {
 // Low battery warning: called by BatteryUpdate. false = cannot show yet; the caller defers the
 // warning.
 pub fn notch_battery_alert(pct: i32) -> bool {
+    if NOTCH_HUD.get() && NT_WND.get().0.is_null() {
+        super::popups::message(&format!("Battery {}% \u{2014} connect the charger", pct), 0xE850, pct <= 5, 6000);
+        return true;
+    }
     if !NOTCH_HUD.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return false;
     }

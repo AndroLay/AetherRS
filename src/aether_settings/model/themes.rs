@@ -63,11 +63,14 @@ pub const LOOK: &[(&str, &str)] = &[
     ("windows", "tilegap"),
     ("livewall", "on"),
     ("livewall", "what"),
+    ("shell", "notifstyle"),
+    ("shell", "notifpos"),
+    ("shell", "hudstyle"),
+    ("shell", "poplook"),
 ];
 
-/// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar itself. `notifstyle`
-/// and `kbdlang` have a place here for notifications in the style of Windows and the keyboard language; until Settings
-/// has a row for them, every value is refused.
+/// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar itself. `kbdlang`
+/// has a place here for the keyboard language; until Settings has a row for it, every value is refused.
 const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "barorder"),
     ("shell", "barmusic"),
@@ -83,7 +86,6 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "barbell"),
     ("shell", "bardesktop"),
     ("shell", "bartitle"),
-    ("shell", "notifstyle"),
     ("shell", "kbdlang"),
 ];
 
@@ -102,7 +104,7 @@ const PARTS: &[(&str, &str, &str)] = &[
     ("p_colors", "Colors and effects", "Dark or light, accent color, corners, glass, animations, and File Explorer"),
     (SHAPE, "Shape of the taskbar", "Dock or full bar, where it is, what is on it, and Alt+Tab"),
     ("p_barlook", "Colors of the taskbar", "Its color, glass, and corners. They suit every shape"),
-    ("p_notch", "Notch", "Whether there is one, its shape and colors"),
+    ("p_notch", "Notch, notifications, and volume", "Whether there is a notch, its shape and colors, and how messages look"),
     ("p_desktop", "Widgets and window gaps", "Which widgets there are and where"),
     ("p_background", "Background", "The wallpaper, when the theme has one"),
     ("p_icons", "Icons and pointers", "When the theme has its own"),
@@ -116,7 +118,7 @@ fn part_of(sec: &str, key: &str) -> &'static str {
         ("livewall", _) => "p_background",
         ("windows", _) | (_, "widgets") => "p_desktop",
         ("files", _) | (_, "theme" | "accent" | "glass" | "animpreset" | "corners") => "p_colors",
-        (_, k) if k.starts_with("notch") || k == "notifstyle" => "p_notch",
+        (_, k) if k.starts_with("notch") || matches!(k, "notifstyle" | "notifpos" | "hudstyle" | "poplook") => "p_notch",
         (_, k) if k.starts_with("tb") || k == "barcorners" => "p_barlook",
         _ => SHAPE,
     }
@@ -162,18 +164,18 @@ fn built_in() -> Vec<Theme> {
         th("Windows 11 style", "Taskbar along the bottom and no notch", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "0"), ("shell", "tbopacity", "82"),
             ("shell", "corners", "60"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
-            ("shell", "notifstyle", "1"), ("shell", "kbdlang", "1"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
+            ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "kbdlang", "1"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
         ]),
         th("Windows 7 style", "Light glass, icons on the left, and no notch", &[
             ("shell", "theme", "light"), ("shell", "accent", "3B82F6"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "1"),
             ("shell", "corners", "35"), ("shell", "glass", "1"), ("shell", "animpreset", "quality"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "BCD4EE"),
             ("shell", "tbopacity", "58"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"), ("shell", "taskview", "0"),
-            ("shell", "search", "0"), ("shell", "notifstyle", "1"), ("files", "surface", "glass"), ("files", "opacity", "88"), ("shell", "bardesktop", "1"),
+            ("shell", "search", "0"), ("shell", "notifstyle", "1"), ("shell", "hudstyle", "3"), ("files", "surface", "glass"), ("files", "opacity", "88"), ("shell", "bardesktop", "1"),
         ]),
         th("Windows classic", "Square, solid, and with the names of apps", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "iconsleft", "1"), ("shell", "applabels", "1"), ("shell", "corners", "0"),
             ("shell", "glass", "0"), ("shell", "tbstyle", "3"), ("shell", "tbcolormode", "1"), ("shell", "notch", "0"), ("shell", "widgets", "0"),
-            ("shell", "alttab", "1"), ("shell", "notifstyle", "1"), ("shell", "kbdlang", "1"), ("files", "surface", "solid"), ("shell", "bardesktop", "1"),
+            ("shell", "alttab", "1"), ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "poplook", "1"), ("shell", "kbdlang", "1"), ("files", "surface", "solid"), ("shell", "bardesktop", "1"),
         ]),
         th("Top bar and dock", "Apps below, everything else above", &[
             ("shell", "mode", "3"), ("shell", "barcorners", "70"), ("shell", "notchshape", "1"), ("shell", "tbopacity", "60"),
@@ -181,22 +183,81 @@ fn built_in() -> Vec<Theme> {
         th("Game", "Dark and small, and out of the way", &[
             ("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "small", "1"), ("shell", "barhide", "2"), ("shell", "glass", "0"),
             ("shell", "animpreset", "off"), ("shell", "tbstyle", "3"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "0B0D14"), ("shell", "widgets", "0"),
-            ("shell", "notchcompact", "1"), ("files", "surface", "solid"),
+            ("shell", "notchcompact", "1"), ("shell", "hudstyle", "2"), ("shell", "poplook", "1"), ("files", "surface", "solid"),
         ]),
         th("Midnight", "Dark, calm, and almost solid", &[
             ("shell", "theme", "dark"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "12162E"), ("shell", "tbopacity", "92"), ("shell", "notchopacity", "95"),
         ]),
         th("Paper", "Light, with a classic taskbar", &[
             ("shell", "theme", "light"), ("shell", "mode", "2"), ("shell", "tbcolormode", "1"), ("shell", "tbopacity", "88"),
+            ("shell", "notifstyle", "1"), ("shell", "notifpos", "1"), ("shell", "poplook", "1"),
         ]),
         th("Clear glass", "Lets your wallpaper shine through", &[
             ("shell", "theme", "dark"), ("shell", "mode", "0"), ("shell", "tbcolormode", "0"), ("shell", "tbopacity", "35"), ("shell", "notchopacity", "60"),
-            ("shell", "animpreset", "quality"), ("files", "surface", "glass"), ("files", "opacity", "80"),
+            ("shell", "animpreset", "quality"), ("files", "surface", "glass"), ("files", "opacity", "80"), ("shell", "hudstyle", "1"),
         ]),
         th("Light on memory", "No glass and no animations, for slower PCs", &[
-            ("shell", "theme", "dark"), ("shell", "glass", "0"), ("shell", "animpreset", "off"), ("shell", "tbcolormode", "1"), ("shell", "tbstyle", "3"), ("files", "surface", "solid"),
+            ("shell", "theme", "dark"), ("shell", "glass", "0"), ("shell", "animpreset", "off"), ("shell", "tbcolormode", "1"), ("shell", "tbstyle", "3"), ("shell", "poplook", "1"), ("files", "surface", "solid"),
         ]),
     ]
+}
+
+/// A theme as the small desktop in Settings shows it, without using it.
+pub struct Look {
+    values: Vec<(&'static str, &'static str, String)>,
+    whole: bool,
+    back: bool,
+    pub name: String,
+    pub picture: Option<PathBuf>,
+    /// How much it asks of the PC: 0 little, 1 medium, 2 much.
+    pub weight: u8,
+}
+
+impl Look {
+    fn of(t: &Theme, picture: Option<PathBuf>) -> Look {
+        let is = |s: &str, k: &str, v: &str, usual: bool| t.values.iter().find(|x| x.0 == s && x.1 == k).map_or(usual, |x| x.2 == v);
+        // What is drawn again and again, or keeps pictures in memory. An order of size, nothing that was measured.
+        let glass = is("shell", "glass", "1", true) && !is("shell", "tbstyle", "3", false);
+        let points = i32::from(glass)
+            + if is("shell", "animpreset", "quality", false) { 2 } else { i32::from(!is("shell", "animpreset", "off", false)) }
+            + i32::from(is("files", "surface", "glass", false))
+            + i32::from(is("shell", "widgets", "1", true))
+            + if is("livewall", "on", "1", false) && picture.is_none() { 3 } else { 0 };
+        let weight = match points {
+            ..=1 => 0,
+            2..=4 => 1,
+            _ => 2,
+        };
+        Look { values: t.values.clone(), whole: t.whole, back: t.name == PREVIOUS, name: t.name.clone(), picture, weight }
+    }
+
+    fn changes(&self, store: &Store, part: &str) -> bool {
+        self.back || store.get("themes", part).as_deref() != Some("0")
+    }
+
+    /// What this theme makes of a setting. None = it stays as it is now, Some(None) = its usual value.
+    pub fn value(&self, store: &Store, sec: &str, key: &str) -> Option<Option<&str>> {
+        let at = whole_look().position(|(s, k)| *s == sec && *k == key)?;
+        if !self.changes(store, part_of(sec, key)) {
+            return None;
+        }
+        let v = self.values.iter().find(|x| x.0 == sec && x.1 == key).map(|x| x.2.as_str());
+        if v.is_none() && (!self.whole && at >= FIRST_LOOK || HABITS.contains(&key)) {
+            return None; // the same rule as `put`
+        }
+        Some(v)
+    }
+
+    pub fn picture(&self, store: &Store) -> Option<&Path> {
+        self.picture.as_deref().filter(|_| self.changes(store, "p_background"))
+    }
+}
+
+static LOOKS: Mutex<Vec<std::sync::Arc<Look>>> = Mutex::new(Vec::new());
+
+/// How theme number `i` looks.
+pub fn look(i: usize) -> Option<std::sync::Arc<Look>> {
+    LOOKS.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned()
 }
 
 /// Would the page of this setting offer `value`?
@@ -345,7 +406,7 @@ static LIST: Mutex<Vec<(Theme, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
 /// Read the folder again: what comes with AetherRS first, then the user's own. Pictures stay on the disk.
 pub fn refresh() {
-    let mut own: Vec<(Theme, Option<PathBuf>)> = std::fs::read_dir(folder())
+    let mut own: Vec<(Theme, Option<PathBuf>, Option<PathBuf>)> = std::fs::read_dir(folder())
         .into_iter()
         .flatten()
         .flatten()
@@ -356,14 +417,29 @@ pub fn refresh() {
         .filter_map(|p| {
             let mut t = load(&p)?;
             t.about = if t.name == PREVIOUS { "Before you chose the last theme" } else if t.pack.is_some() { "With its own icons or pointers" } else if t.picture.is_some() { "With its own wallpaper" } else { "Your theme" }.into();
+            let seen = picture_beside(&t, &p);
             t.picture = None;
-            Some((t, Some(p)))
+            Some((t, Some(p), seen))
         })
         .collect();
-    own.sort_by_key(|(t, _)| (t.name != PREVIOUS, t.name.to_lowercase()));
-    let mut all: Vec<_> = built_in().into_iter().map(|t| (t, None)).collect();
+    own.sort_by_key(|(t, ..)| (t.name != PREVIOUS, t.name.to_lowercase()));
+    let mut all: Vec<_> = built_in().into_iter().map(|t| (t, None, None)).collect();
     all.append(&mut own);
-    *LIST.lock().unwrap_or_else(|e| e.into_inner()) = all;
+    let looks = all.iter().map(|(t, _, seen)| std::sync::Arc::new(Look::of(t, seen.clone()))).collect();
+    *LOOKS.lock().unwrap_or_else(|e| e.into_inner()) = looks;
+    *LIST.lock().unwrap_or_else(|e| e.into_inner()) = all.into_iter().map(|(t, p, _)| (t, p)).collect();
+}
+
+/// The wallpaper of a theme as a file of its own, for the preview. Inside a theme file it is text; it is written where
+/// it goes when the theme is used.
+fn picture_beside(t: &Theme, file: &Path) -> Option<PathBuf> {
+    let (ext, b) = t.picture.as_ref()?;
+    if t.pack.is_some() && file.file_name().is_some_and(|n| n == crate::themepack::LOOK_FILE) {
+        return Some(file.with_file_name(format!("wallpaper.{ext}"))).filter(|p| p.is_file());
+    }
+    let p = folder().join(format!("{}.{ext}", file_name(&t.name)));
+    let same = std::fs::metadata(&p).is_ok_and(|m| m.len() == b.len() as u64);
+    (same || std::fs::write(&p, b).is_ok()).then_some(p)
 }
 
 fn load(p: &Path) -> Option<Theme> {
@@ -396,7 +472,7 @@ pub fn theme_items() -> Vec<Item> {
     v.push(t("themes", "askbar", "Ask before the taskbar changes its shape", "You choose each time whether your own stays", true).i('\u{E90E}').g("What a theme changes"));
     v.push(act(Act::SaveTheme, "Save my look", "Keeps your colors, taskbar, notch, widgets, and effects as a theme, also to give to others").i('\u{E74E}').g("Save and share"));
     v.push(t("themes", "picture", "Include my wallpaper", "Anyone you give the theme to gets your picture too", false).i('\u{EB9F}').g("Save and share"));
-    v.push(act(Act::OpenTheme, "Open a theme file", "A theme can only change the look, nothing else").i('\u{E8E5}').g("Save and share"));
+    v.push(act(Act::OpenTheme, "Open a theme file", "You see it here first. A theme can only change the look, nothing else").i('\u{E8E5}').g("Save and share"));
     v.push(act(Act::ThemeFolder, "Themes folder", "Delete or rename your themes here").i('\u{E838}').g("Save and share"));
     v
 }
@@ -642,9 +718,8 @@ pub fn save_theme(store: &Store) -> Result<String, String> {
     Ok(format!("Theme saved with its icons and pointers: {name}"))
 }
 
-/// Copies the file to the themes folder and uses it.
-/// Check a pack, put it beside the other themes, and use it.
-fn open_pack(store: &Store, p: &Path) -> Result<String, String> {
+/// Check a pack and put it beside the other themes.
+fn open_pack(p: &Path) -> Result<Option<(String, usize)>, String> {
     if std::fs::metadata(p).map_or(true, |m| m.len() > 90 << 20) {
         return Err("This theme is too large".into());
     }
@@ -657,15 +732,18 @@ fn open_pack(store: &Store, p: &Path) -> Result<String, String> {
     crate::themepack::install(&pack, &to).map_err(|_| "The theme could not be saved there".to_string())?;
     refresh();
     let at = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|(_, x)| x.as_deref() == Some(&to.join(crate::themepack::LOOK_FILE)));
-    let said = apply_theme(store, at.ok_or("This theme no longer exists")?)?;
-    Ok(if pack.left_out == 0 { said } else { format!("{said}. Files that were left out: {}", pack.left_out) })
+    let said = if pack.left_out == 0 { ADDED.into() } else { format!("Files that were left out: {}", pack.left_out) };
+    Ok(Some((said, at.ok_or("This theme no longer exists")?)))
 }
 
-pub fn open_theme(store: &Store) -> Result<String, String> {
+const ADDED: &str = "Added. Look at it, then choose Use";
+
+/// Copies a theme file to the others; it is looked at before it is used. The message, and its number in the list.
+pub fn open_theme() -> Result<Option<(String, usize)>, String> {
     let _ = std::fs::create_dir_all(folder());
-    let Some(p) = super::win_bg::theme_dialog(false, false, &folder()) else { return Ok(String::new()) };
+    let Some(p) = super::win_bg::theme_dialog(false, false, &folder()) else { return Ok(None) };
     if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(crate::themepack::EXTENSION)) {
-        return open_pack(store, &p);
+        return open_pack(&p);
     }
     let th = load(&p).ok_or("This file is not an AetherRS theme")?;
     let to = folder().join(format!("{}.{EXTENSION}", file_name(&th.name)));
@@ -674,5 +752,5 @@ pub fn open_theme(store: &Store) -> Result<String, String> {
     }
     refresh();
     let at = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|(_, x)| x.as_deref() == Some(&to));
-    apply_theme(store, at.ok_or("This theme no longer exists")?)
+    Ok(Some((ADDED.into(), at.ok_or("This theme no longer exists")?)))
 }
