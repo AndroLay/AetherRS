@@ -987,52 +987,284 @@ pub fn reserve_h() -> i32 {
     super::barhide::space(super::core_c2::main_reserved())[0]
 }
 
-/// A maximized window on the main screen with its rectangle from before the work area changed.
+/// Returns `true` when `frame` covers (virtually) the entire `mon` — fullscreen game, video, or borderless fullscreen.
+/// Fullscreen windows are NEVER repositioned or resized by work-area updates.
+pub fn is_fullscreen_rect(frame: RECT, mon: RECT) -> bool {
+    mon.right > mon.left
+        && mon.bottom > mon.top
+        && frame.left <= mon.left + 2
+        && frame.top <= mon.top + 2
+        && frame.right >= mon.right - 2
+        && frame.bottom >= mon.bottom - 2
+}
+
+/// Compute the target window rect for a maximized window on `mon` when its work area changes from `old` to `new`
+/// (or on a forced theme/bar refresh where `old == new` and the window still overlaps the reserved bar strip).
+/// Returns `None` if the window is fullscreen or already properly aligned.
+pub fn refit_maximized_rect(rc: RECT, frame: RECT, old: RECT, new: RECT, mon: RECT) -> Option<RECT> {
+    if new.right <= new.left || new.bottom <= new.top || is_fullscreen_rect(frame, mon) {
+        return None;
+    }
+    if old != new && old.right > old.left && old.bottom > old.top {
+        let out = RECT {
+            left: new.left + (rc.left - old.left),
+            top: new.top + (rc.top - old.top),
+            right: new.right + (rc.right - old.right),
+            bottom: new.bottom + (rc.bottom - old.bottom),
+        };
+        return (out != rc).then_some(out);
+    }
+    // Even if `old == new` (e.g. after a multi-step theme switch or AppBar race), check whether the visible
+    // maximized frame still invades the reserved bar region on any edge.
+    const TOL: i32 = 2;
+    let invades = (new.bottom < mon.bottom && frame.bottom > new.bottom + TOL)
+        || (new.top > mon.top && frame.top < new.top - TOL)
+        || (new.left > mon.left && frame.left < new.left - TOL)
+        || (new.right < mon.right && frame.right > new.right + TOL);
+    if !invades {
+        return None;
+    }
+    let bl = (frame.left - rc.left).clamp(0, 16);
+    let bt = (frame.top - rc.top).clamp(0, 16);
+    let br = (rc.right - frame.right).clamp(0, 16);
+    let bb = (rc.bottom - frame.bottom).clamp(0, 16);
+    let out = RECT {
+        left: new.left - bl,
+        top: new.top - bt,
+        right: new.right + br,
+        bottom: new.bottom + bb,
+    };
+    (out != rc).then_some(out)
+}
+
+/// Compute the target visible frame for a restored window on `mon` after work area changes from `old` to `new`.
+/// - Fullscreen windows are never touched.
+/// - Windows inside `old` keep snapped edges/midlines flush with `new` and stay inside `new`.
+/// - When `force_clamp` is true (or `old != new`), non-fullscreen windows whose center is on `mon` and whose
+///   frame overlaps the newly reserved bar strip (`mon` minus `new`) are cleanly nudged off the bar without
+///   disturbing edges that have no bar.
+pub fn refit_restored_frame(f: RECT, old: RECT, new: RECT, mon: RECT, force_clamp: bool) -> Option<RECT> {
+    const TOL: i32 = 4;
+    if new.right <= new.left || new.bottom <= new.top || is_fullscreen_rect(f, mon) {
+        return None;
+    }
+    let old_ok = old.right > old.left && old.bottom > old.top;
+    let inside_old = old_ok
+        && f.left >= old.left - TOL
+        && f.top >= old.top - TOL
+        && f.right <= old.right + TOL
+        && f.bottom <= old.bottom + TOL;
+    if inside_old && old != new {
+        let near = |a: i32, b: i32| (a - b).abs() <= TOL;
+        let map = |v: i32, o0: i32, o1: i32, n0: i32, n1: i32| -> i32 {
+            if near(v, o0) {
+                n0
+            } else if near(v, o1) {
+                n1
+            } else if near(v, (o0 + o1) / 2) {
+                (n0 + n1) / 2
+            } else {
+                v
+            }
+        };
+        let mut nf = RECT {
+            left: map(f.left, old.left, old.right, new.left, new.right),
+            top: map(f.top, old.top, old.bottom, new.top, new.bottom),
+            right: map(f.right, old.left, old.right, new.left, new.right),
+            bottom: map(f.bottom, old.top, old.bottom, new.top, new.bottom),
+        };
+        if nf.right - nf.left < 80 || nf.bottom - nf.top < 60 {
+            return None;
+        }
+        let w = (nf.right - nf.left).min(new.right - new.left);
+        let h = (nf.bottom - nf.top).min(new.bottom - new.top);
+        let left = nf.left.clamp(new.left, new.right - w);
+        let top = nf.top.clamp(new.top, new.bottom - h);
+        nf = RECT { left, top, right: left + w, bottom: top + h };
+        return (nf != f).then_some(nf);
+    }
+    if !force_clamp && old == new {
+        return None;
+    }
+    // Check whether this window actually overlaps any edge where `new` reserves space for a taskbar/dock.
+    let cx = (f.left + f.right) / 2;
+    let cy = (f.top + f.bottom) / 2;
+    if cx < mon.left || cx > mon.right || cy < mon.top || cy > mon.bottom {
+        return None;
+    }
+    let mut w = f.right - f.left;
+    let mut h = f.bottom - f.top;
+    if w < 80 || h < 60 {
+        return None;
+    }
+    let mut left = f.left;
+    let mut top = f.top;
+    let max_w = new.right - new.left;
+    let max_h = new.bottom - new.top;
+    let mut touched = false;
+    if new.bottom < mon.bottom && f.bottom > new.bottom {
+        if h > max_h {
+            h = max_h;
+        }
+        top = (new.bottom - h).max(new.top);
+        touched = true;
+    }
+    if new.top > mon.top && top < new.top {
+        if h > max_h {
+            h = max_h;
+        }
+        top = new.top;
+        touched = true;
+    }
+    if new.right < mon.right && left + w > new.right {
+        if w > max_w {
+            w = max_w;
+        }
+        left = (new.right - w).max(new.left);
+        touched = true;
+    }
+    if new.left > mon.left && left < new.left {
+        if w > max_w {
+            w = max_w;
+        }
+        left = new.left;
+        touched = true;
+    }
+    if !touched {
+        return None;
+    }
+    let nf = RECT { left, top, right: left + w, bottom: top + h };
+    (nf != f).then_some(nf)
+}
+
+/// Snapshot of maximized and restored app windows on one specific monitor before a work-area update.
+pub(crate) struct MonitorWindows {
+    mon: RECT,
+    zoomed: Vec<ZoomRefit>,
+    flow: Vec<FlowFit>,
+}
+
+/// A maximized window on a monitor with its rectangle and visible frame from before the work area changed.
 struct ZoomRefit {
     h: HWND,
     rc: RECT,
+    frame: RECT,
 }
 
-/// `EnumWindows` callback: collects the maximized windows on the main screen. The shell's own windows are skipped:
-/// the frame formula only holds for program windows.
-unsafe extern "system" fn zoom_refit_enum(h: HWND, lp: LPARAM) -> BOOL {
-    let list = &mut *(lp.0 as *mut Vec<ZoomRefit>);
-    if !is_our_window(h) && zoomed_on_primary(h) {
-        let mut rc = RECT::default();
-        if GetWindowRect(h, &mut rc).is_ok() {
-            list.push(ZoomRefit { h, rc });
-        }
+/// Context passed to `EnumWindows` when snapshotting a specific monitor.
+struct MonEnumCtx {
+    hmon: HMONITOR,
+    zoomed: Vec<ZoomRefit>,
+    flow: Vec<FlowFit>,
+}
+
+/// Returns `true` when `h` is visible, uncloaked, not minimized, not ours, and lives on `hmon`.
+unsafe fn window_on_monitor(h: HWND, hmon: HMONITOR) -> bool {
+    if h.0.is_null() || is_our_window(h) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+        return false;
     }
+    let mut cloaked: u32 = 0;
+    let cl = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+        std::mem::size_of::<u32>() as u32,
+    );
+    if cl.is_ok() && cloaked != 0 {
+        return false;
+    }
+    MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == hmon
+}
+
+/// Collects both maximized and restored app windows on a single monitor (`MonEnumCtx`).
+unsafe extern "system" fn mon_windows_enum(h: HWND, lp: LPARAM) -> BOOL {
+    let ctx = &mut *(lp.0 as *mut MonEnumCtx);
+    if !window_on_monitor(h, ctx.hmon) {
+        return BOOL(1);
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(h, &mut rc).is_err() {
+        return BOOL(1);
+    }
+    let frame = visible_frame(h, rc);
+    if IsZoomed(h).as_bool() {
+        ctx.zoomed.push(ZoomRefit { h, rc, frame });
+        return BOOL(1);
+    }
+    let style = GetWindowLongW(h, GWL_STYLE) as u32;
+    let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+    // Include standard framed windows AND modern custom-titlebar apps (WS_THICKFRAME / WS_MINIMIZEBOX / WS_MAXIMIZEBOX).
+    let app_like = style & WS_CAPTION.0 == WS_CAPTION.0
+        || style & WS_THICKFRAME.0 != 0
+        || (style & (WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) != 0);
+    if style & WS_CHILD.0 != 0 || ex & WS_EX_TOOLWINDOW.0 != 0 || !app_like {
+        return BOOL(1);
+    }
+    ctx.flow.push(FlowFit { h, rc, frame });
     BOOL(1)
 }
 
-/// Fits maximized windows again after the work area changed from `old` to `new`. Windows doesn't always do that, so
-/// the edges are worked out here: target = new area + frame difference (window - old area). Set once, without
-/// animation. Windows that are no longer maximized on the main screen are skipped.
-fn zoom_refit_apply(old: RECT, new: RECT, list: &[ZoomRefit]) {
-    for z in list {
-        if !zoomed_on_primary(z.h) {
+/// Snapshot all visible maximized and restored app windows on monitor `mon`.
+pub(crate) fn snapshot_monitor_windows(mon: RECT) -> MonitorWindows {
+    let center = POINT { x: (mon.left + mon.right) / 2, y: (mon.top + mon.bottom) / 2 };
+    let hmon = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
+    let mut ctx = MonEnumCtx { hmon, zoomed: Vec::new(), flow: Vec::new() };
+    let _ = unsafe { EnumWindows(Some(mon_windows_enum), LPARAM(&mut ctx as *mut MonEnumCtx as isize)) };
+    MonitorWindows { mon, zoomed: ctx.zoomed, flow: ctx.flow }
+}
+
+/// Apply work-area refit for both maximized and restored windows on `snap.mon` after the work area moved
+/// from `old` to `new`. Fullscreen windows are left untouched.
+pub(crate) fn apply_monitor_windows(snap: &MonitorWindows, old: RECT, new: RECT, force_clamp: bool) {
+    let center = POINT { x: (snap.mon.left + snap.mon.right) / 2, y: (snap.mon.top + snap.mon.bottom) / 2 };
+    let hmon = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
+    for z in &snap.zoomed {
+        if !unsafe { window_on_monitor(z.h, hmon) && IsZoomed(z.h).as_bool() } {
             continue;
         }
-        let left = new.left + (z.rc.left - old.left);
-        let top = new.top + (z.rc.top - old.top);
-        let right = new.right + (z.rc.right - old.right);
-        let bottom = new.bottom + (z.rc.bottom - old.bottom);
+        if let Some(out) = refit_maximized_rect(z.rc, z.frame, old, new, snap.mon) {
+            let _ = unsafe {
+                SetWindowPos(
+                    z.h,
+                    None,
+                    out.left,
+                    out.top,
+                    out.right - out.left,
+                    out.bottom - out.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+                )
+            };
+        }
+    }
+    for z in &snap.flow {
+        let mut cur = RECT::default();
+        // Moved or resized since it was recorded: the user's placement wins.
+        if unsafe { GetWindowRect(z.h, &mut cur) }.is_err() || cur != z.rc || unsafe { IsZoomed(z.h) }.as_bool() {
+            continue;
+        }
+        let Some(nf) = refit_restored_frame(z.frame, old, new, snap.mon, force_clamp) else {
+            continue;
+        };
+        // Window rect = new visible frame plus the same invisible borders.
+        let l = nf.left - (z.frame.left - z.rc.left);
+        let t = nf.top - (z.frame.top - z.rc.top);
+        let r = nf.right + (z.rc.right - z.frame.right);
+        let b = nf.bottom + (z.rc.bottom - z.frame.bottom);
         let _ = unsafe {
             SetWindowPos(
                 z.h,
                 None,
-                left,
-                top,
-                right - left,
-                bottom - top,
+                l,
+                t,
+                r - l,
+                b - t,
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
             )
         };
     }
 }
 
-/// A restored (not maximized) app window on the primary monitor, recorded before the work area changes:
+/// A restored (not maximized) app window on a monitor, recorded before the work area changes:
 /// window rect and visible frame (the window rect also holds the invisible resize borders).
 struct FlowFit {
     h: HWND,
@@ -1060,115 +1292,6 @@ fn visible_frame(h: HWND, rc: RECT) -> RECT {
     }
 }
 
-/// `EnumWindows` callback: visible, restored app windows with a frame (caption or sizing border) on the primary
-/// monitor. Maximized windows go through `zoom_refit_*`; tool windows, frameless popups, child windows,
-/// cloaked windows (other virtual desktops) and AetherRS's own windows are left alone.
-unsafe extern "system" fn flow_fit_enum(h: HWND, lp: LPARAM) -> BOOL {
-    let list = &mut *(lp.0 as *mut Vec<FlowFit>);
-    if is_our_window(h) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
-        return BOOL(1);
-    }
-    let style = GetWindowLongW(h, GWL_STYLE) as u32;
-    let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-    let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0;
-    if style & WS_CHILD.0 != 0 || ex & WS_EX_TOOLWINDOW.0 != 0 || !framed {
-        return BOOL(1);
-    }
-    let mut cloaked: u32 = 0;
-    let cl = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
-        h,
-        windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
-        &mut cloaked as *mut u32 as *mut std::ffi::c_void,
-        std::mem::size_of::<u32>() as u32,
-    );
-    if cl.is_ok() && cloaked != 0 {
-        return BOOL(1);
-    }
-    // windows on the screen with the taskbar
-    let m = super::monitors::target_monitor().monitor;
-    let origin = POINT { x: (m.left + m.right) / 2, y: (m.top + m.bottom) / 2 };
-    if MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) {
-        return BOOL(1);
-    }
-    let mut rc = RECT::default();
-    if GetWindowRect(h, &mut rc).is_ok() {
-        list.push(FlowFit { h, rc, frame: visible_frame(h, rc) });
-    }
-    BOOL(1)
-}
-
-/// Keep restored windows placed relative to the work area after it changed from `old` to `new` (taskbar mode,
-/// button size, ...). Only windows that were fully inside the old area count (a window the user put partly
-/// under the bar or off screen stays). Their edges on an edge or the middle line of the old area follow the
-/// new area, so halves, quarters and windows flush with the bar stay flush (no overlap, no gap); a window
-/// that would then still run outside the new area moves in, and shrinks only if it is larger than the area.
-fn flow_fit_apply(old: RECT, new: RECT, list: &[FlowFit]) {
-    const TOL: i32 = 2;
-    if old.right <= old.left || old.bottom <= old.top || new.right <= new.left || new.bottom <= new.top {
-        return;
-    }
-    let near = |a: i32, b: i32| (a - b).abs() <= TOL;
-    let map = |v: i32, o0: i32, o1: i32, n0: i32, n1: i32| -> i32 {
-        if near(v, o0) {
-            n0
-        } else if near(v, o1) {
-            n1
-        } else if near(v, (o0 + o1) / 2) {
-            (n0 + n1) / 2
-        } else {
-            v
-        }
-    };
-    for z in list {
-        let mut cur = RECT::default();
-        // Moved or resized since it was recorded: the user's placement wins.
-        if unsafe { GetWindowRect(z.h, &mut cur) }.is_err() || cur != z.rc || unsafe { IsZoomed(z.h) }.as_bool() {
-            continue;
-        }
-        let f = z.frame;
-        let inside = f.left >= old.left - TOL
-            && f.top >= old.top - TOL
-            && f.right <= old.right + TOL
-            && f.bottom <= old.bottom + TOL;
-        if !inside {
-            continue;
-        }
-        let mut nf = RECT {
-            left: map(f.left, old.left, old.right, new.left, new.right),
-            top: map(f.top, old.top, old.bottom, new.top, new.bottom),
-            right: map(f.right, old.left, old.right, new.left, new.right),
-            bottom: map(f.bottom, old.top, old.bottom, new.top, new.bottom),
-        };
-        if nf.right - nf.left < 80 || nf.bottom - nf.top < 60 {
-            continue;
-        }
-        let w = (nf.right - nf.left).min(new.right - new.left);
-        let h = (nf.bottom - nf.top).min(new.bottom - new.top);
-        let left = nf.left.clamp(new.left, new.right - w);
-        let top = nf.top.clamp(new.top, new.bottom - h);
-        nf = RECT { left, top, right: left + w, bottom: top + h };
-        if nf == f {
-            continue;
-        }
-        // Window rect = new visible frame plus the same invisible borders.
-        let l = nf.left - (f.left - z.rc.left);
-        let t = nf.top - (f.top - z.rc.top);
-        let r = nf.right + (z.rc.right - f.right);
-        let b = nf.bottom + (z.rc.bottom - f.bottom);
-        let _ = unsafe {
-            SetWindowPos(
-                z.h,
-                None,
-                l,
-                t,
-                r - l,
-                b - t,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
-            )
-        };
-    }
-}
-
 /// The last AppBar rectangle that was sent (SETPOS with the same one is skipped, so that ABN_POSCHANGED doesn't go on
 /// forever).
 static AB_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
@@ -1178,7 +1301,17 @@ static WA_GUARD: SyncCell<Cell<(u64, u32, u64)>> = SyncCell::new(Cell::new((0, 0
 /// Shell mode: there is no Explorer to manage app bars, so the work area of the main screen is set directly. No
 /// broadcast without a change: WM_SETTINGCHANGE causes a new layout.
 pub(crate) fn shell_work_area(reserve: bool) {
-    super::mirror::work_areas(reserve);
+    shell_work_area_ex(reserve, false);
+}
+
+/// Like `shell_work_area`, but when `force == true` (theme switch, settings reload, DPI/display change):
+/// resets `WA_GUARD` so intentional AetherRS changes are never blocked for 10 s, and still clamps any
+/// non-fullscreen window overlapping the reserved bar region even if `cur == r`.
+pub(crate) fn shell_work_area_ex(reserve: bool, force: bool) {
+    if force {
+        WA_GUARD.set((0, 0, 0));
+    }
+    super::mirror::work_areas_ex(reserve, force);
     let mon = super::monitors::target_monitor().monitor;
     let mut r = mon;
     if reserve {
@@ -1199,11 +1332,15 @@ pub(crate) fn shell_work_area(reserve: bool) {
     }
     .is_ok();
     if got && unsafe { EqualRect(&cur, &r) }.as_bool() {
+        if force && reserve {
+            let snap = snapshot_monitor_windows(mon);
+            apply_monitor_windows(&snap, cur, r, true);
+        }
         return;
     }
-    // Loop guard: when something else keeps changing the work area, stop insisting for 10 s (otherwise maximized
-    // windows keep changing size).
-    {
+    // Loop guard (only for non-forced external bounce-backs): when something else keeps fighting the work area,
+    // stop insisting for 10 s. Intentional theme/settings/DPI changes pass `force = true` and bypass this.
+    if !force {
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
         let (t0, n, until) = WA_GUARD.get();
         if now < until {
@@ -1217,16 +1354,8 @@ pub(crate) fn shell_work_area(reserve: bool) {
         }
         WA_GUARD.set((t0, n + 1, 0));
     }
-    // Note the maximized windows BEFORE the area changes: Windows sometimes moves them while the area shrinks, so the
-    // old rectangle has to come from here, not from GetWindowRect afterwards.
-    let mut zoomed: Vec<ZoomRefit> = Vec::new();
-    let mut flow: Vec<FlowFit> = Vec::new();
-    if got {
-        let _ = unsafe {
-            EnumWindows(Some(zoom_refit_enum), LPARAM(&mut zoomed as *mut Vec<ZoomRefit> as isize))
-        };
-        let _ = unsafe { EnumWindows(Some(flow_fit_enum), LPARAM(&mut flow as *mut Vec<FlowFit> as isize)) };
-    }
+    // Snapshot windows BEFORE the work area changes so we preserve original rects and invisible borders.
+    let snap = got.then(|| snapshot_monitor_windows(mon));
     let set_ok = unsafe {
         SystemParametersInfoW(
             SPI_SETWORKAREA,
@@ -1236,31 +1365,44 @@ pub(crate) fn shell_work_area(reserve: bool) {
         )
     }
     .is_ok();
-    if got && set_ok && !zoomed.is_empty() {
-        zoom_refit_apply(cur, r, &zoomed);
-    }
-    if got && set_ok && !flow.is_empty() {
-        flow_fit_apply(cur, r, &flow);
+    if let (Some(snap), true) = (snap, set_ok) {
+        apply_monitor_windows(&snap, cur, r, force || reserve);
     }
 }
 
-/// Sets the app bar's position.
+/// Sets the app bar's position (honoring external loop-guard).
 pub(crate) fn app_bar_set_pos() {
+    app_bar_set_pos_ex(false);
+}
+
+/// Sets the app bar's position on an intentional theme/settings/mode/DPI/display change (bypasses loop-guard
+/// and refits windows cleanly in both Shell mode and Side-by-Side mode).
+pub(crate) fn app_bar_set_pos_force() {
+    app_bar_set_pos_ex(true);
+}
+
+fn app_bar_set_pos_ex(force: bool) {
     if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
-        shell_work_area(true);
+        shell_work_area_ex(true, force);
         return;
     }
     if !AB_REG.get() {
         // Without a registered AppBar the dock is still shown; the work area is reserved through SPI, so that
         // maximized windows don't cover it.
-        shell_work_area(true);
+        shell_work_area_ex(true, force);
         return;
     }
     // While Explorer runs, the work area is ONLY set through the AppBar (Explorer overwrites SPI_SETWORKAREA).
-    // QUERYPOS can move the rectangle up; without compensation AppBar and SPI ask for different areas and maximized
-    // windows keep changing size. So the rectangle is made shorter by that shift and its top stays at sh - reserve.
-    let mon = super::monitors::target_monitor().monitor;
+    // Snapshot windows before ABM_SETPOS so theme/bar changes also refit restored & custom-titlebar windows cleanly.
+    let tmon = super::monitors::target_monitor();
+    let mon = tmon.monitor;
+    let old_work = tmon.work;
+    let snap = force.then(|| snapshot_monitor_windows(mon));
+    if force {
+        AB_LAST_RC.set(RECT::default());
+    }
     let [_, over, left, right] = super::barhide::space(super::core_c2::main_reserved()); // one edge can be registered
+    let mut updated = false;
     if left + right > 0 {
         let rc = RECT { left: if left > 0 { mon.left } else { mon.right - right }, top: mon.top, right: if left > 0 { mon.left + left } else { mon.right }, bottom: mon.bottom };
         if rc != AB_LAST_RC.get() {
@@ -1273,51 +1415,57 @@ pub(crate) fn app_bar_set_pos() {
             };
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
             AB_LAST_RC.set(rc);
+            updated = true;
         }
-        return;
-    }
-    if super::core_c2::bar_on_top() {
+    } else if super::core_c2::bar_on_top() {
         // At the top nothing of Explorer is in the way: its hidden taskbar sits at the bottom. "Top bar and dock"
         // can only register one edge; the dock then stays above maximized windows until Explorer leaves again.
         let rc = RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over };
-        if unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
-            return;
+        if !unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
+            let mut ab = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hWnd: MSG.get(),
+                uEdge: windows::Win32::UI::Shell::ABE_TOP,
+                rc,
+                ..Default::default()
+            };
+            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            AB_LAST_RC.set(rc);
+            updated = true;
         }
+    } else {
+        let sh = mon.bottom;
+        let reserve = reserve_h();
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: MSG.get(),
-            uEdge: windows::Win32::UI::Shell::ABE_TOP,
-            rc,
+            uEdge: ABE_BOTTOM,
+            rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
             ..Default::default()
         };
-        unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-        AB_LAST_RC.set(rc);
-        return;
+        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
+        let shift = (sh - ab.rc.bottom).max(0);
+        let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
+        let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
+        let last = AB_LAST_RC.get();
+        if !unsafe { EqualRect(&last, &want) }.as_bool() {
+            ab.rc = want;
+            unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
+            AB_LAST_RC.set(want);
+            updated = true;
+            crate::log::log(&format!(
+                "AppBar: SETPOS top={} bottom={} (Explorer shift={} px, result top={})",
+                want.top, want.bottom, shift, ab.rc.top
+            ));
+        }
     }
-    let sh = mon.bottom;
-    let reserve = reserve_h();
-    let mut ab = APPBARDATA {
-        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-        hWnd: MSG.get(),
-        uEdge: ABE_BOTTOM,
-        rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
-        ..Default::default()
-    };
-    unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut ab) };
-    let shift = (sh - ab.rc.bottom).max(0);
-    let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
-    let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
-    let last = AB_LAST_RC.get();
-    if unsafe { EqualRect(&last, &want) }.as_bool() {
-        return;
+    if let Some(snap) = snap {
+        let new_work = super::monitors::target_monitor().work;
+        if updated || new_work != old_work || force {
+            apply_monitor_windows(&snap, old_work, new_work, true);
+        }
     }
-    ab.rc = want;
-    unsafe { SHAppBarMessage(ABM_SETPOS, &mut ab) };
-    AB_LAST_RC.set(want);
-    crate::log::log(&format!(
-        "AppBar: SETPOS top={} bottom={} (Explorer shift={} px, result top={})",
-        want.top, want.bottom, shift, ab.rc.top
-    ));
+    super::mirror::work_areas_ex(true, force);
 }
 
 /// The UWP host's hidden Explorer has left: the AppBar registration with it is gone, and shell mode

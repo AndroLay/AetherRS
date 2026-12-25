@@ -1055,7 +1055,7 @@ pub fn on_dpi(dpi: i32) {
     reload_icons();
     menu_icons();
     relayout();
-    app_bar_set_pos();
+    app_bar_set_pos_force();
     super::notch::notch_ensure();
 }
 

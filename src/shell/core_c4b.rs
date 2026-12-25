@@ -1376,7 +1376,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 clock_update();
                 arm_clock();
                 relayout();
-                app_bar_set_pos();
+                app_bar_set_pos_force();
                 update_foreground(true);
                 super::nightlight::reapply();
                 super::notch::notch_ensure();
@@ -1433,7 +1433,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             DESK_Z_DIRTY.set(true);
             super::nightlight::reapply();
             relayout();
-            app_bar_set_pos();
+            app_bar_set_pos_force();
             if MICA_FULLSCREEN_SNAPSHOT.get() {
                 mica_restore_wallpaper();
             } else {

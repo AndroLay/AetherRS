@@ -91,9 +91,9 @@ pub fn set_mode(m: i32) {
     MODE.set(m);
     save_settings();
     hide_native_taskbar();
-    app_bar_register();
-    app_bar_set_pos(); // pub(crate) di core_c3.rs
     relayout();
+    app_bar_register();
+    app_bar_set_pos_force();
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,7 +269,7 @@ pub fn settings_reload() -> bool {
     super::personal::reload();
     super::pack::reload();
     if MODE.get() != old_mode {
-        set_mode(MODE.get());
+        hide_native_taskbar();
     }
     // Which program stands for a Windows app can have changed; a changed taskbar at most needs another size.
     if !only_bar || icon_size() != old_icon {
@@ -292,7 +292,7 @@ pub fn settings_reload() -> bool {
     crate::log::timed("widgets", super::widgets::widgets_load);
     GLOW_DIRTY.set(true);
     crate::log::timed("layout", relayout);
-    app_bar_set_pos();
+    app_bar_set_pos_force();
     invalidate_pills(true, true);
     if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() {
         if PANEL_OPEN.get() == PN_CAL {

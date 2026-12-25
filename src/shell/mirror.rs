@@ -144,8 +144,12 @@ pub fn show(pi: i32, wr: &RECT, alpha: u8) {
     }
 }
 
-/// Keep maximized windows on the other screens off the taskbar, or give them the whole screen again.
+/// Keep maximized and restored windows on the other screens off the taskbar, or give them the whole screen again.
 pub fn work_areas(reserve: bool) {
+    work_areas_ex(reserve, false);
+}
+
+pub fn work_areas_ex(reserve: bool, force: bool) {
     if !wanted() && !KEPT_FREE.get() {
         return;
     }
@@ -159,8 +163,15 @@ pub fn work_areas(reserve: bool) {
         r.left += left;
         r.right -= right;
         if r != m.work {
+            let snap = super::core_c3::snapshot_monitor_windows(m.monitor);
             // SAFETY: r lives for the call; Windows applies it to the screen it lies on.
-            let _ = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) };
+            let ok = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) }.is_ok();
+            if ok {
+                super::core_c3::apply_monitor_windows(&snap, m.work, r, force || reserve);
+            }
+        } else if force && reserve && wanted() {
+            let snap = super::core_c3::snapshot_monitor_windows(m.monitor);
+            super::core_c3::apply_monitor_windows(&snap, m.work, r, true);
         }
     }
 }
