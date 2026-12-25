@@ -183,6 +183,8 @@ fn bar_part_of(it: &Item) -> Option<Part> {
         IT_VOL => Part::Sound,
         IT_BAT => Part::Battery,
         IT_USB => Part::Usb,
+        super::state::IT_PRINTER => Part::Printer,
+        super::state::IT_KBD => Part::Keyboard,
         IT_BELL => Part::Bell,
         IT_TCLOCK => Part::Clock,
         IT_DESKTOP => Part::Desktop,
@@ -311,6 +313,8 @@ fn bar_card_click(p: Part) {
     bar_note(match p {
         Part::Battery if !HAS_BAT.get() => "Added. It appears when the PC has a battery",
         Part::Usb if USB_COUNT.get() <= 0 => "Added. It appears when a USB drive is connected",
+        Part::Printer => "Added. It appears while something is printed",
+        Part::Keyboard if !super::kbd::shown() => "Added. It appears when there is more than one keyboard language",
         Part::Music | Part::Event => "Added. It is hidden while there is nothing to show",
         _ => "Added. Drag it on the taskbar to move it",
     });
@@ -602,9 +606,9 @@ pub fn bar_edit_menu(pi: i32, x: i32) -> bool {
 
 /// Parts on the shelf that fit what is typed.
 fn bar_cards() -> Vec<Part> {
-    const ALL: [Part; 20] = [
+    const ALL: [Part; 22] = [
         Part::Title, Part::Gap, Part::Line, Part::Music, Part::Event, Part::Timer, Part::Speed, Part::Stat, Part::Weather, Part::Bin, Part::Desktop, Part::Search, Part::Tasks,
-        Part::Hidden, Part::Net, Part::Sound, Part::Battery, Part::Usb, Part::Bell, Part::Clock,
+        Part::Hidden, Part::Net, Part::Sound, Part::Battery, Part::Usb, Part::Printer, Part::Keyboard, Part::Bell, Part::Clock,
     ];
     let find = GAL_FIND.borrow().trim().to_lowercase();
     ALL.into_iter()
@@ -833,6 +837,8 @@ fn bar_part_picture(p: Part, x: f32, w: f32, h: f32, pal: &Palette) {
         Part::Sound => mark(0xE767),
         Part::Battery => mark(0xE83F),
         Part::Usb => mark(0xE88E),
+        Part::Printer => mark(0xE749),
+        Part::Keyboard => mark(0xE765),
         Part::Bell => mark(0xEA8F),
         Part::Clock => {
             text(&TIME.borrow(), TF_SS.borrow().as_ref(), x + sf(12.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text, 1.0);

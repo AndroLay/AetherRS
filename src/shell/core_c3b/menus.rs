@@ -47,6 +47,7 @@ pub const CMD_APP_GROUP: i32 = 204;
 pub const CMD_APP_ADMIN: i32 = 205;
 pub const CMD_APP_LOC: i32 = 206;
 pub const CMD_APP_RULE: i32 = 207;
+pub const CMD_APP_TOP: i32 = 208;
 pub const CMD_WIN0: i32 = 300;
 pub const CMD_RECENT0: i32 = 400;
 const CMD_TASK0: i32 = 450;
@@ -802,7 +803,9 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     if !snap.exe.is_empty() && (nwin > 0 || ruled) {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, ruled), CMD_APP_RULE, "Always open like this");
     }
+    let top = !snap.wins.is_empty() && snap.wins.iter().all(|w| super::personal::is_on_top(*w));
     if nwin > 0 {
+        append_text(m, menu_flags(MF_STRING, MF_CHECKED, top), CMD_APP_TOP, "Always on top");
         // SAFETY: a separator has no text.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
         let label = if nwin > 1 { "Close all windows" } else { "Close window" };
@@ -845,6 +848,8 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     } else if cmd == CMD_APP_RULE {
         let on = super::personal::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
         hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
+    } else if cmd == CMD_APP_TOP {
+        super::personal::set_on_top(&snap.wins, !top);
     } else if cmd == CMD_APP_PIN {
         toggle_pin(&snap);
     } else if cmd == CMD_APP_SPIN {

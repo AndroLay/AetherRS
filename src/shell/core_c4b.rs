@@ -69,6 +69,7 @@ pub fn on_timer(id: i32) {
                 invalidate_pan();
             }
             super::nightlight::tick_schedule();
+            super::quiet::look();
             super::diag_ui::usage_tick();
             if let Some(msg) = super::cal_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
@@ -102,6 +103,7 @@ pub fn on_timer(id: i32) {
             }
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
+            super::kbd::look();
             super::widgets::widgets_on_status_tick();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
             {
@@ -254,6 +256,15 @@ fn ak(vk: u32) -> i16 {
 
 /// Windows opens its Start when Win is released and no other key was seen; the unused VK 0xE8 is sent to prevent
 /// that. The hook lets this input pass (dwExtraInfo = W12_KBSIG).
+/// A window is moved with a key held (`altdrag`): neither the menu of that window nor Start opens when it goes up.
+pub(crate) fn drag_began() {
+    if KB_WIN_DOWN.get() {
+        KB_WIN_COMBO.set(true);
+        KB_WIN_SEARCH.set(false);
+    }
+    kb_mask_start_key();
+}
+
 fn kb_mask_start_key() {
     let mut inp: [INPUT; 2] = unsafe { std::mem::zeroed() };
     for i in inp.iter_mut() {
@@ -276,6 +287,8 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             let win = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
             let msg = wp.0 as u32;
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+
+            super::altdrag::key(vk, down);
 
             // Correct the Win state when its release never reached the hook (e.g. Win+L: it happens on the lock
             // screen). Without this, digits, arrows and shortcut letters are swallowed until Win is pressed again.
@@ -461,7 +474,9 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     ) // E R I D M A N X V . ; Z P K W Home Pause PrtScn
                         || ('1' as u32..='9' as u32).contains(&vk)
                         || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk));
-                let shift_win = mods == 1 && matches!(vk, 0x4D | 0x25 | 0x27 | 0x52); // Win+Shift+M / Left / Right / R
+                let space = vk == 0x20 && super::kbd::SEVERAL.load(std::sync::atomic::Ordering::Relaxed);
+                let bare_win = bare_win || mods == 0 && space;
+                let shift_win = mods == 1 && (space || matches!(vk, 0x4D | 0x25 | 0x27 | 0x52)); // Win+Shift+M / Left / Right / R
                 let ctrl_win = mods == 2 && matches!(vk, 0x4C | 0x43 | 0x4F); // Win+Ctrl+L / C / O
                 let alt_win = mods == 4 && matches!(vk, 0x54 | 0x44); // Win+Alt+T / D
                 if SHELL_MODE.get() && (bare_win || shift_win || ctrl_win || alt_win) {
@@ -1002,6 +1017,9 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
             None => LRESULT(0),
         };
     }
+    if wp.0 == 8 /* HSHELL_LANGUAGE */ {
+        super::kbd::look();
+    }
     if wp.0 == HSHELL_FLASH_W12 {
         let target = lp.0;
         let mut flashed = false;
@@ -1475,6 +1493,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_WINKEY => {
             WIN_KEY_TICK.set(unsafe { GetTickCount64() });
             start_from_key(wp.0 as i32);
+            return LRESULT(0);
+        }
+        WM_W12_SHELLKEY if wp.0 == 0x20 => {
+            super::kbd::next(lp.0 == 1);
             return LRESULT(0);
         }
         WM_W12_SHELLKEY => {

@@ -28,6 +28,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tile", "Arrange all windows"),
     ("large", "Make this window the large one"),
     ("float", "Leave this window out of the arrangement, or back in"),
+    ("ontop", "Keep this window on top, or no longer"),
     ("snap", "Choose a window layout"),
     ("shot", "Take a screenshot"),
     ("clipboard", "Clipboard history"),
@@ -54,6 +55,11 @@ fn run(action: &str) {
             tile_after(20);
         }
         "large" | "float" => {}
+        "ontop" => {
+            // SAFETY: no parameters.
+            let h = unsafe { GetForegroundWindow() };
+            set_on_top(&[h], !is_on_top(h));
+        }
         "edit" => super::widgets::wg_toggle_edit_mode(),
         "nextback" => super::slideshow::slideshow_next(),
         "settings" => {
@@ -71,6 +77,36 @@ fn run(action: &str) {
         }
         a => super::hotkeys::action_run(a),
     }
+}
+
+// ---------------------------------------------------------------- on top
+
+pub fn is_on_top(h: HWND) -> bool {
+    // SAFETY: a plain question about a window.
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Keep windows above all others, or let them go back between them.
+pub fn set_on_top(all: &[HWND], on: bool) {
+    let mut ok = false;
+    for &h in all {
+        let mut pid = 0;
+        // SAFETY: only windows of other programs; one that is gone or runs as administrator makes the call fail.
+        unsafe {
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == 0 || pid == windows::Win32::System::Threading::GetCurrentProcessId() {
+                continue;
+            }
+            let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            ok |= SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok();
+        }
+    }
+    let (text, sign) = match (ok, on) {
+        (true, true) => ("This window stays on top", 0xE718),
+        (true, false) => ("This window no longer stays on top", 0xE77A),
+        _ => ("Windows does not allow this for this window", 0xE783),
+    };
+    super::hotkeys::hk_toast(text, sign);
 }
 
 // ---------------------------------------------------------------- shortcuts
@@ -588,6 +624,9 @@ pub fn reload() {
     *RULES.borrow_mut() = rules_load();
     let tile = ini_int("windows", "autotile", 0) == 1;
     super::tiling::reload();
+    super::altdrag::reload();
+    super::quiet::look();
+    super::kbd::look();
     if AUTOTILE.replace(tile) && !tile {
         super::tiling::stop();
     }

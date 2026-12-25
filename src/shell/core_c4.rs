@@ -951,6 +951,7 @@ pub unsafe extern "system" fn win_event_proc(
         }
         center_stuck_system_dialog(h);
         super::personal::on_foreground(h);
+        super::kbd::look();
     }
     if ev == EVENT_SYSTEM_FOREGROUND || ev == EVENT_SYSTEM_MINIMIZESTART || ev == EVENT_SYSTEM_MINIMIZEEND {
         update_foreground(false);

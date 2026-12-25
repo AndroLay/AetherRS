@@ -967,6 +967,10 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
                 notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
                 notch(t("shell", "notchnotif", "Show notifications", "App notifications appear in the notch", true)).i('\u{EA8F}').g("Notifications"),
+                t("shell", "quiet", "Do not disturb at certain times", "No notifications and no sound then. They wait behind the clock", false).i('\u{E708}').g("Notifications"),
+                item("shell", "quietfrom", "From", "", Kind::Choice { def: "22:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
+                item("shell", "quietto", "Until", "", Kind::Choice { def: "07:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
+                t("shell", "quietgame", "Do not disturb during games", "While a game fills the screen", false).i('\u{E7FC}').g("Notifications"),
                 notch(t("shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done", true)).i('\u{E896}').g("Notifications"),
                 t("shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch", true)
                     .i('\u{E7ED}')
@@ -1534,6 +1538,13 @@ pub fn addon_items() -> Vec<Item> {
 }
 
 /// Rows of Windows & shortcuts. The rules for windows come from a file.
+const QUIET_TIMES: &[(&str, &str)] = &[
+    ("00:00", "00:00"), ("01:00", "01:00"), ("02:00", "02:00"), ("03:00", "03:00"), ("04:00", "04:00"), ("05:00", "05:00"), ("06:00", "06:00"), ("06:30", "06:30"),
+    ("07:00", "07:00"), ("07:30", "07:30"), ("08:00", "08:00"), ("09:00", "09:00"), ("10:00", "10:00"), ("11:00", "11:00"), ("12:00", "12:00"), ("13:00", "13:00"),
+    ("14:00", "14:00"), ("15:00", "15:00"), ("16:00", "16:00"), ("17:00", "17:00"), ("18:00", "18:00"), ("19:00", "19:00"), ("20:00", "20:00"), ("21:00", "21:00"),
+    ("21:30", "21:30"), ("22:00", "22:00"), ("22:30", "22:30"), ("23:00", "23:00"), ("23:30", "23:30"),
+];
+
 pub fn window_items() -> Vec<Item> {
     use crate::shell::personal::{rules_load, Place, ACTIONS, APP_SLOTS};
     let mut v = vec![
@@ -1557,6 +1568,12 @@ pub fn window_items() -> Vec<Item> {
             opts: &[("0", "Off"), ("20", "A little"), ("40", "Medium"), ("60", "Strong")],
         })
         .i('\u{E706}')
+        .g("Windows"),
+        item("windows", "altdrag", "Move a window from anywhere on it", "Hold this key and drag. Choose the Windows key if a drawing program needs Alt itself. Not in full-screen games", Kind::Choice {
+            def: "0",
+            opts: &[("0", "Off"), ("1", "Alt"), ("2", "Windows key")],
+        })
+        .i('\u{E7C2}')
         .g("Windows"),
         win_t("snapping", "Snap windows at the edges", "Dragging a window to an edge arranges it", true).i('\u{F0E2}').g("Windows"),
         win_t("snapassist", "Show snap suggestions next to snapped windows", "Offers other open windows to fill the remaining half", true).i('\u{F0E2}').g("Windows"),

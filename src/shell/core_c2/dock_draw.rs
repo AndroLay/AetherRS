@@ -1024,6 +1024,11 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => {
             if stands { super::widgets::bar_widget_draw_standing(it.ty, x, w, h) } else { super::widgets::bar_widget_draw(it.ty, x, w, h) }
         }
+        super::state::IT_KBD => {
+            let t = super::kbd::sign();
+            let tw = measure_text(&t, TF_XS.borrow().as_ref());
+            text(crate::lang::keep(&t), TF_XS.borrow().as_ref(), cx - tw * 0.5, cy - sf(9.0), cx + tw * 0.5 + sf(2.0), cy + sf(9.0), pal.text, 1.0);
+        }
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         super::state::IT_PRINTER => {
             let jobs = super::printer_tray::PRINTER_JOBS.load(std::sync::atomic::Ordering::Relaxed);

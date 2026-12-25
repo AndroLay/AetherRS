@@ -679,6 +679,12 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Stat => (super::state::IT_STAT, small("100%") + small("RAM") + sf(24.0)),
         Part::Weather => (super::state::IT_WEATHER, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
+        Part::Keyboard => {
+            if !super::kbd::shown() {
+                return None;
+            }
+            (super::state::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
+        }
         Part::Net => (IT_NET, net_slot_w()),
         Part::Sound => (IT_VOL, tray_w()),
         Part::Battery => {
@@ -1366,6 +1372,7 @@ pub fn apply_pills(repaint: bool) {
         pills_to_desk(None); // before the first pill appears
     }
     super::personal::on_fullscreen(FULLSCREEN.get());
+    super::quiet::look();
     super::barhide::think();
     let mut repaint = repaint;
     for i in 0..MAXPILLS {

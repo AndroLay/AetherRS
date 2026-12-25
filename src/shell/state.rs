@@ -175,6 +175,7 @@ pub const IT_DESKTOP: i32 = 26;
 pub const IT_TITLE: i32 = 27;
 /// Taskbar printer queue/status tray icon (appears when printing or when a printer needs attention).
 pub const IT_PRINTER: i32 = 28;
+pub const IT_KBD: i32 = 29;
 pub const MAXITEMS: i32 = 96;
 pub const NBOTTOM: i32 = 6;
 pub const P_SYS: i32 = 6;

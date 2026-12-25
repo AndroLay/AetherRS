@@ -20,6 +20,8 @@ pub enum Part {
     Weather,
     Bin,
     Hidden,
+    /// Keyboard language.
+    Keyboard,
     Net,
     Sound,
     Battery,
@@ -49,7 +51,7 @@ const fn i(part: Part, name: &'static str, key: &'static str, on: bool, title: &
 }
 
 /// Every part, in the order of the enum. This is also the order when nobody has changed it (without gaps and lines).
-pub const PARTS: [Info; 24] = [
+pub const PARTS: [Info; 25] = [
     i(Part::Start, "start", "", true, "Start"),
     i(Part::Search, "search", "search", true, "Search"),
     i(Part::Tasks, "tasks", "taskview", true, "All windows"),
@@ -64,6 +66,7 @@ pub const PARTS: [Info; 24] = [
     i(Part::Weather, "weather", "barweather", false, "Weather"),
     i(Part::Bin, "bin", "barbin", false, "Recycle Bin"),
     i(Part::Hidden, "hidden", "bartray", true, "Hidden icons"),
+    i(Part::Keyboard, "keyboard", "kbdlang", true, "Keyboard language"),
     i(Part::Net, "net", "barnet", true, "Network"),
     i(Part::Sound, "sound", "barsound", true, "Volume"),
     i(Part::Battery, "battery", "barbattery", true, "Battery"),

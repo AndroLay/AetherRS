@@ -500,6 +500,7 @@ fn item_tooltip(it: &Item) -> String {
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
         super::state::IT_PRINTER => super::printer_tray::tooltip(),
+        super::state::IT_KBD => super::kbd::tip(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
             let m = MEDIA.borrow();
@@ -804,6 +805,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_click(it.ty, ax, ay),
         IT_USB => usb_menu(ax, ay),
         super::state::IT_PRINTER => super::printer_tray::printer_menu(ax, ay, false),
+        super::state::IT_KBD => super::kbd::menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
         IT_MEDIA_PREV => media_cmd(0, "dock"),
         IT_MEDIA_PLAY => media_cmd(1, "dock"),
