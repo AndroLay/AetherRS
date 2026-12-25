@@ -161,6 +161,7 @@ pub fn on_timer(id: i32) {
             apply_pills(false);
         }
         super::state::T_LOOK => super::core_c4::look_now(),
+        super::state::T_WA_REFIT => super::core_c3::refit_after_appbar(),
         T_FGPOLL => {
             // Windows tells about changes itself; this is only for what was missed.
             // SAFETY: no parameters.

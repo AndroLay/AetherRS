@@ -1485,8 +1485,29 @@ fn app_bar_set_pos_ex(force: bool) {
         if updated || new_work != old_work || force {
             apply_monitor_windows(&snap, old_work, new_work, true);
         }
+        // Explorer commits AppBar work-area changes asynchronously on its own thread; schedule one
+        // follow-up refit pass 180 ms later so maximized windows always settle cleanly in Side-by-Side mode.
+        let msg = MSG.get();
+        if !msg.0.is_null() {
+            unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 180, None) };
+        }
     }
     super::mirror::work_areas_ex(true, force);
+}
+
+/// Follow-up work-area window refit for Side-by-Side AppBar transitions (fired once by `T_WA_REFIT`).
+pub fn refit_after_appbar() {
+    let msg = MSG.get();
+    if !msg.0.is_null() {
+        let _ = unsafe { KillTimer(Some(msg), super::state::T_WA_REFIT as usize) };
+    }
+    if QUITTING.get() {
+        return;
+    }
+    let tmon = super::monitors::target_monitor();
+    let snap = snapshot_monitor_windows(tmon.monitor);
+    apply_monitor_windows(&snap, tmon.monitor, tmon.work, true);
+    super::mirror::work_areas_ex(true, true);
 }
 
 /// The UWP host's hidden Explorer has left: the AppBar registration with it is gone, and shell mode

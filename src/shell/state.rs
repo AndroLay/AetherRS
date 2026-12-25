@@ -112,6 +112,8 @@ pub const T_APPIDX_POLL: i32 = 25;
 pub const T_WGSEC: i32 = 27;
 /// One look at the window in front, a moment after it moved (`core_c4::look_now`).
 pub const T_LOOK: i32 = 31;
+/// One-shot work-area window refit after Side-by-Side `SHAppBarMessage(ABM_SETPOS)` commits on Explorer's thread.
+pub const T_WA_REFIT: i32 = 32;
 
 // ---- Layout, mode, network ----
 pub const BAR_H: i32 = 48;

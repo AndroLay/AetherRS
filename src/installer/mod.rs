@@ -444,6 +444,10 @@ pub fn perform_install_progress(
         return Err(format!("No AetherRS binaries found in {}", src_dir.display()));
     }
     if !dry_run {
+        // Extraction succeeded: clean up temporary `.prev` rollback backups so upgrades leave zero stray files.
+        for (_, bak) in &backups {
+            let _ = std::fs::remove_file(bak);
+        }
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
         for old in RETIRED {
             let _ = std::fs::remove_file(dst_dir.join(old));
