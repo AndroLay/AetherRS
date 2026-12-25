@@ -981,15 +981,98 @@ impl App {
                     }
                 }
             }
+            model::Act::InstallAppWinget => {
+                if let Some(pkg) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Install application (WinGet)",
+                    "Enter an exact WinGet package ID (e.g. Mozilla.Firefox, 7zip.7zip, Git.Git):",
+                    "",
+                ) {
+                    let pkg = pkg.trim().to_string();
+                    if !pkg.is_empty() {
+                        let ask = crate::wide::to_wide_z(&format!(
+                            "Install '{pkg}' from Windows Package Manager (WinGet)?\n\nBy continuing you accept the publisher's package terms."
+                        ));
+                        let yes = unsafe {
+                            MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("Aether App Manager"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2)
+                        } == IDYES;
+                        if yes {
+                            self.set_status(format!("Installing {pkg} via WinGet\u{2026}"), true);
+                            crate::updates::installed::install_winget(pkg, |said| crate::log::log(&format!("app manager: {said}")));
+                        }
+                    }
+                }
+            }
             model::Act::Uninstall(name) => {
                 use crate::updates::installed;
                 let Some(app) = installed::list().and_then(|l| l.into_iter().find(|a| a.name == name)) else { return };
-                let ask = crate::wide::to_wide_z(&crate::lang::tr("Remove {}?\n\nIts own uninstaller does the work. Save your work in the app first.").replace("{}", name));
-                // SAFETY: our own window; the text lives for the call.
-                let yes = unsafe { MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } == IDYES;
-                if yes {
-                    self.set_status(format!("Removing: {name}"), true);
-                    installed::remove(app, |said| crate::log::log(&format!("installed apps: {said}")));
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                const CMD_UNINST: usize = 1;
+                const CMD_MODIFY: usize = 2;
+                const CMD_REPAIR: usize = 3;
+                const CMD_TERM: usize = 4;
+                const CMD_LOC: usize = 5;
+                const CMD_WIN_ADV: usize = 6;
+                let add = |id: usize, txt: &str| {
+                    let w = crate::wide::to_wide_z(&crate::lang::tr(txt));
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING, id, crate::wide::pcw(&w)) };
+                };
+                if app.modify_cmd.is_some() {
+                    add(CMD_MODIFY, "Modify");
+                }
+                if app.can_repair {
+                    add(CMD_REPAIR, if app.is_packaged() { "Repair / Reset (Windows Settings)" } else { "Repair" });
+                }
+                if app.is_running() {
+                    add(CMD_TERM, "Terminate running process");
+                }
+                if !app.location.is_empty() && std::path::Path::new(&app.location).is_dir() {
+                    add(CMD_LOC, "Open installation location");
+                }
+                if app.is_packaged() {
+                    add(CMD_WIN_ADV, "Advanced options / Move / Background permissions");
+                }
+                add(CMD_UNINST, "Uninstall");
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                let _ = unsafe { DestroyMenu(menu) };
+                match cmd {
+                    CMD_UNINST => {
+                        let ask = crate::wide::to_wide_z(&crate::lang::tr("Remove {}?\n\nIts own uninstaller does the work. Save your work in the app first.").replace("{}", name));
+                        let yes = unsafe { MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } == IDYES;
+                        if yes {
+                            self.set_status(format!("Removing: {name}"), true);
+                            installed::remove(app, |said| crate::log::log(&format!("installed apps: {said}")));
+                        }
+                    }
+                    CMD_MODIFY => {
+                        self.set_status(format!("Starting Modify for {name}\u{2026}"), true);
+                        installed::modify(app, |said| crate::log::log(&format!("installed apps: {said}")));
+                    }
+                    CMD_REPAIR => {
+                        self.set_status(format!("Starting Repair for {name}\u{2026}"), true);
+                        installed::repair(app, |said| crate::log::log(&format!("installed apps: {said}")));
+                    }
+                    CMD_TERM => {
+                        let ask = crate::wide::to_wide_z(&format!("Terminate running processes for {name}? Unsaved work in the app may be lost."));
+                        let yes = unsafe { MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("Aether App Manager"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) } == IDYES;
+                        if yes {
+                            match installed::terminate(&app) {
+                                Ok(n) => self.set_status(format!("Terminated {n} process(es) for {name}"), true),
+                                Err(e) => self.set_status(e, false),
+                            }
+                        }
+                    }
+                    CMD_LOC => {
+                        model::open(&app.location);
+                        self.set_status(format!("Opened folder for {name}"), true);
+                    }
+                    CMD_WIN_ADV => {
+                        model::open("ms-settings:appsfeatures");
+                        self.set_status(format!("Opened Windows Settings for {name}"), true);
+                    }
+                    _ => {}
                 }
             }
             model::Act::NotchAccent | model::Act::NotchColor => {
@@ -1917,7 +2000,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {

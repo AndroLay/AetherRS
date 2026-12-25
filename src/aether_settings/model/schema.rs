@@ -425,6 +425,8 @@ pub enum Act {
     NotchPageRename,
     NotchPageAdd,
     NotchPageRemove,
+    /// Install an application by WinGet package ID from Aether App Manager.
+    InstallAppWinget,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1526,9 +1528,9 @@ fn all_pages() -> Vec<Page> {
             id: "installed",
             icon: '\u{E74C}',
             title: "Installed apps",
-            section: 3,
+            section: 2,
             tint: (22, 150, 110),
-            subtitle: "Everything on this PC, and removing it",
+            subtitle: "Aether App Manager — search, sort, filter by drive, modify, repair, or remove apps",
             items: installed_items(),
         },
         Page {
@@ -2100,22 +2102,84 @@ pub fn update_items() -> Vec<Item> {
     })
 }
 
-/// The page "Installed apps".
+/// The page "Installed apps" (Aether App Manager).
 pub fn installed_items() -> Vec<Item> {
-    use crate::updates::installed::{list, looking, sorted, Order};
+    use crate::updates::installed::{filter_apps, list, looking, sorted, Order};
+    let store = crate::aether_settings::model::Store::new();
+    let drive_filter = store.get("installed", "drive").unwrap_or_else(|| "all".into());
+    let cat_filter = store.get("installed", "cat").unwrap_or_else(|| "all".into());
     let mut v = vec![
-        choice("installed", "sort", "Sort by", "Type a name in the search box to find an app", "name", &[("name", "Name"), ("size", "Size"), ("new", "Newest")]).i('\u{E8CB}').g("Apps"),
-        act(Act::LaunchTarget("ms-settings:appsfeatures"), "Open in Windows", "Windows' own list, to repair or move an app").i('\u{E8A7}').g("Apps"),
+        choice("installed", "sort", "Sort by", "Type in the search box to find any installed app", "name", &[
+            ("name", "Name"),
+            ("size", "Size"),
+            ("new", "Install date"),
+        ])
+        .i('\u{E8CB}')
+        .g("Aether App Manager"),
+        choice("installed", "drive", "Filter by drive", "Show apps installed on a specific drive", "all", &[
+            ("all", "All drives"),
+            ("C:", "Drive C:"),
+            ("D:", "Drive D:"),
+            ("E:", "Drive E:"),
+        ])
+        .i('\u{EDA2}')
+        .g("Aether App Manager"),
+        choice("installed", "cat", "App category", "Filter by Windows Installer / Win32 or Store / MSIX packages", "all", &[
+            ("all", "All apps"),
+            ("win32", "Desktop (Win32 / MSI)"),
+            ("msix", "Microsoft Store (MSIX)"),
+        ])
+        .i('\u{E71D}')
+        .g("Aether App Manager"),
+        act(Act::InstallAppWinget, "Install an app (WinGet)", "Install a verified package by WinGet ID (for example Mozilla.Firefox or 7zip.7zip)")
+            .i('\u{E896}')
+            .g("Aether App Manager"),
+        act(Act::LaunchTarget("ms-settings:defaultapps"), "Default apps", "Choose default apps by file extension or link protocol")
+            .i('\u{E7AC}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:startupapps"), "Startup", "Choose which applications launch when you sign in")
+            .i('\u{E7B5}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:optionalfeatures"), "Optional features", "Add or remove optional Windows components")
+            .i('\u{E71D}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:maps"), "Offline maps", "Download and manage offline map storage in Windows Settings")
+            .i('\u{E826}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:appsforwebsites"), "Apps for websites", "Choose which websites open directly in installed apps")
+            .i('\u{E774}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:videoplayback"), "Video playback", "HDR video streaming and battery playback options in Windows Settings")
+            .i('\u{E714}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:advancedapps"), "App execution aliases & Archive apps", "Manage CLI aliases, archive unused Store apps, and advanced app settings")
+            .i('\u{E756}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:privacy-backgroundapps"), "Background apps permissions", "Control which apps may run in the background")
+            .i('\u{E9D9}')
+            .g("Additional apps settings"),
+        act(Act::LaunchTarget("ms-settings:appsfeatures"), "Open Windows Settings", "Open Windows 11 Settings > Apps > Installed apps")
+            .i('\u{E8A7}')
+            .g("Additional apps settings"),
     ];
     match list() {
-        None => v.push(act(Act::InstalledCheck, if looking() { "Looking for apps\u{2026}" } else { "Show the apps" }, "").i('\u{E71D}').g("On this PC")),
+        None => v.push(act(Act::InstalledCheck, if looking() { "Looking for apps\u{2026}" } else { "Show installed apps" }, "").i('\u{E71D}').g("Installed applications")),
         Some(l) => {
-            let by = match crate::aether_settings::model::Store::new().get("installed", "sort").as_deref() {
+            let by = match store.get("installed", "sort").as_deref() {
                 Some("size") => Order::Size,
                 Some("new") => Order::Newest,
                 _ => Order::Name,
             };
-            v.extend(sorted(l, by).iter().map(|a| act(Act::Uninstall(keep(&a.name)), keep(&a.name), keep(&a.about())).i('\u{ECAA}').g("On this PC")));
+            let filtered = sorted(filter_apps(l, &drive_filter, &cat_filter), by);
+            if filtered.is_empty() {
+                v.push(act(Act::Tell, "No applications match the active filter", "Switch Filter by drive or App category back to All").i('\u{E721}').g("Installed applications"));
+            } else {
+                v.extend(filtered.iter().map(|a| {
+                    act(Act::Uninstall(keep(&a.name)), keep(&a.name), keep(&a.about()))
+                        .i('\u{ECAA}')
+                        .g("Installed applications")
+                }));
+            }
         }
     }
     v

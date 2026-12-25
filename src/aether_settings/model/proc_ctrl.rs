@@ -573,7 +573,8 @@ pub fn run_action(a: Act) -> String {
         | Act::NotchPageReorder
         | Act::NotchPageRename
         | Act::NotchPageAdd
-        | Act::NotchPageRemove => String::new(),
+        | Act::NotchPageRemove
+        | Act::InstallAppWinget => String::new(),
         Act::NotchPreview => {
             if super::notch_editor::trigger_live_preview() {
                 "Toggled live Notch preview on screen".into()
