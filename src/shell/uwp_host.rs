@@ -712,7 +712,8 @@ fn launch_thread(job: HkLaunchJob) {
             break;
         }
     }
-    if ok && (job.proto || job.args.starts_with("page=")) && !window_within(7_000) {
+    let settings = job.aumid.eq_ignore_ascii_case(super::hotkeys::HK_SETTINGS_AUMID);
+    if ok && settings && !window_within(7_000) {
         // Windows gave the order to an old Settings process that still waits for an Explorer of before: it never shows
         // anything. A new one does. Settings keeps nothing that could be lost.
         log("UWP host: Settings shows no window; its old process is ended and it is opened again");
@@ -763,9 +764,39 @@ fn end_processes(name: &str) {
     }
 }
 
+/// Xbox Game Bar lies over the screen without the frame other apps have. It needs Explorer as long as it is open.
+fn game_bar_open() -> bool {
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> windows::core::BOOL {
+        // SAFETY: h comes from EnumWindows; lp points at the caller's bool.
+        unsafe {
+            if !IsWindowVisible(h).as_bool() {
+                return true.into();
+            }
+            let mut cloaked = 0u32;
+            let r = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), std::mem::size_of::<u32>() as u32);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if (r.is_err() || cloaked == 0) && process_name(pid).eq_ignore_ascii_case("GameBar.exe") {
+                *(lp.0 as *mut bool) = true;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut open = false;
+    // SAFETY: `open` lives until EnumWindows returns.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut open as *mut bool as isize)) };
+    open
+}
+
+/// A visible app of Windows: one with a frame, or Game Bar.
+fn uwp_windows_open() -> bool {
+    uwp_frames_open() || game_bar_open()
+}
+
 /// A visible, non-cloaked UWP app frame (ApplicationFrameWindow). Minimized apps count; closed or suspended
 /// apps do not.
-fn uwp_windows_open() -> bool {
+fn uwp_frames_open() -> bool {
     let cls = to_wide_z("ApplicationFrameWindow");
     let mut after: Option<HWND> = None;
     for _ in 0..64 {

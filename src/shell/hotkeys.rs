@@ -419,7 +419,7 @@ const HK_SETTINGS_ALT: [(&str, bool, &str, Option<&str>); 9] = [
 const HK_SECHEALTH_AUMID: &str = "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI";
 
 /// Settings app AUMID (pure UWP). Verified with Get-StartApps on this machine.
-const HK_SETTINGS_AUMID: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+pub(crate) const HK_SETTINGS_AUMID: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
 /// Win32 equivalent for `ms-settings:<page>`: (file, arguments). None when there is no equivalent.
 fn hk_settings_alt(page: &str) -> Option<(&'static str, Option<&'static str>)> {
