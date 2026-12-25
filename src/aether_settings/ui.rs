@@ -63,6 +63,8 @@ const T_LIVE: usize = 6;
 const T_SKY: usize = 7;
 /// How often it looks whether the sky may move.
 const SKY_MS: u32 = 250;
+/// So long the kite flies when Home appears; later only under the mouse.
+const SKY_FLIES: std::time::Duration = std::time::Duration::from_secs(4);
 const COPY_PAGE: usize = 0x5047; // 'PG': --page from a second instance
 const REG_PAGE: &str = "SettingsPage";
 const REG_RECT: &str = "SettingsWindow";
@@ -238,6 +240,8 @@ struct App {
     flies: bool,
     /// It has not come to rest.
     sky_moving: bool,
+    /// Since when Home is in front.
+    sky_since: Option<std::time::Instant>,
     active: bool,
     /// Folder with the AetherRS programs, for their icons.
     dir: std::path::PathBuf,
@@ -785,6 +789,10 @@ impl App {
         if !self.at_home() {
             self.hero = None;
         }
+        self.sky_since = match self.sky_since {
+            t @ Some(_) if home => t,
+            _ => home.then(std::time::Instant::now),
+        };
         if !home {
             (self.flies, self.sky_moving) = (false, false);
         }
@@ -799,7 +807,19 @@ impl App {
     }
 
     fn sky_check(&mut self) {
-        self.flies = self.shell_ok && self.sky_seen() && aether_core::anim::is_enabled() && scene::may_move();
+        // The cheap questions first: this is asked four times a second.
+        self.flies = self.shell_ok
+            && self.sky_seen()
+            && aether_core::anim::is_enabled()
+            && (self.sky_since.is_some_and(|t| t.elapsed() < SKY_FLIES) || self.mouse_in_sky())
+            && scene::may_move();
+    }
+
+    fn mouse_in_sky(&self) -> bool {
+        let mut p = POINT::default();
+        // SAFETY: a local variable and our own window.
+        let there = unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.h && windows::Win32::Graphics::Gdi::ScreenToClient(self.h, &mut p).as_bool() };
+        there && p.x as f32 / self.scale > NAV_W && (p.y as f32 / self.scale) < HERO_H - self.scroll
     }
 
     /// Whether the next picture is wanted right away: `Some(true)` as fast as the screen, `Some(false)` for the sky alone.
@@ -1813,12 +1833,16 @@ impl App {
         let Some((cw, ch)) = self.cv.as_ref().map(|c| (c.w, c.h)) else { return };
         let (r, g, b) = self.pages[self.page].tint;
         let tint = (!self.at_home() && !self.searching()).then(|| (r as u32) << 16 | (g as u32) << 8 | b as u32);
-        self.back = Some(Backdrop::get(self.back.take(), cw, ch, self.scale, self.dark, tint));
         let Some(cv) = &self.cv else { return };
+        // Its pixels are only here until the graphics card has them; a new canvas needs them again.
+        let old = self.back.take().filter(|b| !b.px.is_empty() || cv.has(b.id));
+        let mut back = Backdrop::get(old, cw, ch, self.scale, self.dark, tint);
         cv.begin();
-        if let Some(b) = &self.back {
-            cv.cover(b.id, &b.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
+        cv.cover_kept(back.id, &back.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
+        if cv.has(back.id) {
+            back.px = Vec::new();
         }
+        self.back = Some(back);
         self.draw_sky();
         self.draw_nav(h);
         self.draw_content(w, h);
@@ -3905,6 +3929,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
                 T_TRIM => {
                     let _ = KillTimer(Some(h), T_TRIM);
+                    with_app(|a| {
+                        if let Some(cv) = &a.cv {
+                            cv.rest();
+                        }
+                    });
                     trim_self();
                     return LRESULT(0);
                 }
@@ -3921,7 +3950,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             _ => {}
                         }
                         let sig = model::live_status_signature();
-                        let mem = scene::own_memory();
+                        // Only Home shows it.
+                        let mem = if a.at_home() { scene::own_memory() } else { a.mem };
                         let mem_new = mem != a.mem;
                         if sig != a.live_sig || mem_new {
                             a.live_sig = sig;
@@ -4104,11 +4134,11 @@ fn run_window() {
         // Until the desktop has shown it: 60, 120 or more times a second.
         // SAFETY: only waits.
         let waited = hidden == Some(false) && unsafe { DwmFlush() }.is_ok();
-        // The sky alone is content with 60 pictures; what nobody sees needs hardly any.
+        // The sky alone is content with 30 pictures: clouds and light move slowly. What nobody sees needs hardly any.
         let least = match (hidden, fast) {
             (Some(true), _) => Duration::from_millis(100),
             (_, true) => Duration::from_millis(if waited { 2 } else { 8 }),
-            _ => Duration::from_millis(15),
+            _ => Duration::from_millis(33),
         };
         let left = least.saturating_sub(begun.elapsed()).as_millis() as u32;
         if left > 0 {
@@ -4275,6 +4305,7 @@ pub fn run() -> i32 {
                 thumbs: Default::default(),
                 flies: false,
                 sky_moving: false,
+                sky_since: None,
                 active: true,
                 dir: model::install_dir(),
                 icons: RefCell::new(Default::default()),

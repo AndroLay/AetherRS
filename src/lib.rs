@@ -100,6 +100,7 @@ pub mod sky;
 /// Switches, routing, and file-handler registration for the AetherRS apps.
 pub mod apps;
 pub mod watch;
+pub mod procs;
 pub mod to_windows;
 pub mod why;
 pub mod addons;

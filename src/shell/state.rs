@@ -106,6 +106,8 @@ pub const T_APPIDX_DEBOUNCE: i32 = 23;
 pub const T_APPIDX_POLL: i32 = 25;
 /// Desktop widgets that move every second (second hand, running focus timer).
 pub const T_WGSEC: i32 = 27;
+/// One look at the window in front, a moment after it moved (`core_c4::look_now`).
+pub const T_LOOK: i32 = 31;
 
 // ---- Layout, mode, network ----
 pub const BAR_H: i32 = 48;

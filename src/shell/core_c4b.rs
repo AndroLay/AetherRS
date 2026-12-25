@@ -157,7 +157,11 @@ pub fn on_timer(id: i32) {
             PEEK.set(false);
             apply_pills(false);
         }
+        super::state::T_LOOK => super::core_c4::look_now(),
         T_FGPOLL => {
+            // Windows tells about changes itself; this is only for what was missed.
+            // SAFETY: no parameters.
+            super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
             update_foreground(false);
             tray_check();
@@ -872,6 +876,7 @@ pub fn shutdown_app() {
     kill_timer(T_NL_ICON);
     nl_api_close();
     sys_release();
+    super::core_c4::watch_place_end();
     for cell in [&HK_WEV_FG, &HK_WEV_MIN, &HK_WEV_CLOAK, &HK_WEV_LOC, &HK_WEV_LIFE] {
         let h = cell.get();
         if !h.0.is_null() {
@@ -2001,8 +2006,8 @@ pub fn w_win_main() -> i32 {
     super::nightlight::init();
     super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
-    set_timer(T_FGPOLL, 500);
-    set_timer(T_WALLPAPER, 15000);
+    super::core_c1::set_timer_loose(T_FGPOLL, 2000, 500);
+    super::core_c1::set_timer_loose(T_WALLPAPER, 15000, 3000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 

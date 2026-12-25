@@ -997,7 +997,7 @@ const FS_VIDEO_EXES: &[&str] = &[
     "kodi", "plex", "stremio", "spotify", "netflix", "smplayer", "mpvnet", "celluloid", "obs64",
 ];
 
-/// The last window whose kind was worked out: T_FGPOLL (500 ms) doesn't open the process again and again during full
+/// The last window whose kind was worked out: T_FGPOLL (2 s) doesn't open the process again and again during full
 /// screen.
 static FS_KIND_CACHE: SyncCell<Cell<(isize, u8)>> = SyncCell::new(Cell::new((0, 0)));
 

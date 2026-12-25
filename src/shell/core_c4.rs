@@ -332,9 +332,6 @@ static LAST_CENTERED_DLG: SyncCell<Cell<(HWND, u64)>> =
 
 /// Read lowercase executable basename for a top-level window (resolving UWP CoreWindow child if hosted).
 pub(crate) unsafe fn window_exe_basename(h: HWND) -> Option<String> {
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
     let mut pid: u32 = 0;
     let cls = class_of(h);
     if cls == "ApplicationFrameWindow" {
@@ -351,17 +348,38 @@ pub(crate) unsafe fn window_exe_basename(h: HWND) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    let hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-    let mut buf = [0u16; MAX_PATH as usize];
-    let mut n = MAX_PATH;
-    let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
-    let _ = CloseHandle(hp);
-    if !ok || n == 0 {
-        return None;
+    program_of(h, pid)
+}
+
+/// File name in small letters of the program a window belongs to. The same few windows are asked about all the time, and
+/// the answer never changes as long as the window is there: it is kept by window and process.
+pub(crate) fn program_of(h: HWND, pid: u32) -> Option<String> {
+    use std::collections::HashMap;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    static KNOWN: std::sync::Mutex<Option<HashMap<(isize, u32), Option<String>>>> = std::sync::Mutex::new(None);
+    const MOST: usize = 256;
+    let key = (h.0 as isize, pid);
+    if let Some(n) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&key)) {
+        return n.clone();
     }
-    let full = from_wide(&buf[..n as usize]);
-    let base = full.rsplit(['\\', '/']).next().unwrap_or(&full);
-    Some(base.to_ascii_lowercase())
+    // SAFETY: the handle is closed again; the buffer has the stated size.
+    let name = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|hp| {
+            let mut buf = [0u16; MAX_PATH as usize];
+            let mut n = MAX_PATH;
+            let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+            let _ = CloseHandle(hp);
+            let full = from_wide(&buf[..if ok { n as usize } else { 0 }]);
+            full.rsplit(['\\', '/']).next().filter(|b| !b.is_empty()).map(str::to_ascii_lowercase)
+        })
+    };
+    let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let k = k.get_or_insert_with(HashMap::new);
+    if k.len() >= MOST {
+        k.clear(); // windows that are long gone; the rest is asked again once
+    }
+    k.insert(key, name.clone());
+    name
 }
 
 const OPENWITH_DUMMY_CLASS: &str = "Open With Dummy Window Class For Interim Dialog";
@@ -851,6 +869,53 @@ fn folder_window_wanted(h: HWND) -> bool {
     cmd.is_some_and(|c| crate::files::takeover::has_arguments(&c))
 }
 
+/// The hook on the window in front, and the thread it listens to.
+static PLACE_HOOK: SyncCell<Cell<(HWINEVENTHOOK, u32)>> = SyncCell::new(Cell::new((HWINEVENTHOOK(std::ptr::null_mut()), 0)));
+
+/// Hear when the window in front moves, changes its size, or fills the screen (F11). Only its own thread is listened to:
+/// for all programs together these events come with every movement of the mouse.
+pub(crate) fn watch_place(h: HWND) {
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
+    let mut pid = 0u32;
+    // SAFETY: a plain question.
+    let tid = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let (old, was) = PLACE_HOOK.get();
+    if tid == was {
+        return;
+    }
+    if !old.0.is_null() {
+        // SAFETY: our own hook, removed once.
+        let _ = unsafe { UnhookWinEvent(old) };
+    }
+    let mut new = HWINEVENTHOOK(std::ptr::null_mut());
+    if tid != 0 && pid != std::process::id() {
+        // SAFETY: the function lives as long as the program; 2 = not for our own windows.
+        new = unsafe { SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(win_event_proc), pid, tid, 2) };
+    }
+    PLACE_HOOK.set((new, tid));
+}
+
+/// At the end of the shell.
+pub(crate) fn watch_place_end() {
+    watch_place(HWND(std::ptr::null_mut()));
+}
+
+/// Look at the window in front in a moment: while a window is dragged, a hundred events a second become a few looks.
+fn look_soon() {
+    if !LOOK_WAITS.replace(true) {
+        set_timer(super::state::T_LOOK, 60);
+    }
+}
+
+static LOOK_WAITS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+/// `T_LOOK`.
+pub(crate) fn look_now() {
+    kill_timer(super::state::T_LOOK);
+    LOOK_WAITS.set(false);
+    update_foreground(false);
+}
+
 /// WinEvent hook for program windows, the Windows taskbar and the foreground.
 pub unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
@@ -917,7 +982,7 @@ pub unsafe extern "system" fn win_event_proc(
             if super::personal::tiling_on() && super::tiling::restored(h) {
                 super::personal::tile_soon();
             }
-            update_foreground(false);
+            look_soon();
         }
         return;
     }
@@ -951,6 +1016,7 @@ pub unsafe extern "system" fn win_event_proc(
         }
         center_stuck_system_dialog(h);
         super::personal::on_foreground(h);
+        watch_place(h);
     }
     if ev == EVENT_SYSTEM_FOREGROUND || ev == EVENT_SYSTEM_MINIMIZESTART || ev == EVENT_SYSTEM_MINIMIZEEND {
         update_foreground(false);

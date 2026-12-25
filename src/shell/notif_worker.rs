@@ -660,15 +660,23 @@ fn history_load() {
 /// Runs off the UI thread; locks are held only while copying the data.
 fn history_saver() {
     let path = history_path();
-    let mut last = String::new();
+    // Only a number of what was written last, not a second copy of it.
+    let number = |t: &str| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    let mut last = 0u64;
     loop {
         std::thread::sleep(HISTORY_SAVE_EVERY);
         let recs = recent_notifications();
         let mut dismissed: Vec<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot().into_iter().collect()).unwrap_or_default();
         dismissed.sort();
         let text = history_encode(&recs, &dismissed);
-        if text != last && history_write_atomic(&path, &text).is_ok() {
-            last = text;
+        let now = number(&text);
+        if now != last && history_write_atomic(&path, &text).is_ok() {
+            last = now;
         }
     }
 }

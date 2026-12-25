@@ -18,6 +18,10 @@ All notable changes to **AetherRS** are documented in this file.
 - **Games**: a game keeps its speed after Alt+Tab, whatever its name is, and calendar, file search, and updates of AetherRS wait until it is over.
 - **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
 
+### Improved
+- **Settings is much lighter while it is open**: the kite on Home flies when you arrive and under the mouse, not all the time, and page backgrounds no longer pile up on the graphics card.
+- **Less work in the background**: Windows tells the taskbar when a window moves or fills the screen instead of being asked twice a second, names of programs are remembered, and the background app optimizer reads all programs in one question.
+
 ### Fixed
 - **The notch can be turned on and off without a restart**, and without it notifications come as Windows' own banners where Windows shows them.
 - **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.

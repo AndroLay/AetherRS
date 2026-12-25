@@ -150,40 +150,7 @@ fn window_pid(h: HWND) -> u32 {
 /// Returns `true` if `h` belongs to a known live wallpaper process (Wallpaper Engine, Lively, etc.).
 pub fn is_wallpaper_app_window(h: HWND) -> bool {
     let pid = window_pid(h);
-    if pid == 0 {
-        return false;
-    }
-    let Ok(hp) = (unsafe {
-        windows::Win32::System::Threading::OpenProcess(
-            windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-            false,
-            pid,
-        )
-    }) else {
-        return false;
-    };
-    let mut buf = [0u16; 520];
-    let mut len = buf.len() as u32;
-    let ok = unsafe {
-        windows::Win32::System::Threading::QueryFullProcessImageNameW(
-            hp,
-            windows::Win32::System::Threading::PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-    }
-    .is_ok();
-    let _ = unsafe { CloseHandle(hp) };
-    if !ok || len == 0 {
-        return false;
-    }
-    let p = String::from_utf16_lossy(&buf[..len as usize]);
-    let exe = std::path::Path::new(&p)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    WALLPAPER_EXES.contains(&exe.as_str())
+    pid != 0 && super::core_c4::program_of(h, pid).is_some_and(|n| WALLPAPER_EXES.contains(&n.as_str()))
 }
 
 /// A live wallpaper shows behind the desktop: hosted by AetherRS, or by Windows Explorer in side-by-side mode.
@@ -1124,7 +1091,7 @@ fn set_live_at(r: Vec<RECT>) -> bool {
 /// One log line per Explorer about a wallpaper that was not found.
 static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Called twice a second; looks once a second while a hand-over is recent, otherwise every five seconds.
+/// Called every two seconds; looks each time while a hand-over is recent, otherwise every five seconds or so.
 pub fn side_tick() {
     if choice().picture.is_none() {
         let p = windows_picture();
