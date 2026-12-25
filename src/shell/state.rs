@@ -351,6 +351,10 @@ pub static BAR2: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 /// `[shell] topsize`: height of the bar at the top in percent, when there is a dock below.
 pub static TOP_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+/// `[shell] segspace`: room between the groups of the segmented taskbar. `[shell] barspace`: more room for each thing on
+/// every taskbar. Both in units of 1/96 inch.
+pub static SEG_SPACE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(8));
+pub static BAR_SPACE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] notchcorners`: of the rectangular notch, in DIP. `notchaccent`: its own accent color, `u32::MAX` = as everywhere.
 pub static NOTCH_CORNERS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(8));
 pub static NOTCH_ACCENT: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));

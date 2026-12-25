@@ -82,6 +82,8 @@ pub const PARTS: [Info; 25] = [
 /// Most gaps and lines together.
 const MOST_SPACERS: usize = 12;
 pub const SIZES: (i32, i32) = (80, 140);
+/// Most room between the groups, and most extra room for each thing.
+pub const SPACES: (i32, i32) = (48, 24);
 /// Usual roundness of a floating taskbar.
 pub const ROUND: i32 = 70;
 
@@ -170,6 +172,8 @@ pub struct Setup {
     pub second: i32,
     /// Classic style: apps begin at the left.
     pub icons_left: bool,
+    /// `segspace` and `barspace`: room between the groups, and extra room for each thing.
+    pub spread: (i32, i32),
     /// `topsize`: height of the bar at the top in percent, when there is a dock below.
     pub top: i32,
     /// `barhide`: 0 always there, 1 hides itself, 2 only behind a window.

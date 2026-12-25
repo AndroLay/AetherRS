@@ -47,6 +47,7 @@ fn bar_setup() -> Setup {
         round: super::state::BAR_ROUND.get(),
         edge: if BAR_SIDE.get() != 0 { BAR_SIDE.get() + 1 } else { BAR_TOP.get() as i32 },
         icons_left: ICONS_LEFT.get(),
+        spread: (super::state::SEG_SPACE.get(), super::state::BAR_SPACE.get()),
         top: super::state::TOP_SIZE.get(),
         hide: super::barhide::BAR_HIDE.get(),
     }
@@ -120,6 +121,8 @@ fn bar_use(b: &Setup) {
         BAR2.set(b.second);
         BAR_SIZE.set(b.size);
         super::state::TOP_SIZE.set(b.top);
+        super::state::SEG_SPACE.set(b.spread.0);
+        super::state::BAR_SPACE.set(b.spread.1);
         super::barhide::BAR_HIDE.set(b.hide);
         super::state::BAR_ROUND.set(b.round);
         if b.mode != now.mode {
@@ -156,6 +159,8 @@ fn bar_save(b: &Setup) {
     put("barsize", b.size.to_string(), "100");
     put("topsize", b.top.to_string(), "100");
     put("barhide", b.hide.to_string(), "0");
+    put("segspace", b.spread.0.to_string(), "8");
+    put("barspace", b.spread.1.to_string(), "0");
     put("barlen", b.len.to_string(), "0");
     put("baralign", b.align.to_string(), "0");
     put("barpos", b.edge.to_string(), "0");
@@ -667,7 +672,12 @@ fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
         .into()),
         ("Corners", if classic { String::new() } else if b.round == 0 { "Square".into() } else { own(b.round) }),
         ("Hide", ["Never", "Always", "When covered"][b.hide.clamp(0, 2) as usize].into()),
-        ("Top bar", if b.mode == MODE_SPLIT { own(b.top) } else { String::new() }),
+        // The last place: what matters most in this style.
+        match b.mode {
+            MODE_SPLIT => ("Top bar", own(b.top)),
+            MODE_SEGMENTED => ("Between groups", crate::lang::keep(&b.spread.0.to_string()).to_string()),
+            _ => ("Space", crate::lang::keep(&b.spread.1.to_string()).to_string()),
+        },
     ]
 }
 
@@ -730,6 +740,8 @@ fn bar_step(hit: i32) {
         }
         6 if b.mode != MODE_CLASSIC => b.round = ((b.round + d * 10).div_euclid(10) * 10).clamp(0, 100),
         7 => b.hide = (b.hide + d).rem_euclid(3),
+        8 if b.mode == MODE_SEGMENTED => b.spread.0 = (b.spread.0 + d * 4).clamp(0, bar_plan::SPACES.0),
+        8 if b.mode != MODE_SPLIT => b.spread.1 = (b.spread.1 + d * 2).clamp(0, bar_plan::SPACES.1),
         8 if b.mode == MODE_SPLIT => b.top = (b.top + d * 10).clamp(bar_plan::SIZES.0, bar_plan::SIZES.1),
         _ => return,
     }
@@ -742,7 +754,7 @@ fn bar_step(hit: i32) {
     if b.second != was.second && b.second != 0 && !bar_on_second(&b.order) {
         return bar_note("Drag something onto it. Empty it is not shown later");
     }
-    if (b.size > was.size || b.edge >= 2 && b.edge != was.edge) && !bar_fits() {
+    if (b.size > was.size || b.spread > was.spread || b.edge >= 2 && b.edge != was.edge) && !bar_fits() {
         bar_use(&was);
         HISTORY.borrow_mut().forget();
         return bar_note("No room left on the taskbar");

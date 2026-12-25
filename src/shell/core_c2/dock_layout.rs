@@ -565,6 +565,7 @@ pub fn add_item(ty: i32, app: i32, group: i32, w: f32) {
     if n >= MAXITEMS {
         return;
     }
+    let w = if matches!(ty, super::state::IT_GAP | super::state::IT_LINE) { w } else { w + sf(super::state::BAR_SPACE.get() as f32) };
     // the mark matches the focus at once; a new layout doesn't start its animation from zero
     let act = if ty == IT_APP && app >= 0 && app < apps_count() && app_fg(app) { 1.0 } else { 0.0 };
     ITEMS.borrow_mut()[n as usize] = Item { ty, app, group, pill: -1, x: 0.0, w, hov: 0.0, dx: 0.0, act };
@@ -952,7 +953,7 @@ fn place_bar(mon: RECT, up: bool) {
         // grouped tightly and centered horizontally as a cohesive dock.
         let seg_pad = sf(10.0);
         let sepw = sf(15.0);
-        let seg_gap = sf(8.0).round() as i32;
+        let seg_gap = sf(super::state::SEG_SPACE.get() as f32).round() as i32;
 
         let left_w = if has[G_NOTE as usize] { (gw[G_NOTE as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };
         let tray_w = if has[G_TRAY as usize] { (gw[G_TRAY as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };

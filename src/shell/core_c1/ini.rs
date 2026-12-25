@@ -400,6 +400,8 @@ fn bar_load() {
     super::state::BAR_ON.set(on);
     super::state::BAR2.set(ini_int("shell", "bar2", 0).clamp(0, 4));
     super::state::BAR_SIZE.set(ini_int("shell", "barsize", 100).clamp(SIZES.0, SIZES.1));
+    super::state::SEG_SPACE.set(ini_int("shell", "segspace", 8).clamp(0, crate::bar_plan::SPACES.0));
+    super::state::BAR_SPACE.set(ini_int("shell", "barspace", 0).clamp(0, crate::bar_plan::SPACES.1));
     super::state::TOP_SIZE.set(ini_int("shell", "topsize", 100).clamp(SIZES.0, SIZES.1));
     super::state::BAR_ROUND.set(ini_int("shell", "barcorners", crate::bar_plan::ROUND).clamp(0, 100));
     super::state::BAR_LEN.set(ini_int("shell", "barlen", 0).clamp(0, 100));

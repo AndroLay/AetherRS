@@ -820,6 +820,8 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{E73F}'),
                 item("shell", "barsize", "Thickness", "Also makes the app icons larger or smaller", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" }).i('\u{E740}'),
+                item("shell", "segspace", "Space between the groups", "In the segmented style", Kind::Slider { def: 8, min: 0, max: 48, unit: "" }).i('\u{E8AB}').req("shell", "mode", "0", "1"),
+                item("shell", "barspace", "Space between things on the taskbar", "0 is as usual", Kind::Slider { def: 0, min: 0, max: 24, unit: "" }).i('\u{E8AB}'),
                 item("shell", "topsize", "Height of the top bar", "Apart from the dock, which follows Thickness", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" })
                     .i('\u{E740}')
                     .req("shell", "mode", "3", "1"),
