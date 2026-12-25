@@ -3446,9 +3446,17 @@ fn default_app_name(ext: &str) -> Option<String> {
     if let Some(s) = assoc_query_str(ext, windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME) {
         return Some(s);
     }
-    if let Some(pid) = user_choice_progid(ext) {
+    if let Some(pid) = user_choice_progid(ext)
+        .or_else(|| reg_read_value_str(HKEY_CURRENT_USER, &format!(r"Software\Classes\{ext}"), None))
+        .or_else(|| reg_read_value_str(windows::Win32::System::Registry::HKEY_CLASSES_ROOT, ext, None))
+    {
         if let Some(s) = assoc_query_str(&pid, windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME) {
             return Some(s);
+        }
+        if let Some(cmd) = resolve_progid_command(&pid) {
+            if let Some(exe) = extract_exe_from_command(&cmd) {
+                return Some(friendly_name_for_exe(Path::new(&exe)));
+            }
         }
     }
     None

@@ -115,9 +115,39 @@ pub(crate) fn enter_folder(frame: HWND) {
     unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
 }
 
+/// Returns `true` when `h` is `SHELLDLL_DefView` or one of its item-view descendants inside `root`
+/// (excluding scrollbars, column headers, and in-place rename `Edit` boxes).
+pub(crate) fn is_in_shell_item_view(h: HWND, root: HWND) -> bool {
+    if h.0.is_null() {
+        return false;
+    }
+    let leaf = class_name(h);
+    if leaf.eq_ignore_ascii_case("Edit")
+        || leaf.eq_ignore_ascii_case("ScrollBar")
+        || leaf.eq_ignore_ascii_case("SysHeader32")
+        || leaf.eq_ignore_ascii_case("Button")
+        || leaf.eq_ignore_ascii_case("ToolbarWindow32")
+    {
+        return false;
+    }
+    let mut cur = h;
+    for _ in 0..8 {
+        if cur.0.is_null() || cur == root {
+            return false;
+        }
+        if class_name(cur).eq_ignore_ascii_case("SHELLDLL_DefView") {
+            return true;
+        }
+        cur = unsafe { GetParent(cur) }.unwrap_or_default();
+    }
+    false
+}
+
 /// If a single real filesystem file is currently selected in `frame_hwnd`, activate it through
 /// our unified `openwith::activate_file` pipeline. Returns `true` when handled (swallows default).
-fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
+/// When `require_selected` is `true` (mouse double-click), only activates an actually selected item
+/// so double-clicking empty whitespace never opens a previously focused file.
+pub(crate) fn try_activate_selected_file(frame_hwnd: HWND, require_selected: bool) -> bool {
     let focused = unsafe { GetFocus() };
     if class_name(focused).eq_ignore_ascii_case("Edit") {
         return false;
@@ -134,17 +164,21 @@ fn try_activate_selected_file(frame_hwnd: HWND) -> bool {
         return true;
     }
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
-    let item = unsafe { fv2.GetSelection(false) }
+    let selected = unsafe { fv2.GetSelection(false) }
         .ok()
         .filter(|psia| unsafe { psia.GetCount() }.unwrap_or(0) == 1)
-        .and_then(|psia| unsafe { psia.GetItemAt(0) }.ok())
-        .or_else(|| {
+        .and_then(|psia| unsafe { psia.GetItemAt(0) }.ok());
+    let item = if require_selected {
+        selected
+    } else {
+        selected.or_else(|| {
             let idx = unsafe { fv2.GetFocusedItem() }.ok()?;
             if idx < 0 {
                 return None;
             }
             unsafe { fv2.GetItem::<windows::Win32::UI::Shell::IShellItem>(idx) }.ok()
-        });
+        })
+    };
     let Some(it) = item else { return false };
     let Some(path) = fs_path(&it) else { return false };
     if !path.is_file() {
@@ -188,7 +222,7 @@ unsafe extern "system" fn items_subclass(
         }
         WM_LBUTTONDBLCLK => {
             let frame = HWND(ref_data as *mut c_void);
-            if try_activate_selected_file(frame) {
+            if try_activate_selected_file(frame, true) {
                 return LRESULT(0);
             }
         }
@@ -200,7 +234,7 @@ unsafe extern "system" fn items_subclass(
             if !alt && !ctrl && !shift {
                 let frame = HWND(ref_data as *mut c_void);
                 if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 {
-                    if try_activate_selected_file(frame) {
+                    if try_activate_selected_file(frame, false) {
                         return LRESULT(0);
                     }
                 } else if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE.0 {

@@ -626,6 +626,14 @@ fn fm_handle_key(msg: &MSG) -> bool {
     if in_side {
         return false;
     }
+    if vk == VK_RETURN.0 as u32 && !key_down(VK_CONTROL.0) && !key_down(VK_SHIFT.0) && !key_down(VK_MENU.0) && !in_text {
+        let frame_h = w.h;
+        drop(guard);
+        if crate::files::ctxmenu::try_activate_selected_file(frame_h, false) {
+            return true;
+        }
+        return false;
+    }
     match fm_active(w) {
         Some(t) => fm_translate_view(t, msg),
         None => false,
@@ -662,6 +670,78 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
         }
     }
     true
+}
+
+/// Intercept file double-clicks inside `IExplorerBrowser`'s `SHELLDLL_DefView` / `DirectUIHWND`
+/// at the message-pump level. On Windows 11, `DirectUIHWND` (`UIItemsView`) often detects double-clicks
+/// from two consecutive `WM_LBUTTONDOWN` events (without `CS_DBLCLKS` / `WM_LBUTTONDBLCLK`) and invokes
+/// `ShellExecute` directly — which triggers broken `OpenWith.exe -Embedding` when a file type has
+/// multiple `OpenWithProgids` and no `UserChoice` (e.g. `.csv` with Excel + editors). Catching both
+/// `WM_LBUTTONDBLCLK` and a rapid second `WM_LBUTTONDOWN` routes all file opens through `openwith::activate_file`
+/// and swallows the paired `WM_LBUTTONUP` so `DirectUIHWND` never double-launches.
+fn fm_handle_item_dblclk(msg: &MSG) -> bool {
+    use std::cell::Cell;
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    };
+
+    thread_local! {
+        static LAST_CLICK: Cell<(isize, i32, i32, u64)> = const { Cell::new((0, 0, 0, 0)) };
+        static SWALLOW_UP: Cell<(isize, u64)> = const { Cell::new((0, 0)) };
+    }
+
+    let m = msg.message;
+    if !matches!(m, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP) {
+        return false;
+    }
+    let hwnd_raw = msg.hwnd.0 as isize;
+    let now = unsafe { GetTickCount64() };
+
+    if m == WM_LBUTTONUP {
+        let (sw_h, sw_t) = SWALLOW_UP.get();
+        if sw_h == hwnd_raw && now.saturating_sub(sw_t) <= 600 {
+            SWALLOW_UP.set((0, 0));
+            return true;
+        }
+        return false;
+    }
+
+    let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
+    if fm_win_rc(root).is_none() || !crate::files::ctxmenu::is_in_shell_item_view(msg.hwnd, root) {
+        LAST_CLICK.set((0, 0, 0, 0));
+        return false;
+    }
+    if key_down(VK_CONTROL.0) || key_down(VK_SHIFT.0) || key_down(VK_MENU.0) {
+        LAST_CLICK.set((0, 0, 0, 0));
+        return false;
+    }
+
+    let pt = msg.pt;
+    let dbl_ms = (unsafe { GetDoubleClickTime() } as u64).clamp(200, 1200);
+    let max_dx = (unsafe { GetSystemMetrics(SM_CXDOUBLECLK) } / 2).max(4);
+    let max_dy = (unsafe { GetSystemMetrics(SM_CYDOUBLECLK) } / 2).max(4);
+
+    let (prev_h, prev_x, prev_y, prev_t) = LAST_CLICK.get();
+    let is_second_click = m == WM_LBUTTONDBLCLK
+        || (m == WM_LBUTTONDOWN
+            && prev_h == hwnd_raw
+            && now.saturating_sub(prev_t) <= dbl_ms
+            && (pt.x - prev_x).abs() <= max_dx
+            && (pt.y - prev_y).abs() <= max_dy);
+
+    if !is_second_click {
+        LAST_CLICK.set((hwnd_raw, pt.x, pt.y, now));
+        return false;
+    }
+
+    LAST_CLICK.set((0, 0, 0, 0));
+    if crate::files::ctxmenu::try_activate_selected_file(root, true) {
+        SWALLOW_UP.set((hwnd_raw, now));
+        return true;
+    }
+    false
 }
 
 /// The main message pump. Stops when GetMessageW returns <= 0.
@@ -701,7 +781,7 @@ fn fm_run_loop() {
                     continue;
                 }
             }
-            if fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
+            if fm_handle_item_dblclk(&msg) || fm_handle_xbutton(&msg) || fm_handle_key(&msg) {
                 continue;
             }
             // SAFETY: msg holds the message just taken by PeekMessageW.

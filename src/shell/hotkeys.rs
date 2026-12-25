@@ -710,9 +710,15 @@ fn open_document(target: &str) -> bool {
     if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(target) {
         return true;
     }
+    // Route document opening through `aetherfiles.exe --open` (universal 6-source Win32/Office/UWP
+    // activator) so files with multiple OpenWithProgids and no UserChoice (e.g. .csv) launch their
+    // registered app directly instead of triggering Windows 11's broken `OpenWith.exe -Embedding`.
+    let fm = crate::log::exe_dir().join("aetherfiles.exe");
+    if fm.is_file() && std::process::Command::new(&fm).args(["--open", target]).spawn().is_ok() {
+        return true;
+    }
     if crate::files::openwith::has_default_assoc(p) {
         let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
-        // Without error boxes, so a stale default never opens Windows 11's broken OpenWith.exe.
         if shell_exec_wait(target, None, dir.as_deref(), true) > 32 {
             return true;
         }

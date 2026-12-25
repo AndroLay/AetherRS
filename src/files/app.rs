@@ -498,6 +498,9 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 let w = &mut *guard;
                 let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
                 fm_tab_navigated(w, self.id, pidlfolder);
+                if let Some(sv) = tab_pos(w, self.id).and_then(|pos| fm_current_view(&w.tab[pos])) {
+                    crate::files::ctxmenu::attach(&sv, h);
+                }
                 if flat {
                     let s = tab_pos(w, self.id).map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
                     fm_status(w, &s, false);
