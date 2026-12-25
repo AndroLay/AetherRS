@@ -1323,6 +1323,17 @@ fn hit_any(st: &DetState, x: i32, y: i32) -> i32 {
 }
 
 unsafe extern "system" fn host_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_ERASEBKGND {
+        let hdc = HDC(wp.0 as *mut c_void);
+        if !hdc.0.is_null() {
+            let mut rc = RECT::default();
+            if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
+                let dark = chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+                chrome::fill(hdc, &rc, chrome::pal(dark).raised);
+            }
+        }
+        return LRESULT(1);
+    }
     DefWindowProcW(h, msg, wp, lp)
 }
 

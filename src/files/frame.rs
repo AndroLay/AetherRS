@@ -956,7 +956,8 @@ pub fn fm_main() -> i32 {
     if let Ok(cur) = unsafe { LoadCursorW(None, IDC_ARROW) } {
         fc.hCursor = cur;
     }
-    fc.hbrBackground = HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void);
+    // Null class brush so Windows never paints white COLOR_BTNFACE strips when resizing horizontally.
+    fc.hbrBackground = HBRUSH(null_mut());
     fc.lpszClassName = pcw(&frame_cls);
 
     // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.

@@ -238,12 +238,12 @@ fn fm_body_rect(w: &FmWin) -> RECT {
 
 /// Layout of the address box, search box, and tab area.
 /// Paint the frame and every child (file view, sidebar, details pane) now, before DWM composes the next
-/// frame. Called after each splitter-drag relayout (with no FmWin borrow held) so the strip a resize uncovers
-/// never shows as unpainted black or white.
+/// frame. Called after each resize or splitter drag (with no FmWin borrow held) so the strip a resize uncovers
+/// never shows as unpainted white or black.
 pub(crate) fn fm_flush_paint(frame: HWND) {
-    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_UPDATENOW};
-    // SAFETY: frame is our top-level window; RDW_UPDATENOW only dispatches pending WM_PAINTs.
-    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN) };
+    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
+    // SAFETY: frame is our top-level window; synchronous redraw eliminates horizontal resize white strips.
+    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN) };
 }
 
 pub(crate) fn fm_layout(w: &mut FmWin) {
@@ -252,10 +252,9 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let ar = crate::files::chrome::edit_rect(&g, &crate::files::chrome::addr_box(&g), 8);
     let sr = crate::files::chrome::edit_rect(&g, &crate::files::chrome::search_box(&g), 34);
     unsafe {
-        let _ = MoveWindow(w.addr, ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top, true);
-        // The sidebar and details widths below decide where the card goes; its rim is painted by the frame.
+        let _ = MoveWindow(w.addr, ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top, false);
+        let _ = MoveWindow(w.search, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, false);
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
-        let _ = MoveWindow(w.search, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, true);
     }
     let mut body = fm_body_rect(w);
     let body_h = (body.bottom - body.top).max(0);

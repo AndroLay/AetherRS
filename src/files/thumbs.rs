@@ -44,6 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::sync::SyncCell;
 
 const SUBCLASS_ID: usize = 0x5731_3254;
+const HOST_BG_SUBCLASS_ID: usize = 0x5731_3255;
 const CACHE_BYTES: usize = 16 << 20;
 const QUEUE_MAX: usize = 48;
 const EXTS: &[&str] = &["png", "jpg", "jpeg", "bmp", "gif", "webp", "heic", "heif", "tif", "tiff", "ico", "jfif"];
@@ -126,10 +127,47 @@ pub(crate) fn attach(sv: &IShellView) {
         if SetWindowSubclass(hwnd, Some(subproc), SUBCLASS_ID, 0).as_bool() {
             VIEWS.borrow_mut().push(View { hwnd, fv, sf, dir });
         }
+        // Also paint ExplorerBrowserControl parent background with the theme color so horizontal
+        // resize/splitter drags never expose an unpainted white strip behind SHELLDLL_DefView.
+        if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
+            if !parent.0.is_null() {
+                let _ = SetWindowSubclass(parent, Some(host_bg_subproc), HOST_BG_SUBCLASS_ID, 0);
+            }
+        }
     }
 }
 
+/// Fill newly exposed background areas of ExplorerBrowserControl with the active theme surface color.
+unsafe extern "system" fn host_bg_subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _ref: usize) -> LRESULT {
+    if m == windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND {
+        let hdc = HDC(wp.0 as *mut c_void);
+        if !hdc.0.is_null() {
+            let mut rc = RECT::default();
+            if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
+                let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+                crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).raised);
+            }
+        }
+        return LRESULT(1);
+    }
+    if m == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(h, Some(host_bg_subproc), HOST_BG_SUBCLASS_ID);
+    }
+    DefSubclassProc(h, m, wp, lp)
+}
+
 unsafe extern "system" fn subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _ref: usize) -> LRESULT {
+    if m == windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND {
+        let hdc = HDC(wp.0 as *mut c_void);
+        if !hdc.0.is_null() {
+            let mut rc = RECT::default();
+            if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
+                let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+                crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).raised);
+            }
+        }
+        return LRESULT(1);
+    }
     if m == WM_NOTIFY && lp.0 != 0 {
         let nm = &*(lp.0 as *const NMHDR);
         if nm.code == NM_CUSTOMDRAW {

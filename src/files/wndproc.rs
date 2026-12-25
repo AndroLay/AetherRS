@@ -348,7 +348,7 @@ fn on_create(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
-/// WM_SIZE: redo the layout, then invalidate the top bar area.
+/// WM_SIZE: redo the layout, then flush paint synchronously so newly uncovered horizontal edges never flash white.
 fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     if fm_with_win(h, |w| fm_layout(w)).is_none() {
         // Resized while the state is in use: lay out as soon as it is free, or the panes stay misplaced.
@@ -357,10 +357,8 @@ fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     }
     let _ = lp;
     crate::files::chrome::extend_frame(h);
-    // The top bar and status bar change too; child windows are excluded (WS_CLIPCHILDREN).
-    unsafe {
-        let _ = InvalidateRect(Some(h), None, false);
-    }
+    // Repaint the frame and all child panes in the same frame as the resize so no white edge appears.
+    crate::files::app::fm_flush_paint(h);
     LRESULT(0)
 }
 
@@ -742,7 +740,18 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             crate::files::thispc::refresh(h);
             None
         }
-        WM_ERASEBKGND => Some(LRESULT(1)),
+        WM_ERASEBKGND => {
+            // Paint newly uncovered resize strips immediately with the active theme surface color.
+            let hdc = HDC(wp.0 as *mut c_void);
+            if !hdc.0.is_null() {
+                let mut rc = RECT::default();
+                if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
+                    let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+                    crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).tabrow);
+                }
+            }
+            Some(LRESULT(1))
+        }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_REPAINT => {
             if fm_with_win(h, |w| fm_layout(w)).is_some() {
                 let _ = KillTimer(Some(h), wp.0);
