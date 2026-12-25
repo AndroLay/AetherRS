@@ -828,6 +828,7 @@ pub fn run() -> i32 {
         menu_theme(dark);
         VIEW.with(|v| *v.borrow_mut() = Some(View::new(h, scale, dark, gfx)));
         DragAcceptFiles(h, true);
+        crate::guide::on(h, "photos");
         if !restore_window(h) {
             let (ww, wh) = ((1100.0 * scale) as i32, (740.0 * scale) as i32);
             let mut work = RECT::default();

@@ -120,6 +120,7 @@ fn command(hwnd: HWND, id: u32) -> Next {
         1060 => print_note(hwnd, false),
         1061 => print_note(hwnd, true),
         1062 => contents(hwnd),
+        1099 => crate::guide::show(windows::Win32::Foundation::HWND(hwnd as _), "notepad"),
         1015 => {
             ask(
                 hwnd,
@@ -162,7 +163,7 @@ const EDIT: [Item<'static>; 12] = [
     Item::Cmd(1047, "Time and date\tF5"),
 ];
 
-const VIEW: [Item<'static>; 10] = [
+const VIEW: [Item<'static>; 11] = [
     Item::Cmd(1013, "Toggle preview\tCtrl+Shift+M"),
     Item::Cmd(1062, "Table of contents…"),
     Item::Cmd(1045, "Choose theme…\tCtrl+T"),
@@ -172,6 +173,7 @@ const VIEW: [Item<'static>; 10] = [
     Item::Cmd(1020, "Command palette\tCtrl+K"),
     Item::Cmd(1014, "Next tab\tCtrl+Tab"),
     Item::Sep,
+    Item::Cmd(1099, "Help\tF1"),
     Item::Cmd(1015, "About Notepad"),
 ];
 

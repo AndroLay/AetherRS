@@ -239,6 +239,7 @@ An unknown name or value installs nothing and ends with exit code 2.
 | `Win+Arrow` / `Win+Alt+T` | Snap a window / arrange all windows |
 | `Win+Shift+S` / `Win+Alt+N` | Screenshot / show or hide the notch |
 | `Alt+Tab` | Switch windows |
+| `F1` | How the app you are in is used, also in [the guide](docs/GUIDE.md) |
 
 Your own shortcuts: Settings > Windows & shortcuts.
 

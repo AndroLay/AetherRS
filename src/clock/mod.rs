@@ -1364,6 +1364,7 @@ pub fn run() -> i32 {
         let _ = unsafe { DestroyWindow(hwnd) };
     } else if !quiet {
         crate::app_frame::follow_title(hwnd, "Clock");
+        crate::guide::on(hwnd, "clock");
         if !restore_window(hwnd, "ClockWindow") {
             crate::app_frame::show_first(hwnd);
         }

@@ -495,7 +495,7 @@ pub fn run_action(a: Act) -> String {
             crate::updates::cancel_apps(&[id]);
             format!("Cancelled: {name}")
         }
-        Act::OldApps | Act::SpaceGo(_) | Act::SpaceReady(_) | Act::SpaceNew | Act::SpaceName | Act::SpaceDelete | Act::SpaceApp | Act::SpaceAppRemove(_) | Act::SpaceOpens => String::new(), // the window does it
+        Act::ShowGuide(_) | Act::OldApps | Act::SpaceGo(_) | Act::SpaceReady(_) | Act::SpaceNew | Act::SpaceName | Act::SpaceDelete | Act::SpaceApp | Act::SpaceAppRemove(_) | Act::SpaceOpens => String::new(), // the window does it
         Act::UpdCancel(i) => {
             let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
             crate::updates::cancel_apps(&[a.id]);

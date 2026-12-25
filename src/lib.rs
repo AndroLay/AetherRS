@@ -48,6 +48,7 @@ pub mod lazy;
 pub mod vdfile;
 pub mod fm_logic;
 pub mod gov_logic;
+pub mod guide;
 
 // Shell (UI Win32/D2D).
 pub mod shell;

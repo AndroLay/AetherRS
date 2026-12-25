@@ -23,7 +23,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Battery health** in Settings, where the battery tells it.
 - **Tags** can be highlighted in File Explorer, renamed, and given any color. **Disk Cleanup** finds more caches, build folders of finished projects, and the size of each app.
 - **Settings shows what matters first.** The rest of a page is under *More settings*, and the search finds everything. *Always show all settings* on Home is for those who like to set everything themselves. Settings that do nothing at the moment stay out of the way.
-- **Guide** in Settings: how things are done, in one sentence each, with a click to the right place.
+- **Guide**: F1 in every app of AetherRS tells what it is for, how it is used, and what to do when something is wrong. Settings has all of it in one place, with a search, and a question mark beside the title of every page. A new app says once that F1 is there.
 - **Arranging the taskbar explains itself**: point at anything on the shelf to read what it does.
 - **A theme is now the whole look**: also the notch, what is on the taskbar and in which order, corners, widgets, and window gaps. Choose which parts a theme may change. Older themes still open and leave the rest alone.
 - **New themes**: *Windows 11 style* (taskbar along the bottom, no notch), *Windows 7 style* (light glass), *Windows classic*, *Top bar and dock*, and *Game*.

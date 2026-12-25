@@ -2029,6 +2029,7 @@ pub fn run() -> i32 {
             None => chosen_key(w),
         }
         crate::app_frame::follow_title(h, "Registry Editor");
+        crate::guide::on(h, "registry");
         if !crate::app_frame::restore_window(h, "RegistryWindow") {
             crate::app_frame::show_first(h);
         }

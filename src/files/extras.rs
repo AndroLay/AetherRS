@@ -972,6 +972,13 @@ pub(crate) fn recycle_menu(w: &mut FmWin, anchor: RECT) {
     }
 }
 
+/// The guide has a window of its own: it opens once this window is free again.
+pub(crate) fn ask_guide(h: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_HELP};
+    // SAFETY: posts to a window of this process; without the data of F1 it is only a wish for help.
+    let _ = unsafe { PostMessageW(Some(h), WM_HELP, WPARAM(0), LPARAM(0)) };
+}
+
 pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     use crate::files::popup::{show_animated_menu, FmMenuItem};
     let has_sel = w.has_sel;
@@ -1007,6 +1014,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         FmMenuItem::action(48, "\u{E89F}", "Split view", "Ctrl+Shift+S", crate::files::split::visible_pair(w).is_some(), true),
         FmMenuItem::action(49, "\u{E8C8}", "Duplicate here", "Ctrl+Shift+D", false, fs && has_sel),
         FmMenuItem::action(50, "\u{E740}", "Full screen", "F11", w.ops.full.is_some(), true),
+        FmMenuItem::action(59, "\u{E897}", "Help", "F1", false, true),
         FmMenuItem::sep(),
         FmMenuItem::action(2, "\u{E8B3}", "Select all", "Ctrl+A", false, true),
         FmMenuItem::action(3, "\u{E8E6}", "Select none", "", false, has_sel),
@@ -1040,6 +1048,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         48 => crate::files::split::toggle(w),
         49 => crate::files::ops::duplicate(w),
         50 => crate::files::viewopts::toggle_fullscreen(w),
+        59 => ask_guide(w.h),
         51 => {
             w.tags_bar = !w.tags_bar;
             let st = crate::aether_settings::model::Store::new();

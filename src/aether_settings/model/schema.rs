@@ -321,6 +321,8 @@ pub enum Act {
     GetCancel(usize),
     /// The apps listed in the backup of another PC.
     OldApps,
+    /// The guide of an app: number in `guide::ALL`.
+    ShowGuide(usize),
     /// Settings > Workspaces (`spaces.rs`): go to one, add a ready one or an own one, and what belongs to the one in use.
     SpaceGo(usize),
     SpaceReady(usize),

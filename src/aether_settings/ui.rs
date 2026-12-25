@@ -102,6 +102,8 @@ enum Hit {
     Near(usize, usize),
     More,
     Reset,
+    /// The question mark beside the title.
+    Help,
     /// While AetherRS is set up: see `STEP_BACK` and its friends.
     Step(usize),
     Min,
@@ -1295,6 +1297,7 @@ impl App {
             Hit::Reset => (0, 8),
             Hit::More => (0, 15),
             Hit::Step(n) => (n, 17),
+            Hit::Help => (0, 18),
             Hit::Min => (0, 9),
             Hit::Max => (0, 10),
             Hit::Close => (0, 11),
@@ -1642,6 +1645,12 @@ impl App {
                     Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
+                    Kind::Action(model::Act::ShowGuide(i)) => {
+                        if let Some(g) = crate::guide::ALL.get(*i) {
+                            crate::guide::show(self.h, g.id);
+                        }
+                        return;
+                    }
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -2007,6 +2016,16 @@ impl App {
         self.pages.iter().position(|p| p.id == hub)
     }
 
+    /// F1, or the question mark beside the title: what this page is for.
+    fn help(&self) {
+        let pg = &self.pages[self.page];
+        if self.searching() || pg.id == "home" {
+            crate::guide::show(self.h, "settings");
+        } else {
+            crate::guide::show_page(self.h, pg.title, pg.subtitle);
+        }
+    }
+
     /// Space goes to the search box only while typing a query.
     fn space_types(&self) -> bool {
         (self.caret_on && self.searching()) || self.near_types() || (self.drop.is_some() && self.picker.is_some())
@@ -2052,6 +2071,7 @@ impl App {
             }
         }
         match VIRTUAL_KEY(vk) {
+            VK_F1 => self.help(),
             VK_TAB if ctrl => {
                 let (all, at) = self.nav();
                 let n = all.len();
@@ -2162,6 +2182,7 @@ impl App {
             Some(Hit::Reset) => self.reset(),
             Some(Hit::More) => self.toggle_more(),
             Some(Hit::Step(n)) => self.step_to(n),
+            Some(Hit::Help) => self.help(),
             Some(Hit::Status) => {
                 if let Some(i) = self.pages.iter().position(|p| p.id == "home") {
                     self.set_page(i);
@@ -2374,7 +2395,7 @@ impl App {
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
                 Hit::Bar | Hit::DropClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Status => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
             }
             out.push(one);
         }
@@ -2655,6 +2676,12 @@ impl App {
                 None => x0 + 2.0,
             };
             self.text(title, &self.fonts.title, rf(x, 34.0, x1, 76.0), p.text);
+            let l = (x + self.text_w(title, &self.fonts.title) + 12.0).min(x1 - 32.0);
+            let r = rf(l, 42.0, l + 30.0, 72.0);
+            let k = self.heat(Hit::Help);
+            self.fill(r, 15.0, alpha(p.btn_hot, k));
+            self.text("\u{E897}", &self.fonts.icon_s, r, mix(p.faint, p.text, k));
+            self.push_hit(Hit::Help, r);
             self.text(&sub, &self.fonts.body, rf(x0 + 3.0, 77.0, x1, 101.0), p.sub);
         }
         let top0 = self.top0();

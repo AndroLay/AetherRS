@@ -8,6 +8,7 @@
 
 **Make something for it** (no Rust needed)
 - [Translate AetherRS](TRANSLATING.md)
+- [How each app is used](GUIDE.md)
 - [Make and share a theme](THEMES.md)
 - [Add-ons: your own widgets and notch cards](ADDONS.md)
 

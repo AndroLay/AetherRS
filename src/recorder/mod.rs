@@ -1150,6 +1150,7 @@ pub fn run() -> i32 {
         });
         with(|a| a.refresh(None));
         crate::app_frame::follow_title(h, "Sound Recorder");
+        crate::guide::on(h, "recorder");
         if !restore_window(h, REG_WINDOW) {
             crate::app_frame::show_first(h);
         }

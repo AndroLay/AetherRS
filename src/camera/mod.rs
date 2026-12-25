@@ -1395,6 +1395,7 @@ pub fn run() -> i32 {
     st.open_camera(0);
     STATE.with(|c| *c.borrow_mut() = Some(st));
     crate::app_frame::follow_title(hwnd, "Camera");
+    crate::guide::on(hwnd, "camera");
     if !restore_window(hwnd, "CameraWindow") {
         // SAFETY: our window.
         crate::app_frame::show_first(hwnd);

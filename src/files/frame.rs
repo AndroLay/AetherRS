@@ -241,6 +241,9 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     crate::files::sidebar::settle(side, 200);
     // The first window returns to where the last one was closed; further ones cascade from Windows' default.
     let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::picker::active();
+    if !crate::files::picker::active() {
+        crate::guide::on(h, "files");
+    }
     if !(own && WINS.borrow().len() == 1 && crate::app_frame::restore_window(h, PLACE_KEY)) {
         crate::app_frame::show_first(h);
     }
@@ -495,6 +498,10 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     // Esc in a result view (flat view / search): back to the folder.
+    if vk == 0x70 && plain {
+        crate::files::extras::ask_guide(w.h);
+        return true;
+    }
     if vk == VK_ESCAPE.0 as u32 && plain && !in_text && crate::files::picker::cancel() {
         return true;
     }

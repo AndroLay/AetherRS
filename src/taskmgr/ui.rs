@@ -1617,6 +1617,7 @@ pub fn run() -> i32 {
             };
             *a.borrow_mut() = Some(app);
         });
+        crate::guide::on(h, "taskmgr");
         if !restore_window(h) {
             let (ww, wh) = ((1000.0 * scale) as i32, (680.0 * scale) as i32);
             let mut work = RECT::default();

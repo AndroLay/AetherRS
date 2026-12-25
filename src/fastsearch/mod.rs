@@ -1791,6 +1791,7 @@ pub fn run() -> i32 {
     });
 
     crate::app_frame::follow_title(hwnd, "Fast File Search");
+    crate::guide::on(hwnd, "search");
     if !restore_window(hwnd, "SearchWindow") {
         crate::app_frame::show_first(hwnd);
     }

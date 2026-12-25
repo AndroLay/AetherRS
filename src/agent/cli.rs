@@ -204,6 +204,11 @@ pub fn main() -> i32 {
     if cmd == "mcp" {
         return crate::agent::mcp::serve();
     }
+    // For docs/GUIDE.md.
+    if cmd == "guide" {
+        say(crate::guide::markdown().trim_end());
+        return 0;
+    }
     if cmd == "index" {
         return crate::pcindex::run_aside();
     }

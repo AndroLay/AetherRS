@@ -1683,6 +1683,7 @@ pub fn run() -> i32 {
 
     STATE.with(|c| *c.borrow_mut() = Some(st));
     crate::app_frame::follow_title(hwnd, "Daily Tools");
+    crate::guide::on(hwnd, "tools");
     if !restore_window(hwnd, "ToolsWindow") {
         crate::app_frame::show_first(hwnd);
     }

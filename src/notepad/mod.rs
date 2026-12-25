@@ -139,6 +139,7 @@ pub fn run() -> i32 {
             return 1;
         }
         let h = windows::Win32::Foundation::HWND(hwnd as *mut c_void);
+        crate::guide::on(h, "notepad");
         if own || !crate::app_frame::restore_window(h, WINDOW_KEY) {
             let dpi = GetDpiForWindow(hwnd).max(96);
             SetWindowPos(hwnd, null_mut(), 0, 0, px(dpi, 1100), px(dpi, 720), SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
