@@ -4497,3 +4497,8 @@ Alt+Tab & task switching = Alt+Tab & perpindahan jendela
 Choose Alt+Tab style and window transitions = Pilih gaya Alt+Tab dan transisi jendela
 Windows multitasking settings = Pengaturan multitasking Windows
 Snap layouts, virtual desktop taskbar behavior, and Alt+Tab tabs = Tata letak snap, perilaku taskbar desktop virtual, dan tab Alt+Tab
+
+System Apps = Aplikasi Sistem
+Built-in AetherRS alternatives to Windows apps (original Windows apps stay intact) = Alternatif bawaan AetherRS untuk aplikasi Windows (aplikasi asli Windows tetap utuh)
+Native Windows apps remain available = Aplikasi asli Windows tetap tersedia
+AetherRS never removes or disables original Windows apps; switch back or open Windows defaults anytime = AetherRS tidak pernah menghapus atau menonaktifkan aplikasi asli Windows; beralih kembali kapan saja

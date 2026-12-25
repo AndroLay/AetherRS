@@ -1377,9 +1377,12 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E71D}',
             tint: (99, 102, 241),
             section: 2,
-            title: "Apps",
-            subtitle: "Choose which AetherRS apps to use instead of the Windows ones",
+            title: "System Apps",
+            subtitle: "Built-in AetherRS alternatives to Windows apps (original Windows apps stay intact)",
             items: vec![
+                act(Act::LaunchTarget("ms-settings:defaultapps"), "Native Windows apps remain available", "AetherRS never removes or disables original Windows apps; switch back or open Windows defaults anytime")
+                    .i('\u{E946}')
+                    .g("System Apps"),
                 smart(ModuleId::App(AppMod::Photos), "Photos", "View and crop pictures").g("Media"),
                 smart(ModuleId::App(AppMod::Media), "Media Player", "Music and videos").g("Media"),
                 smart(ModuleId::App(AppMod::Camera), "Camera", "Take photos and videos").g("Media"),
@@ -2053,6 +2056,10 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("3d", "printer slicer stl 3mf gcode ch340"),
     ("appsonly", "apps only triggers windows desktop"),
     ("taskmgr", "task manager ctrl shift esc"),
+    ("system", "system apps builtin native"),
+    ("builtin", "system apps aetherrs"),
+    ("multitasking", "autotile snap tiling workspaces windows"),
+    ("tiling", "autotile multitasking windows"),
 ];
 
 /// Match the query against the title, description, group, and page title. Every query word must be

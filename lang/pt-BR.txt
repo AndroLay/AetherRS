@@ -4497,3 +4497,8 @@ Alt+Tab & task switching = Alt+Tab e troca de tarefas
 Choose Alt+Tab style and window transitions = Escolher estilo do Alt+Tab e transições de janela
 Windows multitasking settings = Configurações de multitarefa do Windows
 Snap layouts, virtual desktop taskbar behavior, and Alt+Tab tabs = Layouts de ajuste, barra de tarefas de áreas virtuais e guias no Alt+Tab
+
+System Apps = Aplicativos do sistema
+Built-in AetherRS alternatives to Windows apps (original Windows apps stay intact) = Alternativas integradas do AetherRS aos aplicativos do Windows (os originais permanecem intactos)
+Native Windows apps remain available = Os aplicativos nativos do Windows continuam disponíveis
+AetherRS never removes or disables original Windows apps; switch back or open Windows defaults anytime = O AetherRS nunca remove ou desativa os aplicativos originais do Windows; volte quando quiser

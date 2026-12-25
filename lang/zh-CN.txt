@@ -4497,3 +4497,8 @@ Alt+Tab & task switching = Alt+Tab 与任务切换
 Choose Alt+Tab style and window transitions = 选择 Alt+Tab 样式与窗口过渡动画
 Windows multitasking settings = Windows 多任务设置
 Snap layouts, virtual desktop taskbar behavior, and Alt+Tab tabs = 贴靠布局、虚拟桌面任务栏行为和 Alt+Tab 选项卡
+
+System Apps = 系统应用
+Built-in AetherRS alternatives to Windows apps (original Windows apps stay intact) = AetherRS 内置的 Windows 应用替代品（保留原版 Windows 应用不受影响）
+Native Windows apps remain available = 原版 Windows 应用仍可正常使用
+AetherRS never removes or disables original Windows apps; switch back or open Windows defaults anytime = AetherRS 绝不会卸载或禁用原版 Windows 应用，可随时切回或打开 Windows 默认设置
