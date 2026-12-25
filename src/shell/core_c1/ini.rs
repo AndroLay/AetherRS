@@ -359,6 +359,9 @@ pub fn load_settings() {
     NOTCH_MEDIA_TEMP.set(ini_int("shell", "notchmedtemp", 0) != 0);
     // Default 0: media shows title and controls. notchcompact=1 brings back the small version without a title.
     NOTCH_COMPACT.set(ini_int("shell", "notchcompact", 0) != 0);
+    super::state::NOTCH_SIZE.set(ini_int("shell", "notchsize", 90).clamp(70, 120));
+    super::state::NOTCH_NOTE_ROW.set(ini_int("shell", "notchnote", 1) != 0);
+    super::notch::pages_load();
     super::state::NOTCH_SHAPE.set(ini_int("shell", "notchshape", 0).clamp(0, 2));
     super::state::NOTCH_CORNERS.set(ini_int("shell", "notchcorners", 8).clamp(0, 24));
     super::state::NOTCH_ACCENT.set(u32::from_str_radix(ini_string("shell", "notchaccent", "", 16).trim(), 16).map_or(u32::MAX, |v| v & 0x00FF_FFFF));

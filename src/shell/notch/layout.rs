@@ -23,6 +23,87 @@ pub fn home_columns4(w: f32, pad: f32, gap: f32) -> [(f32, f32); 4] {
     })
 }
 
+/// Pages of the open notch: name in settings.ini (`[shell] npage_<name>`, order in `notchpages`) and page number.
+pub const PAGES: [(&str, i32); 7] = [("home", 0), ("downloads", NTT_DOWN), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notifications", NTT_NOTIF), ("calendar", NTT_CAL)];
+/// Cards of the main page (`[shell] ncard_<name>`, order in `notchcards`), and how wide they are compared to each other.
+pub const CARDS: [(&str, f32); 4] = [("clock", 1.05), ("media", 1.42), ("timer", 0.95), ("system", 0.95)];
+/// Width of a card of width 1.
+const CARD_W: f32 = 189.0;
+/// The other pages and the row of icons need this much.
+const LEAST_W: f32 = 620.0;
+
+/// The chosen order without what is switched off. Names that are not known are left out, new ones come at the end.
+pub fn chosen(order: &str, names: &[&str], on: impl Fn(&str) -> bool) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    for n in order.split(',').map(str::trim) {
+        if let Some(i) = names.iter().position(|x| *x == n).filter(|i| !v.contains(i)) {
+            v.push(i);
+        }
+    }
+    v.extend((0..names.len()).filter(|i| !v.contains(i)).collect::<Vec<_>>());
+    v.retain(|i| on(names[*i]));
+    if v.is_empty() {
+        v.push(0); // an empty notch could not be opened to put something back
+    }
+    v
+}
+
+pub fn pages_load() {
+    use super::core_c1::{ini_int, ini_string};
+    let read = |order: &str, first: &str, names: &[&str]| chosen(&ini_string("shell", order, "", 200), names, |n| ini_int("shell", &format!("{first}{n}"), 1) != 0);
+    *super::state::NOTCH_PAGES.borrow_mut() = read("notchpages", "npage_", &PAGES.map(|p| p.0));
+    *super::state::NOTCH_CARDS.borrow_mut() = read("notchcards", "ncard_", &CARDS.map(|c| c.0));
+}
+
+/// Page numbers in their order. A hidden page that was opened by something else (a click on a notification) is there as
+/// long as it is open.
+fn nt_pages() -> Vec<i32> {
+    let mut v: Vec<i32> = super::state::NOTCH_PAGES.borrow().iter().map(|i| PAGES[*i].1).collect();
+    if v.is_empty() {
+        v = PAGES.map(|p| p.1).to_vec();
+    }
+    let now = NT_TAB.get();
+    if !v.contains(&now) {
+        v.push(now);
+    }
+    v
+}
+
+fn nt_cards() -> Vec<usize> {
+    let v = super::state::NOTCH_CARDS.borrow().clone();
+    if v.is_empty() { (0..CARDS.len()).collect() } else { v }
+}
+
+/// How large everything in the notch is drawn; 1 = as designed.
+fn nt_k() -> f32 {
+    super::state::NOTCH_SIZE.get() as f32 / 100.0
+}
+
+/// Cards side by side inside a panel `w` wide.
+fn nt_columns(cards: &[usize], w: f32, pad: f32, gap: f32) -> Vec<(f32, f32)> {
+    let all: f32 = cards.iter().map(|c| CARDS[*c].1).sum();
+    let one = (w - 2.0 * pad - gap * cards.len().saturating_sub(1) as f32) / all.max(0.1);
+    let mut x = pad;
+    cards
+        .iter()
+        .map(|c| {
+            let r = (x, x + CARDS[*c].1 * one);
+            x = r.1 + gap;
+            r
+        })
+        .collect()
+}
+
+/// The page was changed: another one may need another size.
+fn nt_refit() {
+    if NT_STATE.get() == NT_OPEN {
+        let (a, b) = (nt_target(NT_OPEN), NT_TO.get());
+        if (a.h - b.h).abs() > 0.5 || (a.w - b.w).abs() > 0.5 {
+            nt_go(NT_OPEN);
+        }
+    }
+}
+
 /// Max width for the network label on the System card header, right of the "System" title.
 pub fn sys_net_label_max(l: f32, r: f32, pad: f32, title_w: f32, gap: f32) -> f32 {
     (r - l - 2.0 * pad - title_w - gap).max(0.0)
@@ -181,14 +262,22 @@ fn nt_target(st: i32) -> NtGeo {
             let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
             let sw = cx as f32 - sf(32.0);
             let notif_exp = !NT_SET.get() && NT_TAB.get() == NTT_NOTIF && NT_NOTIF_EXPANDED.get() != 0;
-            let want_w = sf(NT_OPEN_W);
-            let want_h = if notif_exp { sf(392.0) } else { sf(320.0) };
+            let cards = nt_cards();
+            let want_w = sf((24.0 + 10.0 * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()).clamp(LEAST_W, NT_OPEN_W));
+            // Without the line for notes the main page is as much lower.
+            let low = !NT_SET.get() && NT_TAB.get() == NTT_HOME && !nt_note_visible();
+            let want_h = if notif_exp { sf(392.0) } else if low { sf(276.0) } else { sf(320.0) };
+            let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
             g.rad = sf(26.0);
             g.e = 1.0;
         }
         _ => {}
+    }
+    if st != NT_IDLE {
+        let k = nt_k();
+        (g.w, g.h, g.rad) = ((g.w * k).round(), (g.h * k).round(), g.rad * k);
     }
     g
 }

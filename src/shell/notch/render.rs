@@ -43,10 +43,14 @@ fn nt_round_btn(cx: f32, cy: f32, r: f32, id: i32, fill: Option<D2D1_COLOR_F>) {
     }
 }
 
+/// Window x as the content counts it: from its left edge and before it was made larger or smaller.
+fn nt_local(x: f32) -> f32 {
+    (x - NT_OX.get()) / nt_k()
+}
+
 // Id of the last (topmost) hit area under point (x, y) in window coordinates; -1 when none.
 fn nt_hit_at(x: i32, y: i32) -> i32 {
-    let lx = x as f32 - NT_OX.get();
-    let ly = y as f32 - NT_OY.get();
+    let (lx, ly) = (nt_local(x as f32), (y as f32 - NT_OY.get()) / nt_k());
     let hits = NT_HIT.borrow();
     for i in (0..NT_N_HIT.get()).rev() {
         let r = &hits[i as usize].r;
@@ -376,7 +380,7 @@ fn nt_seek_drag(x: i32, commit: bool) {
     if br <= bl {
         return;
     }
-    let frac = ((x as f32 - NT_OX.get() - bl) / (br - bl)).clamp(0.0, 1.0);
+    let frac = ((nt_local(x as f32) - bl) / (br - bl)).clamp(0.0, 1.0);
     NT_SCRUB_FRAC.set(frac);
     let now = nt_tick64();
     if commit || now.wrapping_sub(NT_SCRUB_LAST_MS.get()) >= 120 {
@@ -500,7 +504,7 @@ fn nt_vol_drag(x: i32) {
     if r <= l {
         return;
     }
-    let f = ((x as f32) - NT_OX.get() - l) / (r - l);
+    let f = (nt_local(x as f32) - l) / (r - l);
     let f = f.clamp(0.0, 1.0);
     nt_vol_set((f * 100.0).round() as i32);
 }
@@ -1354,7 +1358,7 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
 
 /// The quick note field shows where notes belong, and anywhere else once something is typed.
 fn nt_note_visible() -> bool {
-    !NT_SET.get() && (NT_TAB.get() == NTT_HOME || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
+    !NT_SET.get() && (NT_TAB.get() == NTT_HOME && super::state::NOTCH_NOTE_ROW.get() || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
 }
 
 fn nt_draw_open(w: f32, h: f32) {
@@ -1380,7 +1384,7 @@ fn nt_draw_open(w: f32, h: f32) {
     let notif_n = super::notif_worker::history_len();
     let rad = sf(16.0);
     let mut x = pad;
-    for &(tid, g, name) in &TABS {
+    for (tid, g, name) in nt_pages().into_iter().filter_map(|n| TABS.iter().find(|t| t.0 == n).copied()) {
         let on = !on_set && tab == tid;
         let badge = match tid {
             NTT_SHELF if shelf_n > 99 => "99+".to_string(),
@@ -1422,7 +1426,11 @@ fn nt_draw_open(w: f32, h: f32) {
     glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), gl + gs * 0.5, cy, sf(9.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
     let mut rx = gl - sf(10.0);
     // the greeting on Home already shows the time and date
-    let greets = w >= sf(NT_GREETS);
+    let mut cards = nt_cards();
+    if cards.len() == CARDS.len() && w < sf(NT_GREETS) {
+        cards.retain(|c| *c != 0); // a narrow screen
+    }
+    let greets = cards.contains(&0);
     if on_set || tab != NTT_HOME || !greets {
         let ds = DATE_SHORT.borrow().clone();
         let tm = TIME.borrow().clone();
@@ -1444,23 +1452,25 @@ fn nt_draw_open(w: f32, h: f32) {
     if on_set {
         nt_settings_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_HOME {
-        let cols = if greets {
-            let c = home_columns4(w, pad, sf(10.0));
-            nt_home_clock(c[0].0, b0, c[0].1, b1);
-            [c[1], c[2], c[3]]
-        } else {
-            home_columns(w, pad, sf(10.0))
-        };
-        nt_home_media(cols[0].0, b0, cols[0].1, b1);
-        // While music has the first card, a download or another activity takes the place of the idle timer.
+        // While music has a card, a download or another activity takes the place of the idle timer.
         let act = nt_has_media() && pm_state(&pm()) == 0 && super::island_host::primary_activity().is_some();
-        if act {
-            nt_card(cols[1].0, b0, cols[1].1, b1);
+        let cols = nt_columns(&cards, w, pad, sf(10.0));
+        for (card, (l, r)) in cards.iter().zip(&cols) {
+            match card {
+                0 => nt_home_clock(*l, b0, *r, b1),
+                1 => nt_home_media(*l, b0, *r, b1),
+                2 => {
+                    if act {
+                        nt_card(*l, b0, *r, b1);
+                    }
+                    if !act || !nt_home_activity(*l, b0, *r, b1) {
+                        nt_home_timer(*l, b0, *r, b1);
+                    }
+                }
+                _ => nt_home_sys(*l, b0, *r, b1),
+            }
         }
-        if !act || !nt_home_activity(cols[1].0, b0, cols[1].1, b1) {
-            nt_home_timer(cols[1].0, b0, cols[1].1, b1);
-        }
-        nt_home_sys(cols[2].0, b0, cols[2].1, b1);
+        *NT_COLS.borrow_mut() = cards.into_iter().zip(cols).collect();
     } else if tab == NTT_DOWN {
         nt_down_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_SHELF {
@@ -1477,6 +1487,74 @@ fn nt_draw_open(w: f32, h: f32) {
     if note {
         nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
     }
+}
+
+/// The cards on the main page and where they stand, for the right mouse button.
+static NT_COLS: SyncCell<RefCell<Vec<(usize, (f32, f32))>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+/// Right mouse button on a page or a card: move it, or put it away. true = there was one.
+fn nt_arrange_menu(hit: i32, x: i32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON};
+    if NT_STATE.get() != NT_OPEN || NT_SET.get() {
+        return false;
+    }
+    let page = (NI_TAB..NI_TAB + 7).contains(&hit).then(|| PAGES.iter().position(|p| p.1 == hit - NI_TAB)).flatten();
+    let lx = nt_local(x as f32);
+    let card = || (NT_TAB.get() == NTT_HOME).then(|| NT_COLS.borrow().iter().find(|(_, (l, r))| lx >= *l && lx < *r).map(|c| c.0)).flatten();
+    let (is_page, what) = match page {
+        Some(p) => (true, p),
+        None => match card() {
+            Some(c) => (false, c),
+            None => return false,
+        },
+    };
+    let mut v = if is_page { super::state::NOTCH_PAGES.borrow().clone() } else { nt_cards() };
+    let Some(at) = v.iter().position(|i| *i == what) else { return false };
+    let mut pt = POINT::default();
+    // SAFETY: a menu of our own that is taken away again; the notch stays the window in front.
+    let cmd = unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let Ok(m) = CreatePopupMenu() else { return false };
+        crate::app_frame::menu_theme(!LIGHT.get());
+        let add = |id: usize, t: &str, can: bool| {
+            let w = crate::wide::to_wide_z(&crate::lang::tr(t));
+            let _ = AppendMenuW(m, if can { MF_STRING } else { MF_STRING | MF_GRAYED }, id, windows::core::PCWSTR(w.as_ptr()));
+        };
+        add(1, "Move to the left", at > 0);
+        add(2, "Move to the right", at + 1 < v.len());
+        add(3, if is_page { "Hide this page" } else { "Hide this card" }, v.len() > 1);
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        add(4, "Choose what is shown", true);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), NT_WND.get(), None).0;
+        let _ = DestroyMenu(m);
+        cmd
+    };
+    let (order, first) = if is_page { ("notchpages", "npage_") } else { ("notchcards", "ncard_") };
+    let name = |i: usize| if is_page { PAGES[i].0 } else { CARDS[i].0 };
+    match cmd {
+        1 | 2 => {
+            v.swap(at, if cmd == 1 { at - 1 } else { at + 1 });
+            let all: Vec<&str> = v.iter().map(|i| name(*i)).collect();
+            let _ = ini_write("shell", order, &all.join(","));
+        }
+        3 => {
+            let _ = ini_write("shell", &format!("{first}{}", name(what)), "0");
+        }
+        4 => {
+            nt_close(false);
+            super::core_c3b::open_aether_settings(Some("--page=notch"));
+            return true;
+        }
+        _ => return true,
+    }
+    pages_load();
+    let pages = nt_pages();
+    if cmd == 3 && is_page && NT_TAB.get() == PAGES[what].1 {
+        NT_TAB.set(pages[0]);
+    }
+    nt_refit();
+    nt_inval();
+    true
 }
 
 // Card content per state; NT_IDLE is not drawn (hidden).
@@ -1670,9 +1748,13 @@ fn notch_render() {
         bg_col.a = bg_col.a.clamp(0.25, 1.0);
         surface(0.0, 0.0, g.w, g.h, g.rad, bg_col);
     }
-    nt_hit(0.0, 0.0, g.w, g.h, NI_BODY);
+    let k = nt_k();
+    nt_hit(0.0, 0.0, g.w / k, g.h / k, NI_BODY);
     if NT_T.get() >= 1.0 {
-        nt_content(NT_STATE.get(), g.w, g.h);
+        // SAFETY: the same target; set back right after.
+        unsafe { rt.SetTransform(&Matrix3x2 { M11: k, M22: k, ..o }) };
+        nt_content(NT_STATE.get(), g.w / k, g.h / k);
+        unsafe { rt.SetTransform(&o) };
     } else {
         // Animation: old content fades out in the first 35%, new content appears after; both are clipped to the island shape.
         NT_NO_HIT.set(true);
@@ -1720,9 +1802,9 @@ fn notch_render() {
                 unsafe { rt.PushLayer(&lp, ly.as_ref()) };
             }
             let rise = if old { 0.0 } else { -sf(8.0) * (1.0 - op) * (1.0 - op) };
-            let oc = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: sx + (g.w - sz.w) * 0.5, M32: sy + rise };
+            let oc = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: sx + (g.w - sz.w) * 0.5, M32: sy + rise };
             unsafe { rt.SetTransform(&oc) };
-            nt_content(st, sz.w, sz.h);
+            nt_content(st, sz.w / k, sz.h / k);
             unsafe { rt.SetTransform(&o) };
             if use_layer {
                 unsafe { rt.PopLayer() };
@@ -2007,7 +2089,7 @@ fn nt_act(id: i32) {
             let target_tab = if st == NT_HUD && NT_HUD_KIND.get() == HUD_MSG {
                 if NT_MSG_GLYPH.get() == 0xE787 { NTT_CAL } else { NTT_TIMER }
             } else {
-                NTT_HOME
+                super::state::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1)
             };
             nt_open(target_tab);
         }
@@ -2026,7 +2108,7 @@ fn nt_act(id: i32) {
         // the fraction is computed from the click position against the last drawn bar line (drawing space: NT_OX)
         let (bl, br, _) = NT_TL_BAR.get();
         if br > bl {
-            media_seek((NT_CLICK_X.get() - NT_OX.get() - bl) / (br - bl));
+            media_seek((nt_local(NT_CLICK_X.get()) - bl) / (br - bl));
         }
         nt_inval();
         return;
@@ -2071,6 +2153,7 @@ fn nt_act(id: i32) {
     }
     if id == NI_SET {
         NT_SET.set(!NT_SET.get());
+        nt_refit();
         nt_inval();
         return;
     }
@@ -2168,6 +2251,7 @@ fn nt_act(id: i32) {
         if NT_TAB.get() == NTT_NOTES {
             nt_notes_load();
         }
+        nt_refit();
     } else if nt_shelf_act(id) {
         return;
     } else if id == NI_CAL_SYNC {
@@ -2261,13 +2345,14 @@ fn nt_key(vk: VIRTUAL_KEY) {
     } else if vk != VK_TAB && nt_note_edit(|n| crate::text_edit::key("note", n, vk.0, NOTE_MAX)) {
         // the text, the cursor or the selection changed
     } else if vk == VK_TAB {
-        const ORDER: [i32; 7] = [NTT_HOME, NTT_DOWN, NTT_SHELF, NTT_TIMER, NTT_NOTES, NTT_NOTIF, NTT_CAL];
+        let order = nt_pages();
         let raw = unsafe { GetKeyState(VK_SHIFT.0 as i32) };
         let shift = ((raw as u16) & 0x8000) != 0;
-        let cur = ORDER.iter().position(|&t| t == NT_TAB.get()).unwrap_or(0);
-        let next = if shift { (cur + ORDER.len() - 1) % ORDER.len() } else { (cur + 1) % ORDER.len() };
-        NT_TAB.set(ORDER[next]);
+        let cur = order.iter().position(|&t| t == NT_TAB.get()).unwrap_or(0);
+        let next = if shift { (cur + order.len() - 1) % order.len() } else { (cur + 1) % order.len() };
+        NT_TAB.set(order[next]);
         NT_SET.set(false);
+        nt_refit();
         if NT_TAB.get() == NTT_NOTES {
             nt_notes_load();
         }
@@ -2665,6 +2750,9 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 nt_inval();
                 return LRESULT(0);
             }
+            if nt_arrange_menu(hit, nt_lp_x(lp)) {
+                return LRESULT(0);
+            }
         }
         WM_SETCURSOR => {
             if (lp.0 & 0xFFFF) as u32 == HTCLIENT
@@ -2888,7 +2976,7 @@ pub fn notch_hotkey() {
     if NT_STATE.get() == NT_OPEN {
         nt_close(true);
     } else {
-        nt_open(NTT_HOME);
+        nt_open(super::state::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1));
     }
 }
 

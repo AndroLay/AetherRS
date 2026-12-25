@@ -392,6 +392,14 @@ pub static NOTCH_COMPACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false))
 /// `[shell] notchshape`: 0 = an island below the edge, 1 = hangs from the edge as on a laptop, 2 = the same with nearly
 /// square corners.
 pub static NOTCH_SHAPE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// `[shell] notchsize` in percent.
+pub static NOTCH_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(90));
+/// `[shell] notchnote`: the line for a quick note on the main page.
+pub static NOTCH_NOTE_ROW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// Pages of the open notch and cards of its main page: those that are shown, in their order (names of `notch::PAGES`
+/// and `notch::CARDS`, by place).
+pub static NOTCH_PAGES: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
+pub static NOTCH_CARDS: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static NOTCH_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Notch opacity percentage (20..=100).
 pub static NOTCH_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(84));

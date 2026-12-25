@@ -934,6 +934,7 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E8A7}')
                 .g("General"),
                 notch(t("shell", "notchalways", "Always visible", "Keep the notch line on screen instead of hiding it", false)).i('\u{E7B3}').g("General"),
+                notch(item("shell", "notchsize", "Size", "Of everything in the notch", Kind::Slider { def: 90, min: 70, max: 120, unit: "%" })).i('\u{E740}').g("Look"),
                 notch(item("shell", "notchshape", "Shape", "An island floats below the edge, a notch hangs from it", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Island"), ("1", "Notch"), ("2", "Rectangle")],
@@ -964,6 +965,18 @@ fn all_pages() -> Vec<Page> {
                 notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" }))
                     .i('\u{EB42}')
                     .g("Look"),
+                notch(t("shell", "npage_home", "Main page", "Right-click a page in the notch to move it. The first one opens first", true)).i('\u{E80F}').g("Pages"),
+                notch(t("shell", "npage_downloads", "Downloads", "", true)).i('\u{E896}').g("Pages"),
+                notch(t("shell", "npage_shelf", "Shelf", "Drop files here and take them out somewhere else", true)).i('\u{E8B7}').g("Pages"),
+                notch(t("shell", "npage_timer", "Timer", "", true)).i('\u{E916}').g("Pages"),
+                notch(t("shell", "npage_notes", "Notes", "", true)).i('\u{E70B}').g("Pages"),
+                notch(t("shell", "npage_notifications", "Notifications", "", true)).i('\u{EA8F}').g("Pages"),
+                notch(t("shell", "npage_calendar", "Calendar", "", true)).i('\u{E787}').g("Pages"),
+                notch(t("shell", "ncard_clock", "Greeting and time", "Fewer cards make the notch smaller. Right-click a card to move it", true)).i('\u{E823}').g("On the main page"),
+                notch(t("shell", "ncard_media", "Music", "", true)).i('\u{E8D6}').g("On the main page"),
+                notch(t("shell", "ncard_timer", "Focus timer", "", true)).i('\u{E916}').g("On the main page"),
+                notch(t("shell", "ncard_system", "System", "Processor, memory, network, and volume", true)).i('\u{E950}').g("On the main page"),
+                notch(t("shell", "notchnote", "Quick note", "A line to write something down", true)).i('\u{E70B}').g("On the main page"),
                 notch(t("shell", "notchlive", "Show media by itself", "Off: music only appears when you open the notch", false)).i('\u{E8D6}').g("Media"),
                 notch(t("shell", "notchmedtemp", "Only for a moment", "Show media when the track changes, then hide it", false)).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
                 notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
