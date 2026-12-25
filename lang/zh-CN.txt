@@ -4438,3 +4438,4 @@ When paused = 暂停时
 Keep the last frame ready for quick resume or release memory right away = 保留最后一帧以便快速恢复，或立即释放内存
 Freeze last frame = 冻结最后一帧
 Free memory right away = 立即释放内存
+Choose another app = 选择其他应用

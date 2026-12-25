@@ -61,3 +61,45 @@ fn v4_perf_and_focus_pause_modes() {
     assert_eq!(rest_with(&s, false, PauseMode::Idle), Some(Why::Idle));
     assert_eq!(rest_with(&s, false, PauseMode::Always), None);
 }
+
+#[test]
+fn v31_command_template_expansion_and_openwith_loop_guard() {
+    use aether_rs::files::openwith::{
+        expand_command_template, is_looping_openwith_target, should_show_openwith_submenu,
+    };
+
+    let csv = Path::new(r"C:\Users\tester\Documents\sales report.csv");
+    // Standard Office/Excel style command with flags + quoted "%1"
+    let (exe, args) = expand_command_template(
+        r#""C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE" /e "%1""#,
+        csv,
+    )
+    .expect("Office command must expand");
+    assert_eq!(exe, r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE");
+    assert_eq!(args, r#"/e "C:\Users\tester\Documents\sales report.csv""#);
+
+    // Unquoted path with %L placeholder
+    let (exe2, args2) = expand_command_template(r"C:\Windows\System32\notepad.exe %L", csv).unwrap();
+    assert_eq!(exe2, r"C:\Windows\System32\notepad.exe");
+    assert_eq!(args2, r#""C:\Users\tester\Documents\sales report.csv""#);
+
+    // Command without placeholder appends quoted file path cleanly
+    let (exe3, args3) = expand_command_template(r#""C:\Program Files\App\viewer.exe" --new-window"#, csv).unwrap();
+    assert_eq!(exe3, r"C:\Program Files\App\viewer.exe");
+    assert_eq!(args3, r#"--new-window "C:\Users\tester\Documents\sales report.csv""#);
+
+    // Loop guards: NEVER allow OpenWith.exe, OpenAs_RunDLL, or aetherfiles --openwith to self-loop!
+    assert!(is_looping_openwith_target(r"C:\Windows\System32\OpenWith.exe"));
+    assert!(is_looping_openwith_target(r"rundll32.exe shell32.dll,OpenAs_RunDLL %1"));
+    assert!(is_looping_openwith_target(r#""C:\Users\tester\AppData\Local\AetherRS\aetherfiles.exe" --openwith "%1""#));
+    assert_eq!(expand_command_template(r"C:\Windows\System32\OpenWith.exe %1", csv), None);
+    assert_eq!(expand_command_template(r"rundll32.exe shell32.dll,OpenAs_RunDLL %1", csv), None);
+    assert_eq!(
+        expand_command_template(r#""C:\AetherRS\aetherfiles.exe" --openwith "%1""#, csv),
+        None
+    );
+
+    // Submenu visibility rule: unknown extension with zero compatible apps -> no flyout (opens dialog directly)
+    let unknown = Path::new(r"C:\test\sample.aetherunknown999xyz");
+    assert!(!should_show_openwith_submenu(unknown, &[]));
+}

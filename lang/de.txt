@@ -4438,3 +4438,4 @@ When paused = Wenn pausiert
 Keep the last frame ready for quick resume or release memory right away = Letztes Bild für schnelles Fortsetzen behalten oder Speicher sofort freigeben
 Freeze last frame = Letztes Bild einfrieren
 Free memory right away = Speicher sofort freigeben
+Choose another app = Andere App auswählen

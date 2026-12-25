@@ -4438,3 +4438,4 @@ When paused = При паузе
 Keep the last frame ready for quick resume or release memory right away = Держать последний кадр для быстрого возврата или сразу освободить память
 Freeze last frame = Заморозить последний кадр
 Free memory right away = Сразу освободить память
+Choose another app = Выбрать другое приложение

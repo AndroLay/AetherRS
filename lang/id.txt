@@ -4438,3 +4438,4 @@ When paused = Saat dijeda
 Keep the last frame ready for quick resume or release memory right away = Tahan gambar terakhir agar cepat lanjut lagi atau bebaskan memori segera
 Freeze last frame = Bekukan gambar terakhir
 Free memory right away = Bebaskan memori segera
+Choose another app = Pilih aplikasi lain

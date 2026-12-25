@@ -1246,6 +1246,9 @@ fn item_menu(pt: POINT, extended: bool) {
         "open" | "explore" | "opennewwindow" if sel.len() == 1 && DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             open_icon(sel[0]);
         }
+        "open" if sel.len() == 1 && SHELL_MODE.get() && !DESK_STATE.borrow().icons[sel[0]].is_folder() => {
+            open_icon(sel[0]);
+        }
         "openas" if sel.len() == 1 && !DESK_STATE.borrow().icons[sel[0]].is_folder() => {
             let p = DESK_STATE.borrow().icons[sel[0]].path.clone();
             let exe = format!("{}\\aetherfiles.exe", DIR.borrow());
@@ -1726,6 +1729,20 @@ fn open_icon(i: usize) {
         };
         open_folder_window(&p);
     } else if !path.starts_with("::") {
+        let p = std::path::Path::new(&path);
+        let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+        let is_direct_exec = matches!(
+            ext.as_str(),
+            "" | "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr"
+        );
+        if SHELL_MODE.get() && p.is_file() && !is_direct_exec {
+            let exe = format!("{}\\aetherfiles.exe", DIR.borrow());
+            if std::path::Path::new(&exe).is_file()
+                && std::process::Command::new(&exe).args(["--open", &path]).spawn().is_ok()
+            {
+                return;
+            }
+        }
         shell_open(&path);
     } else {
         // A virtual item that isn't a folder (e.g. Control Panel): the default verb of its shell menu.

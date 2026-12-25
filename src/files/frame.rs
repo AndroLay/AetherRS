@@ -833,10 +833,38 @@ pub fn fm_main() -> i32 {
             "Microsoft.Windows.Explorer"
         ));
     }
-    // Standalone centered "Open with" dialog mode:
-    // `aetherfiles.exe --openwith [path|protocol]` or `--openwith-empty [path|protocol]`.
     let mut args = std::env::args_os().skip(1);
     let first_arg = args.next().and_then(|a| a.into_string().ok());
+    // Standalone universal file activation mode (used by desktop icons in AetherRS-only mode so
+    // files like .csv, .jpg, .png never loop into Windows's broken OpenWith.exe without Explorer):
+    // `aetherfiles.exe --open "<path>"`.
+    if first_arg.as_deref() == Some("--open") {
+        let target = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+        let p = std::path::PathBuf::from(target.trim().trim_matches('"'));
+        if p.is_file() {
+            let _ = unsafe { OleInitialize(None) };
+            let handled = crate::files::openwith::activate_file(HWND::default(), &p);
+            if !handled {
+                let verb = to_wide_z("open");
+                let file_w = to_wide_z(&p.to_string_lossy());
+                let dir_w = p.parent().map(|d| to_wide_z(&d.to_string_lossy()));
+                let _ = unsafe {
+                    ShellExecuteW(
+                        None,
+                        pcw(&verb),
+                        pcw(&file_w),
+                        PCWSTR::null(),
+                        dir_w.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                        SW_SHOWNORMAL,
+                    )
+                };
+            }
+            unsafe { OleUninitialize() };
+        }
+        return 0;
+    }
+    // Standalone centered "Open with" dialog mode:
+    // `aetherfiles.exe --openwith [path|protocol]` or `--openwith-empty [path|protocol]`.
     if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-empty")) {
         let mut force_empty = first_arg.as_deref() == Some("--openwith-empty");
         let target = args.next().unwrap_or_default();

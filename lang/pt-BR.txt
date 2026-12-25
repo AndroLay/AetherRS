@@ -4438,3 +4438,4 @@ When paused = Quando pausado
 Keep the last frame ready for quick resume or release memory right away = Manter o último quadro pronto para retomar rápido ou liberar memória imediatamente
 Freeze last frame = Congelar último quadro
 Free memory right away = Liberar memória imediatamente
+Choose another app = Escolher outro aplicativo

@@ -287,6 +287,7 @@ enum ModAction {
     Delete,
     Open,
     OpenWith,
+    OpenWithApp(usize),
     QuickLook,
     TagFile,
     /// The ways to compress, in a small menu of their own.
@@ -311,6 +312,14 @@ struct ModRow {
     label: &'static str,
     shortcut: &'static str,
     sep: bool,
+    has_submenu: bool,
+}
+
+struct SubMenuItem {
+    label: String,
+    icon: Option<HICON>,
+    action: ModAction,
+    sep: bool,
 }
 
 #[derive(Clone)]
@@ -325,6 +334,8 @@ struct ModMenuState {
     scale: f32,
     w_dip: f32,
     h_dip: f32,
+    wa: RECT,
+    hwnd: HWND,
     quick: Vec<QuickBtn>,
     rows: Vec<ModRow>,
     hov_q: i32,
@@ -333,6 +344,15 @@ struct ModMenuState {
     done: bool,
     tracking: bool,
     cv: Option<Canvas>,
+    // Cascading side flyout (e.g. "Open with >")
+    sub_items: Vec<SubMenuItem>,
+    sub_hwnd: HWND,
+    sub_w_dip: f32,
+    sub_h_dip: f32,
+    sub_hov: i32,
+    sub_tracking: bool,
+    sub_parent_row: i32,
+    sub_cv: Option<Canvas>,
 }
 
 thread_local! {
@@ -340,23 +360,40 @@ thread_local! {
 }
 
 const MOD_CLS: &str = "AetherRSFilesCtxMenu";
+const MOD_SUB_CLS: &str = "AetherRSFilesCtxSub";
+const SUB_OPEN_TIMER: usize = 1;
+const SUB_CLOSE_TIMER: usize = 2;
 
 fn ensure_mod_class() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let cls = to_wide_z(MOD_CLS);
+        let hinst: windows::Win32::Foundation::HINSTANCE =
+            unsafe { GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into() };
+        let cur = unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() };
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(mod_menu_proc),
-            hInstance: unsafe { GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into() },
-            hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
+            hInstance: hinst,
+            hCursor: cur,
             lpszClassName: pcw(&cls),
+            ..Default::default()
+        };
+        let sub_cls = to_wide_z(MOD_SUB_CLS);
+        let swc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
+            lpfnWndProc: Some(mod_sub_proc),
+            hInstance: hinst,
+            hCursor: cur,
+            lpszClassName: pcw(&sub_cls),
             ..Default::default()
         };
         unsafe {
             let _ = RegisterClassExW(&wc);
+            let _ = RegisterClassExW(&swc);
         }
     });
 }
@@ -537,15 +574,287 @@ impl ModMenuState {
                 c.fill(Rect { left: 7.0, top: py, right: 10.0, bottom: py + 14.0 }, 1.5, Color { a: 0.94, ..acc });
             }
             draw_mod_icon(c, r.action, r.glyph, &f_ic, 24.0, y + 17.0, self.dark, acc, text);
-            let right_lim = if r.shortcut.is_empty() { self.w_dip - 14.0 } else { self.w_dip - 78.0 };
+            let right_lim = if r.has_submenu {
+                self.w_dip - 30.0
+            } else if r.shortcut.is_empty() {
+                self.w_dip - 14.0
+            } else {
+                self.w_dip - 78.0
+            };
             c.text(r.label, &f_txt, Rect { left: 43.0, top: rr.top, right: right_lim, bottom: rr.bottom }, text);
-            if !r.shortcut.is_empty() {
+            if r.has_submenu {
+                let f_chev = Font::new("Segoe Fluent Icons", 10.5, 400, true, self.scale);
+                c.text("\u{E76C}", &f_chev, Rect { left: self.w_dip - 28.0, top: rr.top, right: self.w_dip - 10.0, bottom: rr.bottom }, sub);
+            } else if !r.shortcut.is_empty() {
                 c.text(r.shortcut, &f_sc, Rect { left: self.w_dip - 76.0, top: rr.top, right: self.w_dip - 14.0, bottom: rr.bottom }, sub);
             }
             y += 34.0;
         }
         c.blit(hdc);
     }
+
+    fn row_top_dip(&self, idx: usize) -> f32 {
+        let mut y = self.row_y0();
+        for (i, r) in self.rows.iter().enumerate() {
+            if i == idx {
+                return y;
+            }
+            y += if r.sep { 9.0 } else { 34.0 };
+        }
+        y
+    }
+
+    fn sub_hit_test(&self, xd: f32, yd: f32) -> i32 {
+        let mut y = 6.0f32;
+        for (i, it) in self.sub_items.iter().enumerate() {
+            let rh = if it.sep { 9.0 } else { 34.0 };
+            if !it.sep && yd >= y && yd < y + rh && xd >= 5.0 && xd <= self.sub_w_dip - 5.0 {
+                return i as i32;
+            }
+            y += rh;
+        }
+        -1
+    }
+
+    fn paint_sub(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
+        let pw = (self.sub_w_dip * self.scale).round() as i32;
+        let ph = (self.sub_h_dip * self.scale).round() as i32;
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
+        let rebuild = match self.sub_cv.as_ref() {
+            Some(cv) => cv.w != pw || cv.h != ph || (cv.scale - self.scale).abs() > 0.001,
+            None => true,
+        };
+        if rebuild {
+            self.sub_cv = Canvas::new(pw, ph, self.scale);
+        }
+        let Some(c) = self.sub_cv.as_ref() else { return };
+        c.set_mica(true);
+        c.set_clip(None);
+        c.clear_transparent();
+
+        let (ar, ag, ab) = crate::app_frame::adaptive_accent(self.dark);
+        let acc = c_rgba(ar, ag, ab, 1.0);
+        let (veil, hov, text, sep_c, sheen) = if self.dark {
+            (
+                aether_core::canvas::tint(true, 0.05),
+                c_rgba(255, 255, 255, 0.09),
+                c_rgba(246, 248, 252, 0.98),
+                c_rgba(255, 255, 255, 0.09),
+                c_rgba(255, 255, 255, 0.12),
+            )
+        } else {
+            (
+                aether_core::canvas::tint(false, 0.09),
+                c_rgba(15, 23, 42, 0.065),
+                c_rgba(20, 24, 34, 0.97),
+                c_rgba(15, 23, 42, 0.09),
+                c_rgba(255, 255, 255, 0.86),
+            )
+        };
+        let full = Rect { left: 0.0, top: 0.0, right: self.sub_w_dip, bottom: self.sub_h_dip };
+        c.fill(full, 0.0, veil);
+        c.fill(full, 0.0, Color { r: acc.r, g: acc.g, b: acc.b, a: if self.dark { 0.035 } else { 0.024 } });
+        c.fill(Rect { left: 0.0, top: 0.0, right: self.sub_w_dip, bottom: 1.0 }, 0.0, sheen);
+
+        let f_ic = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
+        let f_txt = Font::new("Segoe UI Variable Text", 13.0, 400, false, self.scale);
+
+        let mut y = 6.0f32;
+        for (i, it) in self.sub_items.iter().enumerate() {
+            if it.sep {
+                c.fill(Rect { left: 12.0, top: y + 4.0, right: self.sub_w_dip - 12.0, bottom: y + 5.0 }, 0.0, sep_c);
+                y += 9.0;
+                continue;
+            }
+            let rr = Rect { left: 5.0, top: y + 1.0, right: self.sub_w_dip - 5.0, bottom: y + 33.0 };
+            if self.sub_hov == i as i32 {
+                c.fill(rr, 6.0, hov);
+                let py = y + (34.0 - 14.0) * 0.5;
+                c.fill(Rect { left: 7.0, top: py, right: 10.0, bottom: py + 14.0 }, 1.5, Color { a: 0.94, ..acc });
+            }
+            if let Some(ic) = it.icon {
+                c.icon(ic, 16.0, y + 9.0, 16.0);
+            } else {
+                let glyph = if it.action == ModAction::OpenWith { "\u{E7AC}" } else { "\u{E74C}" };
+                c.text(glyph, &f_ic, Rect { left: 12.0, top: rr.top, right: 36.0, bottom: rr.bottom }, acc);
+            }
+            c.text(&it.label, &f_txt, Rect { left: 40.0, top: rr.top, right: self.sub_w_dip - 12.0, bottom: rr.bottom }, text);
+            y += 34.0;
+        }
+        c.blit(hdc);
+    }
+
+    fn close_sub(&mut self) {
+        if !self.sub_hwnd.0.is_null() {
+            unsafe {
+                let _ = ShowWindow(self.sub_hwnd, SW_HIDE);
+            }
+        }
+        self.sub_hov = -1;
+        self.sub_parent_row = -1;
+        self.sub_tracking = false;
+    }
+
+    fn open_sub_for_row(&mut self, row_idx: i32) {
+        if self.sub_items.is_empty() || row_idx < 0 || (row_idx as usize) >= self.rows.len() {
+            return;
+        }
+        if !self.rows[row_idx as usize].has_submenu {
+            return;
+        }
+        let mut prc = RECT::default();
+        if unsafe { GetWindowRect(self.hwnd, &mut prc) }.is_err() {
+            return;
+        }
+        let pw = (self.sub_w_dip * self.scale).round() as i32;
+        let ph = (self.sub_h_dip * self.scale).round() as i32;
+        let row_y = (self.row_top_dip(row_idx as usize) * self.scale).round() as i32;
+        let mut sx = prc.right - (4.0 * self.scale).round() as i32;
+        if sx + pw > self.wa.right - 6 {
+            sx = (prc.left - pw + (4.0 * self.scale).round() as i32).max(self.wa.left + 6);
+        }
+        let mut sy = prc.top + row_y - (6.0 * self.scale).round() as i32;
+        if sy + ph > self.wa.bottom - 6 {
+            sy = (self.wa.bottom - 6 - ph).max(self.wa.top + 6);
+        }
+        if sy < self.wa.top + 6 {
+            sy = self.wa.top + 6;
+        }
+
+        if self.sub_hwnd.0.is_null() {
+            let cls = to_wide_z(MOD_SUB_CLS);
+            if let Ok(sh) = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    pcw(&cls),
+                    PCWSTR::null(),
+                    WS_POPUP,
+                    sx,
+                    sy,
+                    pw,
+                    ph,
+                    Some(self.hwnd),
+                    None,
+                    Some(GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into()),
+                    None,
+                )
+            } {
+                unsafe {
+                    let d = BOOL(self.dark as i32);
+                    let corner = DWMWCP_ROUND;
+                    let backdrop: i32 = 1;
+                    let bcol: u32 = if self.dark { 0x0046_423E } else { 0x00D6_D2CE };
+                    let _ = DwmSetWindowAttribute(sh, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
+                    let _ = DwmSetWindowAttribute(sh, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
+                    let _ = DwmSetWindowAttribute(sh, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const i32 as _, 4);
+                    let _ = DwmSetWindowAttribute(sh, DWMWA_BORDER_COLOR, &bcol as *const u32 as _, 4);
+                    let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+                    let _ = DwmExtendFrameIntoClientArea(sh, &m);
+                }
+                self.sub_hwnd = sh;
+            }
+        }
+        if !self.sub_hwnd.0.is_null() {
+            self.sub_parent_row = row_idx;
+            self.sub_hov = -1;
+            unsafe {
+                let _ = SetWindowPos(
+                    self.sub_hwnd,
+                    Some(HWND_TOPMOST),
+                    sx,
+                    sy,
+                    pw,
+                    ph,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                let _ = InvalidateRect(Some(self.sub_hwnd), None, false);
+            }
+        }
+    }
+
+    fn sub_visible(&self) -> bool {
+        !self.sub_hwnd.0.is_null() && unsafe { IsWindowVisible(self.sub_hwnd) }.as_bool()
+    }
+}
+
+unsafe extern "system" fn mod_sub_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match m {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(h, &mut ps);
+            MOD_MENU.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.paint_sub(hdc);
+                }
+            });
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let x = (lp.0 & 0xFFFF) as i16 as f32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut changed = false;
+            MOD_MENU.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let _ = KillTimer(Some(st.hwnd), SUB_CLOSE_TIMER);
+                    if !st.sub_tracking {
+                        let mut t = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: h,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut t);
+                        st.sub_tracking = true;
+                    }
+                    // Keep the parent "Open with" row highlighted while cursor is inside its flyout.
+                    if st.sub_parent_row >= 0 && st.hov_r != st.sub_parent_row {
+                        st.hov_r = st.sub_parent_row;
+                        let _ = InvalidateRect(Some(st.hwnd), None, false);
+                    }
+                    let nh = st.sub_hit_test(x / st.scale, y / st.scale);
+                    if nh != st.sub_hov {
+                        st.sub_hov = nh;
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            MOD_MENU.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.sub_tracking = false;
+                    st.sub_hov = -1;
+                }
+            });
+            let _ = InvalidateRect(Some(h), None, false);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let x = (lp.0 & 0xFFFF) as i16 as f32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
+            MOD_MENU.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let hit = st.sub_hit_test(x / st.scale, y / st.scale);
+                    if hit >= 0 && (hit as usize) < st.sub_items.len() {
+                        st.chosen = st.sub_items[hit as usize].action;
+                        st.done = true;
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, m, wp, lp)
 }
 
 unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -562,41 +871,102 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let _ = EndPaint(h, &ps);
             return LRESULT(0);
         }
+        WM_TIMER => {
+            let id = wp.0;
+            let _ = KillTimer(Some(h), id);
+            MOD_MENU.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    if id == SUB_OPEN_TIMER {
+                        if st.hov_r >= 0 && st.rows.get(st.hov_r as usize).is_some_and(|r| r.has_submenu) {
+                            st.open_sub_for_row(st.hov_r);
+                        }
+                    } else if id == SUB_CLOSE_TIMER {
+                        if !st.sub_tracking && !(st.hov_r >= 0 && st.rows.get(st.hov_r as usize).is_some_and(|r| r.has_submenu)) {
+                            st.close_sub();
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) == WA_INACTIVE as usize {
+                let other = HWND(lp.0 as *mut c_void);
                 MOD_MENU.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                        st.done = true;
+                        if other != st.sub_hwnd && other != st.hwnd {
+                            st.done = true;
+                        }
                     }
                 });
             }
             return LRESULT(0);
         }
         WM_KEYDOWN => {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
             let vk = wp.0 as u16;
             if vk == VK_ESCAPE.0 {
                 MOD_MENU.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                        st.done = true;
-                    }
-                });
-            } else if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN.0
-                || vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_UP.0
-            {
-                let dir = if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN.0 { 1 } else { -1 };
-                MOD_MENU.with(|c| {
-                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                        st.move_hover(dir);
-                    }
-                });
-                let _ = InvalidateRect(Some(h), None, false);
-            } else if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0 {
-                MOD_MENU.with(|c| {
-                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                        if st.hov_r >= 0 {
-                            st.chosen = st.rows[st.hov_r as usize].action;
+                        if st.sub_visible() {
+                            st.close_sub();
+                        } else {
+                            st.done = true;
                         }
-                        st.done = true;
+                    }
+                });
+            } else if vk == VK_RIGHT.0 {
+                MOD_MENU.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        if st.hov_r >= 0 && st.rows.get(st.hov_r as usize).is_some_and(|r| r.has_submenu) {
+                            st.open_sub_for_row(st.hov_r);
+                            if !st.sub_items.is_empty() {
+                                st.sub_hov = 0;
+                                let _ = InvalidateRect(Some(st.sub_hwnd), None, false);
+                            }
+                        }
+                    }
+                });
+            } else if vk == VK_LEFT.0 {
+                MOD_MENU.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        if st.sub_visible() {
+                            st.close_sub();
+                        }
+                    }
+                });
+            } else if vk == VK_DOWN.0 || vk == VK_UP.0 {
+                let dir = if vk == VK_DOWN.0 { 1 } else { -1 };
+                MOD_MENU.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        if st.sub_visible() && st.sub_hov >= 0 {
+                            let valid: Vec<i32> = st.sub_items.iter().enumerate().filter(|(_, r)| !r.sep).map(|(i, _)| i as i32).collect();
+                            if !valid.is_empty() {
+                                let cur = valid.iter().position(|&v| v == st.sub_hov);
+                                let next = match cur {
+                                    Some(p) if dir > 0 => (p + 1) % valid.len(),
+                                    Some(p) => (p + valid.len() - 1) % valid.len(),
+                                    None => 0,
+                                };
+                                st.sub_hov = valid[next];
+                                let _ = InvalidateRect(Some(st.sub_hwnd), None, false);
+                            }
+                        } else {
+                            st.move_hover(dir);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                });
+            } else if vk == VK_RETURN.0 {
+                MOD_MENU.with(|c| {
+                    if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                        if st.sub_visible() && st.sub_hov >= 0 && (st.sub_hov as usize) < st.sub_items.len() {
+                            st.chosen = st.sub_items[st.sub_hov as usize].action;
+                            st.done = true;
+                        } else if st.hov_r >= 0 {
+                            st.chosen = st.rows[st.hov_r as usize].action;
+                            st.done = true;
+                        }
                     }
                 });
             }
@@ -623,6 +993,18 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                         st.hov_q = hq;
                         st.hov_r = hr;
                         changed = true;
+                        let on_sub_row = hr >= 0 && st.rows.get(hr as usize).is_some_and(|r| r.has_submenu);
+                        if on_sub_row {
+                            let _ = KillTimer(Some(h), SUB_CLOSE_TIMER);
+                            if !st.sub_visible() {
+                                SetTimer(Some(h), SUB_OPEN_TIMER, 110, None);
+                            }
+                        } else {
+                            let _ = KillTimer(Some(h), SUB_OPEN_TIMER);
+                            if st.sub_visible() {
+                                SetTimer(Some(h), SUB_CLOSE_TIMER, 110, None);
+                            }
+                        }
                     }
                 }
             });
@@ -635,8 +1017,15 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             MOD_MENU.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
-                    st.hov_q = -1;
-                    st.hov_r = -1;
+                    let _ = KillTimer(Some(h), SUB_OPEN_TIMER);
+                    // Preserve hover highlight on the parent row while the side flyout is open.
+                    if st.sub_visible() && st.sub_parent_row >= 0 {
+                        st.hov_q = -1;
+                        st.hov_r = st.sub_parent_row;
+                    } else {
+                        st.hov_q = -1;
+                        st.hov_r = -1;
+                    }
                 }
             });
             let _ = InvalidateRect(Some(h), None, false);
@@ -664,6 +1053,17 @@ unsafe extern "system" fn mod_menu_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
 }
 
 fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, rows: Vec<ModRow>) -> ModAction {
+    run_modern_popup_with_sub(owner, pt, dark, quick, rows, Vec::new())
+}
+
+fn run_modern_popup_with_sub(
+    owner: HWND,
+    pt: POINT,
+    dark: bool,
+    quick: Vec<QuickBtn>,
+    rows: Vec<ModRow>,
+    sub_items: Vec<SubMenuItem>,
+) -> ModAction {
     ensure_mod_class();
     let dpi = unsafe { GetDpiForWindow(owner) }.max(96) as f32;
     let scale = dpi / 96.0;
@@ -672,6 +1072,10 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
     let h_dip = (if quick.is_empty() { 6.0 } else { 58.0 }) + body_h + 6.0;
     let pw = (w_dip * scale).round() as i32;
     let ph = (h_dip * scale).round() as i32;
+
+    let sub_w_dip = 248.0f32;
+    let sub_body_h: f32 = sub_items.iter().map(|r| if r.sep { 9.0 } else { 34.0 }).sum();
+    let sub_h_dip = (sub_body_h + 12.0).max(46.0);
 
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -698,6 +1102,8 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
             scale,
             w_dip,
             h_dip,
+            wa,
+            hwnd: HWND::default(),
             quick,
             rows,
             hov_q: -1,
@@ -706,6 +1112,14 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
             done: false,
             tracking: false,
             cv: None,
+            sub_items,
+            sub_hwnd: HWND::default(),
+            sub_w_dip,
+            sub_h_dip,
+            sub_hov: -1,
+            sub_tracking: false,
+            sub_parent_row: -1,
+            sub_cv: None,
         });
     });
 
@@ -726,9 +1140,20 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
             None,
         )
     }) else {
-        MOD_MENU.with(|c| *c.borrow_mut() = None);
+        if let Some(st) = MOD_MENU.with(|c| c.borrow_mut().take()) {
+            for it in st.sub_items {
+                if let Some(ic) = it.icon {
+                    let _ = unsafe { DestroyIcon(ic) };
+                }
+            }
+        }
         return ModAction::None;
     };
+    MOD_MENU.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.hwnd = hwnd;
+        }
+    });
 
     unsafe {
         let d = BOOL(dark as i32);
@@ -763,8 +1188,22 @@ fn run_modern_popup(owner: HWND, pt: POINT, dark: bool, quick: Vec<QuickBtn>, ro
             DispatchMessageW(&msg);
         }
     }
-    let chosen = MOD_MENU.with(|c| c.borrow_mut().take().map(|s| s.chosen).unwrap_or(ModAction::None));
+    let state_opt = MOD_MENU.with(|c| c.borrow_mut().take());
+    let mut chosen = ModAction::None;
+    if let Some(st) = state_opt {
+        chosen = st.chosen;
+        if !st.sub_hwnd.0.is_null() {
+            let _ = unsafe { DestroyWindow(st.sub_hwnd) };
+        }
+        for it in st.sub_items {
+            if let Some(ic) = it.icon {
+                let _ = unsafe { DestroyIcon(ic) };
+            }
+        }
+    }
     unsafe {
+        let _ = KillTimer(Some(hwnd), SUB_OPEN_TIMER);
+        let _ = KillTimer(Some(hwnd), SUB_CLOSE_TIMER);
         let _ = DestroyWindow(hwnd);
     }
     chosen
@@ -1035,16 +1474,16 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             return false; // Shift+right-click -> native DefView classic menu directly
         }
         let rows = vec![
-            ModRow { action: ModAction::NewFolder, glyph: "\u{E8F4}", label: "New folder", shortcut: "Ctrl+Shift+N", sep: false },
-            ModRow { action: ModAction::NewTextFile, glyph: "\u{E8A5}", label: "New text document", shortcut: "", sep: false },
-            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true },
-            ModRow { action: ModAction::Paste, glyph: "\u{E77F}", label: "Paste", shortcut: "Ctrl+V", sep: false },
-            ModRow { action: ModAction::Refresh, glyph: "\u{E72C}", label: "Refresh", shortcut: "F5", sep: false },
-            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true },
-            ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false },
-            ModRow { action: ModAction::TogglePreview, glyph: "\u{E89F}", label: "Details pane", shortcut: "Alt+P", sep: false },
-            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true },
-            ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false },
+            ModRow { action: ModAction::NewFolder, glyph: "\u{E8F4}", label: "New folder", shortcut: "Ctrl+Shift+N", sep: false, has_submenu: false },
+            ModRow { action: ModAction::NewTextFile, glyph: "\u{E8A5}", label: "New text document", shortcut: "", sep: false, has_submenu: false },
+            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false },
+            ModRow { action: ModAction::Paste, glyph: "\u{E77F}", label: "Paste", shortcut: "Ctrl+V", sep: false, has_submenu: false },
+            ModRow { action: ModAction::Refresh, glyph: "\u{E72C}", label: "Refresh", shortcut: "F5", sep: false, has_submenu: false },
+            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false },
+            ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false },
+            ModRow { action: ModAction::TogglePreview, glyph: "\u{E89F}", label: "Details pane", shortcut: "Alt+P", sep: false, has_submenu: false },
+            ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false },
+            ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false, has_submenu: false },
         ];
         match run_modern_popup(frame_hwnd, pt, dark, Vec::new(), rows) {
             ModAction::NewFolder => {
@@ -1104,34 +1543,69 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         QuickBtn { action: ModAction::Rename, glyph: "\u{E8AC}", label: "Rename" },
         QuickBtn { action: ModAction::Delete, glyph: "\u{E74D}", label: "Delete" },
     ];
+    let ow_apps = single_file
+        .as_ref()
+        .map(|fp| openwith::quick_submenu_apps(fp))
+        .unwrap_or_default();
+    let ow_has_sub = single_file
+        .as_ref()
+        .is_some_and(|fp| openwith::should_show_openwith_submenu(fp, &ow_apps));
+    let mut sub_items: Vec<SubMenuItem> = Vec::new();
+    if ow_has_sub {
+        let dpi = unsafe { GetDpiForWindow(frame_hwnd) }.max(96);
+        let icon_px = ((16 * dpi as i32) / 96).max(16);
+        for (idx, app) in ow_apps.iter().enumerate() {
+            sub_items.push(SubMenuItem {
+                label: app.ui_name.clone(),
+                icon: openwith::load_app_hicon(app, icon_px),
+                action: ModAction::OpenWithApp(idx),
+                sep: false,
+            });
+        }
+        sub_items.push(SubMenuItem { label: String::new(), icon: None, action: ModAction::None, sep: true });
+        sub_items.push(SubMenuItem {
+            label: "Choose another app".into(),
+            icon: None,
+            action: ModAction::OpenWith,
+            sep: false,
+        });
+    }
+
     let mut rows = Vec::new();
-    rows.push(ModRow { action: ModAction::Open, glyph: "\u{E8E5}", label: "Open", shortcut: "Enter", sep: false });
+    rows.push(ModRow { action: ModAction::Open, glyph: "\u{E8E5}", label: "Open", shortcut: "Enter", sep: false, has_submenu: false });
     if single_file.is_some() {
-        rows.push(ModRow { action: ModAction::OpenWith, glyph: "\u{E7AC}", label: "Open with...", shortcut: "", sep: false });
-        rows.push(ModRow { action: ModAction::QuickLook, glyph: "\u{E890}", label: "Quick Look", shortcut: "Space", sep: false });
+        rows.push(ModRow {
+            action: ModAction::OpenWith,
+            glyph: "\u{E7AC}",
+            label: if ow_has_sub { "Open with" } else { "Open with..." },
+            shortcut: "",
+            sep: false,
+            has_submenu: ow_has_sub,
+        });
+        rows.push(ModRow { action: ModAction::QuickLook, glyph: "\u{E890}", label: "Quick Look", shortcut: "Space", sep: false, has_submenu: false });
     }
     if single_dir.is_some() {
-        rows.push(ModRow { action: ModAction::OpenNewTab, glyph: "\u{E737}", label: "Open in new tab", shortcut: "", sep: false });
+        rows.push(ModRow { action: ModAction::OpenNewTab, glyph: "\u{E737}", label: "Open in new tab", shortcut: "", sep: false, has_submenu: false });
     }
     if single_file.is_some() || single_dir.is_some() {
-        rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false });
+        rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false, has_submenu: false });
         if single_file.as_ref().is_some_and(|p| archive::is_archive(p)) {
-            rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false });
+            rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false, has_submenu: false });
         }
     }
     if first_path.is_some() {
-        rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false });
+        rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false, has_submenu: false });
     }
-    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true });
-    rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false });
-    rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false });
-    rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false });
-    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true });
-    rows.push(ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false });
+    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
+    rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false, has_submenu: false });
+    rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false });
+    rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false, has_submenu: false });
+    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
+    rows.push(ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false, has_submenu: false });
 
-    let mut act = run_modern_popup(frame_hwnd, pt, dark, quick, rows);
+    let mut act = run_modern_popup_with_sub(frame_hwnd, pt, dark, quick, rows, sub_items);
     if act == ModAction::Compress {
-        let row = |k, label| ModRow { action: ModAction::CompressAs(k), glyph: "\u{F012}", label, shortcut: "", sep: false };
+        let row = |k, label| ModRow { action: ModAction::CompressAs(k), glyph: "\u{F012}", label, shortcut: "", sep: false, has_submenu: false };
         let mut ways = vec![
             row(archive::Kind::Zip, "ZIP: opens everywhere"),
             row(archive::Kind::Zst, "TAR.ZST: fastest, for Windows 11"),
@@ -1181,6 +1655,15 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             if let Some(ref fp) = single_file {
                 let pdo = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
                 openwith::show_dialog(frame_hwnd, fp, pdo);
+            }
+            true
+        }
+        ModAction::OpenWithApp(idx) => {
+            if let (Some(ref fp), Some(app)) = (&single_file, ow_apps.get(idx)) {
+                let pdo = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
+                if !openwith::invoke_handler(frame_hwnd, app, pdo.as_ref(), fp) {
+                    openwith::show_dialog(frame_hwnd, fp, pdo);
+                }
             }
             true
         }
