@@ -595,7 +595,7 @@ static SURF_BRUSHES: SyncCell<
 /// or when user selects Live Screen Transparent or Solid.
 pub fn taskbar_wants_static_mica() -> bool {
     match super::state::TB_STYLE.get() {
-        0 => !super::wallapps::wallapps_active(), // Auto: static Mica normally, true transparent over live wallpaper
+        0 => !super::wallapps::wallapps_live_here(), // Auto: static Mica normally, true transparent over live wallpaper
         1 => false,                               // Live screen transparent (shows windows & live wallpapers behind)
         2 => true,                                // Always static wallpaper Mica
         _ => false,                               // Solid color
@@ -706,8 +706,13 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
 }
 
 /// Mica glass (when on), the color layer and a 1 px border.
-pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: D2D1_COLOR_F) {
-    mica_fill(l, t, r, b, rad);
+pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
+    if super::wallapps::wallapps_live_here() {
+        // The still picture is not what is on the screen: plain color, close to solid so that text stays readable.
+        fill.a = fill.a.max(0.94);
+    } else {
+        mica_fill(l, t, r, b, rad);
+    }
     fill_rr(l, t, r, b, rad, fill, 1.0);
     let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
     let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);

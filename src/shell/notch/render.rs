@@ -1661,7 +1661,7 @@ fn notch_render() {
     };
     if hangs {
         nt_hanging(&rt, g.w, g.h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, bg_col, p.line);
-    } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_active() {
+    } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };

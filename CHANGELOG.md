@@ -6,7 +6,11 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Added
 - **Switch to Windows** in the power menu of Start, the right-click menu of the taskbar, Quick Settings, and Task Manager: for now or from now on. Your open programs stay open. *Back to AetherRS* on the desktop and in the Start menu brings AetherRS back.
+- **The last wallpaper you choose is the one you see**, also with Wallpaper Engine or Lively running: a picture chosen in Windows or AetherRS covers the live wallpaper, and choosing something in the wallpaper app brings it back.
 - **An app that does not work can be opened with the Windows desktop**, also always. AetherRS comes back when you close it. The AetherRS apps have *Open the Windows version* in their right-click menu on the taskbar.
+
+### Fixed
+- **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
 
 ## [0.6.1] - 2026-12-25 (beta)
 

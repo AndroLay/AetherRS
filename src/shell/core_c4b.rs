@@ -1414,6 +1414,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
                 DESK_Z_DIRTY.set(true); // new wallpaper window may sit above the widget pills
+                super::wallapps::picture_changed();
                 super::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
                 load_accent_colors();

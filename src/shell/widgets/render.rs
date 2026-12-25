@@ -136,7 +136,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
             }
         }
         WidgetSurface::Tinted => {
-            let live_wall = super::wallapps::wallapps_active();
+            let live_wall = super::wallapps::wallapps_live_here();
             if !live_wall {
                 mica_fill(0.0, 0.0, fw, fh, rad);
             }
@@ -156,7 +156,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
             }
         }
         WidgetSurface::Glass => {
-            if super::wallapps::wallapps_active() {
+            if super::wallapps::wallapps_live_here() {
                 // Live wallpaper behind widget: use translucent frosted glass instead of stale static wallpaper Mica.
                 let mut fill = pal.veil;
                 fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
