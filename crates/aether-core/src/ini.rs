@@ -102,7 +102,15 @@ impl IniStore {
         if let Some(parent) = Path::new(&self.path).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&self.path, lines.join("\r\n") + "\r\n")
+        let body = lines.join("\r\n") + "\r\n";
+        let tmp = self.path.with_extension(format!("ini.tmp.{}", std::process::id()));
+        if std::fs::write(&tmp, &body).is_ok() {
+            if std::fs::rename(&tmp, &self.path).is_ok() {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
+        std::fs::write(&self.path, body)
     }
 }
 

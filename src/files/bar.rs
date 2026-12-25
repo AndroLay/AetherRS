@@ -752,7 +752,10 @@ fn fm_dark_shell(w: &FmWin) {
 
 /// Refresh File Explorer dark/light theme and wallpaper-adaptive accent live (on wallpaper or settings changes).
 pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
-    crate::lang::start();
+    let st = crate::ini::IniStore::new();
+    aether_core::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
+    aether_core::corners::set_str(&st.get("shell", "corners").unwrap_or_default());
+    let lang_changed = crate::lang::start();
     let ini = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
@@ -799,6 +802,7 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     crate::files::sidebar::set_theme(w.sidebar, w.dark, w.accent);
     crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
     let dark_attr = BOOL(w.dark as i32);
+    let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
     let cap = chrome::caption_color(w.dark);
     let cap_ref = fm_rgb(cap);
     unsafe {
@@ -814,6 +818,15 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
             &cap_ref as *const COLORREF as *const c_void,
             std::mem::size_of::<COLORREF>() as u32,
         );
+        let _ = DwmSetWindowAttribute(
+            w.h,
+            windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const u32 as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+    if lang_changed {
+        fm_refresh_chrome(w);
     }
 }
 

@@ -137,11 +137,13 @@ pub fn settings_reload() {
     let (old_mode, old_small, old_theme) = (MODE.get(), SMALL.get(), THEME_PREF.get());
     let old_glass = GLASS.get();
     let old_icon = icon_size();
+    let old_lang = crate::lang::version();
     let only_bar = only_bar_changed();
     let relaxed = std::sync::atomic::Ordering::Relaxed;
     let old_sync = super::slideshow::WALL_SYNC.load(relaxed);
     let old_apps = super::wallapps::WALLPAPER_APPS.load(relaxed);
     crate::log::timed("settings.ini", load_settings);
+    let lang_changed = crate::lang::version() != old_lang;
     if GLASS.get() != old_glass {
         mica_reload_wallpaper_if_changed(true, false);
     }
@@ -162,10 +164,14 @@ pub fn settings_reload() {
     if !only_bar || icon_size() != old_icon {
         crate::log::timed("icons", reload_icons);
     }
-    if !only_bar {
+    if !only_bar || lang_changed {
         crate::shell::start::start_icons_invalidate();
     }
-    if THEME_PREF.get() != old_theme {
+    if lang_changed {
+        crate::shell::start::start_lists_invalidate();
+        crate::shell::start::st_all_apps_invalidate();
+    }
+    if THEME_PREF.get() != old_theme || lang_changed {
         load_theme();
         menu_icons();
     }
@@ -177,9 +183,14 @@ pub fn settings_reload() {
     crate::log::timed("layout", relayout);
     app_bar_set_pos();
     invalidate_pills(true, true);
-    if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
-        super::calendar::cal_today();
+    if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() {
+        if PANEL_OPEN.get() == PN_CAL {
+            super::calendar::cal_today();
+        }
         let _ = w12_invalidate(PAN.get(), None, false);
+    }
+    if lang_changed && !DESK.get().0.is_null() {
+        let _ = w12_invalidate(DESK.get(), None, false);
     }
     if only_bar {
         apply_wallpaper_surface_tint();

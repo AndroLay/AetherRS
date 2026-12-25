@@ -10,9 +10,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, 
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY,
     EnumWindows, FindWindowExW, FindWindowW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
-    HWND_MESSAGE, WM_CLOSE,
+    HWND_BROADCAST, HWND_MESSAGE, WM_CLOSE,
 };
 
 #[link(name = "kernel32")]
@@ -293,13 +293,41 @@ pub fn live_status_signature() -> (bool, bool, bool, bool) {
     )
 }
 
-/// Ask the running shell to reload settings.ini. Returns false when the shell is not found.
+/// Broadcast `AetherRS.SettingsChanged` to the running shell, live wallpaper, and every open AetherRS app.
+/// Returns false when the shell itself is not running.
 pub fn notify_shell() -> bool {
-    let Some(h) = shell_window() else { return false };
+    let shell_ok = shell_window().is_some();
     // SAFETY: static message name; PostMessageW does not wait.
-    unsafe {
-        let msg = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
-        msg != 0 && PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)).is_ok()
+    let msg = unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) };
+    if msg != 0 {
+        // Every AetherRS top-level window (including AetherRSShellMsg and AetherRSWall) listens for this message.
+        // SAFETY: non-blocking broadcast of a registered message without pointers.
+        let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0)) };
+    }
+    if !shell_ok {
+        sync_livewall_standalone();
+    }
+    shell_ok
+}
+
+/// Start `aetherwall.exe` directly when live wallpaper is switched on while the AetherRS desktop shell is off.
+fn sync_livewall_standalone() {
+    let store = Store::new();
+    let on = store.get("livewall", "on").is_some_and(|v| v.trim() == "1");
+    let allow = store.get("shell", "wallpaperapps").map_or(true, |v| v.trim() != "0");
+    if !on || !allow {
+        return;
+    }
+    // SAFETY: static class/title lookup.
+    let running = unsafe { FindWindowW(w!("AetherRSWall"), w!("AetherRS live wallpaper")) }
+        .ok()
+        .is_some_and(|h| !h.0.is_null());
+    if running {
+        return;
+    }
+    let exe = install_dir().join("aetherwall.exe");
+    if exe.is_file() {
+        let _ = std::process::Command::new(exe).current_dir(install_dir()).spawn();
     }
 }
 
@@ -593,8 +621,22 @@ pub fn run_action(a: Act) -> String {
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
         Act::ChooseLiveVideo => {
             let Some(file) = crate::media::dialogs::open_video() else { return "Live wallpaper unchanged".into() };
+            if !Path::new(&file).is_file() {
+                return "Could not save the setting".into();
+            }
             let store = Store::new();
-            if !["what", "on", "file"].into_iter().zip(["video", "1", file.as_str()]).all(|(k, v)| store.set("livewall", k, Some(v))) {
+            let prev = [
+                ("what", store.get("livewall", "what")),
+                ("on", store.get("livewall", "on")),
+                ("file", store.get("livewall", "file")),
+            ];
+            let ok = [("what", "video"), ("on", "1"), ("file", file.as_str())]
+                .into_iter()
+                .all(|(k, v)| store.set("livewall", k, Some(v)));
+            if !ok {
+                for (k, old) in prev {
+                    let _ = store.set("livewall", k, old.as_deref());
+                }
                 return "Could not save the setting".into();
             }
             let _ = notify_shell();

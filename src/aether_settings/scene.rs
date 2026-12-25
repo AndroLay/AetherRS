@@ -160,12 +160,24 @@ pub struct Small {
 }
 
 impl Wallpaper {
+    /// Drop the cached wallpaper thumbnail so the next paint reads the current picture again.
+    pub fn invalidate(&self) {
+        if let Ok(mut now) = self.0.lock() {
+            *now = Shown::default();
+        }
+    }
+
     /// The picture for the small desktop, if there is one. `h` is repainted when a new one has been read.
     pub fn picture(&self, h: HWND) -> Option<Arc<Small>> {
-        let file = crate::reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
+        let kind = crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType").unwrap_or(0);
+        let file = if kind == 1 {
+            String::new()
+        } else {
+            crate::reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default()
+        };
         let file = PathBuf::from(file.trim());
         let mut now = self.0.lock().ok()?;
-        if file.as_os_str().is_empty() {
+        if file.as_os_str().is_empty() || !file.is_file() {
             *now = Shown::default();
             return None;
         }

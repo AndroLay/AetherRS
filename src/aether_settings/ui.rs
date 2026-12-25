@@ -893,21 +893,59 @@ impl App {
         self.kick_anim();
     }
 
-    /// After writing settings.ini: notify the shell and update the app theme if needed.
+    /// Rebuild the active page while keeping the current scroll offset and focus when possible.
+    fn rebuild_keep_scroll(&mut self) {
+        let (scroll, focus) = (self.scroll, self.focus);
+        self.rebuild();
+        self.scroll = scroll.min(self.max_scroll());
+        self.scroll_to = self.scroll;
+        self.focus = focus.filter(|&f| f < self.entries.len());
+    }
+
+    /// Refresh gallery items, thumbnail cache, and desktop preview immediately after any background change.
+    fn refresh_background(&mut self, forget_thumbs: bool) {
+        self.store.clear_cache();
+        self.wallpaper.invalidate();
+        let next_gallery = model::gallery();
+        let next_in_use = next_gallery.iter().position(|p| model::in_use(p));
+        let changed = next_gallery != self.gallery || next_in_use != self.in_use;
+        if forget_thumbs || changed {
+            if forget_thumbs {
+                self.thumbs.forget();
+            }
+            self.gallery = next_gallery;
+            self.in_use = next_in_use;
+            self.measure();
+            self.scroll = self.scroll.min(self.max_scroll());
+            self.scroll_to = self.scroll;
+        }
+    }
+
+    /// After writing settings.ini: apply live locally and notify the shell and all open AetherRS apps.
     fn changed(&mut self, what: &str) {
         if let Some(ap) = self.store.get("shell", "animpreset") {
             aether_core::anim::set_preset_str(&ap);
         }
+        let old_corners = aether_core::corners::part();
         aether_core::corners::set_str(&self.store.get("shell", "corners").unwrap_or_default());
+        let corners_changed = aether_core::corners::part() != old_corners;
         crate::app_frame::publish_accent_choice(&self.store.get("shell", "accent").unwrap_or_default());
+        let lang_changed = crate::lang::start();
+        if lang_changed {
+            crate::lang::title(self.h, "AetherRS");
+            self.rebuild_keep_scroll();
+        }
         if self.pages[self.page].id == "installed" {
             self.installed_changed();
+        }
+        if self.pages[self.page].id == "background" {
+            self.refresh_background(false);
         }
         self.shell_ok = model::notify_shell();
         let msg = if self.shell_ok { format!("{what}") } else { format!("{what}. Takes effect when AetherRS is running") };
         self.set_status(msg, true);
         let dark = want_dark(&self.store);
-        if dark != self.dark {
+        if dark != self.dark || corners_changed {
             self.dark = dark;
             self.pal = palette(dark);
             apply_frame(self.h, dark, &self.pal);
@@ -945,6 +983,7 @@ impl App {
             return;
         }
         let was_on = self.switch_on(p, i);
+        let mut bg_refresh: Option<bool> = None;
         // Ok(Some(text)) = saved; Ok(None) = unchanged; Err((text, ok)) = status only.
         let res: Result<Option<String>, (String, bool)> = {
             let it = self.item(p, i);
@@ -1022,15 +1061,32 @@ impl App {
                     Kind::Gallery => {
                         let Some(file) = opt.and_then(|o| self.gallery.get(o)).cloned() else { return };
                         let said = model::use_gallery_picture(&file);
+                        let ok = file.is_file();
                         // The order stays while the page is open, so nothing jumps under the mouse.
-                        self.in_use = self.gallery.iter().position(|p| model::in_use(p));
-                        return self.set_status(said, true);
+                        self.wallpaper.invalidate();
+                        if !ok {
+                            self.refresh_background(true);
+                        } else {
+                            self.in_use = self.gallery.iter().position(|p| model::in_use(p));
+                        }
+                        return self.set_status(said, ok);
                     }
                     Kind::LiveChoice { id, opts } => {
-                        let cur = model::live_choice_state(*id);
+                        let id = *id;
+                        let cur = model::live_choice_state(id);
                         let next = opt.unwrap_or((cur + 1) % opts.len());
-                        let said = model::set_live_choice(*id, next);
-                        Err((if matches!(id, model::LiveChoiceId::Power(_)) { format!("{title}: {said}") } else { said }, true))
+                        let said = model::set_live_choice(id, next);
+                        if matches!(
+                            id,
+                            model::LiveChoiceId::BackgroundType
+                                | model::LiveChoiceId::WallpaperFit
+                                | model::LiveChoiceId::SolidBgColor
+                                | model::LiveChoiceId::SlideshowInterval
+                        ) {
+                            bg_refresh = Some(false);
+                        }
+                        let ok = !said.starts_with("Invalid ") && !said.starts_with("Could not ");
+                        Err((if matches!(id, model::LiveChoiceId::Power(_)) { format!("{title}: {said}") } else { said }, ok))
                     }
                     Kind::Slider { min, max, unit, .. } => {
                         let cur = self.store.slider(it);
@@ -1057,14 +1113,37 @@ impl App {
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
                         return;
                     }
-                    Kind::Action(a) => Err((model::run_action(if opt == Some(CANCEL) { cancel_of(*a).unwrap_or(*a) } else { *a }), true)),
+                    Kind::Action(a) => {
+                        let act = if opt == Some(CANCEL) { cancel_of(*a).unwrap_or(*a) } else { *a };
+                        let said = model::run_action(act);
+                        if matches!(
+                            act,
+                            model::Act::ChooseWallpaper
+                                | model::Act::ChooseSlideshowFolder
+                                | model::Act::ChooseLiveVideo
+                                | model::Act::NextBackground
+                        ) {
+                            bg_refresh = Some(true);
+                        }
+                        let ok = !said.starts_with("Could not ")
+                            && !said.starts_with("Windows Security blocks")
+                            && !said.contains("did not open")
+                            && !said.starts_with("Windows could not ")
+                            && !said.starts_with("Switch background to ")
+                            && !said.starts_with("Turn on the AetherRS desktop");
+                        Err((said, ok))
+                    }
                 }
             }
         };
+        if let Some(forget_thumbs) = bg_refresh {
+            self.refresh_background(forget_thumbs);
+        }
         match res {
             Ok(Some(s)) => self.changed(&s),
             Ok(None) => {}
             Err((s, ok)) => {
+                self.store.clear_cache();
                 self.shell_ok = model::shell_running();
                 self.set_status(s, ok);
             }
@@ -3854,12 +3933,35 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             PostQuitMessage(0);
             LRESULT(0)
         }
-        // Also sent by this app itself: a language chosen here is used here at once.
+        // Also sent by other AetherRS components (or themes/trials): sync language, theme, corners, and assets live.
         _ if m == crate::app_frame::settings_msg() => {
-            if crate::lang::start() {
-                with_app(|a| a.rebuild());
-                redraw(h);
-            }
+            with_app(|a| {
+                a.store.clear_cache();
+                if let Some(ap) = a.store.get("shell", "animpreset") {
+                    aether_core::anim::set_preset_str(&ap);
+                }
+                let old_corners = aether_core::corners::part();
+                aether_core::corners::set_str(&a.store.get("shell", "corners").unwrap_or_default());
+                let corners_changed = aether_core::corners::part() != old_corners;
+                let lang_changed = crate::lang::start();
+                let dark = want_dark(&a.store);
+                if dark != a.dark || corners_changed {
+                    a.dark = dark;
+                    a.pal = palette(dark);
+                    apply_frame(h, dark, &a.pal);
+                }
+                if lang_changed {
+                    crate::lang::title(h, "AetherRS");
+                    a.rebuild_keep_scroll();
+                }
+                if a.pages[a.page].id == "background" {
+                    a.refresh_background(false);
+                } else if a.pages[a.page].id == "themes" {
+                    a.themes_opened();
+                }
+                a.shell_ok = model::shell_running();
+            });
+            redraw(h);
             LRESULT(0)
         }
         _ => DefWindowProcW(h, m, wp, lp),

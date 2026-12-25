@@ -1835,6 +1835,9 @@ pub fn w_win_main() -> i32 {
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_CLOSE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_SETMODE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_PEEK, MSGFLT_ALLOW, None) };
+    if WM_AETHER_SETTINGS.get() != 0 {
+        let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_AETHER_SETTINGS.get(), MSGFLT_ALLOW, None) };
+    }
 
     // tracking tooltip (TTF_TRACK), at most 360 px wide.
     let tip = unsafe {
