@@ -49,9 +49,10 @@ const STAGED: [&str; 6] = ["appearance", "background", "themes", "dock", "notch"
 const PIC_H: f32 = 78.0;
 const PIC_GAP: f32 = 12.0;
 /// Mode cards on Home (index = Smart RAM preset): title, description.
-const MODE_CARDS: [(&str, &str); 3] = [
-    ("AetherRS only", "Uses the least memory. Replaces the desktop."),
+const MODE_CARDS: [(&str, &str); 4] = [
+    ("AetherRS only", "Replaces the desktop. Uses the least memory."),
     ("Side by side", "AetherRS and the Windows desktop run together."),
+    ("Apps only", "Keep the Windows desktop; use AetherRS apps."),
     ("Windows only", "Turns AetherRS off and brings Windows back."),
 ];
 const T_STATUS: usize = 1;
@@ -622,6 +623,12 @@ impl App {
                     }
                 }
             }
+            model::Act::TaskMgrIfeo => {
+                let dir = model::install_dir();
+                let said = crate::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
+                let ok = !said.starts_with("Cancelled") && !said.starts_with("Administrator permission was");
+                self.set_status(said, ok);
+            }
             _ => {
                 let now = self.store.get("shell", "accent").unwrap_or_default();
                 if let Some(c) = model::pick_color(self.h, &now) {
@@ -965,8 +972,13 @@ impl App {
         if self.pages[self.page].id == "background" {
             self.refresh_background(false);
         }
+        model::sync_apps_only_runtime(&self.store);
         self.shell_ok = model::notify_shell();
-        let msg = if self.shell_ok { format!("{what}") } else { format!("{what}. Takes effect when AetherRS is running") };
+        let msg = if self.shell_ok || crate::apps::apps_only_mode() {
+            format!("{what}")
+        } else {
+            format!("{what}. Takes effect when AetherRS is running")
+        };
         self.set_status(msg, true);
         let dark = want_dark(&self.store);
         if dark != self.dark || corners_changed {
@@ -1065,7 +1077,7 @@ impl App {
                     }
                     Kind::SmartPreset => {
                         let cur = model::smart_preset_state(&self.store);
-                        let next = opt.unwrap_or((cur + 1) % 3);
+                        let next = opt.unwrap_or((cur + 1) % MODE_CARDS.len());
                         Err((model::apply_smart_preset(&self.store, next), true))
                     }
                     Kind::Choice { opts, .. } => {
@@ -1131,7 +1143,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo)) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
@@ -1194,12 +1206,12 @@ impl App {
             Kind::Action(a) if needs_confirm(*a) => ((e, 0), "Click again to confirm"),
             Kind::SmartPreset => {
                 let cur = model::smart_preset_state(&self.store);
-                let next = opt.unwrap_or((cur + 1) % 3);
-                if next != 2 || cur == 2 {
+                let next = opt.unwrap_or((cur + 1) % MODE_CARDS.len());
+                if next != 3 || cur == 3 {
                     self.arm = None;
                     return true;
                 }
-                ((e, 2), "Click again to turn AetherRS off")
+                ((e, 3), "Click again to turn AetherRS off")
             }
             Kind::SmartModule(ModuleId::Shell) if !matches!(opt, Some(0 | 1 | 100)) && self.switch_on(p, i) == Some(true) => {
                 ((e, 101), "Click again to turn the AetherRS desktop off")
@@ -1381,7 +1393,7 @@ impl App {
             }
             Kind::SmartPreset => {
                 let cur = model::smart_preset_state(&self.store) as i32;
-                let next = (cur + delta).clamp(0, 2) as usize;
+                let next = (cur + delta).clamp(0, (MODE_CARDS.len() - 1) as i32) as usize;
                 self.activate(e, Some(next));
             }
             Kind::Slider { min, max, .. } => {
@@ -1475,8 +1487,13 @@ impl App {
     }
 
     /// The pages in the sidebar, and the one of them that is open or holds the open page.
+    /// In `Apps only` mode, desktop-only pages (taskbar, notch, widgets, background, add-ons) stay hidden.
     fn nav(&self) -> (Vec<usize>, usize) {
-        let all: Vec<usize> = (0..self.pages.len()).filter(|i| model::hub_of(self.pages[*i].id).is_none()).collect();
+        let apps_only = model::smart_preset_state(&self.store) == 2;
+        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets" | "background" | "addons");
+        let all: Vec<usize> = (0..self.pages.len())
+            .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
+            .collect();
         let here = model::hub_of(self.pages[self.page].id).unwrap_or(self.pages[self.page].id);
         let at = all.iter().position(|i| self.pages[*i].id == here).unwrap_or(0);
         (all, at)
@@ -2231,6 +2248,14 @@ impl App {
             _ => "Good evening",
         };
         let (first, second) = match (self.shell_ok, model::smart_preset_state(&self.store)) {
+            (false, 2) => (
+                "AetherRS apps are active on the Windows desktop",
+                if crate::apps_triggers::is_running() {
+                    "Desktop, taskbar, and Start stay Windows · triggers active (< 2 MB)".to_string()
+                } else {
+                    "Desktop, taskbar, and Start stay Windows · zero background shell".to_string()
+                },
+            ),
             (false, _) => ("AetherRS is off", "You're using the normal Windows desktop".to_string()),
             (true, 1) => ("AetherRS is running next to the Windows desktop", format!("It uses {} MB of memory", self.mem)),
             (true, _) => ("AetherRS is running in place of the Windows desktop", format!("It uses {} MB of memory", self.mem)),
@@ -2652,6 +2677,13 @@ impl App {
                     }
                 }
             }
+            Kind::Action(model::Act::TaskMgrIfeo) => {
+                if crate::apps_triggers::taskmgr_ifeo_enabled() {
+                    "Active — Ctrl+Shift+Esc opens AetherRS Task Manager (click to restore Windows)".into()
+                } else {
+                    it.desc.to_string()
+                }
+            }
             Kind::LiveToggle(sw) if model::quick_state(sw) == Some(model::Quick::Missing) => "Not found on this PC".to_string(),
             _ => it.desc.to_string(),
         }
@@ -3006,35 +3038,42 @@ impl App {
         }
     }
 
-    /// A desktop with the bar of AetherRS, with both bars, or with the one of Windows.
+    /// A desktop with the bar of AetherRS, both bars, apps-only on Windows, or Windows only.
     fn mode_picture(&self, o: usize, r: D2D_RECT_F) {
         let Some(cv) = &self.cv else { return };
         let (a, b) = match (o, self.dark) {
-            (2, _) => (rgb(14, 82, 156), rgb(110, 184, 250)),
+            (3, _) => (rgb(14, 82, 156), rgb(110, 184, 250)),
+            (2, _) => (rgb(22, 92, 148), rgb(114, 102, 224)),
             (_, true) => (rgb(44, 34, 106), rgb(146, 92, 184)),
             _ => (rgb(150, 134, 240), rgb(246, 176, 176)),
         };
         cv.fill_across(r, 9.0, a, b);
         let cx = (r.left + r.right) * 0.5;
-        let dots = |x: f32, y: f32, c: D2D1_COLOR_F| (0..6).for_each(|i| self.circle(x + i as f32 * 10.0, y, 2.0, if i == 0 { rgb(255, 154, 124) } else { c }));
-        if o < 2 {
+        let dots = |x: f32, y: f32, c: D2D1_COLOR_F| (0..5).for_each(|i| self.circle(x + i as f32 * 9.0, y, 1.9, if i == 0 { rgb(255, 154, 124) } else { c }));
+        if o == 2 {
+            // Two floating AetherRS app windows over the normal Windows taskbar.
+            let win_bg = if self.dark { rgb(24, 22, 42) } else { rgb(248, 249, 255) };
+            self.fill(rf(cx - 38.0, r.top + 10.0, cx + 6.0, r.bottom - 18.0), 5.0, alpha(win_bg, 0.92));
+            self.fill(rf(cx - 8.0, r.top + 18.0, cx + 38.0, r.bottom - 14.0), 5.0, win_bg);
+        } else if o < 2 {
             let y = r.bottom - if o == 0 { 14.0 } else { 26.0 };
-            self.fill(rf(cx - 44.0, y - 7.0, cx + 44.0, y + 7.0), 7.0, rgb(16, 13, 34));
-            dots(cx - 25.0, y, rgb(236, 234, 250));
+            self.fill(rf(cx - 38.0, y - 6.0, cx + 38.0, y + 6.0), 6.0, rgb(16, 13, 34));
+            dots(cx - 18.0, y, rgb(236, 234, 250));
         }
         if o > 0 {
-            let (bar, dot) = if o == 2 { (rgb(232, 242, 255), rgb(60, 110, 170)) } else { (rgb(30, 25, 62), rgb(170, 164, 206)) };
-            cv.clipped(rf(r.left, r.bottom - 12.0, r.right, r.bottom), || self.fill(rf(r.left, r.bottom - 30.0, r.right, r.bottom), 9.0, bar));
-            dots(r.left + 12.0, r.bottom - 6.0, dot);
+            let (bar, dot) = if o >= 2 { (rgb(232, 242, 255), rgb(60, 110, 170)) } else { (rgb(30, 25, 62), rgb(170, 164, 206)) };
+            cv.clipped(rf(r.left, r.bottom - 11.0, r.right, r.bottom), || self.fill(rf(r.left, r.bottom - 28.0, r.right, r.bottom), 9.0, bar));
+            dots(r.left + 10.0, r.bottom - 5.5, dot);
         }
     }
 
-    /// Home: the three ways AetherRS can run, as cards.
+    /// Home: the ways AetherRS can run, as cards.
     fn draw_mode_cards(&self, e: usize, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let cur = model::smart_preset_state(&self.store);
-        let gap = 12.0;
-        let w = (x1 - x0 - gap * 2.0) / 3.0;
+        let gap = 10.0;
+        let n = MODE_CARDS.len() as f32;
+        let w = (x1 - x0 - gap * (n - 1.0)) / n;
         for (o, (title, desc)) in MODE_CARDS.iter().enumerate() {
             let l = x0 + o as f32 * (w + gap);
             let r = rf(l, y, l + w, y + MODES_H);
@@ -3335,6 +3374,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         AddPrinterIp => "Add by IP",
         WindowsAddPrinter | OpenDevicesDrivers => "Open",
         AddMiniPaper(_) => "Add size",
+        TaskMgrIfeo => if crate::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
         GameBarAction => {
             if crate::gamebar::is_repairing() {
                 return None;

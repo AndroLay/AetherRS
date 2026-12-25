@@ -604,6 +604,7 @@ pub fn perform_uninstall_progress(
         let _ = crate::aether_settings::model::stop_all_aether_processes(dst_dir, false);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
+        crate::apps_triggers::remove_all();
         crate::logon_task::remove();
         crate::handlers::give_back();
         crate::apps::forget_all();
@@ -677,7 +678,7 @@ pub fn run() -> i32 {
     let (mut task_dir, mut task_user, mut only_admin) = (None::<PathBuf>, String::new(), false);
     let mut pack_src: Option<PathBuf> = None;
     // For setting up many PCs the same way: everything the advanced page offers.
-    let (mut without, mut set, mut alongside, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false);
+    let (mut without, mut set, mut alongside, mut apps_only, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false, false);
     for a in std::env::args().skip(1) {
         if a.eq_ignore_ascii_case("--silent") {
             silent = true;
@@ -691,6 +692,8 @@ pub fn run() -> i32 {
             enable_startup = true;
         } else if a.eq_ignore_ascii_case("--alongside") {
             alongside = true;
+        } else if a.eq_ignore_ascii_case("--apps-only") {
+            apps_only = true;
         } else if a.eq_ignore_ascii_case("--no-shortcut") {
             no_shortcut = true;
         } else if a.eq_ignore_ascii_case("--restore-point") {
@@ -744,7 +747,9 @@ pub fn run() -> i32 {
     plan.shortcut &= !no_shortcut;
     // Windows asks for an administrator once in any case when AetherRS starts with it; the way back comes along.
     plan.restore_point = restore_point || !again && !silent && !uninstall && plan.with_windows && keeps_restore_points();
-    if alongside {
+    if apps_only {
+        plan.pick(plan::MODE, 2);
+    } else if alongside {
         plan.pick(plan::MODE, 1);
     }
     // A mistyped wish must not be ignored: nothing is installed then.
@@ -758,11 +763,13 @@ pub fn run() -> i32 {
         let res = if uninstall {
             perform_uninstall(&dst_dir, dry_run)
         } else {
-            let task = !dry_run && first_steps(&dst_dir, plan.with_windows, plan.restore_point, false, 0);
+            let task = !dry_run && first_steps(&dst_dir, plan.with_windows && !plan.apps_only(), plan.restore_point, false, 0);
             let r = perform_install(&src_dir, &dst_dir, dry_run, plan.mods);
             if r.is_ok() && !dry_run {
                 plan.apply(&dst_dir);
-                switch_to_new_version(&dst_dir);
+                if !plan.apps_only() {
+                    switch_to_new_version(&dst_dir);
+                }
             } else if task && !again {
                 crate::logon_task::remove();
             }

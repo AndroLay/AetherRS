@@ -284,7 +284,7 @@ impl App {
                 Work::Install => {
                     let fresh = !dst.join("settings.ini").is_file();
                     let again = dst.join("aethershell.exe").is_file();
-                    let task = !dry && super::first_steps(&dst, plan.with_windows, plan.restore_point, true, owner);
+                    let task = !dry && super::first_steps(&dst, plan.with_windows && !plan.apps_only(), plan.restore_point, true, owner);
                     let done = super::perform_install_progress(&src, &dst, dry, plan.mods, part);
                     if done.is_err() && task && !again {
                         crate::logon_task::remove();
@@ -295,7 +295,9 @@ impl App {
                             if let Some(code) = code.filter(|_| fresh || picked) {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
-                            super::switch_to_new_version(&dst);
+                            if !plan.apps_only() {
+                                super::switch_to_new_version(&dst);
+                            }
                         }
                     })
                 }

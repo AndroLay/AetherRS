@@ -736,6 +736,60 @@ fn open_command(app: &App) -> String {
     format!("\"{}\" \"%1\"", exe_path(app).display())
 }
 
+/// True when AetherRS is configured in `Apps only` mode (`[shell] shell_mode=appsonly`):
+/// desktop, taskbar, and Start stay Windows, while enabled AetherRS apps stand in for Windows apps.
+pub fn apps_only_mode() -> bool {
+    crate::aether_settings::model::Store::new()
+        .get("shell", "shell_mode")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly"))
+}
+
+/// Per-user HKCU URL protocol bindings managed safely for built-in replacement apps.
+fn app_protocols(app: &App) -> &'static [&'static str] {
+    match app.key {
+        "calc" => &["calculator"],
+        "clock" => &["ms-clock"],
+        "snip" => &["ms-screenclip"],
+        "photos" => &["ms-photos"],
+        _ => &[],
+    }
+}
+
+fn is_our_protocol_cmd(cmd: &str, app: &App) -> bool {
+    cmd.to_ascii_lowercase().contains(&app.exe.to_ascii_lowercase())
+}
+
+fn register_protocols(app: &App) {
+    let protos = app_protocols(app);
+    if protos.is_empty() {
+        return;
+    }
+    let cmd = format!("\"{}\"", exe_path(app).display());
+    let set = crate::reg::set_string;
+    for &proto in protos {
+        let base = format!(r"{CLASSES}\{proto}");
+        let cmd_key = format!(r"{base}\shell\open\command");
+        let existing = crate::reg::get_string(&cmd_key, "");
+        if existing.as_deref().is_some_and(|c| !c.is_empty() && !is_our_protocol_cmd(c, app)) {
+            continue; // Leave another user-installed handler untouched.
+        }
+        set(&base, "", &format!("URL:{proto}"));
+        set(&base, "URL Protocol", "");
+        set(&cmd_key, "", &cmd);
+        set(&cmd_key, "DelegateExecute", "");
+    }
+}
+
+fn unregister_protocols(app: &App) {
+    for &proto in app_protocols(app) {
+        let base = format!(r"{CLASSES}\{proto}");
+        let cmd_key = format!(r"{base}\shell\open\command");
+        if crate::reg::get_string(&cmd_key, "").is_some_and(|c| is_our_protocol_cmd(&c, app)) {
+            delete_tree(&base);
+        }
+    }
+}
+
 fn register(app: &App) {
     let cmd = open_command(app);
     let set = crate::reg::set_string;
@@ -759,6 +813,11 @@ fn register(app: &App) {
         set(&format!(r"{caps}\FileAssociations"), &format!(".{e}"), t.progid);
     }
     set(REGISTERED, app.name, &caps);
+    if replaces_windows(app) {
+        register_protocols(app);
+    } else {
+        unregister_protocols(app);
+    }
 }
 
 /// Entries of older versions, see `WINDOWS_RUNS`.
@@ -773,6 +832,7 @@ fn leave_what_windows_runs(app: &App) {
 }
 
 fn unregister(app: &App) {
+    unregister_protocols(app);
     leave_what_windows_runs(app);
     for t in app.types {
         delete_tree(&format!(r"{CLASSES}\{}", t.progid));
@@ -795,8 +855,11 @@ pub fn forget_all() {
 /// changed: the state is stamped in `HKCU\Software\AetherRS\AppsRegistered`.
 pub fn sync() {
     let dir = crate::aether_settings::model::install_dir();
-    let state: Vec<String> = APPS.iter().map(|a| format!("{}={}", a.key, enabled(a) as u8)).collect();
-    let stamp = format!("4|{}|{}", dir.display(), state.join(","));
+    let state: Vec<String> = APPS
+        .iter()
+        .map(|a| format!("{}={}{}", a.key, enabled(a) as u8, replaces_windows(a) as u8))
+        .collect();
+    let stamp = format!("5|{}|{}", dir.display(), state.join(","));
     // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later.
     let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {
         let cmd = crate::reg::get_string(&format!(r"{CLASSES}\Applications\{}\shell\open\command", a.exe), "");

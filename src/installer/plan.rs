@@ -74,8 +74,8 @@ pub const MODE: usize = 0;
 
 pub const SETTINGS: [Setting; 13] = [
     Setting {
-        tab: 0, key: ("shell", "shell_mode"), name: "How it runs", about: "Without Windows' own taskbar it needs less memory", def: 0,
-        opts: &[("replace", "Only AetherRS"), ("sidebyside", "Alongside Windows")],
+        tab: 0, key: ("shell", "shell_mode"), name: "How it runs", about: "Full desktop, alongside Windows, or only AetherRS apps without replacing the desktop", def: 0,
+        opts: &[("replace", "Only AetherRS"), ("sidebyside", "Alongside Windows"), ("appsonly", "Apps only")],
     },
     Setting {
         tab: 2, key: ("shell", "theme"), name: "Theme", about: "For AetherRS and its apps", def: 2,
@@ -176,7 +176,12 @@ impl Plan {
 
     /// Full: Windows' own desktop is not started.
     pub fn full_shell(&self) -> bool {
-        self.picks[MODE] != 1
+        self.picks[MODE] == 0
+    }
+
+    /// Apps only: Windows keeps desktop, taskbar, and Start; only AetherRS apps stand in for Windows apps.
+    pub fn apps_only(&self) -> bool {
+        self.picks[MODE] == 2
     }
 
     /// `section.key=value` from the command line; false when the installer doesn't offer it.
@@ -211,11 +216,21 @@ impl Plan {
     /// After the files are in place.
     pub fn apply(&self, dir: &Path) {
         self.write(dir);
-        if self.with_windows {
-            super::start_with_windows(dir, self.full_shell());
-        } else if self.started {
+        if self.apps_only() {
             crate::reg::delete_value(RUN, "AetherRS");
             crate::logon_task::remove();
+            crate::apps::sync();
+            crate::handlers::sync(false);
+            crate::apps_triggers::sync(dir, self.with_windows);
+        } else {
+            crate::apps_triggers::remove_all();
+            if self.with_windows {
+                super::start_with_windows(dir, self.full_shell());
+            } else if self.started {
+                crate::reg::delete_value(RUN, "AetherRS");
+                crate::logon_task::remove();
+            }
+            crate::apps::sync();
         }
         if !self.shortcut {
             super::remove_start_menu_shortcuts();

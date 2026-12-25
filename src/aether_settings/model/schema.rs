@@ -364,6 +364,8 @@ pub enum Act {
     OpenDevicesDrivers,
     /// Register a zero-margin custom receipt/label/photo paper form on the default printer.
     AddMiniPaper(&'static str),
+    /// Opt-in UAC action to redirect or restore Ctrl+Shift+Esc Task Manager via Windows IFEO.
+    TaskMgrIfeo,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1143,6 +1145,12 @@ fn all_pages() -> Vec<Page> {
                 act(Act::DefaultApps("photos"), "Open pictures with Photos", "Make AetherRS Photos the default").i('\u{EB9F}').g("Default apps"),
                 act(Act::DefaultApps("media"), "Open music and videos with Media Player", "Make AetherRS Media Player the default").i('\u{E8D6}').g("Default apps"),
                 act(Act::DefaultApps("notepad"), "Open text files with Notepad", "Make AetherRS Notepad the default").i('\u{E8A5}').g("Default apps"),
+                t("apps", "triggers", "Apps-only shortcut & folder listener", "Tiny event-driven helper (< 2 MB) for Win+E, Print Screen, Calculator key, and Show in folder when the Windows desktop stays active", true)
+                    .i('\u{E765}')
+                    .g("Apps-only triggers"),
+                act(Act::TaskMgrIfeo, "Replace Ctrl+Shift+Esc Task Manager", "Asks for administrator permission to open AetherRS Task Manager from Ctrl+Shift+Esc (can be undone anytime)")
+                    .i('\u{E9D9}')
+                    .g("Apps-only triggers"),
             ],
         },
         Page {
@@ -1713,6 +1721,8 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("receipt", "mini printer 58 80 thermal label"),
     ("thermal", "mini printer receipt label"),
     ("3d", "printer slicer stl 3mf gcode ch340"),
+    ("appsonly", "apps only triggers windows desktop"),
+    ("taskmgr", "task manager ctrl shift esc"),
 ];
 
 /// Match the query against the title, description, group, and page title. Every query word must be

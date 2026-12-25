@@ -207,6 +207,12 @@ pub fn main() -> i32 {
     if cmd == "index" {
         return crate::pcindex::run_aside();
     }
+    if cmd == "triggers" {
+        return crate::apps_triggers::run();
+    }
+    if cmd == "taskmgr-ifeo" {
+        return crate::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
+    }
     let a = match parse_args(&cmd, &all[1..]) {
         Ok(a) => a,
         Err(e) => return wrong(&e),

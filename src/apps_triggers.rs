@@ -1,0 +1,432 @@
+//! Lightweight, optional, event-driven trigger helper for `Apps only` mode (`shell_mode=appsonly`).
+//!
+//! Runs via `aether.exe triggers` with zero UI/D2D/WIC dependencies and blocks on `GetMessageW` (< 2 MB RAM).
+//! Only handles global triggers Windows does not offer through per-user HKCU registry:
+//! - `Win+E` -> AetherRS File Explorer (when File Explorer replace mode is enabled)
+//! - `Print Screen` -> AetherRS Snipping Tool (when Snipping Tool replace mode is enabled)
+//! - Hardware Calculator key (`VK_LAUNCH_APP2`) -> AetherRS Calculator (when Calculator replace mode is enabled)
+//! - `"Show in folder"` (`CabinetWClass`) -> hands off to `crate::files::takeover::watch` (when `[files] catch=1`)
+//!
+//! Exits automatically if the user switches out of `Apps only` mode or turns `[apps] triggers` off.
+
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetClassNameW,
+    GetMessageW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, EVENT_OBJECT_SHOW, HHOOK, HWND_MESSAGE, IDYES,
+    KBDLLHOOKSTRUCT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, OBJID_WINDOW, SW_HIDE, WH_KEYBOARD_LL,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_KEYDOWN,
+    WM_SYSKEYDOWN, WNDCLASSEXW,
+};
+
+use crate::wide::{pcw, to_wide_z};
+
+const WND_CLASS: &str = "AetherRSAppsTriggers";
+const MUTEX_NAME: &str = "Local\\AetherRS-AppsTriggers";
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VAL: &str = "AetherRSTriggers";
+const IFEO_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const WM_TRIG_ACTION: u32 = 0x8000 + 0x51;
+const ACT_FILES: usize = 1;
+const ACT_SNIP: usize = 2;
+const ACT_CALC: usize = 3;
+
+static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
+static SETTINGS_MSG: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the optional Apps-only trigger listener is enabled in `settings.ini` (`[apps] triggers`, default `1`).
+pub fn triggers_enabled() -> bool {
+    crate::aether_settings::model::Store::new()
+        .get("apps", "triggers")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .map(|n| n != 0)
+        .unwrap_or(true)
+}
+
+/// Find the running Apps-only trigger window (O(1), no process snapshot).
+fn find_window() -> Option<HWND> {
+    let cls = to_wide_z(WND_CLASS);
+    // SAFETY: NUL-terminated class name.
+    let h = unsafe { FindWindowExW(Some(HWND_MESSAGE), None, pcw(&cls), PCWSTR::null()) }.unwrap_or_default();
+    (!h.0.is_null()).then_some(h)
+}
+
+pub fn is_running() -> bool {
+    find_window().is_some()
+}
+
+/// Gracefully stop the Apps-only trigger helper if it is running.
+pub fn stop() {
+    if let Some(h) = find_window() {
+        // SAFETY: harmless close message to our own hidden window.
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        for _ in 0..15 {
+            if find_window().is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+    }
+}
+
+/// Synchronize the optional Apps-only trigger process and its per-user Run entry with current settings.
+pub fn sync(dir: &Path, startup_with_windows: bool) {
+    let want = crate::apps::apps_only_mode() && triggers_enabled();
+    if !want {
+        stop();
+        crate::reg::delete_value(RUN_KEY, RUN_VAL);
+        return;
+    }
+    let exe = dir.join("aether.exe");
+    if !exe.is_file() {
+        return;
+    }
+    if startup_with_windows {
+        let cmd = format!("\"{}\" triggers", exe.display());
+        let _ = crate::reg::set_string(RUN_KEY, RUN_VAL, &cmd);
+    } else {
+        crate::reg::delete_value(RUN_KEY, RUN_VAL);
+    }
+    if !is_running() {
+        let _ = std::process::Command::new(&exe)
+            .arg("triggers")
+            .current_dir(dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+}
+
+/// Remove the Apps-only startup entry and stop the helper (called on uninstall or Windows-only mode).
+pub fn remove_all() {
+    stop();
+    crate::reg::delete_value(RUN_KEY, RUN_VAL);
+}
+
+// ---- Low-level event hooks (microsecond return, zero allocations) ----
+
+unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 && (wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN) && lp.0 != 0 {
+        let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode;
+        let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+        let act = if vk == b'E' as u32 && win_down && crate::apps::files_replace_mode() {
+            ACT_FILES
+        } else if vk == 0x2C /* VK_SNAPSHOT */ && !win_down && crate::apps::replaces_windows(&crate::apps::SNIP) {
+            ACT_SNIP
+        } else if vk == 0xB7 /* VK_LAUNCH_APP2 (Calculator key) */ && crate::apps::replaces_windows(&crate::apps::CALC) {
+            ACT_CALC
+        } else {
+            0
+        };
+        if act != 0 {
+            let h = MSG_HWND.load(Ordering::Relaxed);
+            if h != 0 {
+                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_TRIG_ACTION, WPARAM(act), LPARAM(0));
+                return LRESULT(1);
+            }
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
+}
+
+unsafe extern "system" fn win_event_cb(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_obj: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if event != EVENT_OBJECT_SHOW || id_obj != OBJID_WINDOW.0 || id_child != 0 || hwnd.0.is_null() {
+        return;
+    }
+    if !crate::apps::files_replace_mode() {
+        return;
+    }
+    let catch = crate::aether_settings::model::Store::new()
+        .get("files", "catch")
+        .is_none_or(|v| v.trim() != "0");
+    if !catch {
+        return;
+    }
+    let mut buf = [0u16; 32];
+    let n = GetClassNameW(hwnd, &mut buf) as usize;
+    if n == 13 && String::from_utf16_lossy(&buf[..n]) == "CabinetWClass" {
+        crate::files::takeover::watch(hwnd);
+    }
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let sm = SETTINGS_MSG.load(Ordering::Relaxed);
+    if sm != 0 && msg == sm {
+        if !crate::apps::apps_only_mode() || !triggers_enabled() {
+            let _ = DestroyWindow(h);
+        }
+        return LRESULT(0);
+    }
+    match msg {
+        WM_TRIG_ACTION => {
+            let dir = crate::aether_settings::model::install_dir();
+            let exe = match wp.0 {
+                ACT_FILES => Some("aetherfiles.exe"),
+                ACT_SNIP => Some("aethersnip.exe"),
+                ACT_CALC => Some("aethercalc.exe"),
+                _ => None,
+            };
+            if let Some(name) = exe {
+                let p = dir.join(name);
+                if p.is_file() {
+                    let _ = std::process::Command::new(p).current_dir(&dir).spawn();
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(h);
+            return LRESULT(0);
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_DESTROY => {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+fn trim_working_set_light() {
+    #[link(name = "psapi")]
+    extern "system" {
+        fn EmptyWorkingSet(h: windows::Win32::Foundation::HANDLE) -> i32;
+    }
+    // SAFETY: trims only our own tiny message-loop process.
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+/// Entry point for `aether.exe triggers`: sleeps on `GetMessageW`, zero polling, < 2 MB RAM.
+pub fn run() -> i32 {
+    if !crate::apps::apps_only_mode() || !triggers_enabled() {
+        return 0;
+    }
+    let mtx_w = to_wide_z(MUTEX_NAME);
+    let mtx = unsafe { CreateMutexW(None, false, pcw(&mtx_w)) }.ok();
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        if let Some(m) = mtx {
+            let _ = unsafe { CloseHandle(m) };
+        }
+        return 0;
+    }
+
+    let inst = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+    let cls_w = to_wide_z(WND_CLASS);
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: inst.into(),
+        lpszClassName: pcw(&cls_w),
+        ..Default::default()
+    };
+    let _ = unsafe { RegisterClassExW(&wc) };
+
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&cls_w),
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(inst.into()),
+            None,
+        )
+    }) else {
+        if let Some(m) = mtx {
+            let _ = unsafe { CloseHandle(m) };
+        }
+        return 1;
+    };
+    MSG_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    let sm = unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) };
+    SETTINGS_MSG.store(sm, Ordering::SeqCst);
+
+    let kb: HHOOK = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), Some(inst.into()), 0) }.unwrap_or_default();
+    let ev: HWINEVENTHOOK = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_SHOW,
+            None,
+            Some(win_event_cb),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+
+    // Keep GitHub update checks working in Apps-only mode without needing `aethershell`.
+    crate::aether_settings::model::spawn_background_auto_update();
+    trim_working_set_light();
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if !ev.0.is_null() {
+        let _ = unsafe { UnhookWinEvent(ev) };
+    }
+    if !kb.0.is_null() {
+        let _ = unsafe { UnhookWindowsHookEx(kb) };
+    }
+    MSG_HWND.store(0, Ordering::SeqCst);
+    if let Some(m) = mtx {
+        let _ = unsafe { CloseHandle(m) };
+    }
+    0
+}
+
+// ---- Optional UAC-confirmed Task Manager replacement (`Ctrl+Shift+Esc` via IFEO) ----
+
+/// True when `HKLM\...\Image File Execution Options\taskmgr.exe\Debugger` points to `aethertaskmgr.exe`.
+pub fn taskmgr_ifeo_enabled() -> bool {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
+    };
+    let k = to_wide_z(IFEO_KEY);
+    let mut hk = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, pcw(&k), Some(0), KEY_READ | KEY_WOW64_64KEY, &mut hk) } != ERROR_SUCCESS {
+        return false;
+    }
+    let val = to_wide_z("Debugger");
+    let mut buf = [0u16; 520];
+    let mut cb = (buf.len() * 2) as u32;
+    let ok = unsafe {
+        RegGetValueW(hk, PCWSTR::null(), pcw(&val), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut cb))
+    } == ERROR_SUCCESS;
+    let _ = unsafe { RegCloseKey(hk) };
+    if !ok {
+        return false;
+    }
+    let s = String::from_utf16_lossy(&buf[..(cb as usize / 2).saturating_sub(1)]);
+    s.to_ascii_lowercase().contains("aethertaskmgr.exe")
+}
+
+/// Ask the user first with a plain explanation, then request Windows UAC to enable/disable `Ctrl+Shift+Esc` redirection.
+pub fn toggle_taskmgr_ifeo_with_uac(owner: HWND, dir: &Path) -> String {
+    let currently_on = taskmgr_ifeo_enabled();
+    let msg = if currently_on {
+        "Restore Windows Task Manager for Ctrl+Shift+Esc?\n\nWindows will ask for administrator permission to remove the Task Manager redirect."
+    } else {
+        "Open AetherRS Task Manager when pressing Ctrl+Shift+Esc?\n\nWindows only allows replacing Task Manager through an administrator setting (Image File Execution Options). Windows will ask for administrator permission now, and you can undo this at any time."
+    };
+    let msg_w = to_wide_z(&crate::lang::tr(msg));
+    let title_w = to_wide_z("AetherRS");
+    let yes = unsafe {
+        MessageBoxW(
+            (!owner.0.is_null()).then_some(owner),
+            pcw(&msg_w),
+            pcw(&title_w),
+            MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+        )
+    } == IDYES;
+    if !yes {
+        return "Cancelled — Task Manager setting unchanged".into();
+    }
+    let exe = dir.join("aether.exe");
+    if !exe.is_file() {
+        return "aether.exe not found in install folder".into();
+    }
+    let args = if currently_on {
+        "taskmgr-ifeo disable".to_string()
+    } else {
+        let tm = dir.join("aethertaskmgr.exe");
+        format!("taskmgr-ifeo enable \"{}\"", tm.display())
+    };
+    let verb = to_wide_z("runas");
+    let exe_w = to_wide_z(&exe.to_string_lossy());
+    let arg_w = to_wide_z(&args);
+    let r = unsafe { ShellExecuteW(Some(owner), pcw(&verb), pcw(&exe_w), pcw(&arg_w), PCWSTR::null(), SW_HIDE) };
+    if r.0 as usize <= 32 {
+        return "Administrator permission was cancelled".into();
+    }
+    if currently_on {
+        "Restoring Windows Task Manager for Ctrl+Shift+Esc".into()
+    } else {
+        "Setting AetherRS Task Manager for Ctrl+Shift+Esc".into()
+    }
+}
+
+/// Elevated worker invoked via UAC: `aether.exe taskmgr-ifeo enable "<path>"` or `disable`.
+pub fn run_taskmgr_ifeo_admin(args: &[String]) -> i32 {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
+        KEY_SET_VALUE, KEY_WOW64_64KEY, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let key_w = to_wide_z(IFEO_KEY);
+    let val_w = to_wide_z("Debugger");
+    match args.first().map(String::as_str) {
+        Some("enable") => {
+            let Some(path) = args.get(1).filter(|p| Path::new(p).is_file()) else {
+                return 2;
+            };
+            let cmd = format!("\"{path}\"");
+            let cmd_w = to_wide_z(&cmd);
+            let mut hk = HKEY::default();
+            let rc = unsafe {
+                RegCreateKeyExW(
+                    HKEY_LOCAL_MACHINE,
+                    pcw(&key_w),
+                    Some(0),
+                    PCWSTR::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_SET_VALUE | KEY_WOW64_64KEY,
+                    None,
+                    &mut hk,
+                    None,
+                )
+            };
+            if rc != ERROR_SUCCESS {
+                return 1;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(cmd_w.as_ptr() as *const u8, cmd_w.len() * 2) };
+            let ok = unsafe { RegSetValueExW(hk, pcw(&val_w), Some(0), REG_SZ, Some(bytes)) } == ERROR_SUCCESS;
+            let _ = unsafe { RegCloseKey(hk) };
+            i32::from(!ok)
+        }
+        Some("disable") => {
+            let mut hk = HKEY::default();
+            let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, pcw(&key_w), Some(0), KEY_SET_VALUE | KEY_WOW64_64KEY, &mut hk) };
+            if rc != ERROR_SUCCESS {
+                return 0;
+            }
+            let _ = unsafe { RegDeleteValueW(hk, pcw(&val_w)) };
+            let _ = unsafe { RegCloseKey(hk) };
+            0
+        }
+        _ => 2,
+    }
+}

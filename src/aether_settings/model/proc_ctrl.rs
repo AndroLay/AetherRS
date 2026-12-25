@@ -482,7 +482,7 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo => String::new(), // also the window's work
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,
@@ -989,6 +989,7 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
         ModuleId::Files => {
             let _ = store.set("files", "mode", Some(mode.as_ini()));
             let (on, _) = module_state(store, ModuleId::Files);
+            sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on && mode == ModuleMode::Replace {
                 let closed = close_cabinet_windows();
@@ -1023,11 +1024,32 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
     }
 }
 
-/// Active index of the 1-click Smart RAM Preset bar (`0` = Max RAM Saver, `1` = Side by Side, `2` = Windows 11 Only).
+/// Keep HKCU folder handlers and the optional Apps-only trigger listener synced with `settings.ini`.
+pub fn sync_apps_only_runtime(store: &Store) {
+    let dir = install_dir();
+    let apps_only = store
+        .get("shell", "shell_mode")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly"));
+    if apps_only {
+        crate::handlers::sync(false);
+        crate::apps_triggers::sync(&dir, startup_enabled());
+    } else if !shell_running() {
+        crate::apps_triggers::stop();
+    }
+}
+
+/// Active index of the 1-click mode bar (`0` = Only AetherRS, `1` = Side by Side, `2` = Apps only, `3` = Windows only).
 pub fn smart_preset_state(store: &Store) -> usize {
+    let raw_mode = store.get("shell", "shell_mode").unwrap_or_default();
+    if raw_mode.trim().eq_ignore_ascii_case("appsonly") && !shell_running() {
+        return 2;
+    }
     let (shell_on, shell_mode) = module_state(store, ModuleId::Shell);
     let (files_on, files_mode) = module_state(store, ModuleId::Files);
     if !shell_on && !files_on {
+        return 3;
+    }
+    if !shell_on {
         return 2;
     }
     if shell_mode == ModuleMode::SideBySide || (files_on && files_mode == ModuleMode::SideBySide) {
@@ -1036,11 +1058,12 @@ pub fn smart_preset_state(store: &Store) -> usize {
     0
 }
 
-/// Apply one of the 3 beginner-friendly Smart RAM Presets (`0` Max RAM Saver, `1` Side by Side, `2` Windows 11 Only).
+/// Apply one of the 4 modes (`0` Only AetherRS, `1` Side by Side, `2` Apps only, `3` Windows only).
 pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
     let dir = install_dir();
     match idx {
         0 => {
+            crate::apps_triggers::remove_all();
             let _ = store.set("shell", "shell_mode", Some("replace"));
             let _ = store.set("shell", "startup_full", Some("1"));
             let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
@@ -1054,12 +1077,14 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             }
             let _ = close_cabinet_windows();
             crate::apps::sync();
+            crate::handlers::sync(true);
             sync_startup_if_enabled();
             let _ = set_governor_running(true, &dir);
             let _ = start_aether_shell(&dir);
             "AetherRS now replaces the Windows desktop".into()
         }
         1 => {
+            crate::apps_triggers::remove_all();
             let _ = store.set("shell", "shell_mode", Some("sidebyside"));
             let _ = store.set("shell", "startup_full", Some("0"));
             let _ = store.set("files", "own", Some("1"));
@@ -1069,16 +1094,40 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
                 let _ = store.set("apps", &format!("{}_mode", a.key()), Some("sidebyside"));
             }
             crate::apps::sync();
+            crate::handlers::sync(false);
             sync_startup_if_enabled();
             let _ = start_aether_side_by_side(&dir);
             "AetherRS now runs beside the Windows desktop".into()
         }
-        _ => {
+        2 => {
+            // Apps only: keep Windows desktop, taskbar, and Start; stop aethershell/aetherboot/notch/widgets.
+            let was_startup = startup_enabled();
             let _ = stop_all_aether_processes(&dir, true);
+            let _ = store.set("shell", "shell_mode", Some("appsonly"));
+            let _ = store.set("shell", "startup_full", Some("0"));
+            let _ = store.set("files", "own", Some("1"));
+            let _ = store.set("files", "mode", Some("replace"));
+            for &a in ALL_APP_MODS {
+                let _ = store.set("apps", a.key(), Some("1"));
+                let _ = store.set("apps", &format!("{}_mode", a.key()), Some("replace"));
+            }
+            // Remove shell startup entries so aethershell/aetherboot never launch on sign-in.
+            crate::reg::delete_value(RUN_KEY, RUN_VAL);
+            crate::logon_task::remove();
+            crate::apps::sync();
+            crate::handlers::sync(false);
+            crate::apps_triggers::sync(&dir, was_startup);
+            "Apps-only mode active — Windows keeps the desktop, AetherRS apps are ready".into()
+        }
+        _ => {
+            crate::apps_triggers::remove_all();
+            let _ = stop_all_aether_processes(&dir, true);
+            let _ = store.set("shell", "shell_mode", Some("replace"));
             let _ = store.set("files", "own", Some("0"));
             for &a in ALL_APP_MODS {
                 let _ = store.set("apps", a.key(), Some("0"));
             }
+            crate::handlers::give_back();
             crate::apps::sync();
             "AetherRS is off. The Windows desktop is back".into()
         }
@@ -1236,17 +1285,25 @@ pub fn sync_startup_if_enabled() {
 
 fn startup_enabled() -> bool {
     crate::reg::get_string(RUN_KEY, RUN_VAL).is_some_and(|v| !v.trim().is_empty())
+        || crate::reg::get_string(RUN_KEY, "AetherRSTriggers").is_some_and(|v| !v.trim().is_empty())
 }
 
 fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     if !enable {
         crate::logon_task::remove(); // without the Run entry it would do nothing anyway
+        crate::reg::delete_value(RUN_KEY, "AetherRSTriggers");
         if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
             return "AetherRS no longer starts when you sign in".into();
         }
         return "AetherRS does not start when you sign in".into();
     }
     let store = Store::new();
+    if store.get("shell", "shell_mode").is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly")) {
+        crate::reg::delete_value(RUN_KEY, RUN_VAL);
+        crate::logon_task::remove();
+        crate::apps_triggers::sync(dir, true);
+        return "Apps-only triggers start when you sign in".into();
+    }
     let full = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref()) == ModuleMode::Replace;
     let exe = dir.join(if full { "aetherboot.exe" } else { "aethershell.exe" });
     if !exe.is_file() {
@@ -1503,6 +1560,7 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
     }
 
     let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
+    crate::apps_triggers::stop();
     (stopped, explorer_ok)
 }
 

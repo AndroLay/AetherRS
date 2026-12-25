@@ -97,14 +97,16 @@ fn tell_windows() {
 }
 
 /// Brings the account in line with the settings. `desktop` = AetherRS runs without Explorer.
+/// Also activates cleanly in `Apps only` mode when File Explorer replace mode and `catch` are enabled.
 pub fn sync(desktop: bool) {
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     let catch = crate::aether_settings::model::Store::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
+    let want = (desktop || crate::apps::apps_only_mode()) && catch && exe.is_file() && crate::apps::files_replace_mode();
     let h = Handlers::default();
-    let changed = if desktop && catch && exe.is_file() && crate::apps::files_replace_mode() { h.take(&exe.to_string_lossy()) } else { h.give_back() };
+    let changed = if want { h.take(&exe.to_string_lossy()) } else { h.give_back() };
     if changed {
         tell_windows();
-        crate::log::log(&format!("handlers: folders and unknown files are opened by {}", if desktop && catch { "AetherRS" } else { "Windows" }));
+        crate::log::log(&format!("handlers: folders and unknown files are opened by {}", if want { "AetherRS" } else { "Windows" }));
     }
 }
 
