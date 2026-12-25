@@ -5359,6 +5359,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             "about" => {
                                 static LAST_ABOUT_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                                 static LAST_ABOUT_NET_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                model::about_info::refresh_async(false);
+                                model::net_info::refresh_async(false);
                                 let av = model::about_info::version();
                                 let nv = model::net_info::version();
                                 if LAST_ABOUT_VER.swap(av, std::sync::atomic::Ordering::Relaxed) != av
@@ -5781,11 +5783,32 @@ pub fn run() -> i32 {
             };
             app.themes_opened();
             app.background_opened();
-            if app.pages[app.page].id == "performance" {
-                crate::gamebar::refresh_async();
-            }
-            if app.pages[app.page].id == model::setup::PAGE {
-                app.setup_opened();
+            match app.pages[app.page].id {
+                "performance" => {
+                    crate::gamebar::refresh_async();
+                    model::perf_stats::refresh_async();
+                }
+                "notch_edit" => {
+                    model::notch_editor::begin_edit(&app.store);
+                }
+                "storage" => {
+                    model::storage::ensure_drives();
+                    if !model::storage::snapshot().scanned {
+                        model::storage::scan_async();
+                    }
+                }
+                "network" => {
+                    model::net_info::refresh_async(true);
+                    crate::shell::qs_link::hotspot_refresh();
+                }
+                "about" => {
+                    model::about_info::refresh_async(false);
+                    model::net_info::refresh_async(false);
+                }
+                id if id == model::setup::PAGE => {
+                    app.setup_opened();
+                }
+                _ => {}
             }
             app.rebuild();
             app.sky_clock();
