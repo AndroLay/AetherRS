@@ -437,6 +437,10 @@ pub enum Act {
     ProxyToggleManual,
     ProxySetManual,
     ProxySetBypass,
+    /// Complete Device, Hardware & Windows Specifications (`model::about_info`).
+    AboutField(u8),
+    AboutRenamePc,
+    AboutCopy,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -720,8 +724,8 @@ pub const HUBS: [Hub; 3] = [
         icon: '\u{E770}',
         tint: (100, 116, 139),
         title: "System",
-        subtitle: "Display, sound, power, storage, multitasking, performance, and privacy",
-        pages: &["system", "display", "storage", "windows", "performance", "input", "time", "privacy", "access", "winall"],
+        subtitle: "Display, sound, power, storage, multitasking, performance, privacy, and about",
+        pages: &["system", "display", "storage", "windows", "performance", "input", "time", "privacy", "access", "about", "winall"],
     },
 ];
 
@@ -1581,7 +1585,7 @@ fn all_pages() -> Vec<Page> {
                 act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
                 act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:optionalfeatures"), "Optional features", "Add or remove optional Windows components").i('\u{E71D}').g("Windows"),
-                act(Act::LaunchTarget("ms-settings:about"), "About this PC", "Device name, processor, RAM, Windows edition, and activation").i('\u{E946}').g("Windows"),
+                act(Act::OpenPage("about"), "About this PC", "Hardware overview, device specifications, Windows edition, and system tools").i('\u{E946}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:startupapps"), "Startup apps", "Choose which programs start when you sign in").i('\u{E7B5}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:defaultapps"), "Default apps in Windows", "Set default apps by file extension or link type").i('\u{E7AC}').g("Windows"),
                 act(Act::LaunchTarget("ms-settings:yourinfo"), "Accounts & sign-in", "Account profile, Windows Hello, PIN, and sign-in options").i('\u{E77B}').g("Windows"),
@@ -1599,6 +1603,54 @@ fn all_pages() -> Vec<Page> {
                 act(Act::Licenses, "Licenses", "What AetherRS is made with, and the terms of each part").i('\u{E8A5}').g("Troubleshooting"),
             ])
             .collect(),
+        },
+        Page {
+            id: "about",
+            icon: '\u{E946}',
+            tint: (59, 130, 246),
+            section: 3,
+            title: "About",
+            subtitle: "Hardware overview, device specifications, Windows edition, and system tools",
+            items: vec![
+                // Hardware Overview Cards (top 4)
+                act(Act::AboutField(0), "Processor", "Reading processor details\u{2026}").i('\u{E950}').g("Hardware overview"),
+                act(Act::AboutField(1), "Installed RAM", "Reading installed memory\u{2026}").i('\u{E964}').g("Hardware overview"),
+                act(Act::AboutField(2), "Graphics card", "Reading graphics adapter\u{2026}").i('\u{E7F4}').g("Hardware overview"),
+                act(Act::AboutField(3), "Storage", "Reading storage capacity\u{2026}").i('\u{EDA2}').g("Hardware overview"),
+                // Device Specifications
+                act(Act::AboutField(4), "Device name", "Reading device name\u{2026}").i('\u{E770}').g("Device specifications"),
+                act(Act::AboutField(5), "Device ID", "Masked for privacy").i('\u{E8D7}').g("Device specifications"),
+                act(Act::AboutField(6), "Product ID", "Masked for privacy").i('\u{E8D7}').g("Device specifications"),
+                act(Act::AboutField(7), "System type", "Reading system architecture\u{2026}").i('\u{E977}').g("Device specifications"),
+                act(Act::AboutField(8), "Pen and touch", "Checking digitizer support\u{2026}").i('\u{EE56}').g("Device specifications"),
+                act(Act::AboutRenamePc, "Rename this PC", "Change the Windows computer name (requires administrator permission and restart)").i('\u{E70F}').g("Device specifications"),
+                // Windows Specifications
+                act(Act::AboutField(9), "Edition", "Reading Windows edition\u{2026}").i('\u{E770}').g("Windows specifications"),
+                act(Act::AboutField(10), "Version", "Reading Windows version\u{2026}").i('\u{E946}').g("Windows specifications"),
+                act(Act::AboutField(11), "Installed on", "Reading installation date\u{2026}").i('\u{E787}').g("Windows specifications"),
+                act(Act::AboutField(12), "OS build", "Reading OS build number\u{2026}").i('\u{E90F}').g("Windows specifications"),
+                act(Act::AboutField(13), "Windows Feature Experience Pack", "Reading experience pack\u{2026}").i('\u{E71D}').g("Windows specifications"),
+                // Additional Information
+                act(Act::AboutField(14), "BIOS / UEFI", "Reading firmware details\u{2026}").i('\u{E950}').g("Additional information"),
+                act(Act::AboutField(15), "Motherboard", "Reading baseboard details\u{2026}").i('\u{E950}').g("Additional information"),
+                act(Act::AboutField(16), "Manufacturer", "Reading system manufacturer\u{2026}").i('\u{E770}').g("Additional information"),
+                act(Act::AboutField(17), "System model", "Reading system model\u{2026}").i('\u{E770}').g("Additional information"),
+                act(Act::AboutField(18), "Disk information", "Reading local disks\u{2026}").i('\u{EDA2}').g("Additional information"),
+                act(Act::AboutField(19), "Network adapters", "Reading network adapters\u{2026}").i('\u{E839}').g("Additional information"),
+                act(Act::AboutField(20), "Display adapters", "Reading display adapters\u{2026}").i('\u{E7F4}').g("Additional information"),
+                act(Act::AboutField(21), "Display resolution & refresh rate", "Reading display mode\u{2026}").i('\u{E7F4}').g("Additional information"),
+                act(Act::AboutField(22), "DirectX version", "Reading DirectX version\u{2026}").i('\u{E7FC}').g("Additional information"),
+                act(Act::AboutField(23), "TPM", "Checking Trusted Platform Module\u{2026}").i('\u{E83D}').g("Additional information"),
+                act(Act::AboutField(24), "Secure Boot", "Checking UEFI Secure Boot\u{2026}").i('\u{E83D}').g("Additional information"),
+                act(Act::AboutField(25), "Windows activation status", "Checking activation status\u{2026}").i('\u{E8D7}').g("Additional information"),
+                // Verified Actions
+                act(Act::AboutCopy, "Copy specifications", "Copy hardware and Windows specifications to the clipboard (sensitive IDs remain masked)").i('\u{E8C8}').g("Actions"),
+                act(Act::LaunchTarget("SystemPropertiesAdvanced.exe"), "Open Advanced System Settings", "Performance options, environment variables, and startup recovery").i('\u{E90F}').g("Actions"),
+                act(Act::LaunchTarget("ms-settings:windowsupdate"), "Open Windows Update", "Check for Windows security and feature updates").i('\u{E895}').g("Actions"),
+                act(Act::LaunchTarget("devmgmt.msc"), "Open Device Manager", "Inspect hardware devices and drivers").i('\u{E950}').g("Actions"),
+                act(Act::LaunchTarget("msinfo32.exe"), "Open System Information", "Detailed Windows hardware and driver summary").i('\u{E946}').g("Actions"),
+                act(Act::LaunchTarget("ms-settings:activation"), "Windows activation settings", "View license details or change product key in Windows Settings").i('\u{E8D7}').g("Actions"),
+            ],
         },
         Page {
             id: "privacy",

@@ -579,7 +579,14 @@ pub fn run_action(a: Act) -> String {
         | Act::HotspotConfig
         | Act::ProxySetScript
         | Act::ProxySetManual
-        | Act::ProxySetBypass => String::new(),
+        | Act::ProxySetBypass
+        | Act::AboutRenamePc
+        | Act::AboutCopy => String::new(),
+        Act::AboutField(_) => {
+            super::about_info::refresh_async(true);
+            super::net_info::refresh_async(true);
+            "Refreshed device specifications".into()
+        }
         Act::NetInfo(kind) => match kind {
             0 => {
                 super::net_info::refresh_async(true);

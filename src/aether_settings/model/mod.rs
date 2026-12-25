@@ -4,6 +4,7 @@
 //! - proc_ctrl: Store, process control, Smart RAM Presets, startup & action dispatch
 //! - sys_actions: power plans, display metrics, audio mute & radio toggles
 
+pub mod about_info;
 pub mod clock;
 pub mod gallery;
 pub mod net_info;

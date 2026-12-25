@@ -1062,6 +1062,36 @@ impl App {
                     self.set_status(msg, true);
                 }
             }
+            model::Act::AboutRenamePc => {
+                let cur = model::about_info::snapshot()
+                    .map(|s| s.device_name)
+                    .unwrap_or_default();
+                if let Some(name) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Rename this PC",
+                    "Enter a new PC name (1–15 letters, numbers, or hyphens; restart required):",
+                    &cur,
+                ) {
+                    match model::about_info::rename_pc(self.h, &name) {
+                        Ok(msg) => self.set_status(msg, true),
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+            }
+            model::Act::AboutCopy => {
+                if let Some(s) = model::about_info::snapshot() {
+                    let net = model::net_info::snapshot().adapters_short;
+                    let text = model::about_info::copyable_summary(&s, &net);
+                    if model::about_info::copy_to_clipboard(&text) {
+                        self.set_status("Copied device and Windows specifications to clipboard".into(), true);
+                    } else {
+                        self.set_status("Could not copy specifications to clipboard".into(), false);
+                    }
+                } else {
+                    model::about_info::refresh_async(true);
+                    self.set_status("Still loading device specifications\u{2026}".into(), true);
+                }
+            }
             model::Act::InstallAppWinget => {
                 if let Some(pkg) = crate::app_frame::prompt_text(
                     self.h,
@@ -1794,6 +1824,10 @@ impl App {
                 model::net_info::refresh_async(true);
                 crate::shell::qs_link::hotspot_refresh();
             }
+            "about" => {
+                model::about_info::refresh_async(false);
+                model::net_info::refresh_async(false);
+            }
             model::setup::PAGE => self.setup_opened(),
             _ => self.thumbs.forget(),
         }
@@ -2085,7 +2119,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3895,6 +3929,40 @@ impl App {
                 let b = model::net_info::snapshot().proxy_bypass;
                 if b.is_empty() { "None (click to add exceptions)".into() } else { b }
             }
+            Kind::Action(model::Act::AboutField(k)) => {
+                if let Some(s) = model::about_info::snapshot() {
+                    match k {
+                        0 => s.card_cpu,
+                        1 => s.card_ram,
+                        2 => s.card_gpu,
+                        3 => s.card_storage,
+                        4 => s.device_name,
+                        5 => s.device_id_masked,
+                        6 => s.product_id_masked,
+                        7 => s.system_type,
+                        8 => s.pen_and_touch,
+                        9 => s.win_edition,
+                        10 => s.win_version,
+                        11 => s.win_installed_on,
+                        12 => s.win_os_build,
+                        13 => s.win_experience_pack,
+                        14 => s.bios_uefi,
+                        15 => s.motherboard,
+                        16 => s.manufacturer,
+                        17 => s.system_model,
+                        18 => s.disks,
+                        19 => model::net_info::snapshot().adapters_short,
+                        20 => s.display_adapters,
+                        21 => s.display_info,
+                        22 => s.directx_version,
+                        23 => s.tpm_status,
+                        24 => s.secure_boot,
+                        _ => s.activation_status,
+                    }
+                } else {
+                    it.desc.to_string()
+                }
+            }
             Kind::Action(model::Act::NotchPageReorder) => model::notch_editor::pages_summary(&self.store),
             Kind::Action(model::Act::NotchEditCancel) if model::notch_editor::is_editing() => {
                 "Preview snapshot active — restores your previous Notch configuration safely".into()
@@ -5288,6 +5356,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                                 }
                                 dirty |= crate::gamebar::is_repairing();
                             }
+                            "about" => {
+                                static LAST_ABOUT_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                static LAST_ABOUT_NET_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                let av = model::about_info::version();
+                                let nv = model::net_info::version();
+                                if LAST_ABOUT_VER.swap(av, std::sync::atomic::Ordering::Relaxed) != av
+                                    || LAST_ABOUT_NET_VER.swap(nv, std::sync::atomic::Ordering::Relaxed) != nv
+                                {
+                                    dirty = true;
+                                }
+                            }
                             _ => {}
                         }
                         let sig = model::live_status_signature();
@@ -5556,6 +5635,10 @@ pub fn run() -> i32 {
     let mut args = std::env::args().skip_while(|a| a != model::clock::ARG_ADMIN);
     if args.next().is_some() {
         return model::clock::run_admin(&args.collect::<Vec<_>>());
+    }
+    let mut args = std::env::args().skip_while(|a| a != model::about_info::ARG_RENAME_PC);
+    if args.next().is_some() {
+        return model::about_info::run_rename_pc_cli(&args.collect::<Vec<_>>());
     }
     let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
