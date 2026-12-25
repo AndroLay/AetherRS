@@ -347,8 +347,7 @@ pub fn run() -> i32 {
 
 // ---- Optional UAC-confirmed Task Manager replacement (`Ctrl+Shift+Esc` via IFEO) ----
 
-/// True when `HKLM\...\Image File Execution Options\taskmgr.exe\Debugger` points to `aethertaskmgr.exe`.
-pub fn taskmgr_ifeo_enabled() -> bool {
+fn current_taskmgr_ifeo_debugger() -> Option<String> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RRF_RT_REG_SZ,
@@ -356,7 +355,7 @@ pub fn taskmgr_ifeo_enabled() -> bool {
     let k = to_wide_z(IFEO_KEY);
     let mut hk = HKEY::default();
     if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, pcw(&k), Some(0), KEY_READ | KEY_WOW64_64KEY, &mut hk) } != ERROR_SUCCESS {
-        return false;
+        return None;
     }
     let val = to_wide_z("Debugger");
     let mut buf = [0u16; 520];
@@ -366,10 +365,14 @@ pub fn taskmgr_ifeo_enabled() -> bool {
     } == ERROR_SUCCESS;
     let _ = unsafe { RegCloseKey(hk) };
     if !ok {
-        return false;
+        return None;
     }
-    let s = String::from_utf16_lossy(&buf[..(cb as usize / 2).saturating_sub(1)]);
-    s.to_ascii_lowercase().contains("aethertaskmgr.exe")
+    Some(String::from_utf16_lossy(&buf[..(cb as usize / 2).saturating_sub(1)]))
+}
+
+/// True when `HKLM\...\Image File Execution Options\taskmgr.exe\Debugger` points to `aethertaskmgr.exe`.
+pub fn taskmgr_ifeo_enabled() -> bool {
+    current_taskmgr_ifeo_debugger().is_some_and(|s| s.to_ascii_lowercase().contains("aethertaskmgr.exe"))
 }
 
 /// Ask the user first with a plain explanation, then request Windows UAC to enable/disable `Ctrl+Shift+Esc` redirection.
@@ -456,10 +459,20 @@ pub fn run_taskmgr_ifeo_admin(args: &[String]) -> i32 {
     let val_w = to_wide_z("Debugger");
     match args.first().map(String::as_str) {
         Some("enable") => {
-            let Some(path) = args.get(1).filter(|p| Path::new(p).is_file()) else {
+            let Some(path) = args
+                .get(1)
+                .map(Path::new)
+                .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("aethertaskmgr.exe")))
+            else {
                 return 2;
             };
-            let cmd = format!("\"{path}\"");
+            // Never overwrite a third-party Task Manager debugger (e.g. Process Explorer).
+            if let Some(cur) = current_taskmgr_ifeo_debugger() {
+                if !cur.trim().is_empty() && !cur.to_ascii_lowercase().contains("aethertaskmgr.exe") {
+                    return 3;
+                }
+            }
+            let cmd = format!("\"{}\"", path.display());
             let cmd_w = to_wide_z(&cmd);
             let mut hk = HKEY::default();
             let rc = unsafe {
@@ -484,6 +497,10 @@ pub fn run_taskmgr_ifeo_admin(args: &[String]) -> i32 {
             i32::from(!ok)
         }
         Some("disable") => {
+            // Only remove the Debugger value when it belongs to AetherRS; leave third-party tools untouched.
+            if !taskmgr_ifeo_enabled() {
+                return 0;
+            }
             let mut hk = HKEY::default();
             let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, pcw(&key_w), Some(0), KEY_SET_VALUE | KEY_WOW64_64KEY, &mut hk) };
             if rc != ERROR_SUCCESS {

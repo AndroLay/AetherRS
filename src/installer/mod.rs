@@ -325,6 +325,20 @@ pub fn perform_install_progress(
     }
     let mut copied = Vec::new();
     let mut total_kb = 0u64;
+    // Track backups (`(dst, prev)`) and newly written files so a mid-install failure rolls back cleanly.
+    let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut created: Vec<PathBuf> = Vec::new();
+    let rollback = |backups: &[(PathBuf, PathBuf)], created: &[PathBuf]| {
+        for p in created {
+            let _ = std::fs::remove_file(p);
+        }
+        for (dst, bak) in backups.iter().rev() {
+            if bak.is_file() {
+                let _ = std::fs::remove_file(dst);
+                let _ = std::fs::rename(bak, dst);
+            }
+        }
+    };
 
     let self_exe = std::env::current_exe().ok();
     let embedded = self_exe.as_deref().and_then(read_embedded_bundle);
@@ -339,16 +353,30 @@ pub fn perform_install_progress(
             total_kb += ent.size / 1024;
             let dst = dst_dir.join(&ent.name);
             if !dry_run {
+                let mut backed_up = false;
                 if dst.is_file() {
                     let bak = dst_dir.join(format!("{}.prev", ent.name));
                     let _ = std::fs::remove_file(&bak);
-                    let _ = std::fs::rename(&dst, &bak);
+                    if std::fs::rename(&dst, &bak).is_ok() {
+                        backups.push((dst.clone(), bak));
+                        backed_up = true;
+                    }
                 }
-                src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
-                let mut buf = vec![0u8; ent.size as usize];
-                src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
-                make_parent(&dst);
-                std::fs::write(&dst, &buf).map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+                let step = (|| -> Result<(), String> {
+                    src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
+                    let mut buf = vec![0u8; ent.size as usize];
+                    src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                    make_parent(&dst);
+                    std::fs::write(&dst, &buf).map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+                    Ok(())
+                })();
+                if let Err(e) = step {
+                    rollback(&backups, &created);
+                    return Err(e);
+                }
+                if !backed_up {
+                    created.push(dst);
+                }
             }
             copied.push(ent.name.clone());
         }
@@ -356,17 +384,26 @@ pub fn perform_install_progress(
         on_progress(0.87, "Installing uninstaller stub...");
         total_kb += bundle.stub_size / 1024;
         if !dry_run {
-            src_f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-            let mut stub = vec![0u8; bundle.stub_size as usize];
-            src_f.read_exact(&mut stub).map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
             let dst_setup = dst_dir.join("aethersetup.exe");
-            if dst_setup.is_file() && dst_setup != exe {
-                let bak = dst_dir.join("aethersetup.exe.prev");
-                let _ = std::fs::remove_file(&bak);
-                let _ = std::fs::rename(&dst_setup, &bak);
-            }
-            if dst_setup != exe {
-                std::fs::write(&dst_setup, &stub).map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
+            let step = (|| -> Result<(), String> {
+                src_f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                let mut stub = vec![0u8; bundle.stub_size as usize];
+                src_f.read_exact(&mut stub).map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
+                if dst_setup.is_file() && dst_setup != exe {
+                    let bak = dst_dir.join("aethersetup.exe.prev");
+                    let _ = std::fs::remove_file(&bak);
+                    if std::fs::rename(&dst_setup, &bak).is_ok() {
+                        backups.push((dst_setup.clone(), bak));
+                    }
+                }
+                if dst_setup != exe {
+                    std::fs::write(&dst_setup, &stub).map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
+                }
+                Ok(())
+            })();
+            if let Err(e) = step {
+                rollback(&backups, &created);
+                return Err(e);
             }
         }
         copied.push("aethersetup.exe".to_string());
@@ -381,14 +418,24 @@ pub fn perform_install_progress(
             total_kb += sz / 1024;
             let dst = dst_dir.join(name);
             if !dry_run && src != dst {
+                let mut backed_up = false;
                 // Rename running exe aside before replacing if needed.
                 if dst.is_file() {
                     let bak = dst_dir.join(format!("{name}.prev"));
                     let _ = std::fs::remove_file(&bak);
-                    let _ = std::fs::rename(&dst, &bak);
+                    if std::fs::rename(&dst, &bak).is_ok() {
+                        backups.push((dst.clone(), bak));
+                        backed_up = true;
+                    }
                 }
                 make_parent(&dst);
-                std::fs::copy(&src, &dst).map_err(|e| format!("Failed to copy {name}: {e}"))?;
+                if let Err(e) = std::fs::copy(&src, &dst) {
+                    rollback(&backups, &created);
+                    return Err(format!("Failed to copy {name}: {e}"));
+                }
+                if !backed_up {
+                    created.push(dst);
+                }
             }
             copied.push((**name).to_string());
         }
@@ -626,7 +673,10 @@ pub fn perform_uninstall_progress(
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
         crate::apps_triggers::remove_all();
         crate::to_windows::remove_shortcuts();
-        crate::logon_task::remove();
+        if !crate::logon_task::remove() && crate::logon_task::active() {
+            // Task may have been registered with admin rights during install; offer a single elevated cleanup.
+            let _ = remove_logon_task_elevated();
+        }
         crate::handlers::give_back();
         crate::apps::forget_all();
         remove_start_menu_shortcuts();
@@ -634,6 +684,10 @@ pub fn perform_uninstall_progress(
         for (idx, f) in files.iter().enumerate() {
             let pct = 0.24 + 0.62 * (idx as f32 / total);
             on_progress(pct, &format!("Removing {} ({}/{})...", f, idx + 1, files.len()));
+            let prev = dst_dir.join(format!("{f}.prev"));
+            if prev.is_file() {
+                let _ = std::fs::remove_file(&prev);
+            }
             if f.eq_ignore_ascii_case("aethersetup.exe") {
                 continue;
             }
@@ -665,8 +719,9 @@ pub fn perform_uninstall_progress(
             let _ = std::fs::remove_file(&f);
             let _ = f.parent().map(std::fs::remove_dir); // only when nothing else is in it
         }
-        // Task Manager's note that AetherRS was switched on or off.
+        // Task Manager's note that AetherRS or its Apps-only triggers were switched on or off.
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AetherRS");
+        crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AetherRSTriggers");
         // Clean up any leftover Try-Out sandbox directory.
         on_progress(0.96, "Removing temporary sandbox files...");
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join("AetherRS-TryOut"));
@@ -697,7 +752,7 @@ pub fn run() -> i32 {
     let mut preview = None;
     let mut pack_out: Option<PathBuf> = None;
     // The copy with administrator rights, see `ask_admin`.
-    let (mut task_dir, mut task_user, mut only_admin) = (None::<PathBuf>, String::new(), false);
+    let (mut task_dir, mut task_user, mut only_admin, mut remove_task) = (None::<PathBuf>, String::new(), false, false);
     let mut pack_src: Option<PathBuf> = None;
     // For setting up many PCs the same way: everything the advanced page offers.
     let (mut without, mut set, mut alongside, mut apps_only, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false, false);
@@ -734,6 +789,8 @@ pub fn run() -> i32 {
             task_dir = Some(PathBuf::from(d.trim_matches('"')));
         } else if a.eq_ignore_ascii_case("--admin-steps") {
             only_admin = true;
+        } else if a.eq_ignore_ascii_case("--remove-sign-in-task") {
+            remove_task = true;
         } else if let Some(u) = a.strip_prefix("--for=") {
             task_user = u.trim_matches('"').to_string();
         } else if let Some(p) = a.strip_prefix("--pack-out=") {
@@ -743,6 +800,9 @@ pub fn run() -> i32 {
         }
     }
 
+    if remove_task {
+        return i32::from(!crate::logon_task::remove());
+    }
     if only_admin || task_dir.is_some() {
         // The copy with administrator rights: 1 = no task, 2 = no restore point.
         if restore_point {
@@ -973,6 +1033,29 @@ fn let_restore_service_in() {
             }
         }
     }
+}
+
+fn remove_logon_task_elevated() -> bool {
+    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let exe = HSTRING::from(exe.as_os_str());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: windows::core::w!("--remove-sign-in-task"),
+        nShow: windows::Win32::UI::WindowsAndMessaging::SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_ok() && !info.hProcess.is_invalid() {
+            WaitForSingleObject(info.hProcess, 30_000);
+            let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+        }
+    }
+    !crate::logon_task::active()
 }
 
 /// The same through a second copy with administrator rights, for the account that is installing.
