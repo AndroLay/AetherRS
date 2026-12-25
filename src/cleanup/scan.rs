@@ -184,16 +184,34 @@ fn query_recycle_bin(root: &str) -> (u64, u64) {
 }
 
 /// Where the browsers keep copies of websites, in every profile. Passwords, history and settings lie elsewhere.
-fn browser_caches(local: &Path) -> Vec<PathBuf> {
+fn browser_caches(local: &Path, roaming: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for b in [r"Microsoft\Edge\User Data", r"Google\Chrome\User Data", r"BraveSoftware\Brave-Browser\User Data"] {
+    for b in [
+        r"Microsoft\Edge\User Data",
+        r"Microsoft\Edge Beta\User Data",
+        r"Microsoft\Edge Dev\User Data",
+        r"Google\Chrome\User Data",
+        r"BraveSoftware\Brave-Browser\User Data",
+        r"Vivaldi\User Data",
+        r"Chromium\User Data",
+    ] {
         let b = local.join(b);
         walk::list(&b, &mut |e| {
-            let p = b.join(&e.name).join(r"Cache\Cache_Data");
-            if e.folder && !e.link && p.is_dir() {
-                out.push(p);
+            if e.folder && !e.link {
+                for sub in [r"Cache\Cache_Data", r"Code Cache\js", "GPUCache"] {
+                    let p = b.join(&e.name).join(sub);
+                    if p.is_dir() {
+                        out.push(p);
+                    }
+                }
             }
         });
+    }
+    for op in [r"Opera Software\Opera Stable\Cache\Cache_Data", r"Opera Software\Opera GX Stable\Cache\Cache_Data"] {
+        let p = local.join(op);
+        if p.is_dir() {
+            out.push(p);
+        }
     }
     let f = local.join(r"Mozilla\Firefox\Profiles");
     walk::list(&f, &mut |e| {
@@ -202,7 +220,43 @@ fn browser_caches(local: &Path) -> Vec<PathBuf> {
             out.push(p);
         }
     });
+    let _ = roaming;
     out
+}
+
+/// Safe desktop application & Electron caches (never touches accounts, tokens, or user data).
+fn app_caches(local: &Path, roaming: &Path) -> Vec<PathBuf> {
+    let candidates = [
+        roaming.join(r"discord\Cache\Cache_Data"),
+        roaming.join(r"discord\Code Cache\js"),
+        roaming.join(r"discord\GPUCache"),
+        roaming.join(r"Slack\Cache\Cache_Data"),
+        roaming.join(r"Slack\Code Cache\js"),
+        roaming.join(r"Code\Cache\Cache_Data"),
+        roaming.join(r"Code\CachedData"),
+        roaming.join(r"Code\Code Cache\js"),
+        roaming.join(r"Code\GPUCache"),
+        local.join(r"Spotify\Storage"),
+        local.join(r"Steam\htmlcache\Cache\Cache_Data"),
+        local.join(r"Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache\Cache_Data"),
+    ];
+    candidates.into_iter().filter(|p| p.is_dir()).collect()
+}
+
+/// Safe package manager & toolchain caches (rebuildable downloads; unchecked by default).
+fn pkg_manager_caches(local: &Path, roaming: &Path, home: &Path, temp: &Path) -> Vec<PathBuf> {
+    let candidates = [
+        local.join(r"pip\Cache"),
+        local.join("npm-cache"),
+        roaming.join("npm-cache"),
+        local.join(r"Yarn\Cache"),
+        local.join("go-build"),
+        home.join(r".cargo\registry\cache"),
+        home.join(r".gradle\caches\transforms-3"),
+        home.join(r".gradle\caches\transforms-4"),
+        temp.join("WinGet"),
+    ];
+    candidates.into_iter().filter(|p| p.is_dir()).collect()
 }
 
 /// Build and scan cleanup categories for `drive_root` (or inside `sandbox` when testing).
@@ -254,6 +308,8 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
 
     let mut cats = Vec::new();
     let local = env_path("LOCALAPPDATA").unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local"));
+    let roaming = env_path("APPDATA").unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Roaming"));
+    let home = env_path("USERPROFILE").unwrap_or_else(|| PathBuf::from(r"C:\Users\Default"));
     let temp = env_path("TEMP").unwrap_or_else(|| local.join("Temp"));
     let win = env_path("SystemRoot").unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let progdata = env_path("ProgramData").unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
@@ -296,9 +352,16 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
         });
         cats.push(CleanCategory {
             id: "d3d",
-            name: "DirectX Shader Cache",
-            desc: "Compiled GPU shaders that applications regenerate as needed.",
-            kind: CleanKind::Dirs(vec![local.join("D3DSCache")]),
+            name: "GPU & DirectX Shader Cache",
+            desc: "Compiled DirectX, NVIDIA, AMD, and Intel shaders regenerated as needed.",
+            kind: CleanKind::Dirs(vec![
+                local.join("D3DSCache"),
+                local.join(r"NVIDIA\DXCache"),
+                local.join(r"NVIDIA\GLCache"),
+                local.join(r"AMD\DxCache"),
+                local.join(r"AMD\GLCache"),
+                local.join(r"Intel\ShaderCache"),
+            ]),
             checked: true,
             bytes: 0,
             files: 0,
@@ -332,12 +395,42 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
         cats.push(CleanCategory {
             id: "edge_cache",
             name: "Browser caches",
-            desc: "Copies of websites from Edge, Chrome, Brave and Firefox. Close the browser first.",
-            kind: CleanKind::Dirs(browser_caches(&local)),
+            desc: "Web caches from Edge, Chrome, Brave, Vivaldi, Opera, and Firefox. Passwords and history stay.",
+            kind: CleanKind::Dirs(browser_caches(&local, &roaming)),
             checked: false,
             bytes: 0,
             files: 0,
             needs_admin: false,
+        });
+        cats.push(CleanCategory {
+            id: "app_caches",
+            name: "Application caches",
+            desc: "Temporary web/GPU caches from Discord, VS Code, Slack, Spotify, Steam, and Teams.",
+            kind: CleanKind::Dirs(app_caches(&local, &roaming)),
+            checked: false,
+            bytes: 0,
+            files: 0,
+            needs_admin: false,
+        });
+        cats.push(CleanCategory {
+            id: "pkg_caches",
+            name: "Package manager caches",
+            desc: "Download caches for pip, npm, Yarn, Cargo, Gradle, Go, and WinGet (re-downloaded if needed).",
+            kind: CleanKind::Dirs(pkg_manager_caches(&local, &roaming, &home, &temp)),
+            checked: false,
+            bytes: 0,
+            files: 0,
+            needs_admin: false,
+        });
+        cats.push(CleanCategory {
+            id: "win_temp",
+            name: "Windows temp & log files",
+            desc: "System temporary files and diagnostic logs in Windows\\Temp.",
+            kind: CleanKind::Dirs(vec![win.join("Temp")]),
+            checked: false,
+            bytes: 0,
+            files: 0,
+            needs_admin: true,
         });
         cats.push(CleanCategory {
             id: "delivery",

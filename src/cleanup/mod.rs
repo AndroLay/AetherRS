@@ -2,6 +2,8 @@
 //! Replaces Windows `cleanmgr.exe` and Storage usage with a Win11 Mica UI, live background scan,
 //! mandatory confirmation modal before any deletion, and drive storage breakdown.
 
+pub mod apps_size;
+pub mod devclean;
 pub mod disk;
 pub mod growth;
 pub mod map;
@@ -44,6 +46,9 @@ const WM_CLEAN_DONE: u32 = WM_APP + 3;
 const WM_MAP: u32 = WM_APP + 4;
 /// Equal files were found, or moved.
 const WM_TWINS: u32 = WM_APP + 5;
+const WM_SCAN_DEV: u32 = WM_APP + 6;
+const WM_SCAN_APPS: u32 = WM_APP + 7;
+const WM_CLEAN_DEV_DONE: u32 = WM_APP + 8;
 /// While the disk is read, the number in the text goes on.
 const T_MAP: usize = 7;
 /// Reading of the map with this number may go on.
@@ -61,6 +66,8 @@ fn accent_color() -> Color {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tab {
     Cleanup,
+    Developer,
+    Apps,
     Storage,
     Map,
 }
@@ -71,6 +78,13 @@ enum Hit {
     Drive(usize),
     Tab(Tab),
     Row(usize),
+    DevRow(usize),
+    DevOpen(usize),
+    DevPickRoot,
+    DevSelectStale,
+    DevSelectNone,
+    AppOpen(usize),
+    AppUninstall(usize),
     OpenBucket(usize),
     /// A box of the disk map; one folder up; show the folder in File Explorer.
     MapBox(usize),
@@ -120,6 +134,7 @@ struct AppState {
     scanning: bool,
     cleaning: bool,
     confirm_open: bool,
+    confirm_dev: bool,
     /// The categories this window was opened with, when it goes on as administrator.
     select: Option<Vec<String>>,
     status: String,
@@ -132,6 +147,17 @@ struct AppState {
     cats_out: Arc<Mutex<Option<CatsPayload>>>,
     storage_out: Arc<Mutex<Option<StoragePayload>>>,
     clean_out: Arc<Mutex<Option<CleanReport>>>,
+    dev_targets: Vec<devclean::DevTarget>,
+    dev_root: Option<PathBuf>,
+    dev_loaded: bool,
+    dev_scanning: bool,
+    dev_gen: u64,
+    dev_out: Arc<Mutex<Option<(u64, Vec<devclean::DevTarget>)>>>,
+    apps: Vec<apps_size::InstalledAppSize>,
+    apps_loaded: bool,
+    apps_scanning: bool,
+    apps_gen: u64,
+    apps_out: Arc<Mutex<Option<(u64, Vec<apps_size::InstalledAppSize>)>>>,
     /// The disk map: what was read, of which drive, and the folder shown.
     map: Option<map::Node>,
     map_drive: Option<usize>,
@@ -170,6 +196,90 @@ impl AppState {
             }
         }
         (bytes, files, count)
+    }
+
+    fn selected_dev_totals(&self) -> (u64, u64, usize) {
+        let mut bytes = 0u64;
+        let mut files = 0u64;
+        let mut count = 0usize;
+        for t in &self.dev_targets {
+            if t.checked {
+                bytes = bytes.saturating_add(t.bytes);
+                files = files.saturating_add(t.files);
+                count += 1;
+            }
+        }
+        (bytes, files, count)
+    }
+
+    fn start_dev_scan(&mut self, force: bool) {
+        if self.dev_loaded && !force {
+            return;
+        }
+        self.dev_loaded = true;
+        self.dev_scanning = true;
+        self.dev_gen += 1;
+        let gen = self.dev_gen;
+        let root = self.dev_root.clone();
+        let out = Arc::clone(&self.dev_out);
+        let hwnd_raw = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let items = devclean::scan_dev_targets(root.as_deref());
+            if let Ok(mut g) = out.lock() {
+                *g = Some((gen, items));
+            }
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_SCAN_DEV, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+
+    fn start_dev_clean(&mut self) {
+        if self.cleaning || self.dev_scanning {
+            return;
+        }
+        self.confirm_open = false;
+        self.confirm_dev = false;
+        self.cleaning = true;
+        self.status = if self.dry_run {
+            "Simulating cleanup (dry run)...".into()
+        } else {
+            "Cleaning developer build folders...".into()
+        };
+        let targets = self.dev_targets.clone();
+        let dry = self.dry_run;
+        let out = Arc::clone(&self.clean_out);
+        let hwnd_raw = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let rep = devclean::clean_dev_targets(&targets, dry);
+            if let Ok(mut g) = out.lock() {
+                *g = Some(rep);
+            }
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_CLEAN_DEV_DONE, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+
+    fn start_apps_scan(&mut self, force: bool) {
+        if self.apps_loaded && !force {
+            return;
+        }
+        self.apps_loaded = true;
+        self.apps_scanning = true;
+        self.apps_gen += 1;
+        let gen = self.apps_gen;
+        let out = Arc::clone(&self.apps_out);
+        let hwnd_raw = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let items = apps_size::scan_installed_apps();
+            if let Ok(mut g) = out.lock() {
+                *g = Some((gen, items));
+            }
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_SCAN_APPS, WPARAM(0), LPARAM(0));
+            }
+        });
     }
 
     fn start_scan(&mut self) {
@@ -356,7 +466,9 @@ impl AppState {
     fn max_scroll(&self) -> f32 {
         let list_h = (self.h - 240.0).max(120.0);
         let content_h = match self.tab {
-            Tab::Cleanup => self.cats.len() as f32 * 60.0 + 12.0,
+            Tab::Cleanup => self.cats.len() as f32 * 60.0 + 48.0,
+            Tab::Developer => self.dev_targets.len() as f32 * 62.0 + 54.0,
+            Tab::Apps => self.apps.len() as f32 * 58.0 + 50.0,
             Tab::Storage => self.buckets.len() as f32 * 56.0 + 80.0,
             Tab::Map => 0.0,
         };
@@ -452,46 +564,43 @@ impl AppState {
             }
         }
 
-        // Tabs: Disk Cleanup | Storage
+        // Tabs: Disk Cleanup | Developer | Applications | Storage Usage | Disk map
         let tab_y = 122.0f32;
         // As wide as their words, which are longer in some languages.
-        let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 24.0).max(least);
+        let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 20.0).max(least);
         let mut left = pad;
-        for (t, label) in [(Tab::Cleanup, "Disk Cleanup"), (Tab::Storage, "Storage Usage"), (Tab::Map, "Disk map")] {
-            let r = Rect { left, top: tab_y, right: left + wide(label, 104.0), bottom: tab_y + 32.0 };
-            left = r.right + 6.0;
+        for (t, label) in [
+            (Tab::Cleanup, "Disk Cleanup"),
+            (Tab::Developer, "Developer"),
+            (Tab::Apps, "Applications"),
+            (Tab::Storage, "Storage Usage"),
+            (Tab::Map, "Disk map"),
+        ] {
+            let r = Rect { left, top: tab_y, right: left + wide(label, 78.0), bottom: tab_y + 32.0 };
+            left = r.right + 4.0;
             let active = self.tab == t;
             if active || self.hover == Hit::Tab(t) {
                 c.fill(r, 6.0, if active { btn_hov } else { row_hov });
             }
             c.text(label, &f_btn, r, if active { text } else { sub });
             if active {
-                c.fill(Rect { left: r.left + 20.0, top: r.bottom - 3.0, right: r.right - 20.0, bottom: r.bottom }, 1.5, self.accent);
+                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 3.0, right: r.right - 16.0, bottom: r.bottom }, 1.5, self.accent);
             }
             self.hits.push((r, Hit::Tab(t)));
         }
 
-        // Right-aligned toolbar actions on tab row.
-        let rescan = if self.scanning { "Scanning..." } else { "Re-scan" };
-        let rescan_r = Rect { left: self.w - pad - wide(rescan, 84.0), top: tab_y, right: self.w - pad, bottom: tab_y + 30.0 };
+        // Right-aligned toolbar action on tab row.
+        let tab_busy = match self.tab {
+            Tab::Developer => self.dev_scanning,
+            Tab::Apps => self.apps_scanning,
+            _ => self.scanning,
+        };
+        let rescan = if tab_busy { "Scanning..." } else { "Re-scan" };
+        let rescan_r = Rect { left: self.w - pad - wide(rescan, 80.0), top: tab_y, right: self.w - pad, bottom: tab_y + 30.0 };
         c.fill(rescan_r, 6.0, if self.hover == Hit::Rescan { btn_hov } else { btn_bg });
         c.stroke(rescan_r, 6.0, border, 1.0);
         c.text(rescan, &f_btn, rescan_r, text);
         self.hits.push((rescan_r, Hit::Rescan));
-
-        if self.tab == Tab::Cleanup {
-            let none_r = Rect { left: rescan_r.left - 8.0 - wide("Select none", 70.0), top: tab_y, right: rescan_r.left - 8.0, bottom: tab_y + 30.0 };
-            c.fill(none_r, 6.0, if self.hover == Hit::SelectNone { btn_hov } else { btn_bg });
-            c.stroke(none_r, 6.0, border, 1.0);
-            c.text("Select none", &f_btn, none_r, text);
-            self.hits.push((none_r, Hit::SelectNone));
-
-            let all_r = Rect { left: none_r.left - 8.0 - wide("Select all", 84.0), top: tab_y, right: none_r.left - 8.0, bottom: tab_y + 30.0 };
-            c.fill(all_r, 6.0, if self.hover == Hit::SelectAll { btn_hov } else { btn_bg });
-            c.stroke(all_r, 6.0, border, 1.0);
-            c.text("Select all", &f_btn, all_r, text);
-            self.hits.push((all_r, Hit::SelectAll));
-        }
 
         // Main scrollable content card.
         let list_r = Rect { left: pad, top: 162.0, right: self.w - pad, bottom: self.h - 70.0 };
@@ -502,10 +611,33 @@ impl AppState {
         match self.tab {
             Tab::Map => self.paint_disk(c, list_r, text, sub, (btn_bg, btn_hov)),
             Tab::Cleanup => {
-                let mut y = list_r.top + 8.0 - c.glide(1, self.scroll);
+                // Compact top selection bar inside the card so all 5 tabs have clean room above.
+                let bar_h = 38.0;
+                let bar_b = list_r.top + bar_h;
+                c.fill(Rect { left: list_r.left, top: list_r.top, right: list_r.right, bottom: bar_b }, 0.0, if dark { rgba(255, 255, 255, 0.025) } else { rgba(0, 0, 0, 0.02) });
+                let none_r = Rect { left: list_r.right - 12.0 - wide("Select none", 78.0), top: list_r.top + 5.0, right: list_r.right - 12.0, bottom: bar_b - 5.0 };
+                c.fill(none_r, 5.0, if self.hover == Hit::SelectNone { btn_hov } else { btn_bg });
+                c.stroke(none_r, 5.0, border, 1.0);
+                c.text("Select none", &f_btn, none_r, text);
+                if !self.confirm_open {
+                    self.hits.push((none_r, Hit::SelectNone));
+                }
+                let all_r = Rect { left: none_r.left - 8.0 - wide("Select all", 76.0), top: list_r.top + 5.0, right: none_r.left - 8.0, bottom: bar_b - 5.0 };
+                c.fill(all_r, 5.0, if self.hover == Hit::SelectAll { btn_hov } else { btn_bg });
+                c.stroke(all_r, 5.0, border, 1.0);
+                c.text("Select all", &f_btn, all_r, text);
+                if !self.confirm_open {
+                    self.hits.push((all_r, Hit::SelectAll));
+                }
+                c.text("Review items carefully before deleting.", &f_sub, Rect { left: list_r.left + 14.0, top: list_r.top + 10.0, right: all_r.left - 12.0, bottom: bar_b - 6.0 }, sub);
+                c.line(list_r.left, bar_b, list_r.right, bar_b, border, 1.0);
+
+                let rows_r = Rect { left: list_r.left, top: bar_b + 1.0, right: list_r.right, bottom: list_r.bottom };
+                c.set_clip(Some(rows_r));
+                let mut y = rows_r.top + 6.0 - c.glide(1, self.scroll);
                 for (i, cat) in self.cats.iter().enumerate() {
                     let rr = Rect { left: list_r.left + 8.0, top: y, right: list_r.right - 14.0, bottom: y + 54.0 };
-                    if rr.bottom >= list_r.top && rr.top <= list_r.bottom {
+                    if rr.bottom >= rows_r.top && rr.top <= rows_r.bottom {
                         if self.hover == Hit::Row(i) {
                             c.fill(rr, 6.0, row_hov);
                         }
@@ -534,6 +666,204 @@ impl AppState {
                         }
                     }
                     y += 60.0;
+                }
+            }
+            Tab::Developer => {
+                let bar_h = 40.0;
+                let bar_b = list_r.top + bar_h;
+                c.fill(Rect { left: list_r.left, top: list_r.top, right: list_r.right, bottom: bar_b }, 0.0, if dark { rgba(255, 255, 255, 0.025) } else { rgba(0, 0, 0, 0.02) });
+                let none_r = Rect { left: list_r.right - 12.0 - wide("Select none", 76.0), top: list_r.top + 6.0, right: list_r.right - 12.0, bottom: bar_b - 6.0 };
+                c.fill(none_r, 5.0, if self.hover == Hit::DevSelectNone { btn_hov } else { btn_bg });
+                c.stroke(none_r, 5.0, border, 1.0);
+                c.text("Select none", &f_btn, none_r, text);
+                if !self.confirm_open {
+                    self.hits.push((none_r, Hit::DevSelectNone));
+                }
+                let stale_r = Rect { left: none_r.left - 8.0 - wide("Select stale (>14d)", 120.0), top: list_r.top + 6.0, right: none_r.left - 8.0, bottom: bar_b - 6.0 };
+                c.fill(stale_r, 5.0, if self.hover == Hit::DevSelectStale { btn_hov } else { btn_bg });
+                c.stroke(stale_r, 5.0, border, 1.0);
+                c.text("Select stale (>14d)", &f_btn, stale_r, text);
+                if !self.confirm_open {
+                    self.hits.push((stale_r, Hit::DevSelectStale));
+                }
+                let pick_r = Rect { left: stale_r.left - 8.0 - wide("Pick folder...", 92.0), top: list_r.top + 6.0, right: stale_r.left - 8.0, bottom: bar_b - 6.0 };
+                c.fill(pick_r, 5.0, if self.hover == Hit::DevPickRoot { btn_hov } else { btn_bg });
+                c.stroke(pick_r, 5.0, border, 1.0);
+                c.text("Pick folder...", &f_btn, pick_r, text);
+                if !self.confirm_open {
+                    self.hits.push((pick_r, Hit::DevPickRoot));
+                }
+                let scope_lbl = match &self.dev_root {
+                    Some(p) => format!("Folder: {}", p.to_string_lossy()),
+                    None => "Default developer folders (validated per project)".into(),
+                };
+                c.text(&scope_lbl, &f_sub, Rect { left: list_r.left + 14.0, top: list_r.top + 11.0, right: pick_r.left - 12.0, bottom: bar_b - 6.0 }, sub);
+                c.line(list_r.left, bar_b, list_r.right, bar_b, border, 1.0);
+
+                let rows_r = Rect { left: list_r.left, top: bar_b + 1.0, right: list_r.right, bottom: list_r.bottom };
+                c.set_clip(Some(rows_r));
+                if self.dev_scanning {
+                    c.text("Scanning developer build folders...", &f_body, Rect { left: rows_r.left + 18.0, top: rows_r.top + 18.0, right: rows_r.right - 18.0, bottom: rows_r.top + 44.0 }, sub);
+                } else if self.dev_targets.is_empty() {
+                    c.text("No rebuildable developer build folders found. Click Pick folder... to scan another directory.", &f_body, Rect { left: rows_r.left + 18.0, top: rows_r.top + 18.0, right: rows_r.right - 18.0, bottom: rows_r.top + 44.0 }, sub);
+                } else {
+                    let mut y = rows_r.top + 6.0 - c.glide(1, self.scroll);
+                    let amber_bg = if dark { rgba(245, 166, 35, 0.22) } else { rgba(217, 119, 6, 0.16) };
+                    let amber_fg = if dark { rgba(255, 200, 90, 1.0) } else { rgba(161, 82, 0, 1.0) };
+                    let pill_bg = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.06) };
+                    for (i, t) in self.dev_targets.iter().enumerate() {
+                        let rr = Rect { left: list_r.left + 8.0, top: y, right: list_r.right - 14.0, bottom: y + 56.0 };
+                        if rr.bottom >= rows_r.top && rr.top <= rows_r.bottom {
+                            if self.hover == Hit::DevRow(i) {
+                                c.fill(rr, 6.0, row_hov);
+                            }
+                            let cb = Rect { left: rr.left + 10.0, top: rr.top + 18.0, right: rr.left + 30.0, bottom: rr.top + 38.0 };
+                            if t.checked {
+                                c.fill(cb, 4.0, self.accent);
+                                c.text("\u{E73E}", &f_ico, cb, rgba(255, 255, 255, 1.0));
+                            } else {
+                                c.stroke(cb, 4.0, sub, 1.3);
+                            }
+                            let folder_name = t.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                            let title = format!("{} / {}", t.project, folder_name);
+                            let tw = c.text_w(&title, &f_body).min((rr.right - rr.left - 340.0).max(120.0));
+                            c.text(crate::lang::keep(&title), &f_body, Rect { left: rr.left + 42.0, top: rr.top + 7.0, right: rr.left + 44.0 + tw, bottom: rr.top + 27.0 }, text);
+
+                            let mut px = rr.left + 52.0 + tw;
+                            let eco_w = c.text_w(t.ecosystem, &f_sub) + 14.0;
+                            let eco_r = Rect { left: px, top: rr.top + 8.0, right: (px + eco_w).min(rr.right - 220.0), bottom: rr.top + 26.0 };
+                            if eco_r.right > eco_r.left + 20.0 {
+                                c.fill(eco_r, 4.0, pill_bg);
+                                c.text(crate::lang::keep(t.ecosystem), &f_sub, Rect { left: eco_r.left + 7.0, top: eco_r.top + 1.0, right: eco_r.right - 4.0, bottom: eco_r.bottom }, sub);
+                                px = eco_r.right + 6.0;
+                            }
+                            if t.active_project {
+                                let aw = c.text_w("Active", &f_sub) + 14.0;
+                                let ar = Rect { left: px, top: rr.top + 8.0, right: (px + aw).min(rr.right - 165.0), bottom: rr.top + 26.0 };
+                                if ar.right > ar.left + 24.0 {
+                                    c.fill(ar, 4.0, amber_bg);
+                                    c.text("Active", &f_sub, Rect { left: ar.left + 7.0, top: ar.top + 1.0, right: ar.right - 4.0, bottom: ar.bottom }, amber_fg);
+                                }
+                            }
+
+                            let age_s = if t.age_days == 0 {
+                                "Modified today".into()
+                            } else {
+                                format!("Modified {}d ago", t.age_days)
+                            };
+                            let detail = format!("{} \u{b7} {} \u{b7} {}", t.kind_label, age_s, t.path.to_string_lossy());
+                            c.text(crate::lang::keep(&detail), &f_sub, Rect { left: rr.left + 42.0, top: rr.top + 30.0, right: rr.right - 190.0, bottom: rr.top + 49.0 }, sub);
+
+                            let ob = Rect { left: rr.right - 66.0, top: rr.top + 14.0, right: rr.right - 10.0, bottom: rr.top + 42.0 };
+                            c.fill(ob, 5.0, if self.hover == Hit::DevOpen(i) { btn_hov } else { btn_bg });
+                            c.stroke(ob, 5.0, border, 1.0);
+                            c.text("Open", &f_btn, ob, text);
+
+                            let sz_s = scan::fmt_bytes(t.bytes);
+                            let sz_w = c.text_w(&sz_s, &f_sec) + 4.0;
+                            c.text(&sz_s, &f_sec, Rect { left: ob.left - 12.0 - sz_w, top: rr.top + 9.0, right: ob.left - 12.0, bottom: rr.top + 28.0 }, text);
+                            let fc_s = format!("{} items", t.files);
+                            let fc_w = c.text_w(&fc_s, &f_sub) + 4.0;
+                            c.text(&fc_s, &f_sub, Rect { left: ob.left - 12.0 - fc_w, top: rr.top + 30.0, right: ob.left - 12.0, bottom: rr.top + 48.0 }, sub);
+
+                            if !self.confirm_open {
+                                self.hits.push((rr, Hit::DevRow(i)));
+                                self.hits.push((ob, Hit::DevOpen(i)));
+                            }
+                        }
+                        y += 62.0;
+                    }
+                }
+            }
+            Tab::Apps => {
+                let bar_h = 36.0;
+                let bar_b = list_r.top + bar_h;
+                c.fill(Rect { left: list_r.left, top: list_r.top, right: list_r.right, bottom: bar_b }, 0.0, if dark { rgba(255, 255, 255, 0.025) } else { rgba(0, 0, 0, 0.02) });
+                let head_lbl = if self.apps_scanning {
+                    "Scanning installed applications and measuring disk usage...".into()
+                } else {
+                    format!("{} installed apps \u{b7} Actual disk usage vs Windows Installer reported size", self.apps.len())
+                };
+                c.text(&head_lbl, &f_sub, Rect { left: list_r.left + 14.0, top: list_r.top + 9.0, right: list_r.right - 14.0, bottom: bar_b - 6.0 }, sub);
+                c.line(list_r.left, bar_b, list_r.right, bar_b, border, 1.0);
+
+                let rows_r = Rect { left: list_r.left, top: bar_b + 1.0, right: list_r.right, bottom: list_r.bottom };
+                c.set_clip(Some(rows_r));
+                if self.apps_scanning {
+                    c.text("Measuring installed applications...", &f_body, Rect { left: rows_r.left + 18.0, top: rows_r.top + 18.0, right: rows_r.right - 18.0, bottom: rows_r.top + 44.0 }, sub);
+                } else if self.apps.is_empty() {
+                    c.text("No installed applications detected.", &f_body, Rect { left: rows_r.left + 18.0, top: rows_r.top + 18.0, right: rows_r.right - 18.0, bottom: rows_r.top + 44.0 }, sub);
+                } else {
+                    let mut y = rows_r.top + 6.0 - c.glide(1, self.scroll);
+                    let pill_bg = if dark { rgba(255, 255, 255, 0.09) } else { rgba(0, 0, 0, 0.06) };
+                    for (i, app) in self.apps.iter().enumerate() {
+                        let rr = Rect { left: list_r.left + 8.0, top: y, right: list_r.right - 14.0, bottom: y + 52.0 };
+                        if rr.bottom >= rows_r.top && rr.top <= rows_r.bottom {
+                            if self.hover == Hit::AppOpen(i) || self.hover == Hit::AppUninstall(i) {
+                                c.fill(rr, 6.0, row_hov);
+                            }
+                            let un_w = wide("Uninstall", 78.0);
+                            let un_r = Rect { left: rr.right - 10.0 - un_w, top: rr.top + 12.0, right: rr.right - 10.0, bottom: rr.top + 40.0 };
+                            c.fill(un_r, 5.0, if self.hover == Hit::AppUninstall(i) { btn_hov } else { btn_bg });
+                            c.stroke(un_r, 5.0, border, 1.0);
+                            c.text("Uninstall", &f_btn, un_r, text);
+                            self.hits.push((un_r, Hit::AppUninstall(i)));
+
+                            let mut right_edge = un_r.left - 8.0;
+                            if app.location.is_some() {
+                                let ob_w = wide("Open", 58.0);
+                                let ob = Rect { left: right_edge - ob_w, top: rr.top + 12.0, right: right_edge, bottom: rr.top + 40.0 };
+                                c.fill(ob, 5.0, if self.hover == Hit::AppOpen(i) { btn_hov } else { btn_bg });
+                                c.stroke(ob, 5.0, border, 1.0);
+                                c.text("Open", &f_btn, ob, text);
+                                self.hits.push((ob, Hit::AppOpen(i)));
+                                right_edge = ob.left - 12.0;
+                            }
+
+                            // Size column clearly distinguishing Actual vs Reported
+                            let (top_sz, bot_sz) = match (app.actual_bytes, app.reported_bytes) {
+                                (Some(a), Some(r)) => (format!("Actual: {}", scan::fmt_bytes(a)), format!("Reported: {}", scan::fmt_bytes(r))),
+                                (Some(a), None) => (format!("Actual: {}", scan::fmt_bytes(a)), "Measured on disk".into()),
+                                (None, Some(r)) => (format!("Reported: {}", scan::fmt_bytes(r)), "Installer estimate".into()),
+                                (None, None) => ("Size unavailable".into(), String::new()),
+                            };
+                            let sz_w = c.text_w(&top_sz, &f_sec).max(c.text_w(&bot_sz, &f_sub)) + 8.0;
+                            let sz_left = (right_edge - sz_w).max(rr.left + 220.0);
+                            c.text(&top_sz, &f_sec, Rect { left: sz_left, top: rr.top + 8.0, right: right_edge, bottom: rr.top + 27.0 }, text);
+                            if !bot_sz.is_empty() {
+                                c.text(&bot_sz, &f_sub, Rect { left: sz_left, top: rr.top + 28.0, right: right_edge, bottom: rr.top + 46.0 }, sub);
+                            }
+
+                            let name_max = (sz_left - rr.left - 76.0).max(110.0);
+                            let nw = c.text_w(&app.name, &f_body).min(name_max);
+                            c.text(crate::lang::keep(&app.name), &f_body, Rect { left: rr.left + 12.0, top: rr.top + 7.0, right: rr.left + 14.0 + nw, bottom: rr.top + 26.0 }, text);
+
+                            let tw = c.text_w(app.install_type, &f_sub) + 12.0;
+                            let tr = Rect { left: rr.left + 22.0 + nw, top: rr.top + 7.0, right: (rr.left + 22.0 + nw + tw).min(sz_left - 8.0), bottom: rr.top + 25.0 };
+                            if tr.right > tr.left + 20.0 {
+                                c.fill(tr, 4.0, pill_bg);
+                                c.text(crate::lang::keep(app.install_type), &f_sub, Rect { left: tr.left + 6.0, top: tr.top + 1.0, right: tr.right - 4.0, bottom: tr.bottom }, sub);
+                            }
+
+                            let mut meta = Vec::new();
+                            if !app.publisher.is_empty() {
+                                meta.push(app.publisher.as_str());
+                            }
+                            if !app.version.is_empty() {
+                                meta.push(app.version.as_str());
+                            }
+                            let loc_s = app.location.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                            let sub_line = if !loc_s.is_empty() {
+                                if meta.is_empty() { loc_s } else { format!("{} \u{b7} {}", meta.join(" \u{b7} "), loc_s) }
+                            } else if meta.is_empty() {
+                                "Install folder not reported".into()
+                            } else {
+                                meta.join(" \u{b7} ")
+                            };
+                            c.text(crate::lang::keep(&sub_line), &f_sub, Rect { left: rr.left + 12.0, top: rr.top + 28.0, right: sz_left - 10.0, bottom: rr.top + 46.0 }, sub);
+                        }
+                        y += 58.0;
+                    }
                 }
             }
             Tab::Storage => {
@@ -587,15 +917,28 @@ impl AppState {
             return; // nothing can be deleted there
         }
         // Footer bar: status + Clean up selected button
-        let (sel_bytes, sel_files, sel_count) = self.selected_totals();
+        let (sel_bytes, sel_files, sel_count) = if self.tab == Tab::Developer {
+            self.selected_dev_totals()
+        } else {
+            self.selected_totals()
+        };
         let footer_msg = if !self.status.is_empty() {
             self.status.clone()
+        } else if self.tab == Tab::Developer {
+            format!("Selected: {} ({} items across {} build folders)", scan::fmt_bytes(sel_bytes), sel_files, sel_count)
+        } else if self.tab == Tab::Apps {
+            let total_actual: u64 = self.apps.iter().filter_map(|a| a.actual_bytes).sum();
+            format!("{} apps detected \u{b7} Measured folder total: {}", self.apps.len(), scan::fmt_bytes(total_actual))
         } else {
             format!("Selected: {} ({} items across {} categories)", scan::fmt_bytes(sel_bytes), sel_files, sel_count)
         };
         c.text(&footer_msg, &f_sub, Rect { left: pad, top: self.h - 48.0, right: self.w - 250.0, bottom: self.h - 20.0 }, sub);
 
-        let can_clean = self.tab == Tab::Cleanup && !self.scanning && !self.cleaning && sel_count > 0;
+        let can_clean = match self.tab {
+            Tab::Cleanup => !self.scanning && !self.cleaning && sel_count > 0,
+            Tab::Developer => !self.dev_scanning && !self.cleaning && sel_count > 0,
+            _ => false,
+        };
         let clean_lbl = if self.cleaning {
             "Cleaning...".into()
         } else {
@@ -619,9 +962,22 @@ impl AppState {
         if self.confirm_open {
             self.hits.clear();
             c.fill(Rect { left: 0.0, top: 0.0, right: self.w, bottom: self.h }, 0.0, rgba(0, 0, 0, 0.56));
-            let mw = 440.0f32.min(self.w - 40.0);
-            let checked: Vec<&CleanCategory> = self.cats.iter().filter(|x| x.checked).collect();
-            let mh = (186.0 + (checked.len().min(7) as f32 * 24.0)).min(self.h - 40.0);
+            let mw = 460.0f32.min(self.w - 40.0);
+            let rows_preview: Vec<(String, u64)> = if self.confirm_dev {
+                self.dev_targets
+                    .iter()
+                    .filter(|x| x.checked)
+                    .map(|t| {
+                        let leaf = t.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        (format!("{} / {}", t.project, leaf), t.bytes)
+                    })
+                    .collect()
+            } else {
+                self.cats.iter().filter(|x| x.checked).map(|x| (x.name.to_string(), x.bytes)).collect()
+            };
+            let has_active_dev = self.confirm_dev && self.dev_targets.iter().any(|x| x.checked && x.active_project);
+            let extra_h = if has_active_dev { 26.0 } else { 0.0 };
+            let mh = (186.0 + extra_h + (rows_preview.len().min(7) as f32 * 24.0)).min(self.h - 40.0);
             let mx = (self.w - mw) * 0.5;
             let my = (self.h - mh) * 0.5;
             let mr = Rect { left: mx, top: my, right: mx + mw, bottom: my + mh };
@@ -641,10 +997,20 @@ impl AppState {
                 sub,
             );
 
-            let mut cy = my + 78.0;
-            for cat in checked.iter().take(7) {
-                c.text(cat.name, &f_body, Rect { left: mx + 24.0, top: cy, right: mx + mw - 120.0, bottom: cy + 20.0 }, text);
-                let sz = scan::fmt_bytes(cat.bytes);
+            let mut cy = my + 74.0;
+            if has_active_dev {
+                let warn_col = if dark { rgba(255, 200, 90, 1.0) } else { rgba(161, 82, 0, 1.0) };
+                c.text(
+                    "Warning: includes active project folders modified recently.",
+                    &f_sub,
+                    Rect { left: mx + 20.0, top: cy, right: mx + mw - 20.0, bottom: cy + 20.0 },
+                    warn_col,
+                );
+                cy += 24.0;
+            }
+            for (name, bytes) in rows_preview.iter().take(7) {
+                c.text(crate::lang::keep(name), &f_body, Rect { left: mx + 24.0, top: cy, right: mx + mw - 120.0, bottom: cy + 20.0 }, text);
+                let sz = scan::fmt_bytes(*bytes);
                 let sw = c.text_w(&sz, &f_sub) + 4.0;
                 c.text(&sz, &f_sub, Rect { left: mx + mw - 24.0 - sw, top: cy + 1.0, right: mx + mw - 24.0, bottom: cy + 20.0 }, sub);
                 cy += 24.0;
@@ -671,6 +1037,34 @@ impl AppState {
             }
         }
         Hit::None
+    }
+}
+
+fn launch_uninstall(hwnd: HWND, cmd: &str) {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let (exe, args) = if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            (&rest[..end], rest[end + 1..].trim())
+        } else {
+            (rest, "")
+        }
+    } else if let Some(sp) = trimmed.find(' ') {
+        (&trimmed[..sp], trimmed[sp + 1..].trim())
+    } else {
+        (trimmed, "")
+    };
+    let ew = to_wide_z(exe);
+    let aw = to_wide_z(args);
+    let params = if args.is_empty() { PCWSTR::null() } else { pcw(&aw) };
+    let r = unsafe { ShellExecuteW(Some(hwnd), PCWSTR::null(), pcw(&ew), params, PCWSTR::null(), SW_SHOWNORMAL) };
+    if r.0 as usize <= 32 {
+        let cw = to_wide_z(&format!("/C {trimmed}"));
+        unsafe {
+            ShellExecuteW(Some(hwnd), PCWSTR::null(), windows::core::w!("cmd.exe"), pcw(&cw), PCWSTR::null(), SW_HIDE);
+        }
     }
 }
 
@@ -810,6 +1204,62 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
+        WM_SCAN_DEV => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let payload = st.dev_out.lock().ok().and_then(|mut g| g.take());
+                    if let Some((gen, items)) = payload {
+                        if gen == st.dev_gen {
+                            st.dev_targets = items;
+                            st.dev_scanning = false;
+                            st.scroll = 0.0;
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_SCAN_APPS => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    let payload = st.apps_out.lock().ok().and_then(|mut g| g.take());
+                    if let Some((gen, items)) = payload {
+                        if gen == st.apps_gen {
+                            st.apps = items;
+                            st.apps_scanning = false;
+                            st.scroll = 0.0;
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CLEAN_DEV_DONE => {
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.cleaning = false;
+                    let rep = st.clean_out.lock().ok().and_then(|mut g| g.take());
+                    if let Some(r) = rep {
+                        let prefix = if r.dry_run { "Dry run complete: would free" } else { "Freed" };
+                        let skip = if r.skipped_files > 0 { format!(" ({} in-use skipped)", r.skipped_files) } else { String::new() };
+                        st.status = format!("{prefix} {} ({} items){skip}", scan::fmt_bytes(r.freed_bytes), r.deleted_files);
+                    }
+                    st.drives = scan::list_drives();
+                    if st.drive_idx >= st.drives.len() {
+                        st.drive_idx = 0;
+                    }
+                    if !st.dry_run {
+                        let said = std::mem::take(&mut st.status);
+                        st.start_dev_scan(true);
+                        st.status = said;
+                    }
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
         WM_CLEAN_DONE => {
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
@@ -893,6 +1343,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let mut open_path: Option<PathBuf> = None;
             let mut reveal: Option<PathBuf> = None;
             let mut pick = false;
+            let mut pick_dev = false;
+            let mut uninstall_req: Option<(String, String)> = None;
             let mut save = None;
             let mut rights: Option<String> = None;
             let mut ask = None;
@@ -912,14 +1364,48 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         Hit::Tab(t) => {
                             st.tab = t;
                             st.scroll = 0.0;
-                            if t == Tab::Map {
-                                st.start_map(false);
+                            st.status.clear();
+                            match t {
+                                Tab::Map => st.start_map(false),
+                                Tab::Developer => st.start_dev_scan(false),
+                                Tab::Apps => st.start_apps_scan(false),
+                                _ => {}
                             }
                         }
                         Hit::Row(i) => {
                             if let Some(cat) = st.cats.get_mut(i) {
                                 cat.checked = !cat.checked;
                                 st.status.clear();
+                            }
+                        }
+                        Hit::DevRow(i) => {
+                            if let Some(t) = st.dev_targets.get_mut(i) {
+                                t.checked = !t.checked;
+                                st.status.clear();
+                            }
+                        }
+                        Hit::DevOpen(i) => {
+                            open_path = st.dev_targets.get(i).map(|t| t.path.clone());
+                        }
+                        Hit::DevPickRoot => pick_dev = true,
+                        Hit::DevSelectStale => {
+                            for t in &mut st.dev_targets {
+                                t.checked = !t.active_project && t.age_days >= 14;
+                            }
+                            st.status.clear();
+                        }
+                        Hit::DevSelectNone => {
+                            for t in &mut st.dev_targets {
+                                t.checked = false;
+                            }
+                            st.status.clear();
+                        }
+                        Hit::AppOpen(i) => {
+                            open_path = st.apps.get(i).and_then(|a| a.location.clone());
+                        }
+                        Hit::AppUninstall(i) => {
+                            if let Some(app) = st.apps.get(i) {
+                                uninstall_req = Some((app.name.clone(), app.uninstall_cmd.clone()));
                             }
                         }
                         Hit::OpenBucket(i) => {
@@ -938,6 +1424,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             st.status.clear();
                         }
                         Hit::Rescan if st.tab == Tab::Map => st.start_map(true),
+                        Hit::Rescan if st.tab == Tab::Developer => st.start_dev_scan(true),
+                        Hit::Rescan if st.tab == Tab::Apps => st.start_apps_scan(true),
                         h @ (Hit::MapBox(_) | Hit::MapUp | Hit::MapShow) => st.map_click(h),
                         Hit::DiskPick => pick = true,
                         Hit::DiskSave => save = st.disk_table(),
@@ -945,20 +1433,28 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         h @ (Hit::DiskView(_) | Hit::DiskRow(_) | Hit::DiskClear | Hit::TwinMark(_) | Hit::TwinsExtra | Hit::TwinsNone) => reveal = st.disk_click(h),
                         Hit::Rescan => st.start_scan(),
                         // Some places belong to Windows: this window goes on as administrator.
-                        Hit::CleanBtn if st.sandbox.is_none() && st.cats.iter().any(|c| c.checked && c.needs_admin && c.files > 0) && !crate::taskmgr::actions::is_admin() => {
+                        Hit::CleanBtn if st.tab == Tab::Cleanup && st.sandbox.is_none() && st.cats.iter().any(|c| c.checked && c.needs_admin && c.files > 0) && !crate::taskmgr::actions::is_admin() => {
                             let ids: Vec<&str> = st.cats.iter().filter(|c| c.checked).map(|c| c.id).collect();
                             let drive = st.drives.get(st.drive_idx).map_or("C", |d| &d.root[..1]);
                             rights = Some(format!("--drive={drive} --select={}", ids.join(",")));
                         }
                         Hit::CleanBtn => {
+                            st.confirm_dev = st.tab == Tab::Developer;
                             st.confirm_open = true;
                             st.hover = Hit::None;
                         }
                         Hit::ConfirmCancel => {
                             st.confirm_open = false;
+                            st.confirm_dev = false;
                             st.hover = Hit::None;
                         }
-                        Hit::ConfirmDelete => st.start_clean(),
+                        Hit::ConfirmDelete => {
+                            if st.confirm_dev {
+                                st.start_dev_clean();
+                            } else {
+                                st.start_clean();
+                            }
+                        }
                         Hit::None => {}
                     }
                     let _ = InvalidateRect(Some(h), None, false);
@@ -999,6 +1495,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let (a, b) = (to_wide_z(&crate::lang::tr("The file could not be written")), to_wide_z(&crate::lang::tr("Disk Cleanup")));
                         let _ = crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OK);
                     }
+                }
+            }
+            if pick_dev {
+                if let Some(p) = crate::aether_settings::model::proc_ctrl::pick_folder(&crate::lang::tr("Choose a developer folder"), "") {
+                    STATE.with(|c| {
+                        if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                            st.dev_root = Some(p.into());
+                            st.start_dev_scan(true);
+                            let _ = InvalidateRect(Some(h), None, false);
+                        }
+                    });
+                }
+            }
+            if let Some((app_name, cmd)) = uninstall_req {
+                let q = crate::lang::tr("Run the uninstaller for {}?").replace("{}", &app_name);
+                let (a, b) = (to_wide_z(&q), to_wide_z(&crate::lang::tr("Applications")));
+                if crate::lang::MessageBoxW(Some(h), pcw(&a), pcw(&b), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    launch_uninstall(h, &cmd);
                 }
             }
             if pick {
@@ -1049,7 +1563,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 STATE.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         if !st.confirm_open {
-                            st.start_scan();
+                            match st.tab {
+                                Tab::Developer => st.start_dev_scan(true),
+                                Tab::Apps => st.start_apps_scan(true),
+                                Tab::Map => st.start_map(true),
+                                _ => st.start_scan(),
+                            }
                             let _ = InvalidateRect(Some(h), None, false);
                         }
                     }
@@ -1087,6 +1606,10 @@ pub fn run() -> i32 {
         let a = &args[ai];
         if a.eq_ignore_ascii_case("--tab=storage") {
             start_tab = Tab::Storage;
+        } else if a.eq_ignore_ascii_case("--tab=developer") {
+            start_tab = Tab::Developer;
+        } else if a.eq_ignore_ascii_case("--tab=apps") {
+            start_tab = Tab::Apps;
         } else if a.eq_ignore_ascii_case("--dry-run") {
             dry_run = true;
         } else if let Some(sb) = a.strip_prefix("--sandbox=") {
@@ -1191,6 +1714,7 @@ pub fn run() -> i32 {
         scanning: false,
         cleaning: false,
         confirm_open: false,
+        confirm_dev: false,
         select,
         status: String::new(),
         scroll: 0.0,
@@ -1202,6 +1726,17 @@ pub fn run() -> i32 {
         cats_out: Arc::new(Mutex::new(None)),
         storage_out: Arc::new(Mutex::new(None)),
         clean_out: Arc::new(Mutex::new(None)),
+        dev_targets: Vec::new(),
+        dev_root: None,
+        dev_loaded: false,
+        dev_scanning: false,
+        dev_gen: 0,
+        dev_out: Arc::new(Mutex::new(None)),
+        apps: Vec::new(),
+        apps_loaded: false,
+        apps_scanning: false,
+        apps_gen: 0,
+        apps_out: Arc::new(Mutex::new(None)),
         map: None,
         map_drive: None,
         map_way: Vec::new(),
@@ -1220,6 +1755,11 @@ pub fn run() -> i32 {
         msg_settings: settings_msg(),
     });
     st.start_scan();
+    if start_tab == Tab::Developer {
+        st.start_dev_scan(false);
+    } else if start_tab == Tab::Apps {
+        st.start_apps_scan(false);
+    }
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
     crate::app_frame::follow_title(hwnd, "Disk Cleanup");
