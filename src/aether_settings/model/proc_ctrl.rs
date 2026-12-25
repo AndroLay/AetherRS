@@ -482,7 +482,7 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
         Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,

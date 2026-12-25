@@ -629,6 +629,92 @@ impl App {
                 let ok = !said.starts_with("Cancelled") && !said.starts_with("Administrator permission was");
                 self.set_status(said, ok);
             }
+            model::Act::PickDefaultTerminal => {
+                let list = crate::terminal_shell::detect_all();
+                let cur = crate::terminal_shell::selected_external_id();
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                let auto_w = crate::wide::to_wide_z(&crate::lang::tr("Automatic"));
+                let auto_f = if cur.is_empty() { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let _ = unsafe { crate::lang::AppendMenuW(menu, auto_f, 1, crate::wide::pcw(&auto_w)) };
+                for (i, t) in list.iter().enumerate() {
+                    let w = crate::wide::to_wide_z(&t.label);
+                    let f = if cur.eq_ignore_ascii_case(&t.id) { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let _ = unsafe { AppendMenuW(menu, f, 2 + i, crate::wide::pcw(&w)) };
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe {
+                    TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None)
+                };
+                let _ = unsafe { DestroyMenu(menu) };
+                if cmd.0 == 1 {
+                    let _ = self.store.set("files", "ext_terminal", None);
+                    self.changed(&format!("Default terminal: {}", crate::terminal_shell::selected_external_label()));
+                } else if cmd.0 >= 2 {
+                    if let Some(t) = list.get((cmd.0 - 2) as usize) {
+                        let _ = self.store.set("files", "ext_terminal", Some(&t.id));
+                        self.changed(&format!("Default terminal: {}", t.label));
+                    }
+                }
+            }
+            model::Act::AddCustomTerminal => {
+                if let Some(exe) = model::pick_program(self.h) {
+                    let def_name = std::path::Path::new(&exe)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Custom Terminal")
+                        .to_string();
+                    if let Some(name) = crate::app_frame::prompt_text(
+                        self.h,
+                        "Add custom terminal",
+                        "Display name for this terminal:",
+                        &def_name,
+                    ) {
+                        let args = crate::app_frame::prompt_text(
+                            self.h,
+                            "Terminal arguments (optional)",
+                            "Optional startup arguments (use {dir} for the folder path):",
+                            "",
+                        )
+                        .unwrap_or_default();
+                        match crate::terminal_shell::add_custom_terminal(&name, &exe, &args) {
+                            Ok(id) => {
+                                let _ = self.store.set("files", "ext_terminal", Some(&id));
+                                self.changed(&format!("Default terminal: {}", name.trim()));
+                            }
+                            Err(e) => self.set_status(e, false),
+                        }
+                    }
+                }
+            }
+            model::Act::RemoveCustomTerminal => {
+                let custom = crate::terminal_shell::load_custom_terminals();
+                if custom.is_empty() {
+                    self.set_status("No custom terminals have been added yet.".into(), false);
+                    return;
+                }
+                let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                for (i, t) in custom.iter().enumerate() {
+                    let w = crate::wide::to_wide_z(&t.label);
+                    let _ = unsafe { AppendMenuW(menu, MF_STRING, 1 + i, crate::wide::pcw(&w)) };
+                }
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let cmd = unsafe {
+                    TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None)
+                };
+                let _ = unsafe { DestroyMenu(menu) };
+                if cmd.0 >= 1 {
+                    if let Some(t) = custom.get((cmd.0 - 1) as usize) {
+                        if crate::terminal_shell::remove_custom_terminal(&t.label) {
+                            if crate::terminal_shell::selected_external_id().eq_ignore_ascii_case(&t.id) {
+                                let _ = self.store.set("files", "ext_terminal", None);
+                            }
+                            self.changed(&format!("Removed custom terminal: {}", t.label));
+                        }
+                    }
+                }
+            }
             _ => {
                 let now = self.store.get("shell", "accent").unwrap_or_default();
                 if let Some(c) = model::pick_color(self.h, &now) {
@@ -1143,7 +1229,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal)) => return self.own(*a),
                     Kind::Keys => {
                         // The next keys pressed are the shortcut (`key`). A second click gives up.
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };

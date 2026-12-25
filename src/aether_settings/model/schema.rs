@@ -366,6 +366,12 @@ pub enum Act {
     AddMiniPaper(&'static str),
     /// Opt-in UAC action to redirect or restore Ctrl+Shift+Esc Task Manager via Windows IFEO.
     TaskMgrIfeo,
+    /// Pick the default external terminal app from all detected terminals, WT profiles, and custom entries.
+    PickDefaultTerminal,
+    /// Register a custom terminal executable (.exe) and optional startup args.
+    AddCustomTerminal,
+    /// Remove a previously added custom terminal entry.
+    RemoveCustomTerminal,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -449,41 +455,27 @@ pub struct Page {
     pub items: Vec<Item>,
 }
 
-const FILE_TERMINAL_OPTS: &[(&str, &str)] = &[
-    ("", "Automatic"),
-    ("powershell", "Windows PowerShell"),
-    ("cmd", "CMD"),
-];
-const FILE_TERMINAL_OPTS_WITH_PWSH: &[(&str, &str)] = &[
-    ("", "Automatic"),
-    ("pwsh", "PowerShell 7"),
-    ("powershell", "Windows PowerShell"),
-    ("cmd", "CMD"),
-];
-const FILE_TERMINAL_OPTS_WITH_NU: &[(&str, &str)] = &[
-    ("", "Automatic"),
-    ("nu", "Nushell"),
-    ("powershell", "Windows PowerShell"),
-    ("cmd", "CMD"),
-];
-const FILE_TERMINAL_OPTS_WITH_NU_AND_PWSH: &[(&str, &str)] = &[
-    ("", "Automatic"),
-    ("nu", "Nushell"),
-    ("pwsh", "PowerShell 7"),
-    ("powershell", "Windows PowerShell"),
-    ("cmd", "CMD"),
-];
-
 fn file_terminal_opts() -> &'static [(&'static str, &'static str)] {
-    match (
-        crate::terminal_shell::nushell_path().is_some(),
-        crate::terminal_shell::find_program("pwsh.exe").is_some(),
-    ) {
-        (true, true) => FILE_TERMINAL_OPTS_WITH_NU_AND_PWSH,
-        (true, false) => FILE_TERMINAL_OPTS_WITH_NU,
-        (false, true) => FILE_TERMINAL_OPTS_WITH_PWSH,
-        (false, false) => FILE_TERMINAL_OPTS,
-    }
+    static OPTS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    OPTS.get_or_init(|| {
+        let mut v = vec![("", "Automatic")];
+        if crate::terminal_shell::nushell_path().is_some() {
+            v.push(("nu", "Nushell"));
+        }
+        if crate::terminal_shell::pwsh_path().is_some() {
+            v.push(("pwsh", "PowerShell 7"));
+        }
+        v.push(("powershell", "Windows PowerShell"));
+        v.push(("cmd", "CMD"));
+        if crate::terminal_shell::git_bash_path().is_some() {
+            v.push(("gitbash", "Git Bash"));
+        }
+        if crate::terminal_shell::wsl_path().is_some() {
+            v.push(("wsl", "WSL"));
+        }
+        v
+    })
+    .as_slice()
 }
 
 fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, kind: Kind) -> Item {
@@ -1114,8 +1106,17 @@ fn all_pages() -> Vec<Page> {
                     .req("files", "own", "1", "1"),
                 item("files", "terminal", "Built-in terminal", "The shell that opens with F4", Kind::Choice { def: "", opts: file_terminal_opts() })
                     .i('\u{E756}')
-                    .g("Features")
+                    .g("Terminal")
                     .req("files", "own", "1", "1"),
+                act(Act::PickDefaultTerminal, "Default terminal app", "Choose which installed terminal opens from File Explorer, Desktop, and Win+X")
+                    .i('\u{E756}')
+                    .g("Terminal"),
+                act(Act::AddCustomTerminal, "Add custom terminal", "Register any terminal executable with optional startup arguments")
+                    .i('\u{E710}')
+                    .g("Terminal"),
+                act(Act::RemoveCustomTerminal, "Remove custom terminal", "Remove a previously added custom terminal")
+                    .i('\u{E74D}')
+                    .g("Terminal"),
             ],
         },
         Page {

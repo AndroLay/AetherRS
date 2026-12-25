@@ -885,51 +885,14 @@ fn shell_command() -> String {
                     if k.trim().eq_ignore_ascii_case("terminal") {
                         let v = v.trim();
                         if !v.is_empty() {
-                            if v.eq_ignore_ascii_case("nu") || v.eq_ignore_ascii_case("nu.exe") {
-                                return nushell_command();
-                            }
-                            if v.eq_ignore_ascii_case("pwsh") || v.eq_ignore_ascii_case("pwsh.exe") {
-                                return crate::terminal_shell::find_program("pwsh.exe")
-                                    .map(|path| format!("\"{}\" -NoLogo", path))
-                                    .unwrap_or_else(windows_shell_command);
-                            }
-                            if v.eq_ignore_ascii_case("powershell") || v.eq_ignore_ascii_case("powershell.exe") {
-                                return if crate::terminal_shell::find_program("powershell.exe").is_some() {
-                                    "powershell.exe -NoLogo".to_string()
-                                } else {
-                                    crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string())
-                                };
-                            }
-                            if v.eq_ignore_ascii_case("cmd") || v.eq_ignore_ascii_case("cmd.exe") {
-                                return crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string());
-                            }
-                            return v.to_string();
+                            return crate::terminal_shell::resolve_conpty_shell(v);
                         }
                     }
                 }
             }
         }
     }
-    // Default: native Windows shells only (pwsh, then Windows PowerShell, then CMD).
-    // Nushell is used only when chosen explicitly with `[files] terminal=nu`.
-    windows_shell_command()
-}
-
-fn windows_shell_command() -> String {
-    if let Some(path) = crate::terminal_shell::find_program("pwsh.exe") {
-        return format!("\"{}\" -NoLogo", path);
-    }
-    if crate::terminal_shell::find_program("powershell.exe").is_some() {
-        return "powershell.exe -NoLogo".to_string();
-    }
-    crate::terminal_shell::find_program("cmd.exe").unwrap_or_else(|| "cmd.exe".to_string())
-}
-
-/// Resolve an explicit or automatic Nushell choice, including the default per-user WinGet path.
-fn nushell_command() -> String {
-    crate::terminal_shell::nushell_path()
-        .map(|path| format!("\"{}\"", path))
-        .unwrap_or_else(windows_shell_command)
+    crate::terminal_shell::resolve_conpty_shell("")
 }
 
 /// Decode %XX in a file:// URL (UTF-8).
@@ -999,6 +962,10 @@ fn kind_of(cmd: &str) -> u8 {
         1
     } else if l.contains("nu.exe") || l.ends_with("nu\"") || l.ends_with("nu") {
         3
+    } else if l.contains("bash.exe") {
+        4
+    } else if l.contains("wsl.exe") {
+        5
     } else {
         2
     }
@@ -1009,13 +976,19 @@ fn shell_pills() -> Vec<(&'static str, &'static str, u8)> {
     if crate::terminal_shell::nushell_path().is_some() {
         out.push(("nu", "Nushell", 3));
     }
-    if crate::terminal_shell::find_program("pwsh.exe").is_some() {
+    if crate::terminal_shell::pwsh_path().is_some() {
         out.push(("pwsh", "PowerShell 7", 0));
     }
     if crate::terminal_shell::find_program("powershell.exe").is_some() {
         out.push(("powershell", "PowerShell", 0));
     }
     out.push(("cmd", "CMD", 1));
+    if crate::terminal_shell::git_bash_path().is_some() {
+        out.push(("gitbash", "Git Bash", 4));
+    }
+    if crate::terminal_shell::wsl_path().is_some() {
+        out.push(("wsl", "WSL", 5));
+    }
     out
 }
 
@@ -1281,6 +1254,26 @@ pub(crate) fn term_sync(h: HWND, path: &str) {
             0 => format!("\x1bSet-Location -LiteralPath '{}'\r", path.replace('\'', "''")),
             1 => format!("\x1bcd /d \"{}\"\r", path),
             3 => format!("\x15cd \"{}\"\r", path.replace('\\', "\\\\").replace('"', "\\\"")),
+            4 => {
+                // Git Bash MSYS path: C:\Users\... -> /c/Users/...
+                let posix = if path.len() >= 2 && path.as_bytes()[1] == b':' {
+                    let drv = path.as_bytes()[0].to_ascii_lowercase() as char;
+                    format!("/{drv}{}", path[2..].replace('\\', "/"))
+                } else {
+                    path.replace('\\', "/")
+                };
+                format!("\x15cd '{}'\r", posix.replace('\'', "'\\''"))
+            }
+            5 => {
+                // WSL path: C:\Users\... -> /mnt/c/Users/...
+                let wsl_p = if path.len() >= 2 && path.as_bytes()[1] == b':' {
+                    let drv = path.as_bytes()[0].to_ascii_lowercase() as char;
+                    format!("/mnt/{drv}{}", path[2..].replace('\\', "/"))
+                } else {
+                    path.replace('\\', "/")
+                };
+                format!("\x15cd '{}'\r", wsl_p.replace('\'', "'\\''"))
+            }
             _ => format!("\x15cd \"{}\"\r", path.replace('"', "\\\"")),
         };
         t.view = 0;
@@ -1360,10 +1353,10 @@ fn paint(t: &mut Term, dc: HDC) {
                 let legacy = shell_command().to_ascii_lowercase().contains("powershell.exe");
                 let active = match kind {
                     0 if t.cmd_kind == 0 => {
-                        let core = crate::terminal_shell::find_program("pwsh.exe").is_some() && !legacy;
+                        let core = crate::terminal_shell::pwsh_path().is_some() && !legacy;
                         ((*id == "pwsh") == core && !legacy) || (*id == "powershell" && legacy)
                     }
-                    1 | 3 => t.cmd_kind == *kind,
+                    1 | 3 | 4 | 5 => t.cmd_kind == *kind,
                     _ => false,
                 };
                 let r = RECT { left: px, top: d(4), right: px + pw, bottom: hdr - d(4) };

@@ -43,9 +43,9 @@ fn winx_open(file: &str, verb: Option<&str>) -> isize {
     unsafe { ShellExecuteW(None, vp, pcw(&f), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize }
 }
 
-/// Only wt.exe. Without it this item opens nothing; the shell doesn't start PowerShell.
+/// Open the user's configured default terminal (with UAC elevation when `verb == Some("runas")`).
 fn winx_terminal(verb: Option<&str>) {
-    let _ = winx_open("wt.exe", verb);
+    let _ = crate::terminal_shell::open_external(None, "", verb == Some("runas"));
 }
 
 /// `WinXRun`.

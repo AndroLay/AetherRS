@@ -1411,16 +1411,7 @@ fn open_desktop_terminal() {
             .unwrap_or_default()
     };
     let dir_arg = if desktop_dir.is_empty() { ".".to_string() } else { desktop_dir };
-    if std::process::Command::new("wt.exe")
-        .args(["-d", &dir_arg])
-        .spawn()
-        .is_ok()
-    {
-        return;
-    }
-    let _ = std::process::Command::new("powershell.exe")
-        .args(["-NoExit", "-Command", &format!("Set-Location -LiteralPath '{}'", dir_arg.replace('\'', "''"))])
-        .spawn();
+    let _ = crate::terminal_shell::open_external(None, &dir_arg, false);
 }
 
 /// Public helpers consumed by `desk_menu_ui` (Windows 11 Fluent Desktop Context Menu).

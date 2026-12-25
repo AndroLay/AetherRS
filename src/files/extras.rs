@@ -787,22 +787,10 @@ pub(crate) fn copy_path(w: &mut FmWin) {
     }
 }
 
-/// "Open in Terminal": Windows Terminal when available, otherwise PowerShell, in the active folder.
+/// "Open in Terminal": launches the user's configured default terminal in the active folder.
 pub(crate) fn open_external_terminal(w: &mut FmWin) {
     let dir = cur_path(w);
-    let dirw = to_wide_z(&dir);
-    let dir_p = if dir.is_empty() { PCWSTR::null() } else { pcw(&dirw) };
-    let open = to_wide_z("open");
-    let wt = to_wide_z("wt.exe");
-    let args = to_wide_z(&if dir.is_empty() { String::new() } else { format!("-d \"{}\"", dir) });
-    let r = unsafe { ShellExecuteW(Some(w.h), pcw(&open), pcw(&wt), pcw(&args), dir_p, SW_SHOWNORMAL) };
-    if (r.0 as isize) > 32 {
-        return;
-    }
-    let ps = to_wide_z("powershell.exe");
-    let none = to_wide_z("-NoLogo");
-    let r = unsafe { ShellExecuteW(Some(w.h), pcw(&open), pcw(&ps), pcw(&none), dir_p, SW_SHOWNORMAL) };
-    if (r.0 as isize) <= 32 {
+    if !crate::terminal_shell::open_external(Some(w.h), &dir, false) {
         fm_status(w, "The terminal could not be opened", true);
     }
 }
