@@ -136,6 +136,26 @@ impl App {
             return Next::None;
         }
         if !self.editing() {
+            if self.view == crate::notepad::app::View::Preview {
+                let step = px(self.dpi, 48);
+                let page = (self.geo.preview.h() - step).max(step);
+                let max = self.pcache.as_ref().map_or(0, |c| (c.layout.h - self.geo.preview.h()).max(0));
+                if let Some(d) = self.doc_mut() {
+                    let next = match vk {
+                        0x26 => (d.pscroll - step).clamp(0, max),
+                        0x28 => (d.pscroll + step).clamp(0, max),
+                        0x21 => (d.pscroll - page).clamp(0, max),
+                        0x22 => (d.pscroll + page).clamp(0, max),
+                        0x24 => 0,
+                        0x23 => max,
+                        _ => return Next::None,
+                    };
+                    if next != d.pscroll {
+                        d.pscroll = next;
+                        self.inval();
+                    }
+                }
+            }
             return Next::None;
         }
         match vk {
@@ -257,11 +277,58 @@ impl App {
         out
     }
 
+    /// Runs `f` with a canvas and mutable access to the active document (for scrolling outside paint).
+    fn with_editor_mut<T>(&mut self, f: impl FnOnce(&Canvas, &editor::Metrics, &mut crate::notepad::doc::Doc) -> T) -> Option<T> {
+        let dc = unsafe { GetDC(self.hwnd) };
+        let dpi = self.dpi;
+        let zd = self.zdpi();
+        let out = {
+            let mut cx = Ctx { cv: Canvas::new(dc), th: &self.th, dpi: zd, fonts: &mut self.fonts, hits: Vec::new() };
+            let font = cx.font(&self.cfg.font, self.cfg.font_size, 400, false);
+            match self.tabs.get_mut(self.active) {
+                Some(crate::notepad::app::Tab::Doc(d)) => {
+                    let m = editor::metrics(&cx.cv, font, px(dpi, self.cfg.pad), editor::Layout::from_cfg(&self.cfg));
+                    Some(f(&cx.cv, &m, d))
+                }
+                _ => None,
+            }
+        };
+        unsafe { ReleaseDC(self.hwnd, dc) };
+        out
+    }
+
+    fn drag_scroll_ed(&mut self, y: i32) {
+        let Some(sb) = self.scroll_ed else { return };
+        let target = sb.pos_for_drag(y, self.scroll_grab);
+        let r = self.geo.editor;
+        self.with_editor_mut(|cv, m, d| editor::set_scroll_pos(cv, d, m, r, target));
+        self.follow = false;
+        self.inval();
+    }
+
+    fn drag_scroll_pv(&mut self, y: i32) {
+        let Some(sb) = self.scroll_pv else { return };
+        let target = sb.pos_for_drag(y, self.scroll_grab).clamp(0, sb.max);
+        if let Some(d) = self.doc_mut() {
+            d.pscroll = target;
+        }
+        self.follow = false;
+        self.inval();
+    }
+
     /// The caret goes `n` lines up or down as they are on the screen, also through one line that is wrapped.
     fn step_lines(&mut self, up: bool, n: usize, shift: bool) {
         let r = self.geo.editor;
-        let goal = self.goal_x.filter(|(p, _)| self.doc().is_some_and(|d| d.buf.cur == *p)).map(|(_, x)| x);
+        let before = self.doc().map(|d| (d.buf.cur, d.buf.sel().is_some()));
+        let goal = self.goal_x.filter(|(p, _)| before.is_some_and(|(cur, _)| cur == *p)).map(|(_, x)| x);
         if let Some((p, x)) = self.with_editor(|(cv, m, d)| editor::step(cv, d, m, r, up, n, goal)) {
+            if let Some((cur, had_sel)) = before {
+                // At the very top or bottom visual line with no selection to collapse: stay still without jumping.
+                if p == cur && (shift || !had_sel) {
+                    self.goal_x = Some((p, x));
+                    return;
+                }
+            }
             self.apply(|b| b.move_to(p, shift));
             self.goal_x = Some((p, x));
         }
@@ -346,6 +413,32 @@ impl App {
                 self.drag = Drag::Divider;
                 unsafe { SetCapture(self.hwnd) };
             }
+            Some(Hit::VScroll) => {
+                if let Some(sb) = self.scroll_ed {
+                    if sb.thumb.has(x, y) {
+                        self.scroll_grab = y - sb.thumb.t;
+                    } else {
+                        self.scroll_grab = sb.thumb.h() / 2;
+                        self.drag_scroll_ed(y);
+                    }
+                    self.drag = Drag::VScroll;
+                    unsafe { SetCapture(self.hwnd) };
+                    self.inval();
+                }
+            }
+            Some(Hit::PScroll) => {
+                if let Some(sb) = self.scroll_pv {
+                    if sb.thumb.has(x, y) {
+                        self.scroll_grab = y - sb.thumb.t;
+                    } else {
+                        self.scroll_grab = sb.thumb.h() / 2;
+                        self.drag_scroll_pv(y);
+                    }
+                    self.drag = Drag::PScroll;
+                    unsafe { SetCapture(self.hwnd) };
+                    self.inval();
+                }
+            }
             Some(Hit::Editor) => {
                 self.pill_focus = false;
                 if let Some(p) = self.pos_at(x, y) {
@@ -407,6 +500,8 @@ impl App {
                     self.inval();
                 }
             }
+            Drag::VScroll => self.drag_scroll_ed(y),
+            Drag::PScroll => self.drag_scroll_pv(y),
             Drag::None => {}
         }
     }
@@ -414,12 +509,16 @@ impl App {
     /// WM_LBUTTONUP.
     pub fn click_up(&mut self, x: i32, y: i32) -> Next {
         if self.drag != Drag::None {
+            let was = self.drag;
             self.drag_to(x, y);
-            if self.drag == Drag::Pad {
+            if was == Drag::Pad {
                 config::set("editor", "padding", &self.cfg.pad.to_string());
             }
             self.drag = Drag::None;
             unsafe { ReleaseCapture() };
+            if matches!(was, Drag::VScroll | Drag::PScroll) {
+                self.inval();
+            }
         }
         Next::None
     }
@@ -440,9 +539,8 @@ impl App {
         self.set_hover(None);
     }
 
-    /// WM_MOUSEWHEEL. `x`, `y` are client coordinates; `delta` is a multiple of 120. `ctrl` = MK_CONTROL of the wheel
-    /// message (the state when it was made).
-    pub fn wheel(&mut self, x: i32, y: i32, delta: i32, ctrl: bool) {
+    /// WM_MOUSEWHEEL. `x`, `y` are client coordinates; `delta` is a multiple of 120 (or smaller on precision touchpads).
+    pub fn wheel(&mut self, x: i32, y: i32, delta: i32, ctrl: bool, shift: bool) {
         // Settings is open: the wheel scrolls its list, it doesn't zoom or scroll the editor.
         if self.settings_open {
             self.settings_wheel(delta);
@@ -461,17 +559,44 @@ impl App {
         }
         let g = self.geo;
         let dpi = self.dpi;
-        let Some(d) = self.doc_mut() else { return };
         if g.preview.has(x, y) {
-            d.pscroll = (d.pscroll - delta * px(dpi, 48) / 120).max(0);
-        } else if g.editor.has(x, y) {
-            let n = (delta / 40) as isize; // 3 lines per notch
-            let max = d.buf.lines.len().saturating_sub(1) as isize;
-            d.top = (d.top as isize - n).clamp(0, max) as usize;
-            d.top_seg = 0;
-        } else {
+            let max = self.pcache.as_ref().map_or(i32::MAX, |c| (c.layout.h - g.preview.h()).max(0));
+            let Some(d) = self.doc_mut() else { return };
+            d.pscroll = (d.pscroll - delta * px(dpi, 48) / 120).clamp(0, max);
+            self.follow = false;
+            self.inval();
             return;
         }
-        self.inval();
+        if g.editor.has(x, y) {
+            if shift && !self.cfg.wrap {
+                self.hwheel(x, y, -delta);
+                return;
+            }
+            if delta == 0 {
+                return;
+            }
+            // 3 visual lines per notch; small touchpad deltas still advance at least 1 line.
+            let lines = {
+                let scaled = (delta * 3) / 120;
+                if scaled == 0 { delta.signum() } else { scaled }
+            };
+            self.with_editor_mut(|cv, m, d| editor::scroll_by(cv, d, m, g.editor, -lines));
+            self.follow = false;
+            self.inval();
+        }
+    }
+
+    /// WM_MOUSEHWHEEL (and Shift+wheel when wrap is off): scroll sideways in the editor.
+    pub fn hwheel(&mut self, x: i32, y: i32, delta: i32) {
+        if self.settings_open || self.diff.is_some() || self.cfg.wrap || delta == 0 || !self.geo.editor.has(x, y) {
+            return;
+        }
+        let step = (delta * px(self.dpi, 48) / 120).clamp(-400, 400);
+        let step = if step == 0 { delta.signum() * px(self.dpi, 16) } else { step };
+        if let Some(d) = self.doc_mut() {
+            d.xscroll = (d.xscroll + step).max(0);
+            self.follow = false;
+            self.inval();
+        }
     }
 }

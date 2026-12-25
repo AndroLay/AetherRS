@@ -82,6 +82,10 @@ pub enum Hit {
     Editor,
     Divider,
     Preview,
+    /// Editor vertical scrollbar track and thumb.
+    VScroll,
+    /// Preview vertical scrollbar track and thumb.
+    PScroll,
     /// A checkbox in the preview; holds the task's index in the document.
     Task(usize),
     Welcome(u8),

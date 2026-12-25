@@ -71,6 +71,10 @@ pub enum Drag {
     Pad,
     /// The active tab, to another place.
     Tab,
+    /// Editor vertical scrollbar thumb.
+    VScroll,
+    /// Preview vertical scrollbar thumb.
+    PScroll,
 }
 
 /// Cached preview layout. Key: buffer version, pane width, style generation.
@@ -103,6 +107,12 @@ pub struct App {
     pub hits: Vec<(R, Hit)>,
     pub hover: Option<Hit>,
     pub drag: Drag,
+    /// Last painted editor scrollbar geometry (for thumb/track hit testing and dragging).
+    pub scroll_ed: Option<crate::notepad::editor::ScrollBar>,
+    /// Last painted preview scrollbar geometry.
+    pub scroll_pv: Option<crate::notepad::editor::ScrollBar>,
+    /// Pointer Y offset inside the thumb when a scrollbar drag starts.
+    pub scroll_grab: i32,
     /// After Up or Down: where the caret is, and the x it keeps to.
     pub goal_x: Option<(aether_text::buffer::Pos, i32)>,
     /// The chosen section of Settings.
@@ -176,6 +186,9 @@ impl App {
             hits: Vec::new(),
             hover: None,
             drag: Drag::None,
+            scroll_ed: None,
+            scroll_pv: None,
+            scroll_grab: 0,
             goal_x: None,
             nav: 0,
             settings_open: false,

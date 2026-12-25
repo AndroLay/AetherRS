@@ -102,6 +102,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 if a.drag == Drag::Divider {
                     return IDC_SIZEWE;
                 }
+                if matches!(a.drag, Drag::VScroll | Drag::PScroll) {
+                    return IDC_ARROW;
+                }
                 match hit_at(&a.hits, x, y) {
                     Some(Hit::Divider) => IDC_SIZEWE,
                     Some(Hit::Editor | Hit::Find(6) | Hit::Find(7)) => IDC_IBEAM,
@@ -182,7 +185,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             0
         }
         WM_CAPTURECHANGED => {
-            with(hwnd, |a| a.drag = Drag::None);
+            with(hwnd, |a| {
+                let was = std::mem::replace(&mut a.drag, Drag::None);
+                if matches!(was, Drag::VScroll | Drag::PScroll) {
+                    a.inval();
+                }
+            });
             0
         }
         WM_MOUSEWHEEL => {
@@ -191,7 +199,16 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             ScreenToClient(hwnd, &mut pt);
             let delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as i32;
             let ctrl = wp & 0x0008 != 0; // MK_CONTROL
-            with(hwnd, |a| a.wheel(pt.x, pt.y, delta, ctrl));
+            let shift = wp & 0x0004 != 0; // MK_SHIFT
+            with(hwnd, |a| a.wheel(pt.x, pt.y, delta, ctrl, shift));
+            0
+        }
+        WM_MOUSEHWHEEL => {
+            let (sx, sy) = xy(lp);
+            let mut pt = POINT { x: sx, y: sy };
+            ScreenToClient(hwnd, &mut pt);
+            let delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as i32;
+            with(hwnd, |a| a.hwheel(pt.x, pt.y, delta));
             0
         }
         WM_KEYDOWN => {

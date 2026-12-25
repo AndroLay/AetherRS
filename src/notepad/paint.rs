@@ -59,6 +59,8 @@ impl App {
             chrome::paint_cmd(&mut cx, geo.cmd, geo.cmd.l + px(dpi, 8), &face, &self.cfg.font, base, mode, self.hover, false, self.cfg.line_numbers);
         }
 
+        self.scroll_ed = None;
+        self.scroll_pv = None;
         let mut status = String::from("Ready");
         match self.tabs.get_mut(self.active) {
             Some(Tab::Doc(d)) if pristine(d) => {
@@ -77,6 +79,21 @@ impl App {
                     m.markdown = d.is_markdown();
                     editor::paint(&mut cx, d, &self.find, geo.editor, &m, self.caret_on, self.follow);
                     cx.hit(geo.editor, Hit::Editor);
+                    let (pos, vis, total) = editor::doc_scroll_info(&cx.cv, d, &m, geo.editor);
+                    if let Some(sb) = editor::scrollbar_layout(geo.editor, dpi, pos, vis, total) {
+                        editor::paint_scrollbar(
+                            &cx.cv,
+                            &sb,
+                            dpi,
+                            th.editor_bg,
+                            th.text,
+                            th.accent,
+                            self.hover == Some(Hit::VScroll),
+                            self.drag == crate::notepad::app::Drag::VScroll,
+                        );
+                        cx.hit(sb.track, Hit::VScroll);
+                        self.scroll_ed = Some(sb);
+                    }
                     // Format bar above the selection (not while searching).
                     if !self.find.open {
                         if let Some((a, b)) = d.buf.sel() {
@@ -179,6 +196,22 @@ impl App {
                     for (rr, n) in &task_hits {
                         if rr.meets(&pv) {
                             cx.hit(*rr, Hit::Task(*n));
+                        }
+                    }
+                    if let Some(c) = &self.pcache {
+                        if let Some(sb) = editor::scrollbar_layout(pv, dpi, d.pscroll, pv.h(), c.layout.h) {
+                            editor::paint_scrollbar(
+                                &cx.cv,
+                                &sb,
+                                dpi,
+                                th.pv_bg,
+                                th.pv_fg,
+                                th.accent,
+                                self.hover == Some(Hit::PScroll),
+                                self.drag == crate::notepad::app::Drag::PScroll,
+                            );
+                            cx.hit(sb.track, Hit::PScroll);
+                            self.scroll_pv = Some(sb);
                         }
                     }
                     let dv = geo.divider;

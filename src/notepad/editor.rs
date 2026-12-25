@@ -10,7 +10,7 @@ use aether_text::buffer::Pos;
 use crate::notepad::config::Config;
 use crate::notepad::doc::Doc;
 use aether_text::find::Find;
-use crate::notepad::gfx::{Canvas, Ctx, R};
+use crate::notepad::gfx::{mix, px, Canvas, Ctx, R};
 use crate::notepad::theme::Theme;
 
 /// The editor's display settings from notepad.ini ([editor]).
@@ -169,7 +169,9 @@ fn text_x0(r: R, m: &Metrics, doc: &Doc) -> i32 {
 /// Widest segment (pixels): the text area when wrapping, or `limit` columns when scrolling.
 fn max_w(r: R, m: &Metrics, nlines: usize) -> i32 {
     if m.lay.wrap {
-        (r.w() - 2 * m.pad - gutter(m, nlines)).max(m.sp * 8)
+        // Reserve room on the right so wrapped text stays clear of the vertical scrollbar even at small padding.
+        let right_pad = m.pad.max((m.lh * 3 / 4).max(16));
+        (r.w() - m.pad - right_pad - gutter(m, nlines)).max(m.sp * 8)
     } else {
         (m.sp * m.lay.limit).max(m.sp)
     }
@@ -477,4 +479,138 @@ pub fn pos_at(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, x: i32, y: i32) -> Pos 
     let ax = x - (text_x0(r, m, doc) - sg.x);
     let col = col_at(cv, m, line, ax).clamp(sg.s, sg.e);
     Pos::new(li, col)
+}
+
+/// Geometry and range of a vertical scrollbar painted on the right edge of a pane.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollBar {
+    pub track: R,
+    pub thumb: R,
+    pub pos: i32,
+    pub max: i32,
+    pub vis: i32,
+    pub total: i32,
+}
+
+impl ScrollBar {
+    /// Convert a pointer Y coordinate and grab offset within the thumb into a clamped scroll position.
+    pub fn pos_for_drag(&self, y: i32, grab: i32) -> i32 {
+        let avail = (self.track.h() - self.thumb.h()).max(1);
+        let top = (y - grab - self.track.t).clamp(0, avail);
+        ((top as i64 * self.max as i64 + avail as i64 / 2) / avail as i64) as i32
+    }
+}
+
+/// Compute track and thumb rectangles for a pane. Returns `None` when all content fits on screen.
+pub fn scrollbar_layout(pane: R, dpi: u32, pos: i32, vis: i32, total: i32) -> Option<ScrollBar> {
+    if total <= vis || vis <= 0 || pane.w() <= 0 || pane.h() <= 0 {
+        return None;
+    }
+    let track_w = px(dpi, 14).min(pane.w());
+    let margin = px(dpi, 4);
+    let track = R::new(pane.r - track_w, pane.t + margin, pane.r, (pane.b - margin).max(pane.t + margin + 1));
+    let track_h = track.h().max(1);
+    let max = (total - vis).max(1);
+    let clamped = pos.clamp(0, max);
+    let min_thumb = px(dpi, 32).min(track_h);
+    let thumb_h = ((track_h as i64 * vis as i64) / total as i64).clamp(min_thumb as i64, track_h as i64) as i32;
+    let avail = (track_h - thumb_h).max(0);
+    let thumb_y = track.t + if avail == 0 { 0 } else { (avail as i64 * clamped as i64 / max as i64) as i32 };
+    let thumb = R::new(track.l, thumb_y, track.r, thumb_y + thumb_h);
+    Some(ScrollBar { track, thumb, pos: clamped, max, vis, total })
+}
+
+/// Paint a minimal, theme-aware vertical scrollbar with hover and active-drag feedback.
+pub fn paint_scrollbar(cv: &Canvas, sb: &ScrollBar, dpi: u32, bg: u32, fg: u32, accent: u32, hot: bool, dragging: bool) {
+    let active = hot || dragging;
+    if active {
+        let tr = R::new(sb.track.l + px(dpi, 2), sb.track.t, sb.track.r - px(dpi, 2), sb.track.b);
+        cv.round(tr, tr.w() / 2, mix(bg, fg, 18));
+    }
+    let bar_w = px(dpi, if active { 8 } else { 6 }).max(4);
+    let right_gap = px(dpi, 3);
+    let l = (sb.thumb.r - right_gap - bar_w).max(sb.thumb.l);
+    let bar = R::new(l, sb.thumb.t, l + bar_w, sb.thumb.b);
+    let col = if dragging {
+        mix(fg, accent, 80)
+    } else if hot {
+        mix(bg, fg, 178)
+    } else {
+        mix(bg, fg, 108)
+    };
+    cv.round(bar, bar_w / 2, col);
+}
+
+/// Above this line count, fall back to O(1) logical-line scroll metrics so huge files stay instant while dragging.
+const EXACT_WRAP_LIMIT: usize = 2000;
+
+/// Current scroll position, visible row count, and total row count for the editor.
+pub fn doc_scroll_info(cv: &Canvas, doc: &Doc, m: &Metrics, r: R) -> (i32, i32, i32) {
+    let vis = view_rows(r, m) as i32;
+    let nl = doc.buf.lines.len();
+    if m.lay.wrap && nl <= EXACT_WRAP_LIMIT {
+        let maxw = max_w(r, m, nl);
+        let mut total = 0i32;
+        let mut pos = 0i32;
+        for (li, line) in doc.buf.lines.iter().enumerate() {
+            let nseg = segs(cv, m, line, maxw).len() as i32;
+            if li < doc.top {
+                pos += nseg;
+            } else if li == doc.top {
+                pos += (doc.top_seg as i32).min(nseg.saturating_sub(1));
+            }
+            total += nseg;
+        }
+        (pos, vis, total.max(1))
+    } else {
+        let pos = (doc.top as i32).min(nl.saturating_sub(1) as i32);
+        (pos, vis, (nl as i32).max(1))
+    }
+}
+
+/// Set the editor's top scroll position from a visual (or logical for huge files) row index.
+pub fn set_scroll_pos(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R, target: i32) {
+    let nl = doc.buf.lines.len();
+    if nl == 0 {
+        doc.top = 0;
+        doc.top_seg = 0;
+        return;
+    }
+    let vis = view_rows(r, m) as i32;
+    if m.lay.wrap && nl <= EXACT_WRAP_LIMIT {
+        let maxw = max_w(r, m, nl);
+        let mut counts: Vec<usize> = Vec::with_capacity(nl);
+        let mut total = 0i32;
+        for line in &doc.buf.lines {
+            let nseg = segs(cv, m, line, maxw).len();
+            counts.push(nseg);
+            total += nseg as i32;
+        }
+        let max = (total - vis).max(0);
+        let mut rem = target.clamp(0, max) as usize;
+        for (li, nseg) in counts.into_iter().enumerate() {
+            if rem < nseg {
+                doc.top = li;
+                doc.top_seg = rem;
+                return;
+            }
+            rem -= nseg;
+        }
+        doc.top = nl - 1;
+        doc.top_seg = 0;
+    } else {
+        let max = (nl as i32 - vis).max(0);
+        doc.top = target.clamp(0, max) as usize;
+        doc.top_seg = 0;
+    }
+}
+
+/// Scroll the editor by `delta_rows` visual lines (negative = up, positive = down), clamped to document bounds.
+pub fn scroll_by(cv: &Canvas, doc: &mut Doc, m: &Metrics, r: R, delta_rows: i32) {
+    let (pos, vis, total) = doc_scroll_info(cv, doc, m, r);
+    let max = (total - vis).max(0);
+    let next = (pos + delta_rows).clamp(0, max);
+    if next != pos {
+        set_scroll_pos(cv, doc, m, r, next);
+    }
 }
