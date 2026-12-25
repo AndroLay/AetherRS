@@ -146,6 +146,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethersearch.exe",
     "aethercam.exe",
     "aetherrecorder.exe",
+    "aethertools.exe",
     "aetherwall.exe",
     "aethersetup.exe",
     "data\\cities.txt",

@@ -1148,6 +1148,7 @@ fn all_pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Running apps and performance").g("Tools"),
                 smart(ModuleId::App(AppMod::Cleanup), "Disk Cleanup", "Free up storage space").g("Tools"),
                 smart(ModuleId::App(AppMod::Admin), "System Tools", "Services, events, registry, devices, and disks").g("Tools"),
+                act(Act::LaunchTarget("aethertools.exe"), "Daily Tools", "PDF files, scanning, backup, and QR codes").i('\u{E8A5}').g("Tools"),
                 act(Act::ChooseScreenshotFolder, "Save screenshots to", "Used by PrtScn and Win+Shift+S").i('\u{E722}').g("Screenshots"),
                 act(Act::OpenScreenshotFolder, "Open the screenshot folder", "See your saved screenshots").i('\u{E838}').g("Screenshots"),
                 act(Act::ResetScreenshotFolder, "Use the Windows folder", "Go back to the normal Screenshots folder").i('\u{E72C}').g("Screenshots"),

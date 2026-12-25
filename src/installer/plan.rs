@@ -22,7 +22,7 @@ const fn app(exes: &'static [&'static str], key: &'static str, name: &'static st
     Program { exes, switch: ("apps", key), name, about, group: 3 }
 }
 
-pub const PROGRAMS: [Program; 18] = [
+pub const PROGRAMS: [Program; 19] = [
     Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0 },
     Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1 },
     Program { exes: &["aetherfiles.exe"], switch: ("files", "own"), name: "File Explorer", about: "Tabs, tags and a fast search", group: 2 },
@@ -40,6 +40,7 @@ pub const PROGRAMS: [Program; 18] = [
     app(&["aethercam.exe"], "camera", "Camera", "Take photos and videos"),
     app(&["aetherrecorder.exe"], "recorder", "Sound Recorder", "Record and play voice notes"),
     app(&["aethervolmixer.exe"], "volmixer", "Volume Mixer", "Set the volume of each app"),
+    app(&["aethertools.exe"], "tools", "Daily Tools", "PDF files, scanning, backup, and QR codes"),
     // Its switch only says that it is there; whether something moves is set under Background, and off at first.
     app(&["aetherwall.exe"], "livewall", "Live wallpaper", "A video or a calm scene behind the icons"),
 ];

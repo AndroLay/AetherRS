@@ -107,6 +107,8 @@ pub mod logon_task;
 pub mod handlers;
 pub mod gamebar;
 pub mod printers;
+/// Daily utility tools (`aethertools.exe`: PDF reader/merge/split, WIA scanner + OCR, personal backup, QR reader/generator).
+pub mod tools;
 /// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
 pub use aether_island_sdk as island_sdk;
 /// Re-export of the zero-dependency wallpaper-adaptive theme & contrast crate.

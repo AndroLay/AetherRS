@@ -782,6 +782,7 @@ fn append_installed_apps(ext_hint: &str, rec: &mut Vec<AssocApp>, other: &mut Ve
         ("AetherRS Notepad", "aethernotepad.exe", &["txt", "md", "log", "ini", "cfg", "json", "toml", "yaml", "yml", "xml", "csv", "rs", "py", "js", "ts", "html", "css", "ps1", "bat", "cmd", "sh", "nu"][..]),
         ("AetherRS Photos", "aetherphotos.exe", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico", "tif", "tiff", "heic", "heif", "jfif"][..]),
         ("AetherRS Media Player", "aethermedia.exe", &["mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac"][..]),
+        ("AetherRS Daily Tools", "aethertools.exe", &["pdf"][..]),
         ("AetherRS Snipping Tool", "aethersnip.exe", &["png", "jpg", "jpeg"][..]),
     ];
     let cur_ext = ext_hint.trim_start_matches('.').to_ascii_lowercase();

@@ -1506,6 +1506,7 @@ pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
         "aetherphotos.exe",
         "aethermedia.exe",
         "aethercleanup.exe",
+        "aethertools.exe",
         "aethernotepad.exe",
         "aethercalc.exe",
         "aetherclock.exe",
