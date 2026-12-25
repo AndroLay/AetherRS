@@ -230,8 +230,10 @@ pub fn is_looping_openwith_target(exe_or_cmd: &str) -> bool {
 }
 
 /// Pure, unit-testable expansion of a Windows `shell\open\command` template into `(exe_path, params)`.
-/// Preserves flags like `/e`, `--single-argument`, `-o`, replaces `%1`/`%L`/`%V`/`%*` cleanly without
-/// double-quoting, appends `"<file_path>"` when no placeholder exists, and rejects self-looping OpenWith targets.
+/// Preserves flags like `/e`, `/n`, `--single-argument`, `-o`, strips legacy `/dde` & unused Office
+/// placeholders (`/o "%u"`, `%u`, `%2`..`%9`, `%I`/`%S`/`%W`/`%D`/`%H`), replaces `%1`/`%L`/`%V`/`%*`
+/// cleanly without double-quoting, appends `"<file_path>"` when no placeholder exists, and rejects
+/// self-looping OpenWith targets.
 pub fn expand_command_template(template: &str, file_path: &Path) -> Option<(String, String)> {
     let trimmed = template.trim();
     if trimmed.is_empty() || is_looping_openwith_target(trimmed) {
@@ -271,18 +273,34 @@ pub fn expand_command_template(template: &str, file_path: &Path) -> Option<(Stri
             substituted = true;
         }
     }
-    // Strip unused DDE/secondary placeholders like `%2`..`%9`.
-    for d in ["\"%2\"", "%2", "\"%3\"", "%3", "\"%4\"", "%4"] {
+    // Strip Office DDE-only flags when launching directly via CLI (otherwise Excel/Word/PowerPoint
+    // wait for a DDE conversation and ignore the file argument on the command line).
+    if !substituted {
+        let cleaned: Vec<&str> = params
+            .split_whitespace()
+            .filter(|tok| !tok.eq_ignore_ascii_case("/dde") && !tok.eq_ignore_ascii_case("-dde"))
+            .collect();
+        params = cleaned.join(" ");
+    }
+    // Strip unused Office URL (`/o "%u"`) and secondary shell placeholders (`%2`..`%9`, `%I`, etc.).
+    for d in [
+        "/o \"%u\"", "/o \"%U\"", "/o %u", "/o %U",
+        "/O \"%u\"", "/O \"%U\"", "/O %u", "/O %U",
+        "\"%u\"", "\"%U\"", "%u", "%U",
+        "\"%2\"", "%2", "\"%3\"", "%3", "\"%4\"", "%4", "\"%5\"", "%5",
+        "\"%I\"", "%I", "\"%S\"", "%S", "\"%W\"", "%W", "\"%D\"", "%D", "\"%H\"", "%H",
+    ] {
         if params.contains(d) {
             params = params.replace(d, "");
         }
     }
+    let params = params.split_whitespace().collect::<Vec<_>>().join(" ");
     let params = if substituted {
-        params.trim().to_string()
+        params
     } else if params.is_empty() {
         quoted_fp
     } else {
-        format!("{} {}", params.trim(), quoted_fp)
+        format!("{params} {quoted_fp}")
     };
     Some((exe, params))
 }
@@ -357,20 +375,40 @@ fn resolve_progid_aumid(progid: &str) -> Option<String> {
         .filter(|s| s.contains('!'))
 }
 
-/// Resolve a ProgId's Win32 `shell\open\command` template, skipping OpenWith/self-looping commands.
+/// Resolve a ProgId's Win32 shell open command template (honoring default verb, `open`, `play`,
+/// `view`, `edit`), skipping OpenWith/self-looping commands.
 fn resolve_progid_command(progid: &str) -> Option<String> {
     use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
     let pid = follow_curver(progid.trim());
     if pid.is_empty() {
         return None;
     }
+    let mut verbs: Vec<String> = Vec::new();
     for (root, path) in [
-        (HKEY_CURRENT_USER, format!(r"Software\Classes\{pid}\shell\open\command")),
-        (HKEY_CLASSES_ROOT, format!(r"{pid}\shell\open\command")),
+        (HKEY_CURRENT_USER, format!(r"Software\Classes\{pid}\shell")),
+        (HKEY_CLASSES_ROOT, format!(r"{pid}\shell")),
     ] {
-        if let Some(cmd) = reg_read_value_str(root, &path, None) {
-            if !is_looping_openwith_target(&cmd) {
-                return Some(cmd);
+        if let Some(def) = reg_read_value_str(root, &path, None) {
+            let v = def.trim().to_string();
+            if !v.is_empty() && !verbs.iter().any(|x| x.eq_ignore_ascii_case(&v)) {
+                verbs.push(v);
+            }
+        }
+    }
+    for fallback in ["open", "play", "view", "edit"] {
+        if !verbs.iter().any(|x| x.eq_ignore_ascii_case(fallback)) {
+            verbs.push(fallback.to_string());
+        }
+    }
+    for verb in verbs {
+        for (root, path) in [
+            (HKEY_CURRENT_USER, format!(r"Software\Classes\{pid}\shell\{verb}\command")),
+            (HKEY_CLASSES_ROOT, format!(r"{pid}\shell\{verb}\command")),
+        ] {
+            if let Some(cmd) = reg_read_value_str(root, &path, None) {
+                if !is_looping_openwith_target(&cmd) {
+                    return Some(cmd);
+                }
             }
         }
     }
@@ -586,21 +624,32 @@ fn launch_default_windows_handler(owner: HWND, file_path: &Path) -> bool {
         }
     }
 
-    // 3. AssocQueryStringW command template (covers PerceivedType & SystemFileAssociations cleanly)
+    // 3. SystemFileAssociations\.ext\shell\open\command
+    if let Some(cmd) = reg_read_value_str(
+        HKEY_CLASSES_ROOT,
+        &format!(r"SystemFileAssociations\{dot_ext}\shell\open\command"),
+        None,
+    ) {
+        if launch_command_template(owner, &cmd, file_path) {
+            return true;
+        }
+    }
+
+    // 4. AssocQueryStringW command template (covers PerceivedType & SystemFileAssociations cleanly)
     if let Some(cmd) = assoc_query_str(&dot_ext, windows::Win32::UI::Shell::ASSOCSTR_COMMAND) {
         if launch_command_template(owner, &cmd, file_path) {
             return true;
         }
     }
 
-    // 4. AssocQueryStringW AppID (packaged app without explicit UserChoice)
+    // 5. AssocQueryStringW AppID (packaged app without explicit UserChoice)
     if let Some(aumid) = assoc_query_str(&dot_ext, windows::Win32::UI::Shell::ASSOCSTR_APPID) {
         if aumid.contains('!') && activate_uwp_for_file(&aumid, file_path) {
             return true;
         }
     }
 
-    // 5. Fallback to direct ShellExecuteExW only when Explorer is running (never trigger broken OpenWith.exe in shell mode).
+    // 6. Fallback to direct ShellExecuteExW only when Explorer is running (never trigger broken OpenWith.exe in shell mode).
     if crate::files::frame::explorer_process_running() && has_default_assoc(file_path) {
         return shell_exec_no_ui(owner, file_path);
     }
@@ -650,8 +699,13 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     true
 }
 
-/// Query Windows's `UserChoice` ProgId for `ext` (e.g. `".jpg"`).
+/// Query Windows's active user choice ProgId for `ext` (e.g. `".csv"` or `".xlsx"`).
+/// Checks Windows 11 24H2/25H2 `UserChoiceLatest\ProgId` FIRST, then classic `UserChoice`.
 fn user_choice_progid(ext: &str) -> Option<String> {
+    let latest = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoiceLatest\ProgId");
+    if let Some(p) = crate::reg::get_string(&latest, "ProgId").filter(|s| !s.trim().is_empty()) {
+        return Some(p);
+    }
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice");
     crate::reg::get_string(&key, "ProgId").filter(|s| !s.trim().is_empty())
 }
@@ -666,6 +720,7 @@ fn assoc_executable(ext: &str) -> Option<String> {
 /// Returns `true` if Windows currently has a *working* default association for `file_path`'s extension
 /// (supporting both Win32 desktop commands AND packaged UWP/MSIX `AppX` apps via `ActivateForFile`).
 pub fn has_default_assoc(file_path: &Path) -> bool {
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
     let Some(ext) = file_path.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()) else {
         return false;
     };
@@ -682,6 +737,21 @@ pub fn has_default_assoc(file_path: &Path) -> bool {
     let dot_ext = format!(".{ext_low}");
     if let Some(pid) = user_choice_progid(&dot_ext) {
         if resolve_progid_command(&pid).is_some() || resolve_progid_aumid(&pid).is_some() {
+            return true;
+        }
+    }
+    for (root, key) in [
+        (HKEY_CURRENT_USER, format!(r"Software\Classes\{dot_ext}")),
+        (HKEY_CLASSES_ROOT, dot_ext.clone()),
+    ] {
+        if let Some(pid) = reg_read_value_str(root, &key, None) {
+            if resolve_progid_command(&pid).is_some() || resolve_progid_aumid(&pid).is_some() {
+                return true;
+            }
+        }
+    }
+    if let Some(cmd) = reg_read_value_str(HKEY_CLASSES_ROOT, &format!(r"SystemFileAssociations\{dot_ext}\shell\open\command"), None) {
+        if expand_command_template(&cmd, file_path).is_some() {
             return true;
         }
     }
@@ -959,93 +1029,207 @@ fn push_exe_candidate(
     }
 }
 
-/// Direct registry fallback reading `OpenWithProgids`, `OpenWithList`, and `Applications`
-/// so extensions whose `SHAssocEnumHandlers` or UWP `AppX` handler fails still get every real desktop app.
+/// Enumerate ProgId value names from a registry `OpenWithProgids` key into `progids`.
+fn collect_reg_value_names(root: HKEY, sub: &str, out: &mut Vec<String>) {
+    let sw = to_wide_z(sub);
+    let mut hk = HKEY::default();
+    if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_err() {
+        return;
+    }
+    for idx in 0..96u32 {
+        let mut nb = [0u16; 260];
+        let mut nl = nb.len() as u32;
+        if unsafe {
+            windows::Win32::System::Registry::RegEnumValueW(
+                hk,
+                idx,
+                Some(PWSTR(nb.as_mut_ptr())),
+                &mut nl,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .is_err()
+        {
+            break;
+        }
+        let name = String::from_utf16_lossy(&nb[..nl as usize]).trim().to_string();
+        if !name.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    let _ = unsafe { RegCloseKey(hk) };
+}
+
+/// Enumerate `.exe` string values from a registry `OpenWithList` key into `app_exes`.
+fn collect_openwith_list_exes(root: HKEY, sub: &str, out: &mut Vec<String>) {
+    let sw = to_wide_z(sub);
+    let mut hk = HKEY::default();
+    if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_err() {
+        return;
+    }
+    for idx in 0..48u32 {
+        let mut nb = [0u16; 64];
+        let mut nl = nb.len() as u32;
+        let mut data = [0u16; 260];
+        let mut dl = (data.len() * 2) as u32;
+        let mut ty = REG_VALUE_TYPE(0);
+        if unsafe {
+            windows::Win32::System::Registry::RegEnumValueW(
+                hk,
+                idx,
+                Some(PWSTR(nb.as_mut_ptr())),
+                &mut nl,
+                None,
+                Some(&mut ty.0),
+                Some(data.as_mut_ptr() as *mut u8),
+                Some(&mut dl),
+            )
+        }
+        .is_err()
+        {
+            break;
+        }
+        if ty == REG_SZ && dl >= 2 {
+            let s = from_wide(&data[..(dl as usize / 2).min(data.len())]).trim().to_string();
+            if s.to_ascii_lowercase().ends_with(".exe") && !out.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+                out.push(s);
+            }
+        }
+    }
+    // Some OpenWithList keys store `.exe` names as subkeys (`HKCR\.ext\OpenWithList\app.exe`).
+    for idx in 0..48u32 {
+        let mut nb = [0u16; 260];
+        let mut nl = nb.len() as u32;
+        if unsafe {
+            RegEnumKeyExW(hk, idx, Some(PWSTR(nb.as_mut_ptr())), &mut nl, None, None, None, None)
+        }
+        .is_err()
+        {
+            break;
+        }
+        let s = String::from_utf16_lossy(&nb[..nl as usize]).trim().to_string();
+        if s.to_ascii_lowercase().ends_with(".exe") && !out.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+            out.push(s);
+        }
+    }
+    let _ = unsafe { RegCloseKey(hk) };
+}
+
+/// Scan `HKLM` & `HKCU\SOFTWARE\RegisteredApplications` -> `<Capabilities>\FileAssociations`
+/// for any installed Windows app (Microsoft Excel/Word/PowerPoint, LibreOffice, Chrome, Edge,
+/// Firefox, VLC, mpv, Photoshop, GIMP, Audacity, Blender, WinRAR, 7-Zip, CAD, DAWs, etc.) that
+/// explicitly declares support for `ext` (e.g. `.xlsx`, `.xlsm`, `.xlsb`, `.csv`, `.tsv`, `.ods`,
+/// `.fods`, `.dif`, `.slk`, `.prn`, `.dbf`, `.mkv`, `.m2ts`, `.wav`, `.cr3`, `.psd`, ...).
+fn collect_registered_app_progids(ext: &str, progids: &mut Vec<String>) {
+    let sub = to_wide_z(r"SOFTWARE\RegisteredApplications");
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, pcw(&sub), Some(0), KEY_READ, &mut hk) }.is_err() {
+            continue;
+        }
+        for idx in 0..256u32 {
+            let mut nb = [0u16; 260];
+            let mut nl = nb.len() as u32;
+            let mut data = [0u16; 520];
+            let mut dl = (data.len() * 2) as u32;
+            let mut ty = REG_VALUE_TYPE(0);
+            if unsafe {
+                windows::Win32::System::Registry::RegEnumValueW(
+                    hk,
+                    idx,
+                    Some(PWSTR(nb.as_mut_ptr())),
+                    &mut nl,
+                    None,
+                    Some(&mut ty.0),
+                    Some(data.as_mut_ptr() as *mut u8),
+                    Some(&mut dl),
+                )
+            }
+            .is_err()
+            {
+                break;
+            }
+            if (ty == REG_SZ || ty == REG_EXPAND_SZ) && dl >= 2 {
+                let cap_path = from_wide(&data[..(dl as usize / 2).min(data.len())]).trim().to_string();
+                if cap_path.is_empty() {
+                    continue;
+                }
+                let fa_key = format!(r"{cap_path}\FileAssociations");
+                if let Some(pid) = reg_read_value_str(root, &fa_key, Some(ext)) {
+                    if !pid.is_empty() && !progids.iter().any(|x| x.eq_ignore_ascii_case(&pid)) {
+                        progids.push(pid);
+                    }
+                }
+            }
+        }
+        let _ = unsafe { RegCloseKey(hk) };
+    }
+}
+
+/// Universal, data-driven registry discovery across ALL 6 official Windows association sources
+/// (`UserChoiceLatest`/`UserChoice`, `HKCU`/`HKCR\.ext` default ProgId, `OpenWithProgids`,
+/// `OpenWithList`, `RegisteredApplications\Capabilities\FileAssociations`, and `PerceivedType` /
+/// `SystemFileAssociations`) so ANY format supported by ANY installed Windows app opens cleanly
+/// and appears in the `Open with >` hover submenu without hardcoding.
 fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
     use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
     let mut progids: Vec<String> = Vec::new();
     let mut app_exes: Vec<String> = Vec::new();
 
-    // Include UserChoice ProgId first so the active Windows default is always represented.
+    // 1. UserChoiceLatest / UserChoice ProgId (highest priority)
     if let Some(uc) = user_choice_progid(ext) {
-        if !progids.contains(&uc) {
+        if !progids.iter().any(|x| x.eq_ignore_ascii_case(&uc)) {
             progids.push(uc);
         }
     }
-    let ext_paths = [
-        (HKEY_CURRENT_USER, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids")),
-        (HKEY_CLASSES_ROOT, format!(r"{ext}\OpenWithProgids")),
-    ];
-    for (root, sub) in ext_paths {
-        let sw = to_wide_z(&sub);
-        let mut hk = HKEY::default();
-        if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_ok() {
-            for idx in 0..64u32 {
-                let mut nb = [0u16; 260];
-                let mut nl = nb.len() as u32;
-                if unsafe {
-                    windows::Win32::System::Registry::RegEnumValueW(
-                        hk,
-                        idx,
-                        Some(PWSTR(nb.as_mut_ptr())),
-                        &mut nl,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                }
-                .is_err()
-                {
-                    break;
-                }
-                let name = String::from_utf16_lossy(&nb[..nl as usize]);
-                if !name.is_empty() && !progids.contains(&name) {
-                    progids.push(name);
-                }
+    // 2. Classic HKCU / HKCR `.ext` default ProgId (handles Office, LibreOffice, CAD, RAW, video, archive formats)
+    for (root, key) in [
+        (HKEY_CURRENT_USER, format!(r"Software\Classes\{ext}")),
+        (HKEY_CLASSES_ROOT, ext.to_string()),
+    ] {
+        if let Some(pid) = reg_read_value_str(root, &key, None) {
+            if !pid.is_empty() && !progids.iter().any(|x| x.eq_ignore_ascii_case(&pid)) {
+                progids.push(pid);
             }
-            let _ = unsafe { RegCloseKey(hk) };
         }
     }
-
-    let owl_paths = [
+    // 3. OpenWithProgids (per-user, HKCR, and SystemFileAssociations\.ext)
+    for (root, sub) in [
+        (HKEY_CURRENT_USER, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids")),
+        (HKEY_CLASSES_ROOT, format!(r"{ext}\OpenWithProgids")),
+        (HKEY_CLASSES_ROOT, format!(r"SystemFileAssociations\{ext}\OpenWithProgids")),
+    ] {
+        collect_reg_value_names(root, &sub, &mut progids);
+    }
+    // 4. OpenWithList (per-user, HKCR, and SystemFileAssociations\.ext)
+    for (root, sub) in [
         (HKEY_CURRENT_USER, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithList")),
         (HKEY_CLASSES_ROOT, format!(r"{ext}\OpenWithList")),
-    ];
-    for (root, sub) in owl_paths {
-        let sw = to_wide_z(&sub);
-        let mut hk = HKEY::default();
-        if unsafe { RegOpenKeyExW(root, pcw(&sw), Some(0), KEY_READ, &mut hk) }.is_ok() {
-            for idx in 0..32u32 {
-                let mut nb = [0u16; 64];
-                let mut nl = nb.len() as u32;
-                let mut data = [0u16; 260];
-                let mut dl = (data.len() * 2) as u32;
-                let mut ty = REG_VALUE_TYPE(0);
-                if unsafe {
-                    windows::Win32::System::Registry::RegEnumValueW(
-                        hk,
-                        idx,
-                        Some(PWSTR(nb.as_mut_ptr())),
-                        &mut nl,
-                        None,
-                        Some(&mut ty.0),
-                        Some(data.as_mut_ptr() as *mut u8),
-                        Some(&mut dl),
-                    )
-                }
-                .is_err()
-                {
-                    break;
-                }
-                if ty == REG_SZ && dl >= 2 {
-                    let s = from_wide(&data[..(dl as usize / 2).min(data.len())]);
-                    if s.to_ascii_lowercase().ends_with(".exe") && !app_exes.contains(&s) {
-                        app_exes.push(s);
-                    }
-                }
+        (HKEY_CLASSES_ROOT, format!(r"SystemFileAssociations\{ext}\OpenWithList")),
+    ] {
+        collect_openwith_list_exes(root, &sub, &mut app_exes);
+    }
+    // 5. RegisteredApplications -> Capabilities\FileAssociations\.ext (every installed Windows app!)
+    collect_registered_app_progids(ext, &mut progids);
+    // 6. PerceivedType -> SystemFileAssociations\<PerceivedType> (covers specialized video/audio/photo/text formats)
+    let perceived = reg_read_value_str(HKEY_CLASSES_ROOT, ext, Some("PerceivedType"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(ref pt) = perceived {
+        collect_reg_value_names(HKEY_CLASSES_ROOT, &format!(r"SystemFileAssociations\{pt}\OpenWithProgids"), &mut progids);
+        collect_openwith_list_exes(HKEY_CLASSES_ROOT, &format!(r"SystemFileAssociations\{pt}\OpenWithList"), &mut app_exes);
+    }
+    // Direct SystemFileAssociations\.ext\shell\open\command (if any)
+    if let Some(cmd) = reg_read_value_str(HKEY_CLASSES_ROOT, &format!(r"SystemFileAssociations\{ext}\shell\open\command"), None) {
+        if let Some(exe) = extract_exe_from_command(&cmd) {
+            let before = rec.len();
+            push_exe_candidate(exe, true, rec, other, seen);
+            if rec.len() > before && !is_looping_openwith_target(&cmd) {
+                rec[before].cmd_template = Some(cmd);
             }
-            let _ = unsafe { RegCloseKey(hk) };
         }
     }
 
@@ -1116,14 +1300,29 @@ fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<
         }
     }
 
-    // Always include well-known built-in / common desktop apps appropriate for the extension
+    // Supplemental fallback for well-known built-in / portable desktop apps (including PerceivedType matches)
     let ext_low = ext.trim_start_matches('.').to_ascii_lowercase();
-    let is_img = matches!(ext_low.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif" | "ico" | "tif" | "tiff" | "jfif" | "heic" | "heif" | "svg" | "avif");
-    let is_txt = matches!(ext_low.as_str(), "txt" | "md" | "log" | "ini" | "cfg" | "json" | "toml" | "yaml" | "yml" | "xml" | "csv" | "tsv" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "html" | "htm" | "css" | "sql" | "ps1" | "bat" | "sh" | "nu" | "env");
-    let is_sheet = matches!(ext_low.as_str(), "csv" | "tsv" | "xls" | "xlsx" | "xlsm" | "xlsb" | "ods");
-    let is_doc = matches!(ext_low.as_str(), "doc" | "docx" | "rtf" | "odt");
-    let is_web = is_img || matches!(ext_low.as_str(), "pdf" | "html" | "htm" | "svg" | "xml" | "json" | "mhtml");
-    let is_vid = matches!(ext_low.as_str(), "mp4" | "mkv" | "webm" | "mov" | "avi" | "wmv" | "m4v" | "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac");
+    let is_img = perceived.as_deref() == Some("image")
+        || crate::apps::PHOTOS.exts().any(|(_, e)| e == ext_low)
+        || matches!(ext_low.as_str(), "svg" | "psd" | "psb" | "eps" | "ai" | "tga" | "dds" | "exr" | "hdr" | "qoi");
+    let is_txt = perceived.as_deref() == Some("text")
+        || crate::apps::NOTEPAD.exts().any(|(_, e)| e == ext_low)
+        || matches!(
+            ext_low.as_str(),
+            "prn" | "dif" | "slk" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "html" | "htm" | "css"
+                | "sql" | "ps1" | "bat" | "sh" | "nu" | "env" | "c" | "cpp" | "h" | "hpp" | "java" | "go"
+        );
+    let is_sheet = matches!(
+        ext_low.as_str(),
+        "xlsx" | "xls" | "xlsm" | "xlsb" | "xltx" | "xltm" | "xlt" | "xla" | "xlam"
+            | "csv" | "tsv" | "ods" | "fods" | "xml" | "prn" | "dif" | "slk" | "dbf"
+    );
+    let is_doc = matches!(ext_low.as_str(), "doc" | "docx" | "docm" | "dotx" | "rtf" | "odt" | "fodt");
+    let is_web = is_img || matches!(ext_low.as_str(), "pdf" | "html" | "htm" | "svg" | "xml" | "json" | "mhtml" | "mht");
+    let is_vid = matches!(perceived.as_deref(), Some("video" | "audio"))
+        || crate::media::AUDIO.contains(&ext_low.as_str())
+        || crate::media::VIDEO.contains(&ext_low.as_str())
+        || matches!(ext_low.as_str(), "flv" | "f4v" | "vob" | "rmvb" | "rm" | "mxf" | "divx" | "mid" | "midi" | "ape" | "wv");
     let builtin_candidates: [(&str, bool); 11] = [
         ("excel.exe", is_sheet),
         ("scalc.exe", is_sheet),
@@ -1151,6 +1350,34 @@ fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<
     }
 }
 
+/// Whether AetherRS built-in app `exe` directly supports `cur_ext` (single source of truth
+/// synced with `crate::apps` + `crate::media`).
+fn aether_app_supports_ext(exe: &str, cur_ext: &str) -> bool {
+    if cur_ext.is_empty() {
+        return false;
+    }
+    match exe {
+        "aethernotepad.exe" => {
+            crate::apps::NOTEPAD.exts().any(|(_, e)| e == cur_ext)
+                || matches!(
+                    cur_ext,
+                    "prn" | "dif" | "slk" | "html" | "htm" | "css" | "js" | "ts" | "tsx" | "jsx"
+                        | "rs" | "py" | "c" | "cpp" | "h" | "hpp" | "java" | "go" | "sql"
+                        | "ps1" | "bat" | "cmd" | "sh" | "nu" | "env" | "svg"
+                )
+        }
+        "aetherphotos.exe" => crate::apps::PHOTOS.exts().any(|(_, e)| e == cur_ext),
+        "aethermedia.exe" => {
+            crate::media::AUDIO.contains(&cur_ext)
+                || crate::media::VIDEO.contains(&cur_ext)
+                || matches!(cur_ext, "flv" | "f4v" | "vob" | "mxf" | "rmvb")
+        }
+        "aethertools.exe" => cur_ext == "pdf",
+        "aethersnip.exe" => matches!(cur_ext, "png" | "jpg" | "jpeg" | "bmp" | "webp"),
+        _ => false,
+    }
+}
+
 /// Add AetherRS native file-capable apps + registered desktop App Paths so the Open With picker
 /// always offers a comprehensive, selectable, scrollable list of real installed apps.
 fn append_installed_apps(ext_hint: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<AssocApp>, seen: &mut Vec<String>) {
@@ -1164,21 +1391,21 @@ fn append_installed_apps(ext_hint: &str, rec: &mut Vec<AssocApp>, other: &mut Ve
         }
     }
     let aether_apps = [
-        ("AetherRS Notepad", "aethernotepad.exe", &["txt", "md", "log", "ini", "cfg", "json", "toml", "yaml", "yml", "xml", "csv", "rs", "py", "js", "ts", "html", "css", "ps1", "bat", "cmd", "sh", "nu"][..]),
-        ("AetherRS Photos", "aetherphotos.exe", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico", "tif", "tiff", "heic", "heif", "jfif"][..]),
-        ("AetherRS Media Player", "aethermedia.exe", &["mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac"][..]),
-        ("AetherRS Daily Tools", "aethertools.exe", &["pdf"][..]),
-        ("AetherRS Snipping Tool", "aethersnip.exe", &["png", "jpg", "jpeg"][..]),
+        ("AetherRS Notepad", "aethernotepad.exe"),
+        ("AetherRS Photos", "aetherphotos.exe"),
+        ("AetherRS Media Player", "aethermedia.exe"),
+        ("AetherRS Daily Tools", "aethertools.exe"),
+        ("AetherRS Snipping Tool", "aethersnip.exe"),
     ];
     let cur_ext = ext_hint.trim_start_matches('.').to_ascii_lowercase();
-    for (ui, exe, exts) in aether_apps {
+    for (ui, exe) in aether_apps {
         let key = ui.to_ascii_lowercase();
         let found = app_dirs.iter().map(|d| d.join(exe)).find(|p| p.is_file());
         if let Some(p) = found {
             if !seen.contains(&key) {
                 seen.push(key);
                 let ps = p.to_string_lossy().into_owned();
-                let is_rec = !cur_ext.is_empty() && exts.contains(&cur_ext.as_str());
+                let is_rec = aether_app_supports_ext(exe, &cur_ext);
                 let app = AssocApp {
                     ui_name: ui.into(),
                     raw_name: ps.clone(),
@@ -1363,15 +1590,15 @@ pub fn quick_submenu_apps(file_path: &Path) -> Vec<AssocApp> {
         }
     }
     let aether_apps = [
-        ("AetherRS Notepad", "aethernotepad.exe", &["txt", "md", "log", "ini", "cfg", "json", "toml", "yaml", "yml", "xml", "csv", "tsv", "rs", "py", "js", "ts", "html", "css", "ps1", "bat", "cmd", "sh", "nu"][..]),
-        ("AetherRS Photos", "aetherphotos.exe", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico", "tif", "tiff", "heic", "heif", "jfif"][..]),
-        ("AetherRS Media Player", "aethermedia.exe", &["mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "mp3", "wav", "flac", "ogg", "m4a", "aac"][..]),
-        ("AetherRS Daily Tools", "aethertools.exe", &["pdf"][..]),
-        ("AetherRS Snipping Tool", "aethersnip.exe", &["png", "jpg", "jpeg"][..]),
+        ("AetherRS Notepad", "aethernotepad.exe"),
+        ("AetherRS Photos", "aetherphotos.exe"),
+        ("AetherRS Media Player", "aethermedia.exe"),
+        ("AetherRS Daily Tools", "aethertools.exe"),
+        ("AetherRS Snipping Tool", "aethersnip.exe"),
     ];
     let cur_ext = raw_ext.to_ascii_lowercase();
-    for (ui, exe, exts) in aether_apps {
-        if !exts.contains(&cur_ext.as_str()) {
+    for (ui, exe) in aether_apps {
+        if !aether_app_supports_ext(exe, &cur_ext) {
             continue;
         }
         let key = ui.to_ascii_lowercase();
@@ -1954,18 +2181,20 @@ pub fn invoke_handler(owner: HWND, app: &AssocApp, data_obj: Option<&IDataObject
     {
         return true;
     }
-    if let Some(ref handler) = app.handler {
-        let owned_do;
-        let pdo = match data_obj {
-            Some(d) => Some(d),
-            None => {
-                owned_do = data_object_for_path(file_path);
-                owned_do.as_ref()
-            }
-        };
-        if let Some(d) = pdo {
-            if unsafe { handler.Invoke(d) }.is_ok() {
-                return true;
+    if crate::files::frame::explorer_process_running() {
+        if let Some(ref handler) = app.handler {
+            let owned_do;
+            let pdo = match data_obj {
+                Some(d) => Some(d),
+                None => {
+                    owned_do = data_object_for_path(file_path);
+                    owned_do.as_ref()
+                }
+            };
+            if let Some(d) = pdo {
+                if unsafe { handler.Invoke(d) }.is_ok() {
+                    return true;
+                }
             }
         }
     }
@@ -3200,31 +3429,27 @@ fn default_app_name(ext: &str) -> Option<String> {
         return None;
     }
     if let Some(val) = crate::reg::get_string(USER_ASSOC_KEY, &ext.to_ascii_lowercase()) {
-        let (exe, ui) = val.split_once('|').unwrap_or((val.as_str(), ""));
-        if !exe.trim().is_empty() && Path::new(exe.trim()).is_file() {
-            let name = ui.trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
+        let mut parts = val.splitn(3, '|');
+        let exe = parts.next().unwrap_or("").trim();
+        let ui = parts.next().unwrap_or("").trim();
+        let aumid = parts.next().unwrap_or("").trim();
+        if !exe.is_empty() && Path::new(exe).is_file() {
+            if !ui.is_empty() {
+                return Some(ui.to_string());
             }
-            return Some(friendly_name_for_exe(Path::new(exe.trim())));
+            return Some(friendly_name_for_exe(Path::new(exe)));
+        }
+        if !aumid.is_empty() && !ui.is_empty() {
+            return Some(ui.to_string());
         }
     }
-    let e = to_wide_z(ext);
-    let mut n: u32 = 260;
-    let mut buf = vec![0u16; 260];
-    let hr = unsafe {
-        windows::Win32::UI::Shell::AssocQueryStringW(
-            windows::Win32::UI::Shell::ASSOCF_NONE,
-            windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME,
-            pcw(&e),
-            PCWSTR::null(),
-            Some(PWSTR(buf.as_mut_ptr())),
-            &mut n,
-        )
-    };
-    if hr.is_err() {
-        return None;
+    if let Some(s) = assoc_query_str(ext, windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME) {
+        return Some(s);
     }
-    let s = from_wide(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
-    (!s.trim().is_empty()).then_some(s)
+    if let Some(pid) = user_choice_progid(ext) {
+        if let Some(s) = assoc_query_str(&pid, windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME) {
+            return Some(s);
+        }
+    }
+    None
 }
