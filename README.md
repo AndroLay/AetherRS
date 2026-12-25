@@ -30,7 +30,7 @@
 ## What is AetherRS?
 
 AetherRS gives Windows a new desktop. It replaces what you see and use all day: the taskbar, the Start menu, the widgets,
-and apps such as File Explorer and Task Manager. Windows itself stays as it is, and all your programs keep working.
+and apps such as File Explorer and Task Manager. Windows itself stays as it is, and your programs keep working.
 
 - **It is light.** The whole desktop needs about as much memory as one browser tab.
 - **It is yours.** Nearly everything can be moved, changed, or switched off.
