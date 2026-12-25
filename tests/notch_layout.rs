@@ -1,6 +1,6 @@
 //! Layout checks for the open notch Home tab and the System card chips.
 //! Run with `cargo test --test notch_layout`. Pure geometry: no window or DirectWrite needed.
-use aether_rs::shell::notch::{art_tone, greeting, home_columns, sys_net_label_max, DropHold, EdgeHold, EdgeSample};
+use aether_rs::shell::notch::{art_tone, edge_rel, greeting, home_columns, sys_net_label_max, DropHold, EdgeHold, EdgeSample};
 
 const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 // Logical panel widths: the open panel is 660 wide, narrower on small screens.
@@ -123,6 +123,22 @@ fn a_click_on_the_edge_blocks_until_the_pointer_leaves() {
     e.step(at(2100, 0, 40));
     e.step(at(2200, 0, 0));
     assert!(e.step(at(2700, 0, 0)));
+}
+
+#[test]
+fn edge_rel_handles_top_edge_dpi_slop_and_multimonitor() {
+    // Primary monitor 1920x1080 at 100% DPI: rows 0 and 1 normalize to 0 (no top-bar subtraction).
+    assert_eq!(edge_rel(960, 0, 0, 0, 1920, 96), (0, 0));
+    assert_eq!(edge_rel(960, 1, 0, 0, 1920, 96), (0, 0));
+    assert_eq!(edge_rel(960, 2, 0, 0, 1920, 96), (0, 2));
+    // High DPI (175%+): 2 px slop at top edge absorbs subpixel touchpad bounce.
+    assert_eq!(edge_rel(960, 2, 0, 0, 1920, 192), (0, 0));
+    assert_eq!(edge_rel(960, 3, 0, 0, 1920, 192), (0, 3));
+    // Secondary monitor at negative/offset coordinates: top center still maps to (0, 0).
+    assert_eq!(edge_rel(-960, -1080, -1920, -1080, 0, 144), (0, 0));
+    assert_eq!(edge_rel(-960, -1079, -1920, -1080, 0, 144), (0, 0));
+    // Monitor above: negative relative y stays negative so EdgeHold never misfires.
+    assert_eq!(edge_rel(960, -1, 0, 0, 1920, 96), (0, -1));
 }
 
 #[test]

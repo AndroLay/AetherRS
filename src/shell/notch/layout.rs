@@ -257,9 +257,9 @@ fn nt_target(st: i32) -> NtGeo {
             }
         }
         NT_OPEN => {
-            // width follows narrow screens; smoothly widens & grows taller when a notification is expanded!
-            // SAFETY: GetSystemMetrics only reads screen metrics.
-            let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            // width follows narrow target monitors; smoothly widens & grows taller when a notification is expanded!
+            let mon = super::monitors::target_monitor().monitor;
+            let cx = (mon.right - mon.left).max(640);
             let sw = cx as f32 - sf(32.0);
             let notif_exp = !NT_SET.get() && NT_TAB.get() == NTT_NOTIF && NT_NOTIF_EXPANDED.get() != 0;
             let cards = nt_cards();
@@ -353,9 +353,20 @@ fn nt_go(st: i32) {
         if !wnd.0.is_null() && NT_SHOWN.get() {
             notch_render();
             unsafe {
-                if st != NT_IDLE && !IsWindowVisible(wnd).as_bool() {
-                    let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
-                } else if st == NT_IDLE && !nt_always() {
+                if st != NT_IDLE || nt_always() {
+                    if !IsWindowVisible(wnd).as_bool() {
+                        let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
+                    }
+                    let _ = SetWindowPos(
+                        wnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                } else {
                     let _ = ShowWindow(wnd, SW_HIDE);
                 }
             }
@@ -372,10 +383,13 @@ fn nt_go(st: i32) {
         aether_core::anim::beat(wnd, 1);
     }
     notch_render();
-    // SAFETY: wnd is not null. Leaving hidden: the first frame is already in place (alpha ~0).
+    // SAFETY: wnd is not null. Leaving hidden or re-entering visible: always assert HWND_TOPMOST so
+    // the notch never gets buried behind a top bar, taskbar, or another topmost popup.
     unsafe {
-        if st != NT_IDLE && !IsWindowVisible(wnd).as_bool() {
-            let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
+        if st != NT_IDLE || nt_always() {
+            if !IsWindowVisible(wnd).as_bool() {
+                let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
+            }
             let _ = SetWindowPos(
                 wnd,
                 Some(HWND_TOPMOST),
@@ -383,7 +397,7 @@ fn nt_go(st: i32) {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
     }

@@ -1684,6 +1684,9 @@ fn notch_render() {
     // SAFETY: MEMDC was created by ensure_mem; br lives for the BindDC call.
     let bind = unsafe { rt.BindDC(MEMDC.get(), &br) };
     if bind.is_err() {
+        create_target();
+        *NT_ROUND.borrow_mut() = None;
+        let _ = w12_invalidate(h, None, false);
         return;
     }
     NT_N_HIT.set(0);
@@ -1831,20 +1834,36 @@ fn notch_render() {
     layer_present(h, &wr, (255.0 * a + 0.5) as u8);
 }
 
+/// Pointer position relative to the top center of the notch monitor (`(x, y)`).
+/// Never subtracts top bar height so touching the top screen edge still triggers with a top bar
+/// or `"Top bar and dock"` active, and absorbs 1–2 px of DPI / touchpad bounce at row 0 without
+/// reaching into maximized window title bars or negative coordinates on a monitor above.
+pub fn edge_rel(px: i32, py: i32, mon_l: i32, mon_t: i32, mon_r: i32, dpi: i32) -> (i32, i32) {
+    let x = px - (mon_l + (mon_r - mon_l) / 2);
+    let raw_y = py - mon_t;
+    let slop = if dpi >= 168 { 2 } else { 1 };
+    let y = if raw_y >= 0 && raw_y <= slop { 0 } else { raw_y };
+    (x, y)
+}
+
 // Pointer relative to the top center of the notch monitor.
 fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     let mon = super::monitors::target_monitor().monitor;
-    (pt.x - (mon.left + (mon.right - mon.left) / 2), pt.y - mon.top - super::core_c2::reserved().0)
+    edge_rel(pt.x, pt.y, mon.left, mon.top, mon.right, DPI.get())
 }
 
 // Cursor polling schedule (timer id 5), only when the period changes.
 fn nt_poll_arm(ms: u32) {
     let h = NT_WND.get();
-    if ms == NT_POLL_MS.get() || h.0.is_null() {
+    if h.0.is_null() || !unsafe { IsWindow(Some(h)) }.as_bool() {
+        NT_POLL_MS.set(0);
+        return;
+    }
+    if ms == NT_POLL_MS.get() {
         return;
     }
     NT_POLL_MS.set(ms);
-    // SAFETY: h is not null; timer id 5 belongs to the notch window.
+    // SAFETY: h is a live window; timer id 5 belongs to the notch window.
     unsafe {
         if ms != 0 {
             SetTimer(Some(h), 5, ms, None);
@@ -1854,9 +1873,14 @@ fn nt_poll_arm(ms: u32) {
     }
 }
 
-// Peek trigger: the pointer rests on the first pixel row, near the center, for the time set in Settings (EdgeHold).
+// Peek trigger: the pointer rests on the top edge near center for the time set in Settings (EdgeHold).
 fn nt_poll() {
     let h = NT_WND.get();
+    if h.0.is_null() || !unsafe { IsWindow(Some(h)) }.as_bool() {
+        NT_EDGE.set(EdgeHold::default());
+        notch_ensure();
+        return;
+    }
     let mut pt = POINT::default();
     // SAFETY: GetCursorPos only writes to pt, which lives for the call.
     let got = unsafe { GetCursorPos(&mut pt) }.is_ok();
@@ -1872,11 +1896,13 @@ fn nt_poll() {
     if caps_prev >= 0 && caps_prev != caps {
         super::hotkeys::hk_toast(if caps == 1 { "Caps Lock on" } else { "Caps Lock off" }, 0xE765);
     }
-    // SAFETY: GetSystemMetrics only reads screen metrics.
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    // tight only near the top edge
-    nt_poll_arm(if pt.y >= 0 && pt.y < s(80.0) && pt.x >= 0 && pt.x < sw { 100 } else { 400 });
-    if NT_STATE.get() != NT_IDLE {
+    let mon = super::monitors::target_monitor().monitor;
+    let near_top = pt.x >= mon.left && pt.x < mon.right && pt.y >= mon.top && pt.y < mon.top + s(120.0);
+    // Fast cadence near the top edge of the target monitor so quick touches never feel missed.
+    nt_poll_arm(if near_top { 50 } else { 160 });
+    let st = NT_STATE.get();
+    let can_edge = st == NT_IDLE || (st == NT_PEEK && nt_compact());
+    if !can_edge {
         NT_EDGE.set(EdgeHold::default());
         return;
     }
@@ -1887,8 +1913,8 @@ fn nt_poll() {
         now: nt_tick64(),
         x,
         y,
-        half: s(80.0),
-        drift: s(24.0),
+        half: s(150.0),
+        drift: s(32.0),
         down: ((down as u16) & 0x8000) != 0,
         hold: super::state::NOTCH_HOLD.get(),
     };
@@ -2783,10 +2809,25 @@ fn nt_title_eq(a: &[u16], b: &[u16]) -> bool {
     a[..la] == b[..lb]
 }
 
-// Create the notch window once, when the feature is on.
+// True when the notch window exists and is still a live Win32 HWND.
+fn nt_alive() -> bool {
+    let h = NT_WND.get();
+    !h.0.is_null() && unsafe { IsWindow(Some(h)) }.as_bool()
+}
+
+// Create the notch window once, when the feature is on (or recover if its HWND was lost).
 pub fn notch_create() {
-    if !NOTCH_ON.get() || !NT_WND.get().0.is_null() {
+    if !NOTCH_ON.get() {
         return;
+    }
+    if nt_alive() {
+        return;
+    }
+    if !NT_WND.get().0.is_null() {
+        crate::log::log("notch: window was lost, recreating");
+        NT_WND.set(HWND(std::ptr::null_mut()));
+        NT_SHOWN.set(false);
+        NT_POLL_MS.set(0);
     }
     // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
@@ -2863,10 +2904,87 @@ pub fn notch_destroy() {
         NT_BRI_REG.set(HPOWERNOTIFY(0));
     }
     NT_SHOWN.set(false);
+    NT_POLL_MS.set(0);
     // SAFETY: h is the notch window created by notch_create.
-    let _ = unsafe { DestroyWindow(h) };
+    if unsafe { IsWindow(Some(h)) }.as_bool() {
+        let _ = unsafe { DestroyWindow(h) };
+    }
     NT_WND.set(HWND(std::ptr::null_mut()));
     *NT_ROUND.borrow_mut() = None;
+}
+
+/// Zero-cost periodic liveness check (every 10 s): only acts if the notch window was lost or polling stopped.
+pub fn notch_watchdog() {
+    if QUITTING.get() || !NOTCH_ON.get() {
+        return;
+    }
+    if !nt_alive() {
+        notch_create();
+        return;
+    }
+    if NT_SHOWN.get() && NT_FS_MODE.get() != 1 && NT_POLL_MS.get() == 0 {
+        nt_poll_arm(160);
+    }
+}
+
+/// Self-healing sync after settings, theme, DPI, display, or sleep changes.
+/// Recreates the notch if its window was lost, re-arms edge polling, and re-asserts position & Z-order.
+pub fn notch_ensure() {
+    if QUITTING.get() {
+        return;
+    }
+    if !NOTCH_ON.get() {
+        if !NT_WND.get().0.is_null() {
+            notch_destroy();
+        }
+        return;
+    }
+    if !nt_alive() {
+        notch_create();
+        return;
+    }
+    notch_sync();
+    if NT_SHOWN.get() {
+        let h = NT_WND.get();
+        if NT_STATE.get() == NT_IDLE {
+            let vis = unsafe { IsWindowVisible(h) }.as_bool();
+            let want_vis = nt_always();
+            let t = nt_target(NT_IDLE);
+            let to = NT_TO.get();
+            if vis != want_vis || (t.w - to.w).abs() > 0.5 || (t.h - to.h).abs() > 0.5 {
+                nt_idle_apply();
+            } else if want_vis {
+                unsafe {
+                    let _ = SetWindowPos(
+                        h,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+                notch_render();
+            }
+        } else {
+            unsafe {
+                let _ = SetWindowPos(
+                    h,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+            notch_invalidate();
+        }
+        if NT_FS_MODE.get() != 1 && NT_POLL_MS.get() == 0 {
+            nt_poll_arm(160);
+        }
+    }
 }
 
 /// Effective notch mode: 0 = normal, 1 = full screen (notifications & status only), 2 = full screen (media too).
@@ -2888,6 +3006,10 @@ fn nt_fs_quiet() -> bool {
 // Shown unless exiting or full screen with the "hide" setting.
 // Called from ApplyPills when the focus/full-screen state changes.
 pub fn notch_sync() {
+    if NOTCH_ON.get() && !QUITTING.get() && !nt_alive() {
+        notch_create();
+        return;
+    }
     let h = NT_WND.get();
     if h.0.is_null() {
         return;
@@ -2897,6 +3019,26 @@ pub fn notch_sync() {
     let want = !QUITTING.get() && (!fs || pol > 0);
     let mode = if fs && want { pol } else { 0 };
     if want == NT_SHOWN.get() && mode == NT_FS_MODE.get() {
+        if want {
+            if mode != 1 && NT_POLL_MS.get() == 0 {
+                nt_poll_arm(160);
+            }
+            if NT_STATE.get() == NT_IDLE && nt_always() && !unsafe { IsWindowVisible(h) }.as_bool() {
+                unsafe {
+                    let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                    let _ = SetWindowPos(
+                        h,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+                notch_render();
+            }
+        }
         return;
     }
     NT_FS_MODE.set(mode);
@@ -2910,7 +3052,7 @@ pub fn notch_sync() {
             nt_go(NT_IDLE);
         }
         nt_idle_apply();
-        nt_poll_arm(if mode == 1 { 0 } else { 400 });
+        nt_poll_arm(if mode == 1 { 0 } else { 160 });
         if mode != 1 {
             nt_live_sync();
         }
@@ -2954,7 +3096,7 @@ pub fn notch_sync() {
         let _ = unsafe { ShowWindow(h, SW_HIDE) };
     }
     // hidden or "notifications only": no cursor zone polling at all
-    nt_poll_arm(if want && mode != 1 { 400 } else { 0 });
+    nt_poll_arm(if want && mode != 1 { 160 } else { 0 });
     if want {
         nt_live_sync(); // back from full screen: the compact media island shows again right away when playing
         nt_notif_next(); // notifications queued before hiding
@@ -2964,13 +3106,19 @@ pub fn notch_sync() {
 // Notch shortcut: open or close the island.
 /// Open the notch on its notification list.
 pub fn notch_open_notifications() {
-    if !NT_WND.get().0.is_null() && NT_SHOWN.get() {
+    if NOTCH_ON.get() && !nt_alive() {
+        notch_create();
+    }
+    if nt_alive() && NT_SHOWN.get() {
         nt_open(NTT_NOTIF);
     }
 }
 
 pub fn notch_hotkey() {
-    if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
+    if NOTCH_ON.get() && !nt_alive() {
+        notch_create();
+    }
+    if !nt_alive() || !NT_SHOWN.get() {
         return;
     }
     if NT_STATE.get() == NT_OPEN {

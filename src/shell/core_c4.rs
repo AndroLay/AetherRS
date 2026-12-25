@@ -1056,6 +1056,7 @@ pub fn on_dpi(dpi: i32) {
     menu_icons();
     relayout();
     app_bar_set_pos();
+    super::notch::notch_ensure();
 }
 
 /// the item in pill `pi` at client x, or -1.

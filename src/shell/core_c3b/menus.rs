@@ -312,7 +312,7 @@ pub fn settings_reload() -> bool {
         mica_reload_wallpaper_if_changed(true, true);
         super::cal_sync::sync_async();
     }
-    super::notch::notch_invalidate();
+    super::notch::notch_ensure();
     super::livewall_host::sync();
     super::daynight::look(true);
     log("settings: settings.ini reloaded");

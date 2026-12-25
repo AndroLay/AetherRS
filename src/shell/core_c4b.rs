@@ -106,6 +106,7 @@ pub fn on_timer(id: i32) {
             super::kbd::look();
             super::daynight::look(false);
             super::widgets::widgets_on_status_tick();
+            super::notch::notch_watchdog();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
             {
                 static CAL_SYNC_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1378,6 +1379,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 app_bar_set_pos();
                 update_foreground(true);
                 super::nightlight::reapply();
+                super::notch::notch_ensure();
             } else if ev == PBT_APMPOWERSTATUSCHANGE {
                 let had = HAS_BAT.get();
                 if battery_update() {
@@ -1438,7 +1440,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 mica_reload_wallpaper_if_changed(true, false);
             }
             update_foreground(true);
-            notch_invalidate();
+            super::notch::notch_ensure();
             return LRESULT(0);
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMECHANGE => {
