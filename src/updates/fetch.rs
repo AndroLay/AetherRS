@@ -120,11 +120,52 @@ fn read_source(text: &str) -> Option<Source> {
     None
 }
 
+/// Locate `winget.exe` across user WindowsApps, PATH, and ProgramFiles\WindowsApps (works in both
+/// standard and UAC-elevated processes even when running under a different administrator profile).
+pub fn find_winget_exe() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = PathBuf::from(local).join(r"Microsoft\WindowsApps\winget.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in path.split(';').filter(|d| !d.trim().is_empty()) {
+            let p = PathBuf::from(dir.trim()).join("winget.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        let wa = PathBuf::from(pf).join("WindowsApps");
+        if let Ok(rd) = std::fs::read_dir(&wa) {
+            let mut candidates: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("Microsoft.DesktopAppInstaller_"))
+                })
+                .map(|p| p.join("winget.exe"))
+                .filter(|p| p.is_file())
+                .collect();
+            candidates.sort();
+            if let Some(latest) = candidates.pop() {
+                return Some(latest);
+            }
+        }
+    }
+    None
+}
+
 fn ask(args: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
-    let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
+    let exe = find_winget_exe()?;
     let mut child = std::process::Command::new(exe)
+        .current_dir(crate::log::exe_dir())
         .args(args)
         .creation_flags(NO_WINDOW)
         .stdin(std::process::Stdio::null())
@@ -162,24 +203,72 @@ fn version_in(text: &str, id: &str) -> Option<String> {
     plain(&v).then_some(v)
 }
 
-/// Let the package manager install `id`, without a window of its own; Windows asks for administrator rights when the
-/// app needs them. The user has seen and accepted its terms. Its exit code, None = it could not be started.
-pub fn install(id: &str, store: bool) -> Option<u32> {
+/// Run `winget.exe upgrade` directly in the current (elevated) process with proper working directory and
+/// explicit exit code capture.
+pub fn upgrade_cli(id: &str, store: bool, scope: &str) -> Option<u32> {
     use std::os::windows::process::CommandExt;
     if !plain(id) {
         return None;
     }
-    let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
-    let end = std::process::Command::new(exe)
-        .args(["install", "--id", id, "--exact", "--silent", "--source", if store { "msstore" } else { "winget" }])
-        .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
-        .creation_flags(0x0800_0000) // no window
+    let exe = find_winget_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.current_dir(crate::log::exe_dir())
+        .args(["upgrade", "--id", id, "--exact", "--silent", "--source", if store { "msstore" } else { "winget" }])
+        .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
+    if matches!(scope, "user" | "machine") {
+        cmd.args(["--scope", scope]);
+    }
+    let end = cmd
+        .creation_flags(0x0800_0000)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
         .ok()?;
     end.code().map(|c| c as u32)
+}
+
+/// Let the package manager install `id`, without a window of its own; if the installer fails because it needs
+/// administrator rights, prompt once via Windows UAC and return the real exit code.
+pub fn install(id: &str, store: bool) -> Option<u32> {
+    use std::os::windows::process::CommandExt;
+    if !plain(id) {
+        return None;
+    }
+    let exe = find_winget_exe()?;
+    let src = if store { "msstore" } else { "winget" };
+    let args = [
+        "install",
+        "--id",
+        id,
+        "--exact",
+        "--silent",
+        "--source",
+        src,
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ];
+    let end = std::process::Command::new(&exe)
+        .current_dir(crate::log::exe_dir())
+        .args(args)
+        .creation_flags(0x0800_0000) // no window
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    let code = end.code().map(|c| c as u32)?;
+    let needs_uac = matches!(code, 5 | 740 | 1925 | 0x8007_3D28 | 0x8007_0005 | 0x8007_02E4 | 0x8A15_0029 | 0x8A15_0042 | 0x8A15_010E);
+    if needs_uac && !super::is_elevated() {
+        let joined = args.join(" ");
+        return match super::run_elevated(windows::Win32::Foundation::HWND::default(), &exe, &joined, &crate::log::exe_dir(), 0) {
+            super::ElevatedResult::Exited(c) => Some(c),
+            super::ElevatedResult::Cancelled => Some(0x8007_04C7),
+            super::ElevatedResult::LaunchFailed(e) => Some(e),
+        };
+    }
+    Some(code)
 }
 
 /// `scope`: "user" or "machine", as the app is installed; empty when nobody knows.

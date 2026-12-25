@@ -24,8 +24,228 @@ use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, SendMessag
 pub const WM_UPDATES: u32 = WM_APP + 61;
 /// WM_COPYDATA id of a progress line from the installing copy (administrator rights).
 pub const COPY_PROGRESS: usize = 0x4155_5044;
+/// WM_COPYDATA id of an elevated app-update status line from `--install-app-updates`.
+pub const COPY_APP_PROGRESS: usize = 0x4155_5045;
 /// Command line of that copy; followed by the window to report to.
 pub const ARG_INSTALL: &str = "--install-windows-updates";
+/// Elevated helper command line for per-machine / admin-required app updates:
+/// `--install-app-updates <hwnd> <id> <winget|msstore> [scope]`
+pub const ARG_INSTALL_APP: &str = "--install-app-updates";
+
+/// Outcome of launching a single elevated child process via UAC (`ShellExecuteExW` with `"runas"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElevatedResult {
+    /// The elevated child ran and exited with this Win32 exit code.
+    Exited(u32),
+    /// The user declined the Windows UAC prompt (`ERROR_CANCELLED`).
+    Cancelled,
+    /// Launching the elevated process failed with this Win32/HRESULT error code.
+    LaunchFailed(u32),
+}
+
+/// Returns true when the current process already runs with an elevated administrator token.
+pub fn is_elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut tok = HANDLE::default();
+    // SAFETY: queries our own process token and closes it before returning.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
+            return false;
+        }
+        let mut elev = TOKEN_ELEVATION::default();
+        let mut out_len = 0u32;
+        let ok = GetTokenInformation(
+            tok,
+            TokenElevation,
+            Some((&raw mut elev).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut out_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(tok);
+        ok && elev.TokenIsElevated != 0
+    }
+}
+
+/// Launch `exe` once with Windows UAC (`runas`), preserving working directory and arguments, waiting for
+/// completion, and capturing the real child exit code. Never retries on cancellation or failure.
+pub fn run_elevated(
+    owner: HWND,
+    exe: &std::path::Path,
+    args: &str,
+    work_dir: &std::path::Path,
+    show: i32,
+) -> ElevatedResult {
+    use crate::wide::{pcw, to_wide_z};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let file = to_wide_z(&exe.to_string_lossy());
+    let params = to_wide_z(args);
+    let dir = to_wide_z(&work_dir.to_string_lossy());
+    let verb = to_wide_z("runas");
+    let hwnd = if !owner.0.is_null() && unsafe { IsWindow(Some(owner)) }.as_bool() {
+        owner
+    } else {
+        HWND::default()
+    };
+    let mut si = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        hwnd,
+        lpVerb: pcw(&verb),
+        lpFile: pcw(&file),
+        lpParameters: pcw(&params),
+        lpDirectory: if work_dir.as_os_str().is_empty() { windows::core::PCWSTR::null() } else { pcw(&dir) },
+        nShow: show,
+        ..Default::default()
+    };
+    // SAFETY: all wide buffers live across `ShellExecuteExW`; `si.hProcess` is waited on and closed once.
+    unsafe {
+        match ShellExecuteExW(&mut si) {
+            Ok(()) if !si.hProcess.is_invalid() => {
+                WaitForSingleObject(si.hProcess, INFINITE);
+                let mut code = 1u32;
+                let got = GetExitCodeProcess(si.hProcess, &mut code).is_ok();
+                let _ = CloseHandle(si.hProcess);
+                if got { ElevatedResult::Exited(code) } else { ElevatedResult::LaunchFailed(GetLastError().0) }
+            }
+            Ok(()) => ElevatedResult::LaunchFailed(0),
+            Err(_) if GetLastError() == ERROR_CANCELLED => ElevatedResult::Cancelled,
+            Err(e) => ElevatedResult::LaunchFailed(e.code().0 as u32),
+        }
+    }
+}
+
+/// Build the sanitized command line for `--install-app-updates`. Returns `None` if `id` is not a safe package id.
+pub fn format_elevated_app_args(window: isize, id: &str, store: bool, scope: &str) -> Option<String> {
+    if !fetch::plain(id) {
+        return None;
+    }
+    let src = if store { "msstore" } else { "winget" };
+    let sc = match scope {
+        "machine" | "user" => scope,
+        _ => "any",
+    };
+    Some(format!("{ARG_INSTALL_APP} {window} {id} {src} {sc}"))
+}
+
+/// Last result message reported by an elevated `--install-app-updates` child (keyed by package id).
+static ELEVATED_APP_OUT: Mutex<Vec<(String, apps::Outcome)>> = Mutex::new(Vec::new());
+
+/// Run one app upgrade inside a single UAC-elevated helper (`aethersettings.exe --install-app-updates ...`).
+/// Called only when the non-elevated attempt explicitly failed due to missing administrator privileges.
+pub(crate) fn run_elevated_app_upgrade(a: &AppUpdate) -> apps::Outcome {
+    let raw = WINDOW.load(Ordering::SeqCst);
+    let Some(args) = format_elevated_app_args(raw, &a.id, a.store, &a.scope) else {
+        return Err("Invalid package identifier for elevated update.".into());
+    };
+    let exe = std::env::current_exe().unwrap_or_default();
+    let work_dir = exe.parent().map(std::path::Path::to_path_buf).unwrap_or_else(crate::log::exe_dir);
+    ELEVATED_APP_OUT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| k != &a.id);
+    match run_elevated(HWND(raw as *mut _), &exe, &args, &work_dir, 0) {
+        ElevatedResult::Cancelled => Err("Cancelled: administrator permission was not given".into()),
+        ElevatedResult::LaunchFailed(err) => {
+            Err(format!("Couldn't request administrator permission (0x{err:08X})"))
+        }
+        ElevatedResult::Exited(code) => {
+            let reported = {
+                let mut g = ELEVATED_APP_OUT.lock().unwrap_or_else(|e| e.into_inner());
+                g.iter().position(|(k, _)| k == &a.id).map(|i| g.remove(i).1)
+            };
+            match reported {
+                Some(Ok(end)) if code == 0 || code == 3010 => Ok(end),
+                Some(Err(msg)) => Err(msg),
+                _ => apps::winget_exit_outcome(code),
+            }
+        }
+    }
+}
+
+/// Handle a `WM_COPYDATA` (`COPY_APP_PROGRESS`) status line from `--install-app-updates`.
+pub fn on_app_progress(line: &str) {
+    let mut parts = line.splitn(3, SEP);
+    let id = parts.next().unwrap_or("");
+    let kind = parts.next().unwrap_or("");
+    let text = parts.next().unwrap_or("");
+    if id.is_empty() {
+        return;
+    }
+    match kind {
+        "w" => {
+            with(|s| {
+                s.set_step(id, Step::Working(Work { text: text.to_string(), part: None, can_pause: false }));
+            });
+        }
+        "d" => {
+            let restart = text == "1";
+            let mut g = ELEVATED_APP_OUT.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|(k, _)| k != id);
+            g.push((id.to_string(), Ok(apps::End::Done { restart })));
+        }
+        "c" => {
+            let mut g = ELEVATED_APP_OUT.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|(k, _)| k != id);
+            g.push((id.to_string(), Err("Cancelled".into())));
+        }
+        "f" => {
+            let mut g = ELEVATED_APP_OUT.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|(k, _)| k != id);
+            g.push((id.to_string(), Err(text.to_string())));
+        }
+        _ => {}
+    }
+}
+
+/// Elevated helper entry point: `aethersettings.exe --install-app-updates <hwnd> <id> <winget|msstore> [scope]`.
+pub fn run_install_app(args: &[String]) -> i32 {
+    let window: isize = args.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let Some(id) = args.get(1).map(String::as_str).filter(|id| fetch::plain(id)) else {
+        return 87; // ERROR_INVALID_PARAMETER
+    };
+    let store = args.get(2).is_some_and(|s| s == "msstore");
+    let scope = args.get(3).map(String::as_str).unwrap_or("any");
+    let send = |kind: &str, text: &str| {
+        if window == 0 {
+            return;
+        }
+        let h = HWND(window as *mut _);
+        let payload = format!("{id}{SEP}{kind}{SEP}{text}");
+        let u: Vec<u16> = payload.encode_utf16().collect();
+        let cds = COPYDATASTRUCT {
+            dwData: COPY_APP_PROGRESS,
+            cbData: (u.len() * 2) as u32,
+            lpData: u.as_ptr() as _,
+        };
+        // SAFETY: `u` and `cds` live for `SendMessageW`; closed parent is ignored safely.
+        unsafe {
+            if IsWindow(Some(h)).as_bool() {
+                SendMessageW(h, WM_COPYDATA, None, Some(LPARAM(&cds as *const _ as isize)));
+            }
+        }
+    };
+    send("w", "Installing with administrator rights\u{2026}");
+    let outcome = apps::upgrade_elevated_direct(id, store, scope, &|msg| send("w", msg));
+    match outcome {
+        Ok(apps::End::Done { restart }) => {
+            send("d", if restart { "1" } else { "0" });
+            crate::log::log(&format!("app update (elevated): {id} succeeded (restart={restart})"));
+            if restart { 3010 } else { 0 }
+        }
+        Ok(apps::End::Stopped(_)) => {
+            send("c", "Cancelled");
+            crate::log::log(&format!("app update (elevated): {id} cancelled"));
+            1223
+        }
+        Err(e) => {
+            send("f", &e);
+            crate::log::log(&format!("app update (elevated): {id} failed: {e}"));
+            1
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -559,14 +779,10 @@ pub fn pause_windows(on: bool) {
 
 /// Install the Windows updates in a copy with administrator rights that reports to window `h`.
 pub fn install_windows(h: HWND) {
-    use crate::wide::{pcw, to_wide_z};
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
-    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     let go = with(|s| {
         let go = s.win_step.is_none();
         if go {
-            s.win_step = Some("Waiting for permission…".into());
+            s.win_step = Some("Waiting for administrator permission\u{2026}".into());
             s.win_result = None;
             s.win_paused = false;
             s.win_steps.clear();
@@ -581,33 +797,21 @@ pub fn install_windows(h: HWND) {
     let raw = h.0 as isize;
     worker("windows-install", move || {
         let exe = std::env::current_exe().unwrap_or_default();
-        let (file, args, verb) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(&format!("{ARG_INSTALL} {raw}")), to_wide_z("runas"));
-        let mut si = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS,
-            hwnd: HWND(raw as *mut _),
-            lpVerb: pcw(&verb),
-            lpFile: pcw(&file),
-            lpParameters: pcw(&args),
-            ..Default::default()
-        };
-        // SAFETY: the strings live for the call; the process handle is closed.
-        let end = unsafe {
-            match ShellExecuteExW(&mut si) {
-                Ok(()) if !si.hProcess.is_invalid() => {
-                    WaitForSingleObject(si.hProcess, INFINITE);
-                    let _ = CloseHandle(si.hProcess);
-                    None
-                }
-                Ok(()) => None,
-                Err(_) if GetLastError() == ERROR_CANCELLED => Some("Not installed: permission was not given".to_string()),
-                Err(e) => Some(format!("Couldn't start the installation (0x{:08X})", e.code().0 as u32)),
-            }
+        let work_dir = exe.parent().map(std::path::Path::to_path_buf).unwrap_or_else(crate::log::exe_dir);
+        let end = match run_elevated(HWND(raw as *mut _), &exe, &format!("{ARG_INSTALL} {raw}"), &work_dir, 0) {
+            ElevatedResult::Exited(0) => None,
+            ElevatedResult::Exited(code) => Some((false, format!("Installation exited with error {code}"))),
+            ElevatedResult::Cancelled => Some((true, "Not installed: permission was not given".to_string())),
+            ElevatedResult::LaunchFailed(e) => Some((true, format!("Couldn't start the installation (0x{e:08X})"))),
         };
         with(|s| {
-            // The last line of the installing copy is its result.
+            // The last line of the installing copy is its result; never report success if exit code was non-zero.
             let last = s.win_step.take().map(|w| w.text);
-            s.win_result = end.or(last);
+            s.win_result = match end {
+                Some((true, msg)) => Some(msg),
+                Some((false, fallback)) => last.filter(|t| !t.starts_with("Waiting for") && !t.starts_with("Installing")).or(Some(fallback)),
+                None => last,
+            };
             s.win = Phase::Idle;
             s.win_paused = false;
             s.win_list.clear();

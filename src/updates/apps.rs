@@ -177,6 +177,45 @@ pub fn progress(state: i32, download: f64, size: u64, install: f64) -> Work {
     }
 }
 
+/// Returns true when a WinGet/installer failure specifically indicates that administrator elevation (UAC) is required.
+pub fn needs_elevation(status: wg::InstallResultStatus, hr: u32, code: u32) -> bool {
+    // 0x80073D28 = package requires elevation; 0x80070005 / 5 = ACCESS_DENIED;
+    // 0x800702E4 / 740 = ERROR_ELEVATION_REQUIRED; 1925 = MSI insufficient privileges;
+    // 0x8A150029 / 0x8A150042 / 0x8A15010E = WinGet admin/elevation error codes.
+    if matches!(
+        hr,
+        0x8007_3D28 | 0x8007_0005 | 0x8007_02E4 | 0x8A15_0029 | 0x8A15_0042 | 0x8A15_010E
+    ) {
+        return true;
+    }
+    if matches!(code, 0x8007_3D28 | 5 | 740 | 1925) {
+        return true;
+    }
+    status == wg::InstallResultStatus::InstallError && matches!(code, 5 | 740 | 1925)
+}
+
+/// Interpret a `winget upgrade` / elevated helper exit code honestly (never claim success on non-zero errors).
+pub fn winget_exit_outcome(code: u32) -> Outcome {
+    match code {
+        0 | 0x8A15_002B | 0x8A15_010D | 0x8A15_0061 => Ok(End::Done { restart: false }),
+        3010 | 0x8A15_0109 => Ok(End::Done { restart: true }),
+        1223 | 1602 | 0x8007_04C7 | 0x8A15_010C => Err("Cancelled".into()),
+        0x8A15_0101 | 0x8A15_0103 | 0x8A15_0044 | 0x8A15_0045 | 0x8007_3D02 => {
+            Err("The app is open. Close it and try again.".into())
+        }
+        1618 | 0x8A15_0102 => Err("Another installation is running. Try again when it is done.".into()),
+        1603 => Err("The installation could not finish. Close the app or restart, then try again.".into()),
+        0x8A15_0105 => Err("There is not enough room on the disk.".into()),
+        0x8A15_0107 | 0x8A15_0008 => Err("The download failed. Check your internet connection.".into()),
+        0x8A15_010A => Err("Restart the PC first, then try again.".into()),
+        0x8A15_010F => Err("Blocked by a rule on this PC".into()),
+        5 | 740 | 1925 | 0x8007_3D28 | 0x8007_0005 | 0x8007_02E4 => {
+            Err("Administrator permission is required to update this app.".into())
+        }
+        c => Err(format!("The update failed (exit code 0x{c:08X})")),
+    }
+}
+
 /// Reason in plain words. `code` = the installer's own exit code, 0 when there is none.
 fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
     use wg::InstallResultStatus as S;
@@ -184,9 +223,9 @@ fn why_failed(status: wg::InstallResultStatus, hr: u32, code: u32) -> String {
     if hr == 0x8007_04C7 || matches!(code, 1602 | 1223) {
         return "Cancelled".into();
     }
-    // 0x80073D28 (2147958056): Windows wants an administrator for this package.
-    if hr == 0x8007_3D28 || code == 0x8007_3D28 {
-        return "It needs administrator rights. Update it from the app itself.".into();
+    // 0x80073D28 (2147958056) / 0x800702E4 (740) / 0x80070005 (5): Windows wants an administrator for this package.
+    if needs_elevation(status, hr, code) {
+        return "Administrator permission is required to update this app.".into();
     }
     // 0x80073D02 / winget in-use errors: files of the app are currently locked by a running instance.
     if hr == 0x8007_3D02 || code == 0x8007_3D02 || matches!(hr, 0x8A15_0044 | 0x8A15_0045) {
@@ -506,11 +545,12 @@ fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, a: &AppUpdate, he
     let opt: wg::InstallOptions = make(&CLSID_INSTALL).map_err(text)?;
     let op = m.UpgradePackageAsync(p, &opt).map_err(text)?;
     let who = a.id.clone();
+    let say_cb = Arc::clone(&say);
     let _ = op.SetProgress(&windows_future::AsyncOperationProgressHandler::new(
         move |_, pr: windows::core::Ref<'_, wg::InstallProgress>| {
             // It only looks at the file that is there. When it wants another one after all, that shows.
             let looks = here && pr.State.0 < 2 && (pr.DownloadProgress <= 0.0 || pr.DownloadProgress >= 1.0);
-            say(&who, if looks { Work { can_pause: true, ..Work::from("Preparing…") } } else { progress(pr.State.0, pr.DownloadProgress, pr.BytesRequired, pr.InstallationProgress) });
+            say_cb(&who, if looks { Work { can_pause: true, ..Work::from("Preparing…") } } else { progress(pr.State.0, pr.DownloadProgress, pr.BytesRequired, pr.InstallationProgress) });
             Ok(())
         },
     ));
@@ -544,5 +584,98 @@ fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, a: &AppUpdate, he
     if let Some(s) = stopped.filter(|_| status == wg::InstallResultStatus::DownloadError) {
         return Ok(End::Stopped(s));
     }
-    Err(why_failed(status, r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0), code))
+    let hr = r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0);
+    // If WinGet/installer failed because administrator privileges are required (common for Python,
+    // Claude, developer runtimes, and machine-wide installers), request UAC elevation ONCE via the
+    // dedicated elevated child helper instead of telling the user to update manually.
+    let scope_admin_hint = a.scope == "machine"
+        && status == wg::InstallResultStatus::InstallError
+        && matches!(code, 1 | 5 | 740 | 1603 | 1925);
+    if !super::is_elevated() && (needs_elevation(status, hr, code) || scope_admin_hint) {
+        crate::log::log(&format!(
+            "app update: {} requires elevation (status={:?}, hr=0x{hr:08X}, code={code}); requesting UAC",
+            a.id, status
+        ));
+        say(&a.id, Work { text: "Waiting for administrator permission\u{2026}".into(), part: None, can_pause: false });
+        return super::run_elevated_app_upgrade(a);
+    }
+    Err(why_failed(status, hr, code))
+}
+
+/// Perform one app upgrade inside an already-elevated `--install-app-updates` process.
+/// Tries WinGet COM first, and falls back once to `winget.exe upgrade` (e.g. when elevated under a
+/// separate admin account whose COM catalog differs, or when agreements/scope need CLI flags).
+pub(crate) fn upgrade_elevated_direct(
+    id: &str,
+    store: bool,
+    scope: &str,
+    say: &dyn Fn(&str),
+) -> Outcome {
+    let _com = Com::start();
+    if let Ok(m) = manager() {
+        if let Ok(all) = installed_any(&m) {
+            if let Some(p) = all.iter().find(|p| p.Id().map(|x| x.to_string() == id).unwrap_or(false)) {
+                if let Ok(opt) = make::<wg::InstallOptions>(&CLSID_INSTALL) {
+                    if let Ok(op) = m.UpgradePackageAsync(p, &opt) {
+                        while op.Status().is_ok_and(|s| s == windows_future::AsyncStatus::Started) {
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                        }
+                        if let Ok(r) = op.GetResults() {
+                            let status = r.Status().unwrap_or(wg::InstallResultStatus::InternalError);
+                            let code = r.InstallerErrorCode().unwrap_or(0);
+                            if status == wg::InstallResultStatus::Ok {
+                                return Ok(End::Done { restart: r.RebootRequired().unwrap_or(false) });
+                            }
+                            if status == wg::InstallResultStatus::InstallError && code == 3010 {
+                                return Ok(End::Done { restart: true });
+                            }
+                            let hr = r.ExtendedErrorCode().map(|h| h.0 as u32).unwrap_or(0);
+                            if hr == 0x8007_04C7 || matches!(code, 1223 | 1602) {
+                                return Err("Cancelled".into());
+                            }
+                            crate::log::log(&format!(
+                                "app update (elevated COM): {id} returned status={status:?} hr=0x{hr:08X} code={code}; falling back to winget CLI"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    say("Running elevated installer\u{2026}");
+    let Some(code) = fetch::upgrade_cli(id, store, scope) else {
+        return Err(NO_WINGET.to_string());
+    };
+    winget_exit_outcome(code)
+}
+
+#[cfg(test)]
+mod elevation_tests {
+    use super::{needs_elevation, winget_exit_outcome, End};
+    use super::wg::InstallResultStatus as S;
+
+    #[test]
+    fn detects_elevation_required_errors_accurately() {
+        assert!(needs_elevation(S::InstallError, 0x8007_3D28, 0));
+        assert!(needs_elevation(S::InternalError, 0x8007_0005, 0));
+        assert!(needs_elevation(S::InternalError, 0x8007_02E4, 0));
+        assert!(needs_elevation(S::InstallError, 0, 740));
+        assert!(needs_elevation(S::InstallError, 0, 5));
+        assert!(needs_elevation(S::InstallError, 0, 1925));
+        assert!(needs_elevation(S::InstallError, 0x8A15_0029, 0));
+        assert!(!needs_elevation(S::DownloadError, 0, 0));
+        assert!(!needs_elevation(S::InstallError, 0, 1618));
+        assert!(!needs_elevation(S::InstallError, 0, 1603));
+        assert!(!needs_elevation(S::Ok, 0, 0));
+    }
+
+    #[test]
+    fn winget_exit_codes_never_claim_false_success() {
+        assert_eq!(winget_exit_outcome(0), Ok(End::Done { restart: false }));
+        assert_eq!(winget_exit_outcome(3010), Ok(End::Done { restart: true }));
+        assert!(winget_exit_outcome(1223).is_err());
+        assert!(winget_exit_outcome(0x8007_04C7).is_err());
+        assert!(winget_exit_outcome(1603).is_err());
+        assert!(winget_exit_outcome(1).is_err());
+    }
 }

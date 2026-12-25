@@ -292,26 +292,45 @@ pub fn remove(a: App, done: impl FnOnce(String) + Send + 'static) {
 }
 
 fn run(cmd: &str) -> Result<(), String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     let (file, args) = command(cmd);
-    let (f, a) = (to_wide_z(&file), to_wide_z(&args));
+    let dir_str = std::path::Path::new(&file)
+        .parent()
+        .filter(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (f, a, d) = (to_wide_z(&file), to_wide_z(&args), to_wide_z(&dir_str));
     let mut s = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpFile: pcw(&f),
         lpParameters: pcw(&a),
+        lpDirectory: if dir_str.is_empty() { PCWSTR::null() } else { pcw(&d) },
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
     // SAFETY: the texts live for the call; the handle is closed. Windows asks for an administrator when the uninstaller
-    // needs one, and only then.
+    // needs one, and only then. Real exit codes are checked so cancellations/failures are never reported as success.
     unsafe {
-        ShellExecuteExW(&mut s).map_err(|e| e.message())?;
+        if let Err(e) = ShellExecuteExW(&mut s) {
+            if GetLastError() == ERROR_CANCELLED {
+                return Err("Cancelled: administrator permission was not given".into());
+            }
+            return Err(e.message());
+        }
         if !s.hProcess.is_invalid() {
             WaitForSingleObject(s.hProcess, INFINITE);
+            let mut code = 0u32;
+            let got = GetExitCodeProcess(s.hProcess, &mut code).is_ok();
             let _ = CloseHandle(s.hProcess);
+            if got && !matches!(code, 0 | 3010) {
+                if matches!(code, 1223 | 1602) {
+                    return Err("Cancelled".into());
+                }
+                return Err(format!("The uninstaller reported error {code}"));
+            }
         }
     }
     Ok(())

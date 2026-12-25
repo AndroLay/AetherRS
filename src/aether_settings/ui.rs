@@ -4791,6 +4791,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 show_on_taskbar(h);
                 redraw(h);
             }
+            if cds.dwData == crate::updates::COPY_APP_PROGRESS && !cds.lpData.is_null() {
+                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
+                crate::updates::on_app_progress(&String::from_utf16_lossy(units));
+                show_on_taskbar(h);
+                redraw(h);
+            }
             LRESULT(1)
         }
         crate::wifi::WM_WIFI => {
@@ -4988,6 +4994,10 @@ pub fn run() -> i32 {
     let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL);
     if args.next().is_some() {
         return crate::updates::run_install(args.next().and_then(|a| a.parse().ok()).unwrap_or(0));
+    }
+    let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL_APP);
+    if args.next().is_some() {
+        return crate::updates::run_install_app(&args.collect::<Vec<_>>());
     }
     let mut args = std::env::args().skip_while(|a| a != model::clock::ARG_ADMIN);
     if args.next().is_some() {
